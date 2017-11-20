@@ -40,22 +40,26 @@ $\forall \textit{file}.\;\textsf{close}(\textit{file}) \to \possiblyP{\textsf{op
 
 When a file is being closed, it must have been previously opened.
 
-$\forall \textit{file}.\;\textsf{close}(\textit{file}) \to \possiblyP{\textsf{open}(\textit{file})}{\neg \textsf{close}(\textit{file})^*}$
+$\forall \textit{file}.\;\textsf{close}(\textit{file}) \to \possiblyP{(\textsf{open}(\textit{file}) \land \neg \textsf{close}(\textit{file}))}{(\neg \textsf{close}(\textit{file}))^* \cdot \TT}$
 
 When a file is being closed, it must have been previously opened and not closed yet.
 
+$\forall \textit{file}.\;\textsf{close}(\textit{file}) \to \possiblyMP{(\textsf{open}(\textit{file}) \land \neg \textsf{close}(\textit{file}))}{[0,\,3600]}{\neg \textsf{close}(\textit{file})^* \cdot \TT}$
+
+When a file is being closed, it must have been opened within the last hour and not closed yet.
+
 \section{Formalism}
 
-Metric First-Order Dynamic Logic \future{with future operators highlighted in gray }has the following minimal syntax.
+Metric First-Order Dynamic Logic \future{\text{with future operators highlighted in gray }}has the following minimal syntax.
 %
 \begin{align*}
-    \phi = p(t_1,\ldots,t_n) \mid \neg \phi \mid \phi \lor \phi \mid \exists x.\;\phi  
+    \phi = \mathsf{p}(t_1,\ldots,t_n) \mid \neg \phi \mid \phi \lor \phi \mid \exists x.\;\phi  
     \mid \possiblyMP{\phi}{I}{r}
     \future{{}\mid
     \possiblyMF{r}{I}{\phi}}\quad\quad
     r = \wild \mid \phi? \mid r+r \mid r \conc r \mid r^*
 \end{align*}
-Here $p \in \Sigma_n$, $t_i$ is either a variable or a constant, and $I \in \mathbb{I}$, where $\mathbb{I}$
+Here $\mathsf{p} \in \Sigma_n$, each $t_i$ is either a variable or a constant, and $I \in \mathbb{I}$, where $\mathbb{I}$
 denotes the set of non-empty intervals over $\mathbb{N}$. We write
 $[a,\,b]$ for the interval $\{x \in \mathbb{N} \mid a \leq x \leq
 b\}$, where $a \in \mathbb{N}$, $b\in \mathbb{N}\cup\{\infty\}$,  and
@@ -70,9 +74,9 @@ Aside from Boolean operators, MDL's syntax contains the metric past diamond oper
 expresses that formula $\phi$ is true at some past time-point 
 with a time difference bounded by the interval $I$ and that the
 regular expression $r$ matches the portion of the event stream from
-that time-point up to the current point. \future{The future diamond
+that time-point up to the current point. \future{\text{The future diamond
 operator  $\possiblyMF{r}{I}{\phi}$ expresses the symmetric property about
-a future time-point.}
+a future time-point.}}
 
 Regular expressions in MDL match portions of the
 event stream, i.e., words over $2^{\Sigma}$. The expression $\wild$
@@ -116,7 +120,12 @@ v,\,i \models \possiblyMP{\phi}{I}{r} &  \text{ iff } v,\,j\models
 \text{ and } (i,\,j)\in\Rexp{v}(r)}
 \end{align*}
 
-\kern-7ex
+\kern-7ex\future{\begin{minipage}{\textwidth}
+\kern7ex
+\end{minipage}}
+
+\noindent
+Here, $\circ$ denotes relation composition (i.e., $(i,\,j) \in R\circ S \text{ iff } \exists k.\;(i,\,k) \in R \land (k,\,j) \in S$) and $\_^*$ denotes the reflexive transitive closure when applied to a relation (i.e., $(i,\,j) \in R^* \text{ iff } i=j \lor\allowbreak \exists k_1\ldots k_n.\;i=k_1 \land j = k_n \land (k_l,\,k_{l+1}) \in R \text{ for all } l \in \{i,\, \ldots,\, j - 1\}$).
 
 We employ the usual syntactic sugar for additional Boolean constants and
 operators: $\TT = p \lor \neg p$, $\FF = \neg \TT$, and $\phi \land
