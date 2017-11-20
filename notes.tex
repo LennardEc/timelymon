@@ -2,9 +2,22 @@
 %\documentclass[a4paper,10pt]{scrartcl}
 
 \usepackage[utf8]{inputenc}
+\usepackage[T1]{fontenc}
+\usepackage{amsmath}
+\usepackage{amsfonts}
+\usepackage{amssymb}
+\usepackage{xcolor}
+\usepackage{mathptmx}
+\usepackage{mathtools}
+\usepackage{multirow}
+\usepackage{url}
+\usepackage[scaled=.825]{beramono}
+\usepackage[scaled=.825]{helvet}
 
-\title{}
-\author{}
+\include{defs}
+
+\title{A Distributed Monitor\\ for Metric First-Order Dynamic Logic\\ based on Dynamic Programming}
+\author{David Cock and John Liagouris and Dmitriy Traytel}
 \date{}
 
 \pdfinfo{%
@@ -22,6 +35,97 @@
 \section{Formalism}
 
 Past-time Metric FO Dynamic Logic
+
+Syntax
+
+\begin{align*}
+    \phi = p(t_1,\ldots,t_n) \mid \neg \phi \mid \phi \lor \phi \mid \exists x.\;\phi  
+    \mid \possiblyMP{\phi}{I}{r}
+    \future{{}\mid
+    \possiblyMF{r}{I}{\phi}}\quad\quad
+    r = \wild \mid \phi? \mid r+r \mid r \conc r \mid r^*
+\end{align*}
+
+Aside from Boolean operators, MDL contains dynamic modalities like
+the metric future diamond operator $\possiblyMF{r}{I}{\phi}$ which
+expresses that formula $\phi$ is true at some future time-point 
+with a time difference bounded by the interval $I$ and that the
+regular expression $r$ matches the portion of the event stream from
+the current point up to that future time-point. The past diamond
+operator  $\possiblyMP{\phi}{I}{r}$ expresses the same property about
+a past time-point. %We omit the subscript $I$ when $I=[0,\infty)$. 
+Regular expressions in MDL match portions of the
+event stream, i.e., words over\hfill $2^{\Sigma}$. The\hfill expression\hfill $\wild$\hfill
+matches\hfill any\hfill character\hfill and\hfill $\phi?$\hfill matches\hfill the\hfill empty\hfill word\hfill starting
+
+\pagebreak[2] %%%TYPESETTING
+
+\noindent
+at time-point $i$
+if the formula $\phi$ holds at $i$. Moreover, $+, \ \cdot$, and
+$\hphantom{}^{*}$ are the standard alternation, concatenation, and (Kleene) star 
+operators. The semantics of formulas and regular expressions is defined
+by mutual recursion.
+In the following, we fix an event stream $\rho = 
+\langle(\tau_i,\,\pi_i)\rangle_{i\in \natT}$
+
+A formula is interpreted at a position~$i \in
+\natT$ and for an assignment $v$ for its free variables, called \emph{valuation}. The semantics of a regular expression $r$ with respect to valuation $v$ is given by a relation $\Rexp{v}(r)\subseteq \natT\times\natT$ 
+that contains pairs of time-points $(i,j)$ with $i\leq j$ such that the finite subsequence $\pi_{j},\ldots, \pi_{i}$ \future{\text{(or $\pi_i,\ldots, \pi_{j}$ for
+future)}} from the fixed $\rho$ matches $r$.
+\begin{align*}%
+v,\,i \models p(t_1,\ldots,t_n) & \text{ iff }  p(v(t_1),\ldots,v(t_n)) \in \pi_i&
+\Rexp{v}(\wild) & = \{(i,\, i+1) \mid i\in \natT\}\\
+v,\,i \models \neg \phi & \text{ iff }  v,\,i \not\models \phi&
+\Rexp{v}(\phi?)  &  = \{(i,\, i) \mid v,\,i \models \phi\}\\
+v,\,i \models \phi_1 \vee \phi_2 & \text{ iff }  v,\,i \models
+\phi_1 \text{ or } v,\,i \models \phi_2&
+\Rexp{v}(r + s)  &  = \Rexp{v}(r) \cup \Rexp{v}(s)\\
+v,\,i \models \exists x.\;\phi & \text{ iff } v_{[x \mapsto d]},\,i \models \phi \text{ for some } d \in \mathcal{D}_x
+&
+\Rexp{v}(r \conc s)  &  = \Rexp{v}(r) \circ \Rexp{v}(s)\\
+v,\,i \models \possiblyMP{\phi}{I}{r} &  \text{ iff } v,\,j\models
+\phi \text{ for some } j\leq i&
+\Rexp{v}(r^*)  &  = \Rexp{v}(r)^*
+\\[-1\jot]&\kern-2.5em
+\text{ with } \tau_i-\tau_j \in I
+    \text{ and } (j,\,i)\in\Rexp{v}(r)
+\\
+\future{v,\,i \models \possiblyMF{r}{I}{\phi}} &\future{\text{ iff } v,\,j\models
+    \phi \text{ for some } j\geq i\phantom{\hspace*{0.727em}}}\\[-1\jot]
+\future{\phantom{v,\,i \models \possiblyMF{r}{I}{\phi}}}&\kern-2.5em
+\future{\text{ with } \tau_j-\tau_i \in I
+\text{ and } (i,\,j)\in\Rexp{v}(r)}
+\end{align*}
+
+We employ the usual syntactic sugar for additional Boolean constants and
+operators: $\TT = p \lor \neg p$, $\FF = \neg \TT$, and $\phi \land
+\psi = \neg (\neg \phi \lor \neg \psi)$. The ability to arbitrarily
+nest the negation operator allows us to define the metric future and
+past box operators 
+$\necessarilyMF{r}{I}{\phi}$ and $\necessarilyMP{\phi}{I}{r}$ as
+$\neg(\possiblyMF{r}{I}{\neg\phi})$ and
+$\neg(\possiblyMP{\neg\phi}{I}{r})$, respectively.
+%
+We use the abbreviations $\possiblyMF{\phi}{I}{\psi}$ and
+$\possiblyMP{\psi}{I}{\phi}$ for $\possiblyMF{\phi?\conc\wild}{I}{\psi}$ and
+$\possiblyMP{\psi}{I}{\wild\conc\phi?}$. We perform the same implicit \emph{cast} of a formula $\phi$ to the regular expression $\phi?\conc\wild$ in the context of a future regular expression (or $\wild \cdot \phi?$ in the context of a past regular expression) for any formula that occurs as an argument to one of the $+$, $\conc$, and $^*$ constructors. For example, $\possiblyMF{\phi^*}{I}{\psi}$ abbreviates  $\possiblyMF{(\phi?\conc\wild)^*}{I}{\psi}$.
+
+% Interval skewed formulas
+For an MDL formula~$\phi$, let $\subf{\phi}$ denote the set of its
+subformulas defined as usual. Note that $\phi \in
+\subf{\phi}$.  We extend this set to the set of
+\emph{interval-skewed subformulas}
+$\intsk{\phi} =  \subf{\phi} \cup
+\{\possiblyMP{\psi}{J}{r}
+\mid
+\possiblyMP{\psi}{I}{r}
+\in \subf{\phi},\, J \in I^-\} \cup \{\possiblyMF{r}{J}{\psi} \mid
+\possiblyMF{r}{I}{\psi} \in \subf{\phi},\, J \in I^-
+\}\text{,}$
+which contains all temporal formulas with the same structure as
+existing temporal subformulas of $\phi$, except with intervals shifted by constants.
+
 
 (Specfication and examples go here)
 
