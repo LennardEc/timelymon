@@ -106,15 +106,13 @@ v,\,i \models \phi_1 \vee \phi_2 & \text{ iff }  v,\,i \models
 v,\,i \models \exists x.\;\phi & \text{ iff } v_{[x \mapsto d]},\,i \models \phi \text{ for some } d \in \mathcal{D}_x
 &
 \Rexp{v}(r \conc s)  &  = \Rexp{v}(r) \circ \Rexp{v}(s)\\
-v,\,i \models \possiblyMP{\phi}{I}{r} &  \text{ iff } v,\,j\models
-\phi \text{ for some } j\leq i&
+v,\,i \models \possiblyMP{\phi}{I}{r} &  \text{ iff } \text{ there exists some } j\leq i&
 \Rexp{v}(r^*)  &  = \Rexp{v}(r)^*
 \\[-1\jot]&\kern-2.5em
 \text{ with } \tau_i-\tau_j \in I
     \text{ and } (j,\,i)\in\Rexp{v}(r)
 \\
-\future{v,\,i \models \possiblyMF{r}{I}{\phi}} &\future{\text{ iff } v,\,j\models
-    \phi \text{ for some } j\geq i\phantom{\hspace*{0.727em}}}\\[-1\jot]
+\future{v,\,i \models \possiblyMF{r}{I}{\phi}} &\future{\text{ iff } \text{ there exists some } j\geq i\phantom{\hspace*{0.727em}}}\\[-1\jot]
 \future{\phantom{v,\,i \models \possiblyMF{r}{I}{\phi}}}&\kern-2.5em
 \future{\text{ with } \tau_j-\tau_i \in I
 \text{ and } (i,\,j)\in\Rexp{v}(r)}
