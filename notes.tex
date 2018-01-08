@@ -70,11 +70,11 @@ the interval $\{x - n \mid x \in I\} \cap \mathbb{N}$ and $I^-$
 to be the set of intervals $\{I - n \mid n \in \mathbb{N}\}$, which is
 always finite. We omit the subscript $I$ when $I=[0,\infty)$.
 
-Aside from Boolean operators, MDL's syntax contains the metric past diamond operator $\possiblyMP{\phi}{I}{r}$ which
-expresses that formula $\phi$ is true at some past time-point 
-with a time difference bounded by the interval $I$ and that the
+Aside from Boolean operators, MDL's syntax contains the metric past regular expression operator $\possiblyMP{\phi}{I}{r}$ which
+expresses that there exists some past time-point 
+with a time difference bounded by the interval $I$ such that the
 regular expression $r$ matches the portion of the event stream from
-that time-point up to the current point. \future{\text{The future diamond
+that time-point up to the current point. \future{\text{The future regular expression
 operator  $\possiblyMF{r}{I}{\phi}$ expresses the symmetric property about
 a future time-point.}}
 
@@ -89,7 +89,7 @@ operators.
 Formally, the semantics of formulas and regular expressions is defined
 by mutual recursion.
 In the following, we fix an event stream $\rho = 
-\langle(\tau_i,\,\pi_i)\rangle_{i\in \natT}$
+\langle(\tau_i,\,\pi_i)\rangle_{i\in \natT}$.
 %
 A formula is interpreted at a position~$i \in
 \natT$ and for an assignment $v$ for its free variables, called \emph{valuation}. The semantics of a regular expression $r$ with respect to valuation $v$ is given by a relation $\Rexp{v}(r)\subseteq \natT\times\natT$ 
@@ -126,13 +126,15 @@ v,\,i \models \possiblyMP{\phi}{I}{r} &  \text{ iff } \text{ there exists some }
 Here, $\circ$ denotes relation composition (i.e., $(i,\,j) \in R\circ S \text{ iff } \exists k.\;(i,\,k) \in R \land (k,\,j) \in S$) and $\_^*$ denotes the reflexive transitive closure when applied to a relation (i.e., $(i,\,j) \in R^* \text{ iff } i=j \lor\allowbreak \exists k_1\ldots k_n.\;i=k_1 \land j = k_n \land (k_l,\,k_{l+1}) \in R \text{ for all } l \in \{i,\, \ldots,\, j - 1\}$).
 
 We employ the usual syntactic sugar for additional Boolean constants and
-operators: $\TT = p \lor \neg p$, $\FF = \neg \TT$, and $\phi \land
-\psi = \neg (\neg \phi \lor \neg \psi)$. Universal quantification is  The ability to arbitrarily
-nest the negation operator allows us to define the metric past\future{\text{ and
-future}} box operator\future{s}
-$\necessarilyMP{\phi}{I}{r}$\future{\text{ and $\necessarilyMF{r}{I}{\phi}$}} as
-$\neg(\possiblyMP{\neg\phi}{I}{r})$\future{\text{ and
-$\neg(\possiblyMF{r}{I}{\neg\phi})$, respectively}}.
+operators and universal quantification: $\TT = p \lor \neg p$, $\FF = \neg \TT$, $\phi \land
+\psi = \neg (\neg \phi \lor \neg \psi)$, and $\forall x.\;\phi = \neg\exists x.\;\neg\phi$.
+%
+%The ability to arbitrarily
+%nest the negation operator allows us to define the metric past\future{\text{ and
+%future}} box operator\future{s}
+%$\necessarilyMP{\phi}{I}{r}$\future{\text{ and $\necessarilyMF{r}{I}{\phi}$}} as
+%$\neg(\possiblyMP{\neg\phi}{I}{r})$\future{\text{ and
+%$\neg(\possiblyMF{r}{I}{\neg\phi})$, respectively}}.
 %
 We use the abbreviation\future{s} $\possiblyMP{\psi}{I}{\phi}$\future{\text{ and
 $\possiblyMF{\phi}{I}{\psi}$}} for $\possiblyMP{\psi}{I}{\wild\conc\phi?}$\future{\text{ and $\possiblyMF{\phi?\conc\wild}{I}{\psi}$}}. We perform the same implicit \emph{cast} of a formula $\phi$ to the regular expression $\wild \cdot \phi?$ in the context of a past regular expression (or $\phi?\conc\wild$ in the context of a future regular expression) for any formula that occurs as an argument to one of the $+$, $\conc$, and $^*$ constructors. For example, $\possiblyMP{\psi}{I}{\phi^*}$ abbreviates  $\possiblyMP{\psi}{I}{(\phi?\conc\wild)^*}$.
