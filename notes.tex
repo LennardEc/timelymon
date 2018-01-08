@@ -141,8 +141,15 @@ $\possiblyMF{\phi}{I}{\psi}$}} for $\possiblyMP{\psi}{I}{\wild\conc\phi?}$\futur
 
 \section{Algorithm}
 
+A \emph{monitor} inputs an MFODL formula $\phi$ and a stream of data (incrementally, event-by-event) and outputs a stream of sets of assignments $v$ that satisfy the formula at the corresponding point. Since monitors are typically used to identify violations, it is custom to negate the formula and drop the topmost existential quantification from the results. For the introductory example, this yields $\textsf{close}(\textit{file}) \land \neg\possiblyP{}{\textsf{open}(\textit{file})\cdot\TT^*}$. A monitor for this formula should incrementally output the verdict stream prefix $\{\}, \{\},\allowbreak \{\textit{file}\mapsto\texttt{readme.txt}\},\{\}$
+after reading the event stream prefix $(0,\,\textsf{open}(\texttt{readme.txt})),\,\allowbreak
+(1,\,\textsf{open}(\texttt{evil.txt})),\,\allowbreak
+(2,\,\textsf{close}(\texttt{readme.txt})),\,\allowbreak
+(3,\,\textsf{close}(\texttt{destroy.exe}))$.
+
+To produce these verdicts our algorithm monitors all subformulas of the toplevel formula simultaneously.
 % Interval skewed formulas
-For an MFODL formula~$\phi$, let $\subf{\phi}$ denote the set of its
+For a formula~$\phi$, let $\subf{\phi}$ denote the set of its
 subformulas defined as follows:
 %
 \begin{align*}%
@@ -171,8 +178,10 @@ $\intsk{\phi} =  \subf{\phi} \cup
 \in \subf{\phi},\, J \in I^-\} \future{\cup \{\possiblyMF{r}{J}{\psi} \mid
     \possiblyMF{r}{I}{\psi} \in \subf{\phi},\, J \in I^-
     \}}\text{,}$
-which contains all temporal formulas with the same structure as
-existing temporal subformulas of $\phi$, except with the toplevel operator being interval shifted by constants.
+which contains all formulas with the same structure as
+existing subformulas of $\phi$, except with the toplevel operator being interval shifted by arbitrary numeric constants.
+
+The dynamic programing monitor simultaneously computes the results for 
 
 (overview of the algorithm along with a simple step-by-step example)
 
