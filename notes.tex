@@ -70,7 +70,7 @@ the interval $\{x - n \mid x \in I\} \cap \mathbb{N}$ and $I^-$
 to be the set of intervals $\{I - n \mid n \in \mathbb{N}\}$, which is
 always finite. We omit the subscript $I$ when $I=[0,\infty)$.
 
-Aside from Boolean operators, MDL's syntax contains the metric past regular expression operator $\possiblyMP{\phi}{I}{r}$ which
+Aside from Boolean operators, MFODL's syntax contains the metric past regular expression operator $\possiblyMP{\phi}{I}{r}$ which
 expresses that there exists some past time-point 
 with a time difference bounded by the interval $I$ such that the
 regular expression $r$ matches the portion of the event stream from
@@ -78,7 +78,7 @@ that time-point up to the current point. \future{\text{The future regular expres
 operator  $\possiblyMF{r}{I}{\phi}$ expresses the symmetric property about
 a future time-point.}}
 
-Regular expressions in MDL match portions of the
+Regular expressions in MFODL match portions of the
 event stream, i.e., words over $2^{\Sigma}$. The expression $\wild$
 matches any character and $\phi?$ matches the empty word starting
 at time-point $i$
@@ -142,8 +142,26 @@ $\possiblyMF{\phi}{I}{\psi}$}} for $\possiblyMP{\psi}{I}{\wild\conc\phi?}$\futur
 \section{Algorithm}
 
 % Interval skewed formulas
-For an MDL formula~$\phi$, let $\subf{\phi}$ denote the set of its
-subformulas defined as usual. Note that $\phi \in
+For an MFODL formula~$\phi$, let $\subf{\phi}$ denote the set of its
+subformulas defined as follows:
+%
+\begin{align*}%
+\subf{p(t_1,\ldots,t_n)} & = \{p(t_1,\ldots,t_n)\}&
+\partial(\wild) & = \{\TT?\}\\
+\subf{\neg \phi} & =  \{\neg \phi\} \cup \subf{\phi}&
+\partial(\phi?)  &  = \{\}\\
+\subf{\phi_1 \vee \phi_2} & =  \{\phi_1 \vee \phi_2\} \cup \subf{\phi_1} \cup \subf{\phi_2}&
+\partial(r + s)  &  = \partial(r) \cup \partial(s)\\
+\subf{\exists x.\;\phi} & =  \{\exists x.\;\phi\} \cup \subf{\phi}
+&
+\partial\;(r \conc s)  &  = \{t\conc s \mid t \in \partial(r)\} \cup \partial(s)\\
+\subf{\possiblyMP{\phi}{I}{r}} & =
+\{\possiblyMP{\phi}{I}{r}\} \cup
+\bigcup_{s \in \partial(r)}\subf{\possiblyMP{\phi}{I}{s}}&
+\partial(r^*)  &  = \{t\conc r^* \mid t \in \partial(r)\}
+\end{align*}
+%
+Note that $\phi \in
 \subf{\phi}$.  We extend this set to the set of
 \emph{interval-skewed subformulas}
 $\intsk{\phi} =  \subf{\phi} \cup
