@@ -181,7 +181,8 @@ $\intsk{\phi} =  \subf{\phi} \cup
 which contains all formulas with the same structure as
 existing subformulas of $\phi$, except for the interval of the toplevel operator being shifted by arbitrary numeric constants.
 
-$\textsf{close}(\textit{file}) \land \neg\possiblyP{}{\wild\conc\textsf{open}(\textit{file})?\conc(\wild\conc\TT?)^*}$
+For our example formula
+$\phi = \textsf{close}(\textit{file}) \land \neg\possiblyP{}{\wild\conc\textsf{open}(\textit{file})?\conc(\wild\conc\TT?)^*}$, the set $\subf{\phi}$ contains the following seven formulas. Note that we have $\intsk{\phi}=\subf{\phi}$ because all intervals in $\phi$ are (implicitly) $[0,\infty)$ and $[0,\infty)^-=\{[0,\infty)\}$.
 
 \begin{enumerate}
 \item $\textsf{close}(\textit{file})$
