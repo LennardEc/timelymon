@@ -143,33 +143,33 @@ $\possiblyMF{\phi}{I}{\psi}$}} for $\possiblyMP{\psi}{I}{\wild\conc\phi?}$\futur
 
 A \emph{monitor} inputs an MFODL formula $\phi$ and a stream of data (incrementally, event-by-event) and outputs a stream of sets of assignments $v$ that satisfy the formula at the corresponding point. Since monitors are typically used to identify violations, it is custom to negate the formula and drop the topmost existential quantification from the results. For the introductory example, this yields $\textsf{close}(\textit{file}) \land \neg\possiblyP{}{\textsf{open}(\textit{file})\cdot\TT^*}$. A monitor for this formula should incrementally output the verdict stream prefix $\{\}, \{\},\allowbreak \{\textit{file}\mapsto\texttt{readme.txt}\},\{\}$
 after reading the event stream prefix $(0,\,\textsf{open}(\texttt{readme.txt})),\,\allowbreak
-(1,\,\textsf{open}(\texttt{evil.txt})),\,\allowbreak
+(1,\,\textsf{open}(\texttt{good.txt}),\,\textsf{open}(\texttt{evil.txt})),\,\allowbreak
 (2,\,\textsf{close}(\texttt{readme.txt})),\,\allowbreak
-(3,\,\textsf{close}(\texttt{destroy.exe}))$.
+(3,\,\textsf{close}(\texttt{ok.txt}))$.
 
 To produce these verdicts our algorithm monitors all subformulas of the toplevel formula simultaneously.
 % Interval skewed formulas
 For a formula~$\phi$, let $\subf{\phi}$ denote the set of its
-subformulas defined as follows:
+subformulas defined as follows~\footnote{This is not the implementation of $\subf{-}$. Some care is required to ensure that the recurrence terminates.}:
 %
 \begin{align*}%
 \subf{p(t_1,\ldots,t_n)} & = \{p(t_1,\ldots,t_n)\}&
-\partial(\wild) & = \{\TT?\}\\
+\Delta(\wild) & = \{\TT?\}\\
 \subf{\neg \phi} & =  \{\neg \phi\} \cup \subf{\phi}&
-\partial(\phi?)  &  = \{\}\\
+\Delta(\phi?)  &  = \{\}\\
 \subf{\phi_1 \vee \phi_2} & =  \{\phi_1 \vee \phi_2\} \cup \subf{\phi_1} \cup \subf{\phi_2}&
-\partial(r + s)  &  = \partial(r) \cup \partial(s)\\
+\Delta(r + s)  &  = \Delta(r) \cup \Delta(s)\\
 \subf{\exists x.\;\phi} & =  \{\exists x.\;\phi\} \cup \subf{\phi}
 &
-\partial\;(r \conc s)  &  = \{t\conc s \mid t \in \partial(r)\} \cup \partial(s)\\
+\Delta\;(r \conc s)  &  = \{r\conc t \mid t \in \Delta(s)\} \cup \Delta(r)\\
 \subf{\possiblyMP{\phi}{I}{r}} & =
 \{\possiblyMP{\phi}{I}{r}\} \cup
-\bigcup_{s \in \partial(r)}\subf{\possiblyMP{\phi}{I}{s}}&
-\partial(r^*)  &  = \{t\conc r^* \mid t \in \partial(r)\}
+\bigcup_{s \in \Delta(r)}\subf{\possiblyMP{\phi}{I}{s}}&
+\Delta(r^*)  &  = \{ r^*\conc t \mid t \in \Delta(r)\}
 \end{align*}
 %
 Note that $\phi \in
-\subf{\phi}$.  We extend this set to the set of
+\subf{\phi}$. We extend this set to the set of
 \emph{interval-skewed subformulas}
 $\intsk{\phi} =  \subf{\phi} \cup
 \{\possiblyMP{\psi}{J}{r}
@@ -179,7 +179,19 @@ $\intsk{\phi} =  \subf{\phi} \cup
     \possiblyMF{r}{I}{\psi} \in \subf{\phi},\, J \in I^-
     \}}\text{,}$
 which contains all formulas with the same structure as
-existing subformulas of $\phi$, except with the toplevel operator being interval shifted by arbitrary numeric constants.
+existing subformulas of $\phi$, except for the interval of the toplevel operator being shifted by arbitrary numeric constants.
+
+$\textsf{close}(\textit{file}) \land \neg\possiblyP{}{\wild\conc\textsf{open}(\textit{file})?\conc(\wild\conc\TT?)^*}$
+
+\begin{enumerate}
+\item $\textsf{close}(\textit{file})$
+\item $\textsf{open}(\textit{file})$
+\item $ \possiblyP{}{\wild\conc\textsf{open}(\textit{file})?\conc(\wild\conc\TT?)^*}$
+\item $ \possiblyP{}{\wild\conc\textsf{open}(\textit{file})?\conc(\wild\conc\TT?)^*\conc\TT?}$
+\item $ \possiblyP{}{\TT?}$
+\item $ \neg\possiblyP{}{\wild\conc\textsf{open}(\textit{file})?\conc(\wild\conc\TT?)^*}$
+\item $\textsf{close}(\textit{file}) \land \neg\possiblyP{}{\wild\conc\textsf{open}(\textit{file})?\conc(\wild\conc\TT?)^*}$
+\end{enumerate}
 
 The dynamic programing monitor simultaneously computes the results for 
 
