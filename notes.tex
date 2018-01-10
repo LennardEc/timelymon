@@ -53,7 +53,7 @@ When a file is being closed, it must have been opened within the last hour and n
 Metric First-Order Dynamic Logic \future{\text{with future operators highlighted in gray }}has the following minimal syntax.
 %
 \begin{align*}
-    \phi = \mathsf{p}(t_1,\ldots,t_n) \mid \neg \phi \mid \phi \lor \phi \mid \exists x.\;\phi  
+    \phi = \mathsf{p}(t_1,\ldots,t_n) \mid \neg \phi \mid \phi \land \phi \mid \exists x.\;\phi  
     \mid \possiblyMP{\phi}{I}{r}
     \future{{}\mid
     \possiblyMF{r}{I}{\phi}}\quad\quad
@@ -100,7 +100,7 @@ v,\,i \models p(t_1,\ldots,t_n) & \text{ iff }  p(v(t_1),\ldots,v(t_n)) \in \pi_
 \Rexp{v}(\wild) & = \{(i,\, i+1) \mid i\in \natT\}\\
 v,\,i \models \neg \phi & \text{ iff }  v,\,i \not\models \phi&
 \Rexp{v}(\phi?)  &  = \{(i,\, i) \mid v,\,i \models \phi\}\\
-v,\,i \models \phi_1 \vee \phi_2 & \text{ iff }  v,\,i \models
+v,\,i \models \phi_1 \wedge \phi_2 & \text{ iff }  v,\,i \models
 \phi_1 \text{ or } v,\,i \models \phi_2&
 \Rexp{v}(r + s)  &  = \Rexp{v}(r) \cup \Rexp{v}(s)\\
 v,\,i \models \exists x.\;\phi & \text{ iff } v_{[x \mapsto d]},\,i \models \phi \text{ for some } d \in \mathcal{D}_x
@@ -123,11 +123,12 @@ v,\,i \models \possiblyMP{\phi}{I}{r} &  \text{ iff } \text{ there exists some }
 \end{minipage}}
 
 \noindent
-Here, $\circ$ denotes relation composition (i.e., $(i,\,j) \in R\circ S \text{ iff } \exists k.\;(i,\,k) \in R \land (k,\,j) \in S$) and $\_^*$ denotes the reflexive transitive closure when applied to a relation (i.e., $(i,\,j) \in R^* \text{ iff } i=j \lor\allowbreak \exists k_1\ldots k_n.\;i=k_1 \land j = k_n \land (k_l,\,k_{l+1}) \in R \text{ for all } l \in \{i,\, \ldots,\, j - 1\}$).
+Here, $\circ$ denotes relation composition (i.e., $(i,\,j) \in R\circ S \text{ iff } \exists k.\;(i,\,k) \in R \land (k,\,j) \in S$) and $\_^*$ denotes the reflexive transitive closure when applied to a relation (i.e., $(i,\,j) \in R^* \text{ iff } i=j \lor\allowbreak \exists k_1\ldots k_n.\;i=k_1 \land j = k_n \land (k_l,\,k_{l+1}) \in R \text{ for all } l \in \{i,\, \ldots,\, j - 1\}$). The domain $\mathcal{D}_x$ of the variable $x$
+can for example be strings or integers. For simplicity we assume an infinite domain.
 
 We employ the usual syntactic sugar for additional Boolean constants and
-operators and universal quantification: $\TT = p \lor \neg p$, $\FF = \neg \TT$, $\phi \land
-\psi = \neg (\neg \phi \lor \neg \psi)$, and $\forall x.\;\phi = \neg\exists x.\;\neg\phi$.
+operators and universal quantification: $\FF = p() \land \neg p()$, $\TT = \neg \FF$, $\phi \lor
+\psi = \neg (\neg \phi \land \neg \psi)$, and $\forall x.\;\phi = \neg\exists x.\;\neg\phi$.
 %
 %The ability to arbitrarily
 %nest the negation operator allows us to define the metric past\future{\text{ and
@@ -157,7 +158,7 @@ subformulas defined as follows~\footnote{This is not the implementation of $\sub
 \Delta(\wild) & = \{\TT?\}\\
 \subf{\neg \phi} & =  \{\neg \phi\} \cup \subf{\phi}&
 \Delta(\phi?)  &  = \{\}\\
-\subf{\phi_1 \vee \phi_2} & =  \{\phi_1 \vee \phi_2\} \cup \subf{\phi_1} \cup \subf{\phi_2}&
+\subf{\phi_1 \wedge \phi_2} & =  \{\phi_1 \wedge \phi_2\} \cup \subf{\phi_1} \cup \subf{\phi_2}&
 \Delta(r + s)  &  = \Delta(r) \cup \Delta(s)\\
 \subf{\exists x.\;\phi} & =  \{\exists x.\;\phi\} \cup \subf{\phi}
 &
@@ -194,9 +195,75 @@ $\phi = \textsf{close}(\textit{file}) \land \neg\possiblyP{}{\wild\conc\textsf{o
 \item $\textsf{close}(\textit{file}) \land \neg\possiblyP{}{\wild\conc\textsf{open}(\textit{file})?\conc(\wild\conc\TT?)^*}$
 \end{enumerate}
 
-The dynamic programing monitor simultaneously computes the results for 
+The algorithm computes for each formula a set of assignments that satisfy it at the current event. It outputs those sets for the toplevel formula 7. At the very beginning all sets are empty. For atomic propositions the sets come directly from the event stream. For Boolean operators the sets are computed from the sets of their components. For the regular expression operator the sets are computed from the sets for its subformulas at the current and previous state (one previous state is enough).
 
-(overview of the algorithm along with a simple step-by-step example)
+In general, we \emph{represent} a set of assignments for a formula $\phi(x_1,\,\ldots,\,x_n)$ with free variables $x_1,\,\ldots,\,x_n$ by $n + 2$ components:
+\begin{itemize}
+\item $n$ active domains (i.e., finite sets of values seen so var) $A_1 \subset \mathcal{D}_{x_1},\,\ldots,\,A_n \subset \mathcal{D}_{x_n}$,
+\item a total function $f : A_1 \times\cdots\times A_n \to \mathit{bool}$ denoting the tuples in $A_1 \times\cdots\times A_n$ that correspond to satisfying assignments, and
+\item a Boolean $b$ that denotes whether tuples outside of $A_1 \times\cdots\times A_n$
+\end{itemize}
+%
+Let $\overline{x}$, $\overline{A}$, $\overline{A'}$, $\overline{y}$, $\overline{B}$, $\overline{z}$, and $\overline{C}$ abbreviate $x_1,\,\ldots,\,x_n$, $A_1,\,\ldots,\,A_n$, $A'_1,\,\ldots,\,A'_n$, $y_1,\,\ldots,\,y_m$, $B_1,\,\ldots,\,B_m$, $z_1,\,\ldots,\,z_l$, and $C_1,\,\ldots,\,C_l$ respectively.
+Given two satisfying representations $(\overline{A},\,\overline{B},\,f,b)$ and $(\overline{A'},\,\overline{C},\,g,\,c)$ for the formulas $\phi(\overline{x},\,\overline{y})$ and $\psi(\overline{x},\,\allowbreak \overline{z})$ that share the variables $\overline{x}$, the formula $\neg \phi(\overline{x},\,\overline{y})$ is satisfied by the representation $(\overline{A},\,\overline{B},\,(c_1\ldots c_{m+l})\mapsto \neg f(c_1\ldots c_{m+l}),\neg b)$ and the formula $\phi(\overline{x},\,\overline{y}) \land \psi(\overline{x},\,\overline{z})$is satisfied by the representation 
+$(A_1 \cup A'_1,\,\ldots,\,A_n \cup A'_n,\,\overline{B},\,\overline{C},\,f\bowtie g, b \land c)$, where $f \bowtie g$ is defined as follows:
+%
+\begin{quote}
+$
+(\overline{x},\,\overline{y},\,\,\overline{z}) \mapsto\\~\qquad \begin{cases}
+f(\overline{x},\,\overline{y}) \land g(\overline{x},\,\overline{z})&\text{if } (\overline{x},\,\overline{y}) \in A_1 \times \cdots \times A_n \times B_1 \times \cdots \times B_m
+\\&\text{and } (\overline{x},\,\overline{z}) \in A'_1 \times \cdots \times A'_n \times C_1 \times \cdots \times C_l\\[1\jot]
+b \land g(\overline{x},\,\overline{z})&\text{if } (\overline{x},\,\overline{y}) \notin A_1 \times \cdots \times A_n \times B_1 \times \cdots \times B_m
+\\&\text{and } (\overline{x},\,\overline{z}) \in A'_1 \times \cdots \times A'_n \times C_1 \times \cdots \times C_l\\[1\jot]
+f(\overline{x},\,\overline{y}) \land c&\text{if } (\overline{x},\,\overline{y}) \in A_1 \times \cdots \times A_n \times B_1 \times \cdots \times B_m
+\\&\text{and } (\overline{x},\,\overline{z}) \notin A'_1 \times \cdots \times A'_n \times C_1 \times \cdots \times C_l\\[1\jot]
+b \land c&\text{otherwise.}
+\end{cases}$
+\end{quote}
+
+Quantification and the temporal operators can be handled similarly.
+%
+A key task in the master thesis will be to develop data structures that will allow to store and perform the required operations on the representations efficiently.
+
+The following table shows the computed representations for our running example evaluated on the prefix $(0,\,\textsf{open}(\texttt{readme.txt})),\,\allowbreak
+(1,\,\textsf{open}(\texttt{good.txt}),\,\textsf{open}(\texttt{evil.txt})),\,\allowbreak
+(2,\,\textsf{close}(\texttt{readme.txt})),\,\allowbreak
+(3,\,\textsf{close}(\texttt{ok.txt}))$. The function $\Omega$ defines the single function with an empty domain. The active domain is not shown explicitly, but implicitly as the domain of the function $f$.
+
+\begin{center}
+\begin{tabular}{@{}p{1.58cm}|p{2.5cm}p{2.5cm}p{2.5cm}p{2.5cm}@{}}
+\hfill event {\nobreak subformula}&$0$&
+$1$&
+$2$&
+$3$\\\hline
+$1(\textit{file})$\hfill$f={}$&$\Omega$&$\Omega$&$\texttt{readme.txt}\mapsto \top$&
+$\texttt{readme.txt}\mapsto \bot$
+$\texttt{ok.txt} \mapsto \top$\\
+\hfill$b={}$&$\bot $&$\bot$&$\bot$&$\bot$\\[1\jot]
+$2(\textit{file})$\hfill$f={}$&
+$\texttt{readme.txt}\mapsto \top$&
+$\texttt{readme.txt}\mapsto \bot$
+$\texttt{good.txt}\mapsto \top$
+$\texttt{evil.txt}\mapsto \top$&
+$\texttt{readme.txt}\mapsto \bot$
+$\texttt{good.txt}\mapsto \bot$
+$\texttt{evil.txt}\mapsto \bot$&
+$\texttt{readme.txt}\mapsto \bot$
+$\texttt{good.txt}\mapsto \bot$
+$\texttt{evil.txt}\mapsto \bot$\\
+\hfill$b={}$&$\bot $&$\bot$&$\bot$&$\bot$\\[1\jot]
+$3(\textit{file})$ \hfill $f = {}$&&&&\\
+\hfill $b = {}$&&&&\\[1\jot]
+$4(\textit{file})$ \hfill $f = {}$&&&&\\
+\hfill $b = {}$&&&&\\[1\jot]
+$5$ \hfill $f = {}$&&&&\\
+\hfill $b = {}$&&&&\\[1\jot]
+$6(\textit{file})$ \hfill $f = {}$&&&&\\
+\hfill $b = {}$&&&&\\[1\jot]
+$7(\textit{file})$ \hfill $f = {}$&&&&\\
+\hfill $b = {}$&&&&
+\end{tabular}
+\end{center}
 
 
 \end{document}
