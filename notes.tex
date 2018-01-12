@@ -202,35 +202,37 @@ $\phi = \textsf{close}(\textit{file}) \land \neg\possiblyP{}{\textsf{open}(\text
 \item[$\phi_7$] $\textsf{close}(\textit{file}) \land \neg\possiblyP{}{\textsf{open}(\textit{file})?\conc(\wild\conc\TT?)^*}$
 \end{enumerate}
 
-The monitoring algorithm computes for each formula $\phi$ a set of assignments $\mathcal{A}^i_\phi$ that satisfy $\phi$ at the current event $i$. It outputs these sets for the toplevel formula 7. At the very beginning all sets are empty. For atomic propositions the sets come directly from the event stream. For Boolean operators the sets are computed from the sets of their components. For the regular expression operator the sets are computed from the sets for its subformulas at the current and previous state (one previous state is enough).
+The monitoring algorithm computes for each formula $\phi$ a set of assignments $\mathcal{A}^i_\phi$ that satisfy $\phi$ at the current event $i$. It outputs these sets for the toplevel formula 7. At the very beginning all sets are empty. For atomic propositions the sets come directly from the event stream and are finite. For Boolean operators and quantified formulas the sets are computed from the sets of their components (and become potentially). For the regular expression operator the sets are computed from the sets for its subformulas at the current and previous state (one previous state is enough).
 
-In general, we \emph{represent} a set of assignments for a formula $\phi(x_1,\,\ldots,\,x_n)$ with free variables $x_1,\,\ldots,\,x_n$ by $n + 2$ components:
-\begin{itemize}
-\item $n$ active domains (i.e., finite sets of values seen so var) $A_1 \subset \mathcal{D}_{x_1},\,\ldots,\,A_n \subset \mathcal{D}_{x_n}$,
-\item a total function $f : A_1 \times\cdots\times A_n \to \mathit{bool}$ denoting the tuples in $A_1 \times\cdots\times A_n$ that correspond to satisfying assignments, and
-\item a Boolean $b$ that denotes whether tuples outside of $A_1 \times\cdots\times A_n$
-\end{itemize}
+The (potentially infinite) sets of assignments need to be represented finitely. This is possible by using deterministic finite automata or, in some cases, the more efficient co-finite sets. The representation must allow for efficient complement ($\neg$), join $\bowtie^\land$, union join $\bowtie^\lor$, and projection ($\Pi$, for quantification) operations. 
 %
-A special case is when $n = 0$, i.e., the formula has no free variables. Then we just store a Boolean ($\top/\bot$) to represent whether the formula is satisfied (by the empty assignment).
-
-Let $\overline{x}$, $\overline{A}$, $\overline{A'}$, $\overline{y}$, $\overline{B}$, $\overline{z}$, and $\overline{C}$ abbreviate $x_1,\,\ldots,\,x_n$, $A_1,\,\ldots,\,A_n$, $A'_1,\,\ldots,\,A'_n$, $y_1,\,\ldots,\,y_m$, $B_1,\,\ldots,\,B_m$, $z_1,\,\ldots,\,z_l$, and $C_1,\,\ldots,\,C_l$ respectively.
-Given two satisfying representations $\mathcal{A}^i_\phi = (\overline{A},\,\overline{B},\,f,b)$ and $\mathcal{A}^i_\psi = (\overline{A'},\,\overline{C},\,g,\,c)$ for the formulas $\phi(\overline{x},\,\overline{y})$ and $\psi(\overline{x},\,\allowbreak \overline{z})$ that share the variables $\overline{x}$, the formula $\neg \phi(\overline{x},\,\overline{y})$ is satisfied by the representation $\mathcal{A}^i_{\neg\phi} := (\overline{A},\,\overline{B},\,(c_1\ldots c_{m+l})\mapsto \neg f(c_1\ldots c_{m+l}),\neg b)$ and the formula $\phi(\overline{x},\,\overline{y}) \land \psi(\overline{x},\,\overline{z})$ is satisfied by the representation 
-$\mathcal{A}^i_{\phi\land \psi} := (A_1 \cup A'_1,\,\ldots,\,A_n \cup A'_n,\,\overline{B},\,\overline{C},\,f\bowtie^\land g, b \land c)$, where $f \bowtie^\otimes g$ is defined as follows for a binary Boolean operator $\otimes$:
+%In general, we \emph{represent} a set of assignments for a formula $\phi(x_1,\,\ldots,\,x_n)$ with free variables $x_1,\,\ldots,\,x_n$ by $n + 2$ components:
+%\begin{itemize}
+%\item $n$ active domains (i.e., finite sets of values seen so var) $A_1 \subset \mathcal{D}_{x_1},\,\ldots,\,A_n \subset \mathcal{D}_{x_n}$,
+%\item a total function $f : A_1 \times\cdots\times A_n \to \mathit{bool}$ denoting the tuples in $A_1 \times\cdots\times A_n$ that correspond to satisfying assignments, and
+%\item a Boolean $b$ that denotes whether tuples outside of $A_1 \times\cdots\times A_n$
+%\end{itemize}
+%%
+%A special case is when $n = 0$, i.e., the formula has no free variables. Then we just store a Boolean ($\top/\bot$) to represent whether the formula is satisfied (by the empty assignment).
 %
-\begin{quote}
-$
-(\overline{x},\,\overline{y},\,\,\overline{z}) \mapsto\\~\qquad \begin{cases}
-f(\overline{x},\,\overline{y}) \otimes g(\overline{x},\,\overline{z})&\text{if } (\overline{x},\,\overline{y}) \in A_1 \times \cdots \times A_n \times B_1 \times \cdots \times B_m
-\\&\text{and } (\overline{x},\,\overline{z}) \in A'_1 \times \cdots \times A'_n \times C_1 \times \cdots \times C_l\\[1\jot]
-b \otimes g(\overline{x},\,\overline{z})&\text{if } (\overline{x},\,\overline{y}) \notin A_1 \times \cdots \times A_n \times B_1 \times \cdots \times B_m
-\\&\text{and } (\overline{x},\,\overline{z}) \in A'_1 \times \cdots \times A'_n \times C_1 \times \cdots \times C_l\\[1\jot]
-f(\overline{x},\,\overline{y}) \otimes c&\text{if } (\overline{x},\,\overline{y}) \in A_1 \times \cdots \times A_n \times B_1 \times \cdots \times B_m
-\\&\text{and } (\overline{x},\,\overline{z}) \notin A'_1 \times \cdots \times A'_n \times C_1 \times \cdots \times C_l\\[1\jot]
-b \otimes c&\text{otherwise.}
-\end{cases}$
-\end{quote}
-
-Quantification can be handled similarly.
+%Let $\overline{x}$, $\overline{A}$, $\overline{A'}$, $\overline{y}$, $\overline{B}$, $\overline{z}$, and $\overline{C}$ abbreviate $x_1,\,\ldots,\,x_n$, $A_1,\,\ldots,\,A_n$, $A'_1,\,\ldots,\,A'_n$, $y_1,\,\ldots,\,y_m$, $B_1,\,\ldots,\,B_m$, $z_1,\,\ldots,\,z_l$, and $C_1,\,\ldots,\,C_l$ respectively.
+%Given two satisfying representations $\mathcal{A}^i_\phi = (\overline{A},\,\overline{B},\,f,b)$ and $\mathcal{A}^i_\psi = (\overline{A'},\,\overline{C},\,g,\,c)$ for the formulas $\phi(\overline{x},\,\overline{y})$ and $\psi(\overline{x},\,\allowbreak \overline{z})$ that share the variables $\overline{x}$, the formula $\neg \phi(\overline{x},\,\overline{y})$ is satisfied by the representation $\mathcal{A}^i_{\neg\phi} := (\overline{A},\,\overline{B},\,(c_1\ldots c_{m+l})\mapsto \neg f(c_1\ldots c_{m+l}),\neg b)$ and the formula $\phi(\overline{x},\,\overline{y}) \land \psi(\overline{x},\,\overline{z})$ is satisfied by the representation 
+%$\mathcal{A}^i_{\phi\land \psi} := (A_1 \cup A'_1,\,\ldots,\,A_n \cup A'_n,\,\overline{B},\,\overline{C},\,f\bowtie^\land g, b \land c)$, where $f \bowtie^\otimes g$ is defined as follows for a binary Boolean operator $\otimes$:
+%%
+%\begin{quote}
+%$
+%(\overline{x},\,\overline{y},\,\,\overline{z}) \mapsto\\~\qquad \begin{cases}
+%f(\overline{x},\,\overline{y}) \otimes g(\overline{x},\,\overline{z})&\text{if } (\overline{x},\,\overline{y}) \in A_1 \times \cdots \times A_n \times B_1 \times \cdots \times B_m
+%\\&\text{and } (\overline{x},\,\overline{z}) \in A'_1 \times \cdots \times A'_n \times C_1 \times \cdots \times C_l\\[1\jot]
+%b \otimes g(\overline{x},\,\overline{z})&\text{if } (\overline{x},\,\overline{y}) \notin A_1 \times \cdots \times A_n \times B_1 \times \cdots \times B_m
+%\\&\text{and } (\overline{x},\,\overline{z}) \in A'_1 \times \cdots \times A'_n \times C_1 \times \cdots \times C_l\\[1\jot]
+%f(\overline{x},\,\overline{y}) \otimes c&\text{if } (\overline{x},\,\overline{y}) \in A_1 \times \cdots \times A_n \times B_1 \times \cdots \times B_m
+%\\&\text{and } (\overline{x},\,\overline{z}) \notin A'_1 \times \cdots \times A'_n \times C_1 \times \cdots \times C_l\\[1\jot]
+%b \otimes c&\text{otherwise.}
+%\end{cases}$
+%\end{quote}
+%
+%Quantification can be handled similarly.
 A key task in the master thesis will be to develop data structures on which the required operations on the representations can be performed efficiently.
 
 The representations $\mathcal{A}^i_{\possiblyMP{}{I}{r}}$ at point $i$ for the regular expression operators $\possiblyMP{}{I}{r}$ are computed using a combination of $\bowtie$ operations:
@@ -260,7 +262,7 @@ where $\epsilon$ and $\partial$ are defined as follows.
 $1$&
 $2$&
 $3$\\\hline
-$\phi_1(\textit{file})$\hfill$f={}$&
+$\phi_1(\textit{file})$&
 $\texttt{readme.txt}\mapsto \bot$&$\texttt{readme.txt}\mapsto \bot$
 $\texttt{good.txt}\mapsto \bot$
 $\texttt{evil.txt}\mapsto \bot$&
@@ -271,8 +273,8 @@ $\texttt{readme.txt}\mapsto \bot$
 $\texttt{good.txt}\mapsto \bot$
 $\texttt{evil.txt}\mapsto \bot$
 $\texttt{ok.txt} \mapsto \top$\\
-\hfill$b={}$&$\bot $&$\bot$&$\bot$&$\bot$\\[1\jot]\hline
-$\phi_2(\textit{file})$\hfill$f={}$&
+&$\_\mapsto\bot$&$\_\mapsto\bot$&$\_\mapsto\bot$&$\_\mapsto\bot$\\[1\jot]\hline
+$\phi_2(\textit{file})$&
 $\texttt{readme.txt}\mapsto \top$&
 $\texttt{readme.txt}\mapsto \bot$
 $\texttt{good.txt}\mapsto \top$
@@ -284,8 +286,8 @@ $\texttt{readme.txt}\mapsto \bot$
 $\texttt{good.txt}\mapsto \bot$
 $\texttt{evil.txt}\mapsto \bot$
 $\texttt{ok.txt} \mapsto \bot$\\
-\hfill$b={}$&$\bot $&$\bot$&$\bot$&$\bot$\\[1\jot]\hline
-$\phi_3(\textit{file})$ \hfill $f = {}$
+&$\_\mapsto\bot $&$\_\mapsto\bot$&$\_\mapsto\bot$&$\_\mapsto\bot$\\[1\jot]\hline
+$\phi_3(\textit{file})$
 &$\texttt{readme.txt}\mapsto \top$
 &$\texttt{readme.txt}\mapsto \top$
 $\texttt{good.txt}\mapsto \top$
@@ -297,8 +299,8 @@ $\texttt{evil.txt}\mapsto \top$
 $\texttt{good.txt}\mapsto \top$
 $\texttt{evil.txt}\mapsto \top$
 $\texttt{ok.txt}\mapsto \bot$\\
-\hfill $b = {}$&$\bot$&$\bot$&$\bot$&$\bot$\\[1\jot]\hline
-$\phi_4(\textit{file})$ \hfill $f = {}$
+&$\_\mapsto\bot$&$\_\mapsto\bot$&$\_\mapsto\bot$&$\_\mapsto\bot$\\[1\jot]\hline
+$\phi_4(\textit{file})$
 &$\texttt{readme.txt}\mapsto \top$
 &$\texttt{readme.txt}\mapsto \top$
 $\texttt{good.txt}\mapsto \top$
@@ -310,9 +312,9 @@ $\texttt{evil.txt}\mapsto \top$
 $\texttt{good.txt}\mapsto \top$
 $\texttt{evil.txt}\mapsto \top$
 $\texttt{ok.txt}\mapsto \bot$\\
-\hfill $b = {}$&$\bot$&$\bot$&$\bot$&$\bot$\\[1\jot]\hline
-$\phi_5$ &$\top$&$\top$&$\top$&$\top$\\\hline
-$\phi_6(\textit{file})$ \hfill $f = {}$
+&$\_\mapsto\bot$&$\_\mapsto\bot$&$\_\mapsto\bot$&$\_\mapsto\bot$\\[1\jot]\hline
+$\phi_5$ &$\_\mapsto\top$&$\_\mapsto\top$&$\_\mapsto\top$&$\_\mapsto\top$\\\hline
+$\phi_6(\textit{file})$
 &$\texttt{readme.txt}\mapsto \bot$
 &$\texttt{readme.txt}\mapsto \bot$
 $\texttt{good.txt}\mapsto \bot$
@@ -324,8 +326,8 @@ $\texttt{evil.txt}\mapsto \bot$
 $\texttt{good.txt}\mapsto \bot$
 $\texttt{evil.txt}\mapsto \bot$
 $\texttt{ok.txt}\mapsto \top$\\
-\hfill $b = {}$&$\top$&$\top$&$\top$&$\top$\\[1\jot]\hline
-$\phi_7(\textit{file})$\hfill$f={}$&
+&$\_\mapsto\top$&$\_\mapsto\top$&$\_\mapsto\top$&$\_\mapsto\top$\\[1\jot]\hline
+$\phi_7(\textit{file})$&
 $\texttt{readme.txt}\mapsto \bot$&$\texttt{readme.txt}\mapsto \bot$
 $\texttt{good.txt}\mapsto \bot$
 $\texttt{evil.txt}\mapsto \bot$&
@@ -336,34 +338,34 @@ $\texttt{readme.txt}\mapsto \bot$
 $\texttt{good.txt}\mapsto \bot$
 $\texttt{evil.txt}\mapsto \bot$
 $\texttt{ok.txt} \mapsto \top$\\
-\hfill$b={}$&$\bot $&$\bot$&$\bot$&$\bot$
+&$\_\mapsto\bot$&$\_\mapsto\bot$&$\_\mapsto\bot$&$\_\mapsto\bot$
 \end{tabular}
 \caption{Evaluation of running example}
 \label{example}
 \end{table}
 
-Table~\ref{example} shows the computed representations for our running example evaluated on the stream prefix $(0,\,\textsf{open}(\texttt{readme.txt})),\,\allowbreak
-(1,\,\textsf{open}(\texttt{good.txt}),\,\textsf{open}(\texttt{evil.txt})),\,\allowbreak
+Table~\ref{example} shows the representations (here using Boolean functions) for our running example evaluated on the stream prefix $(0,\,\textsf{open}(\texttt{readme.txt})),\,\allowbreak
+(1,\,\textsf{open}(\texttt{good.txt}),\allowbreak\,\textsf{open}(\texttt{evil.txt})),\,\allowbreak
 (2,\,\textsf{close}(\texttt{readme.txt})),\,\allowbreak
 (3,\,\textsf{close}(\texttt{ok.txt}))$.
-The table is filled column-wise from top to bottom. After the $i$th column of the table is filled the $i-1$st column can be discarded.
+The algorithm fills the table from top to bottom. After the $i$th column of the table is filled the $i-1$st column can be discarded.
 %
 %We write $\Omega$ for the only function with an empty domain.
-The active domain is given implicitly as the domain of the function $f$. 
+%The active domain is given implicitly as the domain of the function $f$. 
 %
 Note that because all involved intervals are $[0,\infty]$ the computation for the regular expression operators simplifies to $\epsilon(r)$ for the $0$th event and to $\epsilon(r) \bowtie^\lor \partial(r,\,t \mapsto \mathcal{A}^{i-1}_{\possiblyP{}{t}})$ for all other events. For example for $\phi_3$, we evaluate for $i > 0$:
 %
 \begin{align*}
 \mathcal{A}^i_{\phi_3} &= \epsilon(\textsf{open}(\textit{file})?\conc(\wild\conc\TT?)^*) \bowtie^\lor \partial(\textsf{open}(\textit{file})?\conc(\wild\conc\TT?)^*,\,t \mapsto \mathcal{A}^{i-1}_{\possiblyP{}{t}})\\
 &= (\epsilon(\textsf{open}(\textit{file})?) \bowtie^\land \epsilon((\wild\conc\TT?)^*) \bowtie^\lor \partial(\textsf{open}(\textit{file})?\conc(\wild\conc\TT?)^*,\,t \mapsto \mathcal{A}^{i-1}_{\possiblyP{}{t}})\\
-&= (\mathcal{A}^{i}_{\phi_2} \bowtie^\land \top) \bowtie^\lor \partial(\textsf{open}(\textit{file})?\conc(\wild\conc\TT?)^*,\,t \mapsto \mathcal{A}^{i-1}_{\possiblyP{}{t}})\\
+&= (\mathcal{A}^{i}_{\phi_2} \bowtie^\land \_\mapsto\top) \bowtie^\lor \partial(\textsf{open}(\textit{file})?\conc(\wild\conc\TT?)^*,\,t \mapsto \mathcal{A}^{i-1}_{\possiblyP{}{t}})\\
 &= \mathcal{A}^{i}_{\phi_2} \bowtie^\lor \partial(\textsf{open}(\textit{file})?\conc(\wild\conc\TT?)^*,\,t \mapsto \mathcal{A}^{i-1}_{\possiblyP{}{t}})\\
 &= \mathcal{A}^{i}_{\phi_2} \bowtie^\lor \partial((\wild\conc\TT?)^*,\,t \mapsto \mathcal{A}^{i-1}_{\possiblyP{}{\textsf{open}(\textit{file})?\conc t}}) \bowtie^\lor (\epsilon((\wild\conc\TT?)^*) \bowtie^\land \partial(\textsf{open}(\textit{file})?,\,t \mapsto \mathcal{A}^{i-1}_{\possiblyP{}{t}}))\\
-&= \mathcal{A}^{i}_{\phi_2} \bowtie^\lor \partial((\wild\conc\TT?)^*,\,t \mapsto \mathcal{A}^{i-1}_{\possiblyP{}{\textsf{open}(\textit{file})?\conc t}}) \bowtie^\lor (\top \bowtie^\land \bot)\\
+&= \mathcal{A}^{i}_{\phi_2} \bowtie^\lor \partial((\wild\conc\TT?)^*,\,t \mapsto \mathcal{A}^{i-1}_{\possiblyP{}{\textsf{open}(\textit{file})?\conc t}}) \bowtie^\lor (\_\mapsto\top \bowtie^\land \_\mapsto\bot)\\
 &= \mathcal{A}^{i}_{\phi_2} \bowtie^\lor \partial((\wild\conc\TT?)^*,\,t \mapsto \mathcal{A}^{i-1}_{\possiblyP{}{\textsf{open}(\textit{file})?\conc t}})\\
 &= \mathcal{A}^{i}_{\phi_2} \bowtie^\lor \partial(\wild\conc\TT?,\,t \mapsto \mathcal{A}^{i-1}_{\possiblyP{}{\textsf{open}(\textit{file})?\conc (\wild\conc\TT?)^*\conc t}})\\
 &= \mathcal{A}^{i}_{\phi_2} \bowtie^\lor \partial(\TT?,\,t \mapsto \mathcal{A}^{i-1}_{\possiblyP{}{\textsf{open}(\textit{file})?\conc (\wild\conc\TT?)^*\conc \wild \conc t}})\bowtie^\lor (\epsilon(\TT?) \bowtie^\land \partial(\wild,\,t \mapsto \mathcal{A}^{i-1}_{\possiblyP{}{\textsf{open}(\textit{file})?\conc (\wild\conc\TT?)^*\conc t}}))\\
-&= \mathcal{A}^{i}_{\phi_2} \bowtie^\lor \bot\bowtie^\lor (\top \bowtie^\land\mathcal{A}^{i-1}_{\phi_4})\\
+&= \mathcal{A}^{i}_{\phi_2} \bowtie^\lor \_\mapsto\bot\bowtie^\lor (\_\mapsto\top \bowtie^\land\mathcal{A}^{i-1}_{\phi_4})\\
 &= \mathcal{A}^{i}_{\phi_2} \bowtie^\lor \mathcal{A}^{i-1}_{\phi_4}
 \end{align*}
 
