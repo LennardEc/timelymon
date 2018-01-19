@@ -204,7 +204,7 @@ $\phi = \textsf{close}(\textit{file}) \land \neg\possiblyP{}{\textsf{open}(\text
 
 The monitoring algorithm computes for each formula $\phi$ a set of assignments $\mathcal{A}^i_\phi$ that satisfy $\phi$ at the current event $i$. It outputs these sets for the toplevel formula 7. At the very beginning all sets are empty. For atomic propositions the sets come directly from the event stream and are finite. For Boolean operators and quantified formulas the sets are computed from the sets of their components (and become potentially). For the regular expression operator the sets are computed from the sets for its subformulas at the current and previous state (one previous state is enough).
 
-The (potentially infinite) sets of assignments need to be represented finitely. This is possible by using deterministic finite automata or, in some cases, the more efficient co-finite sets. The representation must allow for efficient complement ($\neg$), join $\bowtie^\land$, union join $\bowtie^\lor$, and projection ($\Pi$, for quantification) operations. 
+The (potentially infinite) sets of assignments need to be represented in a finite way. This is possible by using deterministic finite automata or, in some cases, the more efficient co-finite sets. The representation must allow for efficient complement ($\neg$), join $\bowtie^\land$, union join $\bowtie^\lor$, and projection ($\Pi$, for quantification) operations. 
 %
 %In general, we \emph{represent} a set of assignments for a formula $\phi(x_1,\,\ldots,\,x_n)$ with free variables $x_1,\,\ldots,\,x_n$ by $n + 2$ components:
 %\begin{itemize}
