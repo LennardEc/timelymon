@@ -1,0 +1,133 @@
+
+\newcommand{\halfthinspace}{{\kern .08333em}}
+\newcommand{\conc}{\,\cdot\,}
+\newcommand{\wild}{\star}
+
+
+%diamond
+\newcommand{\diamonddr}[1]{\mid\! #1 \/\rangle}
+\newcommand{\diamonddl}[1]{\langle\/ #1 \!\mid}
+\newcommand{\diamonddmf}[2]{{\diamonddr{#1}}_{\! #2}\,\,}
+\newcommand{\diamonddmp}[2]{{\diamonddl{#2}}_{#1}\,}
+
+\newcommand{\possiblyF}[2]{\diamonddr{#1}}
+\newcommand{\possiblyP}[2]{\diamonddl{#2}}
+\newcommand{\possiblyMF}[3]{\diamonddmf{#1}{#2}}
+\newcommand{\possiblyMP}[3]{\diamonddmp{#2}{#3}}
+
+% box
+
+
+\newcommand{\boxd}[1]{[\halfthinspace#1\halfthinspace]\,}
+\newcommand{\boxdmf}[2]{{[\halfthinspace#1\halfthinspace]}_{\! #2}\,}
+\newcommand{\boxdmp}[2]{\prescript{}{#1}{[\halfthinspace#2\halfthinspace]}\,}
+
+\newcommand{\necessarilyF}[2]{\boxd{#1}#2}
+\newcommand{\necessarilyP}[2]{#1\boxd{#2}}
+\newcommand{\necessarilyMF}[3]{\boxdmf{#1}{#2}#3}
+\newcommand{\necessarilyMP}[3]{#1\boxdmp{#2}{#3}}
+
+
+\newcommand{\ddiamondcp}[1]{{\langle\/ #1 \/\rangle}_{\!\mathit{cp}}\,}
+\newcommand{\bboxcp}[1]{{[\halfthinspace#1\halfthinspace]}_{\mathit{cp}}\,}
+
+\newcommand{\reducedstrut}{\vrule width 0pt height 1\ht\strutbox depth 1\dp\strutbox\relax}
+\newcommand{\future}[1]{%
+    \begingroup
+    \setlength{\fboxsep}{0pt}%  
+    \colorbox{black!10}{\reducedstrut$#1$\/}%
+    \endgroup
+}
+
+\DeclareMathAlphabet{\mathcal}{OMS}{cmsy}{m}{n}
+\DeclareSymbolFont{letters}{OML}{txmi}{m}{it} % Redefines Greek
+
+%% HACK
+%\let\realS=\S
+%\def\S{Sect.~}
+
+\newcommand{\ldlf}{LDL$_{f}$}
+
+
+\newcommand{\TT}{\mathsf{true}}
+\newcommand{\FF}{\mathsf{false}}
+\newcommand{\Since}[1]{\mathrel{\mathcal{S}\kern-1pt_{#1}}}
+\newcommand{\Until}[1]{\mathrel{\mathcal{U}\kern-1pt_{#1}}}
+\newcommand{\Prev}[1]{\newmoon_{#1}}
+\newcommand{\Next}[1]{\Circle_{#1}}
+\newcommand{\Always}[1]{\square_{#1}}
+\newcommand{\Eventually}[1]{\lozenge_{#1}}
+\newcommand{\PAlways}[1]{\blacksquare_{#1}}
+\newcommand{\PEventually}[1]{\blacklozenge_{#1}}
+\renewcommand{\phi}{\varphi}
+\renewcommand{\epsilon}{\varepsilon}
+\renewcommand{\emptyset}{\varnothing}
+\newcommand{\intsk}[1]{\mathsf{ISF}(#1)}
+\newcommand{\subf}[1]{\mathsf{SF}(#1)}
+\newcommand{\IN}{I}
+\newcommand{\OUT}{O}
+\newcommand{\Oh}{\mathcal{O}}
+
+\newcommand{\stateT}{\mathit{\sigma}}
+\newcommand{\cellT}{\mathit{bexp}}
+%\newcommand{\timestampT}{\mathit{\tau}}
+\newcommand{\timestampT}{\text{\raisebox{-2pt}{\footnotesize{\showclock{3}{41}}}}}
+\newcommand{\fcellT}{\mathit{fexp}}
+\newcommand{\natT}{\mathbb{N}}
+\newcommand{\listT}{\mathit{list}}
+\newcommand{\arrayT}{\mathit{array}}
+
+\newcommand{\init}{\mathsf{init}}
+\newcommand{\step}{\mathsf{step}}
+\newcommand{\initX}{\mathrlap{\init}\phantom{\step}}
+\newcommand{\Now}{\mathsf{Now}}
+\newcommand{\Later}{\mathsf{Later}}
+\newcommand{\map}{\mathsf{map}}
+\newcommand{\fold}{\mathsf{fold}}
+\newcommand{\add}{\mathsf{add}}
+\newcommand{\eval}{\mathsf{eval}}
+\newcommand{\idxof}{\relax}
+\newcommand{\update}{\mathsf{filter\_verdicts}}
+\newcommand{\progress}{\mathsf{progress}}
+\newcommand{\history}{\text{\sffamily\bfseries hist}}
+\newcommand{\now}{\text{\sffamily\bfseries now}}
+\newcommand{\offset}{\text{\sffamily\bfseries off}}
+\newcommand{\arr}{\text{\sffamily\bfseries curr}}
+\newcommand{\arrP}{\text{\sffamily\bfseries prev}}
+\newcommand{\node}{\mathsf{Var}}
+\newcommand{\subst}{\mathsf{subst}}
+\newcommand{\rev}{\mathsf{rev}}
+\newcommand{\append}{+\kern-5pt+}
+
+\newcommand{\If}{\mathrm{if}}
+\newcommand{\Then}{\mathrm{then}}
+\newcommand{\Else}{\mathrm{else}}
+\newcommand{\As}{\mathrm{as}}
+\newcommand{\For}{\mathrm{for}}
+\newcommand{\Case}{\mathrm{case}}
+\newcommand{\Of}{\mathrm{of}}
+\newcommand{\Let}{\mathrm{let}}
+\newcommand{\In}{\mathrlap{\mathrm{in}}\phantom{\Let\;}}
+\newcommand{\record}{\mathrm{record}}
+\newcommand{\return}{\mathrm{return}}
+
+\renewcommand{\iff}{\allowbreak\mathrel{\Leftarrow\nobreak\kern-1.6ex\Rightarrow}\allowbreak}
+
+\newcommand{\lderivOp}{\delta}
+\newcommand{\rderivOp}{{\text{\reflectbox{$\lderivOp$}}}}
+\newcommand{\lderiv}[2]{\lderivOp_{#1}(#2)}
+\newcommand{\rderiv}[2]{\rderivOp_{#1}(#2)}
+
+\newcommand{\plderivOp}{\partial}
+\newcommand{\prderivOp}{{\text{\reflectbox{$\plderivOp$}}}}
+\newcommand{\plderiv}[2]{\plderivOp_{#1}(#2)}
+\newcommand{\prderiv}[2]{\prderivOp_{#1}(#2)}
+\newcommand{\plderivcell}[2]{\plderivOp\;(#2,\,#1)}
+\newcommand{\prderivcell}[2]{\prderivOp\;(#2,\,#1)}
+
+\newcommand{\Rexp}[1]{\mathcal{R}_{#1}}
+\newcommand{\rel}[1]{\mathrm{rel}(#1)}
+
+\newcommand{\dual}[1]{\overline{#1}}
+
+\renewcommand{\future}[1]{\relax}
