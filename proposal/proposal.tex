@@ -1,0 +1,139 @@
+% !TeX root = report.tex
+% !TEX encoding = UTF-8
+% !TEX spellcheck = en-US
+% !TEX TS-program = xelatex
+% !BIB TS-program = bibtex
+
+\RequirePackage[l2tabu,orthodox]{nag}
+
+\documentclass[a4paper,10pt,parskip=half]{scrartcl}
+
+\usepackage[T1]{fontenc}
+\usepackage[utf8]{inputenc}
+\usepackage[english]{babel}
+
+\usepackage{amsfonts}
+\usepackage{amssymb}
+\usepackage[autostyle,strict]{csquotes}
+\usepackage[hyphens]{url}
+\usepackage{newtxtext}
+\usepackage[usenames,dvipsnames,svgnames,table]{xcolor}
+\usepackage[backend=bibtex]{biblatex}
+
+\usepackage{microtype}
+
+\bibstyle{plain}
+\bibliography{references.bib}
+
+% % % % % % % % % % % % % % % % % % % % % % % % % % % % % % % % % % % %
+
+\title{Aufgabenbeschreibung:\\
+	Real-time verification of datacenter security policies via online log analysis}
+\author{Galina Peycheva\\ \\ Advisers: Dr. John Liagouris, Dr. Dmitriy Trayter,\\ Prof. Timothy Roscoe \\
+        Systems Group, ETH Z\"urich}
+\date{Spring Semester 2018}
+
+\begin{document}
+
+\maketitle
+
+\section{Introduction}
+
+IT  giants  like  Google  and  Facebook  store  and  process  vast  amounts  of  data  containing  confidential  information about real persons and organizations.  
+As a result, access to these data must be granted only to authorized system users. Such security requirements are prevalent  in  today’s  datacenters,  and  emerge
+also  in  medical  and  financial  institutions,  which  often have to comply with acts like HIPAA~\cite{hippa} and SOX~\cite{sox}. 
+
+Formal system specification is an active area of 
+research and several solutions have been proposed; a recent example is the Metric First-order Temporal Logic (MFOTL)  [1].   MFOTL  enables  a  rigorous  description
+of the expected system behavior over time and can be used along with the system-generated logs to monitor and verify the enforcement of security policies on user
+actions.   The  problem  becomes  challenging  in  modern  enterprise  datacenters  due  to  their  big  size  and complexity.  Modern datacenters are multi-layered dis-
+tributed systems that serve hundreds of thousands of concurrent  users  with  different  profiles  and  non-trivial access  patterns.   They  are  also  heavily  instrumented
+(for troubleshooting purposes) to log almost every interaction among the different system components, which often  have  many  explicit  and  implicit  dependencies.
+The result is to generate TBs of traces within minutes, and checking whether these traces comply with large
+collections of MFOTL rules becomes hard. \\
+
+\printbibliography[heading=none]
+
+% % % % % % % % % % % % % % % % % % % % % % % % % % % % % % % % % % % %
+
+\section{Work plan}
+
+The work consists of the following stages, some of which can be performed in
+parallel:
+
+\begin{itemize}
+  \item[1.] Survey of literature on streaming benchmarks and current experimental practices. 
+ 
+  \item[2.] Familiarization with Rust and Strymon's programming model.
+
+  \item[3.] Implementation of some commonly used operators (e.g., tumbling window, sliding window, equi-join, etc.) as built-in Strymon operators.
+
+  \item[4a.] Implementation of YSB, NexMark, and HiBench on Strymon using the operators of the previous step.
+  \item[4b.] Experimental evaluation of Strymon and analysis of performance results.
+
+  \item[5.] \textbf{[Optional]} Specification of a proper benchmark for streaming engines based on the pros and cons of existing benchmarks.
+  
+\end{itemize}
+
+There is the opportunity to select new computations and repeat step 4 either
+because early attempts failed, or if new avenues open up.  Additionally, it is
+to be expected that, in a system with weird and interesting performance
+properties, new trade-offs, opportunities, and restrictions may emerge.
+Identifying and articulating their details is also valuable.
+
+\textbf{Milestones}: Having smaller deliverables reduces risk of failing and allows us to provide intermediate feedback on the work done.
+To this end, it is highly recommended that each benchmark is implemented, evaluated, and documented as a whole before continuing with the next one. 
+By the final submission, the benchmark suite should contain all three individual benchmarks, and direct comparisons between Strymon and other systems that already implement the above benchmarks should be feasible.
+
+
+% % % % % % % % % % % % % % % % % % % % % % % % % % % % % % % % % % % %
+
+\section{Deliverables}
+
+The project should result in the following concrete deliverables:
+
+\begin{enumerate}
+  \item Thesis dissertation. This should follow the normal format for
+    such a report, and contain at least the following:
+    \begin{enumerate}
+    \item Introduction / motivation of the problem
+    \item Survey of streaming benchmarks
+    \item Detailed description of the design and implementation of YSB, NexMark, and HiBench on Strymon
+    \item Description of Strymon's experimental evaluation
+    \item Discussion of unresolved issues, lessons learned, and future work
+    \end{enumerate}
+
+  \item Complete source code for:
+    \begin{enumerate}
+      \item Operator libraries and benchmarks, including any micro-benchmarks used
+      \item Patches introducing necessary functionality in Strymon
+      \item All tooling used to analyze the benchmark results
+      \item Scripts used to conduct experiments
+    \end{enumerate}
+
+  \item Presentation of thesis results and demonstration of functionality
+\end{enumerate}
+
+% % % % % % % % % % % % % % % % % % % % % % % % % % % % % % % % % % % %
+
+\section{Notenschema}
+
+The minimum requirements for a grade of 5.0 are as follows:
+
+\begin{itemize}
+  \item Successful completion of work items 1 -- 4.
+  \item Completion of deliverables 1 -- 3 to a satisfactory standard.
+\end{itemize}
+
+The grade will be reduced if these goals are not achieved, except in the case
+of extreme extenuating circumstances (such as an unforeseeable and unresolvable
+technical barrier to completing the work, accompanied by an acceptable
+alternative work item).
+
+A grade of 5.50 will be awarded for the completion of the minimum work to an
+unusually high quality, or with the addition of extra research work accompanied
+by documentation and writeup in the thesis.
+
+% % % % % % % % % % % % % % % % % % % % % % % % % % % % % % % % % % % %
+
+\end{document}
