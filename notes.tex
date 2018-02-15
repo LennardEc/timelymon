@@ -24,7 +24,7 @@
 \include{defs}
 
 \title{A Distributed Monitor\\ for Metric First-Order Dynamic Logic\\ based on Dynamic Programming}
-\author{David Cock and John Liagouris and Dmitriy Traytel}
+\author{Dmitriy Traytel and John Liagouris}
 \date{}
 
 \pdfinfo{%
@@ -41,19 +41,19 @@
 
 \section{Examples}
 
-TODO
+Examples of security policies that we need to monitor:\\
 
 $\forall \textit{file}.\;\textsf{close}(\textit{file}) \to \possiblyP{}{\textsf{open}(\textit{file})?\cdot\TT^*}$
 
-When a file is being closed, it must have been previously opened.
+Meaning: When a file is being closed, it must have been previously opened.\\
 
 $\forall \textit{file}.\;\textsf{close}(\textit{file}) \to \possiblyP{}{(\textsf{open}(\textit{file}) \land \neg \textsf{close}(\textit{file}))?\cdot(\neg \textsf{close}(\textit{file}))^* \cdot \TT}$
 
-When a file is being closed, it must have been previously opened and not closed yet.
+Meaning: When a file is being closed, it must have been previously opened and not closed yet.\\
 
 $\forall \textit{file}.\;\textsf{close}(\textit{file}) \to \possiblyMP{}{[0,\,3600]}{(\textsf{open}(\textit{file}) \land \neg \textsf{close}(\textit{file}))?\cdot(\neg \textsf{close}(\textit{file}))^* \cdot \TT}$
 
-When a file is being closed, it must have been opened within the last hour and not closed yet.
+Meaning: When a file is being closed, it must have been opened within the last hour and not closed yet.
 
 \section{Formalism}
 
