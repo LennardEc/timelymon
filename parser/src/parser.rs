@@ -1,33 +1,6 @@
-#[macro_use]
-
-extern crate nom;
-
 use nom::{digit, alpha, alphanumeric};
-
-fn main() {
-    let res = formula("~p(5)&&~p(6)");
-    println!("{:?}", res);
-}
-
-// ============== STRUCTS ================
-
-#[derive(Debug)]
-enum Formula {
-    Fact(String, Vec<String>),
-    And(Box<Formula>, Box<Formula>),
-    Not(Box<Formula>),
-    Exists(String, Box<Formula>),
-    Temporal(Box<Regex>, i32, i32)
-}
-
-#[derive(Debug)]
-enum Regex {
-    Stub,
-    EvalFormula(Box<Formula>),
-    Union(Box<Regex>, Box<Regex>),
-    Concat(Box<Regex>, Box<Regex>),
-    KleeneStar(Box<Regex>)
-}
+use types::Formula;
+use types::Regex;
 
 // ============== FORMULA PARSERS ==============
 
@@ -137,7 +110,7 @@ named!(temporal<&str, Formula>,
 );
 
 
-named!(formula<&str, Formula>,
+named!(pub formula<&str, Formula>,
         alt!(temporal | exists | and | not | fact)
 );
 

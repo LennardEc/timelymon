@@ -1,7 +1,16 @@
 [package]
-name = "nom_test"
+name = "parser"
 version = "0.1.0"
-authors = ["galiapeycheva <galina.peycheva14@imperial.ac.uk>"]
+authors = ["galinapeycheva <galinap@ethz.ch>"]
 
 [dependencies]
 nom = "^3.2"
+
+[lib]
+name = "parser"
+path = "src/lib.rs"
+
+[[bin]]
+name = "parser_bin"
+path = "src/bin/main.rs"
+

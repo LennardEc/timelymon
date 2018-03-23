@@ -1,13 +1,16 @@
 #!/bin/bash
-cd $1
+cd ./src/
 a=""
 while true; do
-		b=`cat ./src/main.rs`
+		b=""
+		for f in $(find . -type f); do
+			b=$b$(cat $f)
+		done
 		if [ "$a" != "$b" ]
 		then
 			a=$b
 	    	clear
-	        RUSTFLAGS=-Awarnings cargo $2
+	        RUSTFLAGS=-Awarnings cargo run 
 		fi
 	    sleep 1
 done
