@@ -4,6 +4,10 @@ use types::Regex;
 
 // ============== FORMULA PARSERS ==============
 
+named!(pub formula<&str, Formula>,
+    alt!(temporal | exists | and | not | fact)
+);
+
 /// Arguments to predicates can be of the forms:
 ///  - digit, e.g. 5
 ///  - strings, e.g. 'hey'
@@ -83,11 +87,17 @@ named!(not<&str, Formula>,
 /// Returns a ExistsFormula struct.
 named!(exists<&str, Formula>,
     do_parse!(
+        not: opt!(tag_s!("~")) >>
         tag_s!("E") >>
         var: alpha >>
         tag_s!(".") >>
         f: formula >>
-        (Formula::Exists(var.into(), Box::new(f)))
+        (if not == None {
+            Formula::Exists(var.into(), Box::new(f))
+        } else {
+            Formula::Not(Box::new(Formula::Exists(var.into(), Box::new(f)))
+)
+        })
     )
 );
 
@@ -107,11 +117,6 @@ named!(temporal<&str, Formula>,
                            start.parse::<i32>().unwrap(),
                            end.parse::<i32>().unwrap() )))
     )   
-);
-
-
-named!(pub formula<&str, Formula>,
-        alt!(temporal | exists | and | not | fact)
 );
 
 // ============ REGEX PARSERS ============
