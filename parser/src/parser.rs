@@ -1,50 +1,57 @@
 use nom::{digit, alpha, alphanumeric};
-use types::Formula;
+use types::*;
 use types::Regex;
 
 // ============== FORMULA PARSERS ==============
 
+named!(term<&str, Formula>,
+    ws!(alt_complete!(
+        fact | 
+        delimited!(
+            tag!("("),
+            formula,
+            tag!(")")
+        ) |
+        exists |
+        not |
+        temporal
+    ))
+);
+
 named!(pub formula<&str, Formula>,
-    alt!(temporal | exists | and | not | fact)
+    ws!(do_parse!(
+        lhs: term >>
+        rhs: opt!(complete!(do_parse!(
+                tag!("&&") >>
+                e: formula >>
+                (e)
+            ))) >>
+        (
+            match rhs {
+                Some(v) => and(lhs, v), 
+                None    => lhs
+            }
+        )
+    ))
 );
 
 /// Arguments to predicates can be of the forms:
 ///  - digit, e.g. 5
 ///  - strings, e.g. 'hey'
 ///  - bounded varibales, e.g. x
-named!(arg<&str, &str>,
-    ws!(alt!(
-        delimited!(
-            tag_s!("'"),
-            alphanumeric,
-            tag_s!("'")
-        ) |
-        digit |
-        // bounded_variables
-        alphanumeric
-    ))
-    
-);
-
-/// Parses predicate arguments of the form:
-///   1,2,3
-/// Returns a Vec<String> with each argument being a separate item in the vector.
-named!(get_arguments<&str, Vec<String>>,
+named!(arg<&str, String>,
     do_parse!(
-        first_arg: arg >>
-        args_vec: fold_many0!(
-           do_parse!(
-               tag_s!(",") >>
-               arg: arg >>
-               (arg)
-           ),
-           vec![first_arg.into()],
-           |mut acc: Vec<String>, item:&str| {
-               acc.push(item.into());
-               acc
-        }) >>
-        (args_vec)
-));
+        a: alt!(
+            delimited!(
+                opt!(tag_s!("'")),
+                alphanumeric,
+                opt!(tag_s!(("'"))
+            )) |
+            digit |
+            alphanumeric) >>
+        (a.into())
+    )
+);
 
 /// Predicates are of the form:
 ///   predicate_name(arg+)
@@ -52,23 +59,14 @@ named!(get_arguments<&str, Vec<String>>,
 named!(fact<&str, Formula>,
        do_parse!(
             name: alpha >>
-            tag_s!("(") >>
-            args: get_arguments >>
-            tag_s!(")") >> 
+            args: ws!(delimited!(
+                char!('('),
+                separated_list!(char!(','), arg),
+                char!(')')
+            )) >> 
             (Formula::Fact(name.into(), args))
         )
     
-);
-
-///// Parses AND formulas in the form:
-/////   predicate && predicate
-///// Returns an AndFormula struct.
-named!(and<&str, Formula>,
-    ws!(do_parse!(
-        lhs: take_until_and_consume_s!("&&") >>
-        rhs: formula >>
-        (Formula::And(Box::new(formula(lhs).unwrap().1), Box::new(rhs)))
-    ))       
 );
 
 /// Parses a NOT formula of the form:
@@ -77,7 +75,7 @@ named!(and<&str, Formula>,
 named!(not<&str, Formula>,
     do_parse!(
         tag_s!("~") >>
-        f: formula >>
+        f: term >>
         (Formula::Not(Box::new(f)))
     )
 );
@@ -86,19 +84,13 @@ named!(not<&str, Formula>,
 ///   Ex.predicate
 /// Returns a ExistsFormula struct.
 named!(exists<&str, Formula>,
-    do_parse!(
-        not: opt!(tag_s!("~")) >>
+    ws!(do_parse!(
         tag_s!("E") >>
         var: alpha >>
         tag_s!(".") >>
-        f: formula >>
-        (if not == None {
-            Formula::Exists(var.into(), Box::new(f))
-        } else {
-            Formula::Not(Box::new(Formula::Exists(var.into(), Box::new(f)))
-)
-        })
-    )
+        t: term >>
+        (Formula::Exists(var.into(), Box::new(t)))
+    ))
 );
 
 /// Parses a TEMPORAL formula of the form:
@@ -121,8 +113,8 @@ named!(temporal<&str, Formula>,
 
 // ============ REGEX PARSERS ============
 
-named!(regex<&str, Regex>,
-    alt!(concat | union | kleene_star | eval_formula | stub)       
+named!(pub regex<&str, Regex>,
+    alt_complete!(stub | unary_operator)       
 );
 
 named!(stub<&str, Regex>,
@@ -132,32 +124,39 @@ named!(stub<&str, Regex>,
     )
 );
 
-named!(eval_formula<&str, Regex>,
-    do_parse!(
-        f: take_until_and_consume_s!("?") >>
-        (Regex::EvalFormula(Box::new(formula(f).unwrap().1)))
-    )           
-);
-
-named!(union<&str, Regex>,
-    ws!(do_parse!(
-      lhs: take_until_and_consume_s!("+") >>
-      rhs: regex >>
-      (Regex::Union(Box::new(regex(lhs).unwrap().1), Box::new(rhs)))
-    ))
-);
-
-named!(concat<&str, Regex>,
-    ws!(do_parse!(
-      lhs: take_until_and_consume_s!(".") >>
-      rhs: regex >>
-      (Regex::Concat(Box::new(regex(lhs).unwrap().1), Box::new(rhs)))
+named!(unary_operator<&str, Regex>,
+    ws!(alt_complete!(
+            do_parse!(
+                f: formula >>
+                tag!("?") >>
+                (eval_f(f))
+            ) |
+            do_parse!(
+                r: regex >>
+                tag!("*") >>
+                (multi(r)))    
     ))       
 );
 
-named!(kleene_star<&str, Regex>,
-    ws!(do_parse!(
-        r: take_until_and_consume_s!("*") >>
-        (Regex::KleeneStar(Box::new(regex(r).unwrap().1)))
-    ))
-);
+//named!(union<&str, Regex>,
+//    ws!(do_parse!(
+//      lhs: take_until_and_consume_s!("+") >>
+//      rhs: regex >>
+//      (Regex::Union(Box::new(regex(lhs).unwrap().1), Box::new(rhs)))
+//    ))
+//);
+//
+//named!(concat<&str, Regex>,
+//    ws!(do_parse!(
+//      lhs: take_until_and_consume_s!(".") >>
+//      rhs: regex >>
+//      (Regex::Concat(Box::new(regex(lhs).unwrap().1), Box::new(rhs)))
+//    ))       
+//);
+//
+//named!(kleene_star<&str, Regex>,
+//    ws!(do_parse!(
+//        r: take_until_and_consume_s!("*") >>
+//        (Regex::KleeneStar(Box::new(regex(r).unwrap().1)))
+//    ))
+//);
