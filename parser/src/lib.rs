@@ -482,6 +482,16 @@ mod tests {
         assert_eq!(expected_output, output);
     }
 
+    #[test]
+    fn concat_double() {
+        let input = &format!("<@.@.@|[0, 0]");
+        let output = get_formula(input);
+
+        let expected_output = build_temporal(0, 0, build_concat(build_stub(), build_concat(build_stub(), build_stub()))); 
+
+        assert_eq!(expected_output, output);
+    }
+
 
 
 
