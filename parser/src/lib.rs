@@ -41,14 +41,14 @@ mod tests {
     #[test]
     fn fact_basic() {
         let output =  get_formula("p(5)");
-        let expected_output = fact_int("p", vec![5]); 
+        let expected_output = build_fact_int("p", vec![5]); 
         assert_eq!(expected_output, output);
     }
 
     #[test]
     fn fact_multiple_arguments_integers() {
         let output =  get_formula("p(4, 3, 2, 1)");
-        let expected_output = fact_int("p", vec![4, 3, 2, 1]);
+        let expected_output = build_fact_int("p", vec![4, 3, 2, 1]);
         assert_eq!(expected_output, output);
     }
     
@@ -62,14 +62,14 @@ mod tests {
     #[test]
     fn fact_multiple_arguments_strings() {
         let output = get_formula("p('foo', 'bar')");
-        let expected_output = fact("p", vec!["foo","bar"]);
+        let expected_output = build_fact("p", vec!["foo","bar"]);
         assert_eq!(expected_output, output);
     }
     
     #[test]
     fn fact_multiple_arguments_mixed_strings_and_integers() {
         let output = get_formula("p('foo', 1, 'bar', 'foobar', 2)");
-        let expected_output = fact("p", vec!["foo", "1", "bar", "foobar", "2"]);
+        let expected_output = build_fact("p", vec!["foo", "1", "bar", "foobar", "2"]);
         
         assert_eq!(expected_output, output);
     }
@@ -77,7 +77,7 @@ mod tests {
     #[test]
     fn and_basic() {
         let output = get_formula(&format!("{s}&&{s}", s = TEST_FACT));
-        let expected_output = and(TEST_FORMULA!(), TEST_FORMULA!()); 
+        let expected_output = build_and(TEST_FORMULA!(), TEST_FORMULA!()); 
         assert_eq!(expected_output, output);
     }
 
@@ -85,7 +85,7 @@ mod tests {
     fn and_multiple() {
         let input = &format!("{s}&&{s}&&{s}", s = TEST_FACT);
         let output = get_formula(input);
-        let expected_output = and(TEST_FORMULA!(), and(TEST_FORMULA!(), TEST_FORMULA!())); 
+        let expected_output = build_and(TEST_FORMULA!(), build_and(TEST_FORMULA!(), TEST_FORMULA!())); 
 
         assert_eq!(expected_output, output);
     }
@@ -95,7 +95,7 @@ mod tests {
         let input = &format!("~{}", TEST_FACT);
         
         let output = get_formula(input);
-        let expected_output = not(TEST_FORMULA!());    
+        let expected_output = build_not(TEST_FORMULA!());    
         assert_eq!(expected_output, output);
     }
     
@@ -104,7 +104,7 @@ mod tests {
         let input = &format!("~~{}", TEST_FACT);
         
         let output = get_formula(input);
-        let expected_output = not(not(TEST_FORMULA!()));
+        let expected_output = build_not(build_not(TEST_FORMULA!()));
         
         assert_eq!(expected_output, output);
     }
@@ -114,7 +114,7 @@ mod tests {
         let input = &format!("~{s} && {s}", s = TEST_FACT);
 
         let output = get_formula(input);
-        let expected_output = and(not(TEST_FORMULA!()), TEST_FORMULA!());
+        let expected_output = build_and(build_not(TEST_FORMULA!()), TEST_FORMULA!());
 
         assert_eq!(expected_output, output);
     }
@@ -124,7 +124,7 @@ mod tests {
         let input = &format!("{s} && ~{s}", s = TEST_FACT);
 
         let output = get_formula(input);
-        let expected_output = and(TEST_FORMULA!(), not(TEST_FORMULA!()));
+        let expected_output = build_and(TEST_FORMULA!(), build_not(TEST_FORMULA!()));
         assert_eq!(expected_output, output);
     }
 
@@ -133,7 +133,7 @@ mod tests {
         let input = &format!("~{s} && ~{s}", s = TEST_FACT);
 
         let output = get_formula(input);
-        let expected_output = and(not(TEST_FORMULA!()), not(TEST_FORMULA!()));
+        let expected_output = build_and(build_not(TEST_FORMULA!()), build_not(TEST_FORMULA!()));
 
         assert_eq!(expected_output, output);
     }
@@ -143,7 +143,7 @@ mod tests {
         let input = &format!("~{s} && {s} && ~{s}", s = TEST_FACT);
 
         let output = get_formula(input);
-        let expected_output = and(not(TEST_FORMULA!()), and(TEST_FORMULA!(), not(TEST_FORMULA!())));
+        let expected_output = build_and(build_not(TEST_FORMULA!()), build_and(TEST_FORMULA!(), build_not(TEST_FORMULA!())));
         assert_eq!(expected_output, output);
     }
 
@@ -152,7 +152,7 @@ mod tests {
         let input = &format!("Ex.{}", s = TEST_FACT);
 
         let output = get_formula(input);
-        let expected_output = exists("x", TEST_FORMULA!());
+        let expected_output = build_exists("x", TEST_FORMULA!());
 
         assert_eq!(expected_output, output);
     }
@@ -162,7 +162,7 @@ mod tests {
         let input = &format!("Ex.~{}", s = TEST_FACT);
 
         let output = get_formula(input);
-        let expected_output = exists("x", not(TEST_FORMULA!()));
+        let expected_output = build_exists("x", build_not(TEST_FORMULA!()));
 
         assert_eq!(expected_output, output);
     }
@@ -172,7 +172,7 @@ mod tests {
         let input = &format!("Ex.{s}&&{s}", s = TEST_FACT);
 
         let output =  get_formula(input);
-        let expected_output = and(exists("x", TEST_FORMULA!()), TEST_FORMULA!());
+        let expected_output = build_and(build_exists("x", TEST_FORMULA!()), TEST_FORMULA!());
         assert_eq!(expected_output, output);
     }
 
@@ -181,7 +181,7 @@ mod tests {
         let input = &format!("Ex.({s}&&{s})", s = TEST_FACT);
 
         let output = get_formula(input);
-        let expected_output = exists("x", and(TEST_FORMULA!(), TEST_FORMULA!()));
+        let expected_output = build_exists("x", build_and(TEST_FORMULA!(), TEST_FORMULA!()));
         assert_eq!(expected_output, output);
     }
 
@@ -190,7 +190,7 @@ mod tests {
         let input = &format!("Ex.~{s}&&~{s})", s = TEST_FACT);
 
         let output = get_formula(input);
-        let expected_output = and(exists("x", not(TEST_FORMULA!())), not(TEST_FORMULA!()));
+        let expected_output = build_and(build_exists("x", build_not(TEST_FORMULA!())), build_not(TEST_FORMULA!()));
         assert_eq!(expected_output, output);
     }
 
@@ -199,7 +199,7 @@ mod tests {
         let input = &format!("{s}&&Ex.{s}", s = TEST_FACT);
 
         let output = get_formula(input);
-        let expected_output = and(TEST_FORMULA!(), exists("x", TEST_FORMULA!()));
+        let expected_output = build_and(TEST_FORMULA!(), build_exists("x", TEST_FORMULA!()));
         assert_eq!(expected_output, output);
     }
 
@@ -208,7 +208,7 @@ mod tests {
         let input = &format!("{s}&&~Ex.{s}", s = TEST_FACT);
 
         let output = get_formula(input);
-        let expected_output = and(TEST_FORMULA!(), not(exists("x", TEST_FORMULA!())));
+        let expected_output = build_and(TEST_FORMULA!(), build_not(build_exists("x", TEST_FORMULA!())));
 
         assert_eq!(expected_output, output);
     }
@@ -218,17 +218,17 @@ mod tests {
         let input = &format!("~({s}&&{s})&&Ex.({s}&&~{s}&&Ey.{s})", s = TEST_FACT);
 
         let output = get_formula(input);
-        let expected_output = and(not(and(TEST_FORMULA!(), TEST_FORMULA!())), exists("x", and(TEST_FORMULA!(), and(not(TEST_FORMULA!()), exists("y", TEST_FORMULA!())))));
+        let expected_output = build_and(build_not(build_and(TEST_FORMULA!(), TEST_FORMULA!())), build_exists("x", build_and(TEST_FORMULA!(), build_and(build_not(TEST_FORMULA!()), build_exists("y", TEST_FORMULA!())))));
 
         assert_eq!(expected_output, output);
     }
 
     #[test]
-    fn temporal_stub() {
+    fn temporal_build_stub() {
         let input = &format!("<@|[0, 0]");
 
         let output = get_formula(input);
-        let expected_output = temporal(0, 0, stub());
+        let expected_output = build_temporal(0, 0, build_stub());
 
         assert_eq!(expected_output, output);
     }
@@ -238,7 +238,7 @@ mod tests {
         let input = &format!("{s} && <@|[0, 0]", s = TEST_FACT);
 
         let output = get_formula(input);
-        let expected_output = and(TEST_FORMULA!(),temporal(0, 0, stub()));
+        let expected_output = build_and(TEST_FORMULA!(),build_temporal(0, 0, build_stub()));
 
         assert_eq!(expected_output, output);
     }
@@ -248,7 +248,7 @@ mod tests {
         let input = &format!("<{s}?|[0, 1]", s = TEST_FACT);
 
         let output = get_formula(input);
-        let expected_output = temporal(0, 1, eval_f(TEST_FORMULA!()));
+        let expected_output = build_temporal(0, 1, build_eval(TEST_FORMULA!()));
 
         assert_eq!(expected_output, output);
     }
@@ -258,7 +258,7 @@ mod tests {
         let input = &format!("<{s}&&{s}?|[0, 1]", s = TEST_FACT);
 
         let output = get_formula(input);
-        let expected_output = temporal(0, 1, eval_f(and(TEST_FORMULA!(), TEST_FORMULA!())));
+        let expected_output = build_temporal(0, 1, build_eval(build_and(TEST_FORMULA!(), TEST_FORMULA!())));
 
         assert_eq!(expected_output, output);
     }
@@ -267,7 +267,7 @@ mod tests {
     fn multi_basic() {
         let output = get_formula("<@*|[0,0]");
 
-        let expected_output = temporal(0, 0, multi(stub()));
+        let expected_output = build_temporal(0, 0, build_multi(build_stub()));
 
         assert_eq!(expected_output, output);
     }
@@ -277,7 +277,7 @@ mod tests {
         let input = &format!("<{s}?*|[0,0]", s = TEST_FACT);
         let output = get_formula(input);
 
-        let expected_output = temporal(0, 0, multi(eval_f(TEST_FORMULA!())));
+        let expected_output = build_temporal(0, 0, build_multi(build_eval(TEST_FORMULA!())));
 
         assert_eq!(expected_output, output);
     }
@@ -287,7 +287,7 @@ mod tests {
         let input = &format!("<{s}&&{s}?*|[0,0]", s = TEST_FACT);
         let output = get_formula(input);
 
-        let expected_output = temporal(0, 0, multi(eval_f(and(TEST_FORMULA!(),TEST_FORMULA!()))));
+        let expected_output = build_temporal(0, 0, build_multi(build_eval(build_and(TEST_FORMULA!(),TEST_FORMULA!()))));
 
         assert_eq!(expected_output, output);
     }
@@ -297,7 +297,7 @@ mod tests {
         let input = &format!("<~{s}?*|[0,0]", s = TEST_FACT);
         let output = get_formula(input);
 
-        let expected_output = temporal(0, 0, multi(eval_f(not(TEST_FORMULA!()))));
+        let expected_output = build_temporal(0, 0, build_multi(build_eval(build_not(TEST_FORMULA!()))));
 
         assert_eq!(expected_output, output);
     }
@@ -307,7 +307,7 @@ mod tests {
         let input = &format!("<Ex.{s}?*|[0,0]", s = TEST_FACT);
         let output = get_formula(input);
 
-        let expected_output = temporal(0, 0, multi(eval_f(exists("x", TEST_FORMULA!()))));
+        let expected_output = build_temporal(0, 0, build_multi(build_eval(build_exists("x", TEST_FORMULA!()))));
 
         assert_eq!(expected_output, output);
     }
@@ -317,7 +317,7 @@ mod tests {
         let input = &format!("<Ex.{s}&&{s}?*|[0,0]", s = TEST_FACT);
         let output = get_formula(input);
 
-        let expected_output = temporal(0, 0, multi(eval_f(and(exists("x", TEST_FORMULA!()),TEST_FORMULA!()))));
+        let expected_output = build_temporal(0, 0, build_multi(build_eval(build_and(build_exists("x", TEST_FORMULA!()),TEST_FORMULA!()))));
 
         assert_eq!(expected_output, output);
     }
@@ -327,7 +327,7 @@ mod tests {
         let input = &format!("<@+@|[0,0]");
         let output = get_formula(input);
 
-        let expected_output = temporal(0, 0, union(stub(), stub()));
+        let expected_output = build_temporal(0, 0, build_union(build_stub(), build_stub()));
 
         assert_eq!(expected_output, output);
     }
@@ -337,7 +337,7 @@ mod tests {
         let input = &format!("<{s}?+{s}?|[0,0]", s = TEST_FACT);
         let output = get_formula(input);
 
-        let expected_output = temporal(0, 0, union(eval_f(TEST_FORMULA!()), eval_f(TEST_FORMULA!())));
+        let expected_output = build_temporal(0, 0, build_union(build_eval(TEST_FORMULA!()), build_eval(TEST_FORMULA!())));
 
         assert_eq!(expected_output, output);
     }
@@ -347,7 +347,7 @@ mod tests {
         let input = &format!("<{s}?*+{s}?*|[0,0]", s = TEST_FACT);
         let output = get_formula(input);
 
-        let expected_output = temporal(0, 0, union(multi(eval_f(TEST_FORMULA!())), multi(eval_f(TEST_FORMULA!()))));
+        let expected_output = build_temporal(0, 0, build_union(build_multi(build_eval(TEST_FORMULA!())), build_multi(build_eval(TEST_FORMULA!()))));
 
         assert_eq!(expected_output, output);
     }
@@ -357,7 +357,7 @@ mod tests {
         let input = &format!("<{s}?+{s}?+{s}?|[0,0]", s = TEST_FACT);
         let output = get_formula(input);
 
-        let expected_output = temporal(0, 0, union(eval_f(TEST_FORMULA!()), union(eval_f(TEST_FORMULA!()), eval_f(TEST_FORMULA!()))));
+        let expected_output = build_temporal(0, 0, build_union(build_eval(TEST_FORMULA!()), build_union(build_eval(TEST_FORMULA!()), build_eval(TEST_FORMULA!()))));
 
         assert_eq!(expected_output, output);
     }
@@ -367,7 +367,7 @@ mod tests {
         let input = &format!("<(@+@)+@|[0,0]");
         let output = get_formula(input);
 
-        let expected_output = temporal(0, 0, union(union(stub(), stub()), stub()));
+        let expected_output = build_temporal(0, 0, build_union(build_union(build_stub(), build_stub()), build_stub()));
 
         assert_eq!(expected_output, output);
     }
@@ -377,7 +377,7 @@ mod tests {
         let input = &format!("<(@+@)*|[0,0]");
         let output = get_formula(input);
 
-        let expected_output = temporal(0, 0, multi(union(stub(), stub())));
+        let expected_output = build_temporal(0, 0, build_multi(build_union(build_stub(), build_stub())));
 
         assert_eq!(expected_output, output);
     }
@@ -387,17 +387,17 @@ mod tests {
         let input = &format!("<((@+@)*+({s}?*)*)+{s}?|[0,0]", s = TEST_FACT);
         let output = get_formula(input);
 
-        let expected_output = temporal(0, 0, union(union(multi(union(stub(),stub())),multi(multi(eval_f(TEST_FORMULA!())))),eval_f(TEST_FORMULA!()))); 
+        let expected_output = build_temporal(0, 0, build_union(build_union(build_multi(build_union(build_stub(),build_stub())),build_multi(build_multi(build_eval(TEST_FORMULA!())))),build_eval(TEST_FORMULA!()))); 
 
         assert_eq!(expected_output, output);
     }
 
     #[test]
-    fn nested_temporal() {
+    fn nested_build_temporal() {
         let input = &format!("<<{s}?|[1, 1]?|[0,0]", s = TEST_FACT);
         let output = get_formula(input);
 
-        let expected_output = temporal(0, 0, eval_f(temporal(1, 1, eval_f(TEST_FORMULA!())))); 
+        let expected_output = build_temporal(0, 0, build_eval(build_temporal(1, 1, build_eval(TEST_FORMULA!())))); 
 
         assert_eq!(expected_output, output);
     }
@@ -407,7 +407,7 @@ mod tests {
         let input = &format!("<@.@|[0, 0]");
         let output = get_formula(input);
 
-        let expected_output = temporal(0, 0, build_concat(stub(), stub())); 
+        let expected_output = build_temporal(0, 0, build_concat(build_stub(), build_stub())); 
 
         assert_eq!(expected_output, output);
     }
@@ -417,7 +417,7 @@ mod tests {
         let input = &format!("<@*.@*|[0, 0]");
         let output = get_formula(input);
 
-        let expected_output = temporal(0, 0, build_concat(multi(stub()), multi(stub()))); 
+        let expected_output = build_temporal(0, 0, build_concat(build_multi(build_stub()), build_multi(build_stub()))); 
 
         assert_eq!(expected_output, output);
     }
@@ -427,7 +427,7 @@ mod tests {
         let input = &format!("<{s}?.{s}?|[0, 0]", s = TEST_FACT);
         let output = get_formula(input);
 
-        let expected_output = temporal(0, 0, build_concat(eval_f(TEST_FORMULA!()), eval_f(TEST_FORMULA!()))); 
+        let expected_output = build_temporal(0, 0, build_concat(build_eval(TEST_FORMULA!()), build_eval(TEST_FORMULA!()))); 
 
         assert_eq!(expected_output, output);
     }
@@ -437,7 +437,7 @@ mod tests {
         let input = &format!("<{s}?*.{s}?*|[0, 0]", s = TEST_FACT);
         let output = get_formula(input);
 
-        let expected_output = temporal(0, 0, build_concat(multi(eval_f(TEST_FORMULA!())), multi(eval_f(TEST_FORMULA!())))); 
+        let expected_output = build_temporal(0, 0, build_concat(build_multi(build_eval(TEST_FORMULA!())), build_multi(build_eval(TEST_FORMULA!())))); 
 
         assert_eq!(expected_output, output);
     }
@@ -447,7 +447,7 @@ mod tests {
         let input = &format!("<@.@ + @|[0, 0]");
         let output = get_formula(input);
 
-        let expected_output = temporal(0, 0, union(build_concat(stub(), stub()), stub())); 
+        let expected_output = build_temporal(0, 0, build_union(build_concat(build_stub(), build_stub()), build_stub())); 
 
         assert_eq!(expected_output, output);
     }
@@ -457,7 +457,7 @@ mod tests {
         let input = &format!("<@.(@ + @)|[0, 0]");
         let output = get_formula(input);
 
-        let expected_output = temporal(0, 0, build_concat(stub(), union(stub(), stub()))); 
+        let expected_output = build_temporal(0, 0, build_concat(build_stub(), build_union(build_stub(), build_stub()))); 
 
         assert_eq!(expected_output, output);
     }
@@ -467,7 +467,7 @@ mod tests {
         let input = &format!("<@.(@ + @)*|[0, 0]");
         let output = get_formula(input);
 
-        let expected_output = temporal(0, 0, build_concat(stub(), multi(union(stub(), stub())))); 
+        let expected_output = build_temporal(0, 0, build_concat(build_stub(), build_multi(build_union(build_stub(), build_stub())))); 
 
         assert_eq!(expected_output, output);
     }
@@ -477,7 +477,7 @@ mod tests {
         let input = &format!("<{s}?.({s}? + {s}?)*|[0, 0]", s = TEST_FACT);
         let output = get_formula(input);
 
-        let expected_output = temporal(0, 0, build_concat(eval_f(TEST_FORMULA!()), multi(union(eval_f(TEST_FORMULA!()), eval_f(TEST_FORMULA!()))))); 
+        let expected_output = build_temporal(0, 0, build_concat(build_eval(TEST_FORMULA!()), build_multi(build_union(build_eval(TEST_FORMULA!()), build_eval(TEST_FORMULA!()))))); 
 
         assert_eq!(expected_output, output);
     }

@@ -20,7 +20,7 @@ pub enum Regex {
     KleeneStar(Box<Regex>)
 }
 
-pub fn fact(name: &str, vs: Vec<&str>) -> Formula {
+pub fn build_fact(name: &str, vs: Vec<&str>) -> Formula {
     let mut vec = vec![];
     for v in vs {
         vec.push(v.into());
@@ -28,7 +28,7 @@ pub fn fact(name: &str, vs: Vec<&str>) -> Formula {
     return Formula::Fact(name.into(), vec);
 }
 
-pub fn fact_int(name: &str, vs: Vec<i32>) -> Formula {
+pub fn build_fact_int(name: &str, vs: Vec<i32>) -> Formula {
     let mut vec = vec![];
     for v in vs {
         vec.push(v.to_string());
@@ -36,37 +36,38 @@ pub fn fact_int(name: &str, vs: Vec<i32>) -> Formula {
     return Formula::Fact(name.into(), vec);
 }
 
-pub fn and(lhs: Formula, rhs: Formula) -> Formula {
+pub fn build_and(lhs: Formula, rhs: Formula) -> Formula {
     return Formula::And(Box::new(lhs), Box::new(rhs));
 }
 
-pub fn exists(var: &str, expr: Formula) -> Formula {
+pub fn build_exists(var: &str, expr: Formula) -> Formula {
     return Formula::Exists(var.into(), Box::new(expr));
 }
 
-pub fn not(f: Formula) -> Formula {
+pub fn build_not(f: Formula) -> Formula {
     return Formula::Not(Box::new(f));
 }
 
-pub fn temporal(start_time: i32, end_time: i32, r: Regex) -> Formula {
+pub fn build_temporal(start_time: i32, end_time: i32, r: Regex) -> Formula {
     return Formula::Temporal(Box::new(r), start_time, end_time);
 }
 
-pub fn stub() -> Regex {
+pub fn build_stub() -> Regex {
     return Regex::Stub;
 }
 
-pub fn eval_f(f: Formula) -> Regex {
+pub fn build_eval(f: Formula) -> Regex {
     return Regex::EvalFormula(Box::new(f));
 } 
 
-pub fn multi(r: Regex) -> Regex {
+pub fn build_multi(r: Regex) -> Regex {
     return Regex::KleeneStar(Box::new(r));
 }
 
-pub fn union(lhs: Regex, rhs: Regex) -> Regex {
+pub fn build_union(lhs: Regex, rhs: Regex) -> Regex {
     return Regex::Union(Box::new(lhs), Box::new(rhs));
 }
- pub fn build_concat(lhs: Regex, rhs: Regex) -> Regex {
-     return Regex::Concat(Box::new(lhs), Box::new(rhs));
- }
+
+pub fn build_concat(lhs: Regex, rhs: Regex) -> Regex {
+    return Regex::Concat(Box::new(lhs), Box::new(rhs));
+}

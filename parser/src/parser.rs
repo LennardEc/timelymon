@@ -4,6 +4,23 @@ use types::Regex;
 
 // ============== FORMULA PARSERS ==============
 
+named!(pub formula<&str, Formula>,
+    ws!(do_parse!(
+        lhs: term >>
+        rhs: opt!(complete!(do_parse!(
+                tag!("&&") >>
+                e: formula >>
+                (e)
+            ))) >>
+        (
+            match rhs {
+                Some(v) => build_and(lhs, v), 
+                None    => lhs
+            }
+        )
+    ))
+);
+
 named!(term<&str, Formula>,
     ws!(alt_complete!(
         fact | 
@@ -18,28 +35,11 @@ named!(term<&str, Formula>,
     ))
 );
 
-named!(pub formula<&str, Formula>,
-    ws!(do_parse!(
-        lhs: term >>
-        rhs: opt!(complete!(do_parse!(
-                tag!("&&") >>
-                e: formula >>
-                (e)
-            ))) >>
-        (
-            match rhs {
-                Some(v) => and(lhs, v), 
-                None    => lhs
-            }
-        )
-    ))
-);
-
 /// Arguments to predicates can be of the forms:
 ///  - digit, e.g. 5
 ///  - strings, e.g. 'hey'
 ///  - bounded varibales, e.g. x
-named!(arg<&str, String>,
+named!(arg<&str, &str>,
     do_parse!(
         a: alt!(
             delimited!(
@@ -49,7 +49,7 @@ named!(arg<&str, String>,
             )) |
             digit |
             alphanumeric) >>
-        (a.into())
+        (a)
     )
 );
 
@@ -64,7 +64,7 @@ named!(fact<&str, Formula>,
                 separated_list!(char!(','), arg),
                 char!(')')
             )) >> 
-            (Formula::Fact(name.into(), args))
+            (build_fact(name, args))
         )
     
 );
@@ -76,7 +76,7 @@ named!(not<&str, Formula>,
     do_parse!(
         tag_s!("~") >>
         f: term >>
-        (Formula::Not(Box::new(f)))
+        (build_not(f))
     )
 );
 
@@ -89,7 +89,7 @@ named!(exists<&str, Formula>,
         var: alpha >>
         tag_s!(".") >>
         t: term >>
-        (Formula::Exists(var.into(), Box::new(t)))
+        (build_exists(var, t))
     ))
 );
 
@@ -105,10 +105,10 @@ named!(temporal<&str, Formula>,
         tag_s!(",") >>
         end: digit >>
         tag_s!("]")>>
-        (Formula::Temporal(Box::new(r), 
-                           start.parse::<i32>().unwrap(),
-                           end.parse::<i32>().unwrap() )))
-    )   
+        (build_temporal(start.parse::<i32>().unwrap(),
+                        end.parse::<i32>().unwrap(), 
+                        r))
+    ))   
 );
 
 // ============ REGEX PARSERS ============
@@ -123,7 +123,7 @@ named!(pub regex<&str, Regex>,
             ))) >>
         (
             match rhs {
-                Some(v) => union(lhs, v), 
+                Some(v) => build_union(lhs, v), 
                 None    => lhs
             }
         )
@@ -133,7 +133,7 @@ named!(pub regex<&str, Regex>,
 named!(regex_term<&str, Regex>,
     ws!(alt!(
         concat |
-        kleene_star |
+        multi |
         delimited!(
             tag!("("),
             regex,
@@ -147,7 +147,7 @@ named!(regex_term<&str, Regex>,
 named!(stub<&str, Regex>,
     do_parse!(
         tag!("@") >>
-        (Regex::Stub)
+        (build_stub())
     )
 );
 
@@ -155,14 +155,14 @@ named!(eval<&str, Regex>,
     ws!(do_parse!(
         f: formula >>
         tag!("?") >>
-        (eval_f(f))
+        (build_eval(f))
     ))       
 );
 
 named!(concat<&str, Regex>,
     ws!(do_parse!(
         lhs: alt!(
-            kleene_star |
+            multi |
             delimited!(
                 tag!("("),
                 regex,
@@ -185,7 +185,7 @@ named!(concat<&str, Regex>,
     ))       
 );
 
-named!(kleene_star<&str, Regex>,
+named!(multi<&str, Regex>,
     ws!(
         do_parse!(
             t: alt!(
@@ -198,7 +198,7 @@ named!(kleene_star<&str, Regex>,
                 stub
             ) >>       
             tag!("*") >>
-            (multi(t))
+            (build_multi(t))
         )
     )
 );
