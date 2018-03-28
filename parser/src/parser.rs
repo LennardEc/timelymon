@@ -114,49 +114,91 @@ named!(temporal<&str, Formula>,
 // ============ REGEX PARSERS ============
 
 named!(pub regex<&str, Regex>,
-    alt_complete!(stub | unary_operator)       
+    ws!(do_parse!(
+        lhs: regex_term >>
+        rhs: opt!(complete!(do_parse!(
+                tag!("+") >>
+                r: regex >>
+                (r)
+            ))) >>
+        (
+            match rhs {
+                Some(v) => union(lhs, v), 
+                None    => lhs
+            }
+        )
+    ))
+);
+
+named!(regex_term<&str, Regex>,
+    ws!(alt!(
+        concat |
+        kleene_star |
+        delimited!(
+            tag!("("),
+            regex,
+            tag!(")")
+        ) |
+        eval |
+        stub
+    ))       
 );
 
 named!(stub<&str, Regex>,
     do_parse!(
-        tag_s!("@") >>
+        tag!("@") >>
         (Regex::Stub)
     )
 );
 
-named!(unary_operator<&str, Regex>,
-    ws!(alt_complete!(
-            do_parse!(
-                f: formula >>
-                tag!("?") >>
-                (eval_f(f))
-            ) |
-            do_parse!(
-                r: regex >>
-                tag!("*") >>
-                (multi(r)))    
+named!(eval<&str, Regex>,
+    ws!(do_parse!(
+        f: formula >>
+        tag!("?") >>
+        (eval_f(f))
     ))       
 );
 
-//named!(union<&str, Regex>,
-//    ws!(do_parse!(
-//      lhs: take_until_and_consume_s!("+") >>
-//      rhs: regex >>
-//      (Regex::Union(Box::new(regex(lhs).unwrap().1), Box::new(rhs)))
-//    ))
-//);
-//
-//named!(concat<&str, Regex>,
-//    ws!(do_parse!(
-//      lhs: take_until_and_consume_s!(".") >>
-//      rhs: regex >>
-//      (Regex::Concat(Box::new(regex(lhs).unwrap().1), Box::new(rhs)))
-//    ))       
-//);
-//
-//named!(kleene_star<&str, Regex>,
-//    ws!(do_parse!(
-//        r: take_until_and_consume_s!("*") >>
-//        (Regex::KleeneStar(Box::new(regex(r).unwrap().1)))
-//    ))
-//);
+named!(concat<&str, Regex>,
+    ws!(do_parse!(
+        lhs: alt!(
+            kleene_star |
+            delimited!(
+                tag!("("),
+                regex,
+                tag!(")")
+            ) |
+            eval |
+            stub
+            ) >>
+        rhs: opt!(complete!(do_parse!(
+                tag!(".") >>
+                r: regex_term >>
+                (r)
+            ))) >>
+        (
+            match rhs {
+                Some(v) => build_concat(lhs, v), 
+                None    => lhs
+            }
+        )
+    ))       
+);
+
+named!(kleene_star<&str, Regex>,
+    ws!(
+        do_parse!(
+            t: alt!(
+                delimited!(
+                    tag!("("),
+                    regex,
+                    tag!(")")
+                ) |
+                eval |
+                stub
+            ) >>       
+            tag!("*") >>
+            (multi(t))
+        )
+    )
+);

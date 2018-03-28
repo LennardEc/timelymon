@@ -8,7 +8,7 @@ mod parser;
 use parser::formula;
 
 pub fn main() {
-    let input = "t(5)";
+    let input = "<t(5)?*|[0, 0]";
     println!("Bulding syntax tree for {:?}...", input);
     let res = formula(input);
     println!("{:?}", res);
@@ -33,9 +33,9 @@ mod tests {
         }
     }
 
-    static TEST_FACT: &'static str = "p(\'foo\')";
+    static TEST_FACT: &'static str = "Ex.p(\'foo\')";
     macro_rules! TEST_FORMULA { 
-        () => {Fact("p".into(), vec!["foo".into()])}
+        () => {Exists("x".into(), Box::new(Fact("p".into(), vec!["foo".into()])))}
     }
 
     #[test]
@@ -265,11 +265,221 @@ mod tests {
 
     #[test]
     fn multi_basic() {
-        let input = regex("@*");
+        let output = get_formula("<@*|[0,0]");
 
-        let expected_output = multi(stub());
+        let expected_output = temporal(0, 0, multi(stub()));
 
-        assert_eq!(expected_output, input.unwrap().1);
+        assert_eq!(expected_output, output);
+    }
+
+    #[test]
+    fn multi_eval_basic() {
+        let input = &format!("<{s}?*|[0,0]", s = TEST_FACT);
+        let output = get_formula(input);
+
+        let expected_output = temporal(0, 0, multi(eval_f(TEST_FORMULA!())));
+
+        assert_eq!(expected_output, output);
+    }
+
+    #[test]
+    fn multi_eval_and() {
+        let input = &format!("<{s}&&{s}?*|[0,0]", s = TEST_FACT);
+        let output = get_formula(input);
+
+        let expected_output = temporal(0, 0, multi(eval_f(and(TEST_FORMULA!(),TEST_FORMULA!()))));
+
+        assert_eq!(expected_output, output);
+    }
+
+    #[test]
+    fn multi_eval_not() {
+        let input = &format!("<~{s}?*|[0,0]", s = TEST_FACT);
+        let output = get_formula(input);
+
+        let expected_output = temporal(0, 0, multi(eval_f(not(TEST_FORMULA!()))));
+
+        assert_eq!(expected_output, output);
+    }
+
+    #[test]
+    fn multi_eval_exists() {
+        let input = &format!("<Ex.{s}?*|[0,0]", s = TEST_FACT);
+        let output = get_formula(input);
+
+        let expected_output = temporal(0, 0, multi(eval_f(exists("x", TEST_FORMULA!()))));
+
+        assert_eq!(expected_output, output);
+    }
+
+    #[test]
+    fn multi_eval_exists_and() {
+        let input = &format!("<Ex.{s}&&{s}?*|[0,0]", s = TEST_FACT);
+        let output = get_formula(input);
+
+        let expected_output = temporal(0, 0, multi(eval_f(and(exists("x", TEST_FORMULA!()),TEST_FORMULA!()))));
+
+        assert_eq!(expected_output, output);
+    }
+
+    #[test]
+    fn union_basic() {
+        let input = &format!("<@+@|[0,0]");
+        let output = get_formula(input);
+
+        let expected_output = temporal(0, 0, union(stub(), stub()));
+
+        assert_eq!(expected_output, output);
+    }
+
+    #[test]
+    fn union_eval_basic() {
+        let input = &format!("<{s}?+{s}?|[0,0]", s = TEST_FACT);
+        let output = get_formula(input);
+
+        let expected_output = temporal(0, 0, union(eval_f(TEST_FORMULA!()), eval_f(TEST_FORMULA!())));
+
+        assert_eq!(expected_output, output);
+    }
+
+    #[test]
+    fn union_eval_multi() {
+        let input = &format!("<{s}?*+{s}?*|[0,0]", s = TEST_FACT);
+        let output = get_formula(input);
+
+        let expected_output = temporal(0, 0, union(multi(eval_f(TEST_FORMULA!())), multi(eval_f(TEST_FORMULA!()))));
+
+        assert_eq!(expected_output, output);
+    }
+
+    #[test]
+    fn union_eval_double() {
+        let input = &format!("<{s}?+{s}?+{s}?|[0,0]", s = TEST_FACT);
+        let output = get_formula(input);
+
+        let expected_output = temporal(0, 0, union(eval_f(TEST_FORMULA!()), union(eval_f(TEST_FORMULA!()), eval_f(TEST_FORMULA!()))));
+
+        assert_eq!(expected_output, output);
+    }
+
+    #[test]
+    fn bracket_dominance_basic() {
+        let input = &format!("<(@+@)+@|[0,0]");
+        let output = get_formula(input);
+
+        let expected_output = temporal(0, 0, union(union(stub(), stub()), stub()));
+
+        assert_eq!(expected_output, output);
+    }
+
+    #[test]
+    fn bracket_dominance_multi() {
+        let input = &format!("<(@+@)*|[0,0]");
+        let output = get_formula(input);
+
+        let expected_output = temporal(0, 0, multi(union(stub(), stub())));
+
+        assert_eq!(expected_output, output);
+    }
+
+    #[test]
+    fn bracket_dominance_complex() {
+        let input = &format!("<((@+@)*+({s}?*)*)+{s}?|[0,0]", s = TEST_FACT);
+        let output = get_formula(input);
+
+        let expected_output = temporal(0, 0, union(union(multi(union(stub(),stub())),multi(multi(eval_f(TEST_FORMULA!())))),eval_f(TEST_FORMULA!()))); 
+
+        assert_eq!(expected_output, output);
+    }
+
+    #[test]
+    fn nested_temporal() {
+        let input = &format!("<<{s}?|[1, 1]?|[0,0]", s = TEST_FACT);
+        let output = get_formula(input);
+
+        let expected_output = temporal(0, 0, eval_f(temporal(1, 1, eval_f(TEST_FORMULA!())))); 
+
+        assert_eq!(expected_output, output);
+    }
+
+    #[test]
+    fn concat_basic() {
+        let input = &format!("<@.@|[0, 0]");
+        let output = get_formula(input);
+
+        let expected_output = temporal(0, 0, build_concat(stub(), stub())); 
+
+        assert_eq!(expected_output, output);
+    }
+
+    #[test]
+    fn concat_basic_multi() {
+        let input = &format!("<@*.@*|[0, 0]");
+        let output = get_formula(input);
+
+        let expected_output = temporal(0, 0, build_concat(multi(stub()), multi(stub()))); 
+
+        assert_eq!(expected_output, output);
+    }
+
+    #[test]
+    fn concat_eval_basic() {
+        let input = &format!("<{s}?.{s}?|[0, 0]", s = TEST_FACT);
+        let output = get_formula(input);
+
+        let expected_output = temporal(0, 0, build_concat(eval_f(TEST_FORMULA!()), eval_f(TEST_FORMULA!()))); 
+
+        assert_eq!(expected_output, output);
+    }
+
+    #[test]
+    fn concat_eval_multi() {
+        let input = &format!("<{s}?*.{s}?*|[0, 0]", s = TEST_FACT);
+        let output = get_formula(input);
+
+        let expected_output = temporal(0, 0, build_concat(multi(eval_f(TEST_FORMULA!())), multi(eval_f(TEST_FORMULA!())))); 
+
+        assert_eq!(expected_output, output);
+    }
+
+    #[test]
+    fn concat_union_basic() {
+        let input = &format!("<@.@ + @|[0, 0]");
+        let output = get_formula(input);
+
+        let expected_output = temporal(0, 0, union(build_concat(stub(), stub()), stub())); 
+
+        assert_eq!(expected_output, output);
+    }
+
+    #[test]
+    fn concat_union_basic_bracket_dominance() {
+        let input = &format!("<@.(@ + @)|[0, 0]");
+        let output = get_formula(input);
+
+        let expected_output = temporal(0, 0, build_concat(stub(), union(stub(), stub()))); 
+
+        assert_eq!(expected_output, output);
+    }
+
+    #[test]
+    fn concat_union_basic_multi_bracket_dominance() {
+        let input = &format!("<@.(@ + @)*|[0, 0]");
+        let output = get_formula(input);
+
+        let expected_output = temporal(0, 0, build_concat(stub(), multi(union(stub(), stub())))); 
+
+        assert_eq!(expected_output, output);
+    }
+
+    #[test]
+    fn concat_union_basic_eval_multi_bracket_dominance() {
+        let input = &format!("<{s}?.({s}? + {s}?)*|[0, 0]", s = TEST_FACT);
+        let output = get_formula(input);
+
+        let expected_output = temporal(0, 0, build_concat(eval_f(TEST_FORMULA!()), multi(union(eval_f(TEST_FORMULA!()), eval_f(TEST_FORMULA!()))))); 
+
+        assert_eq!(expected_output, output);
     }
 
 
@@ -299,5 +509,6 @@ mod tests {
 
 
 
-}
 
+
+}

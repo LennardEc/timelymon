@@ -64,5 +64,9 @@ pub fn multi(r: Regex) -> Regex {
     return Regex::KleeneStar(Box::new(r));
 }
 
-
-
+pub fn union(lhs: Regex, rhs: Regex) -> Regex {
+    return Regex::Union(Box::new(lhs), Box::new(rhs));
+}
+ pub fn build_concat(lhs: Regex, rhs: Regex) -> Regex {
+     return Regex::Concat(Box::new(lhs), Box::new(rhs));
+ }
