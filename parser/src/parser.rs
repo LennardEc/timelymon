@@ -1,6 +1,5 @@
 use nom::{digit, alpha, alphanumeric};
 use types::*;
-use types::Regex;
 
 // ============== FORMULA PARSERS ==============
 

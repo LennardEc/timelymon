@@ -5,6 +5,7 @@ authors = ["galinapeycheva <galinap@ethz.ch>"]
 
 [dependencies]
 nom = "^3.2"
+text_io = "0.1.7"
 
 [lib]
 name = "parser"
@@ -14,3 +15,6 @@ path = "src/lib.rs"
 name = "parser_bin"
 path = "src/bin/main.rs"
 
+[[bin]]
+name = "cli"
+path = "src/bin/cli.rs"
