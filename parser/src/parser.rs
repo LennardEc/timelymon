@@ -1,7 +1,7 @@
 use nom::{digit, alpha, alphanumeric};
 use types::*;
 
-// ============== FORMULA PARSERS ==============
+// ============= FORMULA PARSERS ==============
 
 named!(pub formula<&str, Formula>,
     ws!(do_parse!(

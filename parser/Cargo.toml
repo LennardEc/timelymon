@@ -12,7 +12,7 @@ name = "parser"
 path = "src/lib.rs"
 
 [[bin]]
-name = "parser_bin"
+name = "main"
 path = "src/bin/main.rs"
 
 [[bin]]
