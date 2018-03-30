@@ -1,5 +1,4 @@
-#[derive(Debug)]
-#[derive(PartialEq)]
+#[derive(Debug, PartialEq)]
 pub enum Formula {
     Fact(String, Vec<String>),
     And(Box<Formula>, Box<Formula>),
@@ -10,14 +9,13 @@ pub enum Formula {
     FormulaIncomplete
 }
 
-#[derive(Debug)]
-#[derive(PartialEq)]
+#[derive(Debug, PartialEq)]
 pub enum Regex {
     Stub,
-    EvalFormula(Box<Formula>),
+    Eval(Box<Formula>),
     Union(Box<Regex>, Box<Regex>),
     Concat(Box<Regex>, Box<Regex>),
-    KleeneStar(Box<Regex>)
+    Multi(Box<Regex>)
 }
 
 pub fn build_fact(name: &str, vs: Vec<&str>) -> Formula {
@@ -57,11 +55,11 @@ pub fn build_stub() -> Regex {
 }
 
 pub fn build_eval(f: Formula) -> Regex {
-    return Regex::EvalFormula(Box::new(f));
+    return Regex::Eval(Box::new(f));
 } 
 
 pub fn build_multi(r: Regex) -> Regex {
-    return Regex::KleeneStar(Box::new(r));
+    return Regex::Multi(Box::new(r));
 }
 
 pub fn build_union(lhs: Regex, rhs: Regex) -> Regex {

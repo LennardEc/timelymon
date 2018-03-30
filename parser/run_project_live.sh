@@ -10,7 +10,7 @@ while true; do
 		then
 			a=$b
 	    	clear
-			RUST_BACKTRACE=1 RUSTFLAGS=-Awarnings cargo run --bin main
+			RUST_BACKTRACE=1 RUSTFLAGS=-Awarnings cargo run --bin $1
 		fi
 	    sleep 1
 done

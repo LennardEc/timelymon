@@ -3,6 +3,9 @@ use types::*;
 
 // ============= FORMULA PARSERS ==============
 
+/// This is the entry method to parse a formula.
+/// It recognises binary operators as they have stronger precedence
+/// than other operators.
 named!(pub formula<&str, Formula>,
     ws!(do_parse!(
         lhs: term >>
@@ -20,6 +23,13 @@ named!(pub formula<&str, Formula>,
     ))
 );
 
+/// Term here is meant to be any formula that is not a binary
+/// operator. These include:
+///  - fact
+///  - "(" formula ")"
+///  - exists
+///  - not
+///  - temporal
 named!(term<&str, Formula>,
     ws!(alt_complete!(
         fact | 
@@ -37,7 +47,7 @@ named!(term<&str, Formula>,
 /// Arguments to predicates can be of the forms:
 ///  - digit, e.g. 5
 ///  - strings, e.g. 'hey'
-///  - bounded varibales, e.g. x
+///  - varibales, e.g. x
 named!(arg<&str, &str>,
     do_parse!(
         a: alt!(
@@ -54,7 +64,7 @@ named!(arg<&str, &str>,
 
 /// Predicates are of the form:
 ///   predicate_name(arg+)
-/// Returns a Predicate struct.
+/// Returns a Formula::Fact.
 named!(fact<&str, Formula>,
        do_parse!(
             name: alpha >>
@@ -70,7 +80,7 @@ named!(fact<&str, Formula>,
 
 /// Parses a NOT formula of the form:
 ///   ~ predicate
-/// Returns a NotFormula struct.
+/// Returns a Formula::Not.
 named!(not<&str, Formula>,
     do_parse!(
         tag_s!("~") >>
@@ -81,7 +91,7 @@ named!(not<&str, Formula>,
 
 /// Parses a THERE EXISTS formula of the form:
 ///   Ex.predicate
-/// Returns a ExistsFormula struct.
+/// Returns a Formula::Exists.
 named!(exists<&str, Formula>,
     ws!(do_parse!(
         tag_s!("E") >>
@@ -93,7 +103,8 @@ named!(exists<&str, Formula>,
 );
 
 /// Parses a TEMPORAL formula of the form:
-/// < regex |[start_time, end_time]
+///   < regex |[start_time, end_time]
+/// Returns a Formula::Temporal.
 named!(temporal<&str, Formula>,
     ws!(do_parse!(
         tag_s!("<") >>
@@ -110,8 +121,18 @@ named!(temporal<&str, Formula>,
     ))   
 );
 
-// ============ REGEX PARSERS ============
+/// ============ REGEX PARSERS ============
+/// 
+/// Regular expressions can only occur inside a temporal formula.
 
+
+/// Top-most macro to recognise regexes. It first searches for
+/// the UNION binary operator, because it has the strongest
+/// precedence. 
+/// We need the separation between regex and regex_term, because
+/// otherwise the '+' runs into a stack overflow. This is the
+/// reason why all binary operators in the mfodl parser are
+/// right associative.
 named!(pub regex<&str, Regex>,
     ws!(do_parse!(
         lhs: regex_term >>
@@ -143,6 +164,9 @@ named!(regex_term<&str, Regex>,
     ))       
 );
 
+/// Stubs are used as placeholders in regular expressions.
+/// They are expressed by '@'.
+/// Returns a Regex::Stub.
 named!(stub<&str, Regex>,
     do_parse!(
         tag!("@") >>
@@ -150,6 +174,9 @@ named!(stub<&str, Regex>,
     )
 );
 
+/// Parses a formula evaluation regular expression of the form:
+///   formula?
+/// Returns a Regex::Eval.
 named!(eval<&str, Regex>,
     ws!(do_parse!(
         f: formula >>
@@ -158,6 +185,9 @@ named!(eval<&str, Regex>,
     ))       
 );
 
+/// Parses a concatenation regular expression of the form:
+///   regex.regex
+/// Returns a Regex::Concat.
 named!(concat<&str, Regex>,
     ws!(do_parse!(
         lhs: alt!(
@@ -184,6 +214,9 @@ named!(concat<&str, Regex>,
     ))       
 );
 
+/// Parses a Kleene star of the form:
+///   regex*
+/// Returns a Regex::Multi.
 named!(multi<&str, Regex>,
     ws!(
         do_parse!(

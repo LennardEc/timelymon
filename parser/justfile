@@ -1,0 +1,11 @@
+cli:
+    cargo run --bin cli
+
+run:
+    RUST_BACKTRACE=1 RUSTFLAGS=-Awarnings cargo run --bin main
+
+test:    
+    RUSTFLAGS=-Awarnings cargo test
+
+fuzz:
+    cargo run --bin fuzzer

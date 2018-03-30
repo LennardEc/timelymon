@@ -3,12 +3,14 @@ cd ./src/
 a=""
 while true; do
 		b=""
-		b=$(cat ./lib.rs)
+		for f in $(find . -type f); do
+			b=$b$(cat $f)
+		done
 		if [ "$a" != "$b" ]
 		then
 			a=$b
 	    	clear
-	        RUSTFLAGS=-Awarnings cargo test
+			RUST_BACKTRACE=1 RUSTFLAGS=-Awarnings cargo test
 		fi
 	    sleep 1
 done
