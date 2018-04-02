@@ -6,6 +6,8 @@ authors = ["galinapeycheva <galinap@ethz.ch>"]
 [dependencies]
 nom = "^3.2"
 text_io = "0.1.7"
+rand = "0.4.2"
+pbr = "1.0.0"
 
 [lib]
 name = "parser"
@@ -18,3 +20,7 @@ path = "src/bin/main.rs"
 [[bin]]
 name = "cli"
 path = "src/bin/cli.rs"
+
+[[bin]]
+name = "fuzzer"
+path = "src/bin/fuzzer.rs"

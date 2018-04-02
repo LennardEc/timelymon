@@ -2,7 +2,7 @@
 
 extern crate nom;
 
-mod types;
+pub mod types;
 mod parser;
 mod tests;
 

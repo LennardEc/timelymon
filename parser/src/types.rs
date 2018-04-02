@@ -1,4 +1,4 @@
-#[derive(Debug, PartialEq)]
+#[derive(Clone, Debug, PartialEq)]
 pub enum Formula {
     Fact(String, Vec<String>),
     And(Box<Formula>, Box<Formula>),
@@ -9,7 +9,7 @@ pub enum Formula {
     FormulaIncomplete
 }
 
-#[derive(Debug, PartialEq)]
+#[derive(Clone, Debug, PartialEq)]
 pub enum Regex {
     Stub,
     Eval(Box<Formula>),
