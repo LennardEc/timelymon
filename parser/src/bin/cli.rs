@@ -1,5 +1,4 @@
 #[macro_use]
-#[allow(unused_must_use)]
 
 extern crate text_io;
 extern crate parser;
@@ -17,13 +16,20 @@ fn main() {
     println!("Please enter your query:");
     loop {
         print!("> ");
-        io::stdout().flush();
 
-        let l: String = read!("{}\n");
-        if l == "q" {
-            return;
+        // Need to flush because otherwise the commands get buffered and the '>'
+        // is not printed until after the user has typed in his input.
+        match io::stdout().flush() {
+            std::result::Result::Ok(_) => {
+                let l: String = read!("{}\n");
+                if l == "q" {
+                    return;
+                }
+                let f = parse_formula(&l);
+                println!("{:?}", f);
+            },
+            std::result::Result::Err(_) => {println!("Something went wrong. Retrying...");}
+    
         }
-        let f = parse_formula(&l);
-        println!("{:?}", f);
     }
 }

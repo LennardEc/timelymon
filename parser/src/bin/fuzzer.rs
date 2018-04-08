@@ -1,4 +1,3 @@
-#[macro_use]
 extern crate rand;
 extern crate parser;
 extern crate pbr;
@@ -16,8 +15,8 @@ macro_rules! rnd_num {
     () => (rand::thread_rng().gen_range(1, MAX_RANDOM_NUMBER));
 }
 
-macro_rules! rnd_num_max {
-    (max: i32) => (rand::thread_rng().gen_range(1, max));
+macro_rules! rnd_num_range {
+    ($min: expr, $max: expr) => (rand::thread_rng().gen_range($min, $max));
 }
 
 macro_rules! rnd_str {
@@ -26,8 +25,8 @@ macro_rules! rnd_str {
     
            let mut s: String = String::new();
 
-           for i in 0..length {
-               let r: i32 = rand::thread_rng().gen_range(0, alphanumeric.len() as i32);
+           for _i in 0..length {
+               let r: i32 = rnd_num_range!(0, alphanumeric.len() as i32);
                let c: char = alphanumeric.chars().nth(r as usize).unwrap();
                s.push(c); 
            }
@@ -40,7 +39,7 @@ macro_rules! rnd_vec {
     () => ({
         let num_args = rnd_num!();
         let mut vs: Vec<String> = Vec::new();
-        for i in 0..num_args {
+        for _i in 0..num_args {
             vs.push(rnd_str!());
         }
         vs
@@ -202,7 +201,6 @@ fn gen_regex_string(r: Regex, s: String) -> String {
                 _ => {str = gen_regex_string(*b, str);}
             }
         },
-        _ => str.push('k')
     }
     return str;
 }
