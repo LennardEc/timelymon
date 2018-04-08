@@ -4,7 +4,7 @@
 
 As introduced in the [paper](https://people.inf.ethz.ch/ioannisl/mfodl.pdf).
 
-## API
+## How to use
 
 The MFODL parser can be used in one of two ways:
 
@@ -43,6 +43,27 @@ After this you can use the parser like a normal library with:
 extern use parser;
 ```
 
+## API
+
+The parser has only 1 accessible function:
+
+```
+pub fn parse_function(&str) -> Formula
+```
+
+As an example file, it can be used like this:
+
+```
+extern crate parser;
+
+fn main() {
+    let f = parser::parse_formula("p(6)");
+    println!("Formula result: {:?}", f);
+}
+```
+
+This is actually the code in the example project. Feel free to play with it.
+
 ## Syntax
 
 The parser has two main components - formulas and regular expressions. These are mutually recursive through the TEMPORAL formula and the EVAL regular expression.
@@ -50,16 +71,16 @@ The parser uses a non-left recursive descent approach, which means that all bina
 
 The grammar that the parser uses is as follows:
 
-formula    --> formula_l1 {'&&' formula}
-formula_l1 --> '~' formula_l1 |'E' var '.' formula_l2 | formula_l2 
-formula_l2 --> temporal | p(arg+) | '(' formula ')'
-temporal   --> '<' regex '|[' start_time ',' end_time ']'
+formula    --> formula_l1 {'&&' formula}  
+formula_l1 --> '~' formula_l1 |'E' var '.' formula_l2 | formula_l2  
+formula_l2 --> temporal | p(arg+) | '(' formula ')'  
+temporal   --> '<' regex '|[' start_time ',' end_time ']'  
 
-regex    --> regex_l1 {'+' regex}
-regex_l1 --> regex_l2 {'.' regex_l1}
-regex_l2 --> regex_l3 '*' | regex_l3
-regex_l3 --> eval | '(' regex ')' | '@' 
-eval     --> formula '?'
+regex    --> regex_l1 {'+' regex}  
+regex_l1 --> regex_l2 {'.' regex_l1}  
+regex_l2 --> regex_l3 '*' | regex_l3  
+regex_l3 --> eval | '(' regex ')' | '@'   
+eval     --> formula '?'  
 
 ### Formulas
 
@@ -173,10 +194,12 @@ Temporal(Concat(Fact("p", ["4"]), Fact("p", ["5"])),0, 1)
 ### Operator precedence
 From higher to lower precedence, the operators go like this:
 
-* Formulas
+* Formulas  
+
 and > not = exists > temporal = fact
 
-* Regexes
+* Regexes  
+
 union > concat > multi > eval > stub 
 
 By default, binary operators like ```&&```, ```+``` and ```.``` are right-associative, which means that ```p(4)&&p(4)&&p(4)``` will be parsed as ```p(4)&&(p(4)&&p(4))```.
@@ -184,3 +207,23 @@ By default, binary operators like ```&&```, ```+``` and ```.``` are right-associ
 
 
 Parentheses take precedence over all other rules.
+
+## Testing
+
+### Static test cases
+
+There are 50 test cases that cover a big portion of the functionality of the parser. However, they are static and might not be exhaustive. This is why I created the fuzzer.
+
+### Fuzzer
+
+The fuzzer generates random test cases and checks the correctness of the parser. It can be configured in several parameters:
+ * Number of tests generated
+ * Depth of the syntax tree that is generated
+ * Maximum of the random numbers that are generated 
+
+These parameters can be configured inside the source file - ```./src/bin/fuzzer.rs```.
+You can see what it does by running:
+
+```
+just fuzz
+```
