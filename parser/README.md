@@ -12,6 +12,12 @@ The MFODL parser can be used in one of two ways:
 This is a convenient way to parse queries interactively and see the results they produce. To run it, use the following command:
 
 ```bash
+just cli
+```
+
+Or if you don't use just, then use:
+
+```
 cargo run --bin cli
 ```
 
@@ -31,9 +37,29 @@ parser = {path = "path/to/mfodl_parser"}
 
 The path should be relative to your Cargo.toml file.
 
+After this you can use the parser like a normal library with:
+
+```
+extern use parser;
+```
+
 ## Syntax
 
-There are formulas and regular expressions. 
+The parser has two main components - formulas and regular expressions. These are mutually recursive through the TEMPORAL formula and the EVAL regular expression.
+The parser uses a non-left recursive descent approach, which means that all binary operators are right associative.
+
+The grammar that the parser uses is as follows:
+
+formula    --> formula_l1 {'&&' formula}
+formula_l1 --> '~' formula_l1 |'E' var '.' formula_l2 | formula_l2 
+formula_l2 --> temporal | p(arg+) | '(' formula ')'
+temporal   --> '<' regex '|[' start_time ',' end_time ']'
+
+regex    --> regex_l1 {'+' regex}
+regex_l1 --> regex_l2 {'.' regex_l1}
+regex_l2 --> regex_l3 '*' | regex_l3
+regex_l3 --> eval | '(' regex ')' | '@' 
+eval     --> formula '?'
 
 ### Formulas
 
@@ -119,6 +145,15 @@ Temporal(Stub, 0, 1)
 Temporal(Eval(Fact("p", ["4"])),0, 1)
 ```
 
+#### multi (= Kleene star)
+
+```bash
+> <@*|[0, 1]
+Temporal(Multi(Stub), 0, 1)
+> <p(4)?*|[0, 1]
+Temporal(Multi(Eval(Fact("p", ["4"]))), 0, 1)
+```
+
 #### union 
 
 ```bash
@@ -136,8 +171,16 @@ Temporal(Concat(Fact("p", ["4"]), Fact("p", ["5"])),0, 1)
 ```
 
 ### Operator precedence
+From higher to lower precedence, the operators go like this:
+
+* Formulas
+and > not = exists > temporal = fact
+
+* Regexes
+union > concat > multi > eval > stub 
 
 By default, binary operators like ```&&```, ```+``` and ```.``` are right-associative, which means that ```p(4)&&p(4)&&p(4)``` will be parsed as ```p(4)&&(p(4)&&p(4))```.
+
 
 
 Parentheses take precedence over all other rules.
