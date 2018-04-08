@@ -1,16 +1,23 @@
+#[macro_use]
 extern crate rand;
 extern crate parser;
 extern crate pbr;
-#[macro_use]
+
 use rand::Rng;
-use rand::AsciiGenerator;
 use parser::types::*;
 use pbr::ProgressBar;
 
-static MAX_RANDOM_NUMBER: i32 = 10;
-static FORMULA_TREE_DEPTH: i32 = 50;
+static MAX_RANDOM_NUMBER: i32  = 5;
+static FORMULA_TREE_DEPTH: i32 = 1000;
+static NUM_TESTS: i32          = 1000;
+static DEBUG: bool             = false;
+
 macro_rules! rnd_num {
     () => (rand::thread_rng().gen_range(1, MAX_RANDOM_NUMBER));
+}
+
+macro_rules! rnd_num_max {
+    (max: i32) => (rand::thread_rng().gen_range(1, max));
 }
 
 macro_rules! rnd_str {
@@ -41,22 +48,24 @@ macro_rules! rnd_vec {
 }
 
 fn main() {
-    let count = 100000;
-    let mut pb = ProgressBar::new(count);
-    pb.format("[==---]");
-    for _i in 0..100000 {
+    let count = NUM_TESTS;
+    let mut pb = ProgressBar::new(count as u64);
+    for _i in 0..NUM_TESTS {
         pb.inc();
         let f_tree: Formula = gen_random_formula_tree(FORMULA_TREE_DEPTH);
         let copy = f_tree.clone();
         let f: String = gen_random_formula(f_tree, String::new()); 
+        if DEBUG { 
+            println!("{:?}", f);
+        }
         let f_t: Formula = parser::parse_formula(&f);
         assert_eq!(f_t, copy);
     }
 
-    pb.finish_print("done");
+    pb.finish_print(&format!("Ran {} tests successfully. No failures were found.", NUM_TESTS));
 }
 
-fn gen_random_formula(f_tree: Formula, acc: String) -> String{
+fn gen_random_formula(f_tree: Formula, acc: String) -> String {
 
     let mut owned_string = acc.to_owned();
     match f_tree {

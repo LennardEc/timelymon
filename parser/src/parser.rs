@@ -1,18 +1,34 @@
 use nom::{digit, alpha, alphanumeric};
 use types::*;
 
-// ============= FORMULA PARSERS ==============
+/// The parser has two main components - formulas and regular expressions.
+/// These are mutually recursive through the TEMPORAL formula and the EVAL
+/// regular expression.
+/// This parser uses a non-left recursive descent approach, which means 
+/// that all binary operators are right associative.
+///
+/// The grammar that the parser uses is as follows:
+///
+/// formula    --> formula_l1 {'&&' formula}
+/// formula_l1 --> '~' formula_l1 |'E' var '.' formula_l2 | formula_l2 
+/// formula_l2 --> temporal | p(arg+) | '(' formula ')'
+/// temporal   --> '<' regex '|[' start_time ',' end_time ']'
+///
+/// regex    --> regex_l1 {'+' regex}
+/// regex_l1 --> regex_l2 {'.' regex_l1}
+/// regex_l2 --> regex_l3 '*' | regex_l3
+/// regex_l3 --> eval | '(' regex ')' | '@' 
+/// eval     --> formula '?'
 
-/// This is the entry method to parse a formula.
-/// It recognises binary operators as they have stronger precedence
-/// than other operators.
+/// This is the public method to parse a formula.
+/// formula = formula_l1 {'&&' formula}
 named!(pub formula<&str, Formula>,
     ws!(do_parse!(
-        lhs: term >>
+        lhs: formula_l1 >>
         rhs: opt!(complete!(do_parse!(
-                tag!("&&") >>
-                e: formula >>
-                (e)
+                 tag!("&&") >>
+                 e: formula >>
+                 (e)
             ))) >>
         (
             match rhs {
@@ -23,119 +39,119 @@ named!(pub formula<&str, Formula>,
     ))
 );
 
-/// Term here is meant to be any formula that is not a binary
-/// operator. These include:
-///  - fact
-///  - "(" formula ")"
-///  - exists
-///  - not
-///  - temporal
-named!(term<&str, Formula>,
-    ws!(alt_complete!(
-        fact | 
-        delimited!(
-            tag!("("),
-            formula,
-            tag!(")")
-        ) |
-        exists |
-        not |
-        temporal
+/// formula_l1 = not | exists | formula_l2
+named!(formula_l1<&str, Formula>,
+    ws!(alt!(
+        not | exists | formula_l2
     ))
 );
 
-/// Arguments to predicates can be of the forms:
+/// formula_l2 = temporal | fact | bracketted_formula
+named!(formula_l2<&str, Formula>,
+    ws!(alt!(
+        temporal | fact | bracketted_formula
+    ))   
+);
+
+/// Parses a FACT of the form:
+///   fact_name(arg+)
+named!(fact<&str, Formula>,
+    ws!(do_parse!(
+        name: alpha >>
+        args: delimited!(
+            char!('('),
+            separated_list!(char!(','), arg),
+             char!(')')
+        ) >> 
+        (build_fact(name, args))
+    ))
+);
+
+/// Parses a NOT formula of the form:
+///   ~ formula_l1
+/// It parses a formula_l1, because of the precedence. The AND operator
+/// has higher precedence and hence:
+///   ~p && q = ((~p) && q)
+named!(not<&str, Formula>,
+    ws!(do_parse!(
+        tag!("~") >>
+        f: formula_l1 >>
+        (build_not(f))
+    ))       
+);
+
+/// Parses a THERE EXISTS formula of the form:
+///   'E' var '.' formula_l1
+/// It parses a formula_l1, because it has lower precedence than the AND operator.
+/// Hence:
+///   Ex.p(4) && p(6) = (Ex.p(4)) && p(6)
+///   Ex.~p(4) = Ex.(~p(4))
+named!(exists<&str, Formula>,
+    ws!(do_parse!(
+        tag!("E") >>
+        var: alpha >>
+        tag!(".") >>
+        t: formula_l1 >>
+        (build_exists(var, t)) 
+    ))       
+);
+
+/// Parses a TEMPORAL formula of the form:
+///   < regex |[start_time, end_time]
+named!(temporal<&str, Formula>,
+    ws!(do_parse!(
+        tag!("<") >>
+        r: regex >>
+        tag!("|") >>
+        tag!("[") >>
+        start: digit >>
+        tag!(",") >>
+        end: digit >>
+        tag!("]")>>
+        (build_temporal(start.parse::<i32>().unwrap(),
+                    end.parse::<i32>().unwrap(), 
+                    r))
+    ))       
+);
+
+/// Bracketed formulas take precedence over all other operators.
+named!(bracketted_formula<&str, Formula>,
+    ws!(delimited!(
+        tag!("("),
+        formula,
+        tag!(")")
+    ))       
+);
+
+/// Arguments to facts can be of the forms:
 ///  - digit, e.g. 5
 ///  - strings, e.g. 'hey'
 ///  - varibales, e.g. x
 named!(arg<&str, &str>,
-    do_parse!(
-        a: alt!(
+    ws!(do_parse!(
+        argument: alt!(
             delimited!(
                 opt!(tag_s!("'")),
                 alphanumeric,
                 opt!(tag_s!(("'"))
             )) |
-            digit |
             alphanumeric) >>
-        (a)
-    )
-);
-
-/// Predicates are of the form:
-///   predicate_name(arg+)
-/// Returns a Formula::Fact.
-named!(fact<&str, Formula>,
-       do_parse!(
-            name: alpha >>
-            args: ws!(delimited!(
-                char!('('),
-                separated_list!(char!(','), arg),
-                char!(')')
-            )) >> 
-            (build_fact(name, args))
-        )
-    
-);
-
-/// Parses a NOT formula of the form:
-///   ~ predicate
-/// Returns a Formula::Not.
-named!(not<&str, Formula>,
-    do_parse!(
-        tag_s!("~") >>
-        f: term >>
-        (build_not(f))
-    )
-);
-
-/// Parses a THERE EXISTS formula of the form:
-///   Ex.predicate
-/// Returns a Formula::Exists.
-named!(exists<&str, Formula>,
-    ws!(do_parse!(
-        tag_s!("E") >>
-        var: alpha >>
-        tag_s!(".") >>
-        t: term >>
-        (build_exists(var, t))
+        (argument)
     ))
 );
 
-/// Parses a TEMPORAL formula of the form:
-///   < regex |[start_time, end_time]
-/// Returns a Formula::Temporal.
-named!(temporal<&str, Formula>,
-    ws!(do_parse!(
-        tag_s!("<") >>
-        r: regex >>
-        tag_s!("|") >>
-        tag_s!("[") >>
-        start: digit >>
-        tag_s!(",") >>
-        end: digit >>
-        tag_s!("]")>>
-        (build_temporal(start.parse::<i32>().unwrap(),
-                        end.parse::<i32>().unwrap(), 
-                        r))
-    ))   
-);
-
 /// ============ REGEX PARSERS ============
-/// 
-/// Regular expressions can only occur inside a temporal formula.
+/// Regular expressions can only occur inside a TEMPORAL formula.
 
-
-/// Top-most macro to recognise regexes. It first searches for
-/// the UNION binary operator, because it has the strongest
-/// precedence. 
-/// We need the separation between regex and regex_term, because
-/// otherwise the '+' runs into a stack overflow. This is the
-/// reason why all binary operators in the mfodl parser are
-/// right associative.
+/// This is the top-most regular expression function. It parses a UNION
+/// regular expression:
+///   regex = regex_l1 {'+' regex}
+/// The {'+' regex} part is optional, which allows the parsing to be
+/// propagated to the next parser. This makes the UNION operator
+/// right-associative.
 named!(pub regex<&str, Regex>,
     ws!(do_parse!(
-        lhs: regex_term >>
+        lhs: regex_l1 >>
         rhs: opt!(complete!(do_parse!(
                 tag!("+") >>
                 r: regex >>
@@ -150,59 +166,15 @@ named!(pub regex<&str, Regex>,
     ))
 );
 
-named!(regex_term<&str, Regex>,
-    ws!(alt!(
-        concat |
-        multi |
-        delimited!(
-            tag!("("),
-            regex,
-            tag!(")")
-        ) |
-        eval |
-        stub
-    ))       
-);
-
-/// Stubs are used as placeholders in regular expressions.
-/// They are expressed by '@'.
-/// Returns a Regex::Stub.
-named!(stub<&str, Regex>,
-    do_parse!(
-        tag!("@") >>
-        (build_stub())
-    )
-);
-
-/// Parses a formula evaluation regular expression of the form:
-///   formula?
-/// Returns a Regex::Eval.
-named!(eval<&str, Regex>,
-    ws!(do_parse!(
-        f: formula >>
-        tag!("?") >>
-        (build_eval(f))
-    ))       
-);
-
 /// Parses a concatenation regular expression of the form:
-///   regex.regex
-/// Returns a Regex::Concat.
-named!(concat<&str, Regex>,
+///   regex_l1 = regex_l2 {'.' regex_l1}
+/// The {'.' regex_l1} is optional, same as with the UNION operator.
+named!(regex_l1<&str, Regex>,
     ws!(do_parse!(
-        lhs: alt!(
-            multi |
-            delimited!(
-                tag!("("),
-                regex,
-                tag!(")")
-            ) |
-            eval |
-            stub
-            ) >>
+        lhs: regex_l2 >>
         rhs: opt!(complete!(do_parse!(
                 tag!(".") >>
-                r: regex_term >>
+                r: regex_l1 >>
                 (r)
             ))) >>
         (
@@ -211,26 +183,62 @@ named!(concat<&str, Regex>,
                 None    => lhs
             }
         )
+    ))
+);
+
+/// regex_l2 = multi | regex_l3
+named!(regex_l2<&str, Regex>,
+    ws!(alt!(
+        multi | regex_l3
+    ))
+);
+
+/// regex_l3 = bracketted_regex | eval | stub
+named!(regex_l3<&str, Regex>,
+    ws!(alt!(
+        bracketted_regex | eval | stub
+    ))
+);
+
+/// Stubs are used as placeholders in regular expressions.
+/// They are expressed by '@'.
+named!(stub<&str, Regex>,
+    ws!(do_parse!(
+        tag!("@") >>
+        (build_stub())
+    ))
+);
+
+/// Parses a formula evaluation regular expression of the form:
+///   formula ?
+named!(eval<&str, Regex>,
+    ws!(do_parse!(
+        f: formula >>
+        tag!("?") >>
+        (build_eval(f))
     ))       
 );
 
-/// Parses a Kleene star of the form:
-///   regex*
-/// Returns a Regex::Multi.
+/// Parses a Kleene star expression of the form:
+///   regex_l3 '*'
+/// It parses a regex_l3, because of the precedence. I.e:
+///   r + r* = (r + (r*))
+///   r.r* = (r.(r*))
 named!(multi<&str, Regex>,
-    ws!(
-        do_parse!(
-            t: alt!(
-                delimited!(
-                    tag!("("),
-                    regex,
-                    tag!(")")
-                ) |
-                eval |
-                stub
-            ) >>       
-            tag!("*") >>
-            (build_multi(t))
-        )
-    )
+    ws!(do_parse!(
+        r: regex_l3 >>
+        tag!("*") >>
+        (build_multi(r))
+    ))       
 );
+
+/// Parses a bracketed regular expression. Brackets take precedence over
+/// all operators.
+named!(bracketted_regex<&str, Regex>,
+    ws!(delimited!(       
+        tag!("("),
+        regex,
+        tag!(")")
+    ))       
+);
+
