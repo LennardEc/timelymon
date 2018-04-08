@@ -1,3 +1,6 @@
+extern crate parser;
+
 fn main() {
-    println!("Hello, world!");
+    let f = parser::parse_formula("p(6)");
+    println!("Formula result: {:?}", f);
 }
