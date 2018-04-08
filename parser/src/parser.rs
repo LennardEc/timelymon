@@ -1,6 +1,9 @@
 use nom::{digit, alpha, alphanumeric};
 use types::*;
 
+
+
+
 /// The parser has two main components - formulas and regular expressions.
 /// These are mutually recursive through the TEMPORAL formula and the EVAL
 /// regular expression.
@@ -149,7 +152,7 @@ named!(arg<&str, &str>,
 /// The {'+' regex} part is optional, which allows the parsing to be
 /// propagated to the next parser. This makes the UNION operator
 /// right-associative.
-named!(pub regex<&str, Regex>,
+named!(regex<&str, Regex>,
     ws!(do_parse!(
         lhs: regex_l1 >>
         rhs: opt!(complete!(do_parse!(

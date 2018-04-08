@@ -3,7 +3,7 @@ cd ./src/
 a=""
 while true; do
 		b=""
-		for f in $(find . -type f); do
+		for f in $(find . -type f -name "[a-z]*"); do
 			b=$b$(cat $f)
 		done
 		if [ "$a" != "$b" ]

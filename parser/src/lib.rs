@@ -13,7 +13,7 @@ use nom::IResult::Done;
 pub fn parse_formula(s: &str) -> Formula {
     let res = formula(s);
     match res {
-        Done(i, o) => return o,
+        Done(_i, o) => return o,
         _ => return Formula::FormulaError
     }
 }
