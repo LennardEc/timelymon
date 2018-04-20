@@ -4,9 +4,9 @@ mod tests {
     use types::Formula::*;
     use parse_formula;
     
-    static TEST_FACT: &'static str = "Ex.p(\'foo\')";
+    static TEST_FACT: &'static str = "p(\'foo\')";
     macro_rules! TEST_FORMULA { 
-        () => {Exists("x".into(), Box::new(Fact("p".into(), vec!["foo".into()])))}
+        () => {Fact("p".into(), vec!["foo".into()])}
     }
     
     #[test]
@@ -57,6 +57,33 @@ mod tests {
         let input = &format!("{s}&&{s}&&{s}", s = TEST_FACT);
         let output = parse_formula(input);
         let expected_output = build_and(TEST_FORMULA!(), build_and(TEST_FORMULA!(), TEST_FORMULA!())); 
+    
+        assert_eq!(expected_output, output);
+    }
+    
+    #[test]
+    fn disjunction_simple() {
+        let input = &format!("{s}||{s}", s = TEST_FACT);
+        let output = parse_formula(input);
+        let expected_output = build_or(TEST_FORMULA!(), TEST_FORMULA!()); 
+    
+        assert_eq!(expected_output, output);
+    }
+    
+    #[test]
+    fn disjunction_and_precedence() {
+        let input = &format!("{s}||{s}&&{s}||{s}", s = TEST_FACT);
+        let output = parse_formula(input);
+        let expected_output = build_and(build_or(TEST_FORMULA!(), TEST_FORMULA!()), build_or(TEST_FORMULA!(), TEST_FORMULA!())); 
+    
+        assert_eq!(expected_output, output);
+    }
+    
+    #[test]
+    fn disjunction_exists() {
+        let input = &format!("Ex.{s}||{s}", s = TEST_FACT);
+        let output = parse_formula(input);
+        let expected_output = build_or(build_exists("x", TEST_FORMULA!()), TEST_FORMULA!()); 
     
         assert_eq!(expected_output, output);
     }

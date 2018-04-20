@@ -24,7 +24,7 @@ use types::*;
 /// formula = formula_l1 {'&&' formula}
 named!(pub formula<&str, Formula>,
     ws!(do_parse!(
-        lhs: formula_l1 >>
+        lhs: formula_l0 >>
         rhs: opt!(complete!(do_parse!(
                  tag!("&&") >>
                  e: formula >>
@@ -33,6 +33,24 @@ named!(pub formula<&str, Formula>,
         (
             match rhs {
                 Some(v) => build_and(lhs, v), 
+                None    => lhs
+            }
+        )
+    ))
+);
+
+/// formula0 = formula_l1 {'||' formula}
+named!(pub formula_l0<&str, Formula>,
+    ws!(do_parse!(
+        lhs: formula_l1 >>
+        rhs: opt!(complete!(do_parse!(
+                 tag!("||") >>
+                 e: formula_l0 >>
+                 (e)
+            ))) >>
+        (
+            match rhs {
+                Some(v) => build_or(lhs, v), 
                 None    => lhs
             }
         )

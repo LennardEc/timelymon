@@ -38,6 +38,10 @@ pub fn build_and(lhs: Formula, rhs: Formula) -> Formula {
     return Formula::And(Box::new(lhs), Box::new(rhs));
 }
 
+pub fn build_or(lhs: Formula, rhs: Formula) -> Formula {
+    return build_not(build_and(build_not(lhs), build_not(rhs)))
+}
+
 pub fn build_exists(var: &str, expr: Formula) -> Formula {
     return Formula::Exists(var.into(), Box::new(expr));
 }
