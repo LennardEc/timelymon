@@ -1,9 +1,6 @@
 use nom::{digit, alpha, alphanumeric};
 use types::*;
 
-
-
-
 /// The parser has two main components - formulas and regular expressions.
 /// These are mutually recursive through the TEMPORAL formula and the EVAL
 /// regular expression.

@@ -6,8 +6,8 @@ use rand::Rng;
 use parser::types::*;
 use pbr::ProgressBar;
 
-static MAX_RANDOM_NUMBER: i32  = 5;
-static FORMULA_TREE_DEPTH: i32 = 1000;
+static MAX_RANDOM_NUMBER: i32  = 5; // This is used for the number of parameters a fact has.
+static FORMULA_TREE_DEPTH: i32 = 100000;
 static NUM_TESTS: i32          = 1000;
 static DEBUG: bool             = false;
 
@@ -215,14 +215,14 @@ fn gen_random_formula_tree(n: i32) -> Formula {
     let mut gnr = rand::thread_rng(); 
 
     match r {
-        0 => build_not(gen_random_formula_tree(gnr.gen_range(0, n))),
-        1 => build_and(gen_random_formula_tree(gnr.gen_range(0, n)), 
-                       gen_random_formula_tree(gnr.gen_range(0, n))),
+        0 => build_not(gen_random_formula_tree(rnd_num_range!(0, n))),
+        1 => build_and(gen_random_formula_tree(rnd_num_range!(0, n)), 
+                       gen_random_formula_tree(rnd_num_range!(0, n))),
         2 => build_exists(&rnd_str!(),
-                          gen_random_formula_tree(gnr.gen_range(0, n))),
+                          gen_random_formula_tree(rnd_num_range!(0, n))),
         3 => build_temporal(rnd_num!(), 
                             rnd_num!(), 
-                            gen_random_regex_tree(gnr.gen_range(0, n))),
+                            gen_random_regex_tree(rnd_num_range!(0, n))),
         4 => {
             let args = rnd_vec!();
             Formula::Fact(rnd_str!(), args)
