@@ -1,0 +1,103 @@
+\documentclass{article}
+\usepackage{graphicx}
+
+\begin{document}
+
+\title{Real-time verification of security policies in datacenters via log analysis}
+\author{Galina Peycheva}
+
+\maketitle
+
+\begin{abstract}
+The abstract text goes here.
+\end{abstract}
+
+\tableofcontents
+
+\section{Introduction}
+Her is the text of your introduction.
+
+\section{Background}
+  \subsection{Rust}
+
+  \subsection{Timely Dataflow/Differential Dataflow}
+  
+    \subsubsection{Dataflow}
+    Dataflow is a computational model used to express computations as a graph. In the dataflow graph the data flows along the edges and is transformed at the vertices, which hold the operation that is to be applied to the data. This model allows for great parallelisation of computations on stream data.
+    \subsubsection{Execution model}
+
+  
+    \subsubsection{Programming API}
+  
+  \subsection{MFODL}
+  % syntax, semantics and examples
+    \subsubsection{Event data model}
+    \subsubsection{MFODL}
+\section{Related work}
+
+  \subsection{CEP approaches}
+%ZStream, GRETA, Efficient pattern matching, Complexity and Optimization of Expensive Queries in CEP
+% What is the goal of the paper?
+% How do they achieve it?
+% What new idea do they propose?
+
+    \subsubsection{Efficient Pattern Matching over Event Streams}
+    This paper is among the first ones to attempt event pattern matching on event streams. It introduces the main problems with such a task and proposes a solution which makes use of a Non-deterministic Finite Automata (to represent query patterns) with a match buffer (NFAb). The paper puts a lot of importance on the idea of sharing in both storage and processing across multiple runs. Since new events will probably extend several partial matches, sharing pointers to the same event greatly enhances performance. This is done by using a shared versioned match buffer. The buffer keeps track of partial and complete matches by having a stack for each state in the NFA, holding events from the event stream that matched this state. Sharing for storage optimization is achieved through the use of dewey version numbers for separate runs. This allows for sharing partial matches common to several runs. Sharing for processing optimization consists of detecting when two runs have reached the same computation state (and all their matches consequently will be the same), and merge their execution.  
+    \subsubsection{ZStream}
+    ZStream is the first to use tree-based query plans to represent query patterns. Leafs in the tree are primitive events and internal nodes are composite events. They use a batch-iterator model, where primitive events are batched in the leaf nodes before being processed further to the internal nodes. The advantage of such an approach is that the evaluation order is flexible. The process can look for events in the query pattern that appear less often in the event stream and then search back in time for query matches. This reduces the number of potential matches and thus optimizes in processing and storage. \\
+    ZStream proposes another interesting optimization technique. It uses hash tables to store primite events, hashing on the equality attribute specified in the query. This is useful during evaluation of the WHERE clause and makes look ups faster in sequential matching.
+
+    \subsubsection{GRETA}
+    GRETA focus on event trend detection and aggregation. They point out that other systems tend to do this in two stages - first gather all events in the trend and then apply aggregation. This is usually an inefficient approach and so GRETA performs the aggregation on the fly. \\
+    Their system consists of two components - a Finite State Automata, which is constructed from the input query and represents the template that will be matched with events from the stream; and a graph, which is updated incrementally as events come in. The GRETA graph is essentially an expanded view of the query FSA. The vertices of the graph are all the matched states in the FSA and the edges are the transitions. When a new event arrives, each state (vertex) in the graph which can be expanded with this event, is expanded and a new vertex is created with updated information, taking into account the new event. The aggregated value is thus updated on the fly, which is really efficient, because when the pattern is complete, the aggregated value is immediately available.
+
+\begin{table}[h!]
+  \begin{center}
+    \label{tab:table1}
+    \begin{tabular}{l|c|c|c|c} 
+            \textbf{Approach} & \textbf{Model} & \textbf{Lang} & \textbf{Performance} & \textbf{Memory mgmt} \\
+      \hline
+      Agrawa & NFAb & SESE+ & a\\
+      ZStream & Tree & ZStream & b\\
+      GRETA & FSA + Graph & SASE & c\\
+    \end{tabular}
+    \caption{CEP approaches summary}
+  \end{center}
+\end{table}
+
+\begin{table}[h!]
+  \begin{center}
+    \label{tab:table1}
+    \begin{tabular}{l|c|c|c|c|c|c} 
+            \textbf{Language} & \textbf{Aggregation} & \textbf{Arb time intervals} & \textbf{Ease of use} & \textbf{Conditionals} & ESS support \\
+      \hline
+            SASE  & no  & no & Easy & no & 1 \\
+            SASE+ & yes & no & Easy & no & 1 - 4\\ % Also because of it's closeness to SQL
+            MFOTL & no  & no & Hard & no & 1? \\
+            MFODL & no  & yes & Hard & yes & 1 - 4 \\
+    \end{tabular}
+    \caption{Query languages comparison 1 - strict contiguity, 2 - partition contiguity, 3 - skip-till-next-match, 4 - skip-till-any-match}
+  \end{center}
+\end{table}
+  \subsection{Policy monitoring}
+
+
+% \begin{equation}
+%     \label{simple_equation}
+%     \alpha = \sqrt{ \beta }
+% \end{equation}
+% 
+% \subsection{Subsection Heading Here}
+% Write your subsection text here.
+% 
+% \begin{figure}
+%     \centering
+%    \includegraphics[width=3.0in]{myfigure}
+%    \caption{Simulation Results}
+%     \label{simulationfigure}
+% \end{figure}
+% 
+\section{Conclusion}
+Write your conclusion here.
+
+\end{document}
