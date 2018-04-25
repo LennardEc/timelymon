@@ -10,14 +10,6 @@ mod tests {
     }
     
     #[test]
-    fn implication_basic() {
-        let input =  &format!("{s}->{s}", s = TEST_FACT);
-        let output = parse_formula(input);
-        let expected_output = build_implication(TEST_FORMULA!(), TEST_FORMULA!()); 
-        assert_eq!(expected_output, output);
-    }
-
-    #[test]
     fn fact_basic() {
         let output =  parse_formula("p(5)");
         let expected_output = build_fact_int("p", vec![5]); 

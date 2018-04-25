@@ -18,46 +18,6 @@ pub enum Regex {
     Multi(Box<Regex>)
 }
 
-pub fn build_possibly(f: Formula, r: Regex) -> Formula {
-    return build_temporal(0, 0, build_concat(build_eval(f), r));
-}
-
-pub fn build_necessarily(f: Formula, r: Regex) -> Formula {
-    return build_not(build_temporal(0, 0, build_concat(build_eval(build_not(f)), r)));
-}
-
-pub fn build_prev(f: Formula) -> Formula {
-    return build_temporal(0, 0, build_concat(build_regex_shortcut(f), build_stub()));
-}
-
-pub fn build_since(lhs: Formula, rhs: Formula) -> Formula {
-    return build_temporal(0, 0, build_concat(build_regex_shortcut(rhs), build_multi(build_regex_shortcut(lhs))));
-}
-
-pub fn build_trigger(lhs: Formula, rhs: Formula) -> Formula {
-    return build_not(build_temporal(0, 0, build_concat(build_regex_shortcut(build_not(rhs)), build_multi(build_regex_shortcut(build_not(lhs))))));
-}
-
-pub fn build_once(f: Formula) -> Formula {
-   return build_temporal(0, 0, build_concat(build_regex_shortcut(f), build_multi(build_stub())));
-}
-
-pub fn build_always(f: Formula) -> Formula {
-    return build_temporal(0, 0, build_multi(build_regex_shortcut(f)));
-}
-
-pub fn build_regex_shortcut(f: Formula) -> Regex {
-    return build_concat(build_eval(f), build_stub());
-}
-
-pub fn build_iff(lhs: Formula, rhs: Formula) -> Formula {
-    return build_and(lhs, rhs);
-}
-
-pub fn build_implication(lhs: Formula, rhs: Formula) -> Formula {
-    return build_and(lhs, build_not(rhs));
-}
-
 pub fn build_fact(name: &str, vs: Vec<&str>) -> Formula {
     let mut vec = vec![];
     for v in vs {

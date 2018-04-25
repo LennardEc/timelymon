@@ -1,6 +1,5 @@
 \documentclass{article}
 \usepackage{graphicx}
-\usepackage{tabularx}
 
 \begin{document}
 
@@ -19,6 +18,8 @@ The abstract text goes here.
 Her is the text of your introduction.
 
 \section{Background}
+  \subsection{Rust}
+
   \subsection{Timely Dataflow/Differential Dataflow}
   
     \subsubsection{Dataflow}
@@ -31,32 +32,6 @@ Her is the text of your introduction.
   \subsection{MFODL}
   % syntax, semantics and examples
     \subsubsection{Event data model}
-    MFODL is a logical language developed in ordre to describe security policies in securty systems. The language is an improvement of MFOTL and therefor the set of problems it can express is bigger. \\
-    To give an intuition about what MFODL looks like and the things that it can express, lets start with an example: \\
-    $\forall file.close(file) \rightarrow \langle open(file) \cdot true^*|_{[0, 3600]}$ \\
-    Meaning: If we want to close a file, it must have been opened in the last hour.
-    In short, it uses logical formulas to express the facts that need to hold and regular expressions to talk about the time when these facts need to hold. 
-    The formula operators that MFODL uses are as follows: \\ 
-    \centerline{\large{
-            $\varphi  :=  p(\it{t_1,...,t_n})  \mid  \neg \varphi  \mid  \varphi \wedge \varphi  \mid  \exists x.\varphi  \mid  \langle r|_{\it{I}} $}} \\
-
-    The last formula is the one which allows for the use of regular expressions. Regexes are used to walk back in time and evaluate whether a certain formula was true {\it n} timepoints back in time. The temporal operator also has a time frame that it iterates over. In the example above, [0, 3600] tests whether the regular expression inside the brackets holds in the time frame starting from now (0 expresses 'now') until 3600 timestamps back in time. \\
-    It is important to note the difference between timepoints and timestamps here. Timepoints are the sequence numbers of events as they come in the stream. Timestamps are some application defined idea of time. In the general case, this is the system time in milliseconds for example. \\
-    The regular expressions have the following syntax: \\
-
-\begin{center}
-  \begin{tabularx}{\textwidth}{llp{7.7cm}} 
-    $@$ & Placeholder & It can match any event from the stream. \\
-    $\varphi?$ & Evaluation & Evaluates if the formula $\varphi$ holds at that timepoint. \\
-    $p+q$ & Union & At the specified timepoint regex p or regex q has to hold. \\
-          $ p \cdot q $ & Concatenation & Regex p must match, immediately followed by a matching regex q in the next timepoint. \\
-   $r^*$ & Kleene star & The regex r must match zero or more times.
-  
-  
-  \end{tabularx}
-\end{center}
-
-    To understand how regexes work int his context lets look at a few examples:
     \subsubsection{MFODL}
 \section{Related work}
 

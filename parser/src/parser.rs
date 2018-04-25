@@ -9,14 +9,10 @@ use types::*;
 ///
 /// The grammar that the parser uses is as follows:
 ///
-/// formula     --> 
-/// iff         --> implication {'<->' implication}
-/// implication --> conj {'->' conj}
-/// conj        --> disj {'&&' conj}
-/// disj        --> formula_l1 {'||' disj}
-/// formula_l1  --> '~' formula_l1 |'E' var '.' formula_l2 | formula_l2 
-/// formula_l2  --> temporal | p(arg+) | '(' formula ')'
-/// temporal    --> '<' regex '|[' start_time ',' end_time ']'
+/// formula    --> formula_l1 {'&&' formula}
+/// formula_l1 --> '~' formula_l1 |'E' var '.' formula_l2 | formula_l2 
+/// formula_l2 --> temporal | p(arg+) | '(' formula ')'
+/// temporal   --> '<' regex '|[' start_time ',' end_time ']'
 ///
 /// regex    --> regex_l1 {'+' regex}
 /// regex_l1 --> regex_l2 {'.' regex_l1}
@@ -28,45 +24,10 @@ use types::*;
 /// formula = formula_l1 {'&&' formula}
 named!(pub formula<&str, Formula>,
     ws!(do_parse!(
-        lhs: implication >>
-        rhs: opt!(complete!(do_parse!(
-            tag!("<->") >>
-            f: implication >>
-            (f)
-        ))) >>
-        (
-            match rhs {
-                Some(f) => build_iff(lhs, f),
-                None    => lhs
-            }
-        )
-    ))
-);
-
-named!(implication<&str, Formula>,
-    ws!(do_parse!(
-        lhs: conj >>
-        rhs: opt!(complete!(do_parse!(
-            tag!("->") >>
-            f: conj >>
-            (f)
-        ))) >>
-        (
-            match rhs {
-                Some(f) => build_implication(lhs, f),
-                None    => lhs
-            }
-        )
-    ))
-);
-
-
-named!(conj<&str, Formula>,
-    ws!(do_parse!(
-        lhs: disj >>
+        lhs: formula_l0 >>
         rhs: opt!(complete!(do_parse!(
                  tag!("&&") >>
-                 e: conj >>
+                 e: formula >>
                  (e)
             ))) >>
         (
@@ -76,16 +37,15 @@ named!(conj<&str, Formula>,
             }
         )
     ))
-       
 );
 
 /// formula0 = formula_l1 {'||' formula}
-named!(pub disj<&str, Formula>,
+named!(pub formula_l0<&str, Formula>,
     ws!(do_parse!(
         lhs: formula_l1 >>
         rhs: opt!(complete!(do_parse!(
                  tag!("||") >>
-                 e: disj >>
+                 e: formula_l0 >>
                  (e)
             ))) >>
         (
