@@ -312,7 +312,7 @@ named!(regex_l2<&str, Regex>,
 /// regex_l3 = bracketted_regex | eval | stub
 named!(regex_l3<&str, Regex>,
     ws!(alt!(
-        bracketted_regex | eval | stub
+        bracketted_regex | eval | stub | formula_shortcut
     ))
 );
 
@@ -322,6 +322,13 @@ named!(stub<&str, Regex>,
     ws!(do_parse!(
         tag!("@") >>
         (build_stub())
+    ))
+);
+
+named!(formula_shortcut<&str, Regex>,
+    ws!(do_parse!(
+        f: formula >>
+        (build_regex_shortcut(f))
     ))
 );
 
