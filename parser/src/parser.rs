@@ -80,9 +80,9 @@ named!(conj<&str, Formula>,
 );
 
 /// formula0 = formula_l1 {'||' formula}
-named!(pub disj<&str, Formula>,
+named!(disj<&str, Formula>,
     ws!(do_parse!(
-        lhs: formula_l1 >>
+        lhs: since >>
         rhs: opt!(complete!(do_parse!(
                  tag!("||") >>
                  e: disj >>
@@ -91,6 +91,40 @@ named!(pub disj<&str, Formula>,
         (
             match rhs {
                 Some(v) => build_or(lhs, v), 
+                None    => lhs
+            }
+        )
+    ))
+);
+
+named!(since<&str, Formula>,
+    ws!(do_parse!(
+        lhs: trigger >>
+        rhs: opt!(complete!(do_parse!(
+                 tag!("<S>") >>
+                 e: trigger >>
+                 (e)
+            ))) >>
+        (
+            match rhs {
+                Some(v) => build_since(lhs, v), 
+                None    => lhs
+            }
+        )
+    ))
+);
+
+named!(trigger<&str, Formula>,
+    ws!(do_parse!(
+        lhs: formula_l1 >>
+        rhs: opt!(complete!(do_parse!(
+                 tag!("<T>") >>
+                 e: formula_l1 >>
+                 (e)
+            ))) >>
+        (
+            match rhs {
+                Some(v) => build_trigger(lhs, v), 
                 None    => lhs
             }
         )
@@ -107,7 +141,7 @@ named!(formula_l1<&str, Formula>,
 /// formula_l2 = temporal | fact | bracketted_formula
 named!(formula_l2<&str, Formula>,
     ws!(alt!(
-        temporal | fact | bracketted_formula
+        temporal | fact | once | always | prev | bracketted_formula
     ))   
 );
 
@@ -170,6 +204,30 @@ named!(temporal<&str, Formula>,
                     end.parse::<i32>().unwrap(), 
                     r))
     ))       
+);
+
+named!(once<&str, Formula>,
+    ws!(do_parse!(
+        tag!("<1>") >>
+        f: formula_l2 >>
+        (build_once(f))
+    ))
+);
+
+named!(always<&str, Formula>,
+    ws!(do_parse!(
+        tag!("<8>") >>
+        f: formula_l2 >>
+        (build_always(f))
+    ))
+);
+
+named!(prev<&str, Formula>,
+    ws!(do_parse!(
+        tag!("<prev>") >>
+        f: formula_l2 >>
+        (build_prev(f))
+    ))
 );
 
 /// Bracketed formulas take precedence over all other operators.

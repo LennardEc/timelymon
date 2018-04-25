@@ -25,6 +25,46 @@ mod tests {
     }
     
     #[test]
+    fn since_basic() {
+        let input =  &format!("{s}<S>{s}", s = TEST_FACT);
+        let output = parse_formula(input);
+        let expected_output = build_since(TEST_FORMULA!(), TEST_FORMULA!()); 
+        assert_eq!(expected_output, output);
+    }
+
+    #[test]
+    fn trigger_basic() {
+        let input =  &format!("{s}<T>{s}", s = TEST_FACT);
+        let output = parse_formula(input);
+        let expected_output = build_trigger(TEST_FORMULA!(), TEST_FORMULA!()); 
+        assert_eq!(expected_output, output);
+    }
+
+    #[test]
+    fn once_basic() {
+        let input =  &format!("<1>{s}", s = TEST_FACT);
+        let output = parse_formula(input);
+        let expected_output = build_once(TEST_FORMULA!()); 
+        assert_eq!(expected_output, output);
+    }
+
+    #[test]
+    fn always_basic() {
+        let input =  &format!("<8>{s}", s = TEST_FACT);
+        let output = parse_formula(input);
+        let expected_output = build_always(TEST_FORMULA!()); 
+        assert_eq!(expected_output, output);
+    }
+
+    #[test]
+    fn prev_basic() {
+        let input =  &format!("<prev> {s}", s = TEST_FACT);
+        let output = parse_formula(input);
+        let expected_output = build_prev(TEST_FORMULA!()); 
+        assert_eq!(expected_output, output);
+    }
+
+    #[test]
     fn fact_multiple_arguments_integers() {
         let output =  parse_formula("p(4, 3, 2, 1)");
         let expected_output = build_fact_int("p", vec![4, 3, 2, 1]);
