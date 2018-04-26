@@ -111,7 +111,7 @@ named!(disj<&str, Formula>,
 
 named!(possibly<&str, Formula>,
     ws!(do_parse!(
-        lhs: since >>
+        lhs: necessarily >>
         rhs: opt!(complete!(do_parse!(
             tag!("<?>") >>
             r: regex >>
@@ -124,6 +124,23 @@ named!(possibly<&str, Formula>,
             }
         )
     ))       
+);
+
+named!(necessarily<&str, Formula>,
+    ws!(do_parse!(
+        lhs: since >>
+        rhs: opt!(complete!(do_parse!(
+            tag!("<!>") >>
+            r: regex >>
+            (r)
+        ))) >>
+        (
+            match rhs {
+                Some(r) => build_necessarily(lhs, r),
+                None    => lhs
+            }
+        )
+    ))
 );
 
 /// since = trigger {'<S>' trigger}

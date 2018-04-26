@@ -81,6 +81,14 @@ mod tests {
     }
 
     #[test]
+    fn necesarily_basic() {
+        let input =  &format!("{s}<!>@", s = TEST_FACT);
+        let output = parse_formula(input);
+        let expected_output = build_necessarily(TEST_FORMULA!(), build_stub());
+        assert_eq!(expected_output, output);
+    }
+
+    #[test]
     fn fact_multiple_arguments_integers() {
         let output =  parse_formula("p(4, 3, 2, 1)");
         let expected_output = build_fact_int("p", vec![4, 3, 2, 1]);
