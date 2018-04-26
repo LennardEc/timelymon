@@ -89,13 +89,12 @@ named!(conj<&str, Formula>,
             }
         )
     ))
-       
 );
 
 /// disj = since {'||' disj}
 named!(disj<&str, Formula>,
     ws!(do_parse!(
-        lhs: since >>
+        lhs: possibly >>
         rhs: opt!(complete!(do_parse!(
                  tag!("||") >>
                  e: disj >>
@@ -108,6 +107,23 @@ named!(disj<&str, Formula>,
             }
         )
     ))
+);
+
+named!(possibly<&str, Formula>,
+    ws!(do_parse!(
+        lhs: since >>
+        rhs: opt!(complete!(do_parse!(
+            tag!("<?>") >>
+            r: regex >>
+            (r)
+        ))) >>
+        (
+            match rhs {
+                Some(r) => build_possibly(lhs, r),
+                None    => lhs
+            }
+        )
+    ))       
 );
 
 /// since = trigger {'<S>' trigger}
@@ -325,7 +341,7 @@ named!(regex_l1<&str, Regex>,
 
 /// regex_l2 = multi | regex_l3
 named!(regex_l2<&str, Regex>,
-    ws!(alt!(
+    ws!(alt_complete!(
         multi | regex_l3
     ))
 );

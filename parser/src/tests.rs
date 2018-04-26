@@ -68,7 +68,15 @@ mod tests {
     fn formula_shortcut_basic() {
         let input =  &format!("<(regex){s}|[0, 1]", s = TEST_FACT);
         let output = parse_formula(input);
-        let expected_output = build_temporal(0, 1, build_regex_shortcut(TEST_FORMULA!())); 
+        let expected_output = build_temporal(0, 1, build_regex_shortcut(TEST_FORMULA!()));
+        assert_eq!(expected_output, output);
+    }
+
+    #[test]
+    fn possibly_basic() {
+        let input =  &format!("{s}<?>@", s = TEST_FACT);
+        let output = parse_formula(input);
+        let expected_output = build_possibly(TEST_FORMULA!(), build_stub()); 
         assert_eq!(expected_output, output);
     }
 
