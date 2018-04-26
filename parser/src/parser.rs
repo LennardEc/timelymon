@@ -14,6 +14,8 @@ use types::*;
 /// implication --> conj {'->' conj}
 /// conj        --> disj {'&&' conj}
 /// disj        --> since {'||' disj}
+/// possibly    --> necessarily {<?> regex}
+/// necessarily --> since {<?> regex}
 /// since       --> trigger {'<S>' trigger}
 /// trigger     --> formula_l1 {'<T>' formula_l1}
 /// formula_l1  --> '~' formula_l1 |'E' var '.' formula_l2 | formula_l2 
@@ -37,7 +39,7 @@ named!(pub formula<&str, Formula>,
     ))
 );
 
-// iff = implication {'<->' implication}
+/// iff = implication {'<->' implication}
 named!(iff<&str, Formula>,
     ws!(do_parse!(
         lhs: implication >>
@@ -109,6 +111,7 @@ named!(disj<&str, Formula>,
     ))
 );
 
+/// possibly = necessarily {<?> regex}
 named!(possibly<&str, Formula>,
     ws!(do_parse!(
         lhs: necessarily >>
@@ -126,6 +129,7 @@ named!(possibly<&str, Formula>,
     ))       
 );
 
+/// necessarily = since {<!> regex}
 named!(necessarily<&str, Formula>,
     ws!(do_parse!(
         lhs: since >>
