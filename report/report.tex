@@ -1,9 +1,12 @@
 \documentclass{article}
 \usepackage{graphicx}
 \usepackage{tabularx}
-
+\usepackage[utf8]{inputenc}
+\usepackage[english]{babel}
+ 
+\usepackage[backend=biber]{biblatex}
+\addbibresource{../proposal/references.bib}
 \input{../defs}
-
 
 \begin{document}
 
@@ -33,7 +36,7 @@ Her is the text of your introduction.
   
   \subsection{MFODL}
   % syntax, semantics and examples
-    MFODL is a logical language developed in order to describe security policies in security systems. The language is an improvement of MFOTL and therefore the set of problems it can express is bigger.
+    MFODL \cite{mfodl} is a logical language developed in order to describe security policies in security systems. The language is an improvement of MFOTL and therefore the set of problems it can express is bigger.
 
     To give an intuition about what MFODL looks like and the things that it can express, lets start with an example: \\
 
@@ -144,5 +147,9 @@ Her is the text of your introduction.
 % 
 \section{Conclusion}
 Write your conclusion here.
+
+\section{References}
+
+\printbibliography
 
 \end{document}
