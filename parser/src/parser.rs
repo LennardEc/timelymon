@@ -9,24 +9,36 @@ use types::*;
 ///
 /// The grammar that the parser uses is as follows:
 ///
-/// formula     --> 
-/// iff         --> implication {'<->' implication}
+/// formula     --> iff
+/// iff         --> implication '<->' implication
 /// implication --> conj {'->' conj}
 /// conj        --> disj {'&&' conj}
-/// disj        --> formula_l1 {'||' disj}
+/// disj        --> since {'||' disj}
+/// since       --> trigger {'<S>' trigger}
+/// trigger     --> formula_l1 {'<T>' formula_l1}
 /// formula_l1  --> '~' formula_l1 |'E' var '.' formula_l2 | formula_l2 
-/// formula_l2  --> temporal | p(arg+) | '(' formula ')'
+/// formula_l2  --> temporal | p(arg+) | '(' formula ')' | prev | once | always
+/// prev        --> '<prev> formula_l2'
+/// once        --> '<1> formula_l2'
+/// always      --> '<8> formula_l2'
 /// temporal    --> '<' regex '|[' start_time ',' end_time ']'
 ///
 /// regex    --> regex_l1 {'+' regex}
 /// regex_l1 --> regex_l2 {'.' regex_l1}
 /// regex_l2 --> regex_l3 '*' | regex_l3
-/// regex_l3 --> eval | '(' regex ')' | '@' 
+/// regex_l3 --> eval | '(' regex ')' | '@' | formula
 /// eval     --> formula '?'
 
 /// This is the public method to parse a formula.
-/// formula = formula_l1 {'&&' formula}
 named!(pub formula<&str, Formula>,
+    ws!(do_parse!(
+        f: iff >>
+        (f)
+    ))
+);
+
+// iff = implication {'<->' implication}
+named!(iff<&str, Formula>,
     ws!(do_parse!(
         lhs: implication >>
         rhs: opt!(complete!(do_parse!(
@@ -43,6 +55,7 @@ named!(pub formula<&str, Formula>,
     ))
 );
 
+/// implication = conj {'->' conj}
 named!(implication<&str, Formula>,
     ws!(do_parse!(
         lhs: conj >>
@@ -60,7 +73,7 @@ named!(implication<&str, Formula>,
     ))
 );
 
-
+/// conj = disj {'&&' conj}
 named!(conj<&str, Formula>,
     ws!(do_parse!(
         lhs: disj >>
@@ -79,7 +92,7 @@ named!(conj<&str, Formula>,
        
 );
 
-/// formula0 = formula_l1 {'||' formula}
+/// disj = since {'||' disj}
 named!(disj<&str, Formula>,
     ws!(do_parse!(
         lhs: since >>
@@ -97,6 +110,7 @@ named!(disj<&str, Formula>,
     ))
 );
 
+/// since = trigger {'<S>' trigger}
 named!(since<&str, Formula>,
     ws!(do_parse!(
         lhs: trigger >>
@@ -114,6 +128,7 @@ named!(since<&str, Formula>,
     ))
 );
 
+/// trigger = formula_l1 {'<T>' formula_l1}
 named!(trigger<&str, Formula>,
     ws!(do_parse!(
         lhs: formula_l1 >>
@@ -138,7 +153,7 @@ named!(formula_l1<&str, Formula>,
     ))
 );
 
-/// formula_l2 = temporal | fact | bracketted_formula
+/// formula_l2 = temporal | fact | once | always | prev | bracketted_formula 
 named!(formula_l2<&str, Formula>,
     ws!(alt!(
         temporal | fact | once | always | prev | bracketted_formula
@@ -206,6 +221,8 @@ named!(temporal<&str, Formula>,
     ))       
 );
 
+/// Parses a ONCE formula of the form:
+///   <1> formula_l2
 named!(once<&str, Formula>,
     ws!(do_parse!(
         tag!("<1>") >>
@@ -214,6 +231,8 @@ named!(once<&str, Formula>,
     ))
 );
 
+/// Parses an ALWAYS formula of the form:
+///   <8> formula_l2
 named!(always<&str, Formula>,
     ws!(do_parse!(
         tag!("<8>") >>
@@ -222,6 +241,8 @@ named!(always<&str, Formula>,
     ))
 );
 
+/// Parses a PREV formula of the form:
+///   <prev> formula_l2
 named!(prev<&str, Formula>,
     ws!(do_parse!(
         tag!("<prev>") >>
@@ -309,7 +330,20 @@ named!(regex_l2<&str, Regex>,
     ))
 );
 
-/// regex_l3 = bracketted_regex | eval | stub
+/// Parses a Kleene star expression of the form:
+///   regex_l3 '*'
+/// It parses a regex_l3, because of the precedence. I.e:
+///   r + r* = (r + (r*))
+///   r.r* = (r.(r*))
+named!(multi<&str, Regex>,
+    ws!(do_parse!(
+        r: regex_l3 >>
+        tag!("*") >>
+        (build_multi(r))
+    ))       
+);
+
+/// regex_l3 = bracketted_regex | eval | stub | formula_shortcut
 named!(regex_l3<&str, Regex>,
     ws!(alt!(
         bracketted_regex | eval | stub | formula_shortcut
@@ -325,13 +359,6 @@ named!(stub<&str, Regex>,
     ))
 );
 
-named!(formula_shortcut<&str, Regex>,
-    ws!(do_parse!(
-        f: formula >>
-        (build_regex_shortcut(f))
-    ))
-);
-
 /// Parses a formula evaluation regular expression of the form:
 ///   formula ?
 named!(eval<&str, Regex>,
@@ -339,19 +366,6 @@ named!(eval<&str, Regex>,
         f: formula >>
         tag!("?") >>
         (build_eval(f))
-    ))       
-);
-
-/// Parses a Kleene star expression of the form:
-///   regex_l3 '*'
-/// It parses a regex_l3, because of the precedence. I.e:
-///   r + r* = (r + (r*))
-///   r.r* = (r.(r*))
-named!(multi<&str, Regex>,
-    ws!(do_parse!(
-        r: regex_l3 >>
-        tag!("*") >>
-        (build_multi(r))
     ))       
 );
 
@@ -363,5 +377,14 @@ named!(bracketted_regex<&str, Regex>,
         regex,
         tag!(")")
     ))       
+);
+
+/// This is a convenience feature where a formula in a regex position is
+/// automatically converted to a regex.
+named!(formula_shortcut<&str, Regex>,
+    ws!(do_parse!(
+        f: formula >>
+        (build_regex_shortcut(f))
+    ))
 );
 
