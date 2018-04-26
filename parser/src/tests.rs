@@ -66,7 +66,7 @@ mod tests {
     
     #[test]
     fn formula_shortcut_basic() {
-        let input =  &format!("<{s}|[0, 1]", s = TEST_FACT);
+        let input =  &format!("<(regex){s}|[0, 1]", s = TEST_FACT);
         let output = parse_formula(input);
         let expected_output = build_temporal(0, 1, build_regex_shortcut(TEST_FORMULA!())); 
         assert_eq!(expected_output, output);
