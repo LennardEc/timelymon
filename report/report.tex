@@ -16,27 +16,63 @@
 \maketitle
 
 \begin{abstract}
-The abstract text goes here.
+TODO
 \end{abstract}
 
 \tableofcontents
 
 \section{Introduction}
-Her is the text of your introduction.
+TODO
 
 \section{Background}
+  \subsection{Data/System? Model}
+    \subsubsection{Events}
+    In the context of our security policy monitor, the events which will be received come from machines in the datacenter and reflect some real event which happened on the corresponding machine. A single event can inform about several facts happening on the machine. The facts have some predefined schema/type/shape, so that the monitor can recognise them and pattern match accordingly.
+
+    \subsubsection{Time}
+    Each event has a timestamp associated with it. It is produced by the machine that created the record and is following some application defined idea of time, usually the system time in ms. We assume that timestamps are partially ordered with the condition that they eventually progress.
+    Additionally, each event has a sequence number (timepoint).
+
+TODO: clarify this section
+    \subsubsection{Stream}
+    The events come in a stream fashion from the cluster machines and are picked up by the monitor for processing.
+    TODO: clarify datacenter machines, streams coming from where and how do they interleave?
+    \subsubsection{Query}
+    In our monitor, queries state secrutiy policies, which express some complex events of interest. In practise these will be events that are considered malicious and should trigger some action in order to prevent unwanted activity in the system. 
+
+    The queries are expressed using the MFODL language, which we will introduce in the next section. Using these, the monitor will inspect the stream of events and pattern match on it. If a match is found, that means that a security policy has been violated and a malicious activity has potentially been detected.
+    \subsubsection{Event selection strategy}
+    Event selection strategies as introduced in \cite{sase1} are a topic widely addressed in CEP applications. It is a way to express which events should be considered and which can be ignored from the stream when evaluating a certain query. There are four selection strategies:
+    \begin{itemize}
+      \item Strict contiguity - each event in the sequence is relevant and cannot be ignored.
+      \item Partition contiguity - all events are divided into several partitions according to some condition. When a query is being evaluated, all events inside the partition are relevant and cannot be skipped.
+      \item Skip-till-next-match - all relevant events are important and cannot be skipped.
+      \item Skip-till-any-match - this strategy gives the most freedom. It allows to select or ignore any new encountered events in the stream.
+    \end{itemize}
+    
   \subsection{Timely Dataflow/Differential Dataflow}
-  
+  To perform the analysis of the stream, we will need a high-performance data processing tool. We will use timely/differential dataflow... 
     \subsubsection{Dataflow}
-    Dataflow is a computational model used to express computations as a graph. In the dataflow graph the data flows along the edges and is transformed at the vertices, which hold the operation that is to be applied to the data. This model allows for great parallelisation of computations on stream data.
+    Dataflow is a computational model used to express computations as a directed graph. In the dataflow graph the data flows along the edges and is transformed at the vertices, which hold the operation that is to be applied to the data. This model allows for great parallelisation of computations on stream data.
+    \subsubsection{Timely Dataflow}
+    Timely dataflow is a framework developed in Rust, aimed at programming such computational models. The vertices in timely hold the operational logic and are called operators, whereas the edges are called streams, becaues of the data that streams through them. The messages which are transfered through the edges carry a so called timestamp, which is an essential part of the way timely keeps track of progress in the system.
+    
+    Timely allows for iterative operations by allowing the dataflow graph to be cyclic. Cycles in the craph have special vertices which annotate the beginning, end and feedback vertices, which are the skeleton of the cycle. These vertices are respectively called ingress (I), egress (E) and feedback (F) vertices. The subgraph which is enclosed inside these key points form the logical operation which is to be iteratively applied. To keep track of progress in these iterative operations, timely needs to keep some sort of a counter. This is appended to the incomming messages in timely to the timestamp mensioned above. Essentially, when a message enters such a cycle, a counter is appended to its timestamp. When the message proceeds to the next iteratioin of the subgraph, the counter is incremented. When the message completes the operation and exits the loop through the Egress vertex, the corresponding counter is removed from the timestamp.
+    
+    This form of the timely dataflow graph allows for great parallelisation. It provides the option to set the number of workers which will execute the given operation. Each worker is obliged to have the same copy of the graph and execute the same operations. The task which is given to timely can then be allocated to different workers according to some predefined condition at each vertex in the graph.
+
     \subsubsection{Execution model}
 
   
     \subsubsection{Programming API}
-  
+    Timely uses 2 main libraries, which can be used for dataflow programming. The timely library is what is used to define the dataflow and operations. The communications library is what is used to set up the interaction between different threads, workers and processes.
+   
+   To configure a timely dataflow, you need to create the outermost scope in the graph. Afterwards, there are two important components which the user needs to define. These are firstly, all the vertices with their operations and behaviour. And secondly, the handles which connect the vertices between each other. These are basically the edges in the graph.
   \subsection{MFODL}
+
+    \subsubsection{Introduction}
   % syntax, semantics and examples
-    MFODL \cite{mfodl} is a logical language developed in order to describe security policies in security systems. The language is an improvement of MFOTL and therefore the set of problems it can express is bigger.
+    MFODL \cite{mfodl} is a logical language developed to describe security policies in security systems. The language is an improvement of MFOTL and therefore the set of problems it can express is bigger.
 
     To give an intuition about what MFODL looks like and the things that it can express, lets start with an example: \\
 
@@ -51,7 +87,8 @@ Her is the text of your introduction.
     \centerline{
             $\varphi  :=  p(\it{t_1,...,t_n})  \mid  \neg \varphi  \mid  \varphi \wedge \varphi  \mid  \exists x.\varphi  \mid  \langle r|_{\it{I}} $} \
 
-    Their behaviour is as expected from First-Order Logic, apart from the last one. It allows for the use of regular expressions, which are used to walk back in time and evaluate whether a certain formula was true {\it n} timepoints back in time. This way MFODL can express a chain of expected consequtive events. The temporal operator also has a time frame that it iterates over. In the example above, [0, 3600] tests whether the regular expression holds in the time frame starting from now (0 expresses 'now') until 3600 timestamps back in time (In this application we assume that timestamps are milliseconds, so 3600 timestamps = 1 hour). \\
+    Their behaviour is as expected from First-Order Logic, apart from the last one. It allows for the use of regular expressions, which are used to walk back in time and evaluate whether a certain formula was true {\it n} timepoints back in time. This way MFODL can express a chain of expected consequtive events. The temporal operator also has a time frame that it iterates over. In the example above, [0, 3600] tests whether the regular expression holds in the time frame starting from now (0 expresses 'now') until 3600 timestamps back in time (In this application we assume that timestamps are milliseconds, so 3600 timestamps = 1 hour). 
+
     It is important to note the difference between timepoints and timestamps here. Timepoints are the sequence numbers of events as they come in the stream. Timestamps is some application defined idea of time. In the general case, this is the system time in milliseconds for example. \\
     The regular expressions have the following syntax: \\
 
@@ -80,6 +117,44 @@ Her is the text of your introduction.
        Logical: An event 'open(file)' must match, followed by any number of other events matching after that in the last hour.
      
 \end{enumerate}
+    \subsubsection{Expressibility of MFODL}
+    Even though by default MFODL uses the sctrict contiguity ESS, it has the expressivity to transform any query so that it is evaluated in any of the other event selection strategies.
+    TODO: give examples of how you can transform a query into the three other event selection strategies.
+     Since MFODL is capable of expressing all event selection strategies, it is a subset of the NSPACE[logn] complexity class. According to Fig. 2 in \cite{Zhang:2014:COE:2588555.2593671}. MFODL is more expressive than other existing pattern matching langugaes like CQl w.o. recursion, SQL-TS and Cayuda. Since MFODL does not support recursion, it is less expressive than CQL in its form with recursion. However, this level of expressivity is not needed for the puproses of MFODL and would otherwise have to pay a high cost in performance.\
+     
+     Notes:
+    If we want to process a MFODL query (which be default is evaluated under strict contiguity) under partition contiguity, we can transform it so that it simulates the same functionality. Partitions are defined using some condition in the query. In SASE and othe query languages, this condiiton is either constructed from the equivalence tese (if present) or the WHERE condition. In MFODL, each formula is a boolean condition and it can be used as a partitioning criteria. For example:
+
+    
+
+    A formula can be defined, which describes an irrelevant event for a particular query and a particular event selection strategy. The formula can be used afterwards inbetween events in the original query in order to simulate any of the other event selection strategies. As an example lets take the formula:
+    
+    $\possiblyMP{}{}{open(f_1)? \cdot open(f_2)? \conc \wild^* } \wedge f_1=f_2 \land f_1 = file.txt $
+    
+    Lets take the equivalence test as the partition conditoin. The formula for an irrelevant event would be:
+    
+    $irr = (\forall f.open(f) \wedge f \neq f_1) \lor \neg open(\_)$
+
+    This states "Either an event that is not of type 'open' or an event of type 'open', which has a different filename from $f_1$"
+   
+    The partial contiguity query would be: 
+
+    $\possiblyMP{}{}{open(f_1)? \cdot irr?^* \cdot open(f_2)? \conc irr?^* } \wedge f_1=f_2 \wedge f_1 = file.txt$
+
+    To simulate the skip-till-next-match strategy, the irrelevant event formula can be transformed into the following formula (which is actually the negated boolean condition in the query):
+    
+    $irr = (\forall f.open(f) \wedge f \neq f_1 \wedge f_1 \neq file.txt) \lor \neg open(\_)$
+
+    The corresponding query is:
+
+    $\possiblyMP{}{}{open(f_1)? \cdot irr?^* \cdot open(f_2)? \conc irr?^* } \wedge f_1=f_2 \wedge f_1 = file.txt$
+
+    The query for skip-till-any-match is the most straightforward as it can consume relevant and irrelevant events at any position:
+
+    $\possiblyMP{}{}{open(f_1)? \cdot \wild^* \cdot open(f_2)? \conc \wild^* } \wedge f_1=f_2 \land f_1 = file.txt $
+
+Using similar query conversions, any MFODL query can be transformed into a query simulating any of the other 3 event selection strategies. This is due to the freedom of the syntax and the $ \wild $ operator, which can consume any event.
+    
 
 \section{Related work}
 
@@ -89,11 +164,30 @@ Her is the text of your introduction.
 % How do they achieve it?
 % What new idea do they propose?
 
+    \subsubsection{High performance CEP over Streams}
+    Talks about the SASE system and explains in detail how it works. The pattern matching process is done in several stages - sequence scan, where the stream is scanned and matching events are put on a stack. Then sequence construction traverses the stack and builds a graph, from which matching sequences can be extracted. Afterwards, all relevant attributes and predicates are checked and unmatching results are filtered. This is followed by a chech for the time window - ensure that all events are within the specified time limits. Then, a negation check is carried out, filtering results where unwanted events happened. And finally, the results that survived this thorough checking, are transformed into a composite event and passed on to the output sream.
+    
+    The paper discusses different ways to optimise the basic approach proposed there. It focuses on large sliding windows in monitoring systems and large intermediate result sizes. In short, the optimisation ideas mainly involve pushing attribute checking, equivallence tests and attribute checking down to the sequence scan, instead of doing this after SSC. This improves memory usage and performance, because less events are stored in the stack and traversing is more time-efficient. 
+    
     \subsubsection{Efficient Pattern Matching over Event Streams}
     This paper is among the first ones to attempt event pattern matching on event streams. It introduces the main problems with such a task and proposes a solution which makes use of a Non-deterministic Finite Automata (to represent query patterns) with a match buffer (NFAb). The paper puts a lot of importance on the idea of sharing in both storage and processing across multiple runs. Since new events will probably extend several partial matches, sharing pointers to the same event greatly enhances performance. This is done by using a shared versioned match buffer. The buffer keeps track of partial and complete matches by having a stack for each state in the NFA, holding events from the event stream that matched this state. Sharing for storage optimization is achieved through the use of dewey version numbers for separate runs. This allows for sharing partial matches common to several runs. Sharing for processing optimization consists of detecting when two runs have reached the same computation state (and all their matches consequently will be the same), and merge their execution.  
+    
     \subsubsection{ZStream}
     ZStream is the first to use tree-based query plans to represent query patterns. Leafs in the tree are primitive events and internal nodes are composite events. They use a batch-iterator model, where primitive events are batched in the leaf nodes before being processed further to the internal nodes. The advantage of such an approach is that the evaluation order is flexible. The process can look for events in the query pattern that appear less often in the event stream and then search back in time for query matches. This reduces the number of potential matches and thus optimizes in processing and storage. \\
     ZStream proposes another interesting optimization technique. It uses hash tables to store primite events, hashing on the equality attribute specified in the query. This is useful during evaluation of the WHERE clause and makes look ups faster in sequential matching.
+
+    \subsubsection{Complete Event Trend Detection in High-Rate Event Streams}
+    This paper focuses on matching stream sequences to a predefined query in a way that provides a good tradeoff between memory and CPU performance. They explore the two extremes - very memory efficient but slow algorithms; and very fast but memory demanding algorithms. In the end they propose a hybrid approach that exploits the best of the two approaches and finds a good balance between these two criteria.  
+    
+    They use a graph to optimise in memory usage by storing all partial matches in the graph and extend nodes with new events, if they match the query pattern. This way each relevant event is stored only once in the graph. The final matched sequence is extracted by backtracking in the graph and reconstructing the query pattern match. 
+
+    To optimise in CPU usage, they store intermediate results in the graph, which saves from the backtracking step in the previous approach, but uses a huge amount of space when the query is checked against a big window over a high-rate event stream.
+
+    They combine the two approaches in a divide-and-conquer fashion, by building smaller graphlets caching the matches per graphlet, and then building the big graph from the small graphlets, using the memory efficient approach.
+
+    \subsubsection{On Complexity and Optimization of Expensive Queries in
+Complex Event Processing, Zhang H., 2014}
+    This paper analyses in detail the expressivity of different pattern matching languages and finds correlation between different features they support and their performance. The two main bottlenecks which they found were 1) the Kleene+ operator under skip-till-any-match (because of its exponential complexity) and 2) confidence computation in imprecise timestamps. They look into optimization techniques for these two cases.
 
     \subsubsection{GRETA}
     GRETA focus on event trend detection and aggregation. They point out that other systems tend to do this in two stages - first gather all events in the trend and then apply aggregation. This is usually an inefficient approach and so GRETA performs the aggregation on the fly. \\
@@ -102,33 +196,44 @@ Her is the text of your introduction.
 \begin{table}[h!]
   \begin{center}
     \label{tab:table1}
-    \begin{tabular}{l|c|c|c|c} 
-            \textbf{Approach} & \textbf{Model} & \textbf{Lang} & \textbf{Performance} & \textbf{Memory mgmt} \\
+          \tabcolsep=0.11cm
+          \scriptsize
+          \begin{tabularx}{\textwidth}{c|p{1cm}|p{1.1cm}|p{1.3cm}|p{2.3cm}|p{1.3cm}|p{3cm}} 
+                  \textbf{Approach} & \textbf{Model} & \textbf{Lang} & \textbf{Time complexity} & \textbf{Memory mgmt} & \textbf{Support for skip-till-any-match} & \textbf{Drawbacks}\\
       \hline
-      Agrawa & NFAb & SESE+ & a\\
-      ZStream & Tree & ZStream & b\\
-      GRETA & FSA + Graph & SASE & c\\
-    \end{tabular}
+                  SASE & NFA + stacks & SASE  & O(2nS) & stores relevant events once & no & repeats computation on events for each match that contains them\\
+                  Agrawa & NFAb & SASE+ & $O(2^{S}S^{n-k})$ & & no\\
+                  ZStream & Tree & ZStream & $O(n^3)$ & & no \\
+                  GRETA & FSA + Graph & SASE & & & yes?\\
+    \end{tabularx}
     \caption{CEP approaches summary}
   \end{center}
 \end{table}
 
-\begin{table}[h!]
-  \begin{center}
-    \label{tab:table1}
-    \begin{tabular}{l|c|c|c|c|c|c} 
-            \textbf{Language} & \textbf{Aggregation} & \textbf{Arb time intervals} & \textbf{Ease of use} & \textbf{Conditionals} & ESS support \\
-      \hline
-            SASE  & no  & no & Easy & no & 1 \\
-            SASE+ & yes & no & Easy & no & 1 - 4\\ % Also because of it's closeness to SQL
-            MFOTL & no  & no & Hard & no & 1? \\
-            MFODL & no  & yes & Hard & yes & 1 - 4 \\
-    \end{tabular}
-    \caption{Query languages comparison 1 - strict contiguity, 2 - partition contiguity, 3 - skip-till-next-match, 4 - skip-till-any-match}
-  \end{center}
-\end{table}
+% \begin{table}[h!]
+%   \begin{center}
+%     \label{tab:table1}
+%     \begin{tabular}{l|c|c|c|c|c|c} 
+%             \textbf{Language} & \textbf{Aggregation} & \textbf{Arb time intervals} & \textbf{Ease of use} & \textbf{Conditionals} & ESS support \\
+%       \hline
+%             SASE  & no  & no & Easy & no & 1 \\
+%             SASE+ & yes & no & Easy & no & 1 - 4\\ % Also because of it's closeness to SQL
+%             MFOTL & no  & no & Hard & no & 1? \\
+%             MFODL & no  & yes & Hard & yes & 1 - 4 \\
+%     \end{tabular}
+%     \caption{Query languages comparison 1 - strict contiguity, 2 - partition contiguity, 3 - skip-till-next-match, 4 - skip-till-any-match}
+%   \end{center}
+% \end{table}
   \subsection{Policy monitoring}
 
+\section{Be aware (to be deleted)}
+\begin{enumerate}
+  \item In other query languages, the  time window specifies that the whole match should happen within this time window. In MFODL, the window specifies when the match should begin. And the match should continue until the current timepoint. ???
+  \item Systems supporting Kleene closure and skip-till-any-match have an exponentially growing number of results and thus not many systems support this event selection strategy. 
+  \item How do we handle imprecise timestamps? Do we take into consideration many different sources of data streams and that their timestamps might not be precise or there might be time syncronisation issues?
+  \item 
+
+\end{enumerate}
 
 % \begin{equation}
 %     \label{simple_equation}
