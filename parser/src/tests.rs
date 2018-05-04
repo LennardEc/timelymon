@@ -3,6 +3,7 @@ mod tests {
     use types::*;
     use types::Formula::*;
     use parse_formula;
+    use constants::INFINITY;
     
     static TEST_FACT: &'static str = "p(\'foo\')";
     macro_rules! TEST_FORMULA { 
@@ -300,6 +301,16 @@ mod tests {
         let output = parse_formula(input);
         let expected_output = build_temporal(0, 0, build_stub());
     
+        assert_eq!(expected_output, output);
+    }
+
+    #[test]
+    fn temporal_no_time_frame() {
+        let input = &format!("<@|");
+
+        let output = parse_formula(input);
+        let expected_output = build_temporal(INFINITY, INFINITY, build_stub());
+
         assert_eq!(expected_output, output);
     }
     

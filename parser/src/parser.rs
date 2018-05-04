@@ -1,5 +1,6 @@
 use nom::{digit, alpha, alphanumeric};
 use types::*;
+use constants::INFINITY;
 
 /// The parser has two main components - formulas and regular expressions.
 /// These are mutually recursive through the TEMPORAL formula and the EVAL
@@ -13,7 +14,7 @@ use types::*;
 /// iff         --> implication '<->' implication
 /// implication --> conj {'->' conj}
 /// conj        --> disj {'&&' conj}
-/// disj        --> since {'||' disj}
+/// disj        --> possibly {'||' disj}
 /// possibly    --> necessarily {<?> regex}
 /// necessarily --> since {<?> regex}
 /// since       --> trigger {'<S>' trigger}
@@ -247,14 +248,26 @@ named!(temporal<&str, Formula>,
         tag!("<") >>
         r: regex >>
         tag!("|") >>
-        tag!("[") >>
-        start: digit >>
-        tag!(",") >>
-        end: digit >>
-        tag!("]")>>
-        (build_temporal(start.parse::<i32>().unwrap(),
-                    end.parse::<i32>().unwrap(), 
-                    r))
+        time_frame: opt!(complete!(ws!(do_parse!(
+            tag!("[") >>
+            start: digit >>
+            tag!(",") >>
+            end: digit >>
+            tag!("]") >> 
+            (start, end)
+        )))) >>
+        (
+            match time_frame {
+                Some((start, end)) => {
+                    build_temporal(start.parse::<i32>().unwrap(),
+                            end.parse::<i32>().unwrap(),
+                            r)
+                },
+                None => {
+                    build_temporal(INFINITY, INFINITY, r)
+                }
+            }
+        )
     ))       
 );
 
