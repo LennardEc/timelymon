@@ -1,4 +1,7 @@
-#[derive(Clone, Debug, PartialEq)]
+use std::collections::hash_map::DefaultHasher;
+use std::hash::{Hash, Hasher};
+
+#[derive(Hash, Clone, Debug, PartialEq)]
 pub enum Formula {
     Fact(String, Vec<String>),
     And(Box<Formula>, Box<Formula>),
@@ -9,13 +12,19 @@ pub enum Formula {
     FormulaIncomplete
 }
 
-#[derive(Clone, Debug, PartialEq)]
+#[derive(Hash, Clone, Debug, PartialEq)]
 pub enum Regex {
     Stub,
     Eval(Box<Formula>),
     Union(Box<Regex>, Box<Regex>),
     Concat(Box<Regex>, Box<Regex>),
     Multi(Box<Regex>)
+}
+
+pub fn calculate_hash<T: Hash>(t: &T) -> u64 {
+    let mut s = DefaultHasher::new();
+    t.hash(&mut s);
+    s.finish()
 }
 
 pub fn build_possibly(f: Formula, r: Regex) -> Formula {
