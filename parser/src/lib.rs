@@ -5,6 +5,7 @@ extern crate nom;
 pub mod types;
 mod parser;
 mod constants;
+mod subformula_extractor;
 
 use parser::formula;
 use types::Formula;

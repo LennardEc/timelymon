@@ -1,7 +1,7 @@
 use std::collections::hash_map::DefaultHasher;
 use std::hash::{Hash, Hasher};
 
-#[derive(Hash, Clone, Debug, PartialEq)]
+#[derive(Hash, Eq, Clone, Debug, PartialEq)]
 pub enum Formula {
     Fact(String, Vec<String>),
     And(Box<Formula>, Box<Formula>),
@@ -12,7 +12,7 @@ pub enum Formula {
     FormulaIncomplete
 }
 
-#[derive(Hash, Clone, Debug, PartialEq)]
+#[derive(Hash, Eq, Clone, Debug, PartialEq)]
 pub enum Regex {
     Stub,
     Eval(Box<Formula>),
