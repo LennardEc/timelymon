@@ -4,12 +4,12 @@ extern crate nom;
 
 pub mod types;
 mod parser;
-mod tests;
 mod constants;
 
 use parser::formula;
 use types::Formula;
 use nom::IResult::Done;
+use std::hash::Hash;
 
 pub fn parse_formula(s: &str) -> Formula {
     let res = formula(s);
