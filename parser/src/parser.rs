@@ -212,6 +212,20 @@ named!(fact<&str, Formula>,
     ))
 );
 
+named!(true_f<&str, Formula>,
+    ws!(do_parse!(
+        tag!("true") >>
+        (build_true())
+    ))    
+);
+
+named!(false_f<&str, Formula>,
+    ws!(do_parse!(
+        tag!("false") >>
+        (build_false())
+    ))    
+);
+
 /// Parses a NOT formula of the form:
 ///   ~ formula_l1
 /// It parses a formula_l1, because of the precedence. The AND operator
