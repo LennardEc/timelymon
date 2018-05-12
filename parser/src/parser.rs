@@ -118,12 +118,14 @@ named!(possibly<&str, Formula>,
         lhs: necessarily >>
         rhs: opt!(complete!(do_parse!(
             tag!("<?>") >>
+            time_frame: interval >>
             r: regex >>
-            (r)
+            ((r, time_frame))
         ))) >>
         (
             match rhs {
-                Some(r) => build_possibly(lhs, r),
+                Some((r, Some((start, end)))) => build_possibly(lhs, r, start, end),
+                Some((r, None)) => build_possibly(lhs, r, INFINITY, INFINITY),
                 None    => lhs
             }
         )
@@ -136,12 +138,14 @@ named!(necessarily<&str, Formula>,
         lhs: since >>
         rhs: opt!(complete!(do_parse!(
             tag!("<!>") >>
+            time_frame: interval >>
             r: regex >>
-            (r)
+            ((r, time_frame))
         ))) >>
         (
             match rhs {
-                Some(r) => build_necessarily(lhs, r),
+                Some((r, Some((start, end)))) => build_necessarily(lhs, r, start, end),
+                Some((r, None)) => build_necessarily(lhs, r, INFINITY, INFINITY),
                 None    => lhs
             }
         )
@@ -154,12 +158,14 @@ named!(since<&str, Formula>,
         lhs: trigger >>
         rhs: opt!(complete!(do_parse!(
                  tag!("<S>") >>
+                 time_frame: interval >>
                  e: trigger >>
-                 (e)
+                 ((e, time_frame))
             ))) >>
         (
             match rhs {
-                Some(v) => build_since(lhs, v), 
+                Some((v, Some((start, end)))) => build_since(lhs, v, start, end), 
+                Some((v, None)) => build_since(lhs, v, INFINITY, INFINITY), 
                 None    => lhs
             }
         )
@@ -172,12 +178,14 @@ named!(trigger<&str, Formula>,
         lhs: formula_l1 >>
         rhs: opt!(complete!(do_parse!(
                  tag!("<T>") >>
+                 time_frame: interval >>
                  e: formula_l1 >>
-                 (e)
+                 ((e, time_frame))
             ))) >>
         (
             match rhs {
-                Some(v) => build_trigger(lhs, v), 
+                Some((v, Some((start, end)))) => build_trigger(lhs, v, start, end), 
+                Some((v, None)) => build_trigger(lhs, v, INFINITY, INFINITY), 
                 None    => lhs
             }
         )
@@ -262,20 +270,11 @@ named!(temporal<&str, Formula>,
         tag!("<") >>
         r: regex >>
         tag!("|") >>
-        time_frame: opt!(complete!(ws!(do_parse!(
-            tag!("[") >>
-            start: digit >>
-            tag!(",") >>
-            end: digit >>
-            tag!("]") >> 
-            (start, end)
-        )))) >>
+        time_frame: interval >>
         (
             match time_frame {
                 Some((start, end)) => {
-                    build_temporal(start.parse::<i32>().unwrap(),
-                            end.parse::<i32>().unwrap(),
-                            r)
+                    build_temporal(start, end, r)
                 },
                 None => {
                     build_temporal(INFINITY, INFINITY, r)
@@ -290,8 +289,14 @@ named!(temporal<&str, Formula>,
 named!(once<&str, Formula>,
     ws!(do_parse!(
         tag!("<1>") >>
+        time_frame: interval >>
         f: formula_l2 >>
-        (build_once(f))
+        (
+            match time_frame {
+                Some((start, end)) => build_once(f, start, end),
+                None => build_once(f, INFINITY, INFINITY)
+            }
+        )
     ))
 );
 
@@ -300,8 +305,14 @@ named!(once<&str, Formula>,
 named!(always<&str, Formula>,
     ws!(do_parse!(
         tag!("<8>") >>
+        time_frame: interval >>
         f: formula_l2 >>
-        (build_always(f))
+        (
+            match time_frame {
+                Some((start, end)) => build_always(f, start, end),
+                None => build_always(f, INFINITY, INFINITY)
+            }
+        )
     ))
 );
 
@@ -339,6 +350,21 @@ named!(arg<&str, &str>,
             alphanumeric) >>
         (argument)
     ))
+);
+
+/// Parses a time interval of the form
+///   [start, end]
+/// This time interval is used for temporal expressions like possibly, always,
+/// necessarily, once, trigger, etc
+named!(interval<&str, Option<(i32, i32)>>, 
+    opt!(complete!(ws!(do_parse!(
+       tag!("[") >>
+       start: digit >>
+       tag!(",") >>
+       end: digit >>
+       tag!("]") >> 
+       ({(start.parse::<i32>().unwrap(), end.parse::<i32>().unwrap())})
+    ))))
 );
 
 /// ============ REGEX PARSERS ============
@@ -484,7 +510,7 @@ mod tests {
     fn since_basic() {
         let input =  &format!("{s}<S>{s}", s = TEST_FACT);
         let output = parse_formula(input);
-        let expected_output = build_since(TEST_FORMULA!(), TEST_FORMULA!()); 
+        let expected_output = build_since(TEST_FORMULA!(), TEST_FORMULA!(), INFINITY, INFINITY); 
         assert_eq!(expected_output, output);
     }
 
@@ -492,7 +518,7 @@ mod tests {
     fn trigger_basic() {
         let input =  &format!("{s}<T>{s}", s = TEST_FACT);
         let output = parse_formula(input);
-        let expected_output = build_trigger(TEST_FORMULA!(), TEST_FORMULA!()); 
+        let expected_output = build_trigger(TEST_FORMULA!(), TEST_FORMULA!(), INFINITY, INFINITY); 
         assert_eq!(expected_output, output);
     }
 
@@ -500,7 +526,7 @@ mod tests {
     fn once_basic() {
         let input =  &format!("<1>{s}", s = TEST_FACT);
         let output = parse_formula(input);
-        let expected_output = build_once(TEST_FORMULA!()); 
+        let expected_output = build_once(TEST_FORMULA!(), INFINITY, INFINITY); 
         assert_eq!(expected_output, output);
     }
 
@@ -508,7 +534,7 @@ mod tests {
     fn always_basic() {
         let input =  &format!("<8>{s}", s = TEST_FACT);
         let output = parse_formula(input);
-        let expected_output = build_always(TEST_FORMULA!()); 
+        let expected_output = build_always(TEST_FORMULA!(), INFINITY, INFINITY); 
         assert_eq!(expected_output, output);
     }
 
@@ -532,7 +558,7 @@ mod tests {
     fn possibly_basic() {
         let input =  &format!("{s}<?>@", s = TEST_FACT);
         let output = parse_formula(input);
-        let expected_output = build_possibly(TEST_FORMULA!(), build_stub()); 
+        let expected_output = build_possibly(TEST_FORMULA!(), build_stub(), INFINITY, INFINITY); 
         assert_eq!(expected_output, output);
     }
 
@@ -540,7 +566,7 @@ mod tests {
     fn necesarily_basic() {
         let input =  &format!("{s}<!>@", s = TEST_FACT);
         let output = parse_formula(input);
-        let expected_output = build_necessarily(TEST_FORMULA!(), build_stub());
+        let expected_output = build_necessarily(TEST_FORMULA!(), build_stub(), INFINITY, INFINITY);
         assert_eq!(expected_output, output);
     }
 
@@ -1025,6 +1051,62 @@ mod tests {
     
         let expected_output = build_temporal(0, 0, build_concat(build_stub(), build_concat(build_stub(), build_stub()))); 
     
+        assert_eq!(expected_output, output);
+    }
+    
+    #[test]
+    fn necessarily_time_frame() {
+        let (start, end) = (0, 1);
+        let input = &format!("{s} <!>[{st}, {e}] @", s = TEST_FACT, st = start, e = end);
+        let output = parse_formula(input);
+    
+        let expected_output = build_necessarily(TEST_FORMULA!(), build_stub(), start, end);
+    
+        assert_eq!(expected_output, output);
+    }
+
+    #[test]
+    fn possibly_time_frame() {
+        let (start, end) = (0, 1);
+        let input =  &format!("{s}<?>[{st}, {e}]@", s = TEST_FACT, st = start, e = end);
+        let output = parse_formula(input);
+        let expected_output = build_possibly(TEST_FORMULA!(), build_stub(), start, end); 
+        assert_eq!(expected_output, output);
+    }
+    
+    #[test]
+    fn since_time_frame() {
+        let (start, end) = (0, 1);
+        let input =  &format!("{s}<S>[{st}, {e}]{s}", s = TEST_FACT, st = start, e = end);
+        let output = parse_formula(input);
+        let expected_output = build_since(TEST_FORMULA!(), TEST_FORMULA!(), start, end); 
+        assert_eq!(expected_output, output);
+    }
+
+    #[test]
+    fn trigger_time_frame() {
+        let (start, end) = (0, 1);
+        let input =  &format!("{s}<T>[{st}, {e}]{s}", s = TEST_FACT, st = start, e = end);
+        let output = parse_formula(input);
+        let expected_output = build_trigger(TEST_FORMULA!(), TEST_FORMULA!(), start, end); 
+        assert_eq!(expected_output, output);
+    }
+
+    #[test]
+    fn once_time_frame() {
+        let (start, end) = (0, 1);
+        let input =  &format!("<1>[{st}, {e}]{s}", s = TEST_FACT, st = start, e = end);
+        let output = parse_formula(input);
+        let expected_output = build_once(TEST_FORMULA!(), start, end); 
+        assert_eq!(expected_output, output);
+    }
+
+    #[test]
+    fn always_time_frame() {
+        let (start, end) = (0, 1);
+        let input =  &format!("<8>[{st}, {e}] {s}", s = TEST_FACT, st = start, e = end);
+        let output = parse_formula(input);
+        let expected_output = build_always(TEST_FORMULA!(), start, end); 
         assert_eq!(expected_output, output);
     }
     

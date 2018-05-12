@@ -29,32 +29,32 @@ pub fn calculate_hash<T: Hash>(t: &T) -> u64 {
     s.finish()
 }
 
-pub fn build_possibly(f: Formula, r: Regex) -> Formula {
-    build_temporal(0, 0, build_concat(build_eval(f), r))
+pub fn build_possibly(f: Formula, r: Regex, start: i32, end: i32) -> Formula {
+    build_temporal(start, end, build_concat(build_eval(f), r))
 }
 
-pub fn build_necessarily(f: Formula, r: Regex) -> Formula {
-    build_not(build_temporal(0, 0, build_concat(build_eval(build_not(f)), r)))
+pub fn build_necessarily(f: Formula, r: Regex, start: i32, end: i32) -> Formula {
+    build_not(build_temporal(start, end, build_concat(build_eval(build_not(f)), r)))
 }
 
 pub fn build_prev(f: Formula) -> Formula {
     build_temporal(0, 0, build_concat(build_regex_shortcut(f), build_stub()))
 }
 
-pub fn build_since(lhs: Formula, rhs: Formula) -> Formula {
-    build_temporal(0, 0, build_concat(build_regex_shortcut(rhs), build_multi(build_regex_shortcut(lhs))))
+pub fn build_since(lhs: Formula, rhs: Formula, start: i32, end: i32) -> Formula {
+    build_temporal(start, end, build_concat(build_regex_shortcut(rhs), build_multi(build_regex_shortcut(lhs))))
 }
 
-pub fn build_trigger(lhs: Formula, rhs: Formula) -> Formula {
-    build_not(build_temporal(0, 0, build_concat(build_regex_shortcut(build_not(rhs)), build_multi(build_regex_shortcut(build_not(lhs))))))
+pub fn build_trigger(lhs: Formula, rhs: Formula, start: i32, end: i32) -> Formula {
+    build_not(build_temporal(start, end, build_concat(build_regex_shortcut(build_not(rhs)), build_multi(build_regex_shortcut(build_not(lhs))))))
 }
 
-pub fn build_once(f: Formula) -> Formula {
-   build_temporal(0, 0, build_concat(build_regex_shortcut(f), build_multi(build_stub())))
+pub fn build_once(f: Formula, start: i32, end: i32) -> Formula {
+   build_temporal(start, end, build_concat(build_regex_shortcut(f), build_multi(build_stub())))
 }
 
-pub fn build_always(f: Formula) -> Formula {
-    build_temporal(0, 0, build_multi(build_regex_shortcut(f)))
+pub fn build_always(f: Formula, start: i32, end: i32) -> Formula {
+    build_temporal(start, end, build_multi(build_regex_shortcut(f)))
 }
 
 pub fn build_regex_shortcut(f: Formula) -> Regex {
