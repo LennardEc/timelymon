@@ -321,8 +321,14 @@ named!(always<&str, Formula>,
 named!(prev<&str, Formula>,
     ws!(do_parse!(
         tag!("<prev>") >>
+        time_frame: interval >>
         f: formula_l2 >>
-        (build_prev(f))
+        (
+            match time_frame {
+                Some((start, end)) => build_prev(f, start, end),
+                None => build_prev(f, INFINITY, INFINITY)
+            }
+        )
     ))
 );
 
@@ -544,7 +550,7 @@ mod tests {
     fn prev_basic() {
         let input =  &format!("<prev> {s}", s = TEST_FACT);
         let output = parse_formula(input);
-        let expected_output = build_prev(TEST_FORMULA!()); 
+        let expected_output = build_prev(TEST_FORMULA!(), INFINITY, INFINITY); 
         assert_eq!(expected_output, output);
     }
     
@@ -1103,6 +1109,14 @@ mod tests {
         let input =  &format!("<8>[{st}, {e}] {s}", s = TEST_FACT, st = START_TIME, e = END_TIME);
         let output = parse_formula(input);
         let expected_output = build_always(TEST_FORMULA!(), START_TIME, END_TIME); 
+        assert_eq!(expected_output, output);
+    }
+
+    #[test]
+    fn prev_time_frame() {
+        let input =  &format!("<prev>[{st}, {e}] {s}", s = TEST_FACT, st = START_TIME, e = END_TIME);
+        let output = parse_formula(input);
+        let expected_output = build_prev(TEST_FORMULA!(), START_TIME, END_TIME); 
         assert_eq!(expected_output, output);
     }
     

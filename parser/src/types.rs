@@ -37,8 +37,8 @@ pub fn build_necessarily(f: Formula, r: Regex, start: i32, end: i32) -> Formula 
     build_not(build_temporal(build_concat(build_eval(build_not(f)), r), start, end))
 }
 
-pub fn build_prev(f: Formula) -> Formula {
-    build_temporal(build_concat(build_regex_shortcut(f), build_stub()), 0, 0)
+pub fn build_prev(f: Formula, start: i32, end: i32) -> Formula {
+    build_temporal(build_concat(build_regex_shortcut(f), build_stub()), start, end)
 }
 
 pub fn build_since(lhs: Formula, rhs: Formula, start: i32, end: i32) -> Formula {
