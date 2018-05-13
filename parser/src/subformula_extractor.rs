@@ -2,59 +2,65 @@ use types::*;
 use types::Formula::*;
 use types::Regex::*;
 use std::collections::HashSet;
+use std::hash::Hash;
 
 use types::calculate_hash;
 
-pub fn extract_subformulas(f: Formula) -> HashSet<Formula> { 
-    let mut h = HashSet::new();
+/// Extracts all subformulas of the 'f' formula and inserts them into the 'h' hash set.
+pub fn extract_subformulas(f: Formula, h: &mut HashSet<Formula>) { 
     h.insert(f.clone());
 
     match f.clone() {
         Fact(_, _) => (),
-        Not(subf) => {
-            h = union_subformulas(*subf, h);
+        Not(subf) | Exists(_, subf) => {
+            extract_subformulas(*subf, h);
         },
         And(lhs, rhs) => {
-            h = union_subformulas(*lhs, h); 
-            h = union_subformulas(*rhs, h);
+            extract_subformulas(*lhs, h); 
+            extract_subformulas(*rhs, h);
         },
-        Exists(var, subf) => {
-            h = union_subformulas(*subf, h);
-        }
-        Temporal(subf, start, end) => {
-            let regex_subs = delta_subregexes(*subf);
-            println!("{:?}", regex_subs);
-            for elem in regex_subs {
-                h.insert(build_temporal(start, end, elem));
-            };
+        Temporal(r, start, end) => {
+            extract_regex_subformulas(*r, start, end, h)
         },
         _ => {}
     }
-
-    h
 }
 
-fn delta_subregexes(r: Regex) -> HashSet<Regex> {
+/// Extracts all subformulas of the 'r' regex and builds temporal formulas which are then added to the 'h' hash set.
+///
+/// TODO: handle time intervals here
+fn extract_regex_subformulas(r: Regex, start: i32, end: i32, h: &mut HashSet<Formula>) {
+    let regex_subs = extract_subregexes(r, h);
+    for elem in regex_subs {
+        h.insert(build_temporal(start, end, elem));
+    }
+}
+
+/// Extracts all subregexes of the 'r' regex. If there are any subformulas (from the 'eval' regex,
+/// it adds these subformulas to the 'h' hash set. All subregexes are returned in a hash set)
+fn extract_subregexes(r: Regex, h_f: &mut HashSet<Formula>) -> HashSet<Regex> {
     let mut h = HashSet::new();
     match r.clone() {
         Stub => {h.insert(build_eval(build_true()));},
-        Eval(_) => (), // TODO: implement subformulas inside temporal operators
+        Eval(f) => {
+            extract_subformulas(*f, h_f);
+        }, 
         Union(lhs, rhs) => {
-            let lhs_subs = delta_subregexes(*lhs);
-            let rhs_subs = delta_subregexes(*rhs);
-            let tmp = union_regex(lhs_subs, rhs_subs);
-            h = union_regex(tmp, h);
+            let mut lhs_subs = extract_subregexes(*lhs, h_f);
+            let rhs_subs = extract_subregexes(*rhs, h_f);
+            union(&mut lhs_subs, rhs_subs);
+            union(&mut h, lhs_subs);
         },
         Concat(lhs, rhs) => {
-            let rhs_subs = delta_subregexes(*rhs);
-            let part_1 = rhs_subs.into_iter().map(|x| build_concat(*lhs.clone(), x.clone())).collect();
-            let part_2 = delta_subregexes(*lhs);
-            let tmp = union_regex(part_1, part_2);
-            h = union_regex(tmp, h);
+            let rhs_subs = extract_subregexes(*rhs, h_f);
+            let mut part_1 = rhs_subs.into_iter().map(|x| build_concat(*lhs.clone(), x.clone())).collect();
+            let part_2 = extract_subregexes(*lhs, h_f);
+            union(&mut part_1, part_2);
+            union(&mut h, part_1);
             
         },
         Multi(r) => {
-            let f_subs = delta_subregexes((*r).clone());
+            let f_subs = extract_subregexes((*r).clone(), h_f);
             for elem in f_subs {
                 h.insert(build_concat(build_multi((*r).clone()), elem));
             }
@@ -64,17 +70,13 @@ fn delta_subregexes(r: Regex) -> HashSet<Regex> {
     h
 }
 
-fn union_subformulas(subf: Formula, h: HashSet<Formula>) -> HashSet<Formula> {
-    let subformulas = extract_subformulas(subf);
-    union_formula(subformulas, h)
-}
-
-fn union_regex(lhs: HashSet<Regex>, rhs: HashSet<Regex>) -> HashSet<Regex> {
-    lhs.union(&rhs).map(|x| x.clone()).collect()
-}
-
-fn union_formula(lhs: HashSet<Formula>, rhs: HashSet<Formula>) -> HashSet<Formula> {
-    lhs.union(&rhs).map(|x| x.clone()).collect()
+/// Local implementation of the union operator. This is because the built-in union operator seems
+/// unnecessarily complicated for our needs and its use makes the code a bit messy with lots of
+/// duplication.
+fn union<T: Eq + Hash>(lhs: &mut HashSet<T>, rhs: HashSet<T>) {
+    for elem in rhs {
+        lhs.insert(elem);
+    }
 }
 
 #[cfg(test)]
@@ -84,143 +86,121 @@ mod tests {
     use std::collections::HashSet;
     use subformula_extractor::extract_subformulas;
    
+    static START_TIME: i32 = 0;
+    static END_TIME: i32   = 1; 
+
     macro_rules! TEST_FORMULA {
         () => {build_fact_int("x", vec![1, 2, 3])}
+    }
+
+    fn test(f: Formula, expected: HashSet<Formula>) {
+        let mut actual = HashSet::new();
+        extract_subformulas(f, &mut actual);
+
+        println!("Expected: {:?}", expected);
+        println!("Actual:   {:?}", actual);
+
+        let h: HashSet<_> = expected.symmetric_difference(&actual).collect();
+        assert_eq!(h.len(), 0);
+        
     }
 
     #[test]
     fn fact_basic() {
         let formula = TEST_FORMULA!();
 
-        let expected_subformulas = &mut HashSet::new();
+        let mut expected_subformulas = HashSet::new();
         expected_subformulas.insert(formula.clone());
 
-        let actual_subformulas = extract_subformulas(formula);
-
-        println!("Expected: {:?}", expected_subformulas);
-        println!("Actual:   {:?}", actual_subformulas);
-        let h: HashSet<_> = expected_subformulas.symmetric_difference(&actual_subformulas).collect();
-        assert_eq!(h.len(), 0);
+        test(formula, expected_subformulas);
     }
 
     #[test]
     fn not_basic() {
         let formula = build_not(TEST_FORMULA!());
 
-        let expected_subformulas = &mut HashSet::new();
+        let mut expected_subformulas = HashSet::new();
         expected_subformulas.insert(formula.clone());
         expected_subformulas.insert(TEST_FORMULA!());
 
-        let mut actual_subformulas = extract_subformulas(formula);
-
-        println!("Expected: {:?}", expected_subformulas);
-        println!("Actual:   {:?}", actual_subformulas);
-        let h: HashSet<_> = expected_subformulas.symmetric_difference(&actual_subformulas).collect();
-        assert_eq!(h.len(), 0);
+        test(formula, expected_subformulas);
     }
 
     #[test]
     fn and_basic() {
         let formula = build_and(TEST_FORMULA!(), TEST_FORMULA!());
 
-        let expected_subformulas = &mut HashSet::new();
+        let mut expected_subformulas = HashSet::new();
         expected_subformulas.insert(formula.clone());
         expected_subformulas.insert(TEST_FORMULA!());
 
-        let mut actual_subformulas = extract_subformulas(formula);
-
-        println!("Expected: {:?}", expected_subformulas);
-        println!("Actual:   {:?}", actual_subformulas);
-        let h: HashSet<_> = expected_subformulas.symmetric_difference(&actual_subformulas).collect();
-        assert_eq!(h.len(), 0);
+        test(formula, expected_subformulas); 
     }
 
     #[test]
     fn exists_basic() {
         let formula = build_exists("x", TEST_FORMULA!());
 
-        let expected_subformulas = &mut HashSet::new();
+        let mut expected_subformulas = HashSet::new();
         expected_subformulas.insert(formula.clone());
         expected_subformulas.insert(TEST_FORMULA!());
 
-        let mut actual_subformulas = extract_subformulas(formula);
-
-        println!("Expected: {:?}", expected_subformulas);
-        println!("Actual:   {:?}", actual_subformulas);
-        let h: HashSet<_> = expected_subformulas.symmetric_difference(&actual_subformulas).collect();
-        assert_eq!(h.len(), 0);
+        test(formula, expected_subformulas);        
     }
 
     #[test]
     fn temporal_basic() {
-        let (start, end) = (0, 1);
-        let formula = build_temporal(start, end, build_stub());
+        let formula = build_temporal(START_TIME, END_TIME, build_stub());
 
-        let expected_subformulas = &mut HashSet::new();
+        let mut expected_subformulas = HashSet::new();
         expected_subformulas.insert(formula.clone());
-        expected_subformulas.insert(build_temporal(start, end, build_eval(build_true())));
+        expected_subformulas.insert(build_temporal(START_TIME, END_TIME, build_eval(build_true())));
 
+        test(formula, expected_subformulas); 
+    }
 
-        let mut actual_subformulas = extract_subformulas(formula);
+    #[test]
+    fn eval_basic() {
+        let formula = build_temporal(START_TIME, END_TIME, build_eval(TEST_FORMULA!()));
 
-        println!("Expected: {:?}", expected_subformulas);
-        println!("Actual:   {:?}", actual_subformulas);
-        let h: HashSet<_> = expected_subformulas.symmetric_difference(&actual_subformulas).collect();
-        assert_eq!(h.len(), 0);
+        let mut expected_subformulas = HashSet::new();
+        expected_subformulas.insert(formula.clone());
+        expected_subformulas.insert(TEST_FORMULA!());
+
+        test(formula, expected_subformulas); 
     }
 
     #[test]
     fn union_basic() {
-        let (start, end) = (0, 1);
-        let formula = build_temporal(start, end, build_union(build_stub(), build_stub()));
+        let formula = build_temporal(START_TIME, END_TIME, build_union(build_stub(), build_stub()));
 
-        let expected_subformulas = &mut HashSet::new();
+        let mut expected_subformulas = HashSet::new();
         expected_subformulas.insert(formula.clone());
-        expected_subformulas.insert(build_temporal(start, end, build_eval(build_true())));
+        expected_subformulas.insert(build_temporal(START_TIME, END_TIME, build_eval(build_true())));
 
-        let mut actual_subformulas = extract_subformulas(formula);
-
-        println!("Expected: {:?}", expected_subformulas);
-        println!("Actual:   {:?}", actual_subformulas);
-
-        let h: HashSet<_> = expected_subformulas.symmetric_difference(&actual_subformulas).collect();
-        assert_eq!(h.len(), 0);
+        test(formula, expected_subformulas); 
     }
 
     #[test]
     fn concat_basic() {
-        let (start, end) = (0, 1);
-        let formula = build_temporal(start, end, build_concat(build_stub(), build_stub()));
+        let formula = build_temporal(START_TIME, END_TIME, build_concat(build_stub(), build_stub()));
 
         let mut expected_subformulas = HashSet::new();
         expected_subformulas.insert(formula.clone());
-        expected_subformulas.insert(build_temporal(start, end, build_eval(build_true())));
-        expected_subformulas.insert(build_temporal(start, end, build_concat(build_stub(), build_eval(build_true()))));
+        expected_subformulas.insert(build_temporal(START_TIME, END_TIME, build_eval(build_true())));
+        expected_subformulas.insert(build_temporal(START_TIME, END_TIME, build_concat(build_stub(), build_eval(build_true()))));
         
-        let mut actual_subformulas = extract_subformulas(formula);
-
-        println!("Expected: {:?}", expected_subformulas);
-        println!("Actual:   {:?}", actual_subformulas);
-
-        let h: HashSet<_> = expected_subformulas.symmetric_difference(&actual_subformulas).collect();
-        assert_eq!(h.len(), 0);
+        test(formula, expected_subformulas);
     }
 
     #[test]
     fn multi_basic() {
-        let (start, end) = (0, 1);
-        let formula = build_temporal(start, end, build_multi(build_stub()));
+        let formula = build_temporal(START_TIME, END_TIME, build_multi(build_stub()));
 
         let mut expected_subformulas = HashSet::new();
         expected_subformulas.insert(formula.clone());
-        expected_subformulas.insert(build_temporal(start, end, build_concat(build_multi(build_stub()), build_eval(build_true()))));
+        expected_subformulas.insert(build_temporal(START_TIME, END_TIME, build_concat(build_multi(build_stub()), build_eval(build_true()))));
 
-        let mut actual_subformulas = extract_subformulas(formula);
-
-        println!("Expected: {:?}", expected_subformulas);
-        println!("Actual:   {:?}", actual_subformulas);
-
-        let h: HashSet<_> = expected_subformulas.symmetric_difference(&actual_subformulas).collect();
-        assert_eq!(h.len(), 0);
+        test(formula, expected_subformulas); 
     }
 }
