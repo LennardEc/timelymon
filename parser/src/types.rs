@@ -62,7 +62,7 @@ pub fn build_regex_shortcut(f: Formula) -> Regex {
 }
 
 pub fn build_iff(lhs: Formula, rhs: Formula) -> Formula {
-    build_conj(lhs, rhs)
+    build_conj(build_implication(lhs.clone(), rhs.clone()), build_implication(rhs, lhs))
 }
 
 pub fn build_implication(lhs: Formula, rhs: Formula) -> Formula {

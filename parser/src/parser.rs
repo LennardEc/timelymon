@@ -44,11 +44,11 @@ named!(pub formula<&str, Formula>,
 named!(iff<&str, Formula>,
     ws!(do_parse!(
         lhs: implication >>
-        rhs: opt!(complete!(do_parse!(
+        rhs: opt!(complete!(ws!(do_parse!(
             tag!("<->") >>
             f: implication >>
             (f)
-        ))) >>
+        )))) >>
         (
             match rhs {
                 Some(f) => build_iff(lhs, f),
@@ -62,11 +62,11 @@ named!(iff<&str, Formula>,
 named!(implication<&str, Formula>,
     ws!(do_parse!(
         lhs: conj >>
-        rhs: opt!(complete!(do_parse!(
+        rhs: opt!(complete!(ws!(do_parse!(
             tag!("->") >>
             f: conj >>
             (f)
-        ))) >>
+        )))) >>
         (
             match rhs {
                 Some(f) => build_implication(lhs, f),
@@ -80,11 +80,11 @@ named!(implication<&str, Formula>,
 named!(conj<&str, Formula>,
     ws!(do_parse!(
         lhs: disj >>
-        rhs: opt!(complete!(do_parse!(
+        rhs: opt!(complete!(ws!(do_parse!(
                  tag!("&&") >>
                  e: conj >>
                  (e)
-            ))) >>
+            )))) >>
         (
             match rhs {
                 Some(v) => build_conj(lhs, v), 
@@ -98,11 +98,11 @@ named!(conj<&str, Formula>,
 named!(disj<&str, Formula>,
     ws!(do_parse!(
         lhs: possibly >>
-        rhs: opt!(complete!(do_parse!(
+        rhs: opt!(complete!(ws!(do_parse!(
                  tag!("||") >>
                  e: disj >>
                  (e)
-            ))) >>
+            )))) >>
         (
             match rhs {
                 Some(v) => build_disj(lhs, v), 
@@ -116,12 +116,12 @@ named!(disj<&str, Formula>,
 named!(possibly<&str, Formula>,
     ws!(do_parse!(
         lhs: necessarily >>
-        rhs: opt!(complete!(do_parse!(
+        rhs: opt!(complete!(ws!(do_parse!(
             tag!("<?>") >>
             time_frame: interval >>
             r: regex >>
             ((r, time_frame))
-        ))) >>
+        )))) >>
         (
             match rhs {
                 Some((r, Some((start, end)))) => build_possibly(lhs, r, start, end),
@@ -136,12 +136,12 @@ named!(possibly<&str, Formula>,
 named!(necessarily<&str, Formula>,
     ws!(do_parse!(
         lhs: since >>
-        rhs: opt!(complete!(do_parse!(
+        rhs: opt!(complete!(ws!(do_parse!(
             tag!("<!>") >>
             time_frame: interval >>
             r: regex >>
             ((r, time_frame))
-        ))) >>
+        )))) >>
         (
             match rhs {
                 Some((r, Some((start, end)))) => build_necessarily(lhs, r, start, end),
@@ -156,12 +156,12 @@ named!(necessarily<&str, Formula>,
 named!(since<&str, Formula>,
     ws!(do_parse!(
         lhs: trigger >>
-        rhs: opt!(complete!(do_parse!(
+        rhs: opt!(complete!(ws!(do_parse!(
                  tag!("<S>") >>
                  time_frame: interval >>
                  e: trigger >>
                  ((e, time_frame))
-            ))) >>
+            )))) >>
         (
             match rhs {
                 Some((v, Some((start, end)))) => build_since(lhs, v, start, end), 
@@ -176,12 +176,12 @@ named!(since<&str, Formula>,
 named!(trigger<&str, Formula>,
     ws!(do_parse!(
         lhs: formula_l1 >>
-        rhs: opt!(complete!(do_parse!(
+        rhs: opt!(complete!(ws!(do_parse!(
                  tag!("<T>") >>
                  time_frame: interval >>
                  e: formula_l1 >>
                  ((e, time_frame))
-            ))) >>
+            )))) >>
         (
             match rhs {
                 Some((v, Some((start, end)))) => build_trigger(lhs, v, start, end), 
@@ -385,11 +385,11 @@ named!(interval<&str, Option<(i32, i32)>>,
 named!(regex<&str, Regex>,
     ws!(do_parse!(
         lhs: regex_l1 >>
-        rhs: opt!(complete!(do_parse!(
+        rhs: opt!(complete!(ws!(do_parse!(
                 tag!("+") >>
                 r: regex >>
                 (r)
-            ))) >>
+            )))) >>
         (
             match rhs {
                 Some(v) => build_union(lhs, v), 
@@ -405,11 +405,11 @@ named!(regex<&str, Regex>,
 named!(regex_l1<&str, Regex>,
     ws!(do_parse!(
         lhs: regex_l2 >>
-        rhs: opt!(complete!(do_parse!(
+        rhs: opt!(complete!(ws!(do_parse!(
                 tag!(".") >>
                 r: regex_l1 >>
                 (r)
-            ))) >>
+            )))) >>
         (
             match rhs {
                 Some(v) => build_concat(lhs, v), 
@@ -504,6 +504,14 @@ mod tests {
         let input =  &format!("{s}->{s}", s = TEST_FACT);
         let output = parse_formula(input);
         let expected_output = build_implication(TEST_FORMULA!(), TEST_FORMULA!()); 
+        assert_eq!(expected_output, output);
+    }
+    
+    #[test]
+    fn iff_basic() {
+        let input =  &format!("{s}<->{s}", s = TEST_FACT);
+        let output = parse_formula(input);
+        let expected_output = build_iff(TEST_FORMULA!(), TEST_FORMULA!()); 
         assert_eq!(expected_output, output);
     }
 
