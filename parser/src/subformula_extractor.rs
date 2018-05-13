@@ -32,7 +32,7 @@ pub fn extract_subformulas(f: Formula, h: &mut HashSet<Formula>) {
 fn extract_regex_subformulas(r: Regex, start: i32, end: i32, h: &mut HashSet<Formula>) {
     let regex_subs = extract_subregexes(r, h);
     for elem in regex_subs {
-        h.insert(build_temporal(start, end, elem));
+        h.insert(build_temporal(elem, start, end));
     }
 }
 
@@ -150,18 +150,18 @@ mod tests {
 
     #[test]
     fn temporal_basic() {
-        let formula = build_temporal(START_TIME, END_TIME, build_stub());
+        let formula = build_temporal(build_stub(), START_TIME, END_TIME);
 
         let mut expected_subformulas = HashSet::new();
         expected_subformulas.insert(formula.clone());
-        expected_subformulas.insert(build_temporal(START_TIME, END_TIME, build_eval(build_true())));
+        expected_subformulas.insert(build_temporal(build_eval(build_true()), START_TIME, END_TIME));
 
         test(formula, expected_subformulas); 
     }
 
     #[test]
     fn eval_basic() {
-        let formula = build_temporal(START_TIME, END_TIME, build_eval(TEST_FORMULA!()));
+        let formula = build_temporal(build_eval(TEST_FORMULA!()), START_TIME, END_TIME);
 
         let mut expected_subformulas = HashSet::new();
         expected_subformulas.insert(formula.clone());
@@ -172,34 +172,34 @@ mod tests {
 
     #[test]
     fn union_basic() {
-        let formula = build_temporal(START_TIME, END_TIME, build_union(build_stub(), build_stub()));
+        let formula = build_temporal(build_union(build_stub(), build_stub()), START_TIME, END_TIME);
 
         let mut expected_subformulas = HashSet::new();
         expected_subformulas.insert(formula.clone());
-        expected_subformulas.insert(build_temporal(START_TIME, END_TIME, build_eval(build_true())));
+        expected_subformulas.insert(build_temporal(build_eval(build_true()), START_TIME, END_TIME));
 
         test(formula, expected_subformulas); 
     }
 
     #[test]
     fn concat_basic() {
-        let formula = build_temporal(START_TIME, END_TIME, build_concat(build_stub(), build_stub()));
+        let formula = build_temporal(build_concat(build_stub(), build_stub()), START_TIME, END_TIME);
 
         let mut expected_subformulas = HashSet::new();
         expected_subformulas.insert(formula.clone());
-        expected_subformulas.insert(build_temporal(START_TIME, END_TIME, build_eval(build_true())));
-        expected_subformulas.insert(build_temporal(START_TIME, END_TIME, build_concat(build_stub(), build_eval(build_true()))));
+        expected_subformulas.insert(build_temporal(build_eval(build_true()), START_TIME, END_TIME));
+        expected_subformulas.insert(build_temporal(build_concat(build_stub(), build_eval(build_true())), START_TIME, END_TIME));
         
         test(formula, expected_subformulas);
     }
 
     #[test]
     fn multi_basic() {
-        let formula = build_temporal(START_TIME, END_TIME, build_multi(build_stub()));
+        let formula = build_temporal(build_multi(build_stub()), START_TIME, END_TIME);
 
         let mut expected_subformulas = HashSet::new();
         expected_subformulas.insert(formula.clone());
-        expected_subformulas.insert(build_temporal(START_TIME, END_TIME, build_concat(build_multi(build_stub()), build_eval(build_true()))));
+        expected_subformulas.insert(build_temporal(build_concat(build_multi(build_stub()), build_eval(build_true())), START_TIME, END_TIME));
 
         test(formula, expected_subformulas); 
     }

@@ -30,31 +30,31 @@ pub fn calculate_hash<T: Hash>(t: &T) -> u64 {
 }
 
 pub fn build_possibly(f: Formula, r: Regex, start: i32, end: i32) -> Formula {
-    build_temporal(start, end, build_concat(build_eval(f), r))
+    build_temporal(build_concat(build_eval(f), r), start, end)
 }
 
 pub fn build_necessarily(f: Formula, r: Regex, start: i32, end: i32) -> Formula {
-    build_not(build_temporal(start, end, build_concat(build_eval(build_not(f)), r)))
+    build_not(build_temporal(build_concat(build_eval(build_not(f)), r), start, end))
 }
 
 pub fn build_prev(f: Formula) -> Formula {
-    build_temporal(0, 0, build_concat(build_regex_shortcut(f), build_stub()))
+    build_temporal(build_concat(build_regex_shortcut(f), build_stub()), 0, 0)
 }
 
 pub fn build_since(lhs: Formula, rhs: Formula, start: i32, end: i32) -> Formula {
-    build_temporal(start, end, build_concat(build_regex_shortcut(rhs), build_multi(build_regex_shortcut(lhs))))
+    build_temporal(build_concat(build_regex_shortcut(rhs), build_multi(build_regex_shortcut(lhs))), start, end)
 }
 
 pub fn build_trigger(lhs: Formula, rhs: Formula, start: i32, end: i32) -> Formula {
-    build_not(build_temporal(start, end, build_concat(build_regex_shortcut(build_not(rhs)), build_multi(build_regex_shortcut(build_not(lhs))))))
+    build_not(build_temporal(build_concat(build_regex_shortcut(build_not(rhs)), build_multi(build_regex_shortcut(build_not(lhs)))), start, end))
 }
 
 pub fn build_once(f: Formula, start: i32, end: i32) -> Formula {
-   build_temporal(start, end, build_concat(build_regex_shortcut(f), build_multi(build_stub())))
+   build_temporal(build_concat(build_regex_shortcut(f), build_multi(build_stub())), start, end)
 }
 
 pub fn build_always(f: Formula, start: i32, end: i32) -> Formula {
-    build_temporal(start, end, build_multi(build_regex_shortcut(f)))
+    build_temporal(build_multi(build_regex_shortcut(f)), start, end)
 }
 
 pub fn build_regex_shortcut(f: Formula) -> Regex {
@@ -109,7 +109,7 @@ pub fn build_not(f: Formula) -> Formula {
     Formula::Not(Box::new(f))
 }
 
-pub fn build_temporal(start_time: i32, end_time: i32, r: Regex) -> Formula {
+pub fn build_temporal(r: Regex, start_time: i32, end_time: i32) -> Formula {
     Formula::Temporal(Box::new(r), start_time, end_time)
 }
 

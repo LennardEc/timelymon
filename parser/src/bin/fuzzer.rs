@@ -220,9 +220,9 @@ fn gen_random_formula_tree(n: i32) -> Formula {
                        gen_random_formula_tree(rnd_num_range!(0, n))),
         2 => build_exists(&rnd_str!(),
                           gen_random_formula_tree(rnd_num_range!(0, n))),
-        3 => build_temporal(rnd_num!(), 
-                            rnd_num!(), 
-                            gen_random_regex_tree(rnd_num_range!(0, n))),
+        3 => build_temporal(gen_random_regex_tree(rnd_num_range!(0, n)),
+                            rnd_num!(),
+                            rnd_num!()),
         4 => {
             let args = rnd_vec!();
             Formula::Fact(rnd_str!(), args)
