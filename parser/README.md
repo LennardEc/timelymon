@@ -125,11 +125,11 @@ Fact("p", ["1", "hello", "x"])
 Not(Fact("p", ["4"]))
 ```
 
-#### and
+#### conjunction
 
 ```bash
 > p(4) && r(5)
-And(Fact("p", ["4"]), Fact("r", ["5"]))
+Conj(Fact("p", ["4"]), Fact("r", ["5"]))
 ```
 
 #### exists
@@ -151,12 +151,15 @@ Temporal(Stub, 0, 1)
 ### Regular expressons
 
 All regular expressions need to go inside a temporal formula.
+The default time frame for all temporal operators is a constant (1000 for now). It is meant to represent the interval from the beginning of time until the current time point.
 
 #### stub 
 
 ```bash
 > <@|[0, 1]
 Temporal(Stub, 0, 1)
+> <@|
+Temporal(Stub, 1000, 1000)
 ```
 
 #### eval 
@@ -190,6 +193,89 @@ Temporal(Union(Eval(Fact("p", ["4"]), Eval(Fact("p", ["5"])))),0, 1)
 > < p(4) . p(5) |[0, 1]
 Temporal(Concat(Fact("p", ["4"]), Fact("p", ["5"])),0, 1)
 ```
+
+### Additional operators
+
+These operators are outside the minimal language of MFODL, but can be expressed in terms of the minimal language specified above. The parser understands them and transforms them into their equivallent formulas using just the minimal language. As an example:
+
+```bash
+> p(4) || p(5)
+Not(Conj(Not(Fact("p", ["4"])), Not(Fact("p", ["5"]))))
+```
+
+As with the temporal operator, all operators here will take the default time frame when one is not specified.
+
+#### disj
+
+```bash
+> p(4) || p(5)
+Not(Conj(Not(Fact("p", ["4"])), Not(Fact("p", ["5"]))))
+```
+
+#### implication
+
+```bash
+> p(4) -> p(5)
+Conj(Fact("p", ["4"]), Not(Fact("p", ["5"])))
+```
+
+#### if and only if
+
+```bash
+> p(4) <-> p(5)
+Conj(Conj(Fact("p", ["4"]), Not(Fact("p", ["5"]))), Conj(Fact("p", ["5"]), Not(Fact("p", ["4"]))))
+```
+
+#### necessarily
+
+````bash
+> p(4) <!>[0, 1] @
+Not(Temporal(Concat(Eval(Not(Fact("p", ["4"]))), Stub), 0, 1)) 
+````
+#### possibly
+
+```bash
+> p(4) <?>[0,1]@
+Temporal(Concat(Eval(Fact("p", ["4"])), Stub), 0, 1)
+```
+#### since
+
+```bash
+> p(4) <S>[0, 1] p(5)
+Temporal(Concat(Concat(Eval(Fact("p", ["5"])), Stub), Multi(Concat(Eval(Fact("p", ["4"])), Stub))), 0, 1)
+```
+#### trigger
+
+```bash
+> p(4) <T>[0, 1] p(5)
+Not(Temporal(Concat(Concat(Eval(Not(Fact("p", ["5"]))), Stub), Multi(Concat(Eval(Not(Fact("p", ["4"]))), Stub))), 0, 1))
+```
+#### once
+
+```bash
+> <1>[0, 1] p(4)
+Temporal(Concat(Concat(Eval(Fact("p", ["4"])), Stub), Multi(Stub)), 0, 1)
+```
+#### always
+
+```bash
+> <8>[0, 1]p(4)
+Temporal(Multi(Concat(Eval(Fact("p", ["4"])), Stub)), 0, 1)
+```
+#### prev
+
+```bash
+> <prev>[0, 1] p(4)
+Temporal(Concat(Concat(Eval(Fact("p", ["4"])), Stub), Stub), 0, 1)
+```
+
+#### shortcut
+
+```bash
+> <(regex)p(4)|[0, 1]
+Temporal(Concat(Eval(Fact("p", ["4"])), Stub), 0, 1)
+```
+
 
 ### Operator precedence
 From higher to lower precedence, the operators go like this:
