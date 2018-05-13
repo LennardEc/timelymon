@@ -4,7 +4,7 @@ use std::hash::{Hash, Hasher};
 #[derive(Hash, Eq, Clone, Debug, PartialEq)]
 pub enum Formula {
     Fact(String, Vec<String>),
-    And(Box<Formula>, Box<Formula>),
+    Conj(Box<Formula>, Box<Formula>),
     Not(Box<Formula>),
     Exists(String, Box<Formula>),
     Temporal(Box<Regex>, i32, i32),
@@ -62,11 +62,11 @@ pub fn build_regex_shortcut(f: Formula) -> Regex {
 }
 
 pub fn build_iff(lhs: Formula, rhs: Formula) -> Formula {
-    build_and(lhs, rhs)
+    build_conj(lhs, rhs)
 }
 
 pub fn build_implication(lhs: Formula, rhs: Formula) -> Formula {
-    build_and(lhs, build_not(rhs))
+    build_conj(lhs, build_not(rhs))
 }
 
 pub fn build_true() -> Formula {
@@ -93,12 +93,12 @@ pub fn build_fact_int(name: &str, vs: Vec<i32>) -> Formula {
     Formula::Fact(name.into(), vec)
 }
 
-pub fn build_and(lhs: Formula, rhs: Formula) -> Formula {
-    Formula::And(Box::new(lhs), Box::new(rhs))
+pub fn build_conj(lhs: Formula, rhs: Formula) -> Formula {
+    Formula::Conj(Box::new(lhs), Box::new(rhs))
 }
 
-pub fn build_or(lhs: Formula, rhs: Formula) -> Formula {
-    return build_not(build_and(build_not(lhs), build_not(rhs)))
+pub fn build_disj(lhs: Formula, rhs: Formula) -> Formula {
+    return build_not(build_conj(build_not(lhs), build_not(rhs)))
 }
 
 pub fn build_exists(var: &str, expr: Formula) -> Formula {

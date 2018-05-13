@@ -71,7 +71,7 @@ fn gen_random_formula(f_tree: Formula, acc: String) -> String {
         Formula::Not(f) => {
             owned_string.push('~');
             match *f { 
-                Formula::And(_, _) => {
+                Formula::Conj(_, _) => {
                     owned_string.push('(');
                     owned_string = gen_random_formula(*f, owned_string);
                     owned_string.push(')');
@@ -92,9 +92,9 @@ fn gen_random_formula(f_tree: Formula, acc: String) -> String {
 
             owned_string.push(')');
         },
-        Formula::And(a, b) => {
+        Formula::Conj(a, b) => {
             match *a {
-                Formula::And(_, _) => {
+                Formula::Conj(_, _) => {
                     owned_string.push('(');
                     owned_string = gen_random_formula(*a, owned_string);
                     owned_string.push(')'); 
@@ -112,7 +112,7 @@ fn gen_random_formula(f_tree: Formula, acc: String) -> String {
             owned_string.push_str(&a);
             owned_string.push('.');
             match *b {
-                Formula::And(_, _) => {
+                Formula::Conj(_, _) => {
                     owned_string.push('(');
                     owned_string = gen_random_formula(*b, owned_string);
                     owned_string.push(')'); 
@@ -216,7 +216,7 @@ fn gen_random_formula_tree(n: i32) -> Formula {
 
     match r {
         0 => build_not(gen_random_formula_tree(rnd_num_range!(0, n))),
-        1 => build_and(gen_random_formula_tree(rnd_num_range!(0, n)), 
+        1 => build_conj(gen_random_formula_tree(rnd_num_range!(0, n)), 
                        gen_random_formula_tree(rnd_num_range!(0, n))),
         2 => build_exists(&rnd_str!(),
                           gen_random_formula_tree(rnd_num_range!(0, n))),

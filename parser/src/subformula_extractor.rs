@@ -15,7 +15,7 @@ pub fn extract_subformulas(f: Formula, h: &mut HashSet<Formula>) {
         Not(subf) | Exists(_, subf) => {
             extract_subformulas(*subf, h);
         },
-        And(lhs, rhs) => {
+        Conj(lhs, rhs) => {
             extract_subformulas(*lhs, h); 
             extract_subformulas(*rhs, h);
         },
@@ -128,7 +128,7 @@ mod tests {
 
     #[test]
     fn and_basic() {
-        let formula = build_and(TEST_FORMULA!(), TEST_FORMULA!());
+        let formula = build_conj(TEST_FORMULA!(), TEST_FORMULA!());
 
         let mut expected_subformulas = HashSet::new();
         expected_subformulas.insert(formula.clone());
