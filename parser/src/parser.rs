@@ -210,7 +210,7 @@ named!(formula_l1<&str, Formula>,
 /// formula_l2 = temporal | fact | once | always | prev | bracketted_formula 
 named!(formula_l2<&str, Formula>,
     ws!(alt!(
-        temporal | fact | once | always | prev | bracketted_formula
+        true_f | false_f | temporal | fact | once | always | prev | bracketted_formula
     ))   
 );
 
