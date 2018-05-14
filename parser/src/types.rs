@@ -79,6 +79,10 @@ pub fn build_exists(var: &str, expr: Formula) -> Formula {
     Formula::Exists(var.into(), Box::new(expr))
 }
 
+pub fn build_forall(var: &str, f: Formula) -> Formula {
+    build_not(build_exists(var.into(), build_not(f)))
+}
+
 pub fn build_temporal(r: Regex, start_time: i32, end_time: i32) -> Formula {
     Formula::Temporal(Box::new(r), start_time, end_time)
 }

@@ -195,7 +195,7 @@ named!(trigger<&str, Formula>,
 /// formula_l1 = not | exists | formula_l2
 named!(formula_l1<&str, Formula>,
     ws!(alt!(
-        not | exists | formula_l2
+        not | exists | forall | formula_l2
     ))
 );
 
@@ -260,6 +260,21 @@ named!(exists<&str, Formula>,
         tag!(".") >>
         t: formula_l1 >>
         (build_exists(var, t)) 
+    ))       
+);
+
+/// Parses a FOR ALL formula of the form:
+///   'A' var '.' formula_l1
+/// It parses a formula_l1, because it has lower precedence than the AND operator.
+///   Ax.p(4) && p(6) = (Ax.p(4)) && p(6)
+///   Ax.~p(4) = Ax.(~p(4))
+named!(forall<&str, Formula>,
+    ws!(do_parse!(
+        tag!("A") >>
+        var: alpha >>
+        tag!(".") >>
+        f: formula_l1 >>
+        (build_forall(var, f)) 
     ))       
 );
 
@@ -777,6 +792,16 @@ mod tests {
     
         let output = parse_formula(input);
         let expected_output = build_conj(TEST_FORMULA!(), build_not(build_exists("x", TEST_FORMULA!())));
+    
+        assert_eq!(expected_output, output);
+    }
+    
+    #[test]
+    fn forall_basic() {
+        let input = &format!("Ax.{}", s = TEST_FACT);
+    
+        let output = parse_formula(input);
+        let expected_output = build_forall("x", TEST_FORMULA!());
     
         assert_eq!(expected_output, output);
     }
