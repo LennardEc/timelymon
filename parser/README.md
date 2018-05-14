@@ -71,12 +71,9 @@ The parser uses a non-left recursive descent approach, which means that all bina
 
 ### Summary
 In short, the parser recognises the following operators:
-  - Formulas 
-    fact, not, conj, exists, temporal
-  - Regexes 
-    stub, eval, concat, union, multi (Kleene star)
-  - Additional operators
-    disj, implication, iff, forall, possibly, necessarily, once, always, since, trigger, prev, regex
+  - Formulas: fact, not, conj, exists, temporal
+  - Regexes: stub, eval, concat, union, multi (Kleene star)
+  - Additional operators: disj, implication, iff, forall, possibly, necessarily, once, always, since, trigger, prev, regex
 
 Bellow you can find details about each operator, how to use it and its peculiarities.
 
@@ -310,35 +307,35 @@ Parentheses take precedence over all other rules.
 
 The grammar that the parser uses is as follows:
 
-formula     --> iff
-iff         --> implication '<->' implication
-implication --> conj {'->' conj}
-conj        --> disj {'&&' conj}
-disj        --> possibly {'||' disj}
-possibly    --> necessarily {<?> regex}
-necessarily --> since {<?> regex}
-since       --> trigger {'<S>' trigger}
-trigger     --> formula_l1 {'<T>' formula_l1}
-formula_l1  --> '~' formula_l1         |
+formula     := iff
+iff         := implication '<->' implication
+implication := conj {'->' conj}
+conj        := disj {'&&' conj}
+disj        := possibly {'||' disj}
+possibly    := necessarily {<?> regex}
+necessarily := since {<?> regex}
+since       := trigger {'\<S>' trigger}
+trigger     := formula_l1 {'<T>' formula_l1}
+formula_l1  := '~' formula_l1          |
                 'E' var '.' formula_l1 | 
                 'A' var '.' formula_l1 | 
                 formula_l2 
-formula_l2  --> temporal        | 
+formula_l2  := temporal         | 
                 p(arg+)         | 
                 '(' formula ')' | 
                 prev            | 
                 once            | 
                 always
-prev        --> '<prev> formula_l2'
-once        --> '<1> formula_l2'
-always      --> '<8> formula_l2'
-temporal    --> '<' regex '|[' start_time ',' end_time ']'
+prev        := '<prev> formula_l2'
+once        := '<1> formula_l2'
+always      := '<8> formula_l2'
+temporal    := '<' regex '|[' start_time ',' end_time ']'
 
-regex    --> regex_l1 {'+' regex}
-regex_l1 --> regex_l2 {'.' regex_l1}
-regex_l2 --> regex_l3 '*' | regex_l3
-regex_l3 --> eval | '(' regex ')' | '@' | formula
-eval     --> formula '?'
+regex    := regex_l1 {'+' regex}
+regex_l1 := regex_l2 {'.' regex_l1}
+regex_l2 := regex_l3 '*' | regex_l3
+regex_l3 := eval | '(' regex ')' | '@' | formula
+eval     := formula '?'
 
 ## Testing
 
