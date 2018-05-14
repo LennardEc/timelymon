@@ -29,6 +29,60 @@ pub fn calculate_hash<T: Hash>(t: &T) -> u64 {
     s.finish()
 }
 
+// ====================== FORMULA BUILDERS ========================
+
+pub fn build_true() -> Formula {
+    Formula::True
+}
+
+pub fn build_false() -> Formula {
+    Formula::False
+}
+
+pub fn build_fact(name: &str, vs: Vec<&str>) -> Formula {
+    let mut vec = vec![];
+    for v in vs {
+        vec.push(v.into());
+    }
+    Formula::Fact(name.into(), vec)
+}
+
+pub fn build_fact_int(name: &str, vs: Vec<i32>) -> Formula {
+    let mut vec = vec![];
+    for v in vs {
+        vec.push(v.to_string());
+    }
+    Formula::Fact(name.into(), vec)
+}
+
+pub fn build_not(f: Formula) -> Formula {
+    Formula::Not(Box::new(f))
+}
+
+pub fn build_conj(lhs: Formula, rhs: Formula) -> Formula {
+    Formula::Conj(Box::new(lhs), Box::new(rhs))
+}
+
+pub fn build_disj(lhs: Formula, rhs: Formula) -> Formula {
+    return build_not(build_conj(build_not(lhs), build_not(rhs)))
+}
+
+pub fn build_implication(lhs: Formula, rhs: Formula) -> Formula {
+    build_not(build_conj(lhs, build_not(rhs)))
+}
+
+pub fn build_iff(lhs: Formula, rhs: Formula) -> Formula {
+    build_conj(build_implication(lhs.clone(), rhs.clone()), build_implication(rhs, lhs))
+}
+
+pub fn build_exists(var: &str, expr: Formula) -> Formula {
+    Formula::Exists(var.into(), Box::new(expr))
+}
+
+pub fn build_temporal(r: Regex, start_time: i32, end_time: i32) -> Formula {
+    Formula::Temporal(Box::new(r), start_time, end_time)
+}
+
 pub fn build_possibly(f: Formula, r: Regex, start: i32, end: i32) -> Formula {
     build_temporal(build_concat(build_eval(f), r), start, end)
 }
@@ -61,57 +115,7 @@ pub fn build_regex_shortcut(f: Formula) -> Regex {
     build_concat(build_eval(f), build_stub())
 }
 
-pub fn build_iff(lhs: Formula, rhs: Formula) -> Formula {
-    build_conj(build_implication(lhs.clone(), rhs.clone()), build_implication(rhs, lhs))
-}
-
-pub fn build_implication(lhs: Formula, rhs: Formula) -> Formula {
-    build_conj(lhs, build_not(rhs))
-}
-
-pub fn build_true() -> Formula {
-    Formula::True
-}
-
-pub fn build_false() -> Formula {
-    Formula::False
-}
-
-pub fn build_fact(name: &str, vs: Vec<&str>) -> Formula {
-    let mut vec = vec![];
-    for v in vs {
-        vec.push(v.into());
-    }
-    Formula::Fact(name.into(), vec)
-}
-
-pub fn build_fact_int(name: &str, vs: Vec<i32>) -> Formula {
-    let mut vec = vec![];
-    for v in vs {
-        vec.push(v.to_string());
-    }
-    Formula::Fact(name.into(), vec)
-}
-
-pub fn build_conj(lhs: Formula, rhs: Formula) -> Formula {
-    Formula::Conj(Box::new(lhs), Box::new(rhs))
-}
-
-pub fn build_disj(lhs: Formula, rhs: Formula) -> Formula {
-    return build_not(build_conj(build_not(lhs), build_not(rhs)))
-}
-
-pub fn build_exists(var: &str, expr: Formula) -> Formula {
-    Formula::Exists(var.into(), Box::new(expr))
-}
-
-pub fn build_not(f: Formula) -> Formula {
-    Formula::Not(Box::new(f))
-}
-
-pub fn build_temporal(r: Regex, start_time: i32, end_time: i32) -> Formula {
-    Formula::Temporal(Box::new(r), start_time, end_time)
-}
+// ======================== REGEX BUILDERS ==========================
 
 pub fn build_stub() -> Regex {
     Regex::Stub
