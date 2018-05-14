@@ -56,6 +56,10 @@ pub fn build_fact_int(name: &str, vs: Vec<i32>) -> Formula {
 }
 
 pub fn build_not(f: Formula) -> Formula {
+    match f.clone() {
+        Formula::Not(subf) => {return *subf;},
+        _ => ()
+    }
     Formula::Not(Box::new(f))
 }
 
@@ -138,5 +142,19 @@ pub fn build_union(lhs: Regex, rhs: Regex) -> Regex {
 }
 
 pub fn build_concat(lhs: Regex, rhs: Regex) -> Regex {
+    match (lhs.clone(), rhs.clone()) {
+        (Regex::Multi(boxed_r), r) => {
+            if (*boxed_r == r) {
+                return lhs;
+            }
+        },
+        (r, Regex::Eval(f)) => {
+            if *f == Formula::True {
+                return rhs;
+            }
+        }
+        _ => ()
+    }
+
     Regex::Concat(Box::new(lhs), Box::new(rhs))
 }
