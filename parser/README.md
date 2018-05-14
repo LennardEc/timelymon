@@ -27,6 +27,18 @@ Type in the query you want to parse. This will produce one of two results:
 
 To exit the interpreter, type ```q```.
 
+To find the subformulas of a particular formula, use the ```subf``` command before typing in the formula. Example:
+
+```bash
+> subf p(4)&&p(5)
+Conj(Fact("p", ["4"]), Fact("p", ["5"]))
+
+Subformulas:
+Conj(Fact("p", ["4"]), Fact("p", ["5"]))
+Fact("p", ["5"])
+Fact("p", ["4"])
+```
+
 ### From your own project
 You will have to clone this repository and set the following dependency in your Cargo.toml file:
 

@@ -5,7 +5,8 @@ extern crate parser;
 
 use std::io;
 use std::io::Write;
-use parser::parse_formula;
+use std::collections::HashSet;
+use parser::*;
 
 /// This is intended to run an interactive prompt for the MFODL parser. 
 /// Writing 'q' exits the prompt.
@@ -21,12 +22,28 @@ fn main() {
         // is not printed until after the user has typed in his input.
         match io::stdout().flush() {
             std::result::Result::Ok(_) => {
-                let l: String = read!("{}\n");
+                let mut l: String = read!("{}\n");
                 if l == "q" {
                     return;
                 }
+                
+                let check = &l[0..4] == "subf";
+                if check {
+                    l = (&l[5..]).into();
+                }
+
                 let f = parse_formula(&l);
                 println!("{:?}", f);
+                
+                if(check) {
+                    let mut h = HashSet::new();
+                    extract_subformulas(f, &mut h);
+                    
+                    println!("\nSubformulas:");
+                    for elem in h {
+                        println!("{:?}", elem);
+                    }
+                }
             },
             std::result::Result::Err(_) => {println!("Something went wrong. Retrying...");}
     
