@@ -19,8 +19,16 @@ use constants::INFINITY;
 /// necessarily --> since {<?> regex}
 /// since       --> trigger {'<S>' trigger}
 /// trigger     --> formula_l1 {'<T>' formula_l1}
-/// formula_l1  --> '~' formula_l1 |'E' var '.' formula_l2 | formula_l2 
-/// formula_l2  --> temporal | p(arg+) | '(' formula ')' | prev | once | always
+/// formula_l1  --> '~' formula_l1         |
+///                 'E' var '.' formula_l1 | 
+///                 'A' var '.' formula_l1 | 
+///                 formula_l2 
+/// formula_l2  --> temporal        | 
+///                 p(arg+)         | 
+///                 '(' formula ')' | 
+///                 prev            | 
+///                 once            | 
+///                 always
 /// prev        --> '<prev> formula_l2'
 /// once        --> '<1> formula_l2'
 /// always      --> '<8> formula_l2'

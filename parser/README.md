@@ -69,18 +69,16 @@ This is actually the code in the example project. Feel free to play with it.
 The parser has two main components - formulas and regular expressions. These are mutually recursive through the TEMPORAL formula and the EVAL regular expression.
 The parser uses a non-left recursive descent approach, which means that all binary operators are right associative.
 
-The grammar that the parser uses is as follows:
+### Summary
+In short, the parser recognises the following operators:
+  - Formulas 
+    fact, not, conj, exists, temporal
+  - Regexes 
+    stub, eval, concat, union, multi (Kleene star)
+  - Additional operators
+    disj, implication, iff, forall, possibly, necessarily, once, always, since, trigger, prev, regex
 
-formula    --> formula_l1 {'&&' formula}  
-formula_l1 --> '~' formula_l1 |'E' var '.' formula_l2 | formula_l2  
-formula_l2 --> temporal | p(arg+) | '(' formula ')'  
-temporal   --> '<' regex '|[' start_time ',' end_time ']'  
-
-regex    --> regex_l1 {'+' regex}  
-regex_l1 --> regex_l2 {'.' regex_l1}  
-regex_l2 --> regex_l3 '*' | regex_l3  
-regex_l3 --> eval | '(' regex ')' | '@'   
-eval     --> formula '?'  
+Bellow you can find details about each operator, how to use it and its peculiarities.
 
 ### Formulas
 
@@ -104,7 +102,7 @@ Fact("r", ["4"])
 
 ```
 > q(x)
-Fact("q", ["x"])
+Fact("q", [x])
 ```
 
  * Multiple parameters
@@ -138,6 +136,10 @@ Conj(Fact("p", ["4"]), Fact("r", ["5"]))
 > Ex.p(4)
 Exists("x", Fact("p", ["4"]))
 ```
+The precedence of the exists and forall operators requires some clarification:
+  - ```Ex.p(4) && p(5)``` is equivalent to ```(Ex.p(4)) && p(5)```
+  - if you want the exists operator to span across the and operator as well, you will need to put brackets: ``` Ex. ( p(4) && p(5) ) ```
+  
 
 #### temporal
 
@@ -216,16 +218,27 @@ Not(Conj(Not(Fact("p", ["4"])), Not(Fact("p", ["5"]))))
 
 ```bash
 > p(4) -> p(5)
-Conj(Fact("p", ["4"]), Not(Fact("p", ["5"])))
+Not(Conj(Fact("p", ["4"]), Not(Fact("p", ["5"]))))
 ```
 
 #### if and only if
 
 ```bash
 > p(4) <-> p(5)
-Conj(Conj(Fact("p", ["4"]), Not(Fact("p", ["5"]))), Conj(Fact("p", ["5"]), Not(Fact("p", ["4"]))))
+Conj(Not(Conj(Fact("p", ["4"]), Not(Fact("p", ["5"])))), Not(Conj(Fact("p", ["5"]), Not(Fact("p", ["4"])))))
 ```
 
+#### forall
+
+```bash
+> Ax.p(4)
+Not(Exists("x", Not(Fact("p", ["4"]))))
+```
+
+The precedence of the exists and forall operators requires some clarification:
+  - ```Ex.p(4) && p(5)``` is equivalent to ```(Ex.p(4)) && p(5)```
+  - if you want the exists operator to span across the and operator as well, you will need to put brackets: ``` Ex. ( p(4) && p(5) ) ```
+  
 #### necessarily
 
 ````bash
@@ -235,7 +248,7 @@ Not(Temporal(Concat(Eval(Not(Fact("p", ["4"]))), Stub), 0, 1))
 #### possibly
 
 ```bash
-> p(4) <?>[0,1]@
+> p(4) <?>[0,1] @
 Temporal(Concat(Eval(Fact("p", ["4"])), Stub), 0, 1)
 ```
 #### since
@@ -276,7 +289,6 @@ Temporal(Concat(Concat(Eval(Fact("p", ["4"])), Stub), Stub), 0, 1)
 Temporal(Concat(Eval(Fact("p", ["4"])), Stub), 0, 1)
 ```
 
-
 ### Operator precedence
 From higher to lower precedence, the operators go like this:
 
@@ -294,11 +306,45 @@ By default, binary operators like ```&&```, ```+``` and ```.``` are right-associ
 
 Parentheses take precedence over all other rules.
 
+### Formal grammar
+
+The grammar that the parser uses is as follows:
+
+formula     --> iff
+iff         --> implication '<->' implication
+implication --> conj {'->' conj}
+conj        --> disj {'&&' conj}
+disj        --> possibly {'||' disj}
+possibly    --> necessarily {<?> regex}
+necessarily --> since {<?> regex}
+since       --> trigger {'<S>' trigger}
+trigger     --> formula_l1 {'<T>' formula_l1}
+formula_l1  --> '~' formula_l1         |
+                'E' var '.' formula_l1 | 
+                'A' var '.' formula_l1 | 
+                formula_l2 
+formula_l2  --> temporal        | 
+                p(arg+)         | 
+                '(' formula ')' | 
+                prev            | 
+                once            | 
+                always
+prev        --> '<prev> formula_l2'
+once        --> '<1> formula_l2'
+always      --> '<8> formula_l2'
+temporal    --> '<' regex '|[' start_time ',' end_time ']'
+
+regex    --> regex_l1 {'+' regex}
+regex_l1 --> regex_l2 {'.' regex_l1}
+regex_l2 --> regex_l3 '*' | regex_l3
+regex_l3 --> eval | '(' regex ')' | '@' | formula
+eval     --> formula '?'
+
 ## Testing
 
 ### Static test cases
 
-There are 50 test cases that cover a big portion of the functionality of the parser. However, they are static and might not be exhaustive. This is why I created the fuzzer.
+There are 80 test cases that cover a big portion of the functionality of the parser. However, they are static and might not be exhaustive. This is why I created the fuzzer.
 
 ### Fuzzer
 
