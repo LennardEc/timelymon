@@ -10,19 +10,33 @@ use types::calculate_hash;
 pub fn extract_subformulas(f: Formula, h: &mut HashSet<Formula>) { 
     h.insert(f.clone());
 
-    match f.clone() {
-        Fact(_, _) => (),
-        Not(subf) | Exists(_, subf) => {
-            extract_subformulas(*subf, h);
-        },
-        Conj(lhs, rhs) => {
-            extract_subformulas(*lhs, h); 
-            extract_subformulas(*rhs, h);
-        },
-        Temporal(r, start, end) => {
-            extract_regex_subformulas(*r, start, end, h)
-        },
-        _ => {}
+    let mut new_h = HashSet::new();
+    loop {
+        for elem in h.iter() {
+            match elem.clone() {
+                Fact(_, _) => (),
+                Not(subf) | Exists(_, subf) => {
+                    extract_subformulas(*subf, &mut new_h);
+                },
+                Conj(lhs, rhs) => {
+                    extract_subformulas(*lhs, &mut new_h); 
+                    extract_subformulas(*rhs, &mut new_h);
+                },
+                Temporal(r, start, end) => {
+                    extract_regex_subformulas(*r, start, end, &mut new_h)
+                },
+                _ => {}
+            }
+        }
+
+        let difference: HashSet<Formula> = new_h.difference(&h).map(|x| x.clone()).collect();
+        
+        if difference.len() == 0 {
+            break;
+        } else {
+            union(h, difference);
+            new_h.clear();
+        }
     }
 }
 
@@ -155,6 +169,7 @@ mod tests {
         let mut expected_subformulas = HashSet::new();
         expected_subformulas.insert(formula.clone());
         expected_subformulas.insert(build_temporal(build_eval(build_true()), START_TIME, END_TIME));
+        expected_subformulas.insert(build_true());
 
         test(formula, expected_subformulas); 
     }
@@ -177,6 +192,7 @@ mod tests {
         let mut expected_subformulas = HashSet::new();
         expected_subformulas.insert(formula.clone());
         expected_subformulas.insert(build_temporal(build_eval(build_true()), START_TIME, END_TIME));
+        expected_subformulas.insert(build_true());
 
         test(formula, expected_subformulas); 
     }
@@ -189,6 +205,7 @@ mod tests {
         expected_subformulas.insert(formula.clone());
         expected_subformulas.insert(build_temporal(build_eval(build_true()), START_TIME, END_TIME));
         expected_subformulas.insert(build_temporal(build_concat(build_stub(), build_eval(build_true())), START_TIME, END_TIME));
+        expected_subformulas.insert(build_true());
         
         test(formula, expected_subformulas);
     }
@@ -200,6 +217,7 @@ mod tests {
         let mut expected_subformulas = HashSet::new();
         expected_subformulas.insert(formula.clone());
         expected_subformulas.insert(build_temporal(build_concat(build_multi(build_stub()), build_eval(build_true())), START_TIME, END_TIME));
+        expected_subformulas.insert(build_true());
 
         test(formula, expected_subformulas); 
     }
