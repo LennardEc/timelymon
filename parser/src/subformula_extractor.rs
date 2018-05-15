@@ -14,9 +14,9 @@ pub fn extract_subformulas(f: Formula, h: &mut HashSet<Formula>) {
             let mut e = end;
             loop {
                 h.insert(build_temporal((*r).clone(), s, e));
-                if (s == 0 && (e == 0 || e == INFINITY)) || (s == INFINITY && e == INFINITY){
+                if (s == 0 && (e == 0 || e == INFINITY)) {
                     break;
-                } else if s > 0 && s != INFINITY {
+                } else if s > 0  {
                     s = s - 1;
                 } 
                 
@@ -114,7 +114,7 @@ mod tests {
     use std::collections::HashSet;
     use types::*;
     use types::Formula::*;
-    use constants::INFINITY;
+    use constants::{INFINITY, DEFAULT_START_TIME};
     use subformula_extractor::extract_subformulas;
    
     static START_TIME: i32 = 0;
@@ -181,11 +181,11 @@ mod tests {
 
     #[test]
     fn temporal_basic() {
-        let formula = build_temporal(build_stub(), INFINITY, INFINITY);
+        let formula = build_temporal(build_stub(), DEFAULT_START_TIME, INFINITY);
 
         let mut expected_subformulas = HashSet::new();
         expected_subformulas.insert(formula.clone());
-        expected_subformulas.insert(build_temporal(build_eval(build_true()), INFINITY, INFINITY));
+        expected_subformulas.insert(build_temporal(build_eval(build_true()), DEFAULT_START_TIME, INFINITY));
         expected_subformulas.insert(build_true());
 
         test(formula, expected_subformulas); 
@@ -193,7 +193,7 @@ mod tests {
 
     #[test]
     fn eval_basic() {
-        let formula = build_temporal(build_eval(TEST_FORMULA!()), INFINITY, INFINITY);
+        let formula = build_temporal(build_eval(TEST_FORMULA!()), DEFAULT_START_TIME, INFINITY);
 
         let mut expected_subformulas = HashSet::new();
         expected_subformulas.insert(formula.clone());
@@ -204,11 +204,11 @@ mod tests {
 
     #[test]
     fn union_basic() {
-        let formula = build_temporal(build_union(build_stub(), build_stub()), INFINITY, INFINITY);
+        let formula = build_temporal(build_union(build_stub(), build_stub()), DEFAULT_START_TIME, INFINITY);
 
         let mut expected_subformulas = HashSet::new();
         expected_subformulas.insert(formula.clone());
-        expected_subformulas.insert(build_temporal(build_eval(build_true()), INFINITY, INFINITY));
+        expected_subformulas.insert(build_temporal(build_eval(build_true()), DEFAULT_START_TIME, INFINITY));
         expected_subformulas.insert(build_true());
 
         test(formula, expected_subformulas); 
@@ -216,12 +216,12 @@ mod tests {
 
     #[test]
     fn concat_basic() {
-        let formula = build_temporal(build_concat(build_stub(), build_stub()), INFINITY, INFINITY);
+        let formula = build_temporal(build_concat(build_stub(), build_stub()), DEFAULT_START_TIME, INFINITY);
 
         let mut expected_subformulas = HashSet::new();
         expected_subformulas.insert(formula.clone());
-        expected_subformulas.insert(build_temporal(build_eval(build_true()), INFINITY, INFINITY));
-        expected_subformulas.insert(build_temporal(build_concat(build_stub(), build_eval(build_true())), INFINITY, INFINITY));
+        expected_subformulas.insert(build_temporal(build_eval(build_true()), DEFAULT_START_TIME, INFINITY));
+        expected_subformulas.insert(build_temporal(build_concat(build_stub(), build_eval(build_true())), DEFAULT_START_TIME, INFINITY));
         expected_subformulas.insert(build_true());
         
         test(formula, expected_subformulas);
@@ -229,11 +229,11 @@ mod tests {
 
     #[test]
     fn multi_basic() {
-        let formula = build_temporal(build_multi(build_stub()), INFINITY, INFINITY);
+        let formula = build_temporal(build_multi(build_stub()), DEFAULT_START_TIME, INFINITY);
 
         let mut expected_subformulas = HashSet::new();
         expected_subformulas.insert(formula.clone());
-        expected_subformulas.insert(build_temporal(build_concat(build_multi(build_stub()), build_eval(build_true())), INFINITY, INFINITY));
+        expected_subformulas.insert(build_temporal(build_concat(build_multi(build_stub()), build_eval(build_true())), DEFAULT_START_TIME, INFINITY));
         expected_subformulas.insert(build_true());
 
         test(formula, expected_subformulas); 

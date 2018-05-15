@@ -292,7 +292,7 @@ pub fn build_concat(lhs: Regex, rhs: Regex) -> Regex {
         },
         (r, Regex::Eval(f)) => {
             if *f == Formula::True {
-                return rhs;
+                return lhs;
             }
         }
         _ => ()
