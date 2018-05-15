@@ -33,15 +33,17 @@ fn main() {
                 }
 
                 let f = parse_formula(&l);
-                println!("{:?}", f);
+                println!("{}", f.to_string());
                 
                 if(check) {
                     let mut h = HashSet::new();
                     extract_subformulas(f, &mut h);
                     
                     println!("\nSubformulas:");
+                    let mut i = 1;
                     for elem in h {
-                        println!("{:?}", elem);
+                        println!("{}. {}", i, elem.to_string());
+                        i+=1;
                     }
                 }
             },

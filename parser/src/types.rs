@@ -1,5 +1,6 @@
 use std::collections::hash_map::DefaultHasher;
 use std::hash::{Hash, Hasher};
+use std::fmt;
 
 #[derive(Hash, Eq, Clone, Debug, PartialEq)]
 pub enum Formula {
@@ -21,6 +22,147 @@ pub enum Regex {
     Union(Box<Regex>, Box<Regex>),
     Concat(Box<Regex>, Box<Regex>),
     Multi(Box<Regex>)
+}
+
+impl fmt::Display for Formula {
+    fn fmt(&self, f: &mut fmt::Formatter) -> fmt::Result {
+        let mut str = String::new();
+    
+        match self.clone() {
+            Formula::Not(f) => {
+                str.push('~');
+                match *f { 
+                    Formula::Conj(_, _) => {
+                        str.push_str(&bracket_string((*f).to_string()));
+                    },
+                    _ => {
+                        str.push_str(&(*f).to_string())
+                    }
+                }
+            },
+            Formula::Fact(a, b) => { 
+                str.push_str(&a);
+                
+                let mut tmp = String::new();
+                for i in 0..(b.len()-1) {
+                    tmp.push_str(&b[i]);
+                    tmp.push(',');
+                }
+                tmp.push_str(&b[b.len()-1]);
+                
+                str.push_str(&bracket_string(tmp));
+            },
+            Formula::Conj(f1, f2) => {
+                match *f1 {
+                    Formula::Conj(_, _) => {
+                        str.push_str(&bracket_string((*f1).to_string()));
+                    },
+                    _ => {
+                        str.push_str(&(*f1).to_string());
+                    } 
+                };
+                str.push_str(&"&&");
+                str.push_str(&(*f2).to_string());
+                       
+            },
+            Formula::Exists(v, f) => {
+                str.push('E');
+                str.push_str(&v);
+                str.push('.');
+                match *f {
+                    Formula::Conj(_, _) => {
+                        str.push_str(&bracket_string((*f).to_string()));
+                    },
+                    _ => { 
+                        str.push_str(&(*f).to_string());
+                    }
+                }
+            },
+            Formula::Temporal(f, start, end) => {
+                str.push('<');
+                str.push_str(&(*f).to_string());
+                str.push_str(&"|[");
+                str.push_str(&start.to_string());
+                str.push(',');
+                str.push_str(&end.to_string());
+                str.push(']');
+            },
+            Formula::True => {
+                str.push_str("true");
+            },
+            Formula::False => {
+                str.push_str("false");
+            },
+            _ => println!("Error while generating string for Formula: {:?}", self)
+        }
+        
+        write!(f, "{}", str)
+    }
+}
+
+impl fmt::Display for Regex {
+    fn fmt(&self, f: &mut fmt::Formatter) -> fmt::Result {
+        let mut str = String::new();
+        let r = (*self).clone();
+ 
+        match r {
+            Regex::Stub => str.push('@'),
+            Regex::Eval(f) => {
+                str.push_str(&(*f).to_string());
+                str.push('?');
+            },
+            Regex::Multi(r) => {
+                match *r {
+                    Regex::Stub | Regex::Eval(_) => {
+                        str.push_str(&(*r).to_string());
+                    },
+                    _ => {
+                        str.push_str(&bracket_string((*r).to_string()));
+                    }
+                }
+                str.push('*');
+            },
+            Regex::Union(r1, r2) => {
+                match *r1 {
+                    Regex::Union(_, _) => {
+                        str.push_str(&bracket_string((*r1).to_string()));
+                    },
+                    _ => {str.push_str(&(*r1).to_string());}
+                };
+                str.push('+');
+                str.push_str(&(*r2).to_string());
+            },
+            Regex::Concat(r1, r2) => {
+                match *r1 {
+                    Regex::Union(_, _) | Regex::Concat(_, _) => {
+                        str.push_str(&bracket_string((*r1).to_string()));
+                    },
+                    _ => {str.push_str(&(*r1).to_string());}
+                };
+                str.push('.');
+                match *r2 {
+                    Regex::Union(_, _) => {
+                        str.push_str(&bracket_string((*r2).to_string()));
+                    },
+                    _ => {
+                        str.push_str(&(*r2).to_string());
+                    }
+                }
+            }
+        }
+        
+        write!(f, "{}", str)
+    }
+}
+
+fn bracket_string(s: String) -> String {
+    let mut str = String::new();
+    
+    str.push('(');
+    str.push_str(&s);
+    str.push(')');
+    
+    str
 }
 
 pub fn calculate_hash<T: Hash>(t: &T) -> u64 {
