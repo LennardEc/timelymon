@@ -27,7 +27,7 @@ pub fn extract_subformulas(f: Formula, h: &mut HashSet<Formula>) {
 
 pub fn main() {
     let input = "<p(5)&&p(6)?|";
-    println!("Bulding syntax tree for {:?}...", input);
+    println!("Building syntax tree for {:?}...", input);
     let tree = parse_formula(input);
     
     println!("{:?}", tree.to_string());

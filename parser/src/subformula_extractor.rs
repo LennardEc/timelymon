@@ -117,9 +117,6 @@ mod tests {
     use constants::{INFINITY, DEFAULT_START_TIME};
     use subformula_extractor::extract_subformulas;
    
-    static START_TIME: i32 = 0;
-    static END_TIME: i32   = 1; 
-
     macro_rules! TEST_FORMULA {
         () => {build_fact_int("x", vec![1, 2, 3])}
     }
