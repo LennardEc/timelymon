@@ -93,7 +93,7 @@ impl fmt::Display for Formula {
             Formula::False => {
                 str.push_str("false");
             },
-            _ => println!("Error while generating string for Formula: {:?}", self)
+            _ => println!("{:?}", self)
         }
         
         write!(f, "{}", str)

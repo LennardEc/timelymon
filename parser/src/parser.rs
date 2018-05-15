@@ -1,6 +1,7 @@
 use nom::{digit, alpha, alphanumeric};
 use types::*;
 use constants::INFINITY;
+use constants::DEFAULT_START_TIME;
 
 /// The parser has two main components - formulas and regular expressions.
 /// These are mutually recursive through the TEMPORAL formula and the EVAL
@@ -133,7 +134,7 @@ named!(possibly<&str, Formula>,
         (
             match rhs {
                 Some((r, Some((start, end)))) => build_possibly(lhs, r, start, end),
-                Some((r, None)) => build_possibly(lhs, r, INFINITY, INFINITY),
+                Some((r, None)) => build_possibly(lhs, r, DEFAULT_START_TIME, INFINITY),
                 None    => lhs
             }
         )
@@ -153,7 +154,7 @@ named!(necessarily<&str, Formula>,
         (
             match rhs {
                 Some((r, Some((start, end)))) => build_necessarily(lhs, r, start, end),
-                Some((r, None)) => build_necessarily(lhs, r, INFINITY, INFINITY),
+                Some((r, None)) => build_necessarily(lhs, r, DEFAULT_START_TIME, INFINITY),
                 None    => lhs
             }
         )
@@ -173,7 +174,7 @@ named!(since<&str, Formula>,
         (
             match rhs {
                 Some((v, Some((start, end)))) => build_since(lhs, v, start, end), 
-                Some((v, None)) => build_since(lhs, v, INFINITY, INFINITY), 
+                Some((v, None)) => build_since(lhs, v, DEFAULT_START_TIME, INFINITY), 
                 None    => lhs
             }
         )
@@ -193,7 +194,7 @@ named!(trigger<&str, Formula>,
         (
             match rhs {
                 Some((v, Some((start, end)))) => build_trigger(lhs, v, start, end), 
-                Some((v, None)) => build_trigger(lhs, v, INFINITY, INFINITY), 
+                Some((v, None)) => build_trigger(lhs, v, DEFAULT_START_TIME, INFINITY), 
                 None    => lhs
             }
         )
@@ -300,7 +301,7 @@ named!(temporal<&str, Formula>,
                     build_temporal(r, start, end)
                 },
                 None => {
-                    build_temporal(r, INFINITY, INFINITY)
+                    build_temporal(r, DEFAULT_START_TIME, INFINITY)
                 }
             }
         )
@@ -317,7 +318,7 @@ named!(once<&str, Formula>,
         (
             match time_frame {
                 Some((start, end)) => build_once(f, start, end),
-                None => build_once(f, INFINITY, INFINITY)
+                None => build_once(f, DEFAULT_START_TIME, INFINITY)
             }
         )
     ))
@@ -333,7 +334,7 @@ named!(always<&str, Formula>,
         (
             match time_frame {
                 Some((start, end)) => build_always(f, start, end),
-                None => build_always(f, INFINITY, INFINITY)
+                None => build_always(f, DEFAULT_START_TIME, INFINITY)
             }
         )
     ))
@@ -349,7 +350,7 @@ named!(prev<&str, Formula>,
         (
             match time_frame {
                 Some((start, end)) => build_prev(f, start, end),
-                None => build_prev(f, INFINITY, INFINITY)
+                None => build_prev(f, DEFAULT_START_TIME, INFINITY)
             }
         )
     ))
@@ -514,6 +515,7 @@ mod tests {
     use types::Formula::*;
     use parse_formula;
     use constants::INFINITY;
+    use constants::DEFAULT_START_TIME;
     
     static START_TIME: i32 = 0;
     static END_TIME: i32   = 1;
@@ -549,7 +551,7 @@ mod tests {
     fn since_basic() {
         let input =  &format!("{s}<S>{s}", s = TEST_FACT);
         let output = parse_formula(input);
-        let expected_output = build_since(TEST_FORMULA!(), TEST_FORMULA!(), INFINITY, INFINITY); 
+        let expected_output = build_since(TEST_FORMULA!(), TEST_FORMULA!(), DEFAULT_START_TIME, INFINITY); 
         assert_eq!(expected_output, output);
     }
 
@@ -557,7 +559,7 @@ mod tests {
     fn trigger_basic() {
         let input =  &format!("{s}<T>{s}", s = TEST_FACT);
         let output = parse_formula(input);
-        let expected_output = build_trigger(TEST_FORMULA!(), TEST_FORMULA!(), INFINITY, INFINITY); 
+        let expected_output = build_trigger(TEST_FORMULA!(), TEST_FORMULA!(), DEFAULT_START_TIME, INFINITY); 
         assert_eq!(expected_output, output);
     }
 
@@ -565,7 +567,7 @@ mod tests {
     fn once_basic() {
         let input =  &format!("<1>{s}", s = TEST_FACT);
         let output = parse_formula(input);
-        let expected_output = build_once(TEST_FORMULA!(), INFINITY, INFINITY); 
+        let expected_output = build_once(TEST_FORMULA!(), DEFAULT_START_TIME, INFINITY); 
         assert_eq!(expected_output, output);
     }
 
@@ -573,7 +575,7 @@ mod tests {
     fn always_basic() {
         let input =  &format!("<8>{s}", s = TEST_FACT);
         let output = parse_formula(input);
-        let expected_output = build_always(TEST_FORMULA!(), INFINITY, INFINITY); 
+        let expected_output = build_always(TEST_FORMULA!(), DEFAULT_START_TIME, INFINITY); 
         assert_eq!(expected_output, output);
     }
 
@@ -581,7 +583,7 @@ mod tests {
     fn prev_basic() {
         let input =  &format!("<prev> {s}", s = TEST_FACT);
         let output = parse_formula(input);
-        let expected_output = build_prev(TEST_FORMULA!(), INFINITY, INFINITY); 
+        let expected_output = build_prev(TEST_FORMULA!(), DEFAULT_START_TIME, INFINITY); 
         assert_eq!(expected_output, output);
     }
     
@@ -597,7 +599,7 @@ mod tests {
     fn possibly_basic() {
         let input =  &format!("{s}<?>@", s = TEST_FACT);
         let output = parse_formula(input);
-        let expected_output = build_possibly(TEST_FORMULA!(), build_stub(), INFINITY, INFINITY); 
+        let expected_output = build_possibly(TEST_FORMULA!(), build_stub(), DEFAULT_START_TIME, INFINITY); 
         assert_eq!(expected_output, output);
     }
 
@@ -605,7 +607,7 @@ mod tests {
     fn necesarily_basic() {
         let input =  &format!("{s}<!>@", s = TEST_FACT);
         let output = parse_formula(input);
-        let expected_output = build_necessarily(TEST_FORMULA!(), build_stub(), INFINITY, INFINITY);
+        let expected_output = build_necessarily(TEST_FORMULA!(), build_stub(), DEFAULT_START_TIME, INFINITY);
         assert_eq!(expected_output, output);
     }
 
@@ -839,7 +841,7 @@ mod tests {
         let input = &format!("<@|");
 
         let output = parse_formula(input);
-        let expected_output = build_temporal(build_stub(), INFINITY, INFINITY);
+        let expected_output = build_temporal(build_stub(), DEFAULT_START_TIME, INFINITY);
 
         assert_eq!(expected_output, output);
     }
