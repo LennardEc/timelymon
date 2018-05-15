@@ -128,8 +128,20 @@ mod tests {
         let mut actual = HashSet::new();
         extract_subformulas(f, &mut actual);
 
-        println!("Expected: {:?}", expected);
-        println!("Actual:   {:?}", actual);
+        let mut i = 0;
+
+        println!("\nExpected:");
+        for elem in expected.clone() {
+            println!("  {}. {}", i, elem.to_string());
+            i += 1
+        }
+
+        i = 0;
+        println!("Actual:");
+        for elem in actual.clone() {
+            println!("  {}. {}", i, elem.to_string());
+            i += 1
+        }
 
         let h: HashSet<_> = expected.symmetric_difference(&actual).collect();
         assert_eq!(h.len(), 0);
@@ -237,5 +249,54 @@ mod tests {
         expected_subformulas.insert(build_true());
 
         test(formula, expected_subformulas); 
+    }
+
+    #[test]
+    fn complex() {
+        // c(f) && ~<o(f)?.(@.true?)*|
+        
+        let open = build_fact("open", vec!["file"]);
+        let close = build_fact("close", vec!["file"]);
+        let eval_open = build_eval(open.clone());
+        let eval_open_con_multi_stub = 
+            build_concat(eval_open.clone(), build_multi(build_stub()));
+        let temporal_eval_open_con_multi_stub =
+            build_temporal(eval_open_con_multi_stub, DEFAULT_START_TIME, INFINITY);
+
+        let formula = 
+            build_conj(
+                close.clone(), 
+                build_not(
+                    build_temporal(
+                        build_concat(
+                            eval_open.clone(),
+                            build_multi(
+                                build_concat(
+                                    build_stub(),
+                                    build_eval(build_true())
+                                ))), 
+                        DEFAULT_START_TIME, 
+                        INFINITY)));
+
+        let mut expected_subformulas = HashSet::new();
+        expected_subformulas.insert(formula.clone());
+        expected_subformulas.insert(build_true());
+        expected_subformulas.insert(open);
+        expected_subformulas.insert(close);
+        expected_subformulas.insert(temporal_eval_open_con_multi_stub.clone());
+        expected_subformulas.insert(build_not(temporal_eval_open_con_multi_stub));
+        expected_subformulas.insert(
+            build_temporal(
+                build_concat(
+                    eval_open, 
+                    build_concat(
+                        build_multi(
+                            build_stub()), 
+                        build_eval(
+                            build_true()))), 
+                DEFAULT_START_TIME, 
+                INFINITY));
+
+        test(formula, expected_subformulas);
     }
 }

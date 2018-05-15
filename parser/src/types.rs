@@ -141,7 +141,7 @@ impl fmt::Display for Regex {
                 };
                 str.push('.');
                 match *r2 {
-                    Regex::Union(_, _) => {
+                    Regex::Union(_, _) | Regex::Concat(_, _) => {
                         str.push_str(&bracket_string((*r2).to_string()));
                     },
                     _ => {
