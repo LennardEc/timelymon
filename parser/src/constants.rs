@@ -1,1 +1,1 @@
-pub static INFINITY: i32 = 1000;
+pub const INFINITY: i32 = 1000;
