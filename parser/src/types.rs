@@ -230,6 +230,15 @@ pub fn build_forall(var: &str, f: Formula) -> Formula {
 }
 
 pub fn build_temporal(r: Regex, start_time: i32, end_time: i32) -> Formula {
+    match r.clone() {
+        Regex::Eval(f) => {
+            if *f == Formula::True || *f == Formula::False {
+                return *f;
+            };
+        },
+        _ => ()
+    }
+
     Formula::Temporal(Box::new(r), start_time, end_time)
 }
 
