@@ -1,21 +1,23 @@
 use types::Formula;
 use std::collections::HashSet;
+use std::collections::HashMap;
 use std::collections::hash_map::DefaultHasher;
 use std::hash::Hash;
 use std::hash::Hasher;
 
 use types::calculate_hash;
 
-struct Dependency {
-    f: Formula,
-    previous: HashSet<Formula>,
-    current: HashSet<Formula>,
+#[derive(Eq, PartialEq, Clone)]
+pub struct Dependency {
+    pub f: Formula,
+    current: HashSet<u64>,
+    previous: HashSet<u64>,
     priority_dependants: HashSet<u64>,
     delayed_dependants: HashSet<u64>
 }
 
 impl Dependency {
-    fn new(f: Formula, prev: HashSet<Formula>, curr: HashSet<Formula>) -> Dependency {
+    pub fn new(f: Formula, curr: HashSet<u64>, prev: HashSet<u64>) -> Dependency {
         Dependency {
             f: f, 
             previous: prev, 
@@ -24,18 +26,53 @@ impl Dependency {
             delayed_dependants: HashSet::new()}
     }
 
-    fn add_priority_dependant(&mut self, priotity_dependant: &Dependency) {
+    pub fn add_priority_dependant(&mut self, priotity_dependant: &Dependency) {
         self.priority_dependants.insert(priotity_dependant.calculate_hash());
     }
 
-    fn add_delayed_dependant(&mut self, delayed_dependant: &Dependency) {
+    pub fn add_delayed_dependant(&mut self, delayed_dependant: &Dependency) {
         self.delayed_dependants.insert(delayed_dependant.calculate_hash());
     }
 
-    fn calculate_hash(&self) -> u64 {
+    pub fn calculate_hash(&self) -> u64 {
         let mut s = DefaultHasher::new();
         self.hash(&mut s);
         s.finish()
+    }
+
+    pub fn to_string(&self, map: &HashMap<u64, Dependency>) -> String {
+        let mut res = String::new();
+        res.push_str(&format!("Formula: {}\n", self.f.to_string()));
+        
+        if (self.current.len() > 0) {
+            res.push_str("    Current dependencies:\n");
+            for d in self.current.iter() {
+                res.push_str(&format!("        {}\n", map.get(&d).unwrap().f.to_string()));
+            }
+        }
+        
+        if (self.previous.len() > 0) {
+            res.push_str("    Previous dependencies:\n");
+            for d in self.previous.iter() {
+                res.push_str(&format!("        {}\n", map.get(&d).unwrap().f.to_string()));
+            }
+        }
+        
+        if (self.priority_dependants.len() > 0) {
+            res.push_str("    Priority dependants:\n");
+            for d in self.priority_dependants.iter() {
+                res.push_str(&format!("        {}\n", map.get(&d).unwrap().f.to_string()));
+            }
+        }
+        
+        if (self.delayed_dependants.len() > 0) {
+            res.push_str("    Delayed dependants:\n");
+            for d in self.delayed_dependants.iter() {
+                res.push_str(&format!("        {}\n", map.get(&d).unwrap().f.to_string()));
+            }
+        }
+
+        res
     }
 }
 
