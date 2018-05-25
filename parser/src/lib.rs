@@ -6,6 +6,7 @@ pub mod types;
 mod parser;
 mod constants;
 mod subformula_extractor;
+mod dependency;
 
 use parser::formula;
 use types::Formula;
