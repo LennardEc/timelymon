@@ -27,17 +27,27 @@ fn main() {
                     return;
                 }
                 
-                let check = &l[0..4] == "subf";
-                if check {
+                let subf = &l[0..4] == "subf";
+                let graph = &l[0..5] == "graph";
+                if subf {
                     l = (&l[5..]).into();
+                } else if graph  { 
+                    l = (&l[6..]).into();
                 }
 
                 let f = parse_formula(&l);
                 println!("{}", f.to_string());
+               
+                let (root_hash, map) = build_dependency_graph(f);
                 
-                if(check) {
-                    let (root_hash, map) = build_dependency_graph(f);
-                    
+                if subf {
+                    println!("\nSubformulas:");
+                    for (key, value) in map.clone() {
+                        println!("{}", value.f.to_string());
+                    }
+                }
+
+                if graph {
                     println!("\nGraph:\n");
                     for (key, value) in map.clone() {
                         println!("{}", value.to_string(&map));
