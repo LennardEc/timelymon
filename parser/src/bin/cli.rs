@@ -36,14 +36,11 @@ fn main() {
                 println!("{}", f.to_string());
                 
                 if(check) {
-                    let mut h = HashSet::new();
-                    extract_subformulas(f, &mut h);
+                    let (root_hash, map) = build_dependency_graph(f);
                     
-                    println!("\nSubformulas:");
-                    let mut i = 1;
-                    for elem in h {
-                        println!("{}. {}", i, elem.to_string());
-                        i+=1;
+                    println!("\nGraph:\n");
+                    for (key, value) in map.clone() {
+                        println!("{}", value.to_string(&map));
                     }
                 }
             },
