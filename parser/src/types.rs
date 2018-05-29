@@ -93,7 +93,7 @@ impl fmt::Display for Formula {
             Formula::False => {
                 str.push_str("false");
             },
-            _ => println!("{:?}", self)
+            _ => println!("Error while trying to print string for formula: {:?}", self)
         }
         
         write!(f, "{}", str)
@@ -198,7 +198,7 @@ pub fn build_fact_int(name: &str, vs: Vec<i32>) -> Formula {
 }
 
 pub fn build_not(f: Formula) -> Formula {
-    if (cfg!(features = "simplify_formulas")) {
+    if (cfg!(feature = "simplify_formulas")) {
         match f.clone() {
             Formula::Not(subf) => {return *subf;},
             _ => ()
@@ -233,7 +233,7 @@ pub fn build_forall(var: &str, f: Formula) -> Formula {
 }
 
 pub fn build_temporal(r: Regex, start_time: i32, end_time: i32) -> Formula {
-    if (cfg!(features = "simplify_formulas")) {
+    if (cfg!(feature = "simplify_formulas")) {
         match r.clone() {
             Regex::Eval(f) => {
                 if *f == Formula::True || *f == Formula::False {
@@ -298,7 +298,7 @@ pub fn build_union(lhs: Regex, rhs: Regex) -> Regex {
 }
 
 pub fn build_concat(lhs: Regex, rhs: Regex) -> Regex {
-    if (cfg!(features = "simplify_formulas")) {
+    if (cfg!(feature = "simplify_formulas")) {
         match lhs.clone() {
             Regex::Multi(boxed_r) => {
                 if (*boxed_r == rhs) {

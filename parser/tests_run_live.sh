@@ -10,7 +10,7 @@ while true; do
 		then
 			a=$b
 	    	clear
-			RUST_BACKTRACE=1 RUSTFLAGS=-Awarnings cargo test
+			just test
 		fi
 	    sleep 1
 done

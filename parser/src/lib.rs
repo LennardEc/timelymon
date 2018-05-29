@@ -31,7 +31,7 @@ pub fn build_dependency_graph(f: Formula) -> (u64, HashMap<u64,Dependency>) {
 }
 
 pub fn main() {
-    let input = "<@|[0,2]";
+    let input = "<@*.@|[0,2]";
     println!("Building syntax tree for {:?}...", input);
     let tree = parse_formula(input);
     
