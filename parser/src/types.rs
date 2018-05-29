@@ -198,10 +198,13 @@ pub fn build_fact_int(name: &str, vs: Vec<i32>) -> Formula {
 }
 
 pub fn build_not(f: Formula) -> Formula {
-    match f.clone() {
-        Formula::Not(subf) => {return *subf;},
-        _ => ()
+    if (cfg!(features = "simplify_formulas")) {
+        match f.clone() {
+            Formula::Not(subf) => {return *subf;},
+            _ => ()
+        }
     }
+
     Formula::Not(Box::new(f))
 }
 
@@ -230,13 +233,15 @@ pub fn build_forall(var: &str, f: Formula) -> Formula {
 }
 
 pub fn build_temporal(r: Regex, start_time: i32, end_time: i32) -> Formula {
-    match r.clone() {
-        Regex::Eval(f) => {
-            if *f == Formula::True || *f == Formula::False {
-                return *f;
-            };
-        },
-        _ => ()
+    if (cfg!(features = "simplify_formulas")) {
+        match r.clone() {
+            Regex::Eval(f) => {
+                if *f == Formula::True || *f == Formula::False {
+                    return *f;
+                };
+            },
+            _ => ()
+        }
     }
 
     Formula::Temporal(Box::new(r), start_time, end_time)
@@ -293,19 +298,25 @@ pub fn build_union(lhs: Regex, rhs: Regex) -> Regex {
 }
 
 pub fn build_concat(lhs: Regex, rhs: Regex) -> Regex {
-    match (lhs.clone(), rhs.clone()) {
-        (Regex::Multi(boxed_r), r) => {
-            if (*boxed_r == r) {
-                return lhs;
-            }
-        },
-        (r, Regex::Eval(f)) => {
-            if *f == Formula::True {
-                return lhs;
-            }
-        }
-        _ => ()
-    }
+    if (cfg!(features = "simplify_formulas")) {
+        match lhs.clone() {
+            Regex::Multi(boxed_r) => {
+                if (*boxed_r == rhs) {
+                    return lhs;
+                }
+            },
+            _ => ()
+        };
 
+        match rhs.clone() {
+            Regex::Eval(f) => {
+                if *f == Formula::True {
+                    return lhs;
+                }
+            }
+            _ => ()
+        }
+
+    }
     Regex::Concat(Box::new(lhs), Box::new(rhs))
 }

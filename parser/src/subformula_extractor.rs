@@ -18,29 +18,30 @@ pub fn extract_subformulas(h: &HashMap<u64, Dependency>) -> HashSet<Formula> {
 }
 
 pub fn build_dependency_graph(f: Formula, h: &mut HashMap<u64, Dependency>) -> u64 { 
-//    loop {
     let mut formula_dep = Dependency::new(f.clone(), HashSet::new(), HashSet::new());
-            match f.clone() {
-                Fact(_, _) => (),
-                Not(subf) | Exists(_, subf) => {
-                    let mut dependency = build_dependency_graph(*subf, h);
-                    let mut dependencies = HashSet::new();
-                    dependencies.insert(dependency);
-                    formula_dep = Dependency::new(f, dependencies, HashSet::new());
-                },
-                Conj(lhs, rhs) => {
-                    let mut dependency1 = build_dependency_graph(*lhs, h); 
-                    let mut dependency2 = build_dependency_graph(*rhs, h); 
-                    let mut dependencies = HashSet::new();
-                    dependencies.insert(dependency1);
-                    dependencies.insert(dependency2);
-                    formula_dep = Dependency::new(f, dependencies, HashSet::new());
-                },
-                Temporal(r, start, end) => {
-                    formula_dep = build_temporal_dependency_graph(f, h);
-                },
-                _ => ()
-            }
+    
+    match f.clone() {
+        Fact(_, _) => (),
+        Not(subf) | Exists(_, subf) => {
+            let mut dependency = build_dependency_graph(*subf, h);
+            let mut dependencies = HashSet::new();
+            dependencies.insert(dependency);
+            formula_dep = Dependency::new(f, dependencies, HashSet::new());
+        },
+        Conj(lhs, rhs) => {
+            let mut dependency1 = build_dependency_graph(*lhs, h); 
+            let mut dependency2 = build_dependency_graph(*rhs, h); 
+            let mut dependencies = HashSet::new();
+            dependencies.insert(dependency1);
+            dependencies.insert(dependency2);
+            formula_dep = Dependency::new(f, dependencies, HashSet::new());
+        },
+        Temporal(r, start, end) => {
+            formula_dep = build_temporal_dependency_graph(f, h);
+        },
+        _ => ()
+    }
+    
     let hash = formula_dep.calculate_hash();
     h.insert(formula_dep.calculate_hash(), formula_dep);
     return hash;
@@ -274,6 +275,7 @@ mod tests {
     }
 
     #[test]
+    #[cfg(simplify_formulas)]
     fn union_basic() {
         let formula = build_temporal(build_union(build_stub(), build_stub()), DEFAULT_START_TIME, INFINITY);
 
@@ -285,6 +287,7 @@ mod tests {
     }
 
     #[test]
+    #[cfg(simplify_formulas)]
     fn concat_basic() {
         let formula = build_temporal(build_concat(build_stub(), build_stub()), DEFAULT_START_TIME, INFINITY);
 
@@ -309,6 +312,7 @@ mod tests {
     }
 
     #[test]
+    #[cfg(simplify_formulas)]
     fn complex() {
         // c(f) && ~<o(f)?.(@.true?)*|
         
@@ -358,6 +362,7 @@ mod tests {
     }
 
     #[test]
+    #[cfg(simplify_formulas)]
     fn stub_interval() {
         let f = build_temporal(build_stub(), 0, 2);
         
@@ -393,6 +398,7 @@ mod tests {
     }
 
     #[test]
+    #[cfg(simplify_formulas)]
     fn concat_interval() {
         let f = build_temporal(build_concat(build_stub(), build_stub()), 0, 2);
         
@@ -408,6 +414,7 @@ mod tests {
 
 
     #[test]
+    #[cfg(simplify_formulas)]
     fn union_interval() {
         let f = build_temporal(build_union(build_eval(TEST_FORMULA!()), build_concat(build_stub(), build_stub())), 0, 2);
 
@@ -423,6 +430,7 @@ mod tests {
     }
 
     #[test]
+    #[cfg(simplify_formulas)]
     fn union_complex_interval() {
         let f = build_temporal(build_union(build_concat(build_eval(TEST_FORMULA!()), build_stub()), build_concat(build_stub(), build_stub())), 0, 2);
 

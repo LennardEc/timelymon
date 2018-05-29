@@ -24,3 +24,7 @@ path = "src/bin/cli.rs"
 [[bin]]
 name = "fuzzer"
 path = "src/bin/fuzzer.rs"
+
+[features]
+default = []
+simplify_formulas = []
