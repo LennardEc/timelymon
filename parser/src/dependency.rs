@@ -7,7 +7,7 @@ use std::hash::Hasher;
 
 use types::calculate_hash;
 
-#[derive(Eq, PartialEq, Clone)]
+#[derive(Eq, PartialEq, Clone, Debug)]
 pub struct Dependency {
     pub f: Formula,
     current: HashSet<u64>,
@@ -24,6 +24,19 @@ impl Dependency {
             current: curr, 
             priority_dependants: HashSet::new(), 
             delayed_dependants: HashSet::new()}
+    }
+    
+    pub fn new_no_dependencies(f: Formula) -> Dependency {
+        Dependency {
+            f: f, 
+            previous: HashSet::new(), 
+            current: HashSet::new(), 
+            priority_dependants: HashSet::new(), 
+            delayed_dependants: HashSet::new()}
+    }
+
+    pub fn error() -> Dependency {
+        Dependency::new_no_dependencies(Formula::FormulaError)
     }
 
     pub fn add_priority_dependant(&mut self, priotity_dependant: &Dependency) {

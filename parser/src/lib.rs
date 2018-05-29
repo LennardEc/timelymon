@@ -31,11 +31,11 @@ pub fn build_dependency_graph(f: Formula) -> (u64, HashMap<u64,Dependency>) {
 }
 
 pub fn main() {
-    let input = "p(5)&&p(6)&&p(5)&&p(x)";
+    let input = "<@|[0,2]";
     println!("Building syntax tree for {:?}...", input);
     let tree = parse_formula(input);
     
-    println!("{:?}", tree.to_string());
+    println!("{:?}", tree);
     
     let mut h = HashMap::new();
     subformula_extractor::build_dependency_graph(tree, &mut h);
