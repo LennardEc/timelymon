@@ -50,6 +50,10 @@ pub fn build_dependency_graph(f: Formula, h: &mut HashMap<u64, Dependency>) -> u
 /// dependencies, putting all subformulas in the 'h' hash map.
 /// The final dependency is not added in the hash map
 pub fn build_temporal_dependency_graph(f: Formula, h: &mut HashMap<u64, Dependency>) -> Dependency {
+    // Add the formula entry as early as possible to avoid circular dependencies
+    let new_dep = Dependency::new_no_dependencies(f.clone());
+    h.insert(new_dep.calculate_hash(), new_dep);
+
     match f.clone() {
         Temporal(r, start, end) => {
             let (sub_formula_deps, sub_regex_deps) = delta(&*r);
@@ -59,7 +63,7 @@ pub fn build_temporal_dependency_graph(f: Formula, h: &mut HashMap<u64, Dependen
                 .map(|subf| {
                         // Check for circular dependency
                         let f_hash = calculate_hash(&subf);
-                        if (calculate_hash(&f) == f_hash || h.contains_key(&f_hash)) {
+                        if (h.contains_key(&f_hash)) {
                             return f_hash;    
                         } 
 
