@@ -83,7 +83,7 @@ mod tests {
     fn valid_insertion() {
         let mut graph = DependencyGraph::new();
 
-        let dep = Dependency::new_no_dependencies(build_true());
+        let dep = Dependency::new_empty(build_true());
 
         let success = graph.insert(dep);
 
@@ -94,7 +94,7 @@ mod tests {
     fn invalid_insertion() {
         let mut graph = DependencyGraph::new();
 
-        let dep = Dependency::new_no_dependencies(build_true());
+        let dep = Dependency::new_empty(build_true());
 
         graph.insert(dep.clone());
         let success = graph.insert(dep);
@@ -106,7 +106,7 @@ mod tests {
     fn peek_returns_value_when_key_is_present() {
         let mut graph = DependencyGraph::new();
 
-        let dep = Dependency::new_no_dependencies(build_true());
+        let dep = Dependency::new_empty(build_true());
         graph.insert(dep.clone());
 
         let actual = graph.peek(calculate_hash(&dep)).unwrap_or_else(|| Dependency::error());
@@ -118,7 +118,7 @@ mod tests {
     fn peek_returns_none_when_key_is_not_present() {
         let mut graph = DependencyGraph::new();
 
-        let dep = Dependency::new_no_dependencies(build_true());
+        let dep = Dependency::new_empty(build_true());
 
         let present = graph.peek(calculate_hash(&dep)).is_some();
 
@@ -129,11 +129,11 @@ mod tests {
     fn valid_update() {
         let mut graph = DependencyGraph::new();
 
-        let mut dep = Dependency::new_no_dependencies(build_true());
+        let mut dep = Dependency::new_empty(build_true());
 
         graph.insert(dep.clone());
 
-        dep.add_priority_dependant(&Dependency::new_no_dependencies(build_true()));
+        dep.add_priority_dependant(&Dependency::new_empty(build_true()));
         let success = graph.update_dependency(dep.clone());
 
         assert!(success);
@@ -147,7 +147,7 @@ mod tests {
     fn invalid_update() {
         let mut graph = DependencyGraph::new();
 
-        let mut dep = Dependency::new_no_dependencies(build_true());
+        let mut dep = Dependency::new_empty(build_true());
         
         let success = graph.update_dependency(dep.clone());
 

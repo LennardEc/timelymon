@@ -17,7 +17,7 @@ pub fn build_dependency_graph(f: &Formula) -> DependencyGraph {
 }
 
 fn populate_dependency_graph(f: Formula, graph: &mut DependencyGraph) -> u64 { 
-    let mut formula_dep = Dependency::new(f.clone(), HashSet::new(), HashSet::new());
+    let mut formula_dep = Dependency::new_no_dependants(f.clone(), HashSet::new(), HashSet::new());
     
     match f.clone() {
         Fact(_, _) => (),
@@ -25,7 +25,7 @@ fn populate_dependency_graph(f: Formula, graph: &mut DependencyGraph) -> u64 {
             let mut dependency = populate_dependency_graph(*subf, graph);
             let mut dependencies = HashSet::new();
             dependencies.insert(dependency);
-            formula_dep = Dependency::new(f, dependencies, HashSet::new());
+            formula_dep = Dependency::new_no_dependants(f, dependencies, HashSet::new());
         },
         Conj(lhs, rhs) => {
             let mut dependency1 = populate_dependency_graph(*lhs, graph); 
@@ -33,7 +33,7 @@ fn populate_dependency_graph(f: Formula, graph: &mut DependencyGraph) -> u64 {
             let mut dependencies = HashSet::new();
             dependencies.insert(dependency1);
             dependencies.insert(dependency2);
-            formula_dep = Dependency::new(f, dependencies, HashSet::new());
+            formula_dep = Dependency::new_no_dependants(f, dependencies, HashSet::new());
         },
         Temporal(r, start, end) => {
             formula_dep = build_temporal_dependency_graph(f, graph);
@@ -50,7 +50,7 @@ fn populate_dependency_graph(f: Formula, graph: &mut DependencyGraph) -> u64 {
 /// The final dependency is not added in the hash map
 pub fn build_temporal_dependency_graph(f: Formula, graph: &mut DependencyGraph) -> Dependency {
     // Add the formula entry as early as possible to avoid circular dependencies computation
-    let mut new_dep = Dependency::new_no_dependencies(f.clone());
+    let mut new_dep = Dependency::new_empty(f.clone());
     graph.insert(new_dep.clone());
 
     match f.clone() {
@@ -76,7 +76,7 @@ pub fn build_temporal_dependency_graph(f: Formula, graph: &mut DependencyGraph) 
                 .map(|f| populate_dependency_graph(f, graph))
                 .collect();
 
-            new_dep = Dependency::new(build_temporal(*r, start, end), current, previous);
+            new_dep = Dependency::new_no_dependants(build_temporal(*r, start, end), current, previous);
         },
     _ => ()
     }
@@ -457,7 +457,7 @@ mod tests {
     #[test]
     fn fact_dependencies() {
         let f = TEST_FORMULA!();
-        let expected = Dependency::new_no_dependencies(f.clone());
+        let expected = Dependency::new_empty(f.clone());
 
         test_dependency(f, expected);
     }
@@ -471,7 +471,7 @@ mod tests {
         current.insert(calculate_hash(&TEST_FORMULA!()));
         current.insert(calculate_hash(&subf));
 
-        let expected = Dependency::new(f.clone(), current, HashSet::new());
+        let expected = Dependency::new_no_dependants(f.clone(), current, HashSet::new());
         
         test_dependency(f, expected);
     }
@@ -483,7 +483,7 @@ mod tests {
         let mut current = HashSet::new();
         current.insert(calculate_hash(&TEST_FORMULA!()));
 
-        let expected = Dependency::new(f.clone(), current, HashSet::new());
+        let expected = Dependency::new_no_dependants(f.clone(), current, HashSet::new());
         
         test_dependency(f, expected);
     }
@@ -495,7 +495,7 @@ mod tests {
         let mut current = HashSet::new();
         current.insert(calculate_hash(&TEST_FORMULA!()));
 
-        let expected = Dependency::new(f.clone(), current, HashSet::new());
+        let expected = Dependency::new_no_dependants(f.clone(), current, HashSet::new());
         
         test_dependency(f, expected);
     }
@@ -507,7 +507,7 @@ mod tests {
         let mut previous = HashSet::new();
         previous.insert(calculate_hash(&build_true()));
 
-        let expected = Dependency::new(f.clone(), HashSet::new(), previous);
+        let expected = Dependency::new_no_dependants(f.clone(), HashSet::new(), previous);
         
         test_dependency(f, expected);
     }
@@ -519,7 +519,7 @@ mod tests {
         let mut current = HashSet::new();
         current.insert(calculate_hash(&TEST_FORMULA!()));
 
-        let expected = Dependency::new(f.clone(), current, HashSet::new());
+        let expected = Dependency::new_no_dependants(f.clone(), current, HashSet::new());
         
         test_dependency(f, expected);
     }
@@ -532,7 +532,7 @@ mod tests {
         previous.insert(calculate_hash(&build_temporal(build_stub() , DEFAULT_START_TIME, INFINITY)));
         previous.insert(calculate_hash(&build_true()));
 
-        let expected = Dependency::new(f.clone(), HashSet::new(), previous);
+        let expected = Dependency::new_no_dependants(f.clone(), HashSet::new(), previous);
         
         test_dependency(f, expected);
     }
@@ -547,7 +547,7 @@ mod tests {
         let mut previous = HashSet::new();
         previous.insert(calculate_hash(&build_temporal(build_eval(TEST_FORMULA!()) , DEFAULT_START_TIME, INFINITY)));
 
-        let expected = Dependency::new(f.clone(), current, previous);
+        let expected = Dependency::new_no_dependants(f.clone(), current, previous);
         
         test_dependency(f, expected);
     }
@@ -566,7 +566,7 @@ mod tests {
         current.insert(calculate_hash(&rhs));
 
 
-        let expected = Dependency::new(f.clone(), current, HashSet::new());
+        let expected = Dependency::new_no_dependants(f.clone(), current, HashSet::new());
         
         test_dependency(f, expected);
     }
@@ -578,7 +578,7 @@ mod tests {
         let mut previous = HashSet::new();
         previous.insert(calculate_hash(&f.clone()));
         
-        let expected = Dependency::new(f.clone(), HashSet::new(), previous);
+        let expected = Dependency::new_no_dependants(f.clone(), HashSet::new(), previous);
 
         test_dependency(f, expected);
     }
@@ -591,7 +591,7 @@ mod tests {
         let mut current = HashSet::new();
         current.insert(calculate_hash(&subf.clone()));
         
-        let expected = Dependency::new(f.clone(), current, HashSet::new());
+        let expected = Dependency::new_no_dependants(f.clone(), current, HashSet::new());
 
         test_dependency(f, expected);
     }

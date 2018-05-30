@@ -17,7 +17,7 @@ pub struct Dependency {
 }
 
 impl Dependency {
-    pub fn new_full(f: Formula, curr: HashSet<u64>, prev: HashSet<u64>, priority: HashSet<u64>, delayed: HashSet<u64>) -> Dependency {
+    pub fn new(f: Formula, curr: HashSet<u64>, prev: HashSet<u64>, priority: HashSet<u64>, delayed: HashSet<u64>) -> Dependency {
         Dependency {
             f: f, 
             previous: prev, 
@@ -27,16 +27,16 @@ impl Dependency {
         }
     }
 
-    pub fn new(f: Formula, curr: HashSet<u64>, prev: HashSet<u64>) -> Dependency {
-        Dependency::new_full(f, curr, prev, HashSet::new(), HashSet::new())
+    pub fn new_no_dependants(f: Formula, curr: HashSet<u64>, prev: HashSet<u64>) -> Dependency {
+        Dependency::new(f, curr, prev, HashSet::new(), HashSet::new())
     }
     
-    pub fn new_no_dependencies(f: Formula) -> Dependency {
-        Dependency::new(f, HashSet::new(), HashSet::new())
+    pub fn new_empty(f: Formula) -> Dependency {
+        Dependency::new_no_dependants(f, HashSet::new(), HashSet::new())
     }
 
     pub fn error() -> Dependency {
-        Dependency::new_no_dependencies(Formula::FormulaError)
+        Dependency::new_empty(Formula::FormulaError)
     }
 
     pub fn add_priority_dependant(&mut self, priotity_dependant: &Dependency) {
@@ -111,7 +111,7 @@ mod tests {
         let f = TEST_FORMULA!();
         let expected = calculate_hash(&f);
         
-        let dep = Dependency::new(f, HashSet::new(), HashSet::new());
+        let dep = Dependency::new_no_dependants(f, HashSet::new(), HashSet::new());
         let actual = dep.calculate_hash();
 
         assert_eq!(expected, actual);
@@ -123,7 +123,7 @@ mod tests {
         let f1_hash = calculate_hash(&f1);
         
         let f2 = build_not(build_fact_int("p", vec![1]));
-        let dep = Dependency::new(f2, HashSet::new(), HashSet::new());
+        let dep = Dependency::new_no_dependants(f2, HashSet::new(), HashSet::new());
         let dep_hash = dep.calculate_hash();
 
         assert_ne!(f1_hash, dep_hash);
@@ -132,9 +132,9 @@ mod tests {
     #[test]
     fn test_add_priority_dependant() {
         let f = TEST_FORMULA!();
-        let mut dep = Dependency::new(f, HashSet::new(), HashSet::new());
+        let mut dep = Dependency::new_no_dependants(f, HashSet::new(), HashSet::new());
 
-        let dependant = Dependency::new(build_not(TEST_FORMULA!()), HashSet::new(), HashSet::new());
+        let dependant = Dependency::new_no_dependants(build_not(TEST_FORMULA!()), HashSet::new(), HashSet::new());
         dep.add_priority_dependant(&dependant);
         let hash = dependant.calculate_hash();
 
@@ -144,9 +144,9 @@ mod tests {
     #[test]
     fn test_add_delayed_dependant() {
         let f = TEST_FORMULA!();
-        let mut dep = Dependency::new(f, HashSet::new(), HashSet::new());
+        let mut dep = Dependency::new_no_dependants(f, HashSet::new(), HashSet::new());
 
-        let dependant = Dependency::new(build_not(TEST_FORMULA!()), HashSet::new(), HashSet::new());
+        let dependant = Dependency::new_no_dependants(build_not(TEST_FORMULA!()), HashSet::new(), HashSet::new());
         dep.add_delayed_dependant(&dependant);
         let hash = dependant.calculate_hash();
 
