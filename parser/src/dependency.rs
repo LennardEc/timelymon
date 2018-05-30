@@ -53,6 +53,22 @@ impl Dependency {
         s.finish()
     }
 
+    pub fn get_current_dependencies(&self) -> HashSet<u64> {
+        self.current.clone()
+    }
+
+    pub fn get_previous_dependencies(&self) -> HashSet<u64> {
+        self.previous.clone()
+    }
+
+    pub fn get_priority_dependants(&self) -> HashSet<u64> {
+        self.priority_dependants.clone()
+    }
+
+    pub fn get_delayed_dependants(&self) -> HashSet<u64> {
+        self.delayed_dependants.clone()
+    }
+
     pub fn to_string(&self, map: &HashMap<u64, Dependency>) -> String {
         let mut res = String::new();
         res.push_str(&format!("Formula: {}\n", self.f.to_string()));

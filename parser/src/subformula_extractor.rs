@@ -595,4 +595,23 @@ mod tests {
 
         test_dependency(f, expected);
     }
+
+    #[test]
+    fn fact_dependants() {
+        let f = TEST_FORMULA!(x => 4);
+
+        let f_parent = build_conj(f.clone(), TEST_FORMULA!());
+
+        let mut expected_dependants = HashSet::new();
+        expected_dependants.insert(calculate_hash(&f_parent));
+
+        let expected = Dependency::new(f.clone(), HashSet::new(), HashSet::new(), expected_dependants, HashSet::new());
+        
+        let graph = build_dependency_graph(&f_parent);
+
+        let actual = graph.peek(calculate_hash(&f)).unwrap_or_else(|| Dependency::error());
+        
+        assert_eq!(expected, actual);
+    }
+
 }
