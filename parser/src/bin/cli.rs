@@ -7,6 +7,7 @@ use std::io;
 use std::io::Write;
 use std::collections::HashSet;
 use parser::*;
+use parser::dependency_graph::DependencyGraph;
 
 /// This is intended to run an interactive prompt for the MFODL parser. 
 /// Writing 'q' exits the prompt.
@@ -27,31 +28,29 @@ fn main() {
                     return;
                 }
                 
-                let subf = &l[0..4] == "subf";
-                let graph = &l[0..5] == "graph";
-                if subf {
+                let subf_command = &l[0..4] == "subf";
+                let graph_command = &l[0..5] == "graph";
+                if subf_command {
                     l = (&l[5..]).into();
-                } else if graph  { 
+                } else if graph_command  { 
                     l = (&l[6..]).into();
                 }
 
                 let f = parse_formula(&l);
                 println!("{}", f.to_string());
                
-                let (root_hash, map) = build_dependency_graph(f);
+                let graph = build_dependency_graph(f);
                 
-                if subf {
+                if subf_command {
                     println!("\nSubformulas:");
-                    for (key, value) in map.clone() {
-                        println!("{}", value.f.to_string());
+                    for f in graph.issue_subformulas_set() {
+                        println!("{}", f.to_string());
                     }
                 }
 
-                if graph {
+                if graph_command {
                     println!("\nGraph:\n");
-                    for (key, value) in map.clone() {
-                        println!("{}", value.to_string(&map));
-                    }
+                    graph.print();
                 }
             },
             std::result::Result::Err(_) => {println!("Something went wrong. Retrying...");}

@@ -1,9 +1,11 @@
 use dependency::Dependency;
 use std::collections::HashMap;
+use std::collections::HashSet;
+use types::Formula;
 
 use types::calculate_hash;
 
-struct DependencyGraph {
+pub struct DependencyGraph {
     h: HashMap<u64, Dependency>
 }
 
@@ -46,6 +48,26 @@ impl DependencyGraph {
         // TODO: verify that update is correct and keeps the invariants of the graph
         
         self.h.insert(hash, dep).is_some()
+    }
+
+    pub fn contains(&self, key: &u64) -> bool {
+        self.h.contains_key(key)
+    }
+
+    pub fn issue_subformulas_set(&self) -> HashSet<Formula> {
+        let mut h = HashSet::new();
+
+        for dep in self.h.values() {
+            h.insert(dep.f.clone());
+        }
+
+        h
+    }
+
+    pub fn print(&self) {
+        for (_hash, dep) in self.h.clone() {
+            println!("{}", dep.to_string(&self.h));
+        }
     }
 }
 

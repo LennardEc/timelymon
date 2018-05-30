@@ -2,58 +2,56 @@ use types::*;
 use types::Formula::*;
 use types::Regex::*;
 use dependency::Dependency;
+use dependency_graph::DependencyGraph;
 use std::collections::HashSet;
 use std::collections::HashMap;
 use std::hash::Hash;
 use constants::INFINITY;
 use types::calculate_hash;
 
-pub fn extract_subformulas(h: &HashMap<u64, Dependency>) -> HashSet<Formula> {
-    let mut set = HashSet::new();
-    for (key, value) in h {
-        set.insert(value.f.clone());
-    }
+pub fn build_dependency_graph(f: &Formula) -> DependencyGraph {
+    let mut graph = DependencyGraph::new();
+    populate_dependency_graph(f.clone(), &mut graph);
 
-    set
+    graph
 }
 
-pub fn build_dependency_graph(f: Formula, h: &mut HashMap<u64, Dependency>) -> u64 { 
+fn populate_dependency_graph(f: Formula, graph: &mut DependencyGraph) -> u64 { 
     let mut formula_dep = Dependency::new(f.clone(), HashSet::new(), HashSet::new());
     
     match f.clone() {
         Fact(_, _) => (),
         Not(subf) | Exists(_, subf) => {
-            let mut dependency = build_dependency_graph(*subf, h);
+            let mut dependency = populate_dependency_graph(*subf, graph);
             let mut dependencies = HashSet::new();
             dependencies.insert(dependency);
             formula_dep = Dependency::new(f, dependencies, HashSet::new());
         },
         Conj(lhs, rhs) => {
-            let mut dependency1 = build_dependency_graph(*lhs, h); 
-            let mut dependency2 = build_dependency_graph(*rhs, h); 
+            let mut dependency1 = populate_dependency_graph(*lhs, graph); 
+            let mut dependency2 = populate_dependency_graph(*rhs, graph); 
             let mut dependencies = HashSet::new();
             dependencies.insert(dependency1);
             dependencies.insert(dependency2);
             formula_dep = Dependency::new(f, dependencies, HashSet::new());
         },
         Temporal(r, start, end) => {
-            formula_dep = build_temporal_dependency_graph(f, h);
+            formula_dep = build_temporal_dependency_graph(f, graph);
         },
         _ => ()
     }
     
-    let hash = formula_dep.calculate_hash();
-    h.insert(formula_dep.calculate_hash(), formula_dep);
-    return hash;
+    graph.insert(formula_dep.clone());
+    formula_dep.calculate_hash()
 }
 
 /// Creates a temporal dependency. Takes a Temporal formula and calculates all its subformulas and
 /// dependencies, putting all subformulas in the 'h' hash map.
 /// The final dependency is not added in the hash map
-pub fn build_temporal_dependency_graph(f: Formula, h: &mut HashMap<u64, Dependency>) -> Dependency {
-    // Add the formula entry as early as possible to avoid circular dependencies
-    let new_dep = Dependency::new_no_dependencies(f.clone());
-    h.insert(new_dep.calculate_hash(), new_dep);
+pub fn build_temporal_dependency_graph(f: Formula, graph: &mut DependencyGraph) -> Dependency {
+    // Add the formula entry as early as possible to avoid circular dependencies computation
+    let mut new_dep = Dependency::new_no_dependencies(f.clone());
+    graph.insert(new_dep.clone());
 
     match f.clone() {
         Temporal(r, start, end) => {
@@ -64,24 +62,27 @@ pub fn build_temporal_dependency_graph(f: Formula, h: &mut HashMap<u64, Dependen
                 .map(|subf| {
                         // Check for circular dependency
                         let f_hash = calculate_hash(&subf);
-                        if (h.contains_key(&f_hash)) {
+                        if (graph.contains(&f_hash)) {
                             return f_hash;    
                         } 
 
-                        let dep = build_temporal_dependency_graph(subf, h);
-                        let hash = dep.calculate_hash();
-                        h.insert(hash, dep);
-                        hash
+                        let dep = build_temporal_dependency_graph(subf, graph);
+                        graph.insert(dep.clone());
+
+                        calculate_hash(&dep)
                 }).collect();
 
             let current = sub_formula_deps.into_iter()
-                .map(|f| build_dependency_graph(f, h))
+                .map(|f| populate_dependency_graph(f, graph))
                 .collect();
 
-            Dependency::new(build_temporal(*r, start, end), current, previous)
+            new_dep = Dependency::new(build_temporal(*r, start, end), current, previous);
         },
-    _ => Dependency::new_no_dependencies(f)
+    _ => ()
     }
+
+    graph.update_dependency(new_dep.clone());
+    new_dep
 }
 
 /// Calculates the delta function from the mfodl paper
@@ -181,12 +182,12 @@ mod tests {
     }
 
     fn test(f: Formula, expected: HashSet<Formula >) {
-        let mut graph = HashMap::new();
-        build_dependency_graph(f.clone(), &mut graph);
+        let graph = build_dependency_graph(&f);
 
-        let actual = extract_subformulas(&graph);
+        let actual = graph.issue_subformulas_set();
 
         println!("Testing formula: {}\n", f.to_string());
+
         println!("\nExpected:");
         expected.clone().iter()
             .enumerate()
@@ -203,9 +204,8 @@ mod tests {
     }
 
     fn test_dependency(f: Formula, expected: Dependency) {
-        let mut graph = HashMap::new();
-        let actual_hash = build_dependency_graph(f, &mut graph);
-        let actual = graph.remove(&actual_hash).unwrap_or_else(|| Dependency::error());
+        let graph = build_dependency_graph(&f);
+        let actual = graph.peek(calculate_hash(&f)).unwrap_or_else(|| Dependency::error());
 
         assert_eq!(expected, actual);
     }
@@ -595,9 +595,4 @@ mod tests {
 
         test_dependency(f, expected);
     }
-
-    #[test]
-    fn 
-    
-
 }

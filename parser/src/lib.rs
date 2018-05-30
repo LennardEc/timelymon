@@ -3,11 +3,11 @@
 extern crate nom;
 
 pub mod types;
+pub mod dependency_graph;
 mod parser;
 mod constants;
 mod subformula_extractor;
 mod dependency;
-mod dependency_graph;
 
 use parser::formula;
 use types::Formula;
@@ -16,6 +16,7 @@ use nom::IResult::Done;
 use std::hash::Hash;
 use std::collections::HashSet;
 use std::collections::HashMap;
+use dependency_graph::DependencyGraph;
 
 pub fn parse_formula(s: &str) -> Formula {
     let res = formula(s);
@@ -25,10 +26,8 @@ pub fn parse_formula(s: &str) -> Formula {
     }
 }
 
-pub fn build_dependency_graph(f: Formula) -> (u64, HashMap<u64,Dependency>) {
-    let mut h = HashMap::new();
-    let formula_dep = subformula_extractor::build_dependency_graph(f, &mut h);
-    return (formula_dep, h);
+pub fn build_dependency_graph(f: Formula) -> DependencyGraph {
+    subformula_extractor::build_dependency_graph(&f)
 }
 
 pub fn main() {
@@ -38,11 +37,10 @@ pub fn main() {
     
     println!("{:?}", tree);
     
-    let mut h = HashMap::new();
-    subformula_extractor::build_dependency_graph(tree, &mut h);
+    let graph = build_dependency_graph(tree);
     
     println!("\nSubformulas:");
-    for (key, value) in h.clone() {
-        println!("{}", value.to_string(&h));
+    for f in graph.issue_subformulas_set() {
+        println!("{}", f.to_string());
     }
 }
