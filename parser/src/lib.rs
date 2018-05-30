@@ -7,6 +7,7 @@ mod parser;
 mod constants;
 mod subformula_extractor;
 mod dependency;
+mod dependency_graph;
 
 use parser::formula;
 use types::Formula;

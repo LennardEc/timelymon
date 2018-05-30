@@ -17,22 +17,22 @@ pub struct Dependency {
 }
 
 impl Dependency {
-    pub fn new(f: Formula, curr: HashSet<u64>, prev: HashSet<u64>) -> Dependency {
+    pub fn new_full(f: Formula, curr: HashSet<u64>, prev: HashSet<u64>, priority: HashSet<u64>, delayed: HashSet<u64>) -> Dependency {
         Dependency {
             f: f, 
             previous: prev, 
             current: curr, 
-            priority_dependants: HashSet::new(), 
-            delayed_dependants: HashSet::new()}
+            priority_dependants: priority, 
+            delayed_dependants: delayed
+        }
+    }
+
+    pub fn new(f: Formula, curr: HashSet<u64>, prev: HashSet<u64>) -> Dependency {
+        Dependency::new_full(f, curr, prev, HashSet::new(), HashSet::new())
     }
     
     pub fn new_no_dependencies(f: Formula) -> Dependency {
-        Dependency {
-            f: f, 
-            previous: HashSet::new(), 
-            current: HashSet::new(), 
-            priority_dependants: HashSet::new(), 
-            delayed_dependants: HashSet::new()}
+        Dependency::new(f, HashSet::new(), HashSet::new())
     }
 
     pub fn error() -> Dependency {
