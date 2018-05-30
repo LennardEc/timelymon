@@ -173,10 +173,11 @@ mod tests {
     use std::collections::HashSet;
     use types::*;
     use types::Formula::*;
-    use constants::{INFINITY, DEFAULT_START_TIME};
+    use constants::{INFINITY, DEFAULT_START_TIME, DEFAULT_END_TIME};
    
     macro_rules! TEST_FORMULA {
-        () => {build_fact_int("x", vec![1, 2, 3])}
+        () => {build_fact_int("x", vec![1, 2, 3])};
+        (x => $e:expr) => {build_fact_int("x", vec![$e])}
     }
 
     fn test(f: Formula, expected: HashSet<Formula >) {
@@ -462,7 +463,141 @@ mod tests {
     }
 
     #[test]
-    fn and_dependencies() {
-    
+    fn conj_dependencies() {
+        let subf = TEST_FORMULA!(x => 4);
+        let f = build_conj(TEST_FORMULA!(), subf.clone());
+        
+        let mut current = HashSet::new();
+        current.insert(calculate_hash(&TEST_FORMULA!()));
+        current.insert(calculate_hash(&subf));
+
+        let expected = Dependency::new(f.clone(), current, HashSet::new());
+        
+        test_dependency(f, expected);
     }
+    
+    #[test]
+    fn not_dependencies() {
+        let f = build_not(TEST_FORMULA!());
+        
+        let mut current = HashSet::new();
+        current.insert(calculate_hash(&TEST_FORMULA!()));
+
+        let expected = Dependency::new(f.clone(), current, HashSet::new());
+        
+        test_dependency(f, expected);
+    }
+    
+    #[test]
+    fn exists_dependencies() {
+        let f = build_exists("x", TEST_FORMULA!());
+        
+        let mut current = HashSet::new();
+        current.insert(calculate_hash(&TEST_FORMULA!()));
+
+        let expected = Dependency::new(f.clone(), current, HashSet::new());
+        
+        test_dependency(f, expected);
+    }
+    
+    #[test]
+    fn stub_dependencies() {
+        let f = build_temporal(build_stub(), DEFAULT_START_TIME, DEFAULT_END_TIME);
+        
+        let mut previous = HashSet::new();
+        previous.insert(calculate_hash(&build_true()));
+
+        let expected = Dependency::new(f.clone(), HashSet::new(), previous);
+        
+        test_dependency(f, expected);
+    }
+    
+    #[test]
+    fn eval_dependencies() {
+        let f = build_temporal(build_eval(TEST_FORMULA!()), DEFAULT_START_TIME, INFINITY);
+        
+        let mut current = HashSet::new();
+        current.insert(calculate_hash(&TEST_FORMULA!()));
+
+        let expected = Dependency::new(f.clone(), current, HashSet::new());
+        
+        test_dependency(f, expected);
+    }
+    
+    #[test]
+    fn concat_dependencies() {
+        let f = build_temporal(build_concat(build_stub(), build_stub()), DEFAULT_START_TIME, INFINITY);
+        
+        let mut previous = HashSet::new();
+        previous.insert(calculate_hash(&build_temporal(build_stub() , DEFAULT_START_TIME, INFINITY)));
+        previous.insert(calculate_hash(&build_true()));
+
+        let expected = Dependency::new(f.clone(), HashSet::new(), previous);
+        
+        test_dependency(f, expected);
+    }
+    
+    #[test]
+    fn concat_eval_stub_dependencies() {
+        let f = build_temporal(build_concat(build_eval(TEST_FORMULA!()), build_stub()), DEFAULT_START_TIME, INFINITY);
+        
+        let mut current = HashSet::new();
+        current.insert(calculate_hash(&TEST_FORMULA!()));
+
+        let mut previous = HashSet::new();
+        previous.insert(calculate_hash(&build_temporal(build_eval(TEST_FORMULA!()) , DEFAULT_START_TIME, INFINITY)));
+
+        let expected = Dependency::new(f.clone(), current, previous);
+        
+        test_dependency(f, expected);
+    }
+    
+    #[test]
+    fn union_dependencies() {
+        let lhs = TEST_FORMULA!(x => 4);
+        let rhs = TEST_FORMULA!(x => 5);
+        let lhs_regex = build_eval(lhs.clone());
+        let rhs_regex = build_eval(rhs.clone());
+
+        let f = build_temporal(build_union(lhs_regex, rhs_regex), DEFAULT_START_TIME, INFINITY);
+        
+        let mut current = HashSet::new();
+        current.insert(calculate_hash(&lhs));
+        current.insert(calculate_hash(&rhs));
+
+
+        let expected = Dependency::new(f.clone(), current, HashSet::new());
+        
+        test_dependency(f, expected);
+    }
+
+    #[test]
+    fn multi_stub_dependencies() {
+        let f = build_temporal(build_multi(build_stub()), DEFAULT_START_TIME, INFINITY);
+
+        let mut previous = HashSet::new();
+        previous.insert(calculate_hash(&f.clone()));
+        
+        let expected = Dependency::new(f.clone(), HashSet::new(), previous);
+
+        test_dependency(f, expected);
+    }
+
+    #[test]
+    fn multi_eval_dependencies() {
+        let subf = TEST_FORMULA!(x => 4);
+        let f = build_temporal(build_multi(build_eval(subf.clone())), DEFAULT_START_TIME, INFINITY);
+
+        let mut current = HashSet::new();
+        current.insert(calculate_hash(&subf.clone()));
+        
+        let expected = Dependency::new(f.clone(), current, HashSet::new());
+
+        test_dependency(f, expected);
+    }
+
+    #[test]
+    fn 
+    
+
 }
