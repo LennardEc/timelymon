@@ -1,4 +1,6 @@
 use nom::{digit, alpha, alphanumeric};
+use nom::IResult::Done;
+
 use types::*;
 use constants::INFINITY;
 use constants::DEFAULT_START_TIME;
@@ -42,7 +44,15 @@ use constants::DEFAULT_START_TIME;
 /// eval     --> formula '?'
 
 /// This is the public method to parse a formula.
-named!(pub formula<&str, Formula>,
+pub fn parse_formula(s: &str) -> Formula {
+    let res = formula(s);
+    match res {
+        Done(_i, o) => o,
+        _ => Formula::FormulaError
+    }
+}
+
+named!(formula<&str, Formula>,
     ws!(do_parse!(
         f: iff >>
         (f)

@@ -9,18 +9,8 @@ mod constants;
 mod subformula_extractor;
 mod dependency;
 
-use parser::formula;
-use types::Formula;
-use nom::IResult::Done;
 pub use subformula_extractor::build_dependency_graph;
-
-pub fn parse_formula(s: &str) -> Formula {
-    let res = formula(s);
-    match res {
-        Done(_i, o) => o,
-        _ => Formula::FormulaError
-    }
-}
+pub use parser::parse_formula;
 
 pub fn main() {
     let input = "<@*.@|[0,2]";
