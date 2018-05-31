@@ -17,6 +17,7 @@ use std::hash::Hash;
 use std::collections::HashSet;
 use std::collections::HashMap;
 use dependency_graph::DependencyGraph;
+pub use subformula_extractor::build_dependency_graph;
 
 pub fn parse_formula(s: &str) -> Formula {
     let res = formula(s);
@@ -26,10 +27,6 @@ pub fn parse_formula(s: &str) -> Formula {
     }
 }
 
-pub fn build_dependency_graph(f: Formula) -> DependencyGraph {
-    subformula_extractor::build_dependency_graph(&f)
-}
-
 pub fn main() {
     let input = "<@*.@|[0,2]";
     println!("Building syntax tree for {:?}...", input);
@@ -37,7 +34,7 @@ pub fn main() {
     
     println!("{:?}", tree);
     
-    let graph = build_dependency_graph(tree);
+    let graph = build_dependency_graph(&tree);
     
     println!("\nSubformulas:");
     for f in graph.issue_subformulas_set() {

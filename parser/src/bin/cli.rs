@@ -39,7 +39,7 @@ fn main() {
                 let f = parse_formula(&l);
                 println!("{}", f.to_string());
                
-                let graph = build_dependency_graph(f);
+                let graph = build_dependency_graph(&f);
                 
                 if subf_command {
                     println!("\nSubformulas:");
