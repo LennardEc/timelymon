@@ -5,8 +5,6 @@ use std::collections::hash_map::DefaultHasher;
 use std::hash::Hash;
 use std::hash::Hasher;
 
-use types::calculate_hash;
-
 #[derive(Eq, PartialEq, Clone, Debug)]
 pub struct Dependency {
     pub f: Formula,
@@ -73,28 +71,28 @@ impl Dependency {
         let mut res = String::new();
         res.push_str(&format!("Formula: {}\n", self.f.to_string()));
         
-        if (self.current.len() > 0) {
+        if self.current.len() > 0 {
             res.push_str("    Current dependencies:\n");
             for d in self.current.iter() {
                 res.push_str(&format!("        {}\n", map.get(&d).unwrap().f.to_string()));
             }
         }
         
-        if (self.previous.len() > 0) {
+        if self.previous.len() > 0 {
             res.push_str("    Previous dependencies:\n");
             for d in self.previous.iter() {
                 res.push_str(&format!("        {}\n", map.get(&d).unwrap().f.to_string()));
             }
         }
         
-        if (self.priority_dependants.len() > 0) {
+        if self.priority_dependants.len() > 0 {
             res.push_str("    Priority dependants:\n");
             for d in self.priority_dependants.iter() {
                 res.push_str(&format!("        {}\n", map.get(&d).unwrap().f.to_string()));
             }
         }
         
-        if (self.delayed_dependants.len() > 0) {
+        if self.delayed_dependants.len() > 0 {
             res.push_str("    Delayed dependants:\n");
             for d in self.delayed_dependants.iter() {
                 res.push_str(&format!("        {}\n", map.get(&d).unwrap().f.to_string()));

@@ -4,7 +4,6 @@ use types::Regex::*;
 use dependency::Dependency;
 use dependency_graph::DependencyGraph;
 use std::collections::HashSet;
-use std::collections::HashMap;
 use std::hash::Hash;
 use constants::INFINITY;
 use types::calculate_hash;
@@ -35,7 +34,7 @@ fn populate_dependency_graph(f: Formula, graph: &mut DependencyGraph) -> u64 {
             dependencies.insert(dependency2);
             formula_dep = Dependency::new_no_dependants(f, dependencies, HashSet::new());
         },
-        Temporal(r, start, end) => {
+        Temporal(_, _, _) => {
             formula_dep = build_temporal_dependency_graph(f, graph);
         },
         _ => ()
@@ -62,7 +61,7 @@ pub fn build_temporal_dependency_graph(f: Formula, graph: &mut DependencyGraph) 
                 .map(|subf| {
                         // Check for circular dependency
                         let f_hash = calculate_hash(&subf);
-                        if (graph.contains(&f_hash)) {
+                        if graph.contains(&f_hash) {
                             return f_hash;    
                         } 
 
@@ -122,8 +121,7 @@ pub fn delta(r: &Regex) -> (HashSet<Formula>, HashSet<Regex>) {
            sub_regexes = subrs.into_iter()
                .map(|subr| build_concat(build_multi((*r).clone()), subr))
                .collect();
-       },
-        _ => ()
+       }
     }
 
     (sub_formulas, sub_regexes)
@@ -145,7 +143,7 @@ fn create_sliding_window_formulas(r: &Regex, start: i32, end: i32) -> Vec<Formul
 
         h.push(subf);
         
-        if (s == 0 && (e == 0 || e == INFINITY)) {
+        if s == 0 && (e == 0 || e == INFINITY) {
             break;
         } else if s > 0  {
             s = s - 1;

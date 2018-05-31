@@ -30,7 +30,7 @@ impl DependencyGraph {
         dep.get_current_dependencies().into_iter()
             .for_each(|dep_hash| {
                 match self.h.get_mut(&dep_hash) {
-                    Some(mut subdep) => subdep.add_priority_dependant(&dep),
+                    Some(subdep) => subdep.add_priority_dependant(&dep),
                     None => ()
                 }
             });
@@ -40,7 +40,7 @@ impl DependencyGraph {
         dep.get_previous_dependencies().into_iter()
             .for_each(|dep_hash| {
                 match self.h.get_mut(&dep_hash) {
-                    Some(mut subdep) => subdep.add_delayed_dependant(&dep),
+                    Some(subdep) => subdep.add_delayed_dependant(&dep),
                     None => ()
                 }
             });

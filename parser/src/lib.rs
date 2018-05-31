@@ -11,19 +11,14 @@ mod dependency;
 
 use parser::formula;
 use types::Formula;
-use dependency::Dependency;
 use nom::IResult::Done;
-use std::hash::Hash;
-use std::collections::HashSet;
-use std::collections::HashMap;
-use dependency_graph::DependencyGraph;
 pub use subformula_extractor::build_dependency_graph;
 
 pub fn parse_formula(s: &str) -> Formula {
     let res = formula(s);
     match res {
-        Done(_i, o) => return o,
-        _ => return Formula::FormulaError
+        Done(_i, o) => o,
+        _ => Formula::FormulaError
     }
 }
 
