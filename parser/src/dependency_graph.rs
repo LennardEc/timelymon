@@ -21,8 +21,8 @@ impl DependencyGraph {
     pub fn insert(&mut self, dep: Dependency) -> bool {
         let hash = calculate_hash(&dep);
         
-        // Insertion implies that the dependency is not in the graph. If it is, the insertion is
-        // invalidated.
+        // Insertion implies that the dependency is not in the graph. If it is,
+        // the insertion is invalidated.
         if self.h.contains_key(&hash) { return false; } 
 
         // Set up bidirectional connection between:
@@ -134,7 +134,7 @@ mod tests {
         let dep = Dependency::new_empty(build_true());
         graph.insert(dep.clone());
 
-        let actual = graph.peek(calculate_hash(&dep)).unwrap_or_else(|| Dependency::error());
+        let actual = graph.peek(calculate_hash(&dep)).unwrap_or_else(|| Dependency::error(""));
 
         assert_eq!(dep, actual);
     }
@@ -163,7 +163,7 @@ mod tests {
 
         assert!(success);
 
-        let actual = graph.peek(calculate_hash(&dep)).unwrap_or_else(|| Dependency::error());
+        let actual = graph.peek(calculate_hash(&dep)).unwrap_or_else(|| Dependency::error(""));
         
         assert_eq!(dep, actual);
     }
@@ -207,11 +207,11 @@ mod tests {
         expected.insert(calculate_hash(&f));
         
         let lhs_priority_dependants_actual = graph.peek(lhs_hash)
-            .unwrap_or(Dependency::error())
+            .unwrap_or(Dependency::error(""))
             .get_priority_dependants();
 
         let rhs_priority_dependants_actual = graph.peek(rhs_hash)
-            .unwrap_or(Dependency::error())
+            .unwrap_or(Dependency::error(""))
             .get_priority_dependants();
 
         assert_eq!(expected, lhs_priority_dependants_actual);
@@ -247,7 +247,7 @@ mod tests {
         expected.insert(f_hash);
         
         let actual = graph.peek(prev_dep_hash)
-            .unwrap_or(Dependency::error())
+            .unwrap_or(Dependency::error(""))
             .get_delayed_dependants();
 
         assert_eq!(expected, actual);

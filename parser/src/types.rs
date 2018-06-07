@@ -2,6 +2,8 @@ use std::collections::hash_map::DefaultHasher;
 use std::hash::{Hash, Hasher};
 use std::fmt;
 
+use constants::{CONJ_NEG_ERROR, TYPES_PRINT_ERROR};
+
 #[derive(Hash, Eq, Clone, Debug, PartialEq)]
 pub enum Formula {
     Fact(String, Vec<String>),
@@ -11,8 +13,7 @@ pub enum Formula {
     Temporal(Box<Regex>, i32, i32),
     True,
     False,
-    FormulaError,
-    FormulaIncomplete
+    FormulaError(String)
 }
 
 #[derive(Hash, Eq, Clone, Debug, PartialEq)]
@@ -93,7 +94,7 @@ impl fmt::Display for Formula {
             Formula::False => {
                 str.push_str("false");
             },
-            _ => println!("Error while trying to print string for formula: {:?}", self)
+            Formula::FormulaError(message) => println!("{}", message)
         }
         
         write!(f, "{}", str)
@@ -209,7 +210,11 @@ pub fn build_not(f: Formula) -> Formula {
 }
 
 pub fn build_conj(lhs: Formula, rhs: Formula) -> Formula {
-    Formula::Conj(Box::new(lhs), Box::new(rhs))
+    match lhs {
+        Formula::Not(_) => Formula::FormulaError(
+            format!("{}: {}", CONJ_NEG_ERROR, lhs.to_string())),
+        _ => Formula::Conj(Box::new(lhs), Box::new(rhs))
+    }
 }
 
 pub fn build_disj(lhs: Formula, rhs: Formula) -> Formula {

@@ -203,7 +203,7 @@ mod tests {
 
     fn test_dependency(f: Formula, expected: Dependency) {
         let graph = build_dependency_graph(&f);
-        let actual = graph.peek(calculate_hash(&f)).unwrap_or_else(|| Dependency::error());
+        let actual = graph.peek(calculate_hash(&f)).unwrap_or_else(|| Dependency::error(""));
 
         assert_eq!(expected, actual);
     }
@@ -607,7 +607,7 @@ mod tests {
         
         let graph = build_dependency_graph(&f_parent);
 
-        let actual = graph.peek(calculate_hash(&f)).unwrap_or_else(|| Dependency::error());
+        let actual = graph.peek(calculate_hash(&f)).unwrap_or_else(|| Dependency::error(""));
         
         assert_eq!(expected, actual);
     }

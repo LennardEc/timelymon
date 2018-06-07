@@ -33,8 +33,8 @@ impl Dependency {
         Dependency::new_no_dependants(f, HashSet::new(), HashSet::new())
     }
 
-    pub fn error() -> Dependency {
-        Dependency::new_empty(Formula::FormulaError)
+    pub fn error(message: &str) -> Dependency {
+        Dependency::new_empty(Formula::FormulaError(message.to_owned()))
     }
 
     pub fn add_priority_dependant(&mut self, priotity_dependant: &Dependency) {

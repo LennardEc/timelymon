@@ -2,8 +2,7 @@ use nom::{digit, alpha, alphanumeric};
 use nom::IResult::Done;
 
 use types::*;
-use constants::INFINITY;
-use constants::DEFAULT_START_TIME;
+use constants::{INFINITY, DEFAULT_START_TIME, PARSE_FORMULA_ERROR};
 
 /// The parser has two main components - formulas and regular expressions.
 /// These are mutually recursive through the TEMPORAL formula and the EVAL
@@ -48,7 +47,7 @@ pub fn parse_formula(s: &str) -> Formula {
     let res = formula(s);
     match res {
         Done(_i, o) => o,
-        _ => Formula::FormulaError
+        _ => Formula::FormulaError(String::from(PARSE_FORMULA_ERROR))
     }
 }
 

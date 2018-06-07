@@ -28,19 +28,28 @@ fn main_inner_join() {
 
     let (data, column_names) = timely::example(|scope| {
         let lhs_names = vec!["x".into(), "y".into()];
-        let lhs = vec![vec![1, 6],
-                       vec![2, 7]];
+        let lhs = vec![vec![1, 5],
+                       vec![2, 6]];
 
-        let rhs_names = vec!["x".into(), "y".into()];
-        let rhs = vec![vec![1, 8],
-                       vec![3, 9]];
+        let rhs_names = vec!["x".into(), "w".into()];
+        let rhs = vec![vec![1, 7],
+                       vec![3, 8]];
 
         let lhs_stream = lhs.to_stream(scope);
         let rhs_stream = rhs.to_stream(scope);
 
-        let (stream, names)
-            = lhs_stream.union_join(&rhs_stream, lhs_names, rhs_names);
-        (stream.capture(), names)
+        let (stream1, stream1_names)
+            = lhs_stream.inner_join(&rhs_stream, lhs_names, rhs_names);
+        
+        (stream1.capture(), stream1_names)
+
+//         let stream2_names = vec!["x".into(), "y".into(), "w".into()];
+//         let stream2 = vec![vec![1, 2, 3],
+//                            vec![5, 6, 7]]
+//                                .to_stream(scope);
+// 
+//         let (stream, names) = stream1.union_join(&stream2, stream1_names, stream2_names);
+//         (stream.capture(), names)
     });
 
     // =================== Print results ===================
