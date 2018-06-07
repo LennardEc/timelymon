@@ -11,6 +11,11 @@ pub trait Join<G: Scope, D: Data+Clone+Eq+Hash+Debug> {
                   stream2: &Stream<G, Vec<D>>, 
                   names1: Vec<String>, 
                   names2: Vec<String>) -> (Stream<G, Vec<D>>, Vec<String>);
+    
+    fn union_join(&self, 
+                  stream2: &Stream<G, Vec<D>>, 
+                  names1: Vec<String>, 
+                  names2: Vec<String>) -> (Stream<G, Vec<D>>, Vec<String>);
 }
 
 impl<G: Scope, D: Data+Clone+Eq+Hash+Debug> Join<G, D> for Stream<G, Vec<D>> {    
@@ -24,7 +29,7 @@ impl<G: Scope, D: Data+Clone+Eq+Hash+Debug> Join<G, D> for Stream<G, Vec<D>> {
         let mut d1s: HashMap<Vec<D>, Vec<Vec<D>>> = HashMap::new();
         let mut d2s: HashMap<Vec<D>, Vec<Vec<D>>> = HashMap::new();
 
-        (self.binary_stream(&stream2, Pipeline, Pipeline, "Inner Join", move |input1, input2, output| {
+        let output_stream = self.binary_stream(&stream2, Pipeline, Pipeline, "Inner Join", move |input1, input2, output| {
 
             input1.for_each(|time, data| {
                 data.drain(..).for_each(|tuple| {
@@ -49,7 +54,36 @@ impl<G: Scope, D: Data+Clone+Eq+Hash+Debug> Join<G, D> for Stream<G, Vec<D>> {
                     }
                 })
             });
-        }), new_var_order)
+        });
+        (output_stream, new_var_order)
+    }
+
+    fn union_join(&self, 
+                  stream2: &Stream<G, Vec<D>>, 
+                  names1: Vec<String>, 
+                  names2: Vec<String>) -> (Stream<G, Vec<D>>, Vec<String>) {
+
+        if names1 != names2 {
+            return (self.clone(), names1);
+        }
+
+        let output_stream = self.binary_stream(&stream2, Pipeline, Pipeline, 
+                                 "Union Join", move |input1, input2, output| {
+
+            input1.for_each(|time, data| {
+                data.drain(..).for_each(|tuple| {
+                    output.session(&time).give(tuple);
+                })
+            });
+            
+            input2.for_each(|time, data| {
+                data.drain(..).for_each(|tuple| {
+                    output.session(&time).give(tuple);
+                })
+            });
+        });
+
+        (output_stream, names1)
     }
 }
 
@@ -186,5 +220,32 @@ mod test {
 
         assert_eq!(expected_tuples, raw_data);
         assert_eq!(expected_names, actual_names);
+    }
+    
+    #[test]
+    fn union_join_test() {
+        let (data, names) = timely::example(|scope| {
+            let var_names1 = vec!["a".into(), "b".into(), "c".into()];
+            let lhs = vec![vec!(1, 2, 3)]
+                       .to_stream(scope);
+
+            let var_names2 = vec!["a".into(), "b".into(), "c".into()]; 
+            let rhs = vec![vec!(4, 5, 6)] 
+                      .to_stream(scope);
+
+            let (stream, names) = lhs.union_join(&rhs, var_names1, var_names2);
+            (stream.capture(), names)
+        });
+
+        let raw_data = match data.recv().unwrap() {
+            Messages(_, res) => res,
+            _ => Vec::new()
+        };
+
+        println!("Data: {:?}", raw_data);
+        let expected_tuples = vec![vec![1, 2, 3], 
+                                   vec![4, 5, 6]];
+
+        assert_eq!(expected_tuples, raw_data);
     }
 }

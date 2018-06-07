@@ -26,36 +26,33 @@ pub fn main() {
 
 fn main_inner_join() {
 
-    let (data, actual_names) = timely::example(|scope| {
-        let lhs_names = vec!["x".into(), "y".into(), "z".into()];
-        let lhs = vec![vec![1, 2, 3],
-                       vec![1, 2, 0],
-                       vec![1, 8, 9]];
+    let (data, column_names) = timely::example(|scope| {
+        let lhs_names = vec!["x".into(), "y".into()];
+        let lhs = vec![vec![1, 6],
+                       vec![2, 7]];
 
-        let rhs_names = vec!["x".into(), "z".into()];
-        let rhs = vec![vec![1, 3],
-                       vec![3, 4],
-                       vec![5, 6],
-                       vec![7, 8],
-                       vec![1, 0]];
+        let rhs_names = vec!["x".into(), "y".into()];
+        let rhs = vec![vec![1, 8],
+                       vec![3, 9]];
 
         let lhs_stream = lhs.to_stream(scope);
         let rhs_stream = rhs.to_stream(scope);
 
         let (stream, names)
-            = lhs_stream.inner_join(&rhs_stream, lhs_names, rhs_names);
+            = lhs_stream.union_join(&rhs_stream, lhs_names, rhs_names);
         (stream.capture(), names)
     });
 
+    // =================== Print results ===================
     let raw_data = match data.recv().unwrap() {
         Messages(_, res) => res,
         _ => Vec::new()
     };
 
-    actual_names.into_iter().for_each(|name| {
+    column_names.iter().for_each(|name| {
         print!(" {:?} ", name);
     });
-    println!("\n-----------------------");
+    println!("\n{}", "-----".repeat(column_names.len()));
     raw_data.into_iter().for_each(|tuple| {
         tuple.into_iter().for_each(|d| {
             print!("  {:?}  ", d);
