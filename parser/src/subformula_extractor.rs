@@ -378,12 +378,13 @@ mod tests {
         test(f, expected);
     }
 
+    #[test]
     fn eval_complex_interval() {
-        let f = build_temporal(build_eval(build_conj(build_not(TEST_FORMULA!()), TEST_FORMULA!())), 0, 2);
+        let f = build_temporal(build_eval(build_conj(TEST_FORMULA!(), build_not(TEST_FORMULA!()))), 0, 2);
         
         let mut expected = HashSet::new();
         expected.insert(f.clone());
-        expected.insert(build_conj(build_not(TEST_FORMULA!()), TEST_FORMULA!()));
+        expected.insert(build_conj(TEST_FORMULA!(), build_not(TEST_FORMULA!())));
         expected.insert(build_not(TEST_FORMULA!()));
         expected.insert(TEST_FORMULA!());
         
