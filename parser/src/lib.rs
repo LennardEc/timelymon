@@ -17,6 +17,9 @@ pub use parser::parse_formula;
 use timely::dataflow::operators::Capture;
 use timely::dataflow::operators::ToStream;
 use timely::dataflow::operators::capture::Event::Messages;
+use timely::dataflow::operators::Input;
+use timely::dataflow::operators::Probe;
+use timely::dataflow::InputHandle;
 
 use operators::Join;
 
