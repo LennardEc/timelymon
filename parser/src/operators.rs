@@ -361,6 +361,7 @@ mod test {
     use timely;
     use timely::dataflow::operators::capture::event::Event::*;
     use std::fmt::Debug;
+    use timely::dataflow::channels::pact::Pipeline;
 
     #[test]
     fn find_common_vars() {
@@ -549,6 +550,65 @@ mod test {
 
         assert_eq!(wanted_column_names, new_names);
         assert_eq!(expected_indices, indices);
+    }
+
+    #[test]
+    fn nary_test() {
+        let stream_captures = timely::example(|scope| {
+            let fst: Stream<_, Vec<i32>> = vec![vec![1, 2],
+                           vec![3, 4]].to_stream(scope);
+
+            let snd:Stream<_, Vec<i32>> = vec![vec![5, 6],
+                           vec![7, 8]].to_stream(scope);
+
+            let trd = vec![vec![9, 0],
+                           vec![10, 11]].to_stream(scope);
+
+            let all_streams = vec![fst.clone(), snd, trd];
+            let pacts = vec![Pipeline, Pipeline, Pipeline];
+
+            let streams = fst.nary(all_streams, 3, pacts, "Nary Union", |_cap| {
+                    |inputs, outputs| {
+                        inputs.into_iter().for_each(|input| {
+                            input.for_each(|time, data| {
+                                data.drain(..).for_each(|d| {
+                                    // Output the data to all outputs
+                                    outputs.iter_mut().for_each(|output| {
+                                        output.session(&time).give(d.clone());
+                                    });
+                                });
+                            })
+                        })
+                    }
+                });
+
+            let mut stream_captures = vec![];
+            streams.into_iter().for_each(|stream| {
+                stream_captures.push(stream.capture());
+            });
+
+            stream_captures
+        });
+
+
+        let expected_tuples = vec![vec![1, 2],
+                                   vec![3, 4],
+                                   vec![5, 6],
+                                   vec![7, 8],
+                                   vec![9, 0],
+                                   vec![10, 11]];
+
+        let mut i = 0;
+        stream_captures.into_iter().for_each(|data| {
+            let raw_data = match data.recv().unwrap() {
+                Messages(_, res) => res,
+                _ => Vec::new()
+            };
+
+            println!("Data for stream{}: {:?}", i, raw_data);
+            assert_eq!(expected_tuples, raw_data);
+            i += 1;
+        });
     }
 
     #[test]
