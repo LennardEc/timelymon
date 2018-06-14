@@ -17,14 +17,80 @@ pub use parser::parse_formula;
 use timely::dataflow::operators::Capture;
 use timely::dataflow::operators::ToStream;
 use timely::dataflow::operators::capture::Event::Messages;
-use timely::dataflow::operators::Input;
-use timely::dataflow::operators::Probe;
-use timely::dataflow::InputHandle;
+use timely::dataflow::Stream;
+use timely::dataflow::channels::pact::Pipeline;
 
 use operators::Join;
 
 pub fn main() {
-    main_inner_join();
+    nary_main();
+}
+
+fn nary_main() {
+
+    let (streams_data, column_names) = timely::example(|scope| {
+        let fst: Stream<_, Vec<i32>> = vec![vec![1, 2],
+                       vec![3, 4]].to_stream(scope);
+
+        let snd:Stream<_, Vec<i32>> = vec![vec![5, 6],
+                       vec![7, 8]].to_stream(scope);
+
+        let trd = vec![vec![9, 0],
+                       vec![10, 11]].to_stream(scope);
+
+        let others = vec![fst.clone(), snd, trd];
+        let pacts = vec![Pipeline, Pipeline, Pipeline];
+
+        let streams = fst.nary(others, 3, pacts, "Nary Union", |_cap| {
+                |inputs, outputs| {
+                    inputs.into_iter().for_each(|input| {
+                        input.for_each(|time, data| {
+                            data.drain(..).for_each(|d| {
+                                // Output the data to all outputs
+                                outputs.iter_mut().for_each(|output| {
+                                    output.session(&time).give(d.clone());
+                                });
+                            });
+                        })
+                    })
+                }
+            });
+
+        let mut stream_outputs = vec![];
+        let mut names_output = vec![];
+
+        let column_names = vec!["a".to_owned(), "b".to_owned()];
+        streams.into_iter().for_each(|stream| {
+            let (s, names) = stream.projection(&column_names, vec!["a".to_owned()]);
+            stream_outputs.push(s.capture());
+            names_output = names;
+        });
+
+        (stream_outputs, names_output)
+    });
+
+
+    let mut i = 0;
+    streams_data.into_iter().for_each(|data| {
+        println!("Printing output of stream {}", i);
+        // =================== Print results ===================
+        let raw_data = match data.recv().unwrap() {
+            Messages(_, res) => res,
+            _ => Vec::new()
+        };
+
+        column_names.iter().for_each(|name| {
+            print!(" {:?} ", name);
+        });
+        println!("\n{}", "-----".repeat(column_names.len()));
+        raw_data.into_iter().for_each(|tuple| {
+            tuple.into_iter().for_each(|d| {
+                print!("  {:?}  ", d);
+            });
+            println!();
+        });
+        i += 1;
+    });
 }
 
 fn main_inner_join() {

@@ -6,7 +6,16 @@ use timely::Data;
 use timely::dataflow::operators::generic::Binary;
 use timely::dataflow::{Stream, Scope};
 use timely::dataflow::operators::Operator;
+use timely::dataflow::operators::generic::InputHandle;
+use timely::dataflow::channels::pact::ParallelizationContract;
+use timely::dataflow::channels::pushers::Tee;
+use timely::dataflow::operators::generic::OutputHandle;
+use timely::dataflow::operators::Capability;
+use timely::dataflow::operators::generic::builder_rc::OperatorBuilder;
 
+// Need to use Vec<D> instead of D, because I need to be able to access the
+// individual data elements and perform .get operations on the vector. I need
+// to know that it is a vector in order to use its functions.
 pub trait Join<G: Scope, D: Data+Clone+Eq+Hash+Debug> {
     fn inner_join(&self, 
                   stream2: &Stream<G, Vec<D>>, 
@@ -24,9 +33,17 @@ pub trait Join<G: Scope, D: Data+Clone+Eq+Hash+Debug> {
                   names2: Vec<String>) -> (Stream<G, Vec<D>>, Vec<String>);
     
     fn projection(&self,
-                  column_names: Vec<String>, 
+                  column_names: &Vec<String>,
                   wanted_column_names: Vec<String>)
                       -> (Stream<G, Vec<D>>, Vec<String>);
+
+    fn nary<B, L, P>(&self, others: Vec<Stream<G, Vec<D>>>, number_outputs: i32, pacts: Vec<P>,
+                       name: &str, constructor: B) -> Vec<Stream<G, Vec<D>>>
+        where
+            B: FnOnce(Capability<G::Timestamp>) -> L,
+            L: FnMut(&mut Vec<InputHandle<G::Timestamp, Vec<D>, P::Puller>>,
+                     &mut Vec<OutputHandle<G::Timestamp, Vec<D>, Tee<G::Timestamp, Vec<D>>>>)+'static,
+            P: ParallelizationContract<G::Timestamp, Vec<D>>;
 }
 
 impl<G: Scope, D: Data+Clone+Eq+Hash+Debug> Join<G, D> for Stream<G, Vec<D>> {    
@@ -118,7 +135,7 @@ impl<G: Scope, D: Data+Clone+Eq+Hash+Debug> Join<G, D> for Stream<G, Vec<D>> {
                 })
             });
             
-            input2.for_each(|time, data| {
+            input2.for_each(|_time, data| {
                 data.drain(..).for_each(|tuple| {
                     rhs_seen.push(tuple.clone());
                 })
@@ -128,14 +145,59 @@ impl<G: Scope, D: Data+Clone+Eq+Hash+Debug> Join<G, D> for Stream<G, Vec<D>> {
         (output_stream, names1)
     }
 
+fn nary<B, L, P>(&self, others: Vec<Stream<G, Vec<D>>>, mut number_outputs: i32, mut pacts: Vec<P>,
+                       name: &str, constructor: B) -> Vec<Stream<G, Vec<D>>>
+        where
+            B: FnOnce(Capability<G::Timestamp>) -> L,
+            L: FnMut(&mut Vec<InputHandle<G::Timestamp, Vec<D>, P::Puller>>,
+                     &mut Vec<OutputHandle<G::Timestamp, Vec<D>, Tee<G::Timestamp, Vec<D>>>>)+'static,
+            P: ParallelizationContract<G::Timestamp, Vec<D>> {
+
+        let mut builder = OperatorBuilder::new(name.to_owned(), self.scope());
+
+        let mut inputs = Vec::new();
+
+        others.into_iter()
+            .for_each(|stream| {
+                let input = builder.new_input(&stream, pacts.pop().unwrap());
+                inputs.push(input);
+            });
+
+        let mut output_wrappers = vec![];
+        let mut output_streams = vec![];
+
+        while number_outputs > 0 {
+            let (output, stream) = builder.new_output();
+            output_wrappers.push(output);
+            output_streams.push(stream);
+            number_outputs -= 1;
+        }
+
+        builder.set_notify(false);
+
+        builder.build(move |capability| {
+            let mut logic = constructor(capability);
+            move |_frontiers| {
+                let mut output_handles = vec![];
+                output_wrappers.iter_mut().for_each(|output| {
+                    let output_handle = output.activate();
+                    output_handles.push(output_handle);
+                });
+                logic(&mut inputs, &mut output_handles);
+            }
+        });
+
+        output_streams
+    }
+
     fn projection(&self, 
-                  column_names: Vec<String>, 
+                  column_names: &Vec<String>,
                   wanted_column_names: Vec<String>)
                                           -> (Stream<G, Vec<D>>, Vec<String>) {
-        
+
         let (indices, new_names) = get_wanted_indices(&column_names, &wanted_column_names);
 
-        let stream = self.unary(Pipeline, "Projection", |default_cap| {
+        let stream = self.unary(Pipeline, "Projection", |_cap| {
             move |input, output| {
                 while let Some((time, data)) = input.next() {
                     data.drain(..).for_each(|d| {
@@ -417,7 +479,7 @@ mod test {
 
             let wanted_column_names = vec!["b".into(), "a".into()];
             let (new_stream, names) 
-                = stream.projection(column_names, wanted_column_names);
+                = stream.projection(&column_names, wanted_column_names);
             
             (new_stream.capture(), names)
         });
