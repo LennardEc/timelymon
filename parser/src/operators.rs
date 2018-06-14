@@ -37,13 +37,15 @@ pub trait Join<G: Scope, D: Data+Clone+Eq+Hash+Debug> {
                   wanted_column_names: Vec<String>)
                       -> (Stream<G, Vec<D>>, Vec<String>);
 
-    fn nary<B, L, P>(&self, others: Vec<Stream<G, Vec<D>>>, number_outputs: i32, pacts: Vec<P>,
-                       name: &str, constructor: B) -> Vec<Stream<G, Vec<D>>>
+    fn nary<B, L, P>(&self, others: Vec<Stream<G, Vec<D>>>, number_outputs: i32,
+           pacts: Vec<P>, name: &str, constructor: B) -> Vec<Stream<G, Vec<D>>>
         where
             B: FnOnce(Capability<G::Timestamp>) -> L,
             L: FnMut(&mut Vec<InputHandle<G::Timestamp, Vec<D>, P::Puller>>,
                      &mut Vec<OutputHandle<G::Timestamp, Vec<D>, Tee<G::Timestamp, Vec<D>>>>)+'static,
             P: ParallelizationContract<G::Timestamp, Vec<D>>;
+
+    fn replicate_n_times(&self, n: i32) -> Vec<Stream<G, Vec<D>>>;
 }
 
 impl<G: Scope, D: Data+Clone+Eq+Hash+Debug> Join<G, D> for Stream<G, Vec<D>> {    
@@ -145,7 +147,34 @@ impl<G: Scope, D: Data+Clone+Eq+Hash+Debug> Join<G, D> for Stream<G, Vec<D>> {
         (output_stream, names1)
     }
 
-fn nary<B, L, P>(&self, others: Vec<Stream<G, Vec<D>>>, mut number_outputs: i32, mut pacts: Vec<P>,
+    fn projection(&self,
+                  column_names: &Vec<String>,
+                  wanted_column_names: Vec<String>)
+                                          -> (Stream<G, Vec<D>>, Vec<String>) {
+
+        let (indices, new_names) = get_wanted_indices(&column_names, &wanted_column_names);
+
+        let stream = self.unary(Pipeline, "Projection", |_cap| {
+            move |input, output| {
+                while let Some((time, data)) = input.next() {
+                    data.drain(..).for_each(|d| {
+                        let mut new_tuple = vec![];
+                        indices.iter().for_each(|i| {
+                            match d.get(*i) {
+                                Some(entry) => new_tuple.push((*entry).clone()),
+                                None => ()
+                            }
+                        });
+                        output.session(&time).give(new_tuple);
+                    });
+                }
+            }
+        });
+
+        (stream, new_names)
+    }
+
+    fn nary<B, L, P>(&self, others: Vec<Stream<G, Vec<D>>>, mut number_outputs: i32, mut pacts: Vec<P>,
                        name: &str, constructor: B) -> Vec<Stream<G, Vec<D>>>
         where
             B: FnOnce(Capability<G::Timestamp>) -> L,
@@ -190,31 +219,43 @@ fn nary<B, L, P>(&self, others: Vec<Stream<G, Vec<D>>>, mut number_outputs: i32,
         output_streams
     }
 
-    fn projection(&self, 
-                  column_names: &Vec<String>,
-                  wanted_column_names: Vec<String>)
-                                          -> (Stream<G, Vec<D>>, Vec<String>) {
+    fn replicate_n_times(&self, mut n: i32) -> Vec<Stream<G, Vec<D>>> {
+        let mut builder = OperatorBuilder::new("Replicate".to_owned(), self.scope());
 
-        let (indices, new_names) = get_wanted_indices(&column_names, &wanted_column_names);
+        let mut input = builder.new_input(&self, Pipeline);
 
-        let stream = self.unary(Pipeline, "Projection", |_cap| {
-            move |input, output| {
-                while let Some((time, data)) = input.next() {
+        let mut output_wrappers = vec![];
+        let mut output_streams = vec![];
+
+        while n > 0 {
+            let (output, stream) = builder.new_output();
+            output_wrappers.push(output);
+            output_streams.push(stream);
+            n -= 1;
+        }
+
+        builder.set_notify(false);
+
+        builder.build(move |capability| {
+            move |_frontiers| {
+                let mut output_handles = vec![];
+                output_wrappers.iter_mut().for_each(|output| {
+                    let output_handle = output.activate();
+                    output_handles.push(output_handle);
+                });
+
+                input.for_each(|time, data| {
                     data.drain(..).for_each(|d| {
-                        let mut new_tuple = vec![];
-                        indices.iter().for_each(|i| {
-                            match d.get(*i) {
-                                Some(entry) => new_tuple.push((*entry).clone()),
-                                None => ()
-                            }
+                        // Output the data to all outputs
+                        output_handles.iter_mut().for_each(|output| {
+                            output.session(&time).give(d.clone());
                         });
-                        output.session(&time).give(new_tuple);
                     });
-                }
+                });
             }
         });
 
-        (stream, new_names)
+        output_streams
     }
 
 }
@@ -508,5 +549,33 @@ mod test {
 
         assert_eq!(wanted_column_names, new_names);
         assert_eq!(expected_indices, indices);
+    }
+
+    #[test]
+    fn replication_test() {
+        let stream_captures = timely::example(|scope| {
+            let stream = vec![vec!(1, 2, 3),
+                              vec!(4, 5, 6)].to_stream(scope);
+
+            let mut stream_captures = vec![];
+            stream.replicate_n_times(3).into_iter().for_each(|stream| {
+                stream_captures.push(stream.capture());
+            });
+
+            stream_captures
+        });
+
+        let expected_tuples = vec![vec![1, 2, 3],
+                                   vec![4, 5, 6]];
+
+        stream_captures.into_iter().for_each(|data| {
+            let raw_data = match data.recv().unwrap() {
+                Messages(_, res) => res,
+                _ => Vec::new()
+            };
+
+            println!("Data: {:?}", raw_data);
+            assert_eq!(expected_tuples, raw_data);
+        });
     }
 }

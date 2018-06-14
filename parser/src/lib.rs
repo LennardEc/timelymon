@@ -23,7 +23,7 @@ use timely::dataflow::channels::pact::Pipeline;
 use operators::Join;
 
 pub fn main() {
-    nary_main();
+    inner_join_main();
 }
 
 fn nary_main() {
@@ -93,7 +93,7 @@ fn nary_main() {
     });
 }
 
-fn main_inner_join() {
+fn inner_join_main() {
 
     let (data, column_names) = timely::example(|scope| {
         let lhs_names = vec!["x".into(), "y".into()];
