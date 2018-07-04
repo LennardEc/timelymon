@@ -10,7 +10,7 @@ mod constants;
 mod subformula_extractor;
 mod dependency;
 mod operators;
-mod query_plan_generator; 
+mod evaluation_plan_generator;
 
 pub use subformula_extractor::build_dependency_graph;
 pub use parser::parse_formula;
