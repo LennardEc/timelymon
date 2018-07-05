@@ -2,6 +2,7 @@ use std::collections::hash_map::DefaultHasher;
 use std::hash::{Hash, Hasher};
 use std::fmt;
 
+use timeunit::*;
 use constants::{CONJ_NEG_ERROR, TYPES_PRINT_ERROR};
 
 #[derive(Hash, Eq, Clone, Debug, PartialEq)]
@@ -10,7 +11,7 @@ pub enum Formula {
     Conj(Box<Formula>, Box<Formula>),
     Not(Box<Formula>),
     Exists(String, Box<Formula>),
-    Temporal(Box<Regex>, i32, i32),
+    Temporal(Box<Regex>, TimeInterval),
     True,
     False,
     FormulaError(String)
@@ -63,8 +64,7 @@ impl fmt::Display for Formula {
                     } 
                 };
                 str.push_str(&"&&");
-                str.push_str(&(*f2).to_string());
-                       
+                str.push_str(&(*f2).to_string()); 
             },
             Formula::Exists(v, f) => {
                 str.push('E');
@@ -79,13 +79,13 @@ impl fmt::Display for Formula {
                     }
                 }
             },
-            Formula::Temporal(f, start, end) => {
+            Formula::Temporal(f, time_interval) => {
                 str.push('<');
                 str.push_str(&(*f).to_string());
                 str.push_str(&"|[");
-                str.push_str(&start.to_string());
+                str.push_str(&time_interval.start.to_string());
                 str.push(',');
-                str.push_str(&end.to_string());
+                str.push_str(&time_interval.end.to_string());
                 str.push(']');
             },
             Formula::True => {
@@ -237,7 +237,7 @@ pub fn build_forall(var: &str, f: Formula) -> Formula {
     build_not(build_exists(var.into(), build_not(f)))
 }
 
-pub fn build_temporal(r: Regex, start_time: i32, end_time: i32) -> Formula {
+pub fn build_temporal(r: Regex, start_time: TS, end_time: TS) -> Formula {
     if cfg!(feature = "simplify_formulas") {
         match r.clone() {
             Regex::Eval(f) => {
@@ -249,34 +249,34 @@ pub fn build_temporal(r: Regex, start_time: i32, end_time: i32) -> Formula {
         }
     }
 
-    Formula::Temporal(Box::new(r), start_time, end_time)
+    Formula::Temporal(Box::new(r), TimeInterval::new(start_time, end_time))
 }
 
-pub fn build_possibly(f: Formula, r: Regex, start: i32, end: i32) -> Formula {
+pub fn build_possibly(f: Formula, r: Regex, start: TS, end: TS) -> Formula {
     build_temporal(build_concat(build_eval(f), r), start, end)
 }
 
-pub fn build_necessarily(f: Formula, r: Regex, start: i32, end: i32) -> Formula {
+pub fn build_necessarily(f: Formula, r: Regex, start: TS, end: TS) -> Formula {
     build_not(build_temporal(build_concat(build_eval(build_not(f)), r), start, end))
 }
 
-pub fn build_prev(f: Formula, start: i32, end: i32) -> Formula {
+pub fn build_prev(f: Formula, start: TS, end: TS) -> Formula {
     build_temporal(build_concat(build_eval(f), build_stub()), start, end)
 }
 
-pub fn build_since(lhs: Formula, rhs: Formula, start: i32, end: i32) -> Formula {
+pub fn build_since(lhs: Formula, rhs: Formula, start: TS, end: TS) -> Formula {
     build_temporal(build_concat(build_regex_shortcut(rhs), build_multi(build_regex_shortcut(lhs))), start, end)
 }
 
-pub fn build_trigger(lhs: Formula, rhs: Formula, start: i32, end: i32) -> Formula {
+pub fn build_trigger(lhs: Formula, rhs: Formula, start: TS, end: TS) -> Formula {
     build_not(build_temporal(build_concat(build_regex_shortcut(build_not(rhs)), build_multi(build_regex_shortcut(build_not(lhs)))), start, end))
 }
 
-pub fn build_once(f: Formula, start: i32, end: i32) -> Formula {
+pub fn build_once(f: Formula, start: TS, end: TS) -> Formula {
    build_temporal(build_concat(build_regex_shortcut(f), build_multi(build_stub())), start, end)
 }
 
-pub fn build_always(f: Formula, start: i32, end: i32) -> Formula {
+pub fn build_always(f: Formula, start: TS, end: TS) -> Formula {
     build_temporal(build_multi(build_regex_shortcut(f)), start, end)
 }
 

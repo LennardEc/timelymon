@@ -98,7 +98,8 @@ mod tests {
     use std::collections::HashSet;
     use types::*;
     use types::Formula::*;
-    use constants::{INFINITY, DEFAULT_START_TIME};
+    use constants;
+    use timeunit::TS;
 
     macro_rules! TEST_FORMULA {
         (x => $e:expr) => {build_fact_int("x", vec![$e])}
@@ -226,14 +227,14 @@ mod tests {
         let subf_hash = calculate_hash(&subf);
         let subf_dep = Dependency::new_empty(subf.clone());
     
-        let f = build_temporal(build_concat(build_eval(subf.clone()), build_stub()), DEFAULT_START_TIME, INFINITY);
+        let f = build_temporal(build_concat(build_eval(subf.clone()), build_stub()), DEFAULT_START_TIME!(), TS::infinity());
         let f_hash = calculate_hash(&f);
         
         let mut current = HashSet::new();
         current.insert(subf_hash);
     
         let mut previous = HashSet::new();
-        let prev_dep = Dependency::new_no_dependants(build_temporal(build_eval(subf.clone()), DEFAULT_START_TIME, INFINITY), current.clone(), HashSet::new());
+        let prev_dep = Dependency::new_no_dependants(build_temporal(build_eval(subf.clone()), DEFAULT_START_TIME!(), TS::infinity()), current.clone(), HashSet::new());
         let prev_dep_hash = prev_dep.calculate_hash();
         previous.insert(prev_dep_hash);
     

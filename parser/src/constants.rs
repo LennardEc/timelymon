@@ -1,6 +1,26 @@
-pub const INFINITY: i32           = 1000;
-pub const DEFAULT_START_TIME: i32 = 0;
-pub const DEFAULT_END_TIME: i32 = 2;
+use timeunit::TS;
+use types::Formula::*;
+
+macro_rules! DEFAULT_START_TIME {
+    () => {TS::new(0)}
+}
+
+macro_rules! DEFAULT_END_TIME {
+    () => {TS::infinity()}
+}
+
+macro_rules! START_TIME {
+    () => {TS::new(0)}
+}
+
+macro_rules! END_TIME {
+    () => {TS::new(1)}
+}
+
+macro_rules! TEST_FORMULA { 
+    () => {Fact("p".into(), vec!["foo".into()])}
+}
+    
 
 pub const CONJ_NEG_ERROR: &str = 
           "Negation on left hand side of conjunction is not allowed";

@@ -15,17 +15,21 @@ pub enum Expr {
     Error(String)
 }
 
-pub fn calculate_evaluation_plan(f: Formula, time: TimeUnit) -> Expr {
+pub fn calculate_evaluation_plan(f: Formula, 
+                                 time: TimeUnit, 
+                                 prev_time: TimeUnit) -> Expr {
     match f {
-        Temporal(r, start, end) => {
-            let lhs = if start == 0 {
+        Temporal(r, interval) => {
+            let lhs = if interval.start == TS::new(0) {
                 e((*r).clone(), time)
             } else {
                 Expr::EMPTY
             };
-            let rhs = if time.tp > 0 {
-                let new_tp = TimeUnit::new(time.tp - 1, time.ts);
-                d(*r, &|t| Expr::Assignment(new_tp, Box::new(build_temporal(t, 0, 1))), time)
+
+            let ts_difference = time.ts - prev_time.ts;
+            let rhs = if time.tp > 0 && TS::new(ts_difference) <= interval.end {
+                let assign_time = TimeUnit::new(time.tp - 1, time.ts);
+                d(*r, &|t| Expr::Assignment(assign_time, Box::new(build_temporal(t, TS::new(0), TS::new(1)))), time)
             } else {
                 Expr::EMPTY
             };
@@ -87,14 +91,11 @@ mod tests {
     use types::*;
     use timeunit::TimeUnit;
 
-    static START_TIME: i32 = 0;
-    static END_TIME: i32   = 1;
-
     macro_rules! CURR_TIME {
         () => {TimeUnit::new(1, 2)}
     }
     macro_rules! TEST_KAPPA {
-        () => {&move |r| Assignment(CURR_TIME!(), Box::new(build_temporal(r, START_TIME, END_TIME)))}
+        () => {&move |r| Assignment(CURR_TIME!(), Box::new(build_temporal(r, START_TIME!(), END_TIME!())))}
     }
     macro_rules! TEST_FORMULA {
         () => {Fact("p".into(), vec!["foo".into()])}
@@ -155,7 +156,7 @@ mod tests {
         let regex = build_stub();
 
         let expected = Assignment(CURR_TIME!(),
-                Box::new(build_temporal(regex.clone(), START_TIME, END_TIME)));
+                Box::new(build_temporal(regex.clone(), START_TIME!(), END_TIME!())));
         let actual = d(regex, TEST_KAPPA!(), CURR_TIME!());
 
         assert_eq!(expected, actual);
@@ -176,9 +177,9 @@ mod tests {
         let regex = build_union(build_stub(), build_stub());
 
         let expected = OR(Box::new(Assignment(CURR_TIME!(),
-            Box::new(build_temporal(build_stub(), START_TIME, END_TIME)))),
+            Box::new(build_temporal(build_stub(), START_TIME!(), END_TIME!())))),
                                 Box::new(Assignment(CURR_TIME!(),
-            Box::new(build_temporal(build_stub(), START_TIME, END_TIME)))));
+            Box::new(build_temporal(build_stub(), START_TIME!(), END_TIME!())))));
         let actual = d(regex, TEST_KAPPA!(), CURR_TIME!());
 
         assert_eq!(expected, actual);
@@ -205,8 +206,8 @@ mod tests {
                                         Box::new(TEST_FORMULA!()))),
                     Box::new(Assignment(CURR_TIME!(),
                                         Box::new(build_temporal(build_stub(),
-                                                                START_TIME,
-                                                                END_TIME)))))));
+                                                                START_TIME!(),
+                                                                END_TIME!())))))));
         let actual = d(regex, TEST_KAPPA!(), CURR_TIME!());
 
         assert_eq!(expected, actual);
@@ -219,8 +220,8 @@ mod tests {
         let expected = Assignment(CURR_TIME!(),
                 Box::new(build_temporal(build_concat(build_multi(build_stub()),
                                                      build_eval(build_true())),
-                                        START_TIME,
-                                        END_TIME)));
+                                        START_TIME!(),
+                                        END_TIME!())));
         let actual = d(regex, TEST_KAPPA!(), CURR_TIME!());
 
         assert_eq!(expected, actual);

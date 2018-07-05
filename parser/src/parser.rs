@@ -2,7 +2,8 @@ use nom::{digit, alpha, alphanumeric};
 use nom::IResult::Done;
 
 use types::*;
-use constants::{INFINITY, DEFAULT_START_TIME, PARSE_FORMULA_ERROR};
+use constants::PARSE_FORMULA_ERROR;
+use timeunit::*;
 
 /// The parser has two main components - formulas and regular expressions.
 /// These are mutually recursive through the TEMPORAL formula and the EVAL
@@ -142,8 +143,8 @@ named!(possibly<&str, Formula>,
         )))) >>
         (
             match rhs {
-                Some((r, Some((start, end)))) => build_possibly(lhs, r, start, end),
-                Some((r, None)) => build_possibly(lhs, r, DEFAULT_START_TIME, INFINITY),
+                Some((r, Some((start, end)))) => build_possibly(lhs, r, TS::new(start), TS::new(end)),
+                Some((r, None)) => build_possibly(lhs, r, DEFAULT_START_TIME!(), TS::infinity()),
                 None    => lhs
             }
         )
@@ -162,8 +163,8 @@ named!(necessarily<&str, Formula>,
         )))) >>
         (
             match rhs {
-                Some((r, Some((start, end)))) => build_necessarily(lhs, r, start, end),
-                Some((r, None)) => build_necessarily(lhs, r, DEFAULT_START_TIME, INFINITY),
+                Some((r, Some((start, end)))) => build_necessarily(lhs, r, TS::new(start), TS::new(end)),
+                Some((r, None)) => build_necessarily(lhs, r, DEFAULT_START_TIME!(), TS::infinity()),
                 None    => lhs
             }
         )
@@ -182,8 +183,8 @@ named!(since<&str, Formula>,
             )))) >>
         (
             match rhs {
-                Some((v, Some((start, end)))) => build_since(lhs, v, start, end), 
-                Some((v, None)) => build_since(lhs, v, DEFAULT_START_TIME, INFINITY), 
+                Some((v, Some((start, end)))) => build_since(lhs, v, TS::new(start), TS::new(end)), 
+                Some((v, None)) => build_since(lhs, v, DEFAULT_START_TIME!(), TS::infinity()), 
                 None    => lhs
             }
         )
@@ -202,8 +203,8 @@ named!(trigger<&str, Formula>,
             )))) >>
         (
             match rhs {
-                Some((v, Some((start, end)))) => build_trigger(lhs, v, start, end), 
-                Some((v, None)) => build_trigger(lhs, v, DEFAULT_START_TIME, INFINITY), 
+                Some((v, Some((start, end)))) => build_trigger(lhs, v, TS::new(start), TS::new(end)), 
+                Some((v, None)) => build_trigger(lhs, v, DEFAULT_START_TIME!(), TS::infinity()), 
                 None    => lhs
             }
         )
@@ -307,10 +308,10 @@ named!(temporal<&str, Formula>,
         (
             match time_frame {
                 Some((start, end)) => {
-                    build_temporal(r, start, end)
+                    build_temporal(r, TS::new(start), TS::new(end))
                 },
                 None => {
-                    build_temporal(r, DEFAULT_START_TIME, INFINITY)
+                    build_temporal(r, DEFAULT_START_TIME!(), TS::infinity())
                 }
             }
         )
@@ -326,8 +327,8 @@ named!(once<&str, Formula>,
         f: formula_l2 >>
         (
             match time_frame {
-                Some((start, end)) => build_once(f, start, end),
-                None => build_once(f, DEFAULT_START_TIME, INFINITY)
+                Some((start, end)) => build_once(f, TS::new(start), TS::new(end)),
+                None => build_once(f, DEFAULT_START_TIME!(), TS::infinity())
             }
         )
     ))
@@ -342,8 +343,8 @@ named!(always<&str, Formula>,
         f: formula_l2 >>
         (
             match time_frame {
-                Some((start, end)) => build_always(f, start, end),
-                None => build_always(f, DEFAULT_START_TIME, INFINITY)
+                Some((start, end)) => build_always(f, TS::new(start), TS::new(end)),
+                None => build_always(f, DEFAULT_START_TIME!(), TS::infinity())
             }
         )
     ))
@@ -358,8 +359,8 @@ named!(prev<&str, Formula>,
         f: formula_l2 >>
         (
             match time_frame {
-                Some((start, end)) => build_prev(f, start, end),
-                None => build_prev(f, DEFAULT_START_TIME, INFINITY)
+                Some((start, end)) => build_prev(f, TS::new(start), TS::new(end)),
+                None => build_prev(f, DEFAULT_START_TIME!(), TS::infinity())
             }
         )
     ))
@@ -523,16 +524,10 @@ mod tests {
     use types::*;
     use types::Formula::*;
     use parse_formula;
-    use constants::INFINITY;
-    use constants::DEFAULT_START_TIME;
+    use timeunit::TS;
     
-    static START_TIME: i32 = 0;
-    static END_TIME: i32   = 1;
     static TEST_FACT: &'static str = "p(\'foo\')";
-    macro_rules! TEST_FORMULA { 
-        () => {Fact("p".into(), vec!["foo".into()])}
-    }
-    
+   
     #[test]
     fn implication_basic() {
         let input =  &format!("{s}->{s}", s = TEST_FACT);
@@ -560,7 +555,7 @@ mod tests {
     fn since_basic() {
         let input =  &format!("{s}<S>{s}", s = TEST_FACT);
         let output = parse_formula(input);
-        let expected_output = build_since(TEST_FORMULA!(), TEST_FORMULA!(), DEFAULT_START_TIME, INFINITY); 
+        let expected_output = build_since(TEST_FORMULA!(), TEST_FORMULA!(), DEFAULT_START_TIME!(), TS::infinity()); 
         assert_eq!(expected_output, output);
     }
 
@@ -568,7 +563,7 @@ mod tests {
     fn trigger_basic() {
         let input =  &format!("{s}<T>{s}", s = TEST_FACT);
         let output = parse_formula(input);
-        let expected_output = build_trigger(TEST_FORMULA!(), TEST_FORMULA!(), DEFAULT_START_TIME, INFINITY); 
+        let expected_output = build_trigger(TEST_FORMULA!(), TEST_FORMULA!(), DEFAULT_START_TIME!(), TS::infinity()); 
         assert_eq!(expected_output, output);
     }
 
@@ -576,7 +571,7 @@ mod tests {
     fn once_basic() {
         let input =  &format!("<1>{s}", s = TEST_FACT);
         let output = parse_formula(input);
-        let expected_output = build_once(TEST_FORMULA!(), DEFAULT_START_TIME, INFINITY); 
+        let expected_output = build_once(TEST_FORMULA!(), DEFAULT_START_TIME!(), TS::infinity()); 
         assert_eq!(expected_output, output);
     }
 
@@ -584,7 +579,7 @@ mod tests {
     fn always_basic() {
         let input =  &format!("<8>{s}", s = TEST_FACT);
         let output = parse_formula(input);
-        let expected_output = build_always(TEST_FORMULA!(), DEFAULT_START_TIME, INFINITY); 
+        let expected_output = build_always(TEST_FORMULA!(), DEFAULT_START_TIME!(), TS::infinity()); 
         assert_eq!(expected_output, output);
     }
 
@@ -592,15 +587,15 @@ mod tests {
     fn prev_basic() {
         let input =  &format!("<prev> {s}", s = TEST_FACT);
         let output = parse_formula(input);
-        let expected_output = build_prev(TEST_FORMULA!(), DEFAULT_START_TIME, INFINITY); 
+        let expected_output = build_prev(TEST_FORMULA!(), DEFAULT_START_TIME!(), TS::infinity()); 
         assert_eq!(expected_output, output);
     }
     
     #[test]
     fn formula_shortcut_basic() {
-        let input =  &format!("<(regex){s}|[{st}, {e}]", s = TEST_FACT, st = START_TIME, e = END_TIME);
+        let input =  &format!("<(regex){s}|[{st}, {e}]", s = TEST_FACT, st = START_TIME!(), e = END_TIME!());
         let output = parse_formula(input);
-        let expected_output = build_temporal(build_regex_shortcut(TEST_FORMULA!()), START_TIME, END_TIME);
+        let expected_output = build_temporal(build_regex_shortcut(TEST_FORMULA!()), START_TIME!(), END_TIME!());
         assert_eq!(expected_output, output);
     }
 
@@ -608,7 +603,7 @@ mod tests {
     fn possibly_basic() {
         let input =  &format!("{s}<?>@", s = TEST_FACT);
         let output = parse_formula(input);
-        let expected_output = build_possibly(TEST_FORMULA!(), build_stub(), DEFAULT_START_TIME, INFINITY); 
+        let expected_output = build_possibly(TEST_FORMULA!(), build_stub(), DEFAULT_START_TIME!(), TS::infinity()); 
         assert_eq!(expected_output, output);
     }
 
@@ -616,7 +611,7 @@ mod tests {
     fn necesarily_basic() {
         let input =  &format!("{s}<!>@", s = TEST_FACT);
         let output = parse_formula(input);
-        let expected_output = build_necessarily(TEST_FORMULA!(), build_stub(), DEFAULT_START_TIME, INFINITY);
+        let expected_output = build_necessarily(TEST_FORMULA!(), build_stub(), DEFAULT_START_TIME!(), TS::infinity());
         assert_eq!(expected_output, output);
     }
 
@@ -837,10 +832,10 @@ mod tests {
     
     #[test]
     fn temporal_build_stub() {
-        let input = &format!("<@|[{st}, {e}]", st = START_TIME, e = END_TIME);
+        let input = &format!("<@|[{st}, {e}]", st = START_TIME!(), e = END_TIME!());
     
         let output = parse_formula(input);
-        let expected_output = build_temporal(build_stub(), START_TIME, END_TIME);
+        let expected_output = build_temporal(build_stub(), START_TIME!(), END_TIME!());
     
         assert_eq!(expected_output, output);
     }
@@ -850,325 +845,325 @@ mod tests {
         let input = &format!("<@|");
 
         let output = parse_formula(input);
-        let expected_output = build_temporal(build_stub(), DEFAULT_START_TIME, INFINITY);
+        let expected_output = build_temporal(build_stub(), DEFAULT_START_TIME!(), TS::infinity());
 
         assert_eq!(expected_output, output);
     }
     
     #[test]
     fn stub_and() {
-        let input = &format!("{s} && <@|[{st}, {e}]", s = TEST_FACT, st = START_TIME, e = END_TIME);
+        let input = &format!("{s} && <@|[{st}, {e}]", s = TEST_FACT, st = START_TIME!(), e = END_TIME!());
     
         let output = parse_formula(input);
-        let expected_output = build_conj(TEST_FORMULA!(),build_temporal(build_stub(), START_TIME, END_TIME));
+        let expected_output = build_conj(TEST_FORMULA!(),build_temporal(build_stub(), START_TIME!(), END_TIME!()));
     
         assert_eq!(expected_output, output);
     }
     
     #[test]
     fn eval_f_test() {
-        let input = &format!("<{s}?|[{st}, {e}]", s = TEST_FACT, st = START_TIME, e = END_TIME);
+        let input = &format!("<{s}?|[{st}, {e}]", s = TEST_FACT, st = START_TIME!(), e = END_TIME!());
     
         let output = parse_formula(input);
-        let expected_output = build_temporal(build_eval(TEST_FORMULA!()), START_TIME, END_TIME);
+        let expected_output = build_temporal(build_eval(TEST_FORMULA!()), START_TIME!(), END_TIME!());
     
         assert_eq!(expected_output, output);
     }
     
     #[test]
     fn eval_f_and() {
-        let input = &format!("<{s}&&{s}?|[{st}, {e}]", s = TEST_FACT, st = START_TIME, e = END_TIME);
+        let input = &format!("<{s}&&{s}?|[{st}, {e}]", s = TEST_FACT, st = START_TIME!(), e = END_TIME!());
     
         let output = parse_formula(input);
-        let expected_output = build_temporal(build_eval(build_conj(TEST_FORMULA!(), TEST_FORMULA!())), START_TIME, END_TIME);
+        let expected_output = build_temporal(build_eval(build_conj(TEST_FORMULA!(), TEST_FORMULA!())), START_TIME!(), END_TIME!());
     
         assert_eq!(expected_output, output);
     }
     
     #[test]
     fn multi_basic() {
-        let output = parse_formula(&format!("<@*|[{st},{e}]", st = START_TIME, e = END_TIME));
+        let output = parse_formula(&format!("<@*|[{st},{e}]", st = START_TIME!(), e = END_TIME!()));
     
-        let expected_output = build_temporal(build_multi(build_stub()), START_TIME, END_TIME);
+        let expected_output = build_temporal(build_multi(build_stub()), START_TIME!(), END_TIME!());
     
         assert_eq!(expected_output, output);
     }
     
     #[test]
     fn multi_eval_basic() {
-        let input = &format!("<{s}?*|[{st},{e}]", s = TEST_FACT, st = START_TIME, e = END_TIME);
+        let input = &format!("<{s}?*|[{st},{e}]", s = TEST_FACT, st = START_TIME!(), e = END_TIME!());
         let output = parse_formula(input);
     
-        let expected_output = build_temporal(build_multi(build_eval(TEST_FORMULA!())), START_TIME, END_TIME);
+        let expected_output = build_temporal(build_multi(build_eval(TEST_FORMULA!())), START_TIME!(), END_TIME!());
     
         assert_eq!(expected_output, output);
     }
     
     #[test]
     fn multi_eval_and() {
-        let input = &format!("<{s}&&{s}?*|[{st},{e}]", s = TEST_FACT, st = START_TIME, e = END_TIME);
+        let input = &format!("<{s}&&{s}?*|[{st},{e}]", s = TEST_FACT, st = START_TIME!(), e = END_TIME!());
         let output = parse_formula(input);
     
-        let expected_output = build_temporal(build_multi(build_eval(build_conj(TEST_FORMULA!(),TEST_FORMULA!()))), START_TIME, END_TIME);
+        let expected_output = build_temporal(build_multi(build_eval(build_conj(TEST_FORMULA!(),TEST_FORMULA!()))), START_TIME!(), END_TIME!());
     
         assert_eq!(expected_output, output);
     }
     
     #[test]
     fn multi_eval_not() {
-        let input = &format!("<~{s}?*|[{st},{e}]", s = TEST_FACT, st = START_TIME, e = END_TIME);
+        let input = &format!("<~{s}?*|[{st},{e}]", s = TEST_FACT, st = START_TIME!(), e = END_TIME!());
         let output = parse_formula(input);
     
-        let expected_output = build_temporal(build_multi(build_eval(build_not(TEST_FORMULA!()))), START_TIME, END_TIME);
+        let expected_output = build_temporal(build_multi(build_eval(build_not(TEST_FORMULA!()))), START_TIME!(), END_TIME!());
     
         assert_eq!(expected_output, output);
     }
     
     #[test]
     fn multi_eval_exists() {
-        let input = &format!("<Ex.{s}?*|[{st},{e}]", s = TEST_FACT, st = START_TIME, e = END_TIME);
+        let input = &format!("<Ex.{s}?*|[{st},{e}]", s = TEST_FACT, st = START_TIME!(), e = END_TIME!());
         let output = parse_formula(input);
     
-        let expected_output = build_temporal(build_multi(build_eval(build_exists("x", TEST_FORMULA!()))), START_TIME, END_TIME);
+        let expected_output = build_temporal(build_multi(build_eval(build_exists("x", TEST_FORMULA!()))), START_TIME!(), END_TIME!());
     
         assert_eq!(expected_output, output);
     }
     
     #[test]
     fn multi_eval_exists_and() {
-        let input = &format!("<Ex.{s}&&{s}?*|[{st},{e}]", s = TEST_FACT, st = START_TIME, e = END_TIME);
+        let input = &format!("<Ex.{s}&&{s}?*|[{st},{e}]", s = TEST_FACT, st = START_TIME!(), e = END_TIME!());
         let output = parse_formula(input);
     
-        let expected_output = build_temporal(build_multi(build_eval(build_conj(build_exists("x", TEST_FORMULA!()),TEST_FORMULA!()))), START_TIME, END_TIME);
+        let expected_output = build_temporal(build_multi(build_eval(build_conj(build_exists("x", TEST_FORMULA!()),TEST_FORMULA!()))), START_TIME!(), END_TIME!());
     
         assert_eq!(expected_output, output);
     }
     
     #[test]
     fn union_basic() {
-        let input = &format!("<@+@|[{st},{e}]", st = START_TIME, e = END_TIME);
+        let input = &format!("<@+@|[{st},{e}]", st = START_TIME!(), e = END_TIME!());
         let output = parse_formula(input);
     
-        let expected_output = build_temporal(build_union(build_stub(), build_stub()), START_TIME, END_TIME);
+        let expected_output = build_temporal(build_union(build_stub(), build_stub()), START_TIME!(), END_TIME!());
     
         assert_eq!(expected_output, output);
     }
     
     #[test]
     fn union_eval_basic() {
-        let input = &format!("<{s}?+{s}?|[{st},{e}]", s = TEST_FACT, st = START_TIME, e = END_TIME);
+        let input = &format!("<{s}?+{s}?|[{st},{e}]", s = TEST_FACT, st = START_TIME!(), e = END_TIME!());
         let output = parse_formula(input);
     
-        let expected_output = build_temporal(build_union(build_eval(TEST_FORMULA!()), build_eval(TEST_FORMULA!())), START_TIME, END_TIME);
+        let expected_output = build_temporal(build_union(build_eval(TEST_FORMULA!()), build_eval(TEST_FORMULA!())), START_TIME!(), END_TIME!());
     
         assert_eq!(expected_output, output);
     }
     
     #[test]
     fn union_eval_multi() {
-        let input = &format!("<{s}?*+{s}?*|[{st},{e}]", s = TEST_FACT, st = START_TIME, e = END_TIME);
+        let input = &format!("<{s}?*+{s}?*|[{st},{e}]", s = TEST_FACT, st = START_TIME!(), e = END_TIME!());
         let output = parse_formula(input);
     
-        let expected_output = build_temporal(build_union(build_multi(build_eval(TEST_FORMULA!())), build_multi(build_eval(TEST_FORMULA!()))), START_TIME, END_TIME);
+        let expected_output = build_temporal(build_union(build_multi(build_eval(TEST_FORMULA!())), build_multi(build_eval(TEST_FORMULA!()))), START_TIME!(), END_TIME!());
     
         assert_eq!(expected_output, output);
     }
     
     #[test]
     fn union_eval_double() {
-        let input = &format!("<{s}?+{s}?+{s}?|[{st},{e}]", s = TEST_FACT, st = START_TIME, e = END_TIME);
+        let input = &format!("<{s}?+{s}?+{s}?|[{st},{e}]", s = TEST_FACT, st = START_TIME!(), e = END_TIME!());
         let output = parse_formula(input);
     
-        let expected_output = build_temporal(build_union(build_eval(TEST_FORMULA!()), build_union(build_eval(TEST_FORMULA!()), build_eval(TEST_FORMULA!()))), START_TIME, END_TIME);
+        let expected_output = build_temporal(build_union(build_eval(TEST_FORMULA!()), build_union(build_eval(TEST_FORMULA!()), build_eval(TEST_FORMULA!()))), START_TIME!(), END_TIME!());
     
         assert_eq!(expected_output, output);
     }
     
     #[test]
     fn bracket_dominance_basic() {
-        let input = &format!("<(@+@)+@|[{st},{e}]", st = START_TIME, e = END_TIME);
+        let input = &format!("<(@+@)+@|[{st},{e}]", st = START_TIME!(), e = END_TIME!());
         let output = parse_formula(input);
     
-        let expected_output = build_temporal(build_union(build_union(build_stub(), build_stub()), build_stub()), START_TIME, END_TIME);
+        let expected_output = build_temporal(build_union(build_union(build_stub(), build_stub()), build_stub()), START_TIME!(), END_TIME!());
     
         assert_eq!(expected_output, output);
     }
     
     #[test]
     fn bracket_dominance_multi() {
-        let input = &format!("<(@+@)*|[{st},{e}]", st = START_TIME, e = END_TIME);
+        let input = &format!("<(@+@)*|[{st},{e}]", st = START_TIME!(), e = END_TIME!());
         let output = parse_formula(input);
     
-        let expected_output = build_temporal(build_multi(build_union(build_stub(), build_stub())), START_TIME, END_TIME);
+        let expected_output = build_temporal(build_multi(build_union(build_stub(), build_stub())), START_TIME!(), END_TIME!());
     
         assert_eq!(expected_output, output);
     }
     
     #[test]
     fn bracket_dominance_complex() {
-        let input = &format!("<((@+@)*+({s}?*)*)+{s}?|[{st},{e}]", s = TEST_FACT, st = START_TIME, e = END_TIME);
+        let input = &format!("<((@+@)*+({s}?*)*)+{s}?|[{st},{e}]", s = TEST_FACT, st = START_TIME!(), e = END_TIME!());
         let output = parse_formula(input);
     
-        let expected_output = build_temporal(build_union(build_union(build_multi(build_union(build_stub(),build_stub())),build_multi(build_multi(build_eval(TEST_FORMULA!())))),build_eval(TEST_FORMULA!())), START_TIME, END_TIME); 
+        let expected_output = build_temporal(build_union(build_union(build_multi(build_union(build_stub(),build_stub())),build_multi(build_multi(build_eval(TEST_FORMULA!())))),build_eval(TEST_FORMULA!())), START_TIME!(), END_TIME!()); 
     
         assert_eq!(expected_output, output);
     }
     
     #[test]
     fn nested_build_temporal() {
-        let input = &format!("<<{s}?|[1, 1]?|[{st},{e}]", s = TEST_FACT, st = START_TIME, e = END_TIME);
+        let input = &format!("<<{s}?|[1, 1]?|[{st},{e}]", s = TEST_FACT, st = START_TIME!(), e = END_TIME!());
         let output = parse_formula(input);
     
-        let expected_output = build_temporal(build_eval(build_temporal(build_eval(TEST_FORMULA!()), 1, 1)), START_TIME, END_TIME); 
+        let expected_output = build_temporal(build_eval(build_temporal(build_eval(TEST_FORMULA!()), TS::new(1), TS::new(1))), START_TIME!(), END_TIME!()); 
     
         assert_eq!(expected_output, output);
     }
     
     #[test]
     fn concat_basic() {
-        let input = &format!("<@.@|[{st}, {e}]", st = START_TIME, e = END_TIME);
+        let input = &format!("<@.@|[{st}, {e}]", st = START_TIME!(), e = END_TIME!());
         let output = parse_formula(input);
     
-        let expected_output = build_temporal(build_concat(build_stub(), build_stub()), START_TIME, END_TIME); 
+        let expected_output = build_temporal(build_concat(build_stub(), build_stub()), START_TIME!(), END_TIME!()); 
     
         assert_eq!(expected_output, output);
     }
     
     #[test]
     fn concat_basic_multi() {
-        let input = &format!("<@*.@*|[{st}, {e}]", st = START_TIME, e = END_TIME);
+        let input = &format!("<@*.@*|[{st}, {e}]", st = START_TIME!(), e = END_TIME!());
         let output = parse_formula(input);
     
-        let expected_output = build_temporal(build_concat(build_multi(build_stub()), build_multi(build_stub())), START_TIME, END_TIME); 
+        let expected_output = build_temporal(build_concat(build_multi(build_stub()), build_multi(build_stub())), START_TIME!(), END_TIME!()); 
     
         assert_eq!(expected_output, output);
     }
     
     #[test]
     fn concat_eval_basic() {
-        let input = &format!("<{s}?.{s}?|[{st}, {e}]", s = TEST_FACT, st = START_TIME, e = END_TIME);
+        let input = &format!("<{s}?.{s}?|[{st}, {e}]", s = TEST_FACT, st = START_TIME!(), e = END_TIME!());
         let output = parse_formula(input);
     
-        let expected_output = build_temporal(build_concat(build_eval(TEST_FORMULA!()), build_eval(TEST_FORMULA!())), START_TIME, END_TIME); 
+        let expected_output = build_temporal(build_concat(build_eval(TEST_FORMULA!()), build_eval(TEST_FORMULA!())), START_TIME!(), END_TIME!()); 
     
         assert_eq!(expected_output, output);
     }
     
     #[test]
     fn concat_eval_multi() {
-        let input = &format!("<{s}?*.{s}?*|[{st}, {e}]", s = TEST_FACT, st = START_TIME, e = END_TIME);
+        let input = &format!("<{s}?*.{s}?*|[{st}, {e}]", s = TEST_FACT, st = START_TIME!(), e = END_TIME!());
         let output = parse_formula(input);
     
-        let expected_output = build_temporal(build_concat(build_multi(build_eval(TEST_FORMULA!())), build_multi(build_eval(TEST_FORMULA!()))), START_TIME, END_TIME); 
+        let expected_output = build_temporal(build_concat(build_multi(build_eval(TEST_FORMULA!())), build_multi(build_eval(TEST_FORMULA!()))), START_TIME!(), END_TIME!()); 
     
         assert_eq!(expected_output, output);
     }
     
     #[test]
     fn concat_union_basic() {
-        let input = &format!("<@.@ + @|[{st}, {e}]", st = START_TIME, e = END_TIME);
+        let input = &format!("<@.@ + @|[{st}, {e}]", st = START_TIME!(), e = END_TIME!());
         let output = parse_formula(input);
     
-        let expected_output = build_temporal(build_union(build_concat(build_stub(), build_stub()), build_stub()), START_TIME, END_TIME); 
+        let expected_output = build_temporal(build_union(build_concat(build_stub(), build_stub()), build_stub()), START_TIME!(), END_TIME!()); 
     
         assert_eq!(expected_output, output);
     }
     
     #[test]
     fn concat_union_basic_bracket_dominance() {
-        let input = &format!("<@.(@ + @)|[{st}, {e}]", st = START_TIME, e = END_TIME);
+        let input = &format!("<@.(@ + @)|[{st}, {e}]", st = START_TIME!(), e = END_TIME!());
         let output = parse_formula(input);
     
-        let expected_output = build_temporal(build_concat(build_stub(), build_union(build_stub(), build_stub())), START_TIME, END_TIME); 
+        let expected_output = build_temporal(build_concat(build_stub(), build_union(build_stub(), build_stub())), START_TIME!(), END_TIME!()); 
     
         assert_eq!(expected_output, output);
     }
     
     #[test]
     fn concat_union_basic_multi_bracket_dominance() {
-        let input = &format!("<@.(@ + @)*|[{st}, {e}]", st = START_TIME, e = END_TIME);
+        let input = &format!("<@.(@ + @)*|[{st}, {e}]", st = START_TIME!(), e = END_TIME!());
         let output = parse_formula(input);
     
-        let expected_output = build_temporal(build_concat(build_stub(), build_multi(build_union(build_stub(), build_stub()))), START_TIME, END_TIME); 
+        let expected_output = build_temporal(build_concat(build_stub(), build_multi(build_union(build_stub(), build_stub()))), START_TIME!(), END_TIME!()); 
     
         assert_eq!(expected_output, output);
     }
     
     #[test]
     fn concat_union_basic_eval_multi_bracket_dominance() {
-        let input = &format!("<{s}?.({s}? + {s}?)*|[{st}, {e}]", s = TEST_FACT, st = START_TIME, e = END_TIME);
+        let input = &format!("<{s}?.({s}? + {s}?)*|[{st}, {e}]", s = TEST_FACT, st = START_TIME!(), e = END_TIME!());
         let output = parse_formula(input);
     
-        let expected_output = build_temporal(build_concat(build_eval(TEST_FORMULA!()), build_multi(build_union(build_eval(TEST_FORMULA!()), build_eval(TEST_FORMULA!())))), START_TIME, END_TIME); 
+        let expected_output = build_temporal(build_concat(build_eval(TEST_FORMULA!()), build_multi(build_union(build_eval(TEST_FORMULA!()), build_eval(TEST_FORMULA!())))), START_TIME!(), END_TIME!()); 
     
         assert_eq!(expected_output, output);
     }
     
     #[test]
     fn concat_double() {
-        let input = &format!("<@.@.@|[{st}, {e}]", st = START_TIME, e = END_TIME);
+        let input = &format!("<@.@.@|[{st}, {e}]", st = START_TIME!(), e = END_TIME!());
         let output = parse_formula(input);
     
-        let expected_output = build_temporal(build_concat(build_stub(), build_concat(build_stub(), build_stub())), START_TIME, END_TIME); 
+        let expected_output = build_temporal(build_concat(build_stub(), build_concat(build_stub(), build_stub())), START_TIME!(), END_TIME!()); 
     
         assert_eq!(expected_output, output);
     }
     
     #[test]
     fn necessarily_time_frame() {
-        let input = &format!("{s} <!>[{st}, {e}] @", s = TEST_FACT, st = START_TIME, e = END_TIME);
+        let input = &format!("{s} <!>[{st}, {e}] @", s = TEST_FACT, st = START_TIME!(), e = END_TIME!());
         let output = parse_formula(input);
     
-        let expected_output = build_necessarily(TEST_FORMULA!(), build_stub(), START_TIME, END_TIME);
+        let expected_output = build_necessarily(TEST_FORMULA!(), build_stub(), START_TIME!(), END_TIME!());
     
         assert_eq!(expected_output, output);
     }
 
     #[test]
     fn possibly_time_frame() {
-        let input =  &format!("{s}<?>[{st}, {e}]@", s = TEST_FACT, st = START_TIME, e = END_TIME);
+        let input =  &format!("{s}<?>[{st}, {e}]@", s = TEST_FACT, st = START_TIME!(), e = END_TIME!());
         let output = parse_formula(input);
-        let expected_output = build_possibly(TEST_FORMULA!(), build_stub(), START_TIME, END_TIME); 
+        let expected_output = build_possibly(TEST_FORMULA!(), build_stub(), START_TIME!(), END_TIME!()); 
         assert_eq!(expected_output, output);
     }
     
     #[test]
     fn since_time_frame() {
-        let input =  &format!("{s}<S>[{st}, {e}]{s}", s = TEST_FACT, st = START_TIME, e = END_TIME);
+        let input =  &format!("{s}<S>[{st}, {e}]{s}", s = TEST_FACT, st = START_TIME!(), e = END_TIME!());
         let output = parse_formula(input);
-        let expected_output = build_since(TEST_FORMULA!(), TEST_FORMULA!(), START_TIME, END_TIME); 
+        let expected_output = build_since(TEST_FORMULA!(), TEST_FORMULA!(), START_TIME!(), END_TIME!()); 
         assert_eq!(expected_output, output);
     }
 
     #[test]
     fn trigger_time_frame() {
-        let input =  &format!("{s}<T>[{st}, {e}]{s}", s = TEST_FACT, st = START_TIME, e = END_TIME);
+        let input =  &format!("{s}<T>[{st}, {e}]{s}", s = TEST_FACT, st = START_TIME!(), e = END_TIME!());
         let output = parse_formula(input);
-        let expected_output = build_trigger(TEST_FORMULA!(), TEST_FORMULA!(), START_TIME, END_TIME); 
+        let expected_output = build_trigger(TEST_FORMULA!(), TEST_FORMULA!(), START_TIME!(), END_TIME!()); 
         assert_eq!(expected_output, output);
     }
 
     #[test]
     fn once_time_frame() {
-        let input =  &format!("<1>[{st}, {e}]{s}", s = TEST_FACT, st = START_TIME, e = END_TIME);
+        let input =  &format!("<1>[{st}, {e}]{s}", s = TEST_FACT, st = START_TIME!(), e = END_TIME!());
         let output = parse_formula(input);
-        let expected_output = build_once(TEST_FORMULA!(), START_TIME, END_TIME); 
+        let expected_output = build_once(TEST_FORMULA!(), START_TIME!(), END_TIME!()); 
         assert_eq!(expected_output, output);
     }
 
     #[test]
     fn always_time_frame() {
-        let input =  &format!("<8>[{st}, {e}] {s}", s = TEST_FACT, st = START_TIME, e = END_TIME);
+        let input =  &format!("<8>[{st}, {e}] {s}", s = TEST_FACT, st = START_TIME!(), e = END_TIME!());
         let output = parse_formula(input);
-        let expected_output = build_always(TEST_FORMULA!(), START_TIME, END_TIME); 
+        let expected_output = build_always(TEST_FORMULA!(), START_TIME!(), END_TIME!()); 
         assert_eq!(expected_output, output);
     }
 
     #[test]
     fn prev_time_frame() {
-        let input =  &format!("<prev>[{st}, {e}] {s}", s = TEST_FACT, st = START_TIME, e = END_TIME);
+        let input =  &format!("<prev>[{st}, {e}] {s}", s = TEST_FACT, st = START_TIME!(), e = END_TIME!());
         let output = parse_formula(input);
-        let expected_output = build_prev(TEST_FORMULA!(), START_TIME, END_TIME); 
+        let expected_output = build_prev(TEST_FORMULA!(), START_TIME!(), END_TIME!()); 
         assert_eq!(expected_output, output);
     }
     

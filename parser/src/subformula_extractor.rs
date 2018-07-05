@@ -5,8 +5,8 @@ use dependency::Dependency;
 use dependency_graph::DependencyGraph;
 use std::collections::HashSet;
 use std::hash::Hash;
-use constants::INFINITY;
 use types::calculate_hash;
+use timeunit::*;
 
 pub fn build_dependency_graph(f: &Formula) -> DependencyGraph {
     let mut graph = DependencyGraph::new();
@@ -34,7 +34,7 @@ fn populate_dependency_graph(f: Formula, graph: &mut DependencyGraph) -> u64 {
             dependencies.insert(dependency2);
             formula_dep = Dependency::new_no_dependants(f, dependencies, HashSet::new());
         },
-        Temporal(_, _, _) => {
+        Temporal(_, _) => {
             formula_dep = build_temporal_dependency_graph(f, graph);
         },
         _ => ()
@@ -53,11 +53,11 @@ pub fn build_temporal_dependency_graph(f: Formula, graph: &mut DependencyGraph) 
     graph.insert(new_dep.clone());
 
     match f.clone() {
-        Temporal(r, start, end) => {
+        Temporal(r, interval) => {
             let (sub_formula_deps, sub_regex_deps) = delta(&*r);
 
             let previous = sub_regex_deps.into_iter()
-                .flat_map(|subr| create_sliding_window_formulas(&subr, start, end))
+                .flat_map(|subr| create_sliding_window_formulas(&subr, interval))
                 .map(|subf| {
                         // Check for circular dependency
                         let f_hash = calculate_hash(&subf);
@@ -75,7 +75,7 @@ pub fn build_temporal_dependency_graph(f: Formula, graph: &mut DependencyGraph) 
                 .map(|f| populate_dependency_graph(f, graph))
                 .collect();
 
-            new_dep = Dependency::new_no_dependants(build_temporal(*r, start, end), current, previous);
+            new_dep = Dependency::new_no_dependants(build_temporal(*r, interval.start, interval.end), current, previous);
         },
     _ => ()
     }
@@ -129,28 +129,25 @@ pub fn delta(r: &Regex) -> (HashSet<Formula>, HashSet<Regex>) {
 
 /// Creates temporal formulas with the 'r' regex and interval emulating a sliding window. The
 /// starting interval is [start, end] and consequently it decreases in the following manner:
-///   for i <= (if end = INFINITY then start else end)
+///   for i <= (if end = TS::infinity() then start else end)
 ///       if (i < start) then start - i else 0, end - i]
 /// Precondition:  start < end
-fn create_sliding_window_formulas(r: &Regex, start: i32, end: i32) -> Vec<Formula> {
+fn create_sliding_window_formulas(r: &Regex, interval: TimeInterval) -> Vec<Formula> {
     let mut h = vec![];
-    let mut s = start;
-    let mut e = end;
+    let mut s = interval.start;
+    let mut e = interval.end;
 
     // Create all the interval subformulas of r
     loop {
         let subf = build_temporal((r).clone(), s, e);
 
         h.push(subf);
-        
-        if s == 0 && (e == 0 || e == INFINITY) {
+   
+        if s == TS::new(0) && (e == TS::new(0) || e == TS::infinity()) {
             break;
-        } else if s > 0  {
-            s = s - 1;
-        } 
-        
-        if e != INFINITY {
-            e = e - 1;
+        } else {
+            s -= 1;
+            e -= 1;
         }
     }
 
@@ -172,14 +169,15 @@ mod tests {
     use std::collections::HashSet;
     use types::*;
     use types::Formula::*;
-    use constants::{INFINITY, DEFAULT_START_TIME, DEFAULT_END_TIME};
+    use constants;
+    use timeunit::*;
    
     macro_rules! TEST_FORMULA {
         () => {build_fact_int("x", vec![1, 2, 3])};
         (x => $e:expr) => {build_fact_int("x", vec![$e])}
     }
 
-    fn test(f: Formula, expected: HashSet<Formula >) {
+    fn test(f: Formula, expected: HashSet<Formula>) {
         let graph = build_dependency_graph(&f);
 
         let actual = graph.issue_subformulas_set();
@@ -253,11 +251,11 @@ mod tests {
 
     #[test]
     fn temporal_basic() {
-        let formula = build_temporal(build_stub(), DEFAULT_START_TIME, INFINITY);
+        let formula = build_temporal(build_stub(), DEFAULT_START_TIME!(), TS::infinity());
 
         let mut expected = HashSet::new();
         expected.insert(formula.clone());
-        expected.insert(build_temporal(build_eval(build_true()), DEFAULT_START_TIME, INFINITY));
+        expected.insert(build_temporal(build_eval(build_true()), DEFAULT_START_TIME!(), TS::infinity()));
         expected.insert(build_true());
 
         test(formula, expected); 
@@ -265,7 +263,7 @@ mod tests {
 
     #[test]
     fn eval_basic() {
-        let formula = build_temporal(build_eval(TEST_FORMULA!()), DEFAULT_START_TIME, INFINITY);
+        let formula = build_temporal(build_eval(TEST_FORMULA!()), DEFAULT_START_TIME!(), TS::infinity());
 
         let mut expected = HashSet::new();
         expected.insert(formula.clone());
@@ -276,7 +274,7 @@ mod tests {
 
     #[test]
     fn union_basic() {
-        let formula = build_temporal(build_union(build_stub(), build_stub()), DEFAULT_START_TIME, INFINITY);
+        let formula = build_temporal(build_union(build_stub(), build_stub()), DEFAULT_START_TIME!(), TS::infinity());
 
         let mut expected = HashSet::new();
         expected.insert(formula.clone());
@@ -287,23 +285,23 @@ mod tests {
 
     #[test]
     fn concat_basic() {
-        let formula = build_temporal(build_concat(build_stub(), build_stub()), DEFAULT_START_TIME, INFINITY);
+        let formula = build_temporal(build_concat(build_stub(), build_stub()), DEFAULT_START_TIME!(), TS::infinity());
 
         let mut expected = HashSet::new();
         expected.insert(formula.clone());
-        expected.insert(build_temporal(build_eval(build_true()), DEFAULT_START_TIME, INFINITY));
-        expected.insert(build_temporal(build_concat(build_stub(), build_eval(build_true())), DEFAULT_START_TIME, INFINITY));
+        expected.insert(build_temporal(build_eval(build_true()), DEFAULT_START_TIME!(), TS::infinity()));
+        expected.insert(build_temporal(build_concat(build_stub(), build_eval(build_true())), DEFAULT_START_TIME!(), TS::infinity()));
         
         test(formula, expected);
     }
 
     #[test]
     fn multi_basic() {
-        let formula = build_temporal(build_multi(build_stub()), DEFAULT_START_TIME, INFINITY);
+        let formula = build_temporal(build_multi(build_stub()), DEFAULT_START_TIME!(), TS::infinity());
 
         let mut expected = HashSet::new();
         expected.insert(formula.clone());
-        expected.insert(build_temporal(build_concat(build_multi(build_stub()), build_eval(build_true())), DEFAULT_START_TIME, INFINITY));
+        expected.insert(build_temporal(build_concat(build_multi(build_stub()), build_eval(build_true())), DEFAULT_START_TIME!(), TS::infinity()));
 
         test(formula, expected); 
     }
@@ -318,7 +316,7 @@ mod tests {
         let eval_open_con_multi_stub = 
             build_concat(eval_open.clone(), build_multi(build_stub()));
         let temporal_eval_open_con_multi_stub =
-            build_temporal(eval_open_con_multi_stub, DEFAULT_START_TIME, INFINITY);
+            build_temporal(eval_open_con_multi_stub, DEFAULT_START_TIME!(), TS::infinity());
 
         let formula = 
             build_conj(
@@ -332,8 +330,8 @@ mod tests {
                                     build_stub(),
                                     build_eval(build_true())
                                 ))), 
-                        DEFAULT_START_TIME, 
-                        INFINITY)));
+                        DEFAULT_START_TIME!(), 
+                        TS::infinity())));
 
         let mut expected = HashSet::new();
         expected.insert(formula.clone());
@@ -350,15 +348,15 @@ mod tests {
                             build_stub()), 
                         build_eval(
                             build_true()))), 
-                DEFAULT_START_TIME, 
-                INFINITY));
+                DEFAULT_START_TIME!(), 
+                TS::infinity()));
 
         test(formula, expected);
     }
 
     #[test]
     fn stub_interval() {
-        let f = build_temporal(build_stub(), 0, 2);
+        let f = build_temporal(build_stub(), TS::new(0), TS::new(2));
         
         let mut expected = HashSet::new();
         expected.insert(f.clone());
@@ -369,7 +367,7 @@ mod tests {
 
     #[test]
     fn eval_interval() {
-        let f = build_temporal(build_eval(TEST_FORMULA!()), 0, 2);
+        let f = build_temporal(build_eval(TEST_FORMULA!()), TS::new(0), TS::new(2));
         
         let mut expected = HashSet::new();
         expected.insert(f.clone());
@@ -380,7 +378,7 @@ mod tests {
 
     #[test]
     fn eval_complex_interval() {
-        let f = build_temporal(build_eval(build_conj(TEST_FORMULA!(), build_not(TEST_FORMULA!()))), 0, 2);
+        let f = build_temporal(build_eval(build_conj(TEST_FORMULA!(), build_not(TEST_FORMULA!()))), TS::new(0), TS::new(2));
         
         let mut expected = HashSet::new();
         expected.insert(f.clone());
@@ -394,13 +392,13 @@ mod tests {
 
     #[test]
     fn concat_interval() {
-        let f = build_temporal(build_concat(build_stub(), build_stub()), 0, 2);
+        let f = build_temporal(build_concat(build_stub(), build_stub()), TS::new(0), TS::new(2));
         
         let mut expected = HashSet::new();
         expected.insert(f.clone());
-        expected.insert(build_temporal(build_stub(), 0, 2));
-        expected.insert(build_temporal(build_stub(), 0, 1));
-        expected.insert(build_temporal(build_stub(), 0, 0));
+        expected.insert(build_temporal(build_stub(), TS::new(0), TS::new(2)));
+        expected.insert(build_temporal(build_stub(), TS::new(0), TS::new(1)));
+        expected.insert(build_temporal(build_stub(), TS::new(0), TS::new(0)));
         expected.insert(build_true());
         
         test(f, expected);
@@ -409,13 +407,13 @@ mod tests {
 
     #[test]
     fn union_interval() {
-        let f = build_temporal(build_union(build_eval(TEST_FORMULA!()), build_concat(build_stub(), build_stub())), 0, 2);
+        let f = build_temporal(build_union(build_eval(TEST_FORMULA!()), build_concat(build_stub(), build_stub())), TS::new(0), TS::new(2));
 
         let mut expected = HashSet::new();
         expected.insert(f.clone());
-        expected.insert(build_temporal(build_stub(), 0, 2));
-        expected.insert(build_temporal(build_stub(), 0, 1));
-        expected.insert(build_temporal(build_stub(), 0, 0));
+        expected.insert(build_temporal(build_stub(), TS::new(0), TS::new(2)));
+        expected.insert(build_temporal(build_stub(), TS::new(0), TS::new(1)));
+        expected.insert(build_temporal(build_stub(), TS::new(0), TS::new(0)));
         expected.insert(build_true());
         expected.insert(TEST_FORMULA!());
 
@@ -424,31 +422,31 @@ mod tests {
 
     #[test]
     fn union_complex_interval() {
-        let f = build_temporal(build_union(build_concat(build_eval(TEST_FORMULA!()), build_stub()), build_concat(build_stub(), build_stub())), 0, 2);
+        let f = build_temporal(build_union(build_concat(build_eval(TEST_FORMULA!()), build_stub()), build_concat(build_stub(), build_stub())), TS::new(0), TS::new(2));
 
         let mut expected = HashSet::new();
         expected.insert(f.clone());
-        expected.insert(build_temporal(build_stub(), 0, 2));
-        expected.insert(build_temporal(build_stub(), 0, 1));
-        expected.insert(build_temporal(build_stub(), 0, 0));
+        expected.insert(build_temporal(build_stub(), TS::new(0), TS::new(2)));
+        expected.insert(build_temporal(build_stub(), TS::new(0), TS::new(1)));
+        expected.insert(build_temporal(build_stub(), TS::new(0), TS::new(0)));
         expected.insert(build_true());
         expected.insert(TEST_FORMULA!());
-        expected.insert(build_temporal(build_eval(TEST_FORMULA!()), 0, 2));
-        expected.insert(build_temporal(build_eval(TEST_FORMULA!()), 0, 1));
-        expected.insert(build_temporal(build_eval(TEST_FORMULA!()), 0, 0));
+        expected.insert(build_temporal(build_eval(TEST_FORMULA!()), TS::new(0), TS::new(2)));
+        expected.insert(build_temporal(build_eval(TEST_FORMULA!()), TS::new(0), TS::new(1)));
+        expected.insert(build_temporal(build_eval(TEST_FORMULA!()), TS::new(0), TS::new(0)));
 
         test(f, expected);
     }
 
     #[test]
     fn multi_basic_interval() {
-        let f = build_temporal(build_multi(build_stub()), 0, 2);
+        let f = build_temporal(build_multi(build_stub()), TS::new(0), TS::new(2));
 
         let mut expected = HashSet::new();
         expected.insert(f.clone());
-        expected.insert(build_temporal(build_concat(build_multi(build_stub()), build_eval(build_true())), 0, 2));
-        expected.insert(build_temporal(build_concat(build_multi(build_stub()), build_eval(build_true())), 0, 1));
-        expected.insert(build_temporal(build_concat(build_multi(build_stub()), build_eval(build_true())), 0, 0));
+        expected.insert(build_temporal(build_concat(build_multi(build_stub()), build_eval(build_true())), TS::new(0), TS::new(2)));
+        expected.insert(build_temporal(build_concat(build_multi(build_stub()), build_eval(build_true())), TS::new(0), TS::new(1)));
+        expected.insert(build_temporal(build_concat(build_multi(build_stub()), build_eval(build_true())), TS::new(0), TS::new(0)));
 
         test(f, expected);
     }
@@ -501,7 +499,7 @@ mod tests {
     
     #[test]
     fn stub_dependencies() {
-        let f = build_temporal(build_stub(), DEFAULT_START_TIME, DEFAULT_END_TIME);
+        let f = build_temporal(build_stub(), DEFAULT_START_TIME!(), DEFAULT_END_TIME!());
         
         let mut previous = HashSet::new();
         previous.insert(calculate_hash(&build_true()));
@@ -513,7 +511,7 @@ mod tests {
     
     #[test]
     fn eval_dependencies() {
-        let f = build_temporal(build_eval(TEST_FORMULA!()), DEFAULT_START_TIME, INFINITY);
+        let f = build_temporal(build_eval(TEST_FORMULA!()), DEFAULT_START_TIME!(), TS::infinity());
         
         let mut current = HashSet::new();
         current.insert(calculate_hash(&TEST_FORMULA!()));
@@ -525,10 +523,10 @@ mod tests {
     
     #[test]
     fn concat_dependencies() {
-        let f = build_temporal(build_concat(build_stub(), build_stub()), DEFAULT_START_TIME, INFINITY);
+        let f = build_temporal(build_concat(build_stub(), build_stub()), DEFAULT_START_TIME!(), TS::infinity());
         
         let mut previous = HashSet::new();
-        previous.insert(calculate_hash(&build_temporal(build_stub() , DEFAULT_START_TIME, INFINITY)));
+        previous.insert(calculate_hash(&build_temporal(build_stub() , DEFAULT_START_TIME!(), TS::infinity())));
         previous.insert(calculate_hash(&build_true()));
 
         let expected = Dependency::new_no_dependants(f.clone(), HashSet::new(), previous);
@@ -538,13 +536,13 @@ mod tests {
     
     #[test]
     fn concat_eval_stub_dependencies() {
-        let f = build_temporal(build_concat(build_eval(TEST_FORMULA!()), build_stub()), DEFAULT_START_TIME, INFINITY);
+        let f = build_temporal(build_concat(build_eval(TEST_FORMULA!()), build_stub()), DEFAULT_START_TIME!(), TS::infinity());
         
         let mut current = HashSet::new();
         current.insert(calculate_hash(&TEST_FORMULA!()));
 
         let mut previous = HashSet::new();
-        previous.insert(calculate_hash(&build_temporal(build_eval(TEST_FORMULA!()) , DEFAULT_START_TIME, INFINITY)));
+        previous.insert(calculate_hash(&build_temporal(build_eval(TEST_FORMULA!()) , DEFAULT_START_TIME!(), TS::infinity())));
 
         let expected = Dependency::new_no_dependants(f.clone(), current, previous);
         
@@ -558,7 +556,7 @@ mod tests {
         let lhs_regex = build_eval(lhs.clone());
         let rhs_regex = build_eval(rhs.clone());
 
-        let f = build_temporal(build_union(lhs_regex, rhs_regex), DEFAULT_START_TIME, INFINITY);
+        let f = build_temporal(build_union(lhs_regex, rhs_regex), DEFAULT_START_TIME!(), TS::infinity());
         
         let mut current = HashSet::new();
         current.insert(calculate_hash(&lhs));
@@ -572,7 +570,7 @@ mod tests {
 
     #[test]
     fn multi_stub_dependencies() {
-        let f = build_temporal(build_multi(build_stub()), DEFAULT_START_TIME, INFINITY);
+        let f = build_temporal(build_multi(build_stub()), DEFAULT_START_TIME!(), TS::infinity());
 
         let mut previous = HashSet::new();
         previous.insert(calculate_hash(&f.clone()));
@@ -585,7 +583,7 @@ mod tests {
     #[test]
     fn multi_eval_dependencies() {
         let subf = TEST_FORMULA!(x => 4);
-        let f = build_temporal(build_multi(build_eval(subf.clone())), DEFAULT_START_TIME, INFINITY);
+        let f = build_temporal(build_multi(build_eval(subf.clone())), DEFAULT_START_TIME!(), TS::infinity());
 
         let mut current = HashSet::new();
         current.insert(calculate_hash(&subf.clone()));

@@ -5,6 +5,7 @@ extern crate pbr;
 use rand::Rng;
 use parser::types::*;
 use pbr::ProgressBar;
+use parser::timeunit::TS;
 
 static MAX_RANDOM_NUMBER: i32  = 5; // This is used for the number of parameters a fact has.
 static FORMULA_TREE_DEPTH: i32 = 100000;
@@ -79,8 +80,8 @@ fn gen_random_formula_tree(n: i32) -> Formula {
         2 => build_exists(&rnd_str!(),
                           gen_random_formula_tree(rnd_num_range!(0, n))),
         3 => build_temporal(gen_random_regex_tree(rnd_num_range!(0, n)),
-                            rnd_num!(),
-                            rnd_num!()),
+                            TS::new(rnd_num!()),
+                            TS::new(rnd_num!())),
         4 => {
             let args = rnd_vec!();
             Formula::Fact(rnd_str!(), args)

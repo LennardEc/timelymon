@@ -3,15 +3,16 @@
 extern crate nom;
 extern crate timely;
 
+#[macro_use]
+mod constants;
 pub mod types;
 pub mod dependency_graph;
+pub mod timeunit;
 mod parser;
-mod constants;
 mod subformula_extractor;
 mod dependency;
 mod operators;
 mod evaluation_plan_generator;
-mod timeunit;
 
 pub use subformula_extractor::build_dependency_graph;
 pub use parser::parse_formula;
@@ -22,10 +23,12 @@ use timely::dataflow::operators::ToStream;
 use timely::dataflow::operators::capture::Event::Messages;
 use timely::dataflow::Stream;
 use timely::dataflow::channels::pact::Pipeline;
+use timeunit::*;
 
 use operators::Join;
 
 pub fn main() {
+    DEFAULT_START_TIME!();
     inner_join_main();
 }
 
