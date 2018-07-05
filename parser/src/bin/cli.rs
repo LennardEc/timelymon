@@ -57,8 +57,8 @@ fn main() {
                 }
 
                 if eval_plan {
-                    let plan = calculate_evaluation_plan(f, TimeUnit::new(2, 3), TimeUnit::new(2, 1));
-                    println!("\nEvaluation plan:\n{:?}", plan);
+                    let plan = calculate_evaluation_plan(f, TimeUnit::new(1, 2), TimeUnit::new(0, 2));
+                    println!("\nEvaluation plan:\n{:?}", plan.to_string());
                 }
             },
             std::result::Result::Err(_) => {println!("Something went wrong. Retrying...");}

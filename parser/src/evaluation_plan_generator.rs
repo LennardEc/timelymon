@@ -4,6 +4,7 @@ use types::Regex::*;
 use std::clone::Clone;
 use timeunit::*;
 use evaluation_plan_generator::Expr::*;
+use std::fmt;
 
 #[derive(Debug, PartialEq, Eq, Clone)]
 pub enum Expr {
@@ -14,6 +15,40 @@ pub enum Expr {
     AND(Box<Expr>, Box<Expr>),
     OR(Box<Expr>, Box<Expr>),
     Error(String)
+}
+
+impl fmt::Display for Expr {
+    fn fmt(&self, f: &mut fmt::Formatter) -> fmt::Result {
+        let mut s = String::new();
+    
+        match self.clone() {
+            FULL => s.push_str(&"FULL"),
+            EMPTY => s.push_str(&"EMPTY"),
+            Assignment(time_unit, formula) => {
+                s.push_str(&"A(");
+                s.push_str(&time_unit.to_string());
+                s.push_str(&", ");
+                s.push_str(&formula.to_string());
+                s.push(')');
+            },
+            OR(lhs, rhs) => {
+                s.push_str(&"Union(");
+                s.push_str(&lhs.to_string());
+                s.push_str(&", ");
+                s.push_str(&rhs.to_string());
+                s.push(')');
+            },
+            AND(lhs, rhs) => {
+                s.push_str(&"Inner Join(");
+                s.push_str(&lhs.to_string());
+                s.push_str(&", ");
+                s.push_str(&rhs.to_string());
+                s.push(')');
+            },
+            Error(message) => s.push_str(&message)
+        }
+        write!(f, "{}", s)
+    }
 }
 
 pub fn calculate_evaluation_plan(f: Formula,
@@ -259,6 +294,32 @@ mod tests {
                                START_TIME!(),
                                END_TIME!()));
         let actual = d(regex, CURR_TIME!(), TEST_KAPPA!());
+
+        assert_eq!(expected, actual);
+    }
+
+    #[cfg_attr(test, feature = "optimise_evaluation")]
+    fn complex() {
+        // This is the example from the mfodl paper:
+        //   <open('file')?.(@.true?)*|
+        let fact = build_fact("open".into(), vec!["file".into()]);
+        let f = build_temporal(
+            build_concat(build_eval(fact.clone()),
+                         build_multi(build_concat(build_stub(),
+                                                  build_eval(build_true())))),
+            TS::new(0),
+            TS::infinity());
+
+        let tmp = build_temporal(build_concat(build_eval(fact.clone()),
+                                              build_multi(build_stub())), 
+                                 TS::new(0), 
+                                 TS::infinity());
+        let expected = 
+            build_or_expression(
+                        build_assignment(CURR_TIME!(), fact), 
+                        build_assignment(TimeUnit::new(0, 2), tmp));
+
+        let actual = calculate_evaluation_plan(f, CURR_TIME!(), TimeUnit::new(0, 2));
 
         assert_eq!(expected, actual);
     }

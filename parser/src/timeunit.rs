@@ -195,6 +195,11 @@ impl SubAssign for TimeUnit {
     }
 }
 
+impl fmt::Display for TimeUnit {
+    fn fmt(&self, f: &mut fmt::Formatter) -> fmt::Result {
+        write!(f, "(tp: {:?}, ts: {:?})", self.tp, self.ts)
+    }
+}
 
 #[cfg(test)]
 mod tests {

@@ -11,7 +11,7 @@ run-v:
     RUSTFLAGS=-Awarnings cargo run --bin main
 
 test:    
-    RUSTFLAGS=-Awarnings cargo test --features="simplify_formulas"
+    RUSTFLAGS=-Awarnings cargo test --features="simplify_formulas, optimise_evaluation"
 
 test-v:    
     RUSTFLAGS=-Awarnings cargo test
