@@ -8,6 +8,8 @@ use std::io::Write;
 use std::collections::HashSet;
 use parser::*;
 use parser::dependency_graph::DependencyGraph;
+use parser::calculate_evaluation_plan;
+use parser::TimeUnit;
 
 /// This is intended to run an interactive prompt for the MFODL parser. 
 /// Writing 'q' exits the prompt.
@@ -30,7 +32,8 @@ fn main() {
                 
                 let subf_command = &l[0..4] == "subf";
                 let graph_command = &l[0..5] == "graph";
-                if subf_command {
+                let eval_plan = &l[0..4] == "plan";
+                if subf_command || eval_plan {
                     l = (&l[5..]).into();
                 } else if graph_command  { 
                     l = (&l[6..]).into();
@@ -51,6 +54,11 @@ fn main() {
                 if graph_command {
                     println!("\nGraph:\n");
                     graph.print();
+                }
+
+                if eval_plan {
+                    let plan = calculate_evaluation_plan(f, TimeUnit::new(2, 3));
+                    println!("\nEvaluation plan:\n{:?}", plan);
                 }
             },
             std::result::Result::Err(_) => {println!("Something went wrong. Retrying...");}

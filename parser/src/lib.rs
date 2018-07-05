@@ -11,10 +11,12 @@ mod subformula_extractor;
 mod dependency;
 mod operators;
 mod evaluation_plan_generator;
+mod timeunit;
 
 pub use subformula_extractor::build_dependency_graph;
 pub use parser::parse_formula;
-
+pub use evaluation_plan_generator::calculate_evaluation_plan;
+pub use timeunit::TimeUnit;
 use timely::dataflow::operators::Capture;
 use timely::dataflow::operators::ToStream;
 use timely::dataflow::operators::capture::Event::Messages;
