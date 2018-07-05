@@ -3,6 +3,7 @@ use types::Formula::*;
 use types::Regex::*;
 use std::clone::Clone;
 use timeunit::*;
+use evaluation_plan_generator::Expr::*;
 
 #[derive(Debug, PartialEq, Eq, Clone)]
 pub enum Expr {
@@ -15,73 +16,105 @@ pub enum Expr {
     Error(String)
 }
 
-pub fn calculate_evaluation_plan(f: Formula, 
-                                 time: TimeUnit, 
+pub fn calculate_evaluation_plan(f: Formula,
+                                 time: TimeUnit,
                                  prev_time: TimeUnit) -> Expr {
     match f {
         Temporal(r, interval) => {
             let lhs = if interval.start == TS::new(0) {
                 e((*r).clone(), time)
             } else {
-                Expr::EMPTY
+                EMPTY
             };
 
             let ts_difference = time.ts - prev_time.ts;
             let rhs = if time.tp > 0 && TS::new(ts_difference) <= interval.end {
                 let assign_time = TimeUnit::new(time.tp - 1, time.ts);
-                d(*r, &|t| Expr::Assignment(assign_time, Box::new(build_temporal(t, TS::new(0), TS::new(1)))), time)
+                d(*r, time, &|t| {
+                    build_assignment(assign_time,
+                                     build_temporal(t,
+                                                    interval.start - ts_difference,
+                                                    interval.end - ts_difference))
+                })
             } else {
-                Expr::EMPTY
+                EMPTY
             };
-            Expr::OR(Box::new(lhs), Box::new(rhs))
-        },
-        _ => Expr::Error(format!("The formula passed for evaluation plan calculation should be a temporal operator, but was: {:?}", f))
-    }
-} 
 
-fn e(r: Regex, time: TimeUnit) -> Expr {
-    match r {
-        Stub => Expr::EMPTY,
-        Eval(f) => Expr::Assignment(time, f),
-        Union(lhs, rhs) => {
-            let lhs_expr = e(*lhs, time);
-            let rhs_expr = e(*rhs, time);
-
-            Expr::OR(Box::new(lhs_expr), Box::new(rhs_expr))
+            build_or_expression(lhs, rhs)
         },
-        Concat(lhs, rhs) => {
-            let lhs_expr = e(*lhs, time);
-            let rhs_expr = e(*rhs, time);
-
-            Expr::AND(Box::new(lhs_expr), Box::new(rhs_expr))
-        },
-        Multi(_r) => Expr::FULL
+        _ => Error(format!("The formula passed for evaluation plan calculation should be a temporal operator, but was: {:?}", f))
     }
 }
 
-fn d(r: Regex, kappa: &Fn(Regex) -> Expr, time: TimeUnit) -> Expr {
+fn e(r: Regex, time: TimeUnit) -> Expr {
+    match r {
+        Stub => EMPTY,
+        Eval(f) => Assignment(time, f),
+        Union(lhs, rhs) => {
+            let lhs_expr = e(*lhs, time);
+            let rhs_expr = e(*rhs, time);
+
+            build_or_expression(lhs_expr, rhs_expr)
+        },
+        Concat(lhs, rhs) => {
+            let lhs_expr = e(*lhs, time);
+            let rhs_expr = e(*rhs, time);
+
+            build_and_expression(lhs_expr, rhs_expr)
+        },
+        Multi(_r) => FULL
+    }
+}
+
+fn d(r: Regex, time: TimeUnit, kappa: &Fn(Regex) -> Expr) -> Expr {
 
     match r {
         Stub => kappa(r),
-        Eval(_f) => Expr::EMPTY,
+        Eval(_f) => EMPTY,
         Union(lhs, rhs) => {
-            let lhs_expr = d(*lhs, kappa.clone(), time);
-            let rhs_expr = d(*rhs, kappa, time);
-            Expr::OR(Box::new(lhs_expr), Box::new(rhs_expr))
+            let lhs_expr = d(*lhs, time, kappa.clone());
+            let rhs_expr = d(*rhs, time, kappa);
+            build_or_expression(lhs_expr, rhs_expr)
         },
         Concat(lhs, rhs) => {
-            let fst_expr = d(*rhs.clone(), &|t| kappa(build_concat((*lhs).clone(), t)), time);
+            let fst_expr = d(*rhs.clone(), time, &|t| kappa(build_concat((*lhs).clone(), t)));
             let snd_expr = e(*rhs, time);
-            let trd_expr = d(*lhs, kappa, time);
+            let trd_expr = d(*lhs, time, kappa);
 
-            Expr::OR(Box::new(fst_expr),
-                     Box::new(Expr::AND(Box::new(snd_expr),
-                                        Box::new(trd_expr))))
+            build_or_expression(fst_expr, build_and_expression(snd_expr, trd_expr))
         },
         Multi(reg) => {
-            d((*reg).clone(), &|t| kappa(build_concat(build_multi((*reg).clone()), t)), time)
+            d((*reg).clone(), time, &|t| kappa(build_concat(build_multi((*reg).clone()), t)))
         }
     }
+}
+
+fn build_or_expression(lhs: Expr, rhs: Expr) -> Expr {
+    if cfg!(feature = "optimise_evaluation") {
+        match (lhs, rhs) {
+            (FULL, _) | (_, FULL)=> FULL,
+            (expr, EMPTY) | (EMPTY, expr) => expr,
+            (lhs, rhs)  => OR(Box::new(lhs), Box::new(rhs))
+        }
+    } else {
+        OR(Box::new(lhs), Box::new(rhs))
+    }
+}
+
+fn build_and_expression(lhs: Expr, rhs: Expr) -> Expr {
+    if cfg!(feature = "optimise_evaluation") {
+        match (lhs, rhs) {
+            (EMPTY, _) | (_, EMPTY)=> EMPTY,
+            (FULL, expr) | (expr, FULL) => expr,
+            (lhs, rhs)  => AND(Box::new(lhs), Box::new(rhs))
+        }
+    } else {
+        AND(Box::new(lhs), Box::new(rhs))
+    }
+}
+
+fn build_assignment(i: TimeUnit, f: Formula) -> Expr {
+    Assignment(i, Box::new(f))
 }
 
 #[cfg(test)]
@@ -100,7 +133,7 @@ mod tests {
     macro_rules! TEST_FORMULA {
         () => {Fact("p".into(), vec!["foo".into()])}
     }
-   
+  
     #[test]
     fn epsilon_stub() {
         let regex = build_stub();
@@ -110,12 +143,12 @@ mod tests {
 
         assert_eq!(expected, actual);
     }
-   
+  
     #[test]
     fn epsilon_eval() {
         let regex = build_eval(TEST_FORMULA!());
 
-        let expected = Assignment(CURR_TIME!(), Box::new(TEST_FORMULA!()));
+        let expected = build_assignment(CURR_TIME!(), TEST_FORMULA!());
         let actual = e(regex, CURR_TIME!());
 
         assert_eq!(expected, actual);
@@ -125,7 +158,7 @@ mod tests {
     fn epsilon_union() {
         let regex = build_union(build_stub(), build_stub());
 
-        let expected = OR(Box::new(EMPTY), Box::new(EMPTY));
+        let expected = build_or_expression(EMPTY, EMPTY);
         let actual = e(regex, CURR_TIME!());
 
         assert_eq!(expected, actual);
@@ -135,7 +168,7 @@ mod tests {
     fn epsilon_concat() {
         let regex = build_concat(build_stub(), build_stub());
 
-        let expected = AND(Box::new(EMPTY), Box::new(EMPTY));
+        let expected = build_and_expression(EMPTY, EMPTY);
         let actual = e(regex, CURR_TIME!());
 
         assert_eq!(expected, actual);
@@ -155,9 +188,9 @@ mod tests {
     fn delta_stub() {
         let regex = build_stub();
 
-        let expected = Assignment(CURR_TIME!(),
-                Box::new(build_temporal(regex.clone(), START_TIME!(), END_TIME!())));
-        let actual = d(regex, TEST_KAPPA!(), CURR_TIME!());
+        let expected = build_assignment(CURR_TIME!(),
+                   build_temporal(regex.clone(), START_TIME!(), END_TIME!()));
+        let actual = d(regex, CURR_TIME!(), TEST_KAPPA!());
 
         assert_eq!(expected, actual);
     }
@@ -167,7 +200,7 @@ mod tests {
         let regex = build_eval(build_true());
 
         let expected = EMPTY;
-        let actual = d(regex, TEST_KAPPA!(), CURR_TIME!());
+        let actual = d(regex, CURR_TIME!(), TEST_KAPPA!());
 
         assert_eq!(expected, actual);
     }
@@ -176,11 +209,15 @@ mod tests {
     fn delta_union() {
         let regex = build_union(build_stub(), build_stub());
 
-        let expected = OR(Box::new(Assignment(CURR_TIME!(),
-            Box::new(build_temporal(build_stub(), START_TIME!(), END_TIME!())))),
-                                Box::new(Assignment(CURR_TIME!(),
-            Box::new(build_temporal(build_stub(), START_TIME!(), END_TIME!())))));
-        let actual = d(regex, TEST_KAPPA!(), CURR_TIME!());
+        let expected =
+            build_or_expression(
+                build_assignment(CURR_TIME!(), build_temporal(build_stub(),
+                                                              START_TIME!(),
+                                                              END_TIME!())),
+                build_assignment(CURR_TIME!(), build_temporal(build_stub(),
+                                                              START_TIME!(),
+                                                              END_TIME!())));
+        let actual = d(regex, CURR_TIME!(), TEST_KAPPA!());
 
         assert_eq!(expected, actual);
     }
@@ -189,8 +226,8 @@ mod tests {
     fn delta_union_fact() {
         let regex = build_union(build_eval(TEST_FORMULA!()), build_eval(TEST_FORMULA!()));
 
-        let expected = OR(Box::new(EMPTY), Box::new(EMPTY));
-        let actual = d(regex, TEST_KAPPA!(), CURR_TIME!());
+        let expected = build_or_expression(EMPTY, EMPTY);
+        let actual = d(regex, CURR_TIME!(), TEST_KAPPA!());
 
         assert_eq!(expected, actual);
     }
@@ -200,15 +237,14 @@ mod tests {
         let regex = build_concat(build_stub(), build_eval(TEST_FORMULA!()));
 
         let expected =
-            OR(Box::new(EMPTY),
-               Box::new(AND(
-                    Box::new(Assignment(CURR_TIME!(),
-                                        Box::new(TEST_FORMULA!()))),
-                    Box::new(Assignment(CURR_TIME!(),
-                                        Box::new(build_temporal(build_stub(),
-                                                                START_TIME!(),
-                                                                END_TIME!())))))));
-        let actual = d(regex, TEST_KAPPA!(), CURR_TIME!());
+            build_or_expression(EMPTY, build_and_expression(
+                    build_assignment(CURR_TIME!(),
+                                     TEST_FORMULA!()),
+                    build_assignment(CURR_TIME!(),
+                                     build_temporal(build_stub(),
+                                                    START_TIME!(),
+                                                    END_TIME!()))));
+        let actual = d(regex, CURR_TIME!(), TEST_KAPPA!());
 
         assert_eq!(expected, actual);
     }
@@ -217,12 +253,12 @@ mod tests {
     fn delta_multi() {
         let regex = build_multi(build_stub());
 
-        let expected = Assignment(CURR_TIME!(),
-                Box::new(build_temporal(build_concat(build_multi(build_stub()),
-                                                     build_eval(build_true())),
-                                        START_TIME!(),
-                                        END_TIME!())));
-        let actual = d(regex, TEST_KAPPA!(), CURR_TIME!());
+        let expected = build_assignment(CURR_TIME!(),
+                build_temporal(build_concat(build_multi(build_stub()),
+                                            build_eval(build_true())),
+                               START_TIME!(),
+                               END_TIME!()));
+        let actual = d(regex, CURR_TIME!(), TEST_KAPPA!());
 
         assert_eq!(expected, actual);
     }

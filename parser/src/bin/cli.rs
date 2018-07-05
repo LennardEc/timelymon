@@ -57,7 +57,7 @@ fn main() {
                 }
 
                 if eval_plan {
-                    let plan = calculate_evaluation_plan(f, TimeUnit::new(2, 3), TimeUnit::new(4, 5));
+                    let plan = calculate_evaluation_plan(f, TimeUnit::new(2, 3), TimeUnit::new(2, 1));
                     println!("\nEvaluation plan:\n{:?}", plan);
                 }
             },

@@ -1,11 +1,11 @@
 cli:
-    RUSTFLAGS=-Awarnings cargo run --bin cli --features="simplify_formulas"
+    RUSTFLAGS=-Awarnings cargo run --bin cli --features="simplify_formulas, optimise_evaluation"
 
 cli-v:
     RUSTFLAGS=-Awarnings cargo run --bin cli
 
 run:
-    RUSTFLAGS=-Awarnings cargo run --bin main --features="simplify_formulas"
+    RUSTFLAGS=-Awarnings cargo run --bin main --features="simplify_formulas, optimise_evaluation"
 
 run-v:
     RUSTFLAGS=-Awarnings cargo run --bin main
