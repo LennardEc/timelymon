@@ -3,7 +3,10 @@
 \usepackage{tabularx}
 \usepackage[utf8]{inputenc}
 \usepackage[english]{babel}
- 
+\usepackage[flushleft]{threeparttable}
+\usepackage[misc,clock,geometry]{ifsym}
+\usepackage{wasysym}
+
 \usepackage[backend=biber]{biblatex}
 \addbibresource{../proposal/references.bib}
 \input{../defs}
@@ -225,6 +228,160 @@ Complex Event Processing, Zhang H., 2014}
 %   \end{center}
 % \end{table}
   \subsection{Policy monitoring}
+
+\section{Implementation}
+
+\subsection{Types}
+
+\subsection{Parser}
+\subsubsection{What it is}
+The security policies that the monitor will evaluate are expressed in the MFODL
+formal logic. The syntax that is used in the monitor is shown in table
+~\ref{tab:minimal_language}. These operators make up the minimal MFODL language,
+which is what is introduced in the paper.\\
+\begin{table}[h!]
+  \centering
+  \begin{threeparttable}
+  \begin{tabular}{l|l|c c} 
+          Type & Operator name & MFODL syntax     & Monitor syntax          \\
+          \hline
+          & Fact         & $p(1, 2, 3)$  & \verb=p(1,2,3)=\\
+          Boolean & Negation & $\neg A$ & $\sim$\verb=A= \\
+          operator& Conjunction & $A \wedge B$ & \verb=A&&B=    \\
+          & There exists & $ \exists x.A$ & \verb=Ex.A=               \\
+          & Temporal     & $\langle r|_{\it{[0, 1]}}$  & \verb=<r|[0,1]= \\
+          \hline
+          &Wildcard&$\wild$&\verb=@=\\
+          Regular&Evaluation&$r?$&\verb=r?=\\
+          expression&Union&$r+r$&\verb=r+r=\\
+          &Concatenation&$r \cdot r$&\verb=r.r=\\
+          &Kleene star&$r^*$&\verb=r*=\\
+  \end{tabular}
+    \begin{tablenotes}
+      \item[*] \footnotesize{A,B - boolean formulas, r - regular expression}
+    \end{tablenotes}
+  \end{threeparttable}
+  \caption{Minimal language syntax}
+  \label{tab:minimal_language}
+\end{table}
+Essentially the monitor will take a file containing a list of security policies
+which are written using this syntax. To make sense of these strings, we
+implemneted a parser that transforms a string containing an MFODL formula to an
+internal representation using the types described in the first section. \\
+To build this parser, we used a rust library called Nom. It is making an
+extensive use of macros in order to generate parsing functions and provides an
+easy way to combine macros in order to build big parsers.
+
+Using nom, we build a parser that recognises the minimal language described
+above. In addition, we decided to add more operators that are internally
+represented using the minimal language. This adds more flexibility for the user
+(the policy writer) and will make the readability of the policy rules better.
+The list of additional operators is shown in table
+~\ref{tab:additional_operators}. \\
+TODO - finish this table
+\begin{table}[h!]
+  \centering
+  \begin{threeparttable}
+    \begin{tabular}{l c c l } 
+            Operator name & Modal logic syntax & Monitor syntax & Equivalent to\\
+            \hline
+            Disjunction    & $A \lor B $ & \verb=A||B= & \verb=~(~A && ~B)=\\
+            Implication    & $A \rightarrow B$ & \verb=A->B= \\
+            If and only if & $A \leftrightarrow B $ & \verb=A<->B= \\
+            For all        & $ \forall x.B$ & \verb=Ax.B= \\
+            Necessarily    & & \verb=A<!>r= \\
+            Possibly       & & \verb=A<?>r= \\
+            Since          & & \verb=A<S>B= \\
+            Trigger        & &\verb=A<T>B= \\
+            Once           & & \verb=<1>A= \\
+            Always         & $ $  & \verb=<8>A= \\
+            Previously     & $ $ & \verb=<prev>A= \\
+  
+    \end{tabular}
+    \begin{tablenotes}
+    \item[*] \footnotesize{A, B - boolean formulas, r - regular expression}
+    \end{tablenotes}
+  \end{threeparttable}
+  \caption{Additional operators}
+  \label{tab:additional_operators}
+\end{table}
+
+\subsubsection{Formal parser grammar}
+
+The parser is built following the non-left recursive descent approach. The
+grammar that the parser uses is as follows:
+\begin{verbatim}
+formula     := iff
+iff         := implication '<->' implication
+implication := conj {'->' conj}
+conj        := disj {'&&' conj}
+disj        := possibly {'||' disj}
+possibly    := necessarily {<?> regex}
+necessarily := since {<?> regex}
+since       := trigger {'\<S>' trigger}
+trigger     := formula_l1 {'\<T>' formula_l1}
+formula_l1  := '~' formula_l1 | 
+               'E' var '.' formula_l1 | 
+               'A' var '.' formula_l1 | 
+               formula_l2
+formula_l2  := temporal | 
+               p(arg+) | 
+               '(' formula ')' | 
+               prev | 
+               once | 
+               always
+prev        := '<prev> formula_l2'
+once        := '<1> formula_l2'
+always      := '<8> formula_l2'
+temporal    := '<' regex '|[' start_time ',' end_time ']'
+
+regex    := regex_l1 {'+' regex}
+regex_l1 := regex_l2 {'.' regex_l1}
+regex_l2 := regex_l3 '*' | regex_l3
+regex_l3 := eval | '(' regex ')' | '@' | formula
+eval     := formula '?'
+\end{verbatim}
+
+Each line above represents a mini-parser in the code. The \verb|formula| is the
+top-most parser which is public and is used by other components of the monitor 
+to parse whole policies. There are parsers for formulas and parsers for
+regular expressions. All these are carefully intertwined to make the parser work
+as expected.\\
+
+An important thing to notice here is that because we are using the non-left
+recursive descent approach, all binary operators are right-assiciative. That is,
+$A\wedge B\wedge C$ will be parsed as $A\wedge(B\wedge C)$.
+
+\subsubsection{Simplifications}
+
+Here we have implemented several simplifications using equivalences. The meaning
+of the formula is kept intact, but the simplification saves some computations
+later on in the flow. Additionally, this makes the formula more readable. \\
+
+\begin{table}
+        \centering
+        \begin{tabular}{l|c}
+                Original & Simplified \\
+                \hline
+            $\sim\sim A$ & $A$ \\
+            $\langle \TT?|_{\it{I}}$ & $\TT$\\
+            $\langle \FF?|_{\it{I}}$ & $\FF$\\
+            $r^*\cdot r$ & $r^*$\\
+            $r \cdot \TT?$ & $r$ \\
+
+        \end{tabular}
+        \caption{Formula simplifications}
+\end{table}
+
+The simplifications are hidden behind a feature flag - 'simplify\_formulas'.
+Without adding this feature flag in the running commands, the formulas will be 
+evaluated directly according to the rules specified in the paper.
+
+\subsection{Dependency graph}
+
+\subsection{Evaluation plan generation}
+
+\subsection{Dataflow}
 
 \section{Be aware (to be deleted)}
 \begin{enumerate}
