@@ -8,7 +8,7 @@ use std::io::Write;
 use std::collections::HashSet;
 use parser::*;
 use parser::dependency_graph::DependencyGraph;
-use parser::calculate_evaluation_plan;
+use parser::calc_eval_plan;
 use parser::TimeUnit;
 
 /// This is intended to run an interactive prompt for the MFODL parser. 
@@ -57,7 +57,7 @@ fn main() {
                 }
 
                 if eval_plan {
-                    let plan = calculate_evaluation_plan(f, TimeUnit::new(1, 2), TimeUnit::new(0, 2));
+                    let plan = calc_eval_plan(f, TimeUnit::new(1, 2), TimeUnit::new(0, 2));
                     println!("\nEvaluation plan:\n{:?}", plan.to_string());
                 }
             },

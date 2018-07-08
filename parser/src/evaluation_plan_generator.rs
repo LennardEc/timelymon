@@ -29,25 +29,19 @@ impl fmt::Display for Expr {
             FULL => s.push_str(&"FULL"),
             EMPTY => s.push_str(&"EMPTY"),
             Assignment(time_unit, formula) => {
-                s.push_str(&"A(");
-                s.push_str(&time_unit.to_string());
-                s.push_str(&", ");
-                s.push_str(&formula.to_string());
-                s.push(')');
+                s.push_str(&format!("A({}, {})",
+                                    time_unit.to_string(),
+                                    formula.to_string()));
             },
             OR(lhs, rhs) => {
-                s.push_str(&"Union(");
-                s.push_str(&lhs.to_string());
-                s.push_str(&", ");
-                s.push_str(&rhs.to_string());
-                s.push(')');
+                s.push_str(&format!("Union({}, {})",
+                                    lhs.to_string(),
+                                    rhs.to_string()));
             },
             AND(lhs, rhs) => {
-                s.push_str(&"Inner Join(");
-                s.push_str(&lhs.to_string());
-                s.push_str(&", ");
-                s.push_str(&rhs.to_string());
-                s.push(')');
+                s.push_str(&format!("Inner Join({}, {})",
+                                    lhs.to_string(),
+                                    rhs.to_string()));
             },
             NEG_PROJ(var, expr) => {
                 s.push_str(&format!("Cut column {} from {}", var, expr.to_string()));
@@ -63,28 +57,28 @@ impl fmt::Display for Expr {
     }
 }
 
-pub fn calculate_evaluation_plan(f: Formula,
+pub fn calc_eval_plan(f: Formula,
                                  time: TimeUnit,
                                  prev_time: TimeUnit) -> Expr {
     match f.clone() {
         Fact(_, _) => build_assignment(time, f),
         Not(subf) => Error(format!("Error while generating an evaluation plan for {}. It is not allowed to have a negation formula which is not in the form of A&&~B.", f.to_string())),
         Conj(lhs, rhs) => {
-            let lhs_expr = calculate_evaluation_plan(*lhs, time, prev_time);
+            let lhs_expr = calc_eval_plan(*lhs, time, prev_time);
             match *rhs {
                 Not(subf) => {
-                    let rhs_expr = calculate_evaluation_plan(*subf, time, prev_time);
+                    let rhs_expr = calc_eval_plan(*subf, time, prev_time);
                     build_antijoin(lhs_expr, rhs_expr)
 
                 },
                 _ => {
-                    let rhs_expr = calculate_evaluation_plan(*rhs, time, prev_time);
+                    let rhs_expr = calc_eval_plan(*rhs, time, prev_time);
                     build_and_expression(lhs_expr, rhs_expr)
                 }
             }
         },
         Exists(var, subf) => {
-            let subf_expr = calculate_evaluation_plan(*subf, time, prev_time);
+            let subf_expr = calc_eval_plan(*subf, time, prev_time);
             build_neg_projection(var, subf_expr)
         },
         Temporal(r, interval) => {
@@ -361,7 +355,7 @@ mod tests {
                         build_assignment(CURR_TIME!(), fact),
                         build_assignment(TimeUnit::new(0, 2), tmp));
 
-        let actual = calculate_evaluation_plan(f, CURR_TIME!(), TimeUnit::new(0, 2));
+        let actual = calc_eval_plan(f, CURR_TIME!(), TimeUnit::new(0, 2));
 
         assert_eq!(expected, actual);
     }
@@ -375,7 +369,7 @@ mod tests {
                         build_assignment(CURR_TIME!(), TEST_FORMULA!()),
                         build_assignment(CURR_TIME!(), TEST_FORMULA!()));
 
-        let actual = calculate_evaluation_plan(f, CURR_TIME!(), TimeUnit::new(0, 2));
+        let actual = calc_eval_plan(f, CURR_TIME!(), TimeUnit::new(0, 2));
 
         assert_eq!(expected, actual);
     }
@@ -388,7 +382,7 @@ mod tests {
             build_antijoin(build_assignment(CURR_TIME!(), TEST_FORMULA!()),
                            build_assignment(CURR_TIME!(), TEST_FORMULA!()));
 
-        let actual = calculate_evaluation_plan(f, CURR_TIME!(), TimeUnit::new(0, 2));
+        let actual = calc_eval_plan(f, CURR_TIME!(), TimeUnit::new(0, 2));
 
         assert_eq!(expected, actual);
     }
@@ -401,7 +395,7 @@ mod tests {
             build_neg_projection("x".into(),
                            build_assignment(CURR_TIME!(), TEST_FORMULA!()));
 
-        let actual = calculate_evaluation_plan(f, CURR_TIME!(), TimeUnit::new(0, 2));
+        let actual = calc_eval_plan(f, CURR_TIME!(), TimeUnit::new(0, 2));
 
         assert_eq!(expected, actual);
     }

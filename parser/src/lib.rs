@@ -16,7 +16,7 @@ mod evaluation_plan_generator;
 
 pub use subformula_extractor::build_dependency_graph;
 pub use parser::parse_formula;
-pub use evaluation_plan_generator::calculate_evaluation_plan;
+pub use evaluation_plan_generator::calc_eval_plan;
 pub use timeunit::TimeUnit;
 use timely::dataflow::operators::Capture;
 use timely::dataflow::operators::ToStream;
