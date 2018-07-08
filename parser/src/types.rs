@@ -4,6 +4,8 @@ use std::fmt;
 
 use timeunit::*;
 use constants::{CONJ_NEG_ERROR, TYPES_PRINT_ERROR};
+use types::Formula::*;
+use types::Regex::*;
 
 #[derive(Hash, Eq, Clone, Debug, PartialEq)]
 pub enum Formula {
@@ -31,10 +33,10 @@ impl fmt::Display for Formula {
         let mut str = String::new();
     
         match self.clone() {
-            Formula::Not(f) => {
+            Not(f) => {
                 str.push('~');
                 match *f { 
-                    Formula::Conj(_, _) => {
+                    Conj(_, _) => {
                         str.push_str(&bracket_string((*f).to_string()));
                     },
                     _ => {
@@ -42,7 +44,7 @@ impl fmt::Display for Formula {
                     }
                 }
             },
-            Formula::Fact(a, b) => { 
+            Fact(a, b) => { 
                 str.push_str(&a);
                 
                 let mut tmp = String::new();
@@ -54,9 +56,9 @@ impl fmt::Display for Formula {
                 
                 str.push_str(&bracket_string(tmp));
             },
-            Formula::Conj(f1, f2) => {
+            Conj(f1, f2) => {
                 match *f1 {
-                    Formula::Conj(_, _) => {
+                    Conj(_, _) => {
                         str.push_str(&bracket_string((*f1).to_string()));
                     },
                     _ => {
@@ -66,12 +68,12 @@ impl fmt::Display for Formula {
                 str.push_str(&"&&");
                 str.push_str(&(*f2).to_string()); 
             },
-            Formula::Exists(v, f) => {
+            Exists(v, f) => {
                 str.push('E');
                 str.push_str(&v);
                 str.push('.');
                 match *f {
-                    Formula::Conj(_, _) => {
+                    Conj(_, _) => {
                         str.push_str(&bracket_string((*f).to_string()));
                     },
                     _ => { 
@@ -79,7 +81,7 @@ impl fmt::Display for Formula {
                     }
                 }
             },
-            Formula::Temporal(f, time_interval) => {
+            Temporal(f, time_interval) => {
                 str.push('<');
                 str.push_str(&(*f).to_string());
                 str.push_str(&"|[");
@@ -88,13 +90,13 @@ impl fmt::Display for Formula {
                 str.push_str(&time_interval.end.to_string());
                 str.push(']');
             },
-            Formula::True => {
+            True => {
                 str.push_str("true");
             },
-            Formula::False => {
+            False => {
                 str.push_str("false");
             },
-            Formula::FormulaError(message) => println!("{}", message)
+            FormulaError(message) => println!("{}", message)
         }
         
         write!(f, "{}", str)
@@ -107,14 +109,14 @@ impl fmt::Display for Regex {
         let r = (*self).clone();
  
         match r {
-            Regex::Stub => str.push('@'),
-            Regex::Eval(f) => {
+            Stub => str.push('@'),
+            Eval(f) => {
                 str.push_str(&(*f).to_string());
                 str.push('?');
             },
-            Regex::Multi(r) => {
+            Multi(r) => {
                 match *r {
-                    Regex::Stub | Regex::Eval(_) => {
+                    Stub | Eval(_) => {
                         str.push_str(&(*r).to_string());
                     },
                     _ => {
@@ -123,9 +125,9 @@ impl fmt::Display for Regex {
                 }
                 str.push('*');
             },
-            Regex::Union(r1, r2) => {
+            Union(r1, r2) => {
                 match *r1 {
-                    Regex::Union(_, _) => {
+                    Union(_, _) => {
                         str.push_str(&bracket_string((*r1).to_string()));
                     },
                     _ => {str.push_str(&(*r1).to_string());}
@@ -133,16 +135,16 @@ impl fmt::Display for Regex {
                 str.push('+');
                 str.push_str(&(*r2).to_string());
             },
-            Regex::Concat(r1, r2) => {
+            Concat(r1, r2) => {
                 match *r1 {
-                    Regex::Union(_, _) | Regex::Concat(_, _) => {
+                    Union(_, _) | Concat(_, _) => {
                         str.push_str(&bracket_string((*r1).to_string()));
                     },
                     _ => {str.push_str(&(*r1).to_string());}
                 };
                 str.push('.');
                 match *r2 {
-                    Regex::Union(_, _) | Regex::Concat(_, _) => {
+                    Union(_, _) | Concat(_, _) => {
                         str.push_str(&bracket_string((*r2).to_string()));
                     },
                     _ => {
@@ -175,11 +177,11 @@ pub fn calculate_hash<T: Hash>(t: &T) -> u64 {
 // ====================== FORMULA BUILDERS ========================
 
 pub fn build_true() -> Formula {
-    Formula::True
+    True
 }
 
 pub fn build_false() -> Formula {
-    Formula::False
+    False
 }
 
 pub fn build_fact(name: &str, vs: Vec<&str>) -> Formula {
@@ -187,7 +189,7 @@ pub fn build_fact(name: &str, vs: Vec<&str>) -> Formula {
     for v in vs {
         vec.push(v.into());
     }
-    Formula::Fact(name.into(), vec)
+    Fact(name.into(), vec)
 }
 
 pub fn build_fact_int(name: &str, vs: Vec<i32>) -> Formula {
@@ -195,30 +197,31 @@ pub fn build_fact_int(name: &str, vs: Vec<i32>) -> Formula {
     for v in vs {
         vec.push(v.to_string());
     }
-    Formula::Fact(name.into(), vec)
+    Fact(name.into(), vec)
 }
 
 pub fn build_not(f: Formula) -> Formula {
     if cfg!(feature = "simplify_formulas") {
         match f.clone() {
-            Formula::Not(subf) => {return *subf;},
+            Not(subf) => {return *subf;},
             _ => ()
         }
     }
 
-    Formula::Not(Box::new(f))
+    Not(Box::new(f))
 }
 
 pub fn build_conj(lhs: Formula, rhs: Formula) -> Formula {
-    match lhs {
-        Formula::Not(_) => Formula::FormulaError(
+    match (lhs.clone(), rhs.clone()) {
+        (Not(_), Not(_)) => FormulaError(
             format!("{}: {}", CONJ_NEG_ERROR, lhs.to_string())),
-        _ => Formula::Conj(Box::new(lhs), Box::new(rhs))
+        (Not(_), _) => build_conj(rhs, lhs),
+        _ => Conj(Box::new(lhs), Box::new(rhs))
     }
 }
 
 pub fn build_disj(lhs: Formula, rhs: Formula) -> Formula {
-    return build_not(build_conj(build_not(lhs), build_not(rhs)))
+    build_not(build_conj(build_not(lhs), build_not(rhs)))
 }
 
 pub fn build_implication(lhs: Formula, rhs: Formula) -> Formula {
@@ -230,7 +233,7 @@ pub fn build_iff(lhs: Formula, rhs: Formula) -> Formula {
 }
 
 pub fn build_exists(var: &str, expr: Formula) -> Formula {
-    Formula::Exists(var.into(), Box::new(expr))
+    Exists(var.into(), Box::new(expr))
 }
 
 pub fn build_forall(var: &str, f: Formula) -> Formula {
@@ -240,8 +243,8 @@ pub fn build_forall(var: &str, f: Formula) -> Formula {
 pub fn build_temporal(r: Regex, start_time: TS, end_time: TS) -> Formula {
     if cfg!(feature = "simplify_formulas") {
         match r.clone() {
-            Regex::Eval(f) => {
-                if *f == Formula::True || *f == Formula::False {
+            Eval(f) => {
+                if *f == True || *f == False {
                     return *f;
                 };
             },
@@ -249,7 +252,7 @@ pub fn build_temporal(r: Regex, start_time: TS, end_time: TS) -> Formula {
         }
     }
 
-    Formula::Temporal(Box::new(r), TimeInterval::new(start_time, end_time))
+    Temporal(Box::new(r), TimeInterval::new(start_time, end_time))
 }
 
 pub fn build_possibly(f: Formula, r: Regex, start: TS, end: TS) -> Formula {
@@ -287,25 +290,25 @@ pub fn build_regex_shortcut(f: Formula) -> Regex {
 // ======================== REGEX BUILDERS ==========================
 
 pub fn build_stub() -> Regex {
-    Regex::Stub
+    Stub
 }
 
 pub fn build_eval(f: Formula) -> Regex {
-    Regex::Eval(Box::new(f))
+    Eval(Box::new(f))
 } 
 
 pub fn build_multi(r: Regex) -> Regex {
-    Regex::Multi(Box::new(r))
+    Multi(Box::new(r))
 }
 
 pub fn build_union(lhs: Regex, rhs: Regex) -> Regex {
-    Regex::Union(Box::new(lhs), Box::new(rhs))
+    Union(Box::new(lhs), Box::new(rhs))
 }
 
 pub fn build_concat(lhs: Regex, rhs: Regex) -> Regex {
     if cfg!(feature = "simplify_formulas") {
         match lhs.clone() {
-            Regex::Multi(boxed_r) => {
+            Multi(boxed_r) => {
                 if *boxed_r == rhs {
                     return lhs;
                 }
@@ -314,8 +317,8 @@ pub fn build_concat(lhs: Regex, rhs: Regex) -> Regex {
         };
 
         match rhs.clone() {
-            Regex::Eval(f) => {
-                if *f == Formula::True {
+            Eval(f) => {
+                if *f == True {
                     return lhs;
                 }
             }
@@ -323,5 +326,5 @@ pub fn build_concat(lhs: Regex, rhs: Regex) -> Regex {
         }
 
     }
-    Regex::Concat(Box::new(lhs), Box::new(rhs))
+    Concat(Box::new(lhs), Box::new(rhs))
 }
