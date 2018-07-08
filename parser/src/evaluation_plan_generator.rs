@@ -14,13 +14,17 @@ pub enum Expr {
     Assignment(TimeUnit, Box<Formula>),
     AND(Box<Expr>, Box<Expr>),
     OR(Box<Expr>, Box<Expr>),
+    // This is a table with all columns from the subexpression, but the column
+    // specified by the string is omitted.
+    NEG_PROJ(String, Box<Expr>),
+    ANTIJOIN(Box<Expr>, Box<Expr>),
     Error(String)
 }
 
 impl fmt::Display for Expr {
     fn fmt(&self, f: &mut fmt::Formatter) -> fmt::Result {
         let mut s = String::new();
-    
+
         match self.clone() {
             FULL => s.push_str(&"FULL"),
             EMPTY => s.push_str(&"EMPTY"),
@@ -45,6 +49,14 @@ impl fmt::Display for Expr {
                 s.push_str(&rhs.to_string());
                 s.push(')');
             },
+            NEG_PROJ(var, expr) => {
+                s.push_str(&format!("Cut column {} from {}", var, expr.to_string()));
+            },
+            ANTIJOIN(lhs, rhs) => {
+                s.push_str(&format!("Antijoin({}, {})",
+                                    lhs.to_string(),
+                                    rhs.to_string()));
+            },
             Error(message) => s.push_str(&message)
         }
         write!(f, "{}", s)
@@ -54,7 +66,27 @@ impl fmt::Display for Expr {
 pub fn calculate_evaluation_plan(f: Formula,
                                  time: TimeUnit,
                                  prev_time: TimeUnit) -> Expr {
-    match f {
+    match f.clone() {
+        Fact(_, _) => build_assignment(time, f),
+        Not(subf) => Error(format!("Error while generating an evaluation plan for {}. It is not allowed to have a negation formula which is not in the form of A&&~B.", f.to_string())),
+        Conj(lhs, rhs) => {
+            let lhs_expr = calculate_evaluation_plan(*lhs, time, prev_time);
+            match *rhs {
+                Not(subf) => {
+                    let rhs_expr = calculate_evaluation_plan(*subf, time, prev_time);
+                    build_antijoin(lhs_expr, rhs_expr)
+
+                },
+                _ => {
+                    let rhs_expr = calculate_evaluation_plan(*rhs, time, prev_time);
+                    build_and_expression(lhs_expr, rhs_expr)
+                }
+            }
+        },
+        Exists(var, subf) => {
+            let subf_expr = calculate_evaluation_plan(*subf, time, prev_time);
+            build_neg_projection(var, subf_expr)
+        },
         Temporal(r, interval) => {
             let lhs = if interval.start == TS::new(0) {
                 e((*r).clone(), time)
@@ -77,6 +109,7 @@ pub fn calculate_evaluation_plan(f: Formula,
 
             build_or_expression(lhs, rhs)
         },
+
         _ => Error(format!("The formula passed for evaluation plan calculation should be a temporal operator, but was: {:?}", f))
     }
 }
@@ -127,7 +160,7 @@ fn d(r: Regex, time: TimeUnit, kappa: &Fn(Regex) -> Expr) -> Expr {
 fn build_or_expression(lhs: Expr, rhs: Expr) -> Expr {
     if cfg!(feature = "optimise_evaluation") {
         match (lhs, rhs) {
-            (FULL, _) | (_, FULL)=> FULL,
+            (FULL, expr) | (expr, FULL)=> expr,
             (expr, EMPTY) | (EMPTY, expr) => expr,
             (lhs, rhs)  => OR(Box::new(lhs), Box::new(rhs))
         }
@@ -146,6 +179,14 @@ fn build_and_expression(lhs: Expr, rhs: Expr) -> Expr {
     } else {
         AND(Box::new(lhs), Box::new(rhs))
     }
+}
+
+fn build_neg_projection(var: String, expr: Expr) -> Expr {
+    NEG_PROJ(var, Box::new(expr))
+}
+
+fn build_antijoin(lhs: Expr, rhs:Expr) -> Expr {
+    ANTIJOIN(Box::new(lhs), Box::new(rhs))
 }
 
 fn build_assignment(i: TimeUnit, f: Formula) -> Expr {
@@ -168,7 +209,7 @@ mod tests {
     macro_rules! TEST_FORMULA {
         () => {Fact("p".into(), vec!["foo".into()])}
     }
-  
+
     #[test]
     fn epsilon_stub() {
         let regex = build_stub();
@@ -178,7 +219,7 @@ mod tests {
 
         assert_eq!(expected, actual);
     }
-  
+
     #[test]
     fn epsilon_eval() {
         let regex = build_eval(TEST_FORMULA!());
@@ -298,6 +339,7 @@ mod tests {
         assert_eq!(expected, actual);
     }
 
+    #[test]
     #[cfg_attr(test, feature = "optimise_evaluation")]
     fn complex() {
         // This is the example from the mfodl paper:
@@ -311,13 +353,53 @@ mod tests {
             TS::infinity());
 
         let tmp = build_temporal(build_concat(build_eval(fact.clone()),
-                                              build_multi(build_stub())), 
-                                 TS::new(0), 
+                                              build_multi(build_stub())),
+                                 TS::new(0),
                                  TS::infinity());
-        let expected = 
+        let expected =
             build_or_expression(
-                        build_assignment(CURR_TIME!(), fact), 
+                        build_assignment(CURR_TIME!(), fact),
                         build_assignment(TimeUnit::new(0, 2), tmp));
+
+        let actual = calculate_evaluation_plan(f, CURR_TIME!(), TimeUnit::new(0, 2));
+
+        assert_eq!(expected, actual);
+    }
+
+    #[test]
+    fn conj_plan() {
+        let f = build_conj(TEST_FORMULA!(), TEST_FORMULA!());
+
+        let expected =
+            build_and_expression(
+                        build_assignment(CURR_TIME!(), TEST_FORMULA!()),
+                        build_assignment(CURR_TIME!(), TEST_FORMULA!()));
+
+        let actual = calculate_evaluation_plan(f, CURR_TIME!(), TimeUnit::new(0, 2));
+
+        assert_eq!(expected, actual);
+    }
+
+    #[test]
+    fn antijoin_plan() {
+        let f = build_conj(TEST_FORMULA!(), build_not(TEST_FORMULA!()));
+
+        let expected =
+            build_antijoin(build_assignment(CURR_TIME!(), TEST_FORMULA!()),
+                           build_assignment(CURR_TIME!(), TEST_FORMULA!()));
+
+        let actual = calculate_evaluation_plan(f, CURR_TIME!(), TimeUnit::new(0, 2));
+
+        assert_eq!(expected, actual);
+    }
+
+    #[test]
+    fn build_neg_proj_plan() {
+        let f = build_exists("x".into(), TEST_FORMULA!());
+
+        let expected =
+            build_neg_projection("x".into(),
+                           build_assignment(CURR_TIME!(), TEST_FORMULA!()));
 
         let actual = calculate_evaluation_plan(f, CURR_TIME!(), TimeUnit::new(0, 2));
 
