@@ -8,8 +8,9 @@ use std::io::Write;
 use std::collections::HashSet;
 use parser::*;
 use parser::dependency_graph::DependencyGraph;
-use parser::calc_eval_plan;
 use parser::TimeUnit;
+use parser::TS;
+use parser::EvaluationPlanHolder;
 
 /// This is intended to run an interactive prompt for the MFODL parser. 
 /// Writing 'q' exits the prompt.
@@ -57,8 +58,11 @@ fn main() {
                 }
 
                 if eval_plan {
-                    let plan = calc_eval_plan(f, TimeUnit::new(1, 2), TimeUnit::new(0, 2));
-                    println!("\nEvaluation plan:\n{:?}", plan.to_string());
+                    let mut fs = HashSet::new();
+                    fs.insert(f.clone());
+                    let holder = EvaluationPlanHolder::init(fs);
+                    let plan = holder.get_temporal_eval_plan(f, TS::new(1), TimeUnit::new(5, 6));
+                    println!("\nEvaluation plan: \n {:?}", plan.to_string());
                 }
             },
             std::result::Result::Err(_) => {println!("Something went wrong. Retrying...");}

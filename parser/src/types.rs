@@ -3,7 +3,7 @@ use std::hash::{Hash, Hasher};
 use std::fmt;
 
 use timeunit::*;
-use constants::{CONJ_NEG_ERROR, TYPES_PRINT_ERROR};
+use constants::CONJ_NEG_ERROR;
 use types::Formula::*;
 use types::Regex::*;
 
@@ -25,7 +25,8 @@ pub enum Regex {
     Eval(Box<Formula>),
     Union(Box<Regex>, Box<Regex>),
     Concat(Box<Regex>, Box<Regex>),
-    Multi(Box<Regex>)
+    Multi(Box<Regex>),
+    RegexError(String)
 }
 
 impl fmt::Display for Formula {
@@ -151,6 +152,9 @@ impl fmt::Display for Regex {
                         str.push_str(&(*r2).to_string());
                     }
                 }
+            },
+            RegexError(message) => {
+                str.push_str(&format!("Regex error: {:?}", message));
             }
         }
         

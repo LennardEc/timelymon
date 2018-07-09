@@ -121,7 +121,8 @@ pub fn delta(r: &Regex) -> (HashSet<Formula>, HashSet<Regex>) {
            sub_regexes = subrs.into_iter()
                .map(|subr| build_concat(build_multi((*r).clone()), subr))
                .collect();
-       }
+       },
+       _ => ()
     }
 
     (sub_formulas, sub_regexes)

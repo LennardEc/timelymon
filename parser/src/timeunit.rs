@@ -4,6 +4,7 @@ use std::ops::Sub;
 use std::ops::SubAssign;
 use std::fmt;
 use timeunit::TS::*;
+use timeunit::TP::*;
 
 #[derive(Debug, Copy, Clone, PartialEq, Eq, Hash, PartialOrd)]
 pub struct TimeInterval {
@@ -14,6 +15,10 @@ pub struct TimeInterval {
 impl TimeInterval {
     pub fn new(start: TS, end: TS) -> TimeInterval {
         TimeInterval {start, end}
+    }
+
+    pub fn is_at_bottom(i: &TimeInterval) -> bool {
+        i.start == TS::new(0) && (i.end == TS::new(0) || i.end == TS::infinity())
     }
 }
 
@@ -42,6 +47,21 @@ impl Sub<i32> for TimeInterval {
 impl SubAssign<i32> for TimeInterval {
     fn sub_assign(&mut self, other: i32) {
         *self = self.sub(other)
+    }
+}
+
+#[derive(Debug, Copy, Clone, PartialEq, Eq, Hash, PartialOrd)]
+pub enum TP {
+    CURR,
+    PREV
+}
+
+impl fmt::Display for TP {
+    fn fmt(&self, f: &mut fmt::Formatter) -> fmt::Result {
+        write!(f, "{}", match self {
+            CURR => String::from("current"),
+            PREV => String::from("previous")
+        })
     }
 }
 
@@ -112,7 +132,7 @@ impl Sub for TS {
         match (self, other) {
             (FINITE(0), _) => FINITE(0),
             (INFINITY, _) => INFINITY,
-            (FINITE(t), INFINITY) => FINITE(0),
+            (FINITE(_), INFINITY) => FINITE(0),
             (FINITE(lhs), FINITE(rhs)) => {
                 let mut res = lhs - rhs;
                 if res < 0 {
@@ -152,12 +172,12 @@ impl SubAssign<i32> for TS {
 #[derive(Debug, Copy, Clone, PartialEq, Eq)]
 pub struct TimeUnit {
     pub tp: i32, // timepoint
-    pub ts: i32  // timestamp
+    pub ts: TS  // timestamp
 }
 
 impl TimeUnit {
     pub fn new(tp: i32, ts: i32) -> TimeUnit {
-        TimeUnit {tp, ts}
+        TimeUnit {tp, ts: TS::new(ts)}
     }
 }
 

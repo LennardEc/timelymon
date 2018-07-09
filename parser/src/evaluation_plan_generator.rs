@@ -3,22 +3,80 @@ use types::Formula::*;
 use types::Regex::*;
 use std::clone::Clone;
 use timeunit::*;
+use timeunit::TP::*;
 use evaluation_plan_generator::Expr::*;
 use std::fmt;
+use std::collections::HashMap;
+use std::collections::HashSet;
 
 #[derive(Debug, PartialEq, Eq, Clone)]
 pub enum Expr {
     FULL,
     EMPTY,
     // This is a table in the monitor corresponding to a single subformula
-    Assignment(TimeUnit, Box<Formula>),
-    AND(Box<Expr>, Box<Expr>),
-    OR(Box<Expr>, Box<Expr>),
+    ASSIGN(TP, Box<Formula>),
+    JOIN(Box<Expr>, Box<Expr>),
+    UNION(Box<Expr>, Box<Expr>),
     // This is a table with all columns from the subexpression, but the column
     // specified by the string is omitted.
     NEG_PROJ(String, Box<Expr>),
     ANTIJOIN(Box<Expr>, Box<Expr>),
     Error(String)
+}
+
+pub struct EvaluationPlanHolder {
+    boolean_eval_plans: HashMap<Formula, Expr>,
+    temporal_eval_plans: HashMap<(Formula, TS), (Expr, Expr)>
+}
+
+impl EvaluationPlanHolder {
+    pub fn init(formulas: HashSet<Formula>) -> EvaluationPlanHolder {
+        let mut boolean_eval_plans = HashMap::new();
+        let mut temporal_eval_plans = HashMap::new();
+
+        for f in formulas {
+            match f.clone() {
+                Temporal(_, _) => 
+                    calc_temporal_plans(f, &mut temporal_eval_plans),
+                FormulaError(_message) => (),
+                _ => {
+                    boolean_eval_plans.insert(f.clone(), calc_boolean_plan(f));
+                }
+            }
+        }
+
+        EvaluationPlanHolder {boolean_eval_plans, temporal_eval_plans}
+    }
+
+    pub fn get_boolean_eval_plan(&self, f: Formula) -> Expr {
+        match f.clone() {
+            Temporal(_, _) => Error(format!(
+            "Passed temporal expression where boolean was expected: {:?}", f)),
+            FormulaError(message) => Error(format!(
+                "Error when getting boolean evaluation plan: {:?}", message)),
+            _ => self.boolean_eval_plans.get(&f).unwrap().clone()
+        }
+    }
+
+    pub fn get_temporal_eval_plan(&self, f: Formula, ts_diff: TS, curr_tp: TimeUnit)
+        -> Expr {
+        match f.clone() {
+            Temporal(_r, _interval) => {
+                let (lhs, mut rhs) = 
+                    self.temporal_eval_plans.get(&(f.clone(), ts_diff))
+                    .unwrap_or_else(|| {
+                        self.temporal_eval_plans.get(&(f, TS::infinity()))
+                            .unwrap()
+                    }).clone();
+
+                if !(curr_tp.tp > 0) {
+                    rhs = EMPTY
+                }
+                build_union(lhs, rhs)
+            },
+            _ => Error(format!("Expected temporal formula, but got {:?}", f))
+        }
+    }
 }
 
 impl fmt::Display for Expr {
@@ -28,17 +86,17 @@ impl fmt::Display for Expr {
         match self.clone() {
             FULL => s.push_str(&"FULL"),
             EMPTY => s.push_str(&"EMPTY"),
-            Assignment(time_unit, formula) => {
+            ASSIGN(timepoint, formula) => {
                 s.push_str(&format!("A({}, {})",
-                                    time_unit.to_string(),
+                                    timepoint.to_string(),
                                     formula.to_string()));
             },
-            OR(lhs, rhs) => {
+            UNION(lhs, rhs) => {
                 s.push_str(&format!("Union({}, {})",
                                     lhs.to_string(),
                                     rhs.to_string()));
             },
-            AND(lhs, rhs) => {
+            JOIN(lhs, rhs) => {
                 s.push_str(&format!("Inner Join({}, {})",
                                     lhs.to_string(),
                                     rhs.to_string()));
@@ -57,121 +115,142 @@ impl fmt::Display for Expr {
     }
 }
 
-pub fn calc_eval_plan(f: Formula,
-                                 time: TimeUnit,
-                                 prev_time: TimeUnit) -> Expr {
+pub fn calc_boolean_plan(f: Formula) -> Expr {
     match f.clone() {
-        Fact(_, _) => build_assignment(time, f),
-        Not(subf) => Error(format!("Error while generating an evaluation plan for {}. It is not allowed to have a negation formula which is not in the form of A&&~B.", f.to_string())),
+        Fact(_, _) => build_assignment(TP::CURR, f),
+        Not(_subf) => Error(format!("Error while generating an evaluation plan for {}. It is not allowed to have a negation formula which is not in the form of A&&~B.", f.to_string())),
         Conj(lhs, rhs) => {
-            let lhs_expr = calc_eval_plan(*lhs, time, prev_time);
+            let lhs_expr = calc_boolean_plan(*lhs);
             match *rhs {
                 Not(subf) => {
-                    let rhs_expr = calc_eval_plan(*subf, time, prev_time);
+                    let rhs_expr = calc_boolean_plan(*subf);
                     build_antijoin(lhs_expr, rhs_expr)
 
                 },
                 _ => {
-                    let rhs_expr = calc_eval_plan(*rhs, time, prev_time);
-                    build_and_expression(lhs_expr, rhs_expr)
+                    let rhs_expr = calc_boolean_plan(*rhs);
+                    build_join(lhs_expr, rhs_expr)
                 }
             }
         },
         Exists(var, subf) => {
-            let subf_expr = calc_eval_plan(*subf, time, prev_time);
+            let subf_expr = calc_boolean_plan(*subf);
             build_neg_projection(var, subf_expr)
         },
-        Temporal(r, interval) => {
-            let lhs = if interval.start == TS::new(0) {
-                e((*r).clone(), time)
-            } else {
-                EMPTY
-            };
-
-            let ts_difference = time.ts - prev_time.ts;
-            let rhs = if time.tp > 0 && TS::new(ts_difference) <= interval.end {
-                let assign_time = TimeUnit::new(time.tp - 1, time.ts);
-                d(*r, time, &|t| {
-                    build_assignment(assign_time,
-                                     build_temporal(t,
-                                                    interval.start - ts_difference,
-                                                    interval.end - ts_difference))
-                })
-            } else {
-                EMPTY
-            };
-
-            build_or_expression(lhs, rhs)
+        Temporal(_r, _interval) => {
+            build_assignment(TP::CURR, f)
         },
 
         _ => Error(format!("The formula passed for evaluation plan calculation should be a temporal operator, but was: {:?}", f))
     }
 }
 
-fn e(r: Regex, time: TimeUnit) -> Expr {
-    match r {
-        Stub => EMPTY,
-        Eval(f) => Assignment(time, f),
-        Union(lhs, rhs) => {
-            let lhs_expr = e(*lhs, time);
-            let rhs_expr = e(*rhs, time);
+pub fn calc_temporal_plans(f: Formula, 
+                           h: &mut HashMap<(Formula, TS), (Expr, Expr)>) {
+    match f.clone() {
+        Temporal(r, interval) => {
+            let lhs = if interval.start == TS::new(0) {
+                e((*r).clone())
+            } else {
+                EMPTY
+            };
 
-            build_or_expression(lhs_expr, rhs_expr)
-        },
-        Concat(lhs, rhs) => {
-            let lhs_expr = e(*lhs, time);
-            let rhs_expr = e(*rhs, time);
+            let mut int = interval.clone();
+            let mut diff = interval.end;
 
-            build_and_expression(lhs_expr, rhs_expr)
+            loop {
+                let rhs = d(*r.clone(), &|t| {
+                        build_assignment(TP::PREV,
+                                         build_temporal(t, 
+                                                        interval.start - diff,
+                                                        interval.end - diff))
+                    });
+                
+                h.insert((f.clone(), diff), (lhs.clone(), rhs));
+
+                if TimeInterval::is_at_bottom(&int) {break;}
+                int -= 1;
+                diff -= 1;
+            }
         },
-        Multi(_r) => FULL
+        _ => {
+            println!("Expected a temporal formula but got: {:?}", f);
+        }
     }
 }
 
-fn d(r: Regex, time: TimeUnit, kappa: &Fn(Regex) -> Expr) -> Expr {
+fn e(r: Regex) -> Expr {
+    match r.clone() {
+        Stub => EMPTY,
+        Eval(f) => ASSIGN(TP::CURR, f),
+        Union(lhs, rhs) => {
+            let lhs_expr = e(*lhs);
+            let rhs_expr = e(*rhs);
 
-    match r {
-        Stub => kappa(r),
+            build_union(lhs_expr, rhs_expr)
+        },
+        Concat(lhs, rhs) => {
+            let lhs_expr = e(*lhs);
+            let rhs_expr = e(*rhs);
+
+            build_join(lhs_expr, rhs_expr)
+        },
+        Multi(_r) => FULL,
+        _ => Error(format!("Unrecognised regex: {:?}", r.to_string()))
+    }
+}
+
+fn d(r: Regex, kappa: &Fn(Regex) -> Expr) -> Expr {
+
+    match r.clone() {
+        Stub => kappa(build_eval(build_true())),
         Eval(_f) => EMPTY,
         Union(lhs, rhs) => {
-            let lhs_expr = d(*lhs, time, kappa.clone());
-            let rhs_expr = d(*rhs, time, kappa);
-            build_or_expression(lhs_expr, rhs_expr)
+            let lhs_expr = d(*lhs, kappa.clone());
+            let rhs_expr = d(*rhs, kappa);
+            build_union(lhs_expr, rhs_expr)
         },
         Concat(lhs, rhs) => {
-            let fst_expr = d(*rhs.clone(), time, &|t| kappa(build_concat((*lhs).clone(), t)));
-            let snd_expr = e(*rhs, time);
-            let trd_expr = d(*lhs, time, kappa);
+            let fst_expr = d(*rhs.clone(), &|t| kappa(build_concat((*lhs).clone(), t)));
+            let snd_expr = e(*rhs);
+            let trd_expr = d(*lhs, kappa);
 
-            build_or_expression(fst_expr, build_and_expression(snd_expr, trd_expr))
+            build_union(fst_expr, build_join(snd_expr, trd_expr))
         },
         Multi(reg) => {
-            d((*reg).clone(), time, &|t| kappa(build_concat(build_multi((*reg).clone()), t)))
-        }
+            d((*reg).clone(), &|t| kappa(build_concat(build_multi((*reg).clone()), t)))
+        },
+        _ => Error(format!("Unrecognised regex: {:?}", r.to_string()))
     }
 }
 
-fn build_or_expression(lhs: Expr, rhs: Expr) -> Expr {
+fn build_union(lhs: Expr, rhs: Expr) -> Expr {
     if cfg!(feature = "optimise_evaluation") {
         match (lhs, rhs) {
-            (FULL, expr) | (expr, FULL)=> expr,
+            (FULL, _) | (_, FULL) => FULL,
             (expr, EMPTY) | (EMPTY, expr) => expr,
-            (lhs, rhs)  => OR(Box::new(lhs), Box::new(rhs))
+            (lhs, rhs)  => {
+                if lhs == rhs {
+                    lhs
+                } else {
+                    UNION(Box::new(lhs), Box::new(rhs))
+                }
+            }
         }
     } else {
-        OR(Box::new(lhs), Box::new(rhs))
+        UNION(Box::new(lhs), Box::new(rhs))
     }
 }
 
-fn build_and_expression(lhs: Expr, rhs: Expr) -> Expr {
+fn build_join(lhs: Expr, rhs: Expr) -> Expr {
     if cfg!(feature = "optimise_evaluation") {
         match (lhs, rhs) {
             (EMPTY, _) | (_, EMPTY)=> EMPTY,
             (FULL, expr) | (expr, FULL) => expr,
-            (lhs, rhs)  => AND(Box::new(lhs), Box::new(rhs))
+            (lhs, rhs)  => JOIN(Box::new(lhs), Box::new(rhs))
         }
     } else {
-        AND(Box::new(lhs), Box::new(rhs))
+        JOIN(Box::new(lhs), Box::new(rhs))
     }
 }
 
@@ -183,8 +262,8 @@ fn build_antijoin(lhs: Expr, rhs:Expr) -> Expr {
     ANTIJOIN(Box::new(lhs), Box::new(rhs))
 }
 
-fn build_assignment(i: TimeUnit, f: Formula) -> Expr {
-    Assignment(i, Box::new(f))
+fn build_assignment(i: TP, f: Formula) -> Expr {
+    ASSIGN(i, Box::new(f))
 }
 
 #[cfg(test)]
@@ -193,150 +272,142 @@ mod tests {
     use super::Expr::*;
     use types::*;
     use timeunit::TimeUnit;
+    use constants;
 
-    macro_rules! CURR_TIME {
-        () => {TimeUnit::new(1, 2)}
+    fn init_test(f: Formula) -> EvaluationPlanHolder {
+        let mut formulas = HashSet::new();
+        formulas.insert(f);
+
+        EvaluationPlanHolder::init(formulas)
     }
-    macro_rules! TEST_KAPPA {
-        () => {&move |r| Assignment(CURR_TIME!(), Box::new(build_temporal(r, START_TIME!(), END_TIME!())))}
-    }
-    macro_rules! TEST_FORMULA {
-        () => {Fact("p".into(), vec!["foo".into()])}
+
+    fn test_bool_formula(f: Formula, expected: Expr, plan_holder: EvaluationPlanHolder) {
+        let actual = plan_holder.get_boolean_eval_plan(f);
+
+        assert_eq!(expected, actual);
     }
 
     #[test]
-    fn epsilon_stub() {
-        let regex = build_stub();
+    fn fact_plan() {
+        let f = TEST_FORMULA!();
+        let plan_holder = init_test(f.clone());
+
+        let expected = build_assignment(TP::CURR, f.clone());
+
+        test_bool_formula(f, expected, plan_holder);
+    }
+
+    #[test]
+    fn conj_plan() {
+        let lhs = TEST_FORMULA!(x => 1);
+        let rhs = TEST_FORMULA!(x => 2);
+
+        let f = build_conj(lhs.clone(), rhs.clone()); 
+        let plan_holder = init_test(f.clone());
+
+        let expected = build_join(build_assignment(TP::CURR, lhs),
+                                  build_assignment(TP::CURR, rhs));
+
+        test_bool_formula(f, expected, plan_holder)
+    }
+
+    #[test]
+    fn exists_plan() {
+        let subf = TEST_FORMULA!();
+        let f = build_exists("x".into(), subf.clone());
+        let plan_holder = init_test(f.clone());
+
+        let expected = build_neg_projection("x".into(), 
+                                build_assignment(TP::CURR, subf));
+
+        test_bool_formula(f, expected, plan_holder)
+    }
+
+    #[test]
+    fn conj_neg_plan() {
+        let lhs = TEST_FORMULA!(x => 1);
+        let rhs = TEST_FORMULA!(x => 2);
+
+        let f = build_conj(lhs.clone(), build_not(rhs.clone()));
+        let plan_holder = init_test(f.clone());
+
+        let expected = build_antijoin(build_assignment(TP::CURR, lhs), 
+                                      build_assignment(TP::CURR, rhs));
+
+        test_bool_formula(f, expected, plan_holder);
+    }
+
+    #[test]
+    fn conj_temporal_plan() {
+        let lhs = TEST_FORMULA!();
+        let rhs = build_temporal(build_stub(), START_TIME!(), END_TIME!());
+
+        let f = build_conj(lhs.clone(), rhs.clone());
+        let plan_holder = init_test(f.clone());
+
+        let expected = build_join(build_assignment(TP::CURR, lhs),
+                                  build_assignment(TP::CURR, rhs));
+
+        test_bool_formula(f, expected, plan_holder);
+    }
+
+    #[test]
+    fn temporal_stub_prev() {
+        let f = build_temporal(build_stub(), TS::new(2), TS::new(3));
+        let plan_holder = init_test(f.clone());
+
+        let expected = build_assignment(PREV, build_true());
+        let actual = plan_holder.get_temporal_eval_plan(f, TS::new(1),
+                                                        TimeUnit::new(1, 2));
+
+        assert_eq!(expected, actual);
+    }
+
+
+    #[test]
+    fn temporal_eval_plan_tp_0_start_0() {
+        let f = build_temporal(build_eval(TEST_FORMULA!()), TS::new(0), TS::new(2));
+        let plan_holder = init_test(f.clone());
+
+        let expected = build_assignment(TP::CURR, TEST_FORMULA!());
+
+        let actual = plan_holder.get_temporal_eval_plan(f, 
+                                                        TS::new(0),
+                                                        TimeUnit::new(0, 2));
+
+        assert_eq!(expected, actual);
+    }
+ 
+    #[test]
+    fn temporal_eval_plan_tp_0_start_1() {
+        let f = build_temporal(build_eval(TEST_FORMULA!()), TS::new(1), TS::new(2));
+        let plan_holder = init_test(f.clone());
 
         let expected = EMPTY;
-        let actual = e(regex, CURR_TIME!());
+
+        let actual = plan_holder.get_temporal_eval_plan(f, 
+                                                        TS::new(0),
+                                                        TimeUnit::new(0, 2));
 
         assert_eq!(expected, actual);
     }
-
-    #[test]
-    fn epsilon_eval() {
-        let regex = build_eval(TEST_FORMULA!());
-
-        let expected = build_assignment(CURR_TIME!(), TEST_FORMULA!());
-        let actual = e(regex, CURR_TIME!());
-
-        assert_eq!(expected, actual);
-    }
-
-    #[test]
-    fn epsilon_union() {
-        let regex = build_union(build_stub(), build_stub());
-
-        let expected = build_or_expression(EMPTY, EMPTY);
-        let actual = e(regex, CURR_TIME!());
-
-        assert_eq!(expected, actual);
-    }
-
-    #[test]
-    fn epsilon_concat() {
-        let regex = build_concat(build_stub(), build_stub());
-
-        let expected = build_and_expression(EMPTY, EMPTY);
-        let actual = e(regex, CURR_TIME!());
-
-        assert_eq!(expected, actual);
-    }
-
-    #[test]
-    fn epsilon_multi() {
-        let regex = build_multi(build_stub());
-
-        let expected = FULL;
-        let actual = e(regex, CURR_TIME!());
-
-        assert_eq!(expected, actual);
-    }
-
-    #[test]
-    fn delta_stub() {
-        let regex = build_stub();
-
-        let expected = build_assignment(CURR_TIME!(),
-                   build_temporal(regex.clone(), START_TIME!(), END_TIME!()));
-        let actual = d(regex, CURR_TIME!(), TEST_KAPPA!());
-
-        assert_eq!(expected, actual);
-    }
-
-    #[test]
-    fn delta_eval() {
-        let regex = build_eval(build_true());
+    
+    fn temporal_eval_plan_tp_1_start_1_t_diff_0() {
+        let f = build_temporal(build_eval(TEST_FORMULA!()), TS::new(1), TS::new(2));
+        let plan_holder = init_test(f.clone());
 
         let expected = EMPTY;
-        let actual = d(regex, CURR_TIME!(), TEST_KAPPA!());
+
+        let actual = plan_holder.get_temporal_eval_plan(f, 
+                                                        TS::new(0),
+                                                        TimeUnit::new(1, 2));
 
         assert_eq!(expected, actual);
     }
 
     #[test]
-    fn delta_union() {
-        let regex = build_union(build_stub(), build_stub());
-
-        let expected =
-            build_or_expression(
-                build_assignment(CURR_TIME!(), build_temporal(build_stub(),
-                                                              START_TIME!(),
-                                                              END_TIME!())),
-                build_assignment(CURR_TIME!(), build_temporal(build_stub(),
-                                                              START_TIME!(),
-                                                              END_TIME!())));
-        let actual = d(regex, CURR_TIME!(), TEST_KAPPA!());
-
-        assert_eq!(expected, actual);
-    }
-
-    #[test]
-    fn delta_union_fact() {
-        let regex = build_union(build_eval(TEST_FORMULA!()), build_eval(TEST_FORMULA!()));
-
-        let expected = build_or_expression(EMPTY, EMPTY);
-        let actual = d(regex, CURR_TIME!(), TEST_KAPPA!());
-
-        assert_eq!(expected, actual);
-    }
-
-    #[test]
-    fn delta_concat() {
-        let regex = build_concat(build_stub(), build_eval(TEST_FORMULA!()));
-
-        let expected =
-            build_or_expression(EMPTY, build_and_expression(
-                    build_assignment(CURR_TIME!(),
-                                     TEST_FORMULA!()),
-                    build_assignment(CURR_TIME!(),
-                                     build_temporal(build_stub(),
-                                                    START_TIME!(),
-                                                    END_TIME!()))));
-        let actual = d(regex, CURR_TIME!(), TEST_KAPPA!());
-
-        assert_eq!(expected, actual);
-    }
-
-    #[test]
-    fn delta_multi() {
-        let regex = build_multi(build_stub());
-
-        let expected = build_assignment(CURR_TIME!(),
-                build_temporal(build_concat(build_multi(build_stub()),
-                                            build_eval(build_true())),
-                               START_TIME!(),
-                               END_TIME!()));
-        let actual = d(regex, CURR_TIME!(), TEST_KAPPA!());
-
-        assert_eq!(expected, actual);
-    }
-
-    #[test]
-    #[cfg_attr(test, feature = "optimise_evaluation")]
     fn complex() {
-        // This is the example from the mfodl paper:
+    // This is the example from the mfodl paper:
         //   <open('file')?.(@.true?)*|
         let fact = build_fact("open".into(), vec!["file".into()]);
         let f = build_temporal(
@@ -345,57 +416,19 @@ mod tests {
                                                   build_eval(build_true())))),
             TS::new(0),
             TS::infinity());
+        let plan_holder = init_test(f.clone());
 
         let tmp = build_temporal(build_concat(build_eval(fact.clone()),
-                                              build_multi(build_stub())),
-                                 TS::new(0),
+                                              build_multi(build_stub())), 
+                                 TS::new(0), 
                                  TS::infinity());
-        let expected =
-            build_or_expression(
-                        build_assignment(CURR_TIME!(), fact),
-                        build_assignment(TimeUnit::new(0, 2), tmp));
+        let expected = 
+            super::build_union(
+                        build_assignment(CURR, fact), 
+                        build_assignment(PREV, tmp));
 
-        let actual = calc_eval_plan(f, CURR_TIME!(), TimeUnit::new(0, 2));
-
-        assert_eq!(expected, actual);
-    }
-
-    #[test]
-    fn conj_plan() {
-        let f = build_conj(TEST_FORMULA!(), TEST_FORMULA!());
-
-        let expected =
-            build_and_expression(
-                        build_assignment(CURR_TIME!(), TEST_FORMULA!()),
-                        build_assignment(CURR_TIME!(), TEST_FORMULA!()));
-
-        let actual = calc_eval_plan(f, CURR_TIME!(), TimeUnit::new(0, 2));
-
-        assert_eq!(expected, actual);
-    }
-
-    #[test]
-    fn antijoin_plan() {
-        let f = build_conj(TEST_FORMULA!(), build_not(TEST_FORMULA!()));
-
-        let expected =
-            build_antijoin(build_assignment(CURR_TIME!(), TEST_FORMULA!()),
-                           build_assignment(CURR_TIME!(), TEST_FORMULA!()));
-
-        let actual = calc_eval_plan(f, CURR_TIME!(), TimeUnit::new(0, 2));
-
-        assert_eq!(expected, actual);
-    }
-
-    #[test]
-    fn build_neg_proj_plan() {
-        let f = build_exists("x".into(), TEST_FORMULA!());
-
-        let expected =
-            build_neg_projection("x".into(),
-                           build_assignment(CURR_TIME!(), TEST_FORMULA!()));
-
-        let actual = calc_eval_plan(f, CURR_TIME!(), TimeUnit::new(0, 2));
+        let actual = plan_holder.get_temporal_eval_plan(f, TS::new(1),
+                                                        TimeUnit::new(1, 2)) ;
 
         assert_eq!(expected, actual);
     }

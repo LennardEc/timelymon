@@ -10,7 +10,7 @@ while true; do
 		then
 				a=$b
         		clear
-				RUSTFLAGS=-Awarnings cargo run --bin main
+				just run
 		fi
 		sleep 1
 done

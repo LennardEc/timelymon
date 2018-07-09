@@ -1,6 +1,3 @@
-use timeunit::TS;
-use types::Formula::*;
-
 macro_rules! DEFAULT_START_TIME {
     () => {TS::new(0)}
 }
@@ -18,10 +15,10 @@ macro_rules! END_TIME {
 }
 
 macro_rules! TEST_FORMULA { 
-    () => {Fact("p".into(), vec!["foo".into()])}
+    () => {Fact("p".into(), vec!["foo".into()])};
+    (x => $e:expr) => {build_fact_int("x", vec![$e])}
 }
     
-
 pub const CONJ_NEG_ERROR: &str = 
           "Negation on left hand side of conjunction is not allowed";
 pub const TYPES_PRINT_ERROR: &str = 

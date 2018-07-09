@@ -16,20 +16,38 @@ mod evaluation_plan_generator;
 
 pub use subformula_extractor::build_dependency_graph;
 pub use parser::parse_formula;
-pub use evaluation_plan_generator::calc_eval_plan;
 pub use timeunit::TimeUnit;
+pub use timeunit::TS;
+pub use evaluation_plan_generator::EvaluationPlanHolder;
 use timely::dataflow::operators::Capture;
 use timely::dataflow::operators::ToStream;
 use timely::dataflow::operators::capture::Event::Messages;
 use timely::dataflow::Stream;
 use timely::dataflow::channels::pact::Pipeline;
-use timeunit::*;
+use types::*;
+use std::collections::HashSet;
 
 use operators::Join;
 
 pub fn main() {
-    DEFAULT_START_TIME!();
-    inner_join_main();
+    assignments_main();
+}
+
+fn assignments_main() {
+        let fact = build_fact("open".into(), vec!["file".into()]);
+        let f = build_temporal(
+            build_concat(build_eval(fact.clone()),
+                         build_multi(build_concat(build_stub(),
+                                                  build_eval(build_true())))),
+            TS::new(2),
+            TS::new(3));
+        let mut fs = HashSet::new();
+        fs.insert(f.clone());
+        let holder = EvaluationPlanHolder::init(fs);
+        let plan = holder.get_temporal_eval_plan(f, TS::new(1), TimeUnit::new(5, 6));
+        
+        println!("Evaluation plan: \n {:?}", plan.to_string());
+
 }
 
 fn nary_main() {
