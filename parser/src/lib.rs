@@ -44,9 +44,12 @@ fn assignments_main() {
         let mut fs = HashSet::new();
         fs.insert(f.clone());
         let holder = EvaluationPlanHolder::init(fs);
-        let plan = holder.get_temporal_eval_plan(f, TS::new(1), TimeUnit::new(5, 6));
-        
-        println!("Evaluation plan: \n {:?}", plan.to_string());
+        let plans = holder.get_all_plans_for_formula(f);
+       
+        println!("Evaluation plans: \n");
+        plans.into_iter().for_each(|(ts, expr)| {
+            println!("{:?}: {:?}", ts.to_string(), expr.to_string());
+        })
 
 }
 

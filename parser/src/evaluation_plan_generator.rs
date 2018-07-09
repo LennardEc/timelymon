@@ -65,7 +65,7 @@ impl EvaluationPlanHolder {
                 let (lhs, mut rhs) = 
                     self.temporal_eval_plans.get(&(f.clone(), ts_diff))
                     .unwrap_or_else(|| {
-                        self.temporal_eval_plans.get(&(f, TS::infinity()))
+                        self.temporal_eval_plans.get(&(f, TS::new(0)))
                             .unwrap()
                     }).clone();
 
@@ -76,6 +76,22 @@ impl EvaluationPlanHolder {
             },
             _ => Error(format!("Expected temporal formula, but got {:?}", f))
         }
+    }
+
+    pub fn get_all_plans_for_formula(&self, f: Formula) -> Vec<(TS, Expr)> {
+        let mut res = vec![];
+        match f.clone() {
+            Temporal(_, _) => {
+                self.temporal_eval_plans.iter().for_each(|((f2, ts), (lhs, rhs))| {
+                    if f == f2.clone() {
+                        res.push((ts.clone(), build_union(lhs.clone(), rhs.clone())))
+                    }
+                })
+            },
+            _ => res.push((TS::infinity(), self.boolean_eval_plans.get(&f).unwrap().clone()))
+        };
+
+        res
     }
 }
 
@@ -156,7 +172,7 @@ pub fn calc_temporal_plans(f: Formula,
             };
 
             let mut int = interval.clone();
-            let mut diff = interval.end;
+            let mut diff = TS::new(0);
 
             loop {
                 let rhs = d(*r.clone(), &|t| {
@@ -170,7 +186,7 @@ pub fn calc_temporal_plans(f: Formula,
 
                 if TimeInterval::is_at_bottom(&int) {break;}
                 int -= 1;
-                diff -= 1;
+                diff += 1;
             }
         },
         _ => {

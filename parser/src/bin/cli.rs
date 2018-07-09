@@ -34,10 +34,13 @@ fn main() {
                 let subf_command = &l[0..4] == "subf";
                 let graph_command = &l[0..5] == "graph";
                 let eval_plan = &l[0..4] == "plan";
+                let all_plans = &l[0..8] == "allplans";
                 if subf_command || eval_plan {
                     l = (&l[5..]).into();
                 } else if graph_command  { 
                     l = (&l[6..]).into();
+                } else if all_plans {
+                    l = (&l[8..]).into()
                 }
 
                 let f = parse_formula(&l);
@@ -63,6 +66,16 @@ fn main() {
                     let holder = EvaluationPlanHolder::init(fs);
                     let plan = holder.get_temporal_eval_plan(f, TS::new(1), TimeUnit::new(5, 6));
                     println!("\nEvaluation plan: \n {:?}", plan.to_string());
+                } else if all_plans {
+                    let mut fs = HashSet::new();
+                    fs.insert(f.clone());
+                    let holder = EvaluationPlanHolder::init(fs);
+                    let plans = holder.get_all_plans_for_formula(f);
+                   
+                    println!("\nAll evaluation plans: \n");
+                    plans.into_iter().for_each(|(ts, expr)| {
+                        println!("{:?}: {:?}", ts.to_string(), expr.to_string());
+                    })
                 }
             },
             std::result::Result::Err(_) => {println!("Something went wrong. Retrying...");}
