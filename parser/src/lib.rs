@@ -18,6 +18,8 @@ pub use subformula_extractor::build_dependency_graph;
 pub use parser::parse_formula;
 pub use timeunit::TimeUnit;
 pub use timeunit::TS;
+pub use types::Formula;
+pub use evaluation_plan_generator::Expr;
 pub use evaluation_plan_generator::EvaluationPlanHolder;
 use timely::dataflow::operators::Capture;
 use timely::dataflow::operators::ToStream;
