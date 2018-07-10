@@ -513,7 +513,6 @@ named!(bracketted_regex<&str, Regex>,
 /// automatically converted to a regex.
 named!(formula_shortcut<&str, Regex>,
     ws!(do_parse!(
-        tag!("(regex)") >>
         f: formula >>
         (build_regex_shortcut(f))
     ))
