@@ -123,7 +123,7 @@ fn nary_main() {
 fn inner_join_main() {
 
     let (data, column_names) = timely::example(|scope| {
-        let lhs_names = vec!["z".into(), "y".into()];
+        let lhs_names = vec!["x".into(), "y".into()];
         let lhs = vec![vec![1, 5],
                        vec![2, 6]];
 

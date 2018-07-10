@@ -592,7 +592,7 @@ mod tests {
     
     #[test]
     fn formula_shortcut_basic() {
-        let input =  &format!("<(regex){s}|[{st}, {e}]", s = TEST_FACT, st = START_TIME!(), e = END_TIME!());
+        let input =  &format!("<{s}|[{st}, {e}]", s = TEST_FACT, st = START_TIME!(), e = END_TIME!());
         let output = parse_formula(input);
         let expected_output = build_temporal(build_regex_shortcut(TEST_FORMULA!()), START_TIME!(), END_TIME!());
         assert_eq!(expected_output, output);
