@@ -279,7 +279,15 @@ fn build_antijoin(lhs: Expr, rhs:Expr) -> Expr {
 }
 
 fn build_assignment(i: TP, f: Formula) -> Expr {
-    ASSIGN(i, Box::new(f))
+    if cfg!(feature = "optimise_evaluation") {
+        match f.clone() {
+            True => FULL,
+            False => EMPTY,
+            _ => ASSIGN(i, Box::new(f))
+        }
+    } else {
+        ASSIGN(i, Box::new(f))
+    }
 }
 
 #[cfg(test)]
