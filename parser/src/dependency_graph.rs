@@ -6,13 +6,14 @@ use types::Formula;
 use types::calculate_hash;
 
 pub struct DependencyGraph {
+    base_formulas: Vec<u64>,
     h: HashMap<u64, Dependency>
 }
 
 impl DependencyGraph {
 
     pub fn new() -> DependencyGraph {
-        DependencyGraph {h: HashMap::new()}
+        DependencyGraph {base_formulas: Vec::new(), h: HashMap::new()}
     }
 
     // Inserts the given dependency in the graph and sets up the bidirectional dependency between
@@ -44,6 +45,13 @@ impl DependencyGraph {
                     None => ()
                 }
             });
+
+        match dep.f {
+            Formula::Fact(_, _) => {
+                self.base_formulas.push(hash);
+            },
+            _ => ()
+        };
 
         self.h.insert(hash, dep).is_none()
     }
@@ -84,6 +92,10 @@ impl DependencyGraph {
         h
     }
 
+    pub fn get_base_formulas(&self) -> Vec<u64> {
+        self.base_formulas.clone()
+    }
+
     pub fn print(&self) {
         for (_hash, dep) in self.h.clone() {
             println!("{}", dep.to_string(&self.h));
@@ -100,6 +112,7 @@ mod tests {
     use types::Formula::*;
     use constants;
     use timeunit::TS;
+    use std::iter::FromIterator;
 
     macro_rules! TEST_FORMULA {
         (x => $e:expr) => {build_fact_int("x", vec![$e])}
@@ -250,6 +263,32 @@ mod tests {
         let actual = graph.peek(prev_dep_hash)
             .unwrap_or(Dependency::error(""))
             .get_delayed_dependants();
+
+        assert_eq!(expected, actual);
+    }
+
+    #[test]
+    fn base_formulas() {
+        let mut graph = DependencyGraph::new();
+        let fst = TEST_FORMULA!(x => 1);
+        let snd = TEST_FORMULA!(x => 2);
+        let trd = build_conj(fst.clone(), snd.clone());
+
+        let fst_hash = calculate_hash(&fst);
+        let snd_hash = calculate_hash(&snd);
+        let dep_fst = Dependency::new_empty(fst.clone());
+        let dep_snd = Dependency::new_empty(snd.clone());
+        let dep_trd = Dependency::new_no_dependants(trd.clone(), 
+                            HashSet::from_iter(vec![fst_hash, snd_hash]
+                                               .iter().cloned()), 
+                            HashSet::new());
+
+        graph.insert(dep_fst);
+        graph.insert(dep_snd);
+        graph.insert(dep_trd);
+
+        let expected = vec![fst_hash, snd_hash];
+        let actual = graph.get_base_formulas();
 
         assert_eq!(expected, actual);
     }
