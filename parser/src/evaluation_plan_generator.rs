@@ -136,21 +136,21 @@ pub fn calc_boolean_plan(f: Formula) -> Expr {
         Fact(_, _) => build_assignment(TP::CURR, f),
         Not(_subf) => Error(format!("Error while generating an evaluation plan for {}. It is not allowed to have a negation formula which is not in the form of A&&~B.", f.to_string())),
         Conj(lhs, rhs) => {
-            let lhs_expr = calc_boolean_plan(*lhs);
+            let lhs_expr = build_assignment(CURR, *lhs);
             match *rhs {
                 Not(subf) => {
-                    let rhs_expr = calc_boolean_plan(*subf);
+                    let rhs_expr = build_assignment(CURR, *subf);
                     build_antijoin(lhs_expr, rhs_expr)
 
                 },
                 _ => {
-                    let rhs_expr = calc_boolean_plan(*rhs);
+                    let rhs_expr = build_assignment(CURR, *rhs);
                     build_join(lhs_expr, rhs_expr)
                 }
             }
         },
         Exists(var, subf) => {
-            let subf_expr = calc_boolean_plan(*subf);
+            let subf_expr = build_assignment(CURR, *subf);
             build_neg_projection(var, subf_expr)
         },
         Temporal(_r, _interval) => {
