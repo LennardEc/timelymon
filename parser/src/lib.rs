@@ -2,6 +2,8 @@
 
 extern crate nom;
 extern crate timely;
+extern crate abomonation;
+extern crate core;
 
 #[macro_use]
 mod constants;
@@ -13,6 +15,7 @@ mod subformula_extractor;
 mod dependency;
 mod operators;
 mod evaluation_plan_generator;
+mod monitor;
 
 pub use subformula_extractor::build_dependency_graph;
 pub use parser::parse_formula;
@@ -26,13 +29,34 @@ use timely::dataflow::operators::ToStream;
 use timely::dataflow::operators::capture::Event::Messages;
 use timely::dataflow::Stream;
 use timely::dataflow::channels::pact::Pipeline;
+use timely::dataflow::InputHandle;
+use timely::progress::nested::product::Product;
+use timely::dataflow::operators::Map;
+use timely::dataflow::operators::Inspect;
 use types::*;
 use std::collections::HashSet;
-
+use monitor::Monitor;
+use types::Formula::*;
+use timely::dataflow::operators::Input;
 use operators::Join;
 
 pub fn main() {
-    inner_join_main();
+    timely::execute_from_args(std::env::args().skip(1), move |worker| {
+        let mut input: InputHandle<u64, String> = worker.dataflow::<u64,_,_>(|scope| {
+            let (input, stream) = scope.new_input::<String>();
+            
+            let monitor = Monitor::init(stream, "p(x, y, 6)".into());
+
+
+            input
+        });
+
+        for round in 0u64..10 {
+            input.send(format!("p({}, {}, {})", round, round, round).to_string());
+            input.advance_to(round + 1);
+            worker.step();
+        }
+    }).unwrap();
 }
 
 fn assignments_main() {
@@ -181,4 +205,33 @@ fn main_subformulas() {
     for f in graph.issue_subformulas_set() {
         println!("{}", f.to_string());
     }
+}
+
+fn dataflow_main() {
+    timely::execute_from_args(std::env::args(), |worker| {
+
+        let mut input = InputHandle::<u64, String>::new();
+
+        // define a new dataflow
+        worker.dataflow(|scope| {
+
+            let s = input.to_stream(scope);
+            s.map(|x| parse_formula(&x)).inspect(|f| println!("{:?}", f.to_string()));
+            s.map(|x| parse_formula(&x)).inspect(|f| println!("i{:?}", f.to_string()));
+
+
+        });
+
+        let vs: Vec<String> = vec!["p(1)".into(), "p(2)".into(), "p(3)".into(),
+                      "p(7)".into(), "q(2)".into(), "q(4)".into(), 
+                      "p(5)".into(), "r(9)".into(), "r(1)".into(), "d(5)".into()];
+
+        for round in 0u64..10 {
+        
+            input.send(vs.get(round as usize).unwrap().clone().to_string());
+            input.advance_to(round + 1);
+            worker.step();
+        }
+
+    }).unwrap();
 }

@@ -39,6 +39,7 @@ pub enum Regex {
 }
 
 impl Abomonation for Formula {}
+impl Abomonation for Arg {}
 
 impl fmt::Display for Arg {
     fn fmt(&self, f: &mut fmt::Formatter) -> fmt::Result {
