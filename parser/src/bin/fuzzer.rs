@@ -65,9 +65,10 @@ fn main() {
 }
 
 fn gen_random_formula_tree(n: i32) -> Formula {
+    let args = rnd_vec!();
+    let fact_args = args.into_iter().map(|a| Arg::Str(a)).collect();
     if n == 0 {
-        let args = rnd_vec!();
-        return Formula::Fact(rnd_str!(), args);
+        return Formula::Fact(rnd_str!(), fact_args);
     }
     
     let r = rand::thread_rng().gen_range(0, 5);
@@ -83,8 +84,7 @@ fn gen_random_formula_tree(n: i32) -> Formula {
                             TS::new(rnd_num!()),
                             TS::new(rnd_num!())),
         4 => {
-            let args = rnd_vec!();
-            Formula::Fact(rnd_str!(), args)
+            Formula::Fact(rnd_str!(), fact_args)
         },
         _ => gen_random_formula_tree(0),
     }

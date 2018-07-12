@@ -6,10 +6,11 @@ use timeunit::*;
 use constants::CONJ_NEG_ERROR;
 use types::Formula::*;
 use types::Regex::*;
+use abomonation::Abomonation;
 
 #[derive(Hash, Eq, Clone, Debug, PartialEq)]
 pub enum Formula {
-    Fact(String, Vec<String>),
+    Fact(String, Vec<Arg>),
     Conj(Box<Formula>, Box<Formula>),
     Not(Box<Formula>),
     Exists(String, Box<Formula>),
@@ -20,6 +21,14 @@ pub enum Formula {
 }
 
 #[derive(Hash, Eq, Clone, Debug, PartialEq)]
+pub enum Arg {
+    Int(i32),
+    Str(String),
+    Var(String)
+}
+
+
+#[derive(Hash, Eq, Clone, Debug, PartialEq)]
 pub enum Regex {
     Stub,
     Eval(Box<Formula>),
@@ -27,6 +36,18 @@ pub enum Regex {
     Concat(Box<Regex>, Box<Regex>),
     Multi(Box<Regex>),
     RegexError(String)
+}
+
+impl Abomonation for Formula {}
+
+impl fmt::Display for Arg {
+    fn fmt(&self, f: &mut fmt::Formatter) -> fmt::Result {
+        write!(f, "{}", match self {
+            Arg::Int(i) => i.to_string(),
+            Arg::Str(s) => format!("'{}'", s.to_string()).to_string(),
+            Arg::Var(v) => format!("{}", v).to_string()
+        })
+    }
 }
 
 impl fmt::Display for Formula {
@@ -45,15 +66,15 @@ impl fmt::Display for Formula {
                     }
                 }
             },
-            Fact(a, b) => { 
-                str.push_str(&a);
+            Fact(name, args) => { 
+                str.push_str(&name);
                 
                 let mut tmp = String::new();
-                for i in 0..(b.len()-1) {
-                    tmp.push_str(&b[i]);
+                for i in 0..(args.len()-1) {
+                    tmp.push_str(&args[i].to_string());
                     tmp.push(',');
                 }
-                tmp.push_str(&b[b.len()-1]);
+                tmp.push_str(&args[args.len()-1].to_string());
                 
                 str.push_str(&bracket_string(tmp));
             },
@@ -189,9 +210,16 @@ pub fn build_false() -> Formula {
 }
 
 pub fn build_fact(name: &str, vs: Vec<&str>) -> Formula {
-    let mut vec = vec![];
+    let mut vec = Vec::new();
     for v in vs {
-        vec.push(v.into());
+        vec.push(if let Ok(i) = v.clone().parse::<i32>() {
+                Arg::Int(i)
+            } else if v.contains("'") {
+                Arg::Str(v.to_string())
+            } else {
+                Arg::Var(v.to_string())
+            }
+        );
     }
     Fact(name.into(), vec)
 }
@@ -199,7 +227,7 @@ pub fn build_fact(name: &str, vs: Vec<&str>) -> Formula {
 pub fn build_fact_int(name: &str, vs: Vec<i32>) -> Formula {
     let mut vec = vec![];
     for v in vs {
-        vec.push(v.to_string());
+        vec.push(Arg::Int(v));
     }
     Fact(name.into(), vec)
 }

@@ -524,9 +524,8 @@ mod tests {
     use types::Formula::*;
     use parse_formula;
     use timeunit::TS;
+    use constants::TEST_FACT;
     
-    static TEST_FACT: &'static str = "p(\'foo\')";
-   
     #[test]
     fn implication_basic() {
         let input =  &format!("{s}->{s}", s = TEST_FACT);

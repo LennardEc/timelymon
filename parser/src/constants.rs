@@ -15,10 +15,12 @@ macro_rules! END_TIME {
 }
 
 macro_rules! TEST_FORMULA { 
-    () => {Fact("p".into(), vec!["foo".into()])};
+    () => {Fact("p".into(), vec![Arg::Var("foo".into())])};
     (x => $e:expr) => {build_fact_int("x", vec![$e])}
 }
     
+pub const TEST_FACT: &'static str = "p(\'foo\')";
+   
 pub const CONJ_NEG_ERROR: &str = 
           "Negation on left hand side of conjunction is not allowed";
 pub const TYPES_PRINT_ERROR: &str = 

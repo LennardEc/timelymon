@@ -6,14 +6,14 @@ use types::Formula;
 use types::calculate_hash;
 
 pub struct DependencyGraph {
-    base_formulas: Vec<u64>,
+    base_formulas: HashSet<u64>,
     h: HashMap<u64, Dependency>
 }
 
 impl DependencyGraph {
 
     pub fn new() -> DependencyGraph {
-        DependencyGraph {base_formulas: Vec::new(), h: HashMap::new()}
+        DependencyGraph {base_formulas: HashSet::new(), h: HashMap::new()}
     }
 
     // Inserts the given dependency in the graph and sets up the bidirectional dependency between
@@ -48,7 +48,7 @@ impl DependencyGraph {
 
         match dep.f {
             Formula::Fact(_, _) => {
-                self.base_formulas.push(hash);
+                self.base_formulas.insert(hash);
             },
             _ => ()
         };
@@ -92,7 +92,7 @@ impl DependencyGraph {
         h
     }
 
-    pub fn get_base_formulas(&self) -> Vec<u64> {
+    pub fn get_base_formulas(&self) -> HashSet<u64> {
         self.base_formulas.clone()
     }
 
@@ -287,7 +287,9 @@ mod tests {
         graph.insert(dep_snd);
         graph.insert(dep_trd);
 
-        let expected = vec![fst_hash, snd_hash];
+        let mut expected = HashSet::new();
+        expected.insert(fst_hash);
+        expected.insert(snd_hash);
         let actual = graph.get_base_formulas();
 
         assert_eq!(expected, actual);

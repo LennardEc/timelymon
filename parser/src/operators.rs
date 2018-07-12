@@ -154,7 +154,7 @@ impl<G: Scope, D: Data+Clone+Eq+Hash+Debug> Join<G, D> for Stream<G, Vec<D>> {
 
         let (indices, new_names) = get_wanted_indices(&column_names, &wanted_column_names);
 
-        let stream = self.unary(Pipeline, "Projection", |_cap| {
+        let stream = self.unary(Pipeline, "Projection", |_cap, _info| {
             move |input, output| {
                 while let Some((time, data)) = input.next() {
                     data.drain(..).for_each(|d| {
