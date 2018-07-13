@@ -27,27 +27,16 @@ impl DependencyGraph {
         if self.h.contains_key(&hash) { return false; } 
 
         // Set up bidirectional connection between:
-        //   dep.current <-> subdep.priority_dependant
-        dep.get_current_dependencies().into_iter()
+        //   dep.dependency <-> subdep.dependant
+        dep.get_dependencies().into_iter()
             .for_each(|dep_hash| {
-                match self.h.get_mut(&dep_hash) {
-                    Some(subdep) => subdep.add_priority_dependant(&dep),
-                    None => ()
-                }
-            });
-
-        // Set up bidirectional connection between:
-        //   dep.previous <-> subdep.delayed_dependant
-        dep.get_previous_dependencies().into_iter()
-            .for_each(|dep_hash| {
-                match self.h.get_mut(&dep_hash) {
-                    Some(subdep) => subdep.add_delayed_dependant(&dep),
-                    None => ()
+                if let Some(subdep) = self.h.get_mut(&dep_hash) {
+                    subdep.add_dependant(&dep);
                 }
             });
 
         match dep.f {
-            Formula::Fact(_, _) => {
+            Formula::Fact(_, _) | Formula::True | Formula::False => {
                 self.base_formulas.insert(hash);
             },
             _ => ()
@@ -72,10 +61,10 @@ impl DependencyGraph {
         // Updating implies that the dependency must already be in the graph. If it is not, the
         // update is invalidated.
         if !self.h.contains_key(&hash) { return false; }
+        self.h.remove(&hash);
 
         // TODO: verify that update is correct and keeps the invariants of the graph
-        
-        self.h.insert(hash, dep).is_some()
+        self.insert(dep)
     }
 
     pub fn contains(&self, key: &u64) -> bool {
@@ -172,7 +161,7 @@ mod tests {
 
         graph.insert(dep.clone());
 
-        dep.add_priority_dependant(&Dependency::new_empty(build_true()));
+        dep.add_dependant(&Dependency::new_empty(build_true()));
         let success = graph.update_dependency(dep.clone());
 
         assert!(success);
@@ -194,7 +183,7 @@ mod tests {
     }
 
     #[test]
-    fn insertion_updates_priority_dependants() {
+    fn insertion_updates_dependants() {
         let mut graph = DependencyGraph::new();
 
         let lhs = TEST_FORMULA!(x => 4);
@@ -207,11 +196,11 @@ mod tests {
         
         let f = build_conj(lhs, rhs);
         
-        let mut current = HashSet::new();
-        current.insert(lhs_hash);
-        current.insert(rhs_hash);
+        let mut dependencies = HashSet::new();
+        dependencies.insert(lhs_hash);
+        dependencies.insert(rhs_hash);
         
-        let mut f_dep = Dependency::new_no_dependants(f.clone(), current.clone(), HashSet::new());
+        let mut f_dep = Dependency::new_no_dependants(f.clone(), dependencies);
     
         graph.insert(lhs_dep);
         graph.insert(rhs_dep);
@@ -220,51 +209,16 @@ mod tests {
         let mut expected = HashSet::new();
         expected.insert(calculate_hash(&f));
         
-        let lhs_priority_dependants_actual = graph.peek(lhs_hash)
+        let lhs_dependants_actual = graph.peek(lhs_hash)
             .unwrap_or(Dependency::error(""))
-            .get_priority_dependants();
+            .get_dependants();
 
-        let rhs_priority_dependants_actual = graph.peek(rhs_hash)
+        let rhs_dependants_actual = graph.peek(rhs_hash)
             .unwrap_or(Dependency::error(""))
-            .get_priority_dependants();
+            .get_dependants();
 
-        assert_eq!(expected, lhs_priority_dependants_actual);
-        assert_eq!(expected, rhs_priority_dependants_actual);
-    }
-
-    #[test]
-    fn insert_updates_delayed_dependants() {
-        let mut graph = DependencyGraph::new();
-    
-        let subf = TEST_FORMULA!(x => 4);
-        let subf_hash = calculate_hash(&subf);
-        let subf_dep = Dependency::new_empty(subf.clone());
-    
-        let f = build_temporal(build_concat(build_eval(subf.clone()), build_stub()), DEFAULT_START_TIME!(), TS::infinity());
-        let f_hash = calculate_hash(&f);
-        
-        let mut current = HashSet::new();
-        current.insert(subf_hash);
-    
-        let mut previous = HashSet::new();
-        let prev_dep = Dependency::new_no_dependants(build_temporal(build_eval(subf.clone()), DEFAULT_START_TIME!(), TS::infinity()), current.clone(), HashSet::new());
-        let prev_dep_hash = prev_dep.calculate_hash();
-        previous.insert(prev_dep_hash);
-    
-        let f_dep = Dependency::new_no_dependants(f, current, previous);
-    
-        graph.insert(subf_dep);
-        graph.insert(prev_dep);
-        graph.insert(f_dep);
-   
-        let mut expected = HashSet::new();
-        expected.insert(f_hash);
-        
-        let actual = graph.peek(prev_dep_hash)
-            .unwrap_or(Dependency::error(""))
-            .get_delayed_dependants();
-
-        assert_eq!(expected, actual);
+        assert_eq!(expected, lhs_dependants_actual);
+        assert_eq!(expected, rhs_dependants_actual);
     }
 
     #[test]
@@ -278,10 +232,12 @@ mod tests {
         let snd_hash = calculate_hash(&snd);
         let dep_fst = Dependency::new_empty(fst.clone());
         let dep_snd = Dependency::new_empty(snd.clone());
-        let dep_trd = Dependency::new_no_dependants(trd.clone(), 
-                            HashSet::from_iter(vec![fst_hash, snd_hash]
-                                               .iter().cloned()), 
-                            HashSet::new());
+
+        let mut dependencies = HashSet::new();
+        dependencies.insert(fst_hash);
+        dependencies.insert(snd_hash);
+
+        let dep_trd = Dependency::new_no_dependants(trd.clone(), dependencies);
 
         graph.insert(dep_fst);
         graph.insert(dep_snd);

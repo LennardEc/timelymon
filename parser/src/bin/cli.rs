@@ -68,7 +68,7 @@ fn main() {
                                     f, TS::new(1), TimeUnit::new(5, 6));
                             },
                             _ => {
-                                plan = holder.get_boolean_eval_plan(f);
+                                plan = holder.get_boolean_eval_plan(&f);
                             }
                         }
                         println!("\nEvaluation plan: \n {:?}", plan.to_string());
@@ -77,7 +77,7 @@ fn main() {
                         let mut fs = HashSet::new();
                         fs.insert(f.clone());
                         let holder = EvaluationPlanHolder::init(fs);
-                        let plans = holder.get_all_plans_for_formula(f);
+                        let plans = holder.get_all_plans_for_formula(&f);
                        
                         println!("\nAll evaluation plans: \n");
                         plans.into_iter().for_each(|(ts, expr)| {

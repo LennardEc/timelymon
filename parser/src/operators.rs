@@ -3,15 +3,15 @@ use std::fmt::Debug;
 use std::collections::HashMap;
 use std::hash::Hash;
 use timely::Data;
-use timely::dataflow::operators::generic::Binary;
 use timely::dataflow::{Stream, Scope};
 use timely::dataflow::operators::Operator;
 use timely::dataflow::operators::generic::InputHandle;
 use timely::dataflow::channels::pact::ParallelizationContract;
 use timely::dataflow::channels::pushers::Tee;
 use timely::dataflow::operators::generic::OutputHandle;
-use timely::dataflow::operators::Capability;
+use timely::dataflow::operators::{Capability, Concat};
 use timely::dataflow::operators::generic::builder_rc::OperatorBuilder;
+use timeunit::TP;
 
 // Need to use Vec<D> instead of D, because I need to be able to access the
 // individual data elements and perform .get operations on the vector. I need
@@ -19,30 +19,36 @@ use timely::dataflow::operators::generic::builder_rc::OperatorBuilder;
 pub trait Join<G: Scope, D: Data+Clone+Eq+Hash+Debug> {
     fn inner_join(&self, 
                   stream2: &Stream<G, Vec<D>>, 
-                  names1: Vec<String>, 
-                  names2: Vec<String>) -> (Stream<G, Vec<D>>, Vec<String>);
+                  tp1: &TP,
+                  tp2: &TP,
+                  names1: &Vec<String>, 
+                  names2: &Vec<String>) -> (Stream<G, Vec<D>>, Vec<String>);
     
     fn union_join(&self, 
                   stream2: &Stream<G, Vec<D>>, 
-                  names1: Vec<String>, 
-                  names2: Vec<String>) -> (Stream<G, Vec<D>>, Vec<String>);
+                  tp1: &TP,
+                  tp2: &TP,
+                  names1: &Vec<String>, 
+                  names2: &Vec<String>) -> (Stream<G, Vec<D>>, Vec<String>);
     
     fn anti_join(&self, 
                   stream2: &Stream<G, Vec<D>>, 
-                  names1: Vec<String>, 
-                  names2: Vec<String>) -> (Stream<G, Vec<D>>, Vec<String>);
+                  tp1: &TP,
+                  tp2: &TP,
+                  names1: &Vec<String>, 
+                  names2: &Vec<String>) -> (Stream<G, Vec<D>>, Vec<String>);
     
     fn projection(&self,
                   column_names: &Vec<String>,
                   wanted_column_names: Vec<String>)
                       -> (Stream<G, Vec<D>>, Vec<String>);
 
-    fn nary<B, L, P>(&self, others: Vec<Stream<G, Vec<D>>>, number_outputs: i32,
-           pacts: Vec<P>, name: &str, constructor: B) -> Vec<Stream<G, Vec<D>>>
+    fn nary<B, L, P>(&self, others: Vec<Stream<G, Vec<D>>>, mut pacts: Vec<P>,
+                       name: &str, constructor: B) -> Stream<G, Vec<D>>
         where
             B: FnOnce(Capability<G::Timestamp>) -> L,
             L: FnMut(&mut Vec<InputHandle<G::Timestamp, Vec<D>, P::Puller>>,
-                     &mut Vec<OutputHandle<G::Timestamp, Vec<D>, Tee<G::Timestamp, Vec<D>>>>)+'static,
+                     &mut OutputHandle<G::Timestamp, Vec<D>, Tee<G::Timestamp, Vec<D>>>)+'static,
             P: ParallelizationContract<G::Timestamp, Vec<D>>;
 
     fn replicate_n_times(&self, n: i32) -> Vec<Stream<G, Vec<D>>>;
@@ -51,24 +57,36 @@ pub trait Join<G: Scope, D: Data+Clone+Eq+Hash+Debug> {
 impl<G: Scope, D: Data+Clone+Eq+Hash+Debug> Join<G, D> for Stream<G, Vec<D>> {    
     fn inner_join(&self, 
                   stream2: &Stream<G, Vec<D>>, 
-                  names1: Vec<String>, 
-                  names2: Vec<String>) -> (Stream<G, Vec<D>>, Vec<String>) {
+                  tp1: &TP,
+                  tp2: &TP,
+                  names1: &Vec<String>, 
+                  names2: &Vec<String>) -> (Stream<G, Vec<D>>, Vec<String>) {
+        // TODO: Implement time differentiated join
+        let ns1 = names1.clone();
+        let ns2 = names2.clone();
         let (new_var_order, key_indices1, key_indices2) 
-            = find_common_bound_variables(names1, names2);
+            = find_common_bound_variables(ns1, ns2);
     
-        let mut d1s: HashMap<Vec<D>, Vec<Vec<D>>> = HashMap::new();
-        let mut d2s: HashMap<Vec<D>, Vec<Vec<D>>> = HashMap::new();
+        let mut d1s: HashMap<G::Timestamp, HashMap<Vec<D>, Vec<Vec<D>>>>
+            = HashMap::new();
+        let mut d2s: HashMap<G::Timestamp, HashMap<Vec<D>, Vec<Vec<D>>>>
+            = HashMap::new();
 
-        let output_stream = self.binary_stream(&stream2, Pipeline, Pipeline, "Inner Join", move |input1, input2, output| {
+        let output_stream 
+            = self.binary_notify(&stream2, Pipeline, Pipeline, "Inner Join", None, 
+                                 move |input1, input2, output, notificator| {
 
             input1.for_each(|time, data| {
                 data.drain(..).for_each(|tuple| {
                     let (key, non_keys) = split_keys(tuple, &key_indices1);
-                    d1s.entry(key.clone()).or_insert_with(Vec::new).push(non_keys.clone());
-                    if let Some(d2_non_keys) = d2s.get(&key) {
-                        output.session(&time).give_iterator(
-                            d2_non_keys.into_iter().map(|d| 
-                        join_matching_tuples(&key, &non_keys, &d)));
+                    d1s.entry(time.clone()).or_insert_with(HashMap::new)
+                       .entry(key.clone()).or_insert_with(Vec::new).push(non_keys.clone());
+                    if let Some(d2_timed_entry) = d2s.get(&time) {
+                        if let Some(d2_non_keys) = d2_timed_entry.get(&key) {
+                            output.session(&time).give_iterator(
+                                d2_non_keys.into_iter().map(|d| 
+                            join_matching_tuples(&key, &non_keys, &d)));
+                        }
                     }
                 })
             });
@@ -76,11 +94,14 @@ impl<G: Scope, D: Data+Clone+Eq+Hash+Debug> Join<G, D> for Stream<G, Vec<D>> {
             input2.for_each(|time, data| {
                 data.drain(..).for_each(|d| {
                     let (key, non_keys) = split_keys(d.clone(), &key_indices2);
-                    d2s.entry(key.clone()).or_insert_with(Vec::new).push(non_keys.clone());
-                    if let Some(d1_non_keys) = d1s.get(&key) {
-                        output.session(&time).give_iterator(
-                            d1_non_keys.into_iter().map(|d| 
-                        join_matching_tuples(&key, &d, &non_keys)));
+                    d2s.entry(time.clone()).or_insert_with(HashMap::new)
+                       .entry(key.clone()).or_insert_with(Vec::new).push(non_keys.clone());
+                    if let Some(d1_timed_entry) = d1s.get(&time) {
+                        if let Some(d1_non_keys) = d1_timed_entry.get(&key) {
+                            output.session(&time).give_iterator(
+                                d1_non_keys.into_iter().map(|d| 
+                            join_matching_tuples(&key, &d, &non_keys)));
+                        }
                     }
                 })
             });
@@ -90,22 +111,25 @@ impl<G: Scope, D: Data+Clone+Eq+Hash+Debug> Join<G, D> for Stream<G, Vec<D>> {
 
     fn union_join(&self, 
                   stream2: &Stream<G, Vec<D>>, 
-                  names1: Vec<String>, 
-                  names2: Vec<String>) -> (Stream<G, Vec<D>>, Vec<String>) {
+                  tp1: &TP,
+                  tp2: &TP,
+                  names1: &Vec<String>, 
+                  names2: &Vec<String>) -> (Stream<G, Vec<D>>, Vec<String>) {
+        // TODO: Implement time differentiated union
 
         if names1 != names2 {
-            return (self.clone(), names1);
+            return (self.clone(), names1.clone());
         }
 
-        let output_stream = self.binary_stream(&stream2, Pipeline, Pipeline, 
-                                 "Union Join", move |input1, input2, output| {
+        let output_stream = self.binary_notify(&stream2, Pipeline, Pipeline,
+                    "Union", None, move |input1, input2, output, notificator| {
 
             input1.for_each(|time, data| {
                 data.drain(..).for_each(|tuple| {
                     output.session(&time).give(tuple);
                 })
             });
-            
+
             input2.for_each(|time, data| {
                 data.drain(..).for_each(|tuple| {
                     output.session(&time).give(tuple);
@@ -113,38 +137,57 @@ impl<G: Scope, D: Data+Clone+Eq+Hash+Debug> Join<G, D> for Stream<G, Vec<D>> {
             });
         });
 
-        (output_stream, names1)
+        (output_stream, names1.clone())
     }
     
     fn anti_join(&self, 
                   stream2: &Stream<G, Vec<D>>, 
-                  names1: Vec<String>, 
-                  names2: Vec<String>) -> (Stream<G, Vec<D>>, Vec<String>) {
+                  tp1: &TP,
+                  tp2: &TP,
+                  names1: &Vec<String>, 
+                  names2: &Vec<String>) -> (Stream<G, Vec<D>>, Vec<String>) {
 
         if names1 != names2 {
-            return (self.clone(), names1);
+            return (self.clone(), names1.clone());
         }
 
-        let mut rhs_seen = vec![];
-        let output_stream = self.binary_stream(&stream2, Pipeline, Pipeline, 
-                                 "Anti Join", move |input1, input2, output| {
+        let mut rhs_seen: HashMap<G::Timestamp, Vec<Vec<D>>> = HashMap::new();
+        let mut lhs_seen: HashMap<G::Timestamp, Vec<Vec<D>>> = HashMap::new();
+
+        let output_stream = self.binary_notify(&stream2, Pipeline, Pipeline, 
+                                 "Anti Join", None, 
+                                 move |input1, input2, output, notificator| {
 
             input1.for_each(|time, data| {
                 data.drain(..).for_each(|tuple| {
-                    if !rhs_seen.contains(&tuple) {
-                       output.session(&time).give(tuple.clone());
-                    }
-                })
+                    rhs_seen.entry(time.time().clone()).or_insert_with(Vec::new)
+                        .push(tuple.clone());
+                });
+                notificator.notify_at(time.retain());
             });
-            
-            input2.for_each(|_time, data| {
+
+            input2.for_each(|time, data| {
                 data.drain(..).for_each(|tuple| {
-                    rhs_seen.push(tuple.clone());
-                })
+                    lhs_seen.entry(time.time().clone()).or_insert_with(Vec::new)
+                        .push(tuple.clone());
+                });
+                notificator.notify_at(time.retain());
             });
+            notificator.for_each(|time, _cnt, _not| {
+                if let Some(d1) = rhs_seen.get(&time.time()) {
+                    if let Some(d2) = lhs_seen.get(&time.time()) {
+                        d1.iter().for_each(|d| {
+                            if !d2.contains(d) {
+                                output.session(&time).give(d.clone());
+                            }
+                        })
+                        
+                    }
+                }
+           });
         });
 
-        (output_stream, names1)
+        (output_stream, names1.clone())
     }
 
     fn projection(&self,
@@ -174,12 +217,12 @@ impl<G: Scope, D: Data+Clone+Eq+Hash+Debug> Join<G, D> for Stream<G, Vec<D>> {
         (stream, new_names)
     }
 
-    fn nary<B, L, P>(&self, others: Vec<Stream<G, Vec<D>>>, mut number_outputs: i32, mut pacts: Vec<P>,
-                       name: &str, constructor: B) -> Vec<Stream<G, Vec<D>>>
+    fn nary<B, L, P>(&self, others: Vec<Stream<G, Vec<D>>>, mut pacts: Vec<P>,
+                       name: &str, constructor: B) -> Stream<G, Vec<D>>
         where
             B: FnOnce(Capability<G::Timestamp>) -> L,
             L: FnMut(&mut Vec<InputHandle<G::Timestamp, Vec<D>, P::Puller>>,
-                     &mut Vec<OutputHandle<G::Timestamp, Vec<D>, Tee<G::Timestamp, Vec<D>>>>)+'static,
+                     &mut OutputHandle<G::Timestamp, Vec<D>, Tee<G::Timestamp, Vec<D>>>)+'static,
             P: ParallelizationContract<G::Timestamp, Vec<D>> {
 
         let mut builder = OperatorBuilder::new(name.to_owned(), self.scope());
@@ -192,31 +235,19 @@ impl<G: Scope, D: Data+Clone+Eq+Hash+Debug> Join<G, D> for Stream<G, Vec<D>> {
                 inputs.push(input);
             });
 
-        let mut output_wrappers = vec![];
-        let mut output_streams = vec![];
-
-        while number_outputs > 0 {
-            let (output, stream) = builder.new_output();
-            output_wrappers.push(output);
-            output_streams.push(stream);
-            number_outputs -= 1;
-        }
+        let (mut output_wrapper, output_stream) = builder.new_output();
 
         builder.set_notify(false);
 
         builder.build(move |capability| {
             let mut logic = constructor(capability);
             move |_frontiers| {
-                let mut output_handles = vec![];
-                output_wrappers.iter_mut().for_each(|output| {
-                    let output_handle = output.activate();
-                    output_handles.push(output_handle);
-                });
-                logic(&mut inputs, &mut output_handles);
+                let mut output_handle = output_wrapper.activate();
+                logic(&mut inputs, &mut output_handle);
             }
         });
 
-        output_streams
+        output_stream
     }
 
     fn replicate_n_times(&self, mut n: i32) -> Vec<Stream<G, Vec<D>>> {
@@ -362,6 +393,7 @@ mod test {
     use timely::dataflow::operators::capture::event::Event::*;
     use std::fmt::Debug;
     use timely::dataflow::channels::pact::Pipeline;
+    use timeunit::TP::{CURR, PREV};
 
     #[test]
     fn find_common_vars() {
@@ -400,7 +432,8 @@ mod test {
             let rhs = vec![vec!(4, 7, 5)] 
                       .to_stream(scope);
 
-            let (stream, names) = lhs.inner_join(&rhs, var_names1, var_names2);
+            let (stream, names) = lhs.inner_join(&rhs, &CURR, &CURR, 
+                                                 &var_names1, &var_names2);
             (stream.capture(), names)
         });
 
@@ -421,15 +454,13 @@ mod test {
     #[test]
     fn union_join_test() {
         let (data, names) = timely::example(|scope| {
-            let var_names1 = vec!["a".into(), "b".into(), "c".into()];
-            let lhs = vec![vec!(1, 2, 3)]
-                       .to_stream(scope);
+            let var_names = vec!["a".into(), "b".into(), "c".into()];
 
-            let var_names2 = vec!["a".into(), "b".into(), "c".into()]; 
-            let rhs = vec![vec!(4, 5, 6)] 
-                      .to_stream(scope);
+            let lhs = vec![vec!(1, 2, 3)].to_stream(scope);
+            let rhs = vec![vec!(4, 5, 6)].to_stream(scope);
 
-            let (stream, names) = lhs.union_join(&rhs, var_names1, var_names2);
+            let (stream, names) = lhs.union_join(&rhs, &CURR, &CURR,
+                                                 &var_names, &var_names);
             (stream.capture(), names)
         });
 
@@ -447,68 +478,28 @@ mod test {
     
     #[test]
     fn anti_join_test() {
-        let res = timely::execute_from_args(std::env::args(), |worker| {
+        let (data, names) = timely::example(|scope| {
+            let var_names = vec!["a".into(), "b".into()];
 
-            let mut input1 = InputHandle::new();
-            let mut input2 = InputHandle::new();
-    
-            // create a new input, exchange data, and inspect its output
-            let (probe, data, names) = worker.dataflow(|scope| {
-                let s1 = scope.input_from(&mut input1);
-                let s2 = scope.input_from(&mut input2);
+            let lhs = vec![vec![1, 2], vec![3, 4], vec![5, 6], vec![7, 8]]
+                .to_stream(scope);
+            let rhs = vec![vec![5, 6], vec![1, 2], vec![9, 10]]
+                .to_stream(scope);
 
-                let var_names = vec!["a".into(), "b".into(), "c".into()];
-
-                let (stream, names) = s1.anti_join(&s2, var_names.clone(), var_names);
-                (stream.probe(), stream.capture(), names)
-            });
-   
-            let in1 = vec![vec![1, 2, 3],
-                           vec![4, 5, 6]];
-            let in2 = vec![vec![4, 5, 6],
-                           vec![7, 8, 9]];
-            for round in 0 .. 2 {
- 
-                match ((*in1).get(round), (*in2).get(round)) {
-                    (Some(x), Some(y)) => {
-                        input1.send(x.clone());
-                        input2.send(y.clone());
-                    },
-                    _ => ()
-                };
-
-                input1.advance_to(round+1);
-                input2.advance_to(round+1);
-
-                while probe.less_than(input1.time()) {
-                    worker.step();
-                }
-            }
-
-            input1.close();
-            input2.close();
-
-            worker.step();
-            worker.step();
-            
-            data.extract()
-        }).unwrap();
-        
-        let join = res.join();
-        let mut actual = vec![];
-        join.into_iter().for_each(|x| {
-            match x {
-                Ok(mut data) => {
-                    data.into_iter().for_each(|(_, mut data)| {
-                        actual.append(&mut data)
-                    });
-                },
-                _ => ()
-            }
+            let (stream, names) = lhs.anti_join(&rhs, &CURR, &CURR,
+                                                 &var_names, &var_names);
+            (stream.capture(), names)
         });
-        
-        let expected = vec![vec![1, 2, 3]];
-        assert_eq!(expected, actual);
+
+        let raw_data = match data.recv().unwrap() {
+            Messages(_, res) => res,
+            _ => Vec::new()
+        };
+
+        println!("Data: {:?}", raw_data);
+        let expected_tuples: Vec<Vec<i32>> = vec![vec![3, 4], vec![7, 8]]; 
+
+        assert_eq!(expected_tuples, raw_data);
     }
     
     #[test]
@@ -554,7 +545,7 @@ mod test {
 
     #[test]
     fn nary_test() {
-        let stream_captures = timely::example(|scope| {
+        let stream_capture = timely::example(|scope| {
             let fst: Stream<_, Vec<i32>> = vec![vec![1, 2],
                            vec![3, 4]].to_stream(scope);
 
@@ -567,27 +558,19 @@ mod test {
             let all_streams = vec![fst.clone(), snd, trd];
             let pacts = vec![Pipeline, Pipeline, Pipeline];
 
-            let streams = fst.nary(all_streams, 3, pacts, "Nary Union", |_cap| {
-                    |inputs, outputs| {
+            let stream = fst.nary(all_streams, pacts, "Nary Union", |_cap| {
+                    |inputs, output| {
                         inputs.into_iter().for_each(|input| {
                             input.for_each(|time, data| {
                                 data.drain(..).for_each(|d| {
-                                    // Output the data to all outputs
-                                    outputs.iter_mut().for_each(|output| {
-                                        output.session(&time).give(d.clone());
-                                    });
+                                    output.session(&time).give(d.clone());
                                 });
                             })
                         })
                     }
                 });
 
-            let mut stream_captures = vec![];
-            streams.into_iter().for_each(|stream| {
-                stream_captures.push(stream.capture());
-            });
-
-            stream_captures
+            stream.capture()
         });
 
 
@@ -598,17 +581,13 @@ mod test {
                                    vec![9, 0],
                                    vec![10, 11]];
 
-        let mut i = 0;
-        stream_captures.into_iter().for_each(|data| {
-            let raw_data = match data.recv().unwrap() {
-                Messages(_, res) => res,
-                _ => Vec::new()
-            };
+        let raw_data = match stream_capture.recv().unwrap() {
+            Messages(_, res) => res,
+            _ => Vec::new()
+        };
 
-            println!("Data for stream{}: {:?}", i, raw_data);
-            assert_eq!(expected_tuples, raw_data);
-            i += 1;
-        });
+        println!("Data from output stream: {:?}", raw_data);
+        assert_eq!(expected_tuples, raw_data);
     }
 
     #[test]

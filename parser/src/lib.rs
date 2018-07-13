@@ -20,7 +20,8 @@ mod monitor;
 pub use subformula_extractor::build_dependency_graph;
 pub use parser::parse_formula;
 pub use timeunit::TimeUnit;
-pub use timeunit::TS;
+pub use timeunit::{TP, TS};
+pub use timeunit::TP::{CURR, PREV};
 pub use types::Formula;
 pub use evaluation_plan_generator::Expr;
 pub use evaluation_plan_generator::EvaluationPlanHolder;
@@ -41,18 +42,30 @@ use timely::dataflow::operators::Input;
 use operators::Join;
 
 pub fn main() {
+    inner_join_main();
+}
+
+pub fn dataflow_main() {
+    let formula = "<Ex.(r(x, y, z)&&q(x, y))|";
+
+    let data = vec![["p(1)", "q(1, 11)", "r(1, 11, 101)"],  // Sent at time 0
+                    ["p(2)", "q(2, 12)", "r(2, 12, 102)"],  // Sent at time 1
+                    ["p(3)", "q(3, 13)", "r(3, 13, 103)"]]; // Send at time 2
+    
     timely::execute_from_args(std::env::args().skip(1), move |worker| {
         let mut input: InputHandle<u64, String> = worker.dataflow::<u64,_,_>(|scope| {
             let (input, stream) = scope.new_input::<String>();
             
-            let monitor = Monitor::init(stream, "p(x, y, 6)".into());
-
+            let monitor = Monitor::init(stream, formula.to_string());
 
             input
         });
+       
+        for round in 0u64..3 {
+            data.get(round as usize).unwrap().iter().for_each(|event| {
+                input.send(event.to_string().clone());
+            });
 
-        for round in 0u64..10 {
-            input.send(format!("p({}, {}, {})", round, round, round).to_string());
             input.advance_to(round + 1);
             worker.step();
         }
@@ -70,7 +83,7 @@ fn assignments_main() {
         let mut fs = HashSet::new();
         fs.insert(f.clone());
         let holder = EvaluationPlanHolder::init(fs);
-        let plans = holder.get_all_plans_for_formula(f);
+        let plans = holder.get_all_plans_for_formula(&f);
        
         println!("Evaluation plans: \n");
         plans.into_iter().for_each(|(ts, expr)| {
@@ -81,7 +94,7 @@ fn assignments_main() {
 
 fn nary_main() {
 
-    let (streams_data, column_names) = timely::example(|scope| {
+    let (stream, column_names) = timely::example(|scope| {
         let fst: Stream<_, Vec<i32>> = vec![vec![1, 2],
                        vec![3, 4]].to_stream(scope);
 
@@ -94,55 +107,40 @@ fn nary_main() {
         let others = vec![fst.clone(), snd, trd];
         let pacts = vec![Pipeline, Pipeline, Pipeline];
 
-        let streams = fst.nary(others, 3, pacts, "Nary Union", |_cap| {
-                |inputs, outputs| {
+        let stream = fst.nary(others, pacts, "Nary Union", |_cap| {
+                |inputs, output| {
                     inputs.into_iter().for_each(|input| {
                         input.for_each(|time, data| {
                             data.drain(..).for_each(|d| {
-                                // Output the data to all outputs
-                                outputs.iter_mut().for_each(|output| {
-                                    output.session(&time).give(d.clone());
-                                });
+                                output.session(&time).give(d.clone());
                             });
                         })
                     })
                 }
             });
 
-        let mut stream_outputs = vec![];
-        let mut names_output = vec![];
 
         let column_names = vec!["a".to_owned(), "b".to_owned()];
-        streams.into_iter().for_each(|stream| {
-            let (s, names) = stream.projection(&column_names, vec!["a".to_owned()]);
-            stream_outputs.push(s.capture());
-            names_output = names;
-        });
-
-        (stream_outputs, names_output)
+        let (output, names) = stream.projection(&column_names, vec!["a".to_owned()]);
+        (output.capture(), names)
     });
 
 
-    let mut i = 0;
-    streams_data.into_iter().for_each(|data| {
-        println!("Printing output of stream {}", i);
-        // =================== Print results ===================
-        let raw_data = match data.recv().unwrap() {
-            Messages(_, res) => res,
-            _ => Vec::new()
-        };
+    // =================== Print results ===================
+    let raw_data = match stream.recv().unwrap() {
+        Messages(_, res) => res,
+        _ => Vec::new()
+    };
 
-        column_names.iter().for_each(|name| {
-            print!(" {:?} ", name);
+    column_names.iter().for_each(|name| {
+        print!(" {:?} ", name);
+    });
+    println!("\n{}", "-----".repeat(column_names.len()));
+    raw_data.into_iter().for_each(|tuple| {
+        tuple.into_iter().for_each(|d| {
+            print!("  {:?}  ", d);
         });
-        println!("\n{}", "-----".repeat(column_names.len()));
-        raw_data.into_iter().for_each(|tuple| {
-            tuple.into_iter().for_each(|d| {
-                print!("  {:?}  ", d);
-            });
-            println!();
-        });
-        i += 1;
+        println!();
     });
 }
 
@@ -153,25 +151,26 @@ fn inner_join_main() {
         let lhs = vec![vec![1, 5],
                        vec![2, 6]];
 
-        let rhs_names = vec!["x".into(), "w".into()];
-        let rhs = vec![vec![1, 7],
-                       vec![3, 8]];
+        let rhs_names = vec!["x".into()];
+        let rhs = vec![vec![1],
+                       vec![3]];
 
         let lhs_stream = lhs.to_stream(scope);
         let rhs_stream = rhs.to_stream(scope);
 
         let (stream1, stream1_names)
-            = lhs_stream.inner_join(&rhs_stream, lhs_names, rhs_names);
+            = lhs_stream.inner_join(&rhs_stream, &CURR, &CURR, &lhs_names, &rhs_names);
         
-        (stream1.capture(), stream1_names)
+        // (stream1.capture(), stream1_names)
 
-//         let stream2_names = vec!["x".into(), "y".into(), "w".into()];
-//         let stream2 = vec![vec![1, 2, 3],
-//                            vec![5, 6, 7]]
-//                                .to_stream(scope);
-// 
-//         let (stream, names) = stream1.union_join(&stream2, stream1_names, stream2_names);
-//         (stream.capture(), names)
+        let stream2_names = vec!["x".into(), "y".into()];
+        let stream2 = vec![vec![1, 5],
+                           vec![5, 6]]
+                               .to_stream(scope);
+
+        let (stream, names) = lhs_stream.anti_join(&stream2, &CURR, &CURR,
+                                                 &stream1_names, &stream2_names);
+        (stream.capture(), names)
     });
 
     // =================== Print results ===================
@@ -207,31 +206,3 @@ fn main_subformulas() {
     }
 }
 
-fn dataflow_main() {
-    timely::execute_from_args(std::env::args(), |worker| {
-
-        let mut input = InputHandle::<u64, String>::new();
-
-        // define a new dataflow
-        worker.dataflow(|scope| {
-
-            let s = input.to_stream(scope);
-            s.map(|x| parse_formula(&x)).inspect(|f| println!("{:?}", f.to_string()));
-            s.map(|x| parse_formula(&x)).inspect(|f| println!("i{:?}", f.to_string()));
-
-
-        });
-
-        let vs: Vec<String> = vec!["p(1)".into(), "p(2)".into(), "p(3)".into(),
-                      "p(7)".into(), "q(2)".into(), "q(4)".into(), 
-                      "p(5)".into(), "r(9)".into(), "r(1)".into(), "d(5)".into()];
-
-        for round in 0u64..10 {
-        
-            input.send(vs.get(round as usize).unwrap().clone().to_string());
-            input.advance_to(round + 1);
-            worker.step();
-        }
-
-    }).unwrap();
-}

@@ -4,6 +4,7 @@ use types::Regex::*;
 use std::clone::Clone;
 use timeunit::*;
 use timeunit::TP::*;
+use timeunit::TS::*;
 use evaluation_plan_generator::Expr::*;
 use std::fmt;
 use std::collections::HashMap;
@@ -48,7 +49,7 @@ impl EvaluationPlanHolder {
         EvaluationPlanHolder {boolean_eval_plans, temporal_eval_plans}
     }
 
-    pub fn get_boolean_eval_plan(&self, f: Formula) -> Expr {
+    pub fn get_boolean_eval_plan(&self, f: &Formula) -> Expr {
         match f.clone() {
             Temporal(_, _) => Error(format!(
             "Passed temporal expression where boolean was expected: {:?}", f)),
@@ -61,12 +62,18 @@ impl EvaluationPlanHolder {
     pub fn get_temporal_eval_plan(&self, f: Formula, ts_diff: TS, curr_tp: TimeUnit)
         -> Expr {
         match f.clone() {
-            Temporal(_r, _interval) => {
+            Temporal(_r, interval) => {
                 let (lhs, mut rhs) = 
                     self.temporal_eval_plans.get(&(f.clone(), ts_diff))
                     .unwrap_or_else(|| {
-                        self.temporal_eval_plans.get(&(f, TS::new(0)))
-                            .unwrap()
+                        if interval.end == INFINITY {
+                            if let Some(plan) = self.temporal_eval_plans.get(
+                                &(f.clone(), INFINITY)) {
+                                return plan;
+                            }
+                        }
+                        
+                        &(EMPTY, EMPTY)
                     }).clone();
 
                 if !(curr_tp.tp > 0) {
@@ -78,12 +85,13 @@ impl EvaluationPlanHolder {
         }
     }
 
-    pub fn get_all_plans_for_formula(&self, f: Formula) -> Vec<(TS, Expr)> {
+    pub fn get_all_plans_for_formula(&self, f: &Formula) -> Vec<(TS, Expr)> {
         let mut res = vec![];
         match f.clone() {
             Temporal(_, _) => {
+
                 self.temporal_eval_plans.iter().for_each(|((f2, ts), (lhs, rhs))| {
-                    if f == f2.clone() {
+                    if *f == f2.clone() {
                         res.push((ts.clone(), build_union(lhs.clone(), rhs.clone())))
                     }
                 })
@@ -113,7 +121,7 @@ impl fmt::Display for Expr {
                                     rhs.to_string()));
             },
             JOIN(lhs, rhs) => {
-                s.push_str(&format!("Inner Join({}, {})",
+                s.push_str(&format!("Join({}, {})",
                                     lhs.to_string(),
                                     rhs.to_string()));
             },
@@ -133,6 +141,8 @@ impl fmt::Display for Expr {
 
 pub fn calc_boolean_plan(f: Formula) -> Expr {
     match f.clone() {
+        True => FULL,
+        False => EMPTY,
         Fact(_, _) => build_assignment(TP::CURR, f),
         Not(_subf) => Error(format!("Error while generating an evaluation plan for {}. It is not allowed to have a negation formula which is not in the form of A&&~B.", f.to_string())),
         Conj(lhs, rhs) => {
@@ -149,6 +159,12 @@ pub fn calc_boolean_plan(f: Formula) -> Expr {
                 }
             }
         },
+        AntiConj(lhs, rhs) => {
+            let lhs_expr = build_assignment(CURR, *lhs);
+            let rhs_expr = build_assignment(CURR, *rhs);
+
+            build_antijoin(lhs_expr, rhs_expr)
+        },
         Exists(var, subf) => {
             let subf_expr = build_assignment(CURR, *subf);
             build_neg_projection(var, subf_expr)
@@ -156,8 +172,8 @@ pub fn calc_boolean_plan(f: Formula) -> Expr {
         Temporal(_r, _interval) => {
             build_assignment(TP::CURR, f)
         },
-
-        _ => Error(format!("The formula passed for evaluation plan calculation should be a temporal operator, but was: {:?}", f))
+        _ => Error(format!("Unrecognised formula for boolean evaluation plan
+                            generation: {:?}", f))
     }
 }
 
@@ -182,9 +198,14 @@ pub fn calc_temporal_plans(f: Formula,
                                                         interval.end - diff))
                     });
                 
-                h.insert((f.clone(), diff), (lhs.clone(), rhs));
+                h.insert((f.clone(), diff), (lhs.clone(), rhs.clone()));
 
-                if TimeInterval::is_at_bottom(&int) {break;}
+                if TimeInterval::is_at_bottom(&int) {
+                    if int == TimeInterval::new(TS::new(0), TS::infinity()) {
+                        h.insert((f.clone(), TS::infinity()), (lhs.clone(), rhs));
+                    }
+                    break;
+                }
                 int -= 1;
                 diff += 1;
             }
@@ -306,7 +327,7 @@ mod tests {
     }
 
     fn test_bool_formula(f: Formula, expected: Expr, plan_holder: EvaluationPlanHolder) {
-        let actual = plan_holder.get_boolean_eval_plan(f);
+        let actual = plan_holder.get_boolean_eval_plan(&f);
 
         assert_eq!(expected, actual);
     }

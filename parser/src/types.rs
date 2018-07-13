@@ -7,11 +7,13 @@ use constants::CONJ_NEG_ERROR;
 use types::Formula::*;
 use types::Regex::*;
 use abomonation::Abomonation;
+use timely::Data;
 
 #[derive(Hash, Eq, Clone, Debug, PartialEq)]
 pub enum Formula {
     Fact(String, Vec<Arg>),
     Conj(Box<Formula>, Box<Formula>),
+    AntiConj(Box<Formula>, Box<Formula>),
     Not(Box<Formula>),
     Exists(String, Box<Formula>),
     Temporal(Box<Regex>, TimeInterval),
@@ -27,6 +29,7 @@ pub enum Arg {
     Var(String)
 }
 
+impl Abomonation for Arg {}
 
 #[derive(Hash, Eq, Clone, Debug, PartialEq)]
 pub enum Regex {
@@ -39,7 +42,6 @@ pub enum Regex {
 }
 
 impl Abomonation for Formula {}
-impl Abomonation for Arg {}
 
 impl fmt::Display for Arg {
     fn fmt(&self, f: &mut fmt::Formatter) -> fmt::Result {
@@ -90,6 +92,9 @@ impl fmt::Display for Formula {
                 };
                 str.push_str(&"&&");
                 str.push_str(&(*f2).to_string()); 
+            },
+            AntiConj(f1, f2) => {
+                str.push_str(&Conj(Box::new(*f1), Box::new(Not(Box::new(*f2)))).to_string());
             },
             Exists(v, f) => {
                 str.push('E');
@@ -248,9 +253,13 @@ pub fn build_conj(lhs: Formula, rhs: Formula) -> Formula {
     match (lhs.clone(), rhs.clone()) {
         (Not(_), Not(_)) => FormulaError(
             format!("{}: {}", CONJ_NEG_ERROR, lhs.to_string())),
-        (Not(_), _) => build_conj(rhs, lhs),
+        (Not(lhs), rhs) | (rhs, Not(lhs))=> build_anticonj(rhs, *lhs),
         _ => Conj(Box::new(lhs), Box::new(rhs))
     }
+}
+
+pub fn build_anticonj(lhs:Formula, rhs: Formula) -> Formula {
+    AntiConj(Box::new(lhs), Box::new(rhs))
 }
 
 pub fn build_disj(lhs: Formula, rhs: Formula) -> Formula {
