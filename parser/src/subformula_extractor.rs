@@ -1,7 +1,6 @@
 use types::*;
 use types::Formula::*;
 use types::Regex::*;
-use dependency::Dependency;
 use dependency_graph::DependencyGraph;
 use std::collections::HashSet;
 use std::hash::Hash;
@@ -10,80 +9,77 @@ use timeunit::*;
 
 pub fn build_dependency_graph(f: &Formula) -> DependencyGraph {
     let mut graph = DependencyGraph::new();
-    populate_dependency_graph(f.clone(), &mut graph);
+    populate_dependency_graph(f, &mut graph);
 
     graph
 }
 
-fn populate_dependency_graph(f: Formula, graph: &mut DependencyGraph) -> u64 { 
-    let mut formula_dep = Dependency::new_empty(f.clone());
-    
+fn populate_dependency_graph(f: &Formula, graph: &mut DependencyGraph) {
+    let mut subformulas = vec![];
+
     match f.clone() {
-        Fact(_, _) => (),
-        Not(subf) | Exists(_, subf) => {
-            let mut dependency = populate_dependency_graph(*subf, graph);
-            let mut dependencies = HashSet::new();
-            dependencies.insert(dependency);
-            formula_dep = Dependency::new_no_dependants(f, dependencies);
+        Exists(_, subf) => {
+            populate_dependency_graph(&*subf, graph);
+            subformulas = vec![*subf];
         },
         Conj(lhs, rhs) | AntiConj(lhs, rhs) => {
-            let mut dependency1 = populate_dependency_graph(*lhs, graph); 
-            let mut dependency2 = populate_dependency_graph(*rhs, graph); 
-            let mut dependencies = HashSet::new();
-            dependencies.insert(dependency1);
-            dependencies.insert(dependency2);
-            formula_dep = Dependency::new_no_dependants(f, dependencies);
+            populate_dependency_graph(&*lhs, graph);
+            populate_dependency_graph(&*rhs, graph);
+            subformulas = vec![*lhs, *rhs];
         },
         Temporal(_, _) => {
-            formula_dep = build_temporal_dependency_graph(f, graph);
+            build_temporal_dependency_graph(f, graph);
+            return;
+        },
+        Not(_) | FormulaError(_) => {
+            // We do not want to put any dependencies for Not operators and
+            // Errors.
+            return;
         },
         _ => ()
     }
-    
-    graph.insert(formula_dep.clone());
-    formula_dep.calculate_hash()
+
+    graph.insert(f.clone(), subformulas);
 }
 
 /// Creates a temporal dependency. Takes a Temporal formula and calculates all its subformulas and
 /// dependencies, putting all subformulas in the 'h' hash map.
-/// The final dependency is not added in the hash map
-pub fn build_temporal_dependency_graph(f: Formula, graph: &mut DependencyGraph) -> Dependency {
-    // Add the formula entry as early as possible to avoid circular dependencies computation
-    let mut new_dep = Dependency::new_empty(f.clone());
-    graph.insert(new_dep.clone());
+/// The final dependency is also added in the hash map
+pub fn build_temporal_dependency_graph(f: &Formula, graph: &mut DependencyGraph) {
+    // Add the formula entry as early as possible to avoid circular
+    // dependencies computation.
+    graph.insert(f.clone(), vec![]);
+    let mut subformulas = vec![];
 
     match f.clone() {
         Temporal(r, interval) => {
             let (sub_formula_deps, sub_regex_deps) = delta(&*r);
 
-            let mut previous = sub_regex_deps.into_iter()
+            sub_regex_deps.into_iter()
                 .flat_map(|subr| create_sliding_window_formulas(&subr, interval))
-                .map(|subf| {
+                .for_each(|subf| {
+                        // Even if there is a circular dependency, we want to
+                        // insert subf in the subformulas set, because f might
+                        // depend on subf in the previous timepoint.
+                        subformulas.push(subf.clone());
+
                         // Check for circular dependency
-                        let f_hash = calculate_hash(&subf);
-                        if graph.contains(&f_hash) {
-                            return f_hash;    
-                        } 
+                        if graph.contains(&subf) {
+                            return;
+                        }
 
-                        let dep = build_temporal_dependency_graph(subf, graph);
-                        graph.insert(dep.clone());
+                        build_temporal_dependency_graph(&subf, graph);
+                });
 
-                        calculate_hash(&dep)
-                }).collect();
-
-            let current = sub_formula_deps.into_iter()
-                .map(|f| populate_dependency_graph(f, graph))
-                .collect();
-
-            union(&mut previous, current); // previous now holds all dependencies
-            let new_f = build_temporal(*r, interval.start, interval.end);
-            new_dep = Dependency::new_no_dependants(new_f, previous);
+            sub_formula_deps.into_iter().for_each(|subf| {
+                populate_dependency_graph(&subf, graph);
+                subformulas.push(subf);
+            });
         },
-    _ => ()
+        _ => ()
     }
 
-    graph.update_dependency(new_dep.clone());
-    new_dep
+    graph.update(&f, subformulas);
 }
 
 /// Calculates the delta function from the mfodl paper
@@ -98,7 +94,7 @@ pub fn delta(r: &Regex) -> (HashSet<Formula>, HashSet<Regex>) {
         },
         Eval(f) => {
             sub_formulas.insert(*f);
-        }, 
+        },
         Union(lhs, rhs) => {
             let (mut lhs_subfs, mut lhs_subrs) = delta(&*lhs);
             let (rhs_subfs, rhs_subrs) = delta(&*rhs);
@@ -145,7 +141,7 @@ fn create_sliding_window_formulas(r: &Regex, interval: TimeInterval) -> Vec<Form
         let subf = build_temporal((r).clone(), s, e);
 
         h.push(subf);
-   
+
         if s == TS::new(0) && (e == TS::new(0) || e == TS::infinity()) {
             break;
         } else {
@@ -173,185 +169,169 @@ mod tests {
     use types::*;
     use types::Formula::*;
     use constants;
+    use constants::get_diff;
     use timeunit::*;
-   
-    macro_rules! TEST_FORMULA {
-        () => {build_fact_int("x", vec![1, 2, 3])};
-        (x => $e:expr) => {build_fact_int("x", vec![$e])}
-    }
+    use std::iter::FromIterator;
+    use std::string::ToString;
 
-    fn test(f: Formula, expected: HashSet<Formula>) {
+    fn test(f: Formula, expected: Vec<Formula>) {
         let graph = build_dependency_graph(&f);
 
-        let actual = graph.issue_subformulas_set();
+        let actual = graph.get_all_subformulas();
 
+        print_test_results(&f, &expected, &actual);
+
+        assert_eq!(get_diff(expected, actual), 0);
+    }
+
+    fn test_dependency(f: Formula, expected: Vec<Formula>) {
+        let graph = build_dependency_graph(&f);
+        let actual = graph.get_formula_dependencies(&f);
+
+        print_test_results(&f, &expected, &actual);
+
+        assert_eq!(get_diff(expected, actual), 0);
+    }
+
+    fn print_test_results<F: ToString>(f: &F, expected: &Vec<F>, actual: &Vec<F>) {
         println!("Testing formula: {}\n", f.to_string());
 
-        println!("\nExpected:");
+        println!("Expected:");
         expected.clone().iter()
             .enumerate()
             .for_each(|(i, elem)| println!("  {}. {}", i, elem.to_string()));
-        
+
         println!("Actual:");
         actual.clone().iter()
             .enumerate()
             .for_each(|(i, elem)| println!("  {}. {}", i, elem.to_string()));
-
-        let h: HashSet<_> = expected.symmetric_difference(&actual).collect();
-        assert_eq!(h.len(), 0);
-        
-    }
-
-    fn test_dependency(f: Formula, expected: Dependency) {
-        let graph = build_dependency_graph(&f);
-        let actual = graph.peek(calculate_hash(&f)).unwrap_or_else(|| Dependency::error(""));
-
-        assert_eq!(expected, actual);
     }
 
     #[test]
     fn fact_basic() {
         let formula = TEST_FORMULA!();
 
-        let mut expected = HashSet::new();
-        expected.insert(formula.clone());
-
-        test(formula, expected);
-    }
-
-    #[test]
-    fn not_basic() {
-        let formula = build_not(TEST_FORMULA!());
-
-        let mut expected = HashSet::new();
-        expected.insert(formula.clone());
-        expected.insert(TEST_FORMULA!());
+        let mut expected = vec![formula.clone()];
 
         test(formula, expected);
     }
 
     #[test]
     fn and_basic() {
-        let formula = build_conj(TEST_FORMULA!(), TEST_FORMULA!());
+        let lhs = TEST_FORMULA!(x => 1);
+        let rhs = TEST_FORMULA!(x => 2);
+        let formula = build_conj(lhs.clone(), rhs.clone());
 
-        let mut expected = HashSet::new();
-        expected.insert(formula.clone());
-        expected.insert(TEST_FORMULA!());
+        let mut expected = vec![rhs, lhs, formula.clone()];
 
-        test(formula, expected); 
+        test(formula, expected);
     }
 
     #[test]
     fn exists_basic() {
         let formula = build_exists("x", TEST_FORMULA!());
 
-        let mut expected = HashSet::new();
-        expected.insert(formula.clone());
-        expected.insert(TEST_FORMULA!());
+        let mut expected = vec![formula.clone(), TEST_FORMULA!()];
 
-        test(formula, expected);        
+        test(formula, expected);
     }
 
     #[test]
     fn temporal_basic() {
         let formula = build_temporal(build_stub(), DEFAULT_START_TIME!(), TS::infinity());
 
-        let mut expected = HashSet::new();
-        expected.insert(formula.clone());
-        expected.insert(build_temporal(build_eval(build_true()), DEFAULT_START_TIME!(), TS::infinity()));
-        expected.insert(build_true());
+        let mut expected = vec![formula.clone(), build_true()];
 
-        test(formula, expected); 
+        test(formula, expected);
     }
 
     #[test]
     fn eval_basic() {
-        let formula = build_temporal(build_eval(TEST_FORMULA!()), DEFAULT_START_TIME!(), TS::infinity());
+        let formula = build_temporal(build_eval(TEST_FORMULA!()),
+                                     DEFAULT_START_TIME!(),
+                                     TS::infinity());
 
-        let mut expected = HashSet::new();
-        expected.insert(formula.clone());
-        expected.insert(TEST_FORMULA!());
+        let mut expected = vec![formula.clone(), TEST_FORMULA!()];
 
-        test(formula, expected); 
+        test(formula, expected);
     }
 
     #[test]
     fn union_basic() {
-        let formula = build_temporal(build_union(build_stub(), build_stub()), DEFAULT_START_TIME!(), TS::infinity());
+        let formula = build_temporal(build_union(build_stub(), build_stub()),
+                                     DEFAULT_START_TIME!(),
+                                     TS::infinity());
 
-        let mut expected = HashSet::new();
-        expected.insert(formula.clone());
-        expected.insert(build_true());
+        let mut expected = vec![formula.clone(), build_true()];
 
-        test(formula, expected); 
+        test(formula, expected);
     }
 
     #[test]
     fn concat_basic() {
-        let formula = build_temporal(build_concat(build_stub(), build_stub()), DEFAULT_START_TIME!(), TS::infinity());
+        let formula = build_temporal(build_concat(build_stub(), build_stub()),
+                                     DEFAULT_START_TIME!(),
+                                     TS::infinity());
 
-        let mut expected = HashSet::new();
-        expected.insert(formula.clone());
-        expected.insert(build_temporal(build_eval(build_true()), DEFAULT_START_TIME!(), TS::infinity()));
-        expected.insert(build_temporal(build_concat(build_stub(), build_eval(build_true())), DEFAULT_START_TIME!(), TS::infinity()));
-        
+        let mut expected = vec![formula.clone(),
+                                build_temporal(build_eval(build_true()),
+                                               DEFAULT_START_TIME!(),
+                                               TS::infinity()),
+                                build_temporal(build_concat(build_stub(),
+                                                            build_eval(build_true())),
+                                               DEFAULT_START_TIME!(),
+                                               TS::infinity())];
+
         test(formula, expected);
     }
 
     #[test]
     fn multi_basic() {
-        let formula = build_temporal(build_multi(build_stub()), DEFAULT_START_TIME!(), TS::infinity());
+        let formula = build_temporal(build_multi(build_stub()),
+                                                 DEFAULT_START_TIME!(),
+                                                 TS::infinity());
 
-        let mut expected = HashSet::new();
-        expected.insert(formula.clone());
-        expected.insert(build_temporal(build_concat(build_multi(build_stub()), build_eval(build_true())), DEFAULT_START_TIME!(), TS::infinity()));
+        let mut expected = vec![formula.clone(),
+                                build_temporal(build_concat(build_multi(build_stub()),
+                                                            build_eval(build_true())),
+                                               DEFAULT_START_TIME!(),
+                                               TS::infinity())];
 
-        test(formula, expected); 
+        test(formula, expected);
     }
 
     #[test]
     fn complex() {
         // c(f) && ~<o(f)?.(@.true?)*|
-        
+
         let open = build_fact("open", vec!["file"]);
         let close = build_fact("close", vec!["file"]);
         let eval_open = build_eval(open.clone());
-        let eval_open_con_multi_stub = 
+        let eval_open_con_multi_stub =
             build_concat(eval_open.clone(), build_multi(build_stub()));
         let temporal_eval_open_con_multi_stub =
             build_temporal(eval_open_con_multi_stub, DEFAULT_START_TIME!(), TS::infinity());
 
-        let formula = 
-            build_conj(
-                close.clone(), 
-                build_not(
-                    build_temporal(
-                        build_concat(
-                            eval_open.clone(),
-                            build_multi(
-                                build_concat(
-                                    build_stub(),
-                                    build_eval(build_true())
-                                ))), 
-                        DEFAULT_START_TIME!(), 
-                        TS::infinity())));
+        let formula = build_conj(close.clone(),
+                                 build_not(
+                                     build_temporal(
+                                         build_concat(
+                                             eval_open.clone(),
+                                             build_multi(
+                                                 build_concat(
+                                                     build_stub(),
+                                                     build_eval(build_true())
+                                                 ))),
+                                         DEFAULT_START_TIME!(),
+                                         TS::infinity())));
 
-        let mut expected = HashSet::new();
-        expected.insert(formula.clone());
-        expected.insert(open);
-        expected.insert(close);
-        expected.insert(temporal_eval_open_con_multi_stub.clone());
-        expected.insert(
-            build_temporal(
-                build_concat(
-                    eval_open, 
-                    build_concat(
-                        build_multi(
-                            build_stub()), 
-                        build_eval(
-                            build_true()))), 
-                DEFAULT_START_TIME!(), 
-                TS::infinity()));
+        let mut expected = vec![formula.clone(), open, close,
+            temporal_eval_open_con_multi_stub,
+            build_temporal(build_concat(eval_open,
+                                        build_concat(build_multi(build_stub()),
+                                                     build_eval(build_true()))),
+                           DEFAULT_START_TIME!(),
+                           TS::infinity())];
 
         test(formula, expected);
     }
@@ -359,10 +339,8 @@ mod tests {
     #[test]
     fn stub_interval() {
         let f = build_temporal(build_stub(), TS::new(0), TS::new(2));
-        
-        let mut expected = HashSet::new();
-        expected.insert(f.clone());
-        expected.insert(build_true());
+
+        let mut expected = vec![f.clone(), build_true()];
 
         test(f, expected);
     }
@@ -370,53 +348,49 @@ mod tests {
     #[test]
     fn eval_interval() {
         let f = build_temporal(build_eval(TEST_FORMULA!()), TS::new(0), TS::new(2));
-        
-        let mut expected = HashSet::new();
-        expected.insert(f.clone());
-        expected.insert(TEST_FORMULA!());
-        
+
+        let mut expected = vec![f.clone(), TEST_FORMULA!()];
+
         test(f, expected);
     }
 
     #[test]
     fn eval_complex_interval() {
-        let f = build_temporal(build_eval(build_conj(TEST_FORMULA!(), build_not(TEST_FORMULA!()))), TS::new(0), TS::new(2));
-        
-        let mut expected = HashSet::new();
-        expected.insert(f.clone());
-        expected.insert(build_conj(TEST_FORMULA!(), build_not(TEST_FORMULA!())));
-        expected.insert(TEST_FORMULA!());
-        
+        let f = build_temporal(build_eval(build_anticonj(TEST_FORMULA!(),
+                                                         TEST_FORMULA!())),
+                               TS::new(0), TS::new(2));
+
+        let mut expected = vec![f.clone(), TEST_FORMULA!(),
+                    build_conj(TEST_FORMULA!(), build_not(TEST_FORMULA!()))];
+
         test(f, expected);
-    
+
     }
 
     #[test]
     fn concat_interval() {
-        let f = build_temporal(build_concat(build_stub(), build_stub()), TS::new(0), TS::new(2));
-        
-        let mut expected = HashSet::new();
-        expected.insert(f.clone());
-        expected.insert(build_temporal(build_stub(), TS::new(0), TS::new(2)));
-        expected.insert(build_temporal(build_stub(), TS::new(0), TS::new(1)));
-        expected.insert(build_temporal(build_stub(), TS::new(0), TS::new(0)));
-        expected.insert(build_true());
-        
+        let f = build_temporal(build_concat(build_stub(), build_stub()),
+                               TS::new(0), TS::new(2));
+
+        let mut expected = vec![f.clone(), build_true(),
+            build_temporal(build_stub(), TS::new(0), TS::new(2)),
+            build_temporal(build_stub(), TS::new(0), TS::new(1)),
+            build_temporal(build_stub(), TS::new(0), TS::new(0))];
+
         test(f, expected);
     }
 
 
     #[test]
     fn union_interval() {
-        let f = build_temporal(build_union(build_eval(TEST_FORMULA!()), build_concat(build_stub(), build_stub())), TS::new(0), TS::new(2));
+        let f = build_temporal(build_union(build_eval(TEST_FORMULA!()),
+                                           build_concat(build_stub(), build_stub())),
+                               TS::new(0), TS::new(2));
 
-        let mut expected = HashSet::new();
-        expected.insert(f.clone());
-        expected.insert(build_temporal(build_stub(), TS::new(0), TS::new(2)));
-        expected.insert(build_temporal(build_stub(), TS::new(0), TS::new(1)));
-        expected.insert(build_temporal(build_stub(), TS::new(0), TS::new(0)));
-        expected.insert(build_true());
-        expected.insert(TEST_FORMULA!());
+        let mut expected = vec![f.clone(), TEST_FORMULA!(), build_true(),
+            build_temporal(build_stub(), TS::new(0), TS::new(2)),
+            build_temporal(build_stub(), TS::new(0), TS::new(1)),
+            build_temporal(build_stub(), TS::new(0), TS::new(0))];
 
         test(f, expected);
     }
@@ -425,16 +399,13 @@ mod tests {
     fn union_complex_interval() {
         let f = build_temporal(build_union(build_concat(build_eval(TEST_FORMULA!()), build_stub()), build_concat(build_stub(), build_stub())), TS::new(0), TS::new(2));
 
-        let mut expected = HashSet::new();
-        expected.insert(f.clone());
-        expected.insert(build_temporal(build_stub(), TS::new(0), TS::new(2)));
-        expected.insert(build_temporal(build_stub(), TS::new(0), TS::new(1)));
-        expected.insert(build_temporal(build_stub(), TS::new(0), TS::new(0)));
-        expected.insert(build_true());
-        expected.insert(TEST_FORMULA!());
-        expected.insert(build_temporal(build_eval(TEST_FORMULA!()), TS::new(0), TS::new(2)));
-        expected.insert(build_temporal(build_eval(TEST_FORMULA!()), TS::new(0), TS::new(1)));
-        expected.insert(build_temporal(build_eval(TEST_FORMULA!()), TS::new(0), TS::new(0)));
+        let mut expected = vec![f.clone(), build_true(), TEST_FORMULA!(),
+            build_temporal(build_stub(), TS::new(0), TS::new(2)),
+            build_temporal(build_stub(), TS::new(0), TS::new(1)),
+            build_temporal(build_stub(), TS::new(0), TS::new(0)),
+            build_temporal(build_eval(TEST_FORMULA!()), TS::new(0), TS::new(2)),
+            build_temporal(build_eval(TEST_FORMULA!()), TS::new(0), TS::new(1)),
+            build_temporal(build_eval(TEST_FORMULA!()), TS::new(0), TS::new(0))];
 
         test(f, expected);
     }
@@ -443,11 +414,16 @@ mod tests {
     fn multi_basic_interval() {
         let f = build_temporal(build_multi(build_stub()), TS::new(0), TS::new(2));
 
-        let mut expected = HashSet::new();
-        expected.insert(f.clone());
-        expected.insert(build_temporal(build_concat(build_multi(build_stub()), build_eval(build_true())), TS::new(0), TS::new(2)));
-        expected.insert(build_temporal(build_concat(build_multi(build_stub()), build_eval(build_true())), TS::new(0), TS::new(1)));
-        expected.insert(build_temporal(build_concat(build_multi(build_stub()), build_eval(build_true())), TS::new(0), TS::new(0)));
+        let mut expected = vec![f.clone(),
+            build_temporal(build_concat(build_multi(build_stub()),
+                                        build_eval(build_true())),
+                           TS::new(0), TS::new(2)),
+            build_temporal(build_concat(build_multi(build_stub()),
+                                        build_eval(build_true())),
+                           TS::new(0), TS::new(1)),
+            build_temporal(build_concat(build_multi(build_stub()),
+                                        build_eval(build_true())),
+                           TS::new(0), TS::new(0))];
 
         test(f, expected);
     }
@@ -455,158 +431,128 @@ mod tests {
     #[test]
     fn fact_dependencies() {
         let f = TEST_FORMULA!();
-        let expected = Dependency::new_empty(f.clone());
+
+        let expected = vec![];
 
         test_dependency(f, expected);
     }
 
     #[test]
     fn conj_dependencies() {
-        let subf = TEST_FORMULA!(x => 4);
-        let f = build_conj(TEST_FORMULA!(), subf.clone());
-        
-        let mut dependencies = HashSet::new();
-        dependencies.insert(calculate_hash(&TEST_FORMULA!()));
-        dependencies.insert(calculate_hash(&subf));
+        let lhs = TEST_FORMULA!(x => 1);
+        let rhs = TEST_FORMULA!(x => 2);
+        let f = build_conj(lhs.clone(), rhs.clone());
 
-        let expected = Dependency::new_no_dependants(f.clone(), dependencies);
-        
+        let expected = vec![lhs, rhs];
+
         test_dependency(f, expected);
     }
-    
+
     #[test]
     fn not_dependencies() {
         let f = build_not(TEST_FORMULA!());
-        
-        let mut dependencies = HashSet::new();
-        dependencies.insert(calculate_hash(&TEST_FORMULA!()));
 
-        let expected = Dependency::new_no_dependants(f.clone(), dependencies);
-        
+        let expected = vec![];
+
         test_dependency(f, expected);
     }
-    
+
     #[test]
     fn exists_dependencies() {
         let f = build_exists("x", TEST_FORMULA!());
-        
-        let mut dependencies = HashSet::new();
-        dependencies.insert(calculate_hash(&TEST_FORMULA!()));
 
-        let expected = Dependency::new_no_dependants(f.clone(), dependencies);
-        
+        let expected = vec![TEST_FORMULA!()];
+
         test_dependency(f, expected);
     }
-    
+
     #[test]
     fn stub_dependencies() {
-        let f = build_temporal(build_stub(), DEFAULT_START_TIME!(), DEFAULT_END_TIME!());
-        
-        let mut dependencies = HashSet::new();
-        dependencies.insert(calculate_hash(&build_true()));
+        let f = build_temporal(build_stub(),
+                               DEFAULT_START_TIME!(),
+                               DEFAULT_END_TIME!());
 
-        let expected = Dependency::new_no_dependants(f.clone(), dependencies);
-        
+        let expected = vec![build_true()];
+
         test_dependency(f, expected);
     }
-    
+
     #[test]
     fn eval_dependencies() {
-        let f = build_temporal(build_eval(TEST_FORMULA!()), DEFAULT_START_TIME!(), TS::infinity());
-        
-        let mut dependencies = HashSet::new();
-        dependencies.insert(calculate_hash(&TEST_FORMULA!()));
+        let f = build_temporal(build_eval(TEST_FORMULA!()),
+                               DEFAULT_START_TIME!(),
+                               TS::infinity());
 
-        let expected = Dependency::new_no_dependants(f.clone(), dependencies);
-        
+        let expected = vec![TEST_FORMULA!()];
+
         test_dependency(f, expected);
     }
-    
+
     #[test]
     fn concat_dependencies() {
-        let f = build_temporal(build_concat(build_stub(), build_stub()), DEFAULT_START_TIME!(), TS::infinity());
-        
-        let mut dependencies = HashSet::new();
-        dependencies.insert(calculate_hash(&build_temporal(build_stub() , DEFAULT_START_TIME!(), TS::infinity())));
-        dependencies.insert(calculate_hash(&build_true()));
+        let f = build_temporal(build_concat(build_stub(), build_stub()),
+                               DEFAULT_START_TIME!(),
+                               TS::infinity());
 
-        let expected = Dependency::new_no_dependants(f.clone(), dependencies);
-        
+        let expected = vec![build_true(),
+                            build_temporal(build_stub(),
+                                           DEFAULT_START_TIME!(),
+                                           TS::infinity())];
+
         test_dependency(f, expected);
     }
-    
+
     #[test]
     fn concat_eval_stub_dependencies() {
-        let f = build_temporal(build_concat(build_eval(TEST_FORMULA!()), build_stub()), DEFAULT_START_TIME!(), TS::infinity());
-        
-        let mut dependencies = HashSet::new();
-        dependencies.insert(calculate_hash(&TEST_FORMULA!()));
-        dependencies.insert(calculate_hash(&build_temporal(build_eval(TEST_FORMULA!()) , DEFAULT_START_TIME!(), TS::infinity())));
+        let f = build_temporal(build_concat(build_eval(TEST_FORMULA!()),
+                                            build_stub()),
+                               DEFAULT_START_TIME!(),
+                               TS::infinity());
 
-        let expected = Dependency::new_no_dependants(f.clone(), dependencies);
-        
+        let expected = vec![TEST_FORMULA!(),
+                                    build_temporal(build_eval(TEST_FORMULA!()),
+                                                   DEFAULT_START_TIME!(),
+                                                   TS::infinity())];
+
         test_dependency(f, expected);
     }
-    
+
     #[test]
     fn union_dependencies() {
-        let lhs = TEST_FORMULA!(x => 4);
-        let rhs = TEST_FORMULA!(x => 5);
+        let lhs = TEST_FORMULA!(x => 1);
+        let rhs = TEST_FORMULA!(x => 2);
         let lhs_regex = build_eval(lhs.clone());
         let rhs_regex = build_eval(rhs.clone());
 
-        let f = build_temporal(build_union(lhs_regex, rhs_regex), DEFAULT_START_TIME!(), TS::infinity());
-        
-        let mut dependencies = HashSet::new();
-        dependencies.insert(calculate_hash(&lhs));
-        dependencies.insert(calculate_hash(&rhs));
+        let f = build_temporal(build_union(lhs_regex, rhs_regex),
+                               DEFAULT_START_TIME!(),
+                               TS::infinity());
 
-        let expected = Dependency::new_no_dependants(f.clone(), dependencies);
-        
+        let expected = vec![lhs, rhs];
+
         test_dependency(f, expected);
     }
 
     #[test]
     fn multi_stub_dependencies() {
-        let f = build_temporal(build_multi(build_stub()), DEFAULT_START_TIME!(), TS::infinity());
+        let f = build_temporal(build_multi(build_stub()),
+                               DEFAULT_START_TIME!(),
+                               TS::infinity());
 
-        let mut dependencies = HashSet::new();
-        dependencies.insert(calculate_hash(&f.clone()));
-        
-        let expected = Dependency::new_no_dependants(f.clone(), dependencies);
+        let expected = vec![f.clone()];
 
         test_dependency(f, expected);
     }
 
     #[test]
     fn multi_eval_dependencies() {
-        let subf = TEST_FORMULA!(x => 4);
-        let f = build_temporal(build_multi(build_eval(subf.clone())), DEFAULT_START_TIME!(), TS::infinity());
+        let subf = TEST_FORMULA!(x => 1);
+        let f = build_temporal(build_multi(build_eval(subf.clone())),
+                               DEFAULT_START_TIME!(),
+                               TS::infinity());
 
-        let mut dependencies = HashSet::new();
-        dependencies.insert(calculate_hash(&subf.clone()));
-        
-        let expected = Dependency::new_no_dependants(f.clone(), dependencies);
+        let expected = vec![subf];
 
         test_dependency(f, expected);
     }
-
-    #[test]
-    fn fact_dependants() {
-        let f = TEST_FORMULA!(x => 4);
-
-        let f_parent = build_conj(f.clone(), TEST_FORMULA!());
-
-        let mut expected_dependants = HashSet::new();
-        expected_dependants.insert(calculate_hash(&f_parent));
-
-        let expected = Dependency::new(f.clone(), HashSet::new(), expected_dependants);
-        
-        let graph = build_dependency_graph(&f_parent);
-
-        let actual = graph.peek(calculate_hash(&f)).unwrap_or_else(|| Dependency::error(""));
-        
-        assert_eq!(expected, actual);
-    }
-
 }

@@ -5,7 +5,6 @@ use types::Arg::*;
 use parser::parse_formula;
 use subformula_extractor::build_dependency_graph;
 use dependency_graph::DependencyGraph;
-use dependency::Dependency;
 use std::collections::HashMap;
 use timely::dataflow::operators::ToStream;
 use std::collections::HashSet;
@@ -25,14 +24,15 @@ use timeunit::{TS, TimeUnit};
 
 pub struct Monitor<S> where S: Scope {
     stream_map: HashMap<u64, (Vec<String>, Stream<S, Vec<Arg>>)>,
-    evaluation_plans_holder: EvaluationPlanHolder
+    evaluation_plans_holder: EvaluationPlanHolder,
+    graph: DependencyGraph
 }
 
 impl<S> Monitor <S> where S: Scope {
-    fn create_base_stream(&mut self, input: &Stream<S, String>, dep: &Dependency) {
+    fn create_base_stream(&mut self, f: &Formula, input: &Stream<S, String>) {
         
         let (f_name, (var_indices, f_vars), (val_indices, f_vals)) 
-            = split_fact(&dep.f);
+            = split_fact(f);
 
         let vars_copy = f_vars.clone();
         let output = input.unary(Pipeline, "DK", move |default_cap, info| {
@@ -60,30 +60,29 @@ impl<S> Monitor <S> where S: Scope {
             }
         });
 
-        self.stream_map.insert(calculate_hash(&dep), (vars_copy, output));
+        self.stream_map.insert(calculate_hash(&f), (vars_copy, output));
     }
 
-    fn create_stream(&mut self, initial: &Stream<S, String>, dep: &Dependency) {
-        let f = &dep.f;
-        
+    fn create_stream(&mut self, initial: &Stream<S, String>, f: &Formula) {
+        if self.stream_map.contains_key(&calculate_hash(f)) { return; }
         match f.clone() {
             Fact(_, _) | True | False => {
-                self.create_base_stream(initial, dep);
+                self.create_base_stream(f, initial);
             },
             Temporal(_, _) => {
-                self.create_temporal_stream(&dep);
+                self.create_temporal_stream(f);
             },
             _ => {
-                let plan = self.evaluation_plans_holder.get_boolean_eval_plan(&f); 
+                let plan = self.evaluation_plans_holder.get_boolean_eval_plan(f); 
                 let stream_entry = self.create_stream_from_evaluation_plan(plan);
-                self.stream_map.insert(calculate_hash(&f), stream_entry);
+                self.stream_map.insert(calculate_hash(f), stream_entry);
             }
         }
     }
 
-    fn create_temporal_stream(&self, dep: &Dependency) {
+    fn create_temporal_stream(&self, f: &Formula) {
         //let input_streams = vec![];
-        let dependencies = dep.get_dependencies();
+        let subformulas = self.graph.get_formula_dependencies(f);
     }
 
     fn create_stream_from_evaluation_plan(&self, plan: Expr) 
@@ -140,29 +139,29 @@ impl<S> Monitor <S> where S: Scope {
 
         let mut monitor = Monitor {stream_map: HashMap::new(), 
                                    evaluation_plans_holder: 
-                EvaluationPlanHolder::init(graph.issue_subformulas_set())};
+                EvaluationPlanHolder::init(graph.get_all_subformulas()),
+                graph
+        };
 
 
-        let mut todo = graph.get_base_formulas();
-        let mut new_todo = HashSet::new();
+        let mut todo = monitor.graph.get_base_formulas();
+        let mut new_todo = Vec::new();
 
         while todo.len() != 0 {
             todo.retain(|f| {
-                let dep = graph.peek(*f).unwrap();
-                println!("Dep: {}", dep.f.to_string());
-                if monitor.all_children_streams_present(&dep) {
+                if monitor.all_streams_present(
+                        &monitor.graph.get_formula_dependencies(&f)) {
                     // Create operator.
-                    let output_stream = monitor.create_stream(&data_stream, &dep);
+                    let output_stream = monitor.create_stream(&data_stream, &f);
 
-                    new_todo = new_todo.union(&dep.get_dependants()).map(|x| *x).collect();
+                    new_todo.append(&mut monitor.graph.get_formula_dependants(&f));
                     false
                 } else {
                     true
                 }
             }); 
 
-            todo = todo.union(&mut new_todo).map(|x| *x).collect();
-            new_todo = HashSet::new();
+            todo.append(&mut new_todo);
         }
 
         if let Some((attrs, output)) = monitor.stream_map.get(&calculate_hash(&f)) {
@@ -180,11 +179,11 @@ impl<S> Monitor <S> where S: Scope {
         }
     }
 
-    fn all_children_streams_present(&self, dep: &Dependency) -> bool {
+    fn all_streams_present(&self, formulas: &Vec<Formula>) -> bool {
         let mut present = true;
 
-        dep.get_dependencies().iter().for_each(|child| {
-            if !self.stream_map.contains_key(&child) {
+        formulas.iter().for_each(|f| {
+            if !self.stream_map.contains_key(&calculate_hash(f)) {
                 present = false;
             }
         });

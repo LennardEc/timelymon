@@ -1,13 +1,28 @@
-use dependency::Dependency;
 use std::collections::HashMap;
 use std::collections::HashSet;
 use types::Formula;
+use types::Formula::{FormulaError};
+use std::fmt;
 
 use types::calculate_hash;
 
+type Id = u64;
+
 pub struct DependencyGraph {
-    base_formulas: HashSet<u64>,
-    h: HashMap<u64, Dependency>
+    base_formulas: HashSet<Id>,
+    h: HashMap<Id, Node>
+}
+
+struct Node {
+    pub f: Formula,
+    dependencies: HashSet<Id>,
+    dependants: HashSet<Id>
+}
+
+impl Node {
+    fn new(f: Formula) -> Node {
+        Node {f, dependencies: HashSet::new(), dependants: HashSet::new()}
+    }
 }
 
 impl DependencyGraph {
@@ -16,82 +31,152 @@ impl DependencyGraph {
         DependencyGraph {base_formulas: HashSet::new(), h: HashMap::new()}
     }
 
-    // Inserts the given dependency in the graph and sets up the bidirectional dependency between
-    // its dependants and itself.
-    // Returns true if the insertion was executed successfully and false otherwise.
-    pub fn insert(&mut self, dep: Dependency) -> bool {
-        let hash = calculate_hash(&dep);
+    pub fn insert(&mut self, f: Formula, subformulas: Vec<Formula>) {
+        let hash = calculate_hash(&f);
         
-        // Insertion implies that the dependency is not in the graph. If it is,
+        // Insertion implies that the formula is not in the graph. If it is,
         // the insertion is invalidated.
-        if self.h.contains_key(&hash) { return false; } 
+        if self.h.contains_key(&hash) { return; }
 
-        // Set up bidirectional connection between:
-        //   dep.dependency <-> subdep.dependant
-        dep.get_dependencies().into_iter()
-            .for_each(|dep_hash| {
-                if let Some(subdep) = self.h.get_mut(&dep_hash) {
-                    subdep.add_dependant(&dep);
+        let mut dep_node = Node::new(f.clone());
+
+        // Set up bidirectional connection between the formula node and its
+        // subformula nodes.
+        subformulas.into_iter()
+            .for_each(|subformula| {
+                let subf_hash = calculate_hash(&subformula);
+                dep_node.dependencies.insert(subf_hash);
+                if let Some(mut subdep) = self.h.get_mut(&subf_hash) {
+                    subdep.dependants.insert(hash.clone());
                 }
             });
 
-        match dep.f {
+        match f {
             Formula::Fact(_, _) | Formula::True | Formula::False => {
-                self.base_formulas.insert(hash);
+                self.base_formulas.insert(hash.clone());
             },
             _ => ()
         };
 
-        self.h.insert(hash, dep).is_none()
+        self.h.insert(hash, dep_node);
     }
 
-    // Returns a copy of the entry in the graph, if such exists. Othewise returns None.
-    pub fn peek(&self, hash: u64) -> Option<Dependency> {
-       let opt = self.h.get(&hash);
-       match opt {
-           Some(dep) => Some((*dep).clone()),
-           None      => None
-       }
-    }
+    // Returns true if the update was successful and false otherwise.
+    pub fn update(&mut self, f: &Formula, subformulas: Vec<Formula>) {
+        let hash = calculate_hash(&f);
 
-    // Returns true if the update was executed successfully and false otherwise.
-    pub fn update_dependency(&mut self, dep: Dependency) -> bool {
-        let hash = calculate_hash(&dep);
+        // Make the bidirectional link onedirectional. We remove the node for
+        // the formula and want to ensure that its dependencies don't hold
+        // the information that this formula needs them.
+        self.get_formula_dependencies(f).iter().for_each(|subf| {
+            if let Some(subdep) = self.h.get_mut(&calculate_hash(subf)) {
+                subdep.dependants.remove(&hash);
+            }
+        });
 
-        // Updating implies that the dependency must already be in the graph. If it is not, the
-        // update is invalidated.
-        if !self.h.contains_key(&hash) { return false; }
         self.h.remove(&hash);
 
-        // TODO: verify that update is correct and keeps the invariants of the graph
-        self.insert(dep)
+        // Since the previous operation undid the bidirectional link, now we
+        // can insert the formula from start.
+        self.insert(f.clone(), subformulas);
     }
 
-    pub fn contains(&self, key: &u64) -> bool {
-        self.h.contains_key(key)
+    pub fn contains(&self, f: &Formula) -> bool {
+        println!("Graph: {}", self.to_string());
+        println!("returned: {}", self.h.contains_key(&calculate_hash(f)));
+        self.h.contains_key(&calculate_hash(f))
     }
 
-    pub fn issue_subformulas_set(&self) -> HashSet<Formula> {
-        let mut h = HashSet::new();
+    pub fn get_formula_dependencies(&self, f: &Formula) -> Vec<Formula> {
+        let mut dependencies = Vec::new();
+
+        if let Some(dep_node) = self.h.get(&calculate_hash(&f)) {
+            dep_node.dependencies.iter().for_each(|subdep_id| {
+                if let Some(subdep) = self.h.get(&subdep_id) {
+                    dependencies.push(subdep.f.clone());
+                }
+            });
+        }
+
+        dependencies
+    }
+ 
+    pub fn get_formula_dependants(&self, f: &Formula) -> Vec<Formula> {
+        let mut dependants = Vec::new();
+
+        if let Some(ref dep_node) = self.h.get(&calculate_hash(&f)) {
+            dep_node.dependants.iter().for_each(|subdep_id| {
+                if let Some(subdep) = self.h.get(&subdep_id) {
+                    dependants.push(subdep.f.clone());
+                }
+            });
+        }
+
+        dependants
+    }
+
+    pub fn get_all_subformulas(&self) -> Vec<Formula> {
+        let mut h = Vec::new();
 
         for dep in self.h.values() {
-            h.insert(dep.f.clone());
+            h.push(dep.f.clone());
         }
 
         h
     }
 
-    pub fn get_base_formulas(&self) -> HashSet<u64> {
-        self.base_formulas.clone()
+    pub fn get_base_formulas(&self) -> Vec<Formula> {
+        let mut h = Vec::new();
+
+        self.base_formulas.iter().for_each(|dep_id| {
+            if let Some(dep) = self.h.get(&dep_id) {
+                h.push(dep.f.clone());
+            }
+        });
+
+        h
     }
 
-    pub fn print(&self) {
-        for (_hash, dep) in self.h.clone() {
-            println!("{}", dep.to_string(&self.h));
+    fn get_formula(&self, id: &Id) -> Formula {
+        if let Some(dep_node) = self.h.get(id) {
+            dep_node.f.clone()
+        } else {
+        FormulaError("Error while retrieving formula from dependency graph."
+            .to_string())
         }
     }
 }
 
+
+impl fmt::Display for DependencyGraph {
+    fn fmt(&self, fmt: &mut fmt::Formatter) -> fmt::Result {
+        let mut res = String::new();
+        
+        self.h.iter().for_each(|(_id, dep)| {
+            let f = dep.f.clone();
+
+            res.push_str(&format!("Formula: {}\n", f.to_string()));
+ 
+            let dependencies = self.get_formula_dependencies(&f);
+            if dependencies.len() > 0 {
+                res.push_str("    Dependencies:\n");
+                dependencies.iter().for_each(|d| {
+                    res.push_str(&format!("        {}\n", d.to_string()));
+                });
+            }
+
+            let dependants = self.get_formula_dependants(&f);
+            if dependants.len() > 0 {
+                res.push_str("    Dependants:\n");
+                dependants.iter().for_each(|d| {
+                    res.push_str(&format!("        {}\n", d.to_string()));
+                });
+            }
+        });
+
+        write!(fmt, "{}", res)
+    }
+}
 
 #[cfg(test)]
 mod tests {
@@ -100,122 +185,27 @@ mod tests {
     use types::*;
     use types::Formula::*;
     use constants;
+    use constants::get_diff;
     use timeunit::TS;
     use std::iter::FromIterator;
-
-    macro_rules! TEST_FORMULA {
-        (x => $e:expr) => {build_fact_int("x", vec![$e])}
-    }
-
-    #[test]
-    fn valid_insertion() {
-        let mut graph = DependencyGraph::new();
-
-        let dep = Dependency::new_empty(build_true());
-
-        let success = graph.insert(dep);
-
-        assert!(success);
-    }
-
-    #[test]
-    fn invalid_insertion() {
-        let mut graph = DependencyGraph::new();
-
-        let dep = Dependency::new_empty(build_true());
-
-        graph.insert(dep.clone());
-        let success = graph.insert(dep);
-
-        assert!(!success);
-    }
-
-    #[test]
-    fn peek_returns_value_when_key_is_present() {
-        let mut graph = DependencyGraph::new();
-
-        let dep = Dependency::new_empty(build_true());
-        graph.insert(dep.clone());
-
-        let actual = graph.peek(calculate_hash(&dep)).unwrap_or_else(|| Dependency::error(""));
-
-        assert_eq!(dep, actual);
-    }
-
-    #[test]
-    fn peek_returns_none_when_key_is_not_present() {
-        let mut graph = DependencyGraph::new();
-
-        let dep = Dependency::new_empty(build_true());
-
-        let present = graph.peek(calculate_hash(&dep)).is_some();
-
-        assert!(!present);
-    }
-
-    #[test]
-    fn valid_update() {
-        let mut graph = DependencyGraph::new();
-
-        let mut dep = Dependency::new_empty(build_true());
-
-        graph.insert(dep.clone());
-
-        dep.add_dependant(&Dependency::new_empty(build_true()));
-        let success = graph.update_dependency(dep.clone());
-
-        assert!(success);
-
-        let actual = graph.peek(calculate_hash(&dep)).unwrap_or_else(|| Dependency::error(""));
-        
-        assert_eq!(dep, actual);
-    }
-    
-    #[test]
-    fn invalid_update() {
-        let mut graph = DependencyGraph::new();
-
-        let mut dep = Dependency::new_empty(build_true());
-        
-        let success = graph.update_dependency(dep.clone());
-
-        assert!(!success);
-    }
 
     #[test]
     fn insertion_updates_dependants() {
         let mut graph = DependencyGraph::new();
 
         let lhs = TEST_FORMULA!(x => 4);
-        let lhs_hash = calculate_hash(&lhs);
-        let lhs_dep = Dependency::new_empty(lhs.clone());
-        
         let rhs = TEST_FORMULA!(x => 5);
-        let rhs_hash = calculate_hash(&rhs);
-        let rhs_dep = Dependency::new_empty(rhs.clone());
         
-        let f = build_conj(lhs, rhs);
+        let f = build_conj(lhs.clone(), rhs.clone());
         
-        let mut dependencies = HashSet::new();
-        dependencies.insert(lhs_hash);
-        dependencies.insert(rhs_hash);
-        
-        let mut f_dep = Dependency::new_no_dependants(f.clone(), dependencies);
-    
-        graph.insert(lhs_dep);
-        graph.insert(rhs_dep);
-        graph.insert(f_dep);
+        graph.insert(lhs.clone(), vec![]);
+        graph.insert(rhs.clone(), vec![]);
+        graph.insert(f.clone(), vec![lhs.clone(), rhs.clone()]);
 
-        let mut expected = HashSet::new();
-        expected.insert(calculate_hash(&f));
+        let expected = vec![f];
         
-        let lhs_dependants_actual = graph.peek(lhs_hash)
-            .unwrap_or(Dependency::error(""))
-            .get_dependants();
-
-        let rhs_dependants_actual = graph.peek(rhs_hash)
-            .unwrap_or(Dependency::error(""))
-            .get_dependants();
+        let lhs_dependants_actual = graph.get_formula_dependants(&lhs);
+        let rhs_dependants_actual = graph.get_formula_dependants(&rhs);
 
         assert_eq!(expected, lhs_dependants_actual);
         assert_eq!(expected, rhs_dependants_actual);
@@ -228,26 +218,30 @@ mod tests {
         let snd = TEST_FORMULA!(x => 2);
         let trd = build_conj(fst.clone(), snd.clone());
 
-        let fst_hash = calculate_hash(&fst);
-        let snd_hash = calculate_hash(&snd);
-        let dep_fst = Dependency::new_empty(fst.clone());
-        let dep_snd = Dependency::new_empty(snd.clone());
+        graph.insert(fst.clone(), vec![]);
+        graph.insert(snd.clone(), vec![]);
+        graph.insert(trd, vec![fst.clone(), snd.clone()]);
 
-        let mut dependencies = HashSet::new();
-        dependencies.insert(fst_hash);
-        dependencies.insert(snd_hash);
-
-        let dep_trd = Dependency::new_no_dependants(trd.clone(), dependencies);
-
-        graph.insert(dep_fst);
-        graph.insert(dep_snd);
-        graph.insert(dep_trd);
-
-        let mut expected = HashSet::new();
-        expected.insert(fst_hash);
-        expected.insert(snd_hash);
+        let expected = vec![fst, snd];
         let actual = graph.get_base_formulas();
 
-        assert_eq!(expected, actual);
+        assert_eq!(get_diff(expected, actual), 0);
+    }
+
+    #[test]
+    fn get_formula_dependencies_test() {
+        let mut graph = DependencyGraph::new();
+        let fst = TEST_FORMULA!(x => 1);
+        let snd = TEST_FORMULA!(x => 2);
+        let trd = build_conj(fst.clone(), snd.clone());
+
+        graph.insert(fst.clone(), vec![]);
+        graph.insert(snd.clone(), vec![]);
+        graph.insert(trd.clone(), vec![fst.clone(), snd.clone()]);
+
+        let actual = graph.get_formula_dependencies(&trd);
+        let expected = vec![fst, snd];
+
+        assert_eq!(get_diff(expected, actual), 0);
     }
 }

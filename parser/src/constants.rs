@@ -1,3 +1,7 @@
+use std::collections::HashSet;
+use std::hash::Hash;
+use std::iter::FromIterator;
+
 macro_rules! DEFAULT_START_TIME {
     () => {TS::new(0)}
 }
@@ -17,6 +21,12 @@ macro_rules! END_TIME {
 macro_rules! TEST_FORMULA { 
     () => {Fact("p".into(), vec![Arg::Var("foo".into())])};
     (x => $e:expr) => {build_fact_int("x", vec![$e])}
+}
+
+pub fn get_diff<T: Eq+Hash+Clone>(fst: Vec<T>, snd: Vec<T>) -> usize {
+    let expected: HashSet<T> = HashSet::from_iter(fst.iter().cloned());
+    let actual: HashSet<T> = HashSet::from_iter(snd.iter().cloned());
+    expected.symmetric_difference(&actual).count()
 }
     
 pub const TEST_FACT: &'static str = "p(\'foo\')";

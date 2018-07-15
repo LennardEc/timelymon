@@ -31,7 +31,7 @@ pub struct EvaluationPlanHolder {
 }
 
 impl EvaluationPlanHolder {
-    pub fn init(formulas: HashSet<Formula>) -> EvaluationPlanHolder {
+    pub fn init(formulas: Vec<Formula>) -> EvaluationPlanHolder {
         let mut boolean_eval_plans = HashMap::new();
         let mut temporal_eval_plans = HashMap::new();
 
@@ -320,8 +320,7 @@ mod tests {
     use constants;
 
     fn init_test(f: Formula) -> EvaluationPlanHolder {
-        let mut formulas = HashSet::new();
-        formulas.insert(f);
+        let mut formulas = vec![f];
 
         EvaluationPlanHolder::init(formulas)
     }

@@ -47,7 +47,7 @@ fn main() {
                         let graph = build_dependency_graph(&f);
                         println!("\nSubformulas:");
                         
-                        for f in graph.issue_subformulas_set() {
+                        for f in graph.get_all_subformulas() {
                             println!("{}", f.to_string());
                         }
                     },
@@ -55,11 +55,10 @@ fn main() {
                         let graph = build_dependency_graph(&f);
                         
                         println!("\nGraph:\n");
-                        graph.print();
+                        println!("{}", graph.to_string());
                     },
                     "plan" => {
-                        let mut fs = HashSet::new();
-                        fs.insert(f.clone());
+                        let mut fs = vec![f.clone()];
                         let holder = EvaluationPlanHolder::init(fs);
                         let mut plan = Expr::Error("Unreachable".to_string());
                         match f.clone() {
@@ -74,8 +73,7 @@ fn main() {
                         println!("\nEvaluation plan: \n {:?}", plan.to_string());
                     },
                     "allplans" => {
-                        let mut fs = HashSet::new();
-                        fs.insert(f.clone());
+                        let mut fs = vec![f.clone()];
                         let holder = EvaluationPlanHolder::init(fs);
                         let plans = holder.get_all_plans_for_formula(&f);
                        

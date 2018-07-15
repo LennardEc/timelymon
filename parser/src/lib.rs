@@ -12,7 +12,6 @@ pub mod dependency_graph;
 pub mod timeunit;
 mod parser;
 mod subformula_extractor;
-mod dependency;
 mod operators;
 mod evaluation_plan_generator;
 mod monitor;
@@ -42,7 +41,7 @@ use timely::dataflow::operators::Input;
 use operators::Join;
 
 pub fn main() {
-    inner_join_main();
+    main_subformulas();
 }
 
 pub fn dataflow_main() {
@@ -80,8 +79,7 @@ fn assignments_main() {
                                                   build_eval(build_true())))),
             TS::new(2),
             TS::new(3));
-        let mut fs = HashSet::new();
-        fs.insert(f.clone());
+        let mut fs = vec![f.clone()];
         let holder = EvaluationPlanHolder::init(fs);
         let plans = holder.get_all_plans_for_formula(&f);
        
@@ -192,7 +190,7 @@ fn inner_join_main() {
 }
 
 fn main_subformulas() {
-    let input = "<@*.@|[0,2]";
+    let input = "<p(4)?|[0,2]";
     println!("Building syntax tree for {:?}...", input);
     let tree = parse_formula(input);
     
@@ -201,7 +199,7 @@ fn main_subformulas() {
     let graph = build_dependency_graph(&tree);
     
     println!("\nSubformulas:");
-    for f in graph.issue_subformulas_set() {
+    for f in graph.get_all_subformulas() {
         println!("{}", f.to_string());
     }
 }
