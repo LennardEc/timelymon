@@ -284,7 +284,13 @@ fn build_join(lhs: Expr, rhs: Expr) -> Expr {
         match (lhs, rhs) {
             (EMPTY, _) | (_, EMPTY)=> EMPTY,
             (FULL, expr) | (expr, FULL) => expr,
-            (lhs, rhs)  => JOIN(Box::new(lhs), Box::new(rhs))
+            (lhs, rhs)  => {
+                if lhs == rhs {
+                    return lhs;
+                }
+
+                JOIN(Box::new(lhs), Box::new(rhs))
+            }
         }
     } else {
         JOIN(Box::new(lhs), Box::new(rhs))
