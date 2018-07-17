@@ -173,7 +173,7 @@ pub fn calc_temporal_plans(f: Formula,
 
             // Put this to use when the timepoint is 0. Timestamp(-1) is usually
             // illegal, but we use it as a flag here.
-            entry.insert(TS::new(-1), lhs.clone());
+            entry.insert(TS::flag(1), lhs.clone());
             loop {
                 let rhs = d(*r.clone(), &|t| {
                         build_assignment(TP::PREV,
@@ -181,13 +181,28 @@ pub fn calc_temporal_plans(f: Formula,
                                                         interval.start - diff,
                                                         interval.end - diff))
                     });
-                
-                entry.insert(diff, build_union(lhs.clone(), rhs.clone()));
+               
+                let expr = build_union(lhs.clone(), rhs.clone());
+                match rhs.clone() {
+                    ASSIGN(_, f) => {
+                        if let Temporal(_, _) = *f {}
+                        else {
+                            entry.insert(TS::flag(2), rhs);
+                            break;
+                        }
+                    },
+                    FULL | EMPTY => {
+                        entry.insert(TS::flag(2), expr);
+                        break;
+                    },
+                    _ => ()
+                    
+                }
+                entry.insert(diff, expr.clone());
 
                 if TimeInterval::is_at_bottom(&int) {
                     if int == TimeInterval::new(TS::new(0), TS::infinity()) {
-                        entry.insert(TS::infinity(), 
-                                     build_union(lhs, rhs));
+                        entry.insert(TS::infinity(), expr);
                     }
                     break;
                 }

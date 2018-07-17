@@ -24,30 +24,30 @@ impl TimeInterval {
     }
 }
 
-impl Add<i32> for TimeInterval {
+impl Add<usize> for TimeInterval {
     type Output = TimeInterval;
 
-    fn add(self, other: i32) -> TimeInterval {
+    fn add(self, other: usize) -> TimeInterval {
         TimeInterval::new(self.start + other, self.end + other)
     }
 }
 
-impl AddAssign<i32> for TimeInterval {
-    fn add_assign(&mut self, other: i32) {
+impl AddAssign<usize> for TimeInterval {
+    fn add_assign(&mut self, other: usize) {
         *self = self.add(other)
     }
 }
 
-impl Sub<i32> for TimeInterval {
+impl Sub<usize> for TimeInterval {
     type Output = TimeInterval;
 
-    fn sub(self, other: i32) -> TimeInterval {
+    fn sub(self, other: usize) -> TimeInterval {
         TimeInterval::new(self.start - other, self.end - other)
     }
 }
 
-impl SubAssign<i32> for TimeInterval {
-    fn sub_assign(&mut self, other: i32) {
+impl SubAssign<usize> for TimeInterval {
+    fn sub_assign(&mut self, other: usize) {
         *self = self.sub(other)
     }
 }
@@ -69,17 +69,25 @@ impl fmt::Display for TP {
 
 #[derive(Debug, Copy, Clone, PartialEq, Eq, Hash, PartialOrd)]
 pub enum TS {
-    FINITE(i32),
+    FINITE(usize),
+    FLAG(usize),
     INFINITY
 }
 
 impl TS {
-    pub fn new(ts: i32) -> TS {
-        TS::FINITE(ts)
+    pub fn new(ts: usize) -> TS {
+        TS::FINITE(ts as usize)
     }
 
     pub fn infinity() -> TS {
         TS::INFINITY
+    }
+
+    // 1 - used as a flag in evaluation plan generation to specify in a mapping
+    //     of TS -> Expr, that this expression should be used when the time
+    //     point is 0
+    pub fn flag(i: usize) -> TS {
+        TS::FLAG(i)
     }
 }
 
@@ -87,7 +95,8 @@ impl fmt::Display for TS {
     fn fmt(&self, f: &mut fmt::Formatter) -> fmt::Result {
         write!(f, "{}", match self {
             FINITE(n) => n.to_string(),
-            INFINITY => "INFINITY".into()
+            INFINITY => "INFINITY".into(),
+            FLAG(n) => format!("FLAG({})", n)
         })
     }
 }
@@ -99,18 +108,20 @@ impl Add for TS {
         match (self, other) {
             (FINITE(ts1), FINITE(ts2)) => TS::FINITE(ts1+ts2),
             (TS::INFINITY, _) => TS::INFINITY,
-            (_, TS::INFINITY) => TS::INFINITY
+            (_, TS::INFINITY) => TS::INFINITY,
+            (FLAG(n), _) | (_, FLAG(n)) => FLAG(n),
         }
     }
 }
 
-impl Add<i32> for TS {
+impl Add<usize> for TS {
     type Output = TS;
 
-    fn add(self, n: i32) -> TS {
+    fn add(self, n: usize) -> TS {
         match self {
             FINITE(ts) => { FINITE(ts + n) },
-            INFINITY => INFINITY
+            INFINITY => INFINITY,
+            FLAG(n) => FLAG(n)
         }
     }
 }
@@ -121,8 +132,8 @@ impl AddAssign for TS {
     }
 }
 
-impl AddAssign<i32> for TS {
-    fn add_assign(&mut self, other: i32) {
+impl AddAssign<usize> for TS {
+    fn add_assign(&mut self, other: usize) {
         *self = self.add(other);
     }
 }
@@ -141,18 +152,20 @@ impl Sub for TS {
                     res = 0;
                 }
                 FINITE(res)
-            }
+            },
+            (FLAG(n), _) | (_, FLAG(n))=> FLAG(n)
         }
     }
 }
 
-impl Sub<i32> for TS {
+impl Sub<usize> for TS {
     type Output = TS;
 
-    fn sub(self, n: i32) -> TS {
+    fn sub(self, n: usize) -> TS {
         match self {
             FINITE(ts) => { FINITE(if n >= ts {0} else {ts - n})},
-            INFINITY => INFINITY
+            INFINITY => INFINITY,
+            FLAG(n) => FLAG(n)
         }
     }
 }
@@ -163,8 +176,8 @@ impl SubAssign for TS {
     }
 }
 
-impl SubAssign<i32> for TS {
-    fn sub_assign(&mut self, other: i32) {
+impl SubAssign<usize> for TS {
+    fn sub_assign(&mut self, other: usize) {
         *self = self.sub(other);
     }
 }

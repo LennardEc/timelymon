@@ -1,6 +1,6 @@
 use timely::dataflow::channels::pact::Pipeline;
 use std::fmt::Debug;
-use std::collections::HashMap;
+use std::collections::{HashMap, HashSet};
 use std::hash::Hash;
 use timely::Data;
 use timely::dataflow::{Stream, Scope};
@@ -11,71 +11,66 @@ use timely::dataflow::channels::pushers::Tee;
 use timely::dataflow::operators::generic::OutputHandle;
 use timely::dataflow::operators::{Capability, Concat};
 use timely::dataflow::operators::generic::builder_rc::OperatorBuilder;
-use timeunit::TP;
+use timeunit::{TS, TP};
 use timely::dataflow::operators::generic::Notificator;
 use timely::dataflow::operators::generic::FrontierNotificator;
 use timely::dataflow::operators::generic::FrontieredInputHandle;
 use timely::progress::nested::product::Product;
 use timely::progress::timestamp::RootTimestamp;
+use types::Arg::{Int, Str, Var};
+use types::Formula::Fact;
+use types::Arg;
+use types::Formula;
 
-// Need to use Vec<D> instead of D, because I need to be able to access the
+// Need to use Vec<Arg> instead of D, because I need to be able to access the
 // individual data elements and perform .get operations on the vector. I need
 // to know that it is a vector in order to use its functions.
-pub trait Join<G: Scope<Timestamp=Product<RootTimestamp, Product<usize, usize>>>, D: Data+Clone+Eq+Hash+Debug> {
+pub trait Join<G: Scope<Timestamp=Product<RootTimestamp, Product<usize, usize>>>> {
     fn inner_join(&self, 
-                  stream2: &Stream<G, Vec<D>>, 
-                  tp1: &TP,
-                  tp2: &TP,
+                  stream2: &Stream<G, Vec<Arg>>, 
+                  tp1: TP,
+                  tp2: TP,
                   names1: &Vec<String>, 
-                  names2: &Vec<String>) -> (Stream<G, Vec<D>>, Vec<String>);
+                  names2: &Vec<String>) -> (Stream<G, Vec<Arg>>, Vec<String>);
     
     fn union_join(&self, 
-                  stream2: &Stream<G, Vec<D>>, 
-                  tp1: &TP,
-                  tp2: &TP,
+                  stream2: &Stream<G, Vec<Arg>>, 
+                  tp1: TP,
+                  tp2: TP,
                   names1: &Vec<String>, 
-                  names2: &Vec<String>) -> (Stream<G, Vec<D>>, Vec<String>);
+                  names2: &Vec<String>) -> (Stream<G, Vec<Arg>>, Vec<String>);
     
     fn anti_join(&self, 
-                  stream2: &Stream<G, Vec<D>>, 
-                  tp1: &TP,
-                  tp2: &TP,
+                  stream2: &Stream<G, Vec<Arg>>, 
+                  tp1: TP,
+                  tp2: TP,
                   names1: &Vec<String>, 
-                  names2: &Vec<String>) -> (Stream<G, Vec<D>>, Vec<String>);
+                  names2: &Vec<String>) -> (Stream<G, Vec<Arg>>, Vec<String>);
     
     fn projection(&self,
                   column_names: &Vec<String>,
                   wanted_column_names: Vec<String>)
-                      -> (Stream<G, Vec<D>>, Vec<String>);
+                      -> (Stream<G, Vec<Arg>>, Vec<String>);
 
-    fn nary<B, L, P>(&self, others: Vec<&Stream<G, Vec<D>>>, mut pacts: Vec<P>,
-                       name: &str, constructor: B) -> Stream<G, Vec<D>>
-        where
-            B: FnOnce(Capability<Product<RootTimestamp, Product<usize, usize>>>) -> L,
-            L: FnMut(&mut Vec<FrontieredInputHandle<G::Timestamp, Vec<D>, P::Puller>>,
-                     &mut OutputHandle<G::Timestamp, Vec<D>, Tee<G::Timestamp, Vec<D>>>,
-                     &mut Notificator<G::Timestamp>) + 'static,
-            P: ParallelizationContract<Product<RootTimestamp, Product<usize, usize>>, Vec<D>>;
-
-    fn repeat(&self, tp: &TP) -> Stream<G, Vec<D>>;
+    fn repeat(&self, tp: TP) -> Stream<G, Vec<Arg>>;
 }
 
-impl<G: Scope<Timestamp=Product<RootTimestamp, Product<usize, usize>>>, D: Data+Clone+Eq+Hash+Debug> Join<G, D> for Stream<G, Vec<D>> {    
+impl<G: Scope<Timestamp=Product<RootTimestamp, Product<usize, usize>>>> Join<G> for Stream<G, Vec<Arg>> {    
     fn inner_join(&self, 
-                  stream2: &Stream<G, Vec<D>>, 
-                  tp1: &TP,
-                  tp2: &TP,
+                  stream2: &Stream<G, Vec<Arg>>, 
+                  tp1: TP,
+                  tp2: TP,
                   names1: &Vec<String>, 
-                  names2: &Vec<String>) -> (Stream<G, Vec<D>>, Vec<String>) {
+                  names2: &Vec<String>) -> (Stream<G, Vec<Arg>>, Vec<String>) {
         // TODO: Implement time differentiated join
         let ns1 = names1.clone();
         let ns2 = names2.clone();
         let (new_var_order, key_indices1, key_indices2) 
             = find_common_bound_variables(ns1, ns2);
     
-        let mut d1s: HashMap<G::Timestamp, HashMap<Vec<D>, Vec<Vec<D>>>>
+        let mut d1s: HashMap<G::Timestamp, HashMap<Vec<Arg>, Vec<Vec<Arg>>>>
             = HashMap::new();
-        let mut d2s: HashMap<G::Timestamp, HashMap<Vec<D>, Vec<Vec<D>>>>
+        let mut d2s: HashMap<G::Timestamp, HashMap<Vec<Arg>, Vec<Vec<Arg>>>>
             = HashMap::new();
 
         let output_stream 
@@ -116,49 +111,83 @@ impl<G: Scope<Timestamp=Product<RootTimestamp, Product<usize, usize>>>, D: Data+
     }
 
     fn union_join(&self, 
-                  stream2: &Stream<G, Vec<D>>, 
-                  tp1: &TP,
-                  tp2: &TP,
+                  stream2: &Stream<G, Vec<Arg>>, 
+                  tp1: TP,
+                  tp2: TP,
                   names1: &Vec<String>, 
-                  names2: &Vec<String>) -> (Stream<G, Vec<D>>, Vec<String>) {
-        // TODO: Implement time differentiated union
+                  names2: &Vec<String>) -> (Stream<G, Vec<Arg>>, Vec<String>) {
 
         if names1 != names2 {
             return (self.clone(), names1.clone());
         }
+
+        let mut d1s: HashMap<usize, HashSet<Vec<Arg>>>
+            = HashMap::new();
+        let mut d2s: HashMap<usize, HashSet<Vec<Arg>>>
+            = HashMap::new();
+
+        let mut closed_tps = HashSet::new();
 
         let output_stream = self.binary_notify(&stream2, Pipeline, Pipeline,
                     "Union", None, move |input1, input2, output, notificator| {
 
             input1.for_each(|time, data| {
                 data.drain(..).for_each(|tuple| {
-                    output.session(&time).give(tuple);
-                })
+                    d1s.entry(time.time().inner.outer.clone()).or_insert_with(HashSet::new).insert(tuple);
+                });
+                notificator.notify_at(time.delayed(&time.time()));
             });
 
             input2.for_each(|time, data| {
                 data.drain(..).for_each(|tuple| {
-                    output.session(&time).give(tuple);
-                })
+                    d2s.entry(time.time().inner.outer.clone()).or_insert_with(HashSet::new).insert(tuple);
+                });
+                notificator.notify_at(time.delayed(&time.time()));
             });
+
+            while let Some(cap) = notificator.next() {
+                let current_tp = cap.0.time().inner.outer.clone();
+
+                closed_tps.insert(current_tp);
+                
+                let lhs_tp = match tp1 {
+                    CURR => current_tp,
+                    PREV => current_tp - 1
+                };
+
+                let rhs_tp = match tp1 {
+                    CURR => current_tp,
+                    PREV => current_tp - 1
+                };
+            
+                if let Some(d_lhs) = d1s.get(&lhs_tp) {
+                    if let Some(d_rhs) = d1s.get(&rhs_tp) {
+                        d_lhs.union(&d_rhs).for_each(|d| {
+                            output.session(&cap.0).give(d.clone());
+                        })
+                    }
+                };
+
+            }
+
         });
 
         (output_stream, names1.clone())
     }
     
     fn anti_join(&self, 
-                  stream2: &Stream<G, Vec<D>>, 
-                  tp1: &TP,
-                  tp2: &TP,
+                  stream2: &Stream<G, Vec<Arg>>, 
+                  tp1: TP,
+                  tp2: TP,
                   names1: &Vec<String>, 
-                  names2: &Vec<String>) -> (Stream<G, Vec<D>>, Vec<String>) {
+                  names2: &Vec<String>) -> (Stream<G, Vec<Arg>>, Vec<String>) {
 
         if names1 != names2 {
             return (self.clone(), names1.clone());
         }
 
-        let mut rhs_seen: HashMap<G::Timestamp, Vec<Vec<D>>> = HashMap::new();
-        let mut lhs_seen: HashMap<G::Timestamp, Vec<Vec<D>>> = HashMap::new();
+        let mut rhs_seen: HashMap<G::Timestamp, Vec<Vec<Arg>>> = HashMap::new();
+        let mut lhs_seen: HashMap<G::Timestamp, Vec<Vec<Arg>>> = HashMap::new();
 
         let output_stream = self.binary_notify(&stream2, Pipeline, Pipeline, 
                                  "Anti Join", None, 
@@ -199,7 +228,7 @@ impl<G: Scope<Timestamp=Product<RootTimestamp, Product<usize, usize>>>, D: Data+
     fn projection(&self,
                   column_names: &Vec<String>,
                   wanted_column_names: Vec<String>)
-                                          -> (Stream<G, Vec<D>>, Vec<String>) {
+                                          -> (Stream<G, Vec<Arg>>, Vec<String>) {
 
         let (indices, new_names) = get_wanted_indices(&column_names, &wanted_column_names);
 
@@ -223,55 +252,7 @@ impl<G: Scope<Timestamp=Product<RootTimestamp, Product<usize, usize>>>, D: Data+
         (stream, new_names)
     }
 
-    fn nary<B, L, P>(&self, others: Vec<&Stream<G, Vec<D>>>, mut pacts: Vec<P>,
-                       name: &str, constructor: B) -> Stream<G, Vec<D>>
-        where
-            B: FnOnce(Capability<Product<RootTimestamp, Product<usize, usize>>>) -> L,
-            L: FnMut(&mut Vec<FrontieredInputHandle<G::Timestamp, Vec<D>, P::Puller>>,
-                     &mut OutputHandle<G::Timestamp, Vec<D>, Tee<G::Timestamp, Vec<D>>>,
-                     &mut Notificator<G::Timestamp>) + 'static,
-            P: ParallelizationContract<Product<RootTimestamp, Product<usize, usize>>, Vec<D>> {
-
-        let mut builder = OperatorBuilder::new(name.to_owned(), self.scope());
-
-        let mut inputs = Vec::new();
-
-        others.into_iter()
-            .for_each(|stream| {
-                let input = builder.new_input(&stream, pacts.pop().unwrap());
-                inputs.push(input);
-            });
-
-        let (mut output_wrapper, output_stream) = builder.new_output();
-
-        builder.set_notify(false);
-
-        let mut notificator = FrontierNotificator::new();
-        
-        builder.build(move |capability| {
-            let mut logic = constructor(capability);
-            
-            let logging = self.scope().logging();
-            move |frontiers| {
-                let mut fs = vec![];
-                let mut frontiered_inputs = vec![];
-                
-                frontiers.iter().zip(inputs.iter_mut()).for_each(|(f, input)| {
-                    fs.push(f);
-                    frontiered_inputs.push(FrontieredInputHandle::new(input, f));
-                });
-               
-                let mut notificator: Notificator<'_, G::Timestamp> = Notificator::new(&fs[..], &mut notificator, &logging);
-                
-                let mut output_handle = output_wrapper.activate();
-                logic(&mut frontiered_inputs, &mut output_handle, &mut notificator);
-            }
-        });
-
-        output_stream
-    }
-
-    fn repeat(&self, tp: &TP) -> Stream<G, Vec<D>> {
+    fn repeat(&self, tp: TP) -> Stream<G, Vec<Arg>> {
         let out_stream = self.unary(Pipeline, "Repeat", |_cap, _info| {
             move |input, output| {
                 while let Some((time, data)) = input.next() {
@@ -282,6 +263,57 @@ impl<G: Scope<Timestamp=Product<RootTimestamp, Product<usize, usize>>>, D: Data+
 
         out_stream
     }
+}
+
+pub fn nary<B, L, P, G>(others: Vec<(TS, Stream<G, Vec<Arg>>)>, mut pacts: Vec<P>,
+                   name: &str, constructor: B) -> Stream<G, Vec<Arg>>
+    where
+        G: Scope<Timestamp=Product<RootTimestamp, Product<usize, usize>>>,  
+        B: FnOnce(Capability<Product<RootTimestamp, Product<usize, usize>>>) -> L,
+        L: FnMut(&mut Vec<(TS, FrontieredInputHandle<G::Timestamp, Vec<Arg>, P::Puller>)>,
+                 &mut OutputHandle<G::Timestamp, Vec<Arg>, Tee<G::Timestamp, Vec<Arg>>>,
+                 &mut Notificator<G::Timestamp>) + 'static,
+        P: ParallelizationContract<Product<RootTimestamp, Product<usize, usize>>, Vec<Arg>> {
+
+    let scope = others[0].1.scope();
+    let mut builder = OperatorBuilder::new(name.to_owned(), scope.clone());
+
+    let mut ts_diff_input_pair = Vec::new();
+
+    others.into_iter()
+        .for_each(|(ts, stream)| {
+            let input = builder.new_input(&stream, pacts.pop().unwrap());
+            ts_diff_input_pair.push((ts.clone(), input));
+        });
+
+    let (mut output_wrapper, output_stream) = builder.new_output();
+
+    builder.set_notify(false);
+
+    let mut notificator = FrontierNotificator::new();
+    
+    builder.build(move |capability| {
+        let mut logic = constructor(capability);
+        
+        let logging = scope.logging();
+        move |frontiers| {
+            let mut fs = vec![];
+            let mut ts_diff_frontiered_inputs = vec![];
+            
+            frontiers.iter().zip(ts_diff_input_pair.iter_mut()).for_each(
+                |(f, (ts_diff, input))| {
+                fs.push(f);
+                ts_diff_frontiered_inputs.push((ts_diff.clone(), FrontieredInputHandle::new(input, f)));
+            });
+           
+            let mut notificator: Notificator<'_, G::Timestamp> = Notificator::new(&fs[..], &mut notificator, &logging);
+            
+            let mut output_handle = output_wrapper.activate();
+            logic(&mut ts_diff_frontiered_inputs, &mut output_handle, &mut notificator);
+        }
+    });
+
+    output_stream
 }
 
 fn get_wanted_indices(all: &Vec<String>, wanted: &Vec<String>) -> (Vec<usize>, Vec<String>) {

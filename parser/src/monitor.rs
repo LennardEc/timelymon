@@ -18,7 +18,7 @@ use timely::progress::timestamp::Timestamp;
 use timely::dataflow::operators::Inspect;
 use evaluation_plan_generator::*;
 use evaluation_plan_generator::Expr::*;
-use operators::Join;
+use operators::{Join, nary};
 use timeunit::TP::{CURR, PREV};
 use timeunit::TS;
 use timely::progress::nested::product::Product;
@@ -84,34 +84,74 @@ impl<S> Monitor <S> where S: Scope<Timestamp=Product<RootTimestamp, Product<usiz
 
     fn create_temporal_stream(&mut self, f: &Formula) -> (Vec<String>, Stream<S, Vec<Arg>>) {
         println!("Creating temporal stream for: {}", f.to_string());
-        let subformulas = self.graph.get_formula_dependencies(f);
-        let (info, streams): (Vec<(Formula, &Vec<String>)>, Vec<&Stream<_, _>>) = 
-            subformulas.into_iter().map(|subf| {
-            let (attrs, stream) = self.stream_map.get(&calculate_hash(&subf)).unwrap();
-            ((subf, attrs), stream)
-        }).unzip();
        
+        let plans = self.evaluation_plans_holder
+                             .get_plans_for_temporal_formula(f);
+
+        println!("Plans: {:?}", plans);
+        let mut attr_names = Vec::new();
+
+        let mut streams = Vec::new();
+        for (ts, plan) in plans  {
+            if let FULL = plan {
+                continue;
+            }
+            if let EMPTY = plan {
+                continue;
+            }
+            let (attr, stream) = self.create_stream_from_evaluation_plan(plan);
+            streams.push((ts.clone(), stream));
+            if attr.len() > 0 {
+                attr_names = attr.clone();
+            }
+        }
+
+        let name = format!("Temporal operators for: {}", f.to_string());
+        
         let mut pacts = vec![];
         for i in 0..streams.len() {
             pacts.push(Pipeline);
         }
 
-        let plans = self.evaluation_plans_holder
-                             .get_plans_for_temporal_formula(f);
-        let name = format!("Temporal operators for: {}", f.to_string());
-        let output = streams[0].nary(streams, pacts, &name, move |cap| {
+        if streams.len() == 0 {
+            panic!("number of streams is 0");
+        }
+
+        let output = nary(streams, pacts, &name, move |cap| {
             
             // map(tp -> map(f -> data))
             //let stash: HashMap<S::Timestamp, HashMap<Formula, Vec<Arg>>> =
             //    HashMap::new();
-            plans.into_iter().for_each(|(ts, expr)| {
 
-            }); 
-
+            let mut ts_seen: HashMap<usize, usize> = HashMap::new();
             move |inputs, output, notificator| {
-                
+
+                for (ts_diff, input) in inputs {
+                    input.for_each(|cap, data| {
+                       let (tp, ts) = (cap.time().inner.outer, cap.time().inner.inner);
+                        //println!("Got data at time: ({}, {})", tp, ts);
+                        for d in data.iter() {
+                            //println!("    - {:?}", d);
+                        }
+                       ts_seen.insert(tp, ts);
+                       if tp == 0 {
+                           if *ts_diff == TS::FLAG(1) {
+                               output.session(&cap).give_content(data);
+                           }
+                       } else if *ts_diff == TS::FLAG(2) {
+                               output.session(&cap).give_content(data);
+                       } else if let Some(previous_ts) = ts_seen.get(&(tp - 1)) {
+                           if TS::new(ts - previous_ts) == *ts_diff {
+                               //println!("ts: {}, previous_ts: {}", ts, previous_ts);
+                               output.session(&cap).give_content(data);
+                           }
+                       }
+
+                        notificator.notify_at(cap.delayed(&cap.time()));
+                    });
+                }
+
                 while let Some(cap) = notificator.next() {
-                    println!("Nary notification for time: {:?}", cap);
                     //let plan = get_temporal_eval_plan(formula, plans, TS::new(1), (cap.0.time()).clone().inner.outer);
                     // println!("Got plan for time: {:?} - {:?}", cap, plan.to_string());
                     
@@ -120,7 +160,7 @@ impl<S> Monitor <S> where S: Scope<Timestamp=Product<RootTimestamp, Product<usiz
             }
         });
 
-        (info[0].1.clone(), output)
+        (attr_names, output)
     }
 
     fn create_stream_from_evaluation_plan(&self, plan: Expr) 
@@ -129,7 +169,7 @@ impl<S> Monitor <S> where S: Scope<Timestamp=Product<RootTimestamp, Product<usiz
             ASSIGN(tp, f) => {
                 let (attrs, stream) = self.stream_map.get(&calculate_hash(&*f))
                     .unwrap();
-                let out_stream = stream.repeat(&CURR);
+                let out_stream = stream.repeat(CURR);
                 (attrs.clone(), out_stream)
             },
             JOIN(e1, e2) => {
@@ -138,7 +178,7 @@ impl<S> Monitor <S> where S: Scope<Timestamp=Product<RootTimestamp, Product<usiz
                 let (attrs2, rhs) = self.stream_map.get(&get_key_for_expr(&e2))
                     .unwrap();
                 
-                let (out_stream, attrs) = lhs.inner_join(&rhs, &CURR, &CURR, &attrs1, &attrs2);
+                let (out_stream, attrs) = lhs.inner_join(&rhs, CURR, CURR, &attrs1, &attrs2);
                 (attrs, out_stream)
             },
             UNION(e1, e2) => {
@@ -147,7 +187,7 @@ impl<S> Monitor <S> where S: Scope<Timestamp=Product<RootTimestamp, Product<usiz
                 let (attrs2, rhs) = self.stream_map.get(&get_key_for_expr(&e2))
                     .unwrap();
                 
-                let (out_stream, attrs) = lhs.union_join(&rhs, &CURR, &CURR, &attrs1, &attrs2);
+                let (out_stream, attrs) = lhs.union_join(&rhs, CURR, CURR, &attrs1, &attrs2);
                 (attrs, out_stream)
             },
             ANTIJOIN(e1, e2) => {
@@ -156,7 +196,7 @@ impl<S> Monitor <S> where S: Scope<Timestamp=Product<RootTimestamp, Product<usiz
                 let (attrs2, rhs) = self.stream_map.get(&get_key_for_expr(&e2))
                     .unwrap();
                 
-                let (out_stream, attrs) = lhs.anti_join(&rhs, &CURR, &CURR, &attrs1, &attrs2);
+                let (out_stream, attrs) = lhs.anti_join(&rhs, CURR, CURR, &attrs1, &attrs2);
                 (attrs, out_stream)
             
             },
@@ -173,7 +213,12 @@ impl<S> Monitor <S> where S: Scope<Timestamp=Product<RootTimestamp, Product<usiz
                 let (out, new_attrs) = stream.projection(&attrs, keep_attrs);
                 (new_attrs, out)
             },
-            _ => panic!()
+            Error(m) => {
+                println!("{:?}", m);
+                panic!();
+
+            },
+            _ => panic!("Evaluation operator not recognised")
         }
     }
 

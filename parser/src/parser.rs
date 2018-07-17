@@ -396,14 +396,14 @@ named!(arg<&str, &str>,
 ///   [start, end]
 /// This time interval is used for temporal expressions like possibly, always,
 /// necessarily, once, trigger, etc
-named!(interval<&str, Option<(i32, i32)>>, 
+named!(interval<&str, Option<(usize, usize)>>, 
     opt!(complete!(ws!(do_parse!(
        tag!("[") >>
        start: digit >>
        tag!(",") >>
        end: digit >>
        tag!("]") >> 
-       ({(start.parse::<i32>().unwrap(), end.parse::<i32>().unwrap())})
+       ({(start.parse::<usize>().unwrap(), end.parse::<usize>().unwrap())})
     ))))
 );
 

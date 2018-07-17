@@ -8,7 +8,6 @@ use std::io::Write;
 use std::collections::HashSet;
 use parser::*;
 use parser::dependency_graph::DependencyGraph;
-use parser::TimeUnit;
 use parser::TS;
 use parser::EvaluationPlanHolder;
 use parser::Expr;
@@ -56,21 +55,6 @@ fn main() {
                         
                         println!("\nGraph:\n");
                         println!("{}", graph.to_string());
-                    },
-                    "plan" => {
-                        let mut fs = vec![f.clone()];
-                        let holder = EvaluationPlanHolder::init(fs);
-                        let mut plan = Expr::Error("Unreachable".to_string());
-                        match f.clone() {
-                            Temporal(_, _) => {
-                                plan = holder.get_temporal_eval_plan(
-                                    f, TS::new(1), TimeUnit::new(5, 6));
-                            },
-                            _ => {
-                                plan = holder.get_boolean_eval_plan(&f);
-                            }
-                        }
-                        println!("\nEvaluation plan: \n {:?}", plan.to_string());
                     },
                     "allplans" => {
                         let mut fs = vec![f.clone()];

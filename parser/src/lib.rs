@@ -47,11 +47,28 @@ pub fn main() {
 }
 
 pub fn dataflow_main() {
-    let formula = "<p(x).@|";
+    let formula = "<r(x, y, z)?.q(x,y)?|[0, 2]";
 
     let data = vec![["p(1)", "q(1, 11)", "r(1, 11, 101)"],  // Sent at time 0
                     ["p(2)", "q(2, 12)", "r(2, 12, 102)"],  // Sent at time 1
-                    ["p(3)", "q(3, 13)", "r(3, 13, 103)"]]; // Send at time 2
+                    ["p(3)", "q(3, 13)", "r(2, 12, 102)"],  // Sent at time 1
+                    ["p(4)", "q(4, 14)", "r(2, 12, 102)"],  // Sent at time 1
+                    ["p(5)", "q(5, 15)", "r(2, 12, 102)"],  // Sent at time 1
+                    ["p(6)", "q(6, 16)", "r(2, 12, 102)"],  // Sent at time 1
+                    ["p(7)", "q(7, 17)", "r(2, 12, 102)"],  // Sent at time 1
+                    ["p(8)", "q(8, 18)", "r(2, 12, 102)"],  // Sent at time 1
+                    ["p(9)", "q(9, 19)", "r(2, 12, 102)"],  // Sent at time 1
+                    ["p(10)", "q(10, 10)", "r(3, 13, 103)"]]; // Send at time 2
+    let times = [(1, 1),
+                 (2, 2),
+                 (3, 3),
+                 (4, 4),
+                 (5, 5),
+                 (6, 6),
+                 (7, 7),
+                 (8, 8),
+                 (9, 9),
+                 (10, 10)];
     
     timely::execute_from_args(std::env::args().skip(1), move |worker| {
         let mut input: InputHandle<Product<usize, usize>, String> = worker.dataflow::<Product<usize, usize>,_,_>(|scope| {
@@ -62,12 +79,12 @@ pub fn dataflow_main() {
             input
         });
        
-        for round in 0usize..3 {
+        for round in 0usize..10 {
             data.get(round as usize).unwrap().iter().for_each(|event| {
                 input.send(event.to_string().clone());
             });
 
-            input.advance_to(Product::new(round, 5));
+            input.advance_to(Product::new(times[round].0, times[round].1));
             worker.step();
         }
     }).unwrap();
