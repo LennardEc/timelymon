@@ -27,7 +27,7 @@ pub enum Expr {
 
 pub struct EvaluationPlanHolder {
     boolean_eval_plans: HashMap<Formula, Expr>,
-    temporal_eval_plans: HashMap<Formula, HashMap<TS, (Expr, Expr)>>
+    temporal_eval_plans: HashMap<Formula, HashMap<TS, Expr>>
 }
 
 impl EvaluationPlanHolder {
@@ -60,7 +60,7 @@ impl EvaluationPlanHolder {
     }
     
     pub fn get_plans_for_temporal_formula(&self, f: &Formula)
-        -> HashMap<TS, (Expr, Expr)> {
+        -> HashMap<TS, Expr> {
         
         self.temporal_eval_plans.get(f).unwrap_or(&HashMap::new()).clone()
     }
@@ -69,45 +69,15 @@ impl EvaluationPlanHolder {
         let mut res = vec![];
         match f.clone() {
             Temporal(_, _) => {
-
-                self.temporal_eval_plans.iter().for_each(|(f2, map)| {
-                    map.iter().for_each(|(ts, (lhs, rhs))| { 
-                        if *f == f2.clone() {
-                            res.push((ts.clone(), build_union(lhs.clone(), rhs.clone())))
-                        }
+                self.temporal_eval_plans.get(f).unwrap_or(&HashMap::new())
+                    .iter().for_each(|(ts, expr)| { 
+                        res.push((ts.clone(), expr.clone()))
                     });
-                })
             },
             _ => res.push((TS::infinity(), self.boolean_eval_plans.get(&f).unwrap().clone()))
         };
 
         res
-    }
-}
-
-pub fn get_temporal_eval_plan(f: Formula, plans: HashMap<TS, (Expr, Expr)>,
-                              ts_diff: TS, curr_tp: &TimeUnit)
-    -> Expr {
-    match f.clone() {
-        Temporal(_r, interval) => {
-            let (mut lhs, mut rhs) = (EMPTY, EMPTY);
-            if let Some((l, r)) = plans.get(&ts_diff) {
-                lhs = l.clone();
-                rhs = r.clone();
-            } else if interval.end == INFINITY {
-                if let Some((l, r)) = plans.get(&INFINITY) {
-                    lhs = l.clone();
-                    rhs = r.clone();
-                }
-            }
-
-            if !(curr_tp.outer > 0) {
-                rhs = EMPTY
-            }
-
-            build_union(lhs, rhs)
-        },
-        _ => Error(format!("Expected temporal formula, but got {:?}", f))
     }
 }
 
@@ -186,7 +156,7 @@ pub fn calc_boolean_plan(f: Formula) -> Expr {
 }
 
 pub fn calc_temporal_plans(f: Formula, 
-                           h: &mut HashMap<Formula, HashMap<TS, (Expr, Expr)>>) {
+                           h: &mut HashMap<Formula, HashMap<TS, Expr>>) {
     match f.clone() {
         Temporal(r, interval) => {
             let lhs = if interval.start == TS::new(0) {
@@ -198,6 +168,12 @@ pub fn calc_temporal_plans(f: Formula,
             let mut int = interval.clone();
             let mut diff = TS::new(0);
 
+            
+            let entry = h.entry(f.clone()).or_insert_with(HashMap::new);
+
+            // Put this to use when the timepoint is 0. Timestamp(-1) is usually
+            // illegal, but we use it as a flag here.
+            entry.insert(TS::new(-1), lhs.clone());
             loop {
                 let rhs = d(*r.clone(), &|t| {
                         build_assignment(TP::PREV,
@@ -206,13 +182,12 @@ pub fn calc_temporal_plans(f: Formula,
                                                         interval.end - diff))
                     });
                 
-                h.entry(f.clone()).or_insert_with(HashMap::new)
-                    .insert(diff, (lhs.clone(), rhs.clone()));
+                entry.insert(diff, build_union(lhs.clone(), rhs.clone()));
 
                 if TimeInterval::is_at_bottom(&int) {
                     if int == TimeInterval::new(TS::new(0), TS::infinity()) {
-                        h.entry(f.clone()).or_insert_with(HashMap::new)
-                            .insert(TS::infinity(), (lhs.clone(), rhs.clone()));
+                        entry.insert(TS::infinity(), 
+                                     build_union(lhs, rhs));
                     }
                     break;
                 }

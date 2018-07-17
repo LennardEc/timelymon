@@ -21,14 +21,15 @@ use evaluation_plan_generator::Expr::*;
 use operators::Join;
 use timeunit::TP::{CURR, PREV};
 use timeunit::TS;
+use timely::progress::nested::product::Product;
 
-pub struct Monitor<S> where S: Scope {
+pub struct Monitor<S> where S: Scope<Timestamp=Product<RootTimestamp, Product<usize, usize>>> {
     stream_map: HashMap<u64, (Vec<String>, Stream<S, Vec<Arg>>)>,
     evaluation_plans_holder: EvaluationPlanHolder,
     graph: DependencyGraph
 }
 
-impl<S> Monitor <S> where S: Scope {
+impl<S> Monitor <S> where S: Scope<Timestamp=Product<RootTimestamp, Product<usize, usize>>> {
     fn create_base_stream(&mut self, f: &Formula, input: &Stream<S, String>) {
         
         let (f_name, (var_indices, f_vars), (val_indices, f_vals)) 
@@ -70,7 +71,8 @@ impl<S> Monitor <S> where S: Scope {
                 self.create_base_stream(f, initial);
             },
             Temporal(_, _) => {
-                self.create_temporal_stream(f);
+                let stream_entry = self.create_temporal_stream(f);
+                self.stream_map.insert(calculate_hash(f), stream_entry);
             },
             _ => {
                 let plan = self.evaluation_plans_holder.get_boolean_eval_plan(f); 
@@ -96,21 +98,21 @@ impl<S> Monitor <S> where S: Scope {
 
         let plans = self.evaluation_plans_holder
                              .get_plans_for_temporal_formula(f);
-        println!("Plans: {:?}", plans);
-        let copy = f.clone();
         let name = format!("Temporal operators for: {}", f.to_string());
         let output = streams[0].nary(streams, pacts, &name, move |cap| {
             
             // map(tp -> map(f -> data))
-            let stash: HashMap<S::Timestamp, HashMap<Formula, Vec<Arg>>> =
-                HashMap::new();
-            println!("creating nary");
+            //let stash: HashMap<S::Timestamp, HashMap<Formula, Vec<Arg>>> =
+            //    HashMap::new();
+            plans.into_iter().for_each(|(ts, expr)| {
+
+            }); 
+
             move |inputs, output, notificator| {
                 
                 while let Some(cap) = notificator.next() {
-                    let plans = plans.clone();
                     println!("Nary notification for time: {:?}", cap);
-                    // let plan = get_temporal_eval_plan(copy, plans, TS::new(1), cap.0);
+                    //let plan = get_temporal_eval_plan(formula, plans, TS::new(1), (cap.0.time()).clone().inner.outer);
                     // println!("Got plan for time: {:?} - {:?}", cap, plan.to_string());
                     
                 };
@@ -178,7 +180,6 @@ impl<S> Monitor <S> where S: Scope {
     pub fn init(data_stream: Stream<S, String>, policy: String) {
         let f = parse_formula(&policy);
         let graph = build_dependency_graph(&f);
-        println!("Graph: \n{}", graph.to_string());
 
         let mut monitor = Monitor {stream_map: HashMap::new(), 
                                    evaluation_plans_holder: 

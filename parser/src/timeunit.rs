@@ -169,8 +169,6 @@ impl SubAssign<i32> for TS {
     }
 }
 
-pub type TimeUnit = Product<i32, i32>;
-
 #[cfg(test)]
 mod tests {
     use super::*;

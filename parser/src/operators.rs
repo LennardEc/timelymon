@@ -16,11 +16,12 @@ use timely::dataflow::operators::generic::Notificator;
 use timely::dataflow::operators::generic::FrontierNotificator;
 use timely::dataflow::operators::generic::FrontieredInputHandle;
 use timely::progress::nested::product::Product;
+use timely::progress::timestamp::RootTimestamp;
 
 // Need to use Vec<D> instead of D, because I need to be able to access the
 // individual data elements and perform .get operations on the vector. I need
 // to know that it is a vector in order to use its functions.
-pub trait Join<G: Scope, D: Data+Clone+Eq+Hash+Debug> {
+pub trait Join<G: Scope<Timestamp=Product<RootTimestamp, Product<usize, usize>>>, D: Data+Clone+Eq+Hash+Debug> {
     fn inner_join(&self, 
                   stream2: &Stream<G, Vec<D>>, 
                   tp1: &TP,
@@ -50,16 +51,16 @@ pub trait Join<G: Scope, D: Data+Clone+Eq+Hash+Debug> {
     fn nary<B, L, P>(&self, others: Vec<&Stream<G, Vec<D>>>, mut pacts: Vec<P>,
                        name: &str, constructor: B) -> Stream<G, Vec<D>>
         where
-            B: FnOnce(Capability<G::Timestamp>) -> L,
+            B: FnOnce(Capability<Product<RootTimestamp, Product<usize, usize>>>) -> L,
             L: FnMut(&mut Vec<FrontieredInputHandle<G::Timestamp, Vec<D>, P::Puller>>,
                      &mut OutputHandle<G::Timestamp, Vec<D>, Tee<G::Timestamp, Vec<D>>>,
                      &mut Notificator<G::Timestamp>) + 'static,
-            P: ParallelizationContract<G::Timestamp, Vec<D>>;
+            P: ParallelizationContract<Product<RootTimestamp, Product<usize, usize>>, Vec<D>>;
 
     fn repeat(&self, tp: &TP) -> Stream<G, Vec<D>>;
 }
 
-impl<G: Scope, D: Data+Clone+Eq+Hash+Debug> Join<G, D> for Stream<G, Vec<D>> {    
+impl<G: Scope<Timestamp=Product<RootTimestamp, Product<usize, usize>>>, D: Data+Clone+Eq+Hash+Debug> Join<G, D> for Stream<G, Vec<D>> {    
     fn inner_join(&self, 
                   stream2: &Stream<G, Vec<D>>, 
                   tp1: &TP,
@@ -225,11 +226,11 @@ impl<G: Scope, D: Data+Clone+Eq+Hash+Debug> Join<G, D> for Stream<G, Vec<D>> {
     fn nary<B, L, P>(&self, others: Vec<&Stream<G, Vec<D>>>, mut pacts: Vec<P>,
                        name: &str, constructor: B) -> Stream<G, Vec<D>>
         where
-            B: FnOnce(Capability<G::Timestamp>) -> L,
+            B: FnOnce(Capability<Product<RootTimestamp, Product<usize, usize>>>) -> L,
             L: FnMut(&mut Vec<FrontieredInputHandle<G::Timestamp, Vec<D>, P::Puller>>,
                      &mut OutputHandle<G::Timestamp, Vec<D>, Tee<G::Timestamp, Vec<D>>>,
                      &mut Notificator<G::Timestamp>) + 'static,
-            P: ParallelizationContract<G::Timestamp, Vec<D>> {
+            P: ParallelizationContract<Product<RootTimestamp, Product<usize, usize>>, Vec<D>> {
 
         let mut builder = OperatorBuilder::new(name.to_owned(), self.scope());
 

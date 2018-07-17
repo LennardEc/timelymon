@@ -215,6 +215,10 @@ pub fn build_false() -> Formula {
     False
 }
 
+pub fn build_fact_args(name: &str, args: Vec<Arg>) -> Formula {
+    Fact(name.to_string(), args)
+}
+
 pub fn build_fact(name: &str, vs: Vec<&str>) -> Formula {
     let mut vec = Vec::new();
     for v in vs {
