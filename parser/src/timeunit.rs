@@ -5,6 +5,8 @@ use std::ops::SubAssign;
 use std::fmt;
 use timeunit::TS::*;
 use timeunit::TP::*;
+use timely::progress::Timestamp;
+use timely::progress::nested::product::Product;
 
 #[derive(Debug, Copy, Clone, PartialEq, Eq, Hash, PartialOrd)]
 pub struct TimeInterval {
@@ -167,59 +169,7 @@ impl SubAssign<i32> for TS {
     }
 }
 
-
-
-#[derive(Debug, Copy, Clone, PartialEq, Eq)]
-pub struct TimeUnit {
-    pub tp: i32, // timepoint
-    pub ts: TS  // timestamp
-}
-
-impl TimeUnit {
-    pub fn new(tp: i32, ts: i32) -> TimeUnit {
-        TimeUnit {tp, ts: TS::new(ts)}
-    }
-}
-
-impl Add for TimeUnit {
-    type Output = TimeUnit;
-
-    fn add(self, other: TimeUnit) -> TimeUnit {
-        TimeUnit {
-            tp: self.tp + other.tp,
-            ts: self.ts + other.ts
-        }
-    }
-}
-
-impl AddAssign for TimeUnit {
-    fn add_assign(&mut self, other: TimeUnit) {
-        *self = self.add(other);
-    }
-}
-
-impl Sub for TimeUnit {
-    type Output = TimeUnit;
-
-    fn sub(self, other: TimeUnit) -> TimeUnit {
-        TimeUnit {
-            tp: self.tp - other.tp,
-            ts: self.ts - other.ts,
-        }
-    }
-}
-
-impl SubAssign for TimeUnit {
-    fn sub_assign(&mut self, other: TimeUnit) {
-        *self = self.sub(other);
-    }
-}
-
-impl fmt::Display for TimeUnit {
-    fn fmt(&self, f: &mut fmt::Formatter) -> fmt::Result {
-        write!(f, "(tp: {:?}, ts: {:?})", self.tp, self.ts)
-    }
-}
+pub type TimeUnit = Product<i32, i32>;
 
 #[cfg(test)]
 mod tests {

@@ -82,8 +82,6 @@ impl DependencyGraph {
     }
 
     pub fn contains(&self, f: &Formula) -> bool {
-        println!("Graph: {}", self.to_string());
-        println!("returned: {}", self.h.contains_key(&calculate_hash(f)));
         self.h.contains_key(&calculate_hash(f))
     }
 

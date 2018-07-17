@@ -4,6 +4,8 @@ extern crate nom;
 extern crate timely;
 extern crate abomonation;
 extern crate core;
+extern crate timely_communication;
+
 
 #[macro_use]
 mod constants;
@@ -18,7 +20,6 @@ mod monitor;
 
 pub use subformula_extractor::build_dependency_graph;
 pub use parser::parse_formula;
-pub use timeunit::TimeUnit;
 pub use timeunit::{TP, TS};
 pub use timeunit::TP::{CURR, PREV};
 pub use types::Formula;
@@ -30,7 +31,6 @@ use timely::dataflow::operators::capture::Event::Messages;
 use timely::dataflow::Stream;
 use timely::dataflow::channels::pact::Pipeline;
 use timely::dataflow::InputHandle;
-use timely::progress::nested::product::Product;
 use timely::dataflow::operators::Map;
 use timely::dataflow::operators::Inspect;
 use types::*;
@@ -39,20 +39,21 @@ use monitor::Monitor;
 use types::Formula::*;
 use timely::dataflow::operators::Input;
 use operators::Join;
+use timely::progress::nested::product::Product;
 
 pub fn main() {
-    main_subformulas();
+    dataflow_main();
 }
 
 pub fn dataflow_main() {
-    let formula = "<Ex.(r(x, y, z)&&q(x, y))|";
+    let formula = "p(x)";
 
     let data = vec![["p(1)", "q(1, 11)", "r(1, 11, 101)"],  // Sent at time 0
                     ["p(2)", "q(2, 12)", "r(2, 12, 102)"],  // Sent at time 1
                     ["p(3)", "q(3, 13)", "r(3, 13, 103)"]]; // Send at time 2
     
     timely::execute_from_args(std::env::args().skip(1), move |worker| {
-        let mut input: InputHandle<u64, String> = worker.dataflow::<u64,_,_>(|scope| {
+        let mut input: InputHandle<Product<i32, i32>, String> = worker.dataflow::<Product<i32, i32>,_,_>(|scope| {
             let (input, stream) = scope.new_input::<String>();
             
             let monitor = Monitor::init(stream, formula.to_string());
@@ -60,53 +61,34 @@ pub fn dataflow_main() {
             input
         });
        
-        for round in 0u64..3 {
+        for round in 0i32..3 {
             data.get(round as usize).unwrap().iter().for_each(|event| {
                 input.send(event.to_string().clone());
             });
 
-            input.advance_to(round + 1);
+            input.advance_to(Product::new(round + 1, 0));
             worker.step();
         }
     }).unwrap();
 }
 
-fn assignments_main() {
-        let fact = build_fact("open".into(), vec!["file".into()]);
-        let f = build_temporal(
-            build_concat(build_eval(fact.clone()),
-                         build_multi(build_concat(build_stub(),
-                                                  build_eval(build_true())))),
-            TS::new(2),
-            TS::new(3));
-        let mut fs = vec![f.clone()];
-        let holder = EvaluationPlanHolder::init(fs);
-        let plans = holder.get_all_plans_for_formula(&f);
-       
-        println!("Evaluation plans: \n");
-        plans.into_iter().for_each(|(ts, expr)| {
-            println!("{:?}: {:?}", ts.to_string(), expr.to_string());
-        })
-
-}
-
 fn nary_main() {
 
     let (stream, column_names) = timely::example(|scope| {
-        let fst: Stream<_, Vec<i32>> = vec![vec![1, 2],
+        let fst: &Stream<_, Vec<i32>> = &vec![vec![1, 2],
                        vec![3, 4]].to_stream(scope);
 
-        let snd:Stream<_, Vec<i32>> = vec![vec![5, 6],
+        let snd: &Stream<_, Vec<i32>> = &vec![vec![5, 6],
                        vec![7, 8]].to_stream(scope);
 
-        let trd = vec![vec![9, 0],
+        let trd = &vec![vec![9, 0],
                        vec![10, 11]].to_stream(scope);
 
-        let others = vec![fst.clone(), snd, trd];
+        let others = vec![fst, snd, trd];
         let pacts = vec![Pipeline, Pipeline, Pipeline];
 
         let stream = fst.nary(others, pacts, "Nary Union", |_cap| {
-                |inputs, output| {
+                |inputs, output, notificator| {
                     inputs.into_iter().for_each(|input| {
                         input.for_each(|time, data| {
                             data.drain(..).for_each(|d| {
@@ -118,9 +100,8 @@ fn nary_main() {
             });
 
 
-        let column_names = vec!["a".to_owned(), "b".to_owned()];
-        let (output, names) = stream.projection(&column_names, vec!["a".to_owned()]);
-        (output.capture(), names)
+        let names = vec!["a".to_owned(), "b".to_owned()];
+        (stream.capture(), names)
     });
 
 

@@ -20,7 +20,7 @@ use evaluation_plan_generator::*;
 use evaluation_plan_generator::Expr::*;
 use operators::Join;
 use timeunit::TP::{CURR, PREV};
-use timeunit::{TS, TimeUnit};
+use timeunit::TS;
 
 pub struct Monitor<S> where S: Scope {
     stream_map: HashMap<u64, (Vec<String>, Stream<S, Vec<Arg>>)>,
@@ -80,14 +80,56 @@ impl<S> Monitor <S> where S: Scope {
         }
     }
 
-    fn create_temporal_stream(&self, f: &Formula) {
-        //let input_streams = vec![];
+    fn create_temporal_stream(&mut self, f: &Formula) -> (Vec<String>, Stream<S, Vec<Arg>>) {
+        println!("Creating temporal stream for: {}", f.to_string());
         let subformulas = self.graph.get_formula_dependencies(f);
+        let (info, streams): (Vec<(Formula, &Vec<String>)>, Vec<&Stream<_, _>>) = 
+            subformulas.into_iter().map(|subf| {
+            let (attrs, stream) = self.stream_map.get(&calculate_hash(&subf)).unwrap();
+            ((subf, attrs), stream)
+        }).unzip();
+       
+        let mut pacts = vec![];
+        for i in 0..streams.len() {
+            pacts.push(Pipeline);
+        }
+
+        let plans = self.evaluation_plans_holder
+                             .get_plans_for_temporal_formula(f);
+        println!("Plans: {:?}", plans);
+        let copy = f.clone();
+        let name = format!("Temporal operators for: {}", f.to_string());
+        let output = streams[0].nary(streams, pacts, &name, move |cap| {
+            
+            // map(tp -> map(f -> data))
+            let stash: HashMap<S::Timestamp, HashMap<Formula, Vec<Arg>>> =
+                HashMap::new();
+            println!("creating nary");
+            move |inputs, output, notificator| {
+                
+                while let Some(cap) = notificator.next() {
+                    let plans = plans.clone();
+                    println!("Nary notification for time: {:?}", cap);
+                    // let plan = get_temporal_eval_plan(copy, plans, TS::new(1), cap.0);
+                    // println!("Got plan for time: {:?} - {:?}", cap, plan.to_string());
+                    
+                };
+
+            }
+        });
+
+        (info[0].1.clone(), output)
     }
 
     fn create_stream_from_evaluation_plan(&self, plan: Expr) 
         -> (Vec<String>, Stream<S, Vec<Arg>>) {
         match plan.clone() {
+            ASSIGN(tp, f) => {
+                let (attrs, stream) = self.stream_map.get(&calculate_hash(&*f))
+                    .unwrap();
+                let out_stream = stream.repeat(&CURR);
+                (attrs.clone(), out_stream)
+            },
             JOIN(e1, e2) => {
                 let (attrs1, lhs) = self.stream_map.get(&get_key_for_expr(&e1))
                     .unwrap();
@@ -136,6 +178,7 @@ impl<S> Monitor <S> where S: Scope {
     pub fn init(data_stream: Stream<S, String>, policy: String) {
         let f = parse_formula(&policy);
         let graph = build_dependency_graph(&f);
+        println!("Graph: \n{}", graph.to_string());
 
         let mut monitor = Monitor {stream_map: HashMap::new(), 
                                    evaluation_plans_holder: 

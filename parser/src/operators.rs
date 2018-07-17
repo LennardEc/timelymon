@@ -12,6 +12,10 @@ use timely::dataflow::operators::generic::OutputHandle;
 use timely::dataflow::operators::{Capability, Concat};
 use timely::dataflow::operators::generic::builder_rc::OperatorBuilder;
 use timeunit::TP;
+use timely::dataflow::operators::generic::Notificator;
+use timely::dataflow::operators::generic::FrontierNotificator;
+use timely::dataflow::operators::generic::FrontieredInputHandle;
+use timely::progress::nested::product::Product;
 
 // Need to use Vec<D> instead of D, because I need to be able to access the
 // individual data elements and perform .get operations on the vector. I need
@@ -43,15 +47,16 @@ pub trait Join<G: Scope, D: Data+Clone+Eq+Hash+Debug> {
                   wanted_column_names: Vec<String>)
                       -> (Stream<G, Vec<D>>, Vec<String>);
 
-    fn nary<B, L, P>(&self, others: Vec<Stream<G, Vec<D>>>, mut pacts: Vec<P>,
+    fn nary<B, L, P>(&self, others: Vec<&Stream<G, Vec<D>>>, mut pacts: Vec<P>,
                        name: &str, constructor: B) -> Stream<G, Vec<D>>
         where
             B: FnOnce(Capability<G::Timestamp>) -> L,
-            L: FnMut(&mut Vec<InputHandle<G::Timestamp, Vec<D>, P::Puller>>,
-                     &mut OutputHandle<G::Timestamp, Vec<D>, Tee<G::Timestamp, Vec<D>>>)+'static,
+            L: FnMut(&mut Vec<FrontieredInputHandle<G::Timestamp, Vec<D>, P::Puller>>,
+                     &mut OutputHandle<G::Timestamp, Vec<D>, Tee<G::Timestamp, Vec<D>>>,
+                     &mut Notificator<G::Timestamp>) + 'static,
             P: ParallelizationContract<G::Timestamp, Vec<D>>;
 
-    fn replicate_n_times(&self, n: i32) -> Vec<Stream<G, Vec<D>>>;
+    fn repeat(&self, tp: &TP) -> Stream<G, Vec<D>>;
 }
 
 impl<G: Scope, D: Data+Clone+Eq+Hash+Debug> Join<G, D> for Stream<G, Vec<D>> {    
@@ -217,12 +222,13 @@ impl<G: Scope, D: Data+Clone+Eq+Hash+Debug> Join<G, D> for Stream<G, Vec<D>> {
         (stream, new_names)
     }
 
-    fn nary<B, L, P>(&self, others: Vec<Stream<G, Vec<D>>>, mut pacts: Vec<P>,
+    fn nary<B, L, P>(&self, others: Vec<&Stream<G, Vec<D>>>, mut pacts: Vec<P>,
                        name: &str, constructor: B) -> Stream<G, Vec<D>>
         where
             B: FnOnce(Capability<G::Timestamp>) -> L,
-            L: FnMut(&mut Vec<InputHandle<G::Timestamp, Vec<D>, P::Puller>>,
-                     &mut OutputHandle<G::Timestamp, Vec<D>, Tee<G::Timestamp, Vec<D>>>)+'static,
+            L: FnMut(&mut Vec<FrontieredInputHandle<G::Timestamp, Vec<D>, P::Puller>>,
+                     &mut OutputHandle<G::Timestamp, Vec<D>, Tee<G::Timestamp, Vec<D>>>,
+                     &mut Notificator<G::Timestamp>) + 'static,
             P: ParallelizationContract<G::Timestamp, Vec<D>> {
 
         let mut builder = OperatorBuilder::new(name.to_owned(), self.scope());
@@ -239,56 +245,42 @@ impl<G: Scope, D: Data+Clone+Eq+Hash+Debug> Join<G, D> for Stream<G, Vec<D>> {
 
         builder.set_notify(false);
 
+        let mut notificator = FrontierNotificator::new();
+        
         builder.build(move |capability| {
             let mut logic = constructor(capability);
-            move |_frontiers| {
+            
+            let logging = self.scope().logging();
+            move |frontiers| {
+                let mut fs = vec![];
+                let mut frontiered_inputs = vec![];
+                
+                frontiers.iter().zip(inputs.iter_mut()).for_each(|(f, input)| {
+                    fs.push(f);
+                    frontiered_inputs.push(FrontieredInputHandle::new(input, f));
+                });
+               
+                let mut notificator: Notificator<'_, G::Timestamp> = Notificator::new(&fs[..], &mut notificator, &logging);
+                
                 let mut output_handle = output_wrapper.activate();
-                logic(&mut inputs, &mut output_handle);
+                logic(&mut frontiered_inputs, &mut output_handle, &mut notificator);
             }
         });
 
         output_stream
     }
 
-    fn replicate_n_times(&self, mut n: i32) -> Vec<Stream<G, Vec<D>>> {
-        let mut builder = OperatorBuilder::new("Replicate".to_owned(), self.scope());
-
-        let mut input = builder.new_input(&self, Pipeline);
-
-        let mut output_wrappers = vec![];
-        let mut output_streams = vec![];
-
-        while n > 0 {
-            let (output, stream) = builder.new_output();
-            output_wrappers.push(output);
-            output_streams.push(stream);
-            n -= 1;
-        }
-
-        builder.set_notify(false);
-
-        builder.build(move |capability| {
-            move |_frontiers| {
-                let mut output_handles = vec![];
-                output_wrappers.iter_mut().for_each(|output| {
-                    let output_handle = output.activate();
-                    output_handles.push(output_handle);
-                });
-
-                input.for_each(|time, data| {
-                    data.drain(..).for_each(|d| {
-                        // Output the data to all outputs
-                        output_handles.iter_mut().for_each(|output| {
-                            output.session(&time).give(d.clone());
-                        });
-                    });
-                });
+    fn repeat(&self, tp: &TP) -> Stream<G, Vec<D>> {
+        let out_stream = self.unary(Pipeline, "Repeat", |_cap, _info| {
+            move |input, output| {
+                while let Some((time, data)) = input.next() {
+                    output.session(&time).give_content(data);
+                }
             }
         });
 
-        output_streams
+        out_stream
     }
-
 }
 
 fn get_wanted_indices(all: &Vec<String>, wanted: &Vec<String>) -> (Vec<usize>, Vec<String>) {
