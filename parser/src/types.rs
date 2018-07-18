@@ -11,14 +11,14 @@ use timely::Data;
 
 #[derive(Hash, Eq, Clone, Debug, PartialEq)]
 pub enum Formula {
-    Fact(String, Vec<Arg>),
-    Conj(Box<Formula>, Box<Formula>),
-    AntiConj(Box<Formula>, Box<Formula>),
-    Not(Box<Formula>),
-    Exists(String, Box<Formula>),
-    Temporal(Box<Regex>, TimeInterval),
     True,
     False,
+    Fact(String, Vec<Arg>),
+    Not(Box<Formula>),
+    Conj(Box<Formula>, Box<Formula>),
+    AntiConj(Box<Formula>, Box<Formula>),
+    Exists(String, Box<Formula>),
+    Temporal(Box<Regex>, TimeInterval),
     FormulaError(String)
 }
 

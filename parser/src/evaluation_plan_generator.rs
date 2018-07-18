@@ -15,13 +15,13 @@ pub enum Expr {
     FULL,
     EMPTY,
     // This is a table in the monitor corresponding to a single subformula
-    ASSIGN(TP, Box<Formula>),
-    JOIN(Box<Expr>, Box<Expr>),
-    UNION(Box<Expr>, Box<Expr>),
+    Assign(TP, Box<Formula>),
+    Join(Box<Expr>, Box<Expr>),
+    UnionJoin(Box<Expr>, Box<Expr>),
     // This is a table with all columns from the subexpression, but the column
     // specified by the string is omitted.
-    NEG_PROJ(String, Box<Expr>),
-    ANTIJOIN(Box<Expr>, Box<Expr>),
+    Project(String, Box<Expr>),
+    Antijoin(Box<Expr>, Box<Expr>),
     Error(String)
 }
 
@@ -88,25 +88,25 @@ impl fmt::Display for Expr {
         match self.clone() {
             FULL => s.push_str(&"FULL"),
             EMPTY => s.push_str(&"EMPTY"),
-            ASSIGN(timepoint, formula) => {
+            Assign(timepoint, formula) => {
                 s.push_str(&format!("A({}, {})",
                                     timepoint.to_string(),
                                     formula.to_string()));
             },
-            UNION(lhs, rhs) => {
-                s.push_str(&format!("Union({}, {})",
+            UnionJoin(lhs, rhs) => {
+                s.push_str(&format!("UnionJoin({}, {})",
                                     lhs.to_string(),
                                     rhs.to_string()));
             },
-            JOIN(lhs, rhs) => {
+            Join(lhs, rhs) => {
                 s.push_str(&format!("Join({}, {})",
                                     lhs.to_string(),
                                     rhs.to_string()));
             },
-            NEG_PROJ(var, expr) => {
+            Project(var, expr) => {
                 s.push_str(&format!("Cut column {} from {}", var, expr.to_string()));
             },
-            ANTIJOIN(lhs, rhs) => {
+            Antijoin(lhs, rhs) => {
                 s.push_str(&format!("Antijoin({}, {})",
                                     lhs.to_string(),
                                     rhs.to_string()));
@@ -121,8 +121,11 @@ pub fn calc_boolean_plan(f: Formula) -> Expr {
     match f.clone() {
         True => FULL,
         False => EMPTY,
-        Fact(_, _) => build_assignment(TP::CURR, f),
-        Not(_subf) => Error(format!("Error while generating an evaluation plan for {}. It is not allowed to have a negation formula which is not in the form of A&&~B.", f.to_string())),
+        Fact(_, _) => build_assignment(CURR, f),
+        Not(_subf) => Error(format!("Error while generating an evaluation plan
+                                    for {}. It is not allowed to have a negation
+                                    formula which is not in the form of A&&~B.",
+                                    f.to_string())),
         Conj(lhs, rhs) => {
             let lhs_expr = build_assignment(CURR, *lhs);
             match *rhs {
@@ -168,11 +171,8 @@ pub fn calc_temporal_plans(f: Formula,
             let mut int = interval.clone();
             let mut diff = TS::new(0);
 
-            
             let entry = h.entry(f.clone()).or_insert_with(HashMap::new);
 
-            // Put this to use when the timepoint is 0. Timestamp(-1) is usually
-            // illegal, but we use it as a flag here.
             entry.insert(TS::flag(1), lhs.clone());
             loop {
                 let rhs = d(*r.clone(), &|t| {
@@ -184,7 +184,7 @@ pub fn calc_temporal_plans(f: Formula,
                
                 let expr = build_union(lhs.clone(), rhs.clone());
                 match rhs.clone() {
-                    ASSIGN(_, f) => {
+                    Assign(_, f) => {
                         if let Temporal(_, _) = *f {}
                         else {
                             entry.insert(TS::flag(2), rhs);
@@ -219,7 +219,7 @@ pub fn calc_temporal_plans(f: Formula,
 fn e(r: Regex) -> Expr {
     match r.clone() {
         Stub => EMPTY,
-        Eval(f) => ASSIGN(TP::CURR, f),
+        Eval(f) => Assign(TP::CURR, f),
         Union(lhs, rhs) => {
             let lhs_expr = e(*lhs);
             let rhs_expr = e(*rhs);
@@ -270,12 +270,12 @@ fn build_union(lhs: Expr, rhs: Expr) -> Expr {
                 if lhs == rhs {
                     lhs
                 } else {
-                    UNION(Box::new(lhs), Box::new(rhs))
+                    UnionJoin(Box::new(lhs), Box::new(rhs))
                 }
             }
         }
     } else {
-        UNION(Box::new(lhs), Box::new(rhs))
+        UnionJoin(Box::new(lhs), Box::new(rhs))
     }
 }
 
@@ -289,20 +289,20 @@ fn build_join(lhs: Expr, rhs: Expr) -> Expr {
                     return lhs;
                 }
 
-                JOIN(Box::new(lhs), Box::new(rhs))
+                Join(Box::new(lhs), Box::new(rhs))
             }
         }
     } else {
-        JOIN(Box::new(lhs), Box::new(rhs))
+        Join(Box::new(lhs), Box::new(rhs))
     }
 }
 
 fn build_neg_projection(var: String, expr: Expr) -> Expr {
-    NEG_PROJ(var, Box::new(expr))
+    Project(var, Box::new(expr))
 }
 
 fn build_antijoin(lhs: Expr, rhs:Expr) -> Expr {
-    ANTIJOIN(Box::new(lhs), Box::new(rhs))
+    Antijoin(Box::new(lhs), Box::new(rhs))
 }
 
 fn build_assignment(i: TP, f: Formula) -> Expr {
@@ -310,10 +310,10 @@ fn build_assignment(i: TP, f: Formula) -> Expr {
         match f.clone() {
             True => FULL,
             False => EMPTY,
-            _ => ASSIGN(i, Box::new(f))
+            _ => Assign(i, Box::new(f))
         }
     } else {
-        ASSIGN(i, Box::new(f))
+        Assign(i, Box::new(f))
     }
 }
 

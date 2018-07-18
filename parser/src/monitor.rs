@@ -21,6 +21,7 @@ use evaluation_plan_generator::Expr::*;
 use operators::{Join, nary};
 use timeunit::TP::{CURR, PREV};
 use timeunit::TS;
+use timeunit::TS::FLAG;
 use timely::progress::nested::product::Product;
 
 pub struct Monitor<S> where S: Scope<Timestamp=Product<RootTimestamp, Product<usize, usize>>> {
@@ -88,7 +89,9 @@ impl<S> Monitor <S> where S: Scope<Timestamp=Product<RootTimestamp, Product<usiz
         let plans = self.evaluation_plans_holder
                              .get_plans_for_temporal_formula(f);
 
-        println!("Plans: {:?}", plans);
+        for p in plans.clone() {
+            println!("Plan: {:?},{:?}", p.0.to_string(), p.1.to_string());
+        }
         let mut attr_names = Vec::new();
 
         let mut streams = Vec::new();
@@ -123,35 +126,46 @@ impl<S> Monitor <S> where S: Scope<Timestamp=Product<RootTimestamp, Product<usiz
             //let stash: HashMap<S::Timestamp, HashMap<Formula, Vec<Arg>>> =
             //    HashMap::new();
 
+            // (ts_diff, tp) -> data
+            let mut stash: HashMap<(TS, usize), Vec<Vec<Arg>>> = HashMap::new();
             let mut ts_seen: HashMap<usize, usize> = HashMap::new();
             move |inputs, output, notificator| {
 
                 for (ts_diff, input) in inputs {
-                    input.for_each(|cap, data| {
-                       let (tp, ts) = (cap.time().inner.outer, cap.time().inner.inner);
-                        //println!("Got data at time: ({}, {})", tp, ts);
-                        for d in data.iter() {
-                            //println!("    - {:?}", d);
-                        }
-                       ts_seen.insert(tp, ts);
-                       if tp == 0 {
-                           if *ts_diff == TS::FLAG(1) {
-                               output.session(&cap).give_content(data);
-                           }
-                       } else if *ts_diff == TS::FLAG(2) {
-                               output.session(&cap).give_content(data);
-                       } else if let Some(previous_ts) = ts_seen.get(&(tp - 1)) {
-                           if TS::new(ts - previous_ts) == *ts_diff {
-                               //println!("ts: {}, previous_ts: {}", ts, previous_ts);
-                               output.session(&cap).give_content(data);
-                           }
-                       }
+                    input.for_each(|time, data| {
+                        let (tp, ts) = (time.time().inner.outer, time.time().inner.inner);
+                        ts_seen.insert(tp, ts);
+                        data.drain(..).for_each(|tuple| {
+                            stash.entry((*ts_diff, tp)).or_insert_with(Vec::new)
+                                .push(tuple);
+                        });
 
-                        notificator.notify_at(cap.delayed(&cap.time()));
+                        notificator.notify_at(time.delayed(&time.time()));
                     });
                 }
 
                 while let Some(cap) = notificator.next() {
+                    let current_tp = cap.0.time().inner.outer.clone();
+                    let current_ts = cap.0.time().inner.inner.clone();
+
+                    println!("Got notification for tp {}", current_tp);
+
+                    if current_tp == 0 {
+                        let data = stash.get(&(FLAG(1), current_tp)).unwrap().clone();
+                        output.session(&cap.0).give_iterator(data.into_iter());
+                        continue;
+                    }
+
+                    println!("ts_seen {:?}", ts_seen);
+                    if let Some(previous_ts) = ts_seen.get(&(current_tp - 1)) {
+                        let ts_diff = current_ts - previous_ts;
+                        let data = stash.get(&(TS::new(ts_diff), current_tp)).unwrap_or(
+                            stash.get(&(TS::infinity(), current_tp)).unwrap_or(
+                                stash.get(&(TS::flag(2), current_tp)).unwrap_or(&Vec::new())))
+                            .clone();
+                        println!("at tp {:?} stash: {:?}", current_tp, stash);
+                        output.session(&cap.0).give_iterator(data.into_iter());
+                    }
                     //let plan = get_temporal_eval_plan(formula, plans, TS::new(1), (cap.0.time()).clone().inner.outer);
                     // println!("Got plan for time: {:?} - {:?}", cap, plan.to_string());
                     
@@ -166,13 +180,13 @@ impl<S> Monitor <S> where S: Scope<Timestamp=Product<RootTimestamp, Product<usiz
     fn create_stream_from_evaluation_plan(&self, plan: Expr) 
         -> (Vec<String>, Stream<S, Vec<Arg>>) {
         match plan.clone() {
-            ASSIGN(tp, f) => {
+            Assign(tp, f) => {
                 let (attrs, stream) = self.stream_map.get(&calculate_hash(&*f))
                     .unwrap();
                 let out_stream = stream.repeat(CURR);
                 (attrs.clone(), out_stream)
             },
-            JOIN(e1, e2) => {
+            Join(e1, e2) => {
                 let (attrs1, lhs) = self.stream_map.get(&get_key_for_expr(&e1))
                     .unwrap();
                 let (attrs2, rhs) = self.stream_map.get(&get_key_for_expr(&e2))
@@ -181,7 +195,7 @@ impl<S> Monitor <S> where S: Scope<Timestamp=Product<RootTimestamp, Product<usiz
                 let (out_stream, attrs) = lhs.inner_join(&rhs, CURR, CURR, &attrs1, &attrs2);
                 (attrs, out_stream)
             },
-            UNION(e1, e2) => {
+            UnionJoin(e1, e2) => {
                 let (attrs1, lhs) = self.stream_map.get(&get_key_for_expr(&e1))
                     .unwrap();
                 let (attrs2, rhs) = self.stream_map.get(&get_key_for_expr(&e2))
@@ -190,7 +204,7 @@ impl<S> Monitor <S> where S: Scope<Timestamp=Product<RootTimestamp, Product<usiz
                 let (out_stream, attrs) = lhs.union_join(&rhs, CURR, CURR, &attrs1, &attrs2);
                 (attrs, out_stream)
             },
-            ANTIJOIN(e1, e2) => {
+            Antijoin(e1, e2) => {
                 let (attrs1, lhs) = self.stream_map.get(&get_key_for_expr(&e1))
                     .unwrap();
                 let (attrs2, rhs) = self.stream_map.get(&get_key_for_expr(&e2))
@@ -200,7 +214,7 @@ impl<S> Monitor <S> where S: Scope<Timestamp=Product<RootTimestamp, Product<usiz
                 (attrs, out_stream)
             
             },
-            NEG_PROJ(vars, expr) => {
+            Project(vars, expr) => {
                 let (attrs, stream) = self.stream_map.get(&get_key_for_expr(&expr))
                     .unwrap();
                 let mut keep_attrs = vec![];
@@ -263,7 +277,7 @@ impl<S> Monitor <S> where S: Scope<Timestamp=Product<RootTimestamp, Product<usiz
                 tuple.into_iter().for_each(|attr| {
                     print!("  {:?}  ", attr.to_string());
                 });
-                println!();
+                println!("--------");
             });
         }
     }
@@ -294,9 +308,7 @@ fn split_fact(f: &Formula) -> (String,
     match f.clone() {
         Fact(n, args) => {
             name = n;
-            args.into_iter()
-                .enumerate()
-                .for_each(|(index, arg)| {
+            args.into_iter().enumerate().for_each(|(index, arg)| {
                 match arg.clone() {
                     Int(_) | Str(_)=> {
                         vals_indices.push(index);
@@ -345,7 +357,7 @@ fn split_vars_from_vals(f: &Formula,
 
 fn get_key_for_expr(plan: &Expr) -> u64 {
     match plan.clone() {
-        ASSIGN(_, f) => calculate_hash(&f),
+        Assign(_, f) => calculate_hash(&f),
         _ => panic!("Tried to get a key for a non-assign expression: {}", 
                     plan.to_string())
     }

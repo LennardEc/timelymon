@@ -47,7 +47,7 @@ pub fn main() {
 }
 
 pub fn dataflow_main() {
-    let formula = "<r(x, y, z)?.q(x,y)?|[0, 2]";
+    let formula = "<q(2,y)?|";
 
     let data = vec![["p(1)", "q(1, 11)", "r(1, 11, 101)"],  // Sent at time 0
                     ["p(2)", "q(2, 12)", "r(2, 12, 102)"],  // Sent at time 1

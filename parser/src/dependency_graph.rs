@@ -27,11 +27,20 @@ impl Node {
 
 impl DependencyGraph {
 
+    /// Create an empty graph
     pub fn new() -> DependencyGraph {
         DependencyGraph {base_formulas: HashSet::new(), h: HashMap::new()}
     }
 
+    /// Insert a formula in the dependency graph.
+    /// Preconditions:
+    ///   - 'f' is not in the graph already
+    ///   - all 'subformulas' have already been inserted in the graph
     pub fn insert(&mut self, f: Formula, subformulas: Vec<Formula>) {
+        if let FormulaError(message) = f {
+            panic!("Error when building dependency graph: {}", message);
+        }
+
         let hash = calculate_hash(&f);
         
         // Insertion implies that the formula is not in the graph. If it is,
@@ -48,6 +57,10 @@ impl DependencyGraph {
                 dep_node.dependencies.insert(subf_hash);
                 if let Some(mut subdep) = self.h.get_mut(&subf_hash) {
                     subdep.dependants.insert(hash.clone());
+                } else {
+                    panic!("Trying to insert formula {} in the dependency graph,
+                           but its subformula {} has not been added yet.",
+                           f.to_string(), subformula.to_string());
                 }
             });
 
@@ -61,7 +74,10 @@ impl DependencyGraph {
         self.h.insert(hash, dep_node);
     }
 
-    // Returns true if the update was successful and false otherwise.
+    /// Update an existing entry in the graph.
+    /// Preconditions:
+    ///   - 'f' should already be in the graph
+    ///   -  all 'subformulas' should already be in the graph
     pub fn update(&mut self, f: &Formula, subformulas: Vec<Formula>) {
         let hash = calculate_hash(&f);
 

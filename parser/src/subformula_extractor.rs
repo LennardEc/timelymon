@@ -42,10 +42,9 @@ fn populate_dependency_graph(f: &Formula, graph: &mut DependencyGraph) {
     graph.insert(f.clone(), subformulas);
 }
 
-/// Creates a temporal dependency. Takes a Temporal formula and calculates all its subformulas and
-/// dependencies, putting all subformulas in the 'h' hash map.
-/// The final dependency is also added in the hash map
-pub fn build_temporal_dependency_graph(f: &Formula, graph: &mut DependencyGraph) {
+/// Creates a temporal dependency. Takes a Temporal formula and populates the
+/// dependency graph with all its subformulas.
+fn build_temporal_dependency_graph(f: &Formula, graph: &mut DependencyGraph) {
     // Add the formula entry as early as possible to avoid circular
     // dependencies computation.
     graph.insert(f.clone(), vec![]);
@@ -105,7 +104,9 @@ pub fn delta(r: &Regex) -> (HashSet<Formula>, HashSet<Regex>) {
         },
        Concat(lhs, rhs) => {
            let (rhs_subfs, rhs_subrs) = delta(&*rhs);
-           let mut part_1 = rhs_subrs.into_iter().map(|x| build_concat(*lhs.clone(), x)).collect();
+           let mut part_1 = rhs_subrs.into_iter()
+               .map(|x| build_concat(*lhs.clone(), x))
+               .collect();
            let (lhs_subfs, lhs_subrs) = delta(&*lhs);
 
            union(&mut part_1, lhs_subrs);
@@ -120,7 +121,10 @@ pub fn delta(r: &Regex) -> (HashSet<Formula>, HashSet<Regex>) {
                .map(|subr| build_concat(build_multi((*r).clone()), subr))
                .collect();
        },
-       _ => ()
+       _ => {
+           panic!("Unrecognised regex when calculating delta function in the
+                  subformula extractor: {}", r.to_string());
+       }
     }
 
     (sub_formulas, sub_regexes)
