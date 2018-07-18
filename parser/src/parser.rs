@@ -235,7 +235,7 @@ named!(fact<&str, Formula>,
             separated_list!(char!(','), arg),
              char!(')')
         ) >> 
-        (build_fact(name, args))
+        (build_fact_args(name, args))
     ))
 );
 
@@ -379,16 +379,40 @@ named!(bracketted_formula<&str, Formula>,
 ///  - digit, e.g. 5
 ///  - strings, e.g. 'hey'
 ///  - varibales, e.g. x
-named!(arg<&str, &str>,
+named!(arg<&str, Arg>,
     ws!(do_parse!(
         argument: alt!(
-            delimited!(
-                opt!(tag_s!("'")),
-                alphanumeric,
-                opt!(tag_s!(("'"))
-            )) |
-            alphanumeric) >>
+            string | number | variable
+        ) >>
         (argument)
+    ))
+);
+
+/// String argumenrs are of the form:
+///   - 'hey'
+named!(string<&str, Arg>,
+    ws!(do_parse!(
+        tag!("'") >>
+        s: take_until!("'")>>
+        (Arg::Str(s.to_string()))
+    ))
+);
+
+/// Numeric arguments are of the form:
+///  - 5
+named!(number<&str, Arg>,
+    ws!(do_parse!(
+        n: digit >>
+        (Arg::Int(n.parse::<i32>().unwrap()))
+    ))
+);
+
+/// Variable arguments are of the form:
+///   - x
+named!(variable<&str, Arg>,
+    ws!(do_parse!(
+        var: alphanumeric >>
+        (Arg::Var(var.to_string()))
     ))
 );
 

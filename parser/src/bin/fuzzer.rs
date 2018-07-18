@@ -7,10 +7,10 @@ use parser::types::*;
 use pbr::ProgressBar;
 use parser::timeunit::TS;
 
-static MAX_RANDOM_NUMBER: i32  = 5; // This is used for the number of parameters a fact has.
-static FORMULA_TREE_DEPTH: i32 = 100000;
-static NUM_TESTS: i32          = 1000;
-static DEBUG: bool             = false;
+static MAX_RANDOM_NUMBER: usize  = 5; // This is used for the number of parameters a fact has.
+static FORMULA_TREE_DEPTH: usize = 100000;
+static NUM_TESTS: usize          = 1000;
+static DEBUG: bool               = false;
 
 macro_rules! rnd_num {
     () => (rand::thread_rng().gen_range(1, MAX_RANDOM_NUMBER));
