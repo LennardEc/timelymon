@@ -32,7 +32,7 @@ pub trait Join<G: Scope<Timestamp=Product<RootTimestamp, Product<usize, usize>>>
                   tp1: TP,
                   tp2: TP,
                   names1: &Vec<String>, 
-                  names2: &Vec<String>) -> (Stream<G, Vec<Arg>>, Vec<String>);
+                  names2: &Vec<String>) -> (Vec<String>, Stream<G, Vec<Arg>>);
     
     fn accummulative_join(&self, 
                   stream2: &Stream<G, Vec<Arg>>, 
@@ -41,26 +41,26 @@ pub trait Join<G: Scope<Timestamp=Product<RootTimestamp, Product<usize, usize>>>
                   names1: &Vec<String>, 
                   names2: &Vec<String>,
                   func: fn(&HashSet<Vec<Arg>>, &HashSet<Vec<Arg>>) -> Vec<Vec<Arg>>) 
-        -> (Stream<G, Vec<Arg>>, Vec<String>);
+        -> (Vec<String>, Stream<G, Vec<Arg>>);
 
     fn union_join(&self, 
                   stream2: &Stream<G, Vec<Arg>>, 
                   tp1: TP,
                   tp2: TP,
                   names1: &Vec<String>, 
-                  names2: &Vec<String>) -> (Stream<G, Vec<Arg>>, Vec<String>);
+                  names2: &Vec<String>) -> (Vec<String>, Stream<G, Vec<Arg>>);
     
     fn anti_join(&self, 
                   stream2: &Stream<G, Vec<Arg>>, 
                   tp1: TP,
                   tp2: TP,
                   names1: &Vec<String>, 
-                  names2: &Vec<String>) -> (Stream<G, Vec<Arg>>, Vec<String>);
+                  names2: &Vec<String>) -> (Vec<String>, Stream<G, Vec<Arg>>);
     
     fn projection(&self,
                   column_names: &Vec<String>,
                   wanted_column_names: Vec<String>)
-                      -> (Stream<G, Vec<Arg>>, Vec<String>);
+                      -> (Vec<String>, Stream<G, Vec<Arg>>);
 
     fn repeat(&self, tp: TP) -> Stream<G, Vec<Arg>>;
 }
@@ -71,7 +71,7 @@ impl<G: Scope<Timestamp=Product<RootTimestamp, Product<usize, usize>>>> Join<G> 
                   tp1: TP,
                   tp2: TP,
                   names1: &Vec<String>, 
-                  names2: &Vec<String>) -> (Stream<G, Vec<Arg>>, Vec<String>) {
+                  names2: &Vec<String>) -> (Vec<String>, Stream<G, Vec<Arg>>) {
         // TODO: Implement time differentiated join
         let ns1 = names1.clone();
         let ns2 = names2.clone();
@@ -129,8 +129,8 @@ impl<G: Scope<Timestamp=Product<RootTimestamp, Product<usize, usize>>>> Join<G> 
                     if let Some(rhs_non_keys) = rhs_timed_data.get(&key) {
                         rhs_non_keys.into_iter().for_each(|rhs_non_key| {
                             lhs_non_keys.iter().for_each(|lhs_non_key| {
-                                output.session(&cap.0).give(
-                                        join_matching_tuples(&key, &lhs_non_key, &rhs_non_key))
+                                let to_give = join_matching_tuples(&key, &lhs_non_key, &rhs_non_key);
+                                output.session(&cap.0).give(to_give)
                             })
                         });
                     }
@@ -139,7 +139,7 @@ impl<G: Scope<Timestamp=Product<RootTimestamp, Product<usize, usize>>>> Join<G> 
             }
             
         });
-        (output_stream, new_var_order)
+        (new_var_order, output_stream)
     }
 
     fn union_join(&self, 
@@ -147,7 +147,7 @@ impl<G: Scope<Timestamp=Product<RootTimestamp, Product<usize, usize>>>> Join<G> 
                   tp1: TP,
                   tp2: TP,
                   names1: &Vec<String>, 
-                  names2: &Vec<String>) -> (Stream<G, Vec<Arg>>, Vec<String>) {
+                  names2: &Vec<String>) -> (Vec<String>, Stream<G, Vec<Arg>>) {
         self.accummulative_join(stream2, tp1, tp2, names1, names2, 
             |h1, h2| {
                 h1.union(h2).cloned().collect()
@@ -160,7 +160,7 @@ impl<G: Scope<Timestamp=Product<RootTimestamp, Product<usize, usize>>>> Join<G> 
                   tp1: TP,
                   tp2: TP,
                   names1: &Vec<String>, 
-                  names2: &Vec<String>) -> (Stream<G, Vec<Arg>>, Vec<String>) {
+                  names2: &Vec<String>) -> (Vec<String>, Stream<G, Vec<Arg>>) {
         self.accummulative_join(stream2, tp1, tp2, names1, names2, 
             |h1, h2| {
                 h1.difference(h2).cloned().collect()
@@ -174,10 +174,10 @@ impl<G: Scope<Timestamp=Product<RootTimestamp, Product<usize, usize>>>> Join<G> 
                   names1: &Vec<String>, 
                   names2: &Vec<String>,
                   func: fn(&HashSet<Vec<Arg>>, &HashSet<Vec<Arg>>) -> Vec<Vec<Arg>>) 
-        -> (Stream<G, Vec<Arg>>, Vec<String>) {
+        -> (Vec<String>, Stream<G, Vec<Arg>>) {
 
         if names1 != names2 {
-            return (self.clone(), names1.clone());
+            return (names1.clone(), self.clone());
         }
 
         let mut d1s: HashMap<usize, HashSet<Vec<Arg>>>
@@ -230,13 +230,13 @@ impl<G: Scope<Timestamp=Product<RootTimestamp, Product<usize, usize>>>> Join<G> 
 
         });
 
-        (output_stream, names1.clone())
+        (names1.clone(), output_stream)
     }
     
     fn projection(&self,
                   column_names: &Vec<String>,
                   wanted_column_names: Vec<String>)
-                                          -> (Stream<G, Vec<Arg>>, Vec<String>) {
+                                          -> (Vec<String>, Stream<G, Vec<Arg>>) {
 
         let (indices, new_names) = get_wanted_indices(&column_names, &wanted_column_names);
 
@@ -257,7 +257,7 @@ impl<G: Scope<Timestamp=Product<RootTimestamp, Product<usize, usize>>>> Join<G> 
             }
         });
 
-        (stream, new_names)
+        (new_names, stream)
     }
 
     fn repeat(&self, tp: TP) -> Stream<G, Vec<Arg>> {
@@ -326,8 +326,8 @@ pub fn nary<B, L, P, G>(others: Vec<(TS, Stream<G, Vec<Arg>>)>, mut pacts: Vec<P
 
 fn get_wanted_tp(tp: &TP, curr_time: usize) -> Option<usize> {
     match tp {
-        CURR => Some(curr_time),
-        PREV => {
+        TP::CURR => Some(curr_time),
+        TP::PREV => {
             if curr_time > 0 {
                 Some(curr_time - 1)
             } else {
@@ -427,19 +427,25 @@ mod test {
     use timely::dataflow::InputHandle;
     use operators::get_wanted_indices;
     use operators::find_common_bound_variables;
-    use std::collections::HashMap;
+    use std::collections::{HashMap, HashSet};
+    use std::iter::FromIterator;
     use timely::dataflow::operators::Capture;
     use timely::dataflow::scopes::Child;
     use timely::dataflow::operators::ToStream;
     use timely::dataflow::operators::capture::extract::Extract;
-    use operators::Join;
+    use super::Join;
     use timely::dataflow::{Stream, Scope};
     use operators::split_keys;
     use timely;
     use timely::dataflow::operators::capture::event::Event::*;
     use std::fmt::Debug;
     use timely::dataflow::channels::pact::Pipeline;
+    use timeunit::TP;
     use timeunit::TP::{CURR, PREV};
+    use timely::progress::nested::product::Product;
+    use types::Arg;
+    use types::Arg::*;
+    use timely::dataflow::operators::Inspect;
 
     #[test]
     fn find_common_vars() {
@@ -469,198 +475,308 @@ mod test {
 
     #[test]
     fn inner_join_test() {
-        let (data, actual_names) = timely::example(|scope| {
-            let var_names1 = vec!["y".into(), "s".into(), "x".into()];
-            let lhs = vec![vec!(5, 0, 4)]
-                       .to_stream(scope);
+        let data1 = vec![vec![vec![0], vec![1], vec![2]],
+                         vec![vec![3], vec![4], vec![5]],
+                         vec![vec![6], vec![7], vec![8]]];
+        let data2 = vec![vec![vec![0, 10], vec![4, 10], vec![2, 10]],
+                         vec![vec![1, 11], vec![7, 11], vec![5, 11]],
+                         vec![vec![0, 12], vec![7, 12], vec![4, 12]]];
+        
+        let times = vec![(1, 1), (2, 2), (3, 3)];
+        
+        let names1 = vec!["x".into()];
+        let names2 = vec!["x".into(), "y".into()];
+        
+        let mut tp1 = CURR;
+        let mut tp2 = PREV;
+        let mut expected = vec![(1, vec![vec![4, 10]]), 
+                                (2, vec![vec![7, 11]])];
+        test_inner_join(data1.clone(), data2.clone(), names1.clone(),
+                        names2.clone(), tp1.clone(), tp2.clone(),
+                        times.clone(), expected.clone());
 
-            let var_names2 = vec!["x".into(), "z".into(), "y".into()]; 
-            let rhs = vec![vec!(4, 7, 5)] 
-                      .to_stream(scope);
-
-            let (stream, names) = lhs.inner_join(&rhs, &CURR, &CURR, 
-                                                 &var_names1, &var_names2);
-            (stream.capture(), names)
-        });
-
-        let raw_data = match data.recv().unwrap() {
-            Messages(_, res) => res,
-            _ => Vec::new()
-        };
-
-        println!("Data: {:?}", raw_data);
-        println!("Names: {:?}", actual_names);
-        let expected_tuples = vec![vec![5, 4, 0, 7]];
-        let expected_names = vec!["y".to_owned(), "x".to_owned(), "s".to_owned(), "z".to_owned()];
-
-        assert_eq!(expected_tuples, raw_data);
-        assert_eq!(expected_names, actual_names);
-    }
-    
-    #[test]
-    fn union_join_test() {
-        let (data, names) = timely::example(|scope| {
-            let var_names = vec!["a".into(), "b".into(), "c".into()];
-
-            let lhs = vec![vec!(1, 2, 3)].to_stream(scope);
-            let rhs = vec![vec!(4, 5, 6)].to_stream(scope);
-
-            let (stream, names) = lhs.union_join(&rhs, &CURR, &CURR,
-                                                 &var_names, &var_names);
-            (stream.capture(), names)
-        });
-
-        let raw_data = match data.recv().unwrap() {
-            Messages(_, res) => res,
-            _ => Vec::new()
-        };
-
-        println!("Data: {:?}", raw_data);
-        let expected_tuples = vec![vec![1, 2, 3], 
-                                   vec![4, 5, 6]];
-
-        assert_eq!(expected_tuples, raw_data);
-    }
-    
-    #[test]
-    fn anti_join_test() {
-        let (data, names) = timely::example(|scope| {
-            let var_names = vec!["a".into(), "b".into()];
-
-            let lhs = vec![vec![1, 2], vec![3, 4], vec![5, 6], vec![7, 8]]
-                .to_stream(scope);
-            let rhs = vec![vec![5, 6], vec![1, 2], vec![9, 10]]
-                .to_stream(scope);
-
-            let (stream, names) = lhs.anti_join(&rhs, &CURR, &CURR,
-                                                 &var_names, &var_names);
-            (stream.capture(), names)
-        });
-
-        let raw_data = match data.recv().unwrap() {
-            Messages(_, res) => res,
-            _ => Vec::new()
-        };
-
-        println!("Data: {:?}", raw_data);
-        let expected_tuples: Vec<Vec<i32>> = vec![vec![3, 4], vec![7, 8]]; 
-
-        assert_eq!(expected_tuples, raw_data);
-    }
-    
-    #[test]
-    fn projection_test() {
-        let (data, names) = timely::example(|scope| {
-            let column_names = vec!["a".into(), "b".into(), "c".into()];
-            let stream = vec![vec!(1, 2, 3),
-                              vec!(4, 5, 6)]
-                       .to_stream(scope);
-
-            let wanted_column_names = vec!["b".into(), "a".into()];
-            let (new_stream, names) 
-                = stream.projection(&column_names, wanted_column_names);
-            
-            (new_stream.capture(), names)
-        });
-
-        let raw_data = match data.recv().unwrap() {
-            Messages(_, res) => res,
-            _ => Vec::new()
-        };
-
-        println!("Data: {:?}", raw_data);
-        let expected_tuples = vec![vec![2, 1], 
-                                   vec![5, 4]];
-
-        assert_eq!(expected_tuples, raw_data);
+        let mut tp1 = CURR;
+        let mut tp2 = CURR;
+        expected = vec![(0, vec![vec![0, 10], vec![2, 10]]),
+                        (1, vec![vec![5, 11]]),
+                        (2, vec![vec![7, 12]])];
+        test_inner_join(data1.clone(), data2.clone(), names1.clone(),
+                        names2.clone(), tp1.clone(), tp2.clone(),
+                        times.clone(), expected.clone());
+        
+        let mut tp1 = PREV;
+        let mut tp2 = CURR;
+        expected = vec![(1, vec![vec![1, 11]]),
+                        (2, vec![vec![4, 12]])];
+        test_inner_join(data1.clone(), data2.clone(), names1.clone(),
+                        names2.clone(), tp1.clone(), tp2.clone(),
+                        times.clone(), expected.clone());
+        
+        let mut tp1 = PREV;
+        let mut tp2 = PREV;
+        expected = vec![(1, vec![vec![0, 10], vec![2, 10]]),
+                        (2, vec![vec![5, 11]])];
+        test_inner_join(data1.clone(), data2.clone(), names1.clone(),
+                        names2.clone(), tp1.clone(), tp2.clone(),
+                        times.clone(), expected.clone());
     }
 
-    #[test]
-    fn get_wanted_indices_test() {
-        let column_names = vec!["a".into(), "b".into(), "c".into()];
-        let wanted_column_names = vec!["b".into(), "a".into()];
+    fn test_inner_join(data1: Vec<Vec<Vec<i32>>>,
+                               data2: Vec<Vec<Vec<i32>>>,
+                               names1: Vec<String>,
+                               names2: Vec<String>,
+                               tp1: TP,
+                               tp2: TP,
+                               times: Vec<(usize, usize)>,
+                               mut expected: Vec<(usize, Vec<Vec<i32>>)>) {
 
-        let(indices, new_names) 
-            = get_wanted_indices(&column_names, &wanted_column_names);
+        let res = timely::execute_from_args(std::env::args().skip(1), move |worker| {
+            let (mut input1, mut input2, attrs, output_stream) = 
+                worker.dataflow::<Product<usize, usize>,_,_>(|scope| {
+                let (input1, stream1) = scope.new_input::<Vec<Arg>>();
+                let (input2, stream2) = scope.new_input::<Vec<Arg>>();
+                
+                let (attr, output) = stream1
+                    .inner_join(&stream2, tp1, tp2, &names1, &names2);
 
-        let expected_indices = vec![1, 0];
-
-        assert_eq!(wanted_column_names, new_names);
-        assert_eq!(expected_indices, indices);
-    }
-
-    #[test]
-    fn nary_test() {
-        let stream_capture = timely::example(|scope| {
-            let fst: Stream<_, Vec<i32>> = vec![vec![1, 2],
-                           vec![3, 4]].to_stream(scope);
-
-            let snd:Stream<_, Vec<i32>> = vec![vec![5, 6],
-                           vec![7, 8]].to_stream(scope);
-
-            let trd = vec![vec![9, 0],
-                           vec![10, 11]].to_stream(scope);
-
-            let all_streams = vec![fst.clone(), snd, trd];
-            let pacts = vec![Pipeline, Pipeline, Pipeline];
-
-            let stream = fst.nary(all_streams, pacts, "Nary Union", |_cap| {
-                    |inputs, output| {
-                        inputs.into_iter().for_each(|input| {
-                            input.for_each(|time, data| {
-                                data.drain(..).for_each(|d| {
-                                    output.session(&time).give(d.clone());
-                                });
-                            })
-                        })
-                    }
-                });
-
-            stream.capture()
-        });
-
-
-        let expected_tuples = vec![vec![1, 2],
-                                   vec![3, 4],
-                                   vec![5, 6],
-                                   vec![7, 8],
-                                   vec![9, 0],
-                                   vec![10, 11]];
-
-        let raw_data = match stream_capture.recv().unwrap() {
-            Messages(_, res) => res,
-            _ => Vec::new()
-        };
-
-        println!("Data from output stream: {:?}", raw_data);
-        assert_eq!(expected_tuples, raw_data);
-    }
-
-    #[test]
-    fn replication_test() {
-        let stream_captures = timely::example(|scope| {
-            let stream = vec![vec!(1, 2, 3),
-                              vec!(4, 5, 6)].to_stream(scope);
-
-            let mut stream_captures = vec![];
-            stream.replicate_n_times(3).into_iter().for_each(|stream| {
-                stream_captures.push(stream.capture());
+                (input1, input2, attr.clone(), output.capture())
             });
+           
+            for round in 0usize..data1.len() {
+                data1.get(round).unwrap().iter().for_each(|data| {
+                    let event = data.iter().cloned().map(|arg| {
+                        Arg::Int(arg)
+                    }).collect();
+                    input1.send(event);
+                });
+                
+                data2.get(round).unwrap().iter().for_each(|data| {
+                    let event = data.iter().cloned().map(|arg| {
+                        Arg::Int(arg)
+                    }).collect();
 
-            stream_captures
-        });
+                    input2.send(event);
+                });
+    
+                let new_time = Product::new(times[round].0, times[round].1);
+                input1.advance_to(new_time);
+                input2.advance_to(new_time);
+                worker.step();
+            }
 
-        let expected_tuples = vec![vec![1, 2, 3],
-                                   vec![4, 5, 6]];
+            input1.close();
+            input2.close();
+                worker.step();
+                worker.step();
 
-        stream_captures.into_iter().for_each(|data| {
-            let raw_data = match data.recv().unwrap() {
-                Messages(_, res) => res,
-                _ => Vec::new()
+            let mut result = HashMap::new();
+            while let Some(res) = output_stream.iter().next() {
+
+                match res {
+                    Messages(time, datas) => {
+                        result.insert(time.inner.outer, datas);
+                    },
+                    _ => ()
+                }
             };
+        
+            result
+        }).unwrap();
 
-            println!("Data: {:?}", raw_data);
-            assert_eq!(expected_tuples, raw_data);
+        let res = res.join().into_iter().map(|r| r.unwrap()).collect::<Vec<_>>();
+
+
+        let mut actual = Vec::new();
+        res.into_iter().for_each(|map| {
+            for (time, tuples) in map {
+                let mut res_tuples = Vec::new();
+                println!("{}: ", time.to_string());
+                for tuple in tuples {
+                    let mut res_tuple = Vec::new();
+                    print!("          ");
+                    tuple.into_iter().for_each(|d| {
+                        print!("  {}  ", d.to_string());
+                        if let Int(i) = d.clone() {
+                            res_tuple.push(i.clone());
+                        }
+                    });
+                    println!();
+                    res_tuples.push(res_tuple);
+                }
+                res_tuples.sort();
+                actual.push((time, res_tuples));
+            }
+            
         });
+       
+        expected.sort();
+        actual.sort();
+        assert_eq!(expected, actual);
     }
+//     #[test]
+//     fn union_join_test() {
+//         let (data, names) = timely::example(|scope| {
+//             let var_names = vec!["a".into(), "b".into(), "c".into()];
+// 
+//             let lhs = vec![vec!(1, 2, 3)].to_stream(scope);
+//             let rhs = vec![vec!(4, 5, 6)].to_stream(scope);
+// 
+//             let (stream, names) = lhs.union_join(&rhs, &CURR, &CURR,
+//                                                  &var_names, &var_names);
+//             (stream.capture(), names)
+//         });
+// 
+//         let raw_data = match data.recv().unwrap() {
+//             Messages(_, res) => res,
+//             _ => Vec::new()
+//         };
+// 
+//         println!("Data: {:?}", raw_data);
+//         let expected_tuples = vec![vec![1, 2, 3], 
+//                                    vec![4, 5, 6]];
+// 
+//         assert_eq!(expected_tuples, raw_data);
+//     }
+//     
+//     #[test]
+//     fn anti_join_test() {
+//         let (data, names) = timely::example(|scope| {
+//             let var_names = vec!["a".into(), "b".into()];
+// 
+//             let lhs = vec![vec![1, 2], vec![3, 4], vec![5, 6], vec![7, 8]]
+//                 .to_stream(scope);
+//             let rhs = vec![vec![5, 6], vec![1, 2], vec![9, 10]]
+//                 .to_stream(scope);
+// 
+//             let (stream, names) = lhs.anti_join(&rhs, &CURR, &CURR,
+//                                                  &var_names, &var_names);
+//             (stream.capture(), names)
+//         });
+// 
+//         let raw_data = match data.recv().unwrap() {
+//             Messages(_, res) => res,
+//             _ => Vec::new()
+//         };
+// 
+//         println!("Data: {:?}", raw_data);
+//         let expected_tuples: Vec<Vec<i32>> = vec![vec![3, 4], vec![7, 8]]; 
+// 
+//         assert_eq!(expected_tuples, raw_data);
+//     }
+//     
+//     #[test]
+//     fn projection_test() {
+//         let (data, names) = timely::example(|scope| {
+//             let column_names = vec!["a".into(), "b".into(), "c".into()];
+//             let stream = vec![vec!(1, 2, 3),
+//                               vec!(4, 5, 6)]
+//                        .to_stream(scope);
+// 
+//             let wanted_column_names = vec!["b".into(), "a".into()];
+//             let (new_stream, names) 
+//                 = stream.projection(&column_names, wanted_column_names);
+//             
+//             (new_stream.capture(), names)
+//         });
+// 
+//         let raw_data = match data.recv().unwrap() {
+//             Messages(_, res) => res,
+//             _ => Vec::new()
+//         };
+// 
+//         println!("Data: {:?}", raw_data);
+//         let expected_tuples = vec![vec![2, 1], 
+//                                    vec![5, 4]];
+// 
+//         assert_eq!(expected_tuples, raw_data);
+//     }
+// 
+//     #[test]
+//     fn get_wanted_indices_test() {
+//         let column_names = vec!["a".into(), "b".into(), "c".into()];
+//         let wanted_column_names = vec!["b".into(), "a".into()];
+// 
+//         let(indices, new_names) 
+//             = get_wanted_indices(&column_names, &wanted_column_names);
+// 
+//         let expected_indices = vec![1, 0];
+// 
+//         assert_eq!(wanted_column_names, new_names);
+//         assert_eq!(expected_indices, indices);
+//     }
+// 
+//     #[test]
+//     fn nary_test() {
+//         let stream_capture = timely::example(|scope| {
+//             let fst: Stream<_, Vec<i32>> = vec![vec![1, 2],
+//                            vec![3, 4]].to_stream(scope);
+// 
+//             let snd:Stream<_, Vec<i32>> = vec![vec![5, 6],
+//                            vec![7, 8]].to_stream(scope);
+// 
+//             let trd = vec![vec![9, 0],
+//                            vec![10, 11]].to_stream(scope);
+// 
+//             let all_streams = vec![fst.clone(), snd, trd];
+//             let pacts = vec![Pipeline, Pipeline, Pipeline];
+// 
+//             let stream = fst.nary(all_streams, pacts, "Nary Union", |_cap| {
+//                     |inputs, output| {
+//                         inputs.into_iter().for_each(|input| {
+//                             input.for_each(|time, data| {
+//                                 data.drain(..).for_each(|d| {
+//                                     output.session(&time).give(d.clone());
+//                                 });
+//                             })
+//                         })
+//                     }
+//                 });
+// 
+//             stream.capture()
+//         });
+// 
+// 
+//         let expected_tuples = vec![vec![1, 2],
+//                                    vec![3, 4],
+//                                    vec![5, 6],
+//                                    vec![7, 8],
+//                                    vec![9, 0],
+//                                    vec![10, 11]];
+// 
+//         let raw_data = match stream_capture.recv().unwrap() {
+//             Messages(_, res) => res,
+//             _ => Vec::new()
+//         };
+// 
+//         println!("Data from output stream: {:?}", raw_data);
+//         assert_eq!(expected_tuples, raw_data);
+//     }
+// 
+//     #[test]
+//     fn replication_test() {
+//         let stream_captures = timely::example(|scope| {
+//             let stream = vec![vec!(1, 2, 3),
+//                               vec!(4, 5, 6)].to_stream(scope);
+// 
+//             let mut stream_captures = vec![];
+//             stream.replicate_n_times(3).into_iter().for_each(|stream| {
+//                 stream_captures.push(stream.capture());
+//             });
+// 
+//             stream_captures
+//         });
+// 
+//         let expected_tuples = vec![vec![1, 2, 3],
+//                                    vec![4, 5, 6]];
+// 
+//         stream_captures.into_iter().for_each(|data| {
+//             let raw_data = match data.recv().unwrap() {
+//                 Messages(_, res) => res,
+//                 _ => Vec::new()
+//             };
+// 
+//             println!("Data: {:?}", raw_data);
+//             assert_eq!(expected_tuples, raw_data);
+//         });
+//     }
 }
