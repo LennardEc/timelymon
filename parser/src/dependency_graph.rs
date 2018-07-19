@@ -41,28 +41,15 @@ impl DependencyGraph {
             panic!("Error when building dependency graph: {}", message);
         }
 
+        // Invalidate the insertion if the formula is already in the graph.
+        if self.contains(&f) { return; }
+ 
         let hash = calculate_hash(&f);
         
-        // Insertion implies that the formula is not in the graph. If it is,
-        // the insertion is invalidated.
-        if self.h.contains_key(&hash) { return; }
-
         let mut dep_node = Node::new(f.clone());
+        self.h.insert(hash, dep_node);
 
-        // Set up bidirectional connection between the formula node and its
-        // subformula nodes.
-        subformulas.into_iter()
-            .for_each(|subformula| {
-                let subf_hash = calculate_hash(&subformula);
-                dep_node.dependencies.insert(subf_hash);
-                if let Some(mut subdep) = self.h.get_mut(&subf_hash) {
-                    subdep.dependants.insert(hash.clone());
-                } else {
-                    panic!("Trying to insert formula {} in the dependency graph,
-                           but its subformula {} has not been added yet.",
-                           f.to_string(), subformula.to_string());
-                }
-            });
+        self.set_up_bidirectional_connection(&f, &subformulas);
 
         match f {
             Formula::Fact(_, _) | Formula::True | Formula::False => {
@@ -70,8 +57,6 @@ impl DependencyGraph {
             },
             _ => ()
         };
-
-        self.h.insert(hash, dep_node);
     }
 
     /// Update an existing entry in the graph.
@@ -79,6 +64,9 @@ impl DependencyGraph {
     ///   - 'f' should already be in the graph
     ///   -  all 'subformulas' should already be in the graph
     pub fn update(&mut self, f: &Formula, subformulas: Vec<Formula>) {
+        // Invalidate the update if the formula is not in the graph already.
+        if !self.contains(&f) { return; }
+
         let hash = calculate_hash(&f);
 
         // Make the bidirectional link onedirectional. We remove the node for
@@ -90,11 +78,7 @@ impl DependencyGraph {
             }
         });
 
-        self.h.remove(&hash);
-
-        // Since the previous operation undid the bidirectional link, now we
-        // can insert the formula from start.
-        self.insert(f.clone(), subformulas);
+        self.set_up_bidirectional_connection(f, &subformulas);
     }
 
     pub fn contains(&self, f: &Formula) -> bool {
@@ -149,6 +133,33 @@ impl DependencyGraph {
         });
 
         h
+    }
+
+    /// Set up bidirectional connection between the formula node and its
+    /// subformula nodes. The formula node must be in the graph already.
+    fn set_up_bidirectional_connection(&mut self, f: &Formula,
+                                       subformulas: &Vec<Formula>) {
+        if !self.contains(&f) { return; }
+
+        let hash = calculate_hash(&f);
+
+        let mut dependencies = HashSet::new();
+
+        subformulas.into_iter()
+            .for_each(|subformula| {
+                let subf_hash = calculate_hash(&subformula);
+
+                if let Some(mut subdep) = self.h.get_mut(&subf_hash) {
+                    subdep.dependants.insert(hash.clone());
+                    dependencies.insert(subf_hash);
+                } else {
+                    panic!("Trying to insert formula {} in the dependency graph,
+                           but its subformula {} has not been added yet.",
+                           f.to_string(), subformula.to_string());
+                }
+            });
+
+        self.h.get_mut(&hash).unwrap().dependencies = dependencies;
     }
 
     fn get_formula(&self, id: &Id) -> Formula {
