@@ -225,7 +225,7 @@ pub fn build_fact(name: &str, vs: Vec<&str>) -> Formula {
         vec.push(if let Ok(i) = v.clone().parse::<i32>() {
                 Arg::Int(i)
             } else if v.contains("'") {
-                Arg::Str(v.to_string())
+                Arg::Str(v[1..v.len()-1].to_string())
             } else {
                 Arg::Var(v.to_string())
             }

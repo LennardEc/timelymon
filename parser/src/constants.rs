@@ -19,7 +19,7 @@ macro_rules! END_TIME {
 }
 
 macro_rules! TEST_FORMULA { 
-    () => {Fact("p".into(), vec![Arg::Var("foo".into())])};
+    () => {Fact("p".into(), vec![Arg::Str("foo".into())])};
     (x => $e:expr) => {build_fact_int("x", vec![$e])}
 }
 
@@ -28,7 +28,9 @@ pub fn get_diff<T: Eq+Hash+Clone>(fst: Vec<T>, snd: Vec<T>) -> usize {
     let actual: HashSet<T> = HashSet::from_iter(snd.iter().cloned());
     expected.symmetric_difference(&actual).count()
 }
-    
+
+pub const PING_STREAM_FLAG: u64 = 0;
+
 pub const TEST_FACT: &'static str = "p(\'foo\')";
    
 pub const CONJ_NEG_ERROR: &str = 

@@ -232,7 +232,7 @@ named!(fact<&str, Formula>,
         name: alphanumeric >>
         args: delimited!(
             char!('('),
-            separated_list!(char!(','), arg),
+            separated_list_complete!(char!(','), arg),
              char!(')')
         ) >> 
         (build_fact_args(name, args))
@@ -380,11 +380,8 @@ named!(bracketted_formula<&str, Formula>,
 ///  - strings, e.g. 'hey'
 ///  - varibales, e.g. x
 named!(arg<&str, Arg>,
-    ws!(do_parse!(
-        argument: alt!(
+    ws!(alt!(
             string | number | variable
-        ) >>
-        (argument)
     ))
 );
 
@@ -393,7 +390,7 @@ named!(arg<&str, Arg>,
 named!(string<&str, Arg>,
     ws!(do_parse!(
         tag!("'") >>
-        s: take_until!("'")>>
+        s: take_until_and_consume!("'")>>
         (Arg::Str(s.to_string()))
     ))
 );
@@ -549,6 +546,7 @@ mod tests {
     use parse_formula;
     use timeunit::TS;
     use constants::TEST_FACT;
+    use types::Arg::{Int, Var, Str};
     
     #[test]
     fn implication_basic() {
@@ -637,6 +635,15 @@ mod tests {
         assert_eq!(expected_output, output);
     }
 
+
+    #[test]
+    fn arg_string() {
+        let output = parse_formula("p('foo')");
+        let expected = build_fact("p", vec!["'foo'"]);
+
+        assert_eq!(expected, output);
+    }
+
     #[test]
     fn fact_multiple_arguments_integers() {
         let output =  parse_formula("p(4, 3, 2, 1)");
@@ -654,14 +661,14 @@ mod tests {
     #[test]
     fn fact_multiple_arguments_strings() {
         let output = parse_formula("p('foo', 'bar')");
-        let expected_output = build_fact("p", vec!["foo","bar"]);
+        let expected_output = build_fact("p", vec!["'foo'","'bar'"]);
         assert_eq!(expected_output, output);
     }
     
     #[test]
     fn fact_multiple_arguments_mixed_strings_and_integers() {
-        let output = parse_formula("p('foo', 1, 'bar', 'foobar', 2)");
-        let expected_output = build_fact("p", vec!["foo", "1", "bar", "foobar", "2"]);
+        let output = parse_formula("p('foo', 1, 'bar', 'foobar', 2, x)");
+        let expected_output = build_fact_args("p", vec![Str("foo".into()), Int(1), Str("bar".into()), Str("foobar".into()), Int(2), Var("x".into())]);
         
         assert_eq!(expected_output, output);
     }
