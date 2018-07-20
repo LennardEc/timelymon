@@ -9,7 +9,7 @@ use types::Regex::*;
 use abomonation::Abomonation;
 use timely::Data;
 
-#[derive(Hash, Eq, Clone, Debug, PartialEq)]
+#[derive(Hash, Eq, Clone, Debug, PartialEq, Ord, PartialOrd)]
 pub enum Formula {
     True,
     False,
@@ -31,7 +31,7 @@ pub enum Arg {
 
 impl Abomonation for Arg {}
 
-#[derive(Hash, Eq, Clone, Debug, PartialEq)]
+#[derive(Hash, Eq, Clone, Debug, PartialEq, Ord, PartialOrd)]
 pub enum Regex {
     Stub,
     Eval(Box<Formula>),

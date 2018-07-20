@@ -8,7 +8,7 @@ use timeunit::TP::*;
 use timely::progress::Timestamp;
 use timely::progress::nested::product::Product;
 
-#[derive(Debug, Copy, Clone, PartialEq, Eq, Hash, PartialOrd)]
+#[derive(Debug, Copy, Clone, PartialEq, Eq, Hash, PartialOrd, Ord)]
 pub struct TimeInterval {
     pub start: TS,
     pub end: TS
@@ -52,7 +52,7 @@ impl SubAssign<usize> for TimeInterval {
     }
 }
 
-#[derive(Debug, Copy, Clone, PartialEq, Eq, Hash, PartialOrd)]
+#[derive(Debug, Copy, Clone, PartialEq, Eq, Hash, PartialOrd, Ord)]
 pub enum TP {
     CURR,
     PREV
@@ -67,7 +67,7 @@ impl fmt::Display for TP {
     }
 }
 
-#[derive(Debug, Copy, Clone, PartialEq, Eq, Hash, PartialOrd)]
+#[derive(Debug, Copy, Clone, PartialEq, Eq, Hash, PartialOrd, Ord)]
 pub enum TS {
     FINITE(usize),
     FLAG(usize),
@@ -147,9 +147,9 @@ impl Sub for TS {
             (INFINITY, _) => INFINITY,
             (FINITE(_), INFINITY) => FINITE(0),
             (FINITE(lhs), FINITE(rhs)) => {
-                let mut res = lhs - rhs;
-                if res < 0 {
-                    res = 0;
+                let mut res = 0;
+                if lhs > rhs {
+                    res = lhs - rhs;
                 }
                 FINITE(res)
             },

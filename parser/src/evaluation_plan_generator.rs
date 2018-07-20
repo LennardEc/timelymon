@@ -10,7 +10,7 @@ use std::fmt;
 use std::collections::HashMap;
 use std::collections::HashSet;
 
-#[derive(Debug, PartialEq, Eq, Clone)]
+#[derive(Debug, PartialEq, Eq, Clone, Ord, PartialOrd)]
 pub enum Expr {
     FULL,
     EMPTY,
@@ -187,25 +187,24 @@ pub fn calc_temporal_plans(f: Formula,
                     Assign(_, f) => {
                         if let Temporal(_, _) = *f {}
                         else {
-                            entry.insert(TS::flag(2), rhs);
+                            entry.insert(TS::infinity(), expr);
                             break;
                         }
                     },
                     FULL | EMPTY => {
-                        entry.insert(TS::flag(2), expr);
+                        entry.insert(TS::infinity(), expr);
                         break;
                     },
                     _ => ()
                     
                 }
-                entry.insert(diff, expr.clone());
 
+                entry.insert(diff, expr.clone());
+                
                 if TimeInterval::is_at_bottom(&int) {
-                    if int == TimeInterval::new(TS::new(0), TS::infinity()) {
-                        entry.insert(TS::infinity(), expr);
-                    }
                     break;
                 }
+                
                 int -= 1;
                 diff += 1;
             }
@@ -322,7 +321,7 @@ mod tests {
     use super::*;
     use super::Expr::*;
     use types::*;
-    use timeunit::TimeUnit;
+    use timeunit::TS;
     use constants;
 
     fn init_test(f: Formula) -> EvaluationPlanHolder {
@@ -406,55 +405,42 @@ mod tests {
         let f = build_temporal(build_stub(), TS::new(2), TS::new(3));
         let plan_holder = init_test(f.clone());
 
-        let expected = build_assignment(PREV, build_true());
-        let actual = plan_holder.get_temporal_eval_plan(f, TS::new(1),
-                                                        TimeUnit::new(1, 2));
+        let mut expected = HashMap::new();
+        expected.insert(TS::flag(1), EMPTY);
+        expected.insert(TS::infinity(), build_assignment(PREV, build_true()));
+
+        let actual = plan_holder.get_plans_for_temporal_formula(&f);
 
         assert_eq!(expected, actual);
     }
 
 
     #[test]
-    fn temporal_eval_plan_tp_0_start_0() {
+    fn temporal_eval_plan_starting_at_zero() {
         let f = build_temporal(build_eval(TEST_FORMULA!()), TS::new(0), TS::new(2));
         let plan_holder = init_test(f.clone());
 
-        let expected = build_assignment(TP::CURR, TEST_FORMULA!());
+        let mut expected = vec![(TS::infinity(), build_assignment(TP::CURR, TEST_FORMULA!()))];
 
-        let actual = plan_holder.get_temporal_eval_plan(f, 
-                                                        TS::new(0),
-                                                        TimeUnit::new(0, 2));
+        let actual = plan_holder.get_all_plans_for_formula(&f); 
 
         assert_eq!(expected, actual);
     }
  
     #[test]
-    fn temporal_eval_plan_tp_0_start_1() {
+    fn temporal_eval_plan_starting_at_one() {
         let f = build_temporal(build_eval(TEST_FORMULA!()), TS::new(1), TS::new(2));
         let plan_holder = init_test(f.clone());
 
-        let expected = EMPTY;
+        let mut expected = HashMap::new();
+        expected.insert(TS::infinity(), EMPTY);
+        expected.insert(TS::flag(1), EMPTY);
 
-        let actual = plan_holder.get_temporal_eval_plan(f, 
-                                                        TS::new(0),
-                                                        TimeUnit::new(0, 2));
+        let actual = plan_holder.get_plans_for_temporal_formula(&f);
 
         assert_eq!(expected, actual);
     }
     
-    fn temporal_eval_plan_tp_1_start_1_t_diff_0() {
-        let f = build_temporal(build_eval(TEST_FORMULA!()), TS::new(1), TS::new(2));
-        let plan_holder = init_test(f.clone());
-
-        let expected = EMPTY;
-
-        let actual = plan_holder.get_temporal_eval_plan(f, 
-                                                        TS::new(0),
-                                                        TimeUnit::new(1, 2));
-
-        assert_eq!(expected, actual);
-    }
-
     #[test]
     fn complex() {
     // This is the example from the mfodl paper:
@@ -472,14 +458,88 @@ mod tests {
                                               build_multi(build_stub())), 
                                  TS::new(0), 
                                  TS::infinity());
-        let expected = 
+        let expected_expr = 
             super::build_union(
-                        build_assignment(CURR, fact), 
+                        build_assignment(CURR, fact.clone()), 
                         build_assignment(PREV, tmp));
 
-        let actual = plan_holder.get_temporal_eval_plan(f, TS::new(1),
-                                                        TimeUnit::new(1, 2)) ;
+        let mut expected = HashMap::new();
+        expected.insert(TS::flag(1), build_assignment(CURR, fact));
+        expected.insert(TS::new(0), expected_expr.clone());
 
+        let actual = plan_holder.get_plans_for_temporal_formula(&f);
+
+        println!("Expected: {:?}", expected);
+        println!("Actual:   {:?}", actual);
+        assert_eq!(expected, actual);
+    }
+
+    #[test]
+    fn sliding_window_temporal_plan() {
+        let f = build_temporal(build_concat(build_eval(TEST_FORMULA!()),
+                                            build_stub()),
+                               TS::new(1),
+                               TS::new(2));
+        let plan_holder = init_test(f.clone());
+
+        let mut expected = HashMap::new();
+        expected.insert(TS::new(0),
+                        build_assignment(PREV,build_temporal(
+                                                    build_eval(TEST_FORMULA!()),
+                                                    TS::new(1),
+                                                    TS::new(2))));
+        expected.insert(TS::infinity(), build_assignment(PREV, TEST_FORMULA!()));
+        expected.insert(TS::flag(1), EMPTY);
+
+        let actual = plan_holder.get_plans_for_temporal_formula(&f);
+
+        assert_eq!(expected, actual);
+    }
+
+    #[test]
+    fn zero_to_infinity_temporal_past() {
+        let f = build_temporal(build_concat(build_eval(TEST_FORMULA!()),
+                                            build_stub()),
+                               TS::new(0),
+                               TS::infinity());
+        let plan_holder = init_test(f.clone());
+
+        let mut expected = HashMap::new();
+        expected.insert(TS::flag(1), EMPTY);
+        expected.insert(TS::infinity(), build_assignment(PREV, TEST_FORMULA!()));
+
+        let actual = plan_holder.get_plans_for_temporal_formula(&f);
+
+        assert_eq!(expected, actual);
+    }
+
+    #[test]
+    fn two_to_infinity() {
+        let f = build_temporal(build_concat(build_eval(TEST_FORMULA!()),
+                                            build_stub()),
+                               TS::new(2),
+                               TS::infinity());
+        let plan_holder = init_test(f.clone());
+
+        let mut expected = Vec::new();
+        expected.push((TS::flag(1), EMPTY));
+        expected.push((TS::new(0), build_assignment(PREV,
+                       build_temporal(build_eval(TEST_FORMULA!()),
+                                      TS::new(2),
+                                      TS::infinity()))));
+        expected.push((TS::new(1), build_assignment(PREV,
+                       build_temporal(build_eval(TEST_FORMULA!()),
+                                      TS::new(1),
+                                      TS::infinity()))));
+        expected.push((TS::infinity(), build_assignment(PREV,
+                       build_temporal(build_eval(TEST_FORMULA!()),
+                                      TS::new(0),
+                                      TS::infinity()))));
+
+        let mut actual = plan_holder.get_all_plans_for_formula(&f);
+
+        expected.sort();
+        actual.sort();
         assert_eq!(expected, actual);
     }
 }
