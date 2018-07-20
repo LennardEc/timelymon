@@ -930,7 +930,6 @@ mod test {
                                                             .clone())
                                         .or_insert_with(Vec::new);
                                     data.drain(..).for_each(|d| {
-                                        println!("Got data: {:?}", d);
                                         entry.push(d);
                                     });
 
@@ -940,9 +939,7 @@ mod test {
 
                             while let Some(cap) = notificator.next() {
                                 let tp = &cap.0.time().inner.outer;
-                                println!("Notification for tp: {}", tp);
                                 let tp_data = stash.get(&tp).unwrap_or(&Vec::new()).clone();
-                                println!("Giving data: {:?}", tp_data);
                                 output.session(&cap.0).give_iterator(tp_data.into_iter());
                             }
                         }
