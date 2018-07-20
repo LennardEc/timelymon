@@ -223,7 +223,7 @@ impl<G: Scope<Timestamp=Product<RootTimestamp, Product<usize, usize>>>> Join<G> 
                 let lhs_data = get_data(&tp1, &d1s);
                 let rhs_data = get_data(&tp2, &d2s);
 
-                lhs_data.union(&rhs_data).into_iter().for_each(|d| {
+                func(&lhs_data, &rhs_data).into_iter().for_each(|d| {
                     output.session(&cap.0).give(d.clone());
                 });
             }
@@ -491,7 +491,7 @@ mod test {
         let mut tp2 = PREV;
         let mut expected = vec![(1, vec![vec![4, 10]]), 
                                 (2, vec![vec![7, 11]])];
-        test_inner_join(data1.clone(), data2.clone(), names1.clone(),
+        test_inner_join(0, data1.clone(), data2.clone(), names1.clone(),
                         names2.clone(), tp1.clone(), tp2.clone(),
                         times.clone(), expected.clone());
 
@@ -500,7 +500,7 @@ mod test {
         expected = vec![(0, vec![vec![0, 10], vec![2, 10]]),
                         (1, vec![vec![5, 11]]),
                         (2, vec![vec![7, 12]])];
-        test_inner_join(data1.clone(), data2.clone(), names1.clone(),
+        test_inner_join(0, data1.clone(), data2.clone(), names1.clone(),
                         names2.clone(), tp1.clone(), tp2.clone(),
                         times.clone(), expected.clone());
         
@@ -508,7 +508,7 @@ mod test {
         let mut tp2 = CURR;
         expected = vec![(1, vec![vec![1, 11]]),
                         (2, vec![vec![4, 12]])];
-        test_inner_join(data1.clone(), data2.clone(), names1.clone(),
+        test_inner_join(0, data1.clone(), data2.clone(), names1.clone(),
                         names2.clone(), tp1.clone(), tp2.clone(),
                         times.clone(), expected.clone());
         
@@ -516,28 +516,39 @@ mod test {
         let mut tp2 = PREV;
         expected = vec![(1, vec![vec![0, 10], vec![2, 10]]),
                         (2, vec![vec![5, 11]])];
-        test_inner_join(data1.clone(), data2.clone(), names1.clone(),
+        test_inner_join(0, data1.clone(), data2.clone(), names1.clone(),
                         names2.clone(), tp1.clone(), tp2.clone(),
                         times.clone(), expected.clone());
     }
 
-    fn test_inner_join(data1: Vec<Vec<Vec<i32>>>,
-                               data2: Vec<Vec<Vec<i32>>>,
-                               names1: Vec<String>,
-                               names2: Vec<String>,
-                               tp1: TP,
-                               tp2: TP,
-                               times: Vec<(usize, usize)>,
-                               mut expected: Vec<(usize, Vec<Vec<i32>>)>) {
+    fn test_inner_join(join_var: i32,
+                       data1: Vec<Vec<Vec<i32>>>,
+                       data2: Vec<Vec<Vec<i32>>>,
+                       names1: Vec<String>,
+                       names2: Vec<String>,
+                       tp1: TP,
+                       tp2: TP,
+                       times: Vec<(usize, usize)>,
+                       mut expected: Vec<(usize, Vec<Vec<i32>>)>) {
 
         let res = timely::execute_from_args(std::env::args().skip(1), move |worker| {
             let (mut input1, mut input2, attrs, output_stream) = 
                 worker.dataflow::<Product<usize, usize>,_,_>(|scope| {
                 let (input1, stream1) = scope.new_input::<Vec<Arg>>();
                 let (input2, stream2) = scope.new_input::<Vec<Arg>>();
-                
-                let (attr, output) = stream1
-                    .inner_join(&stream2, tp1, tp2, &names1, &names2);
+    
+                let (attr, output) = match join_var {
+                    0 => {
+                        stream1.inner_join(&stream2, tp1, tp2, &names1, &names2)
+                    },
+                    1 => {
+                        stream1.union_join(&stream2, tp1, tp2, &names1, &names2)
+                    },
+                    2 => {
+                        stream1.anti_join(&stream2, tp1, tp2, &names1, &names2)
+                    },
+                    _ => panic!()
+                };
 
                 (input1, input2, attr.clone(), output.capture())
             });
@@ -566,8 +577,8 @@ mod test {
 
             input1.close();
             input2.close();
-                worker.step();
-                worker.step();
+            worker.step();
+            worker.step();
 
             let mut result = HashMap::new();
             while let Some(res) = output_stream.iter().next() {
@@ -610,60 +621,188 @@ mod test {
         });
        
         expected.sort();
+        let mut expected_vec = Vec::new();
+        expected.into_iter().for_each(|(tp, mut tuples)| {
+            tuples.sort();
+            let mut new_ts = vec![];
+            for mut t in tuples {
+                t.sort();
+                new_ts.push(t);
+            }
+            expected_vec.push((tp, new_ts));
+        });
+
         actual.sort();
-        assert_eq!(expected, actual);
+        let mut actual_vec = Vec::new();
+        actual.into_iter().for_each(|(tp, mut tuples)| {
+            tuples.sort();
+            let mut new_ts = vec![];
+            for mut t in tuples {
+                t.sort();
+                new_ts.push(t);
+            }
+            actual_vec.push((tp, new_ts));
+        });
+        
+        assert_eq!(expected_vec, actual_vec);
     }
-//     #[test]
-//     fn union_join_test() {
-//         let (data, names) = timely::example(|scope| {
-//             let var_names = vec!["a".into(), "b".into(), "c".into()];
-// 
-//             let lhs = vec![vec!(1, 2, 3)].to_stream(scope);
-//             let rhs = vec![vec!(4, 5, 6)].to_stream(scope);
-// 
-//             let (stream, names) = lhs.union_join(&rhs, &CURR, &CURR,
-//                                                  &var_names, &var_names);
-//             (stream.capture(), names)
-//         });
-// 
-//         let raw_data = match data.recv().unwrap() {
-//             Messages(_, res) => res,
-//             _ => Vec::new()
-//         };
-// 
-//         println!("Data: {:?}", raw_data);
-//         let expected_tuples = vec![vec![1, 2, 3], 
-//                                    vec![4, 5, 6]];
-// 
-//         assert_eq!(expected_tuples, raw_data);
-//     }
-//     
-//     #[test]
-//     fn anti_join_test() {
-//         let (data, names) = timely::example(|scope| {
-//             let var_names = vec!["a".into(), "b".into()];
-// 
-//             let lhs = vec![vec![1, 2], vec![3, 4], vec![5, 6], vec![7, 8]]
-//                 .to_stream(scope);
-//             let rhs = vec![vec![5, 6], vec![1, 2], vec![9, 10]]
-//                 .to_stream(scope);
-// 
-//             let (stream, names) = lhs.anti_join(&rhs, &CURR, &CURR,
-//                                                  &var_names, &var_names);
-//             (stream.capture(), names)
-//         });
-// 
-//         let raw_data = match data.recv().unwrap() {
-//             Messages(_, res) => res,
-//             _ => Vec::new()
-//         };
-// 
-//         println!("Data: {:?}", raw_data);
-//         let expected_tuples: Vec<Vec<i32>> = vec![vec![3, 4], vec![7, 8]]; 
-// 
-//         assert_eq!(expected_tuples, raw_data);
-//     }
-//     
+
+    #[test]
+    fn union_join_test() {
+        let data1 = vec![vec![vec![0, 20], vec![1, 20], vec![2, 20]],
+                         vec![vec![3, 20], vec![4, 20], vec![5, 20]],
+                         vec![vec![6, 20], vec![7, 20], vec![8, 20]]];
+        let data2 = vec![vec![vec![0, 10], vec![4, 10], vec![2, 10]],
+                         vec![vec![1, 11], vec![7, 11], vec![5, 11]],
+                         vec![vec![0, 12], vec![7, 12], vec![4, 12]]];
+        
+        let times = vec![(1, 1), (2, 2), (3, 3)];
+        
+        let names1 = vec!["x".into(), "y".into()];
+        let names2 = vec!["x".into(), "y".into()];
+        
+        let mut tp1 = CURR;
+        let mut tp2 = CURR;
+
+        let mut expected = Vec::new();
+
+        data1.clone().into_iter().zip(data2.clone().into_iter()).enumerate().for_each(|(i, (mut d1, mut d2))| {
+            d1.append(&mut d2);
+            expected.push((i, d1));
+        });
+
+        test_inner_join(1, data1.clone(), data2.clone(), names1.clone(),
+                        names2.clone(), tp1.clone(), tp2.clone(),
+                        times.clone(), expected.clone());
+        tp1 = CURR;
+        tp2 = PREV;
+
+        expected = Vec::new();
+        expected.push((0, data1[0].clone()));
+
+        let mut tp_1_data = Vec::new();
+        data1[1].iter().zip(data2[0].iter()).for_each(|(d1, d2)|{
+            tp_1_data.push(d1.clone());
+            tp_1_data.push(d2.clone());
+        });
+        expected.push((1, tp_1_data));
+
+        let mut tp_2_data = Vec::new();
+        data1[2].iter().zip(data2[1].iter()).for_each(|(d1, d2)|{
+            tp_2_data.push(d1.clone());
+            tp_2_data.push(d2.clone());
+        });
+        expected.push((2, tp_2_data));
+
+        test_inner_join(1, data1.clone(), data2.clone(), names1.clone(),
+                        names2.clone(), tp1.clone(), tp2.clone(),
+                        times.clone(), expected.clone());
+        
+        tp1 = PREV;
+        tp2 = PREV;
+
+        expected = Vec::new();
+
+        tp_1_data = Vec::new();
+        data1[0].iter().zip(data2[0].iter()).for_each(|(d1, d2)|{
+            tp_1_data.push(d1.clone());
+            tp_1_data.push(d2.clone());
+        });
+        expected.push((1, tp_1_data));
+
+        tp_2_data = Vec::new();
+        data1[1].iter().zip(data2[1].iter()).for_each(|(d1, d2)|{
+            tp_2_data.push(d1.clone());
+            tp_2_data.push(d2.clone());
+        });
+        expected.push((2, tp_2_data));
+
+        test_inner_join(1, data1.clone(), data2.clone(), names1.clone(),
+                        names2.clone(), tp1.clone(), tp2.clone(),
+                        times.clone(), expected.clone());
+        
+        tp1 = PREV;
+        tp2 = CURR;
+
+        expected = Vec::new();
+        expected.push((0, data2[0].clone()));
+
+        tp_1_data = Vec::new();
+        data1[0].iter().zip(data2[1].iter()).for_each(|(d1, d2)|{
+            tp_1_data.push(d1.clone());
+            tp_1_data.push(d2.clone());
+        });
+        expected.push((1, tp_1_data));
+
+        tp_2_data = Vec::new();
+        data1[1].iter().zip(data2[2].iter()).for_each(|(d1, d2)|{
+            tp_2_data.push(d1.clone());
+            tp_2_data.push(d2.clone());
+        });
+        expected.push((2, tp_2_data));
+
+        test_inner_join(1, data1.clone(), data2.clone(), names1.clone(),
+                        names2.clone(), tp1.clone(), tp2.clone(),
+                        times.clone(), expected.clone());
+    }
+    
+    #[test]
+    fn anti_join_test() {
+        let data1 = vec![vec![vec![0], vec![1], vec![2]],
+                         vec![vec![3], vec![4], vec![5]],
+                         vec![vec![6], vec![7], vec![8]]];
+        let data2 = vec![vec![vec![0], vec![3], vec![6]],
+                         vec![vec![1], vec![4], vec![7]],
+                         vec![vec![2], vec![5], vec![8]]];
+        
+        let times = vec![(1, 1), (2, 2), (3, 3)];
+        
+        let names1 = vec!["x".into(), "y".into()];
+        let names2 = vec!["x".into(), "y".into()];
+        
+        let mut tp1 = CURR;
+        let mut tp2 = CURR;
+
+        let mut expected = vec![(0, vec![vec![1], vec![2]]),
+                                (1, vec![vec![3], vec![5]]),
+                                (2, vec![vec![6], vec![7]])];
+
+        test_inner_join(2, data1.clone(), data2.clone(), names1.clone(),
+                        names2.clone(), tp1.clone(), tp2.clone(),
+                        times.clone(), expected.clone());
+
+        tp1 = CURR;
+        tp2 = PREV;
+
+        expected = vec![(0, vec![vec![0], vec![1], vec![2]]),
+                        (1, vec![vec![4], vec![5]]),
+                        (2, vec![vec![6], vec![8]])];
+
+        test_inner_join(2, data1.clone(), data2.clone(), names1.clone(),
+                        names2.clone(), tp1.clone(), tp2.clone(),
+                        times.clone(), expected.clone());
+        
+        tp1 = PREV;
+        tp2 = PREV;
+
+        expected = vec![(1, vec![vec![1], vec![2]]),
+                        (2, vec![vec![3], vec![5]])];
+
+        test_inner_join(2, data1.clone(), data2.clone(), names1.clone(),
+                        names2.clone(), tp1.clone(), tp2.clone(),
+                        times.clone(), expected.clone());
+        
+        tp1 = PREV;
+        tp2 = CURR;
+
+        expected = vec![(1, vec![vec![0], vec![2]]),
+                        (2, vec![vec![3], vec![4]])];
+
+        test_inner_join(2, data1.clone(), data2.clone(), names1.clone(),
+                        names2.clone(), tp1.clone(), tp2.clone(),
+                        times.clone(), expected.clone());
+    }
+    
 //     #[test]
 //     fn projection_test() {
 //         let (data, names) = timely::example(|scope| {
