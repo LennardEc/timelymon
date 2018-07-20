@@ -955,6 +955,8 @@ mod test {
 
             // Send data and step the workers
             for round in 0..times.len() {
+                let next_epoch = Product::new(times[round].0, times[round].1);
+                
                 inputs.iter().for_each(|(ref mut ts, ref mut input)| {
                     let input_data = datas.get(&ts)
                         .unwrap_or(&Vec::new()).clone();
@@ -968,10 +970,11 @@ mod test {
                         input.send(event);
                     }
 
-                    let (tp, ts) = times[round];
-                    input.advance_to(Product::new(tp, ts));
-                    worker.step();
+                    input.advance_to(next_epoch);
+
                 });
+
+                worker.step_while(|| probe.less_than(inputs[0].1.time()));
             }
         }).unwrap();
 
