@@ -22,7 +22,7 @@ pub enum Formula {
     FormulaError(String)
 }
 
-#[derive(Hash, Eq, Clone, Debug, PartialEq)]
+#[derive(Hash, Eq, Clone, Debug, PartialEq, Ord, PartialOrd)]
 pub enum Arg {
     Int(i32),
     Str(String),

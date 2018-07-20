@@ -3,6 +3,7 @@ use std::fmt::Debug;
 use std::collections::{HashMap, HashSet};
 use std::hash::Hash;
 use timely::Data;
+use timely::dataflow::operators::capture::{EventLink, Replay, Extract};
 use timely::dataflow::{Stream, Scope};
 use timely::dataflow::operators::Operator;
 use timely::dataflow::operators::generic::InputHandle;
@@ -21,6 +22,7 @@ use types::Arg::{Int, Str, Var};
 use types::Formula::Fact;
 use types::Arg;
 use types::Formula;
+use std::sync::{Arc, Mutex};
 use std::iter::Iterator;
 
 // Need to use Vec<Arg> instead of D, because I need to be able to access the
@@ -531,8 +533,13 @@ mod test {
                        times: Vec<(usize, usize)>,
                        mut expected: Vec<(usize, Vec<Vec<i32>>)>) {
 
-        let res = timely::execute_from_args(std::env::args().skip(1), move |worker| {
-            let (mut input1, mut input2, attrs, output_stream) = 
+        let (send, recv) = ::std::sync::mpsc::channel();
+        let send = std::sync::Arc::new(std::sync::Mutex::new(send));
+        
+        timely::execute_from_args(std::env::args().skip(1), move |worker| {
+            let send = send.lock().unwrap().clone();
+
+            let (mut input1, mut input2, probe) = 
                 worker.dataflow::<Product<usize, usize>,_,_>(|scope| {
                 let (input1, stream1) = scope.new_input::<Vec<Arg>>();
                 let (input2, stream2) = scope.new_input::<Vec<Arg>>();
@@ -550,7 +557,9 @@ mod test {
                     _ => panic!()
                 };
 
-                (input1, input2, attr.clone(), output.capture())
+                let probe = output.probe();
+                output.capture_into(send);
+                (input1, input2, probe)
             });
            
             for round in 0usize..data1.len() {
@@ -572,79 +581,57 @@ mod test {
                 let new_time = Product::new(times[round].0, times[round].1);
                 input1.advance_to(new_time);
                 input2.advance_to(new_time);
-                worker.step();
+
+                worker.step_while(|| probe.less_than(input1.time()));
             }
-
-            input1.close();
-            input2.close();
-            worker.step();
-            worker.step();
-
-            let mut result = HashMap::new();
-            while let Some(res) = output_stream.iter().next() {
-
-                match res {
-                    Messages(time, datas) => {
-                        result.insert(time.inner.outer, datas);
-                    },
-                    _ => ()
-                }
-            };
-        
-            result
         }).unwrap();
 
-        let res = res.join().into_iter().map(|r| r.unwrap()).collect::<Vec<_>>();
+        let mut actual_res: Vec<_> = recv.extract().iter().cloned()
+            .map(|(time, tuples)| (time.inner.outer, tuples))
+            .collect();
 
+        let mut expected_res: Vec<_> = expected.into_iter()
+            .map(|(time, tuples)| {
+                (time, tuples.into_iter().map(|tuple| {
+                    tuple.into_iter().map(|arg| Arg::Int(arg)).collect()
+                }).collect())
+            })
+            .collect();
 
-        let mut actual = Vec::new();
-        res.into_iter().for_each(|map| {
-            for (time, tuples) in map {
-                let mut res_tuples = Vec::new();
-                println!("{}: ", time.to_string());
-                for tuple in tuples {
-                    let mut res_tuple = Vec::new();
-                    print!("          ");
-                    tuple.into_iter().for_each(|d| {
-                        print!("  {}  ", d.to_string());
-                        if let Int(i) = d.clone() {
-                            res_tuple.push(i.clone());
-                        }
-                    });
-                    println!();
-                    res_tuples.push(res_tuple);
-                }
-                res_tuples.sort();
-                actual.push((time, res_tuples));
-            }
-            
-        });
-       
-        expected.sort();
-        let mut expected_vec = Vec::new();
-        expected.into_iter().for_each(|(tp, mut tuples)| {
-            tuples.sort();
-            let mut new_ts = vec![];
-            for mut t in tuples {
-                t.sort();
-                new_ts.push(t);
-            }
-            expected_vec.push((tp, new_ts));
-        });
+        sort_operator_result(&mut actual_res);
+        sort_operator_result(&mut expected_res);
 
-        actual.sort();
-        let mut actual_vec = Vec::new();
-        actual.into_iter().for_each(|(tp, mut tuples)| {
-            tuples.sort();
-            let mut new_ts = vec![];
-            for mut t in tuples {
-                t.sort();
-                new_ts.push(t);
-            }
-            actual_vec.push((tp, new_ts));
-        });
+        // Printing results:
+        println!("\nExpected:");
+        print_operator_result(&expected_res);
+        println!("\nActual:");
+        print_operator_result(&actual_res);
+      
+        assert_eq!(expected_res, actual_res);
+    }
+
+    fn sort_operator_result(res: &mut Vec<(usize, Vec<Vec<Arg>>)>) {
         
-        assert_eq!(expected_vec, actual_vec);
+        res.sort();
+        res.iter().for_each(|(ref mut tp, ref mut tuples)|{
+            tuples.sort();
+            for mut t in tuples {
+                t.sort();
+            }
+        });
+    }
+
+    fn print_operator_result(res: &Vec<(usize, Vec<Vec<Arg>>)>) {
+        res.iter().for_each(|(time, tuples)| {
+            println!("Tp {}: ", time.to_string());
+            for tuple in tuples {
+                print!("    ");
+                tuple.into_iter().for_each(|d| {
+                    print!("  {}  ", d.to_string());
+                });
+                println!();
+            }
+        });
     }
 
     #[test]
