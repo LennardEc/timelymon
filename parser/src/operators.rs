@@ -60,8 +60,8 @@ pub trait Join<G: Scope<Timestamp=Product<RootTimestamp, Product<usize, usize>>>
                   names2: &Vec<String>) -> (Vec<String>, Stream<G, Vec<Arg>>);
     
     fn projection(&self,
-                  column_names: &Vec<String>,
-                  wanted_column_names: Vec<String>)
+                  names: &Vec<String>,
+                  wanted_names: &Vec<String>)
                       -> (Vec<String>, Stream<G, Vec<Arg>>);
 
     fn repeat(&self, tp: TP) -> Stream<G, Vec<Arg>>;
@@ -236,11 +236,11 @@ impl<G: Scope<Timestamp=Product<RootTimestamp, Product<usize, usize>>>> Join<G> 
     }
     
     fn projection(&self,
-                  column_names: &Vec<String>,
-                  wanted_column_names: Vec<String>)
+                  names: &Vec<String>,
+                  wanted_names: &Vec<String>)
                                           -> (Vec<String>, Stream<G, Vec<Arg>>) {
 
-        let (indices, new_names) = get_wanted_indices(&column_names, &wanted_column_names);
+        let (indices, new_names) = get_wanted_indices(&names, &wanted_names);
 
         let stream = self.unary(Pipeline, "Projection", |_cap, _info| {
             move |input, output| {
@@ -790,32 +790,97 @@ mod test {
                         times.clone(), expected.clone());
     }
     
-//     #[test]
-//     fn projection_test() {
-//         let (data, names) = timely::example(|scope| {
-//             let column_names = vec!["a".into(), "b".into(), "c".into()];
-//             let stream = vec![vec!(1, 2, 3),
-//                               vec!(4, 5, 6)]
-//                        .to_stream(scope);
-// 
-//             let wanted_column_names = vec!["b".into(), "a".into()];
-//             let (new_stream, names) 
-//                 = stream.projection(&column_names, wanted_column_names);
-//             
-//             (new_stream.capture(), names)
-//         });
-// 
-//         let raw_data = match data.recv().unwrap() {
-//             Messages(_, res) => res,
-//             _ => Vec::new()
-//         };
-// 
-//         println!("Data: {:?}", raw_data);
-//         let expected_tuples = vec![vec![2, 1], 
-//                                    vec![5, 4]];
-// 
-//         assert_eq!(expected_tuples, raw_data);
-//     }
+    fn test_projection(data: Vec<Vec<Vec<i32>>>,
+                       names: Vec<String>,
+                       wanted_names: Vec<String>,
+                       times: Vec<(usize, usize)>,
+                       mut expected: Vec<(usize, Vec<Vec<i32>>)>) {
+        let (send, recv) = ::std::sync::mpsc::channel();
+        let send = std::sync::Arc::new(std::sync::Mutex::new(send));
+        
+        timely::execute_from_args(std::env::args().skip(1), move |worker| {
+            let send = send.lock().unwrap().clone();
+
+            let (mut input, probe) = 
+                worker.dataflow::<Product<usize, usize>,_,_>(|scope| {
+                let (input, stream) = scope.new_input::<Vec<Arg>>();
+    
+                let (attrs, output) = stream.projection(&names, &wanted_names);
+
+                let probe = output.probe();
+                output.capture_into(send);
+
+                (input, probe)
+            });
+           
+            for round in 0usize..data.len() {
+                data.get(round).unwrap().iter().for_each(|tuple| {
+                    let event = tuple.iter().cloned().map(|arg| {
+                        Arg::Int(arg)
+                    }).collect();
+                    input.send(event);
+                });
+
+                let new_time = Product::new(times[round].0, times[round].1);
+                input.advance_to(new_time);
+
+                worker.step_while(|| probe.less_than(input.time()));
+            }
+        }).unwrap();
+
+        let mut actual_res: Vec<_> = recv.extract().iter().cloned()
+            .map(|(time, tuples)| (time.inner.outer, tuples))
+            .collect();
+
+        let mut expected_res: Vec<_> = expected.into_iter()
+            .map(|(time, tuples)| {
+                (time, tuples.into_iter().map(|tuple| {
+                    tuple.into_iter().map(|arg| Arg::Int(arg)).collect()
+                }).collect())
+            })
+            .collect();
+
+        sort_operator_result(&mut actual_res);
+        sort_operator_result(&mut expected_res);
+
+        // Printing results:
+        println!("\nExpected:");
+        print_operator_result(&expected_res);
+        println!("\nActual:");
+        print_operator_result(&actual_res);
+      
+        assert_eq!(expected_res, actual_res);
+    }
+
+    #[test]
+    fn projection_test() {
+        let data = vec![vec![vec![0, 100], vec![1, 101], vec![2, 102]],
+                        vec![vec![3, 113], vec![4, 114], vec![5, 115]],
+                        vec![vec![6, 126], vec![7, 127], vec![8, 128]]];
+        
+        let times = vec![(1, 1), (2, 2), (3, 3)];
+        
+        let names = vec!["x".into(), "y".into()];
+        
+        let mut wanted_names = vec!["x".into()];
+        
+        let mut expected = vec![(0, vec![vec![0], vec![1], vec![2]]),
+                                (1, vec![vec![3], vec![4], vec![5]]),
+                                (2, vec![vec![6], vec![7], vec![8]])];
+        
+        test_projection(data.clone(), names.clone(), wanted_names.clone(),
+                        times.clone(), expected.clone());
+        
+        wanted_names = vec!["y".into()];
+
+        expected = vec![(0, vec![vec![100], vec![101], vec![102]]),
+                                (1, vec![vec![113], vec![114], vec![115]]),
+                                (2, vec![vec![126], vec![127], vec![128]])];
+
+        test_projection(data.clone(), names.clone(), wanted_names.clone(),
+                        times.clone(), expected.clone());
+    }
+
 // 
 //     #[test]
 //     fn get_wanted_indices_test() {
