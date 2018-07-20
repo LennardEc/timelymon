@@ -298,7 +298,7 @@ pub fn nary<B, L, P, G>(others: Vec<(TS, Stream<G, Vec<Arg>>)>, mut pacts: Vec<P
 
     let (mut output_wrapper, output_stream) = builder.new_output();
 
-    builder.set_notify(false);
+    builder.set_notify(true);
 
     let mut notificator = FrontierNotificator::new();
     
@@ -423,6 +423,7 @@ fn transfer_non_key_names_to(names: &mut Vec<String>, vec: Vec<String>, key_indi
 
 #[cfg(test)]
 mod test {
+    use super::*;
     use std;
     use timely::dataflow::operators::Probe;
     use timely::dataflow::operators::Input;
@@ -435,7 +436,6 @@ mod test {
     use timely::dataflow::scopes::Child;
     use timely::dataflow::operators::ToStream;
     use timely::dataflow::operators::capture::extract::Extract;
-    use super::Join;
     use timely::dataflow::{Stream, Scope};
     use operators::split_keys;
     use timely;
@@ -881,93 +881,155 @@ mod test {
                         times.clone(), expected.clone());
     }
 
-// 
-//     #[test]
-//     fn get_wanted_indices_test() {
-//         let column_names = vec!["a".into(), "b".into(), "c".into()];
-//         let wanted_column_names = vec!["b".into(), "a".into()];
-// 
-//         let(indices, new_names) 
-//             = get_wanted_indices(&column_names, &wanted_column_names);
-// 
-//         let expected_indices = vec![1, 0];
-// 
-//         assert_eq!(wanted_column_names, new_names);
-//         assert_eq!(expected_indices, indices);
-//     }
-// 
-//     #[test]
-//     fn nary_test() {
-//         let stream_capture = timely::example(|scope| {
-//             let fst: Stream<_, Vec<i32>> = vec![vec![1, 2],
-//                            vec![3, 4]].to_stream(scope);
-// 
-//             let snd:Stream<_, Vec<i32>> = vec![vec![5, 6],
-//                            vec![7, 8]].to_stream(scope);
-// 
-//             let trd = vec![vec![9, 0],
-//                            vec![10, 11]].to_stream(scope);
-// 
-//             let all_streams = vec![fst.clone(), snd, trd];
-//             let pacts = vec![Pipeline, Pipeline, Pipeline];
-// 
-//             let stream = fst.nary(all_streams, pacts, "Nary Union", |_cap| {
-//                     |inputs, output| {
-//                         inputs.into_iter().for_each(|input| {
-//                             input.for_each(|time, data| {
-//                                 data.drain(..).for_each(|d| {
-//                                     output.session(&time).give(d.clone());
-//                                 });
-//                             })
-//                         })
-//                     }
-//                 });
-// 
-//             stream.capture()
-//         });
-// 
-// 
-//         let expected_tuples = vec![vec![1, 2],
-//                                    vec![3, 4],
-//                                    vec![5, 6],
-//                                    vec![7, 8],
-//                                    vec![9, 0],
-//                                    vec![10, 11]];
-// 
-//         let raw_data = match stream_capture.recv().unwrap() {
-//             Messages(_, res) => res,
-//             _ => Vec::new()
-//         };
-// 
-//         println!("Data from output stream: {:?}", raw_data);
-//         assert_eq!(expected_tuples, raw_data);
-//     }
-// 
-//     #[test]
-//     fn replication_test() {
-//         let stream_captures = timely::example(|scope| {
-//             let stream = vec![vec!(1, 2, 3),
-//                               vec!(4, 5, 6)].to_stream(scope);
-// 
-//             let mut stream_captures = vec![];
-//             stream.replicate_n_times(3).into_iter().for_each(|stream| {
-//                 stream_captures.push(stream.capture());
-//             });
-// 
-//             stream_captures
-//         });
-// 
-//         let expected_tuples = vec![vec![1, 2, 3],
-//                                    vec![4, 5, 6]];
-// 
-//         stream_captures.into_iter().for_each(|data| {
-//             let raw_data = match data.recv().unwrap() {
-//                 Messages(_, res) => res,
-//                 _ => Vec::new()
-//             };
-// 
-//             println!("Data: {:?}", raw_data);
-//             assert_eq!(expected_tuples, raw_data);
-//         });
-//     }
+
+    #[test]
+    fn get_wanted_indices_test() {
+        let column_names = vec!["a".into(), "b".into(), "c".into()];
+        let wanted_column_names = vec!["b".into(), "a".into()];
+
+        let(indices, new_names) 
+            = get_wanted_indices(&column_names, &wanted_column_names);
+
+        let expected_indices = vec![1, 0];
+
+        assert_eq!(wanted_column_names, new_names);
+        assert_eq!(expected_indices, indices);
+    }
+
+    
+    fn test_nary(datas: HashMap<TS, Vec<Vec<Vec<i32>>>>,
+                 times: Vec<(usize, usize)>,
+                 expected: Vec<(usize, Vec<Vec<i32>>)>) {
+        let (send, recv) = ::std::sync::mpsc::channel();
+        let send = std::sync::Arc::new(std::sync::Mutex::new(send));
+        
+        timely::execute_from_args(std::env::args().skip(1), move |worker| {
+            let send = send.lock().unwrap().clone();
+
+            let (mut inputs, probe) = 
+                worker.dataflow::<Product<usize, usize>,_,_>(|scope| {
+
+                    let mut inputs = Vec::new();
+                    let mut streams = Vec::new();
+                    let mut pacts = Vec::new();
+
+                    for (ts, stream_data) in datas.clone() {
+                        let (input, stream) = scope.new_input::<Vec<Arg>>();
+                        inputs.push((ts, input));
+                        streams.push((ts, stream));
+                        pacts.push(Pipeline);
+                    }
+
+                    let stream = nary(streams, pacts, "Nary Union", |_cap| {
+                        let mut stash = HashMap::new();
+
+                        move |inputs, output, notificator| {
+                            inputs.into_iter().for_each(|(ts, input)| {
+                                input.for_each(|time, data| {
+                                    let entry = stash.entry(time.time().inner.outer
+                                                            .clone())
+                                        .or_insert_with(Vec::new);
+                                    data.drain(..).for_each(|d| {
+                                        println!("Got data: {:?}", d);
+                                        entry.push(d);
+                                    });
+
+                                    notificator.notify_at(time.delayed(&time.time()));
+                                });
+                            });
+
+                            while let Some(cap) = notificator.next() {
+                                let tp = &cap.0.time().inner.outer;
+                                println!("Notification for tp: {}", tp);
+                                let tp_data = stash.get(&tp).unwrap_or(&Vec::new()).clone();
+                                println!("Giving data: {:?}", tp_data);
+                                output.session(&cap.0).give_iterator(tp_data.into_iter());
+                            }
+                        }
+                    });
+                    
+                    stream.capture_into(send);
+
+                    (inputs, stream.probe())
+                });
+
+            // Send data and step the workers
+            for round in 0..times.len() {
+                inputs.iter().for_each(|(ref mut ts, ref mut input)| {
+                    let input_data = datas.get(&ts)
+                        .unwrap_or(&Vec::new()).clone();
+                    let input_data_tp = input_data.get(round)
+                        .unwrap_or(&Vec::new()).clone();
+                    
+                    for d in input_data_tp {
+                        let event = d.iter().cloned()
+                                     .map(|arg| Arg::Int(arg))
+                                     .collect();
+                        input.send(event);
+                    }
+
+                    let (tp, ts) = times[round];
+                    input.advance_to(Product::new(tp, ts));
+                    worker.step();
+                });
+            }
+        }).unwrap();
+
+        let mut actual_res: Vec<_> = recv.extract().iter().cloned()
+            .map(|(time, tuples)| (time.inner.outer, tuples))
+            .collect();
+
+        let mut expected_res: Vec<_> = expected.into_iter()
+            .map(|(time, tuples)| {
+                (time, tuples.into_iter().map(|tuple| {
+                    tuple.into_iter().map(|arg| Arg::Int(arg)).collect()
+                }).collect())
+            })
+            .collect();
+
+        sort_operator_result(&mut actual_res);
+        sort_operator_result(&mut expected_res);
+
+        // Printing results:
+        println!("\nExpected:");
+        print_operator_result(&expected_res);
+        println!("\nActual:");
+        print_operator_result(&actual_res);
+      
+        assert_eq!(expected_res, actual_res);
+
+    }
+
+    #[test]
+    fn nary_test() {
+        let EVENTS_PER_EPOCH = 3;
+        let MAX_TP           = 3;
+        let MAX_TS_DIFF      = 3;
+
+        let mut ts_data_map = HashMap::new();
+        let mut expected = Vec::new();
+        let mut times = Vec::new();
+
+        for ts in 0..MAX_TS_DIFF {
+            let mut ts_data = Vec::new();
+            for tp in 0usize..MAX_TP {
+                let mut tp_data = Vec::new();
+                for num_events in 0..EVENTS_PER_EPOCH {
+                    tp_data.push(vec![(ts*100 + tp*10 + num_events) as i32]);
+                }
+                if tp == expected.len() {
+                    expected.push((tp.clone(), Vec::new()));
+                }
+                expected[tp].1.append(&mut tp_data.clone());
+                ts_data.push(tp_data);
+                
+                if !times.contains(&(tp + 1, tp + 1)) {
+                    times.push((tp + 1, tp + 1));
+                }
+            }
+            ts_data_map.insert(TS::new(ts), ts_data);
+        }
+
+        test_nary(ts_data_map, times, expected);
+    }
 }
