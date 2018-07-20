@@ -293,6 +293,12 @@ pub fn build_temporal(r: Regex, start_time: TS, end_time: TS) -> Formula {
                 if *f == True || *f == False {
                     return *f;
                 };
+
+                if let Fact(_, _) = *f.clone() {
+                    if start_time == TS::new(0) {
+                        return *f;
+                    }
+                }
             },
             _ => ()
         }

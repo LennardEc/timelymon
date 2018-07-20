@@ -487,7 +487,7 @@ mod tests {
                                DEFAULT_START_TIME!(),
                                TS::infinity());
 
-        let expected = vec![TEST_FORMULA!()];
+        let expected = vec![];
 
         test_dependency(f, expected);
     }
