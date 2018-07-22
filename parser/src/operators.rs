@@ -143,6 +143,7 @@ impl<G: Scope<Timestamp=Product<RootTimestamp, Product<usize, usize>>>> Join<G> 
                         rhs_non_keys.into_iter().for_each(|rhs_non_key| {
                             lhs_non_keys.iter().for_each(|lhs_non_key| {
                                 let to_give = join_matching_tuples(&key, &lhs_non_key, &rhs_non_key);
+                                println!("Outputting join: {:?}", to_give);
                                 output.session(&cap.0).give(to_give)
                             })
                         });
@@ -244,6 +245,8 @@ impl<G: Scope<Timestamp=Product<RootTimestamp, Product<usize, usize>>>> Join<G> 
                 let lhs_data = get_data(&tp1, &d1s);
                 let rhs_data = get_data(&tp2, &d2s);
 
+                println!("lhs: {:?}", lhs_data);
+                println!("rhs: {:?}", rhs_data);
                 func(&lhs_data, &rhs_data).into_iter().for_each(|d| {
                     output.session(&cap.0).give(d.clone());
                 });
@@ -297,15 +300,17 @@ impl<G: Scope<Timestamp=Product<RootTimestamp, Product<usize, usize>>>> Join<G> 
             move |input, output, notificator| {
                 
                 while let Some((time, data)) = input.next() {
+                    println!("Got repeater notification for tp: {}", time.time().inner.outer);
                     if data.len() > 0 && data[0].len() > 0 {
-                    data.drain(..).for_each(|tuple| {
+                        data.drain(..).for_each(|tuple| {
 
-                        if tuple.len() > 0 {
-                        stash.entry(time.time().inner.outer.clone())
-                            .or_insert_with(Vec::new)
-                            .push(tuple.clone());
-                        }
-                    });
+                            if tuple.len() > 0 {
+                                println!("Adding tuple in repeater stash: {:?}", tuple);
+                                stash.entry(time.time().inner.outer.clone())
+                                    .or_insert_with(Vec::new)
+                                    .push(tuple.clone());
+                            }
+                        });
                     }
                     notificator.notify_at(time.delayed(&time.time()));
                 }
@@ -313,12 +318,14 @@ impl<G: Scope<Timestamp=Product<RootTimestamp, Product<usize, usize>>>> Join<G> 
                 while let Some(cap) = notificator.next() {
                     let current_tp = cap.0.time().inner.outer;
                     let wanted_tp_option = get_wanted_tp(&tp, current_tp);
+                    println!("Repeating for tp: {}, stash: {:?}", current_tp, stash);
 
                     if let Some(wanted_tp) = wanted_tp_option {
-                        let data = stash.get(&wanted_tp).unwrap_or(&Vec::new())
-                            .clone();
+                        if let Some(data) = stash.get(&wanted_tp) {
 
-                        output.session(&cap.0).give_iterator(data.iter().cloned());
+                        println!("Repeating information at tp: {}, for tp: {}, data: {:?}", current_tp, wanted_tp, data);
+                            output.session(&cap.0).give_iterator(data.iter().cloned());
+                        }
                     }
                 }
             })
@@ -337,7 +344,9 @@ impl<G: Scope<Timestamp=Product<RootTimestamp, Product<usize, usize>>>> Join<G> 
                     }
                 }
                 while let Some((time, data)) = stream_input.next() {
-                    output.session(&time).give_content(data);
+                    if data.len() > 0 && data[0].len() > 0 {
+                        output.session(&time).give_content(data);
+                    }
                 }
             }
         })
@@ -371,6 +380,7 @@ pub fn temporal_join<G>(streams: Vec<(TS, Stream<G, Vec<Arg>>)>)
                             if tuple.len() != 0 {
                                 stash.entry((*ts_diff, tp)).or_insert_with(Vec::new)
                                     .push(tuple);
+                                println!("On receiving data, stash is: {:?}", stash);
                             }
                         });
                     }
@@ -383,6 +393,7 @@ pub fn temporal_join<G>(streams: Vec<(TS, Stream<G, Vec<Arg>>)>)
                 let current_tp = cap.0.time().inner.outer.clone();
                 let current_ts = cap.0.time().inner.inner.clone();
 
+                println!("tp: {}, stash: {:?}", current_tp, stash);
                 if current_tp == 0 {
                     let data = stash.get(&(FLAG(1), current_tp)).unwrap_or(&Vec::new()).clone();
                     if data.len() != 0 && data[0].len() != 0 {
@@ -393,9 +404,11 @@ pub fn temporal_join<G>(streams: Vec<(TS, Stream<G, Vec<Arg>>)>)
 
                 if let Some(previous_ts) = ts_seen.get(&(current_tp - 1)) {
                     let ts_diff = current_ts - previous_ts;
+                    println!("ts_diff: {}, curr_tp: {}", ts_diff, current_tp);
                     let data = stash.get(&(TS::new(ts_diff), current_tp)).unwrap_or(
                         stash.get(&(TS::infinity(), current_tp)).unwrap_or(&Vec::new()))
                         .clone();
+                    println!("Final data: {:?}", data);
                     output.session(&cap.0).give_iterator(data.into_iter());
                 }
             };

@@ -202,6 +202,9 @@ pub fn calc_temporal_plans(f: Formula,
                 entry.insert(diff, expr.clone());
                 
                 if TimeInterval::is_at_bottom(&int) {
+                    if let INFINITY = interval.end {
+                        entry.insert(TS::infinity(), expr.clone());
+                    }
                     break;
                 }
                 
@@ -466,6 +469,7 @@ mod tests {
         let mut expected = HashMap::new();
         expected.insert(TS::flag(1), build_assignment(CURR, fact));
         expected.insert(TS::new(0), expected_expr.clone());
+        expected.insert(TS::infinity(), expected_expr.clone());
 
         let actual = plan_holder.get_plans_for_temporal_formula(&f);
 
