@@ -66,6 +66,8 @@ pub trait Join<G: Scope<Timestamp=Product<RootTimestamp, Product<usize, usize>>>
                       -> (Vec<String>, Stream<G, Vec<Arg>>);
 
     fn repeat(&self, tp: TP) -> Stream<G, Vec<Arg>>;
+    
+    fn ping(&self, other: &Stream<G, Vec<Arg>>) -> Stream<G, Vec<Arg>>;
 }
 
 impl<G: Scope<Timestamp=Product<RootTimestamp, Product<usize, usize>>>> Join<G> for Stream<G, Vec<Arg>> {    
@@ -91,23 +93,31 @@ impl<G: Scope<Timestamp=Product<RootTimestamp, Product<usize, usize>>>> Join<G> 
                                  move |input1, input2, output, notificator| {
 
             input1.for_each(|time, data| {
+                    if data.len() > 0 && data[0].len() > 0 {
                 data.drain(..).for_each(|tuple| {
+                        if tuple.len() > 0 {
                     let (key, non_keys) = split_keys(tuple, &key_indices1);
                     d1s.entry(time.time().inner.outer.clone()).or_insert_with(HashMap::new)
                        .entry(key.clone()).or_insert_with(Vec::new)
                        .push(non_keys.clone());
+                        }
                 });
+                    }
                 
                 notificator.notify_at(time.delayed(&time.time()));
             });
             
             input2.for_each(|time, data| {
+                    if data.len() > 0 && data[0].len() > 0 {
                 data.drain(..).for_each(|d| {
+                        if d.len() > 0 {
                     let (key, non_keys) = split_keys(d.clone(), &key_indices2);
                     d2s.entry(time.time().inner.outer.clone()).or_insert_with(HashMap::new)
                        .entry(key.clone()).or_insert_with(Vec::new)
                        .push(non_keys.clone());
+                        }
                 });
+                    }
             
                 notificator.notify_at(time.delayed(&time.time()));
             });
@@ -194,18 +204,26 @@ impl<G: Scope<Timestamp=Product<RootTimestamp, Product<usize, usize>>>> Join<G> 
                     "Union", None, move |input1, input2, output, notificator| {
 
             input1.for_each(|time, data| {
+                    if data.len() > 0 && data[0].len() > 0 {
                 data.drain(..).for_each(|tuple| {
+                        if tuple.len() > 0 {
                     d1s.entry(time.time().inner.outer.clone())
                         .or_insert_with(HashSet::new).insert(tuple);
+                        }
                 });
+                    }
                 notificator.notify_at(time.delayed(&time.time()));
             });
 
             input2.for_each(|time, data| {
+                    if data.len() > 0 && data[0].len() > 0 {
                 data.drain(..).for_each(|tuple| {
+                        if tuple.len() > 0 {
                     d2s.entry(time.time().inner.outer.clone())
                         .or_insert_with(HashSet::new).insert(tuple);
+                        }
                 });
+                    }
                 notificator.notify_at(time.delayed(&time.time()));
             });
 
@@ -246,7 +264,10 @@ impl<G: Scope<Timestamp=Product<RootTimestamp, Product<usize, usize>>>> Join<G> 
         let stream = self.unary(Pipeline, "Projection", |_cap, _info| {
             move |input, output| {
                 while let Some((time, data)) = input.next() {
+
+                    if data.len() > 0 && data[0].len() > 0 {
                     data.drain(..).for_each(|d| {
+                        if d.len() > 0 {
                         let mut new_tuple = vec![];
                         indices.iter().for_each(|i| {
                             match d.get(*i) {
@@ -255,7 +276,9 @@ impl<G: Scope<Timestamp=Product<RootTimestamp, Product<usize, usize>>>> Join<G> 
                             }
                         });
                         output.session(&time).give(new_tuple);
+                        }
                     });
+                    }
                 }
             }
         });
@@ -264,15 +287,60 @@ impl<G: Scope<Timestamp=Product<RootTimestamp, Product<usize, usize>>>> Join<G> 
     }
 
     fn repeat(&self, tp: TP) -> Stream<G, Vec<Arg>> {
-        let out_stream = self.unary(Pipeline, "Repeat", |_cap, _info| {
-            move |input, output| {
+        let mut stash: HashMap<usize, Vec<Vec<Arg>>> = HashMap::new();
+
+        if TP::CURR == tp {
+            return self.clone();
+        }
+        
+        self.unary_notify(Pipeline, "Repeat", None,
+            move |input, output, notificator| {
+                
                 while let Some((time, data)) = input.next() {
+                    if data.len() > 0 && data[0].len() > 0 {
+                    data.drain(..).for_each(|tuple| {
+
+                        if tuple.len() > 0 {
+                        stash.entry(time.time().inner.outer.clone())
+                            .or_insert_with(Vec::new)
+                            .push(tuple.clone());
+                        }
+                    });
+                    }
+                    notificator.notify_at(time.delayed(&time.time()));
+                }
+
+                while let Some(cap) = notificator.next() {
+                    let current_tp = cap.0.time().inner.outer;
+                    let wanted_tp_option = get_wanted_tp(&tp, current_tp);
+
+                    if let Some(wanted_tp) = wanted_tp_option {
+                        let data = stash.get(&wanted_tp).unwrap_or(&Vec::new())
+                            .clone();
+
+                        output.session(&cap.0).give_iterator(data.iter().cloned());
+                    }
+                }
+            })
+    }
+
+    fn ping(&self, ping_stream: &Stream<G, Vec<Arg>>) -> Stream<G, Vec<Arg>> {
+        self.binary(ping_stream, Pipeline, Pipeline, "Ping", move |_def_cap, _info| {
+            let mut ts_seen = Vec::new();
+            move |stream_input, ping_input, output| {
+                while let Some((time, data)) = ping_input.next() {
+                    let curr_tp = time.time().inner.outer;
+                    if !ts_seen.contains(&curr_tp) {
+                        ts_seen.clear();
+                        ts_seen.push(curr_tp);
+                        output.session(&time).give(Vec::new());
+                    }
+                }
+                while let Some((time, data)) = stream_input.next() {
                     output.session(&time).give_content(data);
                 }
             }
-        });
-
-        out_stream
+        })
     }
 }
 
@@ -297,10 +365,15 @@ pub fn temporal_join<G>(streams: Vec<(TS, Stream<G, Vec<Arg>>)>)
                 input.for_each(|time, data| {
                     let (tp, ts) = (time.time().inner.outer, time.time().inner.inner);
                     ts_seen.insert(tp, ts);
-                    data.drain(..).for_each(|tuple| {
-                        stash.entry((*ts_diff, tp)).or_insert_with(Vec::new)
-                            .push(tuple);
-                    });
+                    
+                    if data.len() > 0 && data[0].len() > 0 {
+                        data.drain(..).for_each(|tuple| {
+                            if tuple.len() != 0 {
+                                stash.entry((*ts_diff, tp)).or_insert_with(Vec::new)
+                                    .push(tuple);
+                            }
+                        });
+                    }
 
                     notificator.notify_at(time.delayed(&time.time()));
                 });
@@ -312,15 +385,16 @@ pub fn temporal_join<G>(streams: Vec<(TS, Stream<G, Vec<Arg>>)>)
 
                 if current_tp == 0 {
                     let data = stash.get(&(FLAG(1), current_tp)).unwrap_or(&Vec::new()).clone();
-                    output.session(&cap.0).give_iterator(data.into_iter());
+                    if data.len() != 0 && data[0].len() != 0 {
+                        output.session(&cap.0).give_iterator(data.into_iter());
+                    }
                     continue;
                 }
 
                 if let Some(previous_ts) = ts_seen.get(&(current_tp - 1)) {
                     let ts_diff = current_ts - previous_ts;
                     let data = stash.get(&(TS::new(ts_diff), current_tp)).unwrap_or(
-                        stash.get(&(TS::infinity(), current_tp)).unwrap_or(
-                            stash.get(&(TS::flag(2), current_tp)).unwrap_or(&Vec::new())))
+                        stash.get(&(TS::infinity(), current_tp)).unwrap_or(&Vec::new()))
                         .clone();
                     output.session(&cap.0).give_iterator(data.into_iter());
                 }
@@ -1211,5 +1285,73 @@ mod test {
                         (2, vec![vec![220], vec![221], vec![222]])];
 
         test_temporal_join(ts_data_map, times, expected);
+   }
+
+   #[test]
+   fn repeat_test() {
+       let data = vec![vec![vec![3]],
+                       vec![vec![4]],
+                       vec![vec![5]]];
+
+        let times = vec![(0, 0), (1, 1), (2, 2), (3, 3)];
+        let expected = vec![(1, vec![vec![3]]),
+                            (2, vec![vec![4]])];
+        let (send, recv) = ::std::sync::mpsc::channel();
+        let send = std::sync::Arc::new(std::sync::Mutex::new(send));
+        
+        timely::execute_from_args(std::env::args().skip(1), move |worker| {
+            let send = send.lock().unwrap().clone();
+
+            let (mut input, probe) = 
+                worker.dataflow::<Product<usize, usize>,_,_>(|scope| {
+                let (input, stream) = scope.new_input::<Vec<Arg>>();
+    
+                let output = stream.repeat(PREV);
+
+                let probe = output.probe();
+                output.capture_into(send);
+                (input, probe)
+            });
+           
+           let first_time = Product::new(times[0].0, times[0].1);
+           input.advance_to(first_time);
+
+            for round in 0usize..data.len() {
+                data.get(round).unwrap().iter().for_each(|tuple| {
+                    let event = tuple.iter().cloned().map(|arg| {
+                        Arg::Int(arg)
+                    }).collect();
+                    input.send(event);
+                });
+                
+                let new_time = Product::new(times[round+1].0, times[round+1].1);
+                input.advance_to(new_time);
+
+                worker.step_while(|| probe.less_than(input.time()));
+            }
+        }).unwrap();
+
+        let mut actual_res: Vec<_> = recv.extract().iter().cloned()
+            .map(|(time, tuples)| (time.inner.outer, tuples))
+            .collect();
+
+        let mut expected_res: Vec<_> = expected.into_iter()
+            .map(|(time, tuples)| {
+                (time, tuples.into_iter().map(|tuple| {
+                    tuple.into_iter().map(|arg| Arg::Int(arg)).collect()
+                }).collect())
+            })
+            .collect();
+
+        sort_operator_result(&mut actual_res);
+        sort_operator_result(&mut expected_res);
+
+        // Printing results:
+        println!("\nExpected:");
+        print_operator_result(&expected_res);
+        println!("\nActual:");
+        print_operator_result(&actual_res);
+      
+        assert_eq!(expected_res, actual_res);
    }
 }

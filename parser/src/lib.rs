@@ -39,18 +39,21 @@ use monitor::Monitor;
 use types::Formula::*;
 use timely::dataflow::operators::Input;
 use operators::Join;
+use timely::dataflow::operators::capture::Extract;
 use timely::progress::nested::product::Product;
 use timely::progress::timestamp::RootTimestamp;
+use timely::dataflow::operators::Probe;
 
 pub fn main() {
     dataflow_main();
 }
 
 pub fn dataflow_main() {
-    let formula = "<q(2,y)?|";
+    let formula = "<p(x)?+r(2, x, 102)?|[0, 2]";
 
-    let data = vec![["p(1)", "q(1, 11)", "r(1, 11, 101)"],  // Sent at time 0
-                    ["p(2)", "q(2, 12)", "r(2, 12, 102)"],  // Sent at time 1
+    let data = vec![["p(0)", "q(0, 0)", "r(0, 0, 0)"],
+                    ["p(1)", "q(2, 11)", "r(1, 11, 101)"],  // Sent at time 0
+                    ["p(2)", "q(1, 12)", "r(1, 12, 102)"],  // Sent at time 1
                     ["p(3)", "q(3, 13)", "r(2, 12, 102)"],  // Sent at time 1
                     ["p(4)", "q(4, 14)", "r(2, 12, 102)"],  // Sent at time 1
                     ["p(5)", "q(5, 15)", "r(2, 12, 102)"],  // Sent at time 1
@@ -70,13 +73,20 @@ pub fn dataflow_main() {
                  (9, 9),
                  (10, 10)];
     
+    let (send, recv) = ::std::sync::mpsc::channel();
+    let send = std::sync::Arc::new(std::sync::Mutex::new(send));
+    
     timely::execute_from_args(std::env::args().skip(1), move |worker| {
-        let mut input: InputHandle<Product<usize, usize>, String> = worker.dataflow::<Product<usize, usize>,_,_>(|scope| {
+        let send = send.lock().unwrap().clone();
+        
+        let (mut input, probe)
+                    = worker.dataflow::<Product<usize, usize>,_,_>(|scope| {
             let (input, stream) = scope.new_input::<String>();
             
-            let monitor = Monitor::init(stream, formula.to_string());
-
-            input
+            let (attrs, output) = Monitor::init(stream, formula.to_string());
+            
+            output.capture_into(send);
+            (input, output.probe())
         });
        
         for round in 0usize..10 {
@@ -85,9 +95,26 @@ pub fn dataflow_main() {
             });
 
             input.advance_to(Product::new(times[round].0, times[round].1));
-            worker.step();
+
+            worker.step_while(|| probe.less_than(input.time()));
         }
     }).unwrap();
+    
+    let mut res: Vec<_> = recv.extract().iter().cloned()
+        .map(|(time, tuples)| (time.inner.outer, tuples))
+        .collect();
+
+    res.iter().for_each(|(time, tuples)| {
+        println!("Tp {}: ", time.to_string());
+        for tuple in tuples {
+            print!("    ");
+            tuple.into_iter().for_each(|d| {
+                print!("  {}  ", d.to_string());
+            });
+            println!();
+        }
+    });
+
 }
 
 // fn nary_main() {

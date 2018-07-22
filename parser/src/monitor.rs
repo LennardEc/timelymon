@@ -10,7 +10,6 @@ use timely::dataflow::operators::ToStream;
 use std::collections::HashSet;
 use timely::dataflow::channels::pact::Pipeline;
 use types::Formula::*;
-use timely::dataflow::operators::Unary;
 use timely::dataflow::channels::message::Content;
 use timely::dataflow::operators::Operator;
 use timely::progress::timestamp::RootTimestamp;
@@ -18,11 +17,13 @@ use timely::progress::timestamp::Timestamp;
 use timely::dataflow::operators::Inspect;
 use evaluation_plan_generator::*;
 use evaluation_plan_generator::Expr::*;
-use operators::{Join, nary};
+use operators::{Join, temporal_join};
 use timeunit::TP::{CURR, PREV};
-use timeunit::TS;
+use timeunit::{TS, TP};
 use timeunit::TS::FLAG;
 use timely::progress::nested::product::Product;
+use constants::PING_STREAM_FLAG;
+use timely::dataflow::operators::Concat;
 
 pub struct Monitor<S> where S: Scope<Timestamp=Product<RootTimestamp, Product<usize, usize>>> {
     stream_map: HashMap<u64, (Vec<String>, Stream<S, Vec<Arg>>)>,
@@ -31,7 +32,7 @@ pub struct Monitor<S> where S: Scope<Timestamp=Product<RootTimestamp, Product<us
 }
 
 impl<S> Monitor <S> where S: Scope<Timestamp=Product<RootTimestamp, Product<usize, usize>>> {
-    fn create_base_stream(&mut self, f: &Formula, input: &Stream<S, String>) {
+    fn create_base_stream(&mut self, f: &Formula, input: &Stream<S, String>) -> (Vec<String>, Stream<S, Vec<Arg>>) {
         
         let (f_name, (var_indices, f_vars), (val_indices, f_vals)) 
             = split_fact(f);
@@ -62,25 +63,24 @@ impl<S> Monitor <S> where S: Scope<Timestamp=Product<RootTimestamp, Product<usiz
             }
         });
 
-        self.stream_map.insert(calculate_hash(&f), (vars_copy, output));
+        (vars_copy, output)
     }
 
     fn create_stream(&mut self, initial: &Stream<S, String>, f: &Formula) {
         if self.stream_map.contains_key(&calculate_hash(f)) { return; }
-        match f.clone() {
+        let (attrs, output) = match f.clone() {
             Fact(_, _) | True | False => {
-                self.create_base_stream(f, initial);
+                self.create_base_stream(f, initial)
             },
             Temporal(_, _) => {
-                let stream_entry = self.create_temporal_stream(f);
-                self.stream_map.insert(calculate_hash(f), stream_entry);
+                self.create_temporal_stream(f)
             },
             _ => {
                 let plan = self.evaluation_plans_holder.get_boolean_eval_plan(f); 
-                let stream_entry = self.create_stream_from_evaluation_plan(plan);
-                self.stream_map.insert(calculate_hash(f), stream_entry);
+                self.create_stream_from_evaluation_plan(plan)
             }
-        }
+        };
+        self.stream_map.insert(calculate_hash(f), (attrs, output));
     }
 
     fn create_temporal_stream(&mut self, f: &Formula) -> (Vec<String>, Stream<S, Vec<Arg>>) {
@@ -89,9 +89,6 @@ impl<S> Monitor <S> where S: Scope<Timestamp=Product<RootTimestamp, Product<usiz
         let plans = self.evaluation_plans_holder
                              .get_plans_for_temporal_formula(f);
 
-        for p in plans.clone() {
-            println!("Plan: {:?},{:?}", p.0.to_string(), p.1.to_string());
-        }
         let mut attr_names = Vec::new();
 
         let mut streams = Vec::new();
@@ -103,76 +100,18 @@ impl<S> Monitor <S> where S: Scope<Timestamp=Product<RootTimestamp, Product<usiz
                 continue;
             }
             let (attr, stream) = self.create_stream_from_evaluation_plan(plan);
-            streams.push((ts.clone(), stream));
+            let pinged_stream = stream.ping(&self.stream_map.get(&PING_STREAM_FLAG).unwrap().1);
+            streams.push((ts.clone(), pinged_stream));
             if attr.len() > 0 {
                 attr_names = attr.clone();
             }
-        }
-
-        let name = format!("Temporal operators for: {}", f.to_string());
-        
-        let mut pacts = vec![];
-        for i in 0..streams.len() {
-            pacts.push(Pipeline);
         }
 
         if streams.len() == 0 {
             panic!("number of streams is 0");
         }
 
-        let output = nary(streams, pacts, &name, move |cap| {
-            
-            // map(tp -> map(f -> data))
-            //let stash: HashMap<S::Timestamp, HashMap<Formula, Vec<Arg>>> =
-            //    HashMap::new();
-
-            // (ts_diff, tp) -> data
-            let mut stash: HashMap<(TS, usize), Vec<Vec<Arg>>> = HashMap::new();
-            let mut ts_seen: HashMap<usize, usize> = HashMap::new();
-            move |inputs, output, notificator| {
-
-                for (ts_diff, input) in inputs {
-                    input.for_each(|time, data| {
-                        let (tp, ts) = (time.time().inner.outer, time.time().inner.inner);
-                        ts_seen.insert(tp, ts);
-                        data.drain(..).for_each(|tuple| {
-                            stash.entry((*ts_diff, tp)).or_insert_with(Vec::new)
-                                .push(tuple);
-                        });
-
-                        notificator.notify_at(time.delayed(&time.time()));
-                    });
-                }
-
-                while let Some(cap) = notificator.next() {
-                    let current_tp = cap.0.time().inner.outer.clone();
-                    let current_ts = cap.0.time().inner.inner.clone();
-
-                    println!("Got notification for tp {}", current_tp);
-
-                    if current_tp == 0 {
-                        let data = stash.get(&(FLAG(1), current_tp)).unwrap().clone();
-                        output.session(&cap.0).give_iterator(data.into_iter());
-                        continue;
-                    }
-
-                    println!("ts_seen {:?}", ts_seen);
-                    if let Some(previous_ts) = ts_seen.get(&(current_tp - 1)) {
-                        let ts_diff = current_ts - previous_ts;
-                        let data = stash.get(&(TS::new(ts_diff), current_tp)).unwrap_or(
-                            stash.get(&(TS::infinity(), current_tp)).unwrap_or(
-                                stash.get(&(TS::flag(2), current_tp)).unwrap_or(&Vec::new())))
-                            .clone();
-                        println!("at tp {:?} stash: {:?}", current_tp, stash);
-                        output.session(&cap.0).give_iterator(data.into_iter());
-                    }
-                    //let plan = get_temporal_eval_plan(formula, plans, TS::new(1), (cap.0.time()).clone().inner.outer);
-                    // println!("Got plan for time: {:?} - {:?}", cap, plan.to_string());
-                    
-                };
-
-            }
-        });
+        let output = temporal_join(streams);
 
         (attr_names, output)
     }
@@ -183,40 +122,29 @@ impl<S> Monitor <S> where S: Scope<Timestamp=Product<RootTimestamp, Product<usiz
             Assign(tp, f) => {
                 let (attrs, stream) = self.stream_map.get(&calculate_hash(&*f))
                     .unwrap();
-                let out_stream = stream.repeat(CURR);
-                (attrs.clone(), out_stream)
+
+                (attrs.clone(), stream.repeat(tp))
             },
             Join(e1, e2) => {
-                let (attrs1, lhs) = self.stream_map.get(&get_key_for_expr(&e1))
-                    .unwrap();
-                let (attrs2, rhs) = self.stream_map.get(&get_key_for_expr(&e2))
-                    .unwrap();
+                let (attrs1, lhs) = self.create_stream_from_evaluation_plan(*e1);
+                let (attrs2, rhs) = self.create_stream_from_evaluation_plan(*e2);
                 
-                let (out_stream, attrs) = lhs.inner_join(&rhs, CURR, CURR, &attrs1, &attrs2);
-                (attrs, out_stream)
+                lhs.inner_join(&rhs, CURR, CURR, &attrs1, &attrs2)
             },
             UnionJoin(e1, e2) => {
-                let (attrs1, lhs) = self.stream_map.get(&get_key_for_expr(&e1))
-                    .unwrap();
-                let (attrs2, rhs) = self.stream_map.get(&get_key_for_expr(&e2))
-                    .unwrap();
+                let (attrs1, lhs) = self.create_stream_from_evaluation_plan(*e1);
+                let (attrs2, rhs) = self.create_stream_from_evaluation_plan(*e2);
                 
-                let (out_stream, attrs) = lhs.union_join(&rhs, CURR, CURR, &attrs1, &attrs2);
-                (attrs, out_stream)
+                lhs.union_join(&rhs, CURR, CURR, &attrs1, &attrs2)
             },
             Antijoin(e1, e2) => {
-                let (attrs1, lhs) = self.stream_map.get(&get_key_for_expr(&e1))
-                    .unwrap();
-                let (attrs2, rhs) = self.stream_map.get(&get_key_for_expr(&e2))
-                    .unwrap();
+                let (attrs1, lhs) = self.create_stream_from_evaluation_plan(*e1);
+                let (attrs2, rhs) = self.create_stream_from_evaluation_plan(*e2);
                 
-                let (out_stream, attrs) = lhs.anti_join(&rhs, CURR, CURR, &attrs1, &attrs2);
-                (attrs, out_stream)
-            
+                lhs.anti_join(&rhs, CURR, CURR, &attrs1, &attrs2)
             },
             Project(vars, expr) => {
-                let (attrs, stream) = self.stream_map.get(&get_key_for_expr(&expr))
-                    .unwrap();
+                let (attrs, stream) = self.create_stream_from_evaluation_plan(*expr);
                 let mut keep_attrs = vec![];
                 attrs.iter().for_each(|item| {
                     if !vars.contains(item) {
@@ -224,8 +152,7 @@ impl<S> Monitor <S> where S: Scope<Timestamp=Product<RootTimestamp, Product<usiz
                     }
                 });
 
-                let (out, new_attrs) = stream.projection(&attrs, keep_attrs);
-                (new_attrs, out)
+                stream.projection(&attrs, &keep_attrs)
             },
             Error(m) => {
                 println!("{:?}", m);
@@ -236,7 +163,8 @@ impl<S> Monitor <S> where S: Scope<Timestamp=Product<RootTimestamp, Product<usiz
         }
     }
 
-    pub fn init(data_stream: Stream<S, String>, policy: String) {
+    pub fn init(data_stream: Stream<S, String>, policy: String)
+        -> (Vec<String>, Stream <S, Vec<Arg>>) {
         let f = parse_formula(&policy);
         let graph = build_dependency_graph(&f);
 
@@ -245,6 +173,20 @@ impl<S> Monitor <S> where S: Scope<Timestamp=Product<RootTimestamp, Product<usiz
                 EvaluationPlanHolder::init(graph.get_all_subformulas()),
                 graph
         };
+
+        let ping_stream: Stream<S, Vec<Arg>> = data_stream.unary_notify(
+            Pipeline, "PING", None, move |input, output, notificator| {
+                let mut ts_seen: Vec<usize> = Vec::new();
+                while let Some((time, data)) = input.next() {
+                    let curr_tp = time.time().inner.outer;
+                    if !ts_seen.contains(&curr_tp) {
+                        output.session(&time).give(Vec::new());
+                    }
+                    ts_seen.push(curr_tp.clone());
+                }
+        });
+
+        monitor.stream_map.insert(PING_STREAM_FLAG, (Vec::new(), ping_stream));
 
 
         let mut todo = monitor.graph.get_base_formulas();
@@ -268,18 +210,13 @@ impl<S> Monitor <S> where S: Scope<Timestamp=Product<RootTimestamp, Product<usiz
         }
 
         if let Some((attrs, output)) = monitor.stream_map.get(&calculate_hash(&f)) {
-            attrs.iter().for_each(|name| {
-                print!("  {:?}  ", name);
-            });
-            println!("\n{}", "-------".repeat(attrs.len()));
 
-            output.inspect(|tuple| {
-                tuple.into_iter().for_each(|attr| {
-                    print!("  {:?}  ", attr.to_string());
-                });
-                println!("--------");
-            });
+            return (attrs.clone(), output.repeat(CURR));
         }
+
+        return (vec!["Error - output stream missing".to_string()], 
+                vec![vec![Arg::Str("Error - output stream is missing".to_string())]]
+                    .to_stream(&mut data_stream.scope().clone()));
     }
 
     fn all_streams_present(&self, formulas: &Vec<Formula>) -> bool {
@@ -294,6 +231,13 @@ impl<S> Monitor <S> where S: Scope<Timestamp=Product<RootTimestamp, Product<usiz
         present
     }
 
+}
+
+fn get_tp_spec(expr: &Expr) -> TP {
+    if let Assign(PREV, _f) = expr {
+        return PREV;
+    }
+    CURR
 }
 
 fn split_fact(f: &Formula) -> (String, 
@@ -355,19 +299,32 @@ fn split_vars_from_vals(f: &Formula,
     (name, vars, vals)
 }
 
-fn get_key_for_expr(plan: &Expr) -> u64 {
-    match plan.clone() {
-        Assign(_, f) => calculate_hash(&f),
-        _ => panic!("Tried to get a key for a non-assign expression: {}", 
-                    plan.to_string())
-    }
-}
-
 #[cfg(test)]
 mod tests {
     use super::*;
-    use types::Arg::*;
     use types::*;
+    use std;
+    use timely::dataflow::operators::Probe;
+    use timely::dataflow::operators::Input;
+    use timely::dataflow::InputHandle;
+    use std::collections::{HashMap, HashSet};
+    use std::iter::FromIterator;
+    use timely::dataflow::operators::Capture;
+    use timely::dataflow::scopes::Child;
+    use timely::dataflow::operators::ToStream;
+    use timely::dataflow::operators::capture::extract::Extract;
+    use timely::dataflow::{Stream, Scope};
+    use operators::split_keys;
+    use timely;
+    use timely::dataflow::operators::capture::event::Event::*;
+    use std::fmt::Debug;
+    use timely::dataflow::channels::pact::Pipeline;
+    use timeunit::TP;
+    use timeunit::TP::{CURR, PREV};
+    use timely::progress::nested::product::Product;
+    use types::Arg;
+    use types::Arg::*;
+    use timely::dataflow::operators::Inspect;
 
     #[test]
     fn split_vars_from_vals_test() {
@@ -399,5 +356,240 @@ mod tests {
         assert_eq!(expected_vals, vals);
         assert_eq!(expected_var_indices, var_indices);
         assert_eq!(expected_val_indices, val_indices);
+    }
+
+    fn test_dataflow(policy: String,
+                     datas: Vec<Vec<&str>>,
+                     times: Vec<(usize, usize)>,
+                     mut expected: Vec<(usize, Vec<Vec<Arg>>)>) {
+        let (send, recv) = ::std::sync::mpsc::channel();
+        let send = ::std::sync::Arc::new(::std::sync::Mutex::new(send));
+
+        let input_data: Vec<Vec<String>> = datas.clone().into_iter().map(|data| {
+            data.into_iter().map(|d| d.to_string()).collect()
+        }).collect();
+        
+        timely::execute_from_args(std::env::args().skip(1), move |worker| {
+            let send = send.lock().unwrap().clone();
+
+            let (mut input, probe) = worker.dataflow::<Product<usize, usize>,_,_>(|scope| {
+
+               let (input, stream) = scope.new_input::<String>();
+           
+               let (attrs, output) = Monitor::init(stream, policy.clone());
+
+               let probe = output.probe();
+               output.capture_into(send);
+
+               (input, probe)
+            });
+
+            let first_epoch = Product::new(times[0].0, times[0].1);
+            input.advance_to(first_epoch);
+
+            // Send data and step the workers
+            for round in 0usize..times.len()-1 {
+                let next_epoch = Product::new(times[round+1].0, times[round+1].1);
+
+                let data = input_data.get(round).unwrap_or(&Vec::new()).clone();
+                
+                for d in data {
+                    input.send(d);
+                }
+
+                input.advance_to(next_epoch);
+
+                worker.step_while(|| probe.less_than(input.time()));
+            }
+        }).unwrap();
+
+        let mut actual_res: Vec<_> = recv.extract().iter().cloned()
+            .map(|(time, tuples)| (time.inner.outer, tuples))
+            .collect();
+
+        sort_operator_result(&mut actual_res);
+        sort_operator_result(&mut expected);
+
+        // Printing results:
+        println!("\nExpected:");
+        print_operator_result(&expected);
+        println!("\nActual:");
+        print_operator_result(&actual_res);
+      
+        assert_eq!(expected, actual_res);
+    }
+
+    fn print_operator_result(res: &Vec<(usize, Vec<Vec<Arg>>)>) {
+        res.iter().for_each(|(time, tuples)| {
+            println!("Tp {}: ", time.to_string());
+            for tuple in tuples {
+                print!("    ");
+                tuple.into_iter().for_each(|d| {
+                    print!("  {}  ", d.to_string());
+                });
+                println!();
+            }
+        });
+    }
+    
+    fn sort_operator_result(res: &mut Vec<(usize, Vec<Vec<Arg>>)>) {
+        
+        res.sort();
+        res.iter().for_each(|(ref mut tp, ref mut tuples)|{
+            tuples.sort();
+            for mut t in tuples {
+                t.sort();
+            }
+        });
+    }
+
+    #[test]
+    fn fact() {
+        let data = vec![vec!["p(4)"],
+                        vec!["p(5)"],
+                        vec!["p(6)"]];
+
+        let times = vec![(0, 0), (1, 1), (2, 2), (3, 3)];
+
+        let policy = "p(x)".to_string();
+
+        let expected = vec![(0, vec![vec![Arg::Int(4)]]),
+                            (1, vec![vec![Arg::Int(5)]]),
+                            (2, vec![vec![Arg::Int(6)]])];
+     
+        test_dataflow(policy, data, times, expected);
+    }
+
+    #[test]
+    fn fact_multiple_args() {
+        let data = vec![vec!["p(3, 4)"],
+                        vec!["p(5, 6)"],
+                        vec!["p(7, 8)"]];
+
+        let times = vec![(0, 0), (1, 1), (2, 2), (3, 3)];
+
+        let policy = "p(x, y)".to_string();
+
+        let expected = vec![(0, vec![vec![Arg::Int(3), Arg::Int(4)]]),
+                            (1, vec![vec![Arg::Int(5), Arg::Int(6)]]),
+                            (2, vec![vec![Arg::Int(7), Arg::Int(8)]])];
+     
+        test_dataflow(policy, data, times, expected);
+    }
+    
+    #[test]
+    fn fact_different_types_or_arguments() {
+        let data = vec![vec!["p(3, 'foo')"],
+                        vec!["p(5, 'bar')"],
+                        vec!["p(7, 'blah')"]];
+
+        let times = vec![(0, 0), (1, 1), (2, 2), (3, 3)];
+
+        let policy = "p(x, y)".to_string();
+
+        let expected = vec![(0, vec![vec![Arg::Int(3), Arg::Str("foo".to_string())]]),
+                            (1, vec![vec![Arg::Int(5), Arg::Str("bar".to_string())]]),
+                            (2, vec![vec![Arg::Int(7), Arg::Str("blah".to_string())]])];
+     
+        test_dataflow(policy, data, times, expected);
+    }
+    
+    #[test]
+    fn conj_simple() {
+        let data = vec![vec!["p(3)", "q(3)"],
+                        vec!["p(5)", "q(5)"],
+                        vec!["p(7)", "q(8)"]];
+
+        let times = vec![(0, 0), (1, 1), (2, 2), (3, 3)];
+
+        let policy = "p(x)&&q(x)".to_string();
+
+        let expected = vec![(0, vec![vec![Arg::Int(3)]]),
+                            (1, vec![vec![Arg::Int(5)]])];
+     
+        test_dataflow(policy, data, times, expected);
+    }
+
+    #[test]
+    fn conj_with_join() {
+        let data = vec![vec!["p(3, 4)", "q(3, 5)"],
+                        vec!["p(5, 6)", "q(5, 7)"],
+                        vec!["p(7, 8)", "q(8, 8)"]];
+
+        let times = vec![(0, 0), (1, 1), (2, 2), (3, 3)];
+
+        let policy = "p(x, y)&&q(x, z)".to_string();
+
+        let expected = vec![(0, vec![vec![Arg::Int(3), Arg::Int(4), Arg::Int(5)]]),
+                            (1, vec![vec![Arg::Int(5), Arg::Int(6), Arg::Int(7)]])];
+     
+        test_dataflow(policy, data, times, expected);
+    }
+    
+    #[test]
+    fn conj_neg_antijoin() {
+        let data = vec![vec!["p(3)", "q(3)"],
+                        vec!["p(5)", "q(5)"],
+                        vec!["p(7)", "q(8)"]];
+
+        let times = vec![(0, 0), (1, 1), (2, 2), (3, 3)];
+
+        let policy = "p(x)&&~q(x)".to_string();
+
+        let expected = vec![(2, vec![vec![Arg::Int(7)]])];
+     
+        test_dataflow(policy, data, times, expected);
+    }
+    
+    #[test]
+    fn exists_conj_with_join() {
+        let data = vec![vec!["p(3, 4)", "q(3, 5)"],
+                        vec!["p(5, 6)", "q(5, 7)"],
+                        vec!["p(7, 8)", "q(8, 8)"]];
+
+        let times = vec![(0, 0), (1, 1), (2, 2), (3, 3)];
+
+        let policy = "Ex.(p(x, y)&&q(x, z))".to_string();
+
+        let expected = vec![(0, vec![vec![Arg::Int(4), Arg::Int(5)]]),
+                            (1, vec![vec![Arg::Int(6), Arg::Int(7)]])];
+     
+        test_dataflow(policy, data, times, expected);
+    }
+    
+    #[test]
+    fn temporal_eval() {
+        let data = vec![vec!["p(3)", "q(4)"],
+                        vec!["p(5)", "q(6)"],
+                        vec!["p(7)", "q(8)"]];
+
+        let times = vec![(0, 0), (1, 1), (2, 2), (3, 3)];
+
+        let policy = "<p(x)?|".to_string();
+
+        let expected = vec![(0, vec![vec![Arg::Int(3)]]),
+                            (1, vec![vec![Arg::Int(5)]]),
+                            (2, vec![vec![Arg::Int(7)]])];
+     
+        test_dataflow(policy, data, times, expected);
+    }
+    
+    #[test]
+    fn temporal_eval_past() {
+        let data = vec![vec!["p(300)", "q(4)"],
+                        vec!["p(500)", "q(6)"],
+                        vec!["p(700)", "q(8)"],
+                        vec!["p(900)", "q(10)"],
+                        vec!["p(11)", "q(12)"],
+                       ];
+
+        let times = vec![(0, 0), (1, 1), (2, 2), (3, 3), (4, 4), (5, 5)];
+
+        let policy = "<p(x)?.@|".to_string();
+
+        let expected = vec![(1, vec![vec![Arg::Int(3)]]),
+                            (2, vec![vec![Arg::Int(5)]]),];
+     
+        test_dataflow(policy, data, times, expected);
     }
 }

@@ -43,7 +43,7 @@ impl DependencyGraph {
 
         // Invalidate the insertion if the formula is already in the graph.
         if self.contains(&f) { return; }
- 
+
         let hash = calculate_hash(&f);
         
         let mut dep_node = Node::new(f.clone());
