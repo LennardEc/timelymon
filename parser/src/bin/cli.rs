@@ -2,6 +2,7 @@
 
 extern crate text_io;
 extern crate parser;
+extern crate timely;
 
 use std::io;
 use std::io::Write;
@@ -13,6 +14,24 @@ use parser::EvaluationPlanHolder;
 use parser::Expr;
 use parser::Formula::*;
 use parser::Expr::*;
+use parser::monitor::Monitor;
+use parser::types::Formula;
+use std::io::BufReader;
+use std::io::BufRead;
+use std::fs::File;
+use timely::dataflow::operators::Input;
+use timely::dataflow::operators::Capture;
+use timely::dataflow::operators::ToStream;
+use timely::dataflow::operators::capture::Event::Messages;
+use timely::dataflow::Stream;
+use timely::dataflow::channels::pact::Pipeline;
+use timely::dataflow::InputHandle;
+use parser::operators::Join;
+use timely::dataflow::operators::capture::Extract;
+use timely::dataflow::operators::Inspect;
+use timely::progress::nested::product::Product;
+use timely::progress::timestamp::RootTimestamp;
+use timely::dataflow::operators::Probe;
 
 /// This is intended to run an interactive prompt for the MFODL parser. 
 /// Writing 'q' exits the prompt.
@@ -67,6 +86,54 @@ fn main() {
                         })
                     
                     },
+                    "monitor" => {
+                        let (send, recv) = ::std::sync::mpsc::channel();
+                        let send = std::sync::Arc::new(std::sync::Mutex::new(send));
+    
+                        timely::execute_from_args(std::env::args().skip(1), move |worker| {
+                            let send = send.lock().unwrap().clone();
+                            
+                            let (mut input, probe)
+                                        = worker.dataflow::<Product<usize, usize>,_,_>(|scope| {
+                                let (input, stream) = scope.new_input::<String>();
+                                
+                                let (attrs, output) = Monitor::init(stream, f.to_string());
+                                
+                                output.capture_into(send);
+                                (input, output.probe())
+                            });
+                           
+                            if let Ok(fi) = File::open("data/five_hours.txt") {
+                                println!("Opened file");
+                                let mut file = BufReader::new(&fi);
+                                for line in file.lines() {
+                                    let mut l = line.unwrap();
+                                    let args: Vec<&str> = l.splitn(3, ' ').collect();  
+                                    
+                                    input.advance_to(Product::new(args[0].parse::<usize>().unwrap(),
+                                                                  args[1].parse::<usize>().unwrap()));
+                                    worker.step_while(|| probe.less_than(input.time()));
+                                    
+                                    input.send(args[2].to_string().clone());
+                                }
+                            }
+                        }).unwrap();
+
+                        let mut res: Vec<_> = recv.extract().iter().cloned()
+                            .map(|(time, tuples)| (time.inner.outer, tuples))
+                            .collect();
+
+                        res.iter().for_each(|(time, tuples)| {
+                            println!("Tp {}: ", time.to_string());
+                            for tuple in tuples {
+                                print!("    ");
+                                tuple.into_iter().for_each(|d| {
+                                    print!("  {}  ", d.to_string());
+                                });
+                                println!();
+                            }
+                        });
+                    }
                     _ => ()
                 }
             },

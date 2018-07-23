@@ -24,6 +24,8 @@ use timeunit::TS::FLAG;
 use timely::progress::nested::product::Product;
 use constants::PING_STREAM_FLAG;
 use timely::dataflow::operators::Concat;
+use timely::dataflow::operators::LoopVariable;
+use timely::dataflow::operators::feedback::ConnectLoop;
 
 pub struct Monitor<S> where S: Scope<Timestamp=Product<RootTimestamp, Product<usize, usize>>> {
     stream_map: HashMap<u64, (Vec<String>, Stream<S, Vec<Arg>>)>,
@@ -68,6 +70,7 @@ impl<S> Monitor <S> where S: Scope<Timestamp=Product<RootTimestamp, Product<usiz
 
     fn create_stream(&mut self, initial: &Stream<S, String>, f: &Formula) {
         if self.stream_map.contains_key(&calculate_hash(f)) { return; }
+
         let (attrs, output) = match f.clone() {
             Fact(_, _) | True | False => {
                 self.create_base_stream(f, initial)
@@ -92,7 +95,9 @@ impl<S> Monitor <S> where S: Scope<Timestamp=Product<RootTimestamp, Product<usiz
 
         let mut attr_names = Vec::new();
 
+        let mut circular_dependency: Option<(TS, Expr)> = None;
         let mut streams = Vec::new();
+        let ping_stream = &self.stream_map.get(&PING_STREAM_FLAG).unwrap().1;
         for (ts, plan) in plans  {
             if let FULL = plan {
                 continue;
@@ -100,8 +105,14 @@ impl<S> Monitor <S> where S: Scope<Timestamp=Product<RootTimestamp, Product<usiz
             if let EMPTY = plan {
                 continue;
             }
+            if let Assign(_, subf) = plan.clone() {
+               if *subf == *f {
+                   circular_dependency = Some((ts, plan));
+                   continue;
+               }
+            }
             let (attr, stream) = self.create_stream_from_evaluation_plan(plan);
-            let pinged_stream = stream.ping(&self.stream_map.get(&PING_STREAM_FLAG).unwrap().1);
+            let pinged_stream = stream.ping(ping_stream);
             streams.push((ts.clone(), pinged_stream));
             if attr.len() > 0 {
                 attr_names = attr.clone();
@@ -112,7 +123,19 @@ impl<S> Monitor <S> where S: Scope<Timestamp=Product<RootTimestamp, Product<usiz
             panic!("number of streams is 0");
         }
 
-        let output = temporal_join(streams);
+        let output = {
+            if let Some((_ts, Assign(tp, _f))) = circular_dependency {
+                // Create loop
+                //let (handle, stream) = streams[0].1.scope().loop_variable(2, 0);
+                //streams.push(stream.ping(ping_stream).repeat(tp));
+
+                let output = temporal_join(streams);
+                //output.connect_loop(handle)
+                output
+            } else {
+                temporal_join(streams)
+            }
+        };
 
         (attr_names, output)
     }
@@ -197,8 +220,8 @@ impl<S> Monitor <S> where S: Scope<Timestamp=Product<RootTimestamp, Product<usiz
 
         while todo.len() != 0 {
             todo.retain(|f| {
-                if monitor.all_streams_present(
-                        &monitor.graph.get_formula_dependencies(&f)) {
+                let subformulas = monitor.graph.get_formula_dependencies(&f);
+                if monitor.all_streams_present(&f, &subformulas) {
                     // Create operator.
                     let output_stream = monitor.create_stream(&data_stream, &f);
 
@@ -222,11 +245,17 @@ impl<S> Monitor <S> where S: Scope<Timestamp=Product<RootTimestamp, Product<usiz
                     .to_stream(&mut data_stream.scope().clone()));
     }
 
-    fn all_streams_present(&self, formulas: &Vec<Formula>) -> bool {
+    fn all_streams_present(&self, f: &Formula, subformulas: &Vec<Formula>) -> bool {
+        let hash = calculate_hash(&f);
         let mut present = true;
 
-        formulas.iter().for_each(|f| {
-            if !self.stream_map.contains_key(&calculate_hash(f)) {
+        subformulas.iter().for_each(|subf| {
+            let subf_hash = calculate_hash(&subf);
+            if subf_hash == hash {
+                return;
+            }
+
+            if !self.stream_map.contains_key(&subf_hash) {
                 present = false;
             }
         });

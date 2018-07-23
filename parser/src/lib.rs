@@ -12,11 +12,11 @@ mod constants;
 pub mod types;
 pub mod dependency_graph;
 pub mod timeunit;
+pub mod operators;
+pub mod monitor;
 mod parser;
 mod subformula_extractor;
-mod operators;
 mod evaluation_plan_generator;
-mod monitor;
 
 pub use subformula_extractor::build_dependency_graph;
 pub use parser::parse_formula;
@@ -49,7 +49,7 @@ pub fn main() {
 }
 
 pub fn dataflow_main() {
-    let formula = "<p(x)?+r(2, x, 102)?|[0, 2]";
+    let formula = "<p(x)?|[0, 2]";
 
     let data = vec![["p(0)", "q(0, 0)", "r(0, 0, 0)"],
                     ["p(1)", "q(2, 11)", "r(1, 11, 101)"],  // Sent at time 0

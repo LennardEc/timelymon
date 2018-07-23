@@ -1,6 +1,8 @@
 #[macro_use]
 extern crate nom;
 extern crate parser;
+#[macro_use]
+extern crate text_io;
 
 use nom::IResult::*;
 use nom::{digit, alphanumeric};
@@ -22,21 +24,27 @@ fn main() {
     if let Ok(f) = File::open(path) {
         println!("Opened file");
         let mut file = BufReader::new(&f);
-        let mut write_f = File::create("data/monitor_ready_data.txt");
-        if let Ok(w_f) = write_f {
-            let mut write_file = BufWriter::new(&w_f);
-            for line in file.lines() {
+         let mut write_f = File::create("data/one_day.txt");
+         if let Ok(mut w_f) = write_f {
+             let mut write_file = BufWriter::new(&w_f);
+             for line in file.lines() {
+  //          loop {
+  //              let mut l: String = read!("{}\n");
+  //              if l == "q" {
+  //                  break;
+  //              }
                 let l = line.unwrap();
                 match parse_command(&l) {
-                    Done(_a, f) => {
-                        let new_line = format!("{}\n", f.to_string());
-                        write_file.write(new_line.as_bytes()).unwrap();
+                    Done(_a, (f, tp, ts)) => {
+                        let new_line = format!("{} {} {}\n", tp, ts, f.to_string());
+                        if let Ok(b) = write_file.write(new_line.as_bytes()) {
+                        } else {
+                           println!("Could not write line: {}", l.to_string());
+                        }
                     },
                     Error(m) => {
-                        println!("Error: {:?}", m);
                     },
                     Incomplete(m) => {
-                        println!("Incomplete: {:?}", m);
                     }
                 }
             }
@@ -44,14 +52,22 @@ fn main() {
     }
 }   
 
-named!(parse_command<&str, Formula>,
+named!(parse_command<&str, (Formula, usize, usize)>,
     ws!(do_parse!(
         command: alphanumeric >>
-        tag!(",") >>
+        char!(',') >>
+        tag!("tp") >>
+        char!('=') >>
+        tp: digit >>
+        char!(',') >>
+        tag!("ts") >>
+        char!('=') >>
+        ts: digit >>
+        char!(',') >>
         alphanumeric >>
-        tag!("=") >>
+        char!('=') >>
         args: separated_list_complete!(attr_name, arg) >>
-        (build_fact_args(command, args))
+        (build_fact_args(command, args), tp.parse::<usize>().unwrap(), ts.parse::<usize>().unwrap())
     ))
 );
 
@@ -66,8 +82,15 @@ named!(attr_name<&str, &str>,
 
 named!(arg<&str, Arg>,
     ws!(alt!(
-        number| string
+        number | string | unknown
     ))       
+);
+
+named!(unknown<&str, Arg>,
+    ws!(do_parse!(
+        tag!("[unknown]") >>
+        (Arg::Str("[unknown]".to_string()))
+    ))
 );
 
 named!(string<&str, Arg>,
