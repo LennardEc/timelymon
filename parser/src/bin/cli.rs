@@ -103,7 +103,7 @@ fn main() {
                                 (input, output.probe())
                             });
                            
-                            if let Ok(fi) = File::open("data/five_hours.txt") {
+                            if let Ok(fi) = File::open("data/one_hour.txt") {
                                 println!("Opened file");
                                 let mut file = BufReader::new(&fi);
                                 for line in file.lines() {
