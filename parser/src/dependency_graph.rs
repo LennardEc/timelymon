@@ -4,7 +4,7 @@ use types::Formula;
 use types::Formula::{FormulaError};
 use std::fmt;
 
-use types::calculate_hash;
+use constants::calculate_hash;
 
 type Id = u64;
 

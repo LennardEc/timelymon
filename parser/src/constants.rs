@@ -1,6 +1,7 @@
 use std::collections::HashSet;
-use std::hash::Hash;
 use std::iter::FromIterator;
+use std::collections::hash_map::DefaultHasher;
+use std::hash::{Hash, Hasher};
 
 macro_rules! DEFAULT_START_TIME {
     () => {TS::new(0)}
@@ -27,6 +28,12 @@ pub fn get_diff<T: Eq+Hash+Clone>(fst: Vec<T>, snd: Vec<T>) -> usize {
     let expected: HashSet<T> = HashSet::from_iter(fst.iter().cloned());
     let actual: HashSet<T> = HashSet::from_iter(snd.iter().cloned());
     expected.symmetric_difference(&actual).count()
+}
+
+pub fn calculate_hash<T: Hash>(t: &T) -> u64 {
+    let mut s = DefaultHasher::new();
+    t.hash(&mut s);
+    s.finish()
 }
 
 pub const PING_STREAM_FLAG: u64 = 0;

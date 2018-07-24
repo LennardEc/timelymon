@@ -4,7 +4,7 @@ use types::Regex::*;
 use dependency_graph::DependencyGraph;
 use std::collections::HashSet;
 use std::hash::Hash;
-use types::calculate_hash;
+use constants::calculate_hash;
 use timeunit::*;
 
 pub fn build_dependency_graph(f: &Formula) -> DependencyGraph {

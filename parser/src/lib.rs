@@ -49,11 +49,11 @@ pub fn main() {
 }
 
 pub fn dataflow_main() {
-    let formula = "<p(x)?|[0, 2]";
+    let formula = "<p(x)?.@|[0, 2]";
 
     let data = vec![["p(0)", "q(0, 0)", "r(0, 0, 0)"],
-                    ["p(1)", "q(2, 11)", "r(1, 11, 101)"],  // Sent at time 0
-                    ["p(2)", "q(1, 12)", "r(1, 12, 102)"],  // Sent at time 1
+                    ["p(1)", "q(1, 11)", "r(1, 11, 101)"],  // Sent at time 0
+                    ["p(2)", "q(2, 12)", "r(1, 12, 102)"],  // Sent at time 1
                     ["p(3)", "q(3, 13)", "r(2, 12, 102)"],  // Sent at time 1
                     ["p(4)", "q(4, 14)", "r(2, 12, 102)"],  // Sent at time 1
                     ["p(5)", "q(5, 15)", "r(2, 12, 102)"],  // Sent at time 1
@@ -94,10 +94,13 @@ pub fn dataflow_main() {
                 input.send(event.to_string().clone());
             });
 
-            input.advance_to(Product::new(times[round].0, times[round].1));
+            input.advance_to(Product::new(times[round].1, times[round].0));
 
             worker.step_while(|| probe.less_than(input.time()));
         }
+
+        input.close();
+        worker.step();
     }).unwrap();
     
     let mut res: Vec<_> = recv.extract().iter().cloned()
