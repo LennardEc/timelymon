@@ -1,0 +1,96 @@
+
+#[macro_use]
+
+extern crate text_io;
+extern crate parser;
+extern crate timely;
+
+use std::io;
+use std::io::Write;
+use std::collections::HashSet;
+use parser::*;
+use parser::dependency_graph::DependencyGraph;
+use parser::TS;
+use parser::EvaluationPlanHolder;
+use parser::Expr;
+use parser::Formula::*;
+use parser::Expr::*;
+use parser::monitor::Monitor;
+use parser::types::Formula;
+use std::io::BufReader;
+use std::io::BufRead;
+use std::fs::File;
+use timely::dataflow::operators::Input;
+use timely::dataflow::operators::Capture;
+use timely::dataflow::operators::ToStream;
+use timely::dataflow::operators::capture::Event::Messages;
+use timely::dataflow::Stream;
+use timely::dataflow::channels::pact::Pipeline;
+use timely::dataflow::InputHandle;
+use parser::operators::Join;
+use timely::dataflow::operators::capture::Extract;
+use timely::dataflow::operators::Inspect;
+use timely::progress::nested::product::Product;
+use timely::progress::timestamp::RootTimestamp;
+use timely::dataflow::operators::Probe;
+
+fn main() {
+    let (send, recv) = ::std::sync::mpsc::channel();
+    let send = std::sync::Arc::new(std::sync::Mutex::new(send));
+
+    let input_error = "\n\n\nInvalid input. The verifier takes 4 arguments: \n
+        verify <policy> <data_file_path> <number_of_workers> <event_rate>\n
+        E.g. cargo run --bin verify -- 'p(x)' ./data/one_hour.txt 1000\n\n";
+    let args: Vec<String> = std::env::args().collect();
+    let policy = args.get(1).unwrap_or_else(|| panic!(input_error));
+    let input_data_file = args.get(2).unwrap_or_else(|| panic!(input_error)).clone();
+    let num_threads = args.get(3).unwrap_or_else(|| panic!(input_error)).parse::<usize>().unwrap();
+    let event_rate = args.get(4).unwrap_or_else(|| panic!(input_error)).parse::<usize>().unwrap();
+
+    let f = parse_formula(policy);
+    timely::execute(timely::Configuration::Process(num_threads), move |worker| {
+        let send = send.lock().unwrap().clone();
+        
+        let (mut input, probe)
+                    = worker.dataflow::<Product<usize, usize>,_,_>(|scope| {
+            let (input, stream) = scope.new_input::<String>();
+            
+            let (attrs, output) = Monitor::init(stream, f.to_string());
+            
+            output.capture_into(send);
+            (input, output.probe())
+        });
+       
+        if let Ok(fi) = File::open(input_data_file.clone()) {
+            let mut file = BufReader::new(&fi);
+            for line in file.lines() {
+                let mut l = line.unwrap();
+                let args: Vec<&str> = l.splitn(3, ' ').collect();  
+                
+                input.advance_to(Product::new(args[0].parse::<usize>().unwrap(),
+                                              args[1].parse::<usize>().unwrap()));
+                worker.step_while(|| probe.less_than(input.time()));
+                
+                if worker.index() == 0 {
+                    input.send(args[2].to_string().clone());
+                }
+            }
+        }
+    }).unwrap();
+
+    let mut res: Vec<_> = recv.extract().iter().cloned()
+        .map(|(time, tuples)| (time.inner.outer, tuples))
+        .collect();
+
+    res.iter().for_each(|(time, tuples)| {
+        println!("Tp {}: ", time.to_string());
+        for tuple in tuples {
+            print!("    ");
+            tuple.into_iter().for_each(|d| {
+                print!("  {}  ", d.to_string());
+            });
+            println!();
+        }
+    });
+
+}

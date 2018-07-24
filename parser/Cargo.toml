@@ -29,8 +29,8 @@ name = "fuzzer"
 path = "src/bin/fuzzer.rs"
 
 [[bin]]
-name = "csvadapter"
-path = "src/bin/csvadapter.rs"
+name = "verify"
+path = "src/bin/verify.rs"
 
 [features]
 simplify_formulas = []
