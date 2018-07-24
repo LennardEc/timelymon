@@ -26,15 +26,22 @@ use constants::PING_STREAM_FLAG;
 use timely::dataflow::operators::Concat;
 use timely::dataflow::operators::LoopVariable;
 use timely::dataflow::operators::feedback::ConnectLoop;
+use timely::dataflow::scopes::Child;
+use timely::dataflow::ScopeParent;
+use timely::dataflow::scopes::Root;
+use timely::Allocate;
+use timely::progress::nested::Summary::Local;
+use std;
+use constants::calculate_hash;
 
-pub struct Monitor<S> where S: Scope<Timestamp=Product<RootTimestamp, Product<usize, usize>>> {
-    stream_map: HashMap<u64, (Vec<String>, Stream<S, Vec<Arg>>)>,
+pub struct Monitor<'a, A: Allocate> {
+    stream_map: HashMap<u64, (Vec<String>, Stream<Child<'a, Root<A>, Product<usize, usize>>, Vec<Arg>>)>,
     evaluation_plans_holder: EvaluationPlanHolder,
     graph: DependencyGraph
 }
 
-impl<S> Monitor <S> where S: Scope<Timestamp=Product<RootTimestamp, Product<usize, usize>>> {
-    fn create_base_stream(&mut self, f: &Formula, input: &Stream<S, String>) -> (Vec<String>, Stream<S, Vec<Arg>>) {
+impl<'a, A: Allocate> Monitor<'a, A> {
+    fn create_base_stream(&mut self, f: &Formula, input: &Stream<Child<'a, Root<A>, Product<usize, usize>>, String>) -> (Vec<String>, Stream<Child<'a, Root<A>, Product<usize, usize>>, Vec<Arg>>) {
         
         let (f_name, (var_indices, f_vars), (val_indices, f_vals)) 
             = split_fact(f);
@@ -68,7 +75,7 @@ impl<S> Monitor <S> where S: Scope<Timestamp=Product<RootTimestamp, Product<usiz
         (vars_copy, output)
     }
 
-    fn create_stream(&mut self, initial: &Stream<S, String>, f: &Formula) {
+    fn create_stream(&mut self, initial: &Stream<Child<'a, Root<A>, Product<usize, usize>>, String>, f: &Formula) {
         if self.stream_map.contains_key(&calculate_hash(f)) { return; }
 
         let (attrs, output) = match f.clone() {
@@ -87,8 +94,8 @@ impl<S> Monitor <S> where S: Scope<Timestamp=Product<RootTimestamp, Product<usiz
         self.stream_map.insert(calculate_hash(f), (attrs, output));
     }
 
-    fn create_temporal_stream(&mut self, f: &Formula) -> (Vec<String>, Stream<S, Vec<Arg>>) {
-        println!("Creating temporal stream for: {}", f.to_string());
+    fn create_temporal_stream(&mut self, f: &Formula) -> (Vec<String>, Stream<Child<'a, Root<A>, Product<usize, usize>>, Vec<Arg>>) {
+        //println!("Creating temporal stream for: {}", f.to_string());
        
         let plans = self.evaluation_plans_holder
                              .get_plans_for_temporal_formula(f);
@@ -97,7 +104,7 @@ impl<S> Monitor <S> where S: Scope<Timestamp=Product<RootTimestamp, Product<usiz
 
         let mut circular_dependency: Option<(TS, Expr)> = None;
         let mut streams = Vec::new();
-        let ping_stream = &self.stream_map.get(&PING_STREAM_FLAG).unwrap().1;
+        let ping_stream = self.stream_map.get(&PING_STREAM_FLAG).unwrap().1.clone();
         for (ts, plan) in plans  {
             if let FULL = plan {
                 continue;
@@ -105,14 +112,13 @@ impl<S> Monitor <S> where S: Scope<Timestamp=Product<RootTimestamp, Product<usiz
             if let EMPTY = plan {
                 continue;
             }
-            if let Assign(_, subf) = plan.clone() {
-               if *subf == *f {
+            if contains_circular_dependency(f, &plan) {
                    circular_dependency = Some((ts, plan));
                    continue;
-               }
             }
+
             let (attr, stream) = self.create_stream_from_evaluation_plan(plan);
-            let pinged_stream = stream.ping(ping_stream);
+            let pinged_stream = stream.ping(&ping_stream);
             streams.push((ts.clone(), pinged_stream));
             if attr.len() > 0 {
                 attr_names = attr.clone();
@@ -124,13 +130,17 @@ impl<S> Monitor <S> where S: Scope<Timestamp=Product<RootTimestamp, Product<usiz
         }
 
         let output = {
-            if let Some((_ts, Assign(tp, _f))) = circular_dependency {
+            if let Some((ts, expr)) = circular_dependency {
+                println!("Creating loop");
                 // Create loop
-                //let (handle, stream) = streams[0].1.scope().loop_variable(2, 0);
-                //streams.push(stream.ping(ping_stream).repeat(tp));
+                let (handle, stream) = streams[0].1.scope().loop_variable(Product::new(std::usize::MAX, std::usize::MAX), Local(1));
+                self.stream_map.insert(calculate_hash(&f), (attr_names.clone(), stream));
+                let (substr_attrs, circular_substream) = self.create_stream_from_evaluation_plan(expr);
+                let pinged_loop_stream = circular_substream.ping(&ping_stream);
+                streams.push((ts, pinged_loop_stream.clone()));
 
                 let output = temporal_join(streams);
-                //output.connect_loop(handle)
+                output.connect_loop(handle);
                 output
             } else {
                 temporal_join(streams)
@@ -141,9 +151,10 @@ impl<S> Monitor <S> where S: Scope<Timestamp=Product<RootTimestamp, Product<usiz
     }
 
     fn create_stream_from_evaluation_plan(&self, plan: Expr) 
-        -> (Vec<String>, Stream<S, Vec<Arg>>) {
+        -> (Vec<String>, Stream<Child<'a, Root<A>, Product<usize, usize>>, Vec<Arg>>) {
         match plan.clone() {
             Assign(tp, f) => {
+                //println!("Panicking? - {}", f.to_string());
                 let (attrs, stream) = self.stream_map.get(&calculate_hash(&*f))
                     .unwrap();
 
@@ -189,8 +200,8 @@ impl<S> Monitor <S> where S: Scope<Timestamp=Product<RootTimestamp, Product<usiz
         }
     }
 
-    pub fn init(data_stream: Stream<S, String>, policy: String)
-        -> (Vec<String>, Stream <S, Vec<Arg>>) {
+    pub fn init(data_stream: Stream<Child<'a, Root<A>, Product<usize, usize>>, String>, policy: String)
+        -> (Vec<String>, Stream <Child<'a, Root<A>, Product<usize, usize>>, Vec<Arg>>) {
         let f = parse_formula(&policy);
         let graph = build_dependency_graph(&f);
 
@@ -200,11 +211,11 @@ impl<S> Monitor <S> where S: Scope<Timestamp=Product<RootTimestamp, Product<usiz
                 graph
         };
 
-        let ping_stream: Stream<S, Vec<Arg>> = data_stream.unary_notify(
+        let ping_stream: Stream<Child<'a, Root<A>, Product<usize, usize>>, Vec<Arg>> = data_stream.unary_notify(
             Pipeline, "PING", None, move |input, output, notificator| {
                 let mut ts_seen: Vec<usize> = Vec::new();
                 while let Some((time, data)) = input.next() {
-                    let curr_tp = time.time().inner.outer;
+                    let curr_tp = time.time().inner.inner;
                     if !ts_seen.contains(&curr_tp) {
                         output.session(&time).give(Vec::new());
                     }
@@ -225,7 +236,12 @@ impl<S> Monitor <S> where S: Scope<Timestamp=Product<RootTimestamp, Product<usiz
                     // Create operator.
                     let output_stream = monitor.create_stream(&data_stream, &f);
 
-                    new_todo.append(&mut monitor.graph.get_formula_dependants(&f));
+                    let dependants = monitor.graph.get_formula_dependants(&f);
+                    dependants.into_iter().for_each(|dependant| {
+                        if !monitor.stream_map.contains_key(&calculate_hash(&dependant)) {
+                            new_todo.push(dependant);
+                        }
+                    });
                     false
                 } else {
                     true
@@ -263,6 +279,24 @@ impl<S> Monitor <S> where S: Scope<Timestamp=Product<RootTimestamp, Product<usiz
         present
     }
 
+}
+
+fn contains_circular_dependency(f: &Formula, plan: &Expr) -> bool {
+    match plan {
+        Assign(_, subf) => {
+            *subf.clone() == f.clone()
+        },
+        Project(_, expr) => {
+            contains_circular_dependency(f, expr)
+        },
+        UnionJoin(lhs, rhs) | Join(lhs, rhs) | Antijoin(lhs, rhs) => {
+            contains_circular_dependency(f, &*lhs) ||
+                contains_circular_dependency(f, &*rhs)
+        },
+        EMPTY | FULL | Error(_) => {
+            false
+        }
+    }
 }
 
 fn get_tp_spec(expr: &Expr) -> TP {
@@ -358,6 +392,8 @@ mod tests {
     use types::Arg::*;
     use timely::dataflow::operators::Inspect;
 
+    const NUM_WORKERS: usize = 1;
+
     #[test]
     fn split_vars_from_vals_test() {
         let f = build_fact("p", vec!["x", "2", "y", "4"]);
@@ -401,7 +437,7 @@ mod tests {
             data.into_iter().map(|d| d.to_string()).collect()
         }).collect();
         
-        timely::execute_from_args(std::env::args().skip(1), move |worker| {
+        timely::execute(timely::Configuration::Process(NUM_WORKERS), move |worker| {
             let send = send.lock().unwrap().clone();
 
             let (mut input, probe) = worker.dataflow::<Product<usize, usize>,_,_>(|scope| {
@@ -417,12 +453,12 @@ mod tests {
                (input, probe)
             });
 
-            let first_epoch = Product::new(times[0].0, times[0].1);
+            let first_epoch = Product::new(times[0].1, times[0].0);
             input.advance_to(first_epoch);
 
             // Send data and step the workers
             for round in 0usize..times.len()-1 {
-                let next_epoch = Product::new(times[round+1].0, times[round+1].1);
+                let next_epoch = Product::new(times[round+1].1, times[round+1].0);
 
                 let data = input_data.get(round).unwrap_or(&Vec::new()).clone();
                 
@@ -437,7 +473,7 @@ mod tests {
         }).unwrap();
 
         let mut actual_res: Vec<_> = recv.extract().iter().cloned()
-            .map(|(time, tuples)| (time.inner.outer, tuples))
+            .map(|(time, tuples)| (time.inner.inner, tuples))
             .collect();
 
         sort_operator_result(&mut actual_res);
