@@ -25,6 +25,9 @@ use types::Arg;
 use types::Formula;
 use std::sync::{Arc, Mutex};
 use std::iter::Iterator;
+use timely::dataflow::channels::pact::Exchange;
+use constants::calculate_hash;
+use std::iter::FromIterator;
 
 // Need to use Vec<Arg> instead of D, because I need to be able to access the
 // individual data elements and perform .get operations on the vector. I need
@@ -77,7 +80,6 @@ impl<G: Scope<Timestamp=Product<RootTimestamp, Product<usize, usize>>>> Join<G> 
                   tp2: TP,
                   names1: &Vec<String>, 
                   names2: &Vec<String>) -> (Vec<String>, Stream<G, Vec<Arg>>) {
-        // TODO: Implement time differentiated join
         let ns1 = names1.clone();
         let ns2 = names2.clone();
         let (new_var_order, key_indices1, key_indices2) 
@@ -88,17 +90,34 @@ impl<G: Scope<Timestamp=Product<RootTimestamp, Product<usize, usize>>>> Join<G> 
         let mut d2s: HashMap<usize, HashMap<Vec<Arg>, Vec<Vec<Arg>>>>
             = HashMap::new();
 
+        let k_i1 = key_indices1.clone();
+        let k_i2 = key_indices2.clone();
+        let exchange1 = Exchange::new(move |event: &Vec<Arg>| {
+            let k1 = split_keys(event.clone(), &k_i1).0;
+            let hash = calculate_hash(&k1);
+            println!("1: event: {:?}, Key1: {:?}, hash: {:?}", event, k1, hash);
+            calculate_hash(&k1)
+        });
+        
+        let exchange2 = Exchange::new(move |event: &Vec<Arg>| {
+            let k2 = split_keys(event.clone(), &k_i2).0;
+            let hash = calculate_hash(&k2);
+            println!("2: event: {:?}, Key2: {:?}, hash: {:?}", event, k2, hash);
+            calculate_hash(&k2)
+        });
+
         let output_stream 
-            = self.binary_notify(&stream2, Pipeline, Pipeline, "Inner Join", None, 
+            = self.binary_notify(&stream2, exchange1, exchange2, "Inner Join", None, 
                                  move |input1, input2, output, notificator| {
 
             input1.for_each(|time, data| {
                     if data.len() > 0 && data[0].len() > 0 {
                 data.drain(..).for_each(|tuple| {
                         if tuple.len() > 0 {
+                        println!("Received data at input1: {:?}", tuple);
                     let (key, non_keys) = split_keys(tuple.clone(), &key_indices1);
                   //  println!("Got inner join data form input1: {:?}", tuple.clone());
-                    d1s.entry(time.time().inner.outer.clone()).or_insert_with(HashMap::new)
+                    d1s.entry(time.time().inner.inner.clone()).or_insert_with(HashMap::new)
                        .entry(key.clone()).or_insert_with(Vec::new)
                        .push(non_keys.clone());
                         }
@@ -112,8 +131,9 @@ impl<G: Scope<Timestamp=Product<RootTimestamp, Product<usize, usize>>>> Join<G> 
                     if data.len() > 0 && data[0].len() > 0 {
                 data.drain(..).for_each(|d| {
                         if d.len() > 0 {
+                           // println!("Received data at input2: {:?}", d);
                     let (key, non_keys) = split_keys(d.clone(), &key_indices2);
-                    d2s.entry(time.time().inner.outer.clone()).or_insert_with(HashMap::new)
+                    d2s.entry(time.time().inner.inner.clone()).or_insert_with(HashMap::new)
                        .entry(key.clone()).or_insert_with(Vec::new)
                        .push(non_keys.clone());
                         }
@@ -124,7 +144,7 @@ impl<G: Scope<Timestamp=Product<RootTimestamp, Product<usize, usize>>>> Join<G> 
             });
 
             while let Some(cap) = notificator.next() {
-                let current_tp = cap.0.time().inner.outer.clone();
+                let current_tp = cap.0.time().inner.inner.clone();
                     
                 let get_data = |tp_spec, map: &HashMap<usize, HashMap<Vec<Arg>, Vec<Vec<Arg>>>>| {
                     if let Some(tp) = get_wanted_tp(tp_spec, current_tp) {
@@ -191,26 +211,49 @@ impl<G: Scope<Timestamp=Product<RootTimestamp, Product<usize, usize>>>> Join<G> 
                   func: fn(&HashSet<Vec<Arg>>, &HashSet<Vec<Arg>>) -> Vec<Vec<Arg>>) 
         -> (Vec<String>, Stream<G, Vec<Arg>>) {
 
-        if names1 != names2 {
+            let ns1: HashSet<String> = HashSet::from_iter(names1.clone());
+        if ns1 !=
+            HashSet::from_iter(names2.clone()) {
             return (names1.clone(), self.clone());
         }
+
+        let (new_var_order, key_indices1, key_indices2) 
+            = find_common_bound_variables(names1.clone(), names2.clone());
+        
 
         let mut d1s: HashMap<usize, HashSet<Vec<Arg>>>
             = HashMap::new();
         let mut d2s: HashMap<usize, HashSet<Vec<Arg>>>
             = HashMap::new();
+        let worker_index = self.scope().index().clone();
 
+        let k_i1 = key_indices1.clone();
+        let k_i2 = key_indices2.clone();
+        let exchange1 = Exchange::new(move |event: &Vec<Arg>| {
+            let k1 = split_keys(event.clone(), &k_i1).0;
+            let hash = calculate_hash(&k1);
+       //     println!("1: event: {:?}, Key1: {:?}, hash: {:?}", event, k1, hash);
+            calculate_hash(&k1)
+        });
+        
+        let exchange2 = Exchange::new(move |event: &Vec<Arg>| {
+            let k2 = split_keys(event.clone(), &k_i2).0;
+            let hash = calculate_hash(&k2);
+         //println!("2: event: {:?}, Key2: {:?}, hash: {:?}", event, k2, hash);
+            calculate_hash(&k2)
+        });
         let mut closed_tps = HashSet::new();
 
-        let output_stream = self.binary_notify(&stream2, Pipeline, Pipeline,
+        let output_stream = self.binary_notify(&stream2, exchange1, exchange2,
                     "Union", None, move |input1, input2, output, notificator| {
 
             input1.for_each(|time, data| {
                     if data.len() > 0 && data[0].len() > 0 {
                 data.drain(..).for_each(|tuple| {
                         if tuple.len() > 0 {
-                    d1s.entry(time.time().inner.outer.clone())
-                        .or_insert_with(HashSet::new).insert(tuple);
+                        //println!("{}: Received data at input1: {:?}", worker_index, tuple);
+                    d1s.entry(time.time().inner.inner.clone())
+                        .or_insert_with(HashSet::new).insert(split_keys(tuple, &key_indices1).0);
                         }
                 });
                     }
@@ -221,8 +264,10 @@ impl<G: Scope<Timestamp=Product<RootTimestamp, Product<usize, usize>>>> Join<G> 
                     if data.len() > 0 && data[0].len() > 0 {
                 data.drain(..).for_each(|tuple| {
                         if tuple.len() > 0 {
-                    d2s.entry(time.time().inner.outer.clone())
-                        .or_insert_with(HashSet::new).insert(tuple);
+                      //  println!("{}: Received data at input2: {:?}", worker_index, tuple);
+                    d2s.entry(time.time().inner.inner.clone())
+                        .or_insert_with(HashSet::new).insert(split_keys(tuple, &key_indices2).0);
+                    //println!("Stash after inserting in input2: {:?}", d2s);
                         }
                 });
                     }
@@ -230,7 +275,7 @@ impl<G: Scope<Timestamp=Product<RootTimestamp, Product<usize, usize>>>> Join<G> 
             });
 
             while let Some(cap) = notificator.next() {
-                let current_tp = cap.0.time().inner.outer.clone();
+                let current_tp = cap.0.time().inner.inner.clone();
 
                 closed_tps.insert(current_tp);
                 
@@ -246,8 +291,8 @@ impl<G: Scope<Timestamp=Product<RootTimestamp, Product<usize, usize>>>> Join<G> 
                 let lhs_data = get_data(&tp1, &d1s);
                 let rhs_data = get_data(&tp2, &d2s);
 
-                //println!("lhs: {:?}", lhs_data);
-                //println!("rhs: {:?}", rhs_data);
+                //println!("tp {}: lhs: {:?}", current_tp, lhs_data);
+                //println!("tp {}: rhs: {:?}", current_tp, rhs_data);
                 func(&lhs_data, &rhs_data).into_iter().for_each(|d| {
                     output.session(&cap.0).give(d.clone());
                 });
@@ -301,13 +346,13 @@ impl<G: Scope<Timestamp=Product<RootTimestamp, Product<usize, usize>>>> Join<G> 
             move |input, output, notificator| {
                 
                 while let Some((time, data)) = input.next() {
-                    //println!("Got repeater notification for tp: {}", time.time().inner.outer);
+                    //println!("Got repeater notification for tp: {}", time.time().inner.inner);
                     if data.len() > 0 && data[0].len() > 0 {
                         data.drain(..).for_each(|tuple| {
 
                             if tuple.len() > 0 {
                       //          println!("Adding tuple in repeater stash: {:?}", tuple);
-                                stash.entry(time.time().inner.outer.clone())
+                                stash.entry(time.time().inner.inner.clone())
                                     .or_insert_with(Vec::new)
                                     .push(tuple.clone());
                             }
@@ -317,7 +362,7 @@ impl<G: Scope<Timestamp=Product<RootTimestamp, Product<usize, usize>>>> Join<G> 
                 }
 
                 while let Some(cap) = notificator.next() {
-                    let current_tp = cap.0.time().inner.outer;
+                    let current_tp = cap.0.time().inner.inner;
                     let wanted_tp_option = get_wanted_tp(&tp, current_tp);
                //     println!("Repeating for tp: {}, stash: {:?}", current_tp, stash);
 
@@ -337,7 +382,7 @@ impl<G: Scope<Timestamp=Product<RootTimestamp, Product<usize, usize>>>> Join<G> 
             let mut ts_seen = Vec::new();
             move |stream_input, ping_input, output| {
                 while let Some((time, data)) = ping_input.next() {
-                    let curr_tp = time.time().inner.outer;
+                    let curr_tp = time.time().inner.inner;
                     if !ts_seen.contains(&curr_tp) {
                         ts_seen.clear();
                         ts_seen.push(curr_tp);
@@ -372,16 +417,24 @@ pub fn temporal_join<G>(streams: Vec<(TS, Stream<G, Vec<Arg>>)>)
         move |inputs, output, notificator| {
 
             for (ts_diff, input) in inputs {
+                //println!("New input");
                 input.for_each(|time, data| {
-                    let (tp, ts) = (time.time().inner.outer, time.time().inner.inner);
-                    ts_seen.insert(tp, ts);
+                    let (tp, ts) = (time.time().inner.inner, time.time().inner.outer);
+                    let entry = ts_seen.entry(tp).or_insert(ts).clone();
+                        //println!("inserting, stash: {:?}", ts_seen);
                     
                     if data.len() > 0 && data[0].len() > 0 {
+                    if entry < ts {
+                  //      println!("tp: {}, Before had: {}, now replacing with: {}, data is: {:?}", tp, entry, ts, data[0]);
+                        ts_seen.insert(tp, ts);
+                    }
+                    //    println!("tp: {}, Adding data: {:?}", tp, data[0]);
+                    //println!("tp {}: In stash: {}", tp, ts_seen.get(&tp).unwrap());
                         data.drain(..).for_each(|tuple| {
                             if tuple.len() != 0 {
                                 stash.entry((*ts_diff, tp)).or_insert_with(Vec::new)
                                     .push(tuple);
-                             //   println!("On receiving data, stash is: {:?}", stash);
+                           //     println!("On receiving data, stash is: {:?}", stash);
                             }
                         });
                     }
@@ -391,10 +444,10 @@ pub fn temporal_join<G>(streams: Vec<(TS, Stream<G, Vec<Arg>>)>)
             }
 
             while let Some(cap) = notificator.next() {
-                let current_tp = cap.0.time().inner.outer.clone();
-                let current_ts = cap.0.time().inner.inner.clone();
+                let current_tp = cap.0.time().inner.inner.clone();
+                let current_ts = cap.0.time().inner.outer.clone();
 
-             //   println!("tp: {}, stash: {:?}", current_tp, stash);
+               // println!("Got notification: tp: {}, ts_seen: {:?}, stash: {:?}", current_tp, ts_seen, stash);
                 if current_tp == 0 {
                     let data = stash.get(&(FLAG(1), current_tp)).unwrap_or(&Vec::new()).clone();
                     if data.len() != 0 && data[0].len() != 0 {
@@ -404,12 +457,12 @@ pub fn temporal_join<G>(streams: Vec<(TS, Stream<G, Vec<Arg>>)>)
                 }
 
                 if let Some(previous_ts) = ts_seen.get(&(current_tp - 1)) {
+                    //println!("prev_ts: {}, curr_ts: {}", previous_ts, current_ts);
                     let ts_diff = current_ts - previous_ts;
-               //     println!("ts_diff: {}, curr_tp: {}", ts_diff, current_tp);
                     let data = stash.get(&(TS::new(ts_diff), current_tp)).unwrap_or(
                         stash.get(&(TS::infinity(), current_tp)).unwrap_or(&Vec::new()))
                         .clone();
-                  //  println!("Final data: {:?}", data);
+                 //   println!("Final data: {:?}", data);
                     output.session(&cap.0).give_iterator(data.into_iter());
                 }
             };
@@ -593,6 +646,8 @@ mod test {
     use types::Arg::*;
     use timely::dataflow::operators::Inspect;
 
+    const NUM_WORKERS: usize = 3;
+
     #[test]
     fn find_common_vars() {
         let vs1 = vec!["x".into(), "y".into(), "s".into()];
@@ -680,7 +735,7 @@ mod test {
         let (send, recv) = ::std::sync::mpsc::channel();
         let send = std::sync::Arc::new(std::sync::Mutex::new(send));
         
-        timely::execute_from_args(std::env::args().skip(1), move |worker| {
+        timely::execute(timely::Configuration::Process(NUM_WORKERS), move |worker| {
             let send = send.lock().unwrap().clone();
 
             let (mut input1, mut input2, probe) = 
@@ -707,22 +762,24 @@ mod test {
             });
            
             for round in 0usize..data1.len() {
-                data1.get(round).unwrap().iter().for_each(|data| {
-                    let event = data.iter().cloned().map(|arg| {
-                        Arg::Int(arg)
-                    }).collect();
-                    input1.send(event);
-                });
-                
-                data2.get(round).unwrap().iter().for_each(|data| {
-                    let event = data.iter().cloned().map(|arg| {
-                        Arg::Int(arg)
-                    }).collect();
+                if worker.index() == 0 {
+                    data1.get(round).unwrap().iter().for_each(|data| {
+                        let event = data.iter().cloned().map(|arg| {
+                            Arg::Int(arg)
+                        }).collect();
+                        input1.send(event);
+                    });
+                    
+                    data2.get(round).unwrap().iter().for_each(|data| {
+                        let event = data.iter().cloned().map(|arg| {
+                            Arg::Int(arg)
+                        }).collect();
 
-                    input2.send(event);
-                });
+                        input2.send(event);
+                    });
+                }
     
-                let new_time = Product::new(times[round].0, times[round].1);
+                let new_time = Product::new(times[round].1, times[round].0);
                 input1.advance_to(new_time);
                 input2.advance_to(new_time);
 
@@ -731,7 +788,7 @@ mod test {
         }).unwrap();
 
         let mut actual_res: Vec<_> = recv.extract().iter().cloned()
-            .map(|(time, tuples)| (time.inner.outer, tuples))
+            .map(|(time, tuples)| (time.inner.inner, tuples))
             .collect();
 
         let mut expected_res: Vec<_> = expected.into_iter()
@@ -759,9 +816,6 @@ mod test {
         res.sort();
         res.iter().for_each(|(ref mut tp, ref mut tuples)|{
             tuples.sort();
-            for mut t in tuples {
-                t.sort();
-            }
         });
     }
 
@@ -783,14 +837,14 @@ mod test {
         let data1 = vec![vec![vec![0, 20], vec![1, 20], vec![2, 20]],
                          vec![vec![3, 20], vec![4, 20], vec![5, 20]],
                          vec![vec![6, 20], vec![7, 20], vec![8, 20]]];
-        let data2 = vec![vec![vec![0, 10], vec![4, 10], vec![2, 10]],
-                         vec![vec![1, 11], vec![7, 11], vec![5, 11]],
-                         vec![vec![0, 12], vec![7, 12], vec![4, 12]]];
+        let data2 = vec![vec![vec![10, 0], vec![10, 4], vec![10, 2]],
+                         vec![vec![11, 1], vec![11, 7], vec![11, 5]],
+                         vec![vec![12, 0], vec![12, 7], vec![12, 4]]];
         
         let times = vec![(1, 1), (2, 2), (3, 3)];
         
         let names1 = vec!["x".into(), "y".into()];
-        let names2 = vec!["x".into(), "y".into()];
+        let names2 = vec!["y".into(), "x".into()];
         
         let mut tp1 = CURR;
         let mut tp2 = CURR;
@@ -798,7 +852,11 @@ mod test {
         let mut expected = Vec::new();
 
         data1.clone().into_iter().zip(data2.clone().into_iter()).enumerate().for_each(|(i, (mut d1, mut d2))| {
-            d1.append(&mut d2);
+            let mut d2_cpy = d2.clone().into_iter().map(|mut d| {
+                d.reverse();
+                d
+            }).collect();
+            d1.append(&mut d2_cpy);
             expected.push((i, d1));
         });
 
@@ -813,15 +871,19 @@ mod test {
 
         let mut tp_1_data = Vec::new();
         data1[1].iter().zip(data2[0].iter()).for_each(|(d1, d2)|{
+            let mut d2_cpy = d2.clone();
+            d2_cpy.reverse();
             tp_1_data.push(d1.clone());
-            tp_1_data.push(d2.clone());
+            tp_1_data.push(d2_cpy);
         });
         expected.push((1, tp_1_data));
 
         let mut tp_2_data = Vec::new();
         data1[2].iter().zip(data2[1].iter()).for_each(|(d1, d2)|{
+            let mut d2_cpy = d2.clone();
+            d2_cpy.reverse();
             tp_2_data.push(d1.clone());
-            tp_2_data.push(d2.clone());
+            tp_2_data.push(d2_cpy);
         });
         expected.push((2, tp_2_data));
 
@@ -836,15 +898,19 @@ mod test {
 
         tp_1_data = Vec::new();
         data1[0].iter().zip(data2[0].iter()).for_each(|(d1, d2)|{
+            let mut d2_cpy = d2.clone();
+            d2_cpy.reverse();
             tp_1_data.push(d1.clone());
-            tp_1_data.push(d2.clone());
+            tp_1_data.push(d2_cpy);
         });
         expected.push((1, tp_1_data));
 
         tp_2_data = Vec::new();
         data1[1].iter().zip(data2[1].iter()).for_each(|(d1, d2)|{
+            let mut d2_cpy = d2.clone();
+            d2_cpy.reverse();
             tp_2_data.push(d1.clone());
-            tp_2_data.push(d2.clone());
+            tp_2_data.push(d2_cpy);
         });
         expected.push((2, tp_2_data));
 
@@ -856,19 +922,27 @@ mod test {
         tp2 = CURR;
 
         expected = Vec::new();
-        expected.push((0, data2[0].clone()));
+        let d2_cpy = data2[0].clone().into_iter().map(|mut d| {
+            d.reverse();
+            d
+        }).collect();
+        expected.push((0, d2_cpy));
 
         tp_1_data = Vec::new();
         data1[0].iter().zip(data2[1].iter()).for_each(|(d1, d2)|{
+            let mut d2_cpy = d2.clone();
+            d2_cpy.reverse();
             tp_1_data.push(d1.clone());
-            tp_1_data.push(d2.clone());
+            tp_1_data.push(d2_cpy);
         });
         expected.push((1, tp_1_data));
 
         tp_2_data = Vec::new();
         data1[1].iter().zip(data2[2].iter()).for_each(|(d1, d2)|{
+            let mut d2_cpy = d2.clone();
+            d2_cpy.reverse();
             tp_2_data.push(d1.clone());
-            tp_2_data.push(d2.clone());
+            tp_2_data.push(d2_cpy);
         });
         expected.push((2, tp_2_data));
 
@@ -942,7 +1016,7 @@ mod test {
         let (send, recv) = ::std::sync::mpsc::channel();
         let send = std::sync::Arc::new(std::sync::Mutex::new(send));
         
-        timely::execute_from_args(std::env::args().skip(1), move |worker| {
+        timely::execute(timely::Configuration::Process(NUM_WORKERS), move |worker| {
             let send = send.lock().unwrap().clone();
 
             let (mut input, probe) = 
@@ -965,7 +1039,7 @@ mod test {
                     input.send(event);
                 });
 
-                let new_time = Product::new(times[round].0, times[round].1);
+                let new_time = Product::new(times[round].1, times[round].0);
                 input.advance_to(new_time);
 
                 worker.step_while(|| probe.less_than(input.time()));
@@ -973,7 +1047,7 @@ mod test {
         }).unwrap();
 
         let mut actual_res: Vec<_> = recv.extract().iter().cloned()
-            .map(|(time, tuples)| (time.inner.outer, tuples))
+            .map(|(time, tuples)| (time.inner.inner, tuples))
             .collect();
 
         let mut expected_res: Vec<_> = expected.into_iter()
@@ -1047,7 +1121,7 @@ mod test {
         let (send, recv) = ::std::sync::mpsc::channel();
         let send = std::sync::Arc::new(std::sync::Mutex::new(send));
         
-        timely::execute_from_args(std::env::args().skip(1), move |worker| {
+        timely::execute(timely::Configuration::Process(NUM_WORKERS), move |worker| {
             let send = send.lock().unwrap().clone();
 
             let (mut inputs, probe) = 
@@ -1070,7 +1144,7 @@ mod test {
                         move |inputs, output, notificator| {
                             inputs.into_iter().for_each(|(ts, input)| {
                                 input.for_each(|time, data| {
-                                    let entry = stash.entry(time.time().inner.outer
+                                    let entry = stash.entry(time.time().inner.inner
                                                             .clone())
                                         .or_insert_with(Vec::new);
                                     data.drain(..).for_each(|d| {
@@ -1082,7 +1156,7 @@ mod test {
                             });
 
                             while let Some(cap) = notificator.next() {
-                                let tp = &cap.0.time().inner.outer;
+                                let tp = &cap.0.time().inner.inner;
                                 let tp_data = stash.get(&tp).unwrap_or(&Vec::new()).clone();
                                 output.session(&cap.0).give_iterator(tp_data.into_iter());
                             }
@@ -1094,12 +1168,12 @@ mod test {
                     (inputs, stream.probe())
                 });
 
-            let first_epoch = Product::new(times[0].0, times[0].1);
+            let first_epoch = Product::new(times[0].1, times[0].0);
            inputs.iter().for_each(|(_, ref mut input)| {input.advance_to(first_epoch)});
 
             // Send data and step the workers
             for round in 0..times.len()-1 {
-                let next_epoch = Product::new(times[round+1].0, times[round+1].1);
+                let next_epoch = Product::new(times[round+1].1, times[round+1].0);
 
                 inputs.iter().for_each(|(ref mut ts, ref mut input)| {
                     let input_data = datas.get(&ts)
@@ -1123,7 +1197,7 @@ mod test {
         }).unwrap();
 
         let mut actual_res: Vec<_> = recv.extract().iter().cloned()
-            .map(|(time, tuples)| (time.inner.outer, tuples))
+            .map(|(time, tuples)| (time.inner.inner, tuples))
             .collect();
 
         let mut expected_res: Vec<_> = expected.into_iter()
@@ -1187,7 +1261,7 @@ mod test {
        let (send, recv) = ::std::sync::mpsc::channel();
        let send = std::sync::Arc::new(std::sync::Mutex::new(send));
        
-       timely::execute_from_args(std::env::args().skip(1), move |worker| {
+       timely::execute(timely::Configuration::Process(NUM_WORKERS), move |worker| {
            let send = send.lock().unwrap().clone();
 
            let (mut inputs, probe) = 
@@ -1211,13 +1285,13 @@ mod test {
                    (inputs, output_stream.probe())
                });
 
-           let first_time = Product::new(times[0].0, times[0].1);
+           let first_time = Product::new(times[0].1, times[0].0);
            inputs.iter().for_each(|(_, ref mut input)| {input.advance_to(first_time)});
 
 
            // Send data and step the workers
            for round in 0..times.len()-1 {
-               let next_epoch = Product::new(times[round+1].0, times[round+1].1);
+               let next_epoch = Product::new(times[round+1].1, times[round+1].0);
                
                inputs.iter().for_each(|(ref mut ts, ref mut input)| {
                    let input_data = datas.get(&ts)
@@ -1241,7 +1315,7 @@ mod test {
        }).unwrap();
 
        let mut actual_res: Vec<_> = recv.extract().iter().cloned()
-           .map(|(time, tuples)| (time.inner.outer, tuples))
+           .map(|(time, tuples)| (time.inner.inner, tuples))
            .collect();
 
        let mut expected_res: Vec<_> = expected.into_iter()
@@ -1313,7 +1387,7 @@ mod test {
         let (send, recv) = ::std::sync::mpsc::channel();
         let send = std::sync::Arc::new(std::sync::Mutex::new(send));
         
-        timely::execute_from_args(std::env::args().skip(1), move |worker| {
+        timely::execute(timely::Configuration::Process(NUM_WORKERS), move |worker| {
             let send = send.lock().unwrap().clone();
 
             let (mut input, probe) = 
@@ -1327,7 +1401,7 @@ mod test {
                 (input, probe)
             });
            
-           let first_time = Product::new(times[0].0, times[0].1);
+           let first_time = Product::new(times[0].1, times[0].0);
            input.advance_to(first_time);
 
             for round in 0usize..data.len() {
@@ -1338,7 +1412,7 @@ mod test {
                     input.send(event);
                 });
                 
-                let new_time = Product::new(times[round+1].0, times[round+1].1);
+                let new_time = Product::new(times[round+1].1, times[round+1].0);
                 input.advance_to(new_time);
 
                 worker.step_while(|| probe.less_than(input.time()));
@@ -1346,7 +1420,7 @@ mod test {
         }).unwrap();
 
         let mut actual_res: Vec<_> = recv.extract().iter().cloned()
-            .map(|(time, tuples)| (time.inner.outer, tuples))
+            .map(|(time, tuples)| (time.inner.inner, tuples))
             .collect();
 
         let mut expected_res: Vec<_> = expected.into_iter()
