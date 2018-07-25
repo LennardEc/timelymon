@@ -29,6 +29,10 @@ name = "fuzzer"
 path = "src/bin/fuzzer.rs"
 
 [[bin]]
+name = "csvadapter"
+path = "src/bin/csvadapter.rs"
+
+[[bin]]
 name = "verify"
 path = "src/bin/verify.rs"
 

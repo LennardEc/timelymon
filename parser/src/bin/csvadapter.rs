@@ -20,19 +20,12 @@ use parser::types::{Arg, build_fact_args};
 fn main() {   
     let args: Vec<String> = env::args().collect();
     let path = args[1].clone();
-    println!("path: {}", path);
     if let Ok(f) = File::open(path) {
-        println!("Opened file");
         let mut file = BufReader::new(&f);
-         let mut write_f = File::create("data/one_day.txt");
+         let mut write_f = File::create("./data/test");
          if let Ok(mut w_f) = write_f {
              let mut write_file = BufWriter::new(&w_f);
              for line in file.lines() {
-  //          loop {
-  //              let mut l: String = read!("{}\n");
-  //              if l == "q" {
-  //                  break;
-  //              }
                 let l = line.unwrap();
                 match parse_command(&l) {
                     Done(_a, (f, tp, ts)) => {
@@ -54,7 +47,7 @@ fn main() {
 
 named!(parse_command<&str, (Formula, usize, usize)>,
     ws!(do_parse!(
-        command: alphanumeric >>
+        command: take_until!(",") >>
         char!(',') >>
         tag!("tp") >>
         char!('=') >>

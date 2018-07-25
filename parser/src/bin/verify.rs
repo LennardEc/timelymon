@@ -97,8 +97,13 @@ fn main() {
                     curr_ts = data_ts;
                     
                     // Advance input when we advance the timepoint.
+                    let start = SystemTime::now();
+                    
                     input.advance_to(Product::new(curr_ts, curr_tp));
                     worker.step_while(|| probe.less_than(input.time()));
+                    
+                    let duration = start.elapsed().unwrap().subsec_millis();
+                    send_latency.send(duration);
                 } else {
                     tp_to_ts.insert(data_tp, data_ts);
                     if counter == event_rate {

@@ -229,7 +229,7 @@ named!(formula_l2<&str, Formula>,
 ///   fact_name(arg+)
 named!(fact<&str, Formula>,
     ws!(do_parse!(
-        name: alphanumeric >>
+        name: take_until!("(") >>
         args: delimited!(
             char!('('),
             separated_list_complete!(char!(','), arg),
