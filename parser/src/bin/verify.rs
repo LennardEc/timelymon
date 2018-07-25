@@ -34,10 +34,14 @@ use timely::dataflow::operators::Inspect;
 use timely::progress::nested::product::Product;
 use timely::progress::timestamp::RootTimestamp;
 use timely::dataflow::operators::Probe;
+use std::time::SystemTime;
 
 fn main() {
     let (send, recv) = ::std::sync::mpsc::channel();
     let send = std::sync::Arc::new(std::sync::Mutex::new(send));
+
+    let (send_latency, recv_latency) = ::std::sync::mpsc::channel();
+    let send_latency = std::sync::Arc::new(std::sync::Mutex::new(send_latency));
 
     let input_error = "\n\n\nInvalid input. The verifier takes 4 arguments: \n
         verify <policy> <data_file_path> <number_of_workers> <event_rate>\n
@@ -51,6 +55,7 @@ fn main() {
     let f = parse_formula(policy);
     timely::execute(timely::Configuration::Process(num_threads), move |worker| {
         let send = send.lock().unwrap().clone();
+        let send_latency = send_latency.lock().unwrap().clone();
         
         let (mut input, probe)
                     = worker.dataflow::<Product<usize, usize>,_,_>(|scope| {
@@ -90,6 +95,10 @@ fn main() {
                 if event_rate == 0 {
                     curr_tp = data_tp;
                     curr_ts = data_ts;
+                    
+                    // Advance input when we advance the timepoint.
+                    input.advance_to(Product::new(curr_ts, curr_tp));
+                    worker.step_while(|| probe.less_than(input.time()));
                 } else {
                     tp_to_ts.insert(data_tp, data_ts);
                     if counter == event_rate {
@@ -97,6 +106,14 @@ fn main() {
                         if let Some(ts) = new_ts {
                             curr_tp += 1;
                             curr_ts = ts.clone();
+                            
+                            // Advance input when we advance the timepoint.
+                            let start = SystemTime::now();
+                            input.advance_to(Product::new(curr_ts, curr_tp));
+                            worker.step_while(|| probe.less_than(input.time()));
+
+                            let duration = start.elapsed().unwrap().subsec_millis();
+                            send_latency.send(duration);
                         } else {
                             continue;
                         }
@@ -106,30 +123,36 @@ fn main() {
                     counter += 1;
                 }
 
-                input.advance_to(Product::new(curr_ts, curr_tp));
-                worker.step_while(|| probe.less_than(input.time()));
                 
                 if worker.index() == 0 {
-                    println!("tp: {}, ts: {}", curr_tp, curr_ts);
                     input.send(args[2].to_string().clone());
                 }
             }
         }
     }).unwrap();
+    
+    let mut all_durations = Vec::new();
+    
+    while let Ok(duration) = recv_latency.recv() {
+        all_durations.push(duration);
+    }
+    all_durations.sort();
+    let mid = all_durations.len()/2;
+    let latency_median = all_durations[mid];
+    println!("{}", latency_median);
 
     let mut res: Vec<_> = recv.extract().iter().cloned()
         .map(|(time, tuples)| (time.inner.inner, tuples))
         .collect();
 
-    res.iter().for_each(|(time, tuples)| {
-        println!("Tp {}: ", time.to_string());
-        for tuple in tuples {
-            print!("    ");
-            tuple.into_iter().for_each(|d| {
-                print!("  {}  ", d.to_string());
-            });
-            println!();
-        }
-    });
-
+   // res.iter().for_each(|(time, tuples)| {
+   //     println!("Tp {}: ", time.to_string());
+   //     for tuple in tuples {
+   //         print!("    ");
+   //         tuple.into_iter().for_each(|d| {
+   //             print!("  {}  ", d.to_string());
+   //         });
+   //         println!();
+   //     }
+   // });
 }
