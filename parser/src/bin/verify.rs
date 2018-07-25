@@ -20,6 +20,7 @@ use parser::types::Formula;
 use std::io::BufReader;
 use std::io::BufRead;
 use std::fs::File;
+use std::collections::HashMap;
 use timely::dataflow::operators::Input;
 use timely::dataflow::operators::Capture;
 use timely::dataflow::operators::ToStream;
@@ -40,7 +41,7 @@ fn main() {
 
     let input_error = "\n\n\nInvalid input. The verifier takes 4 arguments: \n
         verify <policy> <data_file_path> <number_of_workers> <event_rate>\n
-        E.g. cargo run --bin verify -- 'p(x)' ./data/one_hour.txt 1000\n\n";
+        E.g. cargo run --bin verify -- 'p(x)' ./data/one_hour 1000\n\n";
     let args: Vec<String> = std::env::args().collect();
     let policy = args.get(1).unwrap_or_else(|| panic!(input_error));
     let input_data_file = args.get(2).unwrap_or_else(|| panic!(input_error)).clone();
@@ -63,15 +64,49 @@ fn main() {
        
         if let Ok(fi) = File::open(input_data_file.clone()) {
             let mut file = BufReader::new(&fi);
+            let mut curr_tp = 0;
+            let mut curr_ts = 0;
+            let mut counter = 0;
+            let mut tp_to_ts: HashMap<usize, usize> = HashMap::new();
+
             for line in file.lines() {
                 let mut l = line.unwrap();
                 let args: Vec<&str> = l.splitn(3, ' ').collect();  
                 
-                input.advance_to(Product::new(args[0].parse::<usize>().unwrap(),
-                                              args[1].parse::<usize>().unwrap()));
+                let data_tp = args[0].parse::<usize>().unwrap();
+                let data_ts = args[1].parse::<usize>().unwrap();
+
+                // Initialise the timer with the data initial time. After that
+                // we can choose what rate to send the data at.
+                if curr_ts == 0 {
+                    curr_tp = data_tp;
+                    curr_ts = data_ts;
+                }
+
+                // If the event rate was input as 0, we don't modify the data
+                // rate and send it as it is in the original data.
+                // If the event rate was specified as anything else, we send it
+                // at that rate.
+                if event_rate == 0 {
+                    curr_tp = data_tp;
+                    curr_ts = data_ts;
+                } else {
+                    tp_to_ts.insert(data_tp, data_ts);
+                    if counter == event_rate {
+                        curr_tp += 1;
+                        curr_ts = *tp_to_ts.get(&curr_tp).unwrap_or(&curr_ts);
+                        counter = 0;
+                    }
+                    
+                    counter += 1;
+                }
+
+                input.advance_to(Product::new(curr_ts, curr_tp));
                 worker.step_while(|| probe.less_than(input.time()));
                 
                 if worker.index() == 0 {
+
+                println!("tp: {}, ts: {}", curr_tp, curr_ts.to_string());
                     input.send(args[2].to_string().clone());
                 }
             }
@@ -79,7 +114,7 @@ fn main() {
     }).unwrap();
 
     let mut res: Vec<_> = recv.extract().iter().cloned()
-        .map(|(time, tuples)| (time.inner.outer, tuples))
+        .map(|(time, tuples)| (time.inner.inner, tuples))
         .collect();
 
     res.iter().for_each(|(time, tuples)| {
