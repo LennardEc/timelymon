@@ -123,7 +123,6 @@ fn main() {
 			                let in_ms = duration.as_secs() * 1000 +
             	            duration.subsec_nanos() as u64 / 1000000;
                             send_latency.send(in_ms);
-                            println!("latency: {}", in_ms);
                         } else {
                             continue;
                         }
@@ -148,7 +147,6 @@ fn main() {
 			let in_ms = duration.as_secs() * 1000 +
             duration.subsec_nanos() as u64 / 1000000;
             send_latency.send(in_ms);
-            println!("latency: {}", in_ms);
         }
     }).unwrap();
     
