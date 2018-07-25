@@ -95,34 +95,35 @@ fn main() {
                 if event_rate == 0 {
                     curr_tp = data_tp;
                     curr_ts = data_ts;
-                    
-                    // Advance input when we advance the timepoint.
+                   
                     let start = SystemTime::now();
-                    
+                            
                     input.advance_to(Product::new(curr_ts, curr_tp));
                     worker.step_while(|| probe.less_than(input.time()));
-                    
+
                     let duration = start.elapsed().unwrap();
-	            let in_ms = duration.as_secs() * 1000 +
-            		        duration.subsec_nanos() as u64 / 1000000;
+			        let in_ms = duration.as_secs() * 1000 +
+            	    duration.subsec_nanos() as u64 / 1000000;
                     send_latency.send(in_ms);
                 } else {
                     tp_to_ts.insert(data_tp, data_ts);
+                
                     if counter == event_rate {
                         let new_ts = tp_to_ts.get(&(curr_tp+1));
                         if let Some(ts) = new_ts {
                             curr_tp += 1;
                             curr_ts = ts.clone();
-                            
-                            // Advance input when we advance the timepoint.
+                
                             let start = SystemTime::now();
+                            
                             input.advance_to(Product::new(curr_ts, curr_tp));
                             worker.step_while(|| probe.less_than(input.time()));
 
                             let duration = start.elapsed().unwrap();
-			    let in_ms = duration.as_secs() * 1000 +
-            				duration.subsec_nanos() as u64 / 1000000;
+			                let in_ms = duration.as_secs() * 1000 +
+            	            duration.subsec_nanos() as u64 / 1000000;
                             send_latency.send(in_ms);
+                            println!("latency: {}", in_ms);
                         } else {
                             continue;
                         }
@@ -131,12 +132,23 @@ fn main() {
                     
                     counter += 1;
                 }
-
+                
                 
                 if worker.index() == 0 {
                     input.send(args[2].to_string().clone());
                 }
             }
+            
+            let start = SystemTime::now();
+            
+            input.advance_to(Product::new(curr_ts, curr_tp+1));
+            worker.step_while(|| probe.less_than(input.time()));
+
+            let duration = start.elapsed().unwrap();
+			let in_ms = duration.as_secs() * 1000 +
+            duration.subsec_nanos() as u64 / 1000000;
+            send_latency.send(in_ms);
+            println!("latency: {}", in_ms);
         }
     }).unwrap();
     
@@ -154,14 +166,14 @@ fn main() {
         .map(|(time, tuples)| (time.inner.inner, tuples))
         .collect();
 
-   res.iter().for_each(|(time, tuples)| {
-       println!("Tp {}: ", time.to_string());
-       for tuple in tuples {
-           print!("    ");
-           tuple.into_iter().for_each(|d| {
-               print!("  {}  ", d.to_string());
-           });
-           println!();
-       }
-   });
+//   res.iter().for_each(|(time, tuples)| {
+//       println!("Tp {}: ", time.to_string());
+//       for tuple in tuples {
+//           print!("    ");
+//           tuple.into_iter().for_each(|d| {
+//               print!("  {}  ", d.to_string());
+//           });
+//           println!();
+//       }
+//   });
 }

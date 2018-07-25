@@ -3,7 +3,7 @@ readonly RATES=(1000 10000 100000 1000000)
 readonly WORKERS=(1 2 4 8 16)
 readonly POLICY='true'
 readonly INPUT_DATA_FILE='one_hour'
-readonly DIR=$(dirname "$(readlink -n "$0")")
+readonly DIR=$(cd $(dirname "$0"); pwd)
 
 readonly DATA_DIR='../data/'
 
@@ -37,11 +37,11 @@ function run() {
     local rate="$4"
     local verbose="$5"
     local output="$DIR/output"
+    echo $DIR
     cd "$DIR"
-    local date=`date '+%Y_%m_%d_%H_%M_%S'`
-    local command="RUSTFLAGS=-Awarnings cargo run --bin verify -- '$policy'
-    $DATA_DIR$input_data_file $workers $rate
-    > $output/${input_data_file}_${rate}r_${workers}w_$policy_$date"
+    local command="RUSTFLAGS=-Awarnings cargo run --features='simplify_formulas, optimise_evaluation' --bin verify -- '$policy'
+    '$DATA_DIR$input_data_file' $workers $rate
+    > $output/result.txt"
     if [ "$verbose" = true ] ; then
         eval ${command}
     else
@@ -73,7 +73,7 @@ function main() {
     for r in "${rates[@]}"; do
    	    for w in "${workers[@]}"; do
             let i+=1
-            status "$policy" $w $r "$input_data_file" $i $max
+           # status "$policy" $w $r "$input_data_file" $i $max
    	    	
             run "$policy" $w "$input_data_file" $r $verbose
    	    done
