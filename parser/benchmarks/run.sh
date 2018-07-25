@@ -45,7 +45,7 @@ function run() {
     if [ "$verbose" = true ] ; then
         eval ${command}
     else
-            eval $command 2> /dev/null
+        eval $command 2> /dev/null
     fi
 }
 
@@ -72,11 +72,10 @@ function main() {
     let max=$(bc <<< "${#rates[@]}*${#workers[@]}")
     for r in "${rates[@]}"; do
    	    for w in "${workers[@]}"; do
-   	    	run "$policy" $w "$input_data_file" $r $verbose
-            
             let i+=1
-            
-            status $policy $w $r $input_data_file $i $max
+            status "$policy" $w $r "$input_data_file" $i $max
+   	    	
+            run "$policy" $w "$input_data_file" $r $verbose
    	    done
     done
 }
