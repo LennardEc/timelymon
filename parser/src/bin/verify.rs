@@ -102,8 +102,10 @@ fn main() {
                     input.advance_to(Product::new(curr_ts, curr_tp));
                     worker.step_while(|| probe.less_than(input.time()));
                     
-                    let duration = start.elapsed().unwrap().subsec_millis();
-                    send_latency.send(duration);
+                    let duration = start.elapsed().unwrap();
+	            let in_ms = duration.as_secs() * 1000 +
+            		        duration.subsec_nanos() as u64 / 1000000;
+                    send_latency.send(in_ms);
                 } else {
                     tp_to_ts.insert(data_tp, data_ts);
                     if counter == event_rate {
@@ -117,8 +119,10 @@ fn main() {
                             input.advance_to(Product::new(curr_ts, curr_tp));
                             worker.step_while(|| probe.less_than(input.time()));
 
-                            let duration = start.elapsed().unwrap().subsec_millis();
-                            send_latency.send(duration);
+                            let duration = start.elapsed().unwrap();
+			    let in_ms = duration.as_secs() * 1000 +
+            				duration.subsec_nanos() as u64 / 1000000;
+                            send_latency.send(in_ms);
                         } else {
                             continue;
                         }
@@ -150,14 +154,14 @@ fn main() {
         .map(|(time, tuples)| (time.inner.inner, tuples))
         .collect();
 
-   // res.iter().for_each(|(time, tuples)| {
-   //     println!("Tp {}: ", time.to_string());
-   //     for tuple in tuples {
-   //         print!("    ");
-   //         tuple.into_iter().for_each(|d| {
-   //             print!("  {}  ", d.to_string());
-   //         });
-   //         println!();
-   //     }
-   // });
+   res.iter().for_each(|(time, tuples)| {
+       println!("Tp {}: ", time.to_string());
+       for tuple in tuples {
+           print!("    ");
+           tuple.into_iter().for_each(|d| {
+               print!("  {}  ", d.to_string());
+           });
+           println!();
+       }
+   });
 }
