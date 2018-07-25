@@ -93,8 +93,13 @@ fn main() {
                 } else {
                     tp_to_ts.insert(data_tp, data_ts);
                     if counter == event_rate {
-                        curr_tp += 1;
-                        curr_ts = *tp_to_ts.get(&curr_tp).unwrap_or(&curr_ts);
+                        let new_ts = tp_to_ts.get(&(curr_tp+1));
+                        if let Some(ts) = new_ts {
+                            curr_tp += 1;
+                            curr_ts = ts.clone();
+                        } else {
+                            continue;
+                        }
                         counter = 0;
                     }
                     
@@ -105,8 +110,7 @@ fn main() {
                 worker.step_while(|| probe.less_than(input.time()));
                 
                 if worker.index() == 0 {
-
-                println!("tp: {}, ts: {}", curr_tp, curr_ts.to_string());
+                    println!("tp: {}, ts: {}", curr_tp, curr_ts);
                     input.send(args[2].to_string().clone());
                 }
             }
