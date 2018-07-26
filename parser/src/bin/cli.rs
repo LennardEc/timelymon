@@ -49,8 +49,14 @@ fn main() {
             std::result::Result::Ok(_) => {
                 let mut l: String = read!("{}\n");
                 
-                let args: Vec<&str> = l.splitn(2, ' ').collect();
-                let command: String = args.get(0).unwrap().to_string();
+                let mut args: Vec<&str> = l.splitn(2, ' ').collect();
+                let command: &str = args.get(0).unwrap();
+
+                if !is_command(command) {
+                    let formula_string = args.join("");
+                    println!("{}", parse_formula(&formula_string));
+                    continue;
+                }
                
                 if command == "q" {
                     return;
@@ -140,5 +146,12 @@ fn main() {
             std::result::Result::Err(_) => {println!("Something went wrong. Retrying...");}
     
         }
+    }
+}
+
+fn is_command(s: &str) -> bool {
+    match s {
+        "q" | "subf" | "graph" | "monitor" | "allplans" => true,
+        _ => false
     }
 }
