@@ -1032,12 +1032,14 @@ mod test {
             });
            
             for round in 0usize..data.len() {
-                data.get(round).unwrap().iter().for_each(|tuple| {
-                    let event = tuple.iter().cloned().map(|arg| {
-                        Arg::Int(arg)
-                    }).collect();
-                    input.send(event);
-                });
+                if worker.index() == 0 {
+                    data.get(round).unwrap().iter().for_each(|tuple| {
+                        let event = tuple.iter().cloned().map(|arg| {
+                            Arg::Int(arg)
+                        }).collect();
+                        input.send(event);
+                    });
+                }
 
                 let new_time = Product::new(times[round].1, times[round].0);
                 input.advance_to(new_time);
@@ -1176,16 +1178,18 @@ mod test {
                 let next_epoch = Product::new(times[round+1].1, times[round+1].0);
 
                 inputs.iter().for_each(|(ref mut ts, ref mut input)| {
-                    let input_data = datas.get(&ts)
-                        .unwrap_or(&Vec::new()).clone();
-                    let input_data_tp = input_data.get(round)
-                        .unwrap_or(&Vec::new()).clone();
-                    
-                    for d in input_data_tp {
-                        let event = d.iter().cloned()
-                                     .map(|arg| Arg::Int(arg))
-                                     .collect();
-                        input.send(event);
+                    if worker.index() == 0 {
+                        let input_data = datas.get(&ts)
+                            .unwrap_or(&Vec::new()).clone();
+                        let input_data_tp = input_data.get(round)
+                            .unwrap_or(&Vec::new()).clone();
+ 
+                        for d in input_data_tp {
+                            let event = d.iter().cloned()
+                                         .map(|arg| Arg::Int(arg))
+                                         .collect();
+                            input.send(event);
+                        }
                     }
 
                     input.advance_to(next_epoch);
@@ -1294,16 +1298,18 @@ mod test {
                let next_epoch = Product::new(times[round+1].1, times[round+1].0);
                
                inputs.iter().for_each(|(ref mut ts, ref mut input)| {
-                   let input_data = datas.get(&ts)
-                       .unwrap_or(&Vec::new()).clone();
-                   let input_data_tp = input_data.get(round)
-                       .unwrap_or(&Vec::new()).clone();
-                   
-                   for d in input_data_tp {
-                       let event = d.iter().cloned()
-                                    .map(|arg| Arg::Int(arg))
-                                    .collect();
-                       input.send(event);
+                   if worker.index() == 0 {
+                       let input_data = datas.get(&ts)
+                           .unwrap_or(&Vec::new()).clone();
+                       let input_data_tp = input_data.get(round)
+                           .unwrap_or(&Vec::new()).clone();
+                       
+                       for d in input_data_tp {
+                           let event = d.iter().cloned()
+                                        .map(|arg| Arg::Int(arg))
+                                        .collect();
+                           input.send(event);
+                       }
                    }
 
                    input.advance_to(next_epoch);
@@ -1405,12 +1411,14 @@ mod test {
            input.advance_to(first_time);
 
             for round in 0usize..data.len() {
-                data.get(round).unwrap().iter().for_each(|tuple| {
-                    let event = tuple.iter().cloned().map(|arg| {
-                        Arg::Int(arg)
-                    }).collect();
-                    input.send(event);
-                });
+                if worker.index() == 0 {
+                    data.get(round).unwrap().iter().for_each(|tuple| {
+                        let event = tuple.iter().cloned().map(|arg| {
+                            Arg::Int(arg)
+                        }).collect();
+                        input.send(event);
+                    });
+                }
                 
                 let new_time = Product::new(times[round+1].1, times[round+1].0);
                 input.advance_to(new_time);
