@@ -61,7 +61,6 @@ impl<'a, A: Allocate> Monitor<'a, A> {
             }
         });
 
-        output.inspect_time(|t, d| println!("{}: Sending data: {:?}", t.inner, d));
         (f_vars, output)
     }
 
@@ -85,10 +84,15 @@ impl<'a, A: Allocate> Monitor<'a, A> {
     }
 
     fn create_temporal_stream(&mut self, f: &Formula) -> (Vec<String>, Stream<Child<'a, Root<A>, usize>, Vec<Arg>>) {
-        //println!("Creating temporal stream for: {}", f.to_string());
        
-        let plans = self.evaluation_plans_holder
-                             .get_plans_for_temporal_formula(f);
+        let mut plans = Vec::new();
+        
+        self.evaluation_plans_holder.get_plans_for_temporal_formula(f)
+            .into_iter().for_each(|(k, v)| {
+                plans.push((k, v));
+            });
+
+        plans.sort();
 
         let mut attr_names = Vec::new();
 
@@ -265,6 +269,7 @@ impl<'a, A: Allocate> Monitor<'a, A> {
 
 
         let mut todo = monitor.graph.get_base_formulas();
+        todo.sort();
         let mut new_todo = Vec::new();
 
         while todo.len() != 0 {
@@ -274,7 +279,8 @@ impl<'a, A: Allocate> Monitor<'a, A> {
                     // Create operator.
                     monitor.create_stream(&data_stream, &f);
 
-                    let dependants = monitor.graph.get_formula_dependants(&f);
+                    let mut dependants = monitor.graph.get_formula_dependants(&f);
+
                     dependants.into_iter().for_each(|dependant| {
                         if !monitor.stream_map.contains_key(&calculate_hash(&dependant)) {
                             new_todo.push(dependant);
@@ -286,6 +292,7 @@ impl<'a, A: Allocate> Monitor<'a, A> {
                 }
             }); 
 
+            new_todo.sort();
             todo.append(&mut new_todo);
         }
 
@@ -406,7 +413,7 @@ mod tests {
     use timely;
     use types::Arg;
 
-    const NUM_WORKERS: usize = 3;
+    const NUM_WORKERS: usize = 10;
 
     #[test]
     fn split_vars_from_vals_test() {
@@ -469,7 +476,12 @@ mod tests {
 
                (input, time_input, probe)
             });
+            
+            let next_epoch = times[0].0;
+            input.advance_to(next_epoch);
+            time_input.advance_to(next_epoch);
 
+                worker.step_while(|| probe.less_than(input.time()));
             // Send data and step the workers
             for round in 0usize..times.len()-1 {
                 let next_epoch = times[round+1].0;

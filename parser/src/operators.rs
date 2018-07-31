@@ -542,7 +542,7 @@ mod test {
     use timely::dataflow::channels::pact::Pipeline;
     use types::Arg;
 
-    const NUM_WORKERS: usize = 8;
+    const NUM_WORKERS: usize = 10;
 
     #[test]
     fn find_common_vars() {
