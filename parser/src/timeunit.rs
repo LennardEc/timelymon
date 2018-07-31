@@ -18,10 +18,6 @@ impl TimeInterval {
     pub fn new(start: TS, end: TS) -> TimeInterval {
         TimeInterval {start, end}
     }
-
-    pub fn is_at_bottom(i: &TimeInterval) -> bool {
-        i.start == TS::new(0) && (i.end == TS::new(0) || i.end == TS::infinity())
-    }
 }
 
 impl Add<usize> for TimeInterval {

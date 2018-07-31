@@ -99,34 +99,42 @@ fn main() {
                         timely::execute_from_args(std::env::args().skip(1), move |worker| {
                             let send = send.lock().unwrap().clone();
                             
-                            let (mut input, probe)
-                                        = worker.dataflow::<Product<usize, usize>,_,_>(|scope| {
+                            let (mut input, mut time_input, probe)
+                                        = worker.dataflow::<usize,_,_>(|scope| {
                                 let (input, stream) = scope.new_input::<String>();
+                                let (time_input, time_stream) = scope.new_input::<usize>();
                                 
-                                let (attrs, output) = Monitor::init(stream, f.to_string());
+                                let (attrs, output) = Monitor::init(stream,
+                                                                    time_stream,
+                                                                    f.to_string());
                                 
                                 output.capture_into(send);
-                                (input, output.probe())
+                                (input, time_input, output.probe())
                             });
                            
-                            if let Ok(fi) = File::open("data/one_hour.txt") {
+                            if let Ok(fi) = File::open("./data/one_hour") {
                                 println!("Opened file");
                                 let mut file = BufReader::new(&fi);
                                 for line in file.lines() {
                                     let mut l = line.unwrap();
                                     let args: Vec<&str> = l.splitn(3, ' ').collect();  
-                                    
-                                    input.advance_to(Product::new(args[0].parse::<usize>().unwrap(),
-                                                                  args[1].parse::<usize>().unwrap()));
+                                    let tp = args[0].parse::<usize>().unwrap();
+                                    let ts = args[1].parse::<usize>().unwrap();
+
+                                    time_input.advance_to(tp);
+                                    time_input.send(ts);
+                                    input.advance_to(tp);
                                     worker.step_while(|| probe.less_than(input.time()));
                                     
                                     input.send(args[2].to_string().clone());
                                 }
+                            } else {
+                                println!("Could not open data file.");
                             }
                         }).unwrap();
 
                         let mut res: Vec<_> = recv.extract().iter().cloned()
-                            .map(|(time, tuples)| (time.inner.outer, tuples))
+                            .map(|(time, tuples)| (time.inner, tuples))
                             .collect();
 
                         res.iter().for_each(|(time, tuples)| {

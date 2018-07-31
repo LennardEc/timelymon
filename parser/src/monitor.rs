@@ -31,17 +31,19 @@ use timely::dataflow::ScopeParent;
 use timely::dataflow::scopes::Root;
 use timely::Allocate;
 use timely::progress::nested::Summary::Local;
+use timely::dataflow::operators::Delay;
 use std;
 use constants::calculate_hash;
 
 pub struct Monitor<'a, A: Allocate> {
-    stream_map: HashMap<u64, (Vec<String>, Stream<Child<'a, Root<A>, Product<usize, usize>>, Vec<Arg>>)>,
+    stream_map: HashMap<u64, (Vec<String>, Stream<Child<'a, Root<A>, usize>, Vec<Arg>>)>,
+    time_stream: Stream<Child<'a, Root<A>, usize>, usize>,
     evaluation_plans_holder: EvaluationPlanHolder,
     graph: DependencyGraph
 }
 
 impl<'a, A: Allocate> Monitor<'a, A> {
-    fn create_base_stream(&mut self, f: &Formula, input: &Stream<Child<'a, Root<A>, Product<usize, usize>>, String>) -> (Vec<String>, Stream<Child<'a, Root<A>, Product<usize, usize>>, Vec<Arg>>) {
+    fn create_base_stream(&mut self, f: &Formula, input: &Stream<Child<'a, Root<A>, usize>, String>) -> (Vec<String>, Stream<Child<'a, Root<A>, usize>, Vec<Arg>>) {
         
         let (f_name, (var_indices, f_vars), (val_indices, f_vals)) 
             = split_fact(f);
@@ -65,6 +67,7 @@ impl<'a, A: Allocate> Monitor<'a, A> {
                         let (name, vars, vals) = 
                             split_vars_from_vals(&f, &var_indices_copy, &val_indices_copy);
                         if (name == name_copy && vals == vals_copy) {
+                            //println!("Sending data: {:?}", vars);
                             output.session(&time).give(vars.clone());
                         }
                     })
@@ -75,7 +78,7 @@ impl<'a, A: Allocate> Monitor<'a, A> {
         (vars_copy, output)
     }
 
-    fn create_stream(&mut self, initial: &Stream<Child<'a, Root<A>, Product<usize, usize>>, String>, f: &Formula) {
+    fn create_stream(&mut self, initial: &Stream<Child<'a, Root<A>, usize>, String>, f: &Formula) {
         if self.stream_map.contains_key(&calculate_hash(f)) { return; }
 
         let (attrs, output) = match f.clone() {
@@ -94,7 +97,7 @@ impl<'a, A: Allocate> Monitor<'a, A> {
         self.stream_map.insert(calculate_hash(f), (attrs, output));
     }
 
-    fn create_temporal_stream(&mut self, f: &Formula) -> (Vec<String>, Stream<Child<'a, Root<A>, Product<usize, usize>>, Vec<Arg>>) {
+    fn create_temporal_stream(&mut self, f: &Formula) -> (Vec<String>, Stream<Child<'a, Root<A>, usize>, Vec<Arg>>) {
         //println!("Creating temporal stream for: {}", f.to_string());
        
         let plans = self.evaluation_plans_holder
@@ -104,7 +107,6 @@ impl<'a, A: Allocate> Monitor<'a, A> {
 
         let mut circular_dependency: Option<(TS, Expr)> = None;
         let mut streams = Vec::new();
-        let ping_stream = self.stream_map.get(&PING_STREAM_FLAG).unwrap().1.clone();
         for (ts, plan) in plans  {
             if let FULL = plan {
                 continue;
@@ -113,13 +115,12 @@ impl<'a, A: Allocate> Monitor<'a, A> {
                 continue;
             }
             if contains_circular_dependency(f, &plan) {
-                   circular_dependency = Some((ts, plan));
-                   continue;
+                circular_dependency = Some((ts, plan));
+                continue;
             }
 
             let (attr, stream) = self.create_stream_from_evaluation_plan(plan);
-            let pinged_stream = stream.ping(&ping_stream);
-            streams.push((ts.clone(), pinged_stream));
+            streams.push((ts.clone(), stream));
             if attr.len() > 0 {
                 attr_names = attr.clone();
             }
@@ -131,36 +132,95 @@ impl<'a, A: Allocate> Monitor<'a, A> {
 
         let output = {
             if let Some((ts, expr)) = circular_dependency {
-                println!("Creating loop");
                 // Create loop
-                let (handle, stream) = streams[0].1.scope().loop_variable(Product::new(std::usize::MAX, std::usize::MAX), Local(1));
-                self.stream_map.insert(calculate_hash(&f), (attr_names.clone(), stream));
-                let (substr_attrs, circular_substream) = self.create_stream_from_evaluation_plan(expr);
-                let pinged_loop_stream = circular_substream.ping(&ping_stream);
-                streams.push((ts, pinged_loop_stream.clone()));
+                let (handle, stream) = streams[0].1.scope()
+                    .loop_variable(std::usize::MAX, 1);
+                self.stream_map.insert(calculate_hash(&f), (attr_names.clone(), stream.clone()));
+                let (substr_attrs, circular_substream) =
+                    self.create_stream_with_circular_dependency(&f, &stream, expr);
+                streams.push((ts, circular_substream));
 
-                let output = temporal_join(streams);
+                let output = temporal_join(streams, self.time_stream.clone());
                 output.connect_loop(handle);
                 output
             } else {
-                temporal_join(streams)
+                temporal_join(streams, self.time_stream.clone())
             }
         };
 
         (attr_names, output)
     }
+    
+    fn create_stream_with_circular_dependency(&self,
+            f: &Formula, 
+            s: &Stream<Child<'a, Root<A>, usize>, Vec<Arg>>,
+            plan: Expr) 
+        -> (Vec<String>, Stream<Child<'a, Root<A>, usize>, Vec<Arg>>) {
+        match plan.clone() {
+            Assign(tp, subf) => {
+                let (attrs, stream) = self.stream_map.get(&calculate_hash(&*subf))
+                    .unwrap();
+
+                let out_stream = if &*subf == f {
+                    s
+                } else {
+                    stream
+                };
+                
+                (attrs.clone(), out_stream.clone())
+            },
+            Join(e1, e2) => {
+                let (attrs1, lhs) = self.create_stream_with_circular_dependency(f, s, *e1);
+                let (attrs2, rhs) = self.create_stream_with_circular_dependency(f, s, *e2);
+                
+                lhs.inner_join(&rhs, CURR, CURR, &attrs1, &attrs2)
+            },
+            UnionJoin(e1, e2) => {
+                let (attrs1, lhs) = self.create_stream_with_circular_dependency(f, s, *e1);
+                let (attrs2, rhs) = self.create_stream_with_circular_dependency(f, s, *e2);
+                
+                lhs.union_join(&rhs, CURR, CURR, &attrs1, &attrs2)
+            },
+            Antijoin(e1, e2) => {
+                let (attrs1, lhs) = self.create_stream_with_circular_dependency(f, s, *e1);
+                let (attrs2, rhs) = self.create_stream_with_circular_dependency(f, s, *e2);
+                
+                lhs.anti_join(&rhs, CURR, CURR, &attrs1, &attrs2)
+            },
+            Project(vars, expr) => {
+                let (attrs, stream) = self.create_stream_with_circular_dependency(f, s, *expr);
+                let mut keep_attrs = vec![];
+                attrs.iter().for_each(|item| {
+                    if !vars.contains(item) {
+                        keep_attrs.push(item.clone());
+                    }
+                });
+
+                stream.projection(&attrs, &keep_attrs)
+            },
+            Error(m) => {
+                println!("{:?}", m);
+                panic!();
+
+            },
+            _ => panic!("Evaluation operator not recognised")
+        }
+    }
 
     fn create_stream_from_evaluation_plan(&self, plan: Expr) 
-        -> (Vec<String>, Stream<Child<'a, Root<A>, Product<usize, usize>>, Vec<Arg>>) {
+        -> (Vec<String>, Stream<Child<'a, Root<A>, usize>, Vec<Arg>>) {
         match plan.clone() {
             Assign(tp, f) => {
                 //println!("Panicking? - {}", f.to_string());
-                let (attrs, stream) = self.stream_map.get(&calculate_hash(&*f))
-                    .unwrap();
-
-                let ping_stream = &self.stream_map.get(&PING_STREAM_FLAG).unwrap().1;
-                let output_stream = stream.ping(ping_stream).repeat(tp);
-                (attrs.clone(), output_stream)
+                
+                let (attrs, stream) = self.stream_map.get(&calculate_hash(&*f)).unwrap().clone();
+                if let TP::PREV = tp {
+                    (attrs, stream.delay(|d, tp| {
+                        RootTimestamp::new(tp.inner.clone() + 1)
+                    }))
+                } else {
+                    (attrs, stream)
+                }
             },
             Join(e1, e2) => {
                 let (attrs1, lhs) = self.create_stream_from_evaluation_plan(*e1);
@@ -200,30 +260,21 @@ impl<'a, A: Allocate> Monitor<'a, A> {
         }
     }
 
-    pub fn init(data_stream: Stream<Child<'a, Root<A>, Product<usize, usize>>, String>, policy: String)
-        -> (Vec<String>, Stream <Child<'a, Root<A>, Product<usize, usize>>, Vec<Arg>>) {
+    pub fn init(data_stream: Stream<Child<'a, Root<A>, usize>, String>,
+                time_stream: Stream<Child<'a, Root<A>, usize>, usize>,
+                policy: String)
+        -> (Vec<String>, Stream <Child<'a, Root<A>, usize>, Vec<Arg>>) {
+        
         let f = parse_formula(&policy);
         let graph = build_dependency_graph(&f);
 
-        let mut monitor = Monitor {stream_map: HashMap::new(), 
-                                   evaluation_plans_holder: 
+        let mut monitor = Monitor {
+            stream_map: HashMap::new(), 
+            time_stream,
+            evaluation_plans_holder: 
                 EvaluationPlanHolder::init(graph.get_all_subformulas()),
-                graph
+            graph
         };
-
-        let ping_stream: Stream<Child<'a, Root<A>, Product<usize, usize>>, Vec<Arg>> = data_stream.unary_notify(
-            Pipeline, "PING", None, move |input, output, notificator| {
-                let mut ts_seen: Vec<usize> = Vec::new();
-                while let Some((time, data)) = input.next() {
-                    let curr_tp = time.time().inner.inner;
-                    if !ts_seen.contains(&curr_tp) {
-                        output.session(&time).give(Vec::new());
-                    }
-                    ts_seen.push(curr_tp.clone());
-                }
-        });
-
-        monitor.stream_map.insert(PING_STREAM_FLAG, (Vec::new(), ping_stream));
 
 
         let mut todo = monitor.graph.get_base_formulas();
@@ -440,25 +491,30 @@ mod tests {
         timely::execute(timely::Configuration::Process(NUM_WORKERS), move |worker| {
             let send = send.lock().unwrap().clone();
 
-            let (mut input, probe) = worker.dataflow::<Product<usize, usize>,_,_>(|scope| {
+            let (mut input, mut time_input, probe) =
+                worker.dataflow::<usize,_,_>(|scope| {
 
                let (input, stream) = scope.new_input::<String>();
+               let (time_input, time_stream) = scope.new_input::<usize>();
            
-               let (attrs, output) = Monitor::init(stream, policy.clone());
-               output.inspect(|d| println!("Outputting {:?}", d));
+               let (attrs, output) = Monitor::init(stream,
+                                                   time_stream,
+                                                   policy.clone());
+               // output.inspect(|d| println!("Outputting {:?}", d));
 
                let probe = output.probe();
                output.capture_into(send);
 
-               (input, probe)
+               (input, time_input, probe)
             });
 
-            let first_epoch = Product::new(times[0].1, times[0].0);
+            let first_epoch = times[0].0;
             input.advance_to(first_epoch);
+            time_input.advance_to(first_epoch);
 
             // Send data and step the workers
             for round in 0usize..times.len()-1 {
-                let next_epoch = Product::new(times[round+1].1, times[round+1].0);
+                let next_epoch = times[round+1].0;
 
                 let data = input_data.get(round).unwrap_or(&Vec::new()).clone();
                 
@@ -466,14 +522,16 @@ mod tests {
                     input.send(d);
                 }
 
+                time_input.send(times[round].1);
                 input.advance_to(next_epoch);
+                time_input.advance_to(next_epoch);
 
                 worker.step_while(|| probe.less_than(input.time()));
             }
         }).unwrap();
 
         let mut actual_res: Vec<_> = recv.extract().iter().cloned()
-            .map(|(time, tuples)| (time.inner.inner, tuples))
+            .map(|(time, tuples)| (time.inner, tuples))
             .collect();
 
         sort_operator_result(&mut actual_res);
@@ -785,6 +843,425 @@ mod tests {
         let policy = "<(p(x)?.q(x)?).@|".to_string();
 
         let expected = [(1, [[3]])];
+    
+        let data_transformed: Vec<Vec<&str>> =
+            data.into_iter().map(|events| {
+                events.into_iter().map(|event| event.clone()).collect()
+            }).collect();
+        
+        let expected_transoformed: Vec<(usize, Vec<Vec<Arg>>)> =
+            expected.into_iter().map(|(tp, tp_data)| {
+                let tuples = tp_data.into_iter().map(|tuple| {
+                    tuple.into_iter().map(|arg| Arg::Int(arg.clone())).collect()
+                }).collect();
+                (tp.clone() as usize, tuples)
+            }).collect();
+        test_dataflow(policy, data_transformed, times, expected_transoformed);
+    }
+    
+    #[test]
+    fn temporal_two_steps_past_infinity() {
+        let data = [["p(3)", "q(3)"],
+                    ["p(5)", "q(6)"],
+                    ["p(7)", "q(8)"]];
+
+        let times = vec![(0, 0), (1, 1), (2, 2), (3, 3)];
+
+        let policy = "<p(x)?.@.@|".to_string();
+
+        let expected = [(2, [[3]])];
+
+    
+        let data_transformed: Vec<Vec<&str>> =
+            data.into_iter().map(|events| {
+                events.into_iter().map(|event| event.clone()).collect()
+            }).collect();
+        
+        let expected_transoformed: Vec<(usize, Vec<Vec<Arg>>)> =
+            expected.into_iter().map(|(tp, tp_data)| {
+                let tuples = tp_data.into_iter().map(|tuple| {
+                    tuple.into_iter().map(|arg| Arg::Int(arg.clone())).collect()
+                }).collect();
+                (tp.clone() as usize, tuples)
+            }).collect();
+        test_dataflow(policy, data_transformed, times, expected_transoformed);
+    }
+    
+    #[test]
+    fn temporal_two_steps_past_interval() {
+        let data = [["p(3)", "q(3)"],
+                    ["p(5)", "q(6)"],
+                    ["p(7)", "q(8)"]];
+
+        let times = vec![(0, 0), (1, 1), (2, 2), (3, 3)];
+
+        let policy = "<p(x)?.@.@|[0,2]".to_string();
+
+        let expected = [(2, [[3]])];
+    
+        let data_transformed: Vec<Vec<&str>> =
+            data.into_iter().map(|events| {
+                events.into_iter().map(|event| event.clone()).collect()
+            }).collect();
+        
+        let expected_transoformed: Vec<(usize, Vec<Vec<Arg>>)> =
+            expected.into_iter().map(|(tp, tp_data)| {
+                let tuples = tp_data.into_iter().map(|tuple| {
+                    tuple.into_iter().map(|arg| Arg::Int(arg.clone())).collect()
+                }).collect();
+                (tp.clone() as usize, tuples)
+            }).collect();
+        test_dataflow(policy, data_transformed, times, expected_transoformed);
+    }
+    
+    #[test]
+    fn temporal_three_steps_past_interval() {
+        let data = [["p(3)", "q(3)"],
+                    ["p(5)", "q(6)"],
+                    ["p(7)", "q(8)"],
+                    ["p(9)", "q(10)"]];
+
+        let times = vec![(0, 0), (1, 1), (2, 2), (3, 3), (4, 4)];
+
+        let policy = "<p(x)?.@.@.@|[0,4]".to_string();
+
+        let expected = [(3, [[3]])];
+    
+        let data_transformed: Vec<Vec<&str>> =
+            data.into_iter().map(|events| {
+                events.into_iter().map(|event| event.clone()).collect()
+            }).collect();
+        
+        let expected_transoformed: Vec<(usize, Vec<Vec<Arg>>)> =
+            expected.into_iter().map(|(tp, tp_data)| {
+                let tuples = tp_data.into_iter().map(|tuple| {
+                    tuple.into_iter().map(|arg| Arg::Int(arg.clone())).collect()
+                }).collect();
+                (tp.clone() as usize, tuples)
+            }).collect();
+        test_dataflow(policy, data_transformed, times, expected_transoformed);
+    }
+    
+    #[test]
+    fn several_timepoints_with_the_same_timestamps() {
+        let data = [["p(3)", "q(3)"],
+                    ["p(5)", "q(6)"],
+                    ["p(7)", "q(8)"]];
+
+        let times = vec![(0, 0), (1, 0), (2, 0), (3, 0)];
+
+        let policy = "<p(x)?.@.@|[0,0]".to_string();
+
+        let expected = [(2, [[3]])];
+    
+        let data_transformed: Vec<Vec<&str>> =
+            data.into_iter().map(|events| {
+                events.into_iter().map(|event| event.clone()).collect()
+            }).collect();
+        
+        let expected_transoformed: Vec<(usize, Vec<Vec<Arg>>)> =
+            expected.into_iter().map(|(tp, tp_data)| {
+                let tuples = tp_data.into_iter().map(|tuple| {
+                    tuple.into_iter().map(|arg| Arg::Int(arg.clone())).collect()
+                }).collect();
+                (tp.clone() as usize, tuples)
+            }).collect();
+        test_dataflow(policy, data_transformed, times, expected_transoformed);
+    }
+
+    #[test]
+    fn two_timepoints_non_overlapping_intervals() {
+        let data = [["p(3)", "q(3)"],
+                    ["p(5)", "q(6)"]];
+
+        let times = vec![(0, 0), (1, 2), (2, 3)];
+
+        let policy = "<p(x)?.@|[0,1]".to_string();
+
+        let expected = Vec::new();
+    
+        let data_transformed: Vec<Vec<&str>> =
+            data.into_iter().map(|events| {
+                events.into_iter().map(|event| event.clone()).collect()
+            }).collect();
+        
+        test_dataflow(policy, data_transformed, times, expected);
+    }
+    
+    #[test]
+    fn past_and_present_infinity() {
+        let data = [["p(3)", "q(3)"],
+                    ["p(5)", "q(6)"],
+                    ["p(7)", "q(8)"]];
+
+        let times = vec![(0, 0), (1, 1), (2, 2), (3, 3)];
+
+        let policy = "<p(x)?.@.p(y)?|".to_string();
+
+        let expected = [(1, [[3, 5]]),
+                        (2, [[5, 7]])];
+    
+        let data_transformed: Vec<Vec<&str>> =
+            data.into_iter().map(|events| {
+                events.into_iter().map(|event| event.clone()).collect()
+            }).collect();
+        
+        let expected_transoformed: Vec<(usize, Vec<Vec<Arg>>)> =
+            expected.into_iter().map(|(tp, tp_data)| {
+                let tuples = tp_data.into_iter().map(|tuple| {
+                    tuple.into_iter().map(|arg| Arg::Int(arg.clone())).collect()
+                }).collect();
+                (tp.clone() as usize, tuples)
+            }).collect();
+        test_dataflow(policy, data_transformed, times, expected_transoformed);
+    }
+    
+    #[test]
+    fn present_fact_past_something_infinity() {
+        let data = [["p(3)", "q(3)"],
+                    ["p(5)", "q(6)"],
+                    ["p(7)", "q(8)"]];
+
+        let times = vec![(0, 0), (1, 1), (2, 2), (3, 3)];
+
+        let policy = "<@.p(y)?|".to_string();
+
+        let expected = [(1, [[5]]),
+                        (2, [[7]])];
+    
+        let data_transformed: Vec<Vec<&str>> =
+            data.into_iter().map(|events| {
+                events.into_iter().map(|event| event.clone()).collect()
+            }).collect();
+        
+        let expected_transoformed: Vec<(usize, Vec<Vec<Arg>>)> =
+            expected.into_iter().map(|(tp, tp_data)| {
+                let tuples = tp_data.into_iter().map(|tuple| {
+                    tuple.into_iter().map(|arg| Arg::Int(arg.clone())).collect()
+                }).collect();
+                (tp.clone() as usize, tuples)
+            }).collect();
+        test_dataflow(policy, data_transformed, times, expected_transoformed);
+    }
+    
+    #[test]
+    fn many_facts_equality() {
+        let data = [["p(3)", "q(3)", "r(3)"],
+                    ["p(3)", "q(3)", "r(3)"],
+                    ["p(7)", "q(8)", "q(2)"]];
+
+        let times = vec![(0, 0), (1, 1), (2, 2), (3, 3)];
+
+        let policy = "<p(x)?.q(x)?.r(x)?.@.p(x)?|".to_string();
+
+        let expected = [(1, [[3]])];
+    
+        let data_transformed: Vec<Vec<&str>> =
+            data.into_iter().map(|events| {
+                events.into_iter().map(|event| event.clone()).collect()
+            }).collect();
+        
+        let expected_transoformed: Vec<(usize, Vec<Vec<Arg>>)> =
+            expected.into_iter().map(|(tp, tp_data)| {
+                let tuples = tp_data.into_iter().map(|tuple| {
+                    tuple.into_iter().map(|arg| Arg::Int(arg.clone())).collect()
+                }).collect();
+                (tp.clone() as usize, tuples)
+            }).collect();
+        test_dataflow(policy, data_transformed, times, expected_transoformed);
+    }
+    
+    #[test]
+    fn multi_interval() {
+        let data = [["p(3)", "q(3)"],
+                    ["p(5)", "q(6)"],
+                    ["p(7)", "q(8)"]];
+
+        let times = vec![(0, 0), (1, 1), (2, 2), (3, 3)];
+
+        let policy = "<p(x)?.@*|[0,2]".to_string();
+
+        let expected = vec![(0, vec![vec![3]]),
+                            (1, vec![vec![3], vec![5]]),
+                            (2, vec![vec![3], vec![5], vec![7]])];
+    
+        let data_transformed: Vec<Vec<&str>> =
+            data.into_iter().map(|events| {
+                events.into_iter().map(|event| event.clone()).collect()
+            }).collect();
+        
+        let expected_transoformed: Vec<(usize, Vec<Vec<Arg>>)> =
+            expected.into_iter().map(|(tp, tp_data)| {
+                let tuples = tp_data.into_iter().map(|tuple| {
+                    tuple.into_iter().map(|arg| Arg::Int(arg.clone())).collect()
+                }).collect();
+                (tp.clone() as usize, tuples)
+            }).collect();
+        test_dataflow(policy, data_transformed, times, expected_transoformed);
+    }
+    
+    #[test]
+    fn multi_interval_long() {
+        let data = [["p(1)"],
+                    ["p(2)"],
+                    ["p(3)"],
+                    ["p(4)"],
+                    ["p(5)"],
+                    ["p(6)"],
+                    ["p(7)"],
+                    ["p(8)"],
+                    ["p(9)"],
+                    ["p(10)"],
+                    ["p(11)"],
+                    ["p(12)"]];
+
+        let times = vec![(0, 0), (1, 1), (2, 2), (3, 3), (4, 4), (5, 5), (6, 6),
+                         (7, 7), (8, 8), (9, 9), (10, 10), (11, 11), (12, 12)];
+
+        let policy = "<p(x)?.@*|[0, 15]".to_string();
+
+        let expected = vec![(0, vec![vec![1]]),
+                            (1, vec![vec![1], vec![2]]),
+                            (2, vec![vec![1], vec![2], vec![3]]),
+                            (3, vec![vec![1], vec![2], vec![3], vec![4]]),
+                            (4, vec![vec![1], vec![2], vec![3], vec![4], vec![5]]),
+                            (5, vec![vec![1], vec![2], vec![3], vec![4], vec![5],
+                                     vec![6]]),
+                            (6, vec![vec![1], vec![2], vec![3], vec![4], vec![5],
+                                     vec![6], vec![7]]),
+                            (7, vec![vec![1], vec![2], vec![3], vec![4], vec![5],
+                                     vec![6], vec![7], vec![8]]),
+                            (8, vec![vec![1], vec![2], vec![3], vec![4], vec![5],
+                                     vec![6], vec![7], vec![8], vec![9]]),
+                            (9, vec![vec![1], vec![2], vec![3], vec![4], vec![5],
+                                     vec![6], vec![7], vec![8], vec![9], vec![10]]),
+                            (10, vec![vec![1], vec![2], vec![3], vec![4], vec![5],
+                                     vec![6], vec![7], vec![8], vec![9], vec![10],
+                                     vec![11]]),
+                            (11, vec![vec![1], vec![2], vec![3], vec![4], vec![5],
+                                     vec![6], vec![7], vec![8], vec![9], vec![10],
+                                     vec![11], vec![12]])];
+    
+        let data_transformed: Vec<Vec<&str>> =
+            data.into_iter().map(|events| {
+                events.into_iter().map(|event| event.clone()).collect()
+            }).collect();
+        
+        let expected_transoformed: Vec<(usize, Vec<Vec<Arg>>)> =
+            expected.into_iter().map(|(tp, tp_data)| {
+                let tuples = tp_data.into_iter().map(|tuple| {
+                    tuple.into_iter().map(|arg| Arg::Int(arg.clone())).collect()
+                }).collect();
+                (tp.clone() as usize, tuples)
+            }).collect();
+        test_dataflow(policy, data_transformed, times, expected_transoformed);
+    }
+    
+    #[test]
+    fn multi_infinity_long() {
+        let data = [["p(1)"],
+                    ["p(2)"],
+                    ["p(3)"],
+                    ["p(4)"],
+                    ["p(5)"],
+                    ["p(6)"],
+                    ["p(7)"],
+                    ["p(8)"],
+                    ["p(9)"],
+                    ["p(10)"],
+                    ["p(11)"],
+                    ["p(12)"]];
+
+        let times = vec![(0, 0), (1, 1), (2, 2), (3, 3), (4, 4), (5, 5), (6, 6),
+                         (7, 7), (8, 8), (9, 9), (10, 10), (11, 11), (12, 12)];
+
+        let policy = "<p(x)?.@*|".to_string();
+
+        let expected = vec![(0, vec![vec![1]]),
+                            (1, vec![vec![1], vec![2]]),
+                            (2, vec![vec![1], vec![2], vec![3]]),
+                            (3, vec![vec![1], vec![2], vec![3], vec![4]]),
+                            (4, vec![vec![1], vec![2], vec![3], vec![4], vec![5]]),
+                            (5, vec![vec![1], vec![2], vec![3], vec![4], vec![5],
+                                     vec![6]]),
+                            (6, vec![vec![1], vec![2], vec![3], vec![4], vec![5],
+                                     vec![6], vec![7]]),
+                            (7, vec![vec![1], vec![2], vec![3], vec![4], vec![5],
+                                     vec![6], vec![7], vec![8]]),
+                            (8, vec![vec![1], vec![2], vec![3], vec![4], vec![5],
+                                     vec![6], vec![7], vec![8], vec![9]]),
+                            (9, vec![vec![1], vec![2], vec![3], vec![4], vec![5],
+                                     vec![6], vec![7], vec![8], vec![9], vec![10]]),
+                            (10, vec![vec![1], vec![2], vec![3], vec![4], vec![5],
+                                     vec![6], vec![7], vec![8], vec![9], vec![10],
+                                     vec![11]]),
+                            (11, vec![vec![1], vec![2], vec![3], vec![4], vec![5],
+                                     vec![6], vec![7], vec![8], vec![9], vec![10],
+                                     vec![11], vec![12]])];
+    
+        let data_transformed: Vec<Vec<&str>> =
+            data.into_iter().map(|events| {
+                events.into_iter().map(|event| event.clone()).collect()
+            }).collect();
+        
+        let expected_transoformed: Vec<(usize, Vec<Vec<Arg>>)> =
+            expected.into_iter().map(|(tp, tp_data)| {
+                let tuples = tp_data.into_iter().map(|tuple| {
+                    tuple.into_iter().map(|arg| Arg::Int(arg.clone())).collect()
+                }).collect();
+                (tp.clone() as usize, tuples)
+            }).collect();
+        test_dataflow(policy, data_transformed, times, expected_transoformed);
+    }
+    
+    #[test]
+    fn multi_infinity_long_past_present() {
+        let data = [["p(1)", "q(10)", "q(1)"],
+                    ["p(2)", "q(20)", "q(20)"],
+                    ["p(3)", "q(1)", "q(3)"],
+                    ["p(4)", "q(40)", "q(40)"],
+                    ["p(5)", "q(4)", "q(1)"]];
+
+        let times = vec![(0, 0), (1, 1), (2, 2), (3, 3), (4, 4), (5, 5)];
+
+        let policy = "<p(x)?.@*.q(x)?|".to_string();
+
+        let expected = vec![(0, vec![vec![1]]),
+                            (2, vec![vec![1], vec![3]]),
+                            (4, vec![vec![1], vec![4]])];
+    
+        let data_transformed: Vec<Vec<&str>> =
+            data.into_iter().map(|events| {
+                events.into_iter().map(|event| event.clone()).collect()
+            }).collect();
+        
+        let expected_transoformed: Vec<(usize, Vec<Vec<Arg>>)> =
+            expected.into_iter().map(|(tp, tp_data)| {
+                let tuples = tp_data.into_iter().map(|tuple| {
+                    tuple.into_iter().map(|arg| Arg::Int(arg.clone())).collect()
+                }).collect();
+                (tp.clone() as usize, tuples)
+            }).collect();
+        test_dataflow(policy, data_transformed, times, expected_transoformed);
+    }
+    
+    #[test]
+    fn multi_infinity_long_any_time_in_the_past() {
+        let data = [["p(1)", "q(10)", "q(1)"],
+                    ["p(2)", "q(2)", "q(20)"],
+                    ["p(3)", "q(1)", "q(3)"],
+                    ["p(4)", "q(40)", "q(40)"],
+                    ["p(5)", "q(4)", "q(1)"]];
+
+        let times = vec![(0, 0), (1, 1), (2, 2), (3, 3), (4, 4), (5, 5)];
+
+        let policy = "<p(x)?.@*.q(x)?.@*|".to_string();
+
+        let expected = vec![(0, vec![vec![1]]),
+                            (1, vec![vec![1], vec![2]]),
+                            (2, vec![vec![1], vec![2], vec![3]]),
+                            (3, vec![vec![1], vec![2], vec![3]]),
+                            (4, vec![vec![1], vec![2], vec![3], vec![4]])];
     
         let data_transformed: Vec<Vec<&str>> =
             data.into_iter().map(|events| {

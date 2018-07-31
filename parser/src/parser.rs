@@ -1,4 +1,5 @@
 use nom::{digit, alpha, alphanumeric};
+use nom::IResult;
 use nom::IResult::Done;
 
 use types::*;
@@ -229,7 +230,11 @@ named!(formula_l2<&str, Formula>,
 ///   fact_name(arg+)
 named!(fact<&str, Formula>,
     ws!(do_parse!(
-        name: take_until!("(") >>
+        name: take_while!(|c| {
+            let forbidden_fact_name_chars = ['(', ')', '<', '|', '[', ']', '@',
+                                             '.', '+', '?',];
+            !forbidden_fact_name_chars.contains(&c)
+        }) >>
         args: delimited!(
             char!('('),
             separated_list_complete!(char!(','), arg),

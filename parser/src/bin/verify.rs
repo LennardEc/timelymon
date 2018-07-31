@@ -57,14 +57,15 @@ fn main() {
         let send = send.lock().unwrap().clone();
         let send_latency = send_latency.lock().unwrap().clone();
         
-        let (mut input, probe)
-                    = worker.dataflow::<Product<usize, usize>,_,_>(|scope| {
+        let (mut input, mut time_input, probe)
+                    = worker.dataflow::<usize,_,_>(|scope| {
             let (input, stream) = scope.new_input::<String>();
+            let (time_input, time_stream) = scope.new_input::<usize>();
             
-            let (attrs, output) = Monitor::init(stream, f.to_string());
+            let (attrs, output) = Monitor::init(stream, time_stream, f.to_string());
             
             output.capture_into(send);
-            (input, output.probe())
+            (input, time_input, output.probe())
         });
        
         if let Ok(fi) = File::open(input_data_file.clone()) {
@@ -98,7 +99,11 @@ fn main() {
                    
                     let start = SystemTime::now();
                             
-                    input.advance_to(Product::new(curr_ts, curr_tp));
+                    time_input.advance_to(curr_tp);
+                    time_input.send(curr_ts);
+
+                    input.advance_to(curr_tp);
+
                     worker.step_while(|| probe.less_than(input.time()));
 
                     let duration = start.elapsed().unwrap();
@@ -114,9 +119,12 @@ fn main() {
                             curr_tp += 1;
                             curr_ts = ts.clone();
                 
+                            time_input.advance_to(curr_tp);
+                            time_input.send(curr_ts);
+
                             let start = SystemTime::now();
                             
-                            input.advance_to(Product::new(curr_ts, curr_tp));
+                            input.advance_to(curr_tp);
                             worker.step_while(|| probe.less_than(input.time()));
 
                             let duration = start.elapsed().unwrap();
@@ -140,7 +148,7 @@ fn main() {
             
             let start = SystemTime::now();
             
-            input.advance_to(Product::new(curr_ts, curr_tp+1));
+            input.advance_to(curr_tp+1);
             worker.step_while(|| probe.less_than(input.time()));
 
             let duration = start.elapsed().unwrap();
@@ -161,7 +169,7 @@ fn main() {
     println!("{}", latency_median);
 
     let mut res: Vec<_> = recv.extract().iter().cloned()
-        .map(|(time, tuples)| (time.inner.inner, tuples))
+        .map(|(time, tuples)| (time.inner, tuples))
         .collect();
 
 //   res.iter().for_each(|(time, tuples)| {
