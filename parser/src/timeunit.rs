@@ -5,8 +5,6 @@ use std::ops::SubAssign;
 use std::fmt;
 use timeunit::TS::*;
 use timeunit::TP::*;
-use timely::progress::Timestamp;
-use timely::progress::nested::product::Product;
 
 #[derive(Debug, Copy, Clone, PartialEq, Eq, Hash, PartialOrd, Ord)]
 pub struct TimeInterval {
@@ -17,10 +15,6 @@ pub struct TimeInterval {
 impl TimeInterval {
     pub fn new(start: TS, end: TS) -> TimeInterval {
         TimeInterval {start, end}
-    }
-
-    pub fn is_at_bottom(i: &TimeInterval) -> bool {
-        i.start == TS::new(0) && (i.end == TS::new(0) || i.end == TS::infinity())
     }
 }
 
@@ -185,7 +179,6 @@ impl SubAssign<usize> for TS {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use super::TS::*;
 
     #[test]
     fn timestamp_add() {

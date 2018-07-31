@@ -1,38 +1,16 @@
-
-#[macro_use]
-
 extern crate text_io;
 extern crate parser;
 extern crate timely;
 
-use std::io;
-use std::io::Write;
-use std::collections::HashSet;
 use parser::*;
-use parser::dependency_graph::DependencyGraph;
-use parser::TS;
-use parser::EvaluationPlanHolder;
-use parser::Expr;
-use parser::Formula::*;
-use parser::Expr::*;
 use parser::monitor::Monitor;
-use parser::types::Formula;
 use std::io::BufReader;
 use std::io::BufRead;
 use std::fs::File;
 use std::collections::HashMap;
 use timely::dataflow::operators::Input;
 use timely::dataflow::operators::Capture;
-use timely::dataflow::operators::ToStream;
-use timely::dataflow::operators::capture::Event::Messages;
-use timely::dataflow::Stream;
-use timely::dataflow::channels::pact::Pipeline;
-use timely::dataflow::InputHandle;
-use parser::operators::Join;
 use timely::dataflow::operators::capture::Extract;
-use timely::dataflow::operators::Inspect;
-use timely::progress::nested::product::Product;
-use timely::progress::timestamp::RootTimestamp;
 use timely::dataflow::operators::Probe;
 use std::time::SystemTime;
 
@@ -57,14 +35,15 @@ fn main() {
         let send = send.lock().unwrap().clone();
         let send_latency = send_latency.lock().unwrap().clone();
         
-        let (mut input, probe)
-                    = worker.dataflow::<Product<usize, usize>,_,_>(|scope| {
+        let (mut input, mut time_input, probe)
+                    = worker.dataflow::<usize,_,_>(|scope| {
             let (input, stream) = scope.new_input::<String>();
+            let (time_input, time_stream) = scope.new_input::<usize>();
             
-            let (attrs, output) = Monitor::init(stream, f.to_string());
+            let (attrs, output) = Monitor::init(stream, time_stream, f.to_string());
             
             output.capture_into(send);
-            (input, output.probe())
+            (input, time_input, output.probe())
         });
        
         if let Ok(fi) = File::open(input_data_file.clone()) {
@@ -98,7 +77,11 @@ fn main() {
                    
                     let start = SystemTime::now();
                             
-                    input.advance_to(Product::new(curr_ts, curr_tp));
+                    time_input.advance_to(curr_tp);
+                    time_input.send(curr_ts);
+
+                    input.advance_to(curr_tp);
+
                     worker.step_while(|| probe.less_than(input.time()));
 
                     let duration = start.elapsed().unwrap();
@@ -114,9 +97,12 @@ fn main() {
                             curr_tp += 1;
                             curr_ts = ts.clone();
                 
+                            time_input.advance_to(curr_tp);
+                            time_input.send(curr_ts);
+
                             let start = SystemTime::now();
                             
-                            input.advance_to(Product::new(curr_ts, curr_tp));
+                            input.advance_to(curr_tp);
                             worker.step_while(|| probe.less_than(input.time()));
 
                             let duration = start.elapsed().unwrap();
@@ -140,7 +126,7 @@ fn main() {
             
             let start = SystemTime::now();
             
-            input.advance_to(Product::new(curr_ts, curr_tp+1));
+            input.advance_to(curr_tp+1);
             worker.step_while(|| probe.less_than(input.time()));
 
             let duration = start.elapsed().unwrap();
@@ -160,8 +146,8 @@ fn main() {
     let latency_median = all_durations[mid];
     println!("{}", latency_median);
 
-    let mut res: Vec<_> = recv.extract().iter().cloned()
-        .map(|(time, tuples)| (time.inner.inner, tuples))
+    let res: Vec<_> = recv.extract().iter().cloned()
+        .map(|(time, tuples)| (time.inner, tuples))
         .collect();
 
 //   res.iter().for_each(|(time, tuples)| {

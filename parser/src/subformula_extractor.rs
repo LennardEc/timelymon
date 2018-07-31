@@ -4,7 +4,6 @@ use types::Regex::*;
 use dependency_graph::DependencyGraph;
 use std::collections::HashSet;
 use std::hash::Hash;
-use constants::calculate_hash;
 use timeunit::*;
 
 pub fn build_dependency_graph(f: &Formula) -> DependencyGraph {
@@ -169,13 +168,7 @@ fn union<T: Eq + Hash>(lhs: &mut HashSet<T>, rhs: HashSet<T>) {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use std::collections::HashSet;
-    use types::*;
-    use types::Formula::*;
-    use constants;
     use constants::get_diff;
-    use timeunit::*;
-    use std::iter::FromIterator;
     use std::string::ToString;
 
     fn test(f: Formula, expected: Vec<Formula>) {

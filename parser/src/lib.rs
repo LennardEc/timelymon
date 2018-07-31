@@ -26,22 +26,9 @@ pub use types::Formula;
 pub use evaluation_plan_generator::Expr;
 pub use evaluation_plan_generator::EvaluationPlanHolder;
 use timely::dataflow::operators::Capture;
-use timely::dataflow::operators::ToStream;
-use timely::dataflow::operators::capture::Event::Messages;
-use timely::dataflow::Stream;
-use timely::dataflow::channels::pact::Pipeline;
-use timely::dataflow::InputHandle;
-use timely::dataflow::operators::Map;
-use timely::dataflow::operators::Inspect;
-use types::*;
-use std::collections::HashSet;
 use monitor::Monitor;
-use types::Formula::*;
 use timely::dataflow::operators::Input;
-use operators::Join;
 use timely::dataflow::operators::capture::Extract;
-use timely::progress::nested::product::Product;
-use timely::progress::timestamp::RootTimestamp;
 use timely::dataflow::operators::Probe;
 
 pub fn main() {
@@ -49,7 +36,7 @@ pub fn main() {
 }
 
 pub fn dataflow_main() {
-    let formula = "<p(x)?.@|[0, 2]";
+    let formula = "<p(x)?.@|";
 
     let data = vec![["p(0)", "q(0, 0)", "r(0, 0, 0)"],
                     ["p(1)", "q(1, 11)", "r(1, 11, 101)"],  // Sent at time 0
@@ -79,22 +66,31 @@ pub fn dataflow_main() {
     timely::execute_from_args(std::env::args().skip(1), move |worker| {
         let send = send.lock().unwrap().clone();
         
-        let (mut input, probe)
-                    = worker.dataflow::<Product<usize, usize>,_,_>(|scope| {
-            let (input, stream) = scope.new_input::<String>();
+        let (mut input, mut time_input, probe) =
+            worker.dataflow::<usize,_,_>(|scope| {
             
-            let (attrs, output) = Monitor::init(stream, formula.to_string());
+                let (input, stream) = scope.new_input::<String>();
+           
+                let (time_input, time_stream) = scope.new_input::<usize>();
+            
+                let (attrs, output) = Monitor::init(stream,
+                                                    time_stream,
+                                                    formula.to_string());
             
             output.capture_into(send);
-            (input, output.probe())
+            (input, time_input, output.probe())
         });
        
         for round in 0usize..10 {
+            let next_epoch = times[round+1].0;
+            time_input.send(times[round].1);
+
             data.get(round as usize).unwrap().iter().for_each(|event| {
                 input.send(event.to_string().clone());
             });
 
-            input.advance_to(Product::new(times[round].1, times[round].0));
+            input.advance_to(next_epoch);
+            time_input.advance_to(next_epoch);
 
             worker.step_while(|| probe.less_than(input.time()));
         }
@@ -103,8 +99,8 @@ pub fn dataflow_main() {
         worker.step();
     }).unwrap();
     
-    let mut res: Vec<_> = recv.extract().iter().cloned()
-        .map(|(time, tuples)| (time.inner.outer, tuples))
+    let res: Vec<_> = recv.extract().iter().cloned()
+        .map(|(time, tuples)| (time.inner, tuples))
         .collect();
 
     res.iter().for_each(|(time, tuples)| {

@@ -113,7 +113,7 @@ named!(conj<&str, Formula>,
     ))
 );
 
-/// disj = since {'||' disj}
+/// disj = possibly {'||' disj}
 named!(disj<&str, Formula>,
     ws!(do_parse!(
         lhs: possibly >>
@@ -213,15 +213,15 @@ named!(trigger<&str, Formula>,
 
 /// formula_l1 = not | exists | formula_l2
 named!(formula_l1<&str, Formula>,
-    ws!(alt!(
+    ws!(alt_complete!(
         not | exists | forall | formula_l2
     ))
 );
 
 /// formula_l2 = temporal | fact | once | always | prev | bracketted_formula 
 named!(formula_l2<&str, Formula>,
-    ws!(alt!(
-        true_f | false_f | temporal | fact | once | always | prev | bracketted_formula
+    ws!(alt_complete!(
+        true_f | false_f | temporal | once | always | prev | bracketted_formula | fact
     ))   
 );
 
@@ -229,7 +229,11 @@ named!(formula_l2<&str, Formula>,
 ///   fact_name(arg+)
 named!(fact<&str, Formula>,
     ws!(do_parse!(
-        name: take_until!("(") >>
+        name: take_while!(|c| {
+            let forbidden_fact_name_chars = ['(', ')', '<', '|', '[', ']', '@',
+                                             '.', '+', '?',];
+            !forbidden_fact_name_chars.contains(&c)
+        }) >>
         args: delimited!(
             char!('('),
             separated_list_complete!(char!(','), arg),
@@ -380,7 +384,7 @@ named!(bracketted_formula<&str, Formula>,
 ///  - strings, e.g. 'hey'
 ///  - varibales, e.g. x
 named!(arg<&str, Arg>,
-    ws!(alt!(
+    ws!(alt_complete!(
             string | number | variable
     ))
 );
@@ -496,7 +500,7 @@ named!(multi<&str, Regex>,
 
 /// regex_l3 = bracketted_regex | eval | stub | formula_shortcut
 named!(regex_l3<&str, Regex>,
-    ws!(alt!(
+    ws!(alt_complete!(
         bracketted_regex | eval | stub | formula_shortcut
     ))
 );

@@ -3,7 +3,6 @@ use std::collections::HashSet;
 use types::Formula;
 use types::Formula::{FormulaError};
 use std::fmt;
-
 use constants::calculate_hash;
 
 type Id = u64;
@@ -46,7 +45,7 @@ impl DependencyGraph {
 
         let hash = calculate_hash(&f);
         
-        let mut dep_node = Node::new(f.clone());
+        let dep_node = Node::new(f.clone());
         self.h.insert(hash, dep_node);
 
         self.set_up_bidirectional_connection(&f, &subformulas);
@@ -149,7 +148,7 @@ impl DependencyGraph {
             .for_each(|subformula| {
                 let subf_hash = calculate_hash(&subformula);
 
-                if let Some(mut subdep) = self.h.get_mut(&subf_hash) {
+                if let Some(subdep) = self.h.get_mut(&subf_hash) {
                     subdep.dependants.insert(hash.clone());
                     dependencies.insert(subf_hash);
                 } else {
@@ -160,15 +159,6 @@ impl DependencyGraph {
             });
 
         self.h.get_mut(&hash).unwrap().dependencies = dependencies;
-    }
-
-    fn get_formula(&self, id: &Id) -> Formula {
-        if let Some(dep_node) = self.h.get(id) {
-            dep_node.f.clone()
-        } else {
-        FormulaError("Error while retrieving formula from dependency graph."
-            .to_string())
-        }
     }
 }
 
@@ -206,13 +196,8 @@ impl fmt::Display for DependencyGraph {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use std::collections::HashSet;
     use types::*;
-    use types::Formula::*;
-    use constants;
     use constants::get_diff;
-    use timeunit::TS;
-    use std::iter::FromIterator;
 
     #[test]
     fn insertion_updates_dependants() {

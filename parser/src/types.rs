@@ -5,8 +5,6 @@ use constants::CONJ_NEG_ERROR;
 use types::Formula::*;
 use types::Regex::*;
 use abomonation::Abomonation;
-use timely::Data;
-use constants;
 
 #[derive(Hash, Eq, Clone, Debug, PartialEq, Ord, PartialOrd)]
 pub enum Formula {

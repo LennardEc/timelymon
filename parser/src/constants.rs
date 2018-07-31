@@ -36,8 +36,6 @@ pub fn calculate_hash<T: Hash>(t: &T) -> u64 {
     s.finish()
 }
 
-pub const PING_STREAM_FLAG: u64 = 0;
-
 pub const TEST_FACT: &'static str = "p(\'foo\')";
    
 pub const CONJ_NEG_ERROR: &str = 

@@ -4,11 +4,9 @@ use types::Regex::*;
 use std::clone::Clone;
 use timeunit::*;
 use timeunit::TP::*;
-use timeunit::TS::*;
 use evaluation_plan_generator::Expr::*;
 use std::fmt;
 use std::collections::HashMap;
-use std::collections::HashSet;
 
 #[derive(Debug, PartialEq, Eq, Clone, Ord, PartialOrd)]
 pub enum Expr {
@@ -183,28 +181,24 @@ pub fn calc_temporal_plans(f: Formula,
                     });
                
                 let expr = build_union(lhs.clone(), rhs.clone());
-                match rhs.clone() {
-                    Assign(_, f) => {
-                        if let Temporal(_, _) = *f {}
-                        else {
-                            entry.insert(TS::infinity(), expr);
-                            break;
-                        }
-                    },
-                    FULL | EMPTY => {
-                        entry.insert(TS::infinity(), expr);
-                        break;
-                    },
-                    _ => ()
-                    
-                }
-
-                entry.insert(diff, expr.clone());
                 
-                if TimeInterval::is_at_bottom(&int) {
-                    if let INFINITY = interval.end {
-                        entry.insert(TS::infinity(), expr.clone());
-                    }
+                // We want to end the cycle for end == infinity earlier to avoid
+                // a small duplication where the evaluation plan when diff is
+                // highest is the same as when we put it in with infinity()
+                if int.start == TS::new(0) && int.end == TS::infinity() {
+                    // We want to put this in to cover the case where the
+                    // time difference is bigger than any of the registered
+                    // diffs, but there are still events in the past in the
+                    // infinity that would match.
+                    entry.insert(TS::infinity(), expr);
+                    break;
+                }
+                
+                entry.insert(diff, expr.clone());
+ 
+                // Break the loop when we have reached the bottom of the
+                // iteration, which is when the time interval is [0, 0]
+                if int.start == TS::new(0) && int.end == TS::new(0) {
                     break;
                 }
                 
@@ -322,10 +316,7 @@ fn build_assignment(i: TP, f: Formula) -> Expr {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use super::Expr::*;
-    use types::*;
     use timeunit::TS;
-    use constants;
 
     fn init_test(f: Formula) -> EvaluationPlanHolder {
         let mut formulas = vec![f];
@@ -410,7 +401,10 @@ mod tests {
 
         let mut expected = HashMap::new();
         expected.insert(TS::flag(1), EMPTY);
-        expected.insert(TS::infinity(), build_assignment(PREV, build_true()));
+        expected.insert(TS::new(0), build_assignment(PREV, build_true()));
+        expected.insert(TS::new(1), build_assignment(PREV, build_true()));
+        expected.insert(TS::new(2), build_assignment(PREV, build_true()));
+        expected.insert(TS::new(3), build_assignment(PREV, build_true()));
 
         let actual = plan_holder.get_plans_for_temporal_formula(&f);
 
@@ -436,7 +430,9 @@ mod tests {
         let plan_holder = init_test(f.clone());
 
         let mut expected = HashMap::new();
-        expected.insert(TS::infinity(), EMPTY);
+        expected.insert(TS::new(0), EMPTY);
+        expected.insert(TS::new(1), EMPTY);
+        expected.insert(TS::new(2), EMPTY);
         expected.insert(TS::flag(1), EMPTY);
 
         let actual = plan_holder.get_plans_for_temporal_formula(&f);
@@ -468,7 +464,6 @@ mod tests {
 
         let mut expected = HashMap::new();
         expected.insert(TS::flag(1), build_assignment(CURR, fact));
-        expected.insert(TS::new(0), expected_expr.clone());
         expected.insert(TS::infinity(), expected_expr.clone());
 
         let actual = plan_holder.get_plans_for_temporal_formula(&f);
@@ -492,7 +487,8 @@ mod tests {
                                                     build_eval(TEST_FORMULA!()),
                                                     TS::new(1),
                                                     TS::new(2))));
-        expected.insert(TS::infinity(), build_assignment(PREV, TEST_FORMULA!()));
+        expected.insert(TS::new(1), build_assignment(PREV, TEST_FORMULA!()));
+        expected.insert(TS::new(2), build_assignment(PREV, TEST_FORMULA!()));
         expected.insert(TS::flag(1), EMPTY);
 
         let actual = plan_holder.get_plans_for_temporal_formula(&f);
