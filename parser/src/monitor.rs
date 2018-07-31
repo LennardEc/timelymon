@@ -173,19 +173,19 @@ impl<'a, A: Allocate> Monitor<'a, A> {
                 let (attrs1, lhs) = self.create_stream_with_circular_dependency(f, s, *e1);
                 let (attrs2, rhs) = self.create_stream_with_circular_dependency(f, s, *e2);
                 
-                lhs.inner_join(&rhs, CURR, CURR, &attrs1, &attrs2)
+                lhs.inner_join(&rhs, &attrs1, &attrs2)
             },
             UnionJoin(e1, e2) => {
                 let (attrs1, lhs) = self.create_stream_with_circular_dependency(f, s, *e1);
                 let (attrs2, rhs) = self.create_stream_with_circular_dependency(f, s, *e2);
                 
-                lhs.union_join(&rhs, CURR, CURR, &attrs1, &attrs2)
+                lhs.union_join(&rhs, &attrs1, &attrs2)
             },
             Antijoin(e1, e2) => {
                 let (attrs1, lhs) = self.create_stream_with_circular_dependency(f, s, *e1);
                 let (attrs2, rhs) = self.create_stream_with_circular_dependency(f, s, *e2);
                 
-                lhs.anti_join(&rhs, CURR, CURR, &attrs1, &attrs2)
+                lhs.anti_join(&rhs, &attrs1, &attrs2)
             },
             Project(vars, expr) => {
                 let (attrs, stream) = self.create_stream_with_circular_dependency(f, s, *expr);
@@ -226,19 +226,19 @@ impl<'a, A: Allocate> Monitor<'a, A> {
                 let (attrs1, lhs) = self.create_stream_from_evaluation_plan(*e1);
                 let (attrs2, rhs) = self.create_stream_from_evaluation_plan(*e2);
                 
-                lhs.inner_join(&rhs, CURR, CURR, &attrs1, &attrs2)
+                lhs.inner_join(&rhs, &attrs1, &attrs2)
             },
             UnionJoin(e1, e2) => {
                 let (attrs1, lhs) = self.create_stream_from_evaluation_plan(*e1);
                 let (attrs2, rhs) = self.create_stream_from_evaluation_plan(*e2);
                 
-                lhs.union_join(&rhs, CURR, CURR, &attrs1, &attrs2)
+                lhs.union_join(&rhs, &attrs1, &attrs2)
             },
             Antijoin(e1, e2) => {
                 let (attrs1, lhs) = self.create_stream_from_evaluation_plan(*e1);
                 let (attrs2, rhs) = self.create_stream_from_evaluation_plan(*e2);
                 
-                lhs.anti_join(&rhs, CURR, CURR, &attrs1, &attrs2)
+                lhs.anti_join(&rhs, &attrs1, &attrs2)
             },
             Project(vars, expr) => {
                 let (attrs, stream) = self.create_stream_from_evaluation_plan(*expr);

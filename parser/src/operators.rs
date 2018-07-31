@@ -37,31 +37,16 @@ use timely::dataflow::channels::pact::Puller;
 pub trait Join<G: Scope<Timestamp=Product<RootTimestamp, usize>>> {
     fn inner_join(&self, 
                   stream2: &Stream<G, Vec<Arg>>, 
-                  tp1: TP,
-                  tp2: TP,
                   names1: &Vec<String>, 
                   names2: &Vec<String>) -> (Vec<String>, Stream<G, Vec<Arg>>);
     
-    fn accummulative_join(&self, 
-                  stream2: &Stream<G, Vec<Arg>>, 
-                  tp1: TP,
-                  tp2: TP,
-                  names1: &Vec<String>, 
-                  names2: &Vec<String>,
-                  func: fn(&HashSet<Vec<Arg>>, &HashSet<Vec<Arg>>) -> Vec<Vec<Arg>>) 
-        -> (Vec<String>, Stream<G, Vec<Arg>>);
-
     fn union_join(&self, 
                   stream2: &Stream<G, Vec<Arg>>, 
-                  tp1: TP,
-                  tp2: TP,
                   names1: &Vec<String>, 
                   names2: &Vec<String>) -> (Vec<String>, Stream<G, Vec<Arg>>);
     
     fn anti_join(&self, 
                   stream2: &Stream<G, Vec<Arg>>, 
-                  tp1: TP,
-                  tp2: TP,
                   names1: &Vec<String>, 
                   names2: &Vec<String>) -> (Vec<String>, Stream<G, Vec<Arg>>);
     
@@ -74,8 +59,6 @@ pub trait Join<G: Scope<Timestamp=Product<RootTimestamp, usize>>> {
 impl<G: Scope<Timestamp=Product<RootTimestamp, usize>>> Join<G> for Stream<G, Vec<Arg>> {    
     fn inner_join(&self, 
                   stream2: &Stream<G, Vec<Arg>>, 
-                  tp1: TP,
-                  tp2: TP,
                   names1: &Vec<String>, 
                   names2: &Vec<String>) -> (Vec<String>, Stream<G, Vec<Arg>>) {
         let ns1 = names1.clone();
@@ -93,14 +76,12 @@ impl<G: Scope<Timestamp=Product<RootTimestamp, usize>>> Join<G> for Stream<G, Ve
         let exchange1 = Exchange::new(move |event: &Vec<Arg>| {
             let k1 = split_keys(event.clone(), &k_i1).0;
             let hash = calculate_hash(&k1);
-            //println!("1: event: {:?}, Key1: {:?}, hash: {:?}", event, k1, hash);
             calculate_hash(&k1)
         });
         
         let exchange2 = Exchange::new(move |event: &Vec<Arg>| {
             let k2 = split_keys(event.clone(), &k_i2).0;
             let hash = calculate_hash(&k2);
-            //println!("2: event: {:?}, Key2: {:?}, hash: {:?}", event, k2, hash);
             calculate_hash(&k2)
         });
 
@@ -109,11 +90,11 @@ impl<G: Scope<Timestamp=Product<RootTimestamp, usize>>> Join<G> for Stream<G, Ve
                                  move |input1, input2, output, notificator| {
 
             input1.for_each(|time, data| {
+                let tp = time.time().inner.clone();
+                
                 data.drain(..).for_each(|tuple| {
-                        //println!("Received data at input1: {:?}", tuple);
                     let (key, non_keys) = split_keys(tuple.clone(), &key_indices1);
-                  //  println!("Got inner join data form input1: {:?}", tuple.clone());
-                    d1s.entry(time.time().inner.clone()).or_insert_with(HashMap::new)
+                    d1s.entry(tp).or_insert_with(HashMap::new)
                        .entry(key.clone()).or_insert_with(Vec::new)
                        .push(non_keys.clone());
                 });
@@ -122,10 +103,11 @@ impl<G: Scope<Timestamp=Product<RootTimestamp, usize>>> Join<G> for Stream<G, Ve
             });
             
             input2.for_each(|time, data| {
-                data.drain(..).for_each(|d| {
-                           // println!("Received data at input2: {:?}", d);
-                    let (key, non_keys) = split_keys(d.clone(), &key_indices2);
-                    d2s.entry(time.time().inner.clone()).or_insert_with(HashMap::new)
+                let tp = time.time().inner.clone();
+                
+                data.drain(..).for_each(|tuple| {
+                    let (key, non_keys) = split_keys(tuple.clone(), &key_indices2);
+                    d2s.entry(tp).or_insert_with(HashMap::new)
                        .entry(key.clone()).or_insert_with(Vec::new)
                        .push(non_keys.clone());
                 });
@@ -134,130 +116,86 @@ impl<G: Scope<Timestamp=Product<RootTimestamp, usize>>> Join<G> for Stream<G, Ve
             });
 
             while let Some(cap) = notificator.next() {
-                let current_tp = cap.0.time().inner.clone();
+                let tp = cap.0.time().inner.clone();
                     
-                let get_data = |tp_spec, map: &HashMap<usize, HashMap<Vec<Arg>, Vec<Vec<Arg>>>>| {
-                    if let Some(tp) = get_wanted_tp(tp_spec, current_tp) {
-                        if let Some(key_non_key_map) = map.get(&tp) {
-                            return key_non_key_map.clone();
-                        }
-                    }
-
-                    HashMap::new()
-                };
-
-                let lhs_timed_data = get_data(&tp1, &d1s);
-                let rhs_timed_data = get_data(&tp2, &d2s);
+                let lhs_timed_data = d1s.remove(&tp)
+                                        .unwrap_or(HashMap::new());
+                let rhs_timed_data = d2s.remove(&tp)
+                                        .unwrap_or(HashMap::new());
 
                 for (key, lhs_non_keys) in lhs_timed_data {
                     if let Some(rhs_non_keys) = rhs_timed_data.get(&key) {
                         rhs_non_keys.into_iter().for_each(|rhs_non_key| {
                             lhs_non_keys.iter().for_each(|lhs_non_key| {
-                                let to_give = join_matching_tuples(&key, &lhs_non_key, &rhs_non_key);
-                                //println!("Outputting join: {:?}", to_give);
+                                let to_give = join_matching_tuples(&key,
+                                                                   &lhs_non_key,
+                                                                   &rhs_non_key);
                                 output.session(&cap.0).give(to_give)
                             })
                         });
                     }
-                    
                 }
             }
-            
         });
         (new_var_order, output_stream)
     }
 
     fn union_join(&self, 
                   stream2: &Stream<G, Vec<Arg>>, 
-                  tp1: TP,
-                  tp2: TP,
                   names1: &Vec<String>, 
                   names2: &Vec<String>) -> (Vec<String>, Stream<G, Vec<Arg>>) {
-        self.accummulative_join(stream2, tp1, tp2, names1, names2, 
-            |h1, h2| {
-                h1.union(h2).cloned().collect()
-            })
-    }
-
-
-    fn anti_join(&self, 
-                  stream2: &Stream<G, Vec<Arg>>, 
-                  tp1: TP,
-                  tp2: TP,
-                  names1: &Vec<String>, 
-                  names2: &Vec<String>) -> (Vec<String>, Stream<G, Vec<Arg>>) {
-        self.accummulative_join(stream2, tp1, tp2, names1, names2, 
-            |h1, h2| {
-                h1.difference(h2).cloned().collect()
-            })
-    }
-
-    fn accummulative_join(&self, 
-                  stream2: &Stream<G, Vec<Arg>>, 
-                  tp1: TP,
-                  tp2: TP,
-                  names1: &Vec<String>, 
-                  names2: &Vec<String>,
-                  func: fn(&HashSet<Vec<Arg>>, &HashSet<Vec<Arg>>) -> Vec<Vec<Arg>>) 
-        -> (Vec<String>, Stream<G, Vec<Arg>>) {
-
-            let ns1: HashSet<String> = HashSet::from_iter(names1.clone());
-        if ns1 !=
-            HashSet::from_iter(names2.clone()) {
-            return (names1.clone(), self.clone());
-        }
-
         let (new_var_order, key_indices1, key_indices2) 
             = find_common_bound_variables(names1.clone(), names2.clone());
         
 
-        let mut d1s: HashMap<usize, HashSet<Vec<Arg>>>
+        let mut acc_data: HashMap<usize, HashSet<Vec<Arg>>>
             = HashMap::new();
-        let mut d2s: HashMap<usize, HashSet<Vec<Arg>>>
-            = HashMap::new();
-        let worker_index = self.scope().index().clone();
 
         let k_i1 = key_indices1.clone();
         let k_i2 = key_indices2.clone();
+        
         let exchange1 = Exchange::new(move |event: &Vec<Arg>| {
             let k1 = split_keys(event.clone(), &k_i1).0;
             let hash = calculate_hash(&k1);
-       //     println!("1: event: {:?}, Key1: {:?}, hash: {:?}", event, k1, hash);
             calculate_hash(&k1)
         });
         
         let exchange2 = Exchange::new(move |event: &Vec<Arg>| {
             let k2 = split_keys(event.clone(), &k_i2).0;
             let hash = calculate_hash(&k2);
-         //println!("2: event: {:?}, Key2: {:?}, hash: {:?}", event, k2, hash);
             calculate_hash(&k2)
         });
-        let mut closed_tps = HashSet::new();
 
         let output_stream = self.binary_notify(&stream2, exchange1, exchange2,
                     "Union", None, move |input1, input2, output, notificator| {
 
             input1.for_each(|time, data| {
+                let tp = time.time().inner.clone();
+                
                 data.drain(..).for_each(|tuple| {
-                    let tp = time.time().inner;
-
-                    //println!("{}: Received data at input1: {:?}", tp, tuple);
-                    d1s.entry(time.time().inner.clone())
-                        .or_insert_with(HashSet::new).insert(split_keys(tuple, &key_indices1).0);
-                    //println!("Stash after inserting in input1: {:?}", d1s);
+                    let ordered_tuple = split_keys(tuple, &key_indices1).0;
+                    let entry = acc_data.entry(tp).or_insert_with(HashSet::new);
+                    
+                    if !entry.contains(&ordered_tuple) {
+                        output.session(&time).give(ordered_tuple.clone());
+                        entry.insert(ordered_tuple);
+                    }
                 });
 
                 notificator.notify_at(time.delayed(&time.time()));
             });
 
             input2.for_each(|time, data| {
+                let tp = time.time().inner.clone();
                 data.drain(..).for_each(|tuple| {
-                    let tp = time.time().inner;
-
-                    //println!("{}: Received data at input2: {:?}", tp, tuple);
-                    d2s.entry(tp.clone())
-                        .or_insert_with(HashSet::new).insert(split_keys(tuple, &key_indices2).0);
-                    //println!("Stash after inserting in input2: {:?}", d2s);
+                    let ordered_tuple = split_keys(tuple, &key_indices2).0;
+                    
+                    let entry = acc_data.entry(tp).or_insert_with(HashSet::new);
+                    
+                    if !entry.contains(&ordered_tuple) {
+                        output.session(&time).give(ordered_tuple.clone());
+                        entry.insert(ordered_tuple);
+                    }
                 });
 
                 notificator.notify_at(time.delayed(&time.time()));
@@ -265,37 +203,85 @@ impl<G: Scope<Timestamp=Product<RootTimestamp, usize>>> Join<G> for Stream<G, Ve
 
             while let Some(cap) = notificator.next() {
                 let current_tp = cap.0.time().inner.clone();
-                //println!("Got notification for {}", current_tp);
-
-                closed_tps.insert(current_tp);
-                
-                //println!("Stash before outputting d1: {:?}", d1s);
-                //println!("Stash before outputting d2: {:?}", d2s);
-                let get_data = |tp_spec, ds: &HashMap<usize, HashSet<Vec<Arg>>>| {
-                    if let Some(tp) = get_wanted_tp(tp_spec, current_tp) {
-                        if let Some(data) = ds.get(&tp) {
-                            return data.clone();
-                        }
-                    }
-                    HashSet::new()
-                };
-
-                let lhs_data = get_data(&tp1, &d1s);
-                let rhs_data = get_data(&tp2, &d2s);
-
-                //println!("tp {}: lhs: {:?}", current_tp, lhs_data);
-                //println!("tp {}: rhs: {:?}", current_tp, rhs_data);
-                func(&lhs_data, &rhs_data).into_iter().for_each(|d| {
-                    //println!("tp {}: Outputting from union: {:?}", current_tp, d);
-                    output.session(&cap.0).give(d.clone());
-                });
+               
+                acc_data.remove(&current_tp);
             }
-
         });
 
-        (names1.clone(), output_stream)
+        (new_var_order.clone(), output_stream)
     }
-    
+
+
+    fn anti_join(&self, 
+                  stream2: &Stream<G, Vec<Arg>>, 
+                  names1: &Vec<String>, 
+                  names2: &Vec<String>) -> (Vec<String>, Stream<G, Vec<Arg>>) {
+        let (new_var_order, key_indices1, key_indices2) 
+            = find_common_bound_variables(names1.clone(), names2.clone());
+
+        let k_i1 = key_indices1.clone();
+        let k_i2 = key_indices2.clone();
+        
+        let exchange1 = Exchange::new(move |event: &Vec<Arg>| {
+            let k1 = split_keys(event.clone(), &k_i1).0;
+            let hash = calculate_hash(&k1);
+            calculate_hash(&k1)
+        });
+        
+        let exchange2 = Exchange::new(move |event: &Vec<Arg>| {
+            let k2 = split_keys(event.clone(), &k_i2).0;
+            let hash = calculate_hash(&k2);
+            calculate_hash(&k2)
+        });
+
+        let mut d1s = HashMap::new();
+        let mut d2s = HashMap::new();
+
+        let output_stream = self.binary_notify(&stream2, exchange1, exchange2,
+                    "Anti Join", None, move |input1, input2, output, notificator| {
+
+            input1.for_each(|time, data| {
+                let tp = time.time().inner.clone();
+                
+                data.drain(..).for_each(|tuple| {
+                    let ordered_tuple = split_keys(tuple, &key_indices1).0;
+                    
+                    d1s.entry(tp).or_insert_with(HashSet::new)
+                                 .insert(ordered_tuple);
+                });
+
+                notificator.notify_at(time.delayed(&time.time()));
+            });
+
+            input2.for_each(|time, data| {
+                let tp = time.time().inner.clone();
+                
+                data.drain(..).for_each(|tuple| {
+                    let ordered_tuple = split_keys(tuple, &key_indices2).0;
+                    
+                    d2s.entry(tp).or_insert_with(HashSet::new)
+                                 .insert(ordered_tuple);
+                });
+
+                notificator.notify_at(time.delayed(&time.time()));
+            });
+
+            while let Some(cap) = notificator.next() {
+                let current_tp = cap.0.time().inner.clone();
+               
+                let lhs = d1s.remove(&current_tp).unwrap_or(HashSet::new());
+                let rhs = d2s.remove(&current_tp).unwrap_or(HashSet::new());
+                
+                for tuple in lhs.difference(&rhs) {
+                    output.session(&cap.0).give(tuple.clone());
+                }
+                
+            }
+        });
+
+        (new_var_order.clone(), output_stream)
+    }
+
     fn projection(&self,
                   names: &Vec<String>,
                   wanted_names: &Vec<String>)
@@ -471,19 +457,6 @@ fn nary<B, L, P, G, P2>(others: Vec<(TS, Stream<G, Vec<Arg>>)>,
     output_stream
 }
 
-fn get_wanted_tp(tp: &TP, curr_time: usize) -> Option<usize> {
-    match tp {
-        TP::CURR => Some(curr_time),
-        TP::PREV => {
-            if curr_time > 0 {
-                Some(curr_time - 1)
-            } else {
-                None
-            }
-        }
-    }
-}
-
 fn get_wanted_indices(all: &Vec<String>, wanted: &Vec<String>) -> (Vec<usize>, Vec<String>) {
         let mut indices = vec![];
         let mut names = vec![];
@@ -636,38 +609,11 @@ mod test {
         let names1 = vec!["x".into()];
         let names2 = vec!["x".into(), "y".into()];
         
-        let mut tp1 = CURR;
-        let mut tp2 = PREV;
-        let mut expected = vec![(1, vec![vec![4, 10]]), 
-                                (2, vec![vec![7, 11]])];
-        test_inner_join(0, data1.clone(), data2.clone(), names1.clone(),
-                        names2.clone(), tp1.clone(), tp2.clone(),
-                        times.clone(), expected.clone());
-
-        let mut tp1 = CURR;
-        let mut tp2 = CURR;
-        expected = vec![(0, vec![vec![0, 10], vec![2, 10]]),
+        let expected = vec![(0, vec![vec![0, 10], vec![2, 10]]),
                         (1, vec![vec![5, 11]]),
                         (2, vec![vec![7, 12]])];
         test_inner_join(0, data1.clone(), data2.clone(), names1.clone(),
-                        names2.clone(), tp1.clone(), tp2.clone(),
-                        times.clone(), expected.clone());
-        
-        let mut tp1 = PREV;
-        let mut tp2 = CURR;
-        expected = vec![(1, vec![vec![1, 11]]),
-                        (2, vec![vec![4, 12]])];
-        test_inner_join(0, data1.clone(), data2.clone(), names1.clone(),
-                        names2.clone(), tp1.clone(), tp2.clone(),
-                        times.clone(), expected.clone());
-        
-        let mut tp1 = PREV;
-        let mut tp2 = PREV;
-        expected = vec![(1, vec![vec![0, 10], vec![2, 10]]),
-                        (2, vec![vec![5, 11]])];
-        test_inner_join(0, data1.clone(), data2.clone(), names1.clone(),
-                        names2.clone(), tp1.clone(), tp2.clone(),
-                        times.clone(), expected.clone());
+                        names2.clone(), times.clone(), expected.clone());
     }
 
     fn test_inner_join(join_var: i32,
@@ -675,8 +621,6 @@ mod test {
                        data2: Vec<Vec<Vec<i32>>>,
                        names1: Vec<String>,
                        names2: Vec<String>,
-                       tp1: TP,
-                       tp2: TP,
                        times: Vec<(usize, usize)>,
                        mut expected: Vec<(usize, Vec<Vec<i32>>)>) {
 
@@ -694,13 +638,13 @@ mod test {
     
                 let (attr, output) = match join_var {
                     0 => {
-                        stream1.inner_join(&stream2, tp1, tp2, &names1, &names2)
+                        stream1.inner_join(&stream2, &names1, &names2)
                     },
                     1 => {
-                        stream1.union_join(&stream2, tp1, tp2, &names1, &names2)
+                        stream1.union_join(&stream2, &names1, &names2)
                     },
                     2 => {
-                        stream1.anti_join(&stream2, tp1, tp2, &names1, &names2)
+                        stream1.anti_join(&stream2, &names1, &names2)
                     },
                     _ => panic!()
                 };
@@ -798,9 +742,6 @@ mod test {
         let names1 = vec!["x".into(), "y".into()];
         let names2 = vec!["y".into(), "x".into()];
         
-        let mut tp1 = CURR;
-        let mut tp2 = CURR;
-
         let mut expected = Vec::new();
 
         data1.clone().into_iter().zip(data2.clone().into_iter()).enumerate().for_each(|(i, (mut d1, mut d2))| {
@@ -813,94 +754,7 @@ mod test {
         });
 
         test_inner_join(1, data1.clone(), data2.clone(), names1.clone(),
-                        names2.clone(), tp1.clone(), tp2.clone(),
-                        times.clone(), expected.clone());
-        tp1 = CURR;
-        tp2 = PREV;
-
-        expected = Vec::new();
-        expected.push((0, data1[0].clone()));
-
-        let mut tp_1_data = Vec::new();
-        data1[1].iter().zip(data2[0].iter()).for_each(|(d1, d2)|{
-            let mut d2_cpy = d2.clone();
-            d2_cpy.reverse();
-            tp_1_data.push(d1.clone());
-            tp_1_data.push(d2_cpy);
-        });
-        expected.push((1, tp_1_data));
-
-        let mut tp_2_data = Vec::new();
-        data1[2].iter().zip(data2[1].iter()).for_each(|(d1, d2)|{
-            let mut d2_cpy = d2.clone();
-            d2_cpy.reverse();
-            tp_2_data.push(d1.clone());
-            tp_2_data.push(d2_cpy);
-        });
-        expected.push((2, tp_2_data));
-
-        test_inner_join(1, data1.clone(), data2.clone(), names1.clone(),
-                        names2.clone(), tp1.clone(), tp2.clone(),
-                        times.clone(), expected.clone());
-        
-        tp1 = PREV;
-        tp2 = PREV;
-
-        expected = Vec::new();
-
-        tp_1_data = Vec::new();
-        data1[0].iter().zip(data2[0].iter()).for_each(|(d1, d2)|{
-            let mut d2_cpy = d2.clone();
-            d2_cpy.reverse();
-            tp_1_data.push(d1.clone());
-            tp_1_data.push(d2_cpy);
-        });
-        expected.push((1, tp_1_data));
-
-        tp_2_data = Vec::new();
-        data1[1].iter().zip(data2[1].iter()).for_each(|(d1, d2)|{
-            let mut d2_cpy = d2.clone();
-            d2_cpy.reverse();
-            tp_2_data.push(d1.clone());
-            tp_2_data.push(d2_cpy);
-        });
-        expected.push((2, tp_2_data));
-
-        test_inner_join(1, data1.clone(), data2.clone(), names1.clone(),
-                        names2.clone(), tp1.clone(), tp2.clone(),
-                        times.clone(), expected.clone());
-        
-        tp1 = PREV;
-        tp2 = CURR;
-
-        expected = Vec::new();
-        let d2_cpy = data2[0].clone().into_iter().map(|mut d| {
-            d.reverse();
-            d
-        }).collect();
-        expected.push((0, d2_cpy));
-
-        tp_1_data = Vec::new();
-        data1[0].iter().zip(data2[1].iter()).for_each(|(d1, d2)|{
-            let mut d2_cpy = d2.clone();
-            d2_cpy.reverse();
-            tp_1_data.push(d1.clone());
-            tp_1_data.push(d2_cpy);
-        });
-        expected.push((1, tp_1_data));
-
-        tp_2_data = Vec::new();
-        data1[1].iter().zip(data2[2].iter()).for_each(|(d1, d2)|{
-            let mut d2_cpy = d2.clone();
-            d2_cpy.reverse();
-            tp_2_data.push(d1.clone());
-            tp_2_data.push(d2_cpy);
-        });
-        expected.push((2, tp_2_data));
-
-        test_inner_join(1, data1.clone(), data2.clone(), names1.clone(),
-                        names2.clone(), tp1.clone(), tp2.clone(),
-                        times.clone(), expected.clone());
+                        names2.clone(), times.clone(), expected.clone());
     }
     
     #[test]
@@ -917,47 +771,12 @@ mod test {
         let names1 = vec!["x".into(), "y".into()];
         let names2 = vec!["x".into(), "y".into()];
         
-        let mut tp1 = CURR;
-        let mut tp2 = CURR;
-
         let mut expected = vec![(0, vec![vec![1], vec![2]]),
                                 (1, vec![vec![3], vec![5]]),
                                 (2, vec![vec![6], vec![7]])];
 
         test_inner_join(2, data1.clone(), data2.clone(), names1.clone(),
-                        names2.clone(), tp1.clone(), tp2.clone(),
-                        times.clone(), expected.clone());
-
-        tp1 = CURR;
-        tp2 = PREV;
-
-        expected = vec![(0, vec![vec![0], vec![1], vec![2]]),
-                        (1, vec![vec![4], vec![5]]),
-                        (2, vec![vec![6], vec![8]])];
-
-        test_inner_join(2, data1.clone(), data2.clone(), names1.clone(),
-                        names2.clone(), tp1.clone(), tp2.clone(),
-                        times.clone(), expected.clone());
-        
-        tp1 = PREV;
-        tp2 = PREV;
-
-        expected = vec![(1, vec![vec![1], vec![2]]),
-                        (2, vec![vec![3], vec![5]])];
-
-        test_inner_join(2, data1.clone(), data2.clone(), names1.clone(),
-                        names2.clone(), tp1.clone(), tp2.clone(),
-                        times.clone(), expected.clone());
-        
-        tp1 = PREV;
-        tp2 = CURR;
-
-        expected = vec![(1, vec![vec![0], vec![2]]),
-                        (2, vec![vec![3], vec![4]])];
-
-        test_inner_join(2, data1.clone(), data2.clone(), names1.clone(),
-                        names2.clone(), tp1.clone(), tp2.clone(),
-                        times.clone(), expected.clone());
+                        names2.clone(), times.clone(), expected.clone());
     }
     
     fn test_projection(data: Vec<Vec<Vec<i32>>>,
