@@ -37,7 +37,6 @@ function run() {
     local rate="$4"
     local verbose="$5"
     local output="$DIR/output"
-    echo $DIR
     cd "$DIR"
     local command="RUSTFLAGS=-Awarnings cargo run --features='simplify_formulas, optimise_evaluation' --bin verify -- '$policy'
     '$DATA_DIR$input_data_file' $workers $rate
@@ -62,13 +61,13 @@ function main() {
 	    w) workers=($OPTARG) ;;
 	    f) input_data_file=$OPTARG ;;
 	    p) policy=$OPTARG ;;
-        v) verbose=true ;;
+            v) verbose=true ;;
 	    \?) >&2 echo "Invalid option: -$OPTARG"; exit 1;;
 	esac
     done
 
     local i=0
-    echo -e "\n\n\n\n\n\n"
+    #echo -e "\n\n\n\n\n\n"
     let max=$(bc <<< "${#rates[@]}*${#workers[@]}")
     for r in "${rates[@]}"; do
    	    for w in "${workers[@]}"; do
