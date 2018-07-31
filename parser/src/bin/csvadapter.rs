@@ -13,7 +13,6 @@ use std::io::Write;
 use std::fs::File;
 use std::env;
 use parser::{Formula};
-use parser::Formula::*;
 use parser::types::{Arg, build_fact_args};
 
                 

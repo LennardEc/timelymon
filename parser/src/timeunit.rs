@@ -5,8 +5,6 @@ use std::ops::SubAssign;
 use std::fmt;
 use timeunit::TS::*;
 use timeunit::TP::*;
-use timely::progress::Timestamp;
-use timely::progress::nested::product::Product;
 
 #[derive(Debug, Copy, Clone, PartialEq, Eq, Hash, PartialOrd, Ord)]
 pub struct TimeInterval {
@@ -181,7 +179,6 @@ impl SubAssign<usize> for TS {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use super::TS::*;
 
     #[test]
     fn timestamp_add() {

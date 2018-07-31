@@ -72,7 +72,7 @@ fn gen_random_formula_tree(n: i32) -> Formula {
     }
     
     let r = rand::thread_rng().gen_range(0, 5);
-    let mut gnr = rand::thread_rng(); 
+    let gnr = rand::thread_rng(); 
 
     match r {
         0 => build_not(gen_random_formula_tree(rnd_num_range!(0, n))),

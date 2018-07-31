@@ -26,22 +26,9 @@ pub use types::Formula;
 pub use evaluation_plan_generator::Expr;
 pub use evaluation_plan_generator::EvaluationPlanHolder;
 use timely::dataflow::operators::Capture;
-use timely::dataflow::operators::ToStream;
-use timely::dataflow::operators::capture::Event::Messages;
-use timely::dataflow::Stream;
-use timely::dataflow::channels::pact::Pipeline;
-use timely::dataflow::InputHandle;
-use timely::dataflow::operators::Map;
-use timely::dataflow::operators::Inspect;
-use types::*;
-use std::collections::HashSet;
 use monitor::Monitor;
-use types::Formula::*;
 use timely::dataflow::operators::Input;
-use operators::Join;
 use timely::dataflow::operators::capture::Extract;
-use timely::progress::nested::product::Product;
-use timely::progress::timestamp::RootTimestamp;
 use timely::dataflow::operators::Probe;
 
 pub fn main() {
@@ -112,7 +99,7 @@ pub fn dataflow_main() {
         worker.step();
     }).unwrap();
     
-    let mut res: Vec<_> = recv.extract().iter().cloned()
+    let res: Vec<_> = recv.extract().iter().cloned()
         .map(|(time, tuples)| (time.inner, tuples))
         .collect();
 

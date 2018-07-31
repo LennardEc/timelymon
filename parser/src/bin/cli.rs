@@ -6,31 +6,15 @@ extern crate timely;
 
 use std::io;
 use std::io::Write;
-use std::collections::HashSet;
 use parser::*;
-use parser::dependency_graph::DependencyGraph;
-use parser::TS;
 use parser::EvaluationPlanHolder;
-use parser::Expr;
-use parser::Formula::*;
-use parser::Expr::*;
 use parser::monitor::Monitor;
-use parser::types::Formula;
 use std::io::BufReader;
 use std::io::BufRead;
 use std::fs::File;
 use timely::dataflow::operators::Input;
 use timely::dataflow::operators::Capture;
-use timely::dataflow::operators::ToStream;
-use timely::dataflow::operators::capture::Event::Messages;
-use timely::dataflow::Stream;
-use timely::dataflow::channels::pact::Pipeline;
-use timely::dataflow::InputHandle;
-use parser::operators::Join;
 use timely::dataflow::operators::capture::Extract;
-use timely::dataflow::operators::Inspect;
-use timely::progress::nested::product::Product;
-use timely::progress::timestamp::RootTimestamp;
 use timely::dataflow::operators::Probe;
 
 /// This is intended to run an interactive prompt for the MFODL parser. 

@@ -1,5 +1,4 @@
 use timely::dataflow::Stream;
-use timely::dataflow::Scope;
 use types::*;
 use types::Arg::*;
 use parser::parse_formula;
@@ -7,30 +6,20 @@ use subformula_extractor::build_dependency_graph;
 use dependency_graph::DependencyGraph;
 use std::collections::HashMap;
 use timely::dataflow::operators::ToStream;
-use std::collections::HashSet;
 use timely::dataflow::channels::pact::Pipeline;
 use types::Formula::*;
-use timely::dataflow::channels::message::Content;
 use timely::dataflow::operators::Operator;
 use timely::progress::timestamp::RootTimestamp;
-use timely::progress::timestamp::Timestamp;
-use timely::dataflow::operators::Inspect;
 use evaluation_plan_generator::*;
 use evaluation_plan_generator::Expr::*;
 use operators::{Join, temporal_join};
 use timeunit::TP::{CURR, PREV};
 use timeunit::{TS, TP};
-use timeunit::TS::FLAG;
-use timely::progress::nested::product::Product;
-use constants::PING_STREAM_FLAG;
-use timely::dataflow::operators::Concat;
 use timely::dataflow::operators::LoopVariable;
 use timely::dataflow::operators::feedback::ConnectLoop;
 use timely::dataflow::scopes::Child;
-use timely::dataflow::ScopeParent;
 use timely::dataflow::scopes::Root;
 use timely::Allocate;
-use timely::progress::nested::Summary::Local;
 use timely::dataflow::operators::Delay;
 use std;
 use constants::calculate_hash;
@@ -48,8 +37,7 @@ impl<'a, A: Allocate> Monitor<'a, A> {
         let (f_name, (var_indices, f_vars), (val_indices, f_vals)) 
             = split_fact(f);
 
-        let vars_copy = f_vars.clone();
-        let output = input.unary(Pipeline, "DK", move |default_cap, info| {
+        let output = input.unary(Pipeline, "Base Stream", move |_cap, _info| {
             
             move |input, output| {
                 while let Some((time, data)) = input.next() {
@@ -59,15 +47,13 @@ impl<'a, A: Allocate> Monitor<'a, A> {
                     
                     let name_copy = f_name.clone();
                     let var_indices_copy = var_indices.clone();
-                    let vars_copy = f_vars.clone();
                     let val_indices_copy = val_indices.clone();
                     let vals_copy = f_vals.clone();
                     data.iter().for_each(|d| {
                         let f = parse_formula(&d);
                         let (name, vars, vals) = 
                             split_vars_from_vals(&f, &var_indices_copy, &val_indices_copy);
-                        if (name == name_copy && vals == vals_copy) {
-                            //println!("Sending data: {:?}", vars);
+                        if name == name_copy && vals == vals_copy {
                             output.session(&time).give(vars.clone());
                         }
                     })
@@ -75,7 +61,7 @@ impl<'a, A: Allocate> Monitor<'a, A> {
             }
         });
 
-        (vars_copy, output)
+        (f_vars, output)
     }
 
     fn create_stream(&mut self, initial: &Stream<Child<'a, Root<A>, usize>, String>, f: &Formula) {
@@ -136,7 +122,7 @@ impl<'a, A: Allocate> Monitor<'a, A> {
                 let (handle, stream) = streams[0].1.scope()
                     .loop_variable(std::usize::MAX, 1);
                 self.stream_map.insert(calculate_hash(&f), (attr_names.clone(), stream.clone()));
-                let (substr_attrs, circular_substream) =
+                let (_attrs, circular_substream) =
                     self.create_stream_with_circular_dependency(&f, &stream, expr);
                 streams.push((ts, circular_substream));
 
@@ -285,7 +271,7 @@ impl<'a, A: Allocate> Monitor<'a, A> {
                 let subformulas = monitor.graph.get_formula_dependencies(&f);
                 if monitor.all_streams_present(&f, &subformulas) {
                     // Create operator.
-                    let output_stream = monitor.create_stream(&data_stream, &f);
+                    monitor.create_stream(&data_stream, &f);
 
                     let dependants = monitor.graph.get_formula_dependants(&f);
                     dependants.into_iter().for_each(|dependant| {
@@ -350,13 +336,6 @@ fn contains_circular_dependency(f: &Formula, plan: &Expr) -> bool {
     }
 }
 
-fn get_tp_spec(expr: &Expr) -> TP {
-    if let Assign(PREV, _f) = expr {
-        return PREV;
-    }
-    CURR
-}
-
 fn split_fact(f: &Formula) -> (String, 
                                (Vec<usize>, Vec<String>), 
                                (Vec<usize>, Vec<Arg>)) {
@@ -419,29 +398,12 @@ fn split_vars_from_vals(f: &Formula,
 #[cfg(test)]
 mod tests {
     use super::*;
-    use types::*;
-    use std;
     use timely::dataflow::operators::Probe;
     use timely::dataflow::operators::Input;
-    use timely::dataflow::InputHandle;
-    use std::collections::{HashMap, HashSet};
-    use std::iter::FromIterator;
     use timely::dataflow::operators::Capture;
-    use timely::dataflow::scopes::Child;
-    use timely::dataflow::operators::ToStream;
     use timely::dataflow::operators::capture::extract::Extract;
-    use timely::dataflow::{Stream, Scope};
-    use operators::split_keys;
     use timely;
-    use timely::dataflow::operators::capture::event::Event::*;
-    use std::fmt::Debug;
-    use timely::dataflow::channels::pact::Pipeline;
-    use timeunit::TP;
-    use timeunit::TP::{CURR, PREV};
-    use timely::progress::nested::product::Product;
     use types::Arg;
-    use types::Arg::*;
-    use timely::dataflow::operators::Inspect;
 
     const NUM_WORKERS: usize = 1;
 

@@ -1,5 +1,4 @@
 use nom::{digit, alpha, alphanumeric};
-use nom::IResult;
 use nom::IResult::Done;
 
 use types::*;

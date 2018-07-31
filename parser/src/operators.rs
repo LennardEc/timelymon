@@ -1,35 +1,21 @@
 use timely::dataflow::channels::pact::Pipeline;
-use std::fmt::Debug;
 use std::collections::{HashMap, HashSet};
-use std::hash::Hash;
-use timely::Data;
-use timely::dataflow::operators::capture::{EventLink, Replay, Extract};
 use timely::dataflow::{Stream, Scope};
 use timely::dataflow::operators::Operator;
-use timely::dataflow::operators::generic::InputHandle;
 use timely::dataflow::channels::pact::ParallelizationContract;
 use timely::dataflow::channels::pushers::Tee;
 use timely::dataflow::operators::generic::OutputHandle;
-use timely::dataflow::operators::{Capability, Concat};
+use timely::dataflow::operators::Capability;
 use timely::dataflow::operators::generic::builder_rc::OperatorBuilder;
-use timeunit::{TS, TP};
-use timeunit::TS::{FLAG, INFINITY};
+use timeunit::TS;
 use timely::dataflow::operators::generic::Notificator;
 use timely::dataflow::operators::generic::FrontierNotificator;
 use timely::dataflow::operators::generic::FrontieredInputHandle;
 use timely::progress::nested::product::Product;
 use timely::progress::timestamp::RootTimestamp;
-use types::Arg::{Int, Str, Var};
-use types::Formula::Fact;
 use types::Arg;
-use types::Formula;
-use std::sync::{Arc, Mutex};
-use std::iter::Iterator;
 use timely::dataflow::channels::pact::Exchange;
 use constants::calculate_hash;
-use std::iter::FromIterator;
-use timely::dataflow::operators::Broadcast;
-use timely::dataflow::channels::pact::Puller;
 
 // Need to use Vec<Arg> instead of D, because I need to be able to access the
 // individual data elements and perform .get operations on the vector. I need
@@ -75,13 +61,11 @@ impl<G: Scope<Timestamp=Product<RootTimestamp, usize>>> Join<G> for Stream<G, Ve
         let k_i2 = key_indices2.clone();
         let exchange1 = Exchange::new(move |event: &Vec<Arg>| {
             let k1 = split_keys(event.clone(), &k_i1).0;
-            let hash = calculate_hash(&k1);
             calculate_hash(&k1)
         });
         
         let exchange2 = Exchange::new(move |event: &Vec<Arg>| {
             let k2 = split_keys(event.clone(), &k_i2).0;
-            let hash = calculate_hash(&k2);
             calculate_hash(&k2)
         });
 
@@ -156,13 +140,11 @@ impl<G: Scope<Timestamp=Product<RootTimestamp, usize>>> Join<G> for Stream<G, Ve
         
         let exchange1 = Exchange::new(move |event: &Vec<Arg>| {
             let k1 = split_keys(event.clone(), &k_i1).0;
-            let hash = calculate_hash(&k1);
             calculate_hash(&k1)
         });
         
         let exchange2 = Exchange::new(move |event: &Vec<Arg>| {
             let k2 = split_keys(event.clone(), &k_i2).0;
-            let hash = calculate_hash(&k2);
             calculate_hash(&k2)
         });
 
@@ -227,13 +209,11 @@ impl<G: Scope<Timestamp=Product<RootTimestamp, usize>>> Join<G> for Stream<G, Ve
         
         let exchange1 = Exchange::new(move |event: &Vec<Arg>| {
             let k1 = split_keys(event.clone(), &k_i1).0;
-            let hash = calculate_hash(&k1);
             calculate_hash(&k1)
         });
         
         let exchange2 = Exchange::new(move |event: &Vec<Arg>| {
             let k2 = split_keys(event.clone(), &k_i2).0;
-            let hash = calculate_hash(&k2);
             calculate_hash(&k2)
         });
 
@@ -330,7 +310,7 @@ pub fn temporal_join<G>(streams: Vec<(TS, Stream<G, Vec<Arg>>)>,
     let time_pact = Pipeline;
 
     let output = nary(streams, time_stream, time_pact, pacts,
-                      "Temporal Join", move |cap| {
+                      "Temporal Join", move |_cap| {
             
         // (ts_diff, tp) -> [data]
         let mut stash: HashMap<usize, HashMap<TS, Vec<Vec<Arg>>>> = HashMap::new();
@@ -352,7 +332,7 @@ pub fn temporal_join<G>(streams: Vec<(TS, Stream<G, Vec<Arg>>)>,
                 input.for_each(|time, data| {
                     let tp = time.time().inner;
                     
-                    if *ts_diff == FLAG(1) && tp > 0{
+                    if *ts_diff == TS::flag(1) && tp > 0{
                         return;
                     }
 
@@ -377,7 +357,8 @@ pub fn temporal_join<G>(streams: Vec<(TS, Stream<G, Vec<Arg>>)>,
                 // As a special case, the first timepoint has a different
                 // timestamp difference, flagged by FLAG(1).
                 if current_tp == 0 {
-                    let data = tp_entry.remove(&FLAG(1)).unwrap_or(Vec::new());
+                    let data = tp_entry.remove(&TS::flag(1))
+                                       .unwrap_or(Vec::new());
                     
                     output.session(&cap.0).give_iterator(data.into_iter());
                     continue;
@@ -552,27 +533,14 @@ mod test {
     use std;
     use timely::dataflow::operators::Probe;
     use timely::dataflow::operators::Input;
-    use timely::dataflow::InputHandle;
     use operators::get_wanted_indices;
     use operators::find_common_bound_variables;
-    use std::collections::{HashMap, HashSet};
-    use std::iter::FromIterator;
+    use std::collections::HashMap;
     use timely::dataflow::operators::Capture;
-    use timely::dataflow::scopes::Child;
-    use timely::dataflow::operators::ToStream;
     use timely::dataflow::operators::capture::extract::Extract;
-    use timely::dataflow::{Stream, Scope};
-    use operators::split_keys;
     use timely;
-    use timely::dataflow::operators::capture::event::Event::*;
-    use std::fmt::Debug;
     use timely::dataflow::channels::pact::Pipeline;
-    use timeunit::TP;
-    use timeunit::TP::{CURR, PREV};
-    use timely::progress::nested::product::Product;
     use types::Arg;
-    use types::Arg::*;
-    use timely::dataflow::operators::Inspect;
 
     const NUM_WORKERS: usize = 3;
 
@@ -637,11 +605,10 @@ mod test {
         timely::execute(timely::Configuration::Process(NUM_WORKERS), move |worker| {
             let send = send.lock().unwrap().clone();
 
-            let (mut input1, mut input2, probe, mut ping_input) = 
+            let (mut input1, mut input2, probe) = 
                 worker.dataflow::<usize,_,_>(|scope| {
                 let (input1, stream1) = scope.new_input::<Vec<Arg>>();
                 let (input2, stream2) = scope.new_input::<Vec<Arg>>();
-                let (ping_input, ping_stream) = scope.new_input::<Vec<Arg>>();
     
                 let (attr, output) = match join_var {
                     0 => {
@@ -658,7 +625,7 @@ mod test {
 
                 let probe = output.probe();
                 output.capture_into(send);
-                (input1, input2, probe, ping_input)
+                (input1, input2, probe)
             });
 
             for round in 0usize..data1.len() {
@@ -677,14 +644,11 @@ mod test {
 
                         input2.send(event);
                     });
-
-                    ping_input.send(Vec::new());
                 }
     
                 let new_time = times[round].0;
                 input1.advance_to(new_time);
                 input2.advance_to(new_time);
-                ping_input.advance_to(new_time);
 
                 worker.step_while(|| probe.less_than(input1.time()));
             }

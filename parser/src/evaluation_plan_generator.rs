@@ -4,11 +4,9 @@ use types::Regex::*;
 use std::clone::Clone;
 use timeunit::*;
 use timeunit::TP::*;
-use timeunit::TS::*;
 use evaluation_plan_generator::Expr::*;
 use std::fmt;
 use std::collections::HashMap;
-use std::collections::HashSet;
 
 #[derive(Debug, PartialEq, Eq, Clone, Ord, PartialOrd)]
 pub enum Expr {
@@ -318,10 +316,7 @@ fn build_assignment(i: TP, f: Formula) -> Expr {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use super::Expr::*;
-    use types::*;
     use timeunit::TS;
-    use constants;
 
     fn init_test(f: Formula) -> EvaluationPlanHolder {
         let mut formulas = vec![f];
