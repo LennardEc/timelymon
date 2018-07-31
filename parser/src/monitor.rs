@@ -15,7 +15,7 @@ use evaluation_plan_generator::Expr::*;
 use operators::{Join, temporal_join};
 use timeunit::TP::{CURR, PREV};
 use timeunit::{TS, TP};
-use timely::dataflow::operators::LoopVariable;
+use timely::dataflow::operators::{Inspect, LoopVariable};
 use timely::dataflow::operators::feedback::ConnectLoop;
 use timely::dataflow::scopes::Child;
 use timely::dataflow::scopes::Root;
@@ -61,6 +61,7 @@ impl<'a, A: Allocate> Monitor<'a, A> {
             }
         });
 
+        output.inspect_time(|t, d| println!("{}: Sending data: {:?}", t.inner, d));
         (f_vars, output)
     }
 
@@ -405,7 +406,7 @@ mod tests {
     use timely;
     use types::Arg;
 
-    const NUM_WORKERS: usize = 1;
+    const NUM_WORKERS: usize = 3;
 
     #[test]
     fn split_vars_from_vals_test() {
@@ -462,7 +463,6 @@ mod tests {
                let (attrs, output) = Monitor::init(stream,
                                                    time_stream,
                                                    policy.clone());
-               // output.inspect(|d| println!("Outputting {:?}", d));
 
                let probe = output.probe();
                output.capture_into(send);
@@ -470,26 +470,29 @@ mod tests {
                (input, time_input, probe)
             });
 
-            let first_epoch = times[0].0;
-            input.advance_to(first_epoch);
-            time_input.advance_to(first_epoch);
-
             // Send data and step the workers
             for round in 0usize..times.len()-1 {
                 let next_epoch = times[round+1].0;
-
-                let data = input_data.get(round).unwrap_or(&Vec::new()).clone();
-                
-                for d in data {
-                    input.send(d);
-                }
-
                 time_input.send(times[round].1);
+
+                if worker.index() == 0 {
+                    let data = input_data.get(round).unwrap_or(&Vec::new()).clone();
+                    
+                    for d in data {
+                        input.send(d);
+                    }
+    
+                }
+                
                 input.advance_to(next_epoch);
                 time_input.advance_to(next_epoch);
-
+                
                 worker.step_while(|| probe.less_than(input.time()));
             }
+            input.close();
+            time_input.close();
+            worker.step();
+            worker.step();
         }).unwrap();
 
         let mut actual_res: Vec<_> = recv.extract().iter().cloned()
