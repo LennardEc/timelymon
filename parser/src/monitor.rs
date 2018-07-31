@@ -304,7 +304,7 @@ impl<'a, A: Allocate> Monitor<'a, A> {
 
         if let Some((attrs, output)) = monitor.stream_map.get(&calculate_hash(&f)) {
 
-            return (attrs.clone(), output.repeat(CURR));
+            return (attrs.clone(), output.clone());
         }
 
         return (vec!["Error - output stream missing".to_string()], 

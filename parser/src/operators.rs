@@ -69,10 +69,6 @@ pub trait Join<G: Scope<Timestamp=Product<RootTimestamp, usize>>> {
                   names: &Vec<String>,
                   wanted_names: &Vec<String>)
                       -> (Vec<String>, Stream<G, Vec<Arg>>);
-
-    fn repeat(&self, tp: TP) -> Stream<G, Vec<Arg>>;
-    
-    fn ping(&self, other: &Stream<G, Vec<Arg>>) -> Stream<G, Vec<Arg>>;
 }
 
 impl<G: Scope<Timestamp=Product<RootTimestamp, usize>>> Join<G> for Stream<G, Vec<Arg>> {    
@@ -330,67 +326,6 @@ impl<G: Scope<Timestamp=Product<RootTimestamp, usize>>> Join<G> for Stream<G, Ve
         });
 
         (new_names, stream)
-    }
-
-    fn repeat(&self, tp: TP) -> Stream<G, Vec<Arg>> {
-        let mut stash: HashMap<usize, Vec<Vec<Arg>>> = HashMap::new();
-
-        if TP::CURR == tp {
-            return self.clone();
-        }
-        
-        self.unary_notify(Pipeline, "Repeat", None,
-            move |input, output, notificator| {
-                
-                while let Some((time, data)) = input.next() {
-                    //println!("Got repeater notification for tp: {}", time.time().inner);
-                        data.drain(..).for_each(|tuple| {
-
-                      //          println!("Adding tuple in repeater stash: {:?}", tuple);
-                                stash.entry(time.time().inner.clone())
-                                    .or_insert_with(Vec::new)
-                                    .push(tuple.clone());
-                        });
-                    notificator.notify_at(time.delayed(&time.time()));
-                }
-
-                while let Some(cap) = notificator.next() {
-                    let current_tp = cap.0.time().inner;
-                    let wanted_tp_option = get_wanted_tp(&tp, current_tp);
-               //     println!("Repeating for tp: {}, stash: {:?}", current_tp, stash);
-
-                    if let Some(wanted_tp) = wanted_tp_option {
-                        if let Some(data) = stash.get(&wanted_tp) {
-
-                 //       println!("Repeating information at tp: {}, for tp: {}, data: {:?}", current_tp, wanted_tp, data);
-                            output.session(&cap.0).give_iterator(data.iter().cloned());
-                        }
-                    }
-                }
-            })
-    }
-
-    fn ping(&self, ping_stream: &Stream<G, Vec<Arg>>) -> Stream<G, Vec<Arg>> {
-        let broadcast_ping_stream = ping_stream.broadcast();
-        self.binary(&broadcast_ping_stream, Pipeline, Pipeline, "Ping", move |_def_cap, _info| {
-
-            let mut ts_seen = Vec::new();
-            move |stream_input, ping_input, output| {
-                while let Some((time, data)) = ping_input.next() {
-                    let curr_tp = time.time().inner;
-                    if !ts_seen.contains(&curr_tp) {
-                        ts_seen.push(curr_tp);
-                        output.session(&time).give(Vec::new());
-                    }
-                }
-                while let Some((time, data)) = stream_input.next() {
-                    if data.len() > 0 && data[0].len() > 0 {
-                        //println!("ping sends data: {:?}", data[0]);
-                        output.session(&time).give_content(data);
-                    }
-                }
-            }
-        })
     }
 }
 
@@ -1409,75 +1344,5 @@ mod test {
                         (2, vec![vec![220], vec![221], vec![222]])];
 
         test_temporal_join(ts_data_map, times, expected);
-   }
-
-   #[test]
-   fn repeat_test() {
-       let data = vec![vec![vec![3]],
-                       vec![vec![4]],
-                       vec![vec![5]]];
-
-        let times = vec![(0, 0), (1, 1), (2, 2), (3, 3)];
-        let expected = vec![(1, vec![vec![3]]),
-                            (2, vec![vec![4]])];
-        let (send, recv) = ::std::sync::mpsc::channel();
-        let send = std::sync::Arc::new(std::sync::Mutex::new(send));
-        
-        timely::execute(timely::Configuration::Process(NUM_WORKERS), move |worker| {
-            let send = send.lock().unwrap().clone();
-
-            let (mut input, probe) = 
-                worker.dataflow::<usize,_,_>(|scope| {
-                let (input, stream) = scope.new_input::<Vec<Arg>>();
-    
-                let output = stream.repeat(PREV);
-
-                let probe = output.probe();
-                output.capture_into(send);
-                (input, probe)
-            });
-           
-           let first_time = times[0].0;
-           input.advance_to(first_time);
-
-            for round in 0usize..data.len() {
-                if worker.index() == 0 {
-                    data.get(round).unwrap().iter().for_each(|tuple| {
-                        let event = tuple.iter().cloned().map(|arg| {
-                            Arg::Int(arg)
-                        }).collect();
-                        input.send(event);
-                    });
-                }
-                
-                let new_time = times[round+1].0;
-                input.advance_to(new_time);
-
-                worker.step_while(|| probe.less_than(input.time()));
-            }
-        }).unwrap();
-
-        let mut actual_res: Vec<_> = recv.extract().iter().cloned()
-            .map(|(time, tuples)| (time.inner, tuples))
-            .collect();
-
-        let mut expected_res: Vec<_> = expected.into_iter()
-            .map(|(time, tuples)| {
-                (time, tuples.into_iter().map(|tuple| {
-                    tuple.into_iter().map(|arg| Arg::Int(arg)).collect()
-                }).collect())
-            })
-            .collect();
-
-        sort_operator_result(&mut actual_res);
-        sort_operator_result(&mut expected_res);
-
-        // Printing results:
-        println!("\nExpected:");
-        print_operator_result(&expected_res);
-        println!("\nActual:");
-        print_operator_result(&actual_res);
-      
-        assert_eq!(expected_res, actual_res);
    }
 }
