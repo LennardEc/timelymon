@@ -150,14 +150,14 @@ fn main() {
         .map(|(time, tuples)| (time.inner, tuples))
         .collect();
 
-//   res.iter().for_each(|(time, tuples)| {
-//       println!("Tp {}: ", time.to_string());
-//       for tuple in tuples {
-//           print!("    ");
-//           tuple.into_iter().for_each(|d| {
-//               print!("  {}  ", d.to_string());
-//           });
-//           println!();
-//       }
-//   });
+   res.iter().for_each(|(time, tuples)| {
+       println!("Tp {}: ", time.to_string());
+       for tuple in tuples {
+           print!("    ");
+           tuple.into_iter().for_each(|d| {
+               print!("  {}  ", d.to_string());
+           });
+           println!();
+       }
+   });
 }

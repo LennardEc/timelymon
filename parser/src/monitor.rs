@@ -15,7 +15,7 @@ use evaluation_plan_generator::Expr::*;
 use operators::{Join, temporal_join};
 use timeunit::TP::{CURR, PREV};
 use timeunit::{TS, TP};
-use timely::dataflow::operators::LoopVariable;
+use timely::dataflow::operators::{Inspect, LoopVariable};
 use timely::dataflow::operators::feedback::ConnectLoop;
 use timely::dataflow::scopes::Child;
 use timely::dataflow::scopes::Root;
@@ -84,10 +84,15 @@ impl<'a, A: Allocate> Monitor<'a, A> {
     }
 
     fn create_temporal_stream(&mut self, f: &Formula) -> (Vec<String>, Stream<Child<'a, Root<A>, usize>, Vec<Arg>>) {
-        //println!("Creating temporal stream for: {}", f.to_string());
        
-        let plans = self.evaluation_plans_holder
-                             .get_plans_for_temporal_formula(f);
+        let mut plans = Vec::new();
+        
+        self.evaluation_plans_holder.get_plans_for_temporal_formula(f)
+            .into_iter().for_each(|(k, v)| {
+                plans.push((k, v));
+            });
+
+        plans.sort();
 
         let mut attr_names = Vec::new();
 
@@ -264,6 +269,7 @@ impl<'a, A: Allocate> Monitor<'a, A> {
 
 
         let mut todo = monitor.graph.get_base_formulas();
+        todo.sort();
         let mut new_todo = Vec::new();
 
         while todo.len() != 0 {
@@ -273,7 +279,8 @@ impl<'a, A: Allocate> Monitor<'a, A> {
                     // Create operator.
                     monitor.create_stream(&data_stream, &f);
 
-                    let dependants = monitor.graph.get_formula_dependants(&f);
+                    let mut dependants = monitor.graph.get_formula_dependants(&f);
+
                     dependants.into_iter().for_each(|dependant| {
                         if !monitor.stream_map.contains_key(&calculate_hash(&dependant)) {
                             new_todo.push(dependant);
@@ -285,6 +292,7 @@ impl<'a, A: Allocate> Monitor<'a, A> {
                 }
             }); 
 
+            new_todo.sort();
             todo.append(&mut new_todo);
         }
 
@@ -405,7 +413,7 @@ mod tests {
     use timely;
     use types::Arg;
 
-    const NUM_WORKERS: usize = 1;
+    const NUM_WORKERS: usize = 10;
 
     #[test]
     fn split_vars_from_vals_test() {
@@ -462,34 +470,41 @@ mod tests {
                let (attrs, output) = Monitor::init(stream,
                                                    time_stream,
                                                    policy.clone());
-               // output.inspect(|d| println!("Outputting {:?}", d));
 
                let probe = output.probe();
                output.capture_into(send);
 
                (input, time_input, probe)
             });
+            
+            let next_epoch = times[0].0;
+            input.advance_to(next_epoch);
+            time_input.advance_to(next_epoch);
 
-            let first_epoch = times[0].0;
-            input.advance_to(first_epoch);
-            time_input.advance_to(first_epoch);
-
+                worker.step_while(|| probe.less_than(input.time()));
             // Send data and step the workers
             for round in 0usize..times.len()-1 {
                 let next_epoch = times[round+1].0;
-
-                let data = input_data.get(round).unwrap_or(&Vec::new()).clone();
-                
-                for d in data {
-                    input.send(d);
-                }
-
                 time_input.send(times[round].1);
+
+                if worker.index() == 0 {
+                    let data = input_data.get(round).unwrap_or(&Vec::new()).clone();
+                    
+                    for d in data {
+                        input.send(d);
+                    }
+    
+                }
+                
                 input.advance_to(next_epoch);
                 time_input.advance_to(next_epoch);
-
+                
                 worker.step_while(|| probe.less_than(input.time()));
             }
+            input.close();
+            time_input.close();
+            worker.step();
+            worker.step();
         }).unwrap();
 
         let mut actual_res: Vec<_> = recv.extract().iter().cloned()

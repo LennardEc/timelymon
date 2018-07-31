@@ -542,7 +542,7 @@ mod test {
     use timely::dataflow::channels::pact::Pipeline;
     use types::Arg;
 
-    const NUM_WORKERS: usize = 3;
+    const NUM_WORKERS: usize = 10;
 
     #[test]
     fn find_common_vars() {
@@ -917,9 +917,9 @@ mod test {
                 });
 
             let first_epoch = times[0].0;
-           inputs.iter().for_each(|(_, ref mut input)| {input.advance_to(first_epoch)});
-
-           time_input.advance_to(first_epoch);
+            inputs.iter().for_each(|(_, ref mut input)| {input.advance_to(first_epoch)});
+            time_input.advance_to(first_epoch);
+           
             // Send data and step the workers
             for round in 0..times.len()-1 {
                 let next_epoch = times[round+1].0;
@@ -943,8 +943,8 @@ mod test {
 
 
                     input.advance_to(next_epoch);
-                    time_input.advance_to(next_epoch);
                 });
+                time_input.advance_to(next_epoch);
 
                 worker.step_while(|| probe.less_than(inputs[0].1.time()));
             }
@@ -1044,7 +1044,6 @@ mod test {
            let first_time = times[0].0;
            inputs.iter().for_each(|(_, ref mut input)| {input.advance_to(first_time)});
            time_input.advance_to(first_time);
-
 
            // Send data and step the workers
            for round in 0..times.len()-1 {
