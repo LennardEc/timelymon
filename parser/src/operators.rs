@@ -117,11 +117,10 @@ impl<G: Scope<Timestamp=Product<RootTimestamp, usize>>> Join<G> for Stream<G, Ve
 
             while let Some(cap) = notificator.next() {
                 let tp = cap.0.time().inner.clone();
-                    
-                let lhs_timed_data = d1s.remove(&tp)
-                                        .unwrap_or(HashMap::new());
-                let rhs_timed_data = d2s.remove(&tp)
-                                        .unwrap_or(HashMap::new());
+
+                // Clear the data for this epoch and output the join result.
+                let lhs_timed_data = d1s.remove(&tp).unwrap_or(HashMap::new());
+                let rhs_timed_data = d2s.remove(&tp).unwrap_or(HashMap::new());
 
                 for (key, lhs_non_keys) in lhs_timed_data {
                     if let Some(rhs_non_keys) = rhs_timed_data.get(&key) {
@@ -137,6 +136,7 @@ impl<G: Scope<Timestamp=Product<RootTimestamp, usize>>> Join<G> for Stream<G, Ve
                 }
             }
         });
+
         (new_var_order, output_stream)
     }
 
@@ -176,6 +176,7 @@ impl<G: Scope<Timestamp=Product<RootTimestamp, usize>>> Join<G> for Stream<G, Ve
                     let ordered_tuple = split_keys(tuple, &key_indices1).0;
                     let entry = acc_data.entry(tp).or_insert_with(HashSet::new);
                     
+                    // Output the data only if it has not been seen before.
                     if !entry.contains(&ordered_tuple) {
                         output.session(&time).give(ordered_tuple.clone());
                         entry.insert(ordered_tuple);
@@ -192,6 +193,7 @@ impl<G: Scope<Timestamp=Product<RootTimestamp, usize>>> Join<G> for Stream<G, Ve
                     
                     let entry = acc_data.entry(tp).or_insert_with(HashSet::new);
                     
+                    // Output the data only if it has not been seen before.
                     if !entry.contains(&ordered_tuple) {
                         output.session(&time).give(ordered_tuple.clone());
                         entry.insert(ordered_tuple);
@@ -203,7 +205,8 @@ impl<G: Scope<Timestamp=Product<RootTimestamp, usize>>> Join<G> for Stream<G, Ve
 
             while let Some(cap) = notificator.next() {
                 let current_tp = cap.0.time().inner.clone();
-               
+
+                // Clear the data from this epoch.
                 acc_data.remove(&current_tp);
             }
         });
@@ -291,22 +294,20 @@ impl<G: Scope<Timestamp=Product<RootTimestamp, usize>>> Join<G> for Stream<G, Ve
 
         let stream = self.unary(Pipeline, "Projection", |_cap, _info| {
             move |input, output| {
-                while let Some((time, data)) = input.next() {
 
-                    if data.len() > 0 && data[0].len() > 0 {
+                while let Some((time, data)) = input.next() {
                     data.drain(..).for_each(|d| {
-                        if d.len() > 0 {
                         let mut new_tuple = vec![];
+                        
                         indices.iter().for_each(|i| {
                             match d.get(*i) {
                                 Some(entry) => new_tuple.push((*entry).clone()),
                                 None => ()
                             }
                         });
+                        
                         output.session(&time).give(new_tuple);
-                        }
                     });
-                    }
                 }
             }
         });
@@ -331,34 +332,34 @@ pub fn temporal_join<G>(streams: Vec<(TS, Stream<G, Vec<Arg>>)>,
     let output = nary(streams, time_stream, time_pact, pacts,
                       "Temporal Join", move |cap| {
             
-        // (ts_diff, tp) -> data
-        let mut stash: HashMap<(TS, usize), Vec<Vec<Arg>>> = HashMap::new();
+        // (ts_diff, tp) -> [data]
+        let mut stash: HashMap<usize, HashMap<TS, Vec<Vec<Arg>>>> = HashMap::new();
         let mut ts_seen: HashMap<usize, usize> = HashMap::new();
+        
         move |inputs, time_input, output, notificator| {
 
             time_input.for_each(|time, ts| {
                 ts_seen.insert(time.time().inner.clone(), ts[0]);
-                //println!("Request notify");
+
+                // Request notifications on all the timepoints. The time input
+                // will send a message at every epoch. This is important because
+                // we always need to know the timestamp of the previous
+                // timepoint in order to calculate the time difference.
                 notificator.notify_at(time.delayed(&time.time()));
             });
 
             for (ts_diff, input) in inputs {
-                //println!("New input");
                 input.for_each(|time, data| {
                     let tp = time.time().inner;
-
-                    //println!("tp {}:, Adding data: {:?} from input: {}", tp, data[0], ts_diff);
-                    //println!("tp {}: In stash: {}", tp, ts_seen.get(&tp).unwrap());
-                    if let FLAG(1) = ts_diff {
-                        if tp > 0 {
-                            return;
-                        }
+                    
+                    if *ts_diff == FLAG(1) && tp > 0{
+                        return;
                     }
 
                     data.drain(..).for_each(|tuple| {
-                        stash.entry((*ts_diff, tp)).or_insert_with(Vec::new)
-                        .push(tuple);
-                    //println!("On receiving data, stash is: {:?}", stash);
+                        stash.entry(tp).or_insert_with(HashMap::new)
+                             .entry(*ts_diff).or_insert_with(Vec::new)
+                             .push(tuple);
                     });
                 });
             }
@@ -367,24 +368,30 @@ pub fn temporal_join<G>(streams: Vec<(TS, Stream<G, Vec<Arg>>)>,
                 let current_tp = cap.0.time().inner.clone();
                 let current_ts = ts_seen.get(&current_tp).unwrap();
 
-                //println!("Got notification: tp: {}, ts_seen: {:?}, frontier0: {:?}, stash: {:?}", current_tp, ts_seen, notificator.frontier(0).to_vec(), stash);
+                // Remove the data from the cache and use the entry to output
+                // the relevant information according to the timestamp
+                // difference and the current timepoint.
+                let mut tp_entry = stash.remove(&current_tp)
+                                        .unwrap_or(HashMap::new());
+
+                // As a special case, the first timepoint has a different
+                // timestamp difference, flagged by FLAG(1).
                 if current_tp == 0 {
-                    let data = stash.get(&(FLAG(1), current_tp)).unwrap_or(&Vec::new()).clone();
-                    if data.len() != 0 && data[0].len() != 0 {
-                        output.session(&cap.0).give_iterator(data.into_iter());
-                    }
+                    let data = tp_entry.remove(&FLAG(1)).unwrap_or(Vec::new());
+                    
+                    output.session(&cap.0).give_iterator(data.into_iter());
                     continue;
                 }
 
-                if let Some(previous_ts) = ts_seen.get(&(current_tp - 1)) {
-                    //println!("tp: {}, prev_ts: {}, curr_ts: {}", current_tp, previous_ts, current_ts);
-                    let ts_diff = current_ts - previous_ts;
-                    let data = stash.get(&(TS::new(ts_diff), current_tp)).unwrap_or(
-                        stash.get(&(TS::infinity(), current_tp)).unwrap_or(&Vec::new()))
-                        .clone();
-                    //println!("tp: {} - Final data: {:?}", current_tp, data);
-                    output.session(&cap.0).give_iterator(data.into_iter());
-                }
+                let previous_tp = current_tp - 1;
+                let previous_ts = ts_seen.get(&(previous_tp)).unwrap();
+                
+                let ts_diff = current_ts - previous_ts;
+                let data = tp_entry.remove(&TS::new(ts_diff))
+                                   .unwrap_or(tp_entry.remove(&TS::infinity())
+                                                      .unwrap_or(Vec::new()));
+                
+                output.session(&cap.0).give_iterator(data.into_iter());
             };
         }
     });
