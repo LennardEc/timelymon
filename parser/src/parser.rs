@@ -23,15 +23,15 @@ use timeunit::*;
 /// since       --> trigger {'<S>' trigger}
 /// trigger     --> formula_l1 {'<T>' formula_l1}
 /// formula_l1  --> '~' formula_l1         |
-///                 'E' var '.' formula_l1 | 
-///                 'A' var '.' formula_l1 | 
 ///                 formula_l2 
 /// formula_l2  --> temporal        | 
-///                 p(arg+)         | 
-///                 '(' formula ')' | 
-///                 prev            | 
 ///                 once            | 
-///                 always
+///                 always          |
+///                 prev            | 
+///                 '(' formula ')' | 
+///                 'E' var '.' formula_l1 | 
+///                 'A' var '.' formula_l1 | 
+///                 p(arg+)
 /// prev        --> '<prev> formula_l2'
 /// once        --> '<1> formula_l2'
 /// always      --> '<8> formula_l2'
@@ -211,17 +211,18 @@ named!(trigger<&str, Formula>,
     ))
 );
 
-/// formula_l1 = not | exists | formula_l2
+/// formula_l1 = not | formula_l2
 named!(formula_l1<&str, Formula>,
     ws!(alt_complete!(
-        not | exists | forall | formula_l2
+        not | formula_l2
     ))
 );
 
-/// formula_l2 = temporal | fact | once | always | prev | bracketted_formula 
+/// formula_l2 = temporal | once | always | prev | bracketted_formula |
+///              exists | forall | fact
 named!(formula_l2<&str, Formula>,
     ws!(alt_complete!(
-        true_f | false_f | temporal | once | always | prev | bracketted_formula | fact
+        true_f | false_f | temporal | once | always | prev | bracketted_formula | exists | forall | fact
     ))   
 );
 
@@ -1197,6 +1198,17 @@ mod tests {
         let input =  &format!("<prev>[{st}, {e}] {s}", s = TEST_FACT, st = START_TIME!(), e = END_TIME!());
         let output = parse_formula(input);
         let expected_output = build_prev(TEST_FORMULA!(), START_TIME!(), END_TIME!()); 
+        assert_eq!(expected_output, output);
+    }
+    
+    #[test]
+    fn once_exists() {
+        let input =  &format!("<1>[{st}, {e}]Ex.{s}", s = TEST_FACT,
+                                                      st = START_TIME!(),
+                                                      e = END_TIME!());
+        let output = parse_formula(input);
+        let expected_output = build_once(build_exists("x".into(), TEST_FORMULA!()),
+                                         START_TIME!(), END_TIME!()); 
         assert_eq!(expected_output, output);
     }
     
