@@ -12,6 +12,8 @@ pub enum Formula {
     False,
     Fact(String, Vec<Arg>),
     Not(Box<Formula>),
+    Equals(String, Box<Arg>),
+    NotEquals(String, Box<Arg>),
     Conj(Box<Formula>, Box<Formula>),
     AntiConj(Box<Formula>, Box<Formula>),
     Exists(String, Box<Formula>),
@@ -57,14 +59,7 @@ impl fmt::Display for Formula {
         match self.clone() {
             Not(f) => {
                 str.push('~');
-                match *f { 
-                    Conj(_, _) => {
-                        str.push_str(&bracket_string((*f).to_string()));
-                    },
-                    _ => {
-                        str.push_str(&(*f).to_string())
-                    }
-                }
+                str.push_str(&(*f).to_string())
             },
             Fact(name, args) => { 
                 str.push_str(&name);
@@ -78,17 +73,20 @@ impl fmt::Display for Formula {
                 
                 str.push_str(&bracket_string(tmp));
             },
+            Equals(var, val) => {
+                str.push_str(&format!("{} == {}", var.to_string(),
+                                                  val.to_string()));
+            },
+            NotEquals(var, val) => {
+                str.push_str(&format!("{} != {}", var.to_string(),
+                                                  val.to_string()));
+            },
             Conj(f1, f2) => {
-                match *f1 {
-                    Conj(_, _) => {
-                        str.push_str(&bracket_string((*f1).to_string()));
-                    },
-                    _ => {
-                        str.push_str(&(*f1).to_string());
-                    } 
-                };
-                str.push_str(&"&&");
-                str.push_str(&(*f2).to_string()); 
+                let mut tmp = String::new();
+                tmp.push_str(&(*f1).to_string());
+                tmp.push_str(&"&&");
+                tmp.push_str(&(f2).to_string());
+                str.push_str(&bracket_string(tmp));
             },
             AntiConj(f1, f2) => {
                 str.push_str(&Conj(Box::new(*f1), Box::new(Not(Box::new(*f2)))).to_string());
@@ -97,14 +95,7 @@ impl fmt::Display for Formula {
                 str.push('E');
                 str.push_str(&v);
                 str.push('.');
-                match *f {
-                    Conj(_, _) => {
-                        str.push_str(&bracket_string((*f).to_string()));
-                    },
-                    _ => { 
-                        str.push_str(&(*f).to_string());
-                    }
-                }
+                str.push_str(&(*f).to_string());
             },
             Temporal(f, time_interval) => {
                 str.push('<');
@@ -237,11 +228,25 @@ pub fn build_not(f: Formula) -> Formula {
     if cfg!(feature = "simplify_formulas") {
         match f.clone() {
             Not(subf) => {return *subf;},
+            Equals(var, val) => {
+                return build_not_equals(&var, *val);
+            },
+            NotEquals(var, val) => {
+                return build_equals(&var, *val);
+            },
             _ => ()
         }
     }
 
     Not(Box::new(f))
+}
+
+pub fn build_equals(var: &str, val: Arg) -> Formula {
+    Equals(var.to_string(), Box::new(val))
+}
+
+pub fn build_not_equals(var: &str, val: Arg) -> Formula {
+    NotEquals(var.to_string(), Box::new(val))
 }
 
 pub fn build_conj(lhs: Formula, rhs: Formula) -> Formula {

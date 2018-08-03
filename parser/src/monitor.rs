@@ -15,7 +15,7 @@ use evaluation_plan_generator::Expr::*;
 use operators::{Join, temporal_join};
 use timeunit::TP::{CURR, PREV};
 use timeunit::{TS, TP};
-use timely::dataflow::operators::{Inspect, LoopVariable};
+use timely::dataflow::operators::{Inspect, LoopVariable, Filter};
 use timely::dataflow::operators::feedback::ConnectLoop;
 use timely::dataflow::scopes::Child;
 use timely::dataflow::scopes::Root;
@@ -178,6 +178,34 @@ impl<'a, A: Allocate> Monitor<'a, A> {
                 
                 lhs.anti_join(&rhs, &attrs1, &attrs2)
             },
+            Filter(var, val, expr) => {
+                let (attrs, stream) = self.create_stream_with_circular_dependency(f, s, *expr);
+                let indices = get_var_indices(&attrs, var);
+                let output = stream.filter(move |tuple| {
+                    for i in indices.clone() {
+                        if *tuple.get(i).unwrap() != val {
+                            return false;
+                        }
+                    }
+                    true
+                });
+
+                (attrs, output)
+            },
+            NegFilter(var, val, expr) => {
+                println!("Building neg filetr");
+                let (attrs, stream) = self.create_stream_with_circular_dependency(f, s, *expr);
+                let indices = get_var_indices(&attrs, var);
+                let output = stream.filter(move |tuple| {
+                    for i in indices.clone() {
+                        if *tuple.get(i).unwrap() == val {
+                            return false;
+                        }
+                    }
+                    true
+                });
+                (attrs, output)
+            },
             Project(vars, expr) => {
                 let (attrs, stream) = self.create_stream_with_circular_dependency(f, s, *expr);
                 let mut keep_attrs = vec![];
@@ -194,7 +222,7 @@ impl<'a, A: Allocate> Monitor<'a, A> {
                 panic!();
 
             },
-            _ => panic!("Evaluation operator not recognised")
+            _ => panic!("Evaluation operator not recognised: {:?}", plan)
         }
     }
 
@@ -242,12 +270,39 @@ impl<'a, A: Allocate> Monitor<'a, A> {
 
                 stream.projection(&attrs, &keep_attrs)
             },
+            Filter(var, val, expr) => {
+                let (attrs, stream) = self.create_stream_from_evaluation_plan(*expr);
+                let indices = get_var_indices(&attrs, var);
+                let output = stream.filter(move |tuple| {
+                    for i in indices.clone() {
+                        if *tuple.get(i).unwrap() != val {
+                            return false;
+                        }
+                    }
+                    true
+                });
+
+                (attrs, output)
+            },
+            NegFilter(var, val, expr) => {
+                let (attrs, stream) = self.create_stream_from_evaluation_plan(*expr);
+                let indices = get_var_indices(&attrs, var);
+                let output = stream.filter(move |tuple| {
+                    for i in indices.clone() {
+                        if *tuple.get(i).unwrap() == val {
+                            return false;
+                        }
+                    }
+                    true
+                });
+                (attrs, output)
+            },
             Error(m) => {
                 println!("{:?}", m);
                 panic!();
 
             },
-            _ => panic!("Evaluation operator not recognised")
+            _ => panic!("Evaluation operator not recognised: {:?}", plan)
         }
     }
 
@@ -280,6 +335,7 @@ impl<'a, A: Allocate> Monitor<'a, A> {
                     monitor.create_stream(&data_stream, &f);
 
                     let mut dependants = monitor.graph.get_formula_dependants(&f);
+
 
                     dependants.into_iter().for_each(|dependant| {
                         if !monitor.stream_map.contains_key(&calculate_hash(&dependant)) {
@@ -331,7 +387,7 @@ fn contains_circular_dependency(f: &Formula, plan: &Expr) -> bool {
         Assign(_, subf) => {
             *subf.clone() == f.clone()
         },
-        Project(_, expr) => {
+        Project(_, expr) | Filter(_, _, expr) | NegFilter(_, _, expr) => {
             contains_circular_dependency(f, expr)
         },
         UnionJoin(lhs, rhs) | Join(lhs, rhs) | Antijoin(lhs, rhs) => {
@@ -373,6 +429,17 @@ fn split_fact(f: &Formula) -> (String,
     }
 
     (name, (vars_indices, vars), (vals_indices, vals))
+}
+
+fn get_var_indices(attrs: &Vec<String>, var: String) -> Vec<usize> {
+    let mut indices = vec![];
+    attrs.iter().enumerate().for_each(|(i, attr)| {
+        if *attr == var {
+            indices.push(i);
+        }
+    });
+
+    indices
 }
 
 fn split_vars_from_vals(f: &Formula, 

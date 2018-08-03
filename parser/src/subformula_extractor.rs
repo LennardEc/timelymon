@@ -21,7 +21,19 @@ fn populate_dependency_graph(f: &Formula, graph: &mut DependencyGraph) {
             populate_dependency_graph(&*subf, graph);
             subformulas = vec![*subf];
         },
-        Conj(lhs, rhs) | AntiConj(lhs, rhs) => {
+        Conj(lhs, rhs) => {
+            println!("Populating dep gaph for conj");
+            populate_dependency_graph(&*lhs, graph);
+            subformulas.push(*lhs);
+            match *rhs {
+                Equals(_, _) | NotEquals(_, _ ) => (),
+                _ => {
+                    populate_dependency_graph(&*rhs, graph);
+                    subformulas.push(*rhs);
+                }
+            }
+        },
+        AntiConj(lhs, rhs) => {
             populate_dependency_graph(&*lhs, graph);
             populate_dependency_graph(&*rhs, graph);
             subformulas = vec![*lhs, *rhs];
@@ -31,8 +43,7 @@ fn populate_dependency_graph(f: &Formula, graph: &mut DependencyGraph) {
             return;
         },
         Not(_) | FormulaError(_) => {
-            // We do not want to put any dependencies for Not operators and
-            // Errors.
+            // We do not want to put any dependencies for these operators.
             return;
         },
         _ => ()

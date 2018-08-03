@@ -211,6 +211,40 @@ named!(trigger<&str, Formula>,
     ))
 );
 
+named!(equals<&str, Formula>,
+    ws!(do_parse!(
+        var: variable >>
+        tag!("==") >>
+        val: ws!(alt_complete!(
+                string | number
+            )) >>
+        ({
+            match var {
+                Arg::Var(v) => build_equals(&v, val),
+                _ => panic!("Parser error. Lhs of equals should be a variable
+                             name.")
+            }
+        })
+    ))       
+);
+
+named!(not_equals<&str, Formula>,
+    ws!(do_parse!(
+        var: variable >>
+        tag!("!=") >>
+        val: ws!(alt_complete!(
+                string | number
+            )) >>
+        ({
+            match var {
+                Arg::Var(v) => build_not_equals(&v, val),
+                _ => panic!("Parser error. Lhs of not_equals should be a variable
+                             name.")
+            }
+        })
+    ))       
+);
+
 /// formula_l1 = not | formula_l2
 named!(formula_l1<&str, Formula>,
     ws!(alt_complete!(
@@ -222,7 +256,7 @@ named!(formula_l1<&str, Formula>,
 ///              exists | forall | fact
 named!(formula_l2<&str, Formula>,
     ws!(alt_complete!(
-        true_f | false_f | temporal | once | always | prev | bracketted_formula | exists | forall | fact
+        true_f | false_f | temporal | once | always | prev | bracketted_formula | exists | forall | fact | equals | not_equals
     ))   
 );
 
@@ -232,7 +266,7 @@ named!(fact<&str, Formula>,
     ws!(do_parse!(
         name: take_while!(|c| {
             let forbidden_fact_name_chars = ['(', ')', '<', '|', '[', ']', '@',
-                                             '.', '+', '?',];
+                                             '.', '+', '?', '='];
             !forbidden_fact_name_chars.contains(&c)
         }) >>
         args: delimited!(
@@ -1210,6 +1244,27 @@ mod tests {
         let expected_output = build_once(build_exists("x".into(), TEST_FORMULA!()),
                                          START_TIME!(), END_TIME!()); 
         assert_eq!(expected_output, output);
+    }
+    
+    #[test]
+    fn equals() {
+        let variable = "x";
+        let input =  &format!("{v}==5", v = variable);
+        
+        let expected = build_equals(variable, Arg::Int(5));
+        let actual = parse_formula(input);
+        assert_eq!(expected, actual);
+    }
+    
+    #[test]
+    fn equals_conj() {
+        let variable = "x";
+        let input =  &format!("p({v}) && {v} == 5", v = variable);
+        
+        let expected = build_conj(build_fact("p", vec![variable]),
+                                  build_equals(variable, Arg::Int(5)));
+        let actual = parse_formula(input);
+        assert_eq!(expected, actual);
     }
     
 }

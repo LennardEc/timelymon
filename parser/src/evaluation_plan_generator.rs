@@ -19,6 +19,8 @@ pub enum Expr {
     // This is a table with all columns from the subexpression, but the column
     // specified by the string is omitted.
     Project(String, Box<Expr>),
+    Filter(String, Arg, Box<Expr>),
+    NegFilter(String, Arg, Box<Expr>),
     Antijoin(Box<Expr>, Box<Expr>),
     Error(String)
 }
@@ -109,6 +111,14 @@ impl fmt::Display for Expr {
                                     lhs.to_string(),
                                     rhs.to_string()));
             },
+            Filter(var, val, expr) => {
+                s.push_str(&format!("Filter all {} != {} from {}", var, val,
+                                    expr.to_string()));
+            },
+            NegFilter(var, val, expr) => {
+                s.push_str(&format!("Filter all {} == {} from {}", var, val,
+                                    expr.to_string()));
+            },
             Error(message) => s.push_str(&message)
         }
         write!(f, "{}", s)
@@ -126,11 +136,16 @@ pub fn calc_boolean_plan(f: Formula) -> Expr {
                                     f.to_string())),
         Conj(lhs, rhs) => {
             let lhs_expr = build_assignment(CURR, *lhs);
-            match *rhs {
+            match *rhs.clone() {
                 Not(subf) => {
                     let rhs_expr = build_assignment(CURR, *subf);
                     build_antijoin(lhs_expr, rhs_expr)
-
+                },
+                Equals(var, val) => {
+                    build_filter(var, *val, lhs_expr)
+                },
+                NotEquals(var, val) => {
+                    build_neg_filter(var, *val, lhs_expr)
                 },
                 _ => {
                     let rhs_expr = build_assignment(CURR, *rhs);
@@ -278,7 +293,7 @@ fn build_union(lhs: Expr, rhs: Expr) -> Expr {
 fn build_join(lhs: Expr, rhs: Expr) -> Expr {
     if cfg!(feature = "optimise_evaluation") {
         match (lhs, rhs) {
-            (EMPTY, _) | (_, EMPTY)=> EMPTY,
+            (EMPTY, _) | (_, EMPTY) => EMPTY,
             (FULL, expr) | (expr, FULL) => expr,
             (lhs, rhs)  => {
                 if lhs == rhs {
@@ -311,6 +326,14 @@ fn build_assignment(i: TP, f: Formula) -> Expr {
     } else {
         Assign(i, Box::new(f))
     }
+}
+
+fn build_filter(var: String, val: Arg, expr: Expr) -> Expr {
+    Filter(var, val, Box::new(expr))
+}
+
+fn build_neg_filter(var: String, val: Arg, expr: Expr) -> Expr {
+    NegFilter(var, val, Box::new(expr))
 }
 
 #[cfg(test)]
