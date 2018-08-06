@@ -22,7 +22,6 @@ fn populate_dependency_graph(f: &Formula, graph: &mut DependencyGraph) {
             subformulas = vec![*subf];
         },
         Conj(lhs, rhs) => {
-            println!("Populating dep gaph for conj");
             populate_dependency_graph(&*lhs, graph);
             subformulas.push(*lhs);
             match *rhs {

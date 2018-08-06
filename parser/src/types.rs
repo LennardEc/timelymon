@@ -267,7 +267,7 @@ pub fn build_disj(lhs: Formula, rhs: Formula) -> Formula {
 }
 
 pub fn build_implication(lhs: Formula, rhs: Formula) -> Formula {
-    build_not(build_conj(lhs, build_not(rhs)))
+    build_not(build_conj(build_not(lhs), rhs))
 }
 
 pub fn build_iff(lhs: Formula, rhs: Formula) -> Formula {

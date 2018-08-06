@@ -21,7 +21,7 @@ fn main() {
     let path = args[1].clone();
     if let Ok(f) = File::open(path) {
         let mut file = BufReader::new(&f);
-         let mut write_f = File::create("./data/test");
+         let mut write_f = File::create("./data/whole_data");
          if let Ok(mut w_f) = write_f {
              let mut write_file = BufWriter::new(&w_f);
              for line in file.lines() {

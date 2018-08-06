@@ -2,7 +2,6 @@ use nom::{digit, alpha, alphanumeric};
 use nom::IResult::Done;
 
 use types::*;
-use constants::PARSE_FORMULA_ERROR;
 use timeunit::*;
 
 /// The parser has two main components - formulas and regular expressions.
@@ -48,7 +47,7 @@ pub fn parse_formula(s: &str) -> Formula {
     let res = formula(s);
     match res {
         Done(_i, o) => o,
-        _ => Formula::FormulaError(String::from(PARSE_FORMULA_ERROR))
+        _ => Formula::FormulaError(String::from(format!("Unable to parse formula: {}", s)))
     }
 }
 

@@ -1,4 +1,5 @@
 use timely::dataflow::Stream;
+use timely::dataflow::scopes::ScopeParent;
 use types::*;
 use types::Arg::*;
 use parser::parse_formula;
@@ -72,7 +73,7 @@ impl<'a, A: Allocate> Monitor<'a, A> {
                 self.create_base_stream(f, initial)
             },
             Temporal(_, _) => {
-                self.create_temporal_stream(f)
+                self.create_temporal_stream(f, initial)
             },
             _ => {
                 let plan = self.evaluation_plans_holder.get_boolean_eval_plan(f); 
@@ -83,7 +84,8 @@ impl<'a, A: Allocate> Monitor<'a, A> {
         self.stream_map.insert(calculate_hash(f), (attrs, output));
     }
 
-    fn create_temporal_stream(&mut self, f: &Formula) -> (Vec<String>, Stream<Child<'a, Root<A>, usize>, Vec<Arg>>) {
+    fn create_temporal_stream(&mut self, f: &Formula, initial: &Stream<Child<'a, Root<A>, usize>, String>)
+            -> (Vec<String>, Stream<Child<'a, Root<A>, usize>, Vec<Arg>>) {
        
         let mut plans = Vec::new();
         
@@ -99,6 +101,7 @@ impl<'a, A: Allocate> Monitor<'a, A> {
         let mut circular_dependency: Option<(TS, Expr)> = None;
         let mut streams = Vec::new();
         for (ts, plan) in plans  {
+            
             if let FULL = plan {
                 continue;
             }
@@ -117,24 +120,27 @@ impl<'a, A: Allocate> Monitor<'a, A> {
             }
         }
 
-        if streams.len() == 0 {
-            panic!("number of streams is 0");
-        }
-
         let output = {
             if let Some((ts, expr)) = circular_dependency {
                 // Create loop
-                let (handle, stream) = streams[0].1.scope()
-                    .loop_variable(std::usize::MAX, 1);
+                let (handle, stream) = initial.scope().loop_variable(std::usize::MAX, 1);
                 self.stream_map.insert(calculate_hash(&f), (attr_names.clone(), stream.clone()));
                 let (_attrs, circular_substream) =
                     self.create_stream_with_circular_dependency(&f, &stream, expr);
                 streams.push((ts, circular_substream));
 
+                if streams.len() == 0 {
+                    panic!("number of streams is 0");
+                }
+
                 let output = temporal_join(streams, self.time_stream.clone());
                 output.connect_loop(handle);
                 output
             } else {
+                if streams.len() == 0 {
+                    panic!("number of streams is 0");
+                }
+
                 temporal_join(streams, self.time_stream.clone())
             }
         };
@@ -193,7 +199,6 @@ impl<'a, A: Allocate> Monitor<'a, A> {
                 (attrs, output)
             },
             NegFilter(var, val, expr) => {
-                println!("Building neg filetr");
                 let (attrs, stream) = self.create_stream_with_circular_dependency(f, s, *expr);
                 let indices = get_var_indices(&attrs, var);
                 let output = stream.filter(move |tuple| {
@@ -218,7 +223,7 @@ impl<'a, A: Allocate> Monitor<'a, A> {
                 stream.projection(&attrs, &keep_attrs)
             },
             Error(m) => {
-                println!("{:?}", m);
+                eprintln!("{:?}", m);
                 panic!();
 
             },
@@ -230,8 +235,6 @@ impl<'a, A: Allocate> Monitor<'a, A> {
         -> (Vec<String>, Stream<Child<'a, Root<A>, usize>, Vec<Arg>>) {
         match plan.clone() {
             Assign(tp, f) => {
-                //println!("Panicking? - {}", f.to_string());
-                
                 let (attrs, stream) = self.stream_map.get(&calculate_hash(&*f)).unwrap().clone();
                 if let TP::PREV = tp {
                     (attrs, stream.delay(|d, tp| {
@@ -298,7 +301,7 @@ impl<'a, A: Allocate> Monitor<'a, A> {
                 (attrs, output)
             },
             Error(m) => {
-                println!("{:?}", m);
+                eprintln!("{:?}", m);
                 panic!();
 
             },
@@ -311,7 +314,10 @@ impl<'a, A: Allocate> Monitor<'a, A> {
                 policy: String)
         -> (Vec<String>, Stream <Child<'a, Root<A>, usize>, Vec<Arg>>) {
         
+        eprintln!("Initializing monitor...");
+
         let f = parse_formula(&policy);
+        eprintln!("Recognised formula: {}...", f.to_string());
         let graph = build_dependency_graph(&f);
 
         let mut monitor = Monitor {
@@ -326,7 +332,8 @@ impl<'a, A: Allocate> Monitor<'a, A> {
         let mut todo = monitor.graph.get_base_formulas();
         todo.sort();
         let mut new_todo = Vec::new();
-
+        
+        eprintln!("Starting to build {} base dataflow operators...", todo.len());
         while todo.len() != 0 {
             todo.retain(|f| {
                 let subformulas = monitor.graph.get_formula_dependencies(&f);
@@ -338,7 +345,9 @@ impl<'a, A: Allocate> Monitor<'a, A> {
 
 
                     dependants.into_iter().for_each(|dependant| {
-                        if !monitor.stream_map.contains_key(&calculate_hash(&dependant)) {
+                        let hash = calculate_hash(&dependant);
+                        if !monitor.stream_map.contains_key(&hash) &&
+                               !new_todo.contains(&dependant){
                             new_todo.push(dependant);
                         }
                     });
@@ -348,12 +357,18 @@ impl<'a, A: Allocate> Monitor<'a, A> {
                 }
             }); 
 
+            new_todo.retain(|f| {
+                !todo.contains(&f)
+            });
+
             new_todo.sort();
             todo.append(&mut new_todo);
         }
+	
+	eprintln!("Initialised {} operators...", monitor.stream_map.len());
 
         if let Some((attrs, output)) = monitor.stream_map.get(&calculate_hash(&f)) {
-
+            eprintln!("Dataflow ready...");
             return (attrs.clone(), output.clone());
         }
 
