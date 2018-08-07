@@ -1,5 +1,6 @@
 use timely::dataflow::channels::pact::Pipeline;
 use std::collections::{HashMap, HashSet};
+use std::iter::FromIterator;
 use timely::dataflow::{Stream, Scope};
 use timely::dataflow::operators::Operator;
 use timely::dataflow::channels::pact::ParallelizationContract;
@@ -239,8 +240,11 @@ impl<G: Scope<Timestamp=Product<RootTimestamp, usize>>> Join<G> for Stream<G, Ve
                 data.drain(..).for_each(|tuple| {
                     let ordered_tuple = split_keys(tuple, &key_indices1).0;
                     
-                    d1s.entry(tp).or_insert_with(HashSet::new)
-                                 .insert(ordered_tuple);
+                    if !d2s.entry(tp).or_insert_with(HashSet::new)
+                        .contains(&ordered_tuple) {
+                        d1s.entry(tp).or_insert_with(HashSet::new)
+                                     .insert(ordered_tuple);
+                    }
                 });
 
                 notificator.notify_at(time.delayed(&time.time()));
@@ -253,7 +257,7 @@ impl<G: Scope<Timestamp=Product<RootTimestamp, usize>>> Join<G> for Stream<G, Ve
                     let ordered_tuple = split_keys(tuple, &key_indices2).0;
                     
                     d2s.entry(tp).or_insert_with(HashSet::new)
-                                 .insert(ordered_tuple);
+                             .insert(ordered_tuple);
                 });
 
                 notificator.notify_at(time.delayed(&time.time()));
@@ -277,26 +281,22 @@ impl<G: Scope<Timestamp=Product<RootTimestamp, usize>>> Join<G> for Stream<G, Ve
 
     fn projection(&self,
                   names: &Vec<String>,
-                  wanted_names: &Vec<String>)
+                  unwanted_vars: &Vec<String>)
                                           -> (Vec<String>, Stream<G, Vec<Arg>>) {
 
-        let (indices, new_names) = get_wanted_indices(&names, &wanted_names);
+        let (indices, new_names) = get_unwanted_indices(&names, &unwanted_vars);
 
-        let stream = self.unary(Pipeline, "Projection", |_cap, _info| {
+        let exchange = Exchange::new(|x| calculate_hash(&x));
+        let stream = self.unary(exchange, "Projection", |_cap, _info| {
             move |input, output| {
 
                 while let Some((time, data)) = input.next() {
-                    data.drain(..).for_each(|d| {
-                        let mut new_tuple = vec![];
-                        
+                    data.drain(..).for_each(|mut d| {
                         indices.iter().for_each(|i| {
-                            match d.get(*i) {
-                                Some(entry) => new_tuple.push((*entry).clone()),
-                                None => ()
-                            }
+                            d.remove(*i);
                         });
                         
-                        output.session(&time).give(new_tuple);
+                        output.session(&time).give(d);
                     });
                 }
             }
@@ -314,7 +314,7 @@ pub fn temporal_join<G>(streams: Vec<(TS, Stream<G, Vec<Arg>>)>,
         
     let mut pacts = Vec::new();
     for _ in 0..streams.len() {
-        pacts.push(Pipeline);
+        pacts.push(Exchange::new(|x| calculate_hash(&x)));
     }
     
     let time_pact = Pipeline;
@@ -322,41 +322,15 @@ pub fn temporal_join<G>(streams: Vec<(TS, Stream<G, Vec<Arg>>)>,
     let output = nary(streams, time_stream, time_pact, pacts,
                       "Temporal Join", move |_cap| {
             
-        // (ts_diff, tp) -> [data]
+        // (tp -> (ts_diff->[data]))
         let mut stash: HashMap<usize, HashMap<TS, Vec<Vec<Arg>>>> = HashMap::new();
         let mut ts_seen: HashMap<usize, usize> = HashMap::new();
         
         move |inputs, time_input, output, notificator| {
 
             time_input.for_each(|time, ts| {
-                ts_seen.insert(time.time().inner.clone(), ts[0]);
-
-                // Request notifications on all the timepoints. The time input
-                // will send a message at every epoch. This is important because
-                // we always need to know the timestamp of the previous
-                // timepoint in order to calculate the time difference.
-                notificator.notify_at(time.delayed(&time.time()));
-            });
-
-            for (ts_diff, input) in inputs {
-                input.for_each(|time, data| {
-                    let tp = time.time().inner;
-                    
-                    if *ts_diff == TS::flag(1) && tp > 0{
-                        return;
-                    }
-
-                    data.drain(..).for_each(|tuple| {
-                        stash.entry(tp).or_insert_with(HashMap::new)
-                             .entry(*ts_diff).or_insert_with(Vec::new)
-                             .push(tuple);
-                    });
-                });
-            }
-
-            while let Some(cap) = notificator.next() {
-                let current_tp = cap.0.time().inner.clone();
-                let current_ts = ts_seen.get(&current_tp).unwrap();
+                let current_tp = time.time().inner.clone();
+                let current_ts = ts[0];
 
                 // Remove the data from the cache and use the entry to output
                 // the relevant information according to the timestamp
@@ -369,20 +343,74 @@ pub fn temporal_join<G>(streams: Vec<(TS, Stream<G, Vec<Arg>>)>,
                 if current_tp == 0 {
                     let data = tp_entry.remove(&TS::flag(1))
                                        .unwrap_or(Vec::new());
-                    
-                    output.session(&cap.0).give_iterator(data.into_iter());
-                    continue;
+
+                    output.session(&time).give_iterator(data.into_iter());
+                } else {
+                    let previous_tp = current_tp - 1;
+                    let previous_ts = ts_seen.get(&(previous_tp)).unwrap();
+
+                    let ts_diff = current_ts - previous_ts;
+                    let data = tp_entry.remove(&TS::new(ts_diff))
+                                       .unwrap_or(tp_entry.remove(&TS::infinity())
+                                                          .unwrap_or(Vec::new()));
+
+                    output.session(&time).give_iterator(data.into_iter());
                 }
 
-                let previous_tp = current_tp - 1;
-                let previous_ts = ts_seen.get(&(previous_tp)).unwrap();
-                
-                let ts_diff = current_ts - previous_ts;
-                let data = tp_entry.remove(&TS::new(ts_diff))
-                                   .unwrap_or(tp_entry.remove(&TS::infinity())
-                                                      .unwrap_or(Vec::new()));
-                
-                output.session(&cap.0).give_iterator(data.into_iter());
+                ts_seen.insert(current_tp, ts[0]);
+
+                // Request notifications on all the timepoints. The time input
+                // will send a message at every epoch. This is important because
+                // we always need to know the timestamp of the previous
+                // timepoint in order to calculate the time difference.
+                notificator.notify_at(time.delayed(&time.time()));
+            });
+
+            for (ts_diff, input) in inputs {
+                input.for_each(|time, data| {
+                    let tp = time.time().inner;
+                    
+                    if *ts_diff == TS::flag(1) && tp == 0 {
+                        // As a special case, the first timepoint has a different
+                        // timestamp difference, flagged by FLAG(1).
+                        output.session(&time).give_content(data);
+                        return;
+                    } else if tp == 0  || *ts_diff == TS::flag(1) {
+                        return;
+                    }
+                    
+                    let previous_tp = tp - 1;
+                    
+                    let current_ts = ts_seen.get(&tp);
+                    
+                    // This would happen if data arrives for this epoch before
+                    // we have received the timestamp from the time stream.
+                    // In this case, we store the received data and evaluate it
+                    // later when we get the timestamp from the time stream.
+                    if current_ts == None {
+                        stash.entry(tp).or_insert_with(HashMap::new)
+                             .entry(*ts_diff).or_insert_with(Vec::new)
+                             .append(&mut Vec::from_iter(data.iter().cloned()));
+                        return;
+                    }
+
+                    let previous_ts = ts_seen.get(&(previous_tp)).unwrap();
+                    
+                    let diff = current_ts.unwrap() - previous_ts;
+                    if (*ts_diff != TS::new(diff) && *ts_diff != TS::infinity()) {
+                        return;
+                    }
+
+                    output.session(&time).give_content(data);
+                });
+            }
+
+            while let Some(cap) = notificator.next() {
+                let current_tp = cap.0.time().inner.clone();
+                if current_tp > 1 {
+                    let two_steps_back = current_tp - 2;
+                    ts_seen.remove(&two_steps_back);
+                }
             };
         }
     });
@@ -455,19 +483,20 @@ fn nary<B, L, P, G, P2>(others: Vec<(TS, Stream<G, Vec<Arg>>)>,
     output_stream
 }
 
-fn get_wanted_indices(all: &Vec<String>, wanted: &Vec<String>) -> (Vec<usize>, Vec<String>) {
+fn get_unwanted_indices(all: &Vec<String>, unwanted: &Vec<String>) -> (Vec<usize>, Vec<String>) {
         let mut indices = vec![];
-        let mut names = vec![];
 
-        wanted.iter().for_each(|x| {
+        unwanted.iter().for_each(|x| {
             match all.iter().position(|y| y == x) {
                 Some(pos) => {
                     indices.push(pos);
-                    names.push(x.clone());
                 },
                 None => ()
             }
         });
+
+        let mut names = all.clone();
+        names.retain(|x| !unwanted.contains(&x));
 
         (indices, names)
     }
@@ -543,7 +572,7 @@ mod test {
     use std;
     use timely::dataflow::operators::Probe;
     use timely::dataflow::operators::Input;
-    use operators::get_wanted_indices;
+    use operators::get_unwanted_indices;
     use operators::find_common_bound_variables;
     use std::collections::HashMap;
     use timely::dataflow::operators::Capture;
@@ -762,7 +791,7 @@ mod test {
     
     fn test_projection(data: Vec<Vec<Vec<i32>>>,
                        names: Vec<String>,
-                       wanted_names: Vec<String>,
+                       unwanted_names: Vec<String>,
                        times: Vec<(usize, usize)>,
                        mut expected: Vec<(usize, Vec<Vec<i32>>)>) {
         let (send, recv) = ::std::sync::mpsc::channel();
@@ -775,7 +804,7 @@ mod test {
                 worker.dataflow::<usize,_,_>(|scope| {
                 let (input, stream) = scope.new_input::<Vec<Arg>>();
     
-                let (attrs, output) = stream.projection(&names, &wanted_names);
+                let (attrs, output) = stream.projection(&names, &unwanted_names);
 
                 let probe = output.probe();
                 output.capture_into(send);
@@ -834,37 +863,36 @@ mod test {
         
         let names = vec!["x".into(), "y".into()];
         
-        let mut wanted_names = vec!["x".into()];
+        let mut unwanted_names = vec!["y".into()];
         
         let mut expected = vec![(0, vec![vec![0], vec![1], vec![2]]),
                                 (1, vec![vec![3], vec![4], vec![5]]),
                                 (2, vec![vec![6], vec![7], vec![8]])];
         
-        test_projection(data.clone(), names.clone(), wanted_names.clone(),
+        test_projection(data.clone(), names.clone(), unwanted_names.clone(),
                         times.clone(), expected.clone());
         
-        wanted_names = vec!["y".into()];
+        unwanted_names = vec!["x".into()];
 
         expected = vec![(0, vec![vec![100], vec![101], vec![102]]),
                                 (1, vec![vec![113], vec![114], vec![115]]),
                                 (2, vec![vec![126], vec![127], vec![128]])];
 
-        test_projection(data.clone(), names.clone(), wanted_names.clone(),
+        test_projection(data.clone(), names.clone(), unwanted_names.clone(),
                         times.clone(), expected.clone());
     }
 
-
     #[test]
-    fn get_wanted_indices_test() {
+    fn get_unwanted_indices_test() {
         let column_names = vec!["a".into(), "b".into(), "c".into()];
-        let wanted_column_names = vec!["b".into(), "a".into()];
+        let unwanted_column_names = vec!["c".into()];
 
         let(indices, new_names) 
-            = get_wanted_indices(&column_names, &wanted_column_names);
+            = get_unwanted_indices(&column_names, &unwanted_column_names);
 
-        let expected_indices = vec![1, 0];
+        let expected_indices = vec![2];
 
-        assert_eq!(wanted_column_names, new_names);
+        assert_eq!(vec!["a".to_string(), "b".to_string()], new_names);
         assert_eq!(expected_indices, indices);
     }
 

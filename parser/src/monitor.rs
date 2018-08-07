@@ -17,6 +17,7 @@ use operators::{Join, temporal_join};
 use timeunit::TP::{CURR, PREV};
 use timeunit::{TS, TP};
 use timely::dataflow::operators::{Inspect, LoopVariable, Filter};
+use timely::dataflow::channels::pact::Exchange;
 use timely::dataflow::operators::feedback::ConnectLoop;
 use timely::dataflow::scopes::Child;
 use timely::dataflow::scopes::Root;
@@ -38,7 +39,21 @@ impl<'a, A: Allocate> Monitor<'a, A> {
         let (f_name, (var_indices, f_vars), (val_indices, f_vals)) 
             = split_fact(f);
 
-        let output = input.unary(Pipeline, "Base Stream", move |_cap, _info| {
+        let (f_name, (var_indices, f_vars), (val_indices, f_vals))
+            = split_fact(f);
+
+        let var_indices_copy = var_indices.clone();
+        let val_indices_copy = val_indices.clone();
+
+        let exchange = Exchange::new(move |event: &String| {
+            let f = parse_formula(&event);
+            let (name, vars, vals) =
+                split_vars_from_vals(&f, &var_indices_copy.clone(),
+                                         &val_indices_copy.clone());
+            calculate_hash(&vars)
+        });
+
+        let output = input.unary(exchange, "Base Stream", move |_cap, _info| {
             
             move |input, output| {
                 while let Some((time, data)) = input.next() {
@@ -211,16 +226,10 @@ impl<'a, A: Allocate> Monitor<'a, A> {
                 });
                 (attrs, output)
             },
-            Project(vars, expr) => {
+            Project(var, expr) => {
                 let (attrs, stream) = self.create_stream_with_circular_dependency(f, s, *expr);
-                let mut keep_attrs = vec![];
-                attrs.iter().for_each(|item| {
-                    if !vars.contains(item) {
-                        keep_attrs.push(item.clone());
-                    }
-                });
 
-                stream.projection(&attrs, &keep_attrs)
+                stream.projection(&attrs, &vec![var])
             },
             Error(m) => {
                 eprintln!("{:?}", m);
@@ -262,16 +271,10 @@ impl<'a, A: Allocate> Monitor<'a, A> {
                 
                 lhs.anti_join(&rhs, &attrs1, &attrs2)
             },
-            Project(vars, expr) => {
+            Project(var, expr) => {
                 let (attrs, stream) = self.create_stream_from_evaluation_plan(*expr);
-                let mut keep_attrs = vec![];
-                attrs.iter().for_each(|item| {
-                    if !vars.contains(item) {
-                        keep_attrs.push(item.clone());
-                    }
-                });
 
-                stream.projection(&attrs, &keep_attrs)
+                stream.projection(&attrs, &vec![var])
             },
             Filter(var, val, expr) => {
                 let (attrs, stream) = self.create_stream_from_evaluation_plan(*expr);
