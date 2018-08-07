@@ -76,8 +76,19 @@ impl<G: Scope<Timestamp=Product<RootTimestamp, usize>>> Join<G> for Stream<G, Ve
             input1.for_each(|time, data| {
                 let tp = time.time().inner.clone();
                 
+                let rhs_timed_data = d2s.get(&tp).unwrap_or(&HashMap::new()).clone();
+
                 data.drain(..).for_each(|tuple| {
                     let (key, non_keys) = split_keys(tuple.clone(), &key_indices1);
+                    if let Some(rhs_non_keys) = rhs_timed_data.get(&key) {
+                        rhs_non_keys.into_iter().for_each(|rhs_non_key| {
+                            let to_give = join_matching_tuples(&key,
+                                                               &non_keys,
+                                                               &rhs_non_key);
+                            output.session(&time).give(to_give)
+                        });
+                    }
+
                     d1s.entry(tp).or_insert_with(HashMap::new)
                        .entry(key.clone()).or_insert_with(Vec::new)
                        .push(non_keys.clone());
@@ -89,8 +100,20 @@ impl<G: Scope<Timestamp=Product<RootTimestamp, usize>>> Join<G> for Stream<G, Ve
             input2.for_each(|time, data| {
                 let tp = time.time().inner.clone();
                 
+                let lhs_timed_data = d1s.get(&tp).unwrap_or(&HashMap::new()).clone();
+
                 data.drain(..).for_each(|tuple| {
                     let (key, non_keys) = split_keys(tuple.clone(), &key_indices2);
+                    
+                    if let Some(lhs_non_keys) = lhs_timed_data.get(&key) {
+                        lhs_non_keys.into_iter().for_each(|lhs_non_key| {
+                            let to_give = join_matching_tuples(&key,
+                                                               &lhs_non_key,
+                                                               &non_keys);
+                            output.session(&time).give(to_give)
+                        });
+                    }
+
                     d2s.entry(tp).or_insert_with(HashMap::new)
                        .entry(key.clone()).or_insert_with(Vec::new)
                        .push(non_keys.clone());
@@ -103,21 +126,8 @@ impl<G: Scope<Timestamp=Product<RootTimestamp, usize>>> Join<G> for Stream<G, Ve
                 let tp = cap.0.time().inner.clone();
 
                 // Clear the data for this epoch and output the join result.
-                let lhs_timed_data = d1s.remove(&tp).unwrap_or(HashMap::new());
-                let rhs_timed_data = d2s.remove(&tp).unwrap_or(HashMap::new());
-
-                for (key, lhs_non_keys) in lhs_timed_data {
-                    if let Some(rhs_non_keys) = rhs_timed_data.get(&key) {
-                        rhs_non_keys.into_iter().for_each(|rhs_non_key| {
-                            lhs_non_keys.iter().for_each(|lhs_non_key| {
-                                let to_give = join_matching_tuples(&key,
-                                                                   &lhs_non_key,
-                                                                   &rhs_non_key);
-                                output.session(&cap.0).give(to_give)
-                            })
-                        });
-                    }
-                }
+                d1s.remove(&tp).unwrap_or(HashMap::new());
+                d2s.remove(&tp).unwrap_or(HashMap::new());
             }
         });
 
