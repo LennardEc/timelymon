@@ -1,3 +1,5 @@
+% !BIB TS-program = biber
+% !BIB program = biber
 \documentclass{article}
 \usepackage{graphicx}
 \usepackage{tabularx}
@@ -6,10 +8,11 @@
 \usepackage[flushleft]{threeparttable}
 \usepackage[misc,clock,geometry]{ifsym}
 \usepackage{wasysym}
-
+\usepackage{minted}
 \usepackage[backend=biber]{biblatex}
 \addbibresource{../proposal/references.bib}
 \input{../defs}
+\graphicspath{ {./images/} }
 
 \begin{document}
 
@@ -19,7 +22,14 @@
 \maketitle
 
 \begin{abstract}
-TODO
+    This thesis is a collaboration between the Systems group and the Security
+        group in ETH Zurich. We introduce a monitor, built on Timely
+        dataflow, which analyses streams of data in order to detect security
+        vulnerabilities in a data center environment. The security
+        vulnerabilities are expressed using a temporal first order logic
+        language developed at the security research group in the university.
+        We present the problems we came across, together with the solutions we
+        found and the results we achieved.
 \end{abstract}
 
 \tableofcontents
@@ -28,50 +38,177 @@ TODO
 TODO
 
 \section{Background}
-  \subsection{Data/System? Model}
-    \subsubsection{Events}
-    In the context of our security policy monitor, the events which will be received come from machines in the datacenter and reflect some real event which happened on the corresponding machine. A single event can inform about several facts happening on the machine. The facts have some predefined schema/type/shape, so that the monitor can recognise them and pattern match accordingly.
+    \subsection{The setting (System Model)}
+    The setting is shown in figure TODO:
 
-    \subsubsection{Time}
-    Each event has a timestamp associated with it. It is produced by the machine that created the record and is following some application defined idea of time, usually the system time in ms. We assume that timestamps are partially ordered with the condition that they eventually progress.
-    Additionally, each event has a sequence number (timepoint).
+    We have a datacenter with hundreds, maybe thousands of machines. Each
+    machine logs all events that happen on it and periodically sends this
+    information to out monitor. The monitor receives the logs from all machines
+    in the form of a data stream. It also has a set of predefined rules that
+    describe what sort of sequences of events should not happen in the
+    datacenter. The monitor then analyses the incoming stream of events and if
+    any of the policies were to be violated, it would signal an alarm and
+    trigger some protective measures.
 
-TODO: clarify this section
-    \subsubsection{Stream}
-    The events come in a stream fashion from the cluster machines and are picked up by the monitor for processing.
-    TODO: clarify datacenter machines, streams coming from where and how do they interleave?
-    \subsubsection{Query}
-    In our monitor, queries state secrutiy policies, which express some complex events of interest. In practise these will be events that are considered malicious and should trigger some action in order to prevent unwanted activity in the system. 
+    \subsection{Terminology}
+    
+    \begin{itemize}
+    \item \textbf{Event} \\
+    In the context of our security policy monitor, the events we will be working
+    with are of the following form: \\
 
-    The queries are expressed using the MFODL language, which we will introduce in the next section. Using these, the monitor will inspect the stream of events and pattern match on it. If a match is found, that means that a security policy has been violated and a malicious activity has potentially been detected.
-    \subsubsection{Event selection strategy}
-    Event selection strategies as introduced in \cite{sase1} are a topic widely addressed in CEP applications. It is a way to express which events should be considered and which can be ignored from the stream when evaluating a certain query. There are four selection strategies:
+     \verb| <event_name>(arg[, arg])| \\
+    
+    They represent real event that happened on a machine in the datacenter. For
+     example \verb|insert('alice', 'db2', 2, 3)| can mean that \verb|alice|
+     inserted something to database \verb|db2|.
+     The events have a predefined schema and shape so that the monitor can
+     expect them.
+
+     \item \textbf{Policy} \\
+     A policy is a rule which expresses some sort of restriction on the stream 
+     of events. In English, a policy can express something like: \\
+         
+         \textit{"All files that are being closed, must have been opened before."} \\
+                    or \\
+         \textit{"Only user} \verb|alice| \textit{is allowed to write to database}
+                    \verb|db2|}." \\
+
+                    In our monitor all policies are inverted, i.e. instead of
+                    verifying that all events comply with a certain policy, we
+                    look for events which break that policy. For example, if
+                    our policy is rule 1, we would scan the stream for events
+                    that suggest that someone wants to close a file, but it has not
+                    been opened before.
+
+The policy is expressed using the MFODL language. It is a temporal first
+                    order language which can reason about relationships between
+                    events in the past. MFODL and its usage are described in
+                    detail in
+                    section \ref{mfodl}. 
+    The policy is evaluated by the monitoring system against the stream of
+                    events and if it is matched, then some disallowed activity
+                    is going on, which has to be looked into.
+    \item \textbf{The notion of time} \\
+    Each event has two time units associated with it - timepoint and
+    timestamp.\\
+    A timestamp is some application specific notion of time. Usually that is the
+    Unix system time, expressed in milliseconds.
+    A timepoint is more of a logical separation of events. The timepoints are
+    strictly contiguous and eventually increasing. \\
+    There are several rules outlined below which explain the relationship
+    between timepoints and timestamps and the necessity for each:
+    \begin{enumerate}
+            \item Each event has its own timestamp
+            \item There can be many events per timepoint
+            \item All events in a timepoint have the same timestamp
+            \item There can be two timepoints with the same timestamp
+            \item The mapping of which event belongs to which timepoint is determined by the source. The monitor is just using this information
+            \item Timepoints are used for evaluating regexes
+            \item Timestamps are used for evaluating intervals
+            \item A timely epoch is a timepoint
+    \end{enumerate}
+
+    \item \textbf{Stream} \\
+    A stream is a channel of data flowing from one place to another. In our
+    context, the data is events being sent one by one. The channels can be
+                    between different machines or between different threads. In
+                    our monitor, we first have a stream of data between the datacenter
+                    and the monitor. And second, we have streams within the
+                    data processing framework on the monitor.
+    
+    \item \textbf{Event selection strategy} \\
+    Event selection strategies as introduced in \cite{sase1} are a topic widely
+                    addressed in CEP applications. It is a way of expressing which events should be considered and which can be ignored from the stream when evaluating a certain query. There are four selection strategies:
     \begin{itemize}
       \item Strict contiguity - each event in the sequence is relevant and cannot be ignored.
       \item Partition contiguity - all events are divided into several partitions according to some condition. When a query is being evaluated, all events inside the partition are relevant and cannot be skipped.
       \item Skip-till-next-match - all relevant events are important and cannot be skipped.
       \item Skip-till-any-match - this strategy gives the most freedom. It allows to select or ignore any new encountered events in the stream.
     \end{itemize}
+    \end{itemize}
     
   \subsection{Timely Dataflow/Differential Dataflow}
-  To perform the analysis of the stream, we will need a high-performance data processing tool. We will use timely/differential dataflow... 
+  To perform the analysis of the stream, we will need a high-performance data processing tool. We will use timely dataflow.
     \subsubsection{Dataflow}
-    Dataflow is a computational model used to express computations as a directed graph. In the dataflow graph the data flows along the edges and is transformed at the vertices, which hold the operation that is to be applied to the data. This model allows for great parallelisation of computations on stream data.
+    A dataflow is a computational model used to express computations as a
+    directed graph. In the dataflow graph the data flows along the edges and
+    is transformed at the vertices, which hold the operation that is to be
+    applied to the data. This model allows for great parallelisation of
+    computations on stream data.
     \subsubsection{Timely Dataflow}
-    Timely dataflow is a framework developed in Rust, aimed at programming such computational models. The vertices in timely hold the operational logic and are called operators, whereas the edges are called streams, becaues of the data that streams through them. The messages which are transfered through the edges carry a so called timestamp, which is an essential part of the way timely keeps track of progress in the system.
-    
-    Timely allows for iterative operations by allowing the dataflow graph to be cyclic. Cycles in the craph have special vertices which annotate the beginning, end and feedback vertices, which are the skeleton of the cycle. These vertices are respectively called ingress (I), egress (E) and feedback (F) vertices. The subgraph which is enclosed inside these key points form the logical operation which is to be iteratively applied. To keep track of progress in these iterative operations, timely needs to keep some sort of a counter. This is appended to the incomming messages in timely to the timestamp mensioned above. Essentially, when a message enters such a cycle, a counter is appended to its timestamp. When the message proceeds to the next iteratioin of the subgraph, the counter is incremented. When the message completes the operation and exits the loop through the Egress vertex, the corresponding counter is removed from the timestamp.
-    
-    This form of the timely dataflow graph allows for great parallelisation. It provides the option to set the number of workers which will execute the given operation. Each worker is obliged to have the same copy of the graph and execute the same operations. The task which is given to timely can then be allocated to different workers according to some predefined condition at each vertex in the graph.
+    Timely dataflow is a framework developed in Rust, aimed at programming
+    such computational models. The vertices in timely hold the operational
+    logic and are called operators, whereas the edges are the streams that we
+    use to send data from one operator to the next. \\
 
+    To parallelize computation, Timely engages a number of workers, all of which
+    hold the same copy of the dataflow graphs, but operate only on a portion of
+    the data. This is where the parallelization happens. The data gets spread
+    across all workers and they execute the job simultaneously.
+    To guarantee the correct execution of the job, each operator in the
+    graph has a different way to distribute the data among the workers.\\
+    To synchronise all the workers, Timely has an advanced progress tracking
+    machanism. It uses a unit of time, called epoch, which is given by the
+    application that uses Timely. Each message that flows through the graph
+    carries the information of which epoch it belongs to. Timely keeps track of
+    all messages that were sent in a certain epoch and knows when all these
+    have been processed. 
+
+%    Timely allows for iterative operations by allowing the dataflow graph to be cyclic. Cycles in the craph have special vertices which annotate the beginning, end and feedback vertices, which are the skeleton of the cycle. These vertices are respectively called ingress (I), egress (E) and feedback (F) vertices. The subgraph which is enclosed inside these key points form the logical operation which is to be iteratively applied. To keep track of progress in these iterative operations, timely needs to keep some sort of a counter. This is appended to the incomming messages in timely to the timestamp mensioned above. Essentially, when a message enters such a cycle, a counter is appended to its timestamp. When the message proceeds to the next iteratioin of the subgraph, the counter is incremented. When the message completes the operation and exits the loop through the Egress vertex, the corresponding counter is removed from the timestamp.
+    
     \subsubsection{Execution model}
 
   
     \subsubsection{Programming API}
-    Timely uses 2 main libraries, which can be used for dataflow programming. The timely library is what is used to define the dataflow and operations. The communications library is what is used to set up the interaction between different threads, workers and processes.
+    To build a dataflow one needs to specify an input stream, which provides the
+    data for the computation. A simple example of a timely dataflow
+    graph can look like this:
+    \begin{minted}{rust}
+    timely::example(|scope| {
+        (0..10).to_stream(scope)
+               .inspect(|x| println!("seen: {:?}", x));
+    });   
+    \end{minted}
+    This piece of code creates a stream of numbers (1 to 10) and runs it
+    through a timely dataflow that simply prints the data in the input stream.
+    A more complex example is this:
+    \begin{minted}{rust}
+    timely::execute(timely::Configuration::Process(5), |worker| {
+        let (mut in1, mut in2) = worker.dataflow(|scope| {
+            let (in1_handle, in1) = scope.new_input();
+            let (in2_handle, in2) = scope.new_input();
+
+            in1.concatenate(&in2)
+               .inspect(|x| println!("seen: {:?}", x));
+
+            (in1_handle, in2_handle)
+        });
+
+        for i in 1..10 {
+            in1.send(i - 1);
+            in1.advance_to(i);
+            in2.send(i - 1);
+            in2.advance_to(i);
+        }
+}).unwrap();
+    \end{minted}
+    Here we create a dataflow with 5 workers. Each worker separately executes
+    the code inside the outermist closure and thus independently builds the
+    dataflow.
+
+    On line 3 and 4, we create two inputs, to whom we will send data later. And
+    then on line 6, we use an in-buildt timely operator - concatenate. It merges
+    the contents of the two streams into one. And lastly, we print the contents
+    of the merged stream.
+
+    Timely provides a few ready-to-use operators like concatenate, filter,
+    inspect, broadcast, etc. But it also p
+  \begin{minted}{rust}
+  let x = 5;    
+  \end{minted}
    
-   To configure a timely dataflow, you need to create the outermost scope in the graph. Afterwards, there are two important components which the user needs to define. These are firstly, all the vertices with their operations and behaviour. And secondly, the handles which connect the vertices between each other. These are basically the edges in the graph.
-  \subsection{MFODL}
+  \subsection{MFODL} \label{mfodl}
 
     \subsubsection{Introduction}
   % syntax, semantics and examples
@@ -227,11 +364,9 @@ Complex Event Processing, Zhang H., 2014}
 %     \caption{Query languages comparison 1 - strict contiguity, 2 - partition contiguity, 3 - skip-till-next-match, 4 - skip-till-any-match}
 %   \end{center}
 % \end{table}
-  \subsection{Policy monitoring}
-
+\section{Architecture design}
+\section{Algorithm}
 \section{Implementation}
-
-\subsection{Types}
 
 \subsection{Parser}
 \subsubsection{What it is}
@@ -383,7 +518,28 @@ evaluated directly according to the rules specified in the paper.
 
 \subsection{Dataflow}
 
-\section{Be aware (to be deleted)}
+\pagebreak
+\section{Evaluation}
+\begin{figure}[H]
+ \centering
+ \includegraphics{experiment_rates}
+ \caption{Increasing the input rate. Ran with 8 workers on a 8.7 million event
+        data set}
+
+\end{figure}
+\begin{figure}[H]
+ \centering
+ \includegraphics{experiment_workers}
+ \caption{Increasing the number of workers. Ran with 1 million events per
+        timepoint on a 8.7 million event data set}
+\end{figure}
+\begin{figure}[H]
+ \centering
+ \includegraphics{cdf}
+ \caption{CDF}
+\end{figure}
+
+\section{Notes (to be deleted)}
 \begin{enumerate}
   \item In other query languages, the  time window specifies that the whole match should happen within this time window. In MFODL, the window specifies when the match should begin. And the match should continue until the current timepoint. ???
   \item Systems supporting Kleene closure and skip-till-any-match have an exponentially growing number of results and thus not many systems support this event selection strategy. 
