@@ -1,0 +1,257 @@
+\section{Background}
+    \subsection{The setting (System Model)}
+    The setting is shown in figure TODO:
+
+    We have a datacenter with hundreds, maybe thousands of machines. Each
+    machine logs all events that happen on it and periodically sends this
+    information to out monitor. The monitor receives the logs from all machines
+    in the form of a data stream. It also has a set of predefined rules that
+    describe what sort of sequences of events should not happen in the
+    datacenter. The monitor then analyses the incoming stream of events and if
+    any of the policies were to be violated, it would signal an alarm and
+    trigger some protective measures.
+
+    \subsection{Terminology}
+    
+    \begin{itemize}
+    \item \textbf{Event} \\
+    In the context of our security policy monitor, the events we will be working
+    with are of the following form: \\
+
+     \verb| <event_name>(arg[, arg])| \\
+    
+    They represent real event that happened on a machine in the datacenter. For
+     example \verb|insert('alice', 'db2', 2, 3)| can mean that \verb|alice|
+     inserted something to database \verb|db2|.
+     The events have a predefined schema and shape so that the monitor can
+     expect them.
+
+     \item \textbf{Policy} \\
+     A policy is a rule which expresses some sort of restriction on the stream 
+     of events. In English, a policy can express something like: \\
+         
+         \textit{"All files that are being closed, must have been opened before."} \\
+                    or \\
+         \textit{"Only user} \verb|alice| \textit{is allowed to write to database}
+                    \verb|db2|}." \\
+
+                    In our monitor all policies are inverted, i.e. instead of
+                    verifying that all events comply with a certain policy, we
+                    look for events which break that policy. For example, if
+                    our policy is rule 1, we would scan the stream for events
+                    that suggest that someone wants to close a file, but it has not
+                    been opened before.
+
+The policy is expressed using the MFODL language. It is a temporal first
+                    order language which can reason about relationships between
+                    events in the past. MFODL and its usage are described in
+                    detail in
+                    section \ref{mfodl}. 
+    The policy is evaluated by the monitoring system against the stream of
+                    events and if it is matched, then some disallowed activity
+                    is going on, which has to be looked into.
+    \item \textbf{The notion of time} \\
+    Each event has two time units associated with it - timepoint and
+    timestamp.\\
+    A timestamp is some application specific notion of time. Usually that is the
+    Unix system time, expressed in milliseconds.
+    A timepoint is more of a logical separation of events. The timepoints are
+    strictly contiguous and eventually increasing. \\
+    There are several rules outlined below which explain the relationship
+    between timepoints and timestamps and the necessity for each:
+    \begin{enumerate}
+            \item Each event has its own timestamp
+            \item There can be many events per timepoint
+            \item All events in a timepoint have the same timestamp
+            \item There can be two timepoints with the same timestamp
+            \item The mapping of which event belongs to which timepoint is determined by the source. The monitor is just using this information
+            \item Timepoints are used for evaluating regexes
+            \item Timestamps are used for evaluating intervals
+            \item A timely epoch is a timepoint
+    \end{enumerate}
+
+    \item \textbf{Stream} \\
+    A stream is a channel of data flowing from one place to another. In our
+    context, the data is events being sent one by one. The channels can be
+                    between different machines or between different threads. In
+                    our monitor, we first have a stream of data between the datacenter
+                    and the monitor. And second, we have streams within the
+                    data processing framework on the monitor.
+    
+    \item \textbf{Event selection strategy} \\
+    Event selection strategies as introduced in \cite{sase1} are a topic widely
+                    addressed in CEP applications. It is a way of expressing which events should be considered and which can be ignored from the stream when evaluating a certain query. There are four selection strategies:
+    \begin{itemize}
+      \item Strict contiguity - each event in the sequence is relevant and cannot be ignored.
+      \item Partition contiguity - all events are divided into several partitions according to some condition. When a query is being evaluated, all events inside the partition are relevant and cannot be skipped.
+      \item Skip-till-next-match - all relevant events are important and cannot be skipped.
+      \item Skip-till-any-match - this strategy gives the most freedom. It allows to select or ignore any new encountered events in the stream.
+    \end{itemize}
+    \end{itemize}
+    
+  \subsection{Timely Dataflow/Differential Dataflow}
+  To perform the analysis of the stream, we will need a high-performance data processing tool. We will use timely dataflow.
+    \subsubsection{Dataflow}
+    A dataflow is a computational model used to express computations as a
+    directed graph. In the dataflow graph the data flows along the edges and
+    is transformed at the vertices, which hold the operation that is to be
+    applied to the data. This model allows for great parallelisation of
+    computations on stream data.
+    \subsubsection{Timely Dataflow}
+    Timely dataflow is a framework developed in Rust, aimed at programming
+    such computational models. The vertices in timely hold the operational
+    logic and are called operators, whereas the edges are the streams that we
+    use to send data from one operator to the next. \\
+
+    To parallelize computation, Timely engages a number of workers, all of which
+    hold the same copy of the dataflow graphs, but operate only on a portion of
+    the data. This is where the parallelization happens. The data gets spread
+    across all workers and they execute the job simultaneously.
+    To guarantee the correct execution of the job, each operator in the
+    graph has a different way to distribute the data among the workers.\\
+    To synchronise all the workers, Timely has an advanced progress tracking
+    machanism. It uses a unit of time, called epoch, which is given by the
+    application that uses Timely. Each message that flows through the graph
+    carries the information of which epoch it belongs to. Timely keeps track of
+    all messages that were sent in a certain epoch and knows when all these
+    have been processed. 
+
+%    Timely allows for iterative operations by allowing the dataflow graph to be cyclic. Cycles in the craph have special vertices which annotate the beginning, end and feedback vertices, which are the skeleton of the cycle. These vertices are respectively called ingress (I), egress (E) and feedback (F) vertices. The subgraph which is enclosed inside these key points form the logical operation which is to be iteratively applied. To keep track of progress in these iterative operations, timely needs to keep some sort of a counter. This is appended to the incomming messages in timely to the timestamp mensioned above. Essentially, when a message enters such a cycle, a counter is appended to its timestamp. When the message proceeds to the next iteratioin of the subgraph, the counter is incremented. When the message completes the operation and exits the loop through the Egress vertex, the corresponding counter is removed from the timestamp.
+    
+    \subsubsection{Execution model}
+
+  
+    \subsubsection{Programming API}
+    To build a dataflow one needs to specify an input stream, which provides the
+    data for the computation. A simple example of a timely dataflow
+    graph can look like this:
+    \begin{minted}{rust}
+    timely::example(|scope| {
+        (0..10).to_stream(scope)
+               .inspect(|x| println!("seen: {:?}", x));
+    });   
+    \end{minted}
+    This piece of code creates a stream of numbers (1 to 10) and runs it
+    through a timely dataflow that simply prints the data in the input stream.
+    A more complex example is this:
+    \begin{minted}{rust}
+    timely::execute(timely::Configuration::Process(5), |worker| {
+        let (mut in1, mut in2) = worker.dataflow(|scope| {
+            let (in1_handle, in1) = scope.new_input();
+            let (in2_handle, in2) = scope.new_input();
+
+            in1.concatenate(&in2)
+               .inspect(|x| println!("seen: {:?}", x));
+
+            (in1_handle, in2_handle)
+        });
+
+        for i in 1..10 {
+            in1.send(i - 1);
+            in1.advance_to(i);
+            in2.send(i - 1);
+            in2.advance_to(i);
+        }
+}).unwrap();
+    \end{minted}
+    Here we create a dataflow with 5 workers. Each worker separately executes
+    the code inside the outermist closure and thus independently builds the
+    dataflow.
+
+    On line 3 and 4, we create two inputs, to whom we will send data later. And
+    then on line 6, we use an in-buildt timely operator - concatenate. It merges
+    the contents of the two streams into one. And lastly, we print the contents
+    of the merged stream.
+
+    Timely provides a few ready-to-use operators like concatenate, filter,
+    inspect, broadcast, etc. But it also p
+  \begin{minted}{rust}
+  let x = 5;    
+  \end{minted}
+   
+  \subsection{MFODL} \label{mfodl}
+
+    \subsubsection{Introduction}
+  % syntax, semantics and examples
+    MFODL \cite{mfodl} is a logical language developed to describe security policies in security systems. The language is an improvement of MFOTL and therefore the set of problems it can express is bigger.
+
+    To give an intuition about what MFODL looks like and the things that it can express, lets start with an example: \\
+
+    \centerline{
+    $\forall file.close(file) \rightarrow \langle open(file) \cdot true^*|_{[0, 3600]}$ } 
+    \centerline{Meaning: If we want to close a file, it must have been opened in the last hour.} \
+
+    In short, it uses logical formulas to express the facts that need to hold and regular expressions to talk about the time when these facts need to hold.
+
+    The formula operators that MFODL uses are as follows: \\ 
+    
+    \centerline{
+            $\varphi  :=  p(\it{t_1,...,t_n})  \mid  \neg \varphi  \mid  \varphi \wedge \varphi  \mid  \exists x.\varphi  \mid  \langle r|_{\it{I}} $} \
+
+    Their behaviour is as expected from First-Order Logic, apart from the last one. It allows for the use of regular expressions, which are used to walk back in time and evaluate whether a certain formula was true {\it n} timepoints back in time. This way MFODL can express a chain of expected consequtive events. The temporal operator also has a time frame that it iterates over. In the example above, [0, 3600] tests whether the regular expression holds in the time frame starting from now (0 expresses 'now') until 3600 timestamps back in time (In this application we assume that timestamps are milliseconds, so 3600 timestamps = 1 hour). 
+
+    It is important to note the difference between timepoints and timestamps here. Timepoints are the sequence numbers of events as they come in the stream. Timestamps is some application defined idea of time. In the general case, this is the system time in milliseconds for example. \\
+    The regular expressions have the following syntax: \\
+
+\begin{center}
+  \begin{tabularx}{\textwidth}{llp{7.7cm}} 
+    $\wild$ & Wildcard & It can match any event from the stream. \\
+    $\varphi?$ & Evaluation & Evaluates if the formula $\varphi$ holds at that timepoint. \\
+    $s+t$ & Union & At the specified timepoint regex s or regex t has to hold. \\
+    $ s \conc t $ & Concatenation & Regex s must match, immediately followed by a matching regex t in the next timepoint. \\
+   $r^*$ & Kleene star & The regex r must match zero or more times.
+  \end{tabularx}
+\end{center}
+
+    To understand how regexes work in this context, lets look at a few examples together with their English and logical translations:
+
+\begin{enumerate}
+    \item{$\possiblyMP{}{}{open(file.txt)? \conc close(file.txt)?}$} \\
+       English: A file is being closed now, which was opened in the previous timepoint. \\
+       Logical: An event 'open(file.txt)' must match in the previous timepoint, followed by an event 'close(file.txt)' in the current time point.
+     \item{$\possiblyMP{}{}{open(file.txt)? \conc \wild^* } $ } \\
+       English: A file must have been opened at some point in the past.
+       Logical: An event 'open(file)' must match, followed by any number of other events matching after that.
+
+     \item{$\possiblyMP{}{[0, 3600]}{open(file.txt)? \conc \wild^* } $ } \\
+       English: A file must have been opened in the last hour. \\
+       Logical: An event 'open(file)' must match, followed by any number of other events matching after that in the last hour.
+     
+\end{enumerate}
+    \subsubsection{Expressibility of MFODL}
+    Even though by default MFODL uses the sctrict contiguity ESS, it has the expressivity to transform any query so that it is evaluated in any of the other event selection strategies.
+    TODO: give examples of how you can transform a query into the three other event selection strategies.
+     Since MFODL is capable of expressing all event selection strategies, it is a subset of the NSPACE[logn] complexity class. According to Fig. 2 in \cite{Zhang:2014:COE:2588555.2593671}. MFODL is more expressive than other existing pattern matching langugaes like CQl w.o. recursion, SQL-TS and Cayuda. Since MFODL does not support recursion, it is less expressive than CQL in its form with recursion. However, this level of expressivity is not needed for the puproses of MFODL and would otherwise have to pay a high cost in performance.\
+     
+     Notes:
+    If we want to process a MFODL query (which be default is evaluated under strict contiguity) under partition contiguity, we can transform it so that it simulates the same functionality. Partitions are defined using some condition in the query. In SASE and othe query languages, this condiiton is either constructed from the equivalence tese (if present) or the WHERE condition. In MFODL, each formula is a boolean condition and it can be used as a partitioning criteria. For example:
+
+    
+
+    A formula can be defined, which describes an irrelevant event for a particular query and a particular event selection strategy. The formula can be used afterwards inbetween events in the original query in order to simulate any of the other event selection strategies. As an example lets take the formula:
+    
+    $\possiblyMP{}{}{open(f_1)? \cdot open(f_2)? \conc \wild^* } \wedge f_1=f_2 \land f_1 = file.txt $
+    
+    Lets take the equivalence test as the partition conditoin. The formula for an irrelevant event would be:
+    
+    $irr = (\forall f.open(f) \wedge f \neq f_1) \lor \neg open(\_)$
+
+    This states "Either an event that is not of type 'open' or an event of type 'open', which has a different filename from $f_1$"
+   
+    The partial contiguity query would be: 
+
+    $\possiblyMP{}{}{open(f_1)? \cdot irr?^* \cdot open(f_2)? \conc irr?^* } \wedge f_1=f_2 \wedge f_1 = file.txt$
+
+    To simulate the skip-till-next-match strategy, the irrelevant event formula can be transformed into the following formula (which is actually the negated boolean condition in the query):
+    
+    $irr = (\forall f.open(f) \wedge f \neq f_1 \wedge f_1 \neq file.txt) \lor \neg open(\_)$
+
+    The corresponding query is:
+
+    $\possiblyMP{}{}{open(f_1)? \cdot irr?^* \cdot open(f_2)? \conc irr?^* } \wedge f_1=f_2 \wedge f_1 = file.txt$
+
+    The query for skip-till-any-match is the most straightforward as it can consume relevant and irrelevant events at any position:
+
+    $\possiblyMP{}{}{open(f_1)? \cdot \wild^* \cdot open(f_2)? \conc \wild^* } \wedge f_1=f_2 \land f_1 = file.txt $
+
+Using similar query conversions, any MFODL query can be transformed into a query simulating any of the other 3 event selection strategies. This is due to the freedom of the syntax and the $ \wild $ operator, which can consume any event.

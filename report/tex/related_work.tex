@@ -1,0 +1,68 @@
+\section{Related work}
+
+  \subsection{CEP approaches}
+%ZStream, GRETA, Efficient pattern matching, Complexity and Optimization of Expensive Queries in CEP
+% What is the goal of the paper?
+% How do they achieve it?
+% What new idea do they propose?
+
+    \subsubsection{High performance CEP over Streams}
+    Talks about the SASE system and explains in detail how it works. The pattern matching process is done in several stages - sequence scan, where the stream is scanned and matching events are put on a stack. Then sequence construction traverses the stack and builds a graph, from which matching sequences can be extracted. Afterwards, all relevant attributes and predicates are checked and unmatching results are filtered. This is followed by a chech for the time window - ensure that all events are within the specified time limits. Then, a negation check is carried out, filtering results where unwanted events happened. And finally, the results that survived this thorough checking, are transformed into a composite event and passed on to the output sream.
+    
+    The paper discusses different ways to optimise the basic approach proposed there. It focuses on large sliding windows in monitoring systems and large intermediate result sizes. In short, the optimisation ideas mainly involve pushing attribute checking, equivallence tests and attribute checking down to the sequence scan, instead of doing this after SSC. This improves memory usage and performance, because less events are stored in the stack and traversing is more time-efficient. 
+    
+    \subsubsection{Efficient Pattern Matching over Event Streams}
+    This paper is among the first ones to attempt event pattern matching on event streams. It introduces the main problems with such a task and proposes a solution which makes use of a Non-deterministic Finite Automata (to represent query patterns) with a match buffer (NFAb). The paper puts a lot of importance on the idea of sharing in both storage and processing across multiple runs. Since new events will probably extend several partial matches, sharing pointers to the same event greatly enhances performance. This is done by using a shared versioned match buffer. The buffer keeps track of partial and complete matches by having a stack for each state in the NFA, holding events from the event stream that matched this state. Sharing for storage optimization is achieved through the use of dewey version numbers for separate runs. This allows for sharing partial matches common to several runs. Sharing for processing optimization consists of detecting when two runs have reached the same computation state (and all their matches consequently will be the same), and merge their execution.  
+    
+    \subsubsection{ZStream}
+    ZStream is the first to use tree-based query plans to represent query patterns. Leafs in the tree are primitive events and internal nodes are composite events. They use a batch-iterator model, where primitive events are batched in the leaf nodes before being processed further to the internal nodes. The advantage of such an approach is that the evaluation order is flexible. The process can look for events in the query pattern that appear less often in the event stream and then search back in time for query matches. This reduces the number of potential matches and thus optimizes in processing and storage. \\
+    ZStream proposes another interesting optimization technique. It uses hash tables to store primite events, hashing on the equality attribute specified in the query. This is useful during evaluation of the WHERE clause and makes look ups faster in sequential matching.
+
+    \subsubsection{Complete Event Trend Detection in High-Rate Event Streams}
+    This paper focuses on matching stream sequences to a predefined query in a way that provides a good tradeoff between memory and CPU performance. They explore the two extremes - very memory efficient but slow algorithms; and very fast but memory demanding algorithms. In the end they propose a hybrid approach that exploits the best of the two approaches and finds a good balance between these two criteria.  
+    
+    They use a graph to optimise in memory usage by storing all partial matches in the graph and extend nodes with new events, if they match the query pattern. This way each relevant event is stored only once in the graph. The final matched sequence is extracted by backtracking in the graph and reconstructing the query pattern match. 
+
+    To optimise in CPU usage, they store intermediate results in the graph, which saves from the backtracking step in the previous approach, but uses a huge amount of space when the query is checked against a big window over a high-rate event stream.
+
+    They combine the two approaches in a divide-and-conquer fashion, by building smaller graphlets caching the matches per graphlet, and then building the big graph from the small graphlets, using the memory efficient approach.
+
+    \subsubsection{On Complexity and Optimization of Expensive Queries in
+Complex Event Processing, Zhang H., 2014}
+    This paper analyses in detail the expressivity of different pattern matching languages and finds correlation between different features they support and their performance. The two main bottlenecks which they found were 1) the Kleene+ operator under skip-till-any-match (because of its exponential complexity) and 2) confidence computation in imprecise timestamps. They look into optimization techniques for these two cases.
+
+    \subsubsection{GRETA}
+    GRETA focus on event trend detection and aggregation. They point out that other systems tend to do this in two stages - first gather all events in the trend and then apply aggregation. This is usually an inefficient approach and so GRETA performs the aggregation on the fly. \\
+    Their system consists of two components - a Finite State Automata, which is constructed from the input query and represents the template that will be matched with events from the stream; and a graph, which is updated incrementally as events come in. The GRETA graph is essentially an expanded view of the query FSA. The vertices of the graph are all the matched states in the FSA and the edges are the transitions. When a new event arrives, each state (vertex) in the graph which can be expanded with this event, is expanded and a new vertex is created with updated information, taking into account the new event. The aggregated value is thus updated on the fly, which is really efficient, because when the pattern is complete, the aggregated value is immediately available.
+
+\begin{table}[h!]
+  \begin{center}
+    \label{tab:table1}
+          \tabcolsep=0.11cm
+          \scriptsize
+          \begin{tabularx}{\textwidth}{c|p{1cm}|p{1.1cm}|p{1.3cm}|p{2.3cm}|p{1.3cm}|p{3cm}} 
+                  \textbf{Approach} & \textbf{Model} & \textbf{Lang} & \textbf{Time complexity} & \textbf{Memory mgmt} & \textbf{Support for skip-till-any-match} & \textbf{Drawbacks}\\
+      \hline
+                  SASE & NFA + stacks & SASE  & O(2nS) & stores relevant events once & no & repeats computation on events for each match that contains them\\
+                  Agrawa & NFAb & SASE+ & $O(2^{S}S^{n-k})$ & & no\\
+                  ZStream & Tree & ZStream & $O(n^3)$ & & no \\
+                  GRETA & FSA + Graph & SASE & & & yes?\\
+    \end{tabularx}
+    \caption{CEP approaches summary}
+  \end{center}
+\end{table}
+
+% \begin{table}[h!]
+%   \begin{center}
+%     \label{tab:table1}
+%     \begin{tabular}{l|c|c|c|c|c|c} 
+%             \textbf{Language} & \textbf{Aggregation} & \textbf{Arb time intervals} & \textbf{Ease of use} & \textbf{Conditionals} & ESS support \\
+%       \hline
+%             SASE  & no  & no & Easy & no & 1 \\
+%             SASE+ & yes & no & Easy & no & 1 - 4\\ % Also because of it's closeness to SQL
+%             MFOTL & no  & no & Hard & no & 1? \\
+%             MFODL & no  & yes & Hard & yes & 1 - 4 \\
+%     \end{tabular}
+%     \caption{Query languages comparison 1 - strict contiguity, 2 - partition contiguity, 3 - skip-till-next-match, 4 - skip-till-any-match}
+%   \end{center}
+% \end{table}

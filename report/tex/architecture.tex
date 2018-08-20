@@ -1,0 +1,78 @@
+\section{Architecture design}
+
+
+Overall the monitor has two main inputs: a policy to evaluate and a data stream
+to evaluate that policy on. The policy is given to the monitor at initialisation
+time and the dataflow is built according to it. Once the
+dataflow is constructed, the input data stream can start sending data and the
+monitor will verify that the events in the data stream do not break the policy.
+In the occasion that they do, a
+violation will be produced and can be investigated.
+
+Below we describe the overall architecture of how the monitor is built and how
+it works at runtime. In the next section we give the implementation details.
+
+\subsection{Monitor construction}
+
+\begin{figure}[H]
+ \centering
+ \includegraphics[width=\textwidth,height=\textheight,keepaspectratio]{monitor_construction}
+ \caption{Monitor construction}
+\end{figure}
+
+The policy is input to the monitor at the very beginning, when the monitor is
+built. It is expressed using a predefined MFODL syntax - using boolean
+operators, temporal operators and regexes. This policy string is given to a
+parser, which builds an internal representation of the query. The internal
+representation is a tree structure, having as nodes operators (boolean, temporal
+or regex) and whose leaves are query facts. \\
+Each of the operators in the tree forms a subformula of some sense. To evaluate
+the whole policy, we need to evaluate each of the subformulas. And to evaluate
+each of the subformulas, we need to evaluate their subformulas first. The
+process of defining what are the actual subformulas of a query is more
+complicated than expected and the algorithm, which describes the process is
+explained in section \ref{algorithm}. In short, the tree structure is fed into a
+dependency generator, which does 2 jobs: determine what are
+the real subformulas of each formula in the tree; and builds a dependency graph.
+The dependency graph has as nodes formula trees and as edges dependencies. The
+edges describe what formulas the current formula depends on. "Depends on" here,
+means that the current formula needs to know the output of all its children
+formulas, before it can evaluate its operation and come up with its output.
+The next step in is to build an evaluation plan using the dependency graph and
+the original tree representation.
+
+The evaluation plan generation is also described in detail in section
+\ref{algorithm}. Here we will just say that from the dependencies in the graph,
+we come up with a plan how to evaluate the formulas in the graph. This will
+consist of operations like joins, projections, filters and so on. \\
+After we have the evaluation plans for each subformula, we are ready to
+construct the dataflow. For the dataflow we need the dependency graph and the
+evaluation plans. The dependency graph implicitly holds a list of all
+subformulas. Each subformula will be transformed into an operator in the
+dataflow and when f1 depends on f2, then we have to sepcify in the dataflow that
+once f2 is done, it has to send its output to f1 immediately. Once f1 has the
+inputs from all its children, it can compute its operation and give its output
+to its dependants.
+
+The dataflow is built from the subformulas. For each subformula, we get the
+evaluation plan from the evaluation plan generator and construct the combination
+of joins/unions/etc operators that is specified in there. When we are done with
+all subformulas, the dataflow is complete.
+
+\subsection{Monitor runtime}
+
+\begin{figure}[H]
+\centering
+ \includegraphics[width=\textwidth,height=\textheight,keepaspectratio]{monitor_runtime}
+ \caption{Monitor at run time}
+\end{figure}
+
+Once the dataflow is build, the monitor is ready to accept data and evaluate it.
+The input data stream is a stream of strings. Each string is an event. There is
+some predefined schema of the events. The monitor will only accept events that
+it recognises. Events that are not recignised are simply dropped. 
+
+The event string is parsed and the relevant data is extracted from it. Once it
+is recognised, it enters the dataflow and gets passed around, disassembled, reformed,
+combined with other things and so on. At the end of the dataflow (especially if it is a
+big dataflow), there might be nothing left of it.
