@@ -365,12 +365,96 @@ Complex Event Processing, Zhang H., 2014}
 %   \end{center}
 % \end{table}
 \section{Architecture design}
-\section{Algorithm}
+
+
+\begin{figure}[H]
+ \centering
+ \includegraphics[width=\textwidth,height=\textheight,keepaspectratio]{monitor_construction}
+ \caption{Monitor construction}
+\end{figure}
+
+Overall the monitor has two main inputs: a policy to evaluate and a data stream
+to evaluate that policy on.
+\subsection{What happens to the policy?}
+The policy is input to the monitor at the very beginning, when the monitor is
+built. It is expressed using a predefined MFODL syntax - using boolean
+operators, temporal operators and regexes. This policy string is given to a
+parser, which builds an internal representation of the query. The internal
+representation is a tree structure, having as nodes operators (boolean, temporal
+or regex) and whose leaves are query facts. \\
+Each of the operators in the tree forms a subformula of some sense. To evaluate
+the whole policy, we need to evaluate each of the subformulas. And to evaluate
+each of the subformulas, we need to evaluate their subformulas first. The
+process of defining what are the actual subformulas of a query is more
+complicated than expected and the algorithm, which describes the process is
+explained in section \ref{algorithm}. In short, the tree structure is fed into a
+dependency generator, which does 2 jobs: determine what are
+the real subformulas of each formula in the tree; and builds a dependency graph.
+The dependency graph has as nodes formula trees and as edges dependencies. The
+edges describe what formulas the current formula depends on. "Depends on" here,
+means that the current formula needs to know the output of all its children
+formulas, before it can evaluate its operation and come up with its output.
+The next step in is to build an evaluation plan using the dependency graph and
+the original tree representation.
+
+The evaluation plan generation is also described in detail in section
+\ref{algorithm}. Here we will just say that from the dependencies in the graph,
+we come up with a plan how to evaluate the formulas in the graph. This will
+consist of operations like joins, projections, filters and so on. \\
+After we have the evaluation plans for each subformula, we are ready to
+construct the dataflow. For the dataflow we need the dependency graph and the
+evaluation plans. The dependency graph implicitly holds a list of all
+subformulas. Each subformula will be transformed into an operator in the
+dataflow and when f1 depends on f2, then we have to sepcify in the dataflow that
+once f2 is done, it has to send its output to f1 immediately. Once f1 has the
+inputs from all its children, it can compute its operation and give its output
+to its dependants.
+
+The dataflow is built from the subformulas. For each subformula, we get the
+evaluation plan from the evaluation plan generator and construct the combination
+of joins/unions/etc operators that is specified in there. When we are done with
+all subformulas, the dataflow is complete.
+
+\subsection{What happens to the data stream?}
+
+\begin{figure}[H]
+\centering
+ \includegraphics[width=\textwidth,height=\textheight,keepaspectratio]{monitor_runtime}
+ \caption{Monitor at run time}
+\end{figure}
+
+Once the dataflow is build, the monitor is ready to accept data and evaluate it.
+The input data stream is a stream of strings. Each string is an event. There is
+some predefined schema of the events. The monitor will only accept events that
+it recognises. Events that are not recignised are simply dropped. 
+
+The event string is parsed and the relevant data is extracted from it. Once it
+is recognised, it enters the dataflow and gets passed around, disassembled, reformed,
+combined with other things and so on. At the end of the dataflow (especially if it is a
+big dataflow), there might be nothing left of it.
+
+\section{Algorithm}\label{algorithm}
 \section{Implementation}
 
 \subsection{Parser}
+
+\begin{figure}[H]
+ \centering
+ \includegraphics[width=\textwidth, keepaspectratio]{parser}
+ \caption{Overall parser function. It takes a policy as a string and outputs a
+        tree of subformulas.}
+\end{figure}
+
+The overall parser function is to take the policy that is passed to the monitor
+and break it down into its syntactic subformulas. The subformulas are then put
+into a tree structure, thus keeping the hierarchical information of the formulas
+and their subformulas. \\
+As an example, lets take the dummy policy \verb|p(x)&&q(y)|. The parser output
+of this will be:\\
+\includegraphics[width=\textwidth, keepaspectratio]{parser_example}
+
 \subsubsection{What it is}
-The security policies that the monitor will evaluate are expressed in the MFODL
+The security policy that the monitor will evaluate is expressed in the MFODL
 formal logic. The syntax that is used in the monitor is shown in table
 ~\ref{tab:minimal_language}. These operators make up the minimal MFODL language,
 which is what is introduced in the paper.\\
@@ -399,18 +483,22 @@ which is what is introduced in the paper.\\
   \caption{Minimal language syntax}
   \label{tab:minimal_language}
 \end{table}
-Essentially the monitor will take a file containing a list of security policies
-which are written using this syntax. To make sense of these strings, we
-implemneted a parser that transforms a string containing an MFODL formula to an
-internal representation using the types described in the first section. \\
-To build this parser, we used a rust library called Nom. It is making an
+
+To build the parser, we used a rust library called \verb|nom|. It is making an
 extensive use of macros in order to generate parsing functions and provides an
 easy way to combine macros in order to build big parsers.
 
-Using nom, we build a parser that recognises the minimal language described
-above. In addition, we decided to add more operators that are internally
-represented using the minimal language. This adds more flexibility for the user
-(the policy writer) and will make the readability of the policy rules better.
+Using \verb|nom|, we build a parser that recognises the minimal language described
+above and builds a tree with each node in the tree being a syntactic subformula.
+The reason we say 'syntactic subformula' here, is because some formulas have a
+more complex meaning and their real subformulas differ from their direct
+subformulas that the parser can recognise from the string. These real and more
+complex subformulas will be extracted in the dependency graph generation and evaluation
+plan generation stages.
+
+In addition to the minimal MFODL language, we decided to add more operators that are
+internally represented using the minimal language. This adds more flexibility for the
+user (the policy writer) and will make the readability of the policy rules better.
 The list of additional operators is shown in table
 ~\ref{tab:additional_operators}. \\
 TODO - finish this table
@@ -478,20 +566,90 @@ eval     := formula '?'
 \end{verbatim}
 
 Each line above represents a mini-parser in the code. The \verb|formula| is the
-top-most parser which is public and is used by other components of the monitor 
-to parse whole policies. There are parsers for formulas and parsers for
-regular expressions. All these are carefully intertwined to make the parser work
-as expected.\\
+top-most parser which is public and is used by other components of the monitor to
+parse whole policies. \verb|nom|'s interface allows to easily combine the
+mini-parsers and build the \verb|formula| mother parser.
+There are parsers for formulas and parsers for regular expressions. All these are
+carefully intertwined to make the parser work as expected.\\
 
 An important thing to notice here is that because we are using the non-left
 recursive descent approach, all binary operators are right-assiciative. That is,
 $A\wedge B\wedge C$ will be parsed as $A\wedge(B\wedge C)$.
 
+\subsubsection{Internal representation}
+The output of the parser is a tree structure built using Rust enums. These are
+extremely well developped in Rust. Thier provided functionality is perfect for
+what we needed here for two main reasons:
+\begin{itemize}
+ \item Each enum instance can store a number of values. This is great for our
+         use case, because we need to store the children of each formula in that
+                formula representation.
+ \item They are supported by the Rust \verb|match| function, which allows easy
+         manipulation of those enums later on.
+\end{itemize}
+
+So the enums that we use to build our tree structure look like this:
+
+\begin{minted}{rust}
+ pub enum Formula {
+     True,
+     False,
+     Fact(String, Vec<Arg>),
+     Not(Box<Formula>),
+     Equals(String, Box<Arg>),
+     NotEquals(String, Box<Arg>),
+     Conj(Box<Formula>, Box<Formula>),
+     AntiConj(Box<Formula>, Box<Formula>),
+     Exists(String, Box<Formula>),
+     Temporal(Box<Regex>, TimeInterval),
+     FormulaError(String)
+ }
+ 
+ pub enum Regex {
+     Stub,
+     Eval(Box<Formula>),
+     Union(Box<Regex>, Box<Regex>),
+     Concat(Box<Regex>, Box<Regex>),
+     Multi(Box<Regex>),
+     RegexError(String)
+ }
+ 
+ pub enum Arg {
+     Int(i32),
+     Str(String),
+     Var(String)
+ }
+\end{minted}
+
+As you can see, each enum instance holds the values that
+comprise it (apart from \verb|True| and \verb|False|, because they don't have any
+values associated with them).\\
+For example \verb|p(x)&&r(y)| would be represented as:
+\begin{minted}{rust}
+        Conj(Box (Fact("p", ["x"])), Box (Fact("r", ["y"])))
+\end{minted}
+
+You might notice that wherever we need to nest a formula inside a
+formula, we use a \verb|Box<Formula>|. The reason for this is that in order to
+associate values with an enum's instance, the size of this value has to be known
+at compile time. But the size of a \verb|Formula| cannot be known at compile
+time, especially when the type is recursive and can grow infinitely basically.
+It would be unsafe to let such a structure exist, and so the Rust developpers
+decided to limit the enums to hold values whose size is known at compile time.
+To overcome this limitation, we decide to use \verb|Box<Formula>|. A Box essentially
+allocates some space on the heap and stores the value of its generic type there.
+This means that all of our \verb|Formula|s actually live on the heap.
+
+We decide to use an enum (\verb|Arg|) for the arguments to the events. This is
+because the policy might specify its values as integers, strings or variables.
+For example, \verb|'x'| would be considered a string, whereas just \verb|x| would
+be considered a variable.
+
 \subsubsection{Simplifications}
 
 Here we have implemented several simplifications using equivalences. The meaning
 of the formula is kept intact, but the simplification saves some computations
-later on in the flow. Additionally, this makes the formula more readable. \\
+later on in the flow. Additionally, this makes the formulas more readable. \\
 
 \begin{table}
         \centering
@@ -514,7 +672,21 @@ evaluated directly according to the rules specified in the paper.
 
 \subsection{Dependency graph}
 
+\begin{figure}[H]
+ \centering
+ \includegraphics[width=\textwidth, keepaspectratio]{dependency_extractor}
+ \caption{Dependency graph generation. The parsed policy tree is transformed
+        into a dependency graph.}
+\end{figure}
+
 \subsection{Evaluation plan generation}
+
+\begin{figure}[H]
+ \centering
+ \includegraphics[width=\textwidth, keepaspectratio]{evaluation_plan_generator}
+ \caption{Evaluation plan generation. The parsed policy tree is transformed into
+        an evaluation plan.}
+\end{figure}
 
 \subsection{Dataflow}
 
