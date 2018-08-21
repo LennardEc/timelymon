@@ -229,8 +229,8 @@ Table \ref{simplifications} shows the simplifications we have used. \\
             $r \cdot \TT?$ & $r$ \\
 
         \end{tabular}
-        \label{simplifications}
         \caption{Syntactic simplifications}
+        \label{simplifications}
 \end{table}
 
 This feature is optional and is hidden behind a feature flag - 'simplify\_formulas'.
@@ -410,16 +410,140 @@ $\phi$'s dependencies set and insert $\phi$ in the graph.
 an evaluation plan.}
 \end{figure}
 
-The evaluation plan generator takes the formula tree, which was produced from
-the parser and builds a plan about how to evaluate this formula on the real
-data. The plan is built using a set of possible operators - assignment, join,
-projection, union, antijoin, filter and negative filter. The algorithm which is
-used to build the plan was introduced in the MFODL notes\cite{mfodl} and was not part
-of the master thesis. However, a good understanding of it is needed in order to
-grasp the internals of how the evaluation plan is built. See
-\ref{evaluation_plan_algorithm} for the algorithm. 
-temporal oper
+The evaluation plan generator creates evaluation plans for formulas produced by
+the dependency graph generator. These plans are build using enums that represent
+real operators on Timely dataflow. In the dataflow construction step, we will
+use these plans to create the dataflows for the evaluation of each of the
+subformulas in the dependency graph. Then, we will connect these smaller
+dataflows to build the final dataflow.
 
-\subsection{Dataflow}
+The algorithm for generating the evaluation plans was introduced formally in
+the MFODL notes\cite{mfodl} and was not part of the thesis. A solid
+understanding of it was needed in order to implement it correctly.
+
+\subsubsection{Evaluation plan}
+We express the plan using the following enum:
+
+\begin{minted}{rust}
+pub enum Expr {
+    FULL,
+    EMPTY,
+    Assign(TP, Box<Formula>),
+    Join(Box<Expr>, Box<Expr>),
+    Union(Box<Expr>, Box<Expr>),
+    Project(String, Box<Expr>),
+    Filter(String, Arg, Box<Expr>),
+    NegFilter(String, Arg, Box<Expr>),
+    Antijoin(Box<Expr>, Box<Expr>),
+    Error(String)
+}
+\end{minted}
+
+The enum is a recursive data type. Here we use the same conventions as in the
+\verb|Formula| enum - using Boxes to nest the Expressions. 
+The base cases of the data type are \verb|FULL|, \verb|EMPTY| and
+\verb|Assign(TP, Box<Formula>)|. The rest are all recursive with the exception
+of \verb|Error|, which is used for reporting errors.
+Each of these enums should be seen as a table. For example \verb|Assign(CURR,
+p(x))| is the table of all values in \verb|p(x)| at the current timepoint.
+This will be a table with 1 column - \verb|x|. \verb|Join(p(x), r(x))| is
+the table after joining the table of \verb|p(x)| with the table of
+\verb|r(x)|. And so on.
+
+\verb|EMPTY| signifies an empty table. \verb|FULL| signifies a full table, which
+means a table with all possible tuples. In our monitor we avoid using such
+tables in the actual dataflow, because it is unfeasible to do so. However, in
+the evaluation generation step, we still need to keep those in order to build
+the correct plan. We use simplifications in the end of generating a plan in
+order to discard \verb|FULL| and \verb|EMPTY| tables, since they are not useful
+in the final dataflow.
+
+
+For example, the formula \verb|p(x) && r(x)|
+can be evaluated as a join between the table of \verb|p(x)| and the table of
+\verb|r(x)|. So its evaluation plan will be: \\
+
+ \includegraphics[width=150, keepaspectratio, center]{evaluation_plan_generator_example}
+
+\verb|A(p(x)| is a shorthand for \verb|Assign(CURR, p(x))|. Likewise for
+\verb|A(p(y))| and \verb|A(p(x)&&r(x))|.
+
+The generated plan states that to get the table for \verb|p(x)&&r(x)|, you need
+the tables of \verb|p(x)| and \verb|r(x)|. Note that we did not give the
+generator any information for what the subformulas of \verb|p(x)&&r(x)| are. Of
+course, this is a simple case, but in the general case, the evaluation plan does
+not know which are the actual subformulas of the formula that is input. The
+reason for this is that the MFODL algorithm for policy evaluation guarantees
+that all assignments contained in an evaluation plan are contained in the
+dependency graph that was built in the previous step. 
+
+\subsubsection{The generator}
+
+The evaluation plan generator does not have a state. When it is given a formula,
+it immediately returns its evaluation plan(s). It exposes two functions:
+\begin{minted}{rust}
+    generate_boolean_evaluation_plan(f: &Formula) -> Expr { ... }
+    generate_temporal_evaluation_plans(f: &Formula)
+                                     -> HashMap<TS, Expr> { ... }
+\end{minted}
+
+The reason why we separate boolean formulas from temporal formulas here is
+because the way they are generated is very different and the number of
+evaluation plans differs. 
+
+Boolean formulas always have a single evaluation plan, which is not dependant on
+the time. It is always evaluated at the current timepoint.
+
+Temporal formulas, on the other hand, can have thousands of different evaluation
+plans. The evaluation plan that is used at runtime depends on the timestamp
+difference between the current timepoint and the
+previous timepoint. A temporal formula with an interval will have as many
+different evaluation plans as sliding window shifts there are in that interval.
+Since the timestamp difference is only known at runtime, the evaluation
+plan generator has to create all the possible evaluation plans and give them to
+the dataflow constructor. The dataflow will then have to be created with all
+these evaluation plans and will have to decide at runtime the output of
+which to use to evaluate the formula. 
+
+Each evaluation plan we generate will correspond to a specific time difference.
+This is why we return a \verb|HashMap<TS, Expr>| from the temporal generation.
+
+There are a few special cases which the algorithm handles differently. At the
+very first timepoint, some temporal operators have a special evaluation plan,
+because there is no 'previous' timepoint to compute the time difference with.
+We flag this as a special case by using a \verb|TS::flag(1)|. 
+
+
+
+
+\subsubsection{Plan simplifications}
+
+We use equivalences to simplify expressions which manipulate \verb|FULL| or
+\verb|EMPTY| tables. This simplifies the dataflow construction process later on.
+The simplifications we use are described in Table \ref{plan_simplifications}.
+
+\begin{table}
+        \centering
+        \begin{tabular}{l|c}
+                Original & Simplified \\
+                \hline
+            \verb|Union(FULL, expr)| & \verb|FULL| \\
+            \verb|Union(expr, FULL)| & \verb|FULL| \\
+            \verb|Union(expr, EMPTY)| & \verb|expr| \\
+            \verb|Union(EMPTY, expr)| & \verb|FULL| \\
+            \verb|Union(expr, expr)| & \verb|expr| \\
+            \verb|Join(FULL, expr)| & \verb|expr| \\
+            \verb|Join(expr, FULL)| & \verb|expr| \\
+            \verb|Join(expr, EMPTY)| & \verb|EMPTY| \\
+            \verb|Join(EMPTY, expr)| & \verb|EMPTY| \\
+            \verb|Join(expr, expr)| & \verb|expr| \\
+            \verb|Assign(_, true)| & \verb|FULL| \\
+            \verb|Assign(_, false)| & \verb|EMPTY| \\
+        \end{tabular}
+        \caption{Plan simplifications}
+        \label{plan_simplifications}
+\end{table}
+
+\subsection{Dataflow construction}
 
 
