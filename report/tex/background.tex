@@ -4,23 +4,23 @@
 
     We have a datacenter with hundreds, maybe thousands of machines. Each
     machine logs all events that happen on it and periodically sends this
-    information to out monitor. The monitor receives the logs from all machines
+    information to our monitor. The monitor receives the logs from all machines
     in the form of a data stream. It also has a set of predefined rules that
     describe what sort of sequences of events should not happen in the
     datacenter. The monitor then analyses the incoming stream of events and if
-    any of the policies were to be violated, it would signal an alarm and
-    trigger some protective measures.
+    any of the policies are violated, it signals an alarm and
+    triggers some protective measures.
 
     \subsection{Terminology}
     
     \begin{itemize}
     \item \textbf{Event} \\
     In the context of our security policy monitor, the events we will be working
-    with are of the following form: \\
+    with have the following form: \\
 
      \verb| <event_name>(arg[, arg])| \\
     
-    They represent real event that happened on a machine in the datacenter. For
+    They represent real events that happened on a machine in the datacenter. For
      example \verb|insert('alice', 'db2', 2, 3)| can mean that \verb|alice|
      inserted something to database \verb|db2|.
      The events have a predefined schema and shape so that the monitor can
@@ -55,7 +55,7 @@ The policy is expressed using the MFODL language. It is a temporal first
     timestamp.\\
     A timestamp is some application specific notion of time. Usually that is the
     Unix system time, expressed in milliseconds.
-    A timepoint is more of a logical separation of events. The timepoints are
+    A timepoint is a logical separation of events. The timepoints are
     strictly contiguous and eventually increasing. \\
     There are several rules outlined below which explain the relationship
     between timepoints and timestamps and the necessity for each:
@@ -73,8 +73,8 @@ The policy is expressed using the MFODL language. It is a temporal first
     \item \textbf{Stream} \\
     A stream is a channel of data flowing from one place to another. In our
     context, the data is events being sent one by one. The channels can be
-                    between different machines or between different threads. In
-                    our monitor, we first have a stream of data between the datacenter
+    between different machines or between different threads on the same machine.
+    In our monitor, we first have a stream of data between the datacenter
                     and the monitor. And second, we have streams within the
                     data processing framework on the monitor.
     
@@ -195,10 +195,12 @@ The policy is expressed using the MFODL language. It is a temporal first
 
 \begin{center}
   \begin{tabularx}{\textwidth}{llp{7.7cm}} 
-    $\wild$ & Wildcard & It can match any event from the stream. \\
+    $\wild$ & Wildcard & It matches any event and moves the timepoint one
+          timepoint in the past. \\
     $\varphi?$ & Evaluation & Evaluates if the formula $\varphi$ holds at that timepoint. \\
     $s+t$ & Union & At the specified timepoint regex s or regex t has to hold. \\
-    $ s \conc t $ & Concatenation & Regex s must match, immediately followed by a matching regex t in the next timepoint. \\
+    $ s \conc t $ & Concatenation & Regex s and regex t must both match at the
+          specified timepoint. \\
    $r^*$ & Kleene star & The regex r must match zero or more times.
   \end{tabularx}
 \end{center}
@@ -207,10 +209,13 @@ The policy is expressed using the MFODL language. It is a temporal first
 
 \begin{enumerate}
     \item{$\possiblyMP{}{}{open(file.txt)? \conc close(file.txt)?}$} \\
+       English: A file is being opened and closed at the current timepoint. \\
+       Logical: The events 'open(file.txt)' and 'close(file.txt)' must both match in the current timepoint.
+    \item{$\possiblyMP{}{}{open(file.txt)? \conc \wild \conc close(file.txt)?}$} \\
        English: A file is being closed now, which was opened in the previous timepoint. \\
-       Logical: An event 'open(file.txt)' must match in the previous timepoint, followed by an event 'close(file.txt)' in the current time point.
+       Logical: An event 'open(file.txt)' must match in the previous timepoint, followed by an event 'close(file.txt)' in the current timepoint.
      \item{$\possiblyMP{}{}{open(file.txt)? \conc \wild^* } $ } \\
-       English: A file must have been opened at some point in the past.
+       English: A file must have been opened at some point in the past.\\
        Logical: An event 'open(file)' must match, followed by any number of other events matching after that.
 
      \item{$\possiblyMP{}{[0, 3600]}{open(file.txt)? \conc \wild^* } $ } \\
