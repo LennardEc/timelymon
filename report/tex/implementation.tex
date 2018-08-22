@@ -59,7 +59,7 @@ The reason we say 'syntactic subformula' here, is because some formulas have a
 more complex meaning and their semantic subformulas differ from their direct
 subformulas that the parser can recognise from the string. These real and more
 complex subformulas will be extracted in the dependency graph generation and evaluation
-plan generation stages.
+plan generation stages. 
 
 In addition to the minimal MFODL language, we decided to add more operators that are
 internally represented using the minimal language. This adds more flexibility for the
@@ -406,22 +406,25 @@ $\phi$'s dependencies set and insert $\phi$ in the graph.
 \begin{figure}[H]
  \centering
  \includegraphics[width=\textwidth, keepaspectratio]{evaluation_plan_generator}
- \caption{Evaluation plan generation. The parsed policy tree is transformed into
+ \caption{Evaluation plan generation. For each semantic subformula we generate
 an evaluation plan.}
 \end{figure}
 
 The evaluation plan generator creates evaluation plans for formulas produced by
-the dependency graph generator. These plans are build using enums that represent
-real operators on Timely dataflow. In the dataflow construction step, we will
-use these plans to create the dataflows for the evaluation of each of the
-subformulas in the dependency graph. Then, we will connect these smaller
-dataflows to build the final dataflow.
+the dependency graph generator. Each of the plans generated here is only a
+syntactic representation of the real part of the dataflow that will be
+evaluating the given subformula. At the dataflow construction step, we will
+generate an evaluation plan and build a small dataflow following that plan for
+each of the semantic subformulas.
+All of these smaller dataflows will be combined into the final dataflow that
+will evaluate the top-most policy.
 
 The algorithm for generating the evaluation plans was introduced formally in
 the MFODL notes\cite{mfodl} and was not part of the thesis. A solid
 understanding of it was needed in order to implement it correctly.
 
 \subsubsection{Evaluation plan}
+
 We express the plan using the following enum:
 
 \begin{minted}{rust}
@@ -458,6 +461,10 @@ the correct plan. We use simplifications in the end of generating a plan in
 order to discard \verb|FULL| and \verb|EMPTY| tables, since they are not useful
 in the final dataflow.
 
+Note that the enums are just syntactic representations of what will be built as a
+dataflow in the next step. Each of the enum instances here has a real Timely operator
+equivalent. The dataflow constructor will traverse the Expression data type and
+build the real dataflow operators out of the enums that it comes across.
 
 For example, the formula \verb|p(x) && r(x)|
 can be evaluated as a join between the table of \verb|p(x)| and the table of
@@ -477,7 +484,7 @@ reason for this is that the MFODL algorithm for policy evaluation guarantees
 that all assignments contained in an evaluation plan are contained in the
 dependency graph that was built in the previous step. 
 
-\subsubsection{The generator}
+\subsubsection{The generation}
 
 The evaluation plan generator does not have a state. When it is given a formula,
 it immediately returns its evaluation plan(s). It exposes two functions:
@@ -492,10 +499,16 @@ because the way they are generated is very different and the number of
 evaluation plans differs. 
 
 Boolean formulas always have a single evaluation plan, which is not dependant on
-the time. It is always evaluated at the current timepoint.
+the time. It is always evaluated at the current timepoint. The evaluation plan
+generation involves straightforward transformation of the boolean formula into
+evaluation expressions. The way we transform boolean formulas into evaluation plans is
+shown in Table \ref{boolean_eval_plan_generation}. Notice that in general we do
+not allow negated formulas unless they are part of a conjunction. This was
+enforced by the parser and also here. We produce an error if we come across such
+a formula. Additionally, we do not allow temporal formula plan generation here.
 
-Temporal formulas, on the other hand, can have thousands of different evaluation
-plans. The evaluation plan that is used at runtime depends on the timestamp
+Temporal formulas, on the other hand, can have many evaluation
+plans. The plan that is used at runtime depends on the timestamp
 difference between the current timepoint and the
 previous timepoint. A temporal formula with an interval will have as many
 different evaluation plans as sliding window shifts there are in that interval.
@@ -507,13 +520,82 @@ which to use to evaluate the formula.
 
 Each evaluation plan we generate will correspond to a specific time difference.
 This is why we return a \verb|HashMap<TS, Expr>| from the temporal generation.
+We use \verb|TS| here to note what time difference is associated with this
+evaluation plan.
 
+The way we create the evaluation plans for temporal formulas involves regular
+expression manipulations, which are described in the Algorithm section
+\ref{algorithm}. The implementation closely follows the algorithm described
+there - both functions $\epsilon$ and $\partial$ are part of the generation. On top
+of this, we have to generate sliding window evaluation plans for all formulas
+with an interval. 
+
+Table \ref{temporal_eval_plan_generation} shows some examples of
+evaluation plans for temporal formulas and different regular expressions.
 There are a few special cases which the algorithm handles differently. At the
-very first timepoint, some temporal operators have a special evaluation plan,
+very first timepoint, most temporal formulas have a special evaluation plan,
 because there is no 'previous' timepoint to compute the time difference with.
-We flag this as a special case by using a \verb|TS::flag(1)|. 
+We flag this as a special case by using a \verb|TS::flag(1)|. Additionally, note
+that evaluation plans in the form of \verb=Ac(<p(x)?.@|[0, _]= get implicitly
+simplified to \verb=Ap(p(x))=. This is why the evaluation plans for
+timestamp difference 4 and 5 for formula \verb=<p(x)?.@|[4, 5]= in Table \ref{temporal_eval_plan_generation}
+are different from the plans for 0, 1, 2 and 3. 
 
+\begin{table}
+        \centering
+        \begin{tabular}{c|l}
+                Boolean formula & Evaluation plan \\
+                \hline
+            \verb|p(x)| & \verb|Assign(current, p(x))| \\
+            \verb|~p(x)| & \verb|Error| \\
+            \verb|p(x) && r(x)| &
+\verb|Join(Ac(p(x))|\tablefootnote{\verb|Ac(f) = Assign(current, f)|}\verb|, Ac(r(x)))| \\
+            \verb|p(x) && ~r(x)| & \verb|AntiJoin(Ac(p(x)), Ac(r(x)))| \\
+            \verb|p(x) && x=="y"| & \verb|Filter("x", "y", Ac(p(x)))| \\
+            \verb|p(x) && x!="y"| & \verb|NegFilter("x", "y", Ac(p(x)))| \\
+            \verb|Ex.p(x, y)| & \verb|Project("x", Ac(p(x, y)))| \\
+            \verb=<r|= & \verb|Error| \\
+        \end{tabular}
+        \caption{Boolean evaluation plan generation}
+        \label{boolean_eval_plan_generation}
+\end{table}
 
+\begin{table}
+        \centering
+        \begin{tabular}{c|c|l}
+                Formula & TS diff & Evaluation plan \\
+                \hline
+            \verb=<@|= & infinity & \verb|FULL| \\
+                       &  Flag(1)  & \verb|EMPTY| \\
+                \hline
+            \verb=<p(x)?|= & infinity & \verb|Assign(current, p(x))| \\
+                \hline
+            \verb=<p(x)?.p(y)?|= & infinity & \verb|Join(Ac(p(x)), Ac(p(y)))| \\
+                       &  Flag(1)  & \verb|Join(Ac(p(x)), Ac(p(y)))| \\
+                \hline
+            \verb=<p(x)?.@.p(y)?|= & infinity & \verb|Join(Ap|\tablefootnote{\verb|Ap(f) = Assign(previous, f)|}\verb|(p(x)), Ac(p(y)))| \\
+                       &  Flag(1)  & \verb|EMPTY| \\
+                \hline
+            \verb=<p(x)?+p(y)?|= & infinity & \verb|Union(Ac(p(x)), Ac(p(y)))| \\
+                       &  Flag(1)  & \verb|Union(Ac(p(x)), Ac(p(y)))| \\
+                \hline
+            \verb=<p(x)?.@+p(y)?|= & infinity & \verb|Union(Ap(p(x)), Ac(p(y)))| \\
+                       &  Flag(1)  & \verb|Ac(p(y)))| \\
+                \hline
+            \verb=<p(x)?.@*|= & infinity & \verb=Union(Ac(p(x)), Ap(<p(x)?.@*|))= \\
+                       &  Flag(1)  & \verb|Ac(p(x))| \\
+                \hline
+            \verb=<p(x)?.@|[4,5]= & Flag(1) & \verb|EMPTY| \\
+                                  & 0 & \verb=Ap(<p(x)?|[4,5])= \\
+                                  & 1 & \verb=Ap(<p(x)?|[3,4])= \\
+                                  & 2 & \verb=Ap(<p(x)?|[2,3])= \\
+                                  & 3 & \verb=Ap(<p(x)?|[1,2])= \\
+                                  & 4 & \verb=Ap(p(x))= \\
+                                  & 5 & \verb=Ap(p(x))= \\
+        \end{tabular}
+        \caption{Temporal evaluation plan generation}
+        \label{temporal_eval_plan_generation}
+\end{table}
 
 
 \subsubsection{Plan simplifications}
@@ -539,6 +621,8 @@ The simplifications we use are described in Table \ref{plan_simplifications}.
             \verb|Join(expr, expr)| & \verb|expr| \\
             \verb|Assign(_, true)| & \verb|FULL| \\
             \verb|Assign(_, false)| & \verb|EMPTY| \\
+            \verb=Assign(CURR, <f?.@)|[0, _]= & \verb|Assign(PREV, f)| \\
+            \verb=Assign(CURR, <f?)|[0, _]= & \verb|Assign(CURR, f)| \\
         \end{tabular}
         \caption{Plan simplifications}
         \label{plan_simplifications}
@@ -546,4 +630,33 @@ The simplifications we use are described in Table \ref{plan_simplifications}.
 
 \subsection{Dataflow construction}
 
+To construct the dataflow, we use the parsed formula tree from the parser, the
+dependency graph generated in step 2 and the evaluation plan generator. We get
+the base formulas from the dependency graph. These don't depend on any other
+nodes in the graph - they get their input directly from the input stream. When
+we process one of these base formulas, we add all of its dependants in the todo
+list. Then we traverse the list until there is nothing left. For each formula,
+we check if all it's children have been processed. If not, we don't process it
+now, but leave it for later.
+If yes, we process it. Once it has been processed, we put all its dependencies
+in the todo list.
 
+Processing the formula involves using the evaluation plan generator to get the
+evaluation plan and then building the dataflow for this formula from there.
+Since we have ensured that all the subformulas of the formula have already been
+processed, we can safely use their output streams as input streams to the dataflow of
+this formula. We create the dataflow and get a single output stream. This output
+stream we save in a hashmap with the key being the formula and the value being
+the stream. This makes the output stream available for all of the formulas that
+depend on the current one.
+Once the whole todo list is processed, the dataflow construction is complete and
+the final output stream is in the hashmap with key - the input policy.
+
+An important thing to note is that when we are building a timely dataflow for
+more than one workers, we need to take extra care, because each worker builds
+the dataflow separately. Using structures like \verb|HashSet| or \verb|HashMap|
+can cause problems, because iteration over them is not always in the same order,
+so the dataflows created at each worker might get constructed differently. To
+overcome this, such structures should either be avoided completely or should be
+transformed to vectors and sorted, such that the order of iteration is always
+the same.
