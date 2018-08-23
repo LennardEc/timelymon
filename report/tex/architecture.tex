@@ -1,13 +1,13 @@
 \section{Architecture design}
 
 
-Overall the monitor has two main inputs: a policy to evaluate and a data stream
+Overall the monitor has two inputs: a policy to evaluate and a data stream
 to evaluate that policy on. The policy is given to the monitor at initialisation
 time and the dataflow is built according to it. Once the
 dataflow is constructed, the input data stream can start sending data and the
-monitor will verify that the events in the data stream do not break the policy.
-In the occasion that they do, a
-violation will be produced and can be investigated.
+monitor will verify that the events in the data stream do not violate the policy.
+In case they do, a
+violation is produced for further investigation.
 
 Below we describe the overall architecture of how the monitor is built and how
 it works at runtime. In the next section we give the implementation details.
@@ -22,18 +22,19 @@ it works at runtime. In the next section we give the implementation details.
 
 The policy is input to the monitor at the very beginning, when the monitor is
 built. It is expressed using a predefined MFODL syntax - using boolean
-operators, temporal operators and regexes. This policy string is given to a
+operators, temporal operators and regular expressions. This policy string is given to a
 parser, which builds an internal representation of the query. The internal
 representation is a tree structure, having as nodes operators (boolean, temporal
-or regex) and whose leaves are query facts. \\
-Each of the operators in the tree forms a subformula of some sense. To evaluate
+or regex) and whose leaves are atomic propositions. \\
+Each of the subtrees in the formula tree form a subformula of the top-most
+policy formula. To evaluate
 the whole policy, we need to evaluate each of the subformulas. And to evaluate
 each of the subformulas, we need to evaluate their subformulas first. The
 process of defining what are the actual subformulas of a query is more
 complicated than expected and the algorithm, which describes the process is
 explained in section \ref{algorithm}. In short, the tree structure is fed into a
 dependency generator, which does 2 jobs: determine what are
-the real subformulas of each formula in the tree; and builds a dependency graph.
+the semantic subformulas of each formula in the tree; and build a dependency graph.
 The dependency graph has as nodes formula trees and as edges dependencies. The
 edges describe what formulas the current formula depends on. "Depends on" here,
 means that the current formula needs to know the output of all its children

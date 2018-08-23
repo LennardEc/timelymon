@@ -628,8 +628,428 @@ The simplifications we use are described in Table \ref{plan_simplifications}.
         \label{plan_simplifications}
 \end{table}
 
-\subsection{Dataflow construction}
+\pagebreak
 
+\subsection{Dataflow construction}
+%Add an algorithm with the todo list
+% Explain additional operators
+% Add background on OperatorBuilder
+% 
+To construct the dataflow we had to implement some operators on top of timely -
+\verb|join|, \verb|union|, \verb|antijoin|, \verb|projection|, \verb|filter|,
+\verb|neg_filter|, the template \verb|nary| operator and the final
+\verb|temporal| operator that uses it. In the next subsections we will first
+describe some necessary
+considerations for implementing the operators and then we will show how we
+implemented them. Finally, we will explain the whole process of constructing
+the dataflow from the policy string to the Timely dataflow graph.
+
+\subsubsection{Additional operators}
+
+There are several aspects of implementing Timely operators that we need to bring
+attention to before jumping into the implementation details of the additional
+operators.
+
+Firstly, it is important to note that Timely operators very closely resenble
+ relational operators on tables, but instead of having tables, we
+work on streams. In relational algebra, when we want to join two tables, we take
+the whole two tables and join them. In timely
+ we do not have the two tables immediately available. The tuples of each table
+arrive one by one to the operator, hence, a stream of tuples. Timely operators
+perform their operation on a tuple as soon as it arrives from the input stream.
+Some operators' functionality does not depend on the whole table. For example, filter and
+projection can be executed on each tuple individually. Other operators do need
+the whole tables - join, union, antijoin. To execute a join on a single
+tuple from one stream, we need to know what tuples from the other stream have the
+same key. To handle this, we implement stateful timely operators. Upon arrival
+of a tuple, the operator will evaluate it and store it in its local state.
+
+However,
+if we keep all the tuples arriving from the input streams, the memory
+consumption of this operator will
+grow very quickly. A common way to avoid this is to implement the operators per epoch.
+We consider each epoch to be a separate table and we clear the state when the
+epoch is closed (we can get a notification from timely as explained in section
+Timely background TODO). We could implement each operator to accumulate all the
+information from its inputs for an epoch and then perform its logic when it receives a
+notification and clear the state. However, this approach is not using the full potential of Timely.
+It is essentially waiting until all tuples have arrived and then evaluating them
+in batch altogether. Any next operators in the
+dataflow will be blocked for the time while the epoch is open and will also be
+waiting. This is why it is much better, if possible, to implement the operators
+to evaluate the tuples on the fly and let the next operators in the dataflow
+progress.
+
+Another aspect is that tuples will not arrive at the operators
+necessarily in sequential order with respect to their timepoint. There
+might be a tuple from epoch \textit{i}, followed by a tuple from \textit{i -2},
+then \textit{i-1, i+3, i-2}, etc. It is not sufficient to keep a set of all
+tuples that arrive and clear it when we receive a notification. Instead, we
+should keep a mapping of epochs to sets of tuples. When we receive a
+notification for epoch \textit{i}, we can remove the entry for \textit{i} in the
+mapping.
+
+And lastly, we need to account for the fact that Timely dataflow can
+run on multiple workers. Each worker has the same copy of the dataflow and thus,
+each worker has the same operators. If we want to utilize all workers, we want to spread
+the data across the workers. The answer to the question "How do we spread the
+data across workers?" is individual for each operator. For a filter or a projection
+it does not matter. They can be sent at
+random and the logic of the operator will be preserved. For a join or a union,
+however, it matters. We want all tuples with the same key to be sent to the same
+worker, otherwise we might miss to output some valid results or we might
+duplicate results. \\
+
+To build these operators, timely offers some templates that we can use - an
+operator with two inputs and one output (a.k.a binary operator), or an operator
+with one input and one output (a.k.a unary operator). For most of our operators
+we use these templates, but for the \verb|temporal| operator we need a template
+which has \emph{n} inputs and one output. For this purpose, we implemented the
+\verb|nary| template operator. We give details for each of the operators
+separately below. \\
+
+The \textbf{join} operator is a stateful operator with two input streams. It saves the data for
+each epoch separately as explained in the introduction. Additionally, it saves
+the tuples for each epoch in a HashMap, where key is the
+join key and value is the rest of the attributes of the tuple. This optimisation
+is done to save space in large systems where there might be many events with
+the same key.
+
+At the end of each epoch, the state for the epoch is discarded.
+
+The tuples are spread across workers according to their join key.
+\pagebreak
+\begin{minted}[fontsize=\small]{rust}
+fn join(&self,
+        rhs_stream: &Stream<G, Vec<Arg>>,
+        lhs_attrs: &Vec<String>,
+        rhs_attrs: &Vec<String>) -> (Vec<String>, Stream<G, Vec<Arg>>) {
+
+    let (new_attrs, lhs_key_indices, rhs_key_indices)
+        = find_common_bound_variables(lhs_attrs.clone(), rhs_attrs.clone());
+
+    let mut lhs_stash = HashMap::new();
+    let mut rhs_stash = HashMap::new();
+
+    let lhs_pact = key_exchange!(lhs_key_indices);
+    let rhs_pact = key_exchange!(rhs_key_indices);
+
+    let output_stream = self.binary_notify(&rhs_stream, lhs_pact, rhs_pact,
+                "Join", None, move |lhs_input, rhs_input, output, notificator| {
+
+        lhs_input.for_each(|time, data| {
+            data.drain(..).for_each(|tuple| {
+                let (key, non_key) = split_keys(tuple, &lhs_key_indices);
+                save_keyed_tuple(&key, &non_key, *time, &mut lhs_stash);
+
+                let joined_tuples = join_with_rhs(key, non_key, *time, &rhs_stash);
+                joined_tuples.into_iter().for_each(|t| output.session(&time).give(t));
+            });
+
+            notificator.notify_at(time.delayed(&time.time()));
+        });
+
+        rhs_input.for_each(|time, data| {
+            data.drain(..).for_each(|tuple| {
+                let (key, non_key) = split_keys(tuple, &rhs_key_indices);
+                save_keyed_tuple(&key, &non_key, *time, &mut rhs_stash);
+
+                let joined_tuples = join_with_lhs(key, non_key, *time, &lhs_stash);
+                joined_tuples.into_iter().for_each(|t| output.session(&time).give(t));
+            });
+
+            notificator.notify_at(time.delayed(&time.time()));
+        });
+
+        while let Some(cap) = notificator.next() {
+            let timepoint = tp(*cap.0);
+            lhs_stash.remove(&timepoint);
+            rhs_stash.remove(&timepoint);
+        }
+    });
+
+    (new_attrs, output_stream)
+}
+\end{minted}
+
+\pagebreak
+The \textbf{union} operator is also a stateful operator with two input streams.
+It performs a set union, meaning that it discards all duplicates.
+It accumulates the data separated with respect to the epoch, but joint with
+respect to the input stream that the tuples come from. They tuples are evaluated
+the same way from both streams -
+on the fly. Each tuple's attributes need to be reordered first. The union
+operator might join streams with schemas (a, b, c) and (a, c, b) with an output
+stream (a, b, c). After the attributes are reordered, the operator checks in the
+local stash that this tuple has not been seen before and outputs it if so.
+
+The tuples are spread across workers according to their ordered version.
+
+The local state for an epoch is discarded at the end of that epoch.
+\begin{minted}[fontsize=\footnotesize]{rust}
+fn union(&self,
+         rhs_stream: &Stream<G, Vec<Arg>>,
+         lhs_attrs: &Vec<String>,
+         rhs_attrs: &Vec<String>) -> (Vec<String>, Stream<G, Vec<Arg>>) {
+
+    let (new_attr_order, lhs_key_indices, rhs_key_indices)
+        = find_common_bound_variables(lhs_attrs.clone(), rhs_attrs.clone());
+
+    let mut acc_data = HashMap::new();
+
+    let lhs_pact = key_exchange!(lhs_key_indices);
+    let rhs_pact = key_exchange!(rhs_key_indices);
+
+    let output_stream = self.binary_notify(&rhs_stream, lhs_pact, rhs_pact,
+                "Union", None, move |lhs_input, rhs_input, output, notificator| {
+
+        vec![(lhs_input, &lhs_key_indices), (rhs_input, &rhs_key_indices)]
+            .into_iter().for_each(|(input, key_indices)| {
+
+            input.for_each(|time, data| {
+                data.drain(..).for_each(|tuple| {
+                    let ordered_tuple = reorder_attributes(tuple, key_indices);
+                    let entry = acc_data.entry(tp(*time)).or_insert_with(HashSet::new);
+
+                    // Output data only if it is new.
+                    if !entry.contains(&ordered_tuple) {
+                        output.session(&time).give(ordered_tuple.clone());
+                        entry.insert(ordered_tuple);
+                    }
+                });
+
+                notificator.notify_at(time.delayed(&time.time()));
+            });
+        });
+
+        while let Some(cap) = notificator.next() {
+            let timepoint = tp(*cap.0);
+            acc_data.remove(&timepoint);
+        }
+    });
+
+    (new_attr_order.clone(), output_stream)
+}
+\end{minted}
+\pagebreak
+The \textbf{antijoin} operator is also a stateful binary operator. It performs a
+set difference of the two input streams. The output of A antijoin B, is all the tuples from A that do not
+appear in B. Therefore, we need all the tuples from B to know what tuples from A
+can be output.
+
+For each epoch, we store the incoming tuples (reordered, like we do in the union).
+When we receive a notification, we perform the set difference and output
+the result. At the end, we clear the state for that epoch.
+
+The tuples are parallelized according to the reordered tuple.
+
+
+\begin{minted}[fontsize=\footnotesize]{rust}
+fn anti_join(&self,
+             rhs_stream: &Stream<G, Vec<Arg>>,
+             lhs_attrs: &Vec<String>,
+             rhs_attrs: &Vec<String>) -> (Vec<String>, Stream<G, Vec<Arg>>) {
+
+    let (new_var_order, lhs_key_indices, rhs_key_indices)
+        = find_common_bound_variables(lhs_attrs.clone(), rhs_attrs.clone());
+
+    let lhs_pact = key_exchange!(lhs_key_indices);
+    let rhs_pact = key_exchange!(rhs_key_indices);
+
+    let mut lhs_stash = HashMap::new();
+    let mut rhs_stash = HashMap::new();
+
+    let output_stream = self.binary_notify(&rhs_stream, lhs_pact, rhs_pact,
+                "Anti Join", None, move |lhs_input, rhs_input, output, notificator| {
+
+        lhs_input.for_each(|time, data| {
+            data.drain(..).for_each(|tuple| {
+                let ordered_tuple = reorder_attributes(tuple, &lhs_key_indices);
+                save_tuple(ordered_tuple, *time, &mut lhs_stash);
+            });
+
+            notificator.notify_at(time.delayed(&time.time()));
+        });
+
+        rhs_input.for_each(|time, data| {
+            data.drain(..).for_each(|tuple| {
+                let ordered_tuple = reorder_attributes(tuple, &rhs_key_indices);
+                save_tuple(ordered_tuple, *time, &mut rhs_stash);
+            });
+
+            notificator.notify_at(time.delayed(&time.time()));
+        });
+
+        while let Some(cap) = notificator.next() {
+            let timepoint = tp(*cap.0);
+
+            let lhs = lhs_stash.remove(&timepoint).unwrap_or(HashSet::new());
+            let rhs = rhs_stash.remove(&timepoint).unwrap_or(HashSet::new());
+
+            lhs.difference(&rhs).for_each(|t| output.session(&cap.0).give(t.clone()));
+        }
+    });
+
+    (new_var_order.clone(), output_stream)
+}
+\end{minted}
+\pagebreak
+\begin{}
+
+\textbf{projection}, \textbf{filter} and \textbf{neg\_filter} are all stateless
+opertors with one input streams. They are implemented using in-built
+timely operators (\verb|map| and \verb|filter|). The only adjustment which needs
+to be made is what columns to project in the projection and what tuples to
+keep/discard in the filter/neg\_filter.
+
+\begin{minted}{rust}
+fn projection(&self,
+              attrs: &Vec<String>,
+              unwanted_vars: &Vec<String>)
+              -> (Vec<String>, Stream<G, Vec<Arg>>) {
+
+    let (indices, new_attrs) = get_wanted_indices(&attrs, &unwanted_vars);
+
+    let stream = self.map(move |tuple| get_wanted_values(tuple, &indices));
+
+    (new_attrs, stream)
+}
+
+fn filter(&self,
+          attrs: Vec<String>,
+          var: String,
+          val: Arg) -> (Vec<String>, Stream<G, Vec<Arg>>){
+
+    let indices = get_var_indices(&attrs, var);
+
+    let output = timely::filter(self, move |tuple| {
+        var_equals_val(tuple, &val, &indices)
+    });
+
+    (attrs, output)
+}
+
+fn neg_filter(&self,
+          attrs: Vec<String>,
+          var: String,
+          val: Arg) -> (Vec<String>, Stream<G, Vec<Arg>>){
+
+    let indices = get_var_indices(&attrs, var);
+
+    let output = timely::filter(self, move |tuple| {
+        !var_equals_val(tuple, &val, &indices)
+    });
+
+    (attrs, output)
+}
+\end{minted}
+
+\pagebreak
+The \textbf{nary} operator is a template operator which has \emph{n} input
+streams and one output stream. To build this, we use the
+OperatorBuilder introduced in Section \ref{operator_builder}.
+Its purpose is to be used by the \verb|temporal join| operator and so,
+their implementation is closely related. There are a few things that the
+temporal operator needs in order to work properly and the nary operator has to
+provide.
+\begin{enumerate}
+\item A timestamp stream \\
+As we said previously, each event in Timely carries the information of which
+epoch it belongs to. In our monitor, we use the timepoint of an event as its
+epoch. When an event arrives at the temporal operator, it needs to compute the
+timestamp difference between the epoch (timepoint) of that event and the
+previous epoch (timepoint). In order to know what timestamp corresponds to
+each timepoint, we connect a time stream to the temporal operator. The
+timestamps come from the data source, so whenever the dataflow receives the
+timestamp for epoch \emph{i}, it sends that timestamp to all temporal operators
+in the dataflow.
+\item Timestamp difference - input stream mapping \\
+The temporal operator needs to know which input stream corresponds to which
+timestamp difference. Therefore, when we build the nary operator, we need to
+save which input handle is associated with which timestamp and make this
+information available to the temporal operator.
+\item Notifications \\
+The temporal operator needs to know when all its inputs have closed a certain epoch.
+This functionality has to be set up in the nary operator via the
+OperatorBuilder. The frontiers of all input streams (including the time stream)
+need to be combined into a Notificator, which will monitor all inputs and send
+notifications when all inputs of the operator are done with a certain epoch.
+\end{enumerate}
+
+To build the nary operator, we take a vector of pairs (timestamp difference,
+input stream) and separately a time input stream. We create input handles to
+the operator for all of these and save the mapping from timestamp difference to
+input handle. We also create one output handle, where the result of the operator
+will be output. Additionally, the nary operator needs to set up a notificator.
+For this purpose we transform the input handles we created into frontiered input
+handles. We use the frontiers of these frontiered input handles to create a
+notificator, which keeps track of progress in all input streams. To the temporal
+operator we make available the frontiered input handles (mapped to timestamp
+differences), the time frontiered input handle, the output handle and the
+notificator.
+
+\pagebreak
+\begin{minted}[fontsize=\footnotesize]{rust}
+fn nary<B, L, P, G, P2>(others: Vec<(TS, Stream<G, Vec<Arg>>)>,
+                    time_stream: Stream<G, usize>,
+                    time_pact: P2,
+                    mut pacts: Vec<P>,
+                    name: &str, constructor: B) -> Stream<G, Vec<Arg>>
+    where
+        G: Scope<Timestamp=Product<RootTimestamp, usize>>,
+        B: FnOnce(Capability<Product<RootTimestamp, usize>>) -> L,
+        L: FnMut(&mut Vec<(TS, FrontieredInputHandle<G::Timestamp, Vec<Arg>, P::Puller>)>,
+                 &mut FrontieredInputHandle<G::Timestamp, usize, P2::Puller>,
+                 &mut OutputHandle<G::Timestamp, Vec<Arg>, Tee<G::Timestamp, Vec<Arg>>>,
+                 &mut Notificator<G::Timestamp>) + 'static,
+        P: ParallelizationContract<Product<RootTimestamp, usize>, Vec<Arg>>,
+        P2: ParallelizationContract<Product<RootTimestamp, usize>, usize> {
+
+    let scope = others[0].1.scope();
+    let mut builder = OperatorBuilder::new(name.to_owned(), scope.clone());
+
+    let mut ts_diff_input_pair = Vec::new();
+    others.into_iter().for_each(|(ts, stream)| {
+            let input = builder.new_input(&stream, pacts.pop().unwrap());
+            ts_diff_input_pair.push((ts.clone(), input));
+        });
+
+    let mut time_input = builder.new_input(&time_stream, time_pact);
+    let (mut output_wrapper, output_stream) = builder.new_output();
+
+    let mut notificator = FrontierNotificator::new();
+    builder.set_notify(true);
+
+    builder.build(move |capability| {
+        let mut logic = constructor(capability);
+
+        let logging = scope.logging();
+        move |frontiers| {
+            let mut fs = vec![];
+            let mut ts_diff_front_inputs = vec![];
+
+            let first_frontier = frontiers.get(0).unwrap();
+            let mut front_time_input = FrontieredInputHandle::new(&mut time_input, first_frontier);
+            fs.push(first_frontier);
+
+            frontiers[1..].iter().zip(ts_diff_input_pair.iter_mut()).for_each(|(f, (ts_diff, input))| {
+                fs.push(f);
+                ts_diff_front_inputs.push((ts_diff.clone(), FrontieredInputHandle::new(input, f)));
+            });
+
+            let mut notificator = Notificator::new(&fs[..], &mut notificator, &logging);
+
+            let mut output_handle = output_wrapper.activate();
+            logic(&mut ts_diff_front_inputs,
+                  &mut front_time_input,
+                  &mut output_handle, &mut notificator);
+        }
+    });
+    output_stream
+}
+\end{minted}
+
+\subsubsection{Dataflow construction algorithm}
 To construct the dataflow, we use the parsed formula tree from the parser, the
 dependency graph generated in step 2 and the evaluation plan generator. We get
 the base formulas from the dependency graph. These don't depend on any other
