@@ -7,11 +7,12 @@ extern crate timely;
 use std::io;
 use std::io::Write;
 use parser::*;
-use parser::EvaluationPlanHolder;
 use parser::monitor::Monitor;
+use parser::Formula::*;
 use std::io::BufReader;
 use std::io::BufRead;
 use std::fs::File;
+use std::collections::HashMap;
 use timely::dataflow::operators::Input;
 use timely::dataflow::operators::Capture;
 use timely::dataflow::operators::capture::Extract;
@@ -67,8 +68,7 @@ fn main() {
                     },
                     "allplans" => {
                         let mut fs = vec![f.clone()];
-                        let holder = EvaluationPlanHolder::init(fs);
-                        let plans = holder.get_all_plans_for_formula(&f);
+                        let plans = get_eval_plans_for_formula(f);
                        
                         println!("\nAll evaluation plans: \n");
                         plans.into_iter().for_each(|(ts, expr)| {
@@ -80,7 +80,8 @@ fn main() {
                         let (send, recv) = ::std::sync::mpsc::channel();
                         let send = std::sync::Arc::new(std::sync::Mutex::new(send));
     
-                        timely::execute_from_args(std::env::args().skip(1), move |worker| {
+                        timely::execute(timely::Configuration::Process(1),
+                        move |worker| {
                             let send = send.lock().unwrap().clone();
                             
                             let (mut input, mut time_input, probe)
@@ -147,3 +148,20 @@ fn is_command(s: &str) -> bool {
         _ => false
     }
 }
+
+fn get_eval_plans_for_formula(f: Formula) -> Vec<(TS, Expr)>{
+    let mut res = vec![];
+    match f.clone() {
+        Temporal(_, _) => {
+            let mut plans_map = HashMap::new();
+            generate_temporal_evaluation_plans(f, &mut plans_map);
+            plans_map.iter().for_each(|(ts, expr)| { 
+                res.push((ts.clone(), expr.clone()))
+            });
+        },
+        _ => res.push((TS::infinity(), generate_boolean_evaluation_plan(f)))
+        };
+
+        res
+}
+

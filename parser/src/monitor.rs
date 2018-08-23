@@ -7,16 +7,15 @@ use subformula_extractor::build_dependency_graph;
 use dependency_graph::DependencyGraph;
 use std::collections::HashMap;
 use timely::dataflow::operators::ToStream;
-use timely::dataflow::channels::pact::Pipeline;
 use types::Formula::*;
 use timely::dataflow::operators::Operator;
 use timely::progress::timestamp::RootTimestamp;
 use evaluation_plan_generator::*;
 use evaluation_plan_generator::Expr::*;
-use operators::{Join, temporal_join};
+use operators::{Operators, temporal_join};
 use timeunit::TP::{CURR, PREV};
 use timeunit::{TS, TP};
-use timely::dataflow::operators::{Inspect, LoopVariable, Filter};
+use timely::dataflow::operators::{Inspect, LoopVariable};
 use timely::dataflow::channels::pact::Exchange;
 use timely::dataflow::operators::feedback::ConnectLoop;
 use timely::dataflow::scopes::Child;
@@ -29,7 +28,6 @@ use constants::calculate_hash;
 pub struct Monitor<'a, A: Allocate> {
     stream_map: HashMap<u64, (Vec<String>, Stream<Child<'a, Root<A>, usize>, Vec<Arg>>)>,
     time_stream: Stream<Child<'a, Root<A>, usize>, usize>,
-    evaluation_plans_holder: EvaluationPlanHolder,
     graph: DependencyGraph
 }
 
@@ -91,7 +89,7 @@ impl<'a, A: Allocate> Monitor<'a, A> {
                 self.create_temporal_stream(f, initial)
             },
             _ => {
-                let plan = self.evaluation_plans_holder.get_boolean_eval_plan(f); 
+                let plan = generate_boolean_evaluation_plan(f.clone()); 
                 self.create_stream_from_evaluation_plan(plan)
             }
         };
@@ -103,9 +101,10 @@ impl<'a, A: Allocate> Monitor<'a, A> {
             -> (Vec<String>, Stream<Child<'a, Root<A>, usize>, Vec<Arg>>) {
        
         let mut plans = Vec::new();
-        
-        self.evaluation_plans_holder.get_plans_for_temporal_formula(f)
-            .into_iter().for_each(|(k, v)| {
+       
+        let mut plans_map = HashMap::new();
+        generate_temporal_evaluation_plans(f.clone(), &mut plans_map);
+        plans_map.into_iter().for_each(|(k, v)| {
                 plans.push((k, v));
             });
 
@@ -185,13 +184,13 @@ impl<'a, A: Allocate> Monitor<'a, A> {
                 let (attrs1, lhs) = self.create_stream_with_circular_dependency(f, s, *e1);
                 let (attrs2, rhs) = self.create_stream_with_circular_dependency(f, s, *e2);
                 
-                lhs.inner_join(&rhs, &attrs1, &attrs2)
+                lhs.join(&rhs, &attrs1, &attrs2)
             },
             UnionJoin(e1, e2) => {
                 let (attrs1, lhs) = self.create_stream_with_circular_dependency(f, s, *e1);
                 let (attrs2, rhs) = self.create_stream_with_circular_dependency(f, s, *e2);
                 
-                lhs.union_join(&rhs, &attrs1, &attrs2)
+                lhs.union(&rhs, &attrs1, &attrs2)
             },
             Antijoin(e1, e2) => {
                 let (attrs1, lhs) = self.create_stream_with_circular_dependency(f, s, *e1);
@@ -201,30 +200,11 @@ impl<'a, A: Allocate> Monitor<'a, A> {
             },
             Filter(var, val, expr) => {
                 let (attrs, stream) = self.create_stream_with_circular_dependency(f, s, *expr);
-                let indices = get_var_indices(&attrs, var);
-                let output = stream.filter(move |tuple| {
-                    for i in indices.clone() {
-                        if *tuple.get(i).unwrap() != val {
-                            return false;
-                        }
-                    }
-                    true
-                });
-
-                (attrs, output)
+                stream.filter(attrs, var, val)
             },
             NegFilter(var, val, expr) => {
                 let (attrs, stream) = self.create_stream_with_circular_dependency(f, s, *expr);
-                let indices = get_var_indices(&attrs, var);
-                let output = stream.filter(move |tuple| {
-                    for i in indices.clone() {
-                        if *tuple.get(i).unwrap() == val {
-                            return false;
-                        }
-                    }
-                    true
-                });
-                (attrs, output)
+                stream.neg_filter(attrs, var, val)
             },
             Project(var, expr) => {
                 let (attrs, stream) = self.create_stream_with_circular_dependency(f, s, *expr);
@@ -257,13 +237,13 @@ impl<'a, A: Allocate> Monitor<'a, A> {
                 let (attrs1, lhs) = self.create_stream_from_evaluation_plan(*e1);
                 let (attrs2, rhs) = self.create_stream_from_evaluation_plan(*e2);
                 
-                lhs.inner_join(&rhs, &attrs1, &attrs2)
+                lhs.join(&rhs, &attrs1, &attrs2)
             },
             UnionJoin(e1, e2) => {
                 let (attrs1, lhs) = self.create_stream_from_evaluation_plan(*e1);
                 let (attrs2, rhs) = self.create_stream_from_evaluation_plan(*e2);
                 
-                lhs.union_join(&rhs, &attrs1, &attrs2)
+                lhs.union(&rhs, &attrs1, &attrs2)
             },
             Antijoin(e1, e2) => {
                 let (attrs1, lhs) = self.create_stream_from_evaluation_plan(*e1);
@@ -278,30 +258,13 @@ impl<'a, A: Allocate> Monitor<'a, A> {
             },
             Filter(var, val, expr) => {
                 let (attrs, stream) = self.create_stream_from_evaluation_plan(*expr);
-                let indices = get_var_indices(&attrs, var);
-                let output = stream.filter(move |tuple| {
-                    for i in indices.clone() {
-                        if *tuple.get(i).unwrap() != val {
-                            return false;
-                        }
-                    }
-                    true
-                });
 
-                (attrs, output)
+                stream.filter(attrs, var, val)
             },
             NegFilter(var, val, expr) => {
                 let (attrs, stream) = self.create_stream_from_evaluation_plan(*expr);
-                let indices = get_var_indices(&attrs, var);
-                let output = stream.filter(move |tuple| {
-                    for i in indices.clone() {
-                        if *tuple.get(i).unwrap() == val {
-                            return false;
-                        }
-                    }
-                    true
-                });
-                (attrs, output)
+
+                stream.neg_filter(attrs, var, val)
             },
             Error(m) => {
                 eprintln!("{:?}", m);
@@ -326,8 +289,6 @@ impl<'a, A: Allocate> Monitor<'a, A> {
         let mut monitor = Monitor {
             stream_map: HashMap::new(), 
             time_stream,
-            evaluation_plans_holder: 
-                EvaluationPlanHolder::init(graph.get_all_subformulas()),
             graph
         };
 
@@ -345,7 +306,6 @@ impl<'a, A: Allocate> Monitor<'a, A> {
                     monitor.create_stream(&data_stream, &f);
 
                     let mut dependants = monitor.graph.get_formula_dependants(&f);
-
 
                     dependants.into_iter().for_each(|dependant| {
                         let hash = calculate_hash(&dependant);
@@ -447,17 +407,6 @@ fn split_fact(f: &Formula) -> (String,
     }
 
     (name, (vars_indices, vars), (vals_indices, vals))
-}
-
-fn get_var_indices(attrs: &Vec<String>, var: String) -> Vec<usize> {
-    let mut indices = vec![];
-    attrs.iter().enumerate().for_each(|(i, attr)| {
-        if *attr == var {
-            indices.push(i);
-        }
-    });
-
-    indices
 }
 
 fn split_vars_from_vals(f: &Formula, 

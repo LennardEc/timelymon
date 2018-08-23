@@ -25,62 +25,6 @@ pub enum Expr {
     Error(String)
 }
 
-pub struct EvaluationPlanHolder {
-    boolean_eval_plans: HashMap<Formula, Expr>,
-    temporal_eval_plans: HashMap<Formula, HashMap<TS, Expr>>
-}
-
-impl EvaluationPlanHolder {
-    pub fn init(formulas: Vec<Formula>) -> EvaluationPlanHolder {
-        let mut boolean_eval_plans = HashMap::new();
-        let mut temporal_eval_plans = HashMap::new();
-
-        for f in formulas {
-            match f.clone() {
-                Temporal(_, _) => 
-                    calc_temporal_plans(f, &mut temporal_eval_plans),
-                FormulaError(_message) => (),
-                _ => {
-                    boolean_eval_plans.insert(f.clone(), calc_boolean_plan(f));
-                }
-            }
-        }
-
-        EvaluationPlanHolder {boolean_eval_plans, temporal_eval_plans}
-    }
-
-    pub fn get_boolean_eval_plan(&self, f: &Formula) -> Expr {
-        match f.clone() {
-            Temporal(_, _) => Error(format!(
-            "Passed temporal expression where boolean was expected: {:?}", f)),
-            FormulaError(message) => Error(format!(
-                "Error when getting boolean evaluation plan: {:?}", message)),
-            _ => self.boolean_eval_plans.get(&f).unwrap().clone()
-        }
-    }
-    
-    pub fn get_plans_for_temporal_formula(&self, f: &Formula)
-        -> HashMap<TS, Expr> {
-        
-        self.temporal_eval_plans.get(f).unwrap_or(&HashMap::new()).clone()
-    }
-
-    pub fn get_all_plans_for_formula(&self, f: &Formula) -> Vec<(TS, Expr)> {
-        let mut res = vec![];
-        match f.clone() {
-            Temporal(_, _) => {
-                self.temporal_eval_plans.get(f).unwrap_or(&HashMap::new())
-                    .iter().for_each(|(ts, expr)| { 
-                        res.push((ts.clone(), expr.clone()))
-                    });
-            },
-            _ => res.push((TS::infinity(), self.boolean_eval_plans.get(&f).unwrap().clone()))
-        };
-
-        res
-    }
-}
-
 impl fmt::Display for Expr {
     fn fmt(&self, f: &mut fmt::Formatter) -> fmt::Result {
         let mut s = String::new();
@@ -125,7 +69,7 @@ impl fmt::Display for Expr {
     }
 }
 
-pub fn calc_boolean_plan(f: Formula) -> Expr {
+pub fn generate_boolean_evaluation_plan(f: Formula) -> Expr {
     match f.clone() {
         True => FULL,
         False => EMPTY,
@@ -137,10 +81,6 @@ pub fn calc_boolean_plan(f: Formula) -> Expr {
         Conj(lhs, rhs) => {
             let lhs_expr = build_assignment(CURR, *lhs);
             match *rhs.clone() {
-                Not(subf) => {
-                    let rhs_expr = build_assignment(CURR, *subf);
-                    build_antijoin(lhs_expr, rhs_expr)
-                },
                 Equals(var, val) => {
                     build_filter(var, *val, lhs_expr)
                 },
@@ -164,15 +104,16 @@ pub fn calc_boolean_plan(f: Formula) -> Expr {
             build_neg_projection(var, subf_expr)
         },
         Temporal(_r, _interval) => {
-            build_assignment(TP::CURR, f)
+            Error(format!("Expected boolean formula for evaluation plan
+                          generation, but got: {}", f.to_string()))
         },
         _ => Error(format!("Unrecognised formula for boolean evaluation plan
                             generation: {:?}", f))
     }
 }
 
-pub fn calc_temporal_plans(f: Formula, 
-                           h: &mut HashMap<Formula, HashMap<TS, Expr>>) {
+pub fn generate_temporal_evaluation_plans(f: Formula, 
+                           h: &mut HashMap<TS, Expr>) {
     match f.clone() {
         Temporal(r, interval) => {
             let lhs = if interval.start == TS::new(0) {
@@ -184,9 +125,7 @@ pub fn calc_temporal_plans(f: Formula,
             let mut int = interval.clone();
             let mut diff = TS::new(0);
 
-            let entry = h.entry(f.clone()).or_insert_with(HashMap::new);
-
-            entry.insert(TS::flag(1), lhs.clone());
+            h.insert(TS::flag(1), lhs.clone());
             loop {
                 let rhs = d(*r.clone(), &|t| {
                         build_assignment(TP::PREV,
@@ -205,11 +144,11 @@ pub fn calc_temporal_plans(f: Formula,
                     // time difference is bigger than any of the registered
                     // diffs, but there are still events in the past in the
                     // infinity that would match.
-                    entry.insert(TS::infinity(), expr);
+                    h.insert(TS::infinity(), expr);
                     break;
                 }
                 
-                entry.insert(diff, expr.clone());
+                h.insert(diff, expr.clone());
  
                 // Break the loop when we have reached the bottom of the
                 // iteration, which is when the time interval is [0, 0]
@@ -222,7 +161,7 @@ pub fn calc_temporal_plans(f: Formula,
             }
         },
         _ => {
-            println!("Expected a temporal formula but got: {:?}", f);
+            h.insert(TS::infinity(), generate_boolean_evaluation_plan(f));
         }
     }
 }
@@ -341,14 +280,8 @@ mod tests {
     use super::*;
     use timeunit::TS;
 
-    fn init_test(f: Formula) -> EvaluationPlanHolder {
-        let mut formulas = vec![f];
-
-        EvaluationPlanHolder::init(formulas)
-    }
-
-    fn test_bool_formula(f: Formula, expected: Expr, plan_holder: EvaluationPlanHolder) {
-        let actual = plan_holder.get_boolean_eval_plan(&f);
+    fn test_bool_formula(f: Formula, expected: Expr) {
+        let actual = generate_boolean_evaluation_plan(f);
 
         assert_eq!(expected, actual);
     }
@@ -356,11 +289,10 @@ mod tests {
     #[test]
     fn fact_plan() {
         let f = TEST_FORMULA!();
-        let plan_holder = init_test(f.clone());
 
         let expected = build_assignment(TP::CURR, f.clone());
 
-        test_bool_formula(f, expected, plan_holder);
+        test_bool_formula(f, expected);
     }
 
     #[test]
@@ -369,24 +301,22 @@ mod tests {
         let rhs = TEST_FORMULA!(x => 2);
 
         let f = build_conj(lhs.clone(), rhs.clone()); 
-        let plan_holder = init_test(f.clone());
 
         let expected = build_join(build_assignment(TP::CURR, lhs),
                                   build_assignment(TP::CURR, rhs));
 
-        test_bool_formula(f, expected, plan_holder)
+        test_bool_formula(f, expected)
     }
 
     #[test]
     fn exists_plan() {
         let subf = TEST_FORMULA!();
         let f = build_exists("x".into(), subf.clone());
-        let plan_holder = init_test(f.clone());
 
         let expected = build_neg_projection("x".into(), 
                                 build_assignment(TP::CURR, subf));
 
-        test_bool_formula(f, expected, plan_holder)
+        test_bool_formula(f, expected)
     }
 
     #[test]
@@ -395,12 +325,11 @@ mod tests {
         let rhs = TEST_FORMULA!(x => 2);
 
         let f = build_conj(lhs.clone(), build_not(rhs.clone()));
-        let plan_holder = init_test(f.clone());
 
         let expected = build_antijoin(build_assignment(TP::CURR, lhs), 
                                       build_assignment(TP::CURR, rhs));
 
-        test_bool_formula(f, expected, plan_holder);
+        test_bool_formula(f, expected);
     }
 
     #[test]
@@ -409,18 +338,16 @@ mod tests {
         let rhs = build_temporal(build_stub(), START_TIME!(), END_TIME!());
 
         let f = build_conj(lhs.clone(), rhs.clone());
-        let plan_holder = init_test(f.clone());
 
         let expected = build_join(build_assignment(TP::CURR, lhs),
                                   build_assignment(TP::CURR, rhs));
 
-        test_bool_formula(f, expected, plan_holder);
+        test_bool_formula(f, expected);
     }
 
     #[test]
     fn temporal_stub_prev() {
         let f = build_temporal(build_stub(), TS::new(2), TS::new(3));
-        let plan_holder = init_test(f.clone());
 
         let mut expected = HashMap::new();
         expected.insert(TS::flag(1), EMPTY);
@@ -429,7 +356,8 @@ mod tests {
         expected.insert(TS::new(2), build_assignment(PREV, build_true()));
         expected.insert(TS::new(3), build_assignment(PREV, build_true()));
 
-        let actual = plan_holder.get_plans_for_temporal_formula(&f);
+        let mut actual = HashMap::new();
+        generate_temporal_evaluation_plans(f, &mut actual);
 
         assert_eq!(expected, actual);
     }
@@ -438,11 +366,12 @@ mod tests {
     #[test]
     fn temporal_eval_plan_starting_at_zero() {
         let f = build_temporal(build_eval(TEST_FORMULA!()), TS::new(0), TS::new(2));
-        let plan_holder = init_test(f.clone());
+        let mut expected = HashMap::new();
+        expected.insert(TS::infinity(), build_assignment(TP::CURR,
+                                                         TEST_FORMULA!()));
 
-        let mut expected = vec![(TS::infinity(), build_assignment(TP::CURR, TEST_FORMULA!()))];
-
-        let actual = plan_holder.get_all_plans_for_formula(&f); 
+        let mut actual = HashMap::new();
+        generate_temporal_evaluation_plans(f, &mut actual);
 
         assert_eq!(expected, actual);
     }
@@ -450,15 +379,14 @@ mod tests {
     #[test]
     fn temporal_eval_plan_starting_at_one() {
         let f = build_temporal(build_eval(TEST_FORMULA!()), TS::new(1), TS::new(2));
-        let plan_holder = init_test(f.clone());
-
         let mut expected = HashMap::new();
         expected.insert(TS::new(0), EMPTY);
         expected.insert(TS::new(1), EMPTY);
         expected.insert(TS::new(2), EMPTY);
         expected.insert(TS::flag(1), EMPTY);
 
-        let actual = plan_holder.get_plans_for_temporal_formula(&f);
+        let mut actual = HashMap::new();
+        generate_temporal_evaluation_plans(f, &mut actual);
 
         assert_eq!(expected, actual);
     }
@@ -474,7 +402,6 @@ mod tests {
                                                   build_eval(build_true())))),
             TS::new(0),
             TS::infinity());
-        let plan_holder = init_test(f.clone());
 
         let tmp = build_temporal(build_concat(build_eval(fact.clone()),
                                               build_multi(build_stub())), 
@@ -489,7 +416,8 @@ mod tests {
         expected.insert(TS::flag(1), build_assignment(CURR, fact));
         expected.insert(TS::infinity(), expected_expr.clone());
 
-        let actual = plan_holder.get_plans_for_temporal_formula(&f);
+        let mut actual = HashMap::new();
+        generate_temporal_evaluation_plans(f, &mut actual);
 
         println!("Expected: {:?}", expected);
         println!("Actual:   {:?}", actual);
@@ -502,7 +430,6 @@ mod tests {
                                             build_stub()),
                                TS::new(1),
                                TS::new(2));
-        let plan_holder = init_test(f.clone());
 
         let mut expected = HashMap::new();
         expected.insert(TS::new(0),
@@ -514,7 +441,8 @@ mod tests {
         expected.insert(TS::new(2), build_assignment(PREV, TEST_FORMULA!()));
         expected.insert(TS::flag(1), EMPTY);
 
-        let actual = plan_holder.get_plans_for_temporal_formula(&f);
+        let mut actual = HashMap::new();
+        generate_temporal_evaluation_plans(f, &mut actual);
 
         assert_eq!(expected, actual);
     }
@@ -525,13 +453,13 @@ mod tests {
                                             build_stub()),
                                TS::new(0),
                                TS::infinity());
-        let plan_holder = init_test(f.clone());
 
         let mut expected = HashMap::new();
         expected.insert(TS::flag(1), EMPTY);
         expected.insert(TS::infinity(), build_assignment(PREV, TEST_FORMULA!()));
 
-        let actual = plan_holder.get_plans_for_temporal_formula(&f);
+        let mut actual = HashMap::new();
+        generate_temporal_evaluation_plans(f, &mut actual);
 
         assert_eq!(expected, actual);
     }
@@ -542,27 +470,25 @@ mod tests {
                                             build_stub()),
                                TS::new(2),
                                TS::infinity());
-        let plan_holder = init_test(f.clone());
 
-        let mut expected = Vec::new();
-        expected.push((TS::flag(1), EMPTY));
-        expected.push((TS::new(0), build_assignment(PREV,
+        let mut expected = HashMap::new();
+        expected.insert(TS::flag(1), EMPTY);
+        expected.insert(TS::new(0), build_assignment(PREV,
                        build_temporal(build_eval(TEST_FORMULA!()),
                                       TS::new(2),
-                                      TS::infinity()))));
-        expected.push((TS::new(1), build_assignment(PREV,
+                                      TS::infinity())));
+        expected.insert(TS::new(1), build_assignment(PREV,
                        build_temporal(build_eval(TEST_FORMULA!()),
                                       TS::new(1),
-                                      TS::infinity()))));
-        expected.push((TS::infinity(), build_assignment(PREV,
+                                      TS::infinity())));
+        expected.insert(TS::infinity(), build_assignment(PREV,
                        build_temporal(build_eval(TEST_FORMULA!()),
                                       TS::new(0),
-                                      TS::infinity()))));
+                                      TS::infinity())));
 
-        let mut actual = plan_holder.get_all_plans_for_formula(&f);
+        let mut actual = HashMap::new();
+        generate_temporal_evaluation_plans(f, &mut actual);
 
-        expected.sort();
-        actual.sort();
         assert_eq!(expected, actual);
     }
 }

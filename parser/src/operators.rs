@@ -7,6 +7,7 @@ use timely::dataflow::channels::pact::ParallelizationContract;
 use timely::dataflow::channels::pushers::Tee;
 use timely::dataflow::operators::generic::OutputHandle;
 use timely::dataflow::operators::Capability;
+use timely::dataflow::operators::{Map, Filter as timely};
 use timely::dataflow::operators::generic::builder_rc::OperatorBuilder;
 use timeunit::TS;
 use timely::dataflow::operators::generic::Notificator;
@@ -21,258 +22,178 @@ use constants::calculate_hash;
 // Need to use Vec<Arg> instead of D, because I need to be able to access the
 // individual data elements and perform .get operations on the vector. I need
 // to know that it is a vector in order to use its functions.
-pub trait Join<G: Scope<Timestamp=Product<RootTimestamp, usize>>> {
-    fn inner_join(&self, 
-                  stream2: &Stream<G, Vec<Arg>>, 
-                  names1: &Vec<String>, 
-                  names2: &Vec<String>) -> (Vec<String>, Stream<G, Vec<Arg>>);
-    
-    fn union_join(&self, 
-                  stream2: &Stream<G, Vec<Arg>>, 
-                  names1: &Vec<String>, 
-                  names2: &Vec<String>) -> (Vec<String>, Stream<G, Vec<Arg>>);
-    
+pub trait Operators<G: Scope<Timestamp=Product<RootTimestamp, usize>>> {
+    fn join(&self, 
+            rhs_stream: &Stream<G, Vec<Arg>>, 
+            lhs_attrs: &Vec<String>, 
+            rhs_attrs: &Vec<String>) -> (Vec<String>, Stream<G, Vec<Arg>>);
+
+    fn union(&self, 
+             rhs_stream: &Stream<G, Vec<Arg>>, 
+             lhs_attrs: &Vec<String>, 
+             rhs_attrs: &Vec<String>) -> (Vec<String>, Stream<G, Vec<Arg>>);
+
     fn anti_join(&self, 
-                  stream2: &Stream<G, Vec<Arg>>, 
-                  names1: &Vec<String>, 
-                  names2: &Vec<String>) -> (Vec<String>, Stream<G, Vec<Arg>>);
-    
+                  rhs_stream: &Stream<G, Vec<Arg>>, 
+                  lhs_attrs: &Vec<String>, 
+                  rhs_attrs: &Vec<String>) -> (Vec<String>, Stream<G, Vec<Arg>>);
+ 
     fn projection(&self,
-                  names: &Vec<String>,
-                  wanted_names: &Vec<String>)
+                  attrs: &Vec<String>,
+                  wanted_attrs: &Vec<String>)
                       -> (Vec<String>, Stream<G, Vec<Arg>>);
+
+    fn filter(&self,
+              attrs: Vec<String>,
+              var: String,
+              val: Arg) -> (Vec<String>, Stream<G, Vec<Arg>>);
+    
+    fn neg_filter(&self,
+              attrs: Vec<String>,
+              var: String,
+              val: Arg) -> (Vec<String>, Stream<G, Vec<Arg>>);
 }
 
-impl<G: Scope<Timestamp=Product<RootTimestamp, usize>>> Join<G> for Stream<G, Vec<Arg>> {    
-    fn inner_join(&self, 
-                  stream2: &Stream<G, Vec<Arg>>, 
-                  names1: &Vec<String>, 
-                  names2: &Vec<String>) -> (Vec<String>, Stream<G, Vec<Arg>>) {
-        let ns1 = names1.clone();
-        let ns2 = names2.clone();
-        let (new_var_order, key_indices1, key_indices2) 
-            = find_common_bound_variables(ns1, ns2);
+impl<G: Scope<Timestamp=Product<RootTimestamp, usize>>> Operators<G> for Stream<G, Vec<Arg>> {    
+    fn join(&self,
+            rhs_stream: &Stream<G, Vec<Arg>>,
+            lhs_attrs: &Vec<String>,
+            rhs_attrs: &Vec<String>) -> (Vec<String>, Stream<G, Vec<Arg>>) {
+
+        let (new_attrs, lhs_key_indices, rhs_key_indices) 
+            = find_common_bound_variables(lhs_attrs.clone(), rhs_attrs.clone());
     
-        let mut d1s: HashMap<usize, HashMap<Vec<Arg>, Vec<Vec<Arg>>>>
-            = HashMap::new();
-        let mut d2s: HashMap<usize, HashMap<Vec<Arg>, Vec<Vec<Arg>>>>
-            = HashMap::new();
+        let mut lhs_stash = HashMap::new();
+        let mut rhs_stash = HashMap::new();
 
-        let k_i1 = key_indices1.clone();
-        let k_i2 = key_indices2.clone();
-        let exchange1 = Exchange::new(move |event: &Vec<Arg>| {
-            let k1 = split_keys(event.clone(), &k_i1).0;
-            calculate_hash(&k1)
-        });
-        
-        let exchange2 = Exchange::new(move |event: &Vec<Arg>| {
-            let k2 = split_keys(event.clone(), &k_i2).0;
-            calculate_hash(&k2)
-        });
+        let lhs_pact = key_exchange!(lhs_key_indices);
+        let rhs_pact = key_exchange!(rhs_key_indices);
 
-        let output_stream 
-            = self.binary_notify(&stream2, exchange1, exchange2, "Inner Join", None, 
-                                 move |input1, input2, output, notificator| {
+        let output_stream = self.binary_notify(&rhs_stream, lhs_pact, rhs_pact,
+                    "Join", None, move |lhs_input, rhs_input, output, notificator| {
 
-            input1.for_each(|time, data| {
-                let tp = time.time().inner.clone();
-                
-                let rhs_timed_data = d2s.get(&tp).unwrap_or(&HashMap::new()).clone();
-
+            lhs_input.for_each(|time, data| {
                 data.drain(..).for_each(|tuple| {
-                    let (key, non_keys) = split_keys(tuple.clone(), &key_indices1);
-                    if let Some(rhs_non_keys) = rhs_timed_data.get(&key) {
-                        rhs_non_keys.into_iter().for_each(|rhs_non_key| {
-                            let to_give = join_matching_tuples(&key,
-                                                               &non_keys,
-                                                               &rhs_non_key);
-                            output.session(&time).give(to_give)
-                        });
-                    }
+                    let (key, non_key) = split_keys(tuple, &lhs_key_indices);
+                    save_keyed_tuple(&key, &non_key, *time, &mut lhs_stash);
 
-                    d1s.entry(tp).or_insert_with(HashMap::new)
-                       .entry(key.clone()).or_insert_with(Vec::new)
-                       .push(non_keys.clone());
+                    let joined_tuples = join_with_rhs(key, non_key, *time, &rhs_stash);
+                    joined_tuples.into_iter().for_each(|t| output.session(&time).give(t));
                 });
-                
+                   
                 notificator.notify_at(time.delayed(&time.time()));
             });
             
-            input2.for_each(|time, data| {
-                let tp = time.time().inner.clone();
-                
-                let lhs_timed_data = d1s.get(&tp).unwrap_or(&HashMap::new()).clone();
-
+            rhs_input.for_each(|time, data| {
                 data.drain(..).for_each(|tuple| {
-                    let (key, non_keys) = split_keys(tuple.clone(), &key_indices2);
-                    
-                    if let Some(lhs_non_keys) = lhs_timed_data.get(&key) {
-                        lhs_non_keys.into_iter().for_each(|lhs_non_key| {
-                            let to_give = join_matching_tuples(&key,
-                                                               &lhs_non_key,
-                                                               &non_keys);
-                            output.session(&time).give(to_give)
-                        });
-                    }
+                    let (key, non_key) = split_keys(tuple, &rhs_key_indices);
+                    save_keyed_tuple(&key, &non_key, *time, &mut rhs_stash);
 
-                    d2s.entry(tp).or_insert_with(HashMap::new)
-                       .entry(key.clone()).or_insert_with(Vec::new)
-                       .push(non_keys.clone());
+                    let joined_tuples = join_with_lhs(key, non_key, *time, &lhs_stash);
+                    joined_tuples.into_iter().for_each(|t| output.session(&time).give(t));
                 });
-            
+                   
                 notificator.notify_at(time.delayed(&time.time()));
             });
 
             while let Some(cap) = notificator.next() {
-                let tp = cap.0.time().inner.clone();
-
-                // Clear the data for this epoch and output the join result.
-                d1s.remove(&tp).unwrap_or(HashMap::new());
-                d2s.remove(&tp).unwrap_or(HashMap::new());
+                let timepoint = tp(*cap.0);
+                
+                lhs_stash.remove(&timepoint);
+                rhs_stash.remove(&timepoint);
             }
         });
 
-        (new_var_order, output_stream)
+        (new_attrs, output_stream)
     }
 
-    fn union_join(&self, 
-                  stream2: &Stream<G, Vec<Arg>>, 
-                  names1: &Vec<String>, 
-                  names2: &Vec<String>) -> (Vec<String>, Stream<G, Vec<Arg>>) {
-        let (new_var_order, key_indices1, key_indices2) 
-            = find_common_bound_variables(names1.clone(), names2.clone());
+    fn union(&self, 
+             rhs_stream: &Stream<G, Vec<Arg>>, 
+             lhs_attrs: &Vec<String>, 
+             rhs_attrs: &Vec<String>) -> (Vec<String>, Stream<G, Vec<Arg>>) {
+
+        let (new_attr_order, lhs_key_indices, rhs_key_indices) 
+            = find_common_bound_variables(lhs_attrs.clone(), rhs_attrs.clone());
         
+        let mut acc_data = HashMap::new();
 
-        let mut acc_data: HashMap<usize, HashSet<Vec<Arg>>>
-            = HashMap::new();
+        let lhs_pact = key_exchange!(lhs_key_indices);
+        let rhs_pact = key_exchange!(rhs_key_indices);
 
-        let k_i1 = key_indices1.clone();
-        let k_i2 = key_indices2.clone();
-        
-        let exchange1 = Exchange::new(move |event: &Vec<Arg>| {
-            let k1 = split_keys(event.clone(), &k_i1).0;
-            calculate_hash(&k1)
-        });
-        
-        let exchange2 = Exchange::new(move |event: &Vec<Arg>| {
-            let k2 = split_keys(event.clone(), &k_i2).0;
-            calculate_hash(&k2)
-        });
+        let output_stream = self.binary_notify(&rhs_stream, lhs_pact, rhs_pact,
+                    "Union", None, move |lhs_input, rhs_input, output, notificator| {
 
-        let output_stream = self.binary_notify(&stream2, exchange1, exchange2,
-                    "Union", None, move |input1, input2, output, notificator| {
+            vec![(lhs_input, &lhs_key_indices), (rhs_input, &rhs_key_indices)]
+                .into_iter().for_each(|(input, key_indices)| {
 
-            input1.for_each(|time, data| {
-                let tp = time.time().inner.clone();
-                
-                data.drain(..).for_each(|tuple| {
-                    let ordered_tuple = split_keys(tuple, &key_indices1).0;
-                    let entry = acc_data.entry(tp).or_insert_with(HashSet::new);
-                    
-                    // Output the data only if it has not been seen before.
-                    if !entry.contains(&ordered_tuple) {
-                        output.session(&time).give(ordered_tuple.clone());
-                        entry.insert(ordered_tuple);
-                    }
+                input.for_each(|time, data| {
+                    data.drain(..).for_each(|tuple| {
+                        let ordered_tuple = reorder_attributes(tuple, key_indices);
+                        let entry = acc_data.entry(tp(*time)).or_insert_with(HashSet::new);
+                        
+                        // Output data only if it is new.
+                        if !entry.contains(&ordered_tuple) {
+                            output.session(&time).give(ordered_tuple.clone());
+                            entry.insert(ordered_tuple);
+                        }
+                    });
+
+                    notificator.notify_at(time.delayed(&time.time()));
                 });
-
-                notificator.notify_at(time.delayed(&time.time()));
-            });
-
-            input2.for_each(|time, data| {
-                let tp = time.time().inner.clone();
-                data.drain(..).for_each(|tuple| {
-                    let ordered_tuple = split_keys(tuple, &key_indices2).0;
-                    
-                    let entry = acc_data.entry(tp).or_insert_with(HashSet::new);
-                    
-                    // Output the data only if it has not been seen before.
-                    if !entry.contains(&ordered_tuple) {
-                        output.session(&time).give(ordered_tuple.clone());
-                        entry.insert(ordered_tuple);
-                    }
-                });
-
-                notificator.notify_at(time.delayed(&time.time()));
             });
 
             while let Some(cap) = notificator.next() {
-                let current_tp = cap.0.time().inner.clone();
-
-                // Clear the data from this epoch.
-                acc_data.remove(&current_tp);
+                let timepoint = tp(*cap.0);
+                acc_data.remove(&timepoint);
             }
         });
 
-        (new_var_order.clone(), output_stream)
+        (new_attr_order.clone(), output_stream)
     }
 
 
     fn anti_join(&self, 
-                  stream2: &Stream<G, Vec<Arg>>, 
-                  names1: &Vec<String>, 
-                  names2: &Vec<String>) -> (Vec<String>, Stream<G, Vec<Arg>>) {
-        let (new_var_order, key_indices1, key_indices2) 
-            = find_common_bound_variables(names1.clone(), names2.clone());
+                  rhs_stream: &Stream<G, Vec<Arg>>, 
+                  lhs_attrs: &Vec<String>, 
+                  rhs_attrs: &Vec<String>) -> (Vec<String>, Stream<G, Vec<Arg>>) {
 
-        let k_i1 = key_indices1.clone();
-        let k_i2 = key_indices2.clone();
+        let (new_var_order, lhs_key_indices, rhs_key_indices) 
+            = find_common_bound_variables(lhs_attrs.clone(), rhs_attrs.clone());
+
+        let lhs_pact = key_exchange!(lhs_key_indices);
+        let rhs_pact = key_exchange!(rhs_key_indices);
         
-        let exchange1 = Exchange::new(move |event: &Vec<Arg>| {
-            let k1 = split_keys(event.clone(), &k_i1).0;
-            calculate_hash(&k1)
-        });
-        
-        let exchange2 = Exchange::new(move |event: &Vec<Arg>| {
-            let k2 = split_keys(event.clone(), &k_i2).0;
-            calculate_hash(&k2)
-        });
+        let mut lhs_stash = HashMap::new();
+        let mut rhs_stash = HashMap::new();
 
-        let mut d1s = HashMap::new();
-        let mut d2s = HashMap::new();
+        let output_stream = self.binary_notify(&rhs_stream, lhs_pact, rhs_pact,
+                    "Anti Join", None, move |lhs_input, rhs_input, output, notificator| {
 
-        let output_stream = self.binary_notify(&stream2, exchange1, exchange2,
-                    "Anti Join", None, move |input1, input2, output, notificator| {
-
-            input1.for_each(|time, data| {
-                let tp = time.time().inner.clone();
-                
+            lhs_input.for_each(|time, data| {
                 data.drain(..).for_each(|tuple| {
-                    let ordered_tuple = split_keys(tuple, &key_indices1).0;
-                    
-                    if !d2s.entry(tp).or_insert_with(HashSet::new)
-                        .contains(&ordered_tuple) {
-                        d1s.entry(tp).or_insert_with(HashSet::new)
-                                     .insert(ordered_tuple);
-                    }
+                    let ordered_tuple = reorder_attributes(tuple, &lhs_key_indices);
+                    save_tuple(ordered_tuple, *time, &mut lhs_stash);
                 });
 
                 notificator.notify_at(time.delayed(&time.time()));
             });
 
-            input2.for_each(|time, data| {
-                let tp = time.time().inner.clone();
-                
+            rhs_input.for_each(|time, data| {
                 data.drain(..).for_each(|tuple| {
-                    let ordered_tuple = split_keys(tuple, &key_indices2).0;
-                    
-                    d2s.entry(tp).or_insert_with(HashSet::new)
-                             .insert(ordered_tuple);
+                    let ordered_tuple = reorder_attributes(tuple, &rhs_key_indices);
+                    save_tuple(ordered_tuple, *time, &mut rhs_stash);
                 });
 
                 notificator.notify_at(time.delayed(&time.time()));
             });
 
             while let Some(cap) = notificator.next() {
-                let current_tp = cap.0.time().inner.clone();
+                let timepoint = tp(*cap.0);
                
-                let lhs = d1s.remove(&current_tp).unwrap_or(HashSet::new());
-                let rhs = d2s.remove(&current_tp).unwrap_or(HashSet::new());
+                let lhs = lhs_stash.remove(&timepoint).unwrap_or(HashSet::new());
+                let rhs = rhs_stash.remove(&timepoint).unwrap_or(HashSet::new());
                 
-                for tuple in lhs.difference(&rhs) {
-                    output.session(&cap.0).give(tuple.clone());
-                }
-                
+                lhs.difference(&rhs).for_each(|t| output.session(&cap.0).give(t.clone()));
             }
         });
 
@@ -280,29 +201,43 @@ impl<G: Scope<Timestamp=Product<RootTimestamp, usize>>> Join<G> for Stream<G, Ve
     }
 
     fn projection(&self,
-                  names: &Vec<String>,
+                  attrs: &Vec<String>,
                   unwanted_vars: &Vec<String>)
                                           -> (Vec<String>, Stream<G, Vec<Arg>>) {
 
-        let (indices, new_names) = get_unwanted_indices(&names, &unwanted_vars);
+        let (indices, new_attrs) = get_wanted_indices(&attrs, &unwanted_vars);
 
-        let exchange = Exchange::new(|x| calculate_hash(&x));
-        let stream = self.unary(exchange, "Projection", |_cap, _info| {
-            move |input, output| {
+        let stream = self.map(move |tuple| get_wanted_values(tuple, &indices));
 
-                while let Some((time, data)) = input.next() {
-                    data.drain(..).for_each(|mut d| {
-                        indices.iter().for_each(|i| {
-                            d.remove(*i);
-                        });
-                        
-                        output.session(&time).give(d);
-                    });
-                }
-            }
+        (new_attrs, stream)
+    }
+    
+    fn filter(&self,
+              attrs: Vec<String>,
+              var: String,
+              val: Arg) -> (Vec<String>, Stream<G, Vec<Arg>>){
+        
+        let indices = get_var_indices(&attrs, var);
+
+        let output = timely::filter(self, move |tuple| {
+            var_equals_val(tuple, &val, &indices)
         });
 
-        (new_names, stream)
+        (attrs, output)
+    }
+    
+    fn neg_filter(&self,
+              attrs: Vec<String>,
+              var: String,
+              val: Arg) -> (Vec<String>, Stream<G, Vec<Arg>>){
+        
+        let indices = get_var_indices(&attrs, var);
+        
+        let output = timely::filter(self, move |tuple| {
+            !var_equals_val(tuple, &val, &indices)
+        });
+
+        (attrs, output)
     }
 }
 
@@ -319,8 +254,7 @@ pub fn temporal_join<G>(streams: Vec<(TS, Stream<G, Vec<Arg>>)>,
     
     let time_pact = Pipeline;
 
-    let output = nary(streams, time_stream, time_pact, pacts,
-                      "Temporal Join", move |_cap| {
+    let output = nary(streams, time_stream, pacts, time_pact, move |_cap| {
             
         // (tp -> (ts_diff->[data]))
         let mut stash: HashMap<usize, HashMap<TS, Vec<Vec<Arg>>>> = HashMap::new();
@@ -420,9 +354,9 @@ pub fn temporal_join<G>(streams: Vec<(TS, Stream<G, Vec<Arg>>)>,
 
 fn nary<B, L, P, G, P2>(others: Vec<(TS, Stream<G, Vec<Arg>>)>,
                     time_stream: Stream<G, usize>,
-                    time_pact: P2,
                     mut pacts: Vec<P>,
-                    name: &str, constructor: B) -> Stream<G, Vec<Arg>>
+                    time_pact: P2,
+                    constructor: B) -> Stream<G, Vec<Arg>>
     where
         G: Scope<Timestamp=Product<RootTimestamp, usize>>,  
         B: FnOnce(Capability<Product<RootTimestamp, usize>>) -> L,
@@ -434,23 +368,19 @@ fn nary<B, L, P, G, P2>(others: Vec<(TS, Stream<G, Vec<Arg>>)>,
         P2: ParallelizationContract<Product<RootTimestamp, usize>, usize> {
 
     let scope = others[0].1.scope();
-    let mut builder = OperatorBuilder::new(name.to_owned(), scope.clone());
+    let mut builder = OperatorBuilder::new("Nary".to_owned(), scope.clone());
 
     let mut ts_diff_input_pair = Vec::new();
-
-    others.into_iter()
-        .for_each(|(ts, stream)| {
+    others.into_iter().for_each(|(ts, stream)| {
             let input = builder.new_input(&stream, pacts.pop().unwrap());
             ts_diff_input_pair.push((ts.clone(), input));
         });
 
     let mut time_input = builder.new_input(&time_stream, time_pact);
-
     let (mut output_wrapper, output_stream) = builder.new_output();
 
-    builder.set_notify(true);
-
     let mut notificator = FrontierNotificator::new();
+    builder.set_notify(true);
     
     builder.build(move |capability| {
         let mut logic = constructor(capability);
@@ -458,24 +388,22 @@ fn nary<B, L, P, G, P2>(others: Vec<(TS, Stream<G, Vec<Arg>>)>,
         let logging = scope.logging();
         move |frontiers| {
             let mut fs = vec![];
-            let mut ts_diff_frontiered_inputs = vec![];
+            let mut ts_diff_front_inputs = vec![];
             
             let first_frontier = frontiers.get(0).unwrap();
-            let mut frontiered_time_input =
-                FrontieredInputHandle::new(&mut time_input, first_frontier);
+            let mut front_time_input = FrontieredInputHandle::new(&mut time_input, first_frontier);
             fs.push(first_frontier);
           
-            frontiers[1..].iter().zip(ts_diff_input_pair.iter_mut()).for_each(
-                |(f, (ts_diff, input))| {
+            frontiers[1..].iter().zip(ts_diff_input_pair.iter_mut()).for_each(|(f, (ts_diff, input))| {
                 fs.push(f);
-                ts_diff_frontiered_inputs.push((ts_diff.clone(), FrontieredInputHandle::new(input, f)));
+                ts_diff_front_inputs.push((ts_diff.clone(), FrontieredInputHandle::new(input, f)));
             });
            
-            let mut notificator: Notificator<'_, G::Timestamp> = Notificator::new(&fs[..], &mut notificator, &logging);
+            let mut notificator = Notificator::new(&fs[..], &mut notificator, &logging);
             
             let mut output_handle = output_wrapper.activate();
-            logic(&mut ts_diff_frontiered_inputs,
-                  &mut frontiered_time_input,
+            logic(&mut ts_diff_front_inputs,
+                  &mut front_time_input,
                   &mut output_handle, &mut notificator);
         }
     });
@@ -483,23 +411,32 @@ fn nary<B, L, P, G, P2>(others: Vec<(TS, Stream<G, Vec<Arg>>)>,
     output_stream
 }
 
-fn get_unwanted_indices(all: &Vec<String>, unwanted: &Vec<String>) -> (Vec<usize>, Vec<String>) {
-        let mut indices = vec![];
+fn get_wanted_indices(all: &Vec<String>, unwanted: &Vec<String>) -> (Vec<usize>, Vec<String>) {
+    let mut indices = vec![];
 
-        unwanted.iter().for_each(|x| {
-            match all.iter().position(|y| y == x) {
-                Some(pos) => {
-                    indices.push(pos);
-                },
-                None => ()
-            }
-        });
+    all.iter().enumerate().for_each(|(i, x)| {
+        if !unwanted.contains(x) {
+            indices.push(i);
+        }
+    });
 
-        let mut names = all.clone();
-        names.retain(|x| !unwanted.contains(&x));
+    let mut attrs = all.clone();
+    attrs.retain(|x| !unwanted.contains(&x));
 
-        (indices, names)
-    }
+    (indices, attrs)
+}
+
+fn get_wanted_values(tuple: Vec<Arg>, indices: &Vec<usize>) -> Vec<Arg> {
+    let mut wanted_values = Vec::new();
+
+    indices.iter().for_each(|&i| {
+        if let Some(value) = tuple.get(i) {
+            wanted_values.push(value.clone());
+        }
+    });
+
+    wanted_values
+}
 
 fn join_matching_tuples<D: Eq+Clone>(keys: &Vec<D>,
                         non_keys1: &Vec<D>,
@@ -532,8 +469,8 @@ pub fn split_keys<T: Clone>(vec: Vec<T>, key_indices: &Vec<usize>) -> (Vec<T>, V
 // are unique.
 pub fn find_common_bound_variables(fst: Vec<String>, snd: Vec<String>) -> (Vec<String>, Vec<usize>, Vec<usize>) {
     let mut new_var_name_order = Vec::new();
-    let mut key_indices1 = Vec::new();
-    let mut key_indices2 = Vec::new();
+    let mut lhs_key_indices = Vec::new();
+    let mut rhs_key_indices = Vec::new();
     
     fst.clone().into_iter()
         .enumerate()
@@ -545,26 +482,122 @@ pub fn find_common_bound_variables(fst: Vec<String>, snd: Vec<String>) -> (Vec<S
                        // First columns will be the common ones
                        new_var_name_order.push(var_name2);
 
-                       key_indices1.push(i);
-                       key_indices2.push(j);
+                       lhs_key_indices.push(i);
+                       rhs_key_indices.push(j);
                    }
                 
                 })
     });
 
     // After the common columns will be the non key columns from the first stream
-    transfer_non_key_names_to(&mut new_var_name_order, fst, &key_indices1);
+    transfer_non_key_attrs_to(&mut new_var_name_order, fst, &lhs_key_indices);
 
     // Finally we add the non key columns from the second stream
-    transfer_non_key_names_to(&mut new_var_name_order, snd, &key_indices2);
+    transfer_non_key_attrs_to(&mut new_var_name_order, snd, &rhs_key_indices);
 
-    (new_var_name_order, key_indices1, key_indices2)
+    (new_var_name_order, lhs_key_indices, rhs_key_indices)
 }
 
-fn transfer_non_key_names_to(names: &mut Vec<String>, vec: Vec<String>, key_indices: &Vec<usize>) {
+fn transfer_non_key_attrs_to(attrs: &mut Vec<String>, vec: Vec<String>, key_indices: &Vec<usize>) {
     let (_keys, mut non_keys) = split_keys(vec, key_indices);
-    names.append(&mut non_keys);
+    attrs.append(&mut non_keys);
 }
+
+fn save_keyed_tuple(key: &Vec<Arg>,
+               non_key: &Vec<Arg>,
+               time: Product<RootTimestamp, usize>,
+               stash: &mut HashMap<usize, HashMap<Vec<Arg>, Vec<Vec<Arg>>>>) {
+    stash.entry(tp(time)).or_insert_with(HashMap::new)
+         .entry(key.clone()).or_insert_with(Vec::new)
+         .push(non_key.clone());
+}
+
+fn save_tuple(tuple: Vec<Arg>,
+              time: Product<RootTimestamp, usize>,
+              stash: &mut HashMap<usize, HashSet<Vec<Arg>>>) {
+    stash.entry(tp(time)).or_insert_with(HashSet::new)
+         .insert(tuple);
+}
+
+fn join_with_rhs(key: Vec<Arg>,
+                 non_key: Vec<Arg>,
+                 time: Product<RootTimestamp, usize>,
+                 rhs_stash: &HashMap<usize, HashMap<Vec<Arg>, Vec<Vec<Arg>>>>)
+    -> Vec<Vec<Arg>> {
+
+    let mut joined_tuples = Vec::new();
+
+    if let Some(rhs_timed_data) = rhs_stash.get(&tp(time)) {
+        if let Some(rhs_non_keys) = rhs_timed_data.get(&key) {
+            
+            rhs_non_keys.into_iter().for_each(|rhs_non_key| {
+                let joined_tuple = join_matching_tuples(&key,
+                                                        &non_key,
+                                                        &rhs_non_key);
+                joined_tuples.push(joined_tuple)
+            });
+        }
+    }
+
+    joined_tuples
+}
+
+fn join_with_lhs(key: Vec<Arg>,
+                 non_key: Vec<Arg>,
+                 time: Product<RootTimestamp, usize>,
+                 lhs_stash: &HashMap<usize, HashMap<Vec<Arg>, Vec<Vec<Arg>>>>)
+    -> Vec<Vec<Arg>> {
+
+    let mut joined_tuples = Vec::new();
+
+    if let Some(lhs_timed_data) = lhs_stash.get(&tp(time)) {
+        if let Some(lhs_non_keys) = lhs_timed_data.get(&key) {
+            
+            lhs_non_keys.into_iter().for_each(|lhs_non_key| {
+                let joined_tuple = join_matching_tuples(&key,
+                                                        &non_key,
+                                                        &lhs_non_key);
+                joined_tuples.push(joined_tuple)
+            });
+        }
+    }
+
+    joined_tuples
+}
+
+fn tp(time: Product<RootTimestamp, usize>) -> usize {
+    time.inner.clone()
+}
+
+fn reorder_attributes(tuple: Vec<Arg>, indices: &Vec<usize>) -> Vec<Arg> {
+    split_keys(tuple, indices).0
+}
+
+fn get_var_indices(attrs: &Vec<String>, var: String) -> Vec<usize> {
+    let mut indices = vec![];
+    attrs.iter().enumerate().for_each(|(i, attr)| {
+        if *attr == var {
+            indices.push(i);
+        }
+    });
+
+    indices
+}
+
+fn var_equals_val(tuple: &Vec<Arg>, val: &Arg, indices: &Vec<usize>) -> bool {
+    let mut all_equal = true;
+
+    indices.iter().for_each(|i| {
+        if let Some(value) = tuple.get(*i) {
+            if value != val {
+                all_equal = false;
+            }
+        }
+    });
+
+    all_equal
+}
+
 
 #[cfg(test)]
 mod test {
@@ -572,7 +605,7 @@ mod test {
     use std;
     use timely::dataflow::operators::Probe;
     use timely::dataflow::operators::Input;
-    use operators::get_unwanted_indices;
+    use operators::get_wanted_indices;
     use operators::find_common_bound_variables;
     use std::collections::HashMap;
     use timely::dataflow::operators::Capture;
@@ -610,31 +643,31 @@ mod test {
     }
 
     #[test]
-    fn inner_join_test() {
-        let data1 = vec![vec![vec![0], vec![1], vec![2]],
+    fn join_test() {
+        let data_lhs = vec![vec![vec![0], vec![1], vec![2]],
                          vec![vec![3], vec![4], vec![5]],
                          vec![vec![6], vec![7], vec![8]]];
-        let data2 = vec![vec![vec![0, 10], vec![4, 10], vec![2, 10]],
+        let data_rhs = vec![vec![vec![0, 10], vec![4, 10], vec![2, 10]],
                          vec![vec![1, 11], vec![7, 11], vec![5, 11]],
                          vec![vec![0, 12], vec![7, 12], vec![4, 12]]];
         
         let times = vec![(1, 1), (2, 2), (3, 3)];
         
-        let names1 = vec!["x".into()];
-        let names2 = vec!["x".into(), "y".into()];
+        let lhs_attrs = vec!["x".into()];
+        let rhs_attrs = vec!["x".into(), "y".into()];
         
         let expected = vec![(0, vec![vec![0, 10], vec![2, 10]]),
                         (1, vec![vec![5, 11]]),
                         (2, vec![vec![7, 12]])];
-        test_inner_join(0, data1.clone(), data2.clone(), names1.clone(),
-                        names2.clone(), times.clone(), expected.clone());
+        test_join(0, data_lhs.clone(), data_rhs.clone(), lhs_attrs.clone(),
+                        rhs_attrs.clone(), times.clone(), expected.clone());
     }
 
-    fn test_inner_join(join_var: i32,
-                       data1: Vec<Vec<Vec<i32>>>,
-                       data2: Vec<Vec<Vec<i32>>>,
-                       names1: Vec<String>,
-                       names2: Vec<String>,
+    fn test_join(join_var: i32,
+                       data_lhs: Vec<Vec<Vec<i32>>>,
+                       data_rhs: Vec<Vec<Vec<i32>>>,
+                       lhs_attrs: Vec<String>,
+                       rhs_attrs: Vec<String>,
                        times: Vec<(usize, usize)>,
                        mut expected: Vec<(usize, Vec<Vec<i32>>)>) {
 
@@ -644,52 +677,52 @@ mod test {
         timely::execute(timely::Configuration::Process(NUM_WORKERS), move |worker| {
             let send = send.lock().unwrap().clone();
 
-            let (mut input1, mut input2, probe) = 
+            let (mut lhs_input, mut rhs_input, probe) = 
                 worker.dataflow::<usize,_,_>(|scope| {
-                let (input1, stream1) = scope.new_input::<Vec<Arg>>();
-                let (input2, stream2) = scope.new_input::<Vec<Arg>>();
+                let (lhs_input, lhs_stream) = scope.new_input::<Vec<Arg>>();
+                let (rhs_input, rhs_stream) = scope.new_input::<Vec<Arg>>();
     
                 let (attr, output) = match join_var {
                     0 => {
-                        stream1.inner_join(&stream2, &names1, &names2)
+                        lhs_stream.join(&rhs_stream, &lhs_attrs, &rhs_attrs)
                     },
                     1 => {
-                        stream1.union_join(&stream2, &names1, &names2)
+                        lhs_stream.union(&rhs_stream, &lhs_attrs, &rhs_attrs)
                     },
                     2 => {
-                        stream1.anti_join(&stream2, &names1, &names2)
+                        lhs_stream.anti_join(&rhs_stream, &lhs_attrs, &rhs_attrs)
                     },
                     _ => panic!()
                 };
 
                 let probe = output.probe();
                 output.capture_into(send);
-                (input1, input2, probe)
+                (lhs_input, rhs_input, probe)
             });
 
-            for round in 0usize..data1.len() {
+            for round in 0usize..data_lhs.len() {
                 if worker.index() == 0 {
-                    data1.get(round).unwrap().iter().for_each(|data| {
+                    data_lhs.get(round).unwrap().iter().for_each(|data| {
                         let event = data.iter().cloned().map(|arg| {
                             Arg::Int(arg)
                         }).collect();
-                        input1.send(event);
+                        lhs_input.send(event);
                     });
                     
-                    data2.get(round).unwrap().iter().for_each(|data| {
+                    data_rhs.get(round).unwrap().iter().for_each(|data| {
                         let event = data.iter().cloned().map(|arg| {
                             Arg::Int(arg)
                         }).collect();
 
-                        input2.send(event);
+                        rhs_input.send(event);
                     });
                 }
     
                 let new_time = times[round].0;
-                input1.advance_to(new_time);
-                input2.advance_to(new_time);
+                lhs_input.advance_to(new_time);
+                rhs_input.advance_to(new_time);
 
-                worker.step_while(|| probe.less_than(input1.time()));
+                worker.step_while(|| probe.less_than(lhs_input.time()));
             }
         }).unwrap();
 
@@ -739,22 +772,22 @@ mod test {
     }
 
     #[test]
-    fn union_join_test() {
-        let data1 = vec![vec![vec![0, 20], vec![1, 20], vec![2, 20]],
+    fn union_test() {
+        let data_lhs = vec![vec![vec![0, 20], vec![1, 20], vec![2, 20]],
                          vec![vec![3, 20], vec![4, 20], vec![5, 20]],
                          vec![vec![6, 20], vec![7, 20], vec![8, 20]]];
-        let data2 = vec![vec![vec![10, 0], vec![10, 4], vec![10, 2]],
+        let data_rhs = vec![vec![vec![10, 0], vec![10, 4], vec![10, 2]],
                          vec![vec![11, 1], vec![11, 7], vec![11, 5]],
                          vec![vec![12, 0], vec![12, 7], vec![12, 4]]];
         
         let times = vec![(1, 1), (2, 2), (3, 3)];
         
-        let names1 = vec!["x".into(), "y".into()];
-        let names2 = vec!["y".into(), "x".into()];
+        let lhs_attrs = vec!["x".into(), "y".into()];
+        let rhs_attrs = vec!["y".into(), "x".into()];
         
         let mut expected = Vec::new();
 
-        data1.clone().into_iter().zip(data2.clone().into_iter()).enumerate().for_each(|(i, (mut d1, mut d2))| {
+        data_lhs.clone().into_iter().zip(data_rhs.clone().into_iter()).enumerate().for_each(|(i, (mut d1, mut d2))| {
             let mut d2_cpy = d2.clone().into_iter().map(|mut d| {
                 d.reverse();
                 d
@@ -763,35 +796,35 @@ mod test {
             expected.push((i, d1));
         });
 
-        test_inner_join(1, data1.clone(), data2.clone(), names1.clone(),
-                        names2.clone(), times.clone(), expected.clone());
+        test_join(1, data_lhs.clone(), data_rhs.clone(), lhs_attrs.clone(),
+                        rhs_attrs.clone(), times.clone(), expected.clone());
     }
     
     #[test]
     fn anti_join_test() {
-        let data1 = vec![vec![vec![0], vec![1], vec![2]],
+        let data_lhs = vec![vec![vec![0], vec![1], vec![2]],
                          vec![vec![3], vec![4], vec![5]],
                          vec![vec![6], vec![7], vec![8]]];
-        let data2 = vec![vec![vec![0], vec![3], vec![6]],
+        let data_rhs = vec![vec![vec![0], vec![3], vec![6]],
                          vec![vec![1], vec![4], vec![7]],
                          vec![vec![2], vec![5], vec![8]]];
         
         let times = vec![(1, 1), (2, 2), (3, 3)];
         
-        let names1 = vec!["x".into(), "y".into()];
-        let names2 = vec!["x".into(), "y".into()];
+        let lhs_attrs = vec!["x".into(), "y".into()];
+        let rhs_attrs = vec!["x".into(), "y".into()];
         
         let mut expected = vec![(0, vec![vec![1], vec![2]]),
                                 (1, vec![vec![3], vec![5]]),
                                 (2, vec![vec![6], vec![7]])];
 
-        test_inner_join(2, data1.clone(), data2.clone(), names1.clone(),
-                        names2.clone(), times.clone(), expected.clone());
+        test_join(2, data_lhs.clone(), data_rhs.clone(), lhs_attrs.clone(),
+                        rhs_attrs.clone(), times.clone(), expected.clone());
     }
     
     fn test_projection(data: Vec<Vec<Vec<i32>>>,
-                       names: Vec<String>,
-                       unwanted_names: Vec<String>,
+                       attrs: Vec<String>,
+                       unwanted_attrs: Vec<String>,
                        times: Vec<(usize, usize)>,
                        mut expected: Vec<(usize, Vec<Vec<i32>>)>) {
         let (send, recv) = ::std::sync::mpsc::channel();
@@ -804,7 +837,7 @@ mod test {
                 worker.dataflow::<usize,_,_>(|scope| {
                 let (input, stream) = scope.new_input::<Vec<Arg>>();
     
-                let (attrs, output) = stream.projection(&names, &unwanted_names);
+                let (attrs, output) = stream.projection(&attrs, &unwanted_attrs);
 
                 let probe = output.probe();
                 output.capture_into(send);
@@ -861,38 +894,38 @@ mod test {
         
         let times = vec![(1, 1), (2, 2), (3, 3)];
         
-        let names = vec!["x".into(), "y".into()];
+        let attrs = vec!["x".into(), "y".into()];
         
-        let mut unwanted_names = vec!["y".into()];
+        let mut unwanted_attrs = vec!["y".into()];
         
         let mut expected = vec![(0, vec![vec![0], vec![1], vec![2]]),
                                 (1, vec![vec![3], vec![4], vec![5]]),
                                 (2, vec![vec![6], vec![7], vec![8]])];
         
-        test_projection(data.clone(), names.clone(), unwanted_names.clone(),
+        test_projection(data.clone(), attrs.clone(), unwanted_attrs.clone(),
                         times.clone(), expected.clone());
         
-        unwanted_names = vec!["x".into()];
+        unwanted_attrs = vec!["x".into()];
 
         expected = vec![(0, vec![vec![100], vec![101], vec![102]]),
                                 (1, vec![vec![113], vec![114], vec![115]]),
                                 (2, vec![vec![126], vec![127], vec![128]])];
 
-        test_projection(data.clone(), names.clone(), unwanted_names.clone(),
+        test_projection(data.clone(), attrs.clone(), unwanted_attrs.clone(),
                         times.clone(), expected.clone());
     }
 
     #[test]
-    fn get_unwanted_indices_test() {
-        let column_names = vec!["a".into(), "b".into(), "c".into()];
-        let unwanted_column_names = vec!["c".into()];
+    fn get_wanted_indices_test() {
+        let column_attrs = vec!["a".into(), "b".into(), "c".into()];
+        let unwanted_column_attrs = vec!["c".into()];
 
-        let(indices, new_names) 
-            = get_unwanted_indices(&column_names, &unwanted_column_names);
+        let(indices, new_attrs) 
+            = get_wanted_indices(&column_attrs, &unwanted_column_attrs);
 
-        let expected_indices = vec![2];
+        let expected_indices = vec![0, 1];
 
-        assert_eq!(vec!["a".to_string(), "b".to_string()], new_names);
+        assert_eq!(vec!["a".to_string(), "b".to_string()], new_attrs);
         assert_eq!(expected_indices, indices);
     }
 
@@ -922,7 +955,7 @@ mod test {
 
                     let (time_input, time_stream) = scope.new_input::<usize>();
 
-                    let stream = nary(streams, time_stream, Pipeline, pacts, "Nary Union", |_cap| {
+                    let stream = nary(streams, time_stream, pacts, Pipeline, |_cap| {
                         let mut stash = HashMap::new();
 
                         move |inputs, time_input, output, notificator| {

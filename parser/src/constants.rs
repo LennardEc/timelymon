@@ -24,6 +24,16 @@ macro_rules! TEST_FORMULA {
     (x => $e:expr) => {build_fact_int("x", vec![$e])}
 }
 
+macro_rules! key_exchange {
+    ($indices:expr) => {{
+        let is = $indices.clone();
+        Exchange::new(move |event: &Vec<Arg>| {
+            let k1 = split_keys(event.clone(), &is).0;
+            calculate_hash(&k1)
+        })
+    }};
+}
+
 pub fn get_diff<T: Eq+Hash+Clone>(fst: Vec<T>, snd: Vec<T>) -> usize {
     let expected: HashSet<T> = HashSet::from_iter(fst.iter().cloned());
     let actual: HashSet<T> = HashSet::from_iter(snd.iter().cloned());
