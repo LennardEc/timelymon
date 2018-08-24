@@ -1,0 +1,13 @@
+fn filter(&self,
+          attrs: Vec<String>,
+          var: String,
+          val: Arg) -> (Vec<String>, Stream<G, Vec<Arg>>){
+
+    let indices = get_var_indices(&attrs, var);
+
+    let output = timely::filter(self, move |tuple| {
+        var_equals_val(tuple, &val, &indices)
+    });
+
+    (attrs, output)
+}

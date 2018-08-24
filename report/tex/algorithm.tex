@@ -1,9 +1,8 @@
-\section{Algorithm}\label{algorithm}
+\chapter{Algorithm}\label{algorithm}
 The algorithm which was used for the implementation was introduced formally in the MFODL
 notes\cite{mfodl}. There are some places where we had to adjust and clarify some
 edge cases, so here we present the algorithm the way it was implemented to
 build the monitor.
-
 
 A \emph{monitor} inputs an MFODL formula $\phi$ and a stream of data (incrementally, event-by-event) and outputs a stream of sets of assignments $v$ that satisfy the formula at the corresponding point. Since monitors are typically used to identify violations, it is custom to negate the formula and drop the topmost existential quantification from the results. For the introductory example, this yields $\textsf{close}(\textit{file}) \land \neg\possiblyP{}{\textsf{open}(\textit{file})?\cdot\TT^*}$. A monitor for this formula should incrementally output the verdict stream prefix $\{\}, \{\},\allowbreak \{\},\{\textit{file}\mapsto\texttt{ok.txt}\}$
 after reading the event stream prefix $(\tau_0 = 0,\,\textsf{open}(\texttt{readme.txt})),\,\allowbreak

@@ -1,0 +1,57 @@
+fn nary<B, L, P, G, P2>(streams: Vec<(TS, Stream<G, Vec<Arg>>)>,
+                    time_stream: Stream<G, usize>,
+                    mut pacts: Vec<P>,
+                    time_pact: P2,
+                    constructor: B) -> Stream<G, Vec<Arg>>
+    where
+        G: Scope<Timestamp=Product<RootTimestamp, usize>>,
+        B: FnOnce(Capability<Product<RootTimestamp, usize>>) -> L,
+        L: FnMut(&mut Vec<(TS, FrontieredInputHandle<G::Timestamp, Vec<Arg>, P::Puller>)>,
+                 &mut FrontieredInputHandle<G::Timestamp, usize, P2::Puller>,
+                 &mut OutputHandle<G::Timestamp, Vec<Arg>, Tee<G::Timestamp, Vec<Arg>>>,
+                 &mut Notificator<G::Timestamp>) + 'static,
+        P: ParallelizationContract<Product<RootTimestamp, usize>, Vec<Arg>>,
+        P2: ParallelizationContract<Product<RootTimestamp, usize>, usize> {
+
+    let scope = streams[0].1.scope();
+    let mut builder = OperatorBuilder::new("Nary", scope.clone());
+
+    let mut ts_diff_input_pair = Vec::new();
+    streams.into_iter().for_each(|(ts, stream)| {
+            let input = builder.new_input(&stream, pacts.pop().unwrap());
+            ts_diff_input_pair.push((ts.clone(), input));
+        });
+
+    let mut time_input = builder.new_input(&time_stream, time_pact);
+    let (mut output_wrapper, output_stream) = builder.new_output();
+
+    let mut notificator = FrontierNotificator::new();
+    builder.set_notify(true);
+
+    builder.build(move |capability| {
+        let mut logic = constructor(capability);
+
+        let logging = scope.logging();
+        move |frontiers| {
+            let mut fs = vec![];
+            let mut ts_diff_front_inputs = vec![];
+
+            let first_frontier = frontiers.get(0).unwrap();
+            let mut front_time_input = FrontieredInputHandle::new(&mut time_input, first_frontier);
+            fs.push(first_frontier);
+
+            frontiers[1..].iter().zip(ts_diff_input_pair.iter_mut()).for_each(|(f, (ts_diff, input))| {
+                fs.push(f);
+                ts_diff_front_inputs.push((ts_diff.clone(), FrontieredInputHandle::new(input, f)));
+            });
+
+            let mut notificator = Notificator::new(&fs[..], &mut notificator, &logging);
+
+            let mut output_handle = output_wrapper.activate();
+            logic(&mut ts_diff_front_inputs,
+                  &mut front_time_input,
+                  &mut output_handle, &mut notificator);
+        }
+    });
+    output_stream
+}

@@ -1,0 +1,63 @@
+pub fn temporal_join<G>(streams: Vec<(TS, Stream<G, Vec<Arg>>)>,
+                        time_stream: Stream<G, usize>) -> Stream {
+    let mut pacts = ... // Fill a vector with Exchange::new(|x| compute_hash(&x)).
+    let time_pact = Pipeline;
+
+    nary(streams, time_stream, pacts, time_pact, move |_cap| {
+        let mut stash    = HashMap::new(); // (tp -> (ts_diff -> [data]))
+        let mut tp_to_ts = HashMap::new(); // (tp -> ts)
+
+        move |inputs, time_input, output, notificator| {
+            // From the time stream we get a timestamp for each epoch and save it
+            // in tp_to_ts. If there is already data in the stash for this epoch,
+            // we output it immediately.
+            time_input.for_each(|time, ts| {
+                let current_tp = time.time().inner.clone();
+                tp_to_ts.insert(current_tp, ts[0]);
+
+                let tp_data = clear_stash_for_tp(current_tp, &mut stash);
+                let ts_diff = compute_ts_diff(current_tp, &tp_to_ts);
+                let ts_diff_data = get_data_for_ts_diff(ts_diff, tp_data);
+                output.session(&time).give_iterator(ts_diff_data.into_iter());
+
+                notificator.notify_at(time.delayed(&time.time()));
+            });
+
+            // For each input we receive the data and process it immediately if we
+            // know the timestamp for that epoch, or save it for later processing.
+            for (ts_diff, input) in inputs {
+                input.for_each(|time, data| {
+                    let tp = time.time().inner;
+                    // As a special case, the first timepoint has a different
+                    // timestamp difference, flagged by FLAG(1).
+                    if *ts_diff == TS::flag(1) && tp == 0 {
+                        output.session(&time).give_content(data);
+                    }
+                    if *ts_diff == TS::flag(1) || tp == 0 {return;}
+    
+                    // If we have not received the timestamp for this epoch yet,
+                    // we save the data in the stash for later processing.
+                    let current_ts = tp_to_ts.get(&tp);
+                    if current_ts == None {
+                        insert_data_in_stash(data, tp, *ts_diff, &mut stash);
+                        return;
+                    }
+    
+                    // Output the relevant data only.
+                    let diff = compute_ts_diff(tp, &tp_to_ts);
+                    if (*ts_diff != diff && *ts_diff != TS::infinity()) {return;}
+                    output.session(&time).give_content(data);
+                });
+            }
+
+            // Clean the tp_to_ts mapping for the previous epoch. The stash should be
+            // empty by this point, so we do not have to clear it here.
+            while let Some(cap) = notificator.next() {
+                let current_tp = cap.0.time().inner.clone();
+                if current_tp > 0 {
+                    tp_to_ts.remove(&previous_tp - 1);
+                }
+            };
+        }
+    })
+}

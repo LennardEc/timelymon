@@ -1,4 +1,4 @@
-\section{Architecture design}
+\chapter{Architecture design}
 
 
 Overall the monitor has two inputs: a policy to evaluate and a data stream
@@ -12,7 +12,7 @@ violation is produced for further investigation.
 Below we describe the overall architecture of how the monitor is built and how
 it works at runtime. In the next section we give the implementation details.
 
-\subsection{Monitor construction}
+\section{Monitor construction}
 
 \begin{figure}[H]
  \centering
@@ -60,7 +60,7 @@ evaluation plan from the evaluation plan generator and construct the combination
 of joins/unions/etc operators that is specified in there. When we are done with
 all subformulas, the dataflow is complete.
 
-\subsection{Monitor runtime}
+\section{Monitor runtime}
 
 \begin{figure}[H]
 \centering

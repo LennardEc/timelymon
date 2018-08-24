@@ -1,0 +1,45 @@
+pub fn init(data_stream: Stream<Child<'a, Root<A>, usize>, String>,
+            time_stream: Stream<Child<'a, Root<A>, usize>, usize>,
+            policy: String)
+    -> (Vec<String>, Stream <Child<'a, Root<A>, usize>, Vec<Arg>>) {
+
+    let f = parse_formula(&policy);
+    let graph = build_dependency_graph(&f);
+
+    let mut monitor = Monitor {
+        stream_map: HashMap::new(),
+        time_stream
+    };
+
+    let mut todo = graph.get_base_formulas();
+    let mut new_todo = Vec::new();
+
+    while todo.len() != 0 {
+        todo.retain(|f| {
+            let dependencies = graph.get_formula_dependencies(&f);
+
+            if !monitor.all_child_streams_exist(&f, &dependencies) {return true;}
+
+            monitor.create_stream(&data_stream, &f);
+
+            let mut dependants = graph.get_formula_dependants(&f);
+            dependants.into_iter().for_each(|dependant| {
+                if !monitor.stream_exists(&dependant) &&
+                   !new_todo.contains(&dependant) {
+                    new_todo.push(dependant);
+                }
+            });
+
+            false
+        });
+
+        new_todo.retain(|f| !todo.contains(&f));
+        todo.append(&mut new_todo);
+    }
+
+    if let Some((attrs, output)) = monitor.stream_map.get(&f) {
+        return (attrs.clone(), output.clone());
+    }
+
+    panic!("Error - output stream missing");
+}

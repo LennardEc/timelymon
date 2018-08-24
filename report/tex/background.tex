@@ -1,5 +1,5 @@
-\section{Background}
-    \subsection{The setting (System Model)}
+\chapter{Background}
+    \section{The setting (System Model)}
     The setting is shown in figure TODO:
 
     We consider a datacenter with hundreds, maybe thousands of machines. Each
@@ -13,7 +13,7 @@
     datacenter. The monitor then analyses the incoming stream of events and if
     any of the policies are violated, it signals an alarm.
 
-    \subsection{Terminology}\label{terminology}
+    \section{Terminology}\label{terminology}
     
     \begin{itemize}
     \item \textbf{Event} \\
@@ -92,14 +92,14 @@ The policy is expressed using the MFODL language. It is a temporal first-order
     \end{itemize}
     \end{itemize}
     
-  \subsection{Timely Dataflow}
-    \subsubsection{Dataflow}
+  \section{Timely Dataflow}
+    \subsection{Dataflow}
     A dataflow is a computational model used to express computations as a
     directed graph. In the dataflow graph the data flows along the edges and
     is transformed at the vertices, which hold the operation that is to be
     applied to the data. This model supports data parallel
     computations on streams of data.
-    \subsubsection{Timely Dataflow}
+    \subsection{Timely Dataflow}
     \emph{Timely dataflow} is a data processing framework written in Rust, aimed at programming
     such computational models. It was originally proposed in Naiad\cite{naiad},
     but was later built separately anew.
@@ -122,10 +122,10 @@ The policy is expressed using the MFODL language. It is a temporal first-order
 
 %    Timely allows for iterative operations by allowing the dataflow graph to be cyclic. Cycles in the craph have special vertices which annotate the beginning, end and feedback vertices, which are the skeleton of the cycle. These vertices are respectively called ingress (I), egress (E) and feedback (F) vertices. The subgraph which is enclosed inside these key points form the logical operation which is to be iteratively applied. To keep track of progress in these iterative operations, timely needs to keep some sort of a counter. This is appended to the incomming messages in timely to the timestamp mensioned above. Essentially, when a message enters such a cycle, a counter is appended to its timestamp. When the message proceeds to the next iteratioin of the subgraph, the counter is incremented. When the message completes the operation and exits the loop through the Egress vertex, the corresponding counter is removed from the timestamp.
     
-    \subsubsection{Execution model}
+    \subsection{Execution model}
 
   
-    \subsubsection{Programming API}
+    \subsection{Programming API}
     To build a dataflow one needs to specify an input stream, which provides the
     data for the computation. A simple example of a timely dataflow
     graph can look like this:
@@ -173,10 +173,10 @@ The policy is expressed using the MFODL language. It is a temporal first-order
   let x = 5;    
   \end{minted}
 
-  \subsubsection{OperatorBuilder} \label{operator_builder}
-  \subsubsection{LoopVariable}
+  \subsection{OperatorBuilder} \label{operator_builder}
+  \subsection{LoopVariable}
    
-  \subsection{Metric First-Order Dynamic Logic\label{mfodl} (MFODL)} 
+  \section{Metric First-Order Dynamic Logic\label{mfodl} (MFODL)} 
 
   % syntax, semantics and examples
     MFODL is a logical language developed to describe security policies in
@@ -254,7 +254,7 @@ interval boundaries and timepoints are used for regex evaluation.
        Logical: An event $\mathit{open(file)}$ must match, followed by any number of other events matching after that in the last hour.
      
 \end{enumerate}
-%    \subsubsection{Expressibility of MFODL}
+%    \subsection{Expressibility of MFODL}
 %    Even though by default MFODL uses the sctrict contiguity ESS, it has the expressivity to transform any query so that it is evaluated in any of the other event selection strategies.
 %    TODO: give examples of how you can transform a query into the three other event selection strategies.
 %     Since MFODL is capable of expressing all event selection strategies, it is a subset of the NSPACE[logn] complexity class. According to Fig. 2 in \cite{Zhang:2014:COE:2588555.2593671}. MFODL is more expressive than other existing pattern matching langugaes like CQl w.o. recursion, SQL-TS and Cayuda. Since MFODL does not support recursion, it is less expressive than CQL in its form with recursion. However, this level of expressivity is not needed for the puproses of MFODL and would otherwise have to pay a high cost in performance.\

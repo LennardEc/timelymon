@@ -1,0 +1,43 @@
+fn union(&self,
+         rhs_stream: &Stream<G, Vec<Arg>>,
+         lhs_attrs: &Vec<String>,
+         rhs_attrs: &Vec<String>) -> (Vec<String>, Stream<G, Vec<Arg>>) {
+
+    let (new_attr_order, lhs_key_indices, rhs_key_indices)
+        = find_common_bound_variables(lhs_attrs.clone(), rhs_attrs.clone());
+
+    let mut acc_data = HashMap::new();
+
+    let lhs_pact = key_exchange!(lhs_key_indices);
+    let rhs_pact = key_exchange!(rhs_key_indices);
+
+    let output_stream = self.binary_notify(&rhs_stream, lhs_pact, rhs_pact,
+                "Union", None, move |lhs_input, rhs_input, output, notificator| {
+
+        vec![(lhs_input, &lhs_key_indices), (rhs_input, &rhs_key_indices)]
+            .into_iter().for_each(|(input, key_indices)| {
+
+            input.for_each(|time, data| {
+                data.drain(..).for_each(|tuple| {
+                    let ordered_tuple = reorder_attributes(tuple, key_indices);
+                    let entry = acc_data.entry(tp(*time)).or_insert_with(HashSet::new);
+
+                    // Output data only if it is new.
+                    if !entry.contains(&ordered_tuple) {
+                        output.session(&time).give(ordered_tuple.clone());
+                        entry.insert(ordered_tuple);
+                    }
+                });
+
+                notificator.notify_at(time.delayed(&time.time()));
+            });
+        });
+
+        while let Some(cap) = notificator.next() {
+            let timepoint = tp(*cap.0);
+            acc_data.remove(&timepoint);
+        }
+    });
+
+    (new_attr_order.clone(), output_stream)
+}

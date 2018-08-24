@@ -1,8 +1,8 @@
-\section{Implementation}
+\chapter{Implementation}
 
-\subsection{Parser}
+\section{Parser}
 
-\begin{figure}[H]
+\begin{figure}[h]
  \centering
  \includegraphics[width=\textwidth, keepaspectratio]{parser}
  \caption{Overall parser function. It takes a policy as a string and outputs a
@@ -12,18 +12,19 @@
 The overall parser function is to take the policy that is passed to the monitor
 and break it down into its syntactic subformulas. The subformulas are then put
 into a tree structure, thus keeping the hierarchical information of the formulas
-and their subformulas. \\
+and their subformulas. 
 As an example, lets take the dummy policy \verb|p(x)&&q(y)|. The parser output
-of this will be:\\
-\includegraphics[width=\textwidth, keepaspectratio]{parser_example}
+of this will be:
 
-\subsubsection{Language Syntax}
+\includegraphics[width=\textwidth, keepaspectratio, center]{parser_example}
+
+\subsection{Language Syntax}
 
 The security policy that the monitor will evaluate is expressed in the MFODL
 formal logic. The syntax that is used in the monitor is shown in table
 ~\ref{tab:minimal_language}. These operators make up the minimal MFODL language,
-which is what is introduced in the paper.\\
-\begin{table}[h!]
+which is what is introduced in the paper.
+\begin{table}[h]
   \centering
   \begin{threeparttable}
   \begin{tabular}{l|l|c c} 
@@ -65,9 +66,9 @@ In addition to the minimal MFODL language, we decided to add more operators that
 internally represented using the minimal language. This adds more flexibility for the
 user (the policy writer) and will make the readability of the policy rules better.
 The list of additional operators is shown in table
-~\ref{tab:additional_operators}. \\
+~\ref{tab:additional_operators}. 
 TODO - finish this table
-\begin{table}[h!]
+\begin{table}[h]
   \centering
   \begin{threeparttable}
     \begin{tabular}{l c c l } 
@@ -94,7 +95,7 @@ TODO - finish this table
   \label{tab:additional_operators}
 \end{table}
 
-\subsubsection{Formal parser grammar}
+\subsection{Formal parser grammar}
 
 The parser is built following the non-left recursive descent approach. The
 grammar that the parser uses is as follows:
@@ -135,13 +136,13 @@ top-most parser which is public and is used by other components of the monitor t
 parse whole policies. \verb|nom|'s interface allows to easily combine the
 mini-parsers and build the \verb|formula| mother parser.
 There are parsers for formulas and parsers for regular expressions. All these are
-carefully intertwined to make the parser work as expected.\\
+carefully intertwined to make the parser work as expected.
 
 An important thing to notice here is that because we are using the non-left
 recursive descent approach, all binary operators are right-associative. That is,
 $A\wedge B\wedge C$ will be parsed as $A\wedge(B\wedge C)$.
 
-\subsubsection{Internal representation}
+\subsection{Internal representation}
 The output of the parser is a tree structure built using Rust enums. These are
 extremely well developped in Rust. Thier provided functionality is perfect for
 what we needed here for two main reasons:
@@ -188,7 +189,7 @@ So the enums that we use to build our tree structure look like this:
 
 As you can see, each enum instance holds the values that
 comprise it (apart from \verb|True| and \verb|False|, because they don't have any
-values associated with them).\\
+values associated with them).
 For example \verb|p(x)&&r(y)| would be represented as:
 \begin{minted}{rust}
         Conj(Box (Fact("p", ["x"])), Box (Fact("r", ["y"])))
@@ -210,12 +211,12 @@ because the policy might specify its values as integers, strings or variables.
 For example, \verb|'x'| would be considered a string, whereas just \verb|x| would
 be considered a variable.
 
-\subsubsection{Syntactic Simplifications}
+\subsection{Syntactic Simplifications}
 
 Here we have implemented several simplifications using equivalences. The meaning
 of the formula is kept intact, but the simplifications save some computations
 later on in the flow. Additionally, this makes the formulas more readable. 
-Table \ref{simplifications} shows the simplifications we have used. \\
+Table \ref{simplifications} shows the simplifications we have used. 
 
 \begin{table}
         \centering
@@ -238,9 +239,9 @@ Without adding this feature flag in the running commands, the formulas will be
 evaluated directly according to the rules specified in the paper and some of the
 later logic might not work.
 
-\subsection{Dependency graph generation}
+\section{Dependency graph generation}
 
-\begin{figure}[H]
+\begin{figure}[h]
  \centering
  \includegraphics[width=\textwidth, keepaspectratio]{dependency_extractor}
  \caption{Dependency graph generation. The parsed policy tree is transformed
@@ -254,8 +255,8 @@ graph. The edges of the graph express the dependency relations between nodes.
 Each node has a set of edges that point to nodes that it depends on, and another
 set of edges that point to nodes that are dependant on it. The hollow arrows in
 the figure bellow mean "depends on", whereas the solid arrows mean "has a
-dependant". \\
-For the following example: \\
+dependant". 
+For the following example: 
  \includegraphics[width=150, keepaspectratio, center]{dependency_graph_generator_example}
 , the corresponding meanings for each of the nodes A, B, C are:
 \begin{itemize}
@@ -272,7 +273,7 @@ and has some invariants which need to be kept. The other is the actual graph
 generation process, which uses the graph. We explain each one of those
 separately below.
 
-\subsubsection{The graph}
+\subsection{The graph}
 The graph  has to keep the bidirectional connections between nodes
 in the graph at all times. This is its invariant, which is enforced by the
 interface methods that it provides. Keeping this as a separate module allows us
@@ -301,7 +302,7 @@ struct Node {
 For space efficiency, we use the hashes of each of the dependencies and
 dependants of a node. This hash is what is represented by the \verb|Id| in the
 code above. So the actual representation of the example with \verb|p(x) && r(y)|
-is in fact: \\
+is in fact: 
 
 \includegraphics[width=150,keepaspectratio, center]{dependency_graph_internal_repr}
 
@@ -317,7 +318,7 @@ that because of this, the dependendency graph interface also offers an
 \verb|update| method. It essentially removes the formula that is being
 updated from the graph, undoing all the bidirectional connections, and then
 reinserts it. Thus, it keeps the invariant.
-\subsubsection{The generation}
+\subsection{The generation}
 
 Generating the dependency graph from the formula tree is done by applying the
 dependency algorithm described in section TODO to each formula in the formula
@@ -401,9 +402,9 @@ subformulas of the temporal formula. Both the boolean and temporal subformulas
 of $\phi$ need to be recursively added to the graph, before we can add them to
 $\phi$'s dependencies set and insert $\phi$ in the graph.
 
-\subsection{Evaluation plan generation}\label{evaluation_plan_generation}
+\section{Evaluation plan generation}\label{evaluation_plan_generation}
 
-\begin{figure}[H]
+\begin{figure}[h]
  \centering
  \includegraphics[width=\textwidth, keepaspectratio]{evaluation_plan_generator}
  \caption{Evaluation plan generation. For each semantic subformula we generate
@@ -423,7 +424,7 @@ The algorithm for generating the evaluation plans was introduced formally in
 the MFODL notes\cite{mfodl} and was not part of the thesis. A solid
 understanding of it was needed in order to implement it correctly.
 
-\subsubsection{Evaluation plan}
+\subsection{Evaluation plan}
 
 We express the plan using the following enum:
 
@@ -468,7 +469,7 @@ build the real dataflow operators out of the enums that it comes across.
 
 For example, the formula \verb|p(x) && r(x)|
 can be evaluated as a join between the table of \verb|p(x)| and the table of
-\verb|r(x)|. So its evaluation plan will be: \\
+\verb|r(x)|. So its evaluation plan will be: 
 
  \includegraphics[width=150, keepaspectratio, center]{evaluation_plan_generator_example}
 
@@ -484,7 +485,7 @@ reason for this is that the MFODL algorithm for policy evaluation guarantees
 that all assignments contained in an evaluation plan are contained in the
 dependency graph that was built in the previous step. 
 
-\subsubsection{The generation}
+\subsection{The generation}
 
 The evaluation plan generator does not have a state. When it is given a formula,
 it immediately returns its evaluation plan(s). It exposes two functions:
@@ -598,7 +599,7 @@ are different from the plans for 0, 1, 2 and 3.
 \end{table}
 
 
-\subsubsection{Plan simplifications}
+\subsection{Plan simplifications}
 
 We use equivalences to simplify expressions which manipulate \verb|FULL| or
 \verb|EMPTY| tables. This simplifies the dataflow construction process later on.
@@ -630,7 +631,7 @@ The simplifications we use are described in Table \ref{plan_simplifications}.
 
 \pagebreak
 
-\subsection{Dataflow construction}
+\section{Dataflow construction}
 %Add an algorithm with the todo list
 % Explain additional operators
 % Add background on OperatorBuilder
@@ -644,7 +645,7 @@ considerations for implementing the operators and then we will show how we
 implemented them. Finally, we will explain the whole process of constructing
 the dataflow from the policy string to the Timely dataflow graph.
 
-\subsubsection{Additional operators}
+\subsection{Additional operators}
 
 There are several aspects of implementing Timely operators that we need to bring
 attention to before jumping into the implementation details of the additional
@@ -698,7 +699,7 @@ it does not matter. They can be sent at
 random and the logic of the operator will be preserved. For a join or a union,
 however, it matters. We want all tuples with the same key to be sent to the same
 worker, otherwise we might miss to output some valid results or we might
-duplicate results. \\
+duplicate results. 
 
 To build these operators, timely offers some templates that we can use - an
 operator with two inputs and one output (a.k.a binary operator), or an operator
@@ -706,7 +707,7 @@ with one input and one output (a.k.a unary operator). For most of our operators
 we use these templates, but for the \verb|temporal| operator we need a template
 which has \emph{n} inputs and one output. For this purpose, we implemented the
 \verb|nary| template operator. We give details for each of the operators
-separately below. \\
+separately below. 
 
 The \textbf{join} operator is a stateful operator with two input streams. It saves the data for
 each epoch separately as explained in the introduction. Additionally, it saves
@@ -718,59 +719,11 @@ the same key.
 At the end of each epoch, the state for the epoch is discarded.
 
 The tuples are spread across workers according to their join key.
-\pagebreak
-\begin{minted}[fontsize=\small]{rust}
-fn join(&self,
-        rhs_stream: &Stream<G, Vec<Arg>>,
-        lhs_attrs: &Vec<String>,
-        rhs_attrs: &Vec<String>) -> (Vec<String>, Stream<G, Vec<Arg>>) {
-
-    let (new_attrs, lhs_key_indices, rhs_key_indices)
-        = find_common_bound_variables(lhs_attrs.clone(), rhs_attrs.clone());
-
-    let mut lhs_stash = HashMap::new();
-    let mut rhs_stash = HashMap::new();
-
-    let lhs_pact = key_exchange!(lhs_key_indices);
-    let rhs_pact = key_exchange!(rhs_key_indices);
-
-    let output_stream = self.binary_notify(&rhs_stream, lhs_pact, rhs_pact,
-                "Join", None, move |lhs_input, rhs_input, output, notificator| {
-
-        lhs_input.for_each(|time, data| {
-            data.drain(..).for_each(|tuple| {
-                let (key, non_key) = split_keys(tuple, &lhs_key_indices);
-                save_keyed_tuple(&key, &non_key, *time, &mut lhs_stash);
-
-                let joined_tuples = join_with_rhs(key, non_key, *time, &rhs_stash);
-                joined_tuples.into_iter().for_each(|t| output.session(&time).give(t));
-            });
-
-            notificator.notify_at(time.delayed(&time.time()));
-        });
-
-        rhs_input.for_each(|time, data| {
-            data.drain(..).for_each(|tuple| {
-                let (key, non_key) = split_keys(tuple, &rhs_key_indices);
-                save_keyed_tuple(&key, &non_key, *time, &mut rhs_stash);
-
-                let joined_tuples = join_with_lhs(key, non_key, *time, &lhs_stash);
-                joined_tuples.into_iter().for_each(|t| output.session(&time).give(t));
-            });
-
-            notificator.notify_at(time.delayed(&time.time()));
-        });
-
-        while let Some(cap) = notificator.next() {
-            let timepoint = tp(*cap.0);
-            lhs_stash.remove(&timepoint);
-            rhs_stash.remove(&timepoint);
-        }
-    });
-
-    (new_attrs, output_stream)
-}
-\end{minted}
+\begin{listing}[h]
+  \inputminted{rust}{./listings/join}
+  \caption{Implementation for the Join operator.}
+  \label{lst:join}
+\end{listing}
 
 \pagebreak
 The \textbf{union} operator is also a stateful operator with two input streams.
@@ -786,52 +739,13 @@ local stash that this tuple has not been seen before and outputs it if so.
 The tuples are spread across workers according to their ordered version.
 
 The local state for an epoch is discarded at the end of that epoch.
-\begin{minted}[fontsize=\footnotesize]{rust}
-fn union(&self,
-         rhs_stream: &Stream<G, Vec<Arg>>,
-         lhs_attrs: &Vec<String>,
-         rhs_attrs: &Vec<String>) -> (Vec<String>, Stream<G, Vec<Arg>>) {
 
-    let (new_attr_order, lhs_key_indices, rhs_key_indices)
-        = find_common_bound_variables(lhs_attrs.clone(), rhs_attrs.clone());
+\begin{listing}[h]
+  \inputminted{rust}{./listings/union}
+  \caption{Implementation for the Union operator.}
+  \label{lst:union}
+\end{listing}
 
-    let mut acc_data = HashMap::new();
-
-    let lhs_pact = key_exchange!(lhs_key_indices);
-    let rhs_pact = key_exchange!(rhs_key_indices);
-
-    let output_stream = self.binary_notify(&rhs_stream, lhs_pact, rhs_pact,
-                "Union", None, move |lhs_input, rhs_input, output, notificator| {
-
-        vec![(lhs_input, &lhs_key_indices), (rhs_input, &rhs_key_indices)]
-            .into_iter().for_each(|(input, key_indices)| {
-
-            input.for_each(|time, data| {
-                data.drain(..).for_each(|tuple| {
-                    let ordered_tuple = reorder_attributes(tuple, key_indices);
-                    let entry = acc_data.entry(tp(*time)).or_insert_with(HashSet::new);
-
-                    // Output data only if it is new.
-                    if !entry.contains(&ordered_tuple) {
-                        output.session(&time).give(ordered_tuple.clone());
-                        entry.insert(ordered_tuple);
-                    }
-                });
-
-                notificator.notify_at(time.delayed(&time.time()));
-            });
-        });
-
-        while let Some(cap) = notificator.next() {
-            let timepoint = tp(*cap.0);
-            acc_data.remove(&timepoint);
-        }
-    });
-
-    (new_attr_order.clone(), output_stream)
-}
-\end{minted}
-\pagebreak
 The \textbf{antijoin} operator is also a stateful binary operator. It performs a
 set difference of the two input streams. The output of A antijoin B, is all the tuples from A that do not
 appear in B. Therefore, we need all the tuples from B to know what tuples from A
@@ -844,57 +758,12 @@ the result. At the end, we clear the state for that epoch.
 The tuples are parallelized according to the reordered tuple.
 
 
-\begin{minted}[fontsize=\footnotesize]{rust}
-fn anti_join(&self,
-             rhs_stream: &Stream<G, Vec<Arg>>,
-             lhs_attrs: &Vec<String>,
-             rhs_attrs: &Vec<String>) -> (Vec<String>, Stream<G, Vec<Arg>>) {
+\begin{listing}[h]
+  \inputminted{rust}{./listings/antijoin}
+  \caption{Implementation for the Antijoin operator.}
+  \label{lst:antijoin}
+\end{listing}
 
-    let (new_var_order, lhs_key_indices, rhs_key_indices)
-        = find_common_bound_variables(lhs_attrs.clone(), rhs_attrs.clone());
-
-    let lhs_pact = key_exchange!(lhs_key_indices);
-    let rhs_pact = key_exchange!(rhs_key_indices);
-
-    let mut lhs_stash = HashMap::new();
-    let mut rhs_stash = HashMap::new();
-
-    let output_stream = self.binary_notify(&rhs_stream, lhs_pact, rhs_pact,
-                "Anti Join", None, move |lhs_input, rhs_input, output, notificator| {
-
-        lhs_input.for_each(|time, data| {
-            data.drain(..).for_each(|tuple| {
-                let ordered_tuple = reorder_attributes(tuple, &lhs_key_indices);
-                save_tuple(ordered_tuple, *time, &mut lhs_stash);
-            });
-
-            notificator.notify_at(time.delayed(&time.time()));
-        });
-
-        rhs_input.for_each(|time, data| {
-            data.drain(..).for_each(|tuple| {
-                let ordered_tuple = reorder_attributes(tuple, &rhs_key_indices);
-                save_tuple(ordered_tuple, *time, &mut rhs_stash);
-            });
-
-            notificator.notify_at(time.delayed(&time.time()));
-        });
-
-        while let Some(cap) = notificator.next() {
-            let timepoint = tp(*cap.0);
-
-            let lhs = lhs_stash.remove(&timepoint).unwrap_or(HashSet::new());
-            let rhs = rhs_stash.remove(&timepoint).unwrap_or(HashSet::new());
-
-            lhs.difference(&rhs).for_each(|t| output.session(&cap.0).give(t.clone()));
-        }
-    });
-
-    (new_var_order.clone(), output_stream)
-}
-\end{minted}
-\pagebreak
-\begin{}
 
 \textbf{projection}, \textbf{filter} and \textbf{neg\_filter} are all stateless
 opertors with one input streams. They are implemented using in-built
@@ -902,47 +771,22 @@ timely operators (\verb|map| and \verb|filter|). The only adjustment which needs
 to be made is what columns to project in the projection and what tuples to
 keep/discard in the filter/neg\_filter.
 
-\begin{minted}{rust}
-fn projection(&self,
-              attrs: &Vec<String>,
-              unwanted_vars: &Vec<String>)
-              -> (Vec<String>, Stream<G, Vec<Arg>>) {
 
-    let (indices, new_attrs) = get_wanted_indices(&attrs, &unwanted_vars);
-
-    let stream = self.map(move |tuple| get_wanted_values(tuple, &indices));
-
-    (new_attrs, stream)
-}
-
-fn filter(&self,
-          attrs: Vec<String>,
-          var: String,
-          val: Arg) -> (Vec<String>, Stream<G, Vec<Arg>>){
-
-    let indices = get_var_indices(&attrs, var);
-
-    let output = timely::filter(self, move |tuple| {
-        var_equals_val(tuple, &val, &indices)
-    });
-
-    (attrs, output)
-}
-
-fn neg_filter(&self,
-          attrs: Vec<String>,
-          var: String,
-          val: Arg) -> (Vec<String>, Stream<G, Vec<Arg>>){
-
-    let indices = get_var_indices(&attrs, var);
-
-    let output = timely::filter(self, move |tuple| {
-        !var_equals_val(tuple, &val, &indices)
-    });
-
-    (attrs, output)
-}
-\end{minted}
+\begin{listing}[h]
+  \inputminted[fontsize=\small]{rust}{./listings/projection}
+  \caption{Implementation for the Projection operator.}
+  \label{lst:projection}
+\end{listing}
+\begin{listing}[h]
+  \inputminted[fontsize=\small]{rust}{./listings/filter}
+  \caption{Implementation for the Filter operator.}
+  \label{lst:filter}
+\end{listing}
+\begin{listing}[h]
+  \inputminted[fontsize=\small]{rust}{./listings/neg_filter}
+  \caption{Implementation for the NegFilter operator.}
+  \label{lst:negfilter}
+\end{listing}
 
 \pagebreak
 The \textbf{nary} operator is a template operator which has \emph{n} input
@@ -953,7 +797,7 @@ their implementation is closely related. There are a few things that the
 temporal operator needs in order to work properly and the nary operator has to
 provide.
 \begin{enumerate}
-\item A timestamp stream \\
+\item A timestamp stream 
 As we said previously, each event in Timely carries the information of which
 epoch it belongs to. In our monitor, we use the timepoint of an event as its
 epoch. When an event arrives at the temporal operator, it needs to compute the
@@ -963,12 +807,12 @@ each timepoint, we connect a time stream to the temporal operator. The
 timestamps come from the data source, so whenever the dataflow receives the
 timestamp for epoch \emph{i}, it sends that timestamp to all temporal operators
 in the dataflow.
-\item Timestamp difference - input stream mapping \\
+\item Timestamp difference - input stream mapping 
 The temporal operator needs to know which input stream corresponds to which
 timestamp difference. Therefore, when we build the nary operator, we need to
 save which input handle is associated with which timestamp and make this
 information available to the temporal operator.
-\item Notifications \\
+\item Notifications 
 The temporal operator needs to know when all its inputs have closed a certain epoch.
 This functionality has to be set up in the nary operator via the
 OperatorBuilder. The frontiers of all input streams (including the time stream)
@@ -988,68 +832,19 @@ operator we make available the frontiered input handles (mapped to timestamp
 differences), the time frontiered input handle, the output handle and the
 notificator.
 
-\pagebreak
-\begin{minted}[fontsize=\footnotesize]{rust}
-fn nary<B, L, P, G, P2>(others: Vec<(TS, Stream<G, Vec<Arg>>)>,
-                    time_stream: Stream<G, usize>,
-                    time_pact: P2,
-                    mut pacts: Vec<P>,
-                    name: &str, constructor: B) -> Stream<G, Vec<Arg>>
-    where
-        G: Scope<Timestamp=Product<RootTimestamp, usize>>,
-        B: FnOnce(Capability<Product<RootTimestamp, usize>>) -> L,
-        L: FnMut(&mut Vec<(TS, FrontieredInputHandle<G::Timestamp, Vec<Arg>, P::Puller>)>,
-                 &mut FrontieredInputHandle<G::Timestamp, usize, P2::Puller>,
-                 &mut OutputHandle<G::Timestamp, Vec<Arg>, Tee<G::Timestamp, Vec<Arg>>>,
-                 &mut Notificator<G::Timestamp>) + 'static,
-        P: ParallelizationContract<Product<RootTimestamp, usize>, Vec<Arg>>,
-        P2: ParallelizationContract<Product<RootTimestamp, usize>, usize> {
+\begin{listing}[h]
+  \inputminted[fontsize=\footnotesize]{rust}{./listings/nary}
+  \caption{Implementation for the Nary operator.}
+  \label{lst:nary}
+\end{listing}
 
-    let scope = others[0].1.scope();
-    let mut builder = OperatorBuilder::new(name.to_owned(), scope.clone());
+\begin{listing}[h]
+  \inputminted[fontsize=\footnotesize]{rust}{./listings/temporal}
+  \caption{Implementation for the Temporal operator.}
+  \label{lst:temporal}
+\end{listing}
 
-    let mut ts_diff_input_pair = Vec::new();
-    others.into_iter().for_each(|(ts, stream)| {
-            let input = builder.new_input(&stream, pacts.pop().unwrap());
-            ts_diff_input_pair.push((ts.clone(), input));
-        });
-
-    let mut time_input = builder.new_input(&time_stream, time_pact);
-    let (mut output_wrapper, output_stream) = builder.new_output();
-
-    let mut notificator = FrontierNotificator::new();
-    builder.set_notify(true);
-
-    builder.build(move |capability| {
-        let mut logic = constructor(capability);
-
-        let logging = scope.logging();
-        move |frontiers| {
-            let mut fs = vec![];
-            let mut ts_diff_front_inputs = vec![];
-
-            let first_frontier = frontiers.get(0).unwrap();
-            let mut front_time_input = FrontieredInputHandle::new(&mut time_input, first_frontier);
-            fs.push(first_frontier);
-
-            frontiers[1..].iter().zip(ts_diff_input_pair.iter_mut()).for_each(|(f, (ts_diff, input))| {
-                fs.push(f);
-                ts_diff_front_inputs.push((ts_diff.clone(), FrontieredInputHandle::new(input, f)));
-            });
-
-            let mut notificator = Notificator::new(&fs[..], &mut notificator, &logging);
-
-            let mut output_handle = output_wrapper.activate();
-            logic(&mut ts_diff_front_inputs,
-                  &mut front_time_input,
-                  &mut output_handle, &mut notificator);
-        }
-    });
-    output_stream
-}
-\end{minted}
-
-\subsubsection{Dataflow construction algorithm}
+\subsection{Dataflow construction algorithm}
 To construct the dataflow, we use the parsed formula tree from the parser, the
 dependency graph generated in step 2 and the evaluation plan generator. We get
 the base formulas from the dependency graph. These don't depend on any other
@@ -1080,3 +875,9 @@ so the dataflows created at each worker might get constructed differently. To
 overcome this, such structures should either be avoided completely or should be
 transformed to vectors and sorted, such that the order of iteration is always
 the same.
+
+\begin{listing}[h]
+  \inputminted{rust}{./listings/dataflow_initialization}
+  \caption{Dataflow initialization}
+  \label{lst:dataflow_initialization}
+\end{listing}
