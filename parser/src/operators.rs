@@ -18,8 +18,9 @@ use timely::progress::timestamp::RootTimestamp;
 use types::Arg;
 use timely::dataflow::channels::pact::Exchange;
 use constants::calculate_hash;
+use timely::dataflow::channels::Content;
 
-// Need to use Vec<Arg> instead of D, because I need to be able to access the
+// We need to use Vec<Arg> instead of D, because we need to be able to access the
 // individual data elements and perform .get operations on the vector. I need
 // to know that it is a vector in order to use its functions.
 pub trait Operators<G: Scope<Timestamp=Product<RootTimestamp, usize>>> {
@@ -242,8 +243,7 @@ impl<G: Scope<Timestamp=Product<RootTimestamp, usize>>> Operators<G> for Stream<
 }
 
 pub fn temporal_join<G>(streams: Vec<(TS, Stream<G, Vec<Arg>>)>,
-                        time_stream: Stream<G, usize>)
-    -> Stream<G, Vec<Arg>> 
+                        time_stream: Stream<G, usize>) -> Stream<G, Vec<Arg>> 
     where
         G: Scope<Timestamp=Product<RootTimestamp, usize>> {
         
@@ -254,102 +254,69 @@ pub fn temporal_join<G>(streams: Vec<(TS, Stream<G, Vec<Arg>>)>,
     
     let time_pact = Pipeline;
 
-    let output = nary(streams, time_stream, pacts, time_pact, move |_cap| {
-            
+    nary(streams, time_stream, pacts, time_pact, move |_cap| {
         // (tp -> (ts_diff->[data]))
         let mut stash: HashMap<usize, HashMap<TS, Vec<Vec<Arg>>>> = HashMap::new();
-        let mut ts_seen: HashMap<usize, usize> = HashMap::new();
+        let mut tp_to_ts: HashMap<usize, usize> = HashMap::new();
         
         move |inputs, time_input, output, notificator| {
-
+            // From the time stream we get a timestamp for each epoch and save it
+            // in tp_to_ts. If there is already data in the stash for this epoch,
+            // we output it immediately.
             time_input.for_each(|time, ts| {
                 let current_tp = time.time().inner.clone();
-                let current_ts = ts[0];
+                tp_to_ts.insert(current_tp, ts[0]);
 
-                // Remove the data from the cache and use the entry to output
-                // the relevant information according to the timestamp
-                // difference and the current timepoint.
-                let mut tp_entry = stash.remove(&current_tp)
-                                        .unwrap_or(HashMap::new());
+                let tp_data = clear_stash_for_tp(current_tp, &mut stash);
+                let ts_diff = compute_ts_diff(current_tp, &tp_to_ts);
+                let ts_diff_data = get_data_for_ts_diff(ts_diff, tp_data); 
+                output.session(&time).give_iterator(ts_diff_data.into_iter());
 
-                // As a special case, the first timepoint has a different
-                // timestamp difference, flagged by FLAG(1).
-                if current_tp == 0 {
-                    let data = tp_entry.remove(&TS::flag(1))
-                                       .unwrap_or(Vec::new());
-
-                    output.session(&time).give_iterator(data.into_iter());
-                } else {
-                    let previous_tp = current_tp - 1;
-                    let previous_ts = ts_seen.get(&(previous_tp)).unwrap();
-
-                    let ts_diff = current_ts - previous_ts;
-                    let data = tp_entry.remove(&TS::new(ts_diff))
-                                       .unwrap_or(tp_entry.remove(&TS::infinity())
-                                                          .unwrap_or(Vec::new()));
-
-                    output.session(&time).give_iterator(data.into_iter());
-                }
-
-                ts_seen.insert(current_tp, ts[0]);
-
-                // Request notifications on all the timepoints. The time input
-                // will send a message at every epoch. This is important because
-                // we always need to know the timestamp of the previous
-                // timepoint in order to calculate the time difference.
                 notificator.notify_at(time.delayed(&time.time()));
             });
 
+            // For each input we receive the data and process it immediately if we
+            // know the timestamp for that epoch, or save it for later processing.
             for (ts_diff, input) in inputs {
                 input.for_each(|time, data| {
                     let tp = time.time().inner;
                     
+                    // As a special case, the first timepoint has a different
+                    // timestamp difference, flagged by FLAG(1).
                     if *ts_diff == TS::flag(1) && tp == 0 {
-                        // As a special case, the first timepoint has a different
-                        // timestamp difference, flagged by FLAG(1).
                         output.session(&time).give_content(data);
-                        return;
-                    } else if tp == 0  || *ts_diff == TS::flag(1) {
-                        return;
                     }
+                    if *ts_diff == TS::flag(1) || tp == 0 {return;}
                     
-                    let previous_tp = tp - 1;
-                    
-                    let current_ts = ts_seen.get(&tp);
-                    
-                    // This would happen if data arrives for this epoch before
-                    // we have received the timestamp from the time stream.
-                    // In this case, we store the received data and evaluate it
-                    // later when we get the timestamp from the time stream.
+                    let current_ts = tp_to_ts.get(&tp);
+                    // If we have not received the timestamp for this epoch yet,
+                    // we save the data in the stash for later processing.
                     if current_ts == None {
-                        stash.entry(tp).or_insert_with(HashMap::new)
-                             .entry(*ts_diff).or_insert_with(Vec::new)
-                             .append(&mut Vec::from_iter(data.iter().cloned()));
+                        insert_data_in_stash(data, tp, *ts_diff, &mut stash);
                         return;
                     }
 
-                    let previous_ts = ts_seen.get(&(previous_tp)).unwrap();
-                    
-                    let diff = current_ts.unwrap() - previous_ts;
-                    if (*ts_diff != TS::new(diff) && *ts_diff != TS::infinity()) {
+                    let diff = compute_ts_diff(tp, &tp_to_ts);
+                    if (*ts_diff != diff && *ts_diff != TS::infinity()) {
                         return;
                     }
 
+                    // Output the relevant data only.
                     output.session(&time).give_content(data);
                 });
             }
 
+            // Clear the tp_to_ts entry for the closed epoch. The stash should be
+            // empty by this point, so we do not have to clear it here.
             while let Some(cap) = notificator.next() {
                 let current_tp = cap.0.time().inner.clone();
                 if current_tp > 1 {
                     let two_steps_back = current_tp - 2;
-                    ts_seen.remove(&two_steps_back);
+                    tp_to_ts.remove(&two_steps_back);
                 }
             };
         }
-    });
-
-    output
+    })
 }
 
 fn nary<B, L, P, G, P2>(others: Vec<(TS, Stream<G, Vec<Arg>>)>,
@@ -409,6 +376,43 @@ fn nary<B, L, P, G, P2>(others: Vec<(TS, Stream<G, Vec<Arg>>)>,
     });
 
     output_stream
+}
+
+fn compute_ts_diff(current_tp: usize, tp_to_ts: &HashMap<usize, usize>) -> TS {
+    if current_tp == 0 {return TS::flag(1);}
+
+    if let Some(current_ts) = tp_to_ts.get(&current_tp) {
+        let previous_tp = current_tp - 1;
+
+        if let Some(previous_ts) = tp_to_ts.get(&previous_tp) {
+            let ts_diff = current_ts - previous_ts;
+            return TS::new(ts_diff);
+        }
+    }
+
+    panic!("Computing timestamp difference with not enough information.")
+}
+
+fn clear_stash_for_tp(tp: usize,
+                      stash: &mut HashMap<usize, HashMap<TS, Vec<Vec<Arg>>>>) 
+    -> HashMap<TS, Vec<Vec<Arg>>> {
+    stash.remove(&tp).unwrap_or(HashMap::new())
+}
+
+fn insert_data_in_stash(data: &mut Content<Vec<Arg>>,
+                        tp: usize,
+                        ts_diff: TS,
+                        stash: &mut HashMap<usize, HashMap<TS, Vec<Vec<Arg>>>>) {
+    stash.entry(tp).or_insert_with(HashMap::new)
+         .entry(ts_diff).or_insert_with(Vec::new)
+         .append(&mut Vec::from_iter(data.iter().cloned()));
+}
+
+fn get_data_for_ts_diff(ts_diff: TS,
+                        mut tp_stash: HashMap<TS, Vec<Vec<Arg>>>) -> Vec<Vec<Arg>>{
+    tp_stash.remove(&ts_diff)
+            .unwrap_or(tp_stash.remove(&TS::infinity())
+            .unwrap_or(Vec::new()))
 }
 
 fn get_wanted_indices(all: &Vec<String>, unwanted: &Vec<String>) -> (Vec<usize>, Vec<String>) {

@@ -26,9 +26,8 @@ use std;
 use constants::calculate_hash;
 
 pub struct Monitor<'a, A: Allocate> {
-    stream_map: HashMap<u64, (Vec<String>, Stream<Child<'a, Root<A>, usize>, Vec<Arg>>)>,
+    stream_map: HashMap<Formula, (Vec<String>, Stream<Child<'a, Root<A>, usize>, Vec<Arg>>)>,
     time_stream: Stream<Child<'a, Root<A>, usize>, usize>,
-    graph: DependencyGraph
 }
 
 impl<'a, A: Allocate> Monitor<'a, A> {
@@ -79,7 +78,7 @@ impl<'a, A: Allocate> Monitor<'a, A> {
     }
 
     fn create_stream(&mut self, initial: &Stream<Child<'a, Root<A>, usize>, String>, f: &Formula) {
-        if self.stream_map.contains_key(&calculate_hash(f)) { return; }
+        if self.stream_map.contains_key(f) { return; }
 
         let (attrs, output) = match f.clone() {
             Fact(_, _) | True | False => {
@@ -94,7 +93,7 @@ impl<'a, A: Allocate> Monitor<'a, A> {
             }
         };
         
-        self.stream_map.insert(calculate_hash(f), (attrs, output));
+        self.stream_map.insert(f.clone(), (attrs, output));
     }
 
     fn create_temporal_stream(&mut self, f: &Formula, initial: &Stream<Child<'a, Root<A>, usize>, String>)
@@ -138,7 +137,7 @@ impl<'a, A: Allocate> Monitor<'a, A> {
             if let Some((ts, expr)) = circular_dependency {
                 // Create loop
                 let (handle, stream) = initial.scope().loop_variable(std::usize::MAX, 1);
-                self.stream_map.insert(calculate_hash(&f), (attr_names.clone(), stream.clone()));
+                self.stream_map.insert(f.clone(), (attr_names.clone(), stream.clone()));
                 let (_attrs, circular_substream) =
                     self.create_stream_with_circular_dependency(&f, &stream, expr);
                 streams.push((ts, circular_substream));
@@ -169,7 +168,7 @@ impl<'a, A: Allocate> Monitor<'a, A> {
         -> (Vec<String>, Stream<Child<'a, Root<A>, usize>, Vec<Arg>>) {
         match plan.clone() {
             Assign(tp, subf) => {
-                let (attrs, stream) = self.stream_map.get(&calculate_hash(&*subf))
+                let (attrs, stream) = self.stream_map.get(&*subf)
                     .unwrap();
 
                 let out_stream = if &*subf == f {
@@ -224,7 +223,7 @@ impl<'a, A: Allocate> Monitor<'a, A> {
         -> (Vec<String>, Stream<Child<'a, Root<A>, usize>, Vec<Arg>>) {
         match plan.clone() {
             Assign(tp, f) => {
-                let (attrs, stream) = self.stream_map.get(&calculate_hash(&*f)).unwrap().clone();
+                let (attrs, stream) = self.stream_map.get(&*f).unwrap().clone();
                 if let TP::PREV = tp {
                     (attrs, stream.delay(|d, tp| {
                         RootTimestamp::new(tp.inner.clone() + 1)
@@ -288,69 +287,57 @@ impl<'a, A: Allocate> Monitor<'a, A> {
 
         let mut monitor = Monitor {
             stream_map: HashMap::new(), 
-            time_stream,
-            graph
+            time_stream
         };
 
-
-        let mut todo = monitor.graph.get_base_formulas();
+        let mut todo = graph.get_base_formulas();
         todo.sort();
         let mut new_todo = Vec::new();
         
         eprintln!("Starting to build {} base dataflow operators...", todo.len());
         while todo.len() != 0 {
             todo.retain(|f| {
-                let subformulas = monitor.graph.get_formula_dependencies(&f);
-                if monitor.all_streams_present(&f, &subformulas) {
-                    // Create operator.
-                    monitor.create_stream(&data_stream, &f);
+                let dependencies = graph.get_formula_dependencies(&f);
 
-                    let mut dependants = monitor.graph.get_formula_dependants(&f);
+                if !monitor.all_child_streams_exist(&f, &dependencies) {return true;}
+                
+                monitor.create_stream(&data_stream, &f);
 
-                    dependants.into_iter().for_each(|dependant| {
-                        let hash = calculate_hash(&dependant);
-                        if !monitor.stream_map.contains_key(&hash) &&
-                               !new_todo.contains(&dependant){
-                            new_todo.push(dependant);
-                        }
-                    });
-                    false
-                } else {
-                    true
-                }
+                let mut dependants = graph.get_formula_dependants(&f);
+                dependants.into_iter().for_each(|dependant| {
+                    if !monitor.stream_exists(&dependant) &&
+                        !new_todo.contains(&dependant) {
+                        new_todo.push(dependant);
+                    }
+                });
+
+                false
             }); 
 
-            new_todo.retain(|f| {
-                !todo.contains(&f)
-            });
-
+            new_todo.retain(|f| !todo.contains(&f));
             new_todo.sort();
             todo.append(&mut new_todo);
         }
 	
-	eprintln!("Initialised {} operators...", monitor.stream_map.len());
+	    eprintln!("Initialised {} operators...", monitor.stream_map.len());
 
-        if let Some((attrs, output)) = monitor.stream_map.get(&calculate_hash(&f)) {
+        if let Some((attrs, output)) = monitor.stream_map.get(&f) {
             eprintln!("Dataflow ready...");
             return (attrs.clone(), output.clone());
         }
 
-        return (vec!["Error - output stream missing".to_string()], 
-                vec![vec![Arg::Str("Error - output stream is missing".to_string())]]
-                    .to_stream(&mut data_stream.scope().clone()));
+        panic!("Error - output stream missing");
     }
 
-    fn all_streams_present(&self, f: &Formula, subformulas: &Vec<Formula>) -> bool {
-        let hash = calculate_hash(&f);
+    fn all_child_streams_exist(&self, f: &Formula, subformulas: &Vec<Formula>) -> bool {
         let mut present = true;
 
         subformulas.iter().for_each(|subf| {
-            let subf_hash = calculate_hash(&subf);
-            if subf_hash == hash {
+            if subf == f {
                 return;
             }
 
-            if !self.stream_map.contains_key(&subf_hash) {
+            if !self.stream_map.contains_key(&subf) {
                 present = false;
             }
         });
@@ -358,6 +345,9 @@ impl<'a, A: Allocate> Monitor<'a, A> {
         present
     }
 
+    fn stream_exists(&self, f: &Formula) -> bool {
+        self.stream_map.contains_key(f)
+    }
 }
 
 fn contains_circular_dependency(f: &Formula, plan: &Expr) -> bool {

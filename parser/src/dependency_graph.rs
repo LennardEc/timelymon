@@ -95,6 +95,7 @@ impl DependencyGraph {
             });
         }
 
+        dependencies.sort();
         dependencies
     }
  
@@ -109,6 +110,7 @@ impl DependencyGraph {
             });
         }
 
+        dependants.sort();
         dependants
     }
 
@@ -119,6 +121,7 @@ impl DependencyGraph {
             h.push(dep.f.clone());
         }
 
+        h.sort();
         h
     }
 
@@ -131,6 +134,7 @@ impl DependencyGraph {
             }
         });
 
+        h.sort();
         h
     }
 
