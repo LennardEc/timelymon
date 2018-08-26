@@ -1,29 +1,82 @@
 \chapter{Implementation}
 
-\section{Parser}
+In this chapter we reveal how we implemented the MFODL monitor. First we will
+give a high-level overview of how we designed it and its main modules. Then we
+will present the format of the inputs that the monitor receives. And finally, we
+will go over each module individually and describe how it works.
 
-\begin{figure}[h]
+\section{Architecture design}
+
+The monitor we built uses Timely dataflow to create a dataflow according to a
+given policy and verify that some input data does not violate this policy.
+There are 5 main components of our implementation:
+\begin{itemize}
+ \item \textbf{Parser}
+Given a policy string, builds a syntax tree representation of it.
+\item \textbf{Dependency graph generator}
+Given a formula tree representation, generates a subformulas dependency graph.
+\item \textbf{Evaluation plan generator}
+Given a subformula, generates a plan for how it can be evaluated using
+operators.
+\item \textbf{Dataflow constructor}
+Given a policy string, builds Timely operators and streams to construct the
+final dataflow for verifying this policy.
+\item \textbf{Monitor}
+Given a string policy and an input data file, initializes the dataflow with the
+policy, pushes data into the dataflow and outputs any violations that the dataflow
+detects.
+\end{itemize}
+
+The monitor starts the Timely dataflow, specifying the number of workers it will
+run on and setting up the input streams. The dataflow construction is delegated
+to the \verb|dataflow_construction| module. This is the main part of our
+verification system. The construction consists of 8 high-level steps.
+We describe them below and show a visual representation on Figure
+\ref{monitor_construction}. 
+\begin{enumerate}
+  \item The dataflow constructor takes 3 inputs - the policy as a string, the
+          data stream which is supposed to be analysed and a time stream, which
+                will be explained later.
+  \item The dataflow constructor gives the policy string to the parser.
+  \item The parser analyses the string, creates a Rust representation of it and
+          returns that to the dataflow constructor.
+  \item The dataflow constructor sends this internal representation to the
+          dependency graph generator.
+  \item The dependency graph generator extracts the semantic subformulas of the
+          policy and builds a dependency graph between these subformulas. It
+                send this graph to the dataflow constructor.
+  \item For each subformula in the graph, the dataflow constructor asks the
+          evaluation plan generator for an evaluation plan.
+  \item The evaluation plan generator analyses every given subformula,
+          creates an evaluation plan and returns it to the dataflow constructor.
+  \item The dataflow constructor uses all the evaluation plans, the data stream
+          and the time stream to build the final dataflow. It returns the output
+          stream of this dataflow.
+\end{enumerate}
+
+\begin{figure}[H]
  \centering
- \includegraphics[width=\textwidth, keepaspectratio]{parser}
- \caption{Overall parser function. It takes a policy as a string and outputs a
-        tree of subformulas.}
+ \includegraphics[width=\textwidth,height=\textheight,keepaspectratio]{monitor_construction}
+ \caption{Dataflow construction}
+ \label{monitor_construction}
 \end{figure}
 
-The overall parser function is to take the policy that is passed to the monitor
-and break it down into its syntactic subformulas. The subformulas are then put
-into a tree structure, thus keeping the hierarchical information of the formulas
-and their subformulas. 
-As an example, lets take the dummy policy \verb|p(x)&&q(y)|. The parser output
-of this will be:
+\section{Monitor}
+The monitor is responsible for initializing the Timely dataflow and pushing data
+through it. We have build a closed loop monitor, which means that it reads the
+data from a file and sends it to the dataflow epoch at a time.
 
-\includegraphics[width=\textwidth, keepaspectratio, center]{parser_example}
+% Say about config file with number of workers?
+There are two main inputs that the monitor takes - the policy, which will be
+used to build the dataflow graph, and a file containing the data we want to run
+through the dataflow. We will first describe the format of both these inputs and
+then explain how we initialize the dataflow and send data to it.
 
-\subsection{Language Syntax}
-
+\subsection{Policy format}
 The security policy that the monitor will evaluate is expressed in the MFODL
 formal logic. The syntax that is used in the monitor is shown in table
 ~\ref{tab:minimal_language}. These operators make up the minimal MFODL language,
-which is what is introduced in the paper.
+which is what is introduced in the paper\cite{mfodl}.
 \begin{table}[h]
   \centering
   \begin{threeparttable}
@@ -49,18 +102,6 @@ which is what is introduced in the paper.
   \caption{Minimal language syntax}
   \label{tab:minimal_language}
 \end{table}
-
-To build the parser, we used a rust library called \verb|nom| \cite{nom}. It is making an
-extensive use of macros in order to generate parsing functions and provides an
-easy way to combine macros in order to build big parsers.
-
-Using \verb|nom|, we build a parser that recognises the minimal language described
-above and builds a tree with each node in the tree being a syntactic subformula.
-The reason we say 'syntactic subformula' here, is because some formulas have a
-more complex meaning and their semantic subformulas differ from their direct
-subformulas that the parser can recognise from the string. These real and more
-complex subformulas will be extracted in the dependency graph generation and evaluation
-plan generation stages. 
 
 In addition to the minimal MFODL language, we decided to add more operators that are
 internally represented using the minimal language. This adds more flexibility for the
@@ -94,6 +135,65 @@ TODO - finish this table
   \caption{Additional operators}
   \label{tab:additional_operators}
 \end{table}
+
+\subsection{Input data file format}
+The input file is a space-separated values file, which has a single event per
+line. The timepoint and timestamp at which this event happened have to also be
+given in the file. The format we have used is the following:
+\[
+\verb|<timepoint> <timestamp> <event>|
+\]
+The timepoint and the timestamp must be given as integers. The relationship
+between them is described in Section \ref{terminology} and must be complied to
+by the input data file. The event must be expressed in the same format as the policy:
+\verb|<event_name>(arg[, arg]*)|, but it cannot contain any variable names. The
+arguments must be integers or strings. The monitor assumes that
+the input data is correct with respect to these rules and may produce
+incorrect results if otherwise. An example dummy file, which complies with the
+format restrictions, is shown on Listing \ref{example_input_file}.
+
+\begin{listing}[h]
+  \inputminted{rust}{./listings/example_input_file}
+  \caption{Example input data file}
+  \label{lst:example_input_file}
+\end{listing}
+
+\subsection{Dataflow initialization}
+The monitor receives the policy and the input data file path as strings. It
+makes use of the \verb|dataflow_constructor| to build the dataflow graph. Once the
+dataflow is built, it reads the data from the file and pushes it through the
+dataflow, advancing the epochs as specified by the file data. 
+Listing \ref{monitor_initialization} shows
+the monitor code.
+
+\begin{listing}[H]
+  \inputminted[fontsize=\small]{rust}{./listings/monitor_initialization}
+  \caption{Monitor initializes the dataflow and pushes data to the input streams.}
+  \label{lst:monitor_initialization}
+\end{listing}
+
+\section{Parser}
+The parser takes an MFODL policy as a string and builds an internal representation of it.
+We represent the policy as a syntax tree. As an example, the parser output
+for the policy \verb|p(x)&&p(y)| is shown in Figure \ref{parser_example}.
+
+\begin{figure}[h]
+ \centering
+ \includegraphics[width=\textwidth, keepaspectratio]{parser_example}
+ \caption{The parser takes a policy as a string and outputs a formula tree.}
+ \label{parser_example}
+\end{figure}
+
+To build the parser, we used a rust library called \verb|nom| \cite{nom}. It is making an
+extensive use of macros in order to generate parsing functions and provides an
+easy way to combine parsers and build bigger parsers.
+
+Using \verb|nom|, we built a parser that recognises the MFODL policies according
+to the syntax for the miniamal MFODL language with additional operators shown
+in Figures \ref{minimal_language} and \ref{additional_operators}. In the
+following sections we present the formal parser grammar that was used to build
+the parser, the implementation of the syntax tree and finally show some
+simplifications that we added.
 
 \subsection{Formal parser grammar}
 
@@ -142,52 +242,28 @@ An important thing to notice here is that because we are using the non-left
 recursive descent approach, all binary operators are right-associative. That is,
 $A\wedge B\wedge C$ will be parsed as $A\wedge(B\wedge C)$.
 
-\subsection{Internal representation}
+\subsection{Syntax tree}
 The output of the parser is a tree structure built using Rust enums. These are
-extremely well developped in Rust. Thier provided functionality is perfect for
-what we needed here for two main reasons:
+extremely well developped in Rust. Their provided functionality is perfect for
+what we need hrre for two main reasons:
 \begin{itemize}
- \item Each enum instance can store a number of values. This is great for our
+ \item Each enum variant can store a number of values. This is great for our
          use case, because we need to store the children of each formula in that
                 formula representation.
  \item They are supported by the Rust \verb|match| function, which allows easy
          manipulation of those enums later on.
 \end{itemize}
 
-So the enums that we use to build our tree structure look like this:
+The enums that we use to build our syntax tree are shown in Listing
+{formula_types}.
 
-\begin{minted}{rust}
- pub enum Formula {
-     True,
-     False,
-     Fact(String, Vec<Arg>),
-     Not(Box<Formula>),
-     Equals(String, Box<Arg>),
-     NotEquals(String, Box<Arg>),
-     Conj(Box<Formula>, Box<Formula>),
-     AntiConj(Box<Formula>, Box<Formula>),
-     Exists(String, Box<Formula>),
-     Temporal(Box<Regex>, TimeInterval),
-     FormulaError(String)
- }
- 
- pub enum Regex {
-     Stub,
-     Eval(Box<Formula>),
-     Union(Box<Regex>, Box<Regex>),
-     Concat(Box<Regex>, Box<Regex>),
-     Multi(Box<Regex>),
-     RegexError(String)
- }
- 
- pub enum Arg {
-     Int(i32),
-     Str(String),
-     Var(String)
- }
-\end{minted}
+\begin{listing}[h]
+  \inputminted{rust}{./listings/formula_types}
+  \caption{The policy syntax tree is built using enums.}
+  \label{lst:formula_types}
+\end{listing}
 
-As you can see, each enum instance holds the values that
+Notice that each enum variant holds the values that
 comprise it (apart from \verb|True| and \verb|False|, because they don't have any
 values associated with them).
 For example \verb|p(x)&&r(y)| would be represented as:
@@ -197,7 +273,7 @@ For example \verb|p(x)&&r(y)| would be represented as:
 
 You might notice that wherever we need to nest a formula inside a
 formula, we use a \verb|Box<Formula>|. The reason for this is that in order to
-associate values with an enum's instance, the size of this value has to be known
+associate values with an enum's variant, the size of this value has to be known
 at compile time. But the size of a \verb|Formula| cannot be known at compile
 time, especially when the type is recursive and can grow infinitely.
 It would be unsafe to let such a structure exist, and so the Rust developpers
@@ -211,9 +287,30 @@ because the policy might specify its values as integers, strings or variables.
 For example, \verb|'x'| would be considered a string, whereas just \verb|x| would
 be considered a variable.
 
+\subsection{Restrictions}
+
+We place some restrictions on what formulas are accepted by the parser. These
+formulas are syntactically correct but are rejected by the monitor for logical
+reasons. We choose to detect such invalid formulas while building the syntax
+tree in order to produce an early failure and not propagate it to the next
+components of the monitor.
+
+A negation formula ($\neg \phi$) by itself is not allowed. This is because each
+subformula of the policy will be transformed into a stream in the monitor
+dataflow and it is impractical to have a stream containing \emph{"all events
+that are not $\phi$"}. Therefore, we only allow $\neg \phi$ when it is used
+as a direct operand of a concatenation. In a formula $\phi_1 \wedge \neg \phi_2$, we
+can more efficiently evaluate $\neg \phi_2$ by taking the stream $\phi_1$ and
+the stream $\phi_2$ and performing a set difference between the two. This will
+result in the \emph{"set of all formulas that are in $\phi_1$, but not in
+$\phi_2$"}.
+
+The parser recognises when a negation is invalid and produces an error. If the
+negation is valid, it will produce the \verb|AntiConj| enum variant.
+
 \subsection{Syntactic Simplifications}
 
-Here we have implemented several simplifications using equivalences. The meaning
+We have implemented several simplifications using equivalences. The meaning
 of the formula is kept intact, but the simplifications save some computations
 later on in the flow. Additionally, this makes the formulas more readable. 
 Table \ref{simplifications} shows the simplifications we have used. 
@@ -228,6 +325,7 @@ Table \ref{simplifications} shows the simplifications we have used.
             $\langle \FF?|_{\it{I}}$ & $\FF$\\
             $r^*\cdot r$ & $r^*$\\
             $r \cdot \TT?$ & $r$ \\
+            $\neg \phi_1 \wedge \phi_2 $ & $\phi_2 \wedge \phi_1$ \\
 
         \end{tabular}
         \caption{Syntactic simplifications}
@@ -246,19 +344,22 @@ later logic might not work.
  \includegraphics[width=\textwidth, keepaspectratio]{dependency_extractor}
  \caption{Dependency graph generation. The parsed policy tree is transformed
         into a dependency graph.}
+\label{dependency_graph_generation}
 \end{figure}
 
-The dependency graph generator takes the tree representation of the policy that
-was produced by the parser, and generates all semantic subformulas of each node in
-the tree. These semantic subformulas are put into the nodes of a bidirectional
-graph. The edges of the graph express the dependency relations between nodes.
-Each node has a set of edges that point to nodes that it depends on, and another
-set of edges that point to nodes that are dependant on it. The hollow arrows in
-the figure bellow mean "depends on", whereas the solid arrows mean "has a
-dependant". 
-For the following example: 
- \includegraphics[width=150, keepaspectratio, center]{dependency_graph_generator_example}
-, the corresponding meanings for each of the nodes A, B, C are:
+The graph dependency generator takes the policy syntax tree, extracts all
+subformulas and builds a bidirectional dependency graph, putting each subformula
+in a node in the graph. The edges of the graph in one direction mean "has a
+dependency" and in the other direction mean "has a dependant". This way it is
+keeping parent and child information for each formula and its subformulas.
+Figure \ref{dependency_graph_generation} shows the overall function of the
+dependency graph generator. The hollow arrows in the graph mean "has
+a dependency", whereas the solid arrows mean "has a dependant". As an
+example, the dependency graph for the policy \verb|p(x)&&p(y)| is the following:
+ 
+\includegraphics[width=200, keepaspectratio, center]{dependency_graph_generator_example}
+
+The corresponding meanings for each of the nodes A, B, C are:
 \begin{itemize}
         \item{Node A has no dependencies (hence no hollow arrows) and has 1
                 dependant - node C (hence, 1 solid arrow)}
@@ -267,20 +368,86 @@ For the following example:
                 arrows); and it has no dependants (hence, no solid arrows)}
 \end{itemize}
 
-There are two separate modules responsible for this step of the monitor
-construction. One is the dependency graph, which is its own encapsulated module
-and has some invariants which need to be kept. The other is the actual graph
-generation process, which uses the graph. We explain each one of those
-separately below.
+The algorithm for extracting the subformulas from a policy was proposed in the
+MFODL notes\cite{mfodl}. We will first explain how we do this theoretically and
+then show how we implemented it in our monitor.
 
-\subsection{The graph}
-The graph  has to keep the bidirectional connections between nodes
-in the graph at all times. This is its invariant, which is enforced by the
-interface methods that it provides. Keeping this as a separate module allows us
-to easily switch the implementation of the graph if needed and makes testing
-more straightforward.
+\subsection{Theoretical formalism}\label{subformula_derivation}
 
-For now the graph is built using Rust's \verb|HashMap| and \verb|HashSet|
+The MFODL notes\cite{mfodl} give an algorithm to find the subformulas of a
+formula in a formal way. In explaining how we find the subformulas of a formula
+$\phi$, we will break the set of formula operators introduced in \ref{mfodl} into two categories:
+\begin{itemize}
+ \item boolean formulas - $p(t_1, \ldots, t_n)$, $\neg \phi$, $\phi_1 \wedge
+\phi_2$ and $\exists x.\;\phi$
+ \item temporal formulas - $\possiblyMP{\phi}{I}{r}$
+\end{itemize}
+This is because of the very different way in which we find the subformulas for
+each of those groups. First we will explain the more simple boolean formulas and
+then the more complex temporal formulas.
+
+\subsubsection{Boolean formulas}
+To extract the subformula set of boolean formulas, the MFODL notes\cite{mfodl}
+define the $\subf{\phi}$ function as follows:
+\begin{align}%
+\subf{\TT} & = \{\TT\} \\
+\subf{\FF} & = \{\FF\} \\
+\subf{p(t_1,\ldots,t_n)} & = \{p(t_1,\ldots,t_n)\} \\
+\subf{\neg \phi} & =  \{\neg \phi\} \cup \subf{\phi}\\
+\subf{\phi_1 \wedge \phi_2} & =  \{\phi_1 \wedge \phi_2\} \cup \subf{\phi_1} \cup \subf{\phi_2} \\
+\subf{\exists x.\;\phi} & =  \{\exists x.\;\phi\} \cup \subf{\phi}
+\end{align}
+
+This is very easy to do since it requires only to syntactically analyze a
+formula. In the context of our syntax tree representation of a policy,
+$\subf{\phi}$ can be found by a simple depth-first search of the tree. 
+
+\subsubsection{Temporal formulas}
+
+Finding the subformulas of a temporal formula is more complicated than for
+boolean formulas, because they contain regular expressions. The MFODL notes
+define the subformula function for temporal formulas like this:
+
+\begin{align}%
+\subf{\possiblyMP{\phi}{I}{r}} & = \{\possiblyMP{\phi}{I}{r}\} \cup 
+\bigcup_{s \in \Delta(r)}\subf{\possiblyMP{\phi}{I}{s}} \\
+\Delta(\wild) & = \{\TT?\}\\
+\Delta(\phi?)  &  = \{\}\text{, but add $\subf{\phi}$ to subformulas}\\
+\Delta(r + s)  &  = \Delta(r) \cup \Delta(s)\\
+\Delta\;(r \conc s)  &  = \{r\conc t \mid t \in \Delta(s)\} \cup \Delta(r)\\
+\Delta(r^*)  &  = \{ r^*\conc t \mid t \in \Delta(r)\}
+\end{align}
+
+To find the subformulas of a temporal formula, we have to union the subformula
+sets of all its temporal formula derivations. The derivations of a temporal formula
+are found by finding the derivations of the regular expression inside the
+temporal formula. The $\Delta$ function in lines 3.8 to 3.12 shows how to find the
+derivations of regular expressions.
+
+Additionally, the temporal formulas have an interval, which also needs to be
+taken into account. To find all the subformulas for a temporal formula, which
+reasons about events in the past, we need to create a sliding window for each of
+its temporal subformulas. The reason for this will become clear in the next
+section, where we construct the evaluation plans for subformulas.
+
+\subsection{Implementation}
+First we show what graph we use for the dependency graph and then we explain how
+we derive the subformulas in code.
+
+\subsubsection{The graph}
+The graph keeps all subformulas in its nodes. It is responsible for building the
+bidirectional connections between nodes in the graph and maintainging these
+connections whenever we add or update edges.
+
+To insert a subformula in the graph, one needs to suply the formula together
+with its dependencies. The dependencies must already be in the graph, otherwise
+the insertion will fail. It is the responsibility of the user of the graph to
+ensure that all subformulas of a formula $\phi$ have been added to the graph,
+before $\phi$ itself is added. When $\phi$ is added with its dependencies, the
+graph will set up the bidirectional edges between the node of $\phi$ and the
+nodes of its subformulas.
+
+The graph is built using Rust's \verb|HashMap| and \verb|HashSet|
 implementations. Each node holds a \verb|HashSet| of its dependencies and a
 \verb|HashSet| of its dependants:
 
@@ -306,32 +473,22 @@ is in fact:
 
 \includegraphics[width=150,keepaspectratio, center]{dependency_graph_internal_repr}
 
-The bidirectional connection is enforced in the insertion function of the graph.
-To add a new formula to the graph, one needs to make sure that each of the
-dependencies of this formula have already been added to the graph. Only then,
-can the formula be inserted healthily into the graph and the bidirectional
-connection can be established.
-
-There are certain cases, where the dependency graph generation can enter an
-infinite loop. We will explain this more thoroughly below, but here we just say
-that because of this, the dependendency graph interface also offers an
-\verb|update| method. It essentially removes the formula that is being
-updated from the graph, undoing all the bidirectional connections, and then
-reinserts it. Thus, it keeps the invariant.
 \subsection{The generation}
 
-Generating the dependency graph from the formula tree is done by applying the
-dependency algorithm described in section TODO to each formula in the formula
-tree. Once we get all the semantic subformulas for a formula, we recursively
-get their subformulas and add them to the graph. At this point, we know that all
-children of the current formula are already in the graph. This means it is now
-safe to add it to the dependency graph, which in turn will take care of
-setting up the dependant$\leftrightarrow$dependency bidirectional connection.
-This procedure is shown in pseudo code in Algorithm
-\ref{dep_graph_rough_algorithm}. We only give the pseudo code here in order to
-bring attention to the important steps of the algorithm and not confuse the reader
-with a lot of Rust code and formula type specific manipulations. If interested,
-please refer to the source code. 
+Generating the dependency graph from the syntax tree follows the theoretical
+approach described in Section \ref{subformula_derivation} very closely. It
+separates the subformula derivation for boolean formulas from the subformula
+derivation for temporal formulas and it creates sliding windows for all temporal
+formula subformulas.
+
+We create the dependency graph as an empty hash map initially. To populate it,
+we walk the formula syntax tree in DFS post-order manner. At each leaf, we add
+its formula to the graph with no dependencies. At each node, if it holds a boolean
+formula operator, we add it to the graph with a list of dependencies containing
+all its immediate subformulas. If it is a temporal formula, we derive its
+subformulas by analysing the regular expressions and creating sliding windows as
+described in Section \ref{subformula_derivation}. The pseudocode of this
+procedure is shown in Algorithm \ref{dep_graph_rough_algorithm}.
 
 \begin{algorithm}\label{}
 \caption{Build dependency graph}\label{dep_graph_rough_algorithm}
@@ -343,64 +500,18 @@ please refer to the source code.
 \EndProcedure
 \State
 \Procedure{populate\_dependency\_graph}{formula, graph}
-\State $\textit{subformulas} \gets \text{nodes of }\textit{policy\_tree}$
-\State \For{$\textit{f} \textbf{ in } \textit{subformulas}$}
-\State $\textit{semantic\_subformulas} \gets \textsc{generate\_semantic\_subformulas(\textit{f})}$
+\State \If{$\textsc{boolean\_formula(}\textit{f}\textsc{)}}$}
+\State $\textit{subformulas} \gets \textsc{direct\_syntax\_tree\_children(\textit{f})}$
 \State $\textit{dependencies } \gets \langle\rangle$
-\State \For{$\textit{semantic\_subf} \text{ in } \textit{semantic\_subformulas}$}
-\State $\textit{hash} \gets \textsc{populate\_dependency\_graph(}
+\State \For{$\textit{subf} \text{ in } \textit{subformulas}$}
+\State $\textit{Id} \gets \textsc{populate\_dependency\_graph(}
 \textit{semantic\_subf} \text{, graph)}$
-\State $\textsc{ADD(}\textit{dependencies, hash} \text{)}$
-\State $\textsc{INSERT(} \text{graph, } \textit{f,  dependencies}, text{)}$
-\Endfor
+\State $\textsc{ADD(}\textit{dependencies, Id} \text{)}$
+\State $\textsc{INSERT(} \text{graph, } \textit{subf,  dependencies}, text{)}$
 \Endfor
 \EndProcedure
 \end{algorithmic}
 \end{algorithm}
-Boolean formulas follow this algorithm exactly. Temporal operators, however,
-need some special care. 
-
-Firstly, if the regular expression inside the temporal formula is a Kleene star,
-its subformula set includes itself. Semantically, the Kleene star regular
-expression accumulates its own results from previous points in time. In the
-dependency graph generation process we do not consider time yet, so we simply
-have to store $\phi$ as its own subformula. If we blindly follow
-Algorithm \ref{dep_graph_rough_algorithm}, we would break the precondition of
-the graph that all dependencies of $\phi$ need to be in the graph, before
-inserting
-$\phi$ itself. This problem occurs because $\phi$  is its own
-subformula and it has not been inserted in the graph yet. This is why we
-insert an empty formula (with no dependencies) before we start iterating over the
-semantic subformulas on line 12. Then, at the end we \verb|update| the node in
-the graph.
-
-Secondly, we need to create a sliding window for every temporal formula before
-adding it to the graph. This is because the evaluation plan generation works by
-calculating time differences between timepoints. Depending on the runtime
-difference of the timestamps of the current and the previous timepoint, there will be only 1
-interval shift which will be correct. However, at construction time, we have to
-calculate all the possible time differences and insert them to the graph as
-'potential dependencies'. We do this by shifting the
-interval of the formula by 1 until we reach [0, 0]. For example, the semantic subformulas of the
-formula $\possiblyMP{}{[2,4]}{p(x)}$ are
- $\possiblyMP{}{[1,3]}{p(x)}$, 
- $\possiblyMP{}{[0,2]}{p(x)}$, 
- $\possiblyMP{}{[0,1]}{p(x)}$ and
- $\possiblyMP{}{[0,0]}{p(x)}$. Each of these will have different children (they
-would differ in the intervals) and so, needs to be treated separately in the
-recursive call on line 13.
-
-And lastly, the semantic subformulas for a temporal formula ($\phi$) are created
-using the algorithm described in TODO. It does some transformations on the
-regular expressions inside the temporal formula and recursively creates more
-subformulas depending on the regex. Additionally, the temporal formula might
-also have some boolean subformulas, which are left untouched. For more
-information on how this works, please see the algorithm described in TODO and
-the source code. Here, we 
-want to make clear that special operations are needed to derive the semantic
-subformulas of the temporal formula. Both the boolean and temporal subformulas
-of $\phi$ need to be recursively added to the graph, before we can add them to
-$\phi$'s dependencies set and insert $\phi$ in the graph.
 
 \section{Evaluation plan generation}\label{evaluation_plan_generation}
 
