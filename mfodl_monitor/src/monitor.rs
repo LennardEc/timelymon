@@ -2,6 +2,7 @@ use std::io::BufReader;
 use std::io::BufRead;
 use std::fs::File;
 
+use constants::NUM_WORKERS;
 use parser::parser::parse_formula;
 use dependency_graph_generator::dependency_graph_generator::build_dependency_graph;
 use dataflow_constructor::dataflow_constructor::create_dataflow;
@@ -12,8 +13,6 @@ use timely::dataflow::operators::Input;
 use timely::dataflow::operators::Probe;
 use timely::dataflow::operators::Inspect;
 
-const NUM_WORKERS: usize = 1;
-
 pub fn monitor_start(policy: String, filepath: String) {
     timely::execute(Configuration::Process(NUM_WORKERS), move |worker| {
         let (mut input, mut time_input, probe)
@@ -23,6 +22,9 @@ pub fn monitor_start(policy: String, filepath: String) {
             let (time_input, time_stream) = scope.new_input::<usize>();
             
             let syntax_tree = parse_formula(&policy);
+            
+            eprintln!("Recognised formula: {}...", syntax_tree.to_string());
+            
             let dependency_graph = build_dependency_graph(&syntax_tree);
             let (attrs, output) = create_dataflow(dependency_graph,
                                                   data_stream,

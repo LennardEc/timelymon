@@ -46,10 +46,7 @@ use timeunits::*;
 pub fn parse_formula(s: &str) -> Formula {
     let res = formula(s);
     match res {
-        Done(_i, o) => {
-            eprintln!("Recognised formula: {}...", o.to_string());
-            o
-        },
+        Done(_i, o) => o,
         _ => Formula::FormulaError(String::from(format!("Unable to parse formula: {}", s)))
     }
 }
