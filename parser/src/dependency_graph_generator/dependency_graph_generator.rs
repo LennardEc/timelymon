@@ -1,13 +1,15 @@
-use types::*;
-use types::Formula::*;
-use types::Regex::*;
-use dependency_graph::DependencyGraph;
-use std::collections::HashSet;
 use std::hash::Hash;
-use timeunit::*;
+use std::collections::HashSet;
+
+use timeunits::*;
+use parser::formula_syntax_tree::*;
+use parser::formula_syntax_tree::Formula::*;
+use parser::formula_syntax_tree::Regex::*;
+
+use dependency_graph_generator::dependency_graph::DependencyGraph;
 
 pub fn build_dependency_graph(f: &Formula) -> DependencyGraph {
-    let mut graph = DependencyGraph::new();
+    let mut graph = DependencyGraph::new(f.clone());
     populate_dependency_graph(f, &mut graph);
 
     graph

@@ -1,13 +1,15 @@
+use std::fmt;
 use std::collections::HashMap;
 use std::collections::HashSet;
-use types::Formula;
-use types::Formula::{FormulaError};
-use std::fmt;
+
 use constants::calculate_hash;
+use parser::formula_syntax_tree::Formula;
+use parser::formula_syntax_tree::Formula::{FormulaError};
 
 type Id = u64;
 
 pub struct DependencyGraph {
+    policy: Formula,
     base_formulas: HashSet<Id>,
     h: HashMap<Id, Node>
 }
@@ -27,8 +29,8 @@ impl Node {
 impl DependencyGraph {
 
     /// Create an empty graph
-    pub fn new() -> DependencyGraph {
-        DependencyGraph {base_formulas: HashSet::new(), h: HashMap::new()}
+    pub fn new(policy: Formula) -> DependencyGraph {
+        DependencyGraph {policy, base_formulas: HashSet::new(), h: HashMap::new()}
     }
 
     /// Insert a formula in the dependency graph.
@@ -138,6 +140,10 @@ impl DependencyGraph {
         h
     }
 
+    pub fn get_policy_formula(&self) -> Formula {
+        self.policy.clone()
+    }
+
     /// Set up bidirectional connection between the formula node and its
     /// subformula nodes. The formula node must be in the graph already.
     fn set_up_bidirectional_connection(&mut self, f: &Formula,
@@ -200,18 +206,18 @@ impl fmt::Display for DependencyGraph {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use types::*;
+    use parser::formula_syntax_tree::*;
     use constants::get_diff;
 
     #[test]
     fn insertion_updates_dependants() {
-        let mut graph = DependencyGraph::new();
-
         let lhs = TEST_FORMULA!(x => 4);
         let rhs = TEST_FORMULA!(x => 5);
         
         let f = build_conj(lhs.clone(), rhs.clone());
         
+        let mut graph = DependencyGraph::new(f.clone());
+
         graph.insert(lhs.clone(), vec![]);
         graph.insert(rhs.clone(), vec![]);
         graph.insert(f.clone(), vec![lhs.clone(), rhs.clone()]);
@@ -227,11 +233,11 @@ mod tests {
 
     #[test]
     fn base_formulas() {
-        let mut graph = DependencyGraph::new();
         let fst = TEST_FORMULA!(x => 1);
         let snd = TEST_FORMULA!(x => 2);
         let trd = build_conj(fst.clone(), snd.clone());
 
+        let mut graph = DependencyGraph::new(trd.clone());
         graph.insert(fst.clone(), vec![]);
         graph.insert(snd.clone(), vec![]);
         graph.insert(trd, vec![fst.clone(), snd.clone()]);
@@ -244,11 +250,11 @@ mod tests {
 
     #[test]
     fn get_formula_dependencies_test() {
-        let mut graph = DependencyGraph::new();
         let fst = TEST_FORMULA!(x => 1);
         let snd = TEST_FORMULA!(x => 2);
         let trd = build_conj(fst.clone(), snd.clone());
 
+        let mut graph = DependencyGraph::new(trd.clone());
         graph.insert(fst.clone(), vec![]);
         graph.insert(snd.clone(), vec![]);
         graph.insert(trd.clone(), vec![fst.clone(), snd.clone()]);

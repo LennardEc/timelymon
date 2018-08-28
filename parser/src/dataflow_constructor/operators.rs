@@ -1,4 +1,3 @@
-use timely::dataflow::channels::pact::Pipeline;
 use std::collections::{HashMap, HashSet};
 use std::iter::FromIterator;
 use timely::dataflow::{Stream, Scope};
@@ -9,57 +8,60 @@ use timely::dataflow::operators::generic::OutputHandle;
 use timely::dataflow::operators::Capability;
 use timely::dataflow::operators::{Map, Filter as timely};
 use timely::dataflow::operators::generic::builder_rc::OperatorBuilder;
-use timeunit::TS;
 use timely::dataflow::operators::generic::Notificator;
 use timely::dataflow::operators::generic::FrontierNotificator;
 use timely::dataflow::operators::generic::FrontieredInputHandle;
 use timely::progress::nested::product::Product;
 use timely::progress::timestamp::RootTimestamp;
-use types::Arg;
 use timely::dataflow::channels::pact::Exchange;
-use constants::calculate_hash;
 use timely::dataflow::channels::Content;
+use timely::dataflow::channels::pact::Pipeline;
 
-// We need to use Vec<Arg> instead of D, because we need to be able to access the
+use timeunits::TS;
+use constants::calculate_hash;
+use parser::formula_syntax_tree::Arg;
+use dataflow_constructor::dataflow_constructor::Record;
+
+// We need to use Record instead of D, because we need to be able to access the
 // individual data elements and perform .get operations on the vector. I need
 // to know that it is a vector in order to use its functions.
 pub trait Operators<G: Scope<Timestamp=Product<RootTimestamp, usize>>> {
     fn join(&self, 
-            rhs_stream: &Stream<G, Vec<Arg>>, 
+            rhs_stream: &Stream<G, Record>, 
             lhs_attrs: &Vec<String>, 
-            rhs_attrs: &Vec<String>) -> (Vec<String>, Stream<G, Vec<Arg>>);
+            rhs_attrs: &Vec<String>) -> (Vec<String>, Stream<G, Record>);
 
     fn union(&self, 
-             rhs_stream: &Stream<G, Vec<Arg>>, 
+             rhs_stream: &Stream<G, Record>, 
              lhs_attrs: &Vec<String>, 
-             rhs_attrs: &Vec<String>) -> (Vec<String>, Stream<G, Vec<Arg>>);
+             rhs_attrs: &Vec<String>) -> (Vec<String>, Stream<G, Record>);
 
     fn anti_join(&self, 
-                  rhs_stream: &Stream<G, Vec<Arg>>, 
+                  rhs_stream: &Stream<G, Record>, 
                   lhs_attrs: &Vec<String>, 
-                  rhs_attrs: &Vec<String>) -> (Vec<String>, Stream<G, Vec<Arg>>);
+                  rhs_attrs: &Vec<String>) -> (Vec<String>, Stream<G, Record>);
  
     fn projection(&self,
                   attrs: &Vec<String>,
                   wanted_attrs: &Vec<String>)
-                      -> (Vec<String>, Stream<G, Vec<Arg>>);
+                      -> (Vec<String>, Stream<G, Record>);
 
     fn filter(&self,
               attrs: Vec<String>,
               var: String,
-              val: Arg) -> (Vec<String>, Stream<G, Vec<Arg>>);
+              val: Arg) -> (Vec<String>, Stream<G, Record>);
     
     fn neg_filter(&self,
               attrs: Vec<String>,
               var: String,
-              val: Arg) -> (Vec<String>, Stream<G, Vec<Arg>>);
+              val: Arg) -> (Vec<String>, Stream<G, Record>);
 }
 
-impl<G: Scope<Timestamp=Product<RootTimestamp, usize>>> Operators<G> for Stream<G, Vec<Arg>> {    
+impl<G: Scope<Timestamp=Product<RootTimestamp, usize>>> Operators<G> for Stream<G, Record> {    
     fn join(&self,
-            rhs_stream: &Stream<G, Vec<Arg>>,
+            rhs_stream: &Stream<G, Record>,
             lhs_attrs: &Vec<String>,
-            rhs_attrs: &Vec<String>) -> (Vec<String>, Stream<G, Vec<Arg>>) {
+            rhs_attrs: &Vec<String>) -> (Vec<String>, Stream<G, Record>) {
 
         let (new_attrs, lhs_key_indices, rhs_key_indices) 
             = find_common_bound_variables(lhs_attrs.clone(), rhs_attrs.clone());
@@ -109,9 +111,9 @@ impl<G: Scope<Timestamp=Product<RootTimestamp, usize>>> Operators<G> for Stream<
     }
 
     fn union(&self, 
-             rhs_stream: &Stream<G, Vec<Arg>>, 
+             rhs_stream: &Stream<G, Record>, 
              lhs_attrs: &Vec<String>, 
-             rhs_attrs: &Vec<String>) -> (Vec<String>, Stream<G, Vec<Arg>>) {
+             rhs_attrs: &Vec<String>) -> (Vec<String>, Stream<G, Record>) {
 
         let (new_attr_order, lhs_key_indices, rhs_key_indices) 
             = find_common_bound_variables(lhs_attrs.clone(), rhs_attrs.clone());
@@ -154,9 +156,9 @@ impl<G: Scope<Timestamp=Product<RootTimestamp, usize>>> Operators<G> for Stream<
 
 
     fn anti_join(&self, 
-                  rhs_stream: &Stream<G, Vec<Arg>>, 
+                  rhs_stream: &Stream<G, Record>, 
                   lhs_attrs: &Vec<String>, 
-                  rhs_attrs: &Vec<String>) -> (Vec<String>, Stream<G, Vec<Arg>>) {
+                  rhs_attrs: &Vec<String>) -> (Vec<String>, Stream<G, Record>) {
 
         let (new_var_order, lhs_key_indices, rhs_key_indices) 
             = find_common_bound_variables(lhs_attrs.clone(), rhs_attrs.clone());
@@ -204,7 +206,7 @@ impl<G: Scope<Timestamp=Product<RootTimestamp, usize>>> Operators<G> for Stream<
     fn projection(&self,
                   attrs: &Vec<String>,
                   unwanted_vars: &Vec<String>)
-                                          -> (Vec<String>, Stream<G, Vec<Arg>>) {
+                                          -> (Vec<String>, Stream<G, Record>) {
 
         let (indices, new_attrs) = get_wanted_indices(&attrs, &unwanted_vars);
 
@@ -216,7 +218,7 @@ impl<G: Scope<Timestamp=Product<RootTimestamp, usize>>> Operators<G> for Stream<
     fn filter(&self,
               attrs: Vec<String>,
               var: String,
-              val: Arg) -> (Vec<String>, Stream<G, Vec<Arg>>){
+              val: Arg) -> (Vec<String>, Stream<G, Record>){
         
         let indices = get_var_indices(&attrs, var);
 
@@ -230,7 +232,7 @@ impl<G: Scope<Timestamp=Product<RootTimestamp, usize>>> Operators<G> for Stream<
     fn neg_filter(&self,
               attrs: Vec<String>,
               var: String,
-              val: Arg) -> (Vec<String>, Stream<G, Vec<Arg>>){
+              val: Arg) -> (Vec<String>, Stream<G, Record>){
         
         let indices = get_var_indices(&attrs, var);
         
@@ -242,8 +244,8 @@ impl<G: Scope<Timestamp=Product<RootTimestamp, usize>>> Operators<G> for Stream<
     }
 }
 
-pub fn temporal_join<G>(streams: Vec<(TS, Stream<G, Vec<Arg>>)>,
-                        time_stream: Stream<G, usize>) -> Stream<G, Vec<Arg>> 
+pub fn temporal_join<G>(streams: Vec<(TS, Stream<G, Record>)>,
+                        time_stream: Stream<G, usize>) -> Stream<G, Record> 
     where
         G: Scope<Timestamp=Product<RootTimestamp, usize>> {
         
@@ -256,7 +258,7 @@ pub fn temporal_join<G>(streams: Vec<(TS, Stream<G, Vec<Arg>>)>,
 
     nary(streams, time_stream, pacts, time_pact, move |_cap| {
         // (tp -> (ts_diff->[data]))
-        let mut stash: HashMap<usize, HashMap<TS, Vec<Vec<Arg>>>> = HashMap::new();
+        let mut stash: HashMap<usize, HashMap<TS, Vec<Record>>> = HashMap::new();
         let mut tp_to_ts: HashMap<usize, usize> = HashMap::new();
         
         move |inputs, time_input, output, notificator| {
@@ -319,19 +321,19 @@ pub fn temporal_join<G>(streams: Vec<(TS, Stream<G, Vec<Arg>>)>,
     })
 }
 
-fn nary<B, L, P, G, P2>(others: Vec<(TS, Stream<G, Vec<Arg>>)>,
+fn nary<B, L, P, G, P2>(others: Vec<(TS, Stream<G, Record>)>,
                     time_stream: Stream<G, usize>,
                     mut pacts: Vec<P>,
                     time_pact: P2,
-                    constructor: B) -> Stream<G, Vec<Arg>>
+                    constructor: B) -> Stream<G, Record>
     where
         G: Scope<Timestamp=Product<RootTimestamp, usize>>,  
         B: FnOnce(Capability<Product<RootTimestamp, usize>>) -> L,
-        L: FnMut(&mut Vec<(TS, FrontieredInputHandle<G::Timestamp, Vec<Arg>, P::Puller>)>,
+        L: FnMut(&mut Vec<(TS, FrontieredInputHandle<G::Timestamp, Record, P::Puller>)>,
                  &mut FrontieredInputHandle<G::Timestamp, usize, P2::Puller>,
-                 &mut OutputHandle<G::Timestamp, Vec<Arg>, Tee<G::Timestamp, Vec<Arg>>>,
+                 &mut OutputHandle<G::Timestamp, Record, Tee<G::Timestamp, Record>>,
                  &mut Notificator<G::Timestamp>) + 'static,
-        P: ParallelizationContract<Product<RootTimestamp, usize>, Vec<Arg>>,
+        P: ParallelizationContract<Product<RootTimestamp, usize>, Record>,
         P2: ParallelizationContract<Product<RootTimestamp, usize>, usize> {
 
     let scope = others[0].1.scope();
@@ -394,22 +396,22 @@ fn compute_ts_diff(current_tp: usize, tp_to_ts: &HashMap<usize, usize>) -> TS {
 }
 
 fn clear_stash_for_tp(tp: usize,
-                      stash: &mut HashMap<usize, HashMap<TS, Vec<Vec<Arg>>>>) 
-    -> HashMap<TS, Vec<Vec<Arg>>> {
+                      stash: &mut HashMap<usize, HashMap<TS, Vec<Record>>>) 
+    -> HashMap<TS, Vec<Record>> {
     stash.remove(&tp).unwrap_or(HashMap::new())
 }
 
-fn insert_data_in_stash(data: &mut Content<Vec<Arg>>,
+fn insert_data_in_stash(data: &mut Content<Record>,
                         tp: usize,
                         ts_diff: TS,
-                        stash: &mut HashMap<usize, HashMap<TS, Vec<Vec<Arg>>>>) {
+                        stash: &mut HashMap<usize, HashMap<TS, Vec<Record>>>) {
     stash.entry(tp).or_insert_with(HashMap::new)
          .entry(ts_diff).or_insert_with(Vec::new)
          .append(&mut Vec::from_iter(data.iter().cloned()));
 }
 
 fn get_data_for_ts_diff(ts_diff: TS,
-                        mut tp_stash: HashMap<TS, Vec<Vec<Arg>>>) -> Vec<Vec<Arg>>{
+                        mut tp_stash: HashMap<TS, Vec<Record>>) -> Vec<Record>{
     tp_stash.remove(&ts_diff)
             .unwrap_or(tp_stash.remove(&TS::infinity())
             .unwrap_or(Vec::new()))
@@ -430,7 +432,7 @@ fn get_wanted_indices(all: &Vec<String>, unwanted: &Vec<String>) -> (Vec<usize>,
     (indices, attrs)
 }
 
-fn get_wanted_values(tuple: Vec<Arg>, indices: &Vec<usize>) -> Vec<Arg> {
+fn get_wanted_values(tuple: Record, indices: &Vec<usize>) -> Record {
     let mut wanted_values = Vec::new();
 
     indices.iter().for_each(|&i| {
@@ -507,27 +509,27 @@ fn transfer_non_key_attrs_to(attrs: &mut Vec<String>, vec: Vec<String>, key_indi
     attrs.append(&mut non_keys);
 }
 
-fn save_keyed_tuple(key: &Vec<Arg>,
-               non_key: &Vec<Arg>,
+fn save_keyed_tuple(key: &Record,
+               non_key: &Record,
                time: Product<RootTimestamp, usize>,
-               stash: &mut HashMap<usize, HashMap<Vec<Arg>, Vec<Vec<Arg>>>>) {
+               stash: &mut HashMap<usize, HashMap<Record, Vec<Record>>>) {
     stash.entry(tp(time)).or_insert_with(HashMap::new)
          .entry(key.clone()).or_insert_with(Vec::new)
          .push(non_key.clone());
 }
 
-fn save_tuple(tuple: Vec<Arg>,
+fn save_tuple(tuple: Record,
               time: Product<RootTimestamp, usize>,
-              stash: &mut HashMap<usize, HashSet<Vec<Arg>>>) {
+              stash: &mut HashMap<usize, HashSet<Record>>) {
     stash.entry(tp(time)).or_insert_with(HashSet::new)
          .insert(tuple);
 }
 
-fn join_with_rhs(key: Vec<Arg>,
-                 non_key: Vec<Arg>,
+fn join_with_rhs(key: Record,
+                 non_key: Record,
                  time: Product<RootTimestamp, usize>,
-                 rhs_stash: &HashMap<usize, HashMap<Vec<Arg>, Vec<Vec<Arg>>>>)
-    -> Vec<Vec<Arg>> {
+                 rhs_stash: &HashMap<usize, HashMap<Record, Vec<Record>>>)
+    -> Vec<Record> {
 
     let mut joined_tuples = Vec::new();
 
@@ -546,11 +548,11 @@ fn join_with_rhs(key: Vec<Arg>,
     joined_tuples
 }
 
-fn join_with_lhs(key: Vec<Arg>,
-                 non_key: Vec<Arg>,
+fn join_with_lhs(key: Record,
+                 non_key: Record,
                  time: Product<RootTimestamp, usize>,
-                 lhs_stash: &HashMap<usize, HashMap<Vec<Arg>, Vec<Vec<Arg>>>>)
-    -> Vec<Vec<Arg>> {
+                 lhs_stash: &HashMap<usize, HashMap<Record, Vec<Record>>>)
+    -> Vec<Record> {
 
     let mut joined_tuples = Vec::new();
 
@@ -573,7 +575,7 @@ fn tp(time: Product<RootTimestamp, usize>) -> usize {
     time.inner.clone()
 }
 
-fn reorder_attributes(tuple: Vec<Arg>, indices: &Vec<usize>) -> Vec<Arg> {
+fn reorder_attributes(tuple: Record, indices: &Vec<usize>) -> Record {
     split_keys(tuple, indices).0
 }
 
@@ -588,7 +590,7 @@ fn get_var_indices(attrs: &Vec<String>, var: String) -> Vec<usize> {
     indices
 }
 
-fn var_equals_val(tuple: &Vec<Arg>, val: &Arg, indices: &Vec<usize>) -> bool {
+fn var_equals_val(tuple: &Record, val: &Arg, indices: &Vec<usize>) -> bool {
     let mut all_equal = true;
 
     indices.iter().for_each(|i| {
@@ -607,16 +609,14 @@ fn var_equals_val(tuple: &Vec<Arg>, val: &Arg, indices: &Vec<usize>) -> bool {
 mod test {
     use super::*;
     use std;
+    use std::collections::HashMap;
+    use timely;
     use timely::dataflow::operators::Probe;
     use timely::dataflow::operators::Input;
-    use operators::get_wanted_indices;
-    use operators::find_common_bound_variables;
-    use std::collections::HashMap;
     use timely::dataflow::operators::Capture;
     use timely::dataflow::operators::capture::extract::Extract;
-    use timely;
     use timely::dataflow::channels::pact::Pipeline;
-    use types::Arg;
+    use parser::formula_syntax_tree::Arg;
 
     const NUM_WORKERS: usize = 10;
 
@@ -683,8 +683,8 @@ mod test {
 
             let (mut lhs_input, mut rhs_input, probe) = 
                 worker.dataflow::<usize,_,_>(|scope| {
-                let (lhs_input, lhs_stream) = scope.new_input::<Vec<Arg>>();
-                let (rhs_input, rhs_stream) = scope.new_input::<Vec<Arg>>();
+                let (lhs_input, lhs_stream) = scope.new_input::<Record>();
+                let (rhs_input, rhs_stream) = scope.new_input::<Record>();
     
                 let (attr, output) = match join_var {
                     0 => {
@@ -754,7 +754,7 @@ mod test {
         assert_eq!(expected_res, actual_res);
     }
 
-    fn sort_operator_result(res: &mut Vec<(usize, Vec<Vec<Arg>>)>) {
+    fn sort_operator_result(res: &mut Vec<(usize, Vec<Record>)>) {
         
         res.sort();
         res.iter().for_each(|(ref mut tp, ref mut tuples)|{
@@ -762,7 +762,7 @@ mod test {
         });
     }
 
-    fn print_operator_result(res: &Vec<(usize, Vec<Vec<Arg>>)>) {
+    fn print_operator_result(res: &Vec<(usize, Vec<Record>)>) {
         res.iter().for_each(|(time, tuples)| {
             println!("Tp {}: ", time.to_string());
             for tuple in tuples {
@@ -839,7 +839,7 @@ mod test {
 
             let (mut input, probe) = 
                 worker.dataflow::<usize,_,_>(|scope| {
-                let (input, stream) = scope.new_input::<Vec<Arg>>();
+                let (input, stream) = scope.new_input::<Record>();
     
                 let (attrs, output) = stream.projection(&attrs, &unwanted_attrs);
 
@@ -951,7 +951,7 @@ mod test {
                     let mut pacts = Vec::new();
 
                     for (ts, stream_data) in datas.clone() {
-                        let (input, stream) = scope.new_input::<Vec<Arg>>();
+                        let (input, stream) = scope.new_input::<Record>();
                         inputs.push((ts, input));
                         streams.push((ts, stream));
                         pacts.push(Pipeline);
@@ -1101,7 +1101,7 @@ mod test {
                    let mut pacts = Vec::new();
 
                    for (ts, stream_data) in datas.clone() {
-                       let (input, stream) = scope.new_input::<Vec<Arg>>();
+                       let (input, stream) = scope.new_input::<Record>();
                        inputs.push((ts, input));
                        streams.push((ts, stream));
                        pacts.push(Pipeline);

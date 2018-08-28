@@ -11,6 +11,7 @@ pbr = "1.0.0"
 timely = "0.6.0"
 abomonation = "0.5.0"
 timely_communication = "0.6.0"
+abomonation_derive = "*"
 
 [lib]
 name = "parser"

@@ -4,7 +4,7 @@ extern crate timely;
 extern crate pbr;
 
 use parser::*;
-use parser::monitor::Monitor;
+use parser::create_dataflow;
 use std::io::BufReader;
 use std::io::BufRead;
 use std::fs::File;
@@ -45,9 +45,9 @@ fn main() {
             let (input, stream) = scope.new_input::<String>();
             let (time_input, time_stream) = scope.new_input::<usize>();
             
-            let (attrs, output) = Monitor::init(stream, time_stream, f.to_string());
+            let (attrs, output) = create_dataflow(stream, time_stream, f.to_string());
    
-            output.inspect(|d| eprintln!("\rFound violation: {:?}", d));
+            //output.inspect(|d| eprintln!("\rFound violation: {:?}", d));
             output.capture_into(send);
             (input, time_input, output.probe())
         });
@@ -65,7 +65,7 @@ fn main() {
         if let Ok(fi) = File::open(input_data_file.clone()) {
             eprintln!("File opened");
             
-            let mut prev_tp: i32   = -1;
+            let mut prev_tp: i32   = 0;
             let mut curr_tp: usize = 0;
             let mut curr_ts: usize = 0;
             let mut counter: usize = 0;
@@ -73,6 +73,7 @@ fn main() {
             let mut tss = Vec::new();
 
 
+            println!("Thread IDnit: {:?}", std::thread::current().id());
             let mut file = BufReader::new(&fi);
             for line in file.lines() {
                 pb.inc();
@@ -88,11 +89,6 @@ fn main() {
                 if curr_ts == 0 {
                     tp_diff = data_tp;
                     curr_ts = data_ts;
-                    
-                    time_input.advance_to(curr_tp);
-                    time_input.send(curr_ts);
-
-                    input.advance_to(curr_tp);
                 }
        
                 // If the event rate was input as 0, we don't modify the data
@@ -126,16 +122,16 @@ fn main() {
                 }
                 
                 if prev_tp < (curr_tp as i32) {
+                    let start = SystemTime::now();
+                    
                     time_input.advance_to(curr_tp);
                     time_input.send(curr_ts);
-
-                    let start = SystemTime::now();
                             
                     input.advance_to(curr_tp);
                     worker.step_while(|| probe.less_than(input.time()));
 
                     let duration = start.elapsed().unwrap();
-	            let in_ms = duration.as_secs() * 1000 +
+	                let in_ms = duration.as_secs() * 1000 +
             	                    duration.subsec_nanos() as u64 / 1000000;
                     send_latency.send(in_ms);
                     prev_tp = curr_tp as i32;
@@ -157,21 +153,33 @@ fn main() {
     let mid = all_durations.len()/2;
     let latency_median = all_durations[mid];
     println!("\nAverage latency: {}", latency_median);
-    std::fs::write(output_file, format!("{}\n",latency_median.to_string()));
+
+    let mut latencies_str = String::new();
+    latencies_str.push_str(&format!("{}\n",latency_median.to_string()));
+
+    let fst = all_durations.remove(0);
+    latencies_str.push_str(&fst.to_string());
+    
+    for d in all_durations {
+        latencies_str.push_str(&format!(",{}", d));
+    }
+    
+    latencies_str.push('\n');
+    std::fs::write(output_file, latencies_str);
 
     let res: Vec<_> = recv.extract().iter().cloned()
         .map(|(time, tuples)| (time.inner, tuples))
         .collect();
 
-   println!("\nResult:");
-   res.iter().for_each(|(time, tuples)| {
-       println!("Tp {}: ", time.to_string());
-       for tuple in tuples {
-           print!("    ");
-           tuple.into_iter().for_each(|d| {
-               print!("  {}  ", d.to_string());
-           });
-           println!();
-       }
-   });
+//   println!("\nResult:");
+//   res.iter().for_each(|(time, tuples)| {
+//       println!("Tp {}: ", time.to_string());
+//       for tuple in tuples {
+//           print!("    ");
+//           tuple.into_iter().for_each(|d| {
+//               print!("  {}  ", d.to_string());
+//           });
+//           println!();
+//       }
+//   });
 }

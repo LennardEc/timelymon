@@ -1,12 +1,13 @@
-use types::*;
-use types::Formula::*;
-use types::Regex::*;
-use std::clone::Clone;
-use timeunit::*;
-use timeunit::TP::*;
-use evaluation_plan_generator::Expr::*;
 use std::fmt;
 use std::collections::HashMap;
+
+use timeunits::*;
+use timeunits::TP::*;
+use parser::formula_syntax_tree::*;
+use parser::formula_syntax_tree::Formula::*;
+use parser::formula_syntax_tree::Regex::*;
+
+use evaluation_plan_generator::evaluation_plan_generator::Expr::*;
 
 #[derive(Debug, PartialEq, Eq, Clone, Ord, PartialOrd)]
 pub enum Expr {

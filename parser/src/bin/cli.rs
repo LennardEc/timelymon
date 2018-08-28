@@ -1,22 +1,24 @@
 #[macro_use]
-
 extern crate text_io;
 extern crate parser;
 extern crate timely;
 
 use std::io;
-use std::io::Write;
-use parser::*;
-use parser::monitor::Monitor;
-use parser::Formula::*;
-use std::io::BufReader;
-use std::io::BufRead;
 use std::fs::File;
+use std::io::Write;
+use std::io::BufRead;
+use std::io::BufReader;
 use std::collections::HashMap;
-use timely::dataflow::operators::Input;
-use timely::dataflow::operators::Capture;
-use timely::dataflow::operators::capture::Extract;
-use timely::dataflow::operators::Probe;
+
+use parser::TS;
+use parser::Expr;
+use parser::Formula;
+use parser::Formula::*;
+use parser::parse_formula;
+use parser::monitor_start;
+use parser::build_dependency_graph;
+use parser::generate_boolean_evaluation_plan;
+use parser::generate_temporal_evaluation_plans;
 
 /// This is intended to run an interactive prompt for the MFODL parser. 
 /// Writing 'q' exits the prompt.
@@ -77,61 +79,7 @@ fn main() {
                     
                     },
                     "monitor" => {
-                        let (send, recv) = ::std::sync::mpsc::channel();
-                        let send = std::sync::Arc::new(std::sync::Mutex::new(send));
-    
-                        timely::execute(timely::Configuration::Process(1),
-                        move |worker| {
-                            let send = send.lock().unwrap().clone();
-                            
-                            let (mut input, mut time_input, probe)
-                                        = worker.dataflow::<usize,_,_>(|scope| {
-                                let (input, stream) = scope.new_input::<String>();
-                                let (time_input, time_stream) = scope.new_input::<usize>();
-                                
-                                let (attrs, output) = Monitor::init(stream,
-                                                                    time_stream,
-                                                                    f.to_string());
-                                
-                                output.capture_into(send);
-                                (input, time_input, output.probe())
-                            });
-                           
-                            if let Ok(fi) = File::open("./data/one_hour") {
-                                println!("Opened file");
-                                let mut file = BufReader::new(&fi);
-                                for line in file.lines() {
-                                    let mut l = line.unwrap();
-                                    let args: Vec<&str> = l.splitn(3, ' ').collect();  
-                                    let tp = args[0].parse::<usize>().unwrap();
-                                    let ts = args[1].parse::<usize>().unwrap();
-
-                                    time_input.advance_to(tp);
-                                    time_input.send(ts);
-                                    input.advance_to(tp);
-                                    worker.step_while(|| probe.less_than(input.time()));
-                                    
-                                    input.send(args[2].to_string().clone());
-                                }
-                            } else {
-                                println!("Could not open data file.");
-                            }
-                        }).unwrap();
-
-                        let mut res: Vec<_> = recv.extract().iter().cloned()
-                            .map(|(time, tuples)| (time.inner, tuples))
-                            .collect();
-
-                        res.iter().for_each(|(time, tuples)| {
-                            println!("Tp {}: ", time.to_string());
-                            for tuple in tuples {
-                                print!("    ");
-                                tuple.into_iter().for_each(|d| {
-                                    print!("  {}  ", d.to_string());
-                                });
-                                println!();
-                            }
-                        });
+                        monitor_start(f.to_string(), "./data/one_hour".to_owned());
                     }
                     _ => ()
                 }

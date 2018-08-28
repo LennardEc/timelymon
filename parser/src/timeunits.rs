@@ -3,10 +3,10 @@ use std::ops::AddAssign;
 use std::ops::Sub;
 use std::ops::SubAssign;
 use std::fmt;
-use timeunit::TS::*;
-use timeunit::TP::*;
+use timeunits::TS::*;
+use timeunits::TP::*;
 
-#[derive(Debug, Copy, Clone, PartialEq, Eq, Hash, PartialOrd, Ord)]
+#[derive(Debug, Copy, Clone, PartialEq, Eq, Hash, PartialOrd, Ord, Abomonation)]
 pub struct TimeInterval {
     pub start: TS,
     pub end: TS
@@ -46,7 +46,7 @@ impl SubAssign<usize> for TimeInterval {
     }
 }
 
-#[derive(Debug, Copy, Clone, PartialEq, Eq, Hash, PartialOrd, Ord)]
+#[derive(Debug, Copy, Clone, PartialEq, Eq, Hash, PartialOrd, Ord, Abomonation)]
 pub enum TP {
     CURR,
     PREV
@@ -61,7 +61,7 @@ impl fmt::Display for TP {
     }
 }
 
-#[derive(Debug, Copy, Clone, PartialEq, Eq, Hash, PartialOrd, Ord)]
+#[derive(Debug, Copy, Clone, PartialEq, Eq, Hash, PartialOrd, Ord, Abomonation)]
 pub enum TS {
     FINITE(usize),
     FLAG(usize),
