@@ -3,37 +3,61 @@
     The setting is shown in figure TODO:
 
     We consider a datacenter with hundreds, maybe thousands of machines. Each
-    machine logs all events that happen on it and periodically sends this
-    information to our monitor. These logs are merged and sent
+    machine is instructed to log all events that happen on it and periodically
+    send events in a streaming fashion. These logs are merged and sent
     to our monitor in the form of a single stream. We assume that this setting
-    is done for us and we build on top of that solution. Our monitor
-    directly receives one input data stream with logs from all machines.
-    It also has a set of predefined rules that
-    describe what sort of sequences of events should not happen in the
-    datacenter. The monitor then analyses the incoming stream of events and if
+    is done for us and we build on top of that solution.
+    The monitor takes as input a single event stream, the one produced by
+    merging the individual streams from all machines, and a set of security
+    policies that describe what sort of sequences of events should not happen in
+    the cluster. The monitor analyses the incoming stream of events and if
     any of the policies are violated, it signals an alarm.
+
+    Next we introduce the terminology used throughout the thesis.
 
     \section{Terminology}\label{terminology}
     
-    \item \textbf{Event} \\
-    In the context of our security policy monitor, the events we will be working
-    with have the following form: \\
+    \subsubsection{Event} 
+    In the context of our security policy monitor, the events we consider
+    have the following form: 
 
-     \verb| <event_name>(arg[, arg])| \\
+     \verb| <event_name>(arg[, arg])| 
     
     They represent real events that happened on a machine in the datacenter. For
-     example \verb|insert('alice', 'db2', 2, 3)| can mean that \verb|alice|
+     example \verb|insert('alice', 'db2', 2, 3)| is interpreted as that \verb|alice|
      inserted something to database \verb|db2|.
      The events adhere to a predefined schema, which the monitor is aware of.
+    
+    \subsubsection{The notions of time} 
+            We assume that each event is labelled with a \emph{timestamp} and a
+                    \emph{timepoint}.
+    A timestamp is some application-specific notion of time. In the case study
+                    we considered, this was the "Unix time", i.e. seconds wince
+                    1.1.1970 UTC.
+    A timepoint is a logical separation of events. The timepoints of consequtive
+                    events are eventually increasing. 
+    There are several rules outlined below which explain the relationship
+    between timepoints and timestamps and the necessity for each:
+    \begin{enumerate}
+            \item Each event has its own timestamp
+            \item There can be many events per timepoint. These events can be
+                    thought of as happening concurrently
+            \item All events in a timepoint have the same timestamp
+            \item There can be two timepoints with the same timestamp
+            \item The mapping of which event belongs to which timepoint is determined by the source
+%            \item Timepoints are used for evaluating regexes
+%            \item Timestamps are used for evaluating intervals
+%            \item A timely epoch is a timepoint
+    \end{enumerate}
 
-     \item \textbf{Policy} \\
+     \subsubsection{Policy} 
      A policy is a rule which expresses some sort of restriction on the stream 
-     of events. In English, a policy can express something like: \\
+     of events. In English, a policy can express something like: 
          
-         \textit{"All files that are being closed, must have been opened before."} \\
-                    or \\
+         \textit{"All files that are being closed, must have been opened before."} 
+                    or 
          \textit{"Only user} \verb|alice| \textit{is allowed to write to database}
-                    \verb|db2|}." \\
+                    \verb|db2|}." 
 
                     In our monitor all policies are inverted, i.e. instead of
                     verifying that all events comply with a certain policy, we
@@ -50,29 +74,8 @@ The policy is expressed using the MFODL language. It is a temporal first-order
     The policy is evaluated by the monitoring system against the stream of
                     events. Matches indicate some disallowed activity, which can
                     be further investigated manually.
-    \item \textbf{The notions of time} \\
-            We assume that each event is labelled with a \emph{timestamp} and a
-                    \emph{timepoint}.
-    A timestamp is some application-specific notion of time. In the case study
-                    we considered, this was the "Unix time", i.e. seconds wince
-                    1.1.1970 UTC.
-    A timepoint is a logical separation of events. The timepoints of consequtive
-                    events are eventually increasing. \\
-    There are several rules outlined below which explain the relationship
-    between timepoints and timestamps and the necessity for each:
-    \begin{enumerate}
-            \item Each event has its own timestamp
-            \item There can be many events per timepoint. These events can be
-                    thought of as happening concurrently
-            \item All events in a timepoint have the same timestamp
-            \item There can be two timepoints with the same timestamp
-            \item The mapping of which event belongs to which timepoint is determined by the source. The monitor is just using this information
-%            \item Timepoints are used for evaluating regexes
-%            \item Timestamps are used for evaluating intervals
-%            \item A timely epoch is a timepoint
-    \end{enumerate}
 
-    \item \textbf{Stream} \\
+    \subsubsection{Stream} 
     A stream is a channel of data flowing from one place to another. In our
     context, the data consists of events being sent one by one. The channels can
     connect different machines or different threads on the same machine.
@@ -80,15 +83,6 @@ The policy is expressed using the MFODL language. It is a temporal first-order
                     and the monitor. And second, we have streams within the
                     data processing framework on the monitor.
     
-    \item \textbf{Event selection strategy} \\
-    Event selection strategies as introduced by Wu et al\cite{sase1} are a topic widely
-                    addressed in CEP applications. It is a way of expressing which events should be considered and which can be ignored from the stream when evaluating a certain query. There are four selection strategies:
-    \begin{itemize}
-      \item Strict contiguity - each event in the sequence is relevant and cannot be ignored.
-      \item Partition contiguity - all events are divided into several partitions according to some condition. When a query is being evaluated, all events inside the partition are relevant and cannot be skipped.
-      \item Skip-till-next-match - all relevant events are important and cannot be skipped.
-      \item Skip-till-any-match - this strategy gives the most freedom. It allows to select or ignore any new encountered events in the stream.
-    \end{itemize}
     \end{itemize}
     
   \section{Timely Dataflow}
@@ -104,14 +98,14 @@ The policy is expressed using the MFODL language. It is a temporal first-order
     but was later built separately anew.
     The vertices in \emph{Timely} hold the operational
     logic and are called operators, whereas the edges are the streams of data
-    flowing from one operator to another. \\
+    flowing from one operator to another. 
 
     To parallelize computation, Timely engages a number of workers, all of which
     hold the same copy of the dataflow graphs, but operate only on a portion of
     the data. The data gets spread
     across all workers and they execute the job simultaneously.
     To guarantee the correct execution of the job, each operator in the
-    graph has a different way to distribute the data among the workers.\\
+    graph has a different way to distribute the data among the workers.
     To synchronise all the workers, Timely has an advanced progress tracking
     mechanism. It uses a unit of time, called epoch, which is defined by the
     application that uses Timely. In our case we use timepoints as epochs. Each message that flows through the graph
@@ -178,25 +172,29 @@ The policy is expressed using the MFODL language. It is a temporal first-order
   \section{Metric First-Order Dynamic Logic\label{mfodl} (MFODL)} 
 
   % syntax, semantics and examples
-    MFODL is a logical language developed to describe security policies in
+    MFODL is a logical formalism developed to describe security policies in
     security systems. The language is an improvement of MFOTL(Metric First-Order
     Temporal Logic\cite{mfotl}) and therefore the set of policies it can express is bigger.
 
-    To give an intuition about MFODL and what it can express, we start with an example: \\
+    To give an intuition about MFODL and what it can express, we start with an example: 
 
     \centerline{
             $\forall \mathit{file.close(file)} \rightarrow \langle
             \mathit{open(file)} \cdot \TT^*|_{[0, 3600]}$ } 
-    \centerline{Meaning: If we want to close a file, it must have been opened in the last hour.} \
+    \centerline{which simply states that "if we want to close a file, it must
+    have been opened in the last hour"} \
 
     In short, it uses logical formulas to express the facts that need to hold and regular expressions to talk about the time when these facts need to hold.
 
-    The formula operators of MFODL are as follows: \\ 
+    The regular expressions, denoted with \emph{r} in the grammar, have the following syntax:
     
     \centerline{
             $\varphi  :=  p(\it{t_1,...,t_n})  \mid  \neg \varphi  \mid  \varphi \wedge \varphi  \mid  \exists x.\varphi  \mid  \langle r|_{\it{I}} $} \
 
-    All but the last operators are standard. The last operator is called a
+    The definition of these operators is recursive. The base case are the raw
+    facts $p(\it{t_1,...,t_n})$ and the boolean $\TT$ and $\FF$.
+    All but the last operators are standard. Their function is as expected
+    from First-Order Logic. The last operator is called a
     \emph{temporal operator}. It allows for the use of regular expressions to
     walk back in time and evaluate whether certain formulas are true some point
     in the past.
@@ -207,7 +205,7 @@ The policy is expressed using the MFODL language. It is a temporal first-order
     is the timestamp furthest away from the current time that we can look for
     matches in. \emph{a} is the end point of the interval. It is closer to the
     current time (0 to express the present timestamp). Visual examples of some considered
-    intervals are shown in Figure \ref{mfodl_intervals}.  \\
+    intervals are shown in Figure \ref{mfodl_intervals}.  
 \begin{figure}[H]
  \centering
  \includegraphics[width=180, keepaspectratio]{mfodl_intervals}
@@ -215,7 +213,7 @@ The policy is expressed using the MFODL language. It is a temporal first-order
  \label{mfodl_intervals}
 \end{figure}
 
-    The regular expressions have the following syntax: \\
+    The regular expressions have the following syntax: 
 
 \begin{center}
   \begin{tabularx}{\textwidth}{llp{7.7cm}} 
@@ -253,6 +251,21 @@ interval boundaries and timepoints are used for regex evaluation.
        Logical: An event $\mathit{open(file)}$ must match, followed by any number of other events matching after that in the last hour.
      
 \end{enumerate}
+    \subsection{MFODL support for event selection strategies}
+    Event selection strategies as introduced by Wu et al\cite{sase1} are a topic widely
+    addressed in many Complex event processing applications. It is a way of expressing which
+                    events should be considered and which can be ignored from the stream
+                    when evaluating a certain query. There are four selection strategies:
+    \begin{itemize}
+      \item Strict contiguity - each event in the sequence is relevant and cannot be ignored.
+      \item Partition contiguity - all events are divided into several partitions according to some condition. When a query is being evaluated, all events inside the partition are relevant and cannot be skipped.
+      \item Skip-till-next-match - all relevant events are important and cannot be skipped.
+      \item Skip-till-any-match - this strategy gives the most freedom. It allows to select or ignore any new encountered events in the stream.
+    \end{itemize}
+    
+    The MFODL logic by default works with strict contiguity. The MFODL operators
+    talk about strictly consequtive events in time. However, since it is a
+    temporal logic, all other strategies should be supported. In theory, 
 %    \subsection{Expressibility of MFODL}
 %    Even though by default MFODL uses the sctrict contiguity ESS, it has the expressivity to transform any query so that it is evaluated in any of the other event selection strategies.
 %    TODO: give examples of how you can transform a query into the three other event selection strategies.

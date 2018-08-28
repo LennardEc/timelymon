@@ -61,10 +61,6 @@
 \graphicspath{ {./images/} }
 \usepackage{tablefootnote}
 
-%% We unfortunately need this for the Rules chapter.  Remove it
-%% afterwards; or at least NEVER use its underlining features.
-\usepackage{soul}
-
 %% This allows you to add .pdf files. It is used to add the
 %% declaration of originality.
 \usepackage{pdfpages}
@@ -88,6 +84,11 @@
 %% above.  We just load it last to be safe.
 \usepackage[linkcolor=black,colorlinks=true,citecolor=black,filecolor=black]{hyperref}
 
+\usepackage{pifont}
+\newcommand{\cmark}{\text{\ding{51}}}%
+\newcommand{\xmark}{\text{\ding{55}}}%
+\renewcommand{\bot}{{\color{red!60!black}\small\xmark}}
+\renewcommand{\top}{{\color{green!60!black}\small\cmark}}
 
 %% Document information
 %% ====================
@@ -127,7 +128,6 @@
 \input{./tex/implementation}
 \input{./tex/evaluation}
 \input{./tex/conclusion.tex}
-\input{./tex/references.tex}
 
 %\appendix
 %\input{./tex/appendix}
