@@ -221,7 +221,7 @@ pub fn build_fact_int(name: &str, vs: Vec<i32>) -> Formula {
 }
 
 pub fn build_not(f: Formula) -> Formula {
-    if cfg!(feature = "simplify_formulas") {
+    if !cfg!(feature = "simplify_formulas") {
         match f.clone() {
             Not(subf) => {return *subf;},
             Equals(var, val) => {
@@ -279,7 +279,7 @@ pub fn build_forall(var: &str, f: Formula) -> Formula {
 }
 
 pub fn build_temporal(r: Regex, start_time: TS, end_time: TS) -> Formula {
-    if cfg!(feature = "simplify_formulas") {
+    if !cfg!(feature = "simplify_formulas") {
         match r.clone() {
             Eval(f) => {
                 if *f == True || *f == False {
@@ -350,7 +350,7 @@ pub fn build_union(lhs: Regex, rhs: Regex) -> Regex {
 }
 
 pub fn build_concat(lhs: Regex, rhs: Regex) -> Regex {
-    if cfg!(feature = "simplify_formulas") {
+    if !cfg!(feature = "simplify_formulas") {
         match lhs.clone() {
             Multi(boxed_r) => {
                 if *boxed_r == rhs {

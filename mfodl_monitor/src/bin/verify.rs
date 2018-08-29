@@ -1,10 +1,9 @@
 extern crate text_io;
-extern crate parser;
+extern crate mfodl_monitor;
 extern crate timely;
 extern crate pbr;
 
-use parser::*;
-use parser::create_dataflow;
+use mfodl_monitor::*;
 use std::io::BufReader;
 use std::io::BufRead;
 use std::fs::File;

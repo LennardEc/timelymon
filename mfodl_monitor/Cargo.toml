@@ -1,5 +1,5 @@
 [package]
-name = "parser"
+name = "mfodl_monitor"
 version = "0.1.0"
 authors = ["galinapeycheva <galinap@ethz.ch>"]
 
@@ -14,7 +14,7 @@ timely_communication = "0.6.0"
 abomonation_derive = "*"
 
 [lib]
-name = "parser"
+name = "mfodl_monitor"
 path = "src/lib.rs"
 
 [[bin]]
