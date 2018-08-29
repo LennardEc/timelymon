@@ -7,21 +7,25 @@ pub fn init(data_stream: Stream<Child<'a, Root<A>, usize>, String>,
     let graph = build_dependency_graph(&f);
 
     let mut monitor = Monitor {
-        stream_map: HashMap::new(),
+        stream_map: HashMap::new(), // formula to output stream mapping
         time_stream
     };
-
+    // Initialize the todo list only with formulas that depend directly on the
+    // data stream.
     let mut todo = graph.get_base_formulas();
     let mut new_todo = Vec::new();
-
+    // Iterate until the todo list becomes empty.
     while todo.len() != 0 {
+        // Iterate over the todo list and retain only the elements that were not
+        // processed during this iteration. 
         todo.retain(|f| {
             let dependencies = graph.get_formula_dependencies(&f);
-
+            // If not all dependencies are processed, leave the formula for
+            // later processing.
             if !monitor.all_child_streams_exist(&f, &dependencies) {return true;}
-
+            // Process formula and create its part of the graph.
             monitor.create_stream(&data_stream, &f);
-
+            // Add its dependants to the new_todo list.
             let mut dependants = graph.get_formula_dependants(&f);
             dependants.into_iter().for_each(|dependant| {
                 if !monitor.stream_exists(&dependant) &&
@@ -29,14 +33,14 @@ pub fn init(data_stream: Stream<Child<'a, Root<A>, usize>, String>,
                     new_todo.push(dependant);
                 }
             });
-
+            // The formula has been processed, so we can drop it from the todo list.
             false
         });
-
+        // Merge the todo list with the new todos and discard any duplicates.
         new_todo.retain(|f| !todo.contains(&f));
         todo.append(&mut new_todo);
     }
-
+    // The final policy output stream will be in the hash map.
     if let Some((attrs, output)) = monitor.stream_map.get(&f) {
         return (attrs.clone(), output.clone());
     }

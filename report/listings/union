@@ -7,16 +7,16 @@ fn union(&self,
         = find_common_bound_variables(lhs_attrs.clone(), rhs_attrs.clone());
 
     let mut acc_data = HashMap::new();
-
+    // Exchange data between workers according to the reordered tuple.
     let lhs_pact = key_exchange!(lhs_key_indices);
     let rhs_pact = key_exchange!(rhs_key_indices);
-
     let output_stream = self.binary_notify(&rhs_stream, lhs_pact, rhs_pact,
                 "Union", None, move |lhs_input, rhs_input, output, notificator| {
-
+        // Both inputs do the same thing, so we merge the code for them. 
         vec![(lhs_input, &lhs_key_indices), (rhs_input, &rhs_key_indices)]
             .into_iter().for_each(|(input, key_indices)| {
-
+            // Each input stream outputs data only if it has not been seen
+            // before for the current epoch.
             input.for_each(|time, data| {
                 data.drain(..).for_each(|tuple| {
                     let ordered_tuple = reorder_attributes(tuple, key_indices);
@@ -28,16 +28,15 @@ fn union(&self,
                         entry.insert(ordered_tuple);
                     }
                 });
-
                 notificator.notify_at(time.delayed(&time.time()));
             });
         });
-
+        // At a notification, we only clear the stash for the epoch.
         while let Some(cap) = notificator.next() {
             let timepoint = tp(*cap.0);
             acc_data.remove(&timepoint);
         }
     });
 
-    (new_attr_order.clone(), output_stream)
+    (new_attr_order, output_stream)
 }

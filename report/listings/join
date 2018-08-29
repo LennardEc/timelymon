@@ -2,43 +2,45 @@ fn join(&self,
         rhs_stream: &Stream<G, Vec<Arg>>,
         lhs_attrs: &Vec<String>,
         rhs_attrs: &Vec<String>) -> (Vec<String>, Stream<G, Vec<Arg>>) {
-
     let (new_attrs, lhs_key_indices, rhs_key_indices)
         = find_common_bound_variables(lhs_attrs.clone(), rhs_attrs.clone());
-
+    
     let mut lhs_stash = HashMap::new();
     let mut rhs_stash = HashMap::new();
-
+    // Distribute according to the join key.
     let lhs_pact = key_exchange!(lhs_key_indices);
     let rhs_pact = key_exchange!(rhs_key_indices);
-
     let output_stream = self.binary_notify(&rhs_stream, lhs_pact, rhs_pact,
                 "Join", None, move |lhs_input, rhs_input, output, notificator| {
-
+        // Accept input from lhs input stream.
         lhs_input.for_each(|time, data| {
             data.drain(..).for_each(|tuple| {
+                // Save in lhs stash.
                 let (key, non_key) = split_keys(tuple, &lhs_key_indices);
                 save_keyed_tuple(&key, &non_key, *time, &mut lhs_stash);
 
+                // Join with any tuples from the other stream with the same key
+                // and output the result immediately.
                 let joined_tuples = join_with_rhs(key, non_key, *time, &rhs_stash);
                 joined_tuples.into_iter().for_each(|t| output.session(&time).give(t));
             });
 
             notificator.notify_at(time.delayed(&time.time()));
         });
-
+        // Accept input from rhs input stream.
         rhs_input.for_each(|time, data| {
             data.drain(..).for_each(|tuple| {
+                // Save in rhs stash.
                 let (key, non_key) = split_keys(tuple, &rhs_key_indices);
                 save_keyed_tuple(&key, &non_key, *time, &mut rhs_stash);
-
+                // Join with any tuples from the other stream with the same key
+                // and output the result immediately.
                 let joined_tuples = join_with_lhs(key, non_key, *time, &lhs_stash);
                 joined_tuples.into_iter().for_each(|t| output.session(&time).give(t));
             });
-
             notificator.notify_at(time.delayed(&time.time()));
         });
-
+        // Clear the stash for an epoch when it closes.
         while let Some(cap) = notificator.next() {
             let timepoint = tp(*cap.0);
             lhs_stash.remove(&timepoint);
