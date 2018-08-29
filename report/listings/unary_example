@@ -1,0 +1,17 @@
+(0..10).to_stream(scope)
+       .unary(Pipeline, "Even Filter", |_cap| {
+           // Define the logic of the operator, given its input and
+           // output handles.
+           move |input, output| {
+               // Define what the operator should do for input data.
+               while let Some((epoch, data)) = input.next() {
+                   data.drain(..).for_each(|d| {
+                       // Output only odd numbers.
+                       if d % 2 != 0 {
+                           // Give the result to the output stream.
+                           output.session(&epoch).give(d);
+                       }
+                   });
+               }
+           }
+       });

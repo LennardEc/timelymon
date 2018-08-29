@@ -83,43 +83,62 @@ The policy is expressed using the MFODL language. It is a temporal first-order
                     and the monitor. And second, we have streams within the
                     data processing framework on the monitor.
     
-    \end{itemize}
-    
-  \section{Timely Dataflow}
-    \subsection{Dataflow}
+    \subsubsection{Dataflow}
     A dataflow is a computational model used to express computations as a
     directed graph. In the dataflow graph the data flows along the edges and
     is transformed at the vertices, which hold the operation that is to be
     applied to the data. This model supports data parallel
     computations on streams of data.
-    \subsection{Timely Dataflow}
+    
+  \section{Timely Dataflow}
     \emph{Timely dataflow} is a data processing framework written in Rust, aimed at programming
-    such computational models. It was originally proposed in Naiad\cite{naiad},
+    dataflow computational models. It was originally proposed in Naiad\cite{naiad},
     but was later built separately anew.
-    The vertices in \emph{Timely} hold the operational
-    logic and are called operators, whereas the edges are the streams of data
-    flowing from one operator to another. 
-
-    To parallelize computation, Timely engages a number of workers, all of which
-    hold the same copy of the dataflow graphs, but operate only on a portion of
-    the data. The data gets spread
-    across all workers and they execute the job simultaneously.
-    To guarantee the correct execution of the job, each operator in the
-    graph has a different way to distribute the data among the workers.
-    To synchronise all the workers, Timely has an advanced progress tracking
-    mechanism. It uses a unit of time, called epoch, which is defined by the
-    application that uses Timely. In our case we use timepoints as epochs. Each message that flows through the graph
-    carries the information of which epoch it belongs to. Timely keeps track of
-    all messages that were sent in a certain epoch and knows when all of these
-    have been processed. 
+    Timely offers programming of possibly cyclic dataflow graphs, where the vertices
+    hold the operational logic, whereas the edges are streams of data. Vertices
+    in Timely are called \emph{operators} and they receive data through input
+    streams (edges in the graph) and output data through an output stream.
 
 %    Timely allows for iterative operations by allowing the dataflow graph to be cyclic. Cycles in the craph have special vertices which annotate the beginning, end and feedback vertices, which are the skeleton of the cycle. These vertices are respectively called ingress (I), egress (E) and feedback (F) vertices. The subgraph which is enclosed inside these key points form the logical operation which is to be iteratively applied. To keep track of progress in these iterative operations, timely needs to keep some sort of a counter. This is appended to the incomming messages in timely to the timestamp mensioned above. Essentially, when a message enters such a cycle, a counter is appended to its timestamp. When the message proceeds to the next iteratioin of the subgraph, the counter is incremented. When the message completes the operation and exits the loop through the Egress vertex, the corresponding counter is removed from the timestamp.
     
     \subsection{Execution model}
 
-  
+\begin{figure}[H]
+ \centering
+ \includegraphics[width=\textwidth, keepaspectratio]{timely_dataflow_graph}
+ \caption{Timely dataflow logical vs physical graph.}
+ \label{timely_dataflow_graph}
+\end{figure}
+    Timely engages a number of workers, all of which
+    hold the same copy of the dataflow graph as shown in Figure
+    \ref{timely_dataflow_graph}. The data gets spread
+    across all workers and they execute a given job simultaneously. Workers
+    communicate between each other and exchange data as necessary.
+    To guarantee the correct execution of a job, each operator
+    defines a different way to distribute data among workers. 
+    
+    Timely allows for asynchronous computations, but also has an
+    advanced progress tracking mechanism. It uses a notion of time called
+    \emph{epochs}. There is a partial order defined over these epochs so that
+    Timely can reason about the progress being made in the graph.
+    Each message flowing through the graph belongs to a certain
+    epoch and carries this information with it. Operators  can use it to perform
+    some epoch-specific computations. As a result, the messages in the graph can
+    flow out of order with respect to their epoch. This makes the processing of
+    data much faster because it removes the necessity of synchronisation between
+    workers and operators.
+    
+    Timely also offers a notification
+    system, which allows operators to request for a notification when a certain
+    epoch has closed. The closing of an epoch is defined by the application that
+    pushes data through the dataflow. Once an epoch is closed, the dataflow cannot receive
+    any more data for that epoch. Timely takes care to propagate the closing of
+    epochs to operators and notify them when this happens (if requested). This
+    way operators can wait to process data when they have the whole picture for
+    an epoch.
+    
     \subsection{Programming API}
-    To build a dataflow one needs to specify an input stream, which provides the
+    To build a dataflow one needs to specify an input stream, which provides
     data for the computation. A simple example of a timely dataflow
     graph can look like this:
     \begin{minted}{rust}
@@ -130,43 +149,92 @@ The policy is expressed using the MFODL language. It is a temporal first-order
     \end{minted}
     This piece of code creates a stream of numbers (1 to 10) and runs it
     through a timely dataflow that simply prints the data in the input stream.
-    A more complex example is this:
-    \begin{minted}{rust}
-    timely::execute(timely::Configuration::Process(5), |worker| {
-        let (mut in1, mut in2) = worker.dataflow(|scope| {
-            let (in1_handle, in1) = scope.new_input();
-            let (in2_handle, in2) = scope.new_input();
+    Here, Timely takes care of pushing the data and advancing epochs. However,
+    in the more general case, the application wants to do this.
 
-            in1.concatenate(&in2)
-               .inspect(|x| println!("seen: {:?}", x));
+    A more complex example is shown in Listing \ref{timely_complex_example}.
+\begin{listing}[h]
+        \inputminted[numbers=left]{rust}{./listings/timely_complex_example}
+  \caption{Timely dataflow programming example}
+  \label{timely_complex_example}
+\end{listing}
+    At line 1 we start Timely with 5 workers. Each worker separately executes
+    the code inside the closure and thus, each workers independently builds the
+    dataflow on lines 2-10, i.e. each worker will have its own copy of the
+    dataflow graph.
+    On line 3 and 4, we create two inputs, to whom we will send data later. 
+    On line 6, we use an in-built timely operator - concatenate. It merges
+    the contents of the two streams into one. And lastly, at line 7 we print the contents
+    of the merged stream. At this point the dataflow is complete, but it is
+    still empty because no data has been pushed to it. Lines 12 to 17 are
+    responsible for sending data to the dataflow. They send the numbers 1 through
+    10 to each of the input streams (lines 13 and 14) and close the epochs for
+    each input stream at lines 15 and 16.
 
-            (in1_handle, in2_handle)
-        });
+  \subsection{User-defined operators}
+  Timely offers some in-built operators like \verb|map, concat, concatenate,
+  filter|, etc, but it also provides a way to create new operators. It offers a
+  few templates for doing so.
 
-        for i in 1..10 {
-            in1.send(i - 1);
-            in1.advance_to(i);
-            in2.send(i - 1);
-            in2.advance_to(i);
-        }
-}).unwrap();
-    \end{minted}
-    Here we create a dataflow with 5 workers. Each worker separately executes
-    the code inside the outermist closure and thus independently builds the
-    dataflow.
+\begin{figure}[H]
+ \centering
+ \includegraphics[width=250, keepaspectratio]{timely_operator_templates}
+ \caption{Timely operator templates}
+ \label{timely_operator_templates}
+\end{figure}
 
-    On line 3 and 4, we create two inputs, to whom we will send data later. And
-    then on line 6, we use an in-buildt timely operator - concatenate. It merges
-    the contents of the two streams into one. And lastly, we print the contents
-    of the merged stream.
+  \verb|unary| is an operator template with one input
+  stream and one output stream. Listing \ref{unary_example} shows a simple
+  example of an implementation of an operator which filters all even numbers. The does its operation on the fly and does not request
+  for any notifications. It has a brother operator - \verb|unary_notify|, which
+  gives the user a handle to a notificator, who can send notifications on
+  request. Listing \ref{unary_notify_example} shows an operator
+  which requests a notification for each epoch and prints a line when the epoch
+  is closed. We only show the function of the notificator, so the data is not
+  used in this example.
+\begin{listing}[h]
+  \inputminted[fontsize=\small,numbers=left]{rust}{./listings/unary_example}
+  \caption{Unary operator example}
+  \label{unary_example}
+\end{listing}
 
-    Timely provides a few ready-to-use operators like concatenate, filter,
-    inspect, broadcast, etc. But it also p
-  \begin{minted}{rust}
-  let x = 5;    
-  \end{minted}
+\begin{listing}[h]
+  \inputminted[fontsize=\small,numbers=left]{rust}{./listings/unary_notify_example}
+  \caption{Unary notify operator example}
+  \label{unary_notify_example}
+\end{listing}
+
+  There are also \verb|binary| and \verb|binary notify| operator templates, which have 2
+  input streams and 1 output stream. They are constructed the same way as the
+  \verb|unary| operator, but have 2 input handles.
+
+  Note that these operator templates allow to keep a local state and keep
+  data inside the operator if necessary. Also, notice that in line 2 of Listing
+  \ref{unary_notify_example}, we give an argument to the function -
+  \verb|Pipeline|. This specifies how the data will be distributed among workers
+  for that operator. \verb|Pipeline| means that the data will not be exchanged
+  and will be processed on the worker that it is. We can specify other exchange
+  functions, which give more precise instructions on how to shuffle the data.
 
   \subsection{OperatorBuilder} \label{operator_builder}
+  Timely offers \verb|unary| and \verb|binary| operator templates for
+  user-defined operator building. However, in some cases, it is necessary to
+  build operators with more inputs or more outputs. \verb|OperatorBuilder|
+  allows to create new templates with as many inputs and outputs as
+  desired. It also gives the user some of the responsibility for building the
+  notificator. Listing \ref{operator_builder_example} gives an example of how
+  one can build an operator with 1 input stream and 2 output streams and then
+  how this template can be used to build an operator which receives data from
+  the input stream and outputs even numbers to one output stream and odd
+  numbers to the other. There is no notificator logic set up there, but we will
+  see it later on in the Implementation section.
+
+\begin{listing}[h]
+  \inputminted[fontsize=\footnotesize]{rust}{./listings/operator_builder_example}
+  \caption{OperatorBuilder example}
+  \label{operator_builder_example}
+\end{listing}
+
   \subsection{LoopVariable}
    
   \section{Metric First-Order Dynamic Logic\label{mfodl} (MFODL)} 

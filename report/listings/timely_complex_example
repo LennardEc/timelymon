@@ -1,0 +1,18 @@
+timely::execute(timely::Configuration::Process(5), |worker| {
+    let (mut in1, mut in2) = worker.dataflow(|scope| {
+        let (in1_handle, in1) = scope.new_input();
+        let (in2_handle, in2) = scope.new_input();
+
+        in1.concat(&in2)
+           .inspect(|x| println!("seen: {:?}", x));
+
+        (in1_handle, in2_handle)
+    });
+
+    for i in 1..10 {
+        in1.send(i);
+        in2.send(i);
+        in1.advance_to(i+1);
+        in2.advance_to(i+1);
+    }
+}).unwrap();
