@@ -8,12 +8,14 @@ use parser::formula_syntax_tree::Formula::{FormulaError};
 
 type Id = u64;
 
+#[derive(Clone)]
 pub struct DependencyGraph {
     policy: Formula,
     base_formulas: HashSet<Id>,
     h: HashMap<Id, Node>
 }
 
+#[derive(Clone)]
 struct Node {
     pub f: Formula,
     dependencies: HashSet<Id>,

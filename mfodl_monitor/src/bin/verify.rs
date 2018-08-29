@@ -35,6 +35,7 @@ fn main() {
     let output_file = args.get(5).unwrap_or_else(|| panic!(input_error));
 
     let f = parse_formula(policy);
+    let graph = build_dependency_graph(&f);
     timely::execute(timely::Configuration::Process(num_threads), move |worker| {
         let send = send.lock().unwrap().clone();
         let send_latency = send_latency.lock().unwrap().clone();
@@ -44,7 +45,7 @@ fn main() {
             let (input, stream) = scope.new_input::<String>();
             let (time_input, time_stream) = scope.new_input::<usize>();
             
-            let (attrs, output) = create_dataflow(stream, time_stream, f.to_string());
+            let (attrs, output) = create_dataflow(graph.clone(), stream, time_stream);
    
             //output.inspect(|d| eprintln!("\rFound violation: {:?}", d));
             output.capture_into(send);

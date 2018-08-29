@@ -1,11 +1,11 @@
 extern crate rand;
-extern crate parser;
+extern crate mfodl_monitor;
 extern crate pbr;
 
 use rand::Rng;
-use parser::types::*;
+use mfodl_monitor::parser::formula_syntax_tree::*;
 use pbr::ProgressBar;
-use parser::timeunit::TS;
+use mfodl_monitor::timeunits::TS;
 
 static MAX_RANDOM_NUMBER: i32  = 5; // This is used for the number of parameters a fact has.
 static FORMULA_TREE_DEPTH: i32 = 100000;
@@ -57,7 +57,7 @@ fn main() {
         if DEBUG { 
             println!("{}", formula_string);
         }
-        let f_t: Formula = parser::parse_formula(&formula_string);
+        let f_t: Formula = mfodl_monitor::parse_formula(&formula_string);
         assert_eq!(f_t, f_tree);
     }
 

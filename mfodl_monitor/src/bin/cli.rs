@@ -55,8 +55,7 @@ fn main() {
                 match &command[..] {
                     "q" => return,
                     "subf" => {
-                        let policies = vec![f];
-                        let graph = build_dependency_graph(policies);
+                        let graph = build_dependency_graph(&f);
                         println!("\nSubformulas:");
                         
                         for f in graph.get_all_subformulas() {
@@ -64,14 +63,12 @@ fn main() {
                         }
                     },
                     "graph" => {
-                        let policies = vec![f];
-                        let graph = build_dependency_graph(policies);
+                        let graph = build_dependency_graph(&f);
                         
                         println!("\nGraph:\n");
                         println!("{}", graph.to_string());
                     },
                     "allplans" => {
-                        let mut fs = vec![f.clone()];
                         let plans = get_eval_plans_for_formula(f);
                        
                         println!("\nAll evaluation plans: \n");

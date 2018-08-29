@@ -481,6 +481,7 @@ mod tests {
             data.into_iter().map(|d| d.to_string()).collect()
         }).collect();
         
+        let graph = build_dependency_graph(&parse_formula(&policy));
         timely::execute(timely::Configuration::Process(NUM_WORKERS), move |worker| {
             let send = send.lock().unwrap().clone();
 
@@ -490,9 +491,9 @@ mod tests {
                let (input, stream) = scope.new_input::<String>();
                let (time_input, time_stream) = scope.new_input::<usize>();
            
-               let (attrs, output) = create_dataflow(stream,
-                                                     time_stream,
-                                                     policy.clone());
+               let (attrs, output) = create_dataflow(graph.clone(),
+                                            stream,
+                                            time_stream);
 
                let probe = output.probe();
                output.capture_into(send);

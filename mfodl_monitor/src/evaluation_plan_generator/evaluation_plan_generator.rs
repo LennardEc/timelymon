@@ -279,7 +279,7 @@ fn build_neg_filter(var: String, val: Arg, expr: Expr) -> Expr {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use timeunit::TS;
+    use timeunits::TS;
 
     fn test_bool_formula(f: Formula, expected: Expr) {
         let actual = generate_boolean_evaluation_plan(f);

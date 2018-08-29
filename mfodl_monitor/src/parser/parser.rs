@@ -580,11 +580,11 @@ named!(formula_shortcut<&str, Regex>,
 #[cfg(test)]
 mod tests {
     use parse_formula;
-    use super::timeunits::TS;
-    use super::constants::TEST_FACT;
-    use formula_syntax_tree::*;
-    use formula_syntax_tree::Formula::*;
-    use formula_syntax_tree::Arg::{Int, Var, Str};
+    use timeunits::TS;
+    use constants::TEST_FACT;
+    use parser::formula_syntax_tree::*;
+    use parser::formula_syntax_tree::Formula::*;
+    use parser::formula_syntax_tree::Arg::{Int, Var, Str};
     
     #[test]
     fn implication_basic() {
