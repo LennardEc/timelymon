@@ -1,4 +1,4 @@
-\chapter{Implementation}
+\chapter{System Design and Implementation}
 
 In this chapter we reveal how we implemented the MFODL monitor. First we will
 give a high-level overview of how we designed it and its main modules. Then we
@@ -1052,7 +1052,7 @@ It performs a set union, meaning that it discards all duplicates.
 It accumulates the data separated with respect to the epoch, but joint with
 respect to the input stream that the tuples come from. They tuples are evaluated
 the same way from both streams -
-on the fly. Each tuple's attributes need to be reordered first. The union
+on the fly. Since we represent a tuple by a vector, each tuple's attributes need to be reordered first. The union
 operator might join streams with schemas (a, b, c) and (a, c, b) with an output
 stream (a, b, c). After the attributes are reordered, the operator checks in the
 local stash that this tuple has not been seen before and outputs it if so.

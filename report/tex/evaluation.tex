@@ -1,19 +1,115 @@
 \chapter{Evaluation}
+All experiments were run on an Intel Xeon CPU E5-4640 2.40GHz 64 bit machine
+with 32 cores and 504GB RAM.
+
+\section{Data set}
+For the evaluation of the MFODL monitor, we used the same data, which was used
+for the evaluation of MonPoly\cite{monpoly}, a monitoring tool for policies in
+MFOTL\cite{mfodl}. The data is real data, accumulated over 2 years time in
+a Nokia case study. The schema it has is shown in Listing \ref{data_schema}. 
+The data provides timepoints and timestampd for every event, but its frequency
+is not high enough to evaluate the MFODL monitor. Figure \ref{data_frequency}
+shows a plot of the data frequency per timepoint. The highest input rate is
+about 170 events per timepoint. Timely allows for much higher input rate.
+
+To test out monitor, we decided to adjust the data by assigning new timepoints and
+timestamps to the events. This way we can set the number of events per timepoint
+and evaluate the monitor performance. Unfortunately, this means that we can not
+test the monitor for correctness at high rates. To test for correctness, we
+run it over the whole data and verify against a policy, which we know is not
+violated by the data. To test for latency performance, we speed up the data at
+the desired input rate, but it might produce false poitives, because the timing
+of the events is not real.
+
+\begin{listing}[h]
+  \inputminted[fontsize=\footnotesize,numbers=left]{rust}{./listings/data_schema}
+  \caption{Data schema}
+  \label{data_schema}
+\end{listing}
+
 \begin{figure}[H]
  \centering
- \includegraphics{experiment_rates}
+ \includegraphics[width=\textwidth]{data_frequency}
+ \caption{Data event rate in events per timepoint}
+ \label{data_frequency}
+\end{figure}
+
+\section{Queries}
+We test the monitor on a set of 9 policies expressed in MFODL. Queries 1-7 are
+translated from MFOTL and were also used for MonPoly's evaluation. Queries 8 and 9 were created for this
+evaluation. Policy 9 uses a new operator introduced in MFODL, namely the Kleene
+star. It cannot be expressed in MFOTL.
+We show all policies below and explain their meaning in English.
+
+\begin{enumerate}
+ \item \verb{~(~(~insert(x, 'db3', y, data) || data =='[unknown]'){ \\
+        \verb{-> <1>[0,2]Eu.Ev.insert(u,'db2', v, data)){ \\ \\
+        If some data is inserted in database \verb|'db3'|, it must have also been \\
+                inserted in \verb|'db2'| in the last two seconds.
+ \item \verb{~(~(~delete(x, 'db3', y, data) || data =='[unknown]'){ \\
+        \verb{-> <1>[0,2]Eu.Ev.delete(u,'db2', v, data)){ \\\\
+        If something is deleted from \verb|'db3'|, it must have been deleted from
+                \verb|'db2'| in the last seconds.
+ \item \verb{delete(user, 'db2', x, y) && user!='script'{ \\\\
+         Only user \verb|'script'| is allowed to delete anything from database
+                \verb|'db2'|.
+ \item \verb{insert(user, 'db2', x, y) && user!='script'{\\\\
+         Only user \verb|'script'| is allowed to insert anything to database
+                \verb|'db2'|.
+ \item \verb{(select(user,'db2',x,y)&&user != 'script')&&user !='triggers'{\\\\
+         Only users \verb|'script'| and \verb|'trigger'| are allowed to select
+                something from database \verb|'db2'|.
+
+ \item \verb{~(Ex.Ey.Ez.script_svn(script, 'svn-latest', x, y, z){ \\
+         \verb{-> script_start(script) && script != 'script1'){ \\
+
+ \item \verb{update(u, 'db2', x, y){ \\\\
+         Updates to database \verb|'db2'| are not allowed.
+ \item \verb{~(insert('script', 'db2', x, y) -> insert('trigger','db3', x, y)){
+                 \\\\
+       Every insertion of some data to database \verb|'db2'| from script
+                \verb|'script'| must be followed by an insertion by
+                \verb|'trigger'| to \verb|'db3'|. 
+ \item \verb{Ex.Ey.<insert(user, db, x, y)?.@*.update(user, db, '[unknown]', '[unknown]')?.@*| [2,5]{
+       It is not allowed to insert something to a database and then update the
+                database to \verb|'[unknown]'|.
+\end{enumerate}
+
+Originally, the intervals for policies 1 and 2 were much
+bigger([0, 3600]), but we noticed that the monitor is struggling with big intervals, so we
+reduced them to [0, 2].
+We made an evaluation of the monitor performance as intervals grow to show how
+the interval affects the performance.
+
+Next we present the results of the monitor evaluation.
+
+\section{Results}
+We ran 3 experiments in total. Firstly, to test how the monitor performs as we
+increase the input rate. Secondly, to see how increasing the number of workers
+helps/slows down the monitor computation. And last, to evaluate how increasing
+the intervals for temporal operators affects the performance. We show the
+results in the following subsections.
+
+
+\subsection{Rates experiment}
+
+\begin{figure}[H]
+ \centering
+ \includegraphics[width=\textwidth]{experiment_rates}
  \caption{Increasing the input rate. Ran with 8 workers on a 8.7 million event
         data set}
-
+ \label{rates_experiment}
 \end{figure}
+
 \begin{figure}[H]
  \centering
- \includegraphics{experiment_workers}
+ \includegraphics[width=\textwidth]{cdf}
+ \caption{CDF}
+\end{figure}
+\subsection{Workers experiment}
+\begin{figure}[H]
+ \centering
+ \includegraphics[width=\textwidth]{experiment_workers}
  \caption{Increasing the number of workers. Ran with 1 million events per
         timepoint on a 8.7 million event data set}
-\end{figure}
-\begin{figure}[H]
- \centering
- \includegraphics{cdf}
- \caption{CDF}
 \end{figure}
