@@ -1,0 +1,6 @@
+join, insert(user,db, x, data)&&<insert(user,db, x, data).@|
+union,<insert('script', x, y, z).@*|
+filter,insert(user, 'db2', x, y) && user != 'script'
+antijoin,insert('script','db2',x,y)&&~insert('triggers','db3',x,y)
+projection, Ex.insert(user, x, y, z)
+temporal, <insert('triggers',db, x, y).@*|[1,3]

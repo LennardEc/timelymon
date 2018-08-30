@@ -14,7 +14,7 @@ pub mod monitor;
 pub mod timeunits;
 pub mod parser;
 pub mod dependency_graph_generator;
-mod dataflow_constructor;
+pub mod dataflow_constructor;
 mod evaluation_plan_generator;
 
 pub use monitor::monitor_start;
