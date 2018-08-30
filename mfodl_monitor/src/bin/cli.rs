@@ -1,6 +1,6 @@
 #[macro_use]
 extern crate text_io;
-extern crate parser;
+extern crate mfodl_monitor;
 extern crate timely;
 
 use std::io;
@@ -10,17 +10,17 @@ use std::io::BufRead;
 use std::io::BufReader;
 use std::collections::HashMap;
 
-use parser::TS;
-use parser::Expr;
-use parser::Formula;
-use parser::Formula::*;
-use parser::parse_formula;
-use parser::monitor_start;
-use parser::build_dependency_graph;
-use parser::generate_boolean_evaluation_plan;
-use parser::generate_temporal_evaluation_plans;
+use mfodl_monitor::TS;
+use mfodl_monitor::Expr;
+use mfodl_monitor::Formula;
+use mfodl_monitor::Formula::*;
+use mfodl_monitor::parse_formula;
+use mfodl_monitor::monitor_start;
+use mfodl_monitor::build_dependency_graph;
+use mfodl_monitor::generate_boolean_evaluation_plan;
+use mfodl_monitor::generate_temporal_evaluation_plans;
 
-/// This is intended to run an interactive prompt for the MFODL parser. 
+/// This is intended to run an interactive prompt for the MFODL mfodl_monitor. 
 /// Writing 'q' exits the prompt.
 /// Writing anything else will try to parse it as an MFODL formula and give a result:
 ///  - The parsed syntax tree, if the formula is correct,
@@ -69,7 +69,6 @@ fn main() {
                         println!("{}", graph.to_string());
                     },
                     "allplans" => {
-                        let mut fs = vec![f.clone()];
                         let plans = get_eval_plans_for_formula(f);
                        
                         println!("\nAll evaluation plans: \n");

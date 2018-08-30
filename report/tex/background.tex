@@ -1,6 +1,13 @@
 \chapter{Background}
     \section{The setting (System Model)}
-    The setting is shown in figure TODO:
+    The setting is shown in Figure \ref{problem_setting}.
+
+\begin{figure}[H]
+ \centering
+ \includegraphics[width=\textwidth, keepaspectratio]{problem_setting}
+ \caption{The monitor setting}
+ \label{problem_setting}
+\end{figure}
 
     We consider a datacenter with hundreds, maybe thousands of machines. Each
     machine is instructed to log all events that happen on it and periodically
@@ -234,9 +241,6 @@ The policy is expressed using the MFODL language. It is a temporal first-order
   \caption{OperatorBuilder example}
   \label{operator_builder_example}
 \end{listing}
-
-  \subsection{LoopVariable}
-   
   \section{Metric First-Order Dynamic Logic\label{mfodl} (MFODL)} 
 
   % syntax, semantics and examples
@@ -249,8 +253,8 @@ The policy is expressed using the MFODL language. It is a temporal first-order
     \centerline{
             $\forall \mathit{file.close(file)} \rightarrow \langle
             \mathit{open(file)} \cdot \TT^*|_{[0, 3600]}$ } 
-    \centerline{which simply states that "if we want to close a file, it must
-    have been opened in the last hour"} \
+    , which simply states that "if we want to close a file, it must
+    have been opened in the last hour".
 
     In short, it uses logical formulas to express the facts that need to hold and regular expressions to talk about the time when these facts need to hold.
 

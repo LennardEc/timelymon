@@ -23,6 +23,7 @@ pub use parser::parser::parse_formula;
 pub use timeunits::{TP, TS};
 use timeunits::TP::{CURR, PREV};
 pub use parser::formula_syntax_tree::Formula;
+pub use dataflow_constructor::dataflow_constructor::create_dataflow;
 pub use evaluation_plan_generator::evaluation_plan_generator::Expr;
 pub use evaluation_plan_generator::evaluation_plan_generator::generate_temporal_evaluation_plans;
 pub use evaluation_plan_generator::evaluation_plan_generator::generate_boolean_evaluation_plan;

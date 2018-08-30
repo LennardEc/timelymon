@@ -6,39 +6,39 @@ fn anti_join(&self,
     let (new_var_order, lhs_key_indices, rhs_key_indices)
         = find_common_bound_variables(lhs_attrs.clone(), rhs_attrs.clone());
 
-    let lhs_pact = key_exchange!(lhs_key_indices);
-    let rhs_pact = key_exchange!(rhs_key_indices);
-
     let mut lhs_stash = HashMap::new();
     let mut rhs_stash = HashMap::new();
-
+    // Exchange data according to the reordered tuple.
+    let lhs_pact = key_exchange!(lhs_key_indices);
+    let rhs_pact = key_exchange!(rhs_key_indices);
     let output_stream = self.binary_notify(&rhs_stream, lhs_pact, rhs_pact,
                 "Anti Join", None, move |lhs_input, rhs_input, output, notificator| {
-
+        // We stash the data for the epoch in order to evaluate it on
+        // the notification.
         lhs_input.for_each(|time, data| {
             data.drain(..).for_each(|tuple| {
                 let ordered_tuple = reorder_attributes(tuple, &lhs_key_indices);
                 save_tuple(ordered_tuple, *time, &mut lhs_stash);
             });
-
             notificator.notify_at(time.delayed(&time.time()));
         });
-
+        // We stash the data for the epoch in order to evaluate it on
+        // the notification.
         rhs_input.for_each(|time, data| {
             data.drain(..).for_each(|tuple| {
                 let ordered_tuple = reorder_attributes(tuple, &rhs_key_indices);
                 save_tuple(ordered_tuple, *time, &mut rhs_stash);
             });
-
             notificator.notify_at(time.delayed(&time.time()));
         });
-
+        // On notification, we perform the antijoin operation on the whole
+        // picture for the epoch.
         while let Some(cap) = notificator.next() {
             let timepoint = tp(*cap.0);
 
             let lhs = lhs_stash.remove(&timepoint).unwrap_or(HashSet::new());
             let rhs = rhs_stash.remove(&timepoint).unwrap_or(HashSet::new());
-
+            // Perform the antijoin as a set difference.
             lhs.difference(&rhs).for_each(|t| output.session(&cap.0).give(t.clone()));
         }
     });

@@ -1,6 +1,6 @@
 #[macro_use]
 extern crate nom;
-extern crate parser;
+extern crate mfodl_monitor;
 #[macro_use]
 extern crate text_io;
 
@@ -12,8 +12,8 @@ use std::io::BufRead;
 use std::io::Write;
 use std::fs::File;
 use std::env;
-use parser::{Formula};
-use parser::types::{Arg, build_fact_args};
+use mfodl_monitor::{Formula};
+use mfodl_monitor::parser::formula_syntax_tree::{Arg, build_fact_args};
 
                 
 fn main() {   

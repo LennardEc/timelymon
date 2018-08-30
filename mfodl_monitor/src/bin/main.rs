@@ -1,5 +1,5 @@
-extern crate parser;
+extern crate mfodl_monitor;
 
 fn main() {
-    parser::main();
+    mfodl_monitor::main();
 }

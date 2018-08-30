@@ -213,7 +213,7 @@ fn d(r: Regex, kappa: &Fn(Regex) -> Expr) -> Expr {
 }
 
 fn build_union(lhs: Expr, rhs: Expr) -> Expr {
-    if cfg!(feature = "optimise_evaluation") {
+    if !cfg!(feature = "optimise_evaluation") {
         match (lhs, rhs) {
             (FULL, _) | (_, FULL) => FULL,
             (expr, EMPTY) | (EMPTY, expr) => expr,
@@ -231,7 +231,7 @@ fn build_union(lhs: Expr, rhs: Expr) -> Expr {
 }
 
 fn build_join(lhs: Expr, rhs: Expr) -> Expr {
-    if cfg!(feature = "optimise_evaluation") {
+    if !cfg!(feature = "optimise_evaluation") {
         match (lhs, rhs) {
             (EMPTY, _) | (_, EMPTY) => EMPTY,
             (FULL, expr) | (expr, FULL) => expr,
@@ -257,7 +257,7 @@ fn build_antijoin(lhs: Expr, rhs:Expr) -> Expr {
 }
 
 fn build_assignment(i: TP, f: Formula) -> Expr {
-    if cfg!(feature = "optimise_evaluation") {
+    if !cfg!(feature = "optimise_evaluation") {
         match f.clone() {
             True => FULL,
             False => EMPTY,
@@ -279,7 +279,7 @@ fn build_neg_filter(var: String, val: Arg, expr: Expr) -> Expr {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use timeunit::TS;
+    use timeunits::TS;
 
     fn test_bool_formula(f: Formula, expected: Expr) {
         let actual = generate_boolean_evaluation_plan(f);

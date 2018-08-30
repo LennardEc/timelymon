@@ -36,7 +36,7 @@ fn main() {
     let event_rate = args.get(4).unwrap_or_else(|| panic!(input_error)).parse::<usize>().unwrap().clone();
     let output_file = args.get(5).unwrap_or_else(|| panic!(input_error)).clone();
 
-    timely::execute(Configuration::Process(num_threads), move |worker| {
+    timely::execute(timely::Configuration::Process(num_threads), move |worker| {
         //let send = send.lock().unwrap().clone();
         let send_latency = send_latency.lock().unwrap().clone();
         
@@ -47,9 +47,7 @@ fn main() {
             let (time_input, time_stream) = scope.new_input::<usize>();
             
             let syntax_tree = parse_formula(&policy);
-            
             eprintln!("Recognised formula: {}...", syntax_tree.to_string());
-            
             let dependency_graph = build_dependency_graph(&syntax_tree);
             let (attrs, output) = create_dataflow(dependency_graph,
                                                   data_stream,
@@ -60,6 +58,7 @@ fn main() {
             //    print_result(tuple, time.inner, &mut prev_tp);
             //});
 
+            //output.capture_into(send);
             (input, time_input, output.probe())
         });
        
