@@ -30,7 +30,7 @@ pub fn monitor_start(policy: String, filepath: String) {
                                                   data_stream,
                                                   time_stream);
             
-            let mut prev_tp = 0;
+            let mut prev_tp = -1;
             output.inspect_time(move |time, tuple| {
                 print_result(tuple, time.inner, &mut prev_tp);
             });
@@ -52,8 +52,8 @@ pub fn monitor_start(policy: String, filepath: String) {
                     prev_tp = tp as i32;
                 }
                 
+                time_input.send(ts);
                 if worker.index() == 0 {
-                    time_input.send(ts);
                     input.send(event.to_string().clone());
                 }
             }
@@ -63,10 +63,10 @@ pub fn monitor_start(policy: String, filepath: String) {
     }).unwrap();
 }
 
-fn print_result<T: ToString>(tuple: &Vec<T>, tp: usize, prev_tp: &mut usize) {
-    if tp > *prev_tp {
+fn print_result<T: ToString>(tuple: &Vec<T>, tp: usize, prev_tp: &mut i32) {
+    if tp as i32 > *prev_tp {
         println!("Tp {}: ", tp);
-        *prev_tp = tp;
+        *prev_tp = tp as i32;
     }
 
     print!("    ");

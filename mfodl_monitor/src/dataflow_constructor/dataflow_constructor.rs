@@ -7,6 +7,7 @@ use timely::dataflow::operators::ToStream;
 use timely::dataflow::operators::Operator;
 use timely::progress::timestamp::RootTimestamp;
 use timely::dataflow::operators::{Inspect, LoopVariable};
+use timely::dataflow::operators::generic::source;
 use timely::dataflow::channels::pact::Exchange;
 use timely::dataflow::operators::feedback::ConnectLoop;
 use timely::dataflow::scopes::Child;
@@ -171,9 +172,7 @@ impl<'a, A: Allocate> DataflowConstructor<'a, A> {
             if let FULL = plan {
                 continue;
             }
-            if let EMPTY = plan {
-                continue;
-            }
+            
             if contains_circular_dependency(f, &plan) {
                 circular_dependency = Some((ts, plan));
                 continue;
@@ -276,6 +275,12 @@ impl<'a, A: Allocate> DataflowConstructor<'a, A> {
     fn create_stream_from_evaluation_plan(&self, plan: Expr) 
         -> (Vec<String>, MonitorStream<'a, A>) {
         match plan.clone() {
+            EMPTY => {
+                let empty_stream = source(&self.data_stream.scope(),
+                                          "Empty stream",
+                                          |_| {|_| {}});
+                (Vec::new(), empty_stream)
+            },
             Assign(tp, f) => {
                 let (attrs, stream) = self.stream_map.get(&*f).unwrap().clone();
                 if let TP::PREV = tp {
