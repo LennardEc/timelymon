@@ -35,7 +35,7 @@ type TimeStream<'a, A> = Stream<Child<'a, Root<A>, usize>, usize>;
 
 struct DataflowConstructor<'a, A: Allocate> {
     data_stream: Stream<Child<'a, Root<A>, usize>, String>,
-    stream_map: HashMap<Formula, (Vec<String>, MonitorStream<'a, A>)>,
+    stream_map: HashMap<Expr, (Vec<String>, MonitorStream<'a, A>)>,
     time_stream: Stream<Child<'a, Root<A>, usize>, usize>,
 }
 
@@ -55,6 +55,7 @@ pub fn create_dataflow<'a, A: Allocate>(graph: DependencyGraph,
     let mut todo = graph.get_base_formulas();
     todo.sort();
     let mut new_todo = Vec::new();
+    let mut visitor = 0;
     
     eprintln!("Starting to build {} base dataflow operators...", todo.len());
     while todo.len() != 0 {
@@ -63,7 +64,7 @@ pub fn create_dataflow<'a, A: Allocate>(graph: DependencyGraph,
 
             if !dataflow_constructor.all_child_streams_exist(&f, &dependencies) {return true;}
             
-            dataflow_constructor.create_stream(&f);
+            dataflow_constructor.create_stream(&mut visitor, &f);
 
             let mut dependants = graph.get_formula_dependants(&f);
             dependants.into_iter().for_each(|dependant| {
@@ -81,19 +82,20 @@ pub fn create_dataflow<'a, A: Allocate>(graph: DependencyGraph,
         todo.append(&mut new_todo);
     }
 
-    eprintln!("Initialised {} operators...", dataflow_constructor.stream_map.len());
+    eprintln!("Initialised {} operators...", visitor);
 
     let policy = graph.get_policy_formula();
-    if let Some((attrs, output)) = dataflow_constructor.stream_map.get(&policy) {
+    if dataflow_constructor.stream_exists(&policy) {
         eprintln!("Dataflow ready...");
-        return (attrs.clone(), output.clone());
+        return dataflow_constructor.get_stream(&policy);
     }
 
     panic!("Error - output stream missing");
 }
 
 impl<'a, A: Allocate> DataflowConstructor<'a, A> {
-    fn create_base_stream(&mut self, f: &Formula) -> (Vec<String>, MonitorStream<'a, A>) {
+    fn create_base_stream(&mut self, visitor: &mut usize, f: &Formula) -> (Vec<String>, MonitorStream<'a, A>) {
+        *visitor = visitor.clone()+1;
         let (f_name, (var_indices, f_vars), (val_indices, f_vals)) 
             = split_fact(f);
 
@@ -128,140 +130,154 @@ impl<'a, A: Allocate> DataflowConstructor<'a, A> {
             }
         });
 
+        let plan = generate_evaluation_plan(f);
+        self.stream_map.insert(plan, (f_vars.clone(), output.clone()));
+
         (f_vars, output)
     }
 
-    fn create_stream(&mut self, f: &Formula) {
-        if self.stream_map.contains_key(f) { return; }
+    fn create_stream(&mut self, visitor: &mut usize, f: &Formula) {
+        if self.stream_exists(f) { return; }
 
-        let (attrs, output) = match f.clone() {
-            Fact(_, _) | True | False => {
-                self.create_base_stream(f)
+        match f.clone() {
+            Fact(_, _) | True => {
+                self.create_base_stream(visitor, f);
             },
-            Temporal(_, _) => {
-                self.create_temporal_stream(f)
+            Formula::Temporal(_, _) => {
+                self.create_temporal_stream(visitor, f);
             },
             _ => {
-                let plan = generate_boolean_evaluation_plan(f.clone()); 
-                self.create_stream_from_evaluation_plan(plan)
+                let plan = generate_evaluation_plan(f); 
+                self.create_stream_from_evaluation_plan(visitor, plan);
             }
         };
-        
-        self.stream_map.insert(f.clone(), (attrs, output));
     }
 
     fn create_temporal_stream(&mut self,
+                              visitor: &mut usize,
                               f: &Formula)-> (Vec<String>, MonitorStream<'a, A>) {
        
-        let mut plans = Vec::new();
-       
-        let mut plans_map = HashMap::new();
-        generate_temporal_evaluation_plans(f.clone(), &mut plans_map);
-        plans_map.into_iter().for_each(|(k, v)| {
-                plans.push((k, v));
-            });
-
-        plans.sort();
-
-        let mut attr_names = Vec::new();
-
-        let mut circular_dependency: Option<(TS, Expr)> = None;
-        let mut streams = Vec::new();
-        for (ts, plan) in plans  {
-            
-            if let FULL = plan {
-                continue;
-            }
-            
-            if contains_circular_dependency(f, &plan) {
-                circular_dependency = Some((ts, plan));
-                continue;
-            }
-
-            let (attr, stream) = self.create_stream_from_evaluation_plan(plan);
-            streams.push((ts.clone(), stream));
-            if attr.len() > 0 {
-                attr_names = attr.clone();
-            }
+        let plan = generate_evaluation_plan(f);
+        if self.stream_map.contains_key(&plan) {
+            return self.stream_map.get(&plan).unwrap().clone();
         }
 
-        let mut scope = self.data_stream.scope();
-        let output = {
-            if let Some((ts, expr)) = circular_dependency {
-                // Create loop
-                let (handle, stream) = scope.loop_variable(std::usize::MAX, 1);
-                self.stream_map.insert(f.clone(), (attr_names.clone(), stream.clone()));
-                let (_attrs, circular_substream) =
-                    self.create_stream_with_circular_dependency(&f, &stream, expr);
+        if let Expr::Temporal(plans) = plan.clone() {
+            let mut attr_names = Vec::new();
+            let mut circular_dependencies: Vec<(TS, Expr)> = Vec::new();
+            let mut streams = Vec::new();
+
+            // Create loop
+            let mut scope = self.data_stream.scope();
+            let (handle, stream) = scope.loop_variable(std::usize::MAX, 1);
+            
+            for (ts, expr) in plans.into_iter() {
+                if let FULL = plan {
+                    continue;
+                }
+
+                let (attr, circular_substream) =
+                    self.create_stream_with_circular_dependency(visitor, &f, &stream, expr);
                 streams.push((ts, circular_substream));
-
-                if streams.len() == 0 {
-                    panic!("number of streams is 0");
+                if attr.len() > 0 {
+                    attr_names = attr.clone();
                 }
+            };
 
-                let output = temporal_join(streams, self.time_stream.clone());
-                output.connect_loop(handle);
-                output
-            } else {
-                if streams.len() == 0 {
-                    panic!("number of streams is 0");
-                }
-
-                temporal_join(streams, self.time_stream.clone())
+            if streams.len() == 0 {
+                panic!("number of streams is 0");
             }
-        };
+ 
+            let output = temporal_join(streams, visitor, self.time_stream.clone());
+            output.connect_loop(handle);
 
-        (attr_names, output)
+            self.stream_map.insert(plan, (attr_names.clone(), output.clone()));
+            return (attr_names, output);
+        }
+
+        panic!("Can't create temporal stream from non-temporal plan: {:?}", plan)
     }
     
-    fn create_stream_with_circular_dependency(&self,
+    fn create_stream_with_circular_dependency(&mut self, visitor: &mut usize,
             f: &Formula, 
             s: &MonitorStream<'a, A>,
             plan: Expr) 
         -> (Vec<String>, MonitorStream<'a, A>) {
-        match plan.clone() {
-            Assign(tp, subf) => {
-                let (attrs, stream) = self.stream_map.get(&*subf)
-                    .unwrap();
+        if self.stream_map.contains_key(&plan) {
+            return self.stream_map.get(&plan).unwrap().clone();
+        }
 
-                let out_stream = if &*subf == f {
-                    s
+        let out = match plan.clone() {
+            EMPTY => {
+                let empty_stream = source(&self.data_stream.scope(),
+                                          "Empty stream",
+                                          |_| {|_| {}});
+                (Vec::new(), empty_stream)
+            },
+            Assign(tp, subf) => {
+                if *subf == *f {
+                    (Vec::new(), s.clone())
                 } else {
-                    stream
-                };
-                
-                (attrs.clone(), out_stream.clone())
+                    let (attrs, stream) = self.get_stream(&*subf);
+                    if let TP::PREV = tp {
+                        *visitor = visitor.clone() + 1;
+                        (attrs, stream.delay(|d, tp| {
+                            RootTimestamp::new(tp.inner.clone() + 1)
+                        }))
+                    } else {
+                        (attrs, stream)
+                    }
+                }
             },
             Join(e1, e2) => {
-                let (attrs1, lhs) = self.create_stream_with_circular_dependency(f, s, *e1);
-                let (attrs2, rhs) = self.create_stream_with_circular_dependency(f, s, *e2);
+                let (attrs1, lhs) = self.create_stream_with_circular_dependency(visitor, f, s, *e1);
+                let (attrs2, rhs) = self.create_stream_with_circular_dependency(visitor, f, s, *e2);
                 
-                lhs.join(&rhs, &attrs1, &attrs2)
+                if attrs1.len() == 0 {
+                    lhs.join(visitor, &rhs, &attrs2, &attrs2)
+                } else if attrs2.len() == 0 {
+                    lhs.join(visitor, &rhs, &attrs1, &attrs1)
+                } else {
+                    lhs.join(visitor, &rhs, &attrs1, &attrs2)
+                }
             },
             UnionJoin(e1, e2) => {
-                let (attrs1, lhs) = self.create_stream_with_circular_dependency(f, s, *e1);
-                let (attrs2, rhs) = self.create_stream_with_circular_dependency(f, s, *e2);
-                
-                lhs.union(&rhs, &attrs1, &attrs2)
+                let (attrs1, lhs) = self.create_stream_with_circular_dependency(visitor, f, s, *e1);
+                let (attrs2, rhs) = self.create_stream_with_circular_dependency(visitor, f, s, *e2);
+
+                if attrs1.len() == 0 {
+                    lhs.union(visitor, &rhs, &attrs2, &attrs2)
+                } else if attrs2.len() == 0 {
+                    lhs.union(visitor, &rhs, &attrs1, &attrs1)
+                } else {
+                    lhs.union(visitor, &rhs, &attrs1, &attrs2)
+                }
+
             },
             Antijoin(e1, e2) => {
-                let (attrs1, lhs) = self.create_stream_with_circular_dependency(f, s, *e1);
-                let (attrs2, rhs) = self.create_stream_with_circular_dependency(f, s, *e2);
+                let (attrs1, lhs) = self.create_stream_with_circular_dependency(visitor, f, s, *e1);
+                let (attrs2, rhs) = self.create_stream_with_circular_dependency(visitor, f, s, *e2);
                 
-                lhs.anti_join(&rhs, &attrs1, &attrs2)
+                if attrs1.len() == 0 {
+                    lhs.anti_join(visitor, &rhs, &attrs2, &attrs2)
+                } else if attrs2.len() == 0 {
+                    lhs.anti_join(visitor, &rhs, &attrs1, &attrs1)
+                } else {
+                    lhs.anti_join(visitor, &rhs, &attrs1, &attrs2)
+                }
             },
             Filter(var, val, expr) => {
-                let (attrs, stream) = self.create_stream_with_circular_dependency(f, s, *expr);
-                stream.filter(attrs, var, val)
+                let (attrs, stream) = self.create_stream_with_circular_dependency(visitor, f, s, *expr);
+                stream.filter(visitor, attrs, var, val)
             },
             NegFilter(var, val, expr) => {
-                let (attrs, stream) = self.create_stream_with_circular_dependency(f, s, *expr);
-                stream.neg_filter(attrs, var, val)
+                let (attrs, stream) = self.create_stream_with_circular_dependency(visitor, f, s, *expr);
+                stream.neg_filter(visitor, attrs, var, val)
             },
             Project(var, expr) => {
-                let (attrs, stream) = self.create_stream_with_circular_dependency(f, s, *expr);
+                let (attrs, stream) = self.create_stream_with_circular_dependency(visitor, f, s, *expr);
 
-                stream.projection(&attrs, &vec![var])
+                stream.projection(visitor, &attrs, &vec![var])
             },
             Error(m) => {
                 eprintln!("{:?}", m);
@@ -269,12 +285,18 @@ impl<'a, A: Allocate> DataflowConstructor<'a, A> {
 
             },
             _ => panic!("Evaluation operator not recognised: {:?}", plan)
-        }
+        };
+
+        self.stream_map.insert(plan, out.clone());
+        out
     }
 
-    fn create_stream_from_evaluation_plan(&self, plan: Expr) 
+    fn create_stream_from_evaluation_plan(&mut self, visitor: &mut usize, plan: Expr) 
         -> (Vec<String>, MonitorStream<'a, A>) {
-        match plan.clone() {
+        if self.stream_map.contains_key(&plan) {
+            return self.stream_map.get(&plan).unwrap().clone();
+        }
+        let out = match plan.clone() {
             EMPTY => {
                 let empty_stream = source(&self.data_stream.scope(),
                                           "Empty stream",
@@ -282,8 +304,9 @@ impl<'a, A: Allocate> DataflowConstructor<'a, A> {
                 (Vec::new(), empty_stream)
             },
             Assign(tp, f) => {
-                let (attrs, stream) = self.stream_map.get(&*f).unwrap().clone();
+                let (attrs, stream) = self.get_stream(&*f);
                 if let TP::PREV = tp {
+                    *visitor = visitor.clone() + 1;
                     (attrs, stream.delay(|d, tp| {
                         RootTimestamp::new(tp.inner.clone() + 1)
                     }))
@@ -292,37 +315,37 @@ impl<'a, A: Allocate> DataflowConstructor<'a, A> {
                 }
             },
             Join(e1, e2) => {
-                let (attrs1, lhs) = self.create_stream_from_evaluation_plan(*e1);
-                let (attrs2, rhs) = self.create_stream_from_evaluation_plan(*e2);
+                let (attrs1, lhs) = self.create_stream_from_evaluation_plan(visitor, *e1);
+                let (attrs2, rhs) = self.create_stream_from_evaluation_plan(visitor, *e2);
                 
-                lhs.join(&rhs, &attrs1, &attrs2)
+                lhs.join(visitor, &rhs, &attrs1, &attrs2)
             },
             UnionJoin(e1, e2) => {
-                let (attrs1, lhs) = self.create_stream_from_evaluation_plan(*e1);
-                let (attrs2, rhs) = self.create_stream_from_evaluation_plan(*e2);
+                let (attrs1, lhs) = self.create_stream_from_evaluation_plan(visitor, *e1);
+                let (attrs2, rhs) = self.create_stream_from_evaluation_plan(visitor, *e2);
                 
-                lhs.union(&rhs, &attrs1, &attrs2)
+                lhs.union(visitor, &rhs, &attrs1, &attrs2)
             },
             Antijoin(e1, e2) => {
-                let (attrs1, lhs) = self.create_stream_from_evaluation_plan(*e1);
-                let (attrs2, rhs) = self.create_stream_from_evaluation_plan(*e2);
+                let (attrs1, lhs) = self.create_stream_from_evaluation_plan(visitor, *e1);
+                let (attrs2, rhs) = self.create_stream_from_evaluation_plan(visitor, *e2);
                 
-                lhs.anti_join(&rhs, &attrs1, &attrs2)
+                lhs.anti_join(visitor, &rhs, &attrs1, &attrs2)
             },
             Project(var, expr) => {
-                let (attrs, stream) = self.create_stream_from_evaluation_plan(*expr);
+                let (attrs, stream) = self.create_stream_from_evaluation_plan(visitor, *expr);
 
-                stream.projection(&attrs, &vec![var])
+                stream.projection(visitor, &attrs, &vec![var])
             },
             Filter(var, val, expr) => {
-                let (attrs, stream) = self.create_stream_from_evaluation_plan(*expr);
+                let (attrs, stream) = self.create_stream_from_evaluation_plan(visitor, *expr);
 
-                stream.filter(attrs, var, val)
+                stream.filter(visitor, attrs, var, val)
             },
             NegFilter(var, val, expr) => {
-                let (attrs, stream) = self.create_stream_from_evaluation_plan(*expr);
+                let (attrs, stream) = self.create_stream_from_evaluation_plan(visitor, *expr);
 
-                stream.neg_filter(attrs, var, val)
+                stream.neg_filter(visitor, attrs, var, val)
             },
             Error(m) => {
                 eprintln!("{:?}", m);
@@ -330,7 +353,10 @@ impl<'a, A: Allocate> DataflowConstructor<'a, A> {
 
             },
             _ => panic!("Evaluation operator not recognised: {:?}", plan)
-        }
+        };
+
+        self.stream_map.insert(plan, out.clone());
+        out
     }
     
     fn all_child_streams_exist(&self, f: &Formula, subformulas: &Vec<Formula>) -> bool {
@@ -341,7 +367,7 @@ impl<'a, A: Allocate> DataflowConstructor<'a, A> {
                 return;
             }
 
-            if !self.stream_map.contains_key(&subf) {
+            if !self.stream_exists(&subf) {
                 present = false;
             }
         });
@@ -350,7 +376,14 @@ impl<'a, A: Allocate> DataflowConstructor<'a, A> {
     }
 
     fn stream_exists(&self, f: &Formula) -> bool {
-        self.stream_map.contains_key(f)
+        let plan = generate_evaluation_plan(f);
+        self.stream_map.contains_key(&plan)
+    }
+
+    fn get_stream(&self, f: &Formula) -> (Vec<String>, MonitorStream<'a, A>) {
+        if !self.stream_exists(f) {panic!("Attempting to use an uninitialised stream for {}", f.to_string())}
+        let plan = generate_evaluation_plan(f);
+        self.stream_map.get(&plan).unwrap().clone()
     }
 }
 
@@ -365,6 +398,14 @@ fn contains_circular_dependency(f: &Formula, plan: &Expr) -> bool {
         UnionJoin(lhs, rhs) | Join(lhs, rhs) | Antijoin(lhs, rhs) => {
             contains_circular_dependency(f, &*lhs) ||
                 contains_circular_dependency(f, &*rhs)
+        },
+        Expr::Temporal(plans) => {
+            for (ts, p) in plans.clone().into_iter() {
+                if contains_circular_dependency(f, &p) {
+                    return true;
+                }
+            }
+            false
         },
         EMPTY | FULL | Error(_) => {
             false
@@ -441,7 +482,7 @@ mod tests {
     use timely;
     use parser::formula_syntax_tree::Arg;
 
-    const NUM_WORKERS: usize = 10;
+    const NUM_WORKERS: usize = 4;
 
     #[test]
     fn split_vars_from_vals_test() {
