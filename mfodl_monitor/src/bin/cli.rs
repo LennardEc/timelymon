@@ -17,8 +17,7 @@ use mfodl_monitor::Formula::*;
 use mfodl_monitor::parse_formula;
 use mfodl_monitor::monitor_start;
 use mfodl_monitor::build_dependency_graph;
-use mfodl_monitor::generate_boolean_evaluation_plan;
-use mfodl_monitor::generate_temporal_evaluation_plans;
+use mfodl_monitor::generate_evaluation_plan;
 
 /// This is intended to run an interactive prompt for the MFODL mfodl_monitor. 
 /// Writing 'q' exits the prompt.
@@ -69,12 +68,10 @@ fn main() {
                         println!("{}", graph.to_string());
                     },
                     "allplans" => {
-                        let plans = get_eval_plans_for_formula(f);
+                        let plan = generate_evaluation_plan(&f);
                        
                         println!("\nAll evaluation plans: \n");
-                        plans.into_iter().for_each(|(ts, expr)| {
-                            println!("{:?}: {:?}", ts.to_string(), expr.to_string());
-                        })
+                        println!("{}", plan.to_string())
                     
                     },
                     "monitor" => {
@@ -95,20 +92,3 @@ fn is_command(s: &str) -> bool {
         _ => false
     }
 }
-
-fn get_eval_plans_for_formula(f: Formula) -> Vec<(TS, Expr)>{
-    let mut res = vec![];
-    match f.clone() {
-        Temporal(_, _) => {
-            let mut plans_map = HashMap::new();
-            generate_temporal_evaluation_plans(f, &mut plans_map);
-            plans_map.iter().for_each(|(ts, expr)| { 
-                res.push((ts.clone(), expr.clone()))
-            });
-        },
-        _ => res.push((TS::infinity(), generate_boolean_evaluation_plan(f)))
-        };
-
-        res
-}
-

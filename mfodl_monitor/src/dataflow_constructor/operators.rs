@@ -27,31 +27,37 @@ use dataflow_constructor::dataflow_constructor::Record;
 // to know that it is a vector in order to use its functions.
 pub trait Operators<G: Scope<Timestamp=Product<RootTimestamp, usize>>> {
     fn join(&self, 
+            visitor: &mut usize,
             rhs_stream: &Stream<G, Record>, 
             lhs_attrs: &Vec<String>, 
             rhs_attrs: &Vec<String>) -> (Vec<String>, Stream<G, Record>);
 
     fn union(&self, 
+            visitor: &mut usize,
              rhs_stream: &Stream<G, Record>, 
              lhs_attrs: &Vec<String>, 
              rhs_attrs: &Vec<String>) -> (Vec<String>, Stream<G, Record>);
 
     fn anti_join(&self, 
+            visitor: &mut usize,
                   rhs_stream: &Stream<G, Record>, 
                   lhs_attrs: &Vec<String>, 
                   rhs_attrs: &Vec<String>) -> (Vec<String>, Stream<G, Record>);
  
     fn projection(&self,
+            visitor: &mut usize,
                   attrs: &Vec<String>,
                   wanted_attrs: &Vec<String>)
                       -> (Vec<String>, Stream<G, Record>);
 
     fn filter(&self,
+            visitor: &mut usize,
               attrs: Vec<String>,
               var: String,
               val: Arg) -> (Vec<String>, Stream<G, Record>);
     
     fn neg_filter(&self,
+            visitor: &mut usize,
               attrs: Vec<String>,
               var: String,
               val: Arg) -> (Vec<String>, Stream<G, Record>);
@@ -59,10 +65,12 @@ pub trait Operators<G: Scope<Timestamp=Product<RootTimestamp, usize>>> {
 
 impl<G: Scope<Timestamp=Product<RootTimestamp, usize>>> Operators<G> for Stream<G, Record> {    
     fn join(&self,
+            visitor: &mut usize,
             rhs_stream: &Stream<G, Record>,
             lhs_attrs: &Vec<String>,
             rhs_attrs: &Vec<String>) -> (Vec<String>, Stream<G, Record>) {
 
+        *visitor = visitor.clone()+1;
         let (new_attrs, lhs_key_indices, rhs_key_indices) 
             = find_common_bound_variables(lhs_attrs.clone(), rhs_attrs.clone());
     
@@ -111,10 +119,12 @@ impl<G: Scope<Timestamp=Product<RootTimestamp, usize>>> Operators<G> for Stream<
     }
 
     fn union(&self, 
+            visitor: &mut usize,
              rhs_stream: &Stream<G, Record>, 
              lhs_attrs: &Vec<String>, 
              rhs_attrs: &Vec<String>) -> (Vec<String>, Stream<G, Record>) {
 
+        *visitor = visitor.clone()+1;
         let (new_attr_order, lhs_key_indices, rhs_key_indices) 
             = find_common_bound_variables(lhs_attrs.clone(), rhs_attrs.clone());
         
@@ -156,10 +166,11 @@ impl<G: Scope<Timestamp=Product<RootTimestamp, usize>>> Operators<G> for Stream<
 
 
     fn anti_join(&self, 
+            visitor: &mut usize,
                   rhs_stream: &Stream<G, Record>, 
                   lhs_attrs: &Vec<String>, 
                   rhs_attrs: &Vec<String>) -> (Vec<String>, Stream<G, Record>) {
-
+        *visitor = visitor.clone()+1;
         let (new_var_order, lhs_key_indices, rhs_key_indices) 
             = find_common_bound_variables(lhs_attrs.clone(), rhs_attrs.clone());
 
@@ -204,10 +215,11 @@ impl<G: Scope<Timestamp=Product<RootTimestamp, usize>>> Operators<G> for Stream<
     }
 
     fn projection(&self,
+                  visitor: &mut usize,
                   attrs: &Vec<String>,
                   unwanted_vars: &Vec<String>)
                                           -> (Vec<String>, Stream<G, Record>) {
-
+        *visitor = visitor.clone()+1;
         let (indices, new_attrs) = get_wanted_indices(&attrs, &unwanted_vars);
 
         let stream = self.map(move |tuple| get_wanted_values(tuple, &indices));
@@ -216,9 +228,11 @@ impl<G: Scope<Timestamp=Product<RootTimestamp, usize>>> Operators<G> for Stream<
     }
     
     fn filter(&self,
+                  visitor: &mut usize,
               attrs: Vec<String>,
               var: String,
               val: Arg) -> (Vec<String>, Stream<G, Record>){
+        *visitor = visitor.clone()+1;
         
         let indices = get_var_indices(&attrs, var);
 
@@ -230,9 +244,11 @@ impl<G: Scope<Timestamp=Product<RootTimestamp, usize>>> Operators<G> for Stream<
     }
     
     fn neg_filter(&self,
+                  visitor: &mut usize,
               attrs: Vec<String>,
               var: String,
               val: Arg) -> (Vec<String>, Stream<G, Record>){
+        *visitor = visitor.clone()+1;
         
         let indices = get_var_indices(&attrs, var);
         
@@ -245,10 +261,12 @@ impl<G: Scope<Timestamp=Product<RootTimestamp, usize>>> Operators<G> for Stream<
 }
 
 pub fn temporal_join<G>(streams: Vec<(TS, Stream<G, Record>)>,
+                  visitor: &mut usize,
                         time_stream: Stream<G, usize>) -> Stream<G, Record> 
     where
         G: Scope<Timestamp=Product<RootTimestamp, usize>> {
         
+        *visitor = visitor.clone()+1;
     let mut pacts = Vec::new();
     for _ in 0..streams.len() {
         pacts.push(Exchange::new(|x| calculate_hash(&x)));
@@ -688,13 +706,13 @@ mod test {
     
                 let (attr, output) = match join_var {
                     0 => {
-                        lhs_stream.join(&rhs_stream, &lhs_attrs, &rhs_attrs)
+                        lhs_stream.join(&mut 0, &rhs_stream, &lhs_attrs, &rhs_attrs)
                     },
                     1 => {
-                        lhs_stream.union(&rhs_stream, &lhs_attrs, &rhs_attrs)
+                        lhs_stream.union(&mut 0, &rhs_stream, &lhs_attrs, &rhs_attrs)
                     },
                     2 => {
-                        lhs_stream.anti_join(&rhs_stream, &lhs_attrs, &rhs_attrs)
+                        lhs_stream.anti_join(&mut 0, &rhs_stream, &lhs_attrs, &rhs_attrs)
                     },
                     _ => panic!()
                 };
@@ -841,7 +859,7 @@ mod test {
                 worker.dataflow::<usize,_,_>(|scope| {
                 let (input, stream) = scope.new_input::<Record>();
     
-                let (attrs, output) = stream.projection(&attrs, &unwanted_attrs);
+                let (attrs, output) = stream.projection(&mut 0, &attrs, &unwanted_attrs);
 
                 let probe = output.probe();
                 output.capture_into(send);
@@ -1109,7 +1127,7 @@ mod test {
                    
                    let (mut time_input, time_stream) = scope.new_input::<usize>();
 
-                   let output_stream = temporal_join(streams, time_stream);
+                   let output_stream = temporal_join(streams, &mut 0, time_stream);
                    
                    output_stream.capture_into(send);
 
