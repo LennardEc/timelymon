@@ -7,10 +7,11 @@ For the evaluation of the MFODL monitor, we used the same data, which was used
 for the evaluation of MonPoly\cite{monpoly}, a monitoring tool for policies in
 MFOTL\cite{mfodl}. The data is real data, accumulated over 2 years time in
 a Nokia case study. The schema it has is shown in Listing \ref{data_schema}. 
-The data provides timepoints and timestampd for every event, but its frequency
+The data provides timepoints and timestamps for every event. Its frequency,
+however,
 is not high enough to evaluate the MFODL monitor. Figure \ref{data_frequency}
 shows a plot of the data frequency per timepoint. The highest input rate is
-about 170 events per timepoint. Timely allows for much higher input rate.
+about 170 events per timepoint. Timely allows for much higher input rates.
 
 To test out monitor, we decided to adjust the data by assigning new timepoints and
 timestamps to the events. This way we can set the number of events per timepoint
@@ -18,7 +19,7 @@ and evaluate the monitor performance. Unfortunately, this means that we can not
 test the monitor for correctness at high rates. To test for correctness, we
 run it over the whole data and verify against a policy, which we know is not
 violated by the data. To test for latency performance, we speed up the data at
-the desired input rate, but it might produce false poitives, because the timing
+the desired input rate, but it might produce wrong results, because the timing
 of the events is not real.
 
 \begin{listing}[h]
@@ -39,38 +40,40 @@ We test the monitor on a set of 9 policies expressed in MFODL. Queries 1-7 are
 translated from MFOTL and were also used for MonPoly's evaluation. Queries 8 and 9 were created for this
 evaluation. Policy 9 uses a new operator introduced in MFODL, namely the Kleene
 star. It cannot be expressed in MFOTL.
-We show all policies below and explain their meaning in English.
+We show all policies below together with their meaning.
 
 \begin{enumerate}
- \item \verb{~(~(~insert(x, 'db3', y, data) || data =='[unknown]'){ \\
-        \verb{-> <1>[0,2]Eu.Ev.insert(u,'db2', v, data)){ \\ \\
+ \item $\neg (insert(x, 'db3', y, data) \wedge data \neq [unknown])
+         \rightarrow \medblackdiamond _{[0, 2]} Eu.Ev.insert(u,'db2', v, data)$ \\ \\
         If some data is inserted in database \verb|'db3'|, it must have also been \\
                 inserted in \verb|'db2'| in the last two seconds.
- \item \verb{~(~(~delete(x, 'db3', y, data) || data =='[unknown]'){ \\
-        \verb{-> <1>[0,2]Eu.Ev.delete(u,'db2', v, data)){ \\\\
+ \item $\neg(delete(x, 'db3', y, data) \wedge data \neq [unknown])
+         \rightarrow \medblackdiamond _{[0, 2]}Eu.Ev.delete(u,'db2', v, data) $ \\\\
         If something is deleted from \verb|'db3'|, it must have been deleted from
-                \verb|'db2'| in the last seconds.
- \item \verb{delete(user, 'db2', x, y) && user!='script'{ \\\\
+                \verb|'db2'| in the last two seconds.
+ \item $delete(user, 'db2', x, y) \wedge user \neq'script' $\\\\
          Only user \verb|'script'| is allowed to delete anything from database
                 \verb|'db2'|.
- \item \verb{insert(user, 'db2', x, y) && user!='script'{\\\\
+ \item $ insert(user, 'db2', x, y) \wedge user \neq 'script'$\\\\
          Only user \verb|'script'| is allowed to insert anything to database
                 \verb|'db2'|.
- \item \verb{(select(user,'db2',x,y)&&user != 'script')&&user !='triggers'{\\\\
+ \item $ select(user,'db2',x,y) \wedge user \neq 'script' \wedge user \neq 'triggers'$\\\\
          Only users \verb|'script'| and \verb|'trigger'| are allowed to select
                 something from database \verb|'db2'|.
 
- \item \verb{~(Ex.Ey.Ez.script_svn(script, 'svn-latest', x, y, z){ \\
-         \verb{-> script_start(script) && script != 'script1'){ \\
+ \item $\neg (\exists xyz.script\_svn(script, 'svn-latest', x, y) \\ 
+         \rightarrow script\_start(script) \wedge script \neq 'script1')$ \\\\
 
- \item \verb{update(u, 'db2', x, y){ \\\\
+ \item $update(u, 'db2', x, y)$ \\\\
          Updates to database \verb|'db2'| are not allowed.
- \item \verb{~(insert('script', 'db2', x, y) -> insert('trigger','db3', x, y)){
+ \item $\neg (insert('script', 'db2', x, y) \rightarrow insert('trigger','db3', x, y)) $
                  \\\\
        Every insertion of some data to database \verb|'db2'| from script
                 \verb|'script'| must be followed by an insertion by
                 \verb|'trigger'| to \verb|'db3'|. 
- \item \verb{Ex.Ey.<insert(user, db, x, y)?.@*.update(user, db, '[unknown]', '[unknown]')?.@*| [2,5]{
+        \item $\exists xy.\possiblyMP{}{[2, 5]}{insert(user, db, x,
+                y)? \cdot \wild^*.update(user, db, '[unknown]', '[unknown]')?
+                \cdot \wild^*} $
        It is not allowed to insert something to a database and then update the
                 database to \verb|'[unknown]'|.
 \end{enumerate}
@@ -90,26 +93,79 @@ helps/slows down the monitor computation. And last, to evaluate how increasing
 the intervals for temporal operators affects the performance. We show the
 results in the following subsections.
 
-
+\subsection{Correctness experiment}
+The goal of this experiment is to evaluate the correctness of the monitor. 
+TODO
 \subsection{Rates experiment}
+This experiment was run only on a portion of the data - 1 day data with ~8.7 million
+events. The input rate was fixed at 1 million events per timepoint and the
+number of workers was fixed at 8. The
+resulting plot is shown in Figure \ref{experiment_rates}.
+
+The data in this one day segment is experiencing a big skew in terms of types of
+events that appear. The most frequent event are \verb|insert|s, making up 90\% of
+the data. There are no \verb|delete, script_svn, script_start| or
+\verb|script_end| events and very few of all the other types. This explains why
+increasing the input rate does not slow down query 3. The general tendancy is
+that formulas with temporal operators tend to slow down the system even if there
+are not many events in the dataflow. Temporal formulas create a lot of operators
+in the dataflow and we expect this causes a big synchronisation overhead
+between workers in the dataflow. Figure \ref{experiment_cdf} confirms this. The
+biggest interval we have is in policy 9. The cdf shows an almost 10 times
+decrease in performance in that case.
+
 
 \begin{figure}[H]
  \centering
  \includegraphics[width=\textwidth]{experiment_rates}
- \caption{Increasing the input rate. Ran with 8 workers on a 8.7 million event
-        data set}
- \label{rates_experiment}
+ \caption{Latency vs input rate experiment}
+ \label{experiment_rates}
 \end{figure}
 
 \begin{figure}[H]
  \centering
  \includegraphics[width=\textwidth]{cdf}
  \caption{CDF}
+ \label{experiment_cdf}
 \end{figure}
+
 \subsection{Workers experiment}
+In this experiment we took the first 40 million events from the dataset and
+adjusted their timepoints so that the event rate is 1 million events per
+timepoint. We test how the monitor system scales when we use more workers. We
+verify the data set against all the policies and increase the number of workers
+from 1 to 2, 4, 8, 16 and 32. The result is shown in Figure
+~\ref{experiment_workers}. The plot shows that the monitor makes a very good use
+of having more workers. Queries 3, 4 and 7 are primitive events and thus, not
+much wotk is needed for their evaluation. Therefore, as the plot shows, they
+need the least time to be computed. Query 6 uses only pipelined operators
+(filter and projection), so no data needs to be exchanged between workers.
+Therefor it does a bit more work than the previous queries, but it is still
+fast. Query 7 is a bit slower because it performs an antijoin, which waits
+for a notification before it can compute its result for each timepoint. Queries
+1 and 2 have the same number of operators in the dataflow (7), but query 1 is insert
+events whereas query 2 is delete events. There are very few deletes and a lot of
+inserts, so it is to be expected that query 1 will take longer as the plot
+shows. Query 9 is the slowest, because it is a temporal query with a relatively
+big interval. The dataflow graph there has 37 operators, which is significantly
+more than the rest. Even then, the monitor performs at reasonable speeds.
+
+This experiment proves the great benefit of parallelization that Timely offers
+and how our monitor makes use of it.
 \begin{figure}[H]
  \centering
  \includegraphics[width=\textwidth]{experiment_workers}
- \caption{Increasing the number of workers. Ran with 1 million events per
-        timepoint on a 8.7 million event data set}
+ \caption{Latency vs number of workers experiment}
+ \label{experiment_workers}
+\end{figure}
+
+
+\subsection{Window size}
+Partial result on Figure \ref{experiment_window_sizes}. No explanation.
+
+\begin{figure}[H]
+ \centering
+ \includegraphics[width=\textwidth]{experiment_window_sizes}
+ \caption{Latency vs window size}
+ \label{experiment_window_sizes}
 \end{figure}

@@ -56,7 +56,6 @@
 \usepackage[backend=biber]{biblatex}
 \usepackage{algorithm}
 \usepackage[noend]{algpseudocode}
-\addbibresource{./references.bib}
 \input{../defs}
 \graphicspath{ {./images/} }
 \usepackage{tablefootnote}
@@ -90,6 +89,8 @@
 \renewcommand{\bot}{{\color{red!60!black}\small\xmark}}
 \renewcommand{\top}{{\color{green!60!black}\small\cmark}}
 
+\bibliographystyle{plain}
+\bibliography{references.bib}
 %% Document information
 %% ====================
 
@@ -128,14 +129,13 @@
 \input{./tex/implementation}
 \input{./tex/evaluation}
 \input{./tex/conclusion.tex}
-\input{./tex/appendix}
 
 \appendix
+\input{./tex/appendix}
 
 \backmatter
 
-\bibliographystyle{plain}
-\bibliography{refs}
+\printbibliography[heading=none]
 
 \includepdf[pages={-}]{declaration-originality.pdf}
 

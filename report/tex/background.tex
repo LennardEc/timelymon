@@ -1,5 +1,5 @@
 \chapter{Background}
-    \section{The setting (System Model)}
+    \section{The setting}
     The setting is shown in Figure \ref{problem_setting}.
 
 \begin{figure}[H]
@@ -10,7 +10,7 @@
 \end{figure}
 
     We consider a datacenter with hundreds, maybe thousands of machines. Each
-    machine is instructed to log all events that happen on it and periodically
+    machine is instrumented to log all events that happen on it and periodically
     send events in a streaming fashion. These logs are merged and sent
     to our monitor in the form of a single stream. We assume that this setting
     is done for us and we build on top of that solution.
@@ -47,8 +47,8 @@
     between timepoints and timestamps and the necessity for each:
     \begin{enumerate}
             \item Each event has its own timestamp
-            \item There can be many events per timepoint. These events can be
-                    thought of as happening concurrently
+            \item There can be more than one timepoint with the same timestamp.
+The events in these timepoints can be thought of as happening concurrently
             \item All events in a timepoint have the same timestamp
             \item There can be two timepoints with the same timestamp
             \item The mapping of which event belongs to which timepoint is determined by the source
@@ -156,8 +156,9 @@ The policy is expressed using the MFODL language. It is a temporal first-order
     \end{minted}
     This piece of code creates a stream of numbers (1 to 10) and runs it
     through a timely dataflow that simply prints the data in the input stream.
-    Here, Timely takes care of pushing the data and advancing epochs. However,
-    in the more general case, the application wants to do this.
+    Here, Timely takes care of pushing the data. However,
+    in the more general case, the application has to do this and advance
+    epochs.
 
     A more complex example is shown in Listing \ref{timely_complex_example}.
 \begin{listing}[h]
@@ -220,7 +221,7 @@ The policy is expressed using the MFODL language. It is a temporal first-order
   \ref{unary_notify_example}, we give an argument to the function -
   \verb|Pipeline|. This specifies how the data will be distributed among workers
   for that operator. \verb|Pipeline| means that the data will not be exchanged
-  and will be processed on the worker that it is. We can specify other exchange
+  and will be processed on the same worker. We can specify other exchange
   functions, which give more precise instructions on how to shuffle the data.
 
   \subsection{OperatorBuilder} \label{operator_builder}
@@ -326,18 +327,23 @@ interval boundaries and timepoints are used for regex evaluation.
     \subsection{MFODL support for event selection strategies}
     Event selection strategies as introduced by Wu et al\cite{sase1} are a topic widely
     addressed in many Complex event processing applications. It is a way of expressing which
-                    events should be considered and which can be ignored from the stream
-                    when evaluating a certain query. There are four selection strategies:
+events should be considered and which can be ignored from the stream
+when evaluating a certain query. There are four selection
+strategies, outlined below.
     \begin{itemize}
-      \item Strict contiguity - each event in the sequence is relevant and cannot be ignored.
-      \item Partition contiguity - all events are divided into several partitions according to some condition. When a query is being evaluated, all events inside the partition are relevant and cannot be skipped.
-      \item Skip-till-next-match - all relevant events are important and cannot be skipped.
-      \item Skip-till-any-match - this strategy gives the most freedom. It allows to select or ignore any new encountered events in the stream.
+      \item \emph{Strict contiguity} - each event in the sequence is relevant and cannot be ignored.
+      \item \emph{Partition contiguity} - all events are divided into several partitions according to some condition. When a query is being evaluated, all events inside the partition are relevant and cannot be skipped.
+      \item \emph{Skip-till-next-match} - all relevant events are important and cannot be skipped.
+      \item \emph{Skip-till-any-match} - this strategy gives the most freedom. It allows to select or ignore any new encountered events in the stream.
     \end{itemize}
     
     The MFODL logic by default works with strict contiguity. The MFODL operators
-    talk about strictly consequtive events in time. However, since it is a
-    temporal logic, all other strategies should be supported. In theory, 
+    talk about strictly consecutive events in time. However, all other event
+    selection strategies can be supported by manipulating the formula. For
+    example, $\phi = \possiblyMP{}{}{p(x)? \cdot \wild \cdot r(x)?}$ in
+    \emph{strict contiguity} can be transformed into \emph{skip-till-any-match}
+    by putting $\wild^*$ between events: $\phi = \possiblyMP{}{}{\wild^* \cdot p(x)? \cdot
+    \wild^* \cdot \wild \cdot \wild^* \cdot r(x)?, \wild^*}$ 
 %    \subsection{Expressibility of MFODL}
 %    Even though by default MFODL uses the sctrict contiguity ESS, it has the expressivity to transform any query so that it is evaluated in any of the other event selection strategies.
 %    TODO: give examples of how you can transform a query into the three other event selection strategies.

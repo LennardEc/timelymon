@@ -1,14 +1,14 @@
 \chapter{System Design and Implementation}
 
-In this chapter we reveal how we implemented the MFODL monitor. First we will
-give a high-level overview of how we designed it and its main modules. Then we
-will present the format of the inputs that the monitor receives. And finally, we
-will go over each module individually and describe how it works.
+In this chapter we describe how we implemented the MFODL monitor. First we
+give a high-level overview of the system design and its main modules. Then we
+describe each module individually, and finally, we discuss the
+optimisations we did and how we handle the monitoring of multiple policies.
 
 \section{Architecture design}
 
 The monitor we built uses Timely dataflow to create a dataflow according to a
-given policy and verify that some input data does not violate this policy.
+given policy and verify that the input data stream does not violate this policy.
 There are 5 main components of our implementation:
 \begin{itemize}
  \item \textbf{Parser}
@@ -20,67 +20,79 @@ Given a subformula, generates a plan for how it can be evaluated using
 operators.
 \item \textbf{Dataflow constructor}
 Given the dependency graph of a policy, builds Timely operators and streams to construct the
-dataflow graph for verifying this policy.
+dataflow graph for verifying the policy.
 \item \textbf{Monitor}
-Given a string policy and an input data file, initializes the dataflow with the
-policy, pushes data into the dataflow and outputs any violations that the dataflow
+Given the data to be verified and the policy verification dataflow graph,
+pushes data into the dataflow and outputs any violations that the dataflow
 detects.
 \end{itemize}
 
-The monitor construction is done in 6 steps illustrated in Figure
-\ref{monitor_construction}. We describe the individual steps bellow:
-\begin{enumerate}
-  \item The monitor takes 2 inputs - the policy as a string and the data,
-which will be verified against this policy.
-  \item The monitor gives the policy string to the parser, which generates a
-syntax tree of the string and gives it back to the monitor.
-  \item The monitor sends the syntax tree to the dependency graph
-generator, which extracts all subformulas of the policy and builds a dependency
-graph between these subformulas. It returns this to the monitor.
-  \item The monitor sets up the input data stream and sends
-it together with the dependency graph to the dataflow constructor.
-  \item The dataflow constructor starts building the Timely dataflow graph. For
-each subformula in the dependency graph, it asks
-the evaluation plan generator to create an evaluation plan. According to this
-evaluation plan, the dataflow constructor builds the timely dataflow
-graph. It returns the output stream to the monitor.
-  \item Finally, the dataflow graph verifying the policy is complete and the
-monitor can start analysing data and giving results to the user.
-\end{enumerate}
-
-\begin{figure}[H]
+\begin{figure}[h]
  \centering
  \includegraphics[width=\textwidth,height=\textheight,keepaspectratio]{monitor_construction}
  \caption{Monitor construction}
  \label{monitor_construction}
 \end{figure}
 
-\section{Monitor}
-The monitor is responsible for initializing the Timely dataflow and pushing data
-through it. We have build a closed loop monitor, which means that it reads the
-data from a file and sends it to the dataflow epoch at a time.
+The monitor construction is done in 6 steps illustrated in Figure
+\ref{monitor_construction}. We describe the individual steps bellow:
+\begin{enumerate}
+  \item The policy string that the monitor will verify is sent to a parser.
+  \item The parser generates a syntax tree from the string.
+  \item The syntax tree is sent to the dependency graph, which extracts
+          all subformulas of the policy and builds a dependency graph
+          between these subformulas.
+  \item The dataflow constructor takes the dependency graph and
+        for each subformula, it asks the evaluation plan generator to
+        create an evaluation plan. According to all the generated evaluation
+        plans, the dataflow constructor builds the Timely dataflow graph.
+  \item Finally, the dataflow graph verifying the policy is complete and sent to
+        the monitor. It can start receiving data and pushing it to the
+        dataflow, outputtting any results to the user.
+\end{enumerate}
 
-% Say about config file with number of workers?
-There are two main inputs that the monitor takes - the policy, which will be
-used to build the dataflow graph, and a file containing the data we want to run
-through the dataflow. We will first describe the format of both these inputs and
-then explain how we initialize the dataflow and send data to it.
+In the following sections we describe each of the components individually
+and in the end, we accent on some optimisations and how we handle the
+monitoring of multiple policies.
+
+\section{Parser}
+The parser takes an MFODL policy as a string, parses it and builds a syntax tree
+representation of it. As an example, the parser output
+for the policy \verb|p(x)&&p(y)| is shown in Figure \ref{parser_example}.
+
+\begin{figure}[h]
+ \centering
+ \includegraphics[width=\textwidth, keepaspectratio]{parser_example}
+ \caption{Parser function}
+ \label{parser_example}
+\end{figure}
+
+To build the parser, we used the \verb|nom| \cite{nom} rust library. Nom
+uses
+macros extensively to generate parsing functions and provides an
+easy way to combine parsers and build bigger parsers.
+
+Using \verb|nom|, we built a parser that recognises the MFODL policies. In the
+following sections we present the syntax we used to represent MFODL policies, the
+formal parser grammar that was used to build
+the parser, the implementation of the syntax tree and finally show some
+restrictions and simplifications that we added.
 
 \subsection{Policy format}
-The security policy that the monitor will evaluate is expressed in the MFODL
+The security policy that the monitor evaluates is expressed in the MFODL
 formal logic. The syntax that is used in the monitor is shown in Table
-~\ref{tab:minimal_language}. These operators make up the minimal MFODL language,
-which is what is introduced in the paper\cite{mfodl}.
+\ref{tab:minimal_language}. These operators make up the minimal MFODL language,
+which is what we introduced in Section \ref{mfodl}.
 \begin{table}[h]
   \centering
   \begin{threeparttable}
   \begin{tabular}{l|l|c c} 
-          Type & Operator name & MFODL syntax     & Monitor syntax          \\
+          Type & Operator name & Mathematical syntax     & Input syntax          \\
           \hline
-          & Fact         & $p(1, 2, 3)$  & \verb=p(1,2,3)=\\
-          Boolean & Negation & $\neg A$ & $\sim$\verb=A= \\
-          operator& Conjunction & $A \wedge B$ & \verb=A&&B=    \\
-          & There exists & $ \exists x.A$ & \verb=Ex.A=               \\
+          & Fact         & $p(1, 2, 'foo')$  & \verb=p(1,2,'foo')=\\
+          & Negation & $\neg A$ & $\sim$\verb=A= \\
+          Formula & Conjunction & $A \wedge B$ & \verb=A&&B=    \\
+          & There exists & $ \exists z.A$ & \verb=Ez.A=               \\
           & Temporal     & $\langle r|_{\it{[0, 1]}}$  & \verb=<r|[0,1]= \\
           \hline
           &Wildcard&$\wild$&\verb=@=\\
@@ -90,35 +102,36 @@ which is what is introduced in the paper\cite{mfodl}.
           &Kleene star&$r^*$&\verb=r*=\\
   \end{tabular}
     \begin{tablenotes}
-      \item[*] \footnotesize{A,B - boolean formulas, r - regular expression}
+      \item[*] \footnotesize{A,B - formulas, r - regular expression}
     \end{tablenotes}
   \end{threeparttable}
-  \caption{Minimal language syntax}
+  \caption{Minimal MFODL syntax}
   \label{tab:minimal_language}
 \end{table}
 
 In addition to the minimal MFODL language, we added more operators that are
 internally represented using the minimal language. This adds more flexibility for the
-user (the policy writer) and will make the readability of the policy rules better.
-The list of additional operators is shown in Table
+user (the policy writer) and improves the readability of the policy rules.
+The additional operators together with their mathematical and monitor syntax
+are shown in Table
 ~\ref{tab:additional_operators}. 
 \begin{table}[h]
   \centering
   \begin{threeparttable}
-    \begin{tabular}{l c c l } 
-            Operator name & Modal logic syntax & Monitor syntax & Equivalent to\\
-            \hline
-            Disjunction    & $A \lor B $ & \verb=A||B= & \verb=~(~A && ~B)=\\
+    \begin{tabular}{l c c} 
+            Operator name & Syntax & Monitor syntax \\  
+            \hline \
+            Disjunction    & $A \lor B $ & \verb=A||B= \\
             Implication    & $A \rightarrow B$ & \verb=A->B= \\
             If and only if & $A \leftrightarrow B $ & \verb=A<->B= \\
             For all        & $ \forall x.B$ & \verb=Ax.B= \\
-            Necessarily    & & \verb=A<!>r= \\
-            Possibly       & & \verb=A<?>r= \\
-            Since          & & \verb=A<S>B= \\
-            Trigger        & &\verb=A<T>B= \\
-            Once           & & \verb=<1>A= \\
-            Always         & $ $  & \verb=<8>A= \\
-            Previously     & $ $ & \verb=<prev>A= \\
+            Necessarily    & $ A [r]$ & \verb=A<!>r= \\
+            Possibly       & $ A \langle r\rangle $ & \verb=A<?>r= \\
+            Since          & $A$ \textbf{S} $B$ & \verb=A<S>B= \\
+            Trigger        & $A$ \textbf{T} $B$ &\verb=A<T>B= \\
+            Once           & $ \medblackdiamond A $ & \verb=<1>A= \\
+            Always         & $ \medblacksquare A$  & \verb=<8>A= \\
+            Previously     & $ \medblackcircle A$ & \verb=<prev>A= \\
   
     \end{tabular}
     \begin{tablenotes}
@@ -129,75 +142,17 @@ The list of additional operators is shown in Table
   \label{tab:additional_operators}
 \end{table}
 
-\subsection{Input data file format}
-The input file is a space-separated values file, which specifies a single event per
-line. The timepoint and timestamp at which this event happened have to also be
-given in the file. The format we have used is the following:
-\[
-\verb|<timepoint> <timestamp> <event>|
-\]
-The timepoint and the timestamp must be given as integers. The relationship
-between them is described in Section \ref{terminology} and must be complied to
-by the input data file. The event must be expressed in the same format as the policy:
-\verb|<event_name>(arg[, arg]*)|, but it cannot contain any variable names. The
-arguments must be integers or strings. The monitor assumes that
-the input data is correct with respect to these rules and may produce
-incorrect results otherwise. An example dummy file, which complies with the
-format restrictions, is shown on Listing \ref{example_input_file}.
-
-\begin{listing}[h]
-  \inputminted{rust}{./listings/example_input_file}
-  \caption{Example input data file}
-  \label{example_input_file}
-\end{listing}
-
-\subsection{Dataflow initialization}
-The monitor receives the policy and the input data file path as strings. It uses
-the \verb|parser, dependency_graph_generator| and \verb|dataflow_constructor|
-to build the dataflow graph. Once the dataflow is built, it reads the data
-from the file and pushes it through the dataflow, advancing the epochs as
-specified by the file data. 
-Listing \ref{monitor_initialization} shows
-the monitor initialization code.
-
-\begin{listing}[H]
-  \inputminted[fontsize=\small]{rust}{./listings/monitor_initialization}
-  \caption{Monitor initialization.}
-  \label{monitor_initialization}
-\end{listing}
-
-\section{Parser}
-The parser takes an MFODL policy as a string and builds an internal representation of it.
-We represent the policy as a syntax tree. As an example, the parser output
-for the policy \verb|p(x)&&p(y)| is shown in Figure \ref{parser_example}.
-
-\begin{figure}[h]
- \centering
- \includegraphics[width=\textwidth, keepaspectratio]{parser_example}
- \caption{The parser takes a policy as a string and outputs a syntax tree.}
- \label{parser_example}
-\end{figure}
-
-To build the parser, we used a rust library called \verb|nom| \cite{nom}. It is making an
-extensive use of macros in order to generate parsing functions and provides an
-easy way to combine parsers and build bigger parsers.
-
-Using \verb|nom|, we built a parser that recognises the MFODL policies according
-to the syntax for the MFODL language with additional operators shown
-in Figures \ref{tab:minimal_language} and \ref{tab:additional_operators}. In the
-following sections we present the formal parser grammar that was used to build
-the parser, the implementation of the syntax tree and finally show some
-restrictions and simplifications that we added.
 
 \subsection{Formal parser grammar}
 
-The parser is built following the non-left recursive descent approach. The
+The parser is built following the recursive descent approach
+\cite{recursive_descent_wiki}. The
 grammar that the parser uses is as follows:
 \begin{verbatim}
 formula     := iff
-iff         := implication '<->' implication
+iff         := implication {'<->' implication}
 implication := conj {'->' conj}
-conj        := disj {'&&' conj}
+conj        := disj {'&&' (conj | equals | not_equals)}
 disj        := possibly {'||' disj}
 possibly    := necessarily {<?> regex}
 necessarily := since {<?> regex}
@@ -213,6 +168,8 @@ formula_l2  := temporal |
                prev | 
                once | 
                always
+equals      := var '==' (number | string)
+not_equals  := var '!=' (number | string)
 prev        := '<prev> formula_l2'
 once        := '<1> formula_l2'
 always      := '<8> formula_l2'
@@ -225,25 +182,28 @@ regex_l3 := eval | '(' regex ')' | '@' | formula
 eval     := formula '?'
 \end{verbatim}
 
-Each line above represents a mini-parser in the code. The \verb|formula| is the
+Each line above represents a parser in the code. The \verb|formula| is the
 top-most parser which is public and is used by other components of the monitor to
-parse whole policies. \verb|nom|'s interface allows to easily combine the
-mini-parsers and build the \verb|formula| mother parser.
-There are parsers for formulas and parsers for regular expressions. All these are
-carefully intertwined to make the parser work as expected.
+parse whole policies. The interface of \verb|nom| allows to easily combine
+parsers and build other parsers.
+We have built parsers for formulas and parsers for regular expressions. All these are
+carefully intertwined to make the parser module work as expected.
 
-An important thing to notice here is that because we are using the non-left
-recursive descent approach, all binary operators are right-associative. That is,
-$A\wedge B\wedge C$ will be parsed as $A\wedge(B\wedge C)$.
+As necessary by the recursive descent parser, all binary operators are
+right-associative. That is,
+$A\wedge B\wedge C$ will be parsed as $A\wedge(B\wedge C)$. Also , by default,
+the existential quntifier spans only the closest to it formula. $\exists x.A
+\wedge B$ is
+interpreted as $(\exists x.A) \wedge B$. Brackets always take the highest
+precedence and can be used to affect this: $\exists x.(A \wedge B)$.
 
 \subsection{Syntax tree}
-The output of the parser is a tree structure built using Rust enums. These are
-extremely well developped in Rust. Their provided functionality is perfect for
-what we need here for two main reasons:
+The output of the parser is a tree structure built using Rust enums. Two aspects
+of enums make them particularly useful for our purpose:
 \begin{itemize}
- \item Each enum variant can store a number of values. This is great for our
+ \item Each enum variant can store a number of values. This fits our
          use case, because we need to store the children of each formula in that
-                formula representation.
+                tree formula representation.
  \item They are supported by the Rust \verb|match| function, which allows easy
          manipulation of those enums later on.
 \end{itemize}
@@ -253,7 +213,7 @@ The enums that we use to build our syntax tree are shown in Listing
 
 \begin{listing}[h]
   \inputminted{rust}{./listings/formula_types}
-  \caption{The policy syntax tree is built using enums.}
+  \caption{The policy syntax tree is built using enums}
   \label{formula_types}
 \end{listing}
 
@@ -261,52 +221,48 @@ Notice that some enum variants are recursive, others are not. The non-recursive
 ones - \verb|true, false| and \verb|Fact| are the base cases. They are the
 leaves in the syntax tree we are building. The recursive ones are the nodes.
 For example \verb|p(x)&&r(y)| would be represented as:
-\begin{minted}{rust}
+\begin{minted}{rust}[H]
         Conj(Box (Fact("p", ["x"])), Box (Fact("r", ["y"])))
 \end{minted}
 
-You might notice that wherever we have a recursive enum variant, we
+Wherever we have a recursive enum variant, we
 use a \verb|Box<Formula>|. The reason for this is that in order to
-associate values with an enum's variant, the size of this value has to be known
+associate values with an enum instance, the size of this value has to be known
 at compile time. But the size of a \verb|Formula| cannot be known at compile
-time, especially when the type is recursive and can grow infinitely.
-It would be unsafe to let such a structure exist, and Rust
-limits the enums variants to hold values whose size is known at compile time.
-To overcome this limitation, we decide to use \verb|Box<Formula>|. A Box essentially
-allocates some space on the heap and stores the value of its generic type there.
+time, especially when the type is recursive and can grow arbitrarily.
+To overcome this, we use \verb|Box<Formula>|. A \verb|Box|
+allocates some space on the heap and stores the specified value there.
 This means that all of our \verb|Formula|s actually live on the heap.
 
-We decide to use an enum (\verb|Arg|) for the arguments to the events. This is
+We use an enum (\verb|Arg|) for the arguments to the events. This is
 because the policy might specify its values as integers, strings or variables.
 For example, \verb|'x'| would be considered a string, whereas just \verb|x| would
-be considered a variable.
+be considered a variable. \verb|1| is considered an integer, whereas \verb|'1'|
+is interpreted as a string.
 
 \subsection{Restrictions}
-
-We place some restrictions on what formulas are accepted by the parser. These
-formulas are syntactically correct but are rejected by the monitor for logical
-reasons. We choose to detect such invalid formulas while building the syntax
-tree in order to produce an early failure and not propagate it to the next
-components of the monitor.
-
-A negation formula ($\neg \phi$) by itself is not allowed. This is because each
-subformula of the policy will be transformed into a stream in the monitor
-dataflow and it is impractical to have a stream containing \emph{"all events
+The parser rejects negation if it is not part of a conjunction. This is because each
+primitive event in the policy will be a stream in the monitor
+dataflow. It would be impractical to have a stream containing \emph{"all events
 that are not $\phi$"}. Therefore, we only allow $\neg \phi$ when it is used
-as a direct operand of a concatenation. In a formula $\phi_1 \wedge \neg \phi_2$, we
-can more efficiently evaluate $\neg \phi_2$ by taking the stream $\phi_1$ and
+as a direct operand of a concatenation, together with a non-negated formula.
+This way, in a formula $\phi_1 \wedge \neg \phi_2$, we
+can evaluate $\neg \phi_2$ by taking the stream $\phi_1$ and
 the stream $\phi_2$ and performing a set difference between the two. This will
 result in the \emph{"set of all formulas that are in $\phi_1$, but not in
-$\phi_2$"}.
+$\phi_2$"}. The parser recognises when a negation is invalid and produces an error. If the
+negation is valid, it produces the \verb|AntiConj| enum variant.
 
-The parser recognises when a negation is invalid and produces an error. If the
-negation is valid, it will produce the \verb|AntiConj| enum variant.
+Additionally, the parser supports equality and inequality operations, but only
+when they are used with the \verb|&&| operator. They are interpreted as
+a \verb|where| clause, familiar from SQL-like languages. The formula
+\verb|p(x)&&x=='foo'| is valid, whereas \verb|Ex.x=='foo'| is rejected.
 
 \subsection{Syntactic Simplifications}
 
-We have implemented several simplifications using equivalences. The meaning
+We have implemented several simplifications of formulas using equivalences. The meaning
 of the formula is kept intact, but the simplifications save some computations
-later on in the flow. Additionally, this makes the formulas more readable. 
+later on in the flow and makes the formulas more readable. 
 Table \ref{simplifications} shows the simplifications we have used. 
 
 \begin{table}
@@ -314,44 +270,50 @@ Table \ref{simplifications} shows the simplifications we have used.
         \begin{tabular}{l|c}
                 Original & Simplified \\
                 \hline
-            $\sim\sim A$ & $A$ \\
+            $\TT \wedge A$ & $A$ \\
+            $A \wedge \TT$ & $A$ \\
+            $\neg\neg A$ & $A$ \\
             $\langle \TT?|_{\it{I}}$ & $\TT$\\
             $\langle \FF?|_{\it{I}}$ & $\FF$\\
+                $\neg x \neq y$ & $ x == y$\\
+                $\neg x == y$ & $ x \neq y$\\
             $r^*\cdot r$ & $r^*$\\
             $r \cdot \TT?$ & $r$ \\
-            $\neg \phi_1 \wedge \phi_2 $ & $\phi_2 \wedge \phi_1$ \\
+            $\neg \phi_1 \wedge \phi_2 $ & $\phi_2 \wedge \neg \phi_1$ \\
 
         \end{tabular}
         \caption{Syntactic simplifications}
         \label{simplifications}
 \end{table}
 
-This feature is optional and is hidden behind a feature flag - 'simplify\_formulas'.
-Without adding this feature flag in the running commands, the formulas will be 
-evaluated directly according to the rules specified in the paper and some of the
-later logic might not work.
-
 \section{Dependency graph generation}
 
 \begin{figure}[H]
  \centering
  \includegraphics[width=\textwidth, keepaspectratio]{dependency_extractor}
- \caption{Dependency graph generation. The parsed policy tree is transformed
-        into a dependency graph.}
+ \caption{Dependency graph generator function}
 \label{dependency_graph_generation}
 \end{figure}
 
-The graph dependency generator takes the policy syntax tree, extracts all
+The graph dependency generator takes a policy syntax tree, extracts all
 subformulas and builds a bidirectional dependency graph, putting each subformula
 in a node in the graph. The edges of the graph in one direction mean "has a
 dependency" and in the other - "has a dependant". This way it is
 keeping parent and child information for each formula and its subformulas.
 Figure \ref{dependency_graph_generation} shows the overall function of the
-dependency graph generator. The hollow arrows in the graph mean "has
-a dependency", whereas the solid arrows mean "has a dependant". As an
+dependency graph generator. The hollow arrowheads in the graph mean "has
+a dependency", whereas the solid arrowheads mean "has a dependant". As an
 example, the dependency graph for the policy \verb|p(x)&&p(y)| is the following:
  
-\includegraphics[width=200, keepaspectratio, center]{dependency_graph_generator_example}
+\begin{figure}[H]
+ \centering
+ \includegraphics[width=200, keepaspectratio, center]{dependency_graph_generator_example}
+ \caption{Dependency graph example for p(x) $&&$ r(y)}
+        \footnotesize
+ {Edges in one direction mean "has a dependency" (hollow arrohead) and in
+        the other - "has a dependant" (solid arrowhead)}
+ \label{dependency_graph_example}
+\end{figure}
 
 The corresponding meanings for each of the nodes A, B, C are:
 \begin{itemize}
@@ -362,14 +324,13 @@ The corresponding meanings for each of the nodes A, B, C are:
                 arrows); and it has no dependants (hence, no solid arrows)}
 \end{itemize}
 
-The method for extracting the subformulas from a policy was proposed in the
-MFODL notes\cite{mfodl}. We will first explain how we do this theoretically and
-then show how we implemented it in our monitor.
+The method for extracting the subformulas from a policy was proposed in the task
+description of the thesis\cite{mfodl}. We first explain how we do this
+theoretically and then show how we implement it in our monitor.
 
-\subsection{Theoretical formalism}\label{subformula_derivation}
+\subsection{Subformula derivation formal algorithm}\label{subformula_derivation}
 
-The MFODL notes\cite{mfodl} present formally how to find the subformulas of a
-formula. In explaining how we find the subformulas of a formula
+In explaining how we find the subformulas of a formula
 $\phi$, we will break the set of formula operators introduced in Section \ref{mfodl} into two categories:
 \begin{itemize}
  \item boolean formulas - $p(t_1, \ldots, t_n)$, $\neg \phi$, $\phi_1 \wedge
@@ -381,7 +342,7 @@ each of those groups. First we will explain the more simple boolean formulas and
 then the more complex temporal formulas.
 
 \subsubsection{Boolean formulas}
-To extract the subformula set of boolean formulas, the MFODL notes\cite{mfodl}
+To extract the subformula set of boolean formulas, we
 define the $\subf{\phi}$ function as follows:
 \begin{align}%
 \subf{\TT} & = \{\TT\} \\
@@ -392,21 +353,20 @@ define the $\subf{\phi}$ function as follows:
 \subf{\exists x.\;\phi} & =  \{\exists x.\;\phi\} \cup \subf{\phi}
 \end{align}
 
-This is easy to do since it requires only to syntactically analyze a
-formula. In the context of our syntax tree representation of a policy,
+This is easy to do since it requires only a syntactic analysis of a
+formula. In the context of our syntax tree of the policy,
 $\subf{\phi}$ can be found by a simple depth-first search of the tree. 
 
 \subsubsection{Temporal formulas}
 
-Finding the subformulas of a temporal formula is more complicated than for
-boolean formulas, because they contain regular expressions. The MFODL notes
+Finding the subformulas of a temporal formula is more complicated, because they contain regular expressions. The MFODL notes
 define the subformula function for temporal formulas like this:
 
 \begin{align}%
 \subf{\possiblyMP{\phi}{I}{r}} & = \{\possiblyMP{\phi}{I}{r}\} \cup 
 \bigcup_{s \in \Delta(r)}\subf{\possiblyMP{\phi}{I}{s}} \\
 \Delta(\wild) & = \{\TT?\}\\
-\Delta(\phi?)  &  = \{\}\text{, but add $\subf{\phi}$ to subformulas}\\
+\Delta(\phi?)  &  = \{\} + \subf{\phi} \\
 \Delta(r + s)  &  = \Delta(r) \cup \Delta(s)\\
 \Delta\;(r \conc s)  &  = \{r\conc t \mid t \in \Delta(s)\} \cup \Delta(r)\\
 \Delta(r^*)  &  = \{ r^*\conc t \mid t \in \Delta(r)\}
@@ -447,19 +407,19 @@ we derive the subformulas and populate this graph.
 \subsubsection{The dependency graph}
 The nodes in the graph hold a particular subformula. Edges represent the
 parent-child relationship between the formulas. The graph is responsible for
-building the bidirectional connections between nodes and maintainging
+building the bidirectional connections between nodes and maintaining
 these connections whenever we insert or update nodes.
 
 To insert a subformula in the graph, one needs to suply the formula together
 with its dependencies. The subformulas of the formula (its dependencies) must
 already be in the graph, otherwise the insertion will fail. It is the
-responsibility of the user of the graph to ensure that all subformulas of
+responsibility of the dependency graph generator to ensure that all subformulas of
 a formula $\phi$ have been added to the graph, before $\phi$ itself is
 added. When $\phi$ is added with its dependencies, the graph will set
 up the bidirectional edges between the node of $\phi$ and the
 nodes of its subformulas.
 
-The graph is built using Rust's \verb|HashMap| and \verb|HashSet|
+The graph is a \verb|struct| built using Rust's \verb|HashMap| and \verb|HashSet|
 implementations. Each node holds a \verb|HashSet| of its dependencies and a
 \verb|HashSet| of its dependants:
 
@@ -489,7 +449,7 @@ is in fact:
 Next we will explain how we generate the subformulas from a given formula and
 how we populate the dependency graph.
 
-\subsubsection{The generation}
+\subsubsection{Dependency graph generation}
 
 Generating the dependency graph from the syntax tree follows the theoretical
 approach described in Section \ref{subformula_derivation} very closely. It
@@ -497,22 +457,12 @@ separates the subformula derivation for boolean formulas from the subformula
 derivation for temporal formulas and it creates sliding windows for all temporal
 formula subformulas.
 
-We create the dependency graph as an empty hash map initially. To populate it,
-we walk the formula syntax tree in DFS post-order manner. At each leaf, we add
-its formula to the graph with no dependencies. At each node, if it holds a boolean
-formula operator, we add it to the graph with a list of dependencies containing
-all its immediate subformulas. If it is a temporal formula, we derive its
-subformulas by analysing the regular expressions and creating sliding windows as
-described in Section \ref{subformula_derivation}. The pseudocode of this
-procedure is shown in Algorithm \ref{dep_graph_rough_algorithm}.
-
-\begin{algorithm}\label{}
+\begin{algorithm}[H]
 \caption{Build dependency graph}\label{dep_graph_rough_algorithm}
 \begin{algorithmic}[1]
 \Procedure{build\_dependency\_graph}{policy\_tree}
 \State $\textit{dependency\_graph} \gets \text{new HashMap()}$
-\State $\text{populate\_graph(policy\_tree, }
-\textit{dependency\_graph}\text{)}$
+\State $\textsc{populate\_graph}$(policy\_tree, $dependency\_graph$)
 \EndProcedure
 \State
 \Procedure{populate\_graph}{formula, graph}
@@ -556,52 +506,62 @@ procedure is shown in Algorithm \ref{dep_graph_rough_algorithm}.
 \end{algorithmic}
 \end{algorithm}
 
+We create the dependency graph as an empty hash map initially. To populate it,
+we walk the formula syntax tree in DFS post-order manner. At each leaf, we add
+its formula to the graph with no dependencies. At each node, if it holds a boolean
+formula operator, we add it to the graph with a list of dependencies containing
+all its immediate subformulas. If it is a temporal formula, we derive its
+subformulas by analysing the regular expressions and creating sliding windows as
+described in Section \ref{subformula_derivation}. The pseudocode of this
+procedure is shown in Algorithm \ref{dep_graph_rough_algorithm}.
+
 There is a key moment on line 26 regarding the temporal formula manipulation,
 which we need to explain additionally. It is possible to have a circular
 dependency where $\phi_1$ depends on $\phi_2$ and $\phi_2$ depends on $\phi_1$.
 This is possible because of the Kleene star regular expression, which could need
 its own result from a previous point in time. Since here we do not yet consider time,
 we have to allow such a circular dependency. This is why in line 20 we first
-insert the formula with an empty list of dependencies. It serves as a
-placeholder so that we do not fall in an infinite loop where $\phi_1$ tries to
+insert the formula (say $\phi_1$) with an empty list of dependencies. It serves as a
+placeholder in the graph while we are adding the subformulas of $phi_1$ so that we do
+not fall in an infinite loop where $\phi_1$ tries to
 initializa $\phi_2$ and $\phi_2$ tries to initialise $\phi_1$ forever. To avoid
-this, we check at line 26 if the subformula is already in the graph. If yes, we
-skip it. Then at line 30, we update the entry of the formula in the graph with
-its real dependencies. 
+this, we check on line 26 if the subformula is already in the graph. If yes, we
+skip it. Then on line 30, we update the entry of the formula in the graph with
+its real dependencies list. 
 
 \section{Evaluation plan generation}\label{evaluation_plan_generation}
 
 \begin{figure}[h]
  \centering
  \includegraphics[width=\textwidth, keepaspectratio]{evaluation_plan_generator}
- \caption{Evaluation plan generation. For each subformula we generate
-an evaluation plan.}
+ \caption{Evaluation plan generator function}
 \end{figure}
 
 The evaluation plan generator creates evaluation plans for subformulas produced
 by the dependency graph generator. Each of the plans generated here is only a
-syntactic representation of the real part of the dataflow that will be
-evaluating the given subformula. The dataflow constructor will need an
+syntactic representation of the actual part of the dataflow.
+The dataflow constructor will need an
 evaluation plan for each of the subformulas and will build a small
 dataflow following that plan.
 All of these smaller dataflows will be combined into the final dataflow graph that
 will evaluate the top-most policy.
 
-The method for building the evaluation plans was introduced formally in the MFODL
-notes\cite{mfodl}. The implementation follows this method closely with a few
-adjustments. We first
-explain this formal method and then show how we implemented it.
+The method for building the evaluation plans was introduced formally in the task
+definition for the thesis\cite{mfodl}. The implementation follows this
+method closely with a few adjustments. We first
+explain this formal method and then show how we implement it.
 
-\subsection{Theoretical formalism}\label{evaluation_plan_formal}
+\subsection{Assignment derivation formal algorithm}\label{evaluation_plan_formal}
 
-The MFODL notes define an assignment $\mathcal{A}^i_\phi$ of a formula $\phi$, which can be seen as
+We define an assignment $\mathcal{A}^i_\phi$ of a formula $\phi$, which can be seen as
 the table that holds all the events that match the formula $\phi$ at the timepoint
 $i$. 
 For example $\mathcal{A}^5_{p(x)}$ is a table filled with all events $p(x)$,
-which happened at timepoint 5. This will be a table with one column - x,
-containing all values of x that have been seen as arguments to the $p$ event.
-Such a table we call an \emph{assignment}.
-As a slightly more complicated example, the assignment of a concatenation formula $\phi = p(x) && r(x)$ is the join of
+which happened at timepoint 5. This will be a table with one column - \emph{x},
+containing all values of \emph{x} that have been seen as arguments to the $p$ event.
+We call such a table an \emph{assignment}.
+As a slightly more complicated example, the assignment of a concatenation
+formula $\phi = p(x) \wedge r(x)$ is the join of
 the table $p$ with the table $r$. The way we create the assignments is different
 for the different formula operators, but they are all defined in terms of
 relational algebra operations like join, union and projection.
@@ -615,50 +575,50 @@ $\mathcal{A}$ is defined as follows:
 \begin{align}
 \mathcal{A}^i_\TT & = \top \\
 \mathcal{A}^i_\FF & = \bot \\
-\mathcal{A}^i_p(t_1,..t_n) & = \mathcal{A}^i_p(t_1, ... ,t_n) \\
-\mathcal{A}^i_{\phi_1 \wedge \phi_2} & = \mathcal{A}^i_{\phi_1} \bowtie^\land
+\mathcal{A}^i_p(t_1,...,t_n) & = \mathcal{A}^i_p(t_1, ... ,t_n) \\
+\mathcal{A}^i_{\phi_1 \wedge \phi_2} & = \mathcal{A}^i_{\phi_1} \bowtie
 \mathcal{A}^i_{\phi_2}\\
 \mathcal{A}^i_{\phi_1 \land \neg\phi_2} & = \mathcal{A}^i_{\phi_1} \overline{\bowtie}
 \mathcal{A}^i_{\phi_2}\\
-\mathcal{A}^i_{\exists x.\phi} & = \Pi^{\overline{x}}_\phi \\
+\mathcal{A}^i_{\exists x.\phi} & = \Pi^{\overline{x}}_\phi
 \end{align}
 
-We use $\bowtie^\land$ for join, $\bowtie^\lor$ for union, $\overline{\bowtie}$
+We use $\bowtie$ for join, $\cup$ for union, $\overline{\bowtie}$
 for antijoin and $\Pi$ for projection. The $\top$ means a full table, containing
 all possible events. $\bot$ means an empty table, containing no events.
 
-\subsubsection{Tempral formula}
+\subsubsection{Temporal formula}
 The assignments for the temporal formula are more complicated because they
-consider regular expressions. In the notes, the assignment derivation is defined
+consider regular expressions. The assignment derivation is defined
 by the following formula:
-\begin{quote}
-$\mathcal{A}^i_{\possiblyMP{}{[a,b]}{r}} = \left(a = 0 \bowtie^\land \epsilon(r)\right) \bowtie^\lor \left((i > 0 \land \tau_i-\tau_{i-1} \leq b) \bowtie^\land \partial(r,\,t \mapsto \mathcal{A}^{i-1}_{\possiblyMP{}{I-(\tau_i-\tau_{i-1})}{t}})\right)$,
-\end{quote}
+\[
+\mathcal{A}^i_{\possiblyMP{}{[a,b]}{r}} = \left(a = 0 \bowtie \epsilon(r)\right) \cup \left((i > 0 \land \tau_i-\tau_{i-1} \leq b) \bowtie \partial(r,\,t \mapsto \mathcal{A}^{i-1}_{\possiblyMP{}{I-(\tau_i-\tau_{i-1})}{t}})\right)
+\]
 %
-It can be expressed as an algorithm. In pseudocode, it is shown in Algorithm
+It can be expressed as an algorithm, whose pseudocode is shown in Algorithm
 \ref{evaluation_plan_generation_algorithm}.
 
 \begin{algorithm}\label{}
 \caption{Evaluation plan generation algorithm}\label{evaluation_plan_generation_algorithm}
 \begin{algorithmic}[1]
-\Procedure{dinf\_assignments}{current\_timepoint as tp, formula as f}
-\State $present\_assignments = \epsilon($f.regex)
+\Procedure{find\_assignments}{current\_timepoint as tp, formula as f}
+\State $\mathit{present\_assignments} = \epsilon($f.regex)
 \If{tp == 0 $\textbf{and}$ f.interval\_start == 0}
- \State $\textbf{return } present\_assignments$
+\State $\textbf{return } \mathit{present\_assignments}$
 \EndIf
 \If{tp $>$ 0}
  \If{f.interval\_start != 0}
   \State $\textbf{return } \bot $
  \EndIf
- \State $prev\_tp =$ tp - 1
- \State $\textit{ts\_diff}$ = tp.timestamp - $prev\_tp$.timestamp
- \State $ts\_diff\_interval$ = f.interval - ts\_diff
- \State $past\_assignments = \partial(f.regex, \lambda t.\textsc{find\_assignments}(prev\_tp, \possiblyMP{}{ts\_diff\_interval}{t}$)
- \If{$ts\_diff \leq$ f.interval\_end $\textbf{and}$ f.interval\_start == 0}
- \State $\textbf{return } \textsc{union}(present\_assignments, past\_assignments)$
+ \State $\mathit{prev\_tp} =$ tp - 1
+ \State $\mathit{ts\_diff}$ = tp.timestamp - $\mathit{prev\_tp}$.timestamp
+ \State $\mathit{ts\_diff\_interval}$ = f.interval - \mathit{ts\_diff}
+ \State $\mathit{past\_assignments} = \partial(f.regex, \lambda t.\textsc{find\_assignments}(\mathit{prev\_tp}, \possiblyMP{}{ts\_diff\_interval}{t}$)
+ \If{$\mathit{ts\_diff} \leq$ f.interval\_end $\textbf{and}$ f.interval\_start == 0}
+ \State $\textbf{return } \textsc{union}(\mathit{present\_assignments}, \mathit{past\_assignments})$
  \EndIf
- \If{$ts\_diff \leq$ f.interval\_end}
-  \State $\textbf{return } past\_assignments$
+ \If{$\mathit{ts\_diff} \leq$ f.interval\_end}
+ \State $\textbf{return } \mathit{past\_assignments}$
  \EndIf
 \EndIf
 \EndProcedure
@@ -672,18 +632,19 @@ The $\epsilon$ and $\partial$ are defined in the notes as follows.
 \partial(\wild,\,\kappa) & = \kappa(\TT?)\\
 \epsilon(\phi?) & = \mathcal{A}^i_\phi&
 \partial(\phi?,\,\kappa)  &  = \bot\\
-\epsilon(r + s) & =  \epsilon(r) \bowtie^\lor \epsilon(s)&
-\partial(r + s,\,\kappa)  &  = \partial(r,\,\kappa) \bowtie^\lor \partial(s,\,\kappa)\\
-\epsilon(r \cdot s) & =  \epsilon(r) \bowtie^\land \epsilon(s)&
-\partial(r \conc s,\,\kappa)  &  = \partial(s,\,t\mapsto\kappa(r\cdot t)) \bowtie^\lor \left(\epsilon(s) \bowtie^\land \partial(r,\,\kappa)\right)\\
+\epsilon(r + s) & =  \epsilon(r) \cup \epsilon(s)&
+\partial(r + s,\,\kappa)  &  = \partial(r,\,\kappa) \cup \partial(s,\,\kappa)\\
+\epsilon(r \cdot s) & =  \epsilon(r) \bowtie \epsilon(s)&
+\partial(r \conc s,\,\kappa)  &  = \partial(s,\,t\mapsto\kappa(r\cdot t)) \cup \left(\epsilon(s) \bowtie \partial(r,\,\kappa)\right)\\
 \epsilon(r^*) & = \top&
 \partial(r^*,\,\kappa)  &  = \partial(r,\,t\mapsto\kappa(r^*\cdot t))
 \end{align*}
 
 The $\epsilon $ function finds assignments for temporal formulas that talk about
-the current timepoint. For example the formula $\possiblyMP{}{[0, 1]}{p(x)}$
-talks about the event $p(x)$ at the current timepoint. If our event stream is
-(0, p(5)), (1, p(4)), (1, p(3)), the output at timepoint 0 will be {5} and the
+the current timepoint. For example, the formula $\possiblyMP{}{[0, 1]}{p(x)}$
+talks about the event $p(x)$ at the current timepoint. If our event stream
+(defined by a stream of tuples - $(timepoint, event)$) is
+(0, p(5)), (1, p(4)), (1, p(3)), the output of $\epsilon$ at timepoint 0 will be {5} and the
 output at timepoint 1 will be {4, 3}.
 
 
@@ -699,20 +660,81 @@ the assignment of a formula $\phi$ for a timepoint $i$ by operations on tables
 from timpoint $i$ and timepoint $i - 1$. The logic guarantees that the resulting
 assignment will be a combination of relational algebra operations (join, union,
 antijoin, projection, etc) over the
-subformulas that were generated by the SF function that we introduced when
-talking about the dependency graph generator in Section
-\ref{subformula_derivation}.
+subformulas that were generated by the SF function that we introduced in
+Section (\ref{subformula_derivation}).
 
-Next we show how we implemented this formal approach in our monitor.
+\subsubsection{Timestamp difference}
+
+The $\tau_i - \tau_{i-1}$ mentioned in the temporal assignment definition is a
+\emph{timestamp difference}. The timestamp difference is defined as the
+difference between the timestamp of the current timepoint and the timestamp of
+the previous timepoint.
+For example, lets take $\phi = \possiblyMP{}{[0,2]}{p(x)\cdot \wild}$,
+meaning \emph{all events p that occurred 1 timepoint in the past and within 2
+seconds in the past}. Timepoints are strictly increasing sequential numbers. 
+Timestamps, on the other hand, define a partial order. This means that we cannot
+make any assumptions about what the timestamp of the previous timepoint will be
+in real time. It will change with the proceeding of timepoints.
+Figure \ref{timestamp_difference} shows several examples of streams with
+timepoints (above the stream), timestamps (below the stream), the correspnding
+time difference (on the left) between them and the actual span of the interval
+over the timepoints of the stream (in green).
+The timestamp difference is important in the calculation of the temporal 
+evaluation plans, because at run-time at a certain timepoint $i$, the evaluation
+of a formula is defined in terms of formulas in the \emph{current} and
+\emph{previous} timepoints.
+
+\begin{figure}[H]
+ \centering
+ \includegraphics[width=300,height=\textheight,keepaspectratio]{timestamp_difference_explanation}
+ \caption{Timestamp difference examples}
+ \label{timestamp_difference}
+\end{figure}
+For example, take $\phi = \possiblyMP{}{[1,2]}{p(x)? \cdot
+\wild^*}$ at timepoint $i$ with timestamp $\tau$.
+This expresses \emph{all events p, which happened between $\tau - 2$ and $\tau -
+1$}. This does not specify anything about the timepoints that
+$\phi$ spans. The number of timepoints is defined by the number of
+timepoints that fall within that interval. For a stream with timestamps
+35, 37, 38, 40, 41, 42, 42 at timepoint $i$, the timepoints that $\phi$ is
+interested in are shown in green below. The red square shows what information
+from the \emph{previous} timepoint is needed for the evaluation of $\phi$ at the
+\emph{current} timepoint. The
+dotted line is the timestamp difference between the timestamps of the \emph{current} and the
+\emph{previous} timepoint.
+\includegraphics[width=\textwidth, keepaspectratio, center]{interval_overlap}
+Since here the timestamp difference is 0, $\phi$ needs the information from
+itself with interval $[0, 2]$ from the previous timepoint. 
+However, consider a different stream (we show the interval for the
+\emph{previous} timepoint in
+blue):
+\includegraphics[width=\textwidth, keepaspectratio, center]{interval_overlap_smaller}
+The time difference is 1, and so $\phi$ needs the information from itself from
+the \emph{previous} timepoint, but only in the interval $[0,1]$ (excluding the part
+of the stream that is not in the overlapping section - $[39, 40]$).
+
+To have the information from different intervals in the previous timepoint, it
+has to be calculated \emph{in} the previous timepoint. At any timepoint $i$, the
+results from \emph{all} interval shifts have to be calculated and stored so that
+the next timepoint can use those results as needed (dictated by the timestamp
+difference). The figure below shows the different intervals which need to be
+saved at timepoint $i$. When the next timepoint comes, its timestamp
+will be known, the timestamp difference can be computed and the
+corresponding interval can be used. For example, if the
+timestamp of $i+1$ is 43, the timestamp difference will be 1 and the interval
+[0, 1] can be used. If the timestamp is 45, there will be no overlap between
+timepoint $i$ and timepoint $i+1$ and thus no information from $i$ will be used
+for the calculation of $i+1$.
+
+\includegraphics[width=\textwidth, keepaspectratio,center]{timepoint_all_intervals}
 
 \subsection{Implementation}
-
 The implementation of the evaluation plan generator follows the formal approach
-described in the previous section. The assignments that the MFODL formalism
-introduces, we refer to as \emph{evaluation plans}. It also talks about
-timepoints and timestamps, which are only going to be known at run-time, when
-the monitor starts receiving data. The evaluation plan generator, however,
-produces evaluatoin plans at monitor initialization time, so it has no
+described in the previous section. The assignments that the formalism
+introduces, we refer to as \emph{evaluation plans}. The correlation between
+timepoints and timestamps is vital in the logic described there.
+However, the evaluation plan generator
+produces evaluation plans at monitor initialization time, so it has no
 information about the timepoints and timestamps. To overcome this, we had to adjust
 the logic a bit. 
 
@@ -729,14 +751,16 @@ and all occurences of $i - 1$ with \verb|PREV|. At run-time, these enums will be
 replaced with the real timepoints and the logic will be preserved.
 
 The only information that we require regarding the timestamps is the timestamp
-difference.
+difference between the current and the previous timepoints ($i$ and $i-1$
+respectively).
 Since we do not have this information at monitor construction time,
 we create the evaluation plans for all possible timestamp differences. At run-time,
 the monitor will calculate the real timestamp difference and output the results
 from executing the evaluation plan corresponding to this timestamp difference.
 This adjustment only concerns temporal formulas, since boolean formulas always
-reason about the current timepoint. For each temporal formula, the evaluation
-plan generator has to create a sliding window over its interval. For example 
+reason only about the current timepoint. For each temporal formula, the evaluation
+plan generator has to create a sliding window over its interval, keeping which
+window corresponds to which timestamp difference.
 
 We first show how we represent the evaluation plan in code and then how we
 generate the plans.
@@ -745,21 +769,22 @@ generate the plans.
 
 We express the plan using the following enum:
 \begin{minted}{rust}
-pub enum Expr {
+pub enum EvalPlan {
     FULL,
     EMPTY,
     Assign(TP, Box<Formula>),
-    Join(Box<Expr>, Box<Expr>),
-    Union(Box<Expr>, Box<Expr>),
-    Project(String, Box<Expr>),
-    Filter(String, Arg, Box<Expr>),
-    NegFilter(String, Arg, Box<Expr>),
-    Antijoin(Box<Expr>, Box<Expr>),
+    Join(Box<EvalPlan>, Box<EvalPlan>),
+    Union(Box<EvalPlan>, Box<EvalPlan>),
+    Project(String, Box<EvalPlan>),
+    Filter(String, Arg, Box<EvalPlan>),
+    NegFilter(String, Arg, Box<EvalPlan>),
+    Antijoin(Box<EvalPlan>, Box<EvalPlan>),
+    Temporal(Vec<(TS, EvalPlan)>)
     Error(String)
 }
 \end{minted}
 The enum is a recursive data type. We use the same conventions as in the
-\verb|Formula| enum - using Boxes to create recursive Expressions. 
+\verb|Formula| enum - using boxes to create recursive \verb|EvalPlan|s. 
 The base cases of the data type are \verb|FULL|, \verb|EMPTY| and
 \verb|Assign(TP, Box<Formula>)|. The rest are all recursive with the exception
 of \verb|Error|, which is used for reporting errors.
@@ -767,9 +792,33 @@ of \verb|Error|, which is used for reporting errors.
 \verb|EMPTY| signifies an empty table. \verb|FULL| signifies a full table. In our monitor we avoid using such
 tables in the actual dataflow, because it is not useful to do so. However, in
 the evaluation generation step, we still need to keep those in order to build
-the correct plan. In the end of generating a plan we use some simplifications to
-discard \verb|FULL| and \verb|EMPTY| tables. These are presented in the next
-section.
+the correct plan. After generating a plan we
+discard \verb|FULL| and \verb|EMPTY| tables using some simplifications shown in
+Table \ref{tab:plan_simplifications}.
+
+\begin{table}[h]
+        \centering
+        \begin{tabular}{l|c}
+                Original & Simplified \\
+                \hline
+            \verb|Union(FULL, expr)| & \verb|FULL| \\
+            \verb|Union(expr, FULL)| & \verb|FULL| \\
+            \verb|Union(expr, EMPTY)| & \verb|expr| \\
+            \verb|Union(EMPTY, expr)| & \verb|expr| \\
+            \verb|Union(expr, expr)| & \verb|expr| \\
+            \verb|Join(FULL, expr)| & \verb|expr| \\
+            \verb|Join(expr, FULL)| & \verb|expr| \\
+            \verb|Join(expr, EMPTY)| & \verb|EMPTY| \\
+            \verb|Join(EMPTY, expr)| & \verb|EMPTY| \\
+            \verb|Join(expr, expr)| & \verb|expr| \\
+            \verb|Assign(_, true)| & \verb|FULL| \\
+            \verb|Assign(_, false)| & \verb|EMPTY| \\
+            \verb=Assign(CURR, <f?.@)|[0, _]= & \verb|Assign(PREV, f)| \\
+            \verb=Assign(CURR, <f?)|[0, _]= & \verb|Assign(CURR, f)| \\
+        \end{tabular}
+        \caption{Plan simplifications}
+        \label{tab:plan_simplifications}
+\end{table}
 
 For example, the formula \verb|p(x) && r(x)|
 can be evaluated as a join between the table of \verb|p(x)| and the table of
@@ -777,32 +826,28 @@ can be evaluated as a join between the table of \verb|p(x)| and the table of
 
  \includegraphics[width=150, keepaspectratio, center]{evaluation_plan_generator_example}
 
-\verb|A(p(x)| is a shorthand for \verb|Assign(CURR, p(x))|. Likewise for
-\verb|A(p(y))| and \verb|A(p(x)&&r(x))|.
+Note that we use \verb|Ac(f)| as a shorthand for \verb|Assign(CURR, f)|
+and \verb|Ap(f)| as a shorthand for \verb|Assign(PREV, f)|.
 
 The generated plan states that the table for \verb|p(x)&&r(x)|, is constructed
 by performing a join on
-the tables of \verb|p(x)| and \verb|r(x)|. Note that the generator does not have
-the information of what the subformulas of $\phi = p(x) \land r(x)$ are. Of
-course, this is a simple case, but in the general case, the evaluation plan
-generator does
-not know what are the actual subformulas of the formula that is input. The
+the tables of \verb|p(x)| and \verb|r(x)|. Note that the generator does not
+input
+the information of what the subformulas of $\phi = p(x) \land r(x)$ are. This
+is a simple case, but in the general case, the evaluation plan generator does
+not know the actual subformulas. The
 MFODL formalism guarantees that the final assignment will be an operation over
 the assignments of the subformulas of the formula.
 
-\subsection{The generation}
+\subsection{Plan generation}
 
-The evaluation plan generator does not have a state. When it is given a formula,
-it immediately returns its evaluation plan(s). It exposes two functions:
+The evaluation plan generator is stateless. When it is given a formula,
+it immediately returns its evaluation plan(s). It exposes one function:
 \begin{minted}{rust}
-    generate_boolean_evaluation_plan(f: &Formula) -> Expr { ... }
-    generate_temporal_evaluation_plans(f: &Formula)
-                                     -> HashMap<TS, Expr> { ... }
+    generate_evaluation_plan(f: &Formula) -> EvalPlan { ... }
 \end{minted}
-
-The reason why we separate boolean formulas from temporal formulas here is
-because the way they are generated is very different and the number of
-evaluation plans differs. 
+, which internally separates the logic into boolean formulas and temporal
+formulas.
 
 Boolean formulas always have a single evaluation plan, which is not dependant on
 the time. It is always evaluated at the current timepoint. The evaluation plan
@@ -818,16 +863,12 @@ plans. The plan that is used at runtime depends on the timestamp
 difference between the current timepoint and the
 previous timepoint. A temporal formula with an interval will have as many
 different evaluation plans as sliding window shifts there are in that interval.
-Since the timestamp difference is only known at runtime, the evaluation
-plan generator has to create all the possible evaluation plans and give them to
-the dataflow constructor. The dataflow will then have to be created with all
+The evaluation
+plan generator has to create the evaluation plans for all interval shifts and
+safe the corresponding timestamp difference in the \verb|EvalPlan|.
+The dataflow will then have to be created with all
 these evaluation plans and will have to decide at runtime the output of
 which to use to evaluate the formula. 
-
-Each evaluation plan that is generated will correspond to a specific time difference.
-This is why we return a \verb|HashMap<TS, Expr>| from the temporal generation.
-We use \verb|TS| here to note what time difference is associated with this
-evaluation plan.
 
 The way we create the evaluation plans for temporal formulas involves regular
 expression manipulations, which are described formally in Section
@@ -904,39 +945,6 @@ are different from the plans for 0, 1, 2 and 3.
         \label{temporal_eval_plan_generation}
 \end{table}
 
-
-\subsection{Plan simplifications}
-
-We use equivalences to simplify expressions which manipulate \verb|FULL| or
-\verb|EMPTY| tables. This simplifies the dataflow construction process later on.
-The simplifications we use are described in Table \ref{plan_simplifications}.
-
-\begin{table}
-        \centering
-        \begin{tabular}{l|c}
-                Original & Simplified \\
-                \hline
-            \verb|Union(FULL, expr)| & \verb|FULL| \\
-            \verb|Union(expr, FULL)| & \verb|FULL| \\
-            \verb|Union(expr, EMPTY)| & \verb|expr| \\
-            \verb|Union(EMPTY, expr)| & \verb|FULL| \\
-            \verb|Union(expr, expr)| & \verb|expr| \\
-            \verb|Join(FULL, expr)| & \verb|expr| \\
-            \verb|Join(expr, FULL)| & \verb|expr| \\
-            \verb|Join(expr, EMPTY)| & \verb|EMPTY| \\
-            \verb|Join(EMPTY, expr)| & \verb|EMPTY| \\
-            \verb|Join(expr, expr)| & \verb|expr| \\
-            \verb|Assign(_, true)| & \verb|FULL| \\
-            \verb|Assign(_, false)| & \verb|EMPTY| \\
-            \verb=Assign(CURR, <f?.@)|[0, _]= & \verb|Assign(PREV, f)| \\
-            \verb=Assign(CURR, <f?)|[0, _]= & \verb|Assign(CURR, f)| \\
-        \end{tabular}
-        \caption{Plan simplifications}
-        \label{plan_simplifications}
-\end{table}
-
-\pagebreak
-
 \section{Dataflow construction}
 
 \begin{figure}[H]
@@ -951,12 +959,13 @@ stream. It builds a Timely dataflow graph from all the subformulas in the
 dependency graph. It uses the evaluation plan generator to get evaluation plans
 for each of the subformulas and according to this plan, it builds the dataflow
 graph.
-To construct the dataflow we had to implement some operators on top of Timely -
+To construct the dataflow we had to implement the following operators on top of
+Timely -
 \verb|join|, \verb|union|, \verb|antijoin|, \verb|projection|, \verb|filter|,
 \verb|neg_filter|, the template \verb|nary| operator and the final
 \verb|temporal| operator that uses it. In the next subsections we will first
-describe some necessary
-considerations for implementing the operators and then we will show how we
+describe the design decisions taken in the implementation of
+the operators and then we will show how we
 implemented them. Finally, we will explain the whole construction process
 from the policy dependency graph to the Timely dataflow graph.
 
@@ -970,13 +979,14 @@ operators.
 Firstly, it is important to note that Timely operators very closely resemble
  relational operators on tables, but instead of having tables, we
 work on streams. In relational algebra, when we want to join two tables, we take
-the whole two tables and join them. In timely
+the whole two tables and join them. In Timely
  we do not have the two tables immediately available. The tuples of each table
 arrive one by one to the operator, hence, a stream of tuples. Timely operators
 perform their operation on a tuple as soon as it arrives from the input stream.
-Some operators' functionality does not depend on the whole table. For example, filter and
-projection can be executed on each tuple individually. Other operators do need
-the whole tables - join, union, antijoin. To execute a join on a single
+Some operators' functionality does not depend on the whole table. For example,
+\verb|filter| and
+\verb|projection| can be executed on each tuple individually. Other operators do need
+the whole tables - \verb|join|, \verb|union|, \verb|antijoin|. To execute a join on a single
 tuple from one stream, we need to know what tuples from the other stream have the
 same key. To handle this, we implement stateful timely operators. Upon arrival
 of a tuple, the operator will evaluate it and store it in its local state.
@@ -986,7 +996,7 @@ If we keep all the tuples arriving from the input streams of an operator,
 the memory consumption of an operator will
 grow very quickly. A common way to avoid this is to implement the operators per epoch.
 We consider each epoch to be a separate table and we clear the state when the
-epoch is closed (we can get a notification from Timely). We could implement each operator to accumulate all the
+epoch is closed (as signaled from Timely). We could implement each operator to accumulate all the
 information from its inputs for an epoch and then perform its logic when it receives a
 notification and clear the state. However, this approach is not using the full potential of Timely.
 It is essentially waiting until all tuples have arrived and then evaluating them
@@ -996,197 +1006,176 @@ waiting. This is why it is much better, if possible, to implement the operators
 to evaluate the tuples on the fly and let the next operators in the dataflow
 progress.
 
-\subsubsection{Data does not arrive in sequential order}
+\subsubsection{Data does not arrive in order}
 
 Another aspect is that tuples will not arrive at the operators
-necessarily in sequential order with respect to their timepoint. There
-might be a tuple from epoch \textit{i}, followed by a tuple from \textit{i -2},
-then \textit{i-1, i+3, i-2}, etc. It is not sufficient to keep a set of all
+necessarily in order with respect to their timepoint. There
+might be a tuple from epoch $i$, followed by a tuple from $i-2$,
+then $i-1, i+3, i-2$, etc. It is not sufficient to keep a set of all
 tuples that arrive and clear it when we receive a notification. Instead, we
 should keep a mapping of epochs to sets of tuples. When we receive a
-notification for epoch \textit{i}, we can remove the entry for epoch \textit{i}
+notification for epoch $i$, we can only remove the entry for epoch $i$
 in the mapping.
 
 \subsubsection{Parallelization is operator-specific}
 
 And lastly, we need to account for the fact that Timely dataflow can
 run on multiple workers. Each worker has the same copy of the dataflow and thus,
-each worker has the same operators. If we want to utilize all workers, we want to spread
-the data across the workers. The answer to the question "How do we spread the
-data across workers?" is individual for each operator. For a filter or a projection
-it does not matter. They can be sent at
+each worker has the same operator instances. If we want to utilize all
+workers, we want to spread the data for an operator across the workers.
+The answer to the question "How do we spread the
+data across workers?" is different for each operator. For a filter or a projection
+it does not matter. The tuples can be sent at
 random and the logic of the operator will be preserved. For a join or a union,
 however, it matters. We want all tuples with the same key to be sent to the same
 worker, otherwise we might miss to output some valid results or we might
 duplicate results. 
 
+\subsubsection{Each stream has a schema}
+Since we are implementing relational operators, the input streams have a
+schema. The output stream of the operator defines a new schema depending on the
+transformation that this operator performs. A join on streams with schemas (a,
+b,c) and (b, c, d) would output a stream with schema (b, c, a, d). A union has
+to make sure that its input streams have the same attributes and reorder them to
+some common order. A projection discards a column.
+
+When each operator is initialized, it has to know what the schemas of the input
+streams are and define what its output schema will be. Then, it has to create
+functions which will extract the desired information from the tuples, so that
+it can extract it from incoming tuples and perform the operator 
+transformation on it. 
+
+All of our additional operators take the schema of their input streams together
+with the stream itself and output the new schema together with the output stream.
+
 \subsection{Additional operators}
-To build these operators, timely offers some templates that we can use - an
-operator with two inputs and one output (a.k.a binary operator), or an operator
-with one input and one output (a.k.a unary operator). For most of our operators
+To implement the relational operators, timely offers some templates that we can
+use - a binary operator with two inputs and one output, or a unary operator
+with one input and one output. For most of our operators
 we use these templates, but for the \verb|temporal| operator we need a template
-which has \emph{n} inputs and one output. For this purpose, we implemented the
+which has a variable number of inputs and one output. For this purpose, we implemented the
 \verb|nary| template operator. We give details for each of the operators
 separately below. 
 
 \subsubsection{Join}
 The join operator is a stateful operator with two input streams. It saves the data for
-each epoch separately as explained in the introduction. Additionally, it saves
+each epoch separately as explained above. Additionally, it saves
 the tuples for each epoch in a HashMap, where key is the
 join key and value is the rest of the attributes of the tuple. This optimisation
 is done to save space in large systems where there might be many events with
-the same key.
-
-At the end of each epoch, the state for the epoch is discarded.
-
-The tuples are spread across workers according to their join key.
-\begin{listing}[h]
-  \inputminted[fontsize=\footnotesize]{rust}{./listings/join}
-  \caption{Implementation for the Join operator.}
-  \label{join}
-\end{listing}
+the same key. At the end of each epoch, the state for the epoch is discarded.
+The tuples are spread across workers according to their join key. 
+The slightly simplified code for the \verb|join| operator is shown in Appendix
+\ref{join}.
 
 \subsubsection{Union}
 The union operator is also a stateful operator with two input streams.
 It performs a set union, meaning that it discards all duplicates.
 It accumulates the data separated with respect to the epoch, but joint with
-respect to the input stream that the tuples come from. They tuples are evaluated
+respect to the input stream that the tuples come from. The tuples are evaluated
 the same way from both streams -
-on the fly. Since we represent a tuple by a vector, each tuple's attributes need to be reordered first. The union
-operator might join streams with schemas (a, b, c) and (a, c, b) with an output
-stream (a, b, c). After the attributes are reordered, the operator checks in the
-local stash that this tuple has not been seen before and outputs it if so.
-
+on the fly. We represent a tuple by a vector and we require that the columns of
+the tuples need to have the same attributes, even if not in the same order. 
+The tuple needs to be reordered in the same way for both input streams.
+For example, the union operator might have input streams with schemas
+(a, b, c) and (a, c, b) with an output stream (a, b, c). 
+The tuples from each input stream are reordered to fit the new order, added
+to the local stash and output if they are unique for the current epoch.
 The tuples are spread across workers according to their ordered version.
-
 The local state for an epoch is discarded at the end of that epoch.
-
-\begin{listing}[h]
-  \inputminted[fontsize=\footnotesize]{rust}{./listings/union}
-  \caption{Implementation for the Union operator.}
-  \label{union}
-\end{listing}
+The code for the \verb|union| operator is shown in Appendix \ref{union}.
 
 \subsubsection{Antijoin}
 The antijoin operator is also a stateful binary operator. It performs a
-set difference of the two input streams. The output of A antijoin B, is all the tuples from A that do not
-appear in B. Therefore, we need all the tuples from B to know what tuples from A
+set difference of the two input streams. The output of A antijoin B, is \emph{all the tuples from A that do not
+appear in B}. Therefore, we need all the tuples from B to know what tuples from A
 can be output.
 
 For each epoch, we store the incoming tuples (reordered, like we do in the union).
-When we receive a notification, we perform the set difference and output
-the result. At the end, we clear the state for that epoch.
-
+When we request for a notification and when it comes, we perform the set
+difference and output the result. At the end, we clear the state for that
+epoch.
 The tuples are parallelized according to the reordered tuple.
+The \verb|antijoin| code is shown in Appendix \ref{antijoin}.
 
-
-\begin{listing}[h]
-  \inputminted[fontsize=\footnotesize]{rust}{./listings/antijoin}
-  \caption{Implementation for the Antijoin operator.}
-  \label{antijoin}
-\end{listing}
-
-
-\subsubsection{Projection, Filter and NegFilter}
-\verb|projection|, \verb|filter| and \verb|neg_filter| are all stateless
-opertors with one input streams. They are implemented using in-built
-timely operators (\verb|map| and \verb|filter|). The only adjustment which needs
+\subsubsection{Projection, Filter and Negated Filter}
+The operators \verb|projection|, \verb|filter| and \verb|neg_filter| are all
+stateless with one input stream. They are implemented using built-in
+Timely operators (\verb|map| and \verb|filter|). The only adjustment which needs
 to be made is what columns to project in the projection and what tuples to
-keep/discard in the filter/neg\_filter.
-
-
-\begin{listing}[h]
-  \inputminted[fontsize=\small]{rust}{./listings/projection}
-  \caption{Implementation for the Projection operator.}
-  \label{projection}
-\end{listing}
-\begin{listing}[h]
-  \inputminted[fontsize=\small]{rust}{./listings/filter}
-  \caption{Implementation for the Filter operator.}
-  \label{filter}
-\end{listing}
-\begin{listing}[h]
-  \inputminted[fontsize=\small]{rust}{./listings/neg_filter}
-  \caption{Implementation for the NegFilter operator.}
-  \label{negfilter}
-\end{listing}
+keep/discard in the filter/neg\_filter. The code for each of them is shown in
+Appendices \ref{projection}, \ref{filter} and \ref{neg_filter} respectively.
 
 \subsubsection{Nary}
-The \verb|nary| operator is a template operator which has \emph{n} input
-streams and one output stream. To build this, we use the
+The n-ary operator is a template operator which has \emph{n} input
+streams and one output stream. To implement this operator, we use the
 OperatorBuilder introduced in Section \ref{operator_builder}.
 Its purpose is to be used by the \verb|temporal| operator and so,
 their implementation is closely related. There are a few things that the
-temporal operator needs in order to work properly and the nary operator has to
+temporal operator needs to work properly and the n-ary operator has to
 provide.
 \begin{enumerate}
 \item A timestamp stream \\
 As we said previously, each event in Timely carries the information of which
 epoch it belongs to. In our monitor, we use the timepoint of an event as its
 epoch. When an event arrives at the temporal operator, it needs to compute the
-timestamp difference between the epoch (timepoint) of that event and the
-previous epoch (timepoint). In order to know what timestamp corresponds to
-each timepoint, we connect a time stream to the temporal operator. The
+timestamp difference between the epoch of that event and the
+previous epoch. In order to know what timestamp corresponds to
+each timepoint, we connect a \emph{time} stream to the temporal operators. The
 timestamps come from the data file, so whenever the monitor reads the
 timestamp for epoch \emph{i}, it sends that timestamp to all temporal operators
 in the dataflow.
 \item Timestamp difference - input stream mapping \\
+The temporal operator needs as mani input streams as interval shifts there are
+in the formula that it evaluates. Each input stream corresponds
+to a particular timestamp difference.
 The temporal operator needs to know which input stream corresponds to which
-timestamp difference. Therefore, when we build the nary operator, we need to
+timestamp difference. Therefore, when we build the n-ary operator, we need to
 save which input handle is associated with which timestamp and make this
 information available to the temporal operator.
 \item Notifications \\
 The temporal operator needs to know when all its inputs have closed a certain epoch.
-This functionality has to be set up in the nary operator via the
-\verb|OperatorBuilder|. The frontiers of all input streams (including the time stream)
+This functionality has to be set up in the n-ary operator via the
+\verb|OperatorBuilder|. The frontiers of all input streams (including the \emph{time} stream)
 need to be combined into a Notificator, which will monitor all inputs and send
 notifications when all inputs of the operator are done with a certain epoch.
 \end{enumerate}
+The code is shown in Appendix \ref{nary}. Here we explain the method in words.
 
 To build the nary operator, we take a vector of pairs (timestamp difference,
-input stream) and separately a time input stream. We create input handles to
+input stream) and separately a \emph{time} input stream. We create input handles to
 the operator for all of these and save the mapping from timestamp difference to
 input handle. We also create one output handle, where the result of the operator
 will be output. Additionally, the nary operator needs to set up a notificator.
 For this purpose we transform the input handles into frontiered input
-handles. We use the frontiers of these frontiered input handles to create a
+handles\cite{frontiered}. We use the frontiers of these frontiered input handles to create a
 notificator, which keeps track of progress in all input streams. To the temporal
 operator we make available the frontiered input handles with their corresponding timestamp
-differences, the time frontiered input handle, the output handle and the
+differences, the \emph{time} frontiered input handle, the output handle and the
 notificator.
 
-\begin{listing}[h]
-  \inputminted[fontsize=\scriptsize]{rust}{./listings/nary}
-  \caption{Implementation for the Nary operator.}
-  \label{nary}
-\end{listing}
-
-\begin{listing}[h]
-  \inputminted[fontsize=\scriptsize]{rust}{./listings/temporal}
-  \caption{Implementation for the Temporal operator.}
-  \label{temporal}
-\end{listing}
 
 \subsection{Dataflow construction algorithm}
 
 The dataflow constructor receives 3 inputs - the policy dependency graph, the
-input data stream
-and the time stream. In our monitor setting, the monitor pushes events to the
-input stream. For each new timepoint, the monitor sends the corresponding
-timestamp through the time stream.
+data stream
+and the \emph{time} stream. In our monitor setting, the monitor reads events
+from a file and pushes them to the data stream in the corresponding epoch
+For each new epoch, the monitor sends the corresponding
+timestamp through the \emph{time} stream.
 
-The construction of the dataflow is shown in Listing
-\ref{dataflow_initialization}. Here we will explain the procedure in text.
+The construction of the dataflow is shown in Appendix
+\ref{dataflow_initialization}. Here we will explain the procedure in words.
 
-The end goal is to construct a dataflow graph as the one shown in Figure
-\ref{monitor_dataflow_graph}. In the construction process we use two data structures:
-\begin{figure}[H]
+\begin{figure}[h]
  \centering
  \includegraphics[width=\textwidth,height=\textheight,keepaspectratio]{dataflow_graph}
  \caption{Monitor dataflow graph}
  \label{monitor_dataflow_graph}
 \end{figure}
 
+The end goal is to construct a dataflow graph as the one shown in Figure
+\ref{monitor_dataflow_graph}. In the construction process we use two data structures:
 \begin{enumerate}
 \item A HashMap \\
 The hash map holds a mapping of subformula to output stream. When each
@@ -1200,15 +1189,15 @@ $p(t_1,..., t_n)$. Once they are processed, they are removed from the list and
 all their dependants are appended to the list. This way the \emph{todo} list
 dynamically grows as more subformulas are being processed. We only insert
 formulas that have not been processed before. Eventually, the policy top-most
-formula will be processed. It has no dependants and therefore the list will be
+formula will be processed. It has no dependants and therefore the list will 
 finally be empty.
 \end{enumerate}
 
 The construction starts by getting the base formulas from the dependency graph and putting them
 in the \emph{todo} list. Then, the dataflow constructor iterates over the list
 and for each formula it checks whether all its dependencies have already been
-processed and if yes, processes that formula. Otherwise, it leaves it for later
-processing.
+processed and if yes, processes that formula. Otherwise, it leaves it in the
+list for later processing.
 
 To process a formula, the dataflow constructor
  asks the evaluation plan
@@ -1227,8 +1216,142 @@ Finally the top-most policy formula is processed. Since it has no dependants,
 the list will be empty and at this point the dataflow graph is complete. The
 output stream of the top-most policy formula is returned to the monitor.
 
+\section{Monitor}
+The monitor is responsible for receiving data and pushing it to the dataflow.
+We have built a closed-loop monitor, which means that it reads the
+data from a file and sends it to the dataflow epoch at a time. It waits until
+all data from that timepoint ( = epoch) is processed before pushing
+data for the next epoch.
+
+% Say about config file with number of workers?
+The monitor takes as input a file containing the data we want to verify against
+the policy. We first describe the format of the input file and the
+assumptions we make for the data provided. Then, we
+explain how the monitor is constructed and how it sends data to the dataflow.
+
+\subsection{Input data file format}
+The input file is a space-separated values file, which specifies a single event per
+line. The timepoint and timestamp of an event also have to be
+given in the file. We use the following format:
+\[
+\verb|<timepoint> <timestamp> <event>|
+\]
+The timepoint and the timestamp must be given as integers. The relationship
+between them is described in Section \ref{terminology} and must be adhered to
+by the input data file. The event must be expressed in the same format as it
+occurs in the policy:
+\verb|<event_name>(arg[, arg]*)|, but it cannot contain any variable names. The
+arguments must be integers or strings. The monitor assumes that
+the input data is correct with respect to these rules and may produce
+incorrect results otherwise. An example dummy file, which is successfully
+recognised by the monitor, is shown on Listing \ref{example_input_file}.
+
 \begin{listing}[h]
-  \inputminted[fontsize=\small]{rust}{./listings/dataflow_initialization}
-  \caption{Dataflow initialization}
-  \label{dataflow_initialization}
+  \inputminted{python}{./listings/example_input_file}
+  \caption{Example input data file}
+  \label{example_input_file}
 \end{listing}
+
+\subsection{Monitor workflow}
+The monitor constuction involves using the \verb|parser,|
+\verb|dependency_graph_generator| and \verb|dataflow_constructor|
+to build the dataflow graph. Once the monitor is built, it has a handle to the
+data input stream and the \emph{time} input stream. It reads data
+from the file and pushes it to the data input handle, advancing the epochs as
+specified by the file data. 
+For each new timepoint, it sends the corresponding timestamp through the
+\emph{time} stream. \ref{monitor_initialization} shows
+the monitor initialization code.
+
+\begin{listing}[h]
+  \inputminted[fontsize=\footnotesize]{rust}{./listings/monitor_initialization}
+  \caption{Monitor initialization}
+  \label{monitor_initialization}
+\end{listing}
+
+\section{Remarks}
+
+\subsection{Optimisations}
+There are two big ways in which we minimise the dataflow that we construct in
+the end. First by
+the way we built our dependency graph and second in the way that we construct
+the dataflow. We explain each of the two optimisations below.
+
+\subsubsection{Dataflow graph optimisation}
+The dependency graph builds a graph of subformulas. In this graph, all nodes are
+unique and thus, the dependency graph shrinks the overall set of subformulas.
+This is because a formula might contain some subformulas that another formula in
+the graph might have. For example, the formula $p(x)&&(r(y)||p(x))$. We do not
+want to duplicate the computation of p(x), so the dependency graph does exactly
+this. This is very useful especially for temporal formulas with big windows,
+where the number of subformulas would otherwise grow quadratically. Figure
+\ref{dependency_graph_optimisation} shows how this optimisation shrinks the
+final dataflow graph for the formula $\possiblyMP{}{[0,4]}{p(x)? \cdot \wild^*}$.
+This optimisation reduces the number of \emph{subformula operators} in the
+graph to linearly growing with the size of the window. We emphasize
+\emph{subformula operators}, because here we just consider the subformulas.
+The next optimisation takes into account the way that each subformula is
+computed in the dataflow graph.
+
+\begin{figure}[h]
+ \centering
+ \includegraphics[width=\textwidth,height=\textheight,keepaspectratio]{dependency_graph_optimisation}
+ \caption{Dependency graph effect}
+ \label{dependency_graph_optimisation}
+\end{figure}
+
+\subsubsection{Dataflow construction optimisation}
+The process of dataflow construction involved the computation of an evaluation
+plan for each of the subformulas. The evaluation plan might involve 1, 2, 3 or
+even more steps, where each step is a timely operator in the graph. For example,
+to compute the assignemnt $\mathcal{A}^i_\possiblyMP{}{[0,4]}{p(x)?\cdot \wild^*}$, we need
+all of the following:\\
+$\mathcal{A}^i_{p(x)} \cup \mathcal{A}^{i-1}_\possiblyMP{}{[0,4]}{p(x)?\cdot \wild^*}$\\
+$\mathcal{A}^i_{p(x)} \cup \mathcal{A}^{i-1}_\possiblyMP{}{[0,3]}{p(x)?\cdot \wild^*}$\\
+$\mathcal{A}^i_{p(x)} \cup \mathcal{A}^{i-1}_\possiblyMP{}{[0,2]}{p(x)?\cdot \wild^*}$\\
+$\mathcal{A}^i_{p(x)} \cup \mathcal{A}^{i-1}_\possiblyMP{}{[0,1]}{p(x)?\cdot \wild^*}$\\
+$\mathcal{A}^i_{p(x)} \cup \mathcal{A}^{i-1}_\possiblyMP{}{[0,0]}{p(x)?\cdot \wild^*}$\\
+Similarly, for the calculation of $\mathcal{A}^i_\possiblyMP{}{[0,3]}{p(x)?\cdot \wild^*}$,
+we would need:\\
+$\mathcal{A}^i_{p(x)} \cup \mathcal{A}^{i-1}_\possiblyMP{}{[0,3]}{p(x)?\cdot \wild^*}$\\
+$\mathcal{A}^i_{p(x)} \cup \mathcal{A}^{i-1}_\possiblyMP{}{[0,2]}{p(x)?\cdot \wild^*}$\\
+$\mathcal{A}^i_{p(x)} \cup \mathcal{A}^{i-1}_\possiblyMP{}{[0,1]}{p(x)?\cdot \wild^*}$\\
+$\mathcal{A}^i_{p(x)} \cup
+\mathcal{A}^{i-1}_\possiblyMP{}{[0,0]}{p(x)?\cdot \wild^*}$\\,
+
+and similar for the rest of $\mathcal{A}^i_\possiblyMP{}{[0,2]}{p(x)?\cdot
+\wild^*}$, $\mathcal{A}^i_\possiblyMP{}{[0,1]}{p(x)?\cdot \wild^*}$, and
+$\mathcal{A}^i_\possiblyMP{}{[0,0]}{p(x)?\cdot \wild^*}$. A visual illustration
+of this computation is shown in the top part of Figure
+\ref{dataflow_construction_optimisation}. Notice that there is
+lot of duplication in the work that is being done for each of these subformulas.
+The intermediate steps to compute the subformulas are duplicated a lot.
+The optimisation which we used in the construction of the dataflow relies on
+dynamic programming. All the intermediate stages of the computation are stored
+and reused. The lower part of Figure \ref{dataflow_construction_optimisation}
+demonstrates the effect that this approach has. Note that the figure is still
+simplified from the actual dataflow graph. Operators, which \emph{delay} the
+result from an operator to the next timepoint (and thus producing the result
+from the \emph{previous} timepoint for a certain subformula) are omitted. This
+might seem unimportant, but in fact, if all subformulas in the dataflow graph
+store the result from timpoint $i$ to timepoint $i+1$, the memory used will be
+doubled. Therefore, this optimisation greatly improves the performance of the
+monitor, especially for big window sizes.
+
+\begin{figure}[h]
+ \centering
+ \includegraphics[width=\textwidth,height=\textheight,keepaspectratio]{dataflow_construction_optimisation}
+ \caption{Dataflow construction optimization}
+ \label{dataflow_construction_optimisation}
+\end{figure}
+
+\subsection{Multiple policies}
+As a result from the optimisations that we discussed in the previous section, it
+is very easy and efficient to use the monitor to verify a set of policies. A 
+joint dependency graph can be generated for all policies.
+In the end, a joint dataflow will be created with multiple output streams - one
+for each policy. This way, policies can share common subformulas and their
+computation.
+
+This feature is implemented and can be used by giving the monitor a file with
+each policy on a new line.

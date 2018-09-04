@@ -1,8 +1,7 @@
 pub fn temporal_join<G>(streams: Vec<(TS, Stream<G, Vec<Arg>>)>,
                         time_stream: Stream<G, usize>) -> Stream {
-    let mut pacts = ... // Fill a vector with Exchange::new(|x| compute_hash(&x)).
+    let mut pacts = ... // Fill a vector with Exchange::new(|x| compute_hash(x)).
     let time_pact = Pipeline;
-
     nary(streams, time_stream, pacts, time_pact, move |_cap| {
         let mut stash    = HashMap::new(); // (tp -> (ts_diff -> [data]))
         let mut tp_to_ts = HashMap::new(); // (tp -> ts)
@@ -19,7 +18,7 @@ pub fn temporal_join<G>(streams: Vec<(TS, Stream<G, Vec<Arg>>)>,
                 let ts_diff = compute_ts_diff(current_tp, &tp_to_ts);
                 let ts_diff_data = get_data_for_ts_diff(ts_diff, tp_data);
                 output.session(&time).give_iterator(ts_diff_data.into_iter());
-
+                // Request for notification at every epoch.
                 notificator.notify_at(time.delayed(&time.time()));
             });
 
@@ -42,14 +41,12 @@ pub fn temporal_join<G>(streams: Vec<(TS, Stream<G, Vec<Arg>>)>,
                         insert_data_in_stash(data, tp, *ts_diff, &mut stash);
                         return;
                     }
-    
                     // Output the relevant data only.
                     let diff = compute_ts_diff(tp, &tp_to_ts);
                     if (*ts_diff != diff && *ts_diff != TS::infinity()) {return;}
                     output.session(&time).give_content(data);
                 });
             }
-
             // Clean the tp_to_ts mapping for the previous epoch. The stash should be
             // empty by this point, so we do not have to clear it here.
             while let Some(cap) = notificator.next() {
