@@ -2,22 +2,16 @@ pub fn init(data_stream: Stream<Child<'a, Root<A>, usize>, String>,
             time_stream: Stream<Child<'a, Root<A>, usize>, usize>,
             policy: String)
     -> (Vec<String>, Stream <Child<'a, Root<A>, usize>, Vec<Arg>>) {
-
     let f = parse_formula(&policy);
     let graph = build_dependency_graph(&f);
 
-    let mut monitor = Monitor {
-        stream_map: HashMap::new(), // formula to output stream mapping
-        time_stream
-    };
-    // Initialize the todo list only with formulas that depend directly on the
-    // data stream.
+    let mut monitor = Monitor { stream_map: HashMap::new(), time_stream};
+    // Initialize the todo list with formulas that depend directly on the data stream.
     let mut todo = graph.get_base_formulas();
     let mut new_todo = Vec::new();
     // Iterate until the todo list becomes empty.
     while todo.len() != 0 {
-        // Iterate over the todo list and retain only the elements that were not
-        // processed during this iteration. 
+        // Iterate over the todo list and retain only unprocessed formulas.
         todo.retain(|f| {
             let dependencies = graph.get_formula_dependencies(&f);
             // If not all dependencies are processed, leave the formula for
@@ -44,6 +38,5 @@ pub fn init(data_stream: Stream<Child<'a, Root<A>, usize>, String>,
     if let Some((attrs, output)) = monitor.stream_map.get(&f) {
         return (attrs.clone(), output.clone());
     }
-
     panic!("Error - output stream missing");
 }

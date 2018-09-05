@@ -1,2 +1,36 @@
-\section{Conclusion}
-Write your conclusion here.
+\chapter{Future work and conclusion} \label{conclusion}
+\section{Future work}
+\subsection{A new algorithm for MFODL temporal policy evaluation on Timely}
+In our work we have discovered that the algorithm for evaluating temporal
+policies is not optimal for Timely's computational model. The algorithm we have
+used would be more suitable for a distributed system focusing on task prallelism
+rather than data parallel execution. A monitor based on a data processing
+framework, which allocates each subformula to a different worker would be better suited
+for the algorithm we have used here, since all workers would be able to compute
+the differnt time shifts in parallel and thus, reduce the number of operators
+per worker drastically.
+\subsection{Visualisation tool for the dataflow graph}
+In the process of building the monitor, we found it extremely inconvenient to
+have to deduce the final view of the graph at the end of the construction. Since
+we create the dataflow graph according to a policy, it is very difficult to
+track what operators are being used and how many streams are being created. A
+very useful solution would be to visualise the dataflow, showing all operators
+and the connections between them.
+\subsection{Further worker investigation}
+As we have seen in the evaluation of the monitor, there are unknown reasons for
+the bad performance of our additional operators when we increase the number of
+workers. Some further investigation in this direction is needed to uncover the
+reasons for this. It could be that the data set we have is very skewed and cant
+show the power of the monitor.
+\subsection{Aggregations}
+Our monitor does not support any aggregation functions or inequality functions.
+It only supports equality. Techniques for aggregations are discussed in
+\cite{greta}. An attempt in this direction would be interesting.
+
+\subsection{Query optimisations}
+Currently, the evaluation plan is somewhat dictated by the policy. Even though
+we have included some simple optimisations, we believe there is room for
+improvement. Since we emply the tree-based approach, it would be possible to
+build evaluation plans more flexibly and adjust them according to the data.
+Adaptive evaluation plans were discussed in \cite{adaptive_plans}. An attempt in
+this direction would be interesting.
