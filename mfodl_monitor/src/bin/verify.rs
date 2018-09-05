@@ -18,10 +18,11 @@ use timely::dataflow::operators::Probe;
 use std::time::SystemTime;
 use pbr::ProgressBar;
 use timely::dataflow::operators::Inspect;
+use std::fs::OpenOptions;
 
 fn main() {
-    //let (send, recv) = ::std::sync::mpsc::channel();
-    //let send = std::sync::Arc::new(std::sync::Mutex::new(send));
+    let (send, recv) = ::std::sync::mpsc::channel();
+    let send = std::sync::Arc::new(std::sync::Mutex::new(send));
 
     let (send_latency, recv_latency) = ::std::sync::mpsc::channel();
     let send_latency = std::sync::Arc::new(std::sync::Mutex::new(send_latency));
@@ -31,15 +32,17 @@ fn main() {
         E.g. cargo run --bin verify -- 'p(x)' ./data/one_hour 2 1000 ./tmp \n\n";
     let args: Vec<String> = std::env::args().collect();
     let policy = args.get(1).unwrap_or_else(|| panic!(input_error)).clone();
-    let input_data_file = args.get(2).unwrap_or_else(|| panic!(input_error)).clone();
+    let filepath = args.get(2).unwrap_or_else(|| panic!(input_error)).clone();
     let num_threads = args.get(3).unwrap_or_else(|| panic!(input_error)).parse::<usize>().unwrap().clone();
     let event_rate = args.get(4).unwrap_or_else(|| panic!(input_error)).parse::<usize>().unwrap().clone();
     let output_file = args.get(5).unwrap_or_else(|| panic!(input_error)).clone();
 
-    timely::execute(timely::Configuration::Process(num_threads), move |worker| {
-        //let send = send.lock().unwrap().clone();
+    timely::execute(Configuration::Process(num_threads), move |worker| {
+        let send = send.lock().unwrap().clone();
         let send_latency = send_latency.lock().unwrap().clone();
         
+	let timer = ::std::time::Instant::now();         
+
         let (mut input, mut time_input, probe)
                     = worker.dataflow::<usize,_,_>(|scope| {
             
@@ -55,53 +58,55 @@ fn main() {
             
             //let mut prev_tp = 0;
             //output.inspect_time(move |time, tuple| {
-            //    print_result(tuple, time.inner, &mut prev_tp);
+            //    let s = print_result(tuple, time.inner, &mut prev_tp);
+	    //    let file_name = "correctness_experiment_result";
+            //    let file = OpenOptions::new().append(true).open(file_name);
+	    //    if let Ok(mut f) = file { 
+    	    //        f.write(&s.as_bytes());
+  	    //    }
+	    //    
             //});
 
-            //output.capture_into(send);
+            output.capture_into(send);
             (input, time_input, output.probe())
         });
        
-        eprintln!("Estimating duration of calculation...");
-        let mut count: u64 = 0;
-        if let Ok(file) = File::open(input_data_file.clone()) {
-            count = BufReader::new(&file).lines().count() as u64;
-        }
+         let mut preloaded = Vec::new();
+             if let Ok(fi) = File::open(&filepath) {
+                 println!("Opened file");
+                 let mut file = BufReader::new(&fi);
+                 for (counter, line) in file.lines().enumerate() {
+                     if counter % worker.peers() == worker.index() {
+                         // preload
+                         preloaded.push(extract_data(line));
+                     }
+                 }
+             } else {
+                 println!("Could not open data file.");
+             }
 
-        let mut pb = ProgressBar::new(count);
+        println!("{:?}\tworker {} loaded", timer.elapsed(), worker.index());
 
-        if let Ok(fi) = File::open(&input_data_file) {
-            println!("Opened file");
-            let mut file = BufReader::new(&fi);
-            let mut prev_tp: i32 = -1;
-            for line in file.lines() {
-                pb.inc();
-                
-                let (tp, ts, event) = extract_data(line);
-
-                if tp as i32 > prev_tp {
-                    let start = SystemTime::now();
-                    time_input.advance_to(tp);
-                    time_input.send(ts);
-                    input.advance_to(tp);
-                    worker.step_while(|| probe.less_than(input.time()));
-                    
-                    let duration = start.elapsed().unwrap();
-                        let in_ms = duration.as_secs() * 1000 +
-                	                duration.subsec_nanos() as u64 / 1000000;
-                    send_latency.send(in_ms);
-                    prev_tp = tp as i32;
-                }
-
-                // Send data.
+        let mut prev_tp: i32 = -1;
+	let mut start = timer.elapsed();
+        for (tp, ts, event) in preloaded.drain(..) {
+            if tp as i32 > prev_tp {
+                time_input.advance_to(tp);
+                input.advance_to(tp);
+                worker.step_while(|| probe.less_than(input.time()));
+                prev_tp = tp as i32;
                 if worker.index() == 0 {
-                    input.send(event.to_string().clone());
+                    println!("{:?}\ttimepoint complete: {:?}", timer.elapsed(), prev_tp);
+                    let duration = timer.elapsed() - start;
+                    let in_ms = duration.as_secs() * 1000 +
+                                      duration.subsec_nanos() as u64 / 1000000;
+                    send_latency.send(in_ms);
+		    start = timer.elapsed();
                 }
             }
-            
-            pb.finish_print(&format!(""));
-        } else {
-            println!("Could not open data file.");
+
+            time_input.send(ts);
+            input.send(event.to_string().clone());
         }
     }).unwrap();
     
@@ -133,17 +138,16 @@ fn main() {
     //    .collect();
 }
 
-fn print_result<T: ToString>(tuple: &Vec<T>, tp: usize, prev_tp: &mut usize) {
-    if tp > *prev_tp {
-        println!("Tp {}: ", tp);
-        *prev_tp = tp;
-    }
-
-    print!("    ");
+fn print_result<T: ToString>(tuple: &Vec<T>, tp: usize, prev_tp: &mut usize) -> String {
+    let mut s = String::new();
+    s.push_str(&format!("Tp {}: ", tp));
+    
+    s.push_str(&format!("    "));
     for t in tuple {
-        print!("  {}  ", t.to_string());
+        s.push_str(&format!("  {}  ", t.to_string()));
     }
-    println!();
+    s.push_str(&format!("\n"));
+	s
 }
 
 fn extract_data(line: Result<String, ::std::io::Error>) -> (usize, usize, String) {
