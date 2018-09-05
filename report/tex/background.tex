@@ -249,20 +249,19 @@ The policy is expressed using the MFODL language. It is a temporal first-order
     policies it can express.
 
     To give an intuition about MFODL and what it can express, we start with an example: 
-
-    \centerline{
-            $\forall \mathit{file.close(file)} \rightarrow \langle
-            \mathit{open(file)} \cdot \TT^*|_{[0, 3600]}$, } 
+    \[
+            \forall \mathit{file.close(file)} \rightarrow \langle
+            \mathit{open(file)} \cdot \TT^*|_{[0, 3600]},
+    \]
     which simply states that "if we want to close a file, it must
     have been opened in the last hour".
 
     In short, MFODL uses logical formulas to express the facts that need to hold and regular expressions to talk about the time when these facts need to hold.
 
     The regular expressions, denoted with \emph{r} in the grammar, have the following syntax:
-    
-    \centerline{
-            $\varphi  :=  p(\it{t_1,...,t_n})  \mid  \neg \varphi  \mid  \varphi \wedge \varphi  \mid  \exists x.\varphi  \mid  \langle r|_{\it{I}} $} \
-
+    \[
+            \varphi  :=  p(\it{t_1,...,t_n})  \mid  \neg \varphi  \mid  \varphi \wedge \varphi  \mid  \exists x.\varphi  \mid  \langle r|_{\it{I}} 
+    \]
     The definition of these operators is recursive. The base case are the raw
     facts $p(\it{t_1,...,t_n})$ and the boolean $\TT$ and $\FF$.
     All but the last operators are standard. Their function is as expected

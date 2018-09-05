@@ -1,8 +1,17 @@
-This thesis is a collaboration between the Systems group and the Security
-group in ETH Zurich. We introduce a monitor, built on Timely
-dataflow, which analyses streams of data in order to detect security
-vulnerabilities in a data center environment. The security
-vulnerabilities are expressed using a temporal first order logic
-language developed at the security research group in the university.
-We present the problems we came across, together with the solutions we
-found and the results we achieved.
+In recent years, great amout of data is being stored, accessed and processed in
+data centers. The correct behaviour of data centers with respect to this data
+is progressively becoming a bigger concern. At the same time, there are a number
+of security threats that lie in the network and a data center has to protect
+against. The combination of these two problems brings forward the demand for
+verification mechanisms, which track data center activity and make sure that
+all operations are legal.
+
+In this thesis, we propose a monitoring system solution to this problem. We
+implement a monitor, which analyses logged
+activity from data center machines in real-time. The analysis is done
+according to some predefined security policies. If any of the policies is
+violated in the datacenter activity, this is detected, signaled and can be
+further investigated. We express the policy monitoring as a streaming dataflow
+computation, which we execute efficiently on Timely dataflow. This makes the
+analysis highly parallelisable and provides the low latency and high
+throughput requirements that this problem demands.
