@@ -1,3 +1,78 @@
 \chapter{Introduction}
-TODO
+Data privacy is increasingly becoming a bigger concern among internet users. IT
+giants like Google and Facebook collect data every day and the correct
+handling of this data is transforming into an issue, which needs to be
+addressed. Privacy regulations like HIPAA\cite{hipaa} and SOX\cite{sox} are
+being established and companies have to comply to them. 
+This situation reveals the demand for mechanisms in big data environments to
+monitor how data is handled and verify that all operations performed are legal.
 
+There are existing solutions relying on access control, which statically
+restrict access of users to specific data. However, these approaches are
+limited to control only based on a single point in time - the current one.
+Therefore, they cannot reason about dynamic dependencies between
+states of the system in different points in time. They are unable to
+detect and control illegal behaviour in such cases.
+
+This problem is closely related to the problem of Complex Event Processing.
+This is another broad research field which looks into ways of efficiently
+recognizing a sequence of events matching
+a given query in a stream of events. The language in which the query is
+expressed is one issue and another issue is to construct a system, which
+guarantees low latency and high throughput.
+
+The two problems overlap if the machines in the datacenter (whose behaviour is
+to be verified) are instrumented to log all events that occur on them and
+forward this data as a stream of events to a monitor. The monitor can then
+analyze the stream and verify it against a given policy.
+
+In this thesis we combine the two fields to build a monitor, which can verify
+complex security policies in a data-centric setting. There are several
+technical challenges that need to be addressed when building such a monitor.
+
+Firstly, it requires an expressive policy language, which would be used for
+specifying the security policies. It has to allow rigorous, yet intuitive
+specification of event patterns. We will use a new language introduced in
+\cite{mfodl}, called Metric First-Order Dynamic Logic (MFODL). It has the power
+to convey complicated relationships between events relative to some notion of
+time. 
+
+Secondly, the challenge of developping an efficient pattern matching algorithm
+is a problem widely discussed in the CEP field. The approach we will use is a
+tree-based solution, which uses a dynamic programming method to break the
+policy query into smaller parts and verify the events starting from the leaves
+ up to the root. The formal algorithm is introduced in \cite{mfodl}.
+
+And lastly, the monitor has to account for the fact that the data center in hand
+could have thousands of machines and each machine generates millions of logs per
+day. The load of data will be huge and the monitor has to offer low-latency and
+high-troughput in order to meet these requirements. We aim to build an online
+verification monitor, as opposed to offline monitors that exist
+\ref{Basin:2016:SOM:3014441.3014463}. Verifying policies at real time is
+essential when fast reactions are needed, such as in the case of an intrusion.
+The scalability of the monitor largely depends on the data processing framework
+it uses. We base our implementation on the Timely dataflow framework\cite{timely}, which is a
+highly parallelizable programming framework for writing and executing data
+processing computations. 
+
+\section{Contributions}
+This master thesis brings forward new solutions to both the CEP research field
+and the \emph{security policy monitoring} field. We built a monitoring system,
+which advances CEP concepts and also offers a solution to verify data center
+activity at real time.
+TODO
+\begin{enumerate}
+\item A parser for the MFODL language
+\item A query-specific dataflow construction implementation
+\end{enumerate}
+
+
+\section{Outline}
+
+In the next chapters we first give background on some of the core concepts
+we use, the policy language and the Timely dataflow framework. Then, in Chapter
+\ref{implementation}, we explain in detail the methodology of building the
+monitor. In Chapter~\ref{evaluation} we discuss the experimental evaluation
+ of the system and in Chapter \ref{related_work} we discuss other related
+approaches and where it places among other works. Finally, we conclude with
+future work possibilities and final remarks in Chapter~\ref{conclusion}.

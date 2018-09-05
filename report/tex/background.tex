@@ -1,21 +1,20 @@
-\chapter{Background}
+\chapter{Background} \label{background}
     \section{The setting}
-    The setting is shown in Figure \ref{problem_setting}.
-
-\begin{figure}[H]
+    We consider a datacenter with hundreds, maybe thousands of machines. Each
+    machine is instrumented to log all events that happen on it and
+    forward the events in a streaming fashion. These logs are merged and sent
+    to our monitor in the form of a single stream. We assume that this setting
+    has already been set up. A visual illustration is shown in Figure
+    ~\ref{problem_setting}.
+\begin{figure}[h]
  \centering
  \includegraphics[width=\textwidth, keepaspectratio]{problem_setting}
  \caption{The monitor setting}
  \label{problem_setting}
 \end{figure}
 
-    We consider a datacenter with hundreds, maybe thousands of machines. Each
-    machine is instrumented to log all events that happen on it and periodically
-    send events in a streaming fashion. These logs are merged and sent
-    to our monitor in the form of a single stream. We assume that this setting
-    is done for us and we build on top of that solution.
-    The monitor takes as input a single event stream, the one produced by
-    merging the individual streams from all machines, and a set of security
+    The monitor takes as input a single event stream (the one produced by
+    merging the individual streams from all machine) and a set of security
     policies that describe what sort of sequences of events should not happen in
     the cluster. The monitor analyses the incoming stream of events and if
     any of the policies are violated, it signals an alarm.
@@ -26,35 +25,31 @@
     
     \subsubsection{Event} 
     In the context of our security policy monitor, the events we consider
-    have the following form: 
+    can be thought of as relational database tuples, which have a type (schema)
+    and arguments in the following form: 
 
-     \verb| <event_name>(arg[, arg])| 
+     \verb| <event_name>(arg[, arg]*)| 
     
     They represent real events that happened on a machine in the datacenter. For
      example \verb|insert('alice', 'db2', 2, 3)| is interpreted as that \verb|alice|
      inserted something to database \verb|db2|.
-     The events adhere to a predefined schema, which the monitor is aware of.
     
     \subsubsection{The notions of time} 
             We assume that each event is labelled with a \emph{timestamp} and a
                     \emph{timepoint}.
     A timestamp is some application-specific notion of time. In the case study
-                    we considered, this was the "Unix time", i.e. seconds wince
+                    we considered, this was the "Unix time", i.e. seconds since
                     1.1.1970 UTC.
     A timepoint is a logical separation of events. The timepoints of consequtive
                     events are eventually increasing. 
     There are several rules outlined below which explain the relationship
     between timepoints and timestamps and the necessity for each:
     \begin{enumerate}
-            \item Each event has its own timestamp
-            \item There can be more than one timepoint with the same timestamp.
-The events in these timepoints can be thought of as happening concurrently
-            \item All events in a timepoint have the same timestamp
+            \item All events in the same timepoint have the same timestamp
+            \item All events in the same timepoint can be thought of as happening concurrently
             \item There can be two timepoints with the same timestamp
-            \item The mapping of which event belongs to which timepoint is determined by the source
-%            \item Timepoints are used for evaluating regexes
-%            \item Timestamps are used for evaluating intervals
-%            \item A timely epoch is a timepoint
+            \item The mapping of which event belongs to which timepoint is
+                    determined by the event source
     \end{enumerate}
 
      \subsubsection{Policy} 
@@ -84,11 +79,12 @@ The policy is expressed using the MFODL language. It is a temporal first-order
 
     \subsubsection{Stream} 
     A stream is a channel of data flowing from one place to another. In our
-    context, the data consists of events being sent one by one. The channels can
-    connect different machines or different threads on the same machine.
-    In our monitor, we first have a stream of data between the datacenter
-                    and the monitor. And second, we have streams within the
-                    data processing framework on the monitor.
+    context, the data consists of events (tupes) being sent one by one. The
+    channels can connect different machines or different threads on the same
+    machine. In our monitor setting, we first have a stream of data between the
+    datacenter and the monitor, comprising of all events that happen on the
+    cluster of machines. And second, we use streams in the monitor to send data
+    between transformation operators in the dataflow.
     
     \subsubsection{Dataflow}
     A dataflow is a computational model used to express computations as a
@@ -98,10 +94,10 @@ The policy is expressed using the MFODL language. It is a temporal first-order
     computations on streams of data.
     
   \section{Timely Dataflow}
-    \emph{Timely dataflow} is a data processing framework written in Rust, aimed at programming
+    \emph{Timely (dataflow)} is a data processing framework written in Rust, aimed at programming
     dataflow computational models. It was originally proposed in Naiad\cite{naiad},
-    but was later built separately anew.
-    Timely offers programming of possibly cyclic dataflow graphs, where the vertices
+    but was later implemented separately anew.
+    Timely supports programming of possibly cyclic dataflow graphs, where the vertices
     hold the operational logic, whereas the edges are streams of data. Vertices
     in Timely are called \emph{operators} and they receive data through input
     streams (edges in the graph) and output data through an output stream.
@@ -124,7 +120,7 @@ The policy is expressed using the MFODL language. It is a temporal first-order
     To guarantee the correct execution of a job, each operator
     defines a different way to distribute data among workers. 
     
-    Timely allows for asynchronous computations, but also has an
+    Timely caters for asynchronous computations and also has an
     advanced progress tracking mechanism. It uses a notion of time called
     \emph{epochs}. There is a partial order defined over these epochs so that
     Timely can reason about the progress being made in the graph.
@@ -145,7 +141,7 @@ The policy is expressed using the MFODL language. It is a temporal first-order
     an epoch.
     
     \subsection{Programming API}
-    To build a dataflow one needs to specify an input stream, which provides
+    To implement a dataflow one needs to specify an input stream, which provides
     data for the computation. A simple example of a timely dataflow
     graph can look like this:
     \begin{minted}{rust}
@@ -180,8 +176,9 @@ The policy is expressed using the MFODL language. It is a temporal first-order
     each input stream at lines 15 and 16.
 
   \subsection{User-defined operators}
-  Timely offers some in-built operators like \verb|map, concat, concatenate,
-  filter|, etc, but it also provides a way to create new operators. It offers a
+  Timely offers some in-built operators like \verb|map|, \verb|concat|,
+  \verb|concatenate|,
+  \verb|filter|, etc, but it also provides a way to create new operators. It offers a
   few templates for doing so.
 
 \begin{figure}[H]
@@ -191,10 +188,11 @@ The policy is expressed using the MFODL language. It is a temporal first-order
  \label{timely_operator_templates}
 \end{figure}
 
-  \verb|unary| is an operator template with one input
+  The template \verb|unary| operator has one input
   stream and one output stream. Listing \ref{unary_example} shows a simple
-  example of an implementation of an operator which filters all even numbers. The does its operation on the fly and does not request
-  for any notifications. It has a brother operator - \verb|unary_notify|, which
+  example of an implementation of an operator which filters all even numbers.
+  It does its operation on the fly and does not request
+  for any notifications. It has a sibling operator - \verb|unary_notify|, which
   gives the user a handle to a notificator, who can send notifications on
   request. Listing \ref{unary_notify_example} shows an operator
   which requests a notification for each epoch and prints a line when the epoch
@@ -212,11 +210,11 @@ The policy is expressed using the MFODL language. It is a temporal first-order
   \label{unary_notify_example}
 \end{listing}
 
-  There are also \verb|binary| and \verb|binary notify| operator templates, which have 2
+  There are also \verb|binary| and \verb|binary_notify| operator templates, which have 2
   input streams and 1 output stream. They are constructed the same way as the
   \verb|unary| operator, but have 2 input handles.
 
-  Note that these operator templates allow to keep a local state and keep
+  These operator templates allow to keep a local state and keep
   data inside the operator if necessary. Also, notice that in line 2 of Listing
   \ref{unary_notify_example}, we give an argument to the function -
   \verb|Pipeline|. This specifies how the data will be distributed among workers
@@ -247,17 +245,18 @@ The policy is expressed using the MFODL language. It is a temporal first-order
   % syntax, semantics and examples
     MFODL is a logical formalism developed to describe security policies in
     security systems. The language is an improvement of MFOTL(Metric First-Order
-    Temporal Logic\cite{mfotl}) and therefore the set of policies it can express is bigger.
+    Temporal Logic\cite{mfotl}) and therefore is a superset in terms of the
+    policies it can express.
 
     To give an intuition about MFODL and what it can express, we start with an example: 
 
     \centerline{
             $\forall \mathit{file.close(file)} \rightarrow \langle
-            \mathit{open(file)} \cdot \TT^*|_{[0, 3600]}$ } 
-    , which simply states that "if we want to close a file, it must
+            \mathit{open(file)} \cdot \TT^*|_{[0, 3600]}$, } 
+    which simply states that "if we want to close a file, it must
     have been opened in the last hour".
 
-    In short, it uses logical formulas to express the facts that need to hold and regular expressions to talk about the time when these facts need to hold.
+    In short, MFODL uses logical formulas to express the facts that need to hold and regular expressions to talk about the time when these facts need to hold.
 
     The regular expressions, denoted with \emph{r} in the grammar, have the following syntax:
     
@@ -271,7 +270,7 @@ The policy is expressed using the MFODL language. It is a temporal first-order
     \emph{temporal operator}. It allows for the use of regular expressions to
     walk back in time and evaluate whether certain formulas are true some point
     in the past.
-    This way MFODL can express chains of expected consequtive events. The
+    This way MFODL can express chains of expected consecutive events. The
     temporal operator
     is additionally constrained by a timestamp interval. The interval is given
     by \emph{[a, b]}, where \emph{b} denotes the start point of the interval and
@@ -340,10 +339,17 @@ strategies, outlined below.
     The MFODL logic by default works with strict contiguity. The MFODL operators
     talk about strictly consecutive events in time. However, all other event
     selection strategies can be supported by manipulating the formula. For
-    example, $\phi = \possiblyMP{}{}{p(x)? \cdot \wild \cdot r(x)?}$ in
+    example, the policy:
+    \begin{align*}
+            \phi = \possiblyMP{}{}{p(x)? \cdot \wild \cdot r(x)?}
+    \end{align*}
+    in
     \emph{strict contiguity} can be transformed into \emph{skip-till-any-match}
-    by putting $\wild^*$ between events: $\phi = \possiblyMP{}{}{\wild^* \cdot p(x)? \cdot
-    \wild^* \cdot \wild \cdot \wild^* \cdot r(x)?, \wild^*}$ 
+    by putting $\wild^*$ between events:
+    \begin{align*}
+    \phi = \possiblyMP{}{}{\wild^* \cdot p(x)? \cdot \wild^* \cdot \wild \cdot \wild^* \cdot r(x)?, \wild^*}
+    \end{align*}
+
 %    \subsection{Expressibility of MFODL}
 %    Even though by default MFODL uses the sctrict contiguity ESS, it has the expressivity to transform any query so that it is evaluated in any of the other event selection strategies.
 %    TODO: give examples of how you can transform a query into the three other event selection strategies.
