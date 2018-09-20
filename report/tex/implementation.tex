@@ -48,7 +48,7 @@ The monitor construction is done in 6 steps illustrated in Figure
         plans, the dataflow constructor builds the Timely dataflow graph.
   \item Finally, the dataflow graph verifying the policy is complete and sent to
         the monitor. It can start receiving data and pushing it to the
-        dataflow, outputtting any results to the user.
+        dataflow, outputting any results to the user.
 \end{enumerate}
 
 In the following sections we describe each of the components individually
@@ -192,7 +192,7 @@ carefully intertwined to make the parser module work as expected.
 As necessary by the recursive descent parser, all binary operators are
 right-associative. That is,
 $A\wedge B\wedge C$ will be parsed as $A\wedge(B\wedge C)$. Also , by default,
-the existential quntifier spans only the closest to it formula. $\exists x.A
+the existential quantifier spans only the closest to it formula. $\exists x.A
 \wedge B$ is
 interpreted as $(\exists x.A) \wedge B$. Brackets always take the highest
 precedence and can be used to affect this: $\exists x.(A \wedge B)$.
@@ -310,7 +310,7 @@ example, the dependency graph for the policy \verb|p(x)&&p(y)| is the following:
  \includegraphics[width=200, keepaspectratio, center]{dependency_graph_generator_example}
  \caption{Dependency graph example for p(x) $&&$ r(y)}
         \footnotesize
- {Edges in one direction mean "has a dependency" (hollow arrohead) and in
+ {Edges in one direction mean "has a dependency" (hollow arrowhead) and in
         the other - "has a dependant" (solid arrowhead)}
  \label{dependency_graph_example}
 \end{figure}
@@ -410,7 +410,7 @@ parent-child relationship between the formulas. The graph is responsible for
 building the bidirectional connections between nodes and maintaining
 these connections whenever we insert or update nodes.
 
-To insert a subformula in the graph, one needs to suply the formula together
+To insert a subformula in the graph, one needs to supply the formula together
 with its dependencies. The subformulas of the formula (its dependencies) must
 already be in the graph, otherwise the insertion will fail. It is the
 responsibility of the dependency graph generator to ensure that all subformulas of
@@ -466,7 +466,7 @@ formula subformulas.
 \EndProcedure
 \State
 \Procedure{populate\_graph}{formula, graph}
-\If{$\textsc{boolean\_formula(}\textit{f}\textsc{)}}$}
+\If{$\textsc{boolean\_formula(}\textit{f}\textsc{)}$}
  \State $\textsc{populate\_graph\_boolean(} \textit{f} \text{, graph)}$
 \EndIf
 \If{$\textsc{temporal\_formula(}\textit{f}\textsc{)}$}
@@ -487,7 +487,7 @@ formula subformulas.
 
 \State
 \Procedure{populate\_graph\_temporal}{formula, graph}
- \State $\textsc{INSERT(} \text{graph, formula, }\langle \rangle \textsc{)}}$
+ \State $\textsc{INSERT(} \text{graph, formula, }\langle \rangle \textsc{)}$
  \State ($\textit{subformulas, regex\_derivations}$) \gets $\Delta(f.\text{regex})$
  \For{$r \textbf{ in } regex\_derivations$}
   \State $sliding\_window\_subformulas \gets \textsc{create\_sliding\_window}\textit{(r)}$
@@ -524,7 +524,7 @@ we have to allow such a circular dependency. This is why in line 20 we first
 insert the formula (say $\phi_1$) with an empty list of dependencies. It serves as a
 placeholder in the graph while we are adding the subformulas of $phi_1$ so that we do
 not fall in an infinite loop where $\phi_1$ tries to
-initializa $\phi_2$ and $\phi_2$ tries to initialise $\phi_1$ forever. To avoid
+initialize $\phi_2$ and $\phi_2$ tries to initialise $\phi_1$ forever. To avoid
 this, we check on line 26 if the subformula is already in the graph. If yes, we
 skip it. Then on line 30, we update the entry of the formula in the graph with
 its real dependencies list. 
@@ -676,7 +676,7 @@ Timestamps, on the other hand, define a partial order. This means that we cannot
 make any assumptions about what the timestamp of the previous timepoint will be
 in real time. It will change with the proceeding of timepoints.
 Figure \ref{timestamp_difference} shows several examples of streams with
-timepoints (above the stream), timestamps (below the stream), the correspnding
+timepoints (above the stream), timestamps (below the stream), the corresponding
 time difference (on the left) between them and the actual span of the interval
 over the timepoints of the stream (in green).
 The timestamp difference is important in the calculation of the temporal 
@@ -702,13 +702,17 @@ from the \emph{previous} timepoint is needed for the evaluation of $\phi$ at the
 \emph{current} timepoint. The
 dotted line is the timestamp difference between the timestamps of the \emph{current} and the
 \emph{previous} timepoint.
+
 \includegraphics[width=\textwidth, keepaspectratio, center]{interval_overlap}
+
 Since here the timestamp difference is 0, $\phi$ needs the information from
 itself with interval $[0, 2]$ from the previous timepoint. 
 However, consider a different stream (we show the interval for the
 \emph{previous} timepoint in
 blue):
+
 \includegraphics[width=\textwidth, keepaspectratio, center]{interval_overlap_smaller}
+
 The time difference is 1, and so $\phi$ needs the information from itself from
 the \emph{previous} timepoint, but only in the interval $[0,1]$ (excluding the part
 of the stream that is not in the overlapping section - $[39, 40]$).
@@ -746,8 +750,8 @@ pub enum TP {
     PREV
 }
 \end{minted}{rust}
-In the theoretical formulas, we replace all the occurences of $i$ with \verb|CURR|
-and all occurences of $i - 1$ with \verb|PREV|. At run-time, these enums will be
+In the theoretical formulas, we replace all the occurrences of $i$ with \verb|CURR|
+and all occurrences of $i - 1$ with \verb|PREV|. At run-time, these enums will be
 replaced with the real timepoints and the logic will be preserved.
 
 The only information that we require regarding the timestamps is the timestamp
@@ -954,7 +958,7 @@ are different from the plans for 0, 1, 2 and 3.
  \label{dataflow_construction}
 \end{figure}
 
-The dataflow constructor recevies a dependency graph, a data stream and a time
+The dataflow constructor receives a dependency graph, a data stream and a time
 stream. It builds a Timely dataflow graph from all the subformulas in the
 dependency graph. It uses the evaluation plan generator to get evaluation plans
 for each of the subformulas and according to this plan, it builds the dataflow
@@ -975,7 +979,7 @@ There are several aspects of implementing Timely operators that we need to bring
 attention to before jumping into the implementation details of the additional
 operators.
 
-\subsubsection{Streams resemple relational algebra tables}
+\subsubsection{Streams resemble relational algebra tables}
 Firstly, it is important to note that Timely operators very closely resemble
  relational operators on tables, but instead of having tables, we
 work on streams. In relational algebra, when we want to join two tables, we take
@@ -1126,7 +1130,7 @@ timestamps come from the data file, so whenever the monitor reads the
 timestamp for epoch \emph{i}, it sends that timestamp to all temporal operators
 in the dataflow.
 \item Timestamp difference - input stream mapping \\
-The temporal operator needs as mani input streams as interval shifts there are
+The temporal operator needs as many input streams as interval shifts there are
 in the formula that it evaluates. Each input stream corresponds
 to a particular timestamp difference.
 The temporal operator needs to know which input stream corresponds to which
@@ -1253,8 +1257,8 @@ recognised by the monitor, is shown on Listing \ref{example_input_file}.
 \end{listing}
 
 \subsection{Monitor workflow}
-The monitor constuction involves using the \verb|parser,|
-\verb|dependency_graph_generator| and \verb|dataflow_constructor|
+The monitor construction involves using the parser, the
+dependency graph generator and the dataflow constructor
 to build the dataflow graph. Once the monitor is built, it has a handle to the
 data input stream and the \emph{time} input stream. It reads data
 from the file and pushes it to the data input handle, advancing the epochs as
@@ -1304,7 +1308,7 @@ computed in the dataflow graph.
 The process of dataflow construction involved the computation of an evaluation
 plan for each of the subformulas. The evaluation plan might involve 1, 2, 3 or
 even more steps, where each step is a timely operator in the graph. For example,
-to compute the assignemnt $\mathcal{A}^i_\possiblyMP{}{[0,4]}{p(x)?\cdot \wild^*}$, we need
+to compute the assignment $\mathcal{A}^i_\possiblyMP{}{[0,4]}{p(x)?\cdot \wild^*}$, we need
 all of the following:\\
 $\mathcal{A}^i_{p(x)} \cup \mathcal{A}^{i-1}_\possiblyMP{}{[0,4]}{p(x)?\cdot \wild^*}$\\
 $\mathcal{A}^i_{p(x)} \cup \mathcal{A}^{i-1}_\possiblyMP{}{[0,3]}{p(x)?\cdot \wild^*}$\\

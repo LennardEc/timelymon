@@ -2,7 +2,7 @@
 \section{Data set}
 For the evaluation of the MFODL monitor, we used the same data, which was used
 for the evaluation of MonPoly\cite{monpoly}, a monitoring tool for policies in
-MFOTL\cite{mfodl}. The data is real data, accumulated over 2 years time in
+MFOTL\cite{mfotl}. The data is real data, accumulated over 2 years time in
 a Nokia case study. The schema it has is shown in Listing \ref{data_schema}. 
 The data provides timepoints and timestamps for every event. Its frequency,
 however,
@@ -58,9 +58,9 @@ We show all policies below together with their meaning.
          Only users \verb|'script'| and \verb|'trigger'| are allowed to select
                 something from database \verb|'db2'|.
 
- \item $\neg (\exists xyz.script\_svn(script, 'svn-latest', x, y) \\ 
+ \item $\neg (\exists xy.script\_svn(script, 'svn-latest', x, y) \\ 
          \rightarrow script\_start(script) \wedge script \neq 'script1')$ \\\\
-
+        All latest svn scripts must be started and can not be \verb|'script1'|
  \item $update(u, 'db2', x, y)$ \\\\
          Updates to database \verb|'db2'| are not allowed.
  \item $\neg (insert('script', 'db2', x, y) \rightarrow insert('trigger','db3', x, y)) $
@@ -70,7 +70,7 @@ We show all policies below together with their meaning.
                 \verb|'trigger'| to \verb|'db3'|. 
         \item $\exists xy.\possiblyMP{}{[2, 5]}{insert(user, db, x,
                 y)? \cdot \wild^*.update(user, db, '[unknown]', '[unknown]')?
-                \cdot \wild^*} $
+                \cdot \wild^*} $\\
        It is not allowed to insert something to a database and then update the
                 database to \verb|'[unknown]'|.
 \end{enumerate}
@@ -86,7 +86,7 @@ Next we present the results of the monitor evaluation.
 \section{Experiments}
 All experiments were run on an Intel Xeon CPU E5-4640 2.40GHz 64 bit machine
 with 32 cores and 504GB RAM. We used Rust version 1.27.0 and the following
-packages and corresponding versions:
+packages with corresponding versions:
 \begin{verbatim}
 nom = "^3.2"
 text_io = "0.1.7"
@@ -98,15 +98,19 @@ timely_communication = "0.6.0"
 abomonation_derive = "*"
 \end{verbatim}
 
-We ran 3 experiments in total. Firstly, to test how the monitor performs as we
-increase the input rate. Secondly, to see how increasing the number of workers
-helps/slows down the monitor computation. And last, to evaluate how increasing
-the intervals for temporal operators affects the performance. We show the
+We perform closed loop experiments. This means that we push all events for a
+timepoint to the input stream of the monitor, wait until the computation for
+this epoch is finished before we push the data for the next epoch.
+We run 4 experiments in total. First, to test how the monitor performs as we
+increase the input rate. Second, to evaluate how our additional operators
+perform as we add more workers. Third, to see how increasing the number of workers
+improves the monitor performance in evaluating policies. And last, to evaluate how increasing
+size of windows for temporal operators affects the performance. We show the
 results in the following subsections.
 
-\subsection{High rate experiment}
+\subsection{Varying the event rate}
 This experiment aims to evaluate how the monitor scales with higher input event
-rate. We show that it can comfortably handle millions of events per timepoint.
+rate. We show that it can comfortably handle tens of millions of events per timepoint.
 We want to find the limit at which
 the system begins to struggle and find a correlation with the types of policies
 that we verify the data against.
@@ -115,64 +119,73 @@ This experiment was run on 32 workers on the whole data with adjusted
 timepoints. We verify each of the policies from Section ~\ref{policies} at 8 
 different input rates - $10^3$, $10^4$, $10^5$, $10^6$, $5x10^6$, $10^7$,
 $2x10^7$ and $5x10^7$. We record the latency as the "time it takes to process a
-single timepoint". We plot the median of all latencies produced over each run.
-The plot is shown in Figure
-~\ref{experiment_rates}. 
+single timepoint". We plot the median epoch latency for each run
+in Figure~\ref{experiment_rates}. We also show the cumulative distribution
+function of all latencies during the run at $10^6$ rate. This result is shown in
+Figure~\ref{cdf} in logarithmic scale on the $x$ axis.
 
 \begin{figure}[h]
  \centering
  \includegraphics[width=250]{experiment_rates}
  \caption{Latency vs input rate experiment}
+ \small{Median latency at different input event rates. \\
+        Ran on 32 workers over a 200 million event dataset.}
  \label{experiment_rates}
 \end{figure}
+\begin{figure}[h]
+ \centering
+ \includegraphics[width=250]{experiment_cdf}
+ \caption{CDF}
+        \small{Cumulative distribution of the latencies per epoch (logscale on
+        the x axis).\\
+        Ran on 32 workers at $10^6$ events per epoch over a 20 million
+        event dataset.}
+ \label{cdf}
+\end{figure}
 
-The plot shows that different policies show different behaviour. Policy 9, for
-example fails very early, at $10^6$ event rate. We believe this ie because it is
-a temporal formula with a relatively large interval, which means that it
-accumulates data over timepoints. Policy 9 has a total of 37 operators in its
-dataflow graph. We expect around 25 of these accummulate a lot of data and
-replicate it across operators. This is caused by the inefficiency of the
-algorithm we use, which creates more operators the bigger the sliding window is.
-Policies 3, 4 and 5 have a single node in their dataflow graph and thus do not
-require huge amount of processing. Hence, even at a rate of $5x10^7$, they are
-evaluated within ~12 seconds. Policies 1 and 2 both have 13 operators and
+The plot shows that different policies show different behaviour. We believe this
+is caused by the number of operators in the dataflow which is generated for each
+policy. 
+Policies 1 and 2 both have 13 operators and
 contain a temporal formula with a small interval. However, Policy 2 matches on
 \emph{delete} events, which are not very common in the data, whereas Policy 1
 matches on \emph{insert} events, which are very common. This explains why they
-perform so differently and still within 50 seconds. Policies 6 and 8 do not
+perform so differently and still within 50 seconds. 
+Policies 3, 4 and 5 have a single node in their dataflow graph and thus do not
+require huge amount of processing. Hence, even at a rate of $5x10^7$, they are
+evaluated within ~12 seconds. 
+Policies 6 and 8 do not
 contain any temporal formulas and have 6 operators. Hence, they perform
 better than policies with more operators (1 an 2) and worse than policies with just 1
 operator (3, 4, 5).
+Policy 9, for
+example fails very early, at $10^6$ event rate. We believe this is because it is
+a temporal formula with a relatively large interval, which means that it
+accumulates data over timepoints. Policy 9 has a total of 37 operators in its
+dataflow graph. We expect around 25 of these accumulate a lot of data and
+replicate it across operators. This is caused by the inefficiency of the
+algorithm we use, which creates more operators the bigger the sliding window is.
+
+From the cumulative distribution in Figure \ref{cdf} we can conclude that the
+first 8 policies have a stable performance. For the policy with a big temporal
+window, the computation is relatively stable 90\% of the time, but there
+are times when the
+monitor gets congested and needs more time. We suspect this is again due to
+inefficiency of the algorithm which causes a high number of operators in
+the dataflow graph.
 
 Overall, this experiment shows that simpler queries achieve better performance,
 reaching rates of 50 million events per timepoint. We also conclude that having more
 operators decreases the performance of the system. Additionally, temporal
 operators are highly inefficient at high rates.
 
-\subsection{Cummulative distribution of latency}
-TODO  
-
-
-\begin{figure}[h]
- \centering
- \includegraphics[width=250]{cdf_non_temporal}
- \caption{CDF}
- \label{cdf_non_temporal}
-\end{figure}
-\begin{figure}[h]
- \centering
- \includegraphics[width=250]{cdf_temporal}
- \caption{CDF}
- \label{cdf_temporal}
-\end{figure}
-
-\subsection{Additional operators performance}
+\subsection{Performance of Timely operators}
 In this section we want to test the additional operators we implemented and see
 how they perform as we use more workers.
 
-We test on a 40 million subset of the data and fix the input rate at 5 million
-events per timepoint. We test all out operators in queries which require oneor
-two primitive events and one use of the operator at hand. We test our join,
+We test on a 40 million event subset of the data and fix the input rate at 5 million
+events per timepoint. We test all our operators in small queries which
+concentrate solely on the operator execution. We test our join,
 union, antijoin, filter, projection and temporal operators. We record the
 latencies for each timepoint and plot them in Figure
 ~\ref{operators_experiment}.
@@ -180,21 +193,24 @@ latencies for each timepoint and plot them in Figure
 \begin{figure}[h]
  \centering
  \includegraphics[width=250]{experiment_operators}
- \caption{Additional operators experiment}
+ \caption{Additional operators scaling}
+ \small{Median latency of the new operators against the number of workers. \\
+        Ran at a rate of 5 million events per epoch over 100 million event
+        dataset.}
  \label{operators_experiment}
 \end{figure}
 
 The plot shows on average a 10 times improvement in the operators' performance. The filter
 and projection operators are the simplest ones. They compute everything on the
-fly and do not need synchrnonization between workers. They improve from 30 seconds
+fly and do not need synchronization between workers. They improve from 30 seconds
 on 1 worker to 3 seconds on 32 workers to evaluate 5 million tuples.
 The join operator requires the most work, because it has to perform complex 
 look ups and tuple joining. It takes  ~81 seconds to compute 5 million 
 events on 1 worker and about 8 seconds to compute the same work on 32 workers. 
 
-To sum up, the operators prove to be gaining from having more workers.
-\subsection{Parallelization experiment}
-This experiment wants to test the abilities of our monitor to parallelize
+To sum up, the operators prove to be gaining from running on more workers.
+\subsection{Varying the number of Timely workers}
+This experiment is meant to test the abilities of our monitor to parallelize
 computations.
 
 We test on a dataset of 40 million events and
@@ -218,10 +234,13 @@ Overall, the experiment shows that the monitor benefits from parallelisation.
  \centering
  \includegraphics[width=250]{experiment_workers}
  \caption{Latency vs number of workers experiment}
+ \small{Median latency of policy evaluation against the number of
+        workers. \\
+        Ran at $10^6$ events per epoch over 40 million events dataset.}
  \label{experiment_workers}
 \end{figure}
 
-\subsection{Window size}
+\subsection{Varying the window size}
 With this experiment, we want to test how the performance of the monitor
 decreases as we increase the size of the window on temporal operators.
 
@@ -230,13 +249,16 @@ purpose we use Policy 9 and adjust the interval to $[0,0]$, $[0,1]$, $[0,2]$,
 $[0,3]$, $[1,5]$, $[2,5]$.
 We run the experiment at with different event rates - $10^3$, $10^4$,$10^5$ and
 $10^6$. We use 32
-workers. Again, we record the latency per timepoint and plot it against the
-window size. Results are shown on Figure ~\ref{experiment_window_sizes}.
+workers on a 20 million event dataset. Again, we record the median latency per timepoint and plot it against the
+input rate. Results are shown on Figure ~\ref{experiment_window_sizes}.
 
 \begin{figure}[h]
  \centering
  \includegraphics[width=250]{experiment_window_sizes}
  \caption{Latency vs window size}
+  \small{Median latency against the input rate for different sliding
+        window sizes. \\
+        Ran on 32 workers over a 20 million event dataset.}
  \label{experiment_window_sizes}
 \end{figure}
 
@@ -244,5 +266,5 @@ As expected, the plot reveals that bigger window sizes need more time to be
 evaluated. As the window size grows, the number of operators in the dataflow
 graph grows linearly and we suspect this slows down the computation. 
 
-This experiment reveals the enefficiency in the way we handle temporal
+This experiment reveals the inefficiency in the way we handle temporal
 operators.

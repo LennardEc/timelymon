@@ -1,13 +1,13 @@
-\chapter{Future work and conclusion} \label{conclusion}
+\chapter{Future work and Conclusion} \label{conclusion}
 \section{Future work}
-\subsection{A new algorithm for MFODL temporal policy evaluation on Timely}
+\subsection{New algorithm for MFODL temporal policy evaluation on Timely}
 In our work we have discovered that the algorithm for evaluating temporal
 policies is not optimal for Timely's computational model. The algorithm we have
-used would be more suitable for a distributed system focusing on task prallelism
-rather than data parallel execution. A monitor based on a data processing
+used would be more suitable for a distributed system focusing on task parallelism
+rather than data parallelism. A monitor based on a task processing
 framework, which allocates each subformula to a different worker would be better suited
 for the algorithm we have used here, since all workers would be able to compute
-the differnt time shifts in parallel and thus, reduce the number of operators
+the different time shifts in parallel and thus, reduce the number of operators
 per worker drastically.
 \subsection{Visualisation tool for the dataflow graph}
 In the process of building the monitor, we found it extremely inconvenient to
@@ -16,21 +16,47 @@ we create the dataflow graph according to a policy, it is very difficult to
 track what operators are being used and how many streams are being created. A
 very useful solution would be to visualise the dataflow, showing all operators
 and the connections between them.
-\subsection{Further worker investigation}
-As we have seen in the evaluation of the monitor, there are unknown reasons for
-the bad performance of our additional operators when we increase the number of
-workers. Some further investigation in this direction is needed to uncover the
-reasons for this. It could be that the data set we have is very skewed and cant
-show the power of the monitor.
-\subsection{Aggregations}
-Our monitor does not support any aggregation functions or inequality functions.
-It only supports equality. Techniques for aggregations are discussed in
-\cite{greta}. An attempt in this direction would be interesting.
+\subsection{Aggregations} 
+Our monitor does not support any aggregation functions, but this is often a
+useful feature in query languages. Timely dataflow allows for easy creation of
+new stateful operators, which can be used for implementing aggregation operators.
 
 \subsection{Query optimisations}
 Currently, the evaluation plan is somewhat dictated by the policy. Even though
 we have included some simple optimisations, we believe there is room for
-improvement. Since we emply the tree-based approach, it would be possible to
+improvement. Since we employ the tree-based approach, it would be possible to
 build evaluation plans more flexibly and adjust them according to the data.
-Adaptive evaluation plans were discussed in \cite{adaptive_plans}. An attempt in
+Adaptive evaluation plans were discussed in \cite{adaptive}. An attempt in
 this direction would be interesting.
+
+\section{Conclusion}
+
+In this thesis we have addressed an increasingly more important problem in a
+database setting - the need for scalable real-time verification systems to
+monitor the behaviour of the datacenter and signal any unexpected activity.
+
+We have introduced a security policy monitor, which receives an input stream
+of logs from a datacenter and verifies that a given set of policies are not
+violated. We used the Metric First-Order Dynamic Logic to express policies
+, because it offers great expressivity and provides some features, which are not
+supported by other languages. To process the input log stream, we used a highly
+efficient data processing framework - Timely dataflow. We showed how we
+automated the process of building a dataflow for a specific policy and how
+multiple policies can be used to build a shared dataflow, which does not
+duplicate computations.
+
+In our experimental evaluation we have demonstrated the parallelization potential
+of our monitor. When given 32 workers, the monitor's performance improves by a
+magnitude of 10 for most policies. However, we have uncovered that the
+algorithm we use for temporal policy evaluation is
+not optimal. It is designed for a system with task-parallel characteristics.
+Timely dataflow focuses mainly on data-parallelism and thus, it is not suitable
+for the algorithm we have. Despite our efforts, more work is needed to design a
+new way to handle temporal formula evaluation on Timely dataflow efficiently.
+
+Overall, we have combined efforts from two research fields - Complex Event
+Processing and security policy monitoring. We have learned the lessons from
+them and developed a new solution, contributing a
+novel parallelizable CEP system for real-time verification of
+security policies in big data environments.
+

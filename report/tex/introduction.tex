@@ -13,12 +13,11 @@ relying on access control, which statically
 prevent access of users to specific data. However, these approaches are
 limited to control only based on a single point in time - the current one.
 Therefore, they cannot reason about dynamic dependencies between
-states of the system in different points in time. As an example, access control
-tools grant access to databases separately, but accessing them within a
-short period of time could leaks some information. Access
-control mechanisms cannot detect or prevent such behaviour.
+states of the system in different points in time. An example from the banking
+sector is that finantial reports must approved at least a week before they are
+published. Access control mechanisms cannot detect or prevent such behaviour.
 
-In the setting we consider, the datacenter machines are instrumented to log all
+In the setting we consider, datacenter machines are instrumented to log all
 activity and send the logs to our monitor in the form of event streams. Such a
 set up reduces the problem to a Complex Event Processing problem, which is
 another broadly researched field. 
@@ -62,12 +61,12 @@ processing computations.
 This master thesis brings forward new solutions to both the CEP research field
 and the security policy monitoring field. We build a monitoring system,
 which advances CEP concepts and also offers a solution to verify data center
-activity at real time.
+activity at real time. Our main contributions include:
 \begin{enumerate}
 \item Build a module that automatically builds Timely dataflows from given MFODL
 policies and executes these dataflows in a streaming and data-parallel fashion
 on Timely.
-\item Evaluate the system with real and synthetic datasets and demonstrate that
+\item Evaluate the system to demonstrate that
 it can comfortably keep up with much higher event rates than those reported in
 previous works.
 \end{enumerate}
@@ -76,9 +75,9 @@ previous works.
 \section{Outline}
 
 In the next chapters we first give background on some of the core concepts
-we use, the policy language and the Timely dataflow framework. Then, in Chapter
+we use, the policy language and the Timely dataflow framework. Then, in Chapter \ref{related_work} we discuss other related
+approaches and where our work fits among them. In Chapter
 \ref{implementation}, we explain in detail the methodology of building the
-monitor. In Chapter~\ref{evaluation} we discuss the experimental evaluation
- of the system and in Chapter \ref{related_work} we discuss other related
-approaches and where our work fits among them. Finally, we conclude with
-future work possibilities and final remarks in Chapter~\ref{conclusion}.
+monitor and in Chapter~\ref{evaluation} we discuss the experimental evaluation
+ of the system we built. We conclude with final remarks in
+ Chapter~\ref{conclusion}.

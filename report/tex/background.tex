@@ -40,7 +40,7 @@
     A timestamp is some application-specific notion of time. In the case study
                     we considered, this was the "Unix time", i.e. seconds since
                     1.1.1970 UTC.
-    A timepoint is a logical separation of events. The timepoints of consequtive
+    A timepoint is a logical separation of events. The timepoints of consecutive
                     events are eventually increasing. 
     There are several rules outlined below which explain the relationship
     between timepoints and timestamps and the necessity for each:
@@ -79,7 +79,7 @@ The policy is expressed using the MFODL language. It is a temporal first-order
 
     \subsubsection{Stream} 
     A stream is a channel of data flowing from one place to another. In our
-    context, the data consists of events (tupes) being sent one by one. The
+    context, the data consists of events (tuples) being sent one by one. The
     channels can connect different machines or different threads on the same
     machine. In our monitor setting, we first have a stream of data between the
     datacenter and the monitor, comprising of all events that happen on the
@@ -102,8 +102,6 @@ The policy is expressed using the MFODL language. It is a temporal first-order
     in Timely are called \emph{operators} and they receive data through input
     streams (edges in the graph) and output data through an output stream.
 
-%    Timely allows for iterative operations by allowing the dataflow graph to be cyclic. Cycles in the craph have special vertices which annotate the beginning, end and feedback vertices, which are the skeleton of the cycle. These vertices are respectively called ingress (I), egress (E) and feedback (F) vertices. The subgraph which is enclosed inside these key points form the logical operation which is to be iteratively applied. To keep track of progress in these iterative operations, timely needs to keep some sort of a counter. This is appended to the incomming messages in timely to the timestamp mensioned above. Essentially, when a message enters such a cycle, a counter is appended to its timestamp. When the message proceeds to the next iteratioin of the subgraph, the counter is incremented. When the message completes the operation and exits the loop through the Egress vertex, the corresponding counter is removed from the timestamp.
-    
     \subsection{Execution model}
 
 \begin{figure}[H]

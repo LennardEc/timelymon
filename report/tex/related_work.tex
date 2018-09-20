@@ -1,16 +1,11 @@
 \chapter{Related work}\label{related_work}
 The field of Complex Event Processing has been very active in the last several
-decades. A lot of research has been done in different approaches for efficient
-CEP processing. It is divided into 4 main domains - order-based processing (FSM
-and NFA systems), tree-based processing,
-graph-based processing and event processing networks.
-Our approach falls in the category of tree-based processing, but the work done
-in other approaches is also relevant to what we have done. We discuss related
-works below.
-    % Mention this paper.
-    \subsubsection{On Complexity and Optimization of Expensive Queries in
-Complex Event Processing, Zhang H., 2014}
-    This paper analyses in detail the expressivity of different pattern matching languages and finds correlation between different features they support and their performance. The two main bottlenecks which they found were 1) the Kleene+ operator under skip-till-any-match (because of its exponential complexity) and 2) confidence computation in imprecise timestamps. They look into optimization techniques for these two cases.
+decades. There are two main aspects by which the works divide - the query
+language they use to express event queries and the way they tackle the problem
+of detecting event matches in the event stream. We look into the main works done
+in these two directions and finally comment on works targeting parallel
+event pattern matching.
+
 
 \subsection{Query languages}
 
@@ -29,7 +24,8 @@ in the past, disregarding any events after that. Thus, it can be used to
 simulate any event selection strategy explicitly without changing the
 verification monitor implementation.
 
-In NFA-based models it is hard to support concurrent events (i.e. happening at
+In NFA-based (non-deterministic finite state automata) models it is hard to
+support concurrent events (i.e. happening at
 the same timepoint), which are expressed
 by conjunction, disjunction and other logic operators. This is because the NFA
 model specifically orders events at its state machine as happening in
@@ -51,17 +47,17 @@ implemented and added to the monitor.
              Aggregation & Negation & Logic &
              Wildcard\\ 
              & windows &
-             & star & &
+             star & & &
              operators\footnote{conjunction,
-             disjunction, existantial quntifier, universal quantifier} 
+             disjunction, existential quantifier, universal quantifier} 
              &
              \\
        \hline
              Cayuga\cite{cayuga} && $\top$ & $\top$ & & & \\
        \hline
-             SASE\cite{sase} & $\top$ & & & $\top$ & & \\
+             SASE\cite{sase1} & $\top$ & & & $\top$ & & \\
        \hline
-             SASE+\cite{saseplus} & $\top$ & $\top$ & $\top$ & $\top$ & & \\
+             SASE+\cite{sase2} & $\top$ & $\top$ & $\top$ & $\top$ & & \\
        \hline
              ZStream\cite{zstream} & $\top$ & $\top$ & $\top$ & $\top$ & $\top$ & \\
        \hline
@@ -69,7 +65,7 @@ implemented and added to the monitor.
        \hline
              CET\cite{cet} & $\top$ & & & & \\
        \hline
-             MFODL & $\top$ & $\top$ & & $\top$ & $\top$ & $\top$ \\
+             MFODL\cite{mfodl} & $\top$ & $\top$ & & $\top$ & $\top$ & $\top$ \\
 
     \end{tabularx}
     \caption{Query languages comparison}
@@ -77,15 +73,21 @@ implemented and added to the monitor.
 \end{table}
 
 \subsection{CEP approaches}
-Complex event processing is a widely researched topic. The works in the field
-fall into 4 main categories depending on the way they detect query matches:
+A lot of research has been done in different approaches for efficient
+CEP processing. It is divided into 4 main general directions based on
+the way they process events - automata-based processing (FSM
+and NFA systems), tree-based processing,
+graph-based processing and event processing networks.
+Our solution falls in the category of tree-based processing. We discuss work done
+in all approaches and compare features and characteristics of each.
 
 \begin{enumerate}
     \item Automata-based approaches \\
-            This is the most widely used technique. It uses a nondeterministic
+            This is the most widely used technique. It uses a non-deterministic
                 finite state machine that is built according to the given query.
                 Systems built using this approach include 
-                SASE+\cite{sase2}, Cayuga\cite{cayuga},... .
+                SASE\cite{sase1}, SASE+\cite{sase2}, Cayuga\cite{cayuga}, and
+                also used in \cite{joinquery, rip}.
                 These suffer when it comes to logical operator evaluation. Since
                 the NFA describes a well defined sequence of events, it is hard
                 to argue about concurrent events (i.e. happening at the same
@@ -100,8 +102,8 @@ fall into 4 main categories depending on the way they detect query matches:
                 ZStream\cite{zstream}. It also uses join and union operators to
                 evaluate subparts of the query. Additionally, it investigates
                 ways to adapt the evaluation plan according to the input data.
-                However, it does not employ any parallelisation strategies
-                and thus, its performance is limitted to smaller datasets.
+                However, it does not employ any parallelism strategies
+                and thus, its performance is limited to smaller datasets.
 
                 Another work in this category is by Kolchinski et
                 al.\cite{lazyevaluation}. It compares a chain-NFA and a
@@ -111,123 +113,62 @@ fall into 4 main categories depending on the way they detect query matches:
                 dataset. 
     \item Graph-based approach \\
             The GRETA\cite{greta} system uses a graph to store the potential
-                matches from the input stream. They use an NFA to represent the
+                matches from an input stream. They use an NFA to represent the
                 query and a graph, which stores all matches of this NFA. The
                 graph is an expanded view of the NFA, keeping potential matches
                 in its nodes and transitions in the edges. Each new event
                 expands the graph at each vertex that has a transition for this
-                type of event.
+                type of event. They focus on detecting event trends and
+                performing efficient on-the-fly aggregations.
 
-                Another work using graphs is \cite{CED}. Their event
-                detection model is based on \emph{event detection graphs}. These
-                are similar to the dataflow graph we build in our monitor. They consider
-                multiple expressions (queries) and represent them as trees,
-                which are merged into a graph to share common events. Their work
-                focuses on minimising transmission costs in a distributed
-                setting by using pull-based plans, which only pull events from
-                the sources, when evaluation is necessary.
+                Another work we want to mention is by Poppe et al. 
+                \cite{cet}. Like GRETA,
+                it focuses on detecting event trends and does so by
+                reusing partial event trends that it stores in an event trend
+                graph to save computations. It does not
+                support aggregations, unlike GRETA. They try to come up with a
+                trade-off between memory usage and CPU performance and devise
+                a hybrid solution.
+
+                Our work shares some concepts with the graph based approach in
+                the way that it builds the dataflow graph. Works in this
+                direction mainly target event trends, contrary to our
+                monitor.
             
     \item Event processing network \\
             Wang et al.\cite{networks} propose a solution to distribute
                 the evaluation of complex event queries on multiple
                 processing elements, called Event Processing Agents(EPAs), which
                 are connected using Event Channels(ECs). This work uses a
-                probabilistic nondeterministic finite automaton to process
-                complex events over streams of uncertain data. 
-%\subsection{Parallelization}
-  
-  %ZStream, GRETA, Efficient pattern matching, Complexity and Optimization of Expensive Queries in CEP
-% What is the goal of the paper?
-% How do they achieve it?
-% What new idea do they propose?
+                probabilistic non-deterministic finite automaton to process
+                complex events over streams of uncertain data.
 
-%   \subsubsection{Plan-based Complex Event Detection across Distributed Sources}
-%   This paper\cite{CED} introduces a nondeterministic finite state machine approach to detect
-%   sequences of events in a
-%   \emph{distributed} setting. It only considers simple
-%   policy operators like \verb|and| and \verb|seq|. The monitoring
-%   application creates many evaluation plans and combines them into hierarchical
-%   plans for comlex event sequence processing. It aims to minimise transmission
-%   costs between the sources and the monitor by incrementally pulling events
-%   from the sources as the FSM states are activated.
-%   
-%   It proposes a dynamic programming approach, which runs in
-%   exponential time and two heuristic approaches, which improve the complexity
-%   to polynomial time. 
-%   Due to the exponential complexity, it is only applicable to small event
-%   patterns.
-%
-%   This work considers a setting similar to ours - distributed sources, but it
-%   puts its effort elsewhere. It aims to reduce the data being sent to their
-%   query evaluation system by adjusting
-%   the query evaluation plan. In our setting, the monitor receives all data
-%   from the sources in a single stream and filters the
-%   irrelevant events at the monitor end. We build on top of a hypothetical
-%   solution for a distributed setting. Our monitor would benefit from having an
-%   underlying network solution where irrelevant events are filtered at the
-%   source end.
-%
-%    \subsubsection{High performance CEP over Streams} 
-%    This paper\cite{sase1} introduces the SASE system based on the SASE query language and
-%    event model. It uses a simple language (SASE) and an evaluation model
-%    different from the traditional approaches. It employs a fixed dataflow which
-%    has several stages of evaluating the input event stream. The pipelined
-%    dataflow firstly selects all relevant events from the input event stream,
-%    then consecutively evaluates the filter, window and negation constraints and
-%    a pipelined fashion.
-%    Finally, the primitive events are transformed into a composite event and all
-%    matching tuples are output.
-%
-%    Their approach also uses a dataflow, like out monitor, but the methodology
-%    is very different. The evaluation process is the same regardless of the
-%    query. Our approach constructs a dataflow specifically for a query.
-%    Moreover, the SASE language only offers one level of composition of
-%    primitive events, whereas MFODL offers a lot more expressivity as we will
-%    show in the next subsection. The SASE system considers some optimisations
-%
-%    regarding big window sizes and large intermediate results sizes. These
-%    problems also occur in our monitor. The optimisations they propose for big
-%    window sizes are very specific to their approach and cannot be applied to
-%    the MFODL monitor. The solution they offer for large intermediate results is
-%    to push predicates as close to the input event stream as possible. This is
-%    an approach that can also be adopted in our monitor and can improve
-%    performance in queries that specify filtering conditions.
-%
-%    \subsubsection{Efficient Pattern Matching over Event Streams}
-%    This work uses the successor language of SASE - SASE+\cite{saseplus}, which
-%    adds a lot more expressivity. It includes the Kleene star operator, which
-%    brings the problem they are solving closer to regular expression evaluation
-%    and thus, closer to MFODL and our monitor. The prototype system they build
-%    uses a nondeterministic finite state machine with a match buffer. The NFA is
-%    built according to the pattern in the query and different event
-%    selection strategies are handled by adding additional \emph{ignore} edges to
-%    each state. There are several optimisations to the NFA with match buffer.
-%    Firstly, they try to share computations between runs where different
-%    partial matches fall to the same NFA state. This is something that our
-%    monitor does by default because we build our dataflow to only compute each
-%    subformula once and let the result be used by other operators in the
-%    dataflow graph.
-%    
-%    \subsubsection{ZStream}
-%    ZStream is the first to use tree-based query plans to represent query patterns. Leafs in the tree are primitive events and internal nodes are composite events. They use a batch-iterator model, where primitive events are batched in the leaf nodes before being processed further to the internal nodes. The advantage of such an approach is that the evaluation order is flexible. The process can look for events in the query pattern that appear less often in the event stream and then search back in time for query matches. This reduces the number of potential matches and thus optimizes in processing and storage. 
-%
-%    \subsubsection{Complete Event Trend Detection in High-Rate Event Streams}
-%    This paper focuses on matching stream sequences to a predefined query in a way that provides a good tradeoff between memory and CPU performance. They explore the two extremes - very memory efficient but slow algorithms; and very fast but memory demanding algorithms. In the end they propose a hybrid approach that exploits the best of the two approaches and finds a good balance between these two criteria.  
-%    
-%    To optimise in-memory usage they store all partial matches in a graph and
-%    extend nodes with new events, if they match the query pattern.
-%    To optimise in CPU usage, they store intermediate results in the graph.
-%    However, this uses a huge amount of space when the query is checked
-%    against a big window over a high-rate event stream.
-%    They combine the two approaches in a divide-and-conquer fashion, by
-%    building smaller graphlets caching the matches per graphlet, and then
-%    building the big graph from the small graphlets, using the memory
-%    efficient approach.
-%
-%
-%    \subsubsection{GRETA}
-%    GRETA focus on event trend detection and aggregation. They point out that other systems tend to do this in two stages - first gather all events in the trend and then apply aggregation. This is usually an inefficient approach and so GRETA performs the aggregation on the fly. \\
-%    Their system consists of two components - a Finite State Automata, which is constructed from the input query and represents the template that will be matched with events from the stream; and a graph, which is updated incrementally as events come in. The GRETA graph is essentially an expanded view of the query FSA. The vertices of the graph are all the matched states in the FSA and the edges are the transitions. When a new event arrives, each state (vertex) in the graph which can be expanded with this event, is expanded and a new vertex is created with updated information, taking into account the new event. The aggregated value is thus updated on the fly, which is really efficient, because when the pattern is complete, the aggregated value is immediately available.
+\end{enumerate}
+\subsection{Parallelization}
+Parallelization is not heavily discussed in CEP systems today. The work by 
+M. Akdere\cite{CED} considers a distributed setting with many source machines
+and aims at minimising the transmission costs. It does so by using a pull-based
+plans that only requests frequently occurring events when other not so frequent
+events occur. They propose a dynamic programming algorithm, which runs in 
+exponential time and thus, is applicable only to small event patterns.
+
+The work done by C. Balkesen et al. in \cite{rip} proposes a new way to
+parallelise computation by chunking the data into several batches and sending
+each batch to a different processing unit. Each processing unit performs the
+same computation. This approach is resistant to data
+skew and independent of the policy being input to the system.
+
+Our work is different from any of the approaches seen so far, because it uses a
+dataflow to achieve data parallelism. We do not look into the networking side of
+the problem and assume the network transmission times to not be a bottleneck.
+Hence, our monitor receives all data from the datacenter machines.
+
+\subsection{Security monitoring}
+Another work that focuses on monitoring security policies is the
+MonPoly\cite{monpoly}
+monitoring tool. Their approach uses the MFOTL \cite{mfotl} query language,
+which does not support wildcard queries. Their monitor performs offline
+monitoring of events, as opposed to online that we aim to achieve.
 
 \begin{table}[h!]
   \centering
@@ -238,19 +179,19 @@ fall into 4 main categories depending on the way they detect query matches:
              \textbf{Work} & \textbf{Model} & \textbf{Lang}
              &\textbf{Parallelization} & \textbf{Comments} \\
        \hline
-             SASE & NFA + stacks & SASE & $\bot$ \\
+             SASE\cite{sase1} & NFA + stacks & SASE & $\bot$ \\
        \hline
              J. Agrawal\cite{sase2} & NFAb & SASE+ & $\bot$ \\
        \hline
-             ZStream & Tree & ZStream & $\bot$ \\
+             ZStream\cite{zstream} & Tree & ZStream & $\bot$ \\
        \hline
-             GRETA & FSA + Graph & GRETA & $\bot$ & Aggregation \\
+             GRETA\cite{greta} & FSA + Graph & GRETA & $\bot$ & Aggregation \\
        \hline
                 I. Kolchinskiy\cite{adaptive} & Tree + NFA & SASE & $\bot$
                 &Adaptive evaluation plans \\
        \hline
              Schultz-Møller et al.\cite{queryrewriting} & Automata & GRETA &
-             $\top$ & Aggregation \\
+             $\top$ &  \\
        \hline
                 MFODL monitor & Tree & MFODL & $\top$ & Performance at high
                 rates\\
@@ -301,20 +242,3 @@ fall into 4 main categories depending on the way they detect query matches:
 %    improve the 
 
 
-\pagebreak
-
-
-% \begin{table}[h!]
-%   \begin{center}
-%     \label{tab:table1}
-%     \begin{tabular}{l|c|c|c|c|c|c} 
-%             \textbf{Language} & \textbf{Aggregation} & \textbf{Arb time intervals} & \textbf{Ease of use} & \textbf{Conditionals} & ESS support \\
-%       \hline
-%             SASE  & no  & no & Easy & no & 1 \\
-%             SASE+ & yes & no & Easy & no & 1 - 4\\ % Also because of it's closeness to SQL
-%             MFOTL & no  & no & Hard & no & 1? \\
-%             MFODL & no  & yes & Hard & yes & 1 - 4 \\
-%     \end{tabular}
-%     \caption{Query languages comparison 1 - strict contiguity, 2 - partition contiguity, 3 - skip-till-next-match, 4 - skip-till-any-match}
-%   \end{center}
-% \end{table}
