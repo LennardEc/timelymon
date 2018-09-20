@@ -2,6 +2,7 @@
 extern crate text_io;
 extern crate mfodl_monitor;
 extern crate timely;
+extern crate rustyline;
 
 use std::io;
 use std::fs::File;
@@ -9,6 +10,9 @@ use std::io::Write;
 use std::io::BufRead;
 use std::io::BufReader;
 use std::collections::HashMap;
+
+use rustyline::error::ReadlineError;
+use rustyline::Editor;
 
 use mfodl_monitor::TS;
 use mfodl_monitor::Expr;
@@ -25,15 +29,17 @@ use mfodl_monitor::generate_evaluation_plan;
 ///  - The parsed syntax tree, if the formula is correct,
 ///  - ErrorFormula, otherwise.
 fn main() {
+    let mut rl = Editor::<()>::new();
+    if rl.load_history("cli_history.txt").is_err() {
+        println!("No previous history.");
+    }
+    print!("{}[2J", 27 as char);
     println!("Please enter your query:");
     loop {
-        print!("> ");
-
-        // Need to flush because otherwise the commands get buffered and the '>'
-        // is not printed until after the user has typed in his input.
-        match io::stdout().flush() {
-            std::result::Result::Ok(_) => {
-                let mut l: String = read!("{}\n");
+        let readline = rl.readline("> ");
+        match readline {
+            Ok(l) => {
+                rl.add_history_entry(l.as_ref());
                 
                 let mut args: Vec<&str> = l.splitn(2, ' ').collect();
                 let command: &str = args.get(0).unwrap();
@@ -45,7 +51,7 @@ fn main() {
                 }
                
                 if command == "q" {
-                    return;
+                    break;
                 }
                 
                 let f = parse_formula(&args.get(1).unwrap_or(&&command.clone()[..]));
@@ -75,15 +81,26 @@ fn main() {
                     
                     },
                     "monitor" => {
-                        monitor_start(f.to_string(), "./data/one_hour".to_owned());
+                        monitor_start(f.to_string(), "./data/dummy_data".to_owned());
                     }
                     _ => ()
                 }
             },
-            std::result::Result::Err(_) => {println!("Something went wrong. Retrying...");}
-    
+            Err(ReadlineError::Interrupted) => {
+                println!("CTRL-C");
+                break
+            },
+            Err(ReadlineError::Eof) => {
+                println!("CTRL-D");
+                break
+            },
+            Err(err) => {
+                println!("Error: {:?}", err);
+                break
+            }
         }
     }
+    rl.save_history("cli_history.txt").unwrap();
 }
 
 fn is_command(s: &str) -> bool {
