@@ -12,6 +12,7 @@ timely = "0.6.0"
 abomonation = "0.5.0"
 timely_communication = "0.6.0"
 abomonation_derive = "*"
+rustyline = "2.0.0"
 
 [lib]
 name = "mfodl_monitor"
