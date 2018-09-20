@@ -14,19 +14,18 @@ use timely::dataflow::operators::Probe;
 use timely::dataflow::operators::Inspect;
 
 pub fn monitor_start(policy: String, filepath: String) {
-    timely::execute(Configuration::Process(NUM_WORKERS), move |worker| {
+    let syntax_tree = parse_formula(&policy);
+    eprintln!("Recognised formula: {}...", syntax_tree.to_string());
+    let dependency_graph = build_dependency_graph(&syntax_tree);
+    
+    timely::execute_from_args(::std::env::args(), move |worker| {
         let (mut input, mut time_input, probe)
                     = worker.dataflow::<usize,_,_>(|scope| {
             
             let (input, data_stream) = scope.new_input::<String>();
             let (time_input, time_stream) = scope.new_input::<usize>();
             
-            let syntax_tree = parse_formula(&policy);
-            
-            eprintln!("Recognised formula: {}...", syntax_tree.to_string());
-            
-            let dependency_graph = build_dependency_graph(&syntax_tree);
-            let (attrs, output) = create_dataflow(dependency_graph,
+            let (attrs, output) = create_dataflow(dependency_graph.clone(),
                                                   data_stream,
                                                   time_stream);
             
@@ -39,7 +38,6 @@ pub fn monitor_start(policy: String, filepath: String) {
         });
        
         if let Ok(fi) = File::open(&filepath) {
-            println!("Opened file");
             let mut file = BufReader::new(&fi);
             let mut prev_tp: i32 = -1;
             for line in file.lines() {

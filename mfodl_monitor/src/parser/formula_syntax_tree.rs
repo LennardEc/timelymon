@@ -96,11 +96,14 @@ impl fmt::Display for Formula {
             Temporal(f, time_interval) => {
                 str.push('<');
                 str.push_str(&(*f).to_string());
-                str.push_str(&"|[");
-                str.push_str(&time_interval.start.to_string());
-                str.push(',');
-                str.push_str(&time_interval.end.to_string());
-                str.push(']');
+                str.push_str(&"|");
+                if time_interval.end != TS::infinity() {
+                    str.push_str(&"[");
+                    str.push_str(&time_interval.start.to_string());
+                    str.push(',');
+                    str.push_str(&time_interval.end.to_string());
+                    str.push(']');
+                }
             },
             True => {
                 str.push_str("true");

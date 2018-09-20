@@ -100,7 +100,7 @@ named!(conj<&str, Formula>,
         lhs: disj >>
         rhs: opt!(complete!(ws!(do_parse!(
                  tag!("&&") >>
-                 e: alt!(conj | equals | not_equals) >>
+                 e: alt!(conj) >>
                  (e)
             )))) >>
         (
@@ -255,7 +255,7 @@ named!(formula_l1<&str, Formula>,
 ///              exists | forall | fact
 named!(formula_l2<&str, Formula>,
     ws!(alt_complete!(
-        true_f | false_f | temporal | once | always | prev | bracketted_formula | exists | forall | fact
+        true_f | false_f | temporal | once | always | prev | bracketted_formula | exists | forall | fact |equals | not_equals
     ))   
 );
 
