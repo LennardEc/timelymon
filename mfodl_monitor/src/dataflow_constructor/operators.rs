@@ -37,6 +37,18 @@ pub trait Operators<G: Scope<Timestamp=Product<RootTimestamp, usize>>> {
              rhs_stream: &Stream<G, Record>, 
              lhs_attrs: &Vec<String>, 
              rhs_attrs: &Vec<String>) -> (Vec<String>, Stream<G, Record>);
+    
+    fn since(&self,
+             visitor: &mut usize,
+             rhs_stream: &Stream<G, Record>,
+             lhs_attrs: &Vec<String>,
+             rhs_attrs: &Vec<String>) -> (Vec<String>, Stream<G, Record>);
+    
+    fn until(&self,
+             visitor: &mut usize,
+             rhs_stream: &Stream<G, Record>,
+             lhs_attrs: &Vec<String>,
+             rhs_attrs: &Vec<String>) -> (Vec<String>, Stream<G, Record>);
 
     fn anti_join(&self, 
             visitor: &mut usize,
@@ -164,6 +176,14 @@ impl<G: Scope<Timestamp=Product<RootTimestamp, usize>>> Operators<G> for Stream<
         (new_attr_order.clone(), output_stream)
     }
 
+    fn since(&self, visitor: &mut usize, rhs_stream: &Stream<G, Record>, lhs_attrs: &Vec<String>, rhs_attrs: &Vec<String>) -> (Vec<String>, Stream<G, Record>) {
+        todo!()
+    }
+
+    fn until(&self, visitor: &mut usize, rhs_stream: &Stream<G, Record>, lhs_attrs: &Vec<String>, rhs_attrs: &Vec<String>) -> (Vec<String>, Stream<G, Record>) {
+        todo!()
+    }
+
 
     fn anti_join(&self, 
             visitor: &mut usize,
@@ -258,144 +278,6 @@ impl<G: Scope<Timestamp=Product<RootTimestamp, usize>>> Operators<G> for Stream<
 
         (attrs, output)
     }
-}
-
-pub fn temporal_join<G>(streams: Vec<(TS, Stream<G, Record>)>,
-                  visitor: &mut usize,
-                        time_stream: Stream<G, usize>) -> Stream<G, Record> 
-    where
-        G: Scope<Timestamp=Product<RootTimestamp, usize>> {
-        
-        *visitor = visitor.clone()+1;
-    let mut pacts = Vec::new();
-    for _ in 0..streams.len() {
-        pacts.push(Exchange::new(|x| calculate_hash(&x)));
-    }
-    
-    let time_pact = Pipeline;
-
-    nary(streams, time_stream, pacts, time_pact, move |_cap| {
-        // (tp -> (ts_diff->[data]))
-        let mut stash: HashMap<usize, HashMap<TS, Vec<Record>>> = HashMap::new();
-        let mut tp_to_ts: HashMap<usize, usize> = HashMap::new();
-        
-        move |inputs, time_input, output, notificator| {
-            // From the time stream we get a timestamp for each epoch and save it
-            // in tp_to_ts. If there is already data in the stash for this epoch,
-            // we output it immediately.
-            time_input.for_each(|time, ts| {
-                let current_tp = time.time().inner.clone();
-                tp_to_ts.insert(current_tp, ts[0]);
-
-                let tp_data = clear_stash_for_tp(current_tp, &mut stash);
-                let ts_diff = compute_ts_diff(current_tp, &tp_to_ts);
-                let ts_diff_data = get_data_for_ts_diff(ts_diff, tp_data); 
-                output.session(&time).give_iterator(ts_diff_data.into_iter());
-
-                notificator.notify_at(time.delayed(&time.time()));
-            });
-
-            // For each input we receive the data and process it immediately if we
-            // know the timestamp for that epoch, or save it for later processing.
-            for (ts_diff, input) in inputs {
-                input.for_each(|time, data| {
-                    let tp = time.time().inner;
-                    
-                    // As a special case, the first timepoint has a different
-                    // timestamp difference, flagged by FLAG(1).
-                    if *ts_diff == TS::flag(1) && tp == 0 {
-                        output.session(&time).give_content(data);
-                    }
-                    if *ts_diff == TS::flag(1) || tp == 0 {return;}
-                    
-                    let current_ts = tp_to_ts.get(&tp);
-                    // If we have not received the timestamp for this epoch yet,
-                    // we save the data in the stash for later processing.
-                    if current_ts == None {
-                        insert_data_in_stash(data, tp, *ts_diff, &mut stash);
-                        return;
-                    }
-
-                    let diff = compute_ts_diff(tp, &tp_to_ts);
-                    if (*ts_diff != diff && *ts_diff != TS::infinity()) {
-                        return;
-                    }
-
-                    // Output the relevant data only.
-                    output.session(&time).give_content(data);
-                });
-            }
-
-            // Clear the tp_to_ts entry for the closed epoch. The stash should be
-            // empty by this point, so we do not have to clear it here.
-            while let Some(cap) = notificator.next() {
-                let current_tp = cap.0.time().inner.clone();
-                if current_tp > 1 {
-                    let two_steps_back = current_tp - 2;
-                    tp_to_ts.remove(&two_steps_back);
-                }
-            };
-        }
-    })
-}
-
-fn nary<B, L, P, G, P2>(others: Vec<(TS, Stream<G, Record>)>,
-                    time_stream: Stream<G, usize>,
-                    mut pacts: Vec<P>,
-                    time_pact: P2,
-                    constructor: B) -> Stream<G, Record>
-    where
-        G: Scope<Timestamp=Product<RootTimestamp, usize>>,  
-        B: FnOnce(Capability<Product<RootTimestamp, usize>>) -> L,
-        L: FnMut(&mut Vec<(TS, FrontieredInputHandle<G::Timestamp, Record, P::Puller>)>,
-                 &mut FrontieredInputHandle<G::Timestamp, usize, P2::Puller>,
-                 &mut OutputHandle<G::Timestamp, Record, Tee<G::Timestamp, Record>>,
-                 &mut Notificator<G::Timestamp>) + 'static,
-        P: ParallelizationContract<Product<RootTimestamp, usize>, Record>,
-        P2: ParallelizationContract<Product<RootTimestamp, usize>, usize> {
-
-    let scope = others[0].1.scope();
-    let mut builder = OperatorBuilder::new("Nary".to_owned(), scope.clone());
-
-    let mut ts_diff_input_pair = Vec::new();
-    others.into_iter().for_each(|(ts, stream)| {
-            let input = builder.new_input(&stream, pacts.pop().unwrap());
-            ts_diff_input_pair.push((ts.clone(), input));
-        });
-
-    let mut time_input = builder.new_input(&time_stream, time_pact);
-    let (mut output_wrapper, output_stream) = builder.new_output();
-
-    let mut notificator = FrontierNotificator::new();
-    builder.set_notify(true);
-    
-    builder.build(move |capability| {
-        let mut logic = constructor(capability);
-        
-        let logging = scope.logging();
-        move |frontiers| {
-            let mut fs = vec![];
-            let mut ts_diff_front_inputs = vec![];
-            
-            let first_frontier = frontiers.get(0).unwrap();
-            let mut front_time_input = FrontieredInputHandle::new(&mut time_input, first_frontier);
-            fs.push(first_frontier);
-          
-            frontiers[1..].iter().zip(ts_diff_input_pair.iter_mut()).for_each(|(f, (ts_diff, input))| {
-                fs.push(f);
-                ts_diff_front_inputs.push((ts_diff.clone(), FrontieredInputHandle::new(input, f)));
-            });
-           
-            let mut notificator = Notificator::new(&fs[..], &mut notificator, &logging);
-            
-            let mut output_handle = output_wrapper.activate();
-            logic(&mut ts_diff_front_inputs,
-                  &mut front_time_input,
-                  &mut output_handle, &mut notificator);
-        }
-    });
-
-    output_stream
 }
 
 fn compute_ts_diff(current_tp: usize, tp_to_ts: &HashMap<usize, usize>) -> TS {
@@ -773,11 +655,14 @@ mod test {
     }
 
     fn sort_operator_result(res: &mut Vec<(usize, Vec<Record>)>) {
-        
         res.sort();
-        res.iter().for_each(|(ref mut tp, ref mut tuples)|{
+        for (ts, tuples) in res.iter_mut() {
             tuples.sort();
-        });
+        };
+
+        //res.iter().for_each(|(ref mut tp, ref mut tuples)|{
+        //    tuples.sort();
+        //});
     }
 
     fn print_operator_result(res: &Vec<(usize, Vec<Record>)>) {
@@ -950,281 +835,4 @@ mod test {
         assert_eq!(vec!["a".to_string(), "b".to_string()], new_attrs);
         assert_eq!(expected_indices, indices);
     }
-
-    
-    fn test_nary(datas: HashMap<TS, Vec<Vec<Vec<i32>>>>,
-                 times: Vec<(usize, usize)>,
-                 expected: Vec<(usize, Vec<Vec<i32>>)>) {
-        let (send, recv) = ::std::sync::mpsc::channel();
-        let send = std::sync::Arc::new(std::sync::Mutex::new(send));
-        
-        timely::execute(timely::Configuration::Process(NUM_WORKERS), move |worker| {
-            let send = send.lock().unwrap().clone();
-
-            let (mut inputs, mut time_input, probe) = 
-                worker.dataflow::<usize,_,_>(|scope| {
-
-                    let mut inputs = Vec::new();
-                    let mut streams = Vec::new();
-                    let mut pacts = Vec::new();
-
-                    for (ts, stream_data) in datas.clone() {
-                        let (input, stream) = scope.new_input::<Record>();
-                        inputs.push((ts, input));
-                        streams.push((ts, stream));
-                        pacts.push(Pipeline);
-                    }
-
-                    let (time_input, time_stream) = scope.new_input::<usize>();
-
-                    let stream = nary(streams, time_stream, pacts, Pipeline, |_cap| {
-                        let mut stash = HashMap::new();
-
-                        move |inputs, time_input, output, notificator| {
-                            time_input.for_each(|time, ts| {
-                                notificator.notify_at(time.delayed(&time.time()));
-                            });
-
-                            inputs.into_iter().for_each(|(ts, input)| {
-                                input.for_each(|time, data| {
-                                    let entry = stash.entry(time.time().inner
-                                                            .clone())
-                                        .or_insert_with(Vec::new);
-                                    data.drain(..).for_each(|d| {
-                                        entry.push(d);
-                                    });
-                                });
-                            });
-
-                            while let Some(cap) = notificator.next() {
-                                let tp = &cap.0.time().inner;
-                                let tp_data = stash.get(&tp).unwrap_or(&Vec::new()).clone();
-                                output.session(&cap.0).give_iterator(tp_data.into_iter());
-                            }
-                        }
-                    });
-                    
-                    stream.capture_into(send);
-
-                    (inputs, time_input, stream.probe())
-                });
-
-            let first_epoch = times[0].0;
-            inputs.iter().for_each(|(_, ref mut input)| {input.advance_to(first_epoch)});
-            time_input.advance_to(first_epoch);
-           
-            // Send data and step the workers
-            for round in 0..times.len()-1 {
-                let next_epoch = times[round+1].0;
-
-                time_input.send(times[round].1);
-                
-                inputs.iter().for_each(|(ref mut ts, ref mut input)| {
-                    if worker.index() == 0 {
-                        let input_data = datas.get(&ts)
-                            .unwrap_or(&Vec::new()).clone();
-                        let input_data_tp = input_data.get(round)
-                            .unwrap_or(&Vec::new()).clone();
- 
-                        for d in input_data_tp {
-                            let event = d.iter().cloned()
-                                         .map(|arg| Arg::Int(arg))
-                                         .collect();
-                            input.send(event);
-                        }
-                    }
-
-
-                    input.advance_to(next_epoch);
-                });
-                time_input.advance_to(next_epoch);
-
-                worker.step_while(|| probe.less_than(inputs[0].1.time()));
-            }
-        }).unwrap();
-
-        let mut actual_res: Vec<_> = recv.extract().iter().cloned()
-            .map(|(time, tuples)| (time.inner, tuples))
-            .collect();
-
-        let mut expected_res: Vec<_> = expected.into_iter()
-            .map(|(time, tuples)| {
-                (time, tuples.into_iter().map(|tuple| {
-                    tuple.into_iter().map(|arg| Arg::Int(arg)).collect()
-                }).collect())
-            })
-            .collect();
-
-        sort_operator_result(&mut actual_res);
-        sort_operator_result(&mut expected_res);
-
-        // Printing results:
-        println!("\nExpected:");
-        print_operator_result(&expected_res);
-        println!("\nActual:");
-        print_operator_result(&actual_res);
-      
-        assert_eq!(expected_res, actual_res);
-
-    }
-
-    #[test]
-    fn nary_test() {
-        let EVENTS_PER_EPOCH = 3;
-        let MAX_TP           = 3;
-        let MAX_TS_DIFF      = 3;
-
-        let mut ts_data_map = HashMap::new();
-        let mut expected = Vec::new();
-        let mut times = Vec::new();
-
-        for ts in 0..MAX_TS_DIFF {
-            let mut ts_data = Vec::new();
-            for tp in 0usize..MAX_TP {
-                let mut tp_data = Vec::new();
-                for num_events in 0..EVENTS_PER_EPOCH {
-                    tp_data.push(vec![(ts*100 + tp*10 + num_events) as i32]);
-                }
-                if tp == expected.len() {
-                    expected.push((tp.clone(), Vec::new()));
-                }
-                expected[tp].1.append(&mut tp_data.clone());
-                ts_data.push(tp_data);
-                
-                if !times.contains(&(tp, tp)) {
-                    times.push((tp, tp));
-                }
-            }
-            ts_data_map.insert(TS::new(ts), ts_data);
-        }
-        times.push((MAX_TS_DIFF, MAX_TS_DIFF));
-
-        test_nary(ts_data_map, times, expected);
-    }
-
-   fn test_temporal_join(datas: HashMap<TS, Vec<Vec<Vec<i32>>>>,
-                         times: Vec<(usize, usize)>,
-                         expected: Vec<(usize, Vec<Vec<i32>>)>) {
-       let (send, recv) = ::std::sync::mpsc::channel();
-       let send = std::sync::Arc::new(std::sync::Mutex::new(send));
-       
-       timely::execute(timely::Configuration::Process(NUM_WORKERS), move |worker| {
-           let send = send.lock().unwrap().clone();
-
-           let (mut inputs, mut time_input, probe) = 
-               worker.dataflow::<usize,_,_>(|scope| {
-
-                   let mut inputs = Vec::new();
-                   let mut streams = Vec::new();
-                   let mut pacts = Vec::new();
-
-                   for (ts, stream_data) in datas.clone() {
-                       let (input, stream) = scope.new_input::<Record>();
-                       inputs.push((ts, input));
-                       streams.push((ts, stream));
-                       pacts.push(Pipeline);
-                   }
-                   
-                   let (mut time_input, time_stream) = scope.new_input::<usize>();
-
-                   let output_stream = temporal_join(streams, &mut 0, time_stream);
-                   
-                   output_stream.capture_into(send);
-
-                   (inputs, time_input, output_stream.probe())
-               });
-
-           let first_time = times[0].0;
-           inputs.iter().for_each(|(_, ref mut input)| {input.advance_to(first_time)});
-           time_input.advance_to(first_time);
-
-           // Send data and step the workers
-           for round in 0..times.len()-1 {
-               let next_epoch = times[round+1].0;
-               
-               time_input.send(times[round].1);
-               time_input.advance_to(next_epoch);
-               
-               inputs.iter().for_each(|(ref mut ts, ref mut input)| {
-                   if worker.index() == 0 {
-                       let input_data = datas.get(&ts)
-                           .unwrap_or(&Vec::new()).clone();
-                       let input_data_tp = input_data.get(round)
-                           .unwrap_or(&Vec::new()).clone();
-                       
-                       for d in input_data_tp {
-                           let event = d.iter().cloned()
-                                        .map(|arg| Arg::Int(arg))
-                                        .collect();
-                           input.send(event);
-                       }
-                   }
-
-                   input.advance_to(next_epoch);
-               });
-
-               worker.step_while(|| probe.less_than(inputs[0].1.time()));
-           }
-       }).unwrap();
-
-       let mut actual_res: Vec<_> = recv.extract().iter().cloned()
-           .map(|(time, tuples)| (time.inner, tuples))
-           .collect();
-
-       let mut expected_res: Vec<_> = expected.into_iter()
-           .map(|(time, tuples)| {
-               (time, tuples.into_iter().map(|tuple| {
-                   tuple.into_iter().map(|arg| Arg::Int(arg)).collect()
-               }).collect())
-           })
-           .collect();
-
-       sort_operator_result(&mut actual_res);
-       sort_operator_result(&mut expected_res);
-
-       // Printing results:
-       println!("\nExpected:");
-       print_operator_result(&expected_res);
-       println!("\nActual:");
-       print_operator_result(&actual_res);
-     
-       assert_eq!(expected_res, actual_res);
-
-       
-   }
-
-   #[test]
-   fn temporal_join_test() {
-        let EVENTS_PER_EPOCH = 3;
-        let MAX_TP           = 3;
-        let MAX_TS_DIFF      = 3;
-
-        let mut ts_data_map = HashMap::new();
-
-        for ts in 0..MAX_TS_DIFF {
-            let mut ts_data = Vec::new();
-            for tp in 0usize..MAX_TP {
-                let mut tp_data = Vec::new();
-                for num_events in 0..EVENTS_PER_EPOCH {
-                    tp_data.push(vec![(ts*100 + tp*10 + num_events) as i32]);
-                }
-                ts_data.push(tp_data);
-            }
-            ts_data_map.insert(TS::new(ts), ts_data);
-        }
-
-        let mut times = vec![(0, 0), (1, 1), (2, 2), (3, 3)];
-
-        let mut expected = vec![(1, vec![vec![110], vec![111], vec![112]]),
-                                (2, vec![vec![120], vec![121], vec![122]])];
-
-        test_temporal_join(ts_data_map.clone(), times, expected);
-   
-        times = vec![(0, 0), (1, 1), (2, 3), (4, 4)];
-
-        expected = vec![(1, vec![vec![110], vec![111], vec![112]]),
-                        (2, vec![vec![220], vec![221], vec![222]])];
-
-        test_temporal_join(ts_data_map, times, expected);
-   }
 }
