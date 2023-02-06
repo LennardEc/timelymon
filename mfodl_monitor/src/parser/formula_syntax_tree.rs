@@ -3,7 +3,6 @@ use std::fmt;
 use timeunits::*;
 use constants::CONJ_NEG_ERROR;
 use parser::formula_syntax_tree::Formula::*;
-use parser::formula_syntax_tree::Regex::*;
 use abomonation::Abomonation;
 
 #[derive(Hash, Eq, Clone, Debug, PartialEq, Ord, PartialOrd, Abomonation)]
@@ -17,7 +16,8 @@ pub enum Formula {
     Conj(Box<Formula>, Box<Formula>),
     AntiConj(Box<Formula>, Box<Formula>),
     Exists(String, Box<Formula>),
-    Temporal(Box<Regex>, TimeInterval),
+    Since(Box<Formula>, Box<Formula>, TimeInterval),
+    Until(Box<Formula>, Box<Formula>, TimeInterval),
     FormulaError(String)
 }
 
@@ -26,16 +26,6 @@ pub enum Arg {
     Int(i32),
     Str(String),
     Var(String)
-}
-
-#[derive(Hash, Eq, Clone, Debug, PartialEq, Ord, PartialOrd, Abomonation)]
-pub enum Regex {
-    Stub,
-    Eval(Box<Formula>),
-    Union(Box<Regex>, Box<Regex>),
-    Concat(Box<Regex>, Box<Regex>),
-    Multi(Box<Regex>),
-    RegexError(String)
 }
 
 impl fmt::Display for Arg {
@@ -69,6 +59,30 @@ impl fmt::Display for Formula {
                 
                 str.push_str(&bracket_string(tmp));
             },
+            Since(lhs, rhs, time) => {
+                let mut tmp = String::new();
+                tmp.push_str(&(*lhs).to_string());
+                tmp.push_str(&"<S>");
+                tmp.push_str(&(rhs).to_string());
+                tmp.push_str(&"[");
+                tmp.push_str(&*time.start.to_string());
+                tmp.push_str(&", ");
+                tmp.push_str(&*time.end.to_string());
+                tmp.push_str(&"]");
+                str.push_str(&bracket_string(tmp))
+            },
+            Until(lhs, rhs, time) => {
+                let mut tmp = String::new();
+                tmp.push_str(&(*lhs).to_string());
+                tmp.push_str(&"<U>");
+                tmp.push_str(&(rhs).to_string());
+                tmp.push_str(&"[");
+                tmp.push_str(&*time.start.to_string());
+                tmp.push_str(&", ");
+                tmp.push_str(&*time.end.to_string());
+                tmp.push_str(&"]");
+                str.push_str(&bracket_string(tmp))
+            },
             Equals(var, val) => {
                 str.push_str(&format!("{} == {}", var.to_string(),
                                                   val.to_string()));
@@ -93,83 +107,13 @@ impl fmt::Display for Formula {
                 str.push('.');
                 str.push_str(&(*f).to_string());
             },
-            Temporal(f, time_interval) => {
-                str.push('<');
-                str.push_str(&(*f).to_string());
-                str.push_str(&"|");
-                if time_interval.end != TS::infinity() {
-                    str.push_str(&"[");
-                    str.push_str(&time_interval.start.to_string());
-                    str.push(',');
-                    str.push_str(&time_interval.end.to_string());
-                    str.push(']');
-                }
-            },
             True => {
                 str.push_str("true");
             },
             False => {
                 str.push_str("false");
             },
-            FormulaError(message) => println!("{}", message)
-        }
-        
-        write!(f, "{}", str)
-    }
-}
-
-impl fmt::Display for Regex {
-    fn fmt(&self, f: &mut fmt::Formatter) -> fmt::Result {
-        let mut str = String::new();
-        let r = (*self).clone();
- 
-        match r {
-            Stub => str.push('@'),
-            Eval(f) => {
-                str.push_str(&(*f).to_string());
-                str.push('?');
-            },
-            Multi(r) => {
-                match *r {
-                    Stub | Eval(_) => {
-                        str.push_str(&(*r).to_string());
-                    },
-                    _ => {
-                        str.push_str(&bracket_string((*r).to_string()));
-                    }
-                }
-                str.push('*');
-            },
-            Union(r1, r2) => {
-                match *r1 {
-                    Union(_, _) => {
-                        str.push_str(&bracket_string((*r1).to_string()));
-                    },
-                    _ => {str.push_str(&(*r1).to_string());}
-                };
-                str.push('+');
-                str.push_str(&(*r2).to_string());
-            },
-            Concat(r1, r2) => {
-                match *r1 {
-                    Union(_, _) | Concat(_, _) => {
-                        str.push_str(&bracket_string((*r1).to_string()));
-                    },
-                    _ => {str.push_str(&(*r1).to_string());}
-                };
-                str.push('.');
-                match *r2 {
-                    Union(_, _) | Concat(_, _) => {
-                        str.push_str(&bracket_string((*r2).to_string()));
-                    },
-                    _ => {
-                        str.push_str(&(*r2).to_string());
-                    }
-                }
-            },
-            RegexError(message) => {
-                str.push_str(&format!("Regex error: {:?}", message));
-            }
+            FormulaError(message) => println!("{}", message),
         }
         
         write!(f, "{}", str)
@@ -281,97 +225,10 @@ pub fn build_forall(var: &str, f: Formula) -> Formula {
     build_not(build_exists(var.into(), build_not(f)))
 }
 
-pub fn build_temporal(r: Regex, start_time: TS, end_time: TS) -> Formula {
-    if !cfg!(feature = "simplify_formulas") {
-        match r.clone() {
-            Eval(f) => {
-                if *f == True || *f == False {
-                    return *f;
-                };
-
-                if let Fact(_, _) = *f.clone() {
-                    if start_time == TS::new(0) {
-                        return *f;
-                    }
-                }
-            },
-            _ => ()
-        }
-    }
-
-    Temporal(Box::new(r), TimeInterval::new(start_time, end_time))
+pub fn build_since(lhs: Formula, rhs: Formula, interval: TimeInterval) -> Formula {
+    Since(Box::new(lhs), Box::new(rhs), interval)
 }
 
-pub fn build_possibly(f: Formula, r: Regex, start: TS, end: TS) -> Formula {
-    build_temporal(build_concat(build_eval(f), r), start, end)
-}
-
-pub fn build_necessarily(f: Formula, r: Regex, start: TS, end: TS) -> Formula {
-    build_not(build_temporal(build_concat(build_eval(build_not(f)), r), start, end))
-}
-
-pub fn build_prev(f: Formula, start: TS, end: TS) -> Formula {
-    build_temporal(build_concat(build_eval(f), build_stub()), start, end)
-}
-
-pub fn build_since(lhs: Formula, rhs: Formula, start: TS, end: TS) -> Formula {
-    build_temporal(build_concat(build_regex_shortcut(rhs), build_multi(build_regex_shortcut(lhs))), start, end)
-}
-
-pub fn build_trigger(lhs: Formula, rhs: Formula, start: TS, end: TS) -> Formula {
-    build_not(build_temporal(build_concat(build_regex_shortcut(build_not(rhs)), build_multi(build_regex_shortcut(build_not(lhs)))), start, end))
-}
-
-pub fn build_once(f: Formula, start: TS, end: TS) -> Formula {
-   build_temporal(build_concat(build_regex_shortcut(f), build_multi(build_stub())), start, end)
-}
-
-pub fn build_always(f: Formula, start: TS, end: TS) -> Formula {
-    build_temporal(build_multi(build_regex_shortcut(f)), start, end)
-}
-
-pub fn build_regex_shortcut(f: Formula) -> Regex {
-    build_concat(build_stub(), build_eval(f))
-}
-
-// ======================== REGEX BUILDERS ==========================
-
-pub fn build_stub() -> Regex {
-    Stub
-}
-
-pub fn build_eval(f: Formula) -> Regex {
-    Eval(Box::new(f))
-} 
-
-pub fn build_multi(r: Regex) -> Regex {
-    Multi(Box::new(r))
-}
-
-pub fn build_union(lhs: Regex, rhs: Regex) -> Regex {
-    Union(Box::new(lhs), Box::new(rhs))
-}
-
-pub fn build_concat(lhs: Regex, rhs: Regex) -> Regex {
-    if !cfg!(feature = "simplify_formulas") {
-        match lhs.clone() {
-            Multi(boxed_r) => {
-                if *boxed_r == rhs {
-                    return lhs;
-                }
-            },
-            _ => ()
-        };
-
-        match rhs.clone() {
-            Eval(f) => {
-                if *f == True {
-                    return lhs;
-                }
-            }
-            _ => ()
-        }
-
-    }
-    Concat(Box::new(lhs), Box::new(rhs))
+pub fn build_until(lhs: Formula, rhs: Formula, interval: TimeInterval) -> Formula {
+    Until(Box::new(lhs), Box::new(rhs), interval)
 }
