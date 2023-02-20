@@ -1,20 +1,40 @@
+use std::cmp::Ordering;
+use std::cmp::Ordering::{Equal, Greater, Less};
 use std::fmt;
 use std::fmt::Formatter;
 use dataflow_constructor::SatisfactionDs::Intervals::{Interval, Literal};
 
 pub trait SatisfactionDs {
     fn init(&mut self, lower_bound: usize);
-    fn increase_lower_bound(&mut self, new_bound: usize);
-    fn simple_insert(&mut self, time_point : usize);
-    fn insert_and_output(&mut self, time_point : usize) -> Vec<usize>;
-    fn slice_and_output(&mut self, time_point : usize) -> Vec<usize>;
+    fn slide_lower_bound(&mut self, new_bound: usize);
+    fn insert(&mut self, time_point : usize);
+    fn output(&mut self) -> Vec<usize>;
 }
 
-#[derive(Hash, Eq, Clone, Debug, PartialEq, Ord, PartialOrd, Abomonation)]
+#[derive(Hash, Eq, Clone, Debug, PartialEq, PartialOrd, Ord Abomonation)]
 pub enum Intervals {
     Literal(u64),
     Interval(u64, u64),
 }
+
+/*impl PartialOrd<Self> for Intervals {
+    fn partial_cmp(&self, other: &Self) -> Option<Ordering> {
+        return Option::from(self.cmp(other));
+    }
+}
+
+impl Ord for Intervals {
+    fn cmp(&self, tp: &Self) -> Ordering {
+        let time_point = match tp {
+            Literal(a) => a,
+            Interval(a, b) => a
+        };
+        match &self {
+            Literal(a) => if *time_point < *a as u64 { Less } else if *time_point > *a as u64 { Greater } else { Equal },
+            Interval(a, b) => if *time_point < *a as u64 { Less } else if *time_point > *b as u64 { Greater } else { Equal }
+        }
+    }
+}*/
 
 impl fmt::Display for Intervals {
     fn fmt(&self, f: &mut Formatter<'_>) -> fmt::Result {
@@ -42,14 +62,54 @@ impl SatisfactionDs for NaiveSatisfactionDs {
     fn init(&mut self, lower_bound: usize) {
         self.lower_bound = lower_bound as u64;
         self.satisfactions = Vec::new();
-        self.returned_satisfactions = 0;
+        self.returned_satisfactions = lower_bound as u64;
     }
 
-    fn increase_lower_bound(&mut self, new_bound: usize) {
+    fn slide_lower_bound(&mut self, new_bound: usize) {
+        if new_bound <= self.lower_bound as usize {
+            return;
+        }
+
+        // if first element is bigger than new bound don't no garbage collection
+        let no_clean_flag = match self.satisfactions[0] {
+            Literal(a) => (a > new_bound as u64),
+            Interval(a, _) => (a > new_bound as u64)
+        };
+        
+        // clean satisfactions if non-empty
+        if !self.satisfactions.is_empty() && !no_clean_flag {
+            // new bound +1 because we only want to consider values bigger than new_bound not equal
+            let mut new_ind = find_index(self.satisfactions.clone(), new_bound+1);
+
+            // if all the elements are smaller than the new_bound
+            if new_ind >= self.satisfactions.len() {
+                self.satisfactions = Vec::new();
+            }else {
+                let new_first = match self.satisfactions[new_ind] {
+                    Literal(a) => Literal(a),
+                    // if new bound is in the middle -> adjust interval or
+                    // if new bound is the last element of the interval change to
+                    Interval(a, b) => if (a < new_bound as u64) && ((new_bound as u64) < b) {Interval((new_bound + 1) as u64, b)}
+                    else if (new_bound as u64) + 1 == b {Literal(b)} else {Interval(a, b)}
+                };
+
+                self.satisfactions[new_ind] = new_first;
+
+                let mut counter = 0;
+                self.satisfactions.retain(|_| {
+                    let t = counter < new_ind;
+                    counter += 1;
+                    t}
+                );
+            }
+        }
+
+        // set new values
         self.lower_bound = new_bound as u64;
+        self.returned_satisfactions = new_bound as u64;
     }
 
-    fn simple_insert(&mut self, time_point: usize) {
+    fn insert(&mut self, time_point: usize) {
         // add directly if empty
         if self.satisfactions.is_empty() {
             self.satisfactions.push(Literal(time_point as u64));
@@ -133,9 +193,7 @@ impl SatisfactionDs for NaiveSatisfactionDs {
         }
     }
 
-    fn insert_and_output(&mut self, time_point: usize) -> Vec<usize> {
-        self.simple_insert(time_point);
-
+    fn output(&mut self) -> Vec<usize> {
         let head = &self.satisfactions[0];
 
         // check if the first element is connected to the lower bound in other words consecutive
@@ -160,13 +218,9 @@ impl SatisfactionDs for NaiveSatisfactionDs {
             vec![]
         }
     }
-
-    fn slice_and_output(&mut self, time_point: usize) -> Vec<usize> {
-        todo!()
-    }
 }
 
-fn find_index(tmp : Vec<Intervals>, k: usize) -> usize{
+fn find_index(tmp : Vec<Intervals>, k: usize) -> usize {
     let mut start = 0;
     let mut end = tmp.len() - 1;
     // Traverse the search space
@@ -186,13 +240,48 @@ fn find_index(tmp : Vec<Intervals>, k: usize) -> usize{
     return end+1;
 }
 
+fn binary_search(arr: Vec<Intervals>, find: usize) -> Option<usize> {
+    let length = arr.len();
+    let mut half = (length / 2);
+    let mut hind = (length - 1);
+    let mut lind = 0;
+    let mut current = &arr[half];
+
+    while  lind <= hind {
+        let tmp = compare(current, find);
+
+        if tmp == 0 {
+            return Some(half);
+        }
+        else if tmp == 1 {
+            lind = half + 1;
+        }
+        else if tmp == -1 {
+            hind = half - 1;
+        }
+        half = (hind + lind) / 2;
+        current = &arr[half];
+    }
+    return None;
+}
+
 
 #[cfg(test)]
 mod test_ds {
-    use dataflow_constructor::operators::{compare, Intervals, NaiveSatisfactionDs, SatisfactionDs};
-    use dataflow_constructor::operators::Intervals::Literal;
+    use std::cmp::Ordering;
+    use dataflow_constructor::SatisfactionDs::{binary_search, compare, find_index, Intervals, NaiveSatisfactionDs, SatisfactionDs};
     use dataflow_constructor::SatisfactionDs::Intervals::Literal;
-    use dataflow_constructor::SatisfactionDs::{Intervals, NaiveSatisfactionDs, SatisfactionDs};
+
+    #[test]
+    fn binary_search_test() {
+        let items = vec![Literal(1), Literal(2), Literal(3), Literal(4), Literal(5)];
+        let y = Literal(1);
+
+        let items = vec![Literal(2), Literal(4), Literal(6), Literal(80), Literal(90), Literal(120), Literal(180), Literal(900), Literal(2000)];
+        assert_eq!(Some(0), binary_search(items.clone(), 2));
+
+        //assert_eq!(None, binary_search( vec![Literal(1)], 2));
+    }
 
     fn interval_eq(int1 : Intervals, int2 : Intervals) -> bool {
         let res = match int1 {
@@ -274,32 +363,32 @@ mod test_ds {
         NaiveSatisfactionDs::init(&mut ds, 0);
 
         // [] 3 -> [3]
-        NaiveSatisfactionDs::simple_insert(&mut ds, 3);
+        NaiveSatisfactionDs::insert(&mut ds, 3);
         print_vec(ds.satisfactions.clone());
         assert!(interval_vec_eq(ds.satisfactions.clone(), vec![Literal(3)]));
 
         // [3] 4 -> [(3,4)]
-        NaiveSatisfactionDs::simple_insert(&mut ds, 4);
+        NaiveSatisfactionDs::insert(&mut ds, 4);
         print_vec(ds.satisfactions.clone());
         assert!(interval_vec_eq(ds.satisfactions.clone(), vec![Intervals::Interval(3,4)]));
 
         // [(3,4)] 1 -> [1, (3,4)]
-        NaiveSatisfactionDs::simple_insert(&mut ds, 1);
+        NaiveSatisfactionDs::insert(&mut ds, 1);
         print_vec(ds.satisfactions.clone());
         assert!(interval_vec_eq(ds.satisfactions.clone(), vec![Literal(1), Intervals::Interval(3,4)]));
 
         // [1, (3,4)] 2 -> [(1,4)]
-        NaiveSatisfactionDs::simple_insert(&mut ds, 2);
+        NaiveSatisfactionDs::insert(&mut ds, 2);
         print_vec(ds.satisfactions.clone());
         assert!(interval_vec_eq(ds.satisfactions.clone(), vec![Intervals::Interval(1,4)]));
 
         // [(1,4)] 6 -> [(1,4), 6]
-        NaiveSatisfactionDs::simple_insert(&mut ds, 6);
+        NaiveSatisfactionDs::insert(&mut ds, 6);
         print_vec(ds.satisfactions.clone());
         assert!(interval_vec_eq(ds.satisfactions.clone(), vec![Intervals::Interval(1,4), Literal(6)]));
 
         // [(1,4), 6] 5 -> [(1,6)]
-        NaiveSatisfactionDs::simple_insert(&mut ds, 5);
+        NaiveSatisfactionDs::insert(&mut ds, 5);
         print_vec(ds.satisfactions.clone());
         assert!(interval_vec_eq(ds.satisfactions.clone(), vec![Intervals::Interval(1,6)]));
     }
@@ -310,38 +399,89 @@ mod test_ds {
         NaiveSatisfactionDs::init(&mut ds, 0);
 
         // [] 4 -> [4]
-        NaiveSatisfactionDs::simple_insert(&mut ds, 4);
+        NaiveSatisfactionDs::insert(&mut ds, 4);
         print_vec(ds.satisfactions.clone());
         assert!(interval_vec_eq(ds.satisfactions.clone(), vec![Literal(4)]));
 
         // [4] 5 -> [(4,5)]
-        NaiveSatisfactionDs::simple_insert(&mut ds, 5);
+        NaiveSatisfactionDs::insert(&mut ds, 5);
         print_vec(ds.satisfactions.clone());
         assert!(interval_vec_eq(ds.satisfactions.clone(), vec![Intervals::Interval(4,5)]));
 
         // [(4,5)] 1 -> [1, (4,5)]
-        NaiveSatisfactionDs::simple_insert(&mut ds, 1);
+        NaiveSatisfactionDs::insert(&mut ds, 1);
         print_vec(ds.satisfactions.clone());
         assert!(interval_vec_eq(ds.satisfactions.clone(), vec![Literal(1), Intervals::Interval(4,5)]));
 
         // [1, (4,5)] 2 -> [(1,2), (4,5)]
-        NaiveSatisfactionDs::simple_insert(&mut ds, 2);
+        NaiveSatisfactionDs::insert(&mut ds, 2);
         print_vec(ds.satisfactions.clone());
         assert!(interval_vec_eq(ds.satisfactions.clone(), vec![Intervals::Interval(1,2), Intervals::Interval(4,5)]));
 
         // [(1,2), (4,5)] 3 -> [(1,5)]
-        NaiveSatisfactionDs::simple_insert(&mut ds, 3);
+        NaiveSatisfactionDs::insert(&mut ds, 3);
         print_vec(ds.satisfactions.clone());
         assert!(interval_vec_eq(ds.satisfactions.clone(), vec![Intervals::Interval(1,5)]));
 
         // [(1,5)] 0 -> [(0, 5)]
-        NaiveSatisfactionDs::simple_insert(&mut ds, 0);
+        NaiveSatisfactionDs::insert(&mut ds, 0);
         print_vec(ds.satisfactions.clone());
         assert!(interval_vec_eq(ds.satisfactions.clone(), vec![Intervals::Interval(0,5)]));
     }
 
     #[test]
-    fn insert_and_output_test() {
+    fn output_test_1() {
+        let mut ds = NaiveSatisfactionDs { lower_bound: 0, satisfactions: vec![], returned_satisfactions : 0 };
+        NaiveSatisfactionDs::init(&mut ds, 0);
 
+        // [] 4 -> [4] no satisfaction
+        NaiveSatisfactionDs::insert(&mut ds, 4);
+        assert_eq!(NaiveSatisfactionDs::output(&mut ds), vec![]);
+
+        // [4] 5 -> [(4,5)] no satisfaction
+        NaiveSatisfactionDs::insert(&mut ds, 5);
+        assert_eq!(NaiveSatisfactionDs::output(&mut ds), vec![]);
+
+        // [(4,5)] 1 -> [1, (4,5)] satisfaction {1}
+        NaiveSatisfactionDs::insert(&mut ds, 1);
+        assert_eq!(NaiveSatisfactionDs::output(&mut ds), vec![1,1]);
+
+        // [1, (4,5)] 2 -> [(1,2), (4,5)] satisfaction {2}
+        NaiveSatisfactionDs::insert(&mut ds, 2);
+        assert_eq!(NaiveSatisfactionDs::output(&mut ds), vec![2,2]);
+
+        // [(1,2), (4,5)] 3 -> [(1,5)] satisfaction {3,4,5}
+        NaiveSatisfactionDs::insert(&mut ds, 3);
+        assert_eq!(NaiveSatisfactionDs::output(&mut ds), vec![3,5]);
+
+        // [(1,5)] 7 -> [(1,5), 7] no satisfaction
+        NaiveSatisfactionDs::insert(&mut ds, 7);
+        assert_eq!(NaiveSatisfactionDs::output(&mut ds), vec![]);
+
+        // [(1,5), 7] 6 -> [(1,7)] satisfaction {6,7}
+        NaiveSatisfactionDs::insert(&mut ds, 6);
+        assert_eq!(NaiveSatisfactionDs::output(&mut ds), vec![6,7]);
+    }
+
+    #[test]
+    fn output_test_2() {
+        let mut ds = NaiveSatisfactionDs { lower_bound: 0, satisfactions: vec![], returned_satisfactions : 0 };
+        NaiveSatisfactionDs::init(&mut ds, 3);
+
+        // [] 4 -> [4] no satisfaction
+        NaiveSatisfactionDs::insert(&mut ds, 4);
+        assert_eq!(NaiveSatisfactionDs::output(&mut ds), vec![4,4]);
+
+        // [4] 5 -> [(4,5)] no satisfaction
+        NaiveSatisfactionDs::insert(&mut ds, 5);
+        assert_eq!(NaiveSatisfactionDs::output(&mut ds), vec![5,5]);
+
+        // [(4,5)] 7 -> [(4,5), 7] no satisfaction
+        NaiveSatisfactionDs::insert(&mut ds, 7);
+        assert_eq!(NaiveSatisfactionDs::output(&mut ds), vec![]);
+
+        // [(4,5), 7] 6 -> [(4,7)] satisfaction {6,7}
+        NaiveSatisfactionDs::insert(&mut ds, 6);
+        assert_eq!(NaiveSatisfactionDs::output(&mut ds), vec![6,7]);
     }
 }
