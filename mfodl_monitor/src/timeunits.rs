@@ -12,11 +12,6 @@ pub struct TimeInterval {
     pub end: TS
 }
 
-impl TimeInterval {
-    pub fn new(start: TS, end: TS) -> TimeInterval {
-        TimeInterval {start, end}
-    }
-}
 
 impl TimeInterval {
     pub fn new(start: TS, end: TS) -> TimeInterval {
