@@ -18,6 +18,32 @@ impl TimeInterval {
     }
 }
 
+impl TimeInterval {
+    pub fn new(start: TS, end: TS) -> TimeInterval {
+        TimeInterval {start, end}
+    }
+
+    pub fn get_start(self) -> usize {
+        match self {
+            TimeInterval {start, end } =>
+                match start {
+                    FINITE(x) => x,
+                    _ => 0
+                }
+        }
+    }
+
+    pub fn get_end(self) -> usize {
+        match self {
+            TimeInterval {start, end } =>
+                match end {
+                    FINITE(x) => x,
+                    _ => 0
+                }
+        }
+    }
+}
+
 impl Add<usize> for TimeInterval {
     type Output = TimeInterval;
 
