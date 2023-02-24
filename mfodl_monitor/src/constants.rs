@@ -34,6 +34,17 @@ macro_rules! key_exchange {
     }};
 }
 
+macro_rules! key_exchange1 {
+    ($indices:expr) => {{
+        let is = $indices.clone();
+        Exchange::new(move |(_, event): &(usize, Vec<Arg>)| {
+            let k1 = split_keys(event.clone(), &is).0;
+            calculate_hash(&k1)
+        })
+    }};
+}
+
+
 pub const NUM_WORKERS: usize = 4;
 
 pub const TEST_FACT: &'static str = "p(\'foo\')";
