@@ -1,4 +1,4 @@
-use std;
+use ::{parse_formula, std};
 use std::collections::HashMap;
 use timely::Allocate;
 use timely::dataflow::Stream;
@@ -17,7 +17,7 @@ use timely::dataflow::operators::Delay;
 use timeunits::{TS, TP};
 use timeunits::TP::{CURR, PREV};
 use constants::calculate_hash;
-use parser::parser::parse_formula;
+use parser::new_parser::*;
 use parser::formula_syntax_tree::*;
 use parser::formula_syntax_tree::Arg::*;
 use parser::formula_syntax_tree::Formula::*;
@@ -26,44 +26,38 @@ use dependency_graph_generator::dependency_graph_generator::build_dependency_gra
 use evaluation_plan_generator::evaluation_plan_generator::*;
 use evaluation_plan_generator::evaluation_plan_generator::Expr::*;
 
-use dataflow_constructor::operators::{Operators, temporal_join};
+use dataflow_constructor::operators::{Operators};
 
 pub type Record = Vec<Arg>;
 type MonitorStream<'a, A> = Stream<Child<'a, Root<A>, usize>, Record>;
-type DataStream<'a, A> = Stream<Child<'a, Root<A>, usize>, String>;
-type TimeStream<'a, A> = Stream<Child<'a, Root<A>, usize>, usize>;
+type DataStream<'a, A> = Stream<Child<'a, Root<A>, usize>, (usize, String)>;
 
 struct DataflowConstructor<'a, A: Allocate> {
-    data_stream: Stream<Child<'a, Root<A>, usize>, String>,
+    data_stream: Stream<Child<'a, Root<A>, usize>, (usize, String)>,
     stream_map: HashMap<Expr, (Vec<String>, MonitorStream<'a, A>)>,
-    time_stream: Stream<Child<'a, Root<A>, usize>, usize>,
 }
 
-pub fn create_dataflow<'a, A: Allocate>(graph: DependencyGraph,
-                                        data_stream: DataStream<'a, A>,
-                                        time_stream: TimeStream<'a, A>)
-    -> (Vec<String>, MonitorStream<'a, A>) {
-    
+pub fn create_dataflow<A: Allocate>(graph: DependencyGraph, data_stream: DataStream<A>) -> (Vec<String>, MonitorStream<A>) {
+
     eprintln!("Initializing dataflow...");
 
     let mut dataflow_constructor = DataflowConstructor {
         data_stream,
-        stream_map: HashMap::new(), 
-        time_stream
+        stream_map: HashMap::new(),
     };
 
     let mut todo = graph.get_base_formulas();
     todo.sort();
     let mut new_todo = Vec::new();
     let mut visitor = 0;
-    
+
     eprintln!("Starting to build {} base dataflow operators...", todo.len());
     while todo.len() != 0 {
         todo.retain(|f| {
             let dependencies = graph.get_formula_dependencies(&f);
 
             if !dataflow_constructor.all_child_streams_exist(&f, &dependencies) {return true;}
-            
+
             dataflow_constructor.create_stream(&mut visitor, &f);
 
             let mut dependants = graph.get_formula_dependants(&f);
@@ -75,7 +69,7 @@ pub fn create_dataflow<'a, A: Allocate>(graph: DependencyGraph,
             });
 
             false
-        }); 
+        });
 
         new_todo.retain(|f| !todo.contains(&f));
         new_todo.sort();
@@ -96,28 +90,28 @@ pub fn create_dataflow<'a, A: Allocate>(graph: DependencyGraph,
 impl<'a, A: Allocate> DataflowConstructor<'a, A> {
     fn create_base_stream(&mut self, visitor: &mut usize, f: &Formula) -> (Vec<String>, MonitorStream<'a, A>) {
         *visitor = visitor.clone()+1;
-        let (f_name, (var_indices, f_vars), (val_indices, f_vals)) 
+        let (f_name, (var_indices, f_vars), (val_indices, f_vals))
             = split_fact(f);
 
-        let exchange = Exchange::new(move |event: &String| {
-            calculate_hash(&event)
+        let exchange = Exchange::new(move |event : &(usize, String)| {
+            calculate_hash(&event.1)
         });
 
         let output = self.data_stream.unary(exchange, "Base Stream", move |_cap, _info| {
-            
+
             move |input, output| {
                 while let Some((time, data)) = input.next() {
                     if data.len() == 0 {
                         return;
                     }
-                    
+
                     let name_copy = f_name.clone();
                     let var_indices_copy = var_indices.clone();
                     let val_indices_copy = val_indices.clone();
                     let vals_copy = f_vals.clone();
                     data.iter().for_each(|d| {
-                        let f = parse_formula(&d);
-                        let (name, vars, vals) = 
+                        let f = parse_formula(&d.1);
+                        let (name, vars, vals) =
                             split_vars_from_vals(&f, &var_indices_copy, &val_indices_copy);
                         if name == name_copy && vals == vals_copy {
                             output.session(&time).give(vars.clone());
@@ -141,14 +135,14 @@ impl<'a, A: Allocate> DataflowConstructor<'a, A> {
                 self.create_base_stream(visitor, f);
             },
             _ => {
-                let plan = generate_evaluation_plan(f); 
+                let plan = generate_evaluation_plan(f);
                 self.create_stream_from_evaluation_plan(visitor, plan);
             }
         };
     }
 
-    fn create_stream_from_evaluation_plan(&mut self, visitor: &mut usize, plan: Expr) 
-        -> (Vec<String>, MonitorStream<'a, A>) {
+    fn create_stream_from_evaluation_plan(&mut self, visitor: &mut usize, plan: Expr)
+                                          -> (Vec<String>, MonitorStream<'a, A>) {
         if self.stream_map.contains_key(&plan) {
             return self.stream_map.get(&plan).unwrap().clone();
         }
@@ -173,7 +167,7 @@ impl<'a, A: Allocate> DataflowConstructor<'a, A> {
             Join(e1, e2) => {
                 let (attrs1, lhs) = self.create_stream_from_evaluation_plan(visitor, *e1);
                 let (attrs2, rhs) = self.create_stream_from_evaluation_plan(visitor, *e2);
-                
+
                 lhs.join(visitor, &rhs, &attrs1, &attrs2)
             },
             /*Expr::Since(e1, e2, interval) => {
@@ -191,13 +185,13 @@ impl<'a, A: Allocate> DataflowConstructor<'a, A> {
             UnionJoin(e1, e2) => {
                 let (attrs1, lhs) = self.create_stream_from_evaluation_plan(visitor, *e1);
                 let (attrs2, rhs) = self.create_stream_from_evaluation_plan(visitor, *e2);
-                
+
                 lhs.union(visitor, &rhs, &attrs1, &attrs2)
             },
             Antijoin(e1, e2) => {
                 let (attrs1, lhs) = self.create_stream_from_evaluation_plan(visitor, *e1);
                 let (attrs2, rhs) = self.create_stream_from_evaluation_plan(visitor, *e2);
-                
+
                 lhs.anti_join(visitor, &rhs, &attrs1, &attrs2)
             },
             Project(var, expr) => {
@@ -226,7 +220,7 @@ impl<'a, A: Allocate> DataflowConstructor<'a, A> {
         self.stream_map.insert(plan, out.clone());
         out
     }
-    
+
     fn all_child_streams_exist(&self, f: &Formula, subformulas: &Vec<Formula>) -> bool {
         let mut present = true;
 
@@ -239,7 +233,7 @@ impl<'a, A: Allocate> DataflowConstructor<'a, A> {
                 present = false;
             }
         });
-        
+
         present
     }
 
@@ -304,13 +298,13 @@ fn split_fact(f: &Formula) -> (String, (Vec<usize>, Vec<String>), (Vec<usize>, R
     (name, (vars_indices, vars), (vals_indices, vals))
 }
 
-fn split_vars_from_vals(f: &Formula, 
-                        var_indices: &Vec<usize>, 
+fn split_vars_from_vals(f: &Formula,
+                        var_indices: &Vec<usize>,
                         val_indices: &Vec<usize>) -> (String, Record, Record){
     let mut name = String::new();
     let mut vars = vec![];
     let mut vals = vec![];
-    
+
     match f.clone() {
         Fact(n, args) => {
             name = n;
@@ -354,7 +348,7 @@ mod tests {
         assert_eq!(vec![Var("x".to_string()), Var("y".to_string())], vars);
         assert_eq!(vec![Int(2), Int(4)], vals);
     }
-    
+
     #[test]
     fn split_fact_test() {
         let f = build_fact("p", vec!["x", "2", "y", "4"]);
@@ -364,7 +358,7 @@ mod tests {
         let expected_var_indices = vec![0, 2];
         let expected_val_indices = vec![1, 3];
 
-        let (n, (var_indices, vars), (val_indices, vals)) 
+        let (n, (var_indices, vars), (val_indices, vals))
             = split_fact(&f);
 
         assert_eq!(name, n);
@@ -384,53 +378,47 @@ mod tests {
         let input_data: Vec<Vec<String>> = datas.clone().into_iter().map(|data| {
             data.into_iter().map(|d| d.to_string()).collect()
         }).collect();
-        
+
         let graph = build_dependency_graph(&parse_formula(&policy));
         timely::execute(timely::Configuration::Process(NUM_WORKERS), move |worker| {
             let send = send.lock().unwrap().clone();
 
-            let (mut input, mut time_input, probe) =
+            let (mut input, probe) =
                 worker.dataflow::<usize,_,_>(|scope| {
 
-               let (input, stream) = scope.new_input::<String>();
-               let (time_input, time_stream) = scope.new_input::<usize>();
-           
-               let (attrs, output) = create_dataflow(graph.clone(),
-                                            stream,
-                                            time_stream);
+                    let (input, stream) = scope.new_input::<(usize, String)>();
 
-               let probe = output.probe();
-               output.capture_into(send);
+                    let (attrs, output) = create_dataflow(graph.clone(),
+                                                          stream);
 
-               (input, time_input, probe)
-            });
-            
+                    let probe = output.probe();
+                    output.capture_into(send);
+
+                    (input, probe)
+                });
+
             let next_epoch = times[0].0;
             input.advance_to(next_epoch);
-            time_input.advance_to(next_epoch);
 
-                worker.step_while(|| probe.less_than(input.time()));
+            worker.step_while(|| probe.less_than(input.time()));
             // Send data and step the workers
             for round in 0usize..times.len()-1 {
                 let next_epoch = times[round+1].0;
-                time_input.send(times[round].1);
 
                 if worker.index() == 0 {
                     let data = input_data.get(round).unwrap_or(&Vec::new()).clone();
-                    
+
                     for d in data {
-                        input.send(d);
+                        input.send((times[round].1, d));
                     }
-    
+
                 }
-                
+
                 input.advance_to(next_epoch);
-                time_input.advance_to(next_epoch);
-                
+
                 worker.step_while(|| probe.less_than(input.time()));
             }
             input.close();
-            time_input.close();
             worker.step();
             worker.step();
         }).unwrap();
@@ -447,7 +435,7 @@ mod tests {
         print_operator_result(&expected);
         println!("\nActual:");
         print_operator_result(&actual_res);
-      
+
         assert_eq!(expected, actual_res);
     }
 
@@ -463,9 +451,9 @@ mod tests {
             }
         });
     }
-    
+
     fn sort_operator_result(res: &mut Vec<(usize, Vec<Record>)>) {
-        
+
         res.sort();
 
         for (tp, tuples) in res.iter_mut() {
@@ -496,7 +484,7 @@ mod tests {
         let expected = vec![(0, vec![vec![Arg::Int(4)]]),
                             (1, vec![vec![Arg::Int(5)]]),
                             (2, vec![vec![Arg::Int(6)]])];
-     
+
         test_dataflow(policy, data, times, expected);
     }
 
@@ -513,10 +501,10 @@ mod tests {
         let expected = vec![(0, vec![vec![Arg::Int(3), Arg::Int(4)]]),
                             (1, vec![vec![Arg::Int(5), Arg::Int(6)]]),
                             (2, vec![vec![Arg::Int(7), Arg::Int(8)]])];
-     
+
         test_dataflow(policy, data, times, expected);
     }
-    
+
     #[test]
     fn fact_different_types_or_arguments() {
         let data = vec![vec!["p(3, 'foo')"],
@@ -530,10 +518,10 @@ mod tests {
         let expected = vec![(0, vec![vec![Arg::Int(3), Arg::Str("foo".to_string())]]),
                             (1, vec![vec![Arg::Int(5), Arg::Str("bar".to_string())]]),
                             (2, vec![vec![Arg::Int(7), Arg::Str("blah".to_string())]])];
-     
+
         test_dataflow(policy, data, times, expected);
     }
-    
+
     #[test]
     fn conj_simple() {
         let data = vec![vec!["p(3)", "q(3)"],
@@ -546,7 +534,7 @@ mod tests {
 
         let expected = vec![(0, vec![vec![Arg::Int(3)]]),
                             (1, vec![vec![Arg::Int(5)]])];
-     
+
         test_dataflow(policy, data, times, expected);
     }
 
@@ -562,10 +550,10 @@ mod tests {
 
         let expected = vec![(0, vec![vec![Arg::Int(3), Arg::Int(4), Arg::Int(5)]]),
                             (1, vec![vec![Arg::Int(5), Arg::Int(6), Arg::Int(7)]])];
-     
+
         test_dataflow(policy, data, times, expected);
     }
-    
+
     #[test]
     fn conj_neg_antijoin() {
         let data = vec![vec!["p(3)", "q(3)"],
@@ -577,10 +565,10 @@ mod tests {
         let policy = "p(x)&&~q(x)".to_string();
 
         let expected = vec![(2, vec![vec![Arg::Int(7)]])];
-     
+
         test_dataflow(policy, data, times, expected);
     }
-    
+
     #[test]
     fn exists_conj_with_join() {
         let data = vec![vec!["p(3, 4)", "q(3, 5)"],
@@ -593,7 +581,7 @@ mod tests {
 
         let expected = vec![(0, vec![vec![Arg::Int(4), Arg::Int(5)]]),
                             (1, vec![vec![Arg::Int(6), Arg::Int(7)]])];
-     
+
         test_dataflow(policy, data, times, expected);
     }
 }
