@@ -24,7 +24,7 @@ use timeunits::*;
 /// once          --> '<1> formula_l2'
 /// always        --> '<8> formula_l2'
 
-/// This is the public method to parse a formula.
+// This is the public method to parse a formula.
 pub fn parse_formula(s: &str) -> Formula {
     let res = formula(s);
     match res {
@@ -40,7 +40,7 @@ named!(formula<&str, Formula>,
     ))
 );
 
-/// iff = implication {'<->' implication}
+// iff = implication {'<->' implication}
 named!(iff<&str, Formula>,
     ws!(do_parse!(
         lhs: implication >>
@@ -58,7 +58,7 @@ named!(iff<&str, Formula>,
     ))
 );
 
-/// implication = conj {'->' conj}
+// implication = conj {'->' conj}
 named!(implication<&str, Formula>,
     ws!(do_parse!(
         lhs: conj >>
@@ -76,7 +76,7 @@ named!(implication<&str, Formula>,
     ))
 );
 
-/// conj = disj {'&&' conj}
+// conj = disj {'&&' conj}
 named!(conj<&str, Formula>,
     ws!(do_parse!(
         lhs: disj >>
@@ -94,7 +94,7 @@ named!(conj<&str, Formula>,
     ))
 );
 
-/// disj = possibly {'||' disj}
+// disj = possibly {'||' disj}
 named!(disj<&str, Formula>,
     ws!(do_parse!(
         lhs: temp_or_since >>
@@ -111,17 +111,6 @@ named!(disj<&str, Formula>,
         )
     ))
 );
-
-/// ????????????????????????????????????????????????
-/// temp_or_since       --> temp_or_until {'<S>' temp_or_until}
-/// temp_or_until     --> formula_l1 {'<U>' formula_l1}
-
-/// possibly = since | until
-/*named!(possibly<&str, Formula>,
-    ws!(alt_complete!(
-       until | since
-    ))
-);*/
 
 named!(temp_or_since<&str, Formula>,
     ws!(do_parse!(
@@ -142,7 +131,7 @@ named!(temp_or_since<&str, Formula>,
     ))
 );
 
-/// temp_or_until = formula_l1 {'<U>' formula_l1}
+// temp_or_until = formula_l1 {'<U>' formula_l1}
 named!(temp_or_until<&str, Formula>,
     ws!(do_parse!(
         lhs: formula_l1 >>
@@ -162,7 +151,7 @@ named!(temp_or_until<&str, Formula>,
     ))
 );
 
-/// until = formula_l1 {'<U>' formula_l1}
+// until = formula_l1 {'<U>' formula_l1}
 named!(equals<&str, Formula>,
     ws!(do_parse!(
         var: variable >>
@@ -197,23 +186,23 @@ named!(not_equals<&str, Formula>,
     ))
 );
 
-/// formula_l1 = not | formula_l2
+// formula_l1 = not | formula_l2
 named!(formula_l1<&str, Formula>,
     ws!(alt_complete!(
         not | formula_l2
     ))
 );
 
-/// formula_l2 = temporal | once | always | prev | bracketted_formula |
-///              exists | forall | fact
+// formula_l2 = temporal | once | always | prev | bracketted_formula |
+//              exists | forall | fact
 named!(formula_l2<&str, Formula>,
     ws!(alt_complete!(
         true_f | false_f | bracketted_formula | exists | forall | fact |equals | not_equals
     ))
 );
 
-/// Parses a FACT of the form:
-///   fact_name(arg+)
+// Parses a FACT of the form:
+//   fact_name(arg+)
 named!(fact<&str, Formula>,
     ws!(do_parse!(
         name: take_while!(|c| {
@@ -543,7 +532,7 @@ mod tests {
 
     #[test]
     fn exists_basic() {
-        let input = &format!("Ex.{}", s = TEST_FACT);
+        let input = &format!("Ex.{}", TEST_FACT);
 
         let output = parse_formula(input);
         let expected_output = build_exists("x", TEST_FORMULA!());
@@ -553,7 +542,7 @@ mod tests {
 
     #[test]
     fn exists_not_basic() {
-        let input = &format!("Ex.~{}", s = TEST_FACT);
+        let input = &format!("Ex.~{}", TEST_FACT);
 
         let output = parse_formula(input);
         let expected_output = build_exists("x", build_not(TEST_FORMULA!()));
@@ -609,7 +598,7 @@ mod tests {
 
     #[test]
     fn forall_basic() {
-        let input = &format!("Ax.{}", s = TEST_FACT);
+        let input = &format!("Ax.{}", TEST_FACT);
 
         let output = parse_formula(input);
         let expected_output = build_forall("x", TEST_FORMULA!());
