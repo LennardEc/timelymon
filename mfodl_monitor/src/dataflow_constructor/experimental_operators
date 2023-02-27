@@ -1,4 +1,3 @@
-
 use std::collections::{HashMap, HashSet};
 use std::fmt;
 use std::fmt::{Debug, Formatter};
@@ -686,51 +685,51 @@ fn var_equals_val(tuple: &Record, val: &Arg, indices: &Vec<usize>) -> bool {
 
 #[cfg(test)]
 mod test {
- use super::*;
- use std;
- use std::collections::HashMap;
- use timely;
- use timely::dataflow::operators::Probe;
- use timely::dataflow::operators::Input;
- use timely::dataflow::operators::Capture;
- use timely::dataflow::operators::capture::extract::Extract;
- use timely::dataflow::channels::pact::Pipeline;
- use parser::formula_syntax_tree::Arg;
+    use super::*;
+    use std;
+    use std::collections::HashMap;
+    use timely;
+    use timely::dataflow::operators::Probe;
+    use timely::dataflow::operators::Input;
+    use timely::dataflow::operators::Capture;
+    use timely::dataflow::operators::capture::extract::Extract;
+    use timely::dataflow::channels::pact::Pipeline;
+    use parser::formula_syntax_tree::Arg;
 
- const NUM_WORKERS: usize = 10;
+    const NUM_WORKERS: usize = 10;
 
- #[test]
- fn sand_box() {
-     let mut test : HashMap<i32, usize> = HashMap::new();
+    #[test]
+    fn sand_box() {
+        let mut test: HashMap<i32, usize> = HashMap::new();
 
-     test.insert(1,1);
-     test.entry(1).or_insert_with(|| 2);
-     test.entry(2).or_insert_with(|| 100);
+        test.insert(1, 1);
+        test.entry(1).or_insert_with(|| 2);
+        test.entry(2).or_insert_with(|| 100);
 
-     println!("{}", test.get(&1).unwrap());
-     println!("{}", test.get(&2).unwrap());
- }
+        println!("{}", test.get(&1).unwrap());
+        println!("{}", test.get(&2).unwrap());
+    }
 
- #[test]
- fn mem_test() {
-     // memL 4 + 2 <= 8 and memR 8 <= 4 + 4
-     assert_eq!(true, mem(4,8, TimeInterval::new(TS::new(2), TS::new(4))));
+    #[test]
+    fn mem_test() {
+        // memL 4 + 2 <= 8 and memR 8 <= 4 + 4
+        assert_eq!(true, mem(4, 8, TimeInterval::new(TS::new(2), TS::new(4))));
 
-     // memL 2 + 0 <= 3 and memR 3 <= 2+6
-     assert_eq!(true, mem(2,3, TimeInterval::new(TS::new(0), TS::new(6))));
+        // memL 2 + 0 <= 3 and memR 3 <= 2+6
+        assert_eq!(true, mem(2, 3, TimeInterval::new(TS::new(0), TS::new(6))));
 
-     // memL 1 + 2 <= 3 and memR 3 <= 2+4
-     assert_eq!(true, mem(1,3, TimeInterval::new(TS::new(2), TS::new(4))));
+        // memL 1 + 2 <= 3 and memR 3 <= 2+4
+        assert_eq!(true, mem(1, 3, TimeInterval::new(TS::new(2), TS::new(4))));
 
-     // 8 <= 4 + 3 violates memR
-     assert_eq!(false, mem(3,8, TimeInterval::new(TS::new(2), TS::new(4))));
+        // 8 <= 4 + 3 violates memR
+        assert_eq!(false, mem(3, 8, TimeInterval::new(TS::new(2), TS::new(4))));
 
-     // 7 + 2 <= 8 violates memL
-     assert_eq!(false, mem(7,8, TimeInterval::new(TS::new(2), TS::new(4))));
+        // 7 + 2 <= 8 violates memL
+        assert_eq!(false, mem(7, 8, TimeInterval::new(TS::new(2), TS::new(4))));
 
-     // 2 + 2 <= 3 violates memL
-     assert_eq!(false, mem(2,3, TimeInterval::new(TS::new(2), TS::new(4))))
- }
+        // 2 + 2 <= 3 violates memL
+        assert_eq!(false, mem(2, 3, TimeInterval::new(TS::new(2), TS::new(4))))
+    }
 
     #[test]
     fn get_common_variables_test() {
@@ -796,7 +795,7 @@ mod test {
         let (common_2, order_2) = get_common_variables(alpha_2_keys.clone(), beta_2_keys.clone());
 
         // check that beta and alpha hash to the same entry
-        let mut index1 : HashMap<Record, i32> = HashMap::new();
+        let mut index1: HashMap<Record, i32> = HashMap::new();
         // case 1 alpha then beta
         index1.insert(alpha1.clone(), 10);
         let key1 = split_keys_values(beta1, order_1);
@@ -805,7 +804,7 @@ mod test {
 
 
         // check that beta and alpha hash to the same entry
-        let mut index2 : HashMap<Record, i32> = HashMap::new();
+        let mut index2: HashMap<Record, i32> = HashMap::new();
         // case 2 beta then alpha
         let key2 = split_keys_values(beta2, order_2);
         index2.insert(key2.clone(), 100);
@@ -813,33 +812,33 @@ mod test {
         assert_eq!(*index2.entry(alpha2.clone()).or_default(), 100);
     }
 
- #[test]
- fn find_common_vars() {
-     let vs1 = vec!["x".into(), "y".into(), "s".into()];
-     let vs2 = vec!["z".into(), "x".into(), "w".into(), "s".into()];
+    #[test]
+    fn find_common_vars() {
+        let vs1 = vec!["x".into(), "y".into(), "s".into()];
+        let vs2 = vec!["z".into(), "x".into(), "w".into(), "s".into()];
 
-     let actual = find_common_bound_variables(vs1, vs2);
+        let actual = find_common_bound_variables(vs1, vs2);
 
-     let expected =
-         (vec!["x".into(), "s".into(), "y".into(), "z".into(), "w".into()],
-          vec![0, 2],
-          vec![1, 3]);
+        let expected =
+            (vec!["x".into(), "s".into(), "y".into(), "z".into(), "w".into()],
+             vec![0, 2],
+             vec![1, 3]);
 
-     assert_eq!(expected, actual);
- }
+        assert_eq!(expected, actual);
+    }
 
- #[test]
- fn split_keys_test() {
-     let tuple = vec![1, 2, 3];
-     let key_indices = vec![1, 0];
+    #[test]
+    fn split_keys_test() {
+        let tuple = vec![1, 2, 3];
+        let key_indices = vec![1, 0];
 
-     let expected = (vec![2, 1], vec![3]);
-     let actual = split_keys(tuple, &key_indices);
+        let expected = (vec![2, 1], vec![3]);
+        let actual = split_keys(tuple, &key_indices);
 
-     assert_eq!(expected, actual);
- }
+        assert_eq!(expected, actual);
+    }
 
- /*#[test]
+    /*#[test]
  fn test_since() {
      let data_lhs = vec![vec![vec![0], vec![1], vec![2]],
                          vec![vec![3], vec![4], vec![5]],
@@ -863,294 +862,331 @@ mod test {
 
  }*/
 
- #[test]
- fn join_test() {
-     let data_lhs = vec![vec![vec![0], vec![1], vec![2]],
-                             vec![vec![3], vec![4], vec![5]],
-                             vec![vec![6], vec![7], vec![8]]];
+    #[test]
+    fn join_test() {
+        let data_lhs = vec![
+            vec![(1, vec![0]), (1, vec![1]), (1, vec![2])],
+            vec![(2, vec![3]), (2, vec![4]), (2, vec![5])],
+            vec![(3, vec![6]), (3, vec![7]), (3, vec![8])]
+        ];
 
-     let data_rhs = vec![vec![vec![0, 10], vec![1, 100], vec![4, 10], vec![2, 10]],
-                      vec![vec![1, 11], vec![7, 11], vec![5, 11]],
-                      vec![vec![0, 12], vec![7, 12], vec![4, 12]]];
+        let data_rhs = vec![
+            vec![(1, vec![0, 10]), (1, vec![1, 100]), (1, vec![4, 10]), (1, vec![2, 10])],
+            vec![(2, vec![1, 11]), (2, vec![7, 11]), (2, vec![5, 11])],
+            vec![(3, vec![0, 12]), (3, vec![7, 12]), (3, vec![4, 12])]
+        ];
 
-     let times = vec![(1, 1), (2, 2), (3, 3)];
+        let times = vec![(1, 1), (2, 2), (3, 3)];
 
-     let lhs_attrs = vec!["x".into()];
-     let rhs_attrs = vec!["x".into(), "y".into()];
+        let lhs_attrs = vec!["x".into()];
+        let rhs_attrs = vec!["x".into(), "y".into()];
 
-     let expected = vec![(0, vec![vec![0, 10], vec![1, 100], vec![2, 10]]),
-                     (1, vec![vec![5, 11]]),
-                     (2, vec![vec![7, 12]])];
-     test_join(0, data_lhs.clone(), data_rhs.clone(), lhs_attrs.clone(),
-                     rhs_attrs.clone(), times.clone(), expected.clone());
+        let expected = vec![
+            (0, vec![(0, vec![0, 10]), (0, vec![1, 100]), (0, vec![2, 10])]),
+            (1, vec![(1, vec![5, 11])]),
+            (2, vec![(2, vec![7, 12])])];
+        test_join(0, data_lhs.clone(), data_rhs.clone(), lhs_attrs.clone(),
+                  rhs_attrs.clone(), times.clone(), expected.clone());
+    }
+
+    fn test_join(join_var: i32,
+                 data_lhs: Vec<Vec<(usize, Vec<i32>)>>,
+                 data_rhs: Vec<Vec<(usize, Vec<i32>)>>,
+                 lhs_attrs: Vec<String>,
+                 rhs_attrs: Vec<String>,
+                 times: Vec<(usize, usize)>,
+                 mut expected: Vec<(usize, Vec<(usize, Vec<i32>)>)>) {
+        let (send, recv) = ::std::sync::mpsc::channel();
+        let send = std::sync::Arc::new(std::sync::Mutex::new(send));
+
+        timely::execute(timely::Configuration::Process(NUM_WORKERS), move |worker| {
+            let send = send.lock().unwrap().clone();
+
+            let (mut lhs_input, mut rhs_input, probe) =
+                worker.dataflow::<usize, _, _>(|scope| {
+                    let (lhs_input, lhs_stream) = scope.new_input::<(usize, Record)>();
+                    let (rhs_input, rhs_stream) = scope.new_input::<(usize, Record)>();
+
+                    let (attr, output) = match join_var {
+                        0 => {
+                            lhs_stream.join(&mut 0, &rhs_stream, &lhs_attrs, &rhs_attrs)
+                        },
+                        1 => {
+                            lhs_stream.union(&mut 0, &rhs_stream, &lhs_attrs, &rhs_attrs)
+                        },
+                        2 => {
+                            lhs_stream.anti_join(&mut 0, &rhs_stream, &lhs_attrs, &rhs_attrs)
+                        },
+                        3 => {
+                            lhs_stream.since(&mut 0, &rhs_stream, &lhs_attrs, &rhs_attrs, TimeInterval::new(TS::new(2), TS::new(4)))
+                        },
+                        _ => panic!()
+                    };
+
+                    let probe = output.probe();
+                    output.capture_into(send);
+                    (lhs_input, rhs_input, probe)
+                });
+
+            for round in 0usize..data_lhs.len() {
+                if worker.index() == 0 {
+                    data_lhs.get(round).unwrap().iter().for_each(|(t, data)| {
+                        let event = data.iter().cloned().map(|arg| {
+                            Arg::Int(arg)
+                        }).collect();
+                        lhs_input.send((round, event));
+                    });
+
+                    data_rhs.get(round).unwrap().iter().for_each(|(t, data)| {
+                        let event = data.iter().cloned().map(|arg| {
+                            Arg::Int(arg)
+                        }).collect();
+
+                        rhs_input.send((round, event));
+                    });
+                }
+
+                let new_time = times[round].0;
+                lhs_input.advance_to(new_time);
+                rhs_input.advance_to(new_time);
+
+                worker.step_while(|| probe.less_than(lhs_input.time()));
+            }
+        }).unwrap();
+
+        let mut actual_res: Vec<_> = recv.extract().iter().cloned()
+            .map(|(time, tuples)| (time.inner, tuples))
+            .collect();
+
+        //Vector of (timepoint, Vector of (timestamp, data))
+        let mut expected_res = expected.into_iter().map(
+            |(timepoint, tuples)| {
+                // process tuples
+                let mut tmp_vec_in = vec![];
+                for (ts, tup) in tuples.iter() {
+                    let mut tmp_vec = vec![];
+                    for t in tup {
+                        tmp_vec.push(Arg::Int(*t))
+                    }
+
+                    tmp_vec_in.push((*ts, tmp_vec));
+                }
+                (timepoint, tmp_vec_in)
+                /*tuples.into_iter().map(|(ts, d)|
+                d.into_iter().map(|v| Arg::Int(v))
+             ).collect()*/
+            }).collect();
+
+        sort_operator_result(&mut actual_res);
+        sort_operator_result(&mut expected_res);
+
+        // Printing results:
+        println!("\nExpected:");
+        print_operator_result(&expected_res);
+        println!("\nActual:");
+        print_operator_result(&actual_res);
+
+        assert_eq!(expected_res, actual_res);
+    }
+
+    fn sort_operator_result(res: &mut Vec<(usize, Vec<(usize, Record)>)>) {
+        res.sort();
+        for (ts, tuples) in res.iter_mut() {
+            tuples.sort();
+        };
+    }
+
+    fn print_operator_result(res: &Vec<(usize, Vec<(usize, Record)>)>) {
+        res.iter().for_each(|(time, tuples)| {
+            println!("Tp {}: ", time.to_string());
+            for (ts, tuple) in tuples {
+                print!("    ");
+                tuple.into_iter().for_each(|d| {
+                    print!("TS {}:  {}  ", ts, d.to_string());
+                });
+                println!();
+            }
+        });
+    }
+
+    #[test]
+    fn union_test() {
+        let data_lhs = vec![
+            vec![(0, vec![0, 20]), (0, vec![1, 20]), (0, vec![2, 20])],
+            vec![(1, vec![3, 20]), (1, vec![4, 20]), (1, vec![5, 20])],
+            vec![(2, vec![6, 20]), (2, vec![7, 20]), (2, vec![8, 20])]
+        ];
+
+        let data_rhs = vec![
+            vec![(0,vec![10, 0]), (0,vec![10, 4]), (0,vec![10, 2])],
+            vec![(1,vec![11, 1]), (1,vec![11, 7]), (1,vec![11, 5])],
+            vec![(2, vec![12, 0]), (2, vec![12, 7]), (2, vec![12, 4])]
+        ];
+
+        let expected = vec![
+            (0, vec![(0, vec![0, 10]), (0, vec![0, 20]), (0, vec![1, 20]), (0, vec![2, 10]), (0, vec![2, 20]), (0, vec![4, 10])]),
+            (1, vec![(1, vec![1, 11]), (1, vec![3, 20]), (1, vec![4, 20]), (1, vec![5, 11]), (1, vec![5, 20]), (1, vec![7, 11])]),
+            (2, vec![(2, vec![0, 12]), (2, vec![4, 12]), (2, vec![6, 20]), (2, vec![7, 12]), (2, vec![7, 20]), (2, vec![8, 20])])
+        ];
+
+        let times = vec![(1, 1), (2, 2), (3, 3)];
+
+        let lhs_attrs = vec!["x".into(), "y".into()];
+        let rhs_attrs = vec!["y".into(), "x".into()];
+
+        test_join(1, data_lhs.clone(), data_rhs.clone(), lhs_attrs.clone(),
+                  rhs_attrs.clone(), times.clone(), expected.clone());
+    }
+
+    #[test]
+    fn anti_join_test() {
+        let data_lhs = vec![
+            vec![(0, vec![0]), (0, vec![1]), (0, vec![2])],
+            vec![(1, vec![3]), (1, vec![4]), (1, vec![5])],
+            vec![(2, vec![6]), (2, vec![7]), (2, vec![8])]
+        ];
+        let data_rhs = vec![
+            vec![(0, vec![0]), (0, vec![3]), (0, vec![6])],
+            vec![(1, vec![1]), (1, vec![4]), (1, vec![7])],
+            vec![(2, vec![2]), (2, vec![5]), (2, vec![8])]
+        ];
+
+        let times = vec![(1, 1), (2, 2), (3, 3)];
+
+        let lhs_attrs = vec!["x".into(), "y".into()];
+        let rhs_attrs = vec!["x".into(), "y".into()];
+
+        let mut expected = vec![
+            (0, vec![(0, vec![1]), (0, vec![2])]),
+            (1, vec![(1, vec![3]), (1, vec![5])]),
+            (2, vec![(2, vec![6]), (2, vec![7])])
+        ];
+
+        test_join(2, data_lhs.clone(), data_rhs.clone(), lhs_attrs.clone(),
+                  rhs_attrs.clone(), times.clone(), expected.clone());
+    }
+
+    #[test]
+    fn get_wanted_indices_test() {
+        let column_attrs = vec!["a".into(), "b".into(), "c".into()];
+        let unwanted_column_attrs = vec!["c".into()];
+
+        let(indices, new_attrs)
+            = get_wanted_indices(&column_attrs, &unwanted_column_attrs);
+
+        let expected_indices = vec![0, 1];
+
+        assert_eq!(vec!["a".to_string(), "b".to_string()], new_attrs);
+        assert_eq!(expected_indices, indices);
+    }
+
+    fn test_projection(data: Vec<Vec<(usize, Vec<i32>)>>,
+                       attrs: Vec<String>,
+                       unwanted_attrs: Vec<String>,
+                       times: Vec<(usize, usize)>,
+                       mut expected: Vec<(usize, Vec<(usize, Vec<i32>)>)>) {
+        let (send, recv) = ::std::sync::mpsc::channel();
+        let send = std::sync::Arc::new(std::sync::Mutex::new(send));
+
+        timely::execute(timely::Configuration::Process(NUM_WORKERS), move |worker| {
+            let send = send.lock().unwrap().clone();
+
+            let (mut input, probe) =
+                worker.dataflow::<usize,_,_>(|scope| {
+                    let (input, stream) = scope.new_input::<(usize, Record)>();
+
+                    let (attrs, output) = stream.projection(&mut 0, &attrs, &unwanted_attrs);
+
+                    let probe = output.probe();
+                    output.capture_into(send);
+
+                    (input, probe)
+                });
+
+            for round in 0usize..data.len() {
+                if worker.index() == 0 {
+                    data.get(round).unwrap().iter().for_each(|tuple| {
+                        let (ts, tup) = tuple.clone();
+                        let event = tup.iter().cloned().map(|arg| {
+                            Arg::Int(arg)
+                        }).collect();
+                        input.send((ts, event));
+                    });
+                }
+
+                let new_time = times[round].0;
+                input.advance_to(new_time);
+
+                worker.step_while(|| probe.less_than(input.time()));
+            }
+        }).unwrap();
+
+        let mut actual_res: Vec<_> = recv.extract().iter().cloned()
+            .map(|(time, tuples)| (time.inner, tuples))
+            .collect();
+
+        let mut expected_res = expected.into_iter().map(
+            |(timepoint, tuples)| {
+                // process tuples
+                let mut tmp_vec_in = vec![];
+                for (ts, tup) in tuples.iter() {
+                    let mut tmp_vec = vec![];
+                    for t in tup {
+                        tmp_vec.push(Arg::Int(*t))
+                    }
+                    tmp_vec_in.push((*ts, tmp_vec));
+                }
+                (timepoint, tmp_vec_in)
+            }).collect();
+
+        sort_operator_result(&mut actual_res);
+        sort_operator_result(&mut expected_res);
+
+        // Printing results:
+        println!("\nExpected:");
+        print_operator_result(&expected_res);
+        println!("\nActual:");
+        print_operator_result(&actual_res);
+
+        assert_eq!(expected_res, actual_res);
+    }
+
+    #[test]
+    fn projection_test() {
+        let data = vec![
+            vec![(0, vec![0, 100]), (0, vec![1, 101]), (0, vec![2, 102])],
+            vec![(1, vec![3, 113]), (1, vec![4, 114]), (1, vec![5, 115])],
+            vec![(2, vec![6, 126]), (2, vec![7, 127]), (2, vec![8, 128])]
+        ];
+
+        let times = vec![(1, 1), (2, 2), (3, 3)];
+
+        let attrs = vec!["x".into(), "y".into()];
+
+        let mut unwanted_attrs = vec!["y".into()];
+
+        let mut expected = vec![
+            (0, vec![(0, vec![0]), (0, vec![1]), (0, vec![2])]),
+            (1, vec![(1, vec![3]), (1, vec![4]), (1, vec![5])]),
+            (2, vec![(2, vec![6]), (2, vec![7]), (2, vec![8])])
+        ];
+
+        test_projection(data.clone(), attrs.clone(), unwanted_attrs.clone(),
+                        times.clone(), expected.clone());
+
+        unwanted_attrs = vec!["x".into()];
+
+        /*expected = vec![(0, vec![vec![100], vec![101], vec![102]]),
+                        (1, vec![vec![113], vec![114], vec![115]]),
+                        (2, vec![vec![126], vec![127], vec![128]])];*/
+
+        expected = vec![
+            (0, vec![(0, vec![100]), (0, vec![101]), (0, vec![102])]),
+            (1, vec![(1, vec![113]), (1, vec![114]), (1, vec![115])]),
+            (2, vec![(2, vec![126]), (2, vec![127]), (2, vec![128])])
+        ];
+
+        test_projection(data.clone(), attrs.clone(), unwanted_attrs.clone(),
+                        times.clone(), expected.clone());
  }
-
- fn test_join(join_var: i32,
-                    data_lhs: Vec<Vec<Vec<i32>>>,
-                    data_rhs: Vec<Vec<Vec<i32>>>,
-                    lhs_attrs: Vec<String>,
-                    rhs_attrs: Vec<String>,
-                    times: Vec<(usize, usize)>,
-                    mut expected: Vec<(usize, Vec<Vec<i32>>)>) {
-
-     let (send, recv) = ::std::sync::mpsc::channel();
-     let send = std::sync::Arc::new(std::sync::Mutex::new(send));
-
-     timely::execute(timely::Configuration::Process(NUM_WORKERS), move |worker| {
-         let send = send.lock().unwrap().clone();
-
-         let (mut lhs_input, mut rhs_input, probe) =
-             worker.dataflow::<usize,_,_>(|scope| {
-             let (lhs_input, lhs_stream) = scope.new_input::<(usize, Record)>();
-             let (rhs_input, rhs_stream) = scope.new_input::<(usize, Record)>();
-
-             let (attr, output) = match join_var {
-                 0 => {
-                     lhs_stream.join(&mut 0, &rhs_stream, &lhs_attrs, &rhs_attrs)
-                 },
-                 1 => {
-                     lhs_stream.union(&mut 0, &rhs_stream, &lhs_attrs, &rhs_attrs)
-                 },
-                 2 => {
-                     lhs_stream.anti_join(&mut 0, &rhs_stream, &lhs_attrs, &rhs_attrs)
-                 },
-                 3 => {
-                   lhs_stream.since(&mut 0, &rhs_stream, &lhs_attrs, &rhs_attrs, TimeInterval::new(TS::new(2), TS::new(4)))
-                 },
-                 _ => panic!()
-             };
-
-             let probe = output.probe();
-             output.capture_into(send);
-             (lhs_input, rhs_input, probe)
-         });
-
-         for round in 0usize..data_lhs.len() {
-             if worker.index() == 0 {
-                 data_lhs.get(round).unwrap().iter().for_each(|data| {
-                     let event = data.iter().cloned().map(|arg| {
-                         Arg::Int(arg)
-                     }).collect();
-                     lhs_input.send((round, event));
-                 });
-
-                 data_rhs.get(round).unwrap().iter().for_each(|data| {
-                     let event = data.iter().cloned().map(|arg| {
-                         Arg::Int(arg)
-                     }).collect();
-
-                     rhs_input.send((round, event));
-                 });
-             }
-
-             let new_time = times[round].0;
-             lhs_input.advance_to(new_time);
-             rhs_input.advance_to(new_time);
-
-             worker.step_while(|| probe.less_than(lhs_input.time()));
-         }
-     }).unwrap();
-
-     let mut actual_res: Vec<_> = recv.extract().iter().cloned()
-         .map(|(time, tuples)| (time.inner, tuples))
-         .collect();
-
-     let mut expected_res: Vec<_> = expected.into_iter()
-         .map(|(time, tuples)| {
-             (time, tuples.into_iter().map(|tuple| {
-                 tuple.into_iter().map(|arg| Arg::Int(arg)).collect()
-             }).collect())
-         })
-         .collect();
-
-     sort_operator_result(&mut actual_res);
-     sort_operator_result(&mut expected_res);
-
-     // Printing results:
-     println!("\nExpected:");
-     print_operator_result(&expected_res);
-     println!("\nActual:");
-     print_operator_result(&actual_res);
-
-     assert_eq!(expected_res, actual_res);
- }
-
- fn sort_operator_result(res: &mut Vec<(usize, Vec<(usize, Record)>)>) {
-     res.sort();
-     for (ts, tuples) in res.iter_mut() {
-         tuples.1.sort();
-     };
- }
-
- fn print_operator_result(res: &Vec<(usize, Vec<(usize, Record)>)>) {
-     res.iter().for_each(|(time, tuples)| {
-         println!("Tp {}: ", time.to_string());
-         for tuple in tuples {
-             print!("    ");
-             tuple.1.into_iter().for_each(|d| {
-                 print!("  {}  ", d.to_string());
-             });
-             println!();
-         }
-     });
- }
-
- #[test]
- fn union_test() {
-     let data_lhs = vec![vec![vec![0, 20], vec![1, 20], vec![2, 20]],
-                      vec![vec![3, 20], vec![4, 20], vec![5, 20]],
-                      vec![vec![6, 20], vec![7, 20], vec![8, 20]]];
-     let data_rhs = vec![vec![vec![10, 0], vec![10, 4], vec![10, 2]],
-                      vec![vec![11, 1], vec![11, 7], vec![11, 5]],
-                      vec![vec![12, 0], vec![12, 7], vec![12, 4]]];
-
-     let times = vec![(1, 1), (2, 2), (3, 3)];
-
-     let lhs_attrs = vec!["x".into(), "y".into()];
-     let rhs_attrs = vec!["y".into(), "x".into()];
-
-     let mut expected = Vec::new();
-
-     data_lhs.clone().into_iter().zip(data_rhs.clone().into_iter()).enumerate().for_each(|(i, (mut d1, mut d2))| {
-         let mut d2_cpy = d2.clone().into_iter().map(|mut d| {
-             d.reverse();
-             d
-         }).collect();
-         d1.append(&mut d2_cpy);
-         expected.push((i, d1));
-     });
-
-     test_join(1, data_lhs.clone(), data_rhs.clone(), lhs_attrs.clone(),
-                     rhs_attrs.clone(), times.clone(), expected.clone());
- }
-
- #[test]
- fn anti_join_test() {
-     let data_lhs = vec![vec![vec![0], vec![1], vec![2]],
-                      vec![vec![3], vec![4], vec![5]],
-                      vec![vec![6], vec![7], vec![8]]];
-     let data_rhs = vec![vec![vec![0], vec![3], vec![6]],
-                      vec![vec![1], vec![4], vec![7]],
-                      vec![vec![2], vec![5], vec![8]]];
-
-     let times = vec![(1, 1), (2, 2), (3, 3)];
-
-     let lhs_attrs = vec!["x".into(), "y".into()];
-     let rhs_attrs = vec!["x".into(), "y".into()];
-
-     let mut expected = vec![(0, vec![vec![1], vec![2]]),
-                             (1, vec![vec![3], vec![5]]),
-                             (2, vec![vec![6], vec![7]])];
-
-     test_join(2, data_lhs.clone(), data_rhs.clone(), lhs_attrs.clone(),
-                     rhs_attrs.clone(), times.clone(), expected.clone());
- }
-
- fn test_projection(data: Vec<Vec<Vec<i32>>>,
-                    attrs: Vec<String>,
-                    unwanted_attrs: Vec<String>,
-                    times: Vec<(usize, usize)>,
-                    mut expected: Vec<(usize, Vec<Vec<i32>>)>) {
-     let (send, recv) = ::std::sync::mpsc::channel();
-     let send = std::sync::Arc::new(std::sync::Mutex::new(send));
-
-     timely::execute(timely::Configuration::Process(NUM_WORKERS), move |worker| {
-         let send = send.lock().unwrap().clone();
-
-         let (mut input, probe) =
-             worker.dataflow::<usize,_,_>(|scope| {
-             let (input, stream) = scope.new_input::<Record>();
-
-             let (attrs, output) = stream.projection(&mut 0, &attrs, &unwanted_attrs);
-
-             let probe = output.probe();
-             output.capture_into(send);
-
-             (input, probe)
-         });
-
-         for round in 0usize..data.len() {
-             if worker.index() == 0 {
-                 data.get(round).unwrap().iter().for_each(|tuple| {
-                     let event = tuple.iter().cloned().map(|arg| {
-                         Arg::Int(arg)
-                     }).collect();
-                     input.send(event);
-                 });
-             }
-
-             let new_time = times[round].0;
-             input.advance_to(new_time);
-
-             worker.step_while(|| probe.less_than(input.time()));
-         }
-     }).unwrap();
-
-     let mut actual_res: Vec<_> = recv.extract().iter().cloned()
-         .map(|(time, tuples)| (time.inner, tuples))
-         .collect();
-
-     let mut expected_res: Vec<_> = expected.into_iter()
-         .map(|(time, tuples)| {
-             (time, tuples.into_iter().map(|tuple| {
-                 tuple.into_iter().map(|arg| Arg::Int(arg)).collect()
-             }).collect())
-         })
-         .collect();
-
-     sort_operator_result(&mut actual_res);
-     sort_operator_result(&mut expected_res);
-
-     // Printing results:
-     println!("\nExpected:");
-     print_operator_result(&expected_res);
-     println!("\nActual:");
-     print_operator_result(&actual_res);
-
-     assert_eq!(expected_res, actual_res);
- }
-
- #[test]
- fn projection_test() {
-     let data = vec![vec![vec![0, 100], vec![1, 101], vec![2, 102]],
-                     vec![vec![3, 113], vec![4, 114], vec![5, 115]],
-                     vec![vec![6, 126], vec![7, 127], vec![8, 128]]];
-
-     let times = vec![(1, 1), (2, 2), (3, 3)];
-
-     let attrs = vec!["x".into(), "y".into()];
-
-     let mut unwanted_attrs = vec!["y".into()];
-
-     let mut expected = vec![(0, vec![vec![0], vec![1], vec![2]]),
-                             (1, vec![vec![3], vec![4], vec![5]]),
-                             (2, vec![vec![6], vec![7], vec![8]])];
-
-     test_projection(data.clone(), attrs.clone(), unwanted_attrs.clone(),
-                     times.clone(), expected.clone());
-
-     unwanted_attrs = vec!["x".into()];
-
-     expected = vec![(0, vec![vec![100], vec![101], vec![102]]),
-                             (1, vec![vec![113], vec![114], vec![115]]),
-                             (2, vec![vec![126], vec![127], vec![128]])];
-
-     test_projection(data.clone(), attrs.clone(), unwanted_attrs.clone(),
-                     times.clone(), expected.clone());
- }
-
- #[test]
- fn get_wanted_indices_test() {
-     let column_attrs = vec!["a".into(), "b".into(), "c".into()];
-     let unwanted_column_attrs = vec!["c".into()];
-
-     let(indices, new_attrs)
-         = get_wanted_indices(&column_attrs, &unwanted_column_attrs);
-
-     let expected_indices = vec![0, 1];
-
-     assert_eq!(vec!["a".to_string(), "b".to_string()], new_attrs);
-     assert_eq!(expected_indices, indices);
- }
-
 }
