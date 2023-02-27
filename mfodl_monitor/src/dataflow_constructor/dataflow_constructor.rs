@@ -13,6 +13,7 @@ use timely::dataflow::operators::feedback::ConnectLoop;
 use timely::dataflow::scopes::Child;
 use timely::dataflow::scopes::Root;
 use timely::dataflow::operators::Delay;
+use timely_communication::allocator::Generic;
 
 use timeunits::{TS, TP};
 use timeunits::TP::{CURR, PREV};
@@ -29,7 +30,7 @@ use evaluation_plan_generator::evaluation_plan_generator::Expr::*;
 use dataflow_constructor::operators::{Operators};
 
 pub type Record = Vec<Arg>;
-type MonitorStream<'a, A> = Stream<Child<'a, Root<A>, usize>, Record>;
+type MonitorStream<'a, A> = Stream<Child<'a, Root<A>, usize>, (usize, Record)>;
 type DataStream<'a, A> = Stream<Child<'a, Root<A>, usize>, (usize, String)>;
 
 struct DataflowConstructor<'a, A: Allocate> {
@@ -98,7 +99,6 @@ impl<'a, A: Allocate> DataflowConstructor<'a, A> {
         });
 
         let output = self.data_stream.unary(exchange, "Base Stream", move |_cap, _info| {
-
             move |input, output| {
                 while let Some((time, data)) = input.next() {
                     if data.len() == 0 {
@@ -109,12 +109,12 @@ impl<'a, A: Allocate> DataflowConstructor<'a, A> {
                     let var_indices_copy = var_indices.clone();
                     let val_indices_copy = val_indices.clone();
                     let vals_copy = f_vals.clone();
-                    data.iter().for_each(|d| {
-                        let f = parse_formula(&d.1);
+                    data.iter().for_each(|(ts, d)| {
+                        let f = parse_formula(&d);
                         let (name, vars, vals) =
                             split_vars_from_vals(&f, &var_indices_copy, &val_indices_copy);
                         if name == name_copy && vals == vals_copy {
-                            output.session(&time).give(vars.clone());
+                            output.session(&time).give((ts.clone(), vars.clone()));
                         }
                     })
                 }
@@ -371,7 +371,7 @@ mod tests {
     fn test_dataflow(policy: String,
                      datas: Vec<Vec<&str>>,
                      times: Vec<(usize, usize)>,
-                     mut expected: Vec<(usize, Vec<Record>)>) {
+                     mut expected: Vec<(usize, Vec<(usize, Record)>)>) {
         let (send, recv) = ::std::sync::mpsc::channel();
         let send = ::std::sync::Arc::new(::std::sync::Mutex::new(send));
 
@@ -384,8 +384,7 @@ mod tests {
             let send = send.lock().unwrap().clone();
 
             let (mut input, probe) =
-                worker.dataflow::<usize,_,_>(|scope| {
-
+                worker.dataflow::<usize, _, _>(|scope| {
                     let (input, stream) = scope.new_input::<(usize, String)>();
 
                     let (attrs, output) = create_dataflow(graph.clone(),
@@ -402,8 +401,8 @@ mod tests {
 
             worker.step_while(|| probe.less_than(input.time()));
             // Send data and step the workers
-            for round in 0usize..times.len()-1 {
-                let next_epoch = times[round+1].0;
+            for round in 0usize..times.len() - 1 {
+                let next_epoch = times[round + 1].0;
 
                 if worker.index() == 0 {
                     let data = input_data.get(round).unwrap_or(&Vec::new()).clone();
@@ -411,7 +410,6 @@ mod tests {
                     for d in data {
                         input.send((times[round].1, d));
                     }
-
                 }
 
                 input.advance_to(next_epoch);
@@ -423,6 +421,7 @@ mod tests {
             worker.step();
         }).unwrap();
 
+        // Vector holding a tuple (timepoint, vector with data for each timestamp)
         let mut actual_res: Vec<_> = recv.extract().iter().cloned()
             .map(|(time, tuples)| (time.inner, tuples))
             .collect();
@@ -439,36 +438,28 @@ mod tests {
         assert_eq!(expected, actual_res);
     }
 
-    fn print_operator_result(res: &Vec<(usize, Vec<Record>)>) {
+    fn print_operator_result(res: &Vec<(usize, Vec<(usize, Record)>)>) {
         res.iter().for_each(|(time, tuples)| {
             println!("Tp {}: ", time.to_string());
-            for tuple in tuples {
+            for (ts, tuple) in tuples {
                 print!("    ");
                 tuple.into_iter().for_each(|d| {
-                    print!("  {}  ", d.to_string());
+                    print!("TS {}:  {}  ", ts, d.to_string());
                 });
                 println!();
             }
         });
     }
 
-    fn sort_operator_result(res: &mut Vec<(usize, Vec<Record>)>) {
-
+    fn sort_operator_result(res: &mut Vec<(usize, Vec<(usize, Record)>)>) {
         res.sort();
 
         for (tp, tuples) in res.iter_mut() {
             tuples.sort();
             for mut t in tuples {
-                t.sort();
+                t.1.sort();
             }
         }
-
-        /*res.iter().for_each(|(ref mut tp, ref mut tuples)|{
-            tuples.sort();
-            for mut t in tuples {
-                t.sort();
-            }
-        });*/
     }
 
     #[test]
@@ -481,9 +472,11 @@ mod tests {
 
         let policy = "p(x)".to_string();
 
-        let expected = vec![(0, vec![vec![Arg::Int(4)]]),
-                            (1, vec![vec![Arg::Int(5)]]),
-                            (2, vec![vec![Arg::Int(6)]])];
+        let expected = vec![
+            (0, vec![(0, vec![Arg::Int(4)])]),
+            (1, vec![(1, vec![Arg::Int(5)])]),
+            (2, vec![(2, vec![Arg::Int(6)])])
+        ];
 
         test_dataflow(policy, data, times, expected);
     }
@@ -498,9 +491,11 @@ mod tests {
 
         let policy = "p(x, y)".to_string();
 
-        let expected = vec![(0, vec![vec![Arg::Int(3), Arg::Int(4)]]),
-                            (1, vec![vec![Arg::Int(5), Arg::Int(6)]]),
-                            (2, vec![vec![Arg::Int(7), Arg::Int(8)]])];
+        let expected = vec![
+            (0, vec![(0, vec![Arg::Int(3), Arg::Int(4)])]),
+            (1, vec![(1, vec![Arg::Int(5), Arg::Int(6)])]),
+            (2, vec![(2, vec![Arg::Int(7), Arg::Int(8)])])
+        ];
 
         test_dataflow(policy, data, times, expected);
     }
@@ -515,9 +510,11 @@ mod tests {
 
         let policy = "p(x, y)".to_string();
 
-        let expected = vec![(0, vec![vec![Arg::Int(3), Arg::Str("foo".to_string())]]),
-                            (1, vec![vec![Arg::Int(5), Arg::Str("bar".to_string())]]),
-                            (2, vec![vec![Arg::Int(7), Arg::Str("blah".to_string())]])];
+        let expected = vec![
+            (0, vec![(0, vec![Arg::Int(3), Arg::Str("foo".to_string())])]),
+            (1, vec![(1, vec![Arg::Int(5), Arg::Str("bar".to_string())])]),
+            (2, vec![(2, vec![Arg::Int(7), Arg::Str("blah".to_string())])])
+        ];
 
         test_dataflow(policy, data, times, expected);
     }
@@ -532,8 +529,10 @@ mod tests {
 
         let policy = "p(x)&&q(x)".to_string();
 
-        let expected = vec![(0, vec![vec![Arg::Int(3)]]),
-                            (1, vec![vec![Arg::Int(5)]])];
+        let expected = vec![
+            (0, vec![(0, vec![Arg::Int(3)])]),
+            (1, vec![(1, vec![Arg::Int(5)])])
+        ];
 
         test_dataflow(policy, data, times, expected);
     }
@@ -548,8 +547,10 @@ mod tests {
 
         let policy = "p(x, y)&&q(x, z)".to_string();
 
-        let expected = vec![(0, vec![vec![Arg::Int(3), Arg::Int(4), Arg::Int(5)]]),
-                            (1, vec![vec![Arg::Int(5), Arg::Int(6), Arg::Int(7)]])];
+        let expected = vec![
+            (0, vec![(0,vec![ Arg::Int(3), Arg::Int(4), Arg::Int(5)])]),
+            (1, vec![(1,vec![ Arg::Int(5), Arg::Int(6), Arg::Int(7)])])
+        ];
 
         test_dataflow(policy, data, times, expected);
     }
@@ -564,7 +565,7 @@ mod tests {
 
         let policy = "p(x)&&~q(x)".to_string();
 
-        let expected = vec![(2, vec![vec![Arg::Int(7)]])];
+        let expected = vec![(2, vec![(2, vec![Arg::Int(7)])])];
 
         test_dataflow(policy, data, times, expected);
     }
@@ -579,8 +580,10 @@ mod tests {
 
         let policy = "Ex.(p(x, y)&&q(x, z))".to_string();
 
-        let expected = vec![(0, vec![vec![Arg::Int(4), Arg::Int(5)]]),
-                            (1, vec![vec![Arg::Int(6), Arg::Int(7)]])];
+        let expected = vec![
+            (0, vec![(0, vec![Arg::Int(4), Arg::Int(5)])]),
+            (1, vec![(1, vec![Arg::Int(6), Arg::Int(7)])])
+        ];
 
         test_dataflow(policy, data, times, expected);
     }
