@@ -18,22 +18,24 @@ impl TimeInterval {
         TimeInterval {start, end}
     }
 
-    pub fn get_start(self) -> usize {
+    pub fn get_start(self) -> Option<usize> {
         match self {
             TimeInterval {start, end } =>
                 match start {
-                    FINITE(x) => x,
-                    _ => 0
+                    FINITE(x) => Option::Some(x),
+                    INFINITY => Option::None,
+                    _ => Option::None
                 }
         }
     }
 
-    pub fn get_end(self) -> usize {
+    pub fn get_end(self) -> Option<usize> {
         match self {
             TimeInterval {start, end } =>
                 match end {
-                    FINITE(x) => x,
-                    _ => 0
+                    FINITE(x) => Option::Some(x),
+                    INFINITY => Option::None,
+                    _ => Option::None
                 }
         }
     }
