@@ -8,6 +8,7 @@ pub trait SatisfactionDs {
     fn empty() -> Self;
     fn init(satisfaction: Vec<Intervals>, lower_bound: usize) -> Self;
     fn clone(self: &mut Self) -> Self;
+    fn get_bound(self: &mut Self) -> u64;
     fn copy_satisfactions(self: &mut Self) -> Vec<Intervals>;
     fn slide_lower_bound(self: &mut Self, new_bound: usize);
     fn insert(self: &mut Self, time_point : usize);
@@ -85,6 +86,10 @@ impl SatisfactionDs for NaiveSatisfactionDs {
             satisfactions: self.satisfactions.clone(),
             returned_satisfactions: self.returned_satisfactions.clone(),
         }
+    }
+
+    fn get_bound(self: &mut Self) -> u64 {
+        self.lower_bound.clone()
     }
 
     fn copy_satisfactions(self: &mut Self) -> Vec<Intervals> {
