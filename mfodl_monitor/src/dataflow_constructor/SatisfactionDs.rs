@@ -1,16 +1,15 @@
-use std::cmp::Ordering;
-use std::cmp::Ordering::{Equal, Greater, Less};
 use std::fmt;
 use std::fmt::Formatter;
 use dataflow_constructor::SatisfactionDs::Intervals::{Interval, Literal};
 
 pub trait SatisfactionDs {
-    fn empty() -> Self;
-    fn init(satisfaction: Vec<Intervals>, lower_bound: usize) -> Self;
+    fn empty(since_or_until : bool) -> Self;
+    fn init(since_or_until : bool, satisfaction: Vec<Intervals>, bound: usize) -> Self;
     fn clone(self: &mut Self) -> Self;
     fn get_bound(self: &mut Self) -> u64;
     fn copy_satisfactions(self: &mut Self) -> Vec<Intervals>;
-    fn slide_lower_bound(self: &mut Self, new_bound: usize);
+    // rename to slide_bound -> if since then slide_lower_bound else slide_upper_bound
+    fn slide_bound(self: &mut Self, new_bound: usize);
     fn insert(self: &mut Self, time_point : usize);
     fn output(self: &mut Self) -> Vec<usize>;
 }
@@ -32,9 +31,10 @@ impl fmt::Display for Intervals {
 
 #[derive(Default)]
 pub struct NaiveSatisfactionDs {
-    pub(crate) lower_bound: u64,
+    pub(crate) bound: u64,
     pub(crate) satisfactions: Vec<Intervals>,
     pub(crate) returned_satisfactions: u64,
+    pub(crate) since_or_until: bool,
 }
 
 fn compare(interval : &Intervals, time_point : usize) -> i8 {
@@ -64,62 +64,71 @@ fn find_index(tmp : Vec<Intervals>, k: usize) -> usize {
 }
 
 impl SatisfactionDs for NaiveSatisfactionDs {
-    fn empty() -> Self{
+    fn empty(mode : bool) -> Self{
         NaiveSatisfactionDs{
-            lower_bound: 0,
+            bound: 0,
             satisfactions: vec![],
             returned_satisfactions: 0,
+            since_or_until: mode
         }
     }
 
-    fn init(satisfaction : Vec<Intervals>, lower_bound: usize) -> Self{
+    fn init(mode : bool, satisfaction : Vec<Intervals>, lower_bound: usize) -> Self{
         NaiveSatisfactionDs {
-            lower_bound: lower_bound as u64,
+            bound: lower_bound as u64,
             satisfactions: satisfaction,
             returned_satisfactions: lower_bound as u64,
+            since_or_until: mode,
         }
     }
 
     fn clone(self: &mut Self) -> Self {
         NaiveSatisfactionDs{
-            lower_bound: self.lower_bound.clone(),
+            bound: self.bound.clone(),
             satisfactions: self.satisfactions.clone(),
             returned_satisfactions: self.returned_satisfactions.clone(),
+            since_or_until: self.since_or_until.clone()
         }
     }
 
     fn get_bound(self: &mut Self) -> u64 {
-        self.lower_bound.clone()
+        self.bound.clone()
     }
 
     fn copy_satisfactions(self: &mut Self) -> Vec<Intervals> {
         self.satisfactions.clone()
     }
 
-    fn slide_lower_bound(&mut self, new_bound: usize) {
-        if new_bound <= self.lower_bound as usize {
+    fn slide_bound(&mut self, new_bound: usize) {
+        if self.since_or_until {
+            slide_lower_bound(self, new_bound)
+        }else {
+            slide_upper_bound(self, new_bound)
+        }
+        /*
+        if new_bound <= self.bound as usize {
             return;
         }
 
         let is_empty = self.satisfactions.is_empty();
         if is_empty {
-            self.lower_bound = new_bound as u64;
+            self.bound = new_bound as u64;
             self.returned_satisfactions = new_bound as u64;
             return;
         }
 
-        // if first element is bigger than new bound don't no garbage collection
+        // if first element is bigger than new bound do no garbage collection
         let no_clean_flag = match self.satisfactions[0] {
             Literal(a) => (a > new_bound as u64),
             Interval(a, _) => (a > new_bound as u64)
         };
 
         // clean satisfactions if non-empty
-        if !is_empty && !no_clean_flag {
+        if !no_clean_flag {
             // new bound +1 because we only want to consider values bigger than new_bound not equal
             let mut new_ind = find_index(self.satisfactions.clone(), new_bound+1);
 
-            // if all the elements are smaller than the new_bound
+            // if all the elements are smaller than the new_bound (index comparison not values)
             if new_ind >= self.satisfactions.len() {
                 self.satisfactions = Vec::new();
             }else {
@@ -143,8 +152,8 @@ impl SatisfactionDs for NaiveSatisfactionDs {
         }
 
         // set new values
-        self.lower_bound = new_bound as u64;
-        self.returned_satisfactions = new_bound as u64;
+        self.bound = new_bound as u64;
+        self.returned_satisfactions = new_bound as u64;*/
     }
 
     fn insert(&mut self, time_point: usize) {
@@ -229,35 +238,214 @@ impl SatisfactionDs for NaiveSatisfactionDs {
         } else {
             self.satisfactions.insert(index, Literal(time_point as u64));
         }
+
     }
 
     fn output(&mut self) -> Vec<usize> {
-        let head = &self.satisfactions[0];
+        if self.satisfactions.is_empty() { return vec![] };
 
-        // check if the first element is connected to the lower bound in other words consecutive
-        let first_elem_connect = match head {
-            Literal(a) => a-1 == self.lower_bound,
-            Interval(a, _) => a-1 == self.lower_bound,
-        };
-
-        // get the former largest element
-        let longest_seq = match head {
-            Literal(a) => a,
-            Interval(_, b) => b,
-        };
-
-        // return an empty vector if there is no connection between lower bound and minimum
-        // if the first element is connected and the new longest sequence is bigger than the highest returned satisfaction
-        return if first_elem_connect && (longest_seq > &self.returned_satisfactions) {
-            let lower_elem = &self.returned_satisfactions + 1;
-            self.returned_satisfactions = longest_seq.clone();
-            vec![lower_elem as usize, longest_seq.clone() as usize]
+        return if self.since_or_until {
+            //true -> since
+            output_since(self)
         } else {
-            vec![]
+            output_until(self)
         }
     }
 }
 
+fn output_until(ds : &mut NaiveSatisfactionDs) -> Vec<usize> {
+    let last = &ds.satisfactions.len()-1;
+    let tail = &ds.satisfactions[last];
+
+    // check if the first element is connected to the lower bound in other words consecutive
+    let last_elem_connect = match tail {
+        Literal(a) => if *a == ds.bound {true} else {a+1 == ds.bound },
+        Interval(_, b) => if *b == ds.bound {true} else {b+1 == ds.bound },
+    };
+
+    /*match tail {
+        Literal(a) => println!("a: {}     ds.bound: {}", *a, ds.bound),
+        Interval(_, b) => println!("b: {}     ds.bound: {}", *b, ds.bound)
+    };
+
+    println!("Last elem connect: {}", last_elem_connect);*/
+
+    // get the former smallest element
+    let longest_seq = match tail {
+        Literal(a) => a,
+        Interval(a, _) => a,
+    };
+
+    // return an empty vector if there is no connection between upper bound and minimum
+    // if the last element is connected and the new longest sequence is smaller than the smallest returned satisfaction
+    return if last_elem_connect && (longest_seq < &ds.returned_satisfactions) {
+        let lower_elem = if &ds.returned_satisfactions >= &1 {&ds.returned_satisfactions - 1} else {0};
+        ds.returned_satisfactions = longest_seq.clone();
+        //vec![lower_elem as usize, longest_seq.clone() as usize]
+        vec![longest_seq.clone() as usize, lower_elem as usize]
+    } else {
+        vec![]
+    }
+}
+
+fn output_since(ds : &mut NaiveSatisfactionDs) -> Vec<usize> {
+    let head = &ds.satisfactions[0];
+
+    // check if the first element is connected to the lower bound in other words consecutive
+    let first_elem_connect = match head {
+        Literal(a) => if *a == ds.bound {true} else {a-1 == ds.bound },
+        Interval(a, _) => if *a == ds.bound {true} else {a-1 == ds.bound },
+    };
+
+    // get the former largest element
+    let longest_seq = match head {
+        Literal(a) => a,
+        Interval(_, b) => b,
+    };
+
+    // return an empty vector if there is no connection between lower bound and minimum
+    // if the first element is connected and the new longest sequence is bigger than the highest returned satisfaction
+    return if first_elem_connect && (longest_seq > &ds.returned_satisfactions) {
+        let lower_elem = &ds.returned_satisfactions + 1;
+        ds.returned_satisfactions = longest_seq.clone();
+        vec![lower_elem as usize, longest_seq.clone() as usize]
+    } else {
+        vec![]
+    }
+}
+
+fn slide_lower_bound(ds : &mut NaiveSatisfactionDs, new_bound: usize) {
+    // slide lower bound to the right
+    if new_bound <= ds.bound as usize {
+        return;
+    }
+
+    let is_empty = ds.satisfactions.is_empty();
+    if is_empty {
+        ds.bound = new_bound as u64;
+        ds.returned_satisfactions = new_bound as u64;
+        return;
+    }
+
+    // if first element is bigger than new bound do no garbage collection
+    let no_clean_flag = match ds.satisfactions[0] {
+        Literal(a) => (a > new_bound as u64),
+        Interval(a, _) => (a > new_bound as u64)
+    };
+
+    // clean satisfactions if non-empty
+    if !no_clean_flag {
+        // new bound +1 because we only want to consider values bigger than new_bound not equal
+        let mut new_ind = find_index(ds.satisfactions.clone(), new_bound+1);
+
+        // if all the elements are smaller than the new_bound
+        if new_ind >= ds.satisfactions.len() {
+            ds.satisfactions = Vec::new();
+        }else {
+            let new_first = match ds.satisfactions[new_ind] {
+                Literal(a) => Literal(a),
+                // if new bound is in the middle -> adjust interval or
+                // if new bound is the last element of the interval change to
+                Interval(a, b) => if (a < new_bound as u64) && ((new_bound as u64) < b) {Interval((new_bound + 1) as u64, b)}
+                else if (new_bound as u64) + 1 == b {Literal(b)} else {Interval(a, b)}
+            };
+
+            ds.satisfactions[new_ind] = new_first;
+
+            let mut counter = 0;
+            ds.satisfactions.retain(|_| {
+                let t = counter < new_ind;
+                counter += 1;
+                !t}
+            );
+        }
+    }
+
+    // set new values
+    ds.bound = new_bound as u64;
+    ds.returned_satisfactions = new_bound as u64;
+}
+
+fn slide_upper_bound(ds : &mut NaiveSatisfactionDs, new_bound: usize) {
+   // println!("slide_upper_bound\n");
+    // slide upper bound to the left
+    if new_bound == ds.bound as usize {
+        return;
+    }
+
+    let is_empty = ds.satisfactions.is_empty();
+    if is_empty {
+        ds.bound = new_bound as u64;
+        ds.returned_satisfactions = new_bound as u64;
+        return;
+    }
+
+    let length = ds.satisfactions.len() - 1;
+
+    // if last element is smaller than new bound do no garbage collection
+    // if first element is bigger than new bound do no garbage collection
+    let no_clean_flag = match ds.satisfactions[length] {
+        Literal(a) => (a < new_bound as u64),
+        Interval(_, b) => (b < new_bound as u64)
+    };
+
+    //println!("clean flag {}", no_clean_flag);
+
+    // clean satisfactions if non-empty
+    if !no_clean_flag {
+        // new bound + 1 because we only want to consider values bigger than new_bound not equal
+        let mut new_ind = find_index(ds.satisfactions.clone(), new_bound-1);
+        //println!("new_ind: {}", new_ind.clone());
+
+
+        let smaller_than_min = match ds.satisfactions[0] {
+            Literal(a) => new_bound < a.clone() as usize,
+            Interval(a, _) => new_bound < a.clone() as usize
+        };
+
+        // if all the elements are bigger than the new_bound (index comparison not values)
+        if new_ind == 0 && smaller_than_min {
+            ds.satisfactions = Vec::new();
+        }else {
+            let new_first = match ds.satisfactions[new_ind] {
+                Literal(a) => Literal(a),
+                // if new bound is in the middle -> adjust interval or
+                // if new bound is the last element of the interval change too
+                Interval(a, b) =>
+                    // adapt interval if new bound in between
+                    if (a > new_bound as u64) && ((new_bound as u64) < b) {Interval(a, (new_bound - 1) as u64)}
+                    // new bound is one bigger than the leftmost element, convert Interval to literal
+                    else if (new_bound as u64) - 1 == a {Literal(a)}
+                    // new bound is equal to b
+                    else if (new_bound as u64) == b {Interval(a, (b - 1) as u64)}
+                    // unscattered interval
+                    else {Interval(a, b)}
+            };
+
+            ds.satisfactions[new_ind] = new_first;
+
+            let mut counter = 0;
+            ds.satisfactions.retain(|_| {
+                let t = counter > new_ind;
+                counter += 1;
+                !t}
+            );
+        }
+    }
+
+    // set new values
+    ds.bound = new_bound as u64;
+    ds.returned_satisfactions = new_bound as u64;
+}
+
+
+fn print_vec(vec1 : Vec<Intervals>) {
+    print!("[");
+    for v in vec1.iter() {
+        print!("{} ", v);
+    }
+    println!("]")
+}
 
 #[cfg(test)]
 mod test_ds {
@@ -341,9 +529,9 @@ mod test_ds {
     }
 
     #[test]
-    fn inset_test() {
+    fn insert_test() {
         //let mut ds = NaiveSatisfactionDs {lower_bound: 0, satisfactions: vec![], returned_satisfactions : 0};
-        let mut ds = NaiveSatisfactionDs::empty();
+        let mut ds = NaiveSatisfactionDs::empty(true);
 
         // [] 3 -> [3]
         //NaiveSatisfactionDs::insert(&mut ds, 3);
@@ -379,8 +567,8 @@ mod test_ds {
     }
 
     #[test]
-    fn inset_test1() {
-        let mut ds = NaiveSatisfactionDs::empty();
+    fn insert_test1() {
+        let mut ds = NaiveSatisfactionDs::empty(true);
 
         // [] 4 -> [4]
         ds.insert(4);
@@ -414,8 +602,8 @@ mod test_ds {
     }
 
     #[test]
-    fn output_test_1() {
-        let mut ds = NaiveSatisfactionDs::empty();
+    fn output_test_since_1() {
+        let mut ds = NaiveSatisfactionDs::empty(true);
 
         // [] 4 -> [4] no satisfaction
         ds.insert(4);
@@ -447,9 +635,9 @@ mod test_ds {
     }
 
     #[test]
-    fn output_test_2() {
-        let mut ds = NaiveSatisfactionDs::empty();
-        ds.slide_lower_bound(3);
+    fn output_test_since_2() {
+        let mut ds = NaiveSatisfactionDs::empty(true);
+        ds.slide_bound(3);
 
         // [] 4 -> [4] no satisfaction
         ds.insert(4);
@@ -469,45 +657,181 @@ mod test_ds {
     }
 
     #[test]
-    fn slide_test() {
+    fn output_test_until_1() {
+        let mut ds = NaiveSatisfactionDs::empty(false);
+        ds.slide_bound(6);
+
+        // [] 4 -> [4] no satisfaction
+        ds.insert(4);
+        assert_eq!(ds.output(), vec![]);
+
+        // [4] 5 -> [(4,5)] 4 and 5
+        ds.insert(5);
+        assert_eq!(ds.output(), vec![4,5]);
+
+        // [(4,5)] 1 -> [1, (4,5)] v
+        ds.insert(1);
+        assert_eq!(ds.output(), vec![]);
+
+        // [1, (4,5)] 2 -> [(1,2), (4,5)] no satisfaction
+        ds.insert(2);
+        assert_eq!(ds.output(), vec![]);
+
+        // [(1,2), (4,5)] 3 -> [(1,5)] satisfaction {1,2,3}
+        ds.insert(3);
+        assert_eq!(ds.output(), vec![1, 3]);
+
+        // [(1,5)] 0 -> [(0,5)] 1 satisfaction
+        ds.insert(0);
+        assert_eq!(ds.output(), vec![0,0]);
+    }
+
+    #[test]
+    fn output_test_until_2() {
+        let mut ds = NaiveSatisfactionDs::empty(false);
+        ds.slide_bound(5);
+
+        // [] 4 -> [4] no satisfaction
+        ds.insert(4);
+        assert_eq!(ds.output(), vec![4,4]);
+
+        // [4] 3 -> [(3,4)] no satisfaction
+        ds.insert(3);
+        assert_eq!(ds.output(), vec![3,3]);
+
+        // [(3, 4)] 0 -> [0, (3, 4)] no satisfaction
+        ds.insert(0);
+        assert_eq!(ds.output(), vec![]);
+
+        // [0, (3, 4)] 1 -> [(0, 1), (3, 4)] no satisfaction
+        ds.insert(1);
+        assert_eq!(ds.output(), vec![]);
+
+        // [(0, 1), (3, 4)] 2 -> [(0, 4)] no satisfaction
+        ds.insert(2);
+        assert_eq!(ds.output(), vec![0,2]);
+    }
+
+    #[test]
+    fn output_test_until_3() {
+        let mut ds = NaiveSatisfactionDs::empty(false);
+        ds.slide_bound(4);
+
+        // [4] 3 -> [(3,4)] no satisfaction
+        ds.insert(3);
+        assert_eq!(ds.output(), vec![3,3]);
+
+        // [(3, 4)] 0 -> [0, (3, 4)] no satisfaction
+        ds.insert(0);
+        assert_eq!(ds.output(), vec![]);
+
+        // [0, (3, 4)] 1 -> [(0, 1), (3, 4)] no satisfaction
+        ds.insert(1);
+        assert_eq!(ds.output(), vec![]);
+
+        // [(0, 1), (3, 4)] 2 -> [(0, 4)] no satisfaction
+        ds.insert(2);
+        assert_eq!(ds.output(), vec![0,2]);
+    }
+
+    #[test]
+    fn slide_test_since() {
         let data = vec![Interval(1,7), Literal(9), Interval(15, 56), Literal(58), Interval(60,78)];
-        let mut ds = NaiveSatisfactionDs::init( data.clone(), 0);
+        let mut ds = NaiveSatisfactionDs::init(true, data.clone(), 0);
 
         assert_eq!(ds.output(), vec![1,7]);
 
         // remove elements that fall out of the interval
         // clean all elements that are smaller or equal to 7
-        ds.slide_lower_bound(7);
+        ds.slide_bound(7);
         assert_eq!(ds.satisfactions, vec![Literal(9), Interval(15, 56), Literal(58), Interval(60,78)]);
 
         ds.satisfactions = data.clone();
-        ds.slide_lower_bound(56);
+        ds.slide_bound(56);
         assert_eq!(ds.satisfactions, vec![Literal(58), Interval(60,78)]);
 
         ds.satisfactions = data.clone();
-        ds.slide_lower_bound(57);
+        ds.slide_bound(57);
         assert_eq!(ds.satisfactions, vec![Literal(58), Interval(60,78)]);
 
 
         // remove all elements if the new bound is higher than all elements
         ds.satisfactions = data.clone();
-        ds.slide_lower_bound(100);
+        ds.slide_bound(100);
         assert_eq!(ds.satisfactions, vec![]);
 
-        let mut ds1 = NaiveSatisfactionDs { lower_bound: 0, satisfactions: vec![], returned_satisfactions : 0 };
+        //let mut ds1 = NaiveSatisfactionDs { lower_bound: 0, satisfactions: vec![], returned_satisfactions : 0 };
 
-        let mut ds1 = NaiveSatisfactionDs::init(data.clone(), 0);
-        ds1.slide_lower_bound(78);
+        let mut ds1 = NaiveSatisfactionDs::init(true,data.clone(), 0);
+        ds1.slide_bound(78);
         assert_eq!(ds1.satisfactions, vec![]);
 
         // keep all elements
         let data1 = vec![Interval(4,7), Literal(9), Interval(15, 56), Literal(58), Interval(60,78)];
-        let mut ds2 = NaiveSatisfactionDs::init(data1.clone(), 0);
-        ds2.slide_lower_bound(2);
+        let mut ds2 = NaiveSatisfactionDs::init(true, data1.clone(), 0);
+        ds2.slide_bound(2);
         assert_eq!(ds2.satisfactions, vec![Interval(4,7), Literal(9), Interval(15, 56), Literal(58), Interval(60,78)]);
 
-        let mut ds2 = NaiveSatisfactionDs::init(data1.clone(), 0);
-        ds2.slide_lower_bound(0);
+        let mut ds2 = NaiveSatisfactionDs::init(true,data1.clone(), 0);
+        ds2.slide_bound(0);
         assert_eq!(ds2.satisfactions, vec![Interval(4,7), Literal(9), Interval(15, 56), Literal(58), Interval(60,78)]);
+    }
+
+    #[test]
+    fn find_index_test() {
+        let data = vec![Interval(1,7), Literal(9), Interval(15, 56), Literal(58), Interval(60,78)];
+        let mut new_ind = find_index(data.clone(), 1);
+        assert_eq!(0, new_ind);
+
+        let mut new_ind = find_index(data.clone(), 57);
+        assert_eq!(3, new_ind);
+
+        let mut new_ind = find_index(data.clone(), 78);
+        assert_eq!(4, new_ind);
+
+        let mut new_ind = find_index(data.clone(), 79);
+        assert_eq!(5, new_ind);
+    }
+
+    #[test]
+    fn slide_test_until() {
+        let data = vec![Interval(1,7), Literal(9), Interval(15, 56), Literal(58), Interval(60,78)];
+        let mut ds = NaiveSatisfactionDs::init(false, data.clone(), 0);
+
+        // remove elements that fall out of the interval
+        // clean all elements that are smaller or equal to 7
+        ds.slide_bound(57);
+        assert_eq!(ds.satisfactions, vec![Interval(1,7), Literal(9), Interval(15, 56)]);
+        assert_eq!(ds.output(), vec![15, 56]);
+
+        ds.satisfactions = data.clone();
+        ds.slide_bound(56);
+        assert_eq!(ds.satisfactions, vec![Interval(1,7), Literal(9), Interval(15, 55)]);
+
+        ds.satisfactions = data.clone();
+        ds.slide_bound(100);
+        assert_eq!(ds.satisfactions, data.clone());
+
+        // remove all elements if the new bound is higher than all elements
+        ds.satisfactions = data.clone();
+        ds.slide_bound(16);
+        assert_eq!(ds.satisfactions, vec![Interval(1,7), Literal(9), Literal(15)]);
+
+        ds.slide_bound(15);
+        assert_eq!(ds.satisfactions, vec![Interval(1,7), Literal(9), Literal(15)]);
+
+        let mut ds1 = NaiveSatisfactionDs::init(false,data.clone(), 0);
+        ds1.slide_bound(78);
+        assert_eq!(ds1.satisfactions, vec![Interval(1,7), Literal(9), Interval(15, 56), Literal(58), Interval(60,77)]);
+
+        // keep all elements
+        let data1 = vec![Interval(4,7), Literal(9), Interval(15, 56), Literal(58), Interval(60,78)];
+        let mut ds2 = NaiveSatisfactionDs::init(false, data1.clone(), 0);
+        ds2.slide_bound(10);
+        assert_eq!(ds2.satisfactions, vec![Interval(4,7), Literal(9)]);
+
+        let mut ds2 = NaiveSatisfactionDs::init(false,data1.clone(), 0);
+        ds2.slide_bound(7);
+        assert_eq!(ds2.satisfactions, vec![Interval(4,6)]);
     }
 }
