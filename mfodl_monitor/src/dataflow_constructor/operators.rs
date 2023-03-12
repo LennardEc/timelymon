@@ -6,7 +6,7 @@ use std::io::Write;
 use std::iter::FromIterator;
 //use rustyline::CompletionType::List;
 use timely::dataflow::{Stream, Scope};
-use timely::dataflow::operators::{CapabilityRef, Operator, ToStream};
+use timely::dataflow::operators::{CapabilityRef, Operator, ToStream, Unary};
 use timely::dataflow::channels::pact::ParallelizationContract;
 use timely::dataflow::channels::pushers::Tee;
 use timely::dataflow::operators::generic::OutputHandle;
@@ -84,6 +84,12 @@ pub trait Operators<G: Scope<Timestamp=Product<RootTimestamp, usize>>> {
                   attrs: Vec<String>,
                   var: String,
                   val: Arg) -> (Vec<String>, Stream<G, (usize, Record)>);
+
+    fn re_order(&self,
+                visitor: &mut usize,
+                attrs: Vec<String>,
+                max_epoch: usize,
+                reorder_fn: fn(Vec<usize>) -> Vec<usize> ) -> (Vec<String>, Stream<G, (usize, Record)>);
 }
 
 impl<G: Scope<Timestamp=Product<RootTimestamp, usize>>> Operators<G> for Stream<G, (usize, Record)> {
@@ -507,6 +513,41 @@ impl<G: Scope<Timestamp=Product<RootTimestamp, usize>>> Operators<G> for Stream<
 
         let output = timely::filter(self, move |(ts, tuple)| {
             !var_equals_val(tuple, &val, &indices)
+        });
+
+        (attrs, output)
+    }
+
+    fn re_order(&self, visitor: &mut usize, attrs: Vec<String>, max_epoch: usize, reorder_fn: fn(Vec<usize>) -> Vec<usize>) -> (Vec<String>, Stream<G, (usize, Record)>) {
+        *visitor = visitor.clone()+1;
+
+        let mut queues = HashMap::new();
+
+        let output = self.unary_notify(Pipeline, "Re-order", None,
+            move |input,
+                  output,
+                  notificator| {
+
+                input.for_each(|time, data| {
+                    data.drain(..).for_each(|d| {
+                        queues.entry(time.retain())
+                            .or_insert(Vec::new())
+                            .append(data)
+                    });
+                    notificator.notify_at(time.delayed(&time.time()));
+                });
+
+                println!("queues  length {}", queues.len());
+                if queues.len() == max_epoch {
+                    // reorder queue and push to output
+                    for (key, val) in queues.iter_mut() {
+                        for mut batch in val.drain(..) {
+                            output.session(key).give(batch);
+                        }
+                    }
+
+                    queues.retain(|_key, val| !val.is_empty());
+                }
         });
 
         (attrs, output)
@@ -1028,84 +1069,44 @@ mod test {
     const NUM_WORKERS: usize = 1;
 
 
-       #[test]
+    #[test]
     fn reorder() {
-        /*timely::example(|scope| {
-            let highest_epoch = 4;
-            vec![(1, vec![1]), (2, vec![2]), (3, vec![3]), (4, vec![4])]
-                .to_stream(scope)
-                .unary_frontier(Pipeline, "Re-order", |_capability, _info| {
+        //alphas
+        let data_lhs = vec![
+            vec![(0, vec![1])],
+            vec![(1, vec![1])],
+            vec![(2, vec![1])],
+            vec![(3, vec![1])],
+            vec![(4, vec![1])],
+            vec![],
+        ];
 
-                    let mut queues = HashMap::new();
+        // betas
+        let data_rhs = vec![
+            vec![],
+            vec![],
+            vec![],
+            vec![],
+            vec![],
+            vec![(5, vec![1, 10])],
+        ];
 
-                    move |input, output| {
-                        while let Some((time, data)) = input.next() {
-                            queues.entry(time.retain())
-                                .or_insert(Vec::new())
-                                .append(data)
-                        }
+        let expected = vec![
+            (0, vec![(0, vec![1, 10])]),
+            (1, vec![(1, vec![1, 10])]),
+            (2, vec![(2, vec![1, 10])]),
+        ];
 
-                        println!("queues  length {}", queues.len());
-                        if queues.len() == highest_epoch {
-                            // reorder queue and push to output
-                            for (key, val) in queues.iter_mut() {
-                                for mut batch in val.drain(..) {
-                                    output.session(key).give(batch);
-                                }
-                            }
+        let times = vec![(1), (2), (3), (4), (5), (6)];
 
-                            queues.retain(|_key, val| !val.is_empty());
-                        }
-                    }})
-        });*/
+        let lhs_attrs : Vec<String> = vec!["x".into()];
+        let rhs_attrs : Vec<String> = vec!["x".into(), "y".into()];
 
-        timely::execute_from_args(std::env::args(), |worker| {
+        let time_interval = TimeInterval::new(TS::new(3), TS::INFINITY);
 
-            let mut input = InputHandle::new();
-            let mut probe = ProbeHandle::new();
-            let highest_epoch = 4;
+        test_temporal(2, data_lhs.clone(), data_rhs.clone(), lhs_attrs.clone(),
+                   rhs_attrs.clone(), times.clone(), expected.clone(), time_interval.clone());
 
-            // create a new input, exchange data, and inspect its output
-            worker.dataflow::<usize,_,_>(|scope| {
-                input.to_stream(scope).unary_frontier(Pipeline, "Re-order", |_capability, _info| {
-
-                    let mut queues = HashMap::new();
-
-                    move |input, output| {
-                        while let Some((time, data)) = input.next() {
-                            queues.entry(time.retain())
-                                .or_insert(Vec::new())
-                                .append(data)
-                        }
-
-                        println!("queues  length {}", queues.len());
-                        if queues.len() == highest_epoch {
-                            // reorder queue and push to output
-                            for (key, val) in queues.iter_mut() {
-                                for mut batch in val.drain(..) {
-                                    output.session(key).give(batch);
-                                }
-                            }
-
-                            queues.retain(|_key, val| !val.is_empty());
-                        }
-                    }})
-                    //.map(|(ts, rec)| ts)
-                    //.inspect(|(ts, x)| println!("seen: {:?}", ts))
-                    .probe_with(&mut probe);
-            });
-
-            let data = vec![(1, vec![1]), (2, vec![2]), (3, vec![3]), (4, vec![4])];
-            // introduce data and watch!
-            for round in 0..data.len() {
-                println!("round {}", round.clone());
-                input.send(data[round].clone());
-                input.advance_to(round + 1);
-                while probe.less_than(input.time()) {
-                    worker.step();
-                }
-            }
-        }).unwrap();
     }
 
     fn interval_eq(int1 : Intervals, int2 : Intervals) -> bool {
@@ -2621,6 +2622,14 @@ mod test {
                         1 => {
                             lhs_stream.until(&mut 0, &rhs_stream, &lhs_attrs, &rhs_attrs, time_interval)
                         },
+                        2 => {
+                            let reorder_fn = |vec: Vec<usize>| -> Vec<usize> {
+                                let mut new_vec = vec.clone();
+                                new_vec.reverse();
+                                new_vec
+                            };
+                            lhs_stream.re_order(&mut 0, lhs_attrs.clone(), data_lhs.len(),  reorder_fn)
+                        }
                         _ => panic!()
                     };
 
