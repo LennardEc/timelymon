@@ -6,7 +6,7 @@ use std::io::Write;
 use std::iter::FromIterator;
 //use rustyline::CompletionType::List;
 use timely::dataflow::{Stream, Scope};
-use timely::dataflow::operators::{CapabilityRef, Operator, ToStream, Unary};
+use timely::dataflow::operators::{CapabilityRef, Operator};
 use timely::dataflow::channels::pact::ParallelizationContract;
 use timely::dataflow::channels::pushers::Tee;
 use timely::dataflow::operators::generic::OutputHandle;
@@ -26,6 +26,7 @@ use timeunits::{TimeInterval, TS};
 use constants::calculate_hash;
 use parser::formula_syntax_tree::{Arg, build_false};
 use dataflow_constructor::dataflow_constructor::Record;
+use dataflow_constructor::operators;
 use dataflow_constructor::SatisfactionDs::{SatisfactionDs, NaiveSatisfactionDs, Intervals};
 use TP;
 
@@ -529,25 +530,43 @@ impl<G: Scope<Timestamp=Product<RootTimestamp, usize>>> Operators<G> for Stream<
                   notificator| {
 
                 input.for_each(|time, data| {
-                    data.drain(..).for_each(|d| {
-                        queues.entry(time.retain())
-                            .or_insert(Vec::new())
-                            .append(data)
-                    });
-                    notificator.notify_at(time.delayed(&time.time()));
+                    //data.drain(..).for_each(|d| {
+                    queues.entry(time.inner.clone())
+                          .or_insert(Vec::new())
+                          .append(data);
+                    //});
+
+                    let dif = max_epoch - time.inner.clone();
+                    let new_time = &time.time() + dif;
+                    notificator.notify_at(time.delayed(new_time))
                 });
 
                 println!("queues  length {}", queues.len());
-                if queues.len() == max_epoch {
-                    // reorder queue and push to output
-                    for (key, val) in queues.iter_mut() {
-                        for mut batch in val.drain(..) {
-                            output.session(key).give(batch);
+
+                notificator.for_each(|time,_,_| {
+                    let tp = time.1.clone();
+                    let data = queues.entry(tp.clone() as usize).or_default();
+
+                    output.session(&time).give(data);
+
+                    /*if queues.len() == max_epoch {
+                        // reorder queue and push to output
+                        for (key, val) in queues.iter_mut() {
+                            for mut batch in val.drain(..) {
+                                output.session(&key).give(batch);
+                            }
                         }
-                    }
+                    }*/
 
                     queues.retain(|_key, val| !val.is_empty());
-                }
+                    /*let mut session = output.session(&cap);
+                    for &mut (ref t, ref mut data) in &mut stash {
+                        if t.less_equal(cap.time()) {
+                            session.give_container(data);
+                        }
+                    }*/
+
+                });
         });
 
         (attrs, output)
