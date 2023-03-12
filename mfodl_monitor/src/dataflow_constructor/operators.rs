@@ -1,10 +1,12 @@
 use std::collections::{HashMap, HashSet};
 use std::fmt;
 use std::fmt::{Debug, Formatter};
+use std::fs::File;
+use std::io::Write;
 use std::iter::FromIterator;
 //use rustyline::CompletionType::List;
 use timely::dataflow::{Stream, Scope};
-use timely::dataflow::operators::Operator;
+use timely::dataflow::operators::{CapabilityRef, Operator, ToStream};
 use timely::dataflow::channels::pact::ParallelizationContract;
 use timely::dataflow::channels::pushers::Tee;
 use timely::dataflow::operators::generic::OutputHandle;
@@ -271,37 +273,57 @@ impl<G: Scope<Timestamp=Product<RootTimestamp, usize>>> Operators<G> for Stream<
         // tp -> ts mapping
         let mut time_table : HashMap<usize, usize> = HashMap::new();
 
+        let mut tp_to_cap : HashMap<usize, Capability<Product<RootTimestamp, usize>>> = HashMap::new();
+
         let output_stream = self.binary_notify(&rhs_stream, lhs_pact, rhs_pact,
                                                "Since", None, move |lhs_input, rhs_input,
                                                                     output, notificator| {
 
                 lhs_input.for_each(|time, data| {
                     let tp = time.inner.clone();
+                    let cap = time.retain();
+                    tp_to_cap.entry(tp.clone()).or_insert_with(|| cap.clone());
                     data.drain(..).for_each(|(ts, tuple)| {
-                        for sat in process_alpha(tp, ts, &mut time_table,
-                                                 tuple.clone(), &mut alphas, &mut betas, &mut index, interval, true) {
-                            output.session(&time).give(sat);
+                        for (tp_tmp, ts_tmp, sat) in process_alpha(tp, ts, &mut time_table,
+                                                                   tuple.clone(), &mut alphas, &mut betas, &mut index, interval, true) {
+                            for (key, val) in tp_to_cap.iter() {
+                                if key == &tp_tmp {
+                                    output.session(&val).give((ts_tmp, sat));
+                                    break
+                                }
+                            }
                         }
                     });
 
-                    notificator.notify_at(time.delayed(&time.time()));
+                    notificator.notify_at(cap);
                 });
 
                 rhs_input.for_each(|time, data| {
                     let tp = tp(*time);
+                    let cap = time.retain();
+                    tp_to_cap.entry(tp.clone()).or_insert_with(|| cap.clone());
                     data.drain(..).for_each(|(ts, tuple)| {
-                        for sat in process_beta(tp, ts, &mut time_table,
-                                                tuple.clone(), rhs_index_location.clone(),
-                                                &mut alphas, &mut betas, &mut index, interval, true) {
-                            output.session(&time).give(sat);
+                        for (tp_tmp, ts_tmp, sat) in process_beta(tp, ts, &mut time_table,
+                                                                  tuple.clone(), rhs_index_location.clone(),
+                                                                  &mut alphas, &mut betas, &mut index, interval, true) {
+                            for (key, val) in tp_to_cap.clone() {
+                                if key == tp_tmp {
+                                    output.session(&val).give((ts_tmp, sat));
+                                    break
+                                }
+                            }
                         }
                     });
-                    notificator.notify_at(time.delayed(&time.time()));
+                    notificator.notify_at(cap);
                 });
 
                 while let Some(cap) = notificator.next() {
                     let timepoint = tp(*cap.0);
                     //println!("cap at tp: {}", timepoint);
+
+                    if timepoint == 5 {
+                        tp_to_cap.clear();
+                    }
                 }
             });
 
@@ -329,39 +351,139 @@ impl<G: Scope<Timestamp=Product<RootTimestamp, usize>>> Operators<G> for Stream<
         // tp -> ts mapping
         let mut time_table : HashMap<usize, usize> = HashMap::new();
 
-        let output_stream = self.binary_notify(&rhs_stream, lhs_pact, rhs_pact,
+
+
+        let output_stream = self.binary_frontier(
+            &rhs_stream,
+            lhs_pact,
+            rhs_pact,
+            "Until",
+            |_capability, _info| {
+
+                // store satisfactions Vec<(tp, ts, record)
+                let mut stash = Vec::new();
+                let mut tp_to_cap : HashMap<Capability<Product<RootTimestamp, usize>>, usize> = HashMap::new();
+
+                move |lhs_input, rhs_input, output| {
+                    // hold on to edge changes until it is time.
+                    lhs_input.for_each(|time, data| {
+                        let tp = time.inner.clone();
+                        let test = time.time().clone();
+                        tp_to_cap.entry(time.retain()).or_insert_with(|| tp.clone());
+                        data.drain(..).for_each(|(ts, tuple)| {
+                            for res in process_alpha(tp, ts, &mut time_table, tuple.clone(), &mut alphas, &mut betas, &mut index, interval, false) {
+                                stash.push(res);
+                            }
+                        });
+                    });
+
+                    rhs_input.for_each(|time, data| {
+                        let tp = tp(*time);
+                        tp_to_cap.entry(time.retain()).or_insert_with(|| tp.clone());
+                        data.drain(..).for_each(|(ts, tuple)| {
+                            for res in process_beta(tp, ts, &mut time_table, tuple.clone(), rhs_index_location.clone(), &mut alphas, &mut betas, &mut index, interval, false) {
+                                stash.push(res);
+                            }
+                        });
+                    });
+
+
+                    //let frontiers = &[input1.frontier(), input2.frontier()];
+                    let mut to_remove = Vec::new();
+                    for (tmp_tp, tmp_ts, sat) in stash.drain(..) {
+                        println!("entered {}", tp_to_cap.len());
+                        println!("Result TP {}\n  TS {}: {} {}", tmp_tp, tmp_ts, sat[0], sat[1]);
+                        for (key_time, tp) in &tp_to_cap {
+                            println!("TP in tp_to_cap {}", tp.clone());
+                            if *tp == tmp_tp {
+                                output.session(key_time).give((tmp_ts.clone(), sat.clone()));
+                                to_remove.push(tp.clone());
+                                break
+                            }
+                        }
+                    }
+
+                    tp_to_cap.retain(|k, v| !to_remove.contains(v));
+                }
+            }
+        );
+
+
+        /*let output_stream = self.binary_notify(&rhs_stream, lhs_pact, rhs_pact,
                                                "Until", None, move |lhs_input, rhs_input,
                                                                     output, notificator| {
+                /*
+                Retain time
+                Compute satisfactions
+                Output in notifier
+                Or some other logic
+                 */
 
                 lhs_input.for_each(|time, data| {
                     let tp = time.inner.clone();
+                    let cap = time.retain();
+                    notificator.notify_at(cap.clone());
+                    tp_to_cap.entry(tp.clone()).or_insert_with(|| cap);
                     data.drain(..).for_each(|(ts, tuple)| {
-                        for sat in process_alpha(tp, ts, &mut time_table,
-                                                 tuple.clone(), &mut alphas, &mut betas, &mut index, interval, false) {
-                            output.session(&time).give(sat);
+                        for (tp_tmp, ts_tmp, sat) in process_alpha(tp, ts, &mut time_table,
+                                                                   tuple.clone(), &mut alphas, &mut betas, &mut index, interval, false) {
+                            /*for (k, v) in tp_to_cap.clone() {
+                                print!("In LHS (key: {} ->  val: {})\n  ", k, v.inner.clone());
+                            }
+                            println!("@{} (timepoint {}): ({}, {})" , ts_tmp, tp_tmp, sat[0], sat[1]);*/
+                            /*for (key, val) in tp_to_cap.clone() {
+                                if key == tp_tmp {
+                                    output.session(&val).give((ts_tmp, sat));
+                                    break
+                                }
+                            }*/
                         }
                     });
-
-                    notificator.notify_at(time.delayed(&time.time()));
                 });
 
                 rhs_input.for_each(|time, data| {
                     let tp = tp(*time);
+                    let cap = time.retain();
+                    notificator.notify_at(cap.clone());
+                    tp_to_cap.entry(tp.clone()).or_insert_with(|| cap);
                     data.drain(..).for_each(|(ts, tuple)| {
-                        for (ts, sat) in process_beta(tp, ts, &mut time_table,
-                                                      tuple.clone(), rhs_index_location.clone(),
-                                                      &mut alphas, &mut betas, &mut index, interval, false) {
-                            output.session(&time).give((ts, sat));
+                        for (tp_tmp, ts_tmp, sat) in process_beta(tp, ts, &mut time_table,
+                                                                  tuple.clone(), rhs_index_location.clone(),
+                                                                  &mut alphas, &mut betas, &mut index, interval, false) {
+                            /*for (k, v) in tp_to_cap.clone() {
+                                print!("In RHS (key: {} ->  val: {})\n  ", k, v.inner.clone());
+                            }*/
+                            println!("@{} (timepoint {}): ({}, {})" , ts_tmp, tp_tmp, sat[0], sat[1]);
+                            /*for (key, val) in &tp_to_cap {
+                                if *key == tp_tmp {
+                                    print!("        in the loop\n");
+                                    output.session(&val).give((ts_tmp, sat));
+                                    break
+                                }
+                            }*/
                         }
                     });
-                    notificator.notify_at(time.delayed(&time.time()));
                 });
+
+                println!("Invoked  {}", hanky);
+                hanky += 1;
+
 
                 while let Some(cap) = notificator.next() {
                     let timepoint = tp(*cap.0);
-                    //println!("cap at tp: {}", timepoint);
+                    println!("cap at tp: {}", timepoint);
+
+                    for (k, v) in tp_to_cap.clone() {
+                        print!("(key: {} ->  val: {})\n  ", k, v.inner.clone());
+                    }
+
+                    tp_to_cap.clear();
+                    if timepoint == 5 {
+                        println!("entered break_point");
+
+                    }
                 }
-            });
+            });*/
 
         (rhs_attrs.clone(), output_stream)
     }
@@ -392,21 +514,22 @@ impl<G: Scope<Timestamp=Product<RootTimestamp, usize>>> Operators<G> for Stream<
 }
 
 
-fn compute_beta_satisfaction(beta_record: Record, mut time_table: HashMap<usize, usize>, time_interval: TimeInterval, current_tp: usize) -> Vec<(usize, Record)> {
+
+fn compute_beta_satisfaction(beta_record: Record, mut time_table: HashMap<usize, usize>, time_interval: TimeInterval, current_tp: usize) -> Vec<(usize, usize, Record)> {
     let start_is_zero = match time_interval.get_start() {
         None => false,
         Some(x) => (x == 0)
     };
     return if start_is_zero {
         let ts = time_table.entry(current_tp).or_default();
-        vec![(ts.clone(), beta_record.clone())]
+        vec![(current_tp, ts.clone(), beta_record.clone())]
     } else {
         vec![]
     }
 }
 
 
-fn compute_alpha_satisfactions(beta_record: Record, mut beta_ds: &mut NaiveSatisfactionDs, mut time_table: HashMap<usize, usize>, time_interval: TimeInterval, current_tp: usize) -> Vec<(usize, Record)> {
+fn compute_alpha_satisfactions(beta_record: Record, mut beta_ds: &mut NaiveSatisfactionDs, mut time_table: HashMap<usize, usize>, time_interval: TimeInterval, current_tp: usize) -> Vec<(usize, usize, Record)> {
     // empty or vector with two elements
     let vals = beta_ds.output();
 
@@ -438,14 +561,14 @@ fn compute_alpha_satisfactions(beta_record: Record, mut beta_ds: &mut NaiveSatis
         if beta_ds.since_or_until {
             if mem_since(lowest_satisfied_tp as usize, vals[0], time_interval, time_table.clone()) {
                 let ts = time_table.entry(vals[0]).or_default();
-                vec![(ts.clone(), beta_record.clone())]
+                vec![(vals[0], ts.clone(), beta_record.clone())]
             } else {
                 vec![]
             }
         }else {
             if mem_until(lowest_satisfied_tp as usize, vals[0], time_interval, time_table.clone()) {
                 let ts = time_table.entry(vals[0]).or_default();
-                vec![(ts.clone(), beta_record.clone())]
+                vec![(vals[0], ts.clone(), beta_record.clone())]
             } else {
                 vec![]
             }
@@ -458,11 +581,11 @@ fn compute_alpha_satisfactions(beta_record: Record, mut beta_ds: &mut NaiveSatis
             let ts = time_table.entry(i).or_default().clone();
             if beta_ds.since_or_until {
                 if mem_since(lowest_satisfied_tp as usize, i, time_interval, time_table.clone()) {
-                    new_res.push((ts.clone(), beta_record.clone()));
+                    new_res.push((i, ts.clone(), beta_record.clone()));
                 }
             }else {
                 if mem_until(lowest_satisfied_tp as usize, i, time_interval, time_table.clone()) {
-                    new_res.push((ts.clone(), beta_record.clone()));
+                    new_res.push((i, ts.clone(), beta_record.clone()));
                 }
             }
         }
@@ -470,6 +593,7 @@ fn compute_alpha_satisfactions(beta_record: Record, mut beta_ds: &mut NaiveSatis
         new_res
     }
 }
+
 
 fn mem_until(lowest_satisfied_tp: usize, highest_satisfied_tp: usize, time_interval: TimeInterval, mut tp_to_ts: HashMap<usize, usize>) -> bool {
     let beta_ts = *tp_to_ts.entry(lowest_satisfied_tp).or_default();
@@ -545,55 +669,9 @@ fn mem_since(lowest_satisfied_tp: usize, highest_satisfied_tp: usize, time_inter
     }
 }
 
-/*fn mem_since(lowest_satisfied_tp: usize, highest_satisfied_tp: usize, time_interval: TimeInterval, mut tp_to_ts: HashMap<usize, usize>) -> bool {
-    let beta_ts = *tp_to_ts.entry(lowest_satisfied_tp).or_default();
-    let alpha_ts = *tp_to_ts.entry(highest_satisfied_tp).or_default();
-    let mut is_left_infinite = false;
-    let mut a = 0;
-    let mut is_right_infinite = false;
-    let mut b= 0;
-
-    match time_interval.get_start() {
-        None => is_left_infinite = true,
-        //Some(x) => if highest_satisfied_ts < x {left_bound = 0} else { left_bound = x}
-        Some(x) => a = x
-    }
-
-    match time_interval.get_end() {
-        None => is_right_infinite = true,
-        //Some(x) => if highest_satisfied_ts < x {right_bound = 0} else { right_bound = x}
-        Some(x) => b = x
-    }
-
-    return if !is_right_infinite && !is_left_infinite {
-        // [a, b] interval
-        beta_ts + a <= alpha_ts && alpha_ts <= beta_ts + b
-        //lowest_satisfied_ts <= left_bound && right_bound <= highest_satisfied_ts
-    } else if is_right_infinite && tp_to_ts.contains_key(&0) {
-        // [a, inf) interval
-        // check if zero time point was received
-        let tau_0 = *tp_to_ts.entry(0).or_default();
-
-        if a > alpha_ts {
-            false
-        }else {
-            tau_0 <= alpha_ts && beta_ts <= alpha_ts - a
-        }
-        //lowest_satisfied_ts <= tau_0 && right_bound <= highest_satisfied_ts
-    } else {
-        // (inf, x)/] legal for since?
-        println!("is right infinite: {}", is_right_infinite);
-        println!("-----------------------------------------failed-----------------------------------------------------------");
-        for (key, val) in tp_to_ts.clone() {
-            println!("Key {} -> Value {}", key, val);
-        }
-        false
-    }
-}*/
-
 fn process_beta(tp : usize, ts : usize, tp_to_ts: &mut HashMap<usize, usize>,
                 tuple: Record, rhs_index_location : Vec<usize>,  alphas : &mut HashMap<Record, NaiveSatisfactionDs>,
-                betas: &mut HashMap<Record, Vec<(usize, NaiveSatisfactionDs)>>,  index: &mut HashMap<Record, Vec<Record>>, interval : TimeInterval, mode : bool) -> Vec<(usize, Record)> {
+                betas: &mut HashMap<Record, Vec<(usize, NaiveSatisfactionDs)>>,  index: &mut HashMap<Record, Vec<Record>>, interval : TimeInterval, mode : bool) -> Vec<(usize, usize, Record)> {
     tp_to_ts.entry(tp).or_insert_with(|| ts);
     // check if beta exists if yes ignore (necessary?)
     let key_assignments = split_keys_values(tuple.clone(), rhs_index_location.clone());
@@ -636,7 +714,7 @@ fn process_beta(tp : usize, ts : usize, tp_to_ts: &mut HashMap<usize, usize>,
 fn process_alpha(tp : usize, ts : usize, tp_to_ts: &mut HashMap<usize, usize>,
                  tuple: Record, alphas : &mut HashMap<Record, NaiveSatisfactionDs>,
                  betas: &mut HashMap<Record, Vec<(usize, NaiveSatisfactionDs)>>, index: &mut HashMap<Record, Vec<Record>>,
-                 interval : TimeInterval, mode : bool) -> Vec<(usize, Record)> {
+                 interval : TimeInterval, mode : bool) -> Vec<(usize, usize, Record)> {
     // insert alpha tuple in data structure either by create a new entry or updating an existing one
     // also update all betas subscribed to the index entry or create an entry
     tp_to_ts.entry(tp).or_insert_with(|| ts);
@@ -671,6 +749,7 @@ fn process_alpha(tp : usize, ts : usize, tp_to_ts: &mut HashMap<usize, usize>,
     }
     return results
 }
+
 
 
 fn compute_ts_diff(current_tp: usize, tp_to_ts: &HashMap<usize, usize>) -> TS {
@@ -897,6 +976,36 @@ fn print_rec(rec: Record) {
     print!("]");
 }
 
+/*fn reorder() {
+    timely::example(|scope| {
+        let highest_epoch = 6;
+        (0u64..10)
+            .to_stream(scope)
+            .unary_frontier(Pipeline, "Re-order", |_capability, _info| {
+
+                let mut queues = HashMap::new();
+
+                move |input, output| {
+                    while let Some((time, data)) = input.next() {
+                        queues.entry(time.retain())
+                            .or_insert(Vec::new())
+                            .extend(data)
+                    }
+
+                    if queues.len() == highest_epoch {
+                        // reorder queue and push to output
+                        for (key, val) in queues.iter_mut() {
+                            for mut batch in val.drain(..) {
+                                output.session(key).give_iterator(batch);
+                            }
+                        }
+
+                        queues.retain(|_key, val| !val.is_empty());
+                    }
+                }})
+    });
+}*/
+
 #[cfg(test)]
 mod test {
     use super::*;
@@ -911,11 +1020,93 @@ mod test {
     use timely::dataflow::operators::Capture;
     use timely::dataflow::operators::capture::extract::Extract;
     use timely::dataflow::channels::pact::Pipeline;
+    use timely::dataflow::{InputHandle, ProbeHandle};
     use dataflow_constructor::SatisfactionDs::Intervals;
     use dataflow_constructor::SatisfactionDs::Intervals::{Interval, Literal};
     use parser::formula_syntax_tree::Arg;
 
-    const NUM_WORKERS: usize = 10;
+    const NUM_WORKERS: usize = 1;
+
+
+       #[test]
+    fn reorder() {
+        /*timely::example(|scope| {
+            let highest_epoch = 4;
+            vec![(1, vec![1]), (2, vec![2]), (3, vec![3]), (4, vec![4])]
+                .to_stream(scope)
+                .unary_frontier(Pipeline, "Re-order", |_capability, _info| {
+
+                    let mut queues = HashMap::new();
+
+                    move |input, output| {
+                        while let Some((time, data)) = input.next() {
+                            queues.entry(time.retain())
+                                .or_insert(Vec::new())
+                                .append(data)
+                        }
+
+                        println!("queues  length {}", queues.len());
+                        if queues.len() == highest_epoch {
+                            // reorder queue and push to output
+                            for (key, val) in queues.iter_mut() {
+                                for mut batch in val.drain(..) {
+                                    output.session(key).give(batch);
+                                }
+                            }
+
+                            queues.retain(|_key, val| !val.is_empty());
+                        }
+                    }})
+        });*/
+
+        timely::execute_from_args(std::env::args(), |worker| {
+
+            let mut input = InputHandle::new();
+            let mut probe = ProbeHandle::new();
+            let highest_epoch = 4;
+
+            // create a new input, exchange data, and inspect its output
+            worker.dataflow::<usize,_,_>(|scope| {
+                input.to_stream(scope).unary_frontier(Pipeline, "Re-order", |_capability, _info| {
+
+                    let mut queues = HashMap::new();
+
+                    move |input, output| {
+                        while let Some((time, data)) = input.next() {
+                            queues.entry(time.retain())
+                                .or_insert(Vec::new())
+                                .append(data)
+                        }
+
+                        println!("queues  length {}", queues.len());
+                        if queues.len() == highest_epoch {
+                            // reorder queue and push to output
+                            for (key, val) in queues.iter_mut() {
+                                for mut batch in val.drain(..) {
+                                    output.session(key).give(batch);
+                                }
+                            }
+
+                            queues.retain(|_key, val| !val.is_empty());
+                        }
+                    }})
+                    //.map(|(ts, rec)| ts)
+                    //.inspect(|(ts, x)| println!("seen: {:?}", ts))
+                    .probe_with(&mut probe);
+            });
+
+            let data = vec![(1, vec![1]), (2, vec![2]), (3, vec![3]), (4, vec![4])];
+            // introduce data and watch!
+            for round in 0..data.len() {
+                println!("round {}", round.clone());
+                input.send(data[round].clone());
+                input.advance_to(round + 1);
+                while probe.less_than(input.time()) {
+                    worker.step();
+                }
+            }
+        }).unwrap();
+    }
 
     fn interval_eq(int1 : Intervals, int2 : Intervals) -> bool {
         let res = match int1 {
@@ -1060,12 +1251,12 @@ mod test {
         let ds = alphas.entry(rec_a_1.clone()).or_default();
         assert!(interval_vec_eq(vec![Interval(1, 5)], ds.copy_satisfactions()));
 
-        let expected_1_1 = vec![(0, vec![Arg::Int(1), Arg::Int(1)]), (1, vec![Arg::Int(1), Arg::Int(1)]), (2, vec![Arg::Int(1), Arg::Int(1)]), (3, vec![Arg::Int(1), Arg::Int(1)]),
-                                (4, vec![Arg::Int(1), Arg::Int(1)]), (5, vec![Arg::Int(1), Arg::Int(1)])];
+        let expected_1_1 = vec![(0, 0, vec![Arg::Int(1), Arg::Int(1)]), (1, 1, vec![Arg::Int(1), Arg::Int(1)]), (2, 2, vec![Arg::Int(1), Arg::Int(1)]), (3, 3, vec![Arg::Int(1), Arg::Int(1)]),
+                                (4, 4, vec![Arg::Int(1), Arg::Int(1)]), (5, 5, vec![Arg::Int(1), Arg::Int(1)])];
         assert_eq!(expected_1_1, res_1_1);
 
-        let expected_1_3 = vec![(0, vec![Arg::Int(1), Arg::Int(3)]), (1, vec![Arg::Int(1), Arg::Int(3)]), (2, vec![Arg::Int(1), Arg::Int(3)]), (3, vec![Arg::Int(1), Arg::Int(3)]),
-                                (4, vec![Arg::Int(1), Arg::Int(3)]), (5, vec![Arg::Int(1), Arg::Int(3)])];
+        let expected_1_3 = vec![(0, 0, vec![Arg::Int(1), Arg::Int(3)]), (1, 1, vec![Arg::Int(1), Arg::Int(3)]), (2, 2, vec![Arg::Int(1), Arg::Int(3)]), (3, 3, vec![Arg::Int(1), Arg::Int(3)]),
+                                (4, 4, vec![Arg::Int(1), Arg::Int(3)]), (5, 5, vec![Arg::Int(1), Arg::Int(3)])];
         assert_eq!(expected_1_3, res_1_3);
     }
 
@@ -1154,12 +1345,12 @@ mod test {
         let ds = alphas.entry(rec_a_1.clone()).or_default();
         assert!(interval_vec_eq(vec![Interval(1, 5)], ds.copy_satisfactions()));
 
-        let expected_1_1 = vec![(4, vec![Arg::Int(1), Arg::Int(1)]), (4, vec![Arg::Int(1), Arg::Int(1)]), (6, vec![Arg::Int(1), Arg::Int(1)]), (8, vec![Arg::Int(1), Arg::Int(1)]),
-                                (10, vec![Arg::Int(1), Arg::Int(1)]), (12, vec![Arg::Int(1), Arg::Int(1)])];
+        let expected_1_1 = vec![(0, 4, vec![Arg::Int(1), Arg::Int(1)]), (1, 4, vec![Arg::Int(1), Arg::Int(1)]), (2, 6, vec![Arg::Int(1), Arg::Int(1)]), (3, 8, vec![Arg::Int(1), Arg::Int(1)]),
+                                (4, 10, vec![Arg::Int(1), Arg::Int(1)]), (5, 12, vec![Arg::Int(1), Arg::Int(1)])];
         assert_eq!(expected_1_1, res_1_1);
 
-        let expected_1_3 = vec![(4, vec![Arg::Int(1), Arg::Int(3)]), (4, vec![Arg::Int(1), Arg::Int(3)]), (6, vec![Arg::Int(1), Arg::Int(3)]), (8, vec![Arg::Int(1), Arg::Int(3)]),
-                                (10, vec![Arg::Int(1), Arg::Int(3)]), (12, vec![Arg::Int(1), Arg::Int(3)])];
+        let expected_1_3 = vec![(0, 4, vec![Arg::Int(1), Arg::Int(3)]), (1, 4, vec![Arg::Int(1), Arg::Int(3)]), (2, 6, vec![Arg::Int(1), Arg::Int(3)]), (3, 8, vec![Arg::Int(1), Arg::Int(3)]),
+                                (4, 10, vec![Arg::Int(1), Arg::Int(3)]), (5, 12, vec![Arg::Int(1), Arg::Int(3)])];
         assert_eq!(expected_1_3, res_1_3);
     }
 
@@ -1282,18 +1473,18 @@ mod test {
         print_output_result(res.clone());
 
         // Expected results produced by Verimon
-        let expected_1_1 = vec![(0, vec![Arg::Int(1), Arg::Int(1)]), (1, vec![Arg::Int(1), Arg::Int(1)]), (2, vec![Arg::Int(1), Arg::Int(1)]), (3, vec![Arg::Int(1), Arg::Int(1)]),
-                                (4, vec![Arg::Int(1), Arg::Int(1)]), (5, vec![Arg::Int(1), Arg::Int(1)])];
+        let expected_1_1 = vec![(0, 0, vec![Arg::Int(1), Arg::Int(1)]), (1, 1, vec![Arg::Int(1), Arg::Int(1)]), (2, 2, vec![Arg::Int(1), Arg::Int(1)]), (3, 3, vec![Arg::Int(1), Arg::Int(1)]),
+                                (4, 4, vec![Arg::Int(1), Arg::Int(1)]), (5, 5, vec![Arg::Int(1), Arg::Int(1)])];
         assert_eq!(expected_1_1, res_1_1);
 
-        let expected_1_100 = vec![(0, vec![Arg::Int(1), Arg::Int(100)]), (1, vec![Arg::Int(1), Arg::Int(100)]), (2, vec![Arg::Int(1), Arg::Int(100)]), (3, vec![Arg::Int(1), Arg::Int(100)]),
-                                  (4, vec![Arg::Int(1), Arg::Int(100)]), (5, vec![Arg::Int(1), Arg::Int(100)])];
+        let expected_1_100 = vec![(0, 0, vec![Arg::Int(1), Arg::Int(100)]), (1, 1, vec![Arg::Int(1), Arg::Int(100)]), (2, 2, vec![Arg::Int(1), Arg::Int(100)]), (3, 3, vec![Arg::Int(1), Arg::Int(100)]),
+                                  (4, 4, vec![Arg::Int(1), Arg::Int(100)]), (5, 5, vec![Arg::Int(1), Arg::Int(100)])];
         assert_eq!(expected_1_100, res_1_100);
 
-        let expected_2_100 = vec![(0, vec![Arg::Int(2), Arg::Int(100)]), (1, vec![Arg::Int(2), Arg::Int(100)])];
+        let expected_2_100 = vec![(0, 0, vec![Arg::Int(2), Arg::Int(100)]), (1, 1, vec![Arg::Int(2), Arg::Int(100)])];
         assert_eq!(expected_2_100, res_2_100);
 
-        assert_eq!(vec![(0, vec![Arg::Int(3), Arg::Int(100)])], res_3_100);
+        assert_eq!(vec![(0, 0, vec![Arg::Int(3), Arg::Int(100)])], res_3_100);
     }
 
     #[test]
@@ -1374,20 +1565,20 @@ mod test {
         print_output_result(res.clone());
 
         // Expected results produced by Verimon
-        let expected_1_1 = vec![(1, vec![Arg::Int(1), Arg::Int(1)]), (2, vec![Arg::Int(1), Arg::Int(1)]), (3, vec![Arg::Int(1), Arg::Int(1)])];
+        let expected_1_1 = vec![(1, 1, vec![Arg::Int(1), Arg::Int(1)]), (2, 2, vec![Arg::Int(1), Arg::Int(1)]), (3, 3, vec![Arg::Int(1), Arg::Int(1)])];
         assert_eq!(expected_1_1, res_1_1);
 
-        let expected_1_100 = vec![(1, vec![Arg::Int(1), Arg::Int(100)]), (2, vec![Arg::Int(1), Arg::Int(100)]), (3, vec![Arg::Int(1), Arg::Int(100)])];
+        let expected_1_100 = vec![(1, 1, vec![Arg::Int(1), Arg::Int(100)]), (2, 2, vec![Arg::Int(1), Arg::Int(100)]), (3, 3, vec![Arg::Int(1), Arg::Int(100)])];
         assert_eq!(expected_1_100, res_1_100);
 
-        assert_eq!(vec![(1, vec![Arg::Int(2), Arg::Int(100)])], res_2_100);
+        assert_eq!(vec![(1, 1, vec![Arg::Int(2), Arg::Int(100)])], res_2_100);
 
         assert_eq!(0, res_3_100.len());
     }
 
-    fn print_output_result(res: Vec<(usize, Record)>) {
+    fn print_output_result(res: Vec<(usize, usize, Record)>) {
         println!("Output: ");
-        for (tp, rs) in res.clone() {
+        for (tp, ts, rs) in res.clone() {
             print!("TP: {}  ", tp);
             print_rec(rs.clone());
         }
@@ -1409,12 +1600,13 @@ mod test {
         return true
     }
 
-    fn ts_vec_eq( res: Vec<(usize, Record)>, expected : Vec<(usize, Record)>) -> bool {
+    fn ts_vec_eq( res: Vec<(usize, usize, Record)>, expected : Vec<(usize, usize, Record)>) -> bool {
         if res.len() != expected.len() { return false }
 
         for i in 0..res.len() {
             if res[i].0 != res[i].0 { return false }
-            if !record_eq(res[i].1.clone(), res[i].1.clone()) { return false }
+            if res[i].1 != res[i].1 { return false }
+            if !record_eq(res[i].2.clone(), res[i].2.clone()) { return false }
         }
         return true
     }
@@ -1830,10 +2022,10 @@ mod test {
         let mut ds = NaiveSatisfactionDs::empty(true);
 
         let mut res = compute_beta_satisfaction(beta_rec.clone(), tp_to_ts.clone(), TimeInterval::new(TS::FINITE(0), TS::INFINITY), 0);
-        let mut exc_res = vec![(0, vec![Arg::Int(1), Arg::Int(2)])];
+        let mut exc_res = vec![(0, 2, vec![Arg::Int(1), Arg::Int(2)])];
         assert!(ts_vec_eq(res.clone(), exc_res.clone()));
-        for (ts_res, tuple_res) in res {
-            println!("Result    {}: {} {}", ts_res, tuple_res[0], tuple_res[1])
+        for (tp_res, ts_res, tuple_res) in res {
+            println!("Result TP {}\n  TS {}: {} {}", tp_res, ts_res, tuple_res[0], tuple_res[1])
         }
 
         ds.insert(1);
@@ -1843,10 +2035,10 @@ mod test {
 
         // print satisfactions for tp 1,2,3,4
         let mut res = compute_alpha_satisfactions(beta_rec.clone(), &mut ds, tp_to_ts.clone(), TimeInterval::new(TS::FINITE(0), TS::INFINITY), 4);
-        let mut exc_res = vec![(1, vec![Arg::Int(1), Arg::Int(2)]), (2, vec![Arg::Int(1), Arg::Int(2)]), (3, vec![Arg::Int(1), Arg::Int(2)]), (4, vec![Arg::Int(1), Arg::Int(2)])];
+        let mut exc_res = vec![(1, 1, vec![Arg::Int(1), Arg::Int(2)]), (2, 2, vec![Arg::Int(1), Arg::Int(2)]), (3, 3, vec![Arg::Int(1), Arg::Int(2)]), (4, 4, vec![Arg::Int(1), Arg::Int(2)])];
         assert!(ts_vec_eq(res.clone(), exc_res.clone()));
-        for (ts_res, tuple_res) in res {
-            println!("Result    {}: {} {}", ts_res, tuple_res[0], tuple_res[1])
+        for (tp_res, ts_res, tuple_res) in res {
+            println!("Result TP {}\n  TS {}: {} {}", tp_res, ts_res, tuple_res[0], tuple_res[1])
         }
 
         ds.insert(6);
@@ -1859,19 +2051,19 @@ mod test {
         ds.insert(5);
         // print satisfactions for tp 5, 6
         let res = compute_alpha_satisfactions(beta_rec.clone(), &mut ds, tp_to_ts.clone(), TimeInterval::new(TS::FINITE(0), TS::INFINITY), 6);
-        let mut exc_res = vec![(5, vec![Arg::Int(1), Arg::Int(2)]), (6, vec![Arg::Int(1), Arg::Int(2)])];
+        let mut exc_res = vec![(5, 5, vec![Arg::Int(1), Arg::Int(2)]), (6, 6, vec![Arg::Int(1), Arg::Int(2)])];
         assert!(ts_vec_eq(res.clone(), exc_res));
-        for (ts_res, tuple_res) in res {
-            println!("Result    {}: {} {}", ts_res, tuple_res[0], tuple_res[1])
+        for (tp_res, ts_res, tuple_res) in res {
+            println!("Result TP {}\n  TS {}: {} {}", tp_res, ts_res, tuple_res[0], tuple_res[1])
         }
 
         ds.insert(7);
         // output single satisfaction tp 7
         let res = compute_alpha_satisfactions(beta_rec.clone(), &mut ds, tp_to_ts.clone(), TimeInterval::new(TS::FINITE(0), TS::INFINITY), 7);
-        let mut exc_res = vec![(7, vec![Arg::Int(1), Arg::Int(2)])];
+        let mut exc_res = vec![(7, 7, vec![Arg::Int(1), Arg::Int(2)])];
         assert!(ts_vec_eq(res.clone(), exc_res));
-        for (ts_res, tuple_res) in res {
-            println!("Result    {}: {} {}", ts_res, tuple_res[0], tuple_res[1])
+        for (tp_res, ts_res, tuple_res) in res {
+            println!("Result TP {}\n  TS {}: {} {}", tp_res, ts_res, tuple_res[0], tuple_res[1])
         }
     }
 
@@ -1884,8 +2076,8 @@ mod test {
         let mut res = compute_beta_satisfaction(beta_rec.clone(), tp_to_ts.clone(), TimeInterval::new(TS::FINITE(2), TS::FINITE(3)), 0);
         let mut exc_res = vec![];
         assert!(ts_vec_eq(res.clone(), exc_res.clone()));
-        for (ts_res, tuple_res) in res {
-            println!("Result    {}: {} {}", ts_res, tuple_res[0], tuple_res[1]);
+        for (tp_res, ts_res, tuple_res) in res {
+            println!("Result TP {}\n  TS {}: {} {}", tp_res, ts_res, tuple_res[0], tuple_res[1])
         }
         ds.insert(1);
         ds.insert(2);
@@ -1894,10 +2086,10 @@ mod test {
 
         // print satisfactions for tp 1,2,3,4
         let mut res = compute_alpha_satisfactions(beta_rec.clone(), &mut ds, tp_to_ts.clone(), TimeInterval::new(TS::FINITE(2), TS::FINITE(3)), 4);
-        let mut exc_res = vec![(1, vec![Arg::Int(1), Arg::Int(2)])];
+        let mut exc_res = vec![(1, 4, vec![Arg::Int(1), Arg::Int(2)])];
         assert!(ts_vec_eq(res.clone(), exc_res.clone()));
-        for (ts_res, tuple_res) in res {
-            println!("@{} (time point {}): ({},{})", tp_to_ts.entry(ts_res).or_default(), ts_res,  tuple_res[0], tuple_res[1]);
+        for (tp_res, ts_res, tuple_res) in res {
+            println!("Result TP {}\n  TS {}: {} {}", tp_res, ts_res, tuple_res[0], tuple_res[1])
         }
 
         ds.insert(6);
@@ -1912,8 +2104,8 @@ mod test {
         let res = compute_alpha_satisfactions(beta_rec.clone(), &mut ds, tp_to_ts.clone(), TimeInterval::new(TS::FINITE(2), TS::FINITE(3)), 6);
         let mut exc_res = vec![];
         assert!(ts_vec_eq(res.clone(), exc_res));
-        for (ts_res, tuple_res) in res {
-            println!("@{} (time point {}): ({},{})", tp_to_ts.entry(ts_res).or_default(), ts_res,  tuple_res[0], tuple_res[1]);
+        for (tp_res, ts_res, tuple_res) in res {
+            println!("Result TP {}\n  TS {}: {} {}", tp_res, ts_res, tuple_res[0], tuple_res[1])
         }
 
         ds.insert(7);
@@ -1921,8 +2113,8 @@ mod test {
         let res = compute_alpha_satisfactions(beta_rec.clone(), &mut ds, tp_to_ts.clone(), TimeInterval::new(TS::FINITE(2), TS::FINITE(3)), 7);
         let mut exc_res = vec![];
         assert!(ts_vec_eq(res.clone(), exc_res));
-        for (ts_res, tuple_res) in res {
-            println!("@{} (time point {}): ({},{})", tp_to_ts.entry(ts_res).or_default(), ts_res,  tuple_res[0], tuple_res[1]);
+        for (tp_res, ts_res, tuple_res) in res {
+            println!("Result TP {}\n  TS {}: {} {}", tp_res, ts_res, tuple_res[0], tuple_res[1])
         }
     }
 
@@ -1940,8 +2132,8 @@ mod test {
         let mut res = compute_alpha_satisfactions(beta_rec.clone(), &mut ds, tp_to_ts.clone(), TimeInterval::new(TS::FINITE(2), TS::FINITE(3)), 4);
         let mut exc_res = vec![];
         assert!(ts_vec_eq(res.clone(), exc_res.clone()));
-        for (ts_res, tuple_res) in res {
-            println!("Result    {}: {} {}", ts_res, tuple_res[0], tuple_res[1]);
+        for (tp_res, ts_res, tuple_res) in res {
+            println!("Result TP {}\n  TS {}: {} {}", tp_res, ts_res, tuple_res[0], tuple_res[1])
         }
 
         ds.insert(6);
@@ -1956,8 +2148,8 @@ mod test {
         let res = compute_alpha_satisfactions(beta_rec.clone(), &mut ds, tp_to_ts.clone(), TimeInterval::new(TS::FINITE(2), TS::FINITE(3)), 6);
         let mut exc_res = vec![];
         assert!(ts_vec_eq(res.clone(), exc_res));
-        for (ts_res, tuple_res) in res {
-            println!("Result    {}: {} {}", ts_res, tuple_res[0], tuple_res[1]);
+        for (tp_res, ts_res, tuple_res) in res {
+            println!("Result TP {}\n  TS {}: {} {}", tp_res, ts_res, tuple_res[0], tuple_res[1])
         }
 
         ds.insert(7);
@@ -1965,8 +2157,8 @@ mod test {
         let res = compute_alpha_satisfactions(beta_rec.clone(), &mut ds, tp_to_ts.clone(), TimeInterval::new(TS::FINITE(2), TS::FINITE(3)), 7);
         let mut exc_res = vec![];
         assert!(ts_vec_eq(res.clone(), exc_res));
-        for (ts_res, tuple_res) in res {
-            println!("Result    {}: {} {}", ts_res, tuple_res[0], tuple_res[1])
+        for (tp_res, ts_res, tuple_res) in res {
+            println!("Result TP {}\n  TS {}: {} {}", tp_res, ts_res, tuple_res[0], tuple_res[1])
         }
     }
 
