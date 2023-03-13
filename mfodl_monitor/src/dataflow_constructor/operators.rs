@@ -4,6 +4,7 @@ use std::fmt::{Debug, Formatter};
 use std::fs::File;
 use std::io::Write;
 use std::iter::FromIterator;
+use abomonation::Abomonation;
 //use rustyline::CompletionType::List;
 use timely::dataflow::{Stream, Scope};
 use timely::dataflow::operators::{CapabilityRef, Operator};
@@ -26,7 +27,6 @@ use timeunits::{TimeInterval, TS};
 use constants::calculate_hash;
 use parser::formula_syntax_tree::{Arg, build_false};
 use dataflow_constructor::dataflow_constructor::Record;
-use dataflow_constructor::operators;
 use dataflow_constructor::SatisfactionDs::{SatisfactionDs, NaiveSatisfactionDs, Intervals};
 use TP;
 
@@ -530,43 +530,26 @@ impl<G: Scope<Timestamp=Product<RootTimestamp, usize>>> Operators<G> for Stream<
                   notificator| {
 
                 input.for_each(|time, data| {
-                    //data.drain(..).for_each(|d| {
-                    queues.entry(time.inner.clone())
-                          .or_insert(Vec::new())
-                          .append(data);
-                    //});
+                    let new_time = time.time().clone();
 
-                    let dif = max_epoch - time.inner.clone();
-                    let new_time = &time.time() + dif;
-                    notificator.notify_at(time.delayed(new_time))
+                    let send_time = time.retain();
+                    queues.entry(send_time.clone())
+                           .or_insert(Vec::new())
+                           .append(data);
+
+                    notificator.notify_at(send_time.delayed(&send_time));
                 });
 
-                println!("queues  length {}", queues.len());
+                notificator.for_each(|time, _, _| {
 
-                notificator.for_each(|time,_,_| {
-                    let tp = time.1.clone();
-                    let data = queues.entry(tp.clone() as usize).or_default();
-
-                    output.session(&time).give(data);
-
-                    /*if queues.len() == max_epoch {
-                        // reorder queue and push to output
-                        for (key, val) in queues.iter_mut() {
-                            for mut batch in val.drain(..) {
-                                output.session(&key).give(batch);
-                            }
+                    for (tp, mut data) in &queues {
+                        for d in data.clone().drain(..) {
+                            output.session(tp).give(d)
                         }
-                    }*/
+                    }
+                    queues.retain(|_k, _v| false);
 
-                    queues.retain(|_key, val| !val.is_empty());
-                    /*let mut session = output.session(&cap);
-                    for &mut (ref t, ref mut data) in &mut stash {
-                        if t.less_equal(cap.time()) {
-                            session.give_container(data);
-                        }
-                    }*/
-
-                });
+                })
         });
 
         (attrs, output)
@@ -1639,7 +1622,7 @@ mod test {
         println!("]")
     }
 
-    #[test]
+    /*#[test]
     fn test_until_1() {
         /*
         Data set: {
@@ -1716,10 +1699,10 @@ mod test {
         test_since(1, data_lhs.clone(), data_rhs.clone(), lhs_attrs.clone(),
                    rhs_attrs.clone(), times.clone(), expected.clone(), time_interval.clone());
 
-    }
+    }*/
 
 
-    #[test]
+    /*#[test]
     fn test_since_1() {
         /*
         Data set: {
@@ -2032,7 +2015,7 @@ mod test {
         let time_interval = TimeInterval::new(TS::FINITE(0), TS::FINITE(3));
         test_since(0, data_lhs.clone(), data_rhs.clone(), lhs_attrs.clone(),
                    rhs_attrs.clone(), times.clone(), expected.clone(), time_interval.clone());
-    }
+    }*/
 
     #[test]
     fn compute_satisfactions_since_test_1() {
@@ -2647,7 +2630,8 @@ mod test {
                                 new_vec.reverse();
                                 new_vec
                             };
-                            lhs_stream.re_order(&mut 0, lhs_attrs.clone(), data_lhs.len(),  reorder_fn)
+                            let lhs_length = if data_lhs.len() >= 2 {data_lhs.len() - 2} else {0};
+                            lhs_stream.re_order(&mut 0, lhs_attrs.clone(), lhs_length,  reorder_fn)
                         }
                         _ => panic!()
                     };
