@@ -905,16 +905,18 @@ mod test {
             (2, vec![(2, vec![1, 10])]),
         ];
 
-        let times = vec![(1), (2), (3), (4), (5), (6)];
+        let times = vec![(0), (1), (2), (3), (4), (5)];
 
         let lhs_attrs : Vec<String> = vec!["x".into()];
         let rhs_attrs : Vec<String> = vec!["x".into(), "y".into()];
 
         let time_interval = TimeInterval::new(TS::new(3), TS::INFINITY);
 
-        test_since(1, data_lhs.clone(), data_rhs.clone(), lhs_attrs.clone(),
-                   rhs_attrs.clone(), times.clone(), expected.clone(), time_interval.clone());
+        test_temporal_reordered(1, data_lhs.clone(), data_rhs.clone(), lhs_attrs.clone(),
+                   rhs_attrs.clone(), times.clone(), expected.clone(), new_order_reverse, time_interval.clone());
 
+        test_temporal_reordered(1, data_lhs.clone(), data_rhs.clone(), lhs_attrs.clone(),
+                                rhs_attrs.clone(), times.clone(), expected.clone(), new_order_shuffle, time_interval.clone());
     }
 
     #[test]
@@ -1483,8 +1485,186 @@ mod test {
                         times.clone(), expected.clone());
     }
 
+    #[test]
+    fn property_test_since() {
+        let data_lhs = vec![
+            vec![(0, vec![1])],
+            vec![(1, vec![1])],
+            vec![(2, vec![1])],
+            vec![(3, vec![1])],
+            vec![(4, vec![1])],
+            vec![(5, vec![1])],
+        ];
+
+        let data_rhs = vec![
+            vec![(0, vec![1, 1])],
+            vec![],
+            vec![],
+            vec![],
+            vec![],
+            vec![],
+        ];
+
+        let mut data_expected = vec![
+            (0, vec![(0, vec![1, 1])]),
+            (1, vec![(1, vec![1, 1])]),
+            (2, vec![(2, vec![1, 1])]),
+            (3, vec![(3, vec![1, 1])]),
+            (4, vec![(4, vec![1, 1])]),
+            (5, vec![(5, vec![1, 1])]),
+
+        ];
+
+        let times = vec![(0), (1), (2), (3), (4), (5)];
+
+        let lhs_attrs : Vec<String> = vec!["x".into()];
+        let rhs_attrs : Vec<String> = vec!["x".into(), "y".into()];
+
+        let mut vecs = &[0,1,2,3,4,5];
+        let permutations_lhs = permutations(vecs);
+
+        let permutations_rhs = vec![
+          vec![0,1,2,3,4,5],
+          vec![1,0,2,3,4,5],
+          vec![1,2,0,3,4,5],
+          vec![1,2,3,0,4,5],
+          vec![1,2,3,4,0,5],
+          vec![1,2,3,4,5,0],
+        ];
+
+        let mut c = 0;
+
+        let time_interval = TimeInterval::new(TS::new(0), TS::INFINITY);
+        for rhs in permutations_rhs.clone() {
+            for lhs in permutations_lhs.clone() {
+                c += 1;
+                test_since_property(data_lhs.clone(), data_rhs.clone(), lhs_attrs.clone(), rhs_attrs.clone(),
+                                    times.clone(), data_expected.clone(), rhs.clone(), lhs.clone(), time_interval.clone());
+            }
+        }
+
+        println!("number of iterations: {}", c.clone());
+    }
+
 
     // test functions ------------------------------------------------------------------------------
+    fn permutations(v: &[usize]) -> Vec<Vec<usize>> {
+        if v.len() == 0 {
+            vec![]
+        } else if v.len() == 1 {
+            vec![v.to_vec()]
+        } else {
+            permutations(&v[1..])
+                .iter()
+                .map(|p| {
+                    let mut perms = vec![];
+                    for i in 0..p.len() + 1 {
+                        let mut perm = p.clone();
+                        perm.insert(i, v[0]);
+                        perms.push(perm);
+                    }
+                    perms
+                })
+                .flatten()
+                .collect()
+        }
+    }
+
+    fn test_since_property(data_lhs: Vec<Vec<(usize, Vec<i32>)>>,
+                           data_rhs: Vec<Vec<(usize, Vec<i32>)>>,
+                           lhs_attrs: Vec<String>,
+                           rhs_attrs: Vec<String>,
+                           times: Vec<usize>,
+                           mut expected: Vec<(usize, Vec<(usize, Vec<i32>)>)>,
+                           new_order_lhs: Vec<usize>,
+                           new_order_rhs: Vec<usize>,
+                           time_interval : TimeInterval) {
+        let (send, recv) = ::std::sync::mpsc::channel();
+        let send = std::sync::Arc::new(std::sync::Mutex::new(send));
+        timely::execute(timely::Configuration::Process(NUM_WORKERS), move |worker| {
+            let send = send.lock().unwrap().clone();
+
+            let ((mut lhs_input, mut cap_lhs), (mut rhs_input, mut cap_rhs), probe) =
+                worker.dataflow::<usize, _, _>(|scope| {
+                    let (lhs_input, lhs_stream) = scope.new_unordered_input::<(usize, Record)>();
+                    let (rhs_input, rhs_stream) = scope.new_unordered_input::<(usize, Record)>();
+
+                    let (attr, output) = lhs_stream.since(&mut 0, &rhs_stream, &lhs_attrs, &rhs_attrs, time_interval);
+
+                    let probe = output.probe();
+                    output.capture_into(send);
+                    (lhs_input, rhs_input, probe)
+                });
+
+            // give a list of pairs tp -> ts
+            let max_length = max(data_rhs.len(), data_lhs.len());
+            for round in 0usize..max_length {
+                if worker.index() == 0 {
+                    if round < data_lhs.len() {
+                        // let get new index and original time point
+                        let new_index = new_order_lhs[round];
+                        let org_tp = times[new_index];
+
+                        let prod = Product::new(cap_lhs.outer.clone(), org_tp);
+                        let tmp_cap = cap_lhs.delayed(&prod);
+
+                        data_lhs.get(new_index).unwrap().iter().for_each(|(t, data)| {
+                            let event = data.iter().cloned().map(|arg| { Arg::Int(arg) }).collect();
+                            lhs_input.session(tmp_cap.clone()).give((t.clone(), event));
+                        });
+                    }
+
+                    if round < data_rhs.len() {
+                        let new_index = new_order_rhs[round];
+                        let org_tp = times[new_index];
+
+                        let prod = Product::new(cap_rhs.outer.clone(), org_tp);
+                        let tmp_cap = cap_rhs.delayed(&prod);
+
+                        data_rhs.get(new_index).unwrap().iter().for_each(|(t, data)| {
+                            let event = data.iter().cloned().map(|arg| { Arg::Int(arg) }).collect();
+                            rhs_input.session(tmp_cap.clone()).give((t.clone(), event));
+                        });
+                    }
+                }
+
+                worker.step();
+            }
+        }).unwrap();
+
+        let mut actual_res: Vec<_> = recv.extract().iter().cloned()
+            .map(|(time, tuples)| (time.inner, tuples))
+            .collect();
+
+        //Vector of (timepoint, Vector of (timestamp, data))
+        let mut expected_res = expected.into_iter().map(
+            |(timepoint, tuples)| {
+                // process tuples
+                let mut tmp_vec_in = vec![];
+                for (ts, tup) in tuples.iter() {
+                    let mut tmp_vec = vec![];
+                    for t in tup {
+                        tmp_vec.push(Arg::Int(*t))
+                    }
+
+                    tmp_vec_in.push((*ts, tmp_vec));
+                }
+                (timepoint, tmp_vec_in)
+            }).collect();
+
+        sort_operator_result(&mut actual_res);
+        sort_operator_result(&mut expected_res);
+
+        // Printing results:
+        /*println!("\nExpected:");
+        print_operator_result(&expected_res);
+        println!("\nActual:");
+        print_operator_result(&actual_res);*/
+
+        assert_eq!(expected_res, actual_res);
+    }
+
+
     fn test_projection(data: Vec<Vec<(usize, Vec<i32>)>>,
                        attrs: Vec<String>,
                        unwanted_attrs: Vec<String>,
@@ -1539,112 +1719,6 @@ mod test {
                     for t in tup {
                         tmp_vec.push(Arg::Int(*t))
                     }
-                    tmp_vec_in.push((*ts, tmp_vec));
-                }
-                (timepoint, tmp_vec_in)
-            }).collect();
-
-        sort_operator_result(&mut actual_res);
-        sort_operator_result(&mut expected_res);
-
-        // Printing results:
-        println!("\nExpected:");
-        print_operator_result(&expected_res);
-        println!("\nActual:");
-        print_operator_result(&actual_res);
-
-        assert_eq!(expected_res, actual_res);
-    }
-
-    fn test_since(join_var: i32,
-                  data_lhs: Vec<Vec<(usize, Vec<i32>)>>,
-                  data_rhs: Vec<Vec<(usize, Vec<i32>)>>,
-                  lhs_attrs: Vec<String>,
-                  rhs_attrs: Vec<String>,
-                  times: Vec<usize>,
-                  mut expected: Vec<(usize, Vec<(usize, Vec<i32>)>)>,
-                  time_interval : TimeInterval) {
-        let (send, recv) = ::std::sync::mpsc::channel();
-        let send = std::sync::Arc::new(std::sync::Mutex::new(send));
-        timely::execute(timely::Configuration::Process(NUM_WORKERS), move |worker| {
-            let send = send.lock().unwrap().clone();
-
-            let (mut lhs_input, mut rhs_input, probe) =
-                worker.dataflow::<usize, _, _>(|scope| {
-                    let (lhs_input, lhs_stream) = scope.new_input::<(usize, Record)>();
-                    let (rhs_input, rhs_stream) = scope.new_input::<(usize, Record)>();
-
-                    let (attr, output) = match join_var {
-                        0 => {
-                            lhs_stream.since(&mut 0, &rhs_stream, &lhs_attrs, &rhs_attrs, time_interval)
-                        },
-                        1 => {
-                            lhs_stream.until(&mut 0, &rhs_stream, &lhs_attrs, &rhs_attrs, time_interval)
-                        },
-                        _ => panic!()
-                    };
-
-                    let probe = output.probe();
-                    output.capture_into(send);
-                    (lhs_input, rhs_input, probe)
-                });
-
-
-            let max_length = max(data_rhs.len(), data_lhs.len());
-            for round in 0usize..max_length {
-                if worker.index() == 0 {
-                    if round < data_lhs.len() {
-                        data_lhs.get(round).unwrap().iter().for_each(|(t, data)| {
-                            let event = data.iter().cloned().map(|arg| {
-                                Arg::Int(arg)
-                            }).collect();
-                            lhs_input.send((t.clone(), event));
-                        });
-                    }
-
-                    if round < data_rhs.len() {
-                        data_rhs.get(round).unwrap().iter().for_each(|(t, data)| {
-                            let event = data.iter().cloned().map(|arg| {
-                                Arg::Int(arg)
-                            }).collect();
-                            rhs_input.send((t.clone(), event));
-                        });
-                    }
-                }
-
-                let new_time = times[round];
-                if round < data_rhs.len() {
-                    lhs_input.advance_to(new_time);
-                }
-
-                if round < data_rhs.len() {
-                    rhs_input.advance_to(new_time);
-                }
-
-                if data_rhs.len() <= data_lhs.len() {
-                    worker.step_while(|| probe.less_than(rhs_input.time()));
-                }else {
-                    worker.step_while(|| probe.less_than(lhs_input.time()));
-                }
-
-            }
-        }).unwrap();
-
-        let mut actual_res: Vec<_> = recv.extract().iter().cloned()
-            .map(|(time, tuples)| (time.inner, tuples))
-            .collect();
-
-        //Vector of (timepoint, Vector of (timestamp, data))
-        let mut expected_res = expected.into_iter().map(
-            |(timepoint, tuples)| {
-                // process tuples
-                let mut tmp_vec_in = vec![];
-                for (ts, tup) in tuples.iter() {
-                    let mut tmp_vec = vec![];
-                    for t in tup {
-                        tmp_vec.push(Arg::Int(*t))
-                    }
-
                     tmp_vec_in.push((*ts, tmp_vec));
                 }
                 (timepoint, tmp_vec_in)
