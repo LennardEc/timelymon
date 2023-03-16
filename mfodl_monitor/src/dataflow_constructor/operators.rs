@@ -336,7 +336,6 @@ impl<G: Scope<Timestamp=Product<RootTimestamp, usize>>> Operators<G> for Stream<
         (rhs_attrs.clone(), output_stream)
     }
 
-
     fn until(&self, visitor: &mut usize, rhs_stream: &Stream<G, (usize, Record)>, lhs_attrs: &Vec<String>, rhs_attrs: &Vec<String>, interval: TimeInterval) -> (Vec<String>, Stream<G, (usize, Record)>) {
         *visitor = visitor.clone()+1;
         let (_, lhs_key_indices, rhs_key_indices) = find_common_bound_variables(lhs_attrs.clone(), rhs_attrs.clone());
@@ -425,9 +424,9 @@ impl<G: Scope<Timestamp=Product<RootTimestamp, usize>>> Operators<G> for Stream<
                             }
                             decide*/
                         //false
-                        println!("Retain time {} {}", time.inner.clone(), !frontiers.iter().all(|f| !f.less_equal(time.time())));
+                        println!("Retain time {} {}", time.inner.clone(), frontiers.is_empty());
                         // !frontiers.iter().any(|f| f.less_equal(time.time()))
-                        !frontiers.iter().all(|f| !f.less_equal(time.time()))
+                        frontiers.is_empty()
                     });
                 }});
 
