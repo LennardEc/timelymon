@@ -277,8 +277,9 @@ impl<G: Scope<Timestamp=Product<RootTimestamp, usize>>> Operators<G> for Stream<
         let mut index: HashMap<Record, Vec<Record>> = HashMap::new();
         // tp -> ts mapping
         let mut time_table : HashMap<usize, usize> = HashMap::new();
-        // saving all capabilities todo better data structure bijective hashmap
-        let mut capas : Vec<Capability<Product<RootTimestamp, usize>>> = Vec::new();
+        // saving all capabilities and the time point
+        //let mut capas : Vec<Capability<Product<RootTimestamp, usize>>> = Vec::new();
+        let mut capas : HashMap<Capability<Product<RootTimestamp, usize>>, usize> = HashMap::new();
         // Result: safe time together with data, in each iteration iterate of each non empty entrance and send data
         let mut results : HashMap<usize, Vec<(usize, Record)>> = HashMap::new();
 
@@ -287,7 +288,7 @@ impl<G: Scope<Timestamp=Product<RootTimestamp, usize>>> Operators<G> for Stream<
              move |lhs_input, rhs_input, output| {
                while let Some((time, data)) = lhs_input.next() {
                    let tp = time.inner.clone();
-                   capas.push(time.retain());
+                   capas.entry(time.retain()).or_insert_with(|| tp.clone());
                    data.drain(..).for_each(|(ts, tuple)| {
                        for (tp_tmp, ts_tmp, sat) in process_alpha(tp, ts, &mut time_table, tuple.clone(), &mut alphas, &mut betas, &mut index, interval, true) {
                            // add result into results
@@ -298,7 +299,7 @@ impl<G: Scope<Timestamp=Product<RootTimestamp, usize>>> Operators<G> for Stream<
 
                while let Some((time, data)) = rhs_input.next() {
                    let tp = time.inner.clone();
-                   capas.push(time.retain());
+                   capas.entry(time.retain()).or_insert_with(|| tp.clone());
                    data.drain(..).for_each(|(ts, tuple)| {
                        for (tp_tmp, ts_tmp, sat) in process_beta(tp, ts, &mut time_table, tuple.clone(), rhs_index_location.clone(), &mut alphas, &mut betas, &mut index, interval, true) {
                            results.entry(tp_tmp).or_insert(Vec::new()).push((ts_tmp.clone(), sat.clone()));
@@ -307,8 +308,8 @@ impl<G: Scope<Timestamp=Product<RootTimestamp, usize>>> Operators<G> for Stream<
                }
 
                // send result at respective time point
-               for time in capas.iter_mut() {
-                   for data in results.entry(time.inner.clone()).or_default().drain(..) {
+               for (time, tp) in capas.iter_mut() {
+                   for data in results.entry(tp.clone()).or_default().drain(..) {
                        output.session(time).give(data);
                    }
                }
@@ -318,7 +319,8 @@ impl<G: Scope<Timestamp=Product<RootTimestamp, usize>>> Operators<G> for Stream<
                // unsafe because true will be retained and false remove
                // frontiers necessary to know if all data was received
                let frontiers = &[lhs_input.frontier(), rhs_input.frontier()];
-               capas.retain(|time| {
+               capas.retain(|time, _val| {
+                   // include a list of statements to be considered in retaining or clean up
                    /*let decide = unsafe_to_release_since(time, frontiers, alphas, betas, index);
 
                        if decide {
@@ -327,83 +329,9 @@ impl<G: Scope<Timestamp=Product<RootTimestamp, usize>>> Operators<G> for Stream<
                        decide*/
                    //false
                    !frontiers.iter().all(|f| !f.less_equal(time.time()))
-                }
-               );
+               });
            }});
 
-        /*let output_stream = self.binary_frontier(&rhs_stream, lhs_pact, rhs_pact, "Since",
-      move |cap,info | {
-
-                // Result: safe time together with data, in each iteration iterate of each non empty entrance and send data
-                let mut results : HashMap<Capability<Product<RootTimestamp, usize>>, Vec<(usize, Record)>> = HashMap::new();
-                //let mut notifcator = FrontierNotificator::new();
-
-             move |lhs_input, rhs_input, output| {
-                 while let Some((time, data)) = lhs_input.next() {
-                     let tp = time.inner.clone();
-
-                     let mut c = 0;
-                     // safe time in result data structure
-                     //results.entry(time.retain()).or_insert_with(Vec::new);
-                     data.drain(..).for_each(|(ts, tuple)| {
-                         for (tp_tmp, ts_tmp, sat) in process_alpha(tp, ts, &mut time_table, tuple.clone(), &mut alphas, &mut betas, &mut index, interval, true) {
-                             // add result into results
-                             let tmp_prod = Product::new(cap.outer.clone(), tp_tmp);
-                             //output.session(&cap.delayed(&tmp_prod)).give((ts_tmp, sat));
-                             results.entry(cap.delayed(&tmp_prod)).or_insert(Vec::new()).push((ts_tmp.clone(), sat.clone()));
-                         }
-                         c += 1;
-                     });
-
-                     println!("Data elements received at Rhs {} at tp {}", c.clone(), tp.clone());
-                 }
-
-                 while let Some((time, data)) = rhs_input.next() {
-                     let tp = time.inner.clone();
-
-                     let mut c = 0;
-
-                     // safe time in result data structure
-                     //results.entry(time.retain()).or_insert_with(Vec::new);
-                     data.drain(..).for_each(|(ts, tuple)| {
-                         for (tp_tmp, ts_tmp, sat) in process_beta(tp, ts, &mut time_table, tuple.clone(), rhs_index_location.clone(), &mut alphas, &mut betas, &mut index, interval, true) {
-                             let tmp_prod = Product::new(cap.outer.clone(), tp_tmp);
-                             //output.session(&cap.delayed(&tmp_prod)).give((ts_tmp, sat));
-                             results.entry(cap.delayed(&tmp_prod)).or_insert(Vec::new()).push((ts_tmp.clone(), sat.clone()));
-                         }
-                         c += 1;
-                     });
-
-                     println!("Data elements received at lhs {} at tp {}", c.clone(), tp.clone());
-                 }
-
-                // send result at respective time point
-                for (time, data) in results.iter_mut() {
-                    for d in data.drain(..) {
-                        println!("  Give data at tp {}", time.inner.clone());
-                        output.session(time).give(d);
-                    }
-                }
-
-                // check if a capability can be released
-                // given each time check if it is save to release (no more output with time x, including some clean up)
-                // unsafe because true will be retained and false remove
-                // frontiers necessary to know if all data was received
-                let frontiers = &[lhs_input.frontier(), rhs_input.frontier()];
-                // time, frontiers, alpha, beta, index
-                results.retain(|time, val| {
-                    /*let decide = unsafe_to_release_since(time, frontiers, alphas, betas, index);
-
-                        if decide {
-                            //clean_up()
-                        }
-                        decide*/
-                    //false
-                    false
-                        // !frontiers.iter().all(|f| !f.less_equal(time.time()))
-                    }
-                );
-            }});*/
 
         (rhs_attrs.clone(), output_stream)
     }
@@ -428,6 +356,11 @@ impl<G: Scope<Timestamp=Product<RootTimestamp, usize>>> Operators<G> for Stream<
         let mut index: HashMap<Record, Vec<Record>> = HashMap::new();
         // tp -> ts mapping
         let mut time_table : HashMap<usize, usize> = HashMap::new();
+        // saving all capabilities and the time point
+        //let mut capas : Vec<Capability<Product<RootTimestamp, usize>>> = Vec::new();
+        let mut capas : HashMap<Capability<Product<RootTimestamp, usize>>, usize> = HashMap::new();
+        // Result: safe time together with data, in each iteration iterate of each non empty entrance and send data
+        let mut results : HashMap<usize, Vec<(usize, Record)>> = HashMap::new();
 
         /*
         1. lhs input processing
@@ -441,132 +374,62 @@ impl<G: Scope<Timestamp=Product<RootTimestamp, usize>>> Operators<G> for Stream<
             lhs_pact,
             rhs_pact,
             "Until",
-            |_capability, _info| {
-
-                // store satisfactions Vec<(tp, ts, record)
-                let mut stash = Vec::new();
-                let mut tp_to_cap : HashMap<Capability<Product<RootTimestamp, usize>>, usize> = HashMap::new();
+            |capability, info| {
 
                 move |lhs_input, rhs_input, output| {
                     // hold on to edge changes until it is time.
-                    lhs_input.for_each(|time, data| {
+                    while let Some((time, data)) = lhs_input.next() {
                         let tp = time.inner.clone();
-                        let test = time.time().clone();
-                        tp_to_cap.entry(time.retain()).or_insert_with(|| tp.clone());
+                        capas.entry(time.retain()).or_insert_with(|| tp.clone());
                         data.drain(..).for_each(|(ts, tuple)| {
-                            for res in process_alpha(tp, ts, &mut time_table, tuple.clone(), &mut alphas, &mut betas, &mut index, interval, false) {
-                                stash.push(res);
+                            for (tp_tmp, ts_tmp, sat) in process_alpha(tp, ts, &mut time_table, tuple.clone(), &mut alphas, &mut betas, &mut index, interval, false) {
+                                // add result into results
+                                println!("lhs result at {}", tp.clone());
+                                results.entry(tp_tmp).or_insert(Vec::new()).push((ts_tmp.clone(), sat.clone()));
                             }
                         });
-                    });
+                    }
 
-                    rhs_input.for_each(|time, data| {
-                        let tp = tp(*time);
-                        tp_to_cap.entry(time.retain()).or_insert_with(|| tp.clone());
+                    while let Some((time, data)) = rhs_input.next() {
+                        let tp = time.inner.clone();
+                        capas.entry(time.retain()).or_insert_with(|| tp.clone());
                         data.drain(..).for_each(|(ts, tuple)| {
-                            for res in process_beta(tp, ts, &mut time_table, tuple.clone(), rhs_index_location.clone(), &mut alphas, &mut betas, &mut index, interval, false) {
-                                stash.push(res);
+                            for (tp_tmp, ts_tmp, sat) in process_beta(tp, ts, &mut time_table, tuple.clone(), rhs_index_location.clone(), &mut alphas, &mut betas, &mut index, interval, false) {
+                                println!("rhs result at {}:  TMP_TP {}: {} {}", tp.clone(), tp_tmp.clone(), sat[0].clone(), sat[1].clone());
+                                results.entry(tp_tmp).or_insert(Vec::new()).push((ts_tmp.clone(), sat.clone()));
                             }
+                            println!("result length {}", results.len());
+                            println!("capas length {}", capas.len());
                         });
-                    });
+                    }
 
+                    // send result at respective time point
+                    for (time, tp) in capas.iter_mut() {
+                        for data in results.entry(tp.clone()).or_default().drain(..) {
+                            println!("send output");
+                            output.session(time).give(data);
+                        }
+                    }
 
-                    //let frontiers = &[input1.frontier(), input2.frontier()];
-                    let mut to_remove = Vec::new();
-                    for (tmp_tp, tmp_ts, sat) in stash.drain(..) {
-                        println!("entered {}", tp_to_cap.len());
-                        println!("Result TP {}\n  TS {}: {} {}", tmp_tp, tmp_ts, sat[0], sat[1]);
-                        for (key_time, tp) in &tp_to_cap {
-                            println!("TP in tp_to_cap {}", tp.clone());
-                            if *tp == tmp_tp {
-                                output.session(key_time).give((tmp_ts.clone(), sat.clone()));
-                                to_remove.push(tp.clone());
-                                break
+                    // check if a capability can be released
+                    // given each time check if it is save to release (no more output with time x, including some clean up)
+                    // unsafe because true will be retained and false remove
+                    // frontiers necessary to know if all data was received
+                    let frontiers = &[lhs_input.frontier(), rhs_input.frontier()];
+                    capas.retain(|time, _val| {
+                        // include a list of statements to be considered in retaining or clean up
+                        /*let decide = unsafe_to_release_until(time, frontiers, alphas, betas, index);
+
+                            if decide {
+                                //clean_up()
                             }
-                        }
-                    }
-
-                    tp_to_cap.retain(|k, v| !to_remove.contains(v));
-                }
-            }
-        );
-
-
-        /*let output_stream = self.binary_notify(&rhs_stream, lhs_pact, rhs_pact,
-                                               "Until", None, move |lhs_input, rhs_input,
-                                                                    output, notificator| {
-                /*
-                Retain time
-                Compute satisfactions
-                Output in notifier
-                Or some other logic
-                 */
-
-                lhs_input.for_each(|time, data| {
-                    let tp = time.inner.clone();
-                    let cap = time.retain();
-                    notificator.notify_at(cap.clone());
-                    tp_to_cap.entry(tp.clone()).or_insert_with(|| cap);
-                    data.drain(..).for_each(|(ts, tuple)| {
-                        for (tp_tmp, ts_tmp, sat) in process_alpha(tp, ts, &mut time_table,
-                                                                   tuple.clone(), &mut alphas, &mut betas, &mut index, interval, false) {
-                            /*for (k, v) in tp_to_cap.clone() {
-                                print!("In LHS (key: {} ->  val: {})\n  ", k, v.inner.clone());
-                            }
-                            println!("@{} (timepoint {}): ({}, {})" , ts_tmp, tp_tmp, sat[0], sat[1]);*/
-                            /*for (key, val) in tp_to_cap.clone() {
-                                if key == tp_tmp {
-                                    output.session(&val).give((ts_tmp, sat));
-                                    break
-                                }
-                            }*/
-                        }
+                            decide*/
+                        //false
+                        println!("Retain time {} {}", time.inner.clone(), !frontiers.iter().all(|f| !f.less_equal(time.time())));
+                        // !frontiers.iter().any(|f| f.less_equal(time.time()))
+                        !frontiers.iter().all(|f| !f.less_equal(time.time()))
                     });
-                });
-
-                rhs_input.for_each(|time, data| {
-                    let tp = tp(*time);
-                    let cap = time.retain();
-                    notificator.notify_at(cap.clone());
-                    tp_to_cap.entry(tp.clone()).or_insert_with(|| cap);
-                    data.drain(..).for_each(|(ts, tuple)| {
-                        for (tp_tmp, ts_tmp, sat) in process_beta(tp, ts, &mut time_table,
-                                                                  tuple.clone(), rhs_index_location.clone(),
-                                                                  &mut alphas, &mut betas, &mut index, interval, false) {
-                            /*for (k, v) in tp_to_cap.clone() {
-                                print!("In RHS (key: {} ->  val: {})\n  ", k, v.inner.clone());
-                            }*/
-                            println!("@{} (timepoint {}): ({}, {})" , ts_tmp, tp_tmp, sat[0], sat[1]);
-                            /*for (key, val) in &tp_to_cap {
-                                if *key == tp_tmp {
-                                    print!("        in the loop\n");
-                                    output.session(&val).give((ts_tmp, sat));
-                                    break
-                                }
-                            }*/
-                        }
-                    });
-                });
-
-                println!("Invoked  {}", hanky);
-                hanky += 1;
-
-
-                while let Some(cap) = notificator.next() {
-                    let timepoint = tp(*cap.0);
-                    println!("cap at tp: {}", timepoint);
-
-                    for (k, v) in tp_to_cap.clone() {
-                        print!("(key: {} ->  val: {})\n  ", k, v.inner.clone());
-                    }
-
-                    tp_to_cap.clear();
-                    if timepoint == 5 {
-                        println!("entered break_point");
-
-                    }
-                }
-            });*/
+                }});
 
         (rhs_attrs.clone(), output_stream)
     }
@@ -606,14 +469,12 @@ impl<G: Scope<Timestamp=Product<RootTimestamp, usize>>> Operators<G> for Stream<
                 while let Some((time, data)) = input.next() {
                     let outer = time.outer.clone();
                     for (ts, d) in data.drain(..) {
-                        println!("Input: {}", ts.clone());
                         let test = Product::new(outer.clone(), ts.clone());
                         queues.push((time.delayed(&test), (ts, d)));
                     }
                 }
 
                 if let Some((mut tp, mut data)) = queues.pop() {
-                    println!("Output: {}", tp.inner.clone());
                     output.session(&tp).give(data);
                 }
             }});
@@ -621,6 +482,7 @@ impl<G: Scope<Timestamp=Product<RootTimestamp, usize>>> Operators<G> for Stream<
         (attrs, output)
     }
 }
+
 
 // returns true if this capability is not yet ready to be released and false if no further data will be send on this timestamp
 fn unsafe_to_release_since(current_cap : Capability<Product<RootTimestamp, usize>>,
@@ -842,7 +704,7 @@ pub(crate) fn process_alpha(tp : usize, ts : usize, tp_to_ts: &mut HashMap<usize
         ds.insert(tp);
         alphas.insert(tuple.clone(), ds);
     }else {
-        alphas.entry(tuple.clone()).or_default().insert(tp);
+        alphas.entry(tuple.clone()).or_default().insert(tp.clone());
         //ds.insert(tp);
     }
 
@@ -856,7 +718,7 @@ pub(crate) fn process_alpha(tp : usize, ts : usize, tp_to_ts: &mut HashMap<usize
     for ent in index.entry(tuple.clone()).or_default() {
         let mut tmp_beta = betas.entry(ent.clone()).or_default();
         for (_, tmp) in tmp_beta {
-            tmp.insert(tp);
+            tmp.insert(tp.clone());
 
             // todo build in switch
             let mut satisfied = compute_alpha_satisfactions(ent.clone(), tmp,
