@@ -1,0 +1,639 @@
+use nom::{digit, alpha, alphanumeric};
+use nom::IResult::Done;
+
+use parser::formula_syntax_tree::*;
+use timeunits::*;
+
+/// formula       --> iff
+/// iff           --> implication '<->' implication
+/// implication   --> conj {'->' conj}
+/// conj          --> disj {'&&' conj}
+/// disj          --> temp_or_since {'||' disj}
+/// temp_or_since --> temp_or_until {'<S>' temp_or_until}
+/// temp_or_until --> formula_l1 {'<U>' formula_l1}
+/// formula_l1    --> '~' formula_l1  |
+///                   formula_l2
+/// formula_l2    --> once            |
+///                   always          |
+///                   prev            |
+///                   '(' formula ')' |
+///                   'E' var '.' formula_l1 |
+///                   'A' var '.' formula_l1 |
+///                   p(arg+)
+/// prev          --> '<prev> formula_l2'
+/// once          --> '<1> formula_l2'
+/// always        --> '<8> formula_l2'
+
+// This is the public method to parse a formula.
+pub fn parse_formula(s: &str) -> Formula {
+    let res = formula(s);
+    match res {
+        Done(_i, o) => o,
+        _ => Formula::FormulaError(String::from(format!("Unable to parse formula: {}", s)))
+    }
+}
+
+named!(formula<&str, Formula>,
+    ws!(do_parse!(
+        f: iff >>
+        (f)
+    ))
+);
+
+// iff = implication {'<->' implication}
+named!(iff<&str, Formula>,
+    ws!(do_parse!(
+        lhs: implication >>
+        rhs: opt!(complete!(ws!(do_parse!(
+            tag!("<->") >>
+            f: implication >>
+            (f)
+        )))) >>
+        (
+            match rhs {
+                Some(f) => build_iff(lhs, f),
+                None    => lhs
+            }
+        )
+    ))
+);
+
+// implication = conj {'->' conj}
+named!(implication<&str, Formula>,
+    ws!(do_parse!(
+        lhs: conj >>
+        rhs: opt!(complete!(ws!(do_parse!(
+            tag!("->") >>
+            f: conj >>
+            (f)
+        )))) >>
+        (
+            match rhs {
+                Some(f) => build_implication(lhs, f),
+                None    => lhs
+            }
+        )
+    ))
+);
+
+// conj = disj {'&&' conj}
+named!(conj<&str, Formula>,
+    ws!(do_parse!(
+        lhs: disj >>
+        rhs: opt!(complete!(ws!(do_parse!(
+                 tag!("&&") >>
+                 e: alt!(conj) >>
+                 (e)
+            )))) >>
+        (
+            match rhs {
+                Some(v) => build_conj(lhs, v),
+                None    => lhs
+            }
+        )
+    ))
+);
+
+// disj = possibly {'||' disj}
+named!(disj<&str, Formula>,
+    ws!(do_parse!(
+        lhs: temp_or_since >>
+        rhs: opt!(complete!(ws!(do_parse!(
+                 tag!("||") >>
+                 e: disj >>
+                 (e)
+            )))) >>
+        (
+            match rhs {
+                Some(v) => build_disj(lhs, v),
+                None    => lhs
+            }
+        )
+    ))
+);
+
+named!(temp_or_since<&str, Formula>,
+    ws!(do_parse!(
+        lhs: temp_or_until >>
+        rhs: opt!(complete!(ws!(do_parse!(
+                 tag!("<S>") >>
+                 time_frame: interval >>
+                 e: temp_or_until >>
+                 ((e, time_frame))
+            )))) >>
+        (
+            match rhs {
+                Some((v, Some((start, end)))) => build_since(lhs, v, TimeInterval::new(TS::new(start), TS::new(end))),
+                Some((v, None)) => build_since(lhs, v, TimeInterval::new(DEFAULT_START_TIME!(), TS::infinity())),
+                None    => lhs
+            }
+        )
+    ))
+);
+
+// temp_or_until = formula_l1 {'<U>' formula_l1}
+named!(temp_or_until<&str, Formula>,
+    ws!(do_parse!(
+        lhs: formula_l1 >>
+        rhs: opt!(complete!(ws!(do_parse!(
+                 tag!("<U>") >>
+                 time_frame: interval >>
+                 e: formula_l1 >>
+                 ((e, time_frame))
+            )))) >>
+        (
+            match rhs {
+                Some((v, Some((start, end)))) => build_until(lhs, v, TimeInterval::new(TS::new(start), TS::new(end))),
+                Some((v, None)) => build_until(lhs, v, TimeInterval::new(DEFAULT_START_TIME!(), TS::infinity())),
+                None    => lhs
+            }
+        )
+    ))
+);
+
+// until = formula_l1 {'<U>' formula_l1}
+named!(equals<&str, Formula>,
+    ws!(do_parse!(
+        var: variable >>
+        tag!("==") >>
+        val: ws!(alt_complete!(
+                string | number
+            )) >>
+        ({
+            match var {
+                Arg::Var(v) => build_equals(&v, val),
+                _ => panic!("Parser error. Lhs of equals should be a variable
+                             name.")
+            }
+        })
+    ))
+);
+
+named!(not_equals<&str, Formula>,
+    ws!(do_parse!(
+        var: variable >>
+        tag!("!=") >>
+        val: ws!(alt_complete!(
+                string | number
+            )) >>
+        ({
+            match var {
+                Arg::Var(v) => build_not_equals(&v, val),
+                _ => panic!("Parser error. Lhs of not_equals should be a variable
+                             name.")
+            }
+        })
+    ))
+);
+
+// formula_l1 = not | formula_l2
+named!(formula_l1<&str, Formula>,
+    ws!(alt_complete!(
+        not | formula_l2
+    ))
+);
+
+// formula_l2 = temporal | once | always | prev | bracketted_formula |
+//              exists | forall | fact
+named!(formula_l2<&str, Formula>,
+    ws!(alt_complete!(
+        true_f | false_f | bracketted_formula | exists | forall | fact |equals | not_equals
+    ))
+);
+
+// Parses a FACT of the form:
+//   fact_name(arg+)
+named!(fact<&str, Formula>,
+    ws!(do_parse!(
+        name: take_while!(|c| {
+            let forbidden_fact_name_chars = ['(', ')', '<', '|', '[', ']', '@',
+                                             '.', '+', '?', '='];
+            !forbidden_fact_name_chars.contains(&c)
+        }) >>
+        args: delimited!(
+            char!('('),
+            separated_list_complete!(char!(','), arg),
+             char!(')')
+        ) >>
+        (build_fact_args(name, args))
+    ))
+);
+
+named!(true_f<&str, Formula>,
+    ws!(do_parse!(
+        tag!("true") >>
+        (build_true())
+    ))
+);
+
+named!(false_f<&str, Formula>,
+    ws!(do_parse!(
+        tag!("false") >>
+        (build_false())
+    ))
+);
+
+/// Parses a NOT formula of the form:
+///   ~ formula_l1
+/// It parses a formula_l1, because of the precedence. The AND operator
+/// has higher precedence and hence:
+///   ~p && q = ((~p) && q)
+named!(not<&str, Formula>,
+    ws!(do_parse!(
+        tag!("~") >>
+        f: formula_l1 >>
+        (build_not(f))
+    ))
+);
+
+/// Parses a THERE EXISTS formula of the form:
+///   'E' var '.' formula_l1
+/// It parses a formula_l1, because it has lower precedence than the AND operator.
+/// Hence:
+///   Ex.p(4) && p(6) = (Ex.p(4)) && p(6)
+///   Ex.~p(4) = Ex.(~p(4))
+named!(exists<&str, Formula>,
+    ws!(do_parse!(
+        tag!("E") >>
+        var: alpha >>
+        tag!(".") >>
+        t: formula_l1 >>
+        (build_exists(var, t))
+    ))
+);
+
+/// Parses a FOR ALL formula of the form:
+///   'A' var '.' formula_l1
+/// It parses a formula_l1, because it has lower precedence than the AND operator.
+///   Ax.p(4) && p(6) = (Ax.p(4)) && p(6)
+///   Ax.~p(4) = Ax.(~p(4))
+named!(forall<&str, Formula>,
+    ws!(do_parse!(
+        tag!("A") >>
+        var: alpha >>
+        tag!(".") >>
+        f: formula_l1 >>
+        (build_forall(var, f))
+    ))
+);
+
+/// Bracketed formulas take precedence over all other operators.
+named!(bracketted_formula<&str, Formula>,
+    ws!(delimited!(
+        tag!("("),
+        formula,
+        tag!(")")
+    ))
+);
+
+/// Arguments to facts can be of the forms:
+///  - digit, e.g. 5
+///  - strings, e.g. 'hey'
+///  - varibales, e.g. x
+named!(arg<&str, Arg>,
+    ws!(alt_complete!(
+            string | number | variable
+    ))
+);
+
+/// String argumenrs are of the form:
+///   - 'hey'
+named!(string<&str, Arg>,
+    ws!(do_parse!(
+        tag!("'") >>
+        s: take_until_and_consume!("'")>>
+        (Arg::Str(s.to_string()))
+    ))
+);
+
+/// Numeric arguments are of the form:
+///  - 5
+named!(number<&str, Arg>,
+    ws!(do_parse!(
+        n: digit >>
+        (Arg::Int(n.parse::<i32>().unwrap()))
+    ))
+);
+
+/// Variable arguments are of the form:
+///   - x
+named!(variable<&str, Arg>,
+    ws!(do_parse!(
+        var: alphanumeric >>
+        (Arg::Var(var.to_string()))
+    ))
+);
+
+/// Parses a time interval of the form
+///   [start, end]
+/// This time interval is used for temporal expressions like possibly, always,
+/// necessarily, once, trigger, etc
+named!(interval<&str, Option<(usize, usize)>>,
+    opt!(complete!(ws!(do_parse!(
+       tag!("[") >>
+       start: digit >>
+       tag!(",") >>
+       end: digit >>
+       tag!("]") >>
+       ({(start.parse::<usize>().unwrap(), end.parse::<usize>().unwrap())})
+    ))))
+);
+
+
+#[cfg(test)]
+mod tests {
+    use parse_formula;
+    use timeunits::{TimeInterval, TS};
+    use constants::TEST_FACT;
+    use parser::formula_syntax_tree::*;
+    use parser::formula_syntax_tree::Formula::*;
+    use parser::formula_syntax_tree::Arg::{Int, Var, Str};
+
+    #[test]
+    fn implication_basic() {
+        let input = &format!("{s}->{s}", s = TEST_FACT);
+        let not_input = &format!("{s}", s = TEST_FACT);
+        let output = parse_formula(input);
+        let not_output = parse_formula(not_input);
+        let expected_output = build_implication(TEST_FORMULA!(), TEST_FORMULA!());
+        assert_eq!(expected_output, output);
+        assert_ne!(expected_output, not_output)
+    }
+
+    #[test]
+    fn iff_basic() {
+        let input =  &format!("{s}<->{s}", s = TEST_FACT);
+        let output = parse_formula(input);
+        let expected_output = build_iff(TEST_FORMULA!(), TEST_FORMULA!());
+        assert_eq!(expected_output, output);
+    }
+
+    #[test]
+    fn fact_basic() {
+        let output =  parse_formula("p(5)");
+        let expected_output = build_fact_int("p", vec![5]);
+        assert_eq!(expected_output, output);
+    }
+
+    #[test]
+    fn since_basic() {
+        let input =  &format!("{s}<S>{s}", s = TEST_FACT);
+        let output = parse_formula(input);
+        let expected_output = build_since(TEST_FORMULA!(), TEST_FORMULA!(), TimeInterval::new(DEFAULT_START_TIME!(), TS::infinity()));
+        assert_eq!(expected_output, output);
+    }
+
+    #[test]
+    fn until_basic() {
+        let input =  &format!("({s}&&{s})<U>{s}", s = TEST_FACT);
+        let output = parse_formula(input);
+        let expected_output = build_until(build_conj(TEST_FORMULA!(), TEST_FORMULA!()), TEST_FORMULA!(),TimeInterval::new(DEFAULT_START_TIME!(), TS::infinity()));
+        print!("{}\n",output);
+        print!("{}",expected_output);
+        assert_eq!(expected_output, output);
+    }
+
+    #[test]
+    fn arg_string() {
+        let output = parse_formula("p('foo')");
+        let expected = build_fact("p", vec!["'foo'"]);
+
+        assert_eq!(expected, output);
+    }
+
+    #[test]
+    fn fact_multiple_arguments_integers() {
+        let output =  parse_formula("p(4, 3, 2, 1)");
+        let expected_output = build_fact_int("p", vec![4, 3, 2, 1]);
+        assert_eq!(expected_output, output);
+    }
+
+    #[test]
+    fn fact_basic_string() {
+        let output = parse_formula(TEST_FACT);
+        let expected_output = TEST_FORMULA!();
+        assert_eq!(expected_output, output);
+    }
+
+    #[test]
+    fn fact_multiple_arguments_strings() {
+        let output = parse_formula("p('foo', 'bar')");
+        let expected_output = build_fact("p", vec!["'foo'","'bar'"]);
+        assert_eq!(expected_output, output);
+    }
+
+    #[test]
+    fn fact_multiple_arguments_mixed_strings_and_integers() {
+        let output = parse_formula("p('foo', 1, 'bar', 'foobar', 2, x)");
+        let expected_output = build_fact_args("p", vec![Str("foo".into()), Int(1), Str("bar".into()), Str("foobar".into()), Int(2), Var("x".into())]);
+
+        assert_eq!(expected_output, output);
+    }
+
+    #[test]
+    fn and_basic() {
+        let output = parse_formula(&format!("{s}&&{s}", s = TEST_FACT));
+        let expected_output = build_conj(TEST_FORMULA!(), TEST_FORMULA!());
+        assert_eq!(expected_output, output);
+    }
+
+    #[test]
+    fn and_multiple() {
+        let input = &format!("{s}&&{s}&&{s}", s = TEST_FACT);
+        let output = parse_formula(input);
+        let expected_output = build_conj(TEST_FORMULA!(), build_conj(TEST_FORMULA!(), TEST_FORMULA!()));
+
+        assert_eq!(expected_output, output);
+    }
+
+    #[test]
+    fn disjunction_simple() {
+        let input = &format!("{s}||{s}", s = TEST_FACT);
+        let output = parse_formula(input);
+        let expected_output = build_disj(TEST_FORMULA!(), TEST_FORMULA!());
+
+        assert_eq!(expected_output, output);
+    }
+
+    #[test]
+    fn disjunction_and_precedence() {
+        let input = &format!("{s}||{s}&&{s}||{s}", s = TEST_FACT);
+        let output = parse_formula(input);
+        let expected_output = build_conj(build_disj(TEST_FORMULA!(), TEST_FORMULA!()), build_disj(TEST_FORMULA!(), TEST_FORMULA!()));
+
+        assert_eq!(expected_output, output);
+    }
+
+    #[test]
+    fn disjunction_exists() {
+        let input = &format!("Ex.{s}||{s}", s = TEST_FACT);
+        let output = parse_formula(input);
+        let expected_output = build_disj(build_exists("x", TEST_FORMULA!()), TEST_FORMULA!());
+
+        assert_eq!(expected_output, output);
+    }
+
+    #[test]
+    fn not_basic() {
+        let input = &format!("~{}", TEST_FACT);
+
+        let output = parse_formula(input);
+        let expected_output = build_not(TEST_FORMULA!());
+        assert_eq!(expected_output, output);
+    }
+
+    #[test]
+    fn not_double() {
+        let input = &format!("~~{}", TEST_FACT);
+
+        let output = parse_formula(input);
+        let expected_output = build_not(build_not(TEST_FORMULA!()));
+
+        assert_eq!(expected_output, output);
+    }
+
+    #[test]
+    fn not_and_combination_left() {
+        let input = &format!("~{s} && {s}", s = TEST_FACT);
+
+        let output = parse_formula(input);
+        let expected_output = build_conj(build_not(TEST_FORMULA!()), TEST_FORMULA!());
+
+        assert_eq!(expected_output, output);
+    }
+
+    #[test]
+    fn not_and_combination_right() {
+        let input = &format!("{s} && ~{s}", s = TEST_FACT);
+
+        let output = parse_formula(input);
+        let expected_output = build_conj(TEST_FORMULA!(), build_not(TEST_FORMULA!()));
+        assert_eq!(expected_output, output);
+    }
+
+    #[test]
+    fn not_and_combination_left_right() {
+        let input = &format!("~{s} && ~{s}", s = TEST_FACT);
+
+        let output = parse_formula(input);
+        let expected_output = build_conj(build_not(TEST_FORMULA!()), build_not(TEST_FORMULA!()));
+
+        assert_eq!(expected_output, output);
+    }
+
+    #[test]
+    fn not_and_multiple_combination_left_right() {
+        let input = &format!("~{s} && {s} && ~{s}", s = TEST_FACT);
+
+        let output = parse_formula(input);
+        let expected_output = build_conj(build_not(TEST_FORMULA!()), build_conj(TEST_FORMULA!(), build_not(TEST_FORMULA!())));
+        assert_eq!(expected_output, output);
+    }
+
+    #[test]
+    fn exists_basic() {
+        let input = &format!("Ex.{}", TEST_FACT);
+
+        let output = parse_formula(input);
+        let expected_output = build_exists("x", TEST_FORMULA!());
+
+        assert_eq!(expected_output, output);
+    }
+
+    #[test]
+    fn exists_not_basic() {
+        let input = &format!("Ex.~{}", TEST_FACT);
+
+        let output = parse_formula(input);
+        let expected_output = build_exists("x", build_not(TEST_FORMULA!()));
+
+        assert_eq!(expected_output, output);
+    }
+
+    #[test]
+    fn exists_and_basic() {
+        let input = &format!("Ex.{s}&&{s}", s = TEST_FACT);
+
+        let output =  parse_formula(input);
+        let expected_output = build_conj(build_exists("x", TEST_FORMULA!()), TEST_FORMULA!());
+        assert_eq!(expected_output, output);
+    }
+
+    #[test]
+    fn exists_nested_and() {
+        let input = &format!("Ex.({s}&&{s})", s = TEST_FACT);
+
+        let output = parse_formula(input);
+        let expected_output = build_exists("x", build_conj(TEST_FORMULA!(), TEST_FORMULA!()));
+        assert_eq!(expected_output, output);
+    }
+
+    #[test]
+    fn exists_and_not() {
+        let input = &format!("Ex.~{s}&&~{s})", s = TEST_FACT);
+
+        let output = parse_formula(input);
+        let expected_output = build_conj(build_exists("x", build_not(TEST_FORMULA!())), build_not(TEST_FORMULA!()));
+        assert_eq!(expected_output, output);
+    }
+
+    #[test]
+    fn and_exists_not() {
+        let input = &format!("{s}&&Ex.{s}", s = TEST_FACT);
+
+        let output = parse_formula(input);
+        let expected_output = build_conj(TEST_FORMULA!(), build_exists("x", TEST_FORMULA!()));
+        assert_eq!(expected_output, output);
+    }
+
+    #[test]
+    fn and_not_exists() {
+        let input = &format!("{s}&&~Ex.{s}", s = TEST_FACT);
+
+        let output = parse_formula(input);
+        let expected_output = build_conj(TEST_FORMULA!(), build_not(build_exists("x", TEST_FORMULA!())));
+
+        assert_eq!(expected_output, output);
+    }
+
+    #[test]
+    fn forall_basic() {
+        let input = &format!("Ax.{}", TEST_FACT);
+
+        let output = parse_formula(input);
+        let expected_output = build_forall("x", TEST_FORMULA!());
+
+        assert_eq!(expected_output, output);
+    }
+
+    #[test]
+    fn brackets_test() {
+        let input = &format!("~({s}&&{s})&&Ex.({s}&&~{s}&&Ey.{s})", s = TEST_FACT);
+
+        let output = parse_formula(input);
+        let expected_output = build_conj(build_not(build_conj(TEST_FORMULA!(), TEST_FORMULA!())), build_exists("x", build_conj(TEST_FORMULA!(), build_conj(build_not(TEST_FORMULA!()), build_exists("y", TEST_FORMULA!())))));
+
+        assert_eq!(expected_output, output);
+    }
+
+    #[test]
+    fn equals() {
+        let variable = "x";
+        let input =  &format!("p({v})&&{v}==5", v = variable);
+
+        let expected = build_conj(build_fact("p", vec![variable.clone()]), build_equals(variable, Arg::Int(5)));
+        let actual = parse_formula(input);
+        assert_eq!(expected, actual);
+    }
+
+    #[test]
+    fn equals_conj() {
+        let variable = "x";
+        let input =  &format!("p({v}) && {v} == 5", v = variable);
+
+        let expected = build_conj(build_fact("p", vec![variable]),
+                                  build_equals(variable, Arg::Int(5)));
+        let actual = parse_formula(input);
+        assert_eq!(expected, actual);
+    }
+}
