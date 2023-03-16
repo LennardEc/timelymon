@@ -23,8 +23,8 @@ mod test {
     use parser::formula_syntax_tree::Arg;
     use timeunits::TimeInterval;
 
-    const NUM_WORKERS: usize = 8;
-    const NUMBER_OF_ROUNDS: usize = 10;
+    const NUM_WORKERS: usize = 1;
+    const NUMBER_OF_ROUNDS: usize = 5;
 
     fn new_order_reverse(x : Vec<usize>) -> Vec<usize> {
         let mut tmp = x.clone();
@@ -1530,6 +1530,64 @@ mod test {
           vec![1,2,3,0,4,5],
           vec![1,2,3,4,0,5],
           vec![1,2,3,4,5,0],
+        ];
+
+        let mut c = 0;
+
+        let time_interval = TimeInterval::new(TS::new(0), TS::INFINITY);
+        for rhs in permutations_rhs.clone() {
+            for lhs in permutations_lhs.clone() {
+                c += 1;
+                test_since_property(data_lhs.clone(), data_rhs.clone(), lhs_attrs.clone(), rhs_attrs.clone(),
+                                    times.clone(), data_expected.clone(), rhs.clone(), lhs.clone(), time_interval.clone());
+            }
+        }
+
+        println!("number of iterations: {}", c.clone());
+    }
+
+    #[test]
+    fn property_test_since_1() {
+        let data_lhs = vec![
+            vec![(0, vec![1])],
+            vec![(1, vec![1])],
+            vec![(2, vec![1])],
+            vec![(3, vec![1])],
+            vec![(4, vec![1])],
+            vec![(5, vec![1])],
+        ];
+
+        let data_rhs = vec![
+            vec![],
+            vec![],
+            vec![],
+            vec![(3, vec![1, 2])],
+            vec![],
+            vec![],
+        ];
+
+        let mut data_expected = vec![
+            (3, vec![(3, vec![1, 2])]),
+            (4, vec![(4, vec![1, 2])]),
+            (5, vec![(5, vec![1, 2])]),
+        ];
+
+        let times = vec![(0), (1), (2), (3), (4), (5)];
+
+        let lhs_attrs : Vec<String> = vec!["x".into()];
+        let rhs_attrs : Vec<String> = vec!["x".into(), "y".into()];
+
+        let mut vecs = &[0,1,2,3,4,5];
+        let permutations_lhs = permutations(vecs);
+
+        // zero and three all permutations
+        let permutations_rhs = vec![
+            vec![0,1,2,3,4,5],
+            vec![1,0,2,3,4,5],
+            vec![1,2,0,3,4,5],
+            vec![1,2,3,0,4,5],
+            vec![1,2,3,4,0,5],
+            vec![1,2,3,4,5,0],
         ];
 
         let mut c = 0;

@@ -18,7 +18,7 @@ use timely_communication::allocator::Generic;
 use timeunits::{TS, TP};
 use timeunits::TP::{CURR, PREV};
 use constants::calculate_hash;
-use parser::new_parser::*;
+use parser::parser::*;
 use parser::formula_syntax_tree::*;
 use parser::formula_syntax_tree::Arg::*;
 use parser::formula_syntax_tree::Formula::*;
