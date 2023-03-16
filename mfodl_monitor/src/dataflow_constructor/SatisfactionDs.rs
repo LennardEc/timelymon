@@ -157,6 +157,17 @@ impl SatisfactionDs for NaiveSatisfactionDs {
     }
 
     fn insert(&mut self, time_point: usize) {
+        // if element outside of bound break
+        if self.since_or_until {
+            if time_point < self.bound as usize {
+                return;
+            }
+        }else {
+            if time_point > self.bound as usize {
+                return;
+            }
+        }
+
         // add directly if empty
         if self.satisfactions.is_empty() {
             self.satisfactions.push(Literal(time_point as u64));
@@ -292,9 +303,16 @@ fn output_since(ds : &mut NaiveSatisfactionDs) -> Vec<usize> {
     let head = &ds.satisfactions[0];
 
     // check if the first element is connected to the lower bound in other words consecutive
-    let first_elem_connect = match head {
+    /*let first_elem_connect = match head {
+        // new case a-1 can be negative!
         Literal(a) => if *a == ds.bound {true} else {a-1 == ds.bound },
         Interval(a, _) => if *a == ds.bound {true} else {a-1 == ds.bound },
+    };*/
+
+    let first_elem_connect = match head {
+        // new case a-1 can be negative!
+        Literal(a) => if *a == ds.bound {true} else { if *a >= 1 {a-1 == ds.bound} else {false}},
+        Interval(a, b) => if *a == ds.bound {true} else { if *a >= 1 {a-1 == ds.bound} else {(*a < ds.bound) && (ds.bound <= *b)}},
     };
 
     // get the former largest element
@@ -567,7 +585,7 @@ mod test_ds {
     }
 
     #[test]
-    fn insert_test1() {
+    fn insert_test_since() {
         let mut ds = NaiveSatisfactionDs::empty(true);
 
         // [] 4 -> [4]
@@ -599,6 +617,91 @@ mod test_ds {
         ds.insert(0);
         print_vec(ds.satisfactions.clone());
         assert!(interval_vec_eq(ds.satisfactions.clone(), vec![Intervals::Interval(0,5)]));
+    }
+
+    #[test]
+    fn insert_test_since_1() {
+        let mut ds = NaiveSatisfactionDs::empty(true);
+        ds.slide_bound(2);
+
+        // [] 4 -> [4]
+        ds.insert(4);
+        print_vec(ds.satisfactions.clone());
+        assert!(interval_vec_eq(ds.satisfactions.clone(), vec![Literal(4)]));
+
+        // [4] 5 -> [(4,5)]
+        ds.insert(5);
+        print_vec(ds.satisfactions.clone());
+        assert!(interval_vec_eq(ds.satisfactions.clone(), vec![Interval(4,5)]));
+
+        // [(4,5)] 1 -> [(4,5)]
+        ds.insert(1);
+        print_vec(ds.satisfactions.clone());
+        assert!(interval_vec_eq(ds.satisfactions.clone(), vec![Interval(4,5)]));
+
+        // [(4,5)] 2 -> [(2), (4,5)]
+        ds.insert(2);
+        print_vec(ds.satisfactions.clone());
+        assert!(interval_vec_eq(ds.satisfactions.clone(), vec![Literal(2), Interval(4,5)]));
+
+        // [2, (4,5)] 3 -> [(2,5)]
+        ds.insert(3);
+        print_vec(ds.satisfactions.clone());
+        assert!(interval_vec_eq(ds.satisfactions.clone(), vec![Interval(2,5)]));
+
+        // [(1,5)] 0 -> [(0, 5)]
+        ds.insert(0);
+        print_vec(ds.satisfactions.clone());
+        assert!(interval_vec_eq(ds.satisfactions.clone(), vec![Interval(2,5)]));
+    }
+
+    #[test]
+    fn insert_test_until() {
+        let mut ds = NaiveSatisfactionDs::empty(false);
+        ds.slide_bound(6);
+
+        // [] 4 -> [4]
+        ds.insert(4);
+        print_vec(ds.satisfactions.clone());
+        assert!(interval_vec_eq(ds.satisfactions.clone(), vec![Literal(4)]));
+
+        // [4] 5 -> [(4,5)]
+        ds.insert(5);
+        print_vec(ds.satisfactions.clone());
+        assert!(interval_vec_eq(ds.satisfactions.clone(), vec![Interval(4,5)]));
+
+        // [(4,5)]  -> [(4,6)]
+        ds.insert(6);
+        print_vec(ds.satisfactions.clone());
+        assert!(interval_vec_eq(ds.satisfactions.clone(), vec![Interval(4,6)]));
+
+        // [1, (4,5)] 2 -> [(1,2), (4,6)]
+        ds.insert(1);
+        print_vec(ds.satisfactions.clone());
+        assert!(interval_vec_eq(ds.satisfactions.clone(), vec![Literal(1), Interval(4,6)]));
+
+        // [1, (4,5)] 2 -> [(1,2), (4,6)]
+        ds.insert(2);
+        print_vec(ds.satisfactions.clone());
+        assert!(interval_vec_eq(ds.satisfactions.clone(), vec![Interval(1,2), Interval(4,6)]));
+
+        // [(1,2), (4,5)] 3 -> [(1,5)]
+        ds.insert(3);
+        print_vec(ds.satisfactions.clone());
+        assert!(interval_vec_eq(ds.satisfactions.clone(), vec![Interval(1,6)]));
+
+        // [(1,5)] 0 -> [(0, 5)]
+        ds.insert(0);
+        print_vec(ds.satisfactions.clone());
+        assert!(interval_vec_eq(ds.satisfactions.clone(), vec![Interval(0,6)]));
+
+        ds.insert(10);
+        print_vec(ds.satisfactions.clone());
+        assert!(interval_vec_eq(ds.satisfactions.clone(), vec![Interval(0,6)]));
+
+        ds.insert(7);
+        print_vec(ds.satisfactions.clone());
+        assert!(interval_vec_eq(ds.satisfactions.clone(), vec![Interval(0,6)]));
     }
 
     #[test]
@@ -654,6 +757,26 @@ mod test_ds {
         // [(4,5), 7] 6 -> [(4,7)] satisfaction {6,7}
         ds.insert(6);
         assert_eq!(ds.output(), vec![6,7]);
+    }
+
+    #[test]
+    fn output_test_since_3() {
+        let mut ds = NaiveSatisfactionDs::empty(true);
+        ds.slide_bound(2);
+
+        // [] 0 -> [0] no satisfaction
+        ds.insert(0);
+        assert_eq!(ds.output(), vec![]);
+
+        print_vec(ds.satisfactions.clone());
+
+        println!("lower bound {}", ds.bound.clone());
+        println!("returned sats {}", ds.returned_satisfactions.clone());
+
+        ds.insert(3);
+        print_vec(ds.satisfactions.clone());
+
+        assert_eq!(ds.output(), vec![3, 3]);
     }
 
     #[test]
@@ -775,6 +898,16 @@ mod test_ds {
         let mut ds2 = NaiveSatisfactionDs::init(true,data1.clone(), 0);
         ds2.slide_bound(0);
         assert_eq!(ds2.satisfactions, vec![Interval(4,7), Literal(9), Interval(15, 56), Literal(58), Interval(60,78)]);
+
+        let data2 = vec![Literal(0), Literal(3)];
+        let mut ds3 = NaiveSatisfactionDs::init(true, data2.clone(), 0);
+        ds3.slide_bound(2);
+        assert_eq!(ds3.satisfactions, vec![Literal(3)]);
+
+        let data3 = vec![Literal(0), Literal(2)];
+        let mut ds4 = NaiveSatisfactionDs::init(true, data3.clone(), 0);
+        ds4.slide_bound(1);
+        assert_eq!(ds4.satisfactions, vec![Literal(2)]);
     }
 
     #[test]
