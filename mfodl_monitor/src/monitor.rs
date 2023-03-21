@@ -5,7 +5,7 @@ use std::io::BufReader;
 use constants::NUM_WORKERS;
 use dataflow_constructor::dataflow_constructor::create_dataflow;
 use dependency_graph_generator::dependency_graph_generator::build_dependency_graph;
-use parser::new_parser::parse_formula;
+use parser::parser::parse_formula;
 
 use timely;
 use timely::dataflow::operators::Input;

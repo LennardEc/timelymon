@@ -7,6 +7,7 @@ extern crate timely_communication;
 extern crate abomonation;
 #[macro_use]
 extern crate abomonation_derive;
+extern crate rand;
 
 #[macro_use]
 mod constants;

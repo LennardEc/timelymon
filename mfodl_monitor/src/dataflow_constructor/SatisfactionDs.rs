@@ -12,6 +12,8 @@ pub trait SatisfactionDs {
     fn slide_bound(self: &mut Self, new_bound: usize);
     fn insert(self: &mut Self, time_point : usize);
     fn output(self: &mut Self) -> Vec<usize>;
+    fn clean_up(self: &mut Self, time_point: usize);
+    fn safe_to_remove(self: &mut Self, frontier: usize) -> bool;
 }
 
 #[derive(Hash, Eq, Clone, Debug, PartialEq, PartialOrd, Ord, Abomonation)]
@@ -261,6 +263,23 @@ impl SatisfactionDs for NaiveSatisfactionDs {
         } else {
             output_until(self)
         }
+    }
+
+    fn clean_up(self: &mut Self, time_point: usize) {
+        // function called only called on SatisfactionsDs used to store all alpha satisfactions
+        // remove everything to the left of including time_point like sliding (but always left)
+
+    }
+
+    fn safe_to_remove(self: &mut Self, frontier: usize) -> bool {
+        // function called only on betas to check if a certain SatisfactionDs can be removed
+        if self.since_or_until {
+
+        }else {
+
+        }
+
+        return false
     }
 }
 
