@@ -14,6 +14,7 @@ pub trait SatisfactionDs {
     fn output(self: &mut Self) -> Vec<usize>;
     fn clean_up(self: &mut Self, time_point: usize);
     fn safe_to_remove(self: &mut Self, frontier: usize) -> bool;
+    fn has_gap(self: &mut Self, gap_tp: usize) -> (bool, usize);
 }
 
 #[derive(Hash, Eq, Clone, Debug, PartialEq, PartialOrd, Ord, Abomonation)]
@@ -75,6 +76,7 @@ impl SatisfactionDs for NaiveSatisfactionDs {
         }
     }
 
+    // todo remove lower bound and default to 0
     fn init(mode : bool, satisfaction : Vec<Intervals>, lower_bound: usize) -> Self{
         NaiveSatisfactionDs {
             bound: lower_bound as u64,
@@ -107,55 +109,6 @@ impl SatisfactionDs for NaiveSatisfactionDs {
         }else {
             slide_upper_bound(self, new_bound)
         }
-        /*
-        if new_bound <= self.bound as usize {
-            return;
-        }
-
-        let is_empty = self.satisfactions.is_empty();
-        if is_empty {
-            self.bound = new_bound as u64;
-            self.returned_satisfactions = new_bound as u64;
-            return;
-        }
-
-        // if first element is bigger than new bound do no garbage collection
-        let no_clean_flag = match self.satisfactions[0] {
-            Literal(a) => (a > new_bound as u64),
-            Interval(a, _) => (a > new_bound as u64)
-        };
-
-        // clean satisfactions if non-empty
-        if !no_clean_flag {
-            // new bound +1 because we only want to consider values bigger than new_bound not equal
-            let mut new_ind = find_index(self.satisfactions.clone(), new_bound+1);
-
-            // if all the elements are smaller than the new_bound (index comparison not values)
-            if new_ind >= self.satisfactions.len() {
-                self.satisfactions = Vec::new();
-            }else {
-                let new_first = match self.satisfactions[new_ind] {
-                    Literal(a) => Literal(a),
-                    // if new bound is in the middle -> adjust interval or
-                    // if new bound is the last element of the interval change to
-                    Interval(a, b) => if (a < new_bound as u64) && ((new_bound as u64) < b) {Interval((new_bound + 1) as u64, b)}
-                    else if (new_bound as u64) + 1 == b {Literal(b)} else {Interval(a, b)}
-                };
-
-                self.satisfactions[new_ind] = new_first;
-
-                let mut counter = 0;
-                self.satisfactions.retain(|_| {
-                    let t = counter < new_ind;
-                    counter += 1;
-                    !t}
-                );
-            }
-        }
-
-        // set new values
-        self.bound = new_bound as u64;
-        self.returned_satisfactions = new_bound as u64;*/
     }
 
     fn insert(&mut self, time_point: usize) {
@@ -268,18 +221,115 @@ impl SatisfactionDs for NaiveSatisfactionDs {
     fn clean_up(self: &mut Self, time_point: usize) {
         // function called only called on SatisfactionsDs used to store all alpha satisfactions
         // remove everything to the left of including time_point like sliding (but always left)
-
+        let mut tmp_sats = NaiveSatisfactionDs::init(true, self.copy_satisfactions(), 0);
+        tmp_sats.slide_bound(time_point.clone());
+        self.satisfactions = tmp_sats.copy_satisfactions();
+        self.bound = time_point.clone() as u64;
+        self.returned_satisfactions = time_point.clone() as u64;
     }
 
-    fn safe_to_remove(self: &mut Self, frontier: usize) -> bool {
+    fn safe_to_remove(self: &mut Self, gap_tp: usize) -> bool {
         // function called only on betas to check if a certain SatisfactionDs can be removed
+        // the passed value is a gap or cut off, given that all values until the cut off are outputed the SatisfactionDs served it's purpose and can be discarded
         if self.since_or_until {
+            // gap is to right of the bound
+            let is_relevant = gap_tp >= self.bound as usize;
+            // produced output until gap
+            let is_connected = if gap_tp > 0 {self.returned_satisfactions == (gap_tp - 1) as u64} else {false};
 
+            if is_relevant && is_connected {
+                return true
+            }
         }else {
+            // gap is to left of the bound
+            let is_relevant = gap_tp <= self.bound as usize;
+            // produced output until gap
+            let is_connected = self.returned_satisfactions <= (gap_tp + 1) as u64;
 
+            if is_relevant && is_connected {
+                return true
+            }
+        }
+        return false
+    }
+
+    fn has_gap(self: &mut Self, gap_tp: usize) -> (bool, usize) {
+        // upper or lower bound of search space
+        // return if there is a gap and return the first gap
+        if self.since_or_until {
+            // gap is to the right
+            has_gap_since(self, gap_tp)
+        }else {
+            // gap is to the left
+            has_gap_until(self, gap_tp)
+        }
+    }
+}
+
+fn has_gap_since(ds : &mut NaiveSatisfactionDs, gap_tp: usize) -> (bool, usize) {
+    // get first elem check if upper interval bound is smaller or bigger than gap_tp
+    let sats = ds.copy_satisfactions();
+    if sats.len() == 0 {
+        return (false, 0)
+    }
+
+    let first_elem_connect = match sats[0] {
+        Literal(a) => if a == ds.bound {true} else { if a >= 1 {a-1 == ds.bound} else {false}},
+        Interval(a, b) => if a == ds.bound {true} else { if a >= 1 {a-1 == ds.bound} else {(a < ds.bound) && (ds.bound <= b)}},
+    };
+
+    return if first_elem_connect {
+        // get the former largest element
+        let longest_seq = match sats[0] {
+            Literal(a) => a,
+            Interval(_, b) => b,
+        };
+
+        if longest_seq < gap_tp as u64 {
+            (true, (longest_seq + 1) as usize)
+        }else {
+            (false, 0)
         }
 
-        return false
+
+    } else {
+        (true, (ds.bound + 1) as usize)
+    }
+}
+
+fn has_gap_until(ds : &mut NaiveSatisfactionDs, gap_tp: usize) -> (bool, usize) {
+    // get last elem and check if lower interval bound is bigger or smaller than gap_tp
+    let sats = ds.copy_satisfactions();
+    if sats.len() == 0 {
+        return (false, 0)
+    }
+
+    let last = ds.satisfactions.len()-1;
+
+    // check if the first element is connected to the lower bound in other words consecutive
+    let last_elem_connect = match sats[last] {
+        Literal(a) => if a == ds.bound {true} else {a+1 == ds.bound },
+        Interval(_, b) => if b == ds.bound {true} else {b+1 == ds.bound },
+    };
+
+    return if last_elem_connect {
+        // get the former smallest element
+        let longest_seq = match sats[last] {
+            Literal(a) => a,
+            Interval(a, _) => a,
+        };
+
+        if longest_seq == 0 {
+            (false, 0)
+        }else {
+            if longest_seq > gap_tp as u64 {
+                (true, (longest_seq - 1) as usize)
+            }else {
+                (false, 0)
+            }
+        }
+    }else {
+        (true, (ds.bound - 1) as usize)
     }
 }
 
@@ -292,13 +342,6 @@ fn output_until(ds : &mut NaiveSatisfactionDs) -> Vec<usize> {
         Literal(a) => if *a == ds.bound {true} else {a+1 == ds.bound },
         Interval(_, b) => if *b == ds.bound {true} else {b+1 == ds.bound },
     };
-
-    /*match tail {
-        Literal(a) => println!("a: {}     ds.bound: {}", *a, ds.bound),
-        Interval(_, b) => println!("b: {}     ds.bound: {}", *b, ds.bound)
-    };
-
-    println!("Last elem connect: {}", last_elem_connect);*/
 
     // get the former smallest element
     let longest_seq = match tail {
@@ -985,5 +1028,188 @@ mod test_ds {
         let mut ds2 = NaiveSatisfactionDs::init(false,data1.clone(), 0);
         ds2.slide_bound(7);
         assert_eq!(ds2.satisfactions, vec![Interval(4,6)]);
+    }
+
+    #[test]
+    fn clean_up_test() {
+        // given a time point of an advanced frontier or gap remove every satisfaction <= the given time point
+        let data = vec![Interval(1,7), Literal(9), Interval(15, 56), Literal(58), Interval(60,78)];
+        let mut ds_since = NaiveSatisfactionDs::init(true, data.clone(), 0);
+        let mut ds_until = NaiveSatisfactionDs::init(false, data.clone(), 0);
+        ds_until.slide_bound(58);
+
+        // both receive it is safe to drop everything including 0
+        ds_since.clean_up(0);
+        ds_until.clean_up(0);
+
+        assert_eq!(ds_since.copy_satisfactions(), data.clone());
+        assert_eq!(ds_until.copy_satisfactions(), vec![Interval(1,7), Literal(9), Interval(15, 56), Literal(58)]);
+
+        assert_eq!(ds_since.copy_satisfactions(), data.clone());
+        assert_eq!(ds_until.copy_satisfactions(), vec![Interval(1,7), Literal(9), Interval(15, 56), Literal(58)]);
+
+        // both receive the notification that time point 8 is a gap
+        ds_since.clean_up(8);
+        ds_until.clean_up(8);
+
+        assert_eq!(ds_since.copy_satisfactions(), vec![Literal(9), Interval(15, 56), Literal(58), Interval(60,78)]);
+        assert_eq!(ds_until.copy_satisfactions(), vec![Literal(9), Interval(15, 56), Literal(58)]);
+
+        // both receive it is safe to drop everything including 20
+        ds_since.clean_up(20);
+        ds_until.clean_up(20);
+
+        assert_eq!(ds_since.copy_satisfactions(), vec![Interval(21, 56), Literal(58), Interval(60,78)]);
+        assert_eq!(ds_until.copy_satisfactions(), vec![Interval(21, 56), Literal(58)]);
+
+        // both receive it is safe to drop everything including 100
+        ds_since.clean_up(100);
+        ds_until.clean_up(100);
+
+        assert_eq!(ds_since.copy_satisfactions(), vec![]);
+        assert_eq!(ds_until.copy_satisfactions(), vec![]);
+    }
+
+    #[test]
+    fn safe_to_remove_test() {
+        let data = vec![Interval(1,7), Literal(9), Interval(15, 56), Literal(58), Interval(60,78)];
+        let mut ds_since = NaiveSatisfactionDs::init(true, data.clone(), 0);
+        assert!(ds_since.safe_to_remove(1));
+
+        assert!(!ds_since.safe_to_remove(5));
+        assert!(!ds_since.safe_to_remove(8));
+        ds_since.output();
+        assert!(ds_since.safe_to_remove(8));
+
+        assert!(!ds_since.safe_to_remove(10));
+
+
+        let mut ds_since = NaiveSatisfactionDs::init(true, data.clone(), 0);
+        ds_since.slide_bound(4);
+        assert!(!ds_since.safe_to_remove(1));
+
+        assert!(ds_since.safe_to_remove(5));
+        assert!(!ds_since.safe_to_remove(8));
+        ds_since.output();
+        assert!(ds_since.safe_to_remove(8));
+
+        assert!(!ds_since.safe_to_remove(10));
+
+
+
+        let mut ds_until = NaiveSatisfactionDs::init(false, data.clone(), 0);
+        ds_until.slide_bound(57);
+        assert!(ds_until.safe_to_remove(56));
+        assert!(!ds_until.safe_to_remove(22));
+        assert!(!ds_until.safe_to_remove(15));
+
+        ds_until.output();
+
+        assert!(ds_until.safe_to_remove(15));
+
+        assert!(!ds_until.safe_to_remove(10));
+
+
+        let mut ds_until = NaiveSatisfactionDs::init(false, data.clone(), 0);
+        ds_until.slide_bound(100);
+        assert!(ds_until.safe_to_remove(99));
+        assert!(!ds_until.safe_to_remove(22));
+        assert!(!ds_until.safe_to_remove(15));
+        ds_until.output();
+        assert!(!ds_until.safe_to_remove(15));
+
+        assert!(!ds_until.safe_to_remove(10));
+    }
+
+    #[test]
+    fn has_gap_since_test() {
+        let data = vec![Interval(1,7), Literal(9), Interval(15, 56), Literal(58), Interval(60,78)];
+        let mut ds_since = NaiveSatisfactionDs::init(true, data.clone(), 0);
+
+        // has gap at 8
+        let (flag, pos) = ds_since.has_gap(100);
+        assert!(flag);
+        assert_eq!(8, pos);
+
+        // insert 8 and gap shifts to 10
+        ds_since.insert(8);
+        let (flag, pos) = ds_since.has_gap(100);
+        assert!(flag);
+        assert_eq!(10, pos);
+
+        // call on gap free intervals
+        let (flag, pos) = ds_since.has_gap(7);
+        assert!(!flag);
+        assert_eq!(0, pos);
+
+        // call on gap free intervals
+        let (flag, pos) = ds_since.has_gap(1);
+        assert!(!flag);
+        assert_eq!(0, pos);
+
+
+        // unconnected case
+        let data = vec![Interval(1,7), Literal(9), Interval(15, 56), Literal(58), Interval(60,78)];
+        let mut ds_since = NaiveSatisfactionDs::init(true, data.clone(), 0);
+        ds_since.slide_bound(13);
+
+        let (flag, pos) = ds_since.has_gap(100);
+        assert!(flag);
+        assert_eq!(14, pos);
+
+        let data = vec![Interval(2,7), Literal(9), Interval(15, 56), Literal(58), Interval(60,78)];
+        let mut ds_since = NaiveSatisfactionDs::init(true, data.clone(), 0);
+        ds_since.slide_bound(0);
+
+        let (flag, pos) = ds_since.has_gap(7);
+        assert!(flag);
+        assert_eq!(1, pos);
+    }
+
+    #[test]
+    fn has_gap_until_test() {
+        let data = vec![Interval(1,7), Literal(9), Interval(15, 56), Literal(58), Interval(60,78)];
+        let mut ds_until = NaiveSatisfactionDs::init(false, data.clone(), 0);
+        ds_until.slide_bound(57);
+
+        // call on gap free intervals
+        let (flag, pos) = ds_until.has_gap(15);
+        assert!(!flag);
+        assert_eq!(0, pos);
+
+        // call on gap free intervals
+        let (flag, pos) = ds_until.has_gap(25);
+        assert!(!flag);
+        assert_eq!(0, pos);
+
+        // call on gap free intervals
+        let (flag, pos) = ds_until.has_gap(30);
+        assert!(!flag);
+        assert_eq!(0, pos);
+
+        // call on interval with gap at 14
+        let (flag, pos) = ds_until.has_gap(13);
+        assert!(flag);
+        assert_eq!(14, pos);
+
+
+        let data = vec![Interval(1,7), Literal(9)];
+        let mut ds_until = NaiveSatisfactionDs::init(false, data.clone(), 0);
+        ds_until.slide_bound(9);
+
+        // call on interval with gap at 8
+        let (flag, pos) = ds_until.has_gap(1);
+        assert!(flag);
+        assert_eq!(8, pos);
+
+        // eliminate gap at 8
+        ds_until.insert(8);
+        let (flag, pos) = ds_until.has_gap(1);
+        assert!(!flag);
+        assert_eq!(0, pos);
+
+        let (flag, pos) = ds_until.has_gap(0);
+        assert!(flag);
+        assert_eq!(0, pos);
     }
 }

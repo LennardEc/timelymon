@@ -644,7 +644,7 @@ mod test {
         // alpha keys 1 2
         // beta keys 1 1,  2 2,   3 3
         let rec_a_1 = vec![Arg::Int(1)];
-        let res = process_alpha(1, 1, &mut time_table, rec_a_1.clone(), &mut alphas, &mut betas, &mut index, time_interval, true);
+        let res = process_alpha(1, 1, &mut time_table, rec_a_1.clone(), &mut alphas, &mut betas, &mut index, time_interval, &mut 0,true);
         for r in res.clone() {res_1_1.push(r)}
         // no beta -> no output
         assert!(res.is_empty());
@@ -662,7 +662,7 @@ mod test {
         let rec_hash_test = vec![Arg::Int(1)];
         assert!(index.contains_key(&*rec_hash_test));
 
-        let res = process_alpha(2, 2, &mut time_table, rec_a_1.clone(), &mut alphas, &mut betas, &mut index, time_interval, true);
+        let res = process_alpha(2, 2, &mut time_table, rec_a_1.clone(), &mut alphas, &mut betas, &mut index, time_interval, &mut 0,true);
         for r in res.clone() {res_1_1.push(r)}
         // no beta -> no output
         assert!(res.is_empty());
@@ -678,7 +678,7 @@ mod test {
         assert_eq!(1, index.len());
         assert!(index.contains_key(&*rec_a_1));
 
-        let res = process_alpha(3, 3, &mut time_table, rec_a_1.clone(), &mut alphas, &mut betas, &mut index, time_interval, true);
+        let res = process_alpha(3, 3, &mut time_table, rec_a_1.clone(), &mut alphas, &mut betas, &mut index, time_interval, &mut 0, true);
         for r in res.clone() {res_1_1.push(r)}
         // no beta -> no output
         assert!(res.is_empty());
@@ -690,7 +690,7 @@ mod test {
         let ds = alphas.entry(rec_a_1.clone()).or_default();
         assert!(interval_vec_eq(vec![Interval(1, 3)], ds.copy_satisfactions()));
 
-        let res = process_alpha(5, 5, &mut time_table, rec_a_1.clone(), &mut alphas, &mut betas, &mut index, time_interval, true);
+        let res = process_alpha(5, 5, &mut time_table, rec_a_1.clone(), &mut alphas, &mut betas, &mut index, time_interval, &mut 0, true);
         for r in res.clone() {res_1_1.push(r)}
         // no beta -> no output
         assert!(res.is_empty());
@@ -703,13 +703,13 @@ mod test {
         assert!(interval_vec_eq(vec![Interval(1, 3), Literal(5)], ds.copy_satisfactions()));
 
         let res = process_beta(0, 0, &mut time_table, vec![Arg::Int(1), Arg::Int(1)], vec![0],
-                               &mut alphas, &mut betas, &mut index, time_interval, true);
+                               &mut alphas, &mut betas, &mut index, time_interval, &mut 0,true);
         for r in res.clone() {res_1_1.push(r)}
         assert_eq!(4, res.len());
         print_output_result(res.clone());
 
         let res = process_beta(0, 0, &mut time_table, vec![Arg::Int(1), Arg::Int(3)], vec![0],
-                               &mut alphas, &mut betas, &mut index, time_interval, true);
+                               &mut alphas, &mut betas, &mut index, time_interval, &mut 0,true);
         for r in res.clone() {res_1_3.push(r)}
         assert_eq!(4, res.len());
         print_output_result(res.clone());
@@ -719,7 +719,7 @@ mod test {
         assert!(record_eq(alpha_to_beta[0].clone(), vec![Arg::Int(1), Arg::Int(1)]));
         assert!(record_eq(alpha_to_beta[1].clone(), vec![Arg::Int(1), Arg::Int(3)]));
 
-        let res = process_alpha(4, 4, &mut time_table, rec_a_1.clone(), &mut alphas, &mut betas, &mut index, time_interval, true);
+        let res = process_alpha(4, 4, &mut time_table, rec_a_1.clone(), &mut alphas, &mut betas, &mut index, time_interval, &mut 0,true);
         res_1_1.push(res[0].clone());
         res_1_1.push(res[1].clone());
         res_1_3.push(res[2].clone());
@@ -766,7 +766,7 @@ mod test {
         // alpha keys 1 2
         // beta keys 1 1,  2 2,   3 3
         let rec_a_1 = vec![Arg::Int(1)];
-        let res = process_alpha(1, 4, &mut time_table, rec_a_1.clone(), &mut alphas, &mut betas, &mut index, time_interval, true);
+        let res = process_alpha(1, 4, &mut time_table, rec_a_1.clone(), &mut alphas, &mut betas, &mut index, time_interval, &mut 0,true);
         for r in res.clone() {res_1_1.push(r)}
         // no beta -> no output
         assert!(res.is_empty());
@@ -774,7 +774,7 @@ mod test {
         let ds = alphas.entry(rec_a_1.clone()).or_default();
         assert!(interval_vec_eq(vec![Literal(1)], ds.copy_satisfactions()));
 
-        let res = process_alpha(2, 6, &mut time_table, rec_a_1.clone(), &mut alphas, &mut betas, &mut index, time_interval, true);
+        let res = process_alpha(2, 6, &mut time_table, rec_a_1.clone(), &mut alphas, &mut betas, &mut index, time_interval, &mut 0,true);
         for r in res.clone() {res_1_1.push(r)}
         // no beta -> no output
         assert!(res.is_empty());
@@ -783,7 +783,7 @@ mod test {
         assert!(interval_vec_eq(vec![Interval(1, 2)], ds.copy_satisfactions()));
 
 
-        let res = process_alpha(3, 8, &mut time_table, rec_a_1.clone(), &mut alphas, &mut betas, &mut index, time_interval, true);
+        let res = process_alpha(3, 8, &mut time_table, rec_a_1.clone(), &mut alphas, &mut betas, &mut index, time_interval, &mut 0,true);
         for r in res.clone() {res_1_1.push(r)}
         // no beta -> no output
         assert!(res.is_empty());
@@ -791,7 +791,7 @@ mod test {
         let ds = alphas.entry(rec_a_1.clone()).or_default();
         assert!(interval_vec_eq(vec![Interval(1, 3)], ds.copy_satisfactions()));
 
-        let res = process_alpha(5, 12, &mut time_table, rec_a_1.clone(), &mut alphas, &mut betas, &mut index, time_interval, true);
+        let res = process_alpha(5, 12, &mut time_table, rec_a_1.clone(), &mut alphas, &mut betas, &mut index, time_interval, &mut 0,true);
         for r in res.clone() {res_1_1.push(r)}
         // no beta -> no output
         assert!(res.is_empty());
@@ -800,13 +800,13 @@ mod test {
         assert!(interval_vec_eq(vec![Interval(1, 3), Literal(5)], ds.copy_satisfactions()));
 
         let res = process_beta(0, 4, &mut time_table, vec![Arg::Int(1), Arg::Int(1)], vec![0],
-                               &mut alphas, &mut betas, &mut index, time_interval, true);
+                               &mut alphas, &mut betas, &mut index, time_interval, &mut 0,true);
         for r in res.clone() {res_1_1.push(r)}
         assert_eq!(4, res.len());
         print_output_result(res.clone());
 
         let res = process_beta(0, 4, &mut time_table, vec![Arg::Int(1), Arg::Int(3)], vec![0],
-                               &mut alphas, &mut betas, &mut index, time_interval, true);
+                               &mut alphas, &mut betas, &mut index, time_interval, &mut 0,true);
         for r in res.clone() {res_1_3.push(r)}
         assert_eq!(4, res.len());
         print_output_result(res.clone());
@@ -816,7 +816,7 @@ mod test {
         assert!(record_eq(alpha_to_beta[0].clone(), vec![Arg::Int(1), Arg::Int(1)]));
         assert!(record_eq(alpha_to_beta[1].clone(), vec![Arg::Int(1), Arg::Int(3)]));
 
-        let res = process_alpha(4, 10, &mut time_table, rec_a_1.clone(), &mut alphas, &mut betas, &mut index, time_interval, true);
+        let res = process_alpha(4, 10, &mut time_table, rec_a_1.clone(), &mut alphas, &mut betas, &mut index, time_interval, &mut 0,true);
         res_1_1.push(res[0].clone());
         res_1_1.push(res[1].clone());
         res_1_3.push(res[2].clone());

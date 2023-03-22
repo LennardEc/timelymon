@@ -284,6 +284,9 @@ impl<G: Scope<Timestamp=Product<RootTimestamp, usize>>> Operators<G> for Stream<
         // Result: safe time together with data, in each iteration iterate of each non empty entrance and send data
         let mut results : HashMap<usize, Vec<(usize, Record)>> = HashMap::new();
 
+        // count the number of alphas and betas the worker is taking care of
+        let mut counter : usize = 0;
+
         let output_stream = self.binary_frontier(&rhs_stream, lhs_pact, rhs_pact, "Since",
          move |cap,info | {
              move |lhs_input, rhs_input, output| {
@@ -291,7 +294,7 @@ impl<G: Scope<Timestamp=Product<RootTimestamp, usize>>> Operators<G> for Stream<
                    let tp = time.inner.clone();
                    capas.entry(tp.clone()).or_insert_with(|| time.retain());
                    data.drain(..).for_each(|(ts, tuple)| {
-                       for (tp_tmp, ts_tmp, sat) in process_alpha(tp, ts, &mut time_table, tuple.clone(), &mut alphas, &mut betas, &mut index, interval, true) {
+                       for (tp_tmp, ts_tmp, sat) in process_alpha(tp, ts, &mut time_table, tuple.clone(), &mut alphas, &mut betas, &mut index, interval, &mut counter, true) {
                            // add result into results
                            results.entry(tp_tmp).or_insert(Vec::new()).push((ts_tmp.clone(), sat.clone()));
                        }
@@ -303,7 +306,7 @@ impl<G: Scope<Timestamp=Product<RootTimestamp, usize>>> Operators<G> for Stream<
                    //capas.entry(time.retain()).or_insert_with(|| tp.clone());
                    capas.entry(tp.clone()).or_insert_with(|| time.retain());
                    data.drain(..).for_each(|(ts, tuple)| {
-                       for (tp_tmp, ts_tmp, sat) in process_beta(tp, ts, &mut time_table, tuple.clone(), rhs_index_location.clone(), &mut alphas, &mut betas, &mut index, interval, true) {
+                       for (tp_tmp, ts_tmp, sat) in process_beta(tp, ts, &mut time_table, tuple.clone(), rhs_index_location.clone(), &mut alphas, &mut betas, &mut index, interval, &mut counter,true) {
                            results.entry(tp_tmp).or_insert(Vec::new()).push((ts_tmp.clone(), sat.clone()));
                        }
                    });
@@ -334,7 +337,7 @@ impl<G: Scope<Timestamp=Product<RootTimestamp, usize>>> Operators<G> for Stream<
                    // include a list of statements to be considered in retaining or clean up
                    /*let decide = unsafe_to_release_since(time, frontiers, alphas, betas, index);
 
-                       if decide {
+                       if decide && counter == x {
                            //clean_up()
                        }
                        decide*/
@@ -372,6 +375,9 @@ impl<G: Scope<Timestamp=Product<RootTimestamp, usize>>> Operators<G> for Stream<
         // Result: safe time together with data, in each iteration iterate of each non empty entrance and send data
         let mut results : HashMap<usize, Vec<(usize, Record)>> = HashMap::new();
 
+        // count the number of alphas and betas the worker is taking care of
+        let mut counter : usize = 0;
+
         /*
         1. lhs input processing
         2. rhs input processing
@@ -393,7 +399,7 @@ impl<G: Scope<Timestamp=Product<RootTimestamp, usize>>> Operators<G> for Stream<
                         //capas.entry(time.retain()).or_insert_with(|| tp.clone());
                         capas.entry(tp.clone()).or_insert_with(|| time.retain());
                         data.drain(..).for_each(|(ts, tuple)| {
-                            for (tp_tmp, ts_tmp, sat) in process_alpha(tp, ts, &mut time_table, tuple.clone(), &mut alphas, &mut betas, &mut index, interval, false) {
+                            for (tp_tmp, ts_tmp, sat) in process_alpha(tp, ts, &mut time_table, tuple.clone(), &mut alphas, &mut betas, &mut index, interval, &mut counter,false) {
                                 // add result into results
                                 println!("lhs result at {}", tp.clone());
                                 results.entry(tp_tmp).or_insert(Vec::new()).push((ts_tmp.clone(), sat.clone()));
@@ -405,7 +411,7 @@ impl<G: Scope<Timestamp=Product<RootTimestamp, usize>>> Operators<G> for Stream<
                         let tp = time.inner.clone();
                         capas.entry(tp.clone()).or_insert_with(|| time.retain());
                         data.drain(..).for_each(|(ts, tuple)| {
-                            for (tp_tmp, ts_tmp, sat) in process_beta(tp, ts, &mut time_table, tuple.clone(), rhs_index_location.clone(), &mut alphas, &mut betas, &mut index, interval, false) {
+                            for (tp_tmp, ts_tmp, sat) in process_beta(tp, ts, &mut time_table, tuple.clone(), rhs_index_location.clone(), &mut alphas, &mut betas, &mut index, interval, &mut counter, false) {
                                 println!("rhs result at {}:  TMP_TP {}: {} {}", tp.clone(), tp_tmp.clone(), sat[0].clone(), sat[1].clone());
                                 results.entry(tp_tmp).or_insert(Vec::new()).push((ts_tmp.clone(), sat.clone()));
                             }
@@ -435,7 +441,7 @@ impl<G: Scope<Timestamp=Product<RootTimestamp, usize>>> Operators<G> for Stream<
                     // unsafe because true will be retained and false remove
                     // frontiers necessary to know if all data was received
                     let frontiers = &[lhs_input.frontier(), rhs_input.frontier()];
-                    capas.retain(|time, _val| {
+                    capas.retain(|_tp, time| {
                         // include a list of statements to be considered in retaining or clean up
                         /*let decide = unsafe_to_release_until(time, frontiers, alphas, betas, index);
 
@@ -692,7 +698,7 @@ pub(crate) fn mem_since(lowest_satisfied_tp: usize, highest_satisfied_tp: usize,
 
 pub(crate) fn process_beta(tp : usize, ts : usize, tp_to_ts: &mut HashMap<usize, usize>,
                            tuple: Record, rhs_index_location : Vec<usize>, alphas : &mut HashMap<Record, NaiveSatisfactionDs>,
-                           betas: &mut HashMap<Record, Vec<(usize, NaiveSatisfactionDs)>>, index: &mut HashMap<Record, Vec<Record>>, interval : TimeInterval, mode : bool) -> Vec<(usize, usize, Record)> {
+                           betas: &mut HashMap<Record, Vec<(usize, NaiveSatisfactionDs)>>, index: &mut HashMap<Record, Vec<Record>>, interval : TimeInterval, counter: &mut usize, mode : bool) -> Vec<(usize, usize, Record)> {
     tp_to_ts.entry(tp).or_insert_with(|| ts);
     // check if beta exists if yes ignore (necessary?)
     let key_assignments = split_keys_values(tuple.clone(), rhs_index_location.clone());
@@ -701,6 +707,7 @@ pub(crate) fn process_beta(tp : usize, ts : usize, tp_to_ts: &mut HashMap<usize,
     let prev_alphas = alphas.entry(key_assignments.clone()).or_default().copy_satisfactions();
     let mut ds = NaiveSatisfactionDs::init(mode,prev_alphas, 0);
     ds.slide_bound(tp);
+    *counter = counter.clone()+1;
 
     // todo build in switch
     let mut satisfied = compute_beta_satisfaction(tuple.clone(), tp_to_ts.clone(), interval, tp.clone());
@@ -735,7 +742,7 @@ pub(crate) fn process_beta(tp : usize, ts : usize, tp_to_ts: &mut HashMap<usize,
 pub(crate) fn process_alpha(tp : usize, ts : usize, tp_to_ts: &mut HashMap<usize, usize>,
                             tuple: Record, alphas : &mut HashMap<Record, NaiveSatisfactionDs>,
                             betas: &mut HashMap<Record, Vec<(usize, NaiveSatisfactionDs)>>, index: &mut HashMap<Record, Vec<Record>>,
-                            interval : TimeInterval, mode : bool) -> Vec<(usize, usize, Record)> {
+                            interval : TimeInterval, counter: &mut usize, mode : bool) -> Vec<(usize, usize, Record)> {
     // insert alpha tuple in data structure either by create a new entry or updating an existing one
     // also update all betas subscribed to the index entry or create an entry
     tp_to_ts.entry(tp).or_insert_with(|| ts);
@@ -745,6 +752,7 @@ pub(crate) fn process_alpha(tp : usize, ts : usize, tp_to_ts: &mut HashMap<usize
         let mut ds = NaiveSatisfactionDs::empty(mode);
         ds.insert(tp);
         alphas.insert(tuple.clone(), ds);
+        *counter = counter.clone()+1;
     }else {
         alphas.entry(tuple.clone()).or_default().insert(tp.clone());
         //ds.insert(tp);
