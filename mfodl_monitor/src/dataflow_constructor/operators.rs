@@ -22,6 +22,7 @@ use timely::progress::timestamp::RootTimestamp;
 use timely::dataflow::channels::pact::Exchange;
 use timely::dataflow::channels::Content;
 use timely::dataflow::channels::pact::Pipeline;
+use timely::PartialOrder;
 use timely::progress::frontier::MutableAntichain;
 
 use timeunits::{TimeInterval, TS};
@@ -313,13 +314,6 @@ impl<G: Scope<Timestamp=Product<RootTimestamp, usize>>> Operators<G> for Stream<
                }
 
                // send result at respective time point
-               /*
-               for (time, tp) in capas.iter_mut() {
-                   for data in results.entry(tp.clone()).or_default().drain(..) {
-                       output.session(time).give(data);
-                   }
-               }*/
-
                for (tp_tmp, data) in results.iter_mut() {
                    if let Some(time) = capas.get(&tp_tmp) {
                        for d in data.drain(..) {
@@ -342,8 +336,34 @@ impl<G: Scope<Timestamp=Product<RootTimestamp, usize>>> Operators<G> for Stream<
                        }
                        decide*/
                    //false
-                   !frontiers.iter().all(|f| !f.less_equal(time.time()))
+                   let keep = !frontiers.iter().all(|f| !f.less_equal(time.time()));
+                   if !keep {
+                       let frontier_tp = time.inner.clone();
+
+                       // for each alphas call has_gap_at
+                       let mut relevant_alphas = Vec::new();
+                       for (rec, tmp_ds) in alphas.iter_mut() {
+                           if tmp_ds.has_gap_at(frontier_tp) {
+                               relevant_alphas.push(rec.clone());
+                           }
+                       }
+
+                       // for all yielding yes
+                       // call safe to remove for all beta entries
+                       for rec in relevant_alphas {
+                           let tmp_betas = betas.entry(rec.clone()).or_default();
+                           tmp_betas.into_iter()
+                               .filter(|(_tp, beta_ds_tmp)|
+                                   !beta_ds_tmp.safe_to_remove(frontier_tp.clone()))
+                               .collect();
+                       }
+                   }
+
+                   keep
                });
+
+                 // keep track of max frontier and remove at threshold
+
            }});
 
 
@@ -440,8 +460,54 @@ impl<G: Scope<Timestamp=Product<RootTimestamp, usize>>> Operators<G> for Stream<
                     // given each time check if it is save to release (no more output with time x, including some clean up)
                     // unsafe because true will be retained and false remove
                     // frontiers necessary to know if all data was received
-                    let frontiers = &[lhs_input.frontier(), rhs_input.frontier()];
+                    /*let frontiers = &[lhs_input.frontier(), rhs_input.frontier()];
+
+                    // iterate over the capabilites
+                    //    check if all other frontiers are bigger than current_ts + b
+
+                    for x in frontiers.iter() {
+                        for t in &x.frontier() {
+                            println!("--------------- Frontier: {}" , t.inner.clone());
+                        }
+                    }
+
+                    println!("Outside length frontiers: {}", frontiers.len());
                     capas.retain(|_tp, time| {
+                        let mut keep = false;
+                        println!("Length frontiers: {}", frontiers.len());
+                        for front in frontiers {
+                            println!("front front len {}", front.frontier().len());
+                            for f in front.frontier().iter() {
+                                let frontier_tp = f.inner.clone();
+                                let cap_tp = time.inner.clone();
+                                println!("Frontier tp: {}", f.inner.clone());
+                                println!("Cap tp: {}", cap_tp.clone());
+
+
+                                println!("f is less: {}", f.outer.clone().less_equal(&time.outer.clone()));
+
+
+                                let frontier_ts = *time_table.entry(frontier_tp).or_default();
+                                let cap_ts = *time_table.entry(cap_tp).or_default();
+
+                                println!("frontier ts: {}", frontier_ts.clone());
+                                println!("cap ts: {}", cap_ts.clone());
+
+                                let b = match interval.get_end() {
+                                    None => 0,
+                                    Some(a) => a
+                                };
+
+                                println!("frontier ts {} > cap_ts {} + b {} == {}",
+                                         frontier_ts.clone(), cap_ts.clone(), b.clone(), frontier_ts > cap_ts + b);
+
+                                if frontier_ts > cap_ts + b {
+                                    keep = false
+                                }else {
+                                    keep = true
+                                }
+                            }
+                        }
                         // include a list of statements to be considered in retaining or clean up
                         /*let decide = unsafe_to_release_until(time, frontiers, alphas, betas, index);
 
@@ -450,9 +516,34 @@ impl<G: Scope<Timestamp=Product<RootTimestamp, usize>>> Operators<G> for Stream<
                             }
                             decide*/
                         //false
-                        println!("Retain time {} {}", time.inner.clone(), frontiers.is_empty());
+                        //println!("Retain time {} {}", time.inner.clone(), frontiers.is_empty());
                         // !frontiers.iter().any(|f| f.less_equal(time.time()))
-                        frontiers.is_empty()
+                        //frontiers.is_empty()
+                        println!("Final verdict {}\n\n", keep.clone());
+                        keep
+                    });*/
+                    let frontiers = &[lhs_input.frontier(), rhs_input.frontier()];
+                    capas.retain(|_tp, time| {
+                        // include a list of statements to be considered in retaining or clean up
+
+                        // 0 1 2 3 4 5
+                        // a a a a a b
+                        //     2 3 4
+
+                        // use time_table to identify all time points inside t' + b
+
+                        let b = match interval.get_end() {
+                            None => 0,
+                            Some(a) => a
+                        };
+
+                        let keep = !frontiers.iter().all(|f| !f.less_equal(time.time()));
+                        if !keep {
+                            let frontier_tp = time.inner.clone();
+                            println!("frontiered time point: {}", frontier_tp)
+                        }
+
+                        keep
                     });
                 }});
 
@@ -765,7 +856,13 @@ pub(crate) fn process_alpha(tp : usize, ts : usize, tp_to_ts: &mut HashMap<usize
 
     // iterate through all subscribers
     let mut results = Vec::new();
+    let mut to_remove = Vec::new();
     for ent in index.entry(tuple.clone()).or_default() {
+
+        if let None = betas.get(ent) {
+            to_remove.push(ent.clone());
+        }
+
         let mut tmp_beta = betas.entry(ent.clone()).or_default();
         for (_, tmp) in tmp_beta {
             tmp.insert(tp.clone());
@@ -776,6 +873,11 @@ pub(crate) fn process_alpha(tp : usize, ts : usize, tp_to_ts: &mut HashMap<usize
             results.append(&mut satisfied);
         }
     }
+
+    for ent in to_remove {
+        index.remove(&ent);
+    }
+
     return results
 }
 

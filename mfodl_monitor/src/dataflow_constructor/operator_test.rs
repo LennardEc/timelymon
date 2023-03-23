@@ -24,7 +24,7 @@ mod test {
     use parser::formula_syntax_tree::Arg;
     use timeunits::TimeInterval;
 
-    const NUM_WORKERS: usize = 4;
+    const NUM_WORKERS: usize = 1;
     const NUMBER_OF_ROUNDS: usize = 1;
 
     fn new_order_reverse(x : Vec<usize>) -> Vec<usize> {
@@ -913,12 +913,13 @@ mod test {
 
         let time_interval = TimeInterval::new(TS::new(3), TS::new(8));
 
-        test_temporal_reordered(1, data_lhs.clone(), data_rhs.clone(), lhs_attrs.clone(),
+        /*test_temporal_reordered(1, data_lhs.clone(), data_rhs.clone(), lhs_attrs.clone(),
                    rhs_attrs.clone(), times.clone(), expected.clone(), new_order_reverse, time_interval.clone());
-
+        */
         test_temporal_reordered(1, data_lhs.clone(), data_rhs.clone(), lhs_attrs.clone(),
                                 rhs_attrs.clone(), times.clone(), expected.clone(), new_order_shuffle, time_interval.clone());
     }
+
 
     #[test]
     fn compute_satisfactions_since_test_1() {

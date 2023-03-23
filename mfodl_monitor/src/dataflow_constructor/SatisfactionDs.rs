@@ -15,6 +15,7 @@ pub trait SatisfactionDs {
     fn clean_up(self: &mut Self, time_point: usize);
     fn safe_to_remove(self: &mut Self, frontier: usize) -> bool;
     fn has_gap(self: &mut Self, gap_tp: usize) -> (bool, usize);
+    fn has_gap_at(self: &mut Self, gap_tp: usize) -> bool;
 }
 
 #[derive(Hash, Eq, Clone, Debug, PartialEq, PartialOrd, Ord, Abomonation)]
@@ -64,6 +65,30 @@ fn find_index(tmp : Vec<Intervals>, k: usize) -> usize {
         }
     }
     return end+1;
+}
+
+fn find_index_neg(tmp : Vec<Intervals>, k: usize) -> Option<usize> {
+    let mut start = 0 as i64;
+    let mut end = (tmp.len() - 1) as i64;
+    // Traverse the search space
+    while start <= end as i64 {
+        let mut mid = (start + end) / 2;
+        // If k is found
+        if mid < 0 {
+            return None
+        }
+
+        let comp = compare(&tmp[mid as usize], k);
+
+        if comp == 0 {
+            return Some(mid as usize);
+        } else if comp == 1 {
+            start = mid + 1;
+        } else {
+            end = mid - 1;
+        }
+    }
+    return Some((end+1) as usize);
 }
 
 impl SatisfactionDs for NaiveSatisfactionDs {
@@ -175,6 +200,7 @@ impl SatisfactionDs for NaiveSatisfactionDs {
 
         // all index should be in the interval (0, n)
         let index = find_index(self.satisfactions.clone(), time_point);
+
         let left_connect = compare(&self.satisfactions[index - 1], time_point - 1) == 0;
         let right_connect = compare(&self.satisfactions[index], time_point + 1) == 0;
 
@@ -204,6 +230,7 @@ impl SatisfactionDs for NaiveSatisfactionDs {
         } else {
             self.satisfactions.insert(index, Literal(time_point as u64));
         }
+
 
     }
 
@@ -262,6 +289,32 @@ impl SatisfactionDs for NaiveSatisfactionDs {
         }else {
             // gap is to the left
             has_gap_until(self, gap_tp)
+        }
+    }
+
+    fn has_gap_at(self: &mut Self, gap_tp: usize) -> bool {
+        // no satisfaction is equal to a gap
+        if self.satisfactions.len() == 0 {
+            return true
+        }
+
+        let index = find_index_neg(self.copy_satisfactions(), gap_tp.clone());
+        if let Some(ind) = index {
+            if ind >= self.satisfactions.len() {
+                return true
+            }else {
+                let elem = &self.copy_satisfactions()[ind];
+
+                let is_in = match elem {
+                    Literal(a) => *a == gap_tp as u64,
+                    Interval(a, b) => (a <= &(gap_tp as u64)) && (gap_tp <= *b as usize)
+                };
+
+                return !is_in
+            }
+        } else {
+            // never reached
+            return false
         }
     }
 }
@@ -531,7 +584,7 @@ fn print_vec(vec1 : Vec<Intervals>) {
 mod test_ds {
     use std::cmp::Ordering;
     use std::collections::HashMap;
-    use dataflow_constructor::SatisfactionDs::{compare, find_index, Intervals, NaiveSatisfactionDs, SatisfactionDs};
+    use dataflow_constructor::SatisfactionDs::{compare, find_index, find_index_neg, Intervals, NaiveSatisfactionDs, SatisfactionDs};
     use dataflow_constructor::SatisfactionDs::Intervals::{Interval, Literal};
 
     fn interval_eq(int1 : Intervals, int2 : Intervals) -> bool {
@@ -1211,5 +1264,29 @@ mod test_ds {
         let (flag, pos) = ds_until.has_gap(0);
         assert!(flag);
         assert_eq!(0, pos);
+    }
+
+    #[test]
+    fn find_index_neg_test() {
+        let data = vec![Interval(4, 12), Interval(16,30), Literal(32)];
+
+        assert_eq!(Some(0), find_index_neg(data.clone(), 0));
+        assert_eq!(Some(1), find_index_neg(data.clone(), 13));
+        assert_eq!(Some(2), find_index_neg(data.clone(), 32));
+        assert_eq!(Some(3), find_index_neg(data.clone(), 100));
+    }
+
+    #[test]
+    fn has_gap_at_test() {
+        let data = vec![Interval(1, 12), Interval(14, 20), Literal(22), Interval(24, 26)];
+        let mut ds = NaiveSatisfactionDs::init(true, data.clone(), 0);
+
+        assert!(ds.has_gap_at(0));
+        assert!(!ds.has_gap_at(1));
+        assert!(ds.has_gap_at(13));
+        assert!(!ds.has_gap_at(14));
+        assert!(ds.has_gap_at(21));
+        assert!(!ds.has_gap_at(22));
+        assert!(ds.has_gap_at(100));
     }
 }
