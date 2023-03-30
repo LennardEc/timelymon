@@ -900,10 +900,14 @@ mod test {
             vec![(5, vec![1, 10])],
         ];
 
-        let expected = vec![
+        /*let expected = vec![
             (0, vec![(0, vec![1, 10])]),
             (1, vec![(1, vec![1, 10])]),
             (2, vec![(2, vec![1, 10])]),
+        ];*/
+
+        let expected = vec![
+            (5, vec![(5, vec![1, 10])]),
         ];
 
         let times = vec![(0), (1), (2), (3), (4), (5)];
@@ -911,11 +915,11 @@ mod test {
         let lhs_attrs : Vec<String> = vec!["x".into()];
         let rhs_attrs : Vec<String> = vec!["x".into(), "y".into()];
 
-        let time_interval = TimeInterval::new(TS::new(3), TS::new(8));
+        let time_interval = TimeInterval::new(TS::new(0), TS::new(0));
 
-        /*test_temporal_reordered(1, data_lhs.clone(), data_rhs.clone(), lhs_attrs.clone(),
+        test_temporal_reordered(1, data_lhs.clone(), data_rhs.clone(), lhs_attrs.clone(),
                    rhs_attrs.clone(), times.clone(), expected.clone(), new_order_reverse, time_interval.clone());
-        */
+
         test_temporal_reordered(1, data_lhs.clone(), data_rhs.clone(), lhs_attrs.clone(),
                                 rhs_attrs.clone(), times.clone(), expected.clone(), new_order_shuffle, time_interval.clone());
     }
