@@ -487,6 +487,7 @@ impl<G: Scope<Timestamp=Product<RootTimestamp, usize>>> Operators<G> for Stream<
                             Some(b) => b
                         };
 
+                        // todo more efficent data structure to reduce iterations over capas
                         // to remove
                         let mut to_remove = Vec::new();
                         for (tmp_tp, _) in capas.iter() {
