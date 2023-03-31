@@ -8,7 +8,6 @@ pub trait SatisfactionDs {
     fn clone(self: &mut Self) -> Self;
     fn get_bound(self: &mut Self) -> u64;
     fn copy_satisfactions(self: &mut Self) -> Vec<Intervals>;
-    // rename to slide_bound -> if since then slide_lower_bound else slide_upper_bound
     fn slide_bound(self: &mut Self, new_bound: usize);
     fn insert(self: &mut Self, time_point : usize);
     fn output(self: &mut Self) -> Vec<usize>;
@@ -198,8 +197,13 @@ impl SatisfactionDs for NaiveSatisfactionDs {
         // case 3 left and right connection merge into new_i+1 and remove new_i-1
         // case 4 no connect add at new index
 
+        // todo occasionally called with 0 and causes overflow exchange with find_index_neg
         // all index should be in the interval (0, n)
-        let index = find_index(self.satisfactions.clone(), time_point);
+        //let index = find_index(self.satisfactions.clone(), time_point);
+        let index = match find_index_neg(self.satisfactions.clone(), time_point) {
+            None => 0,
+            Some(a) => a
+        };
 
         let left_connect = compare(&self.satisfactions[index - 1], time_point - 1) == 0;
         let right_connect = compare(&self.satisfactions[index], time_point + 1) == 0;
@@ -393,7 +397,7 @@ fn output_until(ds : &mut NaiveSatisfactionDs) -> Vec<usize> {
     // check if the first element is connected to the lower bound in other words consecutive
     let last_elem_connect = match tail {
         Literal(a) => if *a == ds.bound {true} else {a+1 == ds.bound },
-        Interval(_, b) => if *b == ds.bound {true} else {b+1 == ds.bound },
+        Interval(_, b) => if *b >= ds.bound {true} else {b+1 >= ds.bound },
     };
 
     // get the former smallest element
@@ -469,7 +473,10 @@ fn slide_lower_bound(ds : &mut NaiveSatisfactionDs, new_bound: usize) {
     // clean satisfactions if non-empty
     if !no_clean_flag {
         // new bound +1 because we only want to consider values bigger than new_bound not equal
-        let mut new_ind = find_index(ds.satisfactions.clone(), new_bound+1);
+        let mut new_ind = match find_index_neg(ds.satisfactions.clone(), new_bound+1) {
+            None => 0,
+            Some(a) => a
+        };
 
         // if all the elements are smaller than the new_bound
         if new_ind >= ds.satisfactions.len() {
@@ -500,7 +507,6 @@ fn slide_lower_bound(ds : &mut NaiveSatisfactionDs, new_bound: usize) {
 }
 
 fn slide_upper_bound(ds : &mut NaiveSatisfactionDs, new_bound: usize) {
-   // println!("slide_upper_bound\n");
     // slide upper bound to the left
     if new_bound == ds.bound as usize {
         return;
@@ -522,12 +528,13 @@ fn slide_upper_bound(ds : &mut NaiveSatisfactionDs, new_bound: usize) {
         Interval(_, b) => (b < new_bound as u64)
     };
 
-    //println!("clean flag {}", no_clean_flag);
-
     // clean satisfactions if non-empty
     if !no_clean_flag {
         // new bound + 1 because we only want to consider values bigger than new_bound not equal
-        let mut new_ind = find_index(ds.satisfactions.clone(), new_bound-1);
+        let mut new_ind = match find_index_neg(ds.satisfactions.clone(), new_bound-1) {
+            None => 0,
+            Some(a) => a
+        };
         //println!("new_ind: {}", new_ind.clone());
 
 
@@ -546,11 +553,24 @@ fn slide_upper_bound(ds : &mut NaiveSatisfactionDs, new_bound: usize) {
                 // if new bound is the last element of the interval change too
                 Interval(a, b) =>
                     // adapt interval if new bound in between
-                    if (a > new_bound as u64) && ((new_bound as u64) < b) {Interval(a, (new_bound - 1) as u64)}
+                    if (a < new_bound as u64) && ((new_bound as u64) < b) {
+                        // a == new b
+                        if a == (new_bound - 1) as u64 {
+                            Literal(a)
+                        }else {
+                            Interval(a, (new_bound - 1) as u64)
+                        }
+                    }
                     // new bound is one bigger than the leftmost element, convert Interval to literal
                     else if (new_bound as u64) - 1 == a {Literal(a)}
                     // new bound is equal to b
-                    else if (new_bound as u64) == b {Interval(a, (b - 1) as u64)}
+                    else if (new_bound as u64) == b {
+                        if a == (new_bound - 1) as u64 {
+                            Literal(a)
+                        }else {
+                            Interval(a, (b - 1) as u64)
+                        }
+                    }
                     // unscattered interval
                     else {Interval(a, b)}
             };
@@ -817,6 +837,38 @@ mod test_ds {
         ds.insert(7);
         print_vec(ds.satisfactions.clone());
         assert!(interval_vec_eq(ds.satisfactions.clone(), vec![Interval(0,6)]));
+    }
+
+    #[test]
+    fn insert_test_until_1() {
+        let mut ds = NaiveSatisfactionDs::empty(false);
+        ds.slide_bound(5);
+
+        // [] 4 -> [4]
+        ds.insert(4);
+        print_vec(ds.satisfactions.clone());
+        assert!(interval_vec_eq(ds.satisfactions.clone(), vec![Literal(4)]));
+
+        // [4] 1 -> [1,4]
+        ds.insert(1);
+        print_vec(ds.satisfactions.clone());
+        assert!(interval_vec_eq(ds.satisfactions.clone(), vec![Literal(1), Literal(4)]));
+
+        // [1, 4] 2 -> [(1,2), (4,6)]
+        ds.insert(2);
+        print_vec(ds.satisfactions.clone());
+        assert!(interval_vec_eq(ds.satisfactions.clone(), vec![Interval(1,2), Literal(4)]));
+
+        // [(1,2), (4,5)] 3 -> [(1,5)]
+        ds.insert(3);
+        print_vec(ds.satisfactions.clone());
+        assert!(interval_vec_eq(ds.satisfactions.clone(), vec![Interval(1,4)]));
+
+        // [(1,5)] 0 -> [(0, 5)]
+        ds.insert(0);
+        print_vec(ds.satisfactions.clone());
+        assert!(interval_vec_eq(ds.satisfactions.clone(), vec![Interval(0,4)]));
+        assert_eq!(ds.output(), vec![0, 4]);
     }
 
     #[test]

@@ -25,7 +25,7 @@ mod test {
     use timeunits::TimeInterval;
 
     const NUM_WORKERS: usize = 4;
-    const NUMBER_OF_ROUNDS: usize = 1;
+    const NUMBER_OF_ROUNDS: usize = 10;
 
     fn new_order_reverse(x : Vec<usize>) -> Vec<usize> {
         let mut tmp = x.clone();
@@ -838,6 +838,284 @@ mod test {
         assert_eq!(expected_1_3, res_1_3);
     }
 
+    #[test]
+    fn process_alpha_test_until() {
+        // alphas before beta
+
+        // data structures
+        // beta_tuple -> (tp, SatisfactionDs)
+        let mut betas: HashMap<Record, Vec<(usize, NaiveSatisfactionDs)>> = HashMap::new();
+        // alpha_tuple -> SatisfactionDs
+        let mut alphas: HashMap<Record, NaiveSatisfactionDs> = HashMap::new();
+        // alpha_assignment -> list of beta_tuples (associated with a certain alpha)
+        let mut index: HashMap<Record, Vec<Record>> = HashMap::new();
+        // tp -> ts mapping
+        let mut time_table : HashMap<usize, usize> = HashMap::new();
+
+        let time_interval = TimeInterval::new(TS::FINITE(0), TS::FINITE(4));
+
+        let mut res_1_10 = Vec::new();
+        let mut res_1_20 = Vec::new();
+
+        // alpha keys 1 2
+        // beta keys 1 1,  2 2,   3 3
+        let rec_a_1 = vec![Arg::Int(1)];
+        let res = process_alpha(1, 1, &mut time_table, rec_a_1.clone(), &mut alphas, &mut betas, &mut index, time_interval, &mut 0,false);
+        for r in res.clone() {res_1_10.push(r)}
+        // no beta -> no output
+        assert!(res.is_empty());
+        let ds = alphas.entry(rec_a_1.clone()).or_default();
+        assert!(interval_vec_eq(vec![Literal(1)], ds.copy_satisfactions()));
+
+
+        let res = process_alpha(2, 2, &mut time_table, rec_a_1.clone(), &mut alphas, &mut betas, &mut index, time_interval, &mut 0,false);
+        for r in res.clone() {res_1_10.push(r)}
+        let ds = alphas.entry(rec_a_1.clone()).or_default();
+        assert!(interval_vec_eq(vec![Interval(1, 2)], ds.copy_satisfactions()));
+
+        let res = process_alpha(3, 3, &mut time_table, rec_a_1.clone(), &mut alphas, &mut betas, &mut index, time_interval, &mut 0, false);
+        for r in res.clone() {res_1_10.push(r)}
+        // no beta -> no output
+        assert!(res.is_empty());
+        let ds = alphas.entry(rec_a_1.clone()).or_default();
+        assert!(interval_vec_eq(vec![Interval(1, 3)], ds.copy_satisfactions()));
+
+
+        let res = process_alpha(0, 0, &mut time_table, rec_a_1.clone(),
+                               &mut alphas, &mut betas, &mut index, time_interval, &mut 0,false);
+        for r in res.clone() {res_1_10.push(r)}
+        let ds = alphas.entry(rec_a_1.clone()).or_default();
+        assert!(interval_vec_eq(vec![Interval(0, 3)], ds.copy_satisfactions()));
+
+
+        let res = process_beta(3, 3, &mut time_table, vec![Arg::Int(1), Arg::Int(20)], vec![0],
+                               &mut alphas, &mut betas, &mut index, time_interval, &mut 0,false);
+        for r in res.clone() {res_1_20.push(r)}
+
+
+        let res = process_beta(5, 5, &mut time_table, vec![Arg::Int(1), Arg::Int(10)], vec![0],
+                               &mut alphas, &mut betas, &mut index, time_interval, &mut 0,false);
+        for r in res.clone() {res_1_10.push(r)}
+
+        let res = process_alpha(4, 4, &mut time_table, rec_a_1.clone(),
+                                &mut alphas, &mut betas, &mut index, time_interval, &mut 0,false);
+        for r in res.clone() {res_1_10.push(r)}
+
+
+        let expected_1_10 = vec![
+                                 (5, 5, vec![Arg::Int(1), Arg::Int(10)]),
+                                 (1, 1, vec![Arg::Int(1), Arg::Int(10)]),
+                                 (2, 2, vec![Arg::Int(1), Arg::Int(10)]),
+                                 (3, 3, vec![Arg::Int(1), Arg::Int(10)]),
+                                 (4, 4, vec![Arg::Int(1), Arg::Int(10)]),
+                                 ];
+        assert_eq!(expected_1_10, res_1_10);
+
+        let expected_1_20 = vec![
+                                 (3, 3, vec![Arg::Int(1), Arg::Int(20)]),
+                                 (0, 0, vec![Arg::Int(1), Arg::Int(20)]),
+                                 (1, 1, vec![Arg::Int(1), Arg::Int(20)]),
+                                 (2, 2, vec![Arg::Int(1), Arg::Int(20)])];
+        assert_eq!(expected_1_20, res_1_20);
+    }
+
+
+    #[test]
+    fn process_alpha_test_until_1() {
+        // beta_tuple -> (tp, SatisfactionDs)
+        let mut betas: HashMap<Record, Vec<(usize, NaiveSatisfactionDs)>> = HashMap::new();
+        // alpha_tuple -> SatisfactionDs
+        let mut alphas: HashMap<Record, NaiveSatisfactionDs> = HashMap::new();
+        // alpha_assignment -> list of beta_tuples (associated with a certain alpha)
+        let mut index: HashMap<Record, Vec<Record>> = HashMap::new();
+        // tp -> ts mapping
+        let mut time_table : HashMap<usize, usize> = HashMap::new();
+
+        let time_interval = TimeInterval::new(TS::FINITE(3), TS::FINITE(8));
+
+        let mut res_1_10 = Vec::new();
+        let mut res_1_20 = Vec::new();
+
+        let rec_a_1 = vec![Arg::Int(1)];
+
+        let res = process_alpha(2, 2, &mut time_table, rec_a_1.clone(), &mut alphas, &mut betas, &mut index, time_interval, &mut 0,false);
+        for r in res.clone() {res_1_10.push(r)}
+        let ds = alphas.entry(rec_a_1.clone()).or_default();
+        assert!(interval_vec_eq(vec![Literal(2)], ds.copy_satisfactions()));
+
+        let res = process_alpha(0, 0, &mut time_table, rec_a_1.clone(),
+                                &mut alphas, &mut betas, &mut index, time_interval, &mut 0,false);
+        for r in res.clone() {res_1_10.push(r)}
+        let ds = alphas.entry(rec_a_1.clone()).or_default();
+        assert!(interval_vec_eq(vec![Literal(0), Literal(2)], ds.copy_satisfactions()));
+
+        let res = process_alpha(4, 4, &mut time_table, rec_a_1.clone(),
+                                &mut alphas, &mut betas, &mut index, time_interval, &mut 0,false);
+        for r in res.clone() {res_1_10.push(r)}
+        let ds = alphas.entry(rec_a_1.clone()).or_default();
+        assert!(interval_vec_eq(vec![Literal(0), Literal(2), Literal(4)], ds.copy_satisfactions()));
+
+        let res = process_alpha(1, 1, &mut time_table, rec_a_1.clone(), &mut alphas, &mut betas, &mut index, time_interval, &mut 0,false);
+        for r in res.clone() {res_1_10.push(r)}
+        // no beta -> no output
+        assert!(res.is_empty());
+        let ds = alphas.entry(rec_a_1.clone()).or_default();
+        assert!(interval_vec_eq(vec![Interval(0,2), Literal(4)], ds.copy_satisfactions()));
+
+        let res = process_alpha(3, 3, &mut time_table, rec_a_1.clone(), &mut alphas, &mut betas, &mut index, time_interval, &mut 0, false);
+        for r in res.clone() {res_1_10.push(r)}
+        // no beta -> no output
+        assert!(res.is_empty());
+        let ds = alphas.entry(rec_a_1.clone()).or_default();
+        assert!(interval_vec_eq(vec![Interval(0, 4)], ds.copy_satisfactions()));
+
+        let res = process_beta(3, 3, &mut time_table, vec![Arg::Int(1), Arg::Int(20)], vec![0],
+                               &mut alphas, &mut betas, &mut index, time_interval, &mut 0,false);
+        for r in res.clone() {res_1_20.push(r)}
+
+
+        let res = process_beta(5, 5, &mut time_table, vec![Arg::Int(1), Arg::Int(10)], vec![0],
+                               &mut alphas, &mut betas, &mut index, time_interval, &mut 0,false);
+        for r in res.clone() {res_1_10.push(r)}
+
+
+        let expected_1_10 = vec![
+            (0, 0, vec![Arg::Int(1), Arg::Int(10)]),
+            (1, 1, vec![Arg::Int(1), Arg::Int(10)]),
+            (2, 2, vec![Arg::Int(1), Arg::Int(10)]),
+        ];
+        assert_eq!(expected_1_10, res_1_10);
+
+        let expected_1_20 = vec![
+            (0, 0, vec![Arg::Int(1), Arg::Int(20)]),
+        ];
+        assert_eq!(expected_1_20, res_1_20);
+    }
+
+    #[test]
+    fn process_alpha_test_until_2() {
+        // beta_tuple -> (tp, SatisfactionDs)
+        let mut betas: HashMap<Record, Vec<(usize, NaiveSatisfactionDs)>> = HashMap::new();
+        // alpha_tuple -> SatisfactionDs
+        let mut alphas: HashMap<Record, NaiveSatisfactionDs> = HashMap::new();
+        // alpha_assignment -> list of beta_tuples (associated with a certain alpha)
+        let mut index: HashMap<Record, Vec<Record>> = HashMap::new();
+        // tp -> ts mapping
+        let mut time_table : HashMap<usize, usize> = HashMap::new();
+
+        let time_interval = TimeInterval::new(TS::FINITE(3), TS::FINITE(8));
+
+        let mut res_1_10 = Vec::new();
+
+        let rec_a_1 = vec![Arg::Int(1)];
+
+        let res = process_beta(3, 3, &mut time_table, vec![Arg::Int(1), Arg::Int(20)], vec![0],
+                               &mut alphas, &mut betas, &mut index, time_interval, &mut 0,false);
+        for r in res.clone() {res_1_10.push(r)}
+
+        let res = process_alpha(1, 1, &mut time_table, rec_a_1.clone(), &mut alphas, &mut betas, &mut index, time_interval, &mut 0,false);
+        for r in res.clone() {res_1_10.push(r)}
+        // no beta -> no output
+        assert!(res.is_empty());
+        let ds = alphas.entry(rec_a_1.clone()).or_default();
+        print_vec(ds.copy_satisfactions());
+        assert!(interval_vec_eq(vec![Literal(1)], ds.copy_satisfactions()));
+
+        let res = process_alpha(3, 3, &mut time_table, rec_a_1.clone(), &mut alphas, &mut betas, &mut index, time_interval, &mut 0, false);
+        for r in res.clone() {res_1_10.push(r)}
+        // no beta -> no output
+        assert!(res.is_empty());
+        let ds = alphas.entry(rec_a_1.clone()).or_default();
+        assert!(interval_vec_eq(vec![Literal(1), Literal(3)], ds.copy_satisfactions()));
+
+        let res = process_alpha(4, 4, &mut time_table, rec_a_1.clone(),
+                                &mut alphas, &mut betas, &mut index, time_interval, &mut 0,false);
+        for r in res.clone() {res_1_10.push(r)}
+        let ds = alphas.entry(rec_a_1.clone()).or_default();
+        assert!(interval_vec_eq(vec![Literal(1), Interval(3, 4)], ds.copy_satisfactions()));
+
+        let res = process_alpha(0, 0, &mut time_table, rec_a_1.clone(),
+                                &mut alphas, &mut betas, &mut index, time_interval, &mut 0,false);
+        for r in res.clone() {res_1_10.push(r)}
+        let ds = alphas.entry(rec_a_1.clone()).or_default();
+        assert!(interval_vec_eq(vec![Interval(0, 1), Interval(3, 4)], ds.copy_satisfactions()));
+
+        let res = process_beta(5, 5, &mut time_table, vec![Arg::Int(1), Arg::Int(10)], vec![0],
+                               &mut alphas, &mut betas, &mut index, time_interval, &mut 0,false);
+        for r in res.clone() {res_1_10.push(r)}
+
+        let res = process_alpha(2, 2, &mut time_table, rec_a_1.clone(), &mut alphas, &mut betas, &mut index, time_interval, &mut 0,false);
+        for r in res.clone() {res_1_10.push(r)}
+        let ds = alphas.entry(rec_a_1.clone()).or_default();
+        assert!(interval_vec_eq(vec![Interval(0, 4)], ds.copy_satisfactions()));
+
+        let expected_1_10 = vec![
+            (0, 0, vec![Arg::Int(1), Arg::Int(20)]),
+            (0, 0, vec![Arg::Int(1), Arg::Int(10)]),
+            (1, 1, vec![Arg::Int(1), Arg::Int(10)]),
+            (2, 2, vec![Arg::Int(1), Arg::Int(10)]),
+        ];
+        assert_eq!(expected_1_10, res_1_10);
+    }
+
+    #[test]
+    fn process_alpha_test_until_3() {
+        // beta_tuple -> (tp, SatisfactionDs)
+        let mut betas: HashMap<Record, Vec<(usize, NaiveSatisfactionDs)>> = HashMap::new();
+        // alpha_tuple -> SatisfactionDs
+        let mut alphas: HashMap<Record, NaiveSatisfactionDs> = HashMap::new();
+        // alpha_assignment -> list of beta_tuples (associated with a certain alpha)
+        let mut index: HashMap<Record, Vec<Record>> = HashMap::new();
+        // tp -> ts mapping
+        let mut time_table : HashMap<usize, usize> = HashMap::new();
+
+        let time_interval = TimeInterval::new(TS::FINITE(3), TS::FINITE(8));
+
+        let mut res_1_10 = Vec::new();
+
+        let rec_a_1 = vec![Arg::Int(1)];
+
+        let res = process_alpha(0, 0, &mut time_table, rec_a_1.clone(), &mut alphas, &mut betas, &mut index, time_interval, &mut 0,false);
+        for r in res.clone() {res_1_10.push(r)}
+        let ds = alphas.entry(rec_a_1.clone()).or_default();
+        assert!(interval_vec_eq(vec![Literal(0)], ds.copy_satisfactions()));
+
+        let res = process_alpha(4, 4, &mut time_table, rec_a_1.clone(), &mut alphas, &mut betas, &mut index, time_interval, &mut 0,false);
+        for r in res.clone() {res_1_10.push(r)}
+        let ds = alphas.entry(rec_a_1.clone()).or_default();
+        assert!(interval_vec_eq(vec![Literal(0), Literal(4)], ds.copy_satisfactions()));
+
+        let res = process_beta(3, 3, &mut time_table, vec![Arg::Int(1), Arg::Int(20)], vec![0], &mut alphas, &mut betas, &mut index, time_interval, &mut 0,false);
+        for r in res.clone() {res_1_10.push(r)}
+
+        let res = process_alpha(1, 1, &mut time_table, rec_a_1.clone(), &mut alphas, &mut betas, &mut index, time_interval, &mut 0,false);
+        for r in res.clone() {res_1_10.push(r)}
+        let ds = alphas.entry(rec_a_1.clone()).or_default();
+        print_vec(ds.copy_satisfactions());
+        assert!(interval_vec_eq(vec![Interval(0, 1), Literal(4)], ds.copy_satisfactions()));
+
+        let res = process_beta(5, 5, &mut time_table, vec![Arg::Int(1), Arg::Int(10)], vec![0], &mut alphas, &mut betas, &mut index, time_interval, &mut 0,false);
+        for r in res.clone() {res_1_10.push(r)}
+
+        let res = process_alpha(2, 2, &mut time_table, rec_a_1.clone(), &mut alphas, &mut betas, &mut index, time_interval, &mut 0,false);
+        for r in res.clone() {res_1_10.push(r)}
+        let ds = alphas.entry(rec_a_1.clone()).or_default();
+        assert!(interval_vec_eq(vec![Interval(0, 2), Literal(4)], ds.copy_satisfactions()));
+
+        let res = process_alpha(3, 3, &mut time_table, rec_a_1.clone(), &mut alphas, &mut betas, &mut index, time_interval, &mut 0, false);
+        for r in res.clone() {res_1_10.push(r)}
+        // no beta -> no output
+        let ds = alphas.entry(rec_a_1.clone()).or_default();
+        assert!(interval_vec_eq(vec![Interval(0, 4)], ds.copy_satisfactions()));
+
+        let expected_1_10 = vec![
+            (0, 0, vec![Arg::Int(1), Arg::Int(20)]),
+            (0, 0, vec![Arg::Int(1), Arg::Int(10)]),
+            (1, 1, vec![Arg::Int(1), Arg::Int(10)]),
+            (2, 2, vec![Arg::Int(1), Arg::Int(10)]),
+        ];
+        assert_eq!(expected_1_10, res_1_10);
+    }
 
     #[test]
     fn test_until_1() {
@@ -864,14 +1142,6 @@ mod test {
 
         alpha: P(x:int)
         beta:  Q(x:int, y:int)
-
-        P(a) SINCE[0, *] Q(a,b)
-        @0 (time point 0): (1,10) (3,10) (4,10)
-        @1 (time point 1): (1,10) (3,10)
-        @2 (time point 2): (1,10) (2,100) (3,10)
-        @3 (time point 3): (1,10) (2,100) (5,5)
-        @4 (time point 4): (1,10) (2,100) (6,6)
-        @5 (time point 5): (1,10) (7,7)
 
         P(a) UNTIL[3, 10] Q(a,b)
 
@@ -900,28 +1170,189 @@ mod test {
             vec![(5, vec![1, 10])],
         ];
 
-        /*let expected = vec![
+        let expected = vec![
             (0, vec![(0, vec![1, 10])]),
             (1, vec![(1, vec![1, 10])]),
             (2, vec![(2, vec![1, 10])]),
-        ];*/
-
-        let expected = vec![
-            (5, vec![(5, vec![1, 10])]),
         ];
+
 
         let times = vec![(0), (1), (2), (3), (4), (5)];
 
         let lhs_attrs : Vec<String> = vec!["x".into()];
         let rhs_attrs : Vec<String> = vec!["x".into(), "y".into()];
 
-        let time_interval = TimeInterval::new(TS::new(0), TS::new(0));
+        //let time_interval = TimeInterval::new(TS::new(0), TS::new(0));
+        let time_interval = TimeInterval::new(TS::new(3), TS::new(10));
 
-        test_temporal_reordered(1, data_lhs.clone(), data_rhs.clone(), lhs_attrs.clone(),
-                   rhs_attrs.clone(), times.clone(), expected.clone(), new_order_reverse, time_interval.clone());
+        for i in 0..NUMBER_OF_ROUNDS{
+            test_temporal_reordered(1, data_lhs.clone(), data_rhs.clone(), lhs_attrs.clone(),
+                                    rhs_attrs.clone(), times.clone(), expected.clone(), new_order_shuffle, time_interval.clone());
 
-        test_temporal_reordered(1, data_lhs.clone(), data_rhs.clone(), lhs_attrs.clone(),
-                                rhs_attrs.clone(), times.clone(), expected.clone(), new_order_shuffle, time_interval.clone());
+            test_temporal_reordered(1, data_lhs.clone(), data_rhs.clone(), lhs_attrs.clone(),
+                                    rhs_attrs.clone(), times.clone(), expected.clone(), new_order_reverse, time_interval.clone());
+        }
+    }
+
+    #[test]
+    fn test_until_2() {
+        /*
+        Data set: {
+        @0
+        P(1)
+
+        @1
+        P(1)
+
+        @2
+        P(1)
+
+        @3
+        P(1)
+        Q(1,20)
+
+        @4
+        P(1)
+
+        @5
+        Q(1,10)
+        }
+
+        alpha: P(x:int)
+        beta:  Q(x:int, y:int)
+
+        P(a) UNTIL[3, 10] Q(a,b)
+
+        @0 (time point 0): (1,10) (1,20)
+        @1 (time point 1): (1,10)
+        @2 (time point 2): (1,10)
+         */
+
+        //alphas
+        let data_lhs = vec![
+            vec![(0, vec![1])],
+            vec![(1, vec![1])],
+            vec![(2, vec![1])],
+            vec![(3, vec![1])],
+            vec![(4, vec![1])],
+            vec![],
+        ];
+
+        // betas
+        let data_rhs = vec![
+            vec![],
+            vec![],
+            vec![],
+            vec![(3, vec![1, 20])],
+            vec![],
+            vec![(5, vec![1, 10])],
+        ];
+
+        let expected = vec![
+            (0, vec![(0, vec![1, 10]), (0, vec![1, 20])]),
+            (1, vec![(1, vec![1, 10])]),
+            (2, vec![(2, vec![1, 10])]),
+        ];
+
+
+        let times = vec![(0), (1), (2), (3), (4), (5)];
+
+        let lhs_attrs : Vec<String> = vec!["x".into()];
+        let rhs_attrs : Vec<String> = vec!["x".into(), "y".into()];
+
+        //let time_interval = TimeInterval::new(TS::new(0), TS::new(0));
+        let time_interval = TimeInterval::new(TS::new(3), TS::new(8));
+
+        for i in 0..NUMBER_OF_ROUNDS {
+            test_temporal_reordered(1, data_lhs.clone(), data_rhs.clone(), lhs_attrs.clone(),
+                                    rhs_attrs.clone(), times.clone(), expected.clone(), new_order_shuffle, time_interval.clone());
+
+            test_temporal_reordered(1, data_lhs.clone(), data_rhs.clone(), lhs_attrs.clone(),
+                                    rhs_attrs.clone(), times.clone(), expected.clone(), new_order_reverse, time_interval.clone());
+        }
+    }
+
+    #[test]
+    fn test_until_3() {
+        /*
+        Data set: {
+        @0
+        P(1)
+
+        @1
+        P(1)
+
+        @2
+        P(1)
+
+        @3
+        P(1)
+        Q(1,20)
+
+        @4
+        P(1)
+
+        @5
+        Q(1,10)
+        }
+
+        alpha: P(x:int)
+        beta:  Q(x:int, y:int)
+
+        P(a) UNTIL[0, 4] Q(a,b)
+
+        @0 (time point 0): (1,20)
+        @1 (time point 1): (1,10) (1,20)
+        @2 (time point 2): (1,10) (1,20)
+        @3 (time point 3): (1,10) (1,20)
+        @4 (time point 4): (1,10)
+        @5 (time point 5): (1,10)
+         */
+
+        let expected = vec![
+            (0, vec![(0, vec![1, 20])]),
+            (1, vec![(1, vec![1, 10]), (1, vec![1, 20])]),
+            (2, vec![(2, vec![1, 10]), (2, vec![1, 20])]),
+            (3, vec![(3, vec![1, 10]), (3, vec![1, 20])]),
+            (4, vec![(4, vec![1, 10])]),
+            (5, vec![(5, vec![1, 10])]),
+        ];
+
+        //alphas
+        let data_lhs = vec![
+            vec![(0, vec![1])],
+            vec![(1, vec![1])],
+            vec![(2, vec![1])],
+            vec![(3, vec![1])],
+            vec![(4, vec![1])],
+            vec![],
+        ];
+
+        // betas
+        let data_rhs = vec![
+            vec![],
+            vec![],
+            vec![],
+            vec![(3, vec![1, 20])],
+            vec![],
+            vec![(5, vec![1, 10])],
+        ];
+
+
+        let times = vec![(0), (1), (2), (3), (4), (5)];
+
+        let lhs_attrs : Vec<String> = vec!["x".into()];
+        let rhs_attrs : Vec<String> = vec!["x".into(), "y".into()];
+
+        //let time_interval = TimeInterval::new(TS::new(0), TS::new(0));
+        let time_interval = TimeInterval::new(TS::new(0), TS::new(4));
+
+        for i in 0..NUMBER_OF_ROUNDS {
+            test_temporal_reordered(1, data_lhs.clone(), data_rhs.clone(), lhs_attrs.clone(),
+                                    rhs_attrs.clone(), times.clone(), expected.clone(), new_order_shuffle, time_interval.clone());
+            test_temporal_reordered(1, data_lhs.clone(), data_rhs.clone(), lhs_attrs.clone(),
+                                    rhs_attrs.clone(), times.clone(), expected.clone(), new_order_reverse, time_interval.clone());
+        }
     }
 
 
