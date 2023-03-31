@@ -506,10 +506,10 @@ impl<G: Scope<Timestamp=Product<RootTimestamp, usize>>> Operators<G> for Stream<
                         }
                     });
 
-                    exit += 1;
+                    /*exit += 1;
                     if exit > 10000 {
                         panic!("time limit");
-                    }
+                    }*/
                 }});
         (rhs_attrs.clone(), output_stream)
     }
