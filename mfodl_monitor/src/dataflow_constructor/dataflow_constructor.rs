@@ -170,18 +170,18 @@ impl<'a, A: Allocate> DataflowConstructor<'a, A> {
 
                 lhs.join(visitor, &rhs, &attrs1, &attrs2)
             },
-            /*Expr::Since(e1, e2, interval) => {
+            Expr::Since(e1, e2, interval) => {
                 let (attrs1, lhs) = self.create_stream_from_evaluation_plan(visitor, *e1);
                 let (attrs2, rhs) = self.create_stream_from_evaluation_plan(visitor, *e2);
 
-                lhs.since(visitor, &rhs, &attrs1, &attrs2)
+                lhs.since(visitor, &rhs, &attrs1, &attrs2, interval)
             },
             Expr::Until(e1, e2, interval) => {
                 let (attrs1, lhs) = self.create_stream_from_evaluation_plan(visitor, *e1);
                 let (attrs2, rhs) = self.create_stream_from_evaluation_plan(visitor, *e2);
 
-                lhs.until(visitor, &rhs, &attrs1, &attrs2)
-            },*/
+                lhs.until(visitor, &rhs, &attrs1, &attrs2, interval)
+            },
             UnionJoin(e1, e2) => {
                 let (attrs1, lhs) = self.create_stream_from_evaluation_plan(visitor, *e1);
                 let (attrs2, rhs) = self.create_stream_from_evaluation_plan(visitor, *e2);
