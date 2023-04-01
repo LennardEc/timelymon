@@ -3,7 +3,7 @@ use std::io::BufRead;
 use std::io::BufReader;
 
 use constants::NUM_WORKERS;
-use dataflow_constructor::dataflow_constructor::create_dataflow;
+use dataflow_constructor::dataflow_constructor::{create_dataflow, Record};
 use dependency_graph_generator::dependency_graph_generator::build_dependency_graph;
 use parser::parser::parse_formula;
 
@@ -28,8 +28,7 @@ pub fn monitor_start(policy: String, filepath: String) {
 
             let mut prev_tp = -1;
             output.inspect_time(move |time, tuple| {
-                let val = tuple.1.clone();
-                print_result(val, time.inner, &mut prev_tp);
+                print_result(tuple.1.clone(), time.inner.clone(), &mut prev_tp)
             });
 
             (input, output.probe())
@@ -60,17 +59,24 @@ pub fn monitor_start(policy: String, filepath: String) {
     .unwrap();
 }
 
-fn print_result(tuple: Vec<Arg>, tp: usize, prev_tp: &mut i32) {
-    if tp as i32 > *prev_tp {
-        println!("Tp {}: ", tp);
-        *prev_tp = tp as i32;
-    }
+fn print_result(input: Record, tp: usize, prev_tp: &mut i32) {
+    match input {
+        Record::Data(true, tuple) => {
+            if tp as i32 > *prev_tp {
+                println!("Tp {}: ", tp);
+                *prev_tp = tp as i32;
+            }
 
-    print!("    ");
-    for t in tuple {
-        print!("  {}  ", t.to_string());
+            print!("    ");
+            for t in tuple {
+                print!("  {}  ", t.to_string());
+            }
+            println!();
+        },
+        Record::MetaData(_) => {}
+        _ => {}
     }
-    println!();
+    
 }
 
 fn extract_data(line: Result<String, ::std::io::Error>) -> (usize, usize, String) {

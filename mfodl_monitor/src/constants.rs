@@ -54,7 +54,7 @@ pub const CONJ_NEG_ERROR: &str =
 pub const TYPES_PRINT_ERROR: &str = 
           "Error while trying to print string for formula";
 
-          pub fn get_diff<T: Eq+Hash+Clone>(fst: Vec<T>, snd: Vec<T>) -> usize {
+pub fn get_diff<T: Eq+Hash+Clone>(fst: Vec<T>, snd: Vec<T>) -> usize {
     let expected: HashSet<T> = HashSet::from_iter(fst.iter().cloned());
     let actual: HashSet<T> = HashSet::from_iter(snd.iter().cloned());
     expected.symmetric_difference(&actual).count()

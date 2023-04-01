@@ -115,7 +115,7 @@ impl<G: Scope<Timestamp=Product<RootTimestamp, usize>>> Operators<G> for Stream<
 
         let output_stream = self.binary_notify(&rhs_stream, lhs_pact, rhs_pact,
                                                "Join", None, move |lhs_input, rhs_input, output, notificator| {
-
+                //self.scope().peers();
                 lhs_input.for_each(|time, data| {
                     let time_point = time.inner.clone();
                     data.drain(..).for_each(|(ts, tuple)| {
@@ -352,7 +352,6 @@ impl<G: Scope<Timestamp=Product<RootTimestamp, usize>>> Operators<G> for Stream<
                        }
                        tmp_beta_hashmap.insert(k.clone(), new_vec);
                    }
-
                    betas = tmp_beta_hashmap;
 
                    // remove empty entries
@@ -393,10 +392,8 @@ impl<G: Scope<Timestamp=Product<RootTimestamp, usize>>> Operators<G> for Stream<
         let mut capas : HashMap<usize, Capability<Product<RootTimestamp, usize>>> = HashMap::new();
         // Result: safe time together with data, in each iteration iterate of each non empty entrance and send data
         let mut results : HashMap<usize, Vec<(usize, Record)>> = HashMap::new();
-
+        // counter
         let mut counter = 0;
-
-        let mut exit = 0;
 
         let output_stream = self.binary_frontier(
             &rhs_stream,
