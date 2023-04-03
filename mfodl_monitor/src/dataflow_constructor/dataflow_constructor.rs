@@ -30,10 +30,10 @@ use evaluation_plan_generator::evaluation_plan_generator::Expr::*;
 
 use dataflow_constructor::operators::{Operators};
 
-#[derive(Abomonation, Clone, Debug)]
+#[derive(Abomonation, Clone, Debug, Serialize, Deserialize)]
 pub enum FlowValues {
     Data(bool, Vec<Arg>),
-    // meta data is bool, bool; first indicates if it is a timestamp or end of stream, and the second bool indicates if it was replicated already by a different worker
+    // meta data is bool, bool; first indicates if it is a timestamp (true) or end of stream (false)
     MetaData(bool),
 }
 

@@ -44,6 +44,20 @@ macro_rules! key_exchange1 {
     }};
 }
 
+macro_rules! key_exchange2 {
+    ($indices:expr) => {{
+        let is = $indices.clone();
+        Exchange::new(move |(_, event): &(usize, Record)| {
+
+            let k1 = match event {
+                Record::Data(_, rec) => split_keys(event.clone(), &is).0,
+                _ => 0
+            };
+            calculate_hash(&k1)
+        })
+    }};
+}
+
 
 pub const NUM_WORKERS: usize = 4;
 

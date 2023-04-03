@@ -1,6 +1,6 @@
 use std::cmp::min;
 use std::collections::{HashMap, HashSet};
-use std::fmt;
+use std::{fmt, vec};
 use std::fmt::{Debug, Formatter};
 use std::fs::File;
 use std::io::Write;
@@ -8,7 +8,7 @@ use std::iter::FromIterator;
 use abomonation::Abomonation;
 //use rustyline::CompletionType::List;
 use timely::dataflow::{Stream, Scope};
-use timely::dataflow::operators::{CapabilityRef, Operator};
+use timely::dataflow::operators::{CapabilityRef, Exchange as op, Operator};
 use timely::dataflow::channels::pact::ParallelizationContract;
 use timely::dataflow::channels::pushers::Tee;
 use timely::dataflow::operators::generic::OutputHandle;
@@ -89,20 +89,21 @@ pub trait Operators<G: Scope<Timestamp=Product<RootTimestamp, usize>>> {
                   var: String,
                   val: Arg) -> (Vec<String>, Stream<G, (usize, Record)>);
 
-    fn re_order(&self,
-                visitor: &mut usize,
-                attrs: Vec<String>,
-                max_epoch: usize,
-                reorder_fn: fn(Vec<usize>) -> Vec<usize> ) -> (Vec<String>, Stream<G, (usize, Record)>);
+    fn distribute(&self,
+                 visitor: &mut usize,
+                 side: bool,
+                 lhs_attrs: &Vec<String>,
+                 rhs_attrs: &Vec<String>) -> (Vec<String>, Stream<G, (usize, Record)>);
+
+    fn exhaust(&self, visitor: &mut usize) -> (Vec<String>, Stream<G, (usize, Record)>);
 }
 
 impl<G: Scope<Timestamp=Product<RootTimestamp, usize>>> Operators<G> for Stream<G, (usize, Record)> {
     fn join(&self, visitor: &mut usize, rhs_stream: &Stream<G, (usize, Record)>, lhs_attrs: &Vec<String>, rhs_attrs: &Vec<String>) -> (Vec<String>, Stream<G, (usize, Record)>) {
-
         *visitor = visitor.clone()+1;
+
         // keys to join on
-        let (new_attrs, lhs_key_indices, rhs_key_indices)
-            = find_common_bound_variables(lhs_attrs.clone(), rhs_attrs.clone());
+        let (new_attrs, lhs_key_indices, rhs_key_indices) = find_common_bound_variables(lhs_attrs.clone(), rhs_attrs.clone());
 
         // data structures
         let mut lhs_stash = HashMap::new();
@@ -110,33 +111,55 @@ impl<G: Scope<Timestamp=Product<RootTimestamp, usize>>> Operators<G> for Stream<
         let mut tp_to_ts  = HashMap::new();
 
         // Key distribution for internal partition
-        let lhs_pact = key_exchange1!(lhs_key_indices);
-        let rhs_pact = key_exchange1!(rhs_key_indices);
+        let lhs_pact = key_exchange2!(lhs_key_indices);
+        let rhs_pact = key_exchange2!(rhs_key_indices);
 
         let output_stream = self.binary_notify(&rhs_stream, lhs_pact, rhs_pact,
                                                "Join", None, move |lhs_input, rhs_input, output, notificator| {
-                //self.scope().peers();
                 lhs_input.for_each(|time, data| {
                     let time_point = time.inner.clone();
-                    data.drain(..).for_each(|(ts, tuple)| {
-                        let (key, non_key) = split_keys(tuple, &lhs_key_indices);
-                        save_keyed_tuple(&key, &non_key, *time, &mut lhs_stash);
-                        tp_to_ts.entry(time_point).or_insert_with(|| ts);
-                        let joined_tuples = join_with_other(key, non_key, *time, &rhs_stash);
-                        joined_tuples.into_iter().for_each(|t| output.session(&time).give((ts, t)));
+                    data.drain(..).for_each(|(ts, rec)| {
+                        match rec {
+                            Record::Data(_, tuple) => {
+                                let (key, non_key) = split_keys(tuple, &lhs_key_indices);
+                                save_keyed_tuple(&key, &non_key, *time, &mut lhs_stash);
+                                tp_to_ts.entry(time_point).or_insert_with(|| ts);
+                                let joined_tuples = join_with_other(key, non_key, *time, &rhs_stash);
+                                joined_tuples.into_iter().for_each(|t| output.session(&time).give((ts, Record::Data(true,t))));
+                            },
+                            // ts without data just forward
+                            Record::MetaData(true) => {
+                                output.session(&time).give((ts, rec))
+                            },
+                            // forward end of stream message
+                            Record::MetaData(false) => {
+                                output.session(&time).give((ts, rec))
+                            },
+                        }
                     });
-
                     notificator.notify_at(time.delayed(&time.time()));
                 });
 
                 rhs_input.for_each(|time, data| {
                     let time_point = time.inner.clone();
-                    data.drain(..).for_each(|(ts, tuple)| {
-                        let (key, non_key) = split_keys(tuple, &rhs_key_indices);
-                        save_keyed_tuple(&key, &non_key, *time, &mut rhs_stash);
-                        tp_to_ts.entry(time_point).or_insert_with(|| ts);
-                        let joined_tuples = join_with_other(key, non_key, *time, &lhs_stash);
-                        joined_tuples.into_iter().for_each(|t| output.session(&time).give((ts, t)));
+                    data.drain(..).for_each(|(ts, rec)| {
+                        match rec {
+                            Record::Data(_, tuple) => {
+                                let (key, non_key) = split_keys(tuple, &lhs_key_indices);
+                                save_keyed_tuple(&key, &non_key, *time, &mut lhs_stash);
+                                tp_to_ts.entry(time_point).or_insert_with(|| ts);
+                                let joined_tuples = join_with_other(key, non_key, *time, &rhs_stash);
+                                joined_tuples.into_iter().for_each(|t| output.session(&time).give((ts, Record::Data(true,t))));
+                            },
+                            // ts without data just forward
+                            Record::MetaData(true) => {
+                                output.session(&time).give((ts, rec))
+                            },
+                            // forward end of stream message
+                            Record::MetaData(false) => {
+                                output.session(&time).give((ts, rec))
+                            },
+                        }
                     });
 
                     notificator.notify_at(time.delayed(&time.time()));
@@ -144,7 +167,6 @@ impl<G: Scope<Timestamp=Product<RootTimestamp, usize>>> Operators<G> for Stream<
 
                 while let Some(cap) = notificator.next() {
                     let timepoint = tp(*cap.0);
-
                     lhs_stash.remove(&timepoint);
                     rhs_stash.remove(&timepoint);
                 }
@@ -209,7 +231,6 @@ impl<G: Scope<Timestamp=Product<RootTimestamp, usize>>> Operators<G> for Stream<
         let output_stream = self.binary_notify(&rhs_stream, lhs_pact, rhs_pact,
                                                "Anti Join", None, move |lhs_input, rhs_input,
                                                                         output, notificator| {
-
                 lhs_input.for_each(|time, data| {
                     let time_point = time.inner.clone();
                     data.drain(..).for_each(|(ts, tuple)| {
@@ -536,32 +557,48 @@ impl<G: Scope<Timestamp=Product<RootTimestamp, usize>>> Operators<G> for Stream<
         (attrs, output)
     }
 
-    // artifact
-    fn re_order(&self, visitor: &mut usize, attrs: Vec<String>, max_epoch: usize, reorder_fn: fn(Vec<usize>) -> Vec<usize>) -> (Vec<String>, Stream<G, (usize, Record)>) {
+    // has to be used before temporal operators to ensure that each worker receives all necessary metadata
+    fn distribute(&self, visitor: &mut usize, side: bool, lhs_attrs: &Vec<String>, rhs_attrs: &Vec<String>) -> (Vec<String>, Stream<G, (usize, Record)>) {
         *visitor = visitor.clone()+1;
 
-        let output = self.unary_frontier(Pipeline, "Re-order", |_cap, info | {
-            let mut queues = Vec::new();
+        let peers = self.scope().peers() as u64;
+        let (_, lhs_key_indices, rhs_key_indices) = find_common_bound_variables(lhs_attrs.clone(),
+                                                                                rhs_attrs.clone());
 
-            move |input, output| {
-                while let Some((time, data)) = input.next() {
-                    let outer = time.outer.clone();
-                    for (ts, d) in data.drain(..) {
-                        let test = Product::new(outer.clone(), ts.clone());
-                        queues.push((time.delayed(&test), (ts, d)));
-                    }
-                }
+        let key_indices = if side {lhs_key_indices.clone()} else {rhs_key_indices.clone()};
 
-                if let Some((mut tp, mut data)) = queues.pop() {
-                    output.session(&tp).give(data);
-                }
-            }});
+        let output = self.flat_map( move |data| {
+            let dont_broad_cast = match rec.1 {
+                Record::Data(_, rec) => (true, rec),
+                Record::MetaData(_, _) => (false, vec![])
+            };
+            if dont_broad_cast.0 {
+                // identify worker to send data by hash function used in operator
+                let k1 = split_keys(dont_broad_cast.1.clone(), &key_indices).0;
+                vec![(calculate_hash(&k1), data.clone())]
+            }else {
+                // send meta data and timestamps without data to all workers
+                (0 .. peers).map(move |i| (i, data.clone()))
+            }
+        }).exchange(|ix| ix.0).map(|i| i.1);
+        let attrs = if side {lhs_attrs} else { rhs_attrs };
+        (attrs.clone(), output)
+    }
 
-        (attrs, output)
+    // remove all negative information and metadata before outputting
+    fn exhaust(&self, visitor: &mut usize) -> (Vec<String>, Stream<G, (usize, Record)>) {
+        *visitor = visitor.clone()+1;
+
+        (vec![], timely::filter(self, move |(ts, tuple)| {
+            match tuple {
+                Record::Data(true, _) => true,
+                _ => false
+            }
+        }))
     }
 }
 
-pub(crate) fn compute_beta_satisfaction(beta_record: Record, mut time_table: HashMap<usize, usize>, time_interval: TimeInterval, current_tp: usize) -> Vec<(usize, usize, Record)> {
+pub(crate) fn compute_beta_satisfaction(beta_record: Vec<Arg>, mut time_table: HashMap<usize, usize>, time_interval: TimeInterval, current_tp: usize) -> Vec<(usize, usize, Vec<Arg>)> {
     let start_is_zero = match time_interval.get_start() {
         None => false,
         Some(x) => (x == 0)
@@ -574,18 +611,9 @@ pub(crate) fn compute_beta_satisfaction(beta_record: Record, mut time_table: Has
     }
 }
 
-pub(crate) fn compute_alpha_satisfactions(beta_record: Record, mut beta_ds: &mut NaiveSatisfactionDs, mut time_table: HashMap<usize, usize>, time_interval: TimeInterval, current_tp: usize) -> Vec<(usize, usize, Record)> {
+pub(crate) fn compute_alpha_satisfactions(beta_record: Vec<Arg>, mut beta_ds: &mut NaiveSatisfactionDs, mut time_table: HashMap<usize, usize>, time_interval: TimeInterval, current_tp: usize) -> Vec<(usize, usize, Vec<Arg>)> {
     // empty or vector with two elements
     let vals = beta_ds.output();
-
-    /*print_rec(beta_record.clone());
-    print_vec(beta_ds.copy_satisfactions());
-    println!("lower bound {}, returned sats {}", beta_ds.bound.clone(), beta_ds.returned_satisfactions.clone());
-    println!("");
-    for v in vals.clone() {
-        println!("{}", v)
-    }*/
-
     // pattern match if empty no new satisfactions
     if vals.is_empty() {
         return vec![];
@@ -597,7 +625,6 @@ pub(crate) fn compute_alpha_satisfactions(beta_record: Record, mut beta_ds: &mut
     // get higher bound fot ts given interval
     // check if lower bound of beta is equal or bigger than lower bound interval
     // check if highest ts is equal or bigger than upper bound interval
-
     let lowest_satisfied_tp = beta_ds.get_bound();
     return if vals[0] == vals[1] {
         if beta_ds.since_or_until {
@@ -709,8 +736,8 @@ pub(crate) fn mem_since(lowest_satisfied_tp: usize, highest_satisfied_tp: usize,
 }
 
 pub(crate) fn process_beta(tp : usize, ts : usize, tp_to_ts: &mut HashMap<usize, usize>,
-                           tuple: Record, rhs_index_location : Vec<usize>, alphas : &mut HashMap<Record, NaiveSatisfactionDs>,
-                           betas: &mut HashMap<Record, Vec<(usize, NaiveSatisfactionDs)>>, index: &mut HashMap<Record, Vec<Record>>, interval : TimeInterval, counter: &mut usize, mode : bool) -> Vec<(usize, usize, Record)> {
+                           tuple: Vec<Arg>, rhs_index_location : Vec<usize>, alphas : &mut HashMap<Vec<Arg>, NaiveSatisfactionDs>,
+                           betas: &mut HashMap<Vec<Arg>, Vec<(usize, NaiveSatisfactionDs)>>, index: &mut HashMap<Vec<Arg>, Vec<Vec<Arg>>>, interval : TimeInterval, counter: &mut usize, mode : bool) -> Vec<(usize, usize, Vec<Arg>)> {
     tp_to_ts.entry(tp).or_insert_with(|| ts);
     // check if beta exists if yes ignore (necessary?)
     let key_assignments = split_keys_values(tuple.clone(), rhs_index_location.clone());
@@ -753,9 +780,9 @@ pub(crate) fn process_beta(tp : usize, ts : usize, tp_to_ts: &mut HashMap<usize,
 
 
 pub(crate) fn process_alpha(tp : usize, ts : usize, tp_to_ts: &mut HashMap<usize, usize>,
-                            tuple: Record, alphas : &mut HashMap<Record, NaiveSatisfactionDs>,
-                            betas: &mut HashMap<Record, Vec<(usize, NaiveSatisfactionDs)>>, index: &mut HashMap<Record, Vec<Record>>,
-                            interval : TimeInterval, counter: &mut usize, mode : bool) -> Vec<(usize, usize, Record)> {
+                            tuple: Vec<Arg>, alphas : &mut HashMap<Vec<Arg>, NaiveSatisfactionDs>,
+                            betas: &mut HashMap<Vec<Arg>, Vec<(usize, NaiveSatisfactionDs)>>, index: &mut HashMap<Vec<Arg>, Vec<Vec<Arg>>>,
+                            interval : TimeInterval, counter: &mut usize, mode : bool) -> Vec<(usize, usize, Vec<Arg>)> {
     // insert alpha tuple in data structure either by create a new entry or updating an existing one
     // also update all betas subscribed to the index entry or create an entry
     tp_to_ts.entry(tp).or_insert_with(|| ts);
@@ -831,17 +858,17 @@ pub(crate) fn compute_ts_diff(current_tp: usize, tp_to_ts: &HashMap<usize, usize
     panic!("Computing timestamp difference with not enough information.")
 }
 
-pub(crate) fn clear_stash_for_tp(tp: usize, stash: &mut HashMap<usize, HashMap<TS, Vec<Record>>>) -> HashMap<TS, Vec<Record>> {
+pub(crate) fn clear_stash_for_tp(tp: usize, stash: &mut HashMap<usize, HashMap<TS, Vec<Vec<Arg>>>>) -> HashMap<TS, Vec<Vec<Arg>>> {
     stash.remove(&tp).unwrap_or(HashMap::new())
 }
 
-pub(crate) fn insert_data_in_stash(data: &mut Content<Record>, tp: usize, ts_diff: TS, stash: &mut HashMap<usize, HashMap<TS, Vec<Record>>>) {
+pub(crate) fn insert_data_in_stash(data: &mut Content<Vec<Arg>>, tp: usize, ts_diff: TS, stash: &mut HashMap<usize, HashMap<TS, Vec<Vec<Arg>>>>) {
     stash.entry(tp).or_insert_with(HashMap::new)
         .entry(ts_diff).or_insert_with(Vec::new)
         .append(&mut Vec::from_iter(data.iter().cloned()));
 }
 
-pub(crate) fn get_data_for_ts_diff(ts_diff: TS, mut tp_stash: HashMap<TS, Vec<Record>>) -> Vec<Record>{
+pub(crate) fn get_data_for_ts_diff(ts_diff: TS, mut tp_stash: HashMap<TS, Vec<Vec<Arg>>>) -> Vec<Vec<Arg>>{
     tp_stash.remove(&ts_diff)
         .unwrap_or(tp_stash.remove(&TS::infinity())
             .unwrap_or(Vec::new()))
@@ -862,7 +889,7 @@ pub(crate) fn get_wanted_indices(all: &Vec<String>, unwanted: &Vec<String>) -> (
     (indices, attrs)
 }
 
-pub(crate) fn get_wanted_values(tuple: Record, indices: &Vec<usize>) -> Record {
+pub(crate) fn get_wanted_values(tuple: Vec<Arg>, indices: &Vec<usize>) -> Vec<Arg> {
     let mut wanted_values = Vec::new();
 
     indices.iter().for_each(|&i| {
@@ -881,7 +908,7 @@ pub(crate) fn join_matching_tuples<D: Eq+Clone>(keys: &Vec<D>, non_keys1: &Vec<D
     res
 }
 
-pub fn split_keys_values(vec: Record, key_indices: Vec<usize>) -> Vec<Arg> {
+pub fn split_keys_values(vec: Vec<Arg>, key_indices: Vec<usize>) -> Vec<Arg> {
     let mut keys = vec![];
 
     key_indices.iter().for_each(|i| {
@@ -966,18 +993,18 @@ fn transfer_non_key_attrs_to(attrs: &mut Vec<String>, vec: Vec<String>, key_indi
     attrs.append(&mut non_keys);
 }
 
-pub(crate) fn save_keyed_tuple(key: &Record, non_key: &Record, time: Product<RootTimestamp, usize>, stash: &mut HashMap<usize, HashMap<Record, Vec<Record>>>) {
+pub(crate) fn save_keyed_tuple(key: &Vec<Arg>, non_key: &Vec<Arg>, time: Product<RootTimestamp, usize>, stash: &mut HashMap<usize, HashMap<Vec<Arg>, Vec<Vec<Arg>>>>) {
     stash.entry(tp(time)).or_insert_with(HashMap::new)
         .entry(key.clone()).or_insert_with(Vec::new)
         .push(non_key.clone());
 }
 
-pub(crate) fn save_tuple(tuple: Record, time: Product<RootTimestamp, usize>, stash: &mut HashMap<usize, HashSet<Record>>) {
+pub(crate) fn save_tuple(tuple: Vec<Arg>, time: Product<RootTimestamp, usize>, stash: &mut HashMap<usize, HashSet<Vec<Arg>>>) {
     stash.entry(tp(time)).or_insert_with(HashSet::new)
         .insert(tuple);
 }
 
-fn join_with_other(key: Record, non_key: Record, time: Product<RootTimestamp, usize>, stash: &HashMap<usize, HashMap<Record, Vec<Record>>>) -> Vec<Record> {
+fn join_with_other(key: Vec<Arg>, non_key: Vec<Arg>, time: Product<RootTimestamp, usize>, stash: &HashMap<usize, HashMap<Vec<Arg>, Vec<Vec<Arg>>>>) -> Vec<Vec<Arg>> {
     let mut joined_tuples = Vec::new();
     if let Some(ohs_timed_data) = stash.get(&tp(time)) {
         if let Some(ohs_non_keys) = ohs_timed_data.get(&key) {
@@ -996,7 +1023,7 @@ pub(crate) fn tp(time: Product<RootTimestamp, usize>) -> usize {
     time.inner.clone()
 }
 
-pub(crate) fn reorder_attributes(tuple: Record, indices: &Vec<usize>) -> Record {
+pub(crate) fn reorder_attributes(tuple: Vec<Arg>, indices: &Vec<usize>) -> Vec<Arg> {
     split_keys(tuple, indices).0
 }
 
@@ -1010,7 +1037,7 @@ pub(crate) fn get_var_indices(attrs: &Vec<String>, var: String) -> Vec<usize> {
     indices
 }
 
-pub(crate) fn var_equals_val(tuple: &Record, val: &Arg, indices: &Vec<usize>) -> bool {
+pub(crate) fn var_equals_val(tuple: &Vec<Arg>, val: &Arg, indices: &Vec<usize>) -> bool {
     let mut all_equal = true;
     indices.iter().for_each(|i| {
         if let Some(value) = tuple.get(*i) {
@@ -1031,7 +1058,7 @@ pub(crate) fn print_vec(vec1 : Vec<Intervals>) {
     println!("]")
 }
 
-pub(crate) fn print_rec(rec: Record) {
+pub(crate) fn print_rec(rec: Vec<Arg>) {
     print!("Rec [ ");
     for r in rec.clone() {
         print!("{} ", r);
