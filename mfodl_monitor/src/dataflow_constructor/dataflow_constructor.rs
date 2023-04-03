@@ -30,7 +30,7 @@ use evaluation_plan_generator::evaluation_plan_generator::Expr::*;
 
 use dataflow_constructor::operators::{Operators};
 
-#[derive(Abomonation, Clone, Debug, Serialize, Deserialize)]
+#[derive(Abomonation, Clone, Debug)]
 pub enum FlowValues {
     Data(bool, Vec<Arg>),
     // meta data is bool, bool; first indicates if it is a timestamp (true) or end of stream (false)

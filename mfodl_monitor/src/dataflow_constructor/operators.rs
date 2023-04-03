@@ -28,6 +28,7 @@ use timely::progress::frontier::MutableAntichain;
 
 use timeunits::{TimeInterval, TS};
 use constants::calculate_hash;
+use dataflow_constructor::dataflow_constructor::FlowValues::{Data, MetaData};
 use parser::formula_syntax_tree::{Arg, build_false};
 use dataflow_constructor::dataflow_constructor::Record;
 use dataflow_constructor::SatisfactionDs::{SatisfactionDs, NaiveSatisfactionDs, Intervals};
@@ -182,8 +183,8 @@ impl<G: Scope<Timestamp=Product<RootTimestamp, usize>>> Operators<G> for Stream<
 
         let mut acc_data = HashMap::new();
 
-        let lhs_pact = key_exchange1!(lhs_key_indices);
-        let rhs_pact = key_exchange1!(rhs_key_indices);
+        let lhs_pact = key_exchange2!(lhs_key_indices);
+        let rhs_pact = key_exchange2!(rhs_key_indices);
 
         let output_stream = self.binary_notify(&rhs_stream, lhs_pact, rhs_pact,
                                                "Union", None, move |lhs_input, rhs_input, output, notificator| {
@@ -192,14 +193,26 @@ impl<G: Scope<Timestamp=Product<RootTimestamp, usize>>> Operators<G> for Stream<
                     .into_iter().for_each(|(input, key_indices)| {
 
                     input.for_each(|time, data| {
-                        data.drain(..).for_each(|(ts, tuple)| {
-                            let ordered_tuple = reorder_attributes(tuple, key_indices);
-                            let entry = acc_data.entry(tp(*time)).or_insert_with(HashSet::new);
+                        data.drain(..).for_each(|(ts, rec)| {
+                            match rec {
+                                Record::Data(_, tuple) => {
+                                    let ordered_tuple = reorder_attributes(tuple, key_indices);
+                                    let entry = acc_data.entry(tp(*time)).or_insert_with(HashSet::new);
 
-                            // Output data only if it is new.
-                            if !entry.contains(&ordered_tuple) {
-                                output.session(&time).give((ts, ordered_tuple.clone()));
-                                entry.insert(ordered_tuple);
+                                    // Output data only if it is new.
+                                    if !entry.contains(&ordered_tuple) {
+                                        output.session(&time).give((ts, Record::Data(true, ordered_tuple.clone())));
+                                        entry.insert(ordered_tuple);
+                                    }
+                                },
+                                // ts without data just forward
+                                Record::MetaData(true) => {
+                                    output.session(&time).give((ts, rec))
+                                },
+                                // forward end of stream message
+                                Record::MetaData(false) => {
+                                    output.session(&time).give((ts, rec))
+                                },
                             }
                         });
 
@@ -221,8 +234,8 @@ impl<G: Scope<Timestamp=Product<RootTimestamp, usize>>> Operators<G> for Stream<
         let (new_var_order, lhs_key_indices, rhs_key_indices)
             = find_common_bound_variables(lhs_attrs.clone(), rhs_attrs.clone());
 
-        let lhs_pact = key_exchange1!(lhs_key_indices);
-        let rhs_pact = key_exchange1!(rhs_key_indices);
+        let lhs_pact = key_exchange2!(lhs_key_indices);
+        let rhs_pact = key_exchange2!(rhs_key_indices);
 
         let mut lhs_stash = HashMap::new();
         let mut rhs_stash = HashMap::new();
@@ -233,10 +246,22 @@ impl<G: Scope<Timestamp=Product<RootTimestamp, usize>>> Operators<G> for Stream<
                                                                         output, notificator| {
                 lhs_input.for_each(|time, data| {
                     let time_point = time.inner.clone();
-                    data.drain(..).for_each(|(ts, tuple)| {
-                        let ordered_tuple = reorder_attributes(tuple, &lhs_key_indices);
-                        tp_to_ts.entry(time_point).or_insert_with(|| ts);
-                        save_tuple(ordered_tuple, *time, &mut lhs_stash);
+                    data.drain(..).for_each(|(ts, rec)| {
+                        match rec {
+                            Record::Data(_, tuple) => {
+                                let ordered_tuple = reorder_attributes(tuple, &lhs_key_indices);
+                                tp_to_ts.entry(time_point).or_insert_with(|| ts);
+                                save_tuple(ordered_tuple, *time, &mut lhs_stash);
+                            },
+                            // ts without data just forward
+                            Record::MetaData(true) => {
+                                output.session(&time).give((ts, rec))
+                            },
+                            // forward end of stream message
+                            Record::MetaData(false) => {
+                                output.session(&time).give((ts, rec))
+                            },
+                        }
                     });
 
                     notificator.notify_at(time.delayed(&time.time()));
@@ -244,12 +269,23 @@ impl<G: Scope<Timestamp=Product<RootTimestamp, usize>>> Operators<G> for Stream<
 
                 rhs_input.for_each(|time, data| {
                     let time_point = time.inner.clone();
-                    data.drain(..).for_each(|(ts, tuple)| {
-                        let ordered_tuple = reorder_attributes(tuple, &rhs_key_indices);
-                        tp_to_ts.entry(time_point).or_insert_with(|| ts);
-                        save_tuple(ordered_tuple, *time, &mut rhs_stash);
+                    data.drain(..).for_each(|(ts, rec)| {
+                        match rec {
+                            Record::Data(_, tuple) => {
+                                let ordered_tuple = reorder_attributes(tuple, &rhs_key_indices);
+                                tp_to_ts.entry(time_point).or_insert_with(|| ts);
+                                save_tuple(ordered_tuple, *time, &mut rhs_stash);
+                            },
+                            // ts without data just forward
+                            Record::MetaData(true) => {
+                                output.session(&time).give((ts, rec))
+                            },
+                            // forward end of stream message
+                            Record::MetaData(false) => {
+                                output.session(&time).give((ts, rec))
+                            },
+                        }
                     });
-
                     notificator.notify_at(time.delayed(&time.time()));
                 });
 
@@ -260,8 +296,7 @@ impl<G: Scope<Timestamp=Product<RootTimestamp, usize>>> Operators<G> for Stream<
                     let rhs = rhs_stash.remove(&timepoint).unwrap_or(HashSet::new());
 
                     let ts = tp_to_ts.entry(timepoint).or_default();
-
-                    lhs.difference(&rhs).for_each(|t| output.session(&cap.0).give((*ts, t.clone())));
+                    lhs.difference(&rhs).for_each(|t| output.session(&cap.0).give((ts.clone(), Record::Data(true, t.clone()))));
                 }
             });
 
@@ -272,7 +307,17 @@ impl<G: Scope<Timestamp=Product<RootTimestamp, usize>>> Operators<G> for Stream<
         *visitor = visitor.clone()+1;
         let (indices, new_attrs) = get_wanted_indices(&attrs, &unwanted_vars);
 
-        let stream = self.map(move |(ts, tuple)| (ts, get_wanted_values(tuple, &indices)));
+        let stream = self.map(move |(ts, rec)| {
+            match rec {
+                Record::Data(t, tuple) => {
+                    (ts, Record::Data(t, get_wanted_values(tuple, &indices)))
+                },
+                // forward metadata unchanged
+                Record::MetaData(_) => {
+                    (ts, rec)
+                },
+            }
+        });
 
         (new_attrs, stream)
     }
@@ -288,16 +333,16 @@ impl<G: Scope<Timestamp=Product<RootTimestamp, usize>>> Operators<G> for Stream<
         let (_, rhs_index_location) = get_common_variables(lhs_attrs.clone(), rhs_attrs.clone());
 
         // key exchanges
-        let lhs_pact = key_exchange1!(lhs_key_indices);
-        let rhs_pact = key_exchange1!(rhs_key_indices);
+        let lhs_pact = key_exchange2!(lhs_key_indices);
+        let rhs_pact = key_exchange2!(rhs_key_indices);
 
         // data structures
         // beta_tuple -> (tp, SatisfactionDs)
-        let mut betas: HashMap<Record, Vec<(usize, NaiveSatisfactionDs)>> = HashMap::new();
+        let mut betas: HashMap<Vec<Arg>, Vec<(usize, NaiveSatisfactionDs)>> = HashMap::new();
         // alpha_tuple -> SatisfactionDs
-        let mut alphas: HashMap<Record, NaiveSatisfactionDs> = HashMap::new();
+        let mut alphas: HashMap<Vec<Arg>, NaiveSatisfactionDs> = HashMap::new();
         // alpha_assignment -> list of beta_tuples (associated with a certain alpha)
-        let mut index: HashMap<Record, Vec<Record>> = HashMap::new();
+        let mut index: HashMap<Vec<Arg>, Vec<Vec<Arg>>> = HashMap::new();
         // tp -> ts mapping
         let mut time_table : HashMap<usize, usize> = HashMap::new();
         // saving all capabilities and the time point
@@ -320,13 +365,30 @@ impl<G: Scope<Timestamp=Product<RootTimestamp, usize>>> Operators<G> for Stream<
                    alpha_notificator.notify_at(time.delayed(tp_prod));
                    notificator.notify_at(time.delayed(tp_prod));
 
-                   capas.entry(tp.clone()).or_insert_with(|| time.retain());
-                   data.drain(..).for_each(|(ts, tuple)| {
-                       for (tp_tmp, ts_tmp, sat) in process_alpha(tp, ts, &mut time_table, tuple.clone(), &mut alphas, &mut betas, &mut index, interval, &mut counter, true) {
-                           // add result into results
-                           results.entry(tp_tmp).or_insert(Vec::new()).push((ts_tmp.clone(), sat.clone()));
+                   data.drain(..).for_each(|(ts, rec)| {
+                       match rec {
+                           Record::Data(_, tuple) => {
+                               for (tp_tmp, ts_tmp, sat) in process_alpha(tp, ts, &mut time_table, tuple.clone(), &mut alphas, &mut betas, &mut index, interval, &mut counter, true) {
+                                   // add result into results
+                                   results.entry(tp_tmp).or_insert(Vec::new()).push((ts_tmp.clone(), Record::Data(true, sat.clone())));
+                               }
+                           },
+                           // empty ts
+                           Record::MetaData(true) => {
+                               time_table.entry(tp.clone()).or_insert_with(|| ts.clone());
+                               if self.scope().index() == 0 {
+                                   output.session(&time).give((ts.clone(), MetaData(true)))
+                               }
+                           },
+                           // forward end of stream
+                           Record::MetaData(false) => {
+                               if self.scope().index() == 0 {
+                                   output.session(&time).give((ts.clone(), MetaData(false)))
+                               }
+                           },
                        }
                    });
+                   capas.entry(tp.clone()).or_insert_with(|| time.retain());
                }
 
                while let Some((time, data)) = rhs_input.next() {
@@ -335,12 +397,29 @@ impl<G: Scope<Timestamp=Product<RootTimestamp, usize>>> Operators<G> for Stream<
                    alpha_notificator.notify_at(time.delayed(tp_prod));
                    notificator.notify_at(time.delayed(tp_prod));
 
-                   capas.entry(tp.clone()).or_insert_with(|| time.retain());
-                   data.drain(..).for_each(|(ts, tuple)| {
-                       for (tp_tmp, ts_tmp, sat) in process_beta(tp, ts, &mut time_table, tuple.clone(), rhs_index_location.clone(), &mut alphas, &mut betas, &mut index, interval, &mut counter,true) {
-                           results.entry(tp_tmp).or_insert(Vec::new()).push((ts_tmp.clone(), sat.clone()));
+                   data.drain(..).for_each(|(ts, rec)| {
+                       match rec {
+                           Record::Data(_, tuple) => {
+                               for (tp_tmp, ts_tmp, sat) in process_beta(tp, ts, &mut time_table, tuple.clone(), rhs_index_location.clone(), &mut alphas, &mut betas, &mut index, interval, &mut counter,true) {
+                                   results.entry(tp_tmp).or_insert(Vec::new()).push((ts_tmp.clone(), Record::Data(true, sat.clone())));
+                               }
+                           },
+                           // empty ts
+                           Record::MetaData(true) => {
+                               time_table.entry(tp.clone()).or_insert_with(|| ts.clone());
+                               if self.scope().index() == 0 {
+                                   output.session(&time).give((ts.clone(), MetaData(true)))
+                               }
+                           },
+                           // forward end of stream
+                           Record::MetaData(false) => {
+                               if self.scope().index() == 0 {
+                                   output.session(&time).give((ts.clone(), MetaData(false)))
+                               }
+                           },
                        }
                    });
+                   capas.entry(tp.clone()).or_insert_with(|| time.retain());
                }
 
                // send result at respective time point
@@ -396,16 +475,16 @@ impl<G: Scope<Timestamp=Product<RootTimestamp, usize>>> Operators<G> for Stream<
         let (_, rhs_index_location) = get_common_variables(lhs_attrs.clone(), rhs_attrs.clone());
 
         // key exchanges
-        let lhs_pact = key_exchange1!(lhs_key_indices);
-        let rhs_pact = key_exchange1!(rhs_key_indices);
+        let lhs_pact = key_exchange2!(lhs_key_indices);
+        let rhs_pact = key_exchange2!(rhs_key_indices);
 
         // data structures
         // beta_tuple -> (tp, SatisfactionDs)
-        let mut betas: HashMap<Record, Vec<(usize, NaiveSatisfactionDs)>> = HashMap::new();
+        let mut betas: HashMap<Vec<Arg>, Vec<(usize, NaiveSatisfactionDs)>> = HashMap::new();
         // alpha_tuple -> SatisfactionDs
-        let mut alphas: HashMap<Record, NaiveSatisfactionDs> = HashMap::new();
+        let mut alphas: HashMap<Vec<Arg>, NaiveSatisfactionDs> = HashMap::new();
         // alpha_assignment -> list of beta_tuples (associated with a certain alpha)
-        let mut index: HashMap<Record, Vec<Record>> = HashMap::new();
+        let mut index: HashMap<Vec<Arg>, Vec<Vec<Arg>>> = HashMap::new();
         // tp -> ts mapping
         let mut time_table : HashMap<usize, usize> = HashMap::new();
         // saving all capabilities and the time point
@@ -415,6 +494,9 @@ impl<G: Scope<Timestamp=Product<RootTimestamp, usize>>> Operators<G> for Stream<
         let mut results : HashMap<usize, Vec<(usize, Record)>> = HashMap::new();
         // counter
         let mut counter = 0;
+
+        let mut end_of_stream_lhs = false;
+        let mut end_of_stream_rhs = false;
 
         let output_stream = self.binary_frontier(
             &rhs_stream,
@@ -434,14 +516,32 @@ impl<G: Scope<Timestamp=Product<RootTimestamp, usize>>> Operators<G> for Stream<
                         alpha_notificator.notify_at(time.delayed(tp_prod));
                         notificator.notify_at(time.delayed(tp_prod));
 
-                        capas.entry(tp.clone()).or_insert_with(|| time.retain());
-                        data.drain(..).for_each(|(ts, tuple)| {
-                            for (tp_tmp, ts_tmp, sat) in process_alpha(tp, ts, &mut time_table, tuple.clone(), &mut alphas, &mut betas, &mut index, interval, &mut counter,false) {
-                                // add result into results
-                                // println!("lhs result at {}", tp.clone());
-                                results.entry(tp_tmp).or_insert(Vec::new()).push((ts_tmp.clone(), sat.clone()));
+                        data.drain(..).for_each(|(ts, rec)| {
+                            match rec {
+                                Record::Data(_, tuple) => {
+                                    for (tp_tmp, ts_tmp, sat) in process_alpha(tp, ts, &mut time_table, tuple.clone(), &mut alphas, &mut betas, &mut index, interval, &mut counter,false) {
+                                        // add result into results
+                                        // println!("lhs result at {}", tp.clone());
+                                        results.entry(tp_tmp).or_insert(Vec::new()).push((ts_tmp.clone(), Data(true, sat.clone())));
+                                    }
+                                },
+                                // empty ts
+                                Record::MetaData(true) => {
+                                    time_table.entry(tp.clone()).or_insert_with(|| ts.clone());
+                                    if self.scope().index() == 0 {
+                                        output.session(&time).give((ts.clone(), MetaData(true)))
+                                    }
+                                },
+                                // forward end of stream
+                                Record::MetaData(false) => {
+                                    end_of_stream_lhs = true;
+                                    if self.scope().index() == 0 {
+                                        output.session(&time).give((ts.clone(), MetaData(false)))
+                                    }
+                                },
                             }
                         });
+                        capas.entry(tp.clone()).or_insert_with(|| time.retain());
                     }
 
                     while let Some((time, data)) = rhs_input.next() {
@@ -450,14 +550,33 @@ impl<G: Scope<Timestamp=Product<RootTimestamp, usize>>> Operators<G> for Stream<
                         beta_notificator.notify_at(time.delayed(tp_prod));
                         notificator.notify_at(time.delayed(tp_prod));
 
-                        capas.entry(tp.clone()).or_insert_with(|| time.retain());
-                        data.drain(..).for_each(|(ts, tuple)| {
-                            for (tp_tmp, ts_tmp, sat) in process_beta(tp, ts, &mut time_table, tuple.clone(), rhs_index_location.clone(), &mut alphas, &mut betas, &mut index, interval, &mut counter, false) {
-                                //println!("rhs result at {}:  TMP_TP {}: {} {}", tp.clone(), tp_tmp.clone(), sat[0].clone(), sat[1].clone());
-                                results.entry(tp_tmp).or_insert(Vec::new()).push((ts_tmp.clone(), sat.clone()));
+                        data.drain(..).for_each(|(ts, rec)| {
+                            match rec {
+                                Record::Data(_, tuple) => {
+                                    for (tp_tmp, ts_tmp, sat) in process_beta(tp, ts, &mut time_table, tuple.clone(), rhs_index_location.clone(), &mut alphas, &mut betas, &mut index, interval, &mut counter, false) {
+                                        //println!("rhs result at {}:  TMP_TP {}: {} {}", tp.clone(), tp_tmp.clone(), sat[0].clone(), sat[1].clone());
+                                        results.entry(tp_tmp).or_insert(Vec::new()).push((ts_tmp.clone(), Record::Data(true, sat.clone())));
+                                    }
+                                },
+                                // empty ts
+                                Record::MetaData(true) => {
+                                    time_table.entry(tp.clone()).or_insert_with(|| ts.clone());
+                                    if self.scope().index() == 0 {
+                                        output.session(&time).give((ts.clone(), MetaData(true)))
+                                    }
+                                },
+                                // forward end of stream
+                                Record::MetaData(false) => {
+                                    end_of_stream_rhs = true;
+                                    if self.scope().index() == 0 {
+                                        output.session(&time).give((ts.clone(), MetaData(false)))
+                                    }
+                                },
                             }
                         });
+                        capas.entry(tp.clone()).or_insert_with(|| time.retain());
                     }
+
 
                     for (tp_tmp, data) in results.iter_mut() {
                         if let Some(time) = capas.get(&tp_tmp) {
@@ -518,17 +637,10 @@ impl<G: Scope<Timestamp=Product<RootTimestamp, usize>>> Operators<G> for Stream<
                             capas.remove(&t);
                         }
 
-                        if tp == 5 {
-                            //println!("Length capas: {}", capas.len());
-                            //println!("Clear all at To remove at tp: {}", tp.clone());
+                        if end_of_stream_lhs && end_of_stream_rhs {
                             capas.clear();
                         }
                     });
-
-                    /*exit += 1;
-                    if exit > 10000 {
-                        panic!("time limit");
-                    }*/
                 }});
         (rhs_attrs.clone(), output_stream)
     }
@@ -538,8 +650,11 @@ impl<G: Scope<Timestamp=Product<RootTimestamp, usize>>> Operators<G> for Stream<
 
         let indices = get_var_indices(&attrs, var);
 
-        let output = timely::filter(self, move |(ts, tuple)| {
-            var_equals_val(tuple, &val, &indices)
+        let output = timely::filter(self, move |(ts, rec)| {
+            match rec {
+                Record::Data(_, tuple) => var_equals_val(tuple, &val, &indices),
+                Record::MetaData(_) => true
+            }
         });
 
         (attrs, output)
@@ -550,8 +665,11 @@ impl<G: Scope<Timestamp=Product<RootTimestamp, usize>>> Operators<G> for Stream<
 
         let indices = get_var_indices(&attrs, var);
 
-        let output = timely::filter(self, move |(ts, tuple)| {
-            !var_equals_val(tuple, &val, &indices)
+        let output = timely::filter(self, move |(ts, rec)| {
+            match rec {
+                Record::Data(_, tuple) => !var_equals_val(tuple, &val, &indices),
+                Record::MetaData(_) => true
+            }
         });
 
         (attrs, output)
@@ -568,18 +686,24 @@ impl<G: Scope<Timestamp=Product<RootTimestamp, usize>>> Operators<G> for Stream<
         let key_indices = if side {lhs_key_indices.clone()} else {rhs_key_indices.clone()};
 
         let output = self.flat_map( move |data| {
-            let dont_broad_cast = match rec.1 {
+            let dont_broad_cast = match data.1 {
                 Record::Data(_, rec) => (true, rec),
-                Record::MetaData(_, _) => (false, vec![])
+                Record::MetaData(_) => (false, vec![])
             };
-            if dont_broad_cast.0 {
+             let res = if dont_broad_cast.0 {
                 // identify worker to send data by hash function used in operator
                 let k1 = split_keys(dont_broad_cast.1.clone(), &key_indices).0;
-                vec![(calculate_hash(&k1), data.clone())]
+                let hash = calculate_hash(&k1);
+                //(hash.clone() .. hash.clone()+1).map(move |i| (i, data.clone()));
+                vec![(hash as usize, data.clone())]
             }else {
                 // send meta data and timestamps without data to all workers
+                for i in 0 .. peers {
+
+                }
                 (0 .. peers).map(move |i| (i, data.clone()))
             }
+
         }).exchange(|ix| ix.0).map(|i| i.1);
         let attrs = if side {lhs_attrs} else { rhs_attrs };
         (attrs.clone(), output)

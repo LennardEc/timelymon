@@ -50,10 +50,12 @@ macro_rules! key_exchange2 {
         Exchange::new(move |(_, event): &(usize, Record)| {
 
             let k1 = match event {
-                Record::Data(_, rec) => split_keys(event.clone(), &is).0,
+                Record::Data(_, rec) => {
+                    calculate_hash(&split_keys(rec.clone(), &is).0)
+                },
                 _ => 0
             };
-            calculate_hash(&k1)
+            k1
         })
     }};
 }
