@@ -2311,7 +2311,8 @@ mod test {
 
                         data_lhs.get(new_index).unwrap().iter().for_each(|(t, data)| {
                             let event = data.iter().cloned().map(|arg| { Arg::Int(arg) }).collect();
-                            lhs_input.session(tmp_cap.clone()).give((t.clone(), event));
+                            let send_event = Record::Data(true, event);
+                            lhs_input.session(tmp_cap.clone()).give((t.clone(), send_event));
                         });
                     }
 
@@ -2324,7 +2325,8 @@ mod test {
 
                         data_rhs.get(new_index).unwrap().iter().for_each(|(t, data)| {
                             let event = data.iter().cloned().map(|arg| { Arg::Int(arg) }).collect();
-                            rhs_input.session(tmp_cap.clone()).give((t.clone(), event));
+                            let send_event = Record::Data(true, event);
+                            rhs_input.session(tmp_cap.clone()).give((t.clone(), send_event));
                         });
                     }
                 }
@@ -2348,7 +2350,7 @@ mod test {
                         tmp_vec.push(Arg::Int(*t))
                     }
 
-                    tmp_vec_in.push((*ts, tmp_vec));
+                    tmp_vec_in.push((*ts, Record::Data(true, tmp_vec)));
                 }
                 (timepoint, tmp_vec_in)
             }).collect();
@@ -2398,7 +2400,8 @@ mod test {
 
                         data_lhs.get(new_index).unwrap().iter().for_each(|(t, data)| {
                             let event = data.iter().cloned().map(|arg| { Arg::Int(arg) }).collect();
-                            lhs_input.session(tmp_cap.clone()).give((t.clone(), event));
+                            let send_event= Record::Data(true, event);
+                            lhs_input.session(tmp_cap.clone()).give((t.clone(), send_event));
                         });
                     }
 
@@ -2411,7 +2414,8 @@ mod test {
 
                         data_rhs.get(new_index).unwrap().iter().for_each(|(t, data)| {
                             let event = data.iter().cloned().map(|arg| { Arg::Int(arg) }).collect();
-                            rhs_input.session(tmp_cap.clone()).give((t.clone(), event));
+                            let send_event= Record::Data(true, event);
+                            rhs_input.session(tmp_cap.clone()).give((t.clone(), send_event));
                         });
                     }
                 }
@@ -2435,7 +2439,7 @@ mod test {
                         tmp_vec.push(Arg::Int(*t))
                     }
 
-                    tmp_vec_in.push((*ts, tmp_vec));
+                    tmp_vec_in.push((*ts, Record::Data(true, tmp_vec)));
                 }
                 (timepoint, tmp_vec_in)
             }).collect();
@@ -2474,9 +2478,9 @@ mod test {
                 if worker.index() == 0 {
                     data.get(round).unwrap().iter().for_each(|tuple| {
                         let (ts, tup) = tuple.clone();
-                        let event = tup.iter().cloned().map(|arg| {
+                        let event = Record::Data(true, tup.iter().cloned().map(|arg| {
                             Arg::Int(arg)
-                        }).collect();
+                        }).collect());
                         input.send((ts, event));
                     });
                 }
@@ -2501,7 +2505,7 @@ mod test {
                     for t in tup {
                         tmp_vec.push(Arg::Int(*t))
                     }
-                    tmp_vec_in.push((*ts, tmp_vec));
+                    tmp_vec_in.push((*ts, Record::Data(true, tmp_vec)));
                 }
                 (timepoint, tmp_vec_in)
             }).collect();
@@ -2594,7 +2598,7 @@ mod test {
                         let tmp_cap = cap_lhs.delayed(&prod);
 
                         data_lhs.get(new_index).unwrap().iter().for_each(|(t, data)| {
-                            let event = data.iter().cloned().map(|arg| { Arg::Int(arg) }).collect();
+                            let event = Record::Data(true, data.iter().cloned().map(|arg| { Arg::Int(arg) }).collect());
                             lhs_input.session(tmp_cap.clone()).give((t.clone(), event));
                         });
                     }
@@ -2607,7 +2611,7 @@ mod test {
                         let tmp_cap = cap_rhs.delayed(&prod);
 
                         data_rhs.get(new_index).unwrap().iter().for_each(|(t, data)| {
-                            let event = data.iter().cloned().map(|arg| { Arg::Int(arg) }).collect();
+                            let event = Record::Data(true, data.iter().cloned().map(|arg| { Arg::Int(arg) }).collect());
                             rhs_input.session(tmp_cap.clone()).give((t.clone(), event));
                         });
                     }
@@ -2632,7 +2636,7 @@ mod test {
                         tmp_vec.push(Arg::Int(*t))
                     }
 
-                    tmp_vec_in.push((*ts, tmp_vec));
+                    tmp_vec_in.push((*ts, Record::Data(true, tmp_vec)));
                 }
                 (timepoint, tmp_vec_in)
             }).collect();
@@ -2673,15 +2677,6 @@ mod test {
                         },
                         1 => {
                             lhs_stream.until(&mut 0, &rhs_stream, &lhs_attrs, &rhs_attrs, time_interval)
-                        },
-                        2 => {
-                            let reorder_fn = |vec: Vec<usize>| -> Vec<usize> {
-                                let mut new_vec = vec.clone();
-                                new_vec.reverse();
-                                new_vec
-                            };
-                            let lhs_length = if data_lhs.len() >= 2 {data_lhs.len() - 2} else {0};
-                            lhs_stream.re_order(&mut 0, lhs_attrs.clone(), 4,  reorder_fn)
                         }
                         _ => panic!()
                     };
@@ -2699,18 +2694,14 @@ mod test {
                 if worker.index() == 0 {
                     if round < data_lhs.len() {
                         data_lhs.get(round).unwrap().iter().for_each(|(t, data)| {
-                            let event = data.iter().cloned().map(|arg| {
-                                Arg::Int(arg)
-                            }).collect();
+                            let event = Record::Data(true, data.iter().cloned().map(|arg| { Arg::Int(arg) }).collect());
                             lhs_input.send((t.clone(), event));
                         });
                     }
 
                     if round < data_rhs.len() {
                         data_rhs.get(round).unwrap().iter().for_each(|(t, data)| {
-                            let event = data.iter().cloned().map(|arg| {
-                                Arg::Int(arg)
-                            }).collect();
+                            let event = Record::Data(true, data.iter().cloned().map(|arg| { Arg::Int(arg) }).collect());
                             rhs_input.send((t.clone(), event));
                         });
                     }
@@ -2749,7 +2740,7 @@ mod test {
                         tmp_vec.push(Arg::Int(*t))
                     }
 
-                    tmp_vec_in.push((*ts, tmp_vec));
+                    tmp_vec_in.push((*ts, Record::Data(true, tmp_vec)));
                 }
                 (timepoint, tmp_vec_in)
             }).collect();
@@ -2807,18 +2798,14 @@ mod test {
                 if worker.index() == 0 {
                     if round < data_lhs.len() {
                         data_lhs.get(round).unwrap().iter().for_each(|(t, data)| {
-                            let event = data.iter().cloned().map(|arg| {
-                                Arg::Int(arg)
-                            }).collect();
+                            let event = Record::Data(true, data.iter().cloned().map(|arg| { Arg::Int(arg) }).collect());
                             lhs_input.send((t.clone(), event));
                         });
                     }
 
                     if round < data_rhs.len() {
                         data_rhs.get(round).unwrap().iter().for_each(|(t, data)| {
-                            let event = data.iter().cloned().map(|arg| {
-                                Arg::Int(arg)
-                            }).collect();
+                            let event = Record::Data(true, data.iter().cloned().map(|arg| { Arg::Int(arg) }).collect());
                             rhs_input.send((t.clone(), event));
                         });
                     }
@@ -2857,7 +2844,7 @@ mod test {
                         tmp_vec.push(Arg::Int(*t))
                     }
 
-                    tmp_vec_in.push((*ts, tmp_vec));
+                    tmp_vec_in.push((*ts, Record::Data(true, tmp_vec)));
                 }
                 (timepoint, tmp_vec_in)
             }).collect();
@@ -2932,9 +2919,14 @@ mod test {
             println!("Tp {}: ", time.to_string());
             for (ts, tuple) in tuples {
                 print!("    Ts {}:", ts);
-                tuple.into_iter().for_each(|d| {
-                    print!(" {}", d.to_string());
-                });
+                match tuple {
+                    Record::Data(_, rec) => {
+                        rec.into_iter().for_each(|d| {
+                            print!(" {}", d.to_string());
+                        });
+                    },
+                    Record::MetaData(_) => {}
+                };
                 println!();
             }
         });

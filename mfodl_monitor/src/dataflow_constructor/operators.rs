@@ -495,9 +495,6 @@ impl<G: Scope<Timestamp=Product<RootTimestamp, usize>>> Operators<G> for Stream<
         // counter
         let mut counter = 0;
 
-        let mut end_of_stream_lhs = false;
-        let mut end_of_stream_rhs = false;
-
         let output_stream = self.binary_frontier(
             &rhs_stream,
             lhs_pact,
@@ -507,6 +504,9 @@ impl<G: Scope<Timestamp=Product<RootTimestamp, usize>>> Operators<G> for Stream<
                 let mut alpha_notificator = FrontierNotificator::new();
                 let mut beta_notificator = FrontierNotificator::new();
                 let mut notificator = FrontierNotificator::new();
+
+                let mut end_of_stream_lhs = false;
+                let mut end_of_stream_rhs = false;
 
                 move |lhs_input, rhs_input, output| {
                     // hold on to edge changes until it is time.
@@ -686,7 +686,7 @@ impl<G: Scope<Timestamp=Product<RootTimestamp, usize>>> Operators<G> for Stream<
         let key_indices = if side {lhs_key_indices.clone()} else {rhs_key_indices.clone()};
 
         let output = self.flat_map( move |data| {
-            let range = match data.1 {
+            let range = match data.1.clone() {
                 Record::Data(_, rec) => {
                     let k1 = split_keys(rec.clone(), &key_indices).0;
                     let hash = calculate_hash(&k1);
