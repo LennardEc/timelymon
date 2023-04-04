@@ -1,4 +1,4 @@
-
+// todo but distribute before since and until
 #[cfg(test)]
 mod test {
     use super::*;
@@ -1771,7 +1771,7 @@ mod test {
         let (common_2, order_2) = get_common_variables(alpha_2_keys.clone(), beta_2_keys.clone());
 
         // check that beta and alpha hash to the same entry
-        let mut index1: HashMap<Record, i32> = HashMap::new();
+        let mut index1: HashMap<Vec<Arg>, i32> = HashMap::new();
         // case 1 alpha then beta
         index1.insert(alpha1.clone(), 10);
         let key1 = split_keys_values(beta1, order_1);
@@ -1780,7 +1780,7 @@ mod test {
 
 
         // check that beta and alpha hash to the same entry
-        let mut index2: HashMap<Record, i32> = HashMap::new();
+        let mut index2: HashMap<Vec<Arg>, i32> = HashMap::new();
         // case 2 beta then alpha
         let key2 = split_keys_values(beta2, order_2);
         index2.insert(key2.clone(), 100);
@@ -2877,7 +2877,7 @@ mod test {
 
 
     // helper functions ----------------------------------------------------------------------------
-    fn print_output_result(res: Vec<(usize, usize, Record)>) {
+    fn print_output_result(res: Vec<(usize, usize, Vec<Arg>)>) {
         println!("Output: ");
         for (tp, ts, rs) in res.clone() {
             print!("TP: {}  ", tp);
@@ -2886,14 +2886,14 @@ mod test {
         println!();
     }
 
-    fn print_rec(rec : Record) {
+    fn print_rec(rec : Vec<Arg>) {
         for r in rec.clone()  {
             print!("{}  ", r);
         }
         println!("")
     }
 
-    fn record_eq(rec1 : Record, rec2 : Record) -> bool {
+    fn record_eq(rec1 : Vec<Arg>, rec2 : Vec<Arg>) -> bool {
         if rec1.len() != rec2.len() { return false }
         for i in 0..rec1.len() {
             if rec1[i] != rec2[i] { return false; }
@@ -2901,7 +2901,7 @@ mod test {
         return true
     }
 
-    fn ts_vec_eq( res: Vec<(usize, usize, Record)>, expected : Vec<(usize, usize, Record)>) -> bool {
+    fn ts_vec_eq( res: Vec<(usize, usize, Vec<Arg>)>, expected : Vec<(usize, usize, Vec<Arg>)>) -> bool {
         if res.len() != expected.len() { return false }
 
         for i in 0..res.len() {
