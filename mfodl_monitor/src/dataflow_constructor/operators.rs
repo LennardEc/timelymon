@@ -686,24 +686,17 @@ impl<G: Scope<Timestamp=Product<RootTimestamp, usize>>> Operators<G> for Stream<
         let key_indices = if side {lhs_key_indices.clone()} else {rhs_key_indices.clone()};
 
         let output = self.flat_map( move |data| {
-            let dont_broad_cast = match data.1 {
-                Record::Data(_, rec) => (true, rec),
-                Record::MetaData(_) => (false, vec![])
-            };
-             let res = if dont_broad_cast.0 {
-                // identify worker to send data by hash function used in operator
-                let k1 = split_keys(dont_broad_cast.1.clone(), &key_indices).0;
-                let hash = calculate_hash(&k1);
-                //(hash.clone() .. hash.clone()+1).map(move |i| (i, data.clone()));
-                vec![(hash as usize, data.clone())]
-            }else {
-                // send meta data and timestamps without data to all workers
-                for i in 0 .. peers {
-
+            let range = match data.1 {
+                Record::Data(_, rec) => {
+                    let k1 = split_keys(rec.clone(), &key_indices).0;
+                    let hash = calculate_hash(&k1);
+                    (hash.clone() .. hash.clone()+1)
+                },
+                Record::MetaData(_) => {
+                    (0 .. peers)
                 }
-                (0 .. peers).map(move |i| (i, data.clone()))
-            }
-
+            };
+            range.map(move |i| (i, data.clone()))
         }).exchange(|ix| ix.0).map(|i| i.1);
         let attrs = if side {lhs_attrs} else { rhs_attrs };
         (attrs.clone(), output)

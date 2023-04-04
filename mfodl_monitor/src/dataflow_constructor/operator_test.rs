@@ -628,11 +628,11 @@ mod test {
 
         // data structures
         // beta_tuple -> (tp, SatisfactionDs)
-        let mut betas: HashMap<Record, Vec<(usize, NaiveSatisfactionDs)>> = HashMap::new();
+        let mut betas: HashMap<Vec<Arg>, Vec<(usize, NaiveSatisfactionDs)>> = HashMap::new();
         // alpha_tuple -> SatisfactionDs
-        let mut alphas: HashMap<Record, NaiveSatisfactionDs> = HashMap::new();
+        let mut alphas: HashMap<Vec<Arg>, NaiveSatisfactionDs> = HashMap::new();
         // alpha_assignment -> list of beta_tuples (associated with a certain alpha)
-        let mut index: HashMap<Record, Vec<Record>> = HashMap::new();
+        let mut index: HashMap<Vec<Arg>, Vec<Vec<Arg>>> = HashMap::new();
         // tp -> ts mapping
         let mut time_table : HashMap<usize, usize> = HashMap::new();
 
@@ -750,11 +750,11 @@ mod test {
 
         // data structures
         // beta_tuple -> (tp, SatisfactionDs)
-        let mut betas: HashMap<Record, Vec<(usize, NaiveSatisfactionDs)>> = HashMap::new();
+        let mut betas: HashMap<Vec<Arg>, Vec<(usize, NaiveSatisfactionDs)>> = HashMap::new();
         // alpha_tuple -> SatisfactionDs
-        let mut alphas: HashMap<Record, NaiveSatisfactionDs> = HashMap::new();
+        let mut alphas: HashMap<Vec<Arg>, NaiveSatisfactionDs> = HashMap::new();
         // alpha_assignment -> list of beta_tuples (associated with a certain alpha)
-        let mut index: HashMap<Record, Vec<Record>> = HashMap::new();
+        let mut index: HashMap<Vec<Arg>, Vec<Vec<Arg>>> = HashMap::new();
         // tp -> ts mapping
         let mut time_table : HashMap<usize, usize> = HashMap::new();
 
@@ -844,11 +844,11 @@ mod test {
 
         // data structures
         // beta_tuple -> (tp, SatisfactionDs)
-        let mut betas: HashMap<Record, Vec<(usize, NaiveSatisfactionDs)>> = HashMap::new();
+        let mut betas: HashMap<Vec<Arg>, Vec<(usize, NaiveSatisfactionDs)>> = HashMap::new();
         // alpha_tuple -> SatisfactionDs
-        let mut alphas: HashMap<Record, NaiveSatisfactionDs> = HashMap::new();
+        let mut alphas: HashMap<Vec<Arg>, NaiveSatisfactionDs> = HashMap::new();
         // alpha_assignment -> list of beta_tuples (associated with a certain alpha)
-        let mut index: HashMap<Record, Vec<Record>> = HashMap::new();
+        let mut index: HashMap<Vec<Arg>, Vec<Vec<Arg>>> = HashMap::new();
         // tp -> ts mapping
         let mut time_table : HashMap<usize, usize> = HashMap::new();
 
@@ -923,11 +923,11 @@ mod test {
     #[test]
     fn process_alpha_test_until_1() {
         // beta_tuple -> (tp, SatisfactionDs)
-        let mut betas: HashMap<Record, Vec<(usize, NaiveSatisfactionDs)>> = HashMap::new();
+        let mut betas: HashMap<Vec<Arg>, Vec<(usize, NaiveSatisfactionDs)>> = HashMap::new();
         // alpha_tuple -> SatisfactionDs
-        let mut alphas: HashMap<Record, NaiveSatisfactionDs> = HashMap::new();
+        let mut alphas: HashMap<Vec<Arg>, NaiveSatisfactionDs> = HashMap::new();
         // alpha_assignment -> list of beta_tuples (associated with a certain alpha)
-        let mut index: HashMap<Record, Vec<Record>> = HashMap::new();
+        let mut index: HashMap<Vec<Arg>, Vec<Vec<Arg>>> = HashMap::new();
         // tp -> ts mapping
         let mut time_table : HashMap<usize, usize> = HashMap::new();
 
@@ -995,11 +995,11 @@ mod test {
     #[test]
     fn process_alpha_test_until_2() {
         // beta_tuple -> (tp, SatisfactionDs)
-        let mut betas: HashMap<Record, Vec<(usize, NaiveSatisfactionDs)>> = HashMap::new();
+        let mut betas: HashMap<Vec<Arg>, Vec<(usize, NaiveSatisfactionDs)>> = HashMap::new();
         // alpha_tuple -> SatisfactionDs
-        let mut alphas: HashMap<Record, NaiveSatisfactionDs> = HashMap::new();
+        let mut alphas: HashMap<Vec<Arg>, NaiveSatisfactionDs> = HashMap::new();
         // alpha_assignment -> list of beta_tuples (associated with a certain alpha)
-        let mut index: HashMap<Record, Vec<Record>> = HashMap::new();
+        let mut index: HashMap<Vec<Arg>, Vec<Vec<Arg>>> = HashMap::new();
         // tp -> ts mapping
         let mut time_table : HashMap<usize, usize> = HashMap::new();
 
@@ -1061,11 +1061,11 @@ mod test {
     #[test]
     fn process_alpha_test_until_3() {
         // beta_tuple -> (tp, SatisfactionDs)
-        let mut betas: HashMap<Record, Vec<(usize, NaiveSatisfactionDs)>> = HashMap::new();
+        let mut betas: HashMap<Vec<Arg>, Vec<(usize, NaiveSatisfactionDs)>> = HashMap::new();
         // alpha_tuple -> SatisfactionDs
-        let mut alphas: HashMap<Record, NaiveSatisfactionDs> = HashMap::new();
+        let mut alphas: HashMap<Vec<Arg>, NaiveSatisfactionDs> = HashMap::new();
         // alpha_assignment -> list of beta_tuples (associated with a certain alpha)
-        let mut index: HashMap<Record, Vec<Record>> = HashMap::new();
+        let mut index: HashMap<Vec<Arg>, Vec<Vec<Arg>>> = HashMap::new();
         // tp -> ts mapping
         let mut time_table : HashMap<usize, usize> = HashMap::new();
 

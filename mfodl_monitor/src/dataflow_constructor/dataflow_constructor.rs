@@ -30,7 +30,7 @@ use evaluation_plan_generator::evaluation_plan_generator::Expr::*;
 
 use dataflow_constructor::operators::{Operators};
 
-#[derive(Abomonation, Clone, Debug)]
+#[derive(Abomonation, Clone, Debug, PartialEq, Eq, PartialOrd, Ord)]
 pub enum FlowValues {
     Data(bool, Vec<Arg>),
     // meta data is bool, bool; first indicates if it is a timestamp (true) or end of stream (false)
@@ -454,9 +454,14 @@ mod tests {
             println!("Tp {}: ", time.to_string());
             for (ts, tuple) in tuples {
                 print!("    ");
-                tuple.into_iter().for_each(|d| {
-                    print!("TS {}:  {}  ", ts, d.to_string());
-                });
+                match tuple {
+                    Data(_, mut v) => {
+                        for v_ in v {
+                            print!("TS {}:  {}  ", ts, v_.to_string())
+                        }
+                    },
+                    Record::MetaData(_) => {}
+                };
                 println!();
             }
         });
