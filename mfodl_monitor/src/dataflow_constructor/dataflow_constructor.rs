@@ -46,7 +46,7 @@ struct DataflowConstructor<'a, A: Allocate> {
     stream_map: HashMap<Expr, (Vec<String>, MonitorStream<'a, A>)>,
 }
 
-pub fn create_dataflow<'a, A: Allocate>(graph: DependencyGraph, data_stream: DataStream<A>) -> (Vec<String>, MonitorStream<'a, A>) {
+pub fn create_dataflow<'a, A: Allocate>(graph: DependencyGraph, data_stream: DataStream<'a, A>) -> (Vec<String>, MonitorStream<'a, A>) {
     eprintln!("Initializing dataflow...");
 
     let mut dataflow_constructor = DataflowConstructor {
@@ -454,7 +454,7 @@ mod tests {
             println!("Tp {}: ", time.to_string());
             for (ts, tuple) in tuples {
                 print!("    ");
-                match tuple {
+                match tuple.clone() {
                     Data(_, mut v) => {
                         for v_ in v {
                             print!("TS {}:  {}  ", ts, v_.to_string())
@@ -472,8 +472,8 @@ mod tests {
 
         for (tp, tuples) in res.iter_mut() {
             tuples.sort();
-            for (ts, mut vec) in tuples {
-                match vec {
+            for (ts, vec) in tuples.iter() {
+                match vec.clone() {
                     Data(_, mut v) => v.sort(),
                     Record::MetaData(_) => {}
                 }

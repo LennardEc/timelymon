@@ -48,14 +48,12 @@ macro_rules! key_exchange2 {
     ($indices:expr) => {{
         let is = $indices.clone();
         Exchange::new(move |(_, event): &(usize, Record)| {
-
-            let k1 = match event {
+            match event {
                 Record::Data(_, rec) => {
                     calculate_hash(&split_keys(rec.clone(), &is).0)
                 },
                 _ => 0
-            };
-            k1
+            }
         })
     }};
 }

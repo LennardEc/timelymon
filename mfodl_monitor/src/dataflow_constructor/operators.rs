@@ -326,7 +326,6 @@ impl<G: Scope<Timestamp=Product<RootTimestamp, usize>>> Operators<G> for Stream<
         // update visitor
         *visitor = visitor.clone()+1;
 
-
         let (_, lhs_key_indices, rhs_key_indices) = find_common_bound_variables(lhs_attrs.clone(), rhs_attrs.clone());
 
         // get the common subset and the location of the key variables in the rhs
@@ -352,6 +351,8 @@ impl<G: Scope<Timestamp=Product<RootTimestamp, usize>>> Operators<G> for Stream<
 
         let mut counter = 0;
 
+        let worker_index = self.scope().index().clone();
+
         let output_stream = self.binary_frontier(&rhs_stream, lhs_pact, rhs_pact, "Since",
          move |cap,info | {
              let mut notificator = FrontierNotificator::new();
@@ -359,7 +360,7 @@ impl<G: Scope<Timestamp=Product<RootTimestamp, usize>>> Operators<G> for Stream<
              let mut beta_notificator = FrontierNotificator::new();
 
              move |lhs_input, rhs_input, output| {
-               while let Some((time, data)) = lhs_input.next() {
+               lhs_input.for_each(|time, data|  {
                    let tp = time.inner.clone();
                    let tp_prod = &Product::new(time.outer.clone(), tp.clone());
                    alpha_notificator.notify_at(time.delayed(tp_prod));
@@ -376,25 +377,25 @@ impl<G: Scope<Timestamp=Product<RootTimestamp, usize>>> Operators<G> for Stream<
                            // empty ts
                            Record::MetaData(true) => {
                                time_table.entry(tp.clone()).or_insert_with(|| ts.clone());
-                               if self.scope().index() == 0 {
+                               if worker_index == 0 {
                                    output.session(&time).give((ts.clone(), MetaData(true)))
                                }
                            },
                            // forward end of stream
                            Record::MetaData(false) => {
-                               if self.scope().index() == 0 {
+                               if worker_index == 0 {
                                    output.session(&time).give((ts.clone(), MetaData(false)))
                                }
                            },
                        }
                    });
                    capas.entry(tp.clone()).or_insert_with(|| time.retain());
-               }
+               });
 
-               while let Some((time, data)) = rhs_input.next() {
+               rhs_input.for_each(|time, data|  {
                    let tp = time.inner.clone();
                    let tp_prod = &Product::new(time.outer.clone(), tp.clone());
-                   alpha_notificator.notify_at(time.delayed(tp_prod));
+                   beta_notificator.notify_at(time.delayed(tp_prod));
                    notificator.notify_at(time.delayed(tp_prod));
 
                    data.drain(..).for_each(|(ts, rec)| {
@@ -407,20 +408,20 @@ impl<G: Scope<Timestamp=Product<RootTimestamp, usize>>> Operators<G> for Stream<
                            // empty ts
                            Record::MetaData(true) => {
                                time_table.entry(tp.clone()).or_insert_with(|| ts.clone());
-                               if self.scope().index() == 0 {
+                               if worker_index == 0 {
                                    output.session(&time).give((ts.clone(), MetaData(true)))
                                }
                            },
                            // forward end of stream
                            Record::MetaData(false) => {
-                               if self.scope().index() == 0 {
+                               if worker_index == 0 {
                                    output.session(&time).give((ts.clone(), MetaData(false)))
                                }
                            },
                        }
                    });
                    capas.entry(tp.clone()).or_insert_with(|| time.retain());
-               }
+               });
 
                // send result at respective time point
                for (tp_tmp, data) in results.iter_mut() {
@@ -495,6 +496,8 @@ impl<G: Scope<Timestamp=Product<RootTimestamp, usize>>> Operators<G> for Stream<
         // counter
         let mut counter = 0;
 
+        let worker_index = self.scope().index().clone();
+
         let output_stream = self.binary_frontier(
             &rhs_stream,
             lhs_pact,
@@ -528,14 +531,14 @@ impl<G: Scope<Timestamp=Product<RootTimestamp, usize>>> Operators<G> for Stream<
                                 // empty ts
                                 Record::MetaData(true) => {
                                     time_table.entry(tp.clone()).or_insert_with(|| ts.clone());
-                                    if self.scope().index() == 0 {
+                                    if worker_index == 0 {
                                         output.session(&time).give((ts.clone(), MetaData(true)))
                                     }
                                 },
                                 // forward end of stream
                                 Record::MetaData(false) => {
                                     end_of_stream_lhs = true;
-                                    if self.scope().index() == 0 {
+                                    if worker_index == 0 {
                                         output.session(&time).give((ts.clone(), MetaData(false)))
                                     }
                                 },
@@ -561,14 +564,14 @@ impl<G: Scope<Timestamp=Product<RootTimestamp, usize>>> Operators<G> for Stream<
                                 // empty ts
                                 Record::MetaData(true) => {
                                     time_table.entry(tp.clone()).or_insert_with(|| ts.clone());
-                                    if self.scope().index() == 0 {
+                                    if worker_index == 0 {
                                         output.session(&time).give((ts.clone(), MetaData(true)))
                                     }
                                 },
                                 // forward end of stream
                                 Record::MetaData(false) => {
                                     end_of_stream_rhs = true;
-                                    if self.scope().index() == 0 {
+                                    if worker_index == 0 {
                                         output.session(&time).give((ts.clone(), MetaData(false)))
                                     }
                                 },
