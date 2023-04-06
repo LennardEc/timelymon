@@ -409,7 +409,7 @@ impl<G: Scope<Timestamp=Product<RootTimestamp, usize>>> Operators<G> for Stream<
                            // empty ts
                            Record::MetaData(true) => {
                                time_table.entry(tp.clone()).or_insert_with(|| ts.clone());
-                               println!("------------------------------------- {}", worker_index.clone());
+                               println!("------------------------------------- meta data at worker {}", worker_index.clone());
                                if worker_index == 0 {
                                    output.session(&time).give((ts.clone(), MetaData(true)))
                                }
@@ -701,13 +701,15 @@ impl<G: Scope<Timestamp=Product<RootTimestamp, usize>>> Operators<G> for Stream<
                 Record::MetaData(_) => {
                     println!("in broadcast");
                     for x in (0 .. peers) {
-                        print!("{x}");
+                        print!("{x} ");
                     }
+                    println!();
                     (0 .. peers)
                 }
             };
             range.map(move |i| (i, data.clone()))
         }).exchange(|ix| ix.0).map(|i| i.1);
+
         let attrs = if side {lhs_attrs} else { rhs_attrs };
         (attrs.clone(), output)
     }
