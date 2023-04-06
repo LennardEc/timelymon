@@ -6,6 +6,7 @@ use std::fs::File;
 use std::io::Write;
 use std::iter::FromIterator;
 use abomonation::Abomonation;
+use nom::print;
 //use rustyline::CompletionType::List;
 use timely::dataflow::{Stream, Scope};
 use timely::dataflow::operators::{CapabilityRef, Exchange as op, Operator};
@@ -408,6 +409,7 @@ impl<G: Scope<Timestamp=Product<RootTimestamp, usize>>> Operators<G> for Stream<
                            // empty ts
                            Record::MetaData(true) => {
                                time_table.entry(tp.clone()).or_insert_with(|| ts.clone());
+                               println!("------------------------------------- {}", worker_index.clone());
                                if worker_index == 0 {
                                    output.session(&time).give((ts.clone(), MetaData(true)))
                                }
@@ -641,6 +643,7 @@ impl<G: Scope<Timestamp=Product<RootTimestamp, usize>>> Operators<G> for Stream<
                         }
 
                         if end_of_stream_lhs && end_of_stream_rhs {
+                            println!("triggered");
                             capas.clear();
                         }
                     });
@@ -696,6 +699,10 @@ impl<G: Scope<Timestamp=Product<RootTimestamp, usize>>> Operators<G> for Stream<
                     (hash.clone() .. hash.clone()+1)
                 },
                 Record::MetaData(_) => {
+                    println!("in broadcast");
+                    for x in (0 .. peers) {
+                        print!("{x}");
+                    }
                     (0 .. peers)
                 }
             };

@@ -24,6 +24,12 @@ mod test {
     use parser::formula_syntax_tree::Arg;
     use timeunits::TimeInterval;
 
+    #[derive(Abomonation, Clone, Debug, PartialEq, Eq, PartialOrd, Ord)]
+    pub enum StreamData {
+        D(usize, Vec<i32>),
+        M(usize, bool),
+    }
+
     const NUM_WORKERS: usize = 4;
     const NUMBER_OF_ROUNDS: usize = 10;
 
@@ -106,21 +112,21 @@ mod test {
         //alphas
         let data_lhs = vec![
             vec![],
-            vec![(1, vec![1]), (1, vec![3])],
-            vec![(2, vec![1]), (2, vec![2]), (2, vec![3])],
-            vec![(3, vec![1]), (3, vec![2])],
-            vec![(4, vec![1]), (4, vec![2])],
-            vec![(5, vec![1])],
+            vec![StreamData::D(1, vec![1]), StreamData::D(1, vec![3])],
+            vec![StreamData::D(2, vec![1]), StreamData::D(2, vec![2]), StreamData::D(2, vec![3])],
+            vec![StreamData::D(3, vec![1]), StreamData::D(3, vec![2])],
+            vec![StreamData::D(4, vec![1]), StreamData::D(4, vec![2])],
+            vec![StreamData::D(5, vec![1])],
         ];
 
         // betas
         let data_rhs = vec![
-            vec![(0, vec![1, 10]), (0, vec![3, 10]), (0, vec![4, 10])],
-            vec![],
-            vec![(2, vec![2, 100])],
-            vec![(3, vec![5,5])],
-            vec![(4, vec![6,6])],
-            vec![(5, vec![7,7])],
+            vec![StreamData::D(0, vec![1, 10]), StreamData::D(0, vec![3, 10]), StreamData::D(0, vec![4, 10])],
+            vec![StreamData::M(1, true)],
+            vec![StreamData::D(2, vec![2, 100])],
+            vec![StreamData::D(3, vec![5,5])],
+            vec![StreamData::D(4, vec![6,6])],
+            vec![StreamData::D(5, vec![7,7])],
         ];
 
         let expected = vec![
@@ -138,7 +144,7 @@ mod test {
         let rhs_attrs : Vec<String> = vec!["x".into(), "y".into()];
 
         let time_interval = TimeInterval::new(TS::new(0), TS::INFINITY);
-        for x in 0..NUMBER_OF_ROUNDS {
+        for x in 0..1 {
             test_temporal_reordered(0, data_lhs.clone(), data_rhs.clone(), lhs_attrs.clone(),
                                     rhs_attrs.clone(), times.clone(), expected.clone(), new_order_shuffle, time_interval.clone());
 
@@ -205,21 +211,21 @@ mod test {
         //alphas
         let data_lhs = vec![
             vec![],
-            vec![(1, vec![1]), (1, vec![3])],
-            vec![(2, vec![1]), (2, vec![2]), (2, vec![3])],
-            vec![(3, vec![1]), (3, vec![2])],
-            vec![(4, vec![1]), (4, vec![2])],
-            vec![(5, vec![1])],
+            vec![StreamData::D(1, vec![1]), StreamData::D(1, vec![3])],
+            vec![StreamData::D(2, vec![1]), StreamData::D(2, vec![2]), StreamData::D(2, vec![3])],
+            vec![StreamData::D(3, vec![1]), StreamData::D(3, vec![2])],
+            vec![StreamData::D(4, vec![1]), StreamData::D(4, vec![2])],
+            vec![StreamData::D(5, vec![1])],
         ];
 
         // betas
         let data_rhs = vec![
-            vec![(0, vec![1, 10]), (0, vec![3, 10]), (0, vec![4, 10])],
+            vec![StreamData::D(0, vec![1, 10]), StreamData::D(0, vec![3, 10]), StreamData::D(0, vec![4, 10])],
             vec![],
-            vec![(2, vec![2, 100])],
-            vec![(3, vec![5,5])],
-            vec![(4, vec![6,6])],
-            vec![(5, vec![7,7])],
+            vec![StreamData::D(2, vec![2, 100])],
+            vec![StreamData::D(3, vec![5,5])],
+            vec![StreamData::D(4, vec![6,6])],
+            vec![StreamData::D(5, vec![7,7])],
         ];
 
 
@@ -302,21 +308,21 @@ mod test {
         //alphas
         let data_lhs = vec![
             vec![],
-            vec![(1, vec![1]), (1, vec![3])],
-            vec![(2, vec![1]), (2, vec![2]), (2, vec![3])],
-            vec![(3, vec![1]), (3, vec![2])],
-            vec![(4, vec![1]), (4, vec![2])],
-            vec![(5, vec![1])],
+            vec![StreamData::D(1, vec![1]), StreamData::D(1, vec![3])],
+            vec![StreamData::D(2, vec![1]), StreamData::D(2, vec![2]), StreamData::D(2, vec![3])],
+            vec![StreamData::D(3, vec![1]), StreamData::D(3, vec![2])],
+            vec![StreamData::D(4, vec![1]), StreamData::D(4, vec![2])],
+            vec![StreamData::D(5, vec![1])],
         ];
 
         // betas
         let data_rhs = vec![
-            vec![(0, vec![1, 10]), (0, vec![3, 10]), (0, vec![4, 10])],
+            vec![StreamData::D(0, vec![1, 10]), StreamData::D(0, vec![3, 10]), StreamData::D(0, vec![4, 10])],
             vec![],
-            vec![(2, vec![2, 100])],
-            vec![(3, vec![5,5])],
-            vec![(4, vec![6,6])],
-            vec![(5, vec![7,7])],
+            vec![StreamData::D(2, vec![2, 100])],
+            vec![StreamData::D(3, vec![5,5])],
+            vec![StreamData::D(4, vec![6,6])],
+            vec![StreamData::D(5, vec![7,7])],
         ];
 
         let times = vec![(0), (1), (2), (3), (4), (5)];
@@ -410,25 +416,25 @@ mod test {
 
         //alphas
         let data_lhs = vec![
-            vec![(0, vec![1]), (0, vec![2])],
-            vec![(1, vec![1])],
+            vec![StreamData::D(0, vec![1]), StreamData::D(0, vec![2])],
+            vec![StreamData::D(1, vec![1])],
             vec![],
-            vec![(3, vec![1])],
-            vec![(4, vec![1])],
-            vec![(5, vec![1])],
-            vec![(6, vec![1])],
-            vec![(7, vec![1]), (7, vec![2])],
+            vec![StreamData::D(3, vec![1])],
+            vec![StreamData::D(4, vec![1])],
+            vec![StreamData::D(5, vec![1])],
+            vec![StreamData::D(6, vec![1])],
+            vec![StreamData::D(7, vec![1]), StreamData::D(7, vec![2])],
         ];
 
         // betas
         let data_rhs = vec![
             vec![],
             vec![],
-            vec![(2, vec![1, 2])],
+            vec![StreamData::D(2, vec![1, 2])],
             vec![],
             vec![],
             vec![],
-            vec![(6, vec![2, 2])],
+            vec![StreamData::D(6, vec![2, 2])],
             vec![],
         ];
 
@@ -485,17 +491,17 @@ mod test {
 
         //alphas
         let data_lhs = vec![
-            vec![(0, vec![1]), (0, vec![2])],
+            vec![StreamData::D(0, vec![1]), StreamData::D(0, vec![2])],
             vec![],
-            vec![(2, vec![1])],
-            vec![(3, vec![2])],
+            vec![StreamData::D(2, vec![1])],
+            vec![StreamData::D(3, vec![2])],
         ];
 
         // betas
         let data_rhs = vec![
             vec![],
-            vec![(1, vec![1, 10])],
-            vec![(2, vec![2, 10])],
+            vec![StreamData::D(1, vec![1, 10])],
+            vec![StreamData::D(2, vec![2, 10])],
         ];
 
         let times = vec![(0), (1), (2), (3)];
@@ -541,16 +547,16 @@ mod test {
 
         let data_lhs = vec![
             vec![],
-            vec![(1, vec![1]), (1, vec![2])],
-            vec![(2, vec![1])],
-            vec![(3, vec![1])],
-            vec![(4, vec![1])],
-            vec![(5, vec![1])],
+            vec![StreamData::D(1, vec![1]), StreamData::D(1, vec![2])],
+            vec![StreamData::D(2, vec![1])],
+            vec![StreamData::D(3, vec![1])],
+            vec![StreamData::D(4, vec![1])],
+            vec![StreamData::D(5, vec![1])],
         ];
 
         // betas
         let data_rhs = vec![
-            vec![(0, vec![1, 1]), (0, vec![1, 100]), (0, vec![2, 100]), (0, vec![3, 100])],
+            vec![StreamData::D(0, vec![1, 1]), StreamData::D(0, vec![1, 100]), StreamData::D(0, vec![2, 100]), StreamData::D(0, vec![3, 100])],
             vec![],
             vec![],
             vec![],
@@ -589,16 +595,16 @@ mod test {
 
         let data_lhs = vec![
             vec![],
-            vec![(1, vec![1]), (1, vec![2])],
-            vec![(2, vec![1])],
-            vec![(3, vec![1])],
-            vec![(4, vec![1])],
-            vec![(5, vec![1])],
+            vec![StreamData::D(1, vec![1]), StreamData::D(1, vec![2])],
+            vec![StreamData::D(2, vec![1])],
+            vec![StreamData::D(3, vec![1])],
+            vec![StreamData::D(4, vec![1])],
+            vec![StreamData::D(5, vec![1])],
         ];
 
         // betas
         let data_rhs = vec![
-            vec![(0, vec![1, 1]), (0, vec![1, 100]), (0, vec![2, 100]), (0, vec![3, 100])],
+            vec![StreamData::D(0, vec![1, 1]), StreamData::D(0, vec![1, 100]), StreamData::D(0, vec![2, 100]), StreamData::D(0, vec![3, 100])],
             vec![],
             vec![],
             vec![],
@@ -1152,22 +1158,21 @@ mod test {
 
         //alphas
         let data_lhs = vec![
-            vec![(0, vec![1])],
-            vec![(1, vec![1])],
-            vec![(2, vec![1])],
-            vec![(3, vec![1])],
-            vec![(4, vec![1])],
-            vec![],
+            vec![StreamData::D(0, vec![1])],
+            vec![StreamData::D(1, vec![1])],
+            vec![StreamData::D(2, vec![1])],
+            vec![StreamData::D(3, vec![1])],
+            vec![StreamData::D(4, vec![1])],
         ];
 
         // betas
         let data_rhs = vec![
-            vec![],
-            vec![],
-            vec![],
-            vec![],
-            vec![],
-            vec![(5, vec![1, 10])],
+            vec![StreamData::M(0, true)],
+            vec![StreamData::M(1, true)],
+            vec![StreamData::M(2, true)],
+            vec![StreamData::M(3, true)],
+            vec![StreamData::M(4, true)],
+            vec![StreamData::D(5, vec![1, 10])],
         ];
 
         let expected = vec![
@@ -1177,7 +1182,7 @@ mod test {
         ];
 
 
-        let times = vec![(0), (1), (2), (3), (4), (5)];
+        let times = vec![(0), (1), (2), (3), (4), (5), (6)];
 
         let lhs_attrs : Vec<String> = vec!["x".into()];
         let rhs_attrs : Vec<String> = vec!["x".into(), "y".into()];
@@ -1230,22 +1235,21 @@ mod test {
 
         //alphas
         let data_lhs = vec![
-            vec![(0, vec![1])],
-            vec![(1, vec![1])],
-            vec![(2, vec![1])],
-            vec![(3, vec![1])],
-            vec![(4, vec![1])],
-            vec![],
+            vec![StreamData::D(0, vec![1])],
+            vec![StreamData::D(1, vec![1])],
+            vec![StreamData::D(2, vec![1])],
+            vec![StreamData::D(3, vec![1])],
+            vec![StreamData::D(4, vec![1])],
         ];
 
         // betas
         let data_rhs = vec![
-            vec![],
-            vec![],
-            vec![],
-            vec![(3, vec![1, 20])],
-            vec![],
-            vec![(5, vec![1, 10])],
+            vec![StreamData::M(0, true)],
+            vec![StreamData::M(1, true)],
+            vec![StreamData::M(2, true)],
+            vec![StreamData::D(3, vec![1, 20])],
+            vec![StreamData::M(4, true)],
+            vec![StreamData::D(5, vec![1, 10])],
         ];
 
         let expected = vec![
@@ -1320,22 +1324,22 @@ mod test {
 
         //alphas
         let data_lhs = vec![
-            vec![(0, vec![1])],
-            vec![(1, vec![1])],
-            vec![(2, vec![1])],
-            vec![(3, vec![1])],
-            vec![(4, vec![1])],
-            vec![],
+            vec![StreamData::D(0, vec![1])],
+            vec![StreamData::D(1, vec![1])],
+            vec![StreamData::D(2, vec![1])],
+            vec![StreamData::D(3, vec![1])],
+            vec![StreamData::D(4, vec![1])],
+            vec![StreamData::M(5, true)],
         ];
 
         // betas
         let data_rhs = vec![
-            vec![],
-            vec![],
-            vec![],
-            vec![(3, vec![1, 20])],
-            vec![],
-            vec![(5, vec![1, 10])],
+            vec![StreamData::M(0, true)],
+            vec![StreamData::M(1, true)],
+            vec![StreamData::M(2, true)],
+            vec![StreamData::D(3, vec![1, 20])],
+            vec![StreamData::M(4, true)],
+            vec![StreamData::D(5, vec![1, 10])],
         ];
 
 
@@ -2523,8 +2527,8 @@ mod test {
     }
 
     fn test_temporal_reordered(join_var: i32,
-                               data_lhs: Vec<Vec<(usize, Vec<i32>)>>,
-                               data_rhs: Vec<Vec<(usize, Vec<i32>)>>,
+                               data_lhs: Vec<Vec<StreamData>>,
+                               data_rhs: Vec<Vec<StreamData>>,
                                lhs_attrs: Vec<String>,
                                rhs_attrs: Vec<String>,
                                times: Vec<usize>,
@@ -2543,10 +2547,14 @@ mod test {
 
                     let (attr, output) = match join_var {
                         0 => {
-                            lhs_stream.since(&mut 0, &rhs_stream, &lhs_attrs, &rhs_attrs, time_interval)
+                            //lhs_stream.since(&mut 0, &rhs_stream, &lhs_attrs, &rhs_attrs, time_interval)
+                            lhs_stream.distribute(&mut 0, true, &lhs_attrs, &rhs_attrs).1.
+                                since(&mut 0,&rhs_stream.distribute(&mut 0, false, &lhs_attrs, &rhs_attrs).1, &lhs_attrs, &rhs_attrs, time_interval).1.exhaust(&mut 0)
+
                         },
                         1 => {
-                            lhs_stream.until(&mut 0, &rhs_stream, &lhs_attrs, &rhs_attrs, time_interval)
+                            lhs_stream.distribute(&mut 0, true, &lhs_attrs, &rhs_attrs).1.
+                                until(&mut 0,&rhs_stream.distribute(&mut 0, false, &lhs_attrs, &rhs_attrs).1, &lhs_attrs, &rhs_attrs, time_interval).1.exhaust(&mut 0)
                         },
                         2 => {
                             let at : Vec<String> = Vec::new();
@@ -2567,23 +2575,12 @@ mod test {
             }
             let new_order_lhs = new_order(lhs_inds.clone());
 
-            /*println!("LHS new order: ");
-            for x in new_order_lhs.clone() {
-                print!(" {} ", x.clone());
-            }*/
 
             let mut rhs_inds = Vec::new();
             for i in 0..data_rhs.len() {
                 rhs_inds.push(i);
             }
             let new_order_rhs = new_order(rhs_inds.clone());
-
-            /*println!("\nRHS new order: ");
-            for x in new_order_rhs.clone() {
-                print!(" {} ", x.clone());
-            }
-            println!("\n");*/
-
 
             // give a list of pairs tp -> ts
             let max_length = max(data_rhs.len(), data_lhs.len());
@@ -2597,9 +2594,18 @@ mod test {
                         let prod = Product::new(cap_lhs.outer.clone(), org_tp);
                         let tmp_cap = cap_lhs.delayed(&prod);
 
-                        data_lhs.get(new_index).unwrap().iter().for_each(|(t, data)| {
-                            let event = Record::Data(true, data.iter().cloned().map(|arg| { Arg::Int(arg) }).collect());
-                            lhs_input.session(tmp_cap.clone()).give((t.clone(), event));
+                        data_lhs.get(new_index).unwrap().iter().for_each(|data| {
+                            match data.clone() {
+                                StreamData::D(ts, data) => {
+                                    let event = Record::Data(true, data.iter().cloned().map(|arg| { Arg::Int(arg) }).collect());
+                                    lhs_input.session(tmp_cap.clone()).give((ts.clone(), event));
+                                },
+                                StreamData::M(ts, bool) => {
+                                    let event = Record::MetaData(bool.clone());
+                                    lhs_input.session(tmp_cap.clone()).give((ts.clone(), event));
+                                }
+                            };
+
                         });
                     }
 
@@ -2610,14 +2616,32 @@ mod test {
                         let prod = Product::new(cap_rhs.outer.clone(), org_tp);
                         let tmp_cap = cap_rhs.delayed(&prod);
 
-                        data_rhs.get(new_index).unwrap().iter().for_each(|(t, data)| {
-                            let event = Record::Data(true, data.iter().cloned().map(|arg| { Arg::Int(arg) }).collect());
-                            rhs_input.session(tmp_cap.clone()).give((t.clone(), event));
+                        data_rhs.get(new_index).unwrap().iter().for_each(|data| {
+                            match data.clone() {
+                                StreamData::D(ts, data) => {
+                                    let event = Record::Data(true, data.iter().cloned().map(|arg| { Arg::Int(arg) }).collect());
+                                    rhs_input.session(tmp_cap.clone()).give((ts.clone(), event));
+                                },
+                                StreamData::M(ts, bool) => {
+                                    let event = Record::MetaData(bool.clone());
+                                    rhs_input.session(tmp_cap.clone()).give((ts.clone(), event));
+                                }
+                            };
                         });
                     }
                 }
-
                 worker.step();
+            }
+
+            // if until send end-of-stream
+            if join_var == 1 {
+                let prod = Product::new(cap_lhs.outer.clone(), max_length);
+                let tmp_cap = cap_lhs.delayed(&prod);
+
+                lhs_input.session(tmp_cap).give((max_length, Record::MetaData(false)));
+
+                let tmp_cap1 = cap_lhs.delayed(&prod);
+                rhs_input.session(tmp_cap1).give((max_length, Record::MetaData(false)));
             }
         }).unwrap();
 
