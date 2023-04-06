@@ -30,7 +30,7 @@ mod test {
         M(usize, bool),
     }
 
-    const NUM_WORKERS: usize = 1;
+    const NUM_WORKERS: usize = 8;
     const NUMBER_OF_ROUNDS: usize = 10;
 
     fn new_order_reverse(x : Vec<usize>) -> Vec<usize> {
@@ -47,6 +47,53 @@ mod test {
     }
 
     // since tests ---------------------------------------------------------------------------------
+
+    #[test]
+    fn mult_worker_since() {
+        //alphas
+        let data_lhs = vec![
+            vec![StreamData::D(0, vec![1]), StreamData::D(0, vec![10]), StreamData::D(0, vec![100]), StreamData::D(0, vec![1000])],
+            vec![StreamData::D(1, vec![1]), StreamData::D(1, vec![10]), StreamData::D(1, vec![100]), StreamData::D(1, vec![1000])],
+            vec![StreamData::D(2, vec![1]), StreamData::D(2, vec![10]), StreamData::D(2, vec![100]), StreamData::D(2, vec![1000])],
+            vec![StreamData::D(3, vec![1]), StreamData::D(3, vec![10]), StreamData::D(3, vec![100]), StreamData::D(3, vec![1000])],
+            vec![StreamData::D(4, vec![1]), StreamData::D(4, vec![10]), StreamData::D(4, vec![100]), StreamData::D(4, vec![1000])],
+            vec![StreamData::D(5, vec![1]), StreamData::D(5, vec![10]), StreamData::D(5, vec![100]), StreamData::D(5, vec![1000])],
+        ];
+
+        // betas
+        let data_rhs = vec![
+            vec![StreamData::D(0, vec![1, 1]), StreamData::D(0, vec![10, 10])],
+            vec![StreamData::M(1, true)],
+            vec![StreamData::D(2, vec![100, 100])],
+            vec![StreamData::D(3, vec![1000, 1000])],
+            vec![StreamData::D(4, vec![666, 666])],
+            vec![StreamData::D(5, vec![777, 777])],
+        ];
+
+        let expected = vec![
+            (0, vec![(0, vec![1, 1]), (0, vec![10, 10])]),
+            (1, vec![(1, vec![1, 1]), (1, vec![10, 10])]),
+            (2, vec![(2, vec![1, 1]), (2, vec![10, 10]), (2, vec![100, 100])]),
+            (3, vec![(3, vec![1, 1]), (3, vec![10, 10]), (3, vec![100, 100]), (3, vec![1000, 1000])]),
+            (4, vec![(4, vec![1, 1]), (4, vec![10, 10]), (4, vec![100, 100]), (4, vec![666, 666]), (4, vec![1000, 1000])]),
+            (5, vec![(5, vec![1, 1]), (5, vec![10, 10]), (5, vec![100, 100]), (5, vec![777, 777]), (5, vec![1000, 1000])]),
+        ];
+
+        let times = vec![(0), (1), (2), (3), (4), (5)];
+
+        let lhs_attrs: Vec<String> = vec!["x".into()];
+        let rhs_attrs: Vec<String> = vec!["x".into(), "y".into()];
+
+        let time_interval = TimeInterval::new(TS::new(0), TS::INFINITY);
+        for x in 0..NUMBER_OF_ROUNDS {
+            test_temporal_reordered(0, data_lhs.clone(), data_rhs.clone(), lhs_attrs.clone(),
+                                    rhs_attrs.clone(), times.clone(), expected.clone(), new_order_shuffle, time_interval.clone());
+
+            test_temporal_reordered(0, data_lhs.clone(), data_rhs.clone(), lhs_attrs.clone(),
+                                    rhs_attrs.clone(), times.clone(), expected.clone(), new_order_reverse, time_interval.clone());
+        }
+    }
+
     /*
     Data set: {
     @0
@@ -144,7 +191,7 @@ mod test {
         let rhs_attrs : Vec<String> = vec!["x".into(), "y".into()];
 
         let time_interval = TimeInterval::new(TS::new(0), TS::INFINITY);
-        for x in 0..1 {
+        for x in 0..NUMBER_OF_ROUNDS {
             test_temporal_reordered(0, data_lhs.clone(), data_rhs.clone(), lhs_attrs.clone(),
                                     rhs_attrs.clone(), times.clone(), expected.clone(), new_order_shuffle, time_interval.clone());
 
