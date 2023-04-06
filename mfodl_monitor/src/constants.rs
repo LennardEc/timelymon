@@ -58,6 +58,16 @@ macro_rules! key_exchange2 {
     }};
 }
 
+macro_rules! key_exchange3 {
+    ($indices:expr, $ids:expr) => {{
+        let is = $indices.clone();
+        let id = $ids.clone();
+        Exchange::new(move |(_, event): &(usize, Record)| {
+            id
+        })
+    }};
+}
+
 
 pub const NUM_WORKERS: usize = 4;
 

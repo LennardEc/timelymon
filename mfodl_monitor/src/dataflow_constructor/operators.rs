@@ -147,10 +147,10 @@ impl<G: Scope<Timestamp=Product<RootTimestamp, usize>>> Operators<G> for Stream<
                     data.drain(..).for_each(|(ts, rec)| {
                         match rec {
                             Record::Data(_, tuple) => {
-                                let (key, non_key) = split_keys(tuple, &lhs_key_indices);
-                                save_keyed_tuple(&key, &non_key, *time, &mut lhs_stash);
+                                let (key, non_key) = split_keys(tuple, &rhs_key_indices);
+                                save_keyed_tuple(&key, &non_key, *time, &mut rhs_stash);
                                 tp_to_ts.entry(time_point).or_insert_with(|| ts);
-                                let joined_tuples = join_with_other(key, non_key, *time, &rhs_stash);
+                                let joined_tuples = join_with_other(key, non_key, *time, &lhs_stash);
                                 joined_tuples.into_iter().for_each(|t| output.session(&time).give((ts, Record::Data(true,t))));
                             },
                             // ts without data just forward
@@ -332,9 +332,11 @@ impl<G: Scope<Timestamp=Product<RootTimestamp, usize>>> Operators<G> for Stream<
         // get the common subset and the location of the key variables in the rhs
         let (_, rhs_index_location) = get_common_variables(lhs_attrs.clone(), rhs_attrs.clone());
 
+        let worker_index = self.scope().index().clone();
+
         // key exchanges
-        let lhs_pact = key_exchange2!(lhs_key_indices);
-        let rhs_pact = key_exchange2!(rhs_key_indices);
+        let lhs_pact = key_exchange3!(lhs_key_indices, worker_index.clone() as u64);
+        let rhs_pact = key_exchange3!(rhs_key_indices, worker_index.clone() as u64);
 
         // data structures
         // beta_tuple -> (tp, SatisfactionDs)
@@ -409,7 +411,7 @@ impl<G: Scope<Timestamp=Product<RootTimestamp, usize>>> Operators<G> for Stream<
                            // empty ts
                            Record::MetaData(true) => {
                                time_table.entry(tp.clone()).or_insert_with(|| ts.clone());
-                               println!("------------------------------------- meta data at worker {}", worker_index.clone());
+                               //println!("------------------------------------- meta data at worker {}", worker_index.clone());
                                if worker_index == 0 {
                                    output.session(&time).give((ts.clone(), MetaData(true)))
                                }
@@ -432,7 +434,7 @@ impl<G: Scope<Timestamp=Product<RootTimestamp, usize>>> Operators<G> for Stream<
                    }
                }
 
-               alpha_notificator.for_each(&[lhs_input.frontier(), rhs_input.frontier()], |time, _| {
+               alpha_notificator.for_each(&[lhs_input.frontier()], |time, _| {
                    let tp = time.inner.clone();
                    // clean up alphas
                    for (_, alpha_ds) in alphas.iter_mut() {
@@ -440,7 +442,7 @@ impl<G: Scope<Timestamp=Product<RootTimestamp, usize>>> Operators<G> for Stream<
                    }
                });
 
-               beta_notificator.for_each(&[lhs_input.frontier(), rhs_input.frontier()], |time, _| {
+               beta_notificator.for_each(&[rhs_input.frontier()], |time, _| {
                    let tp = time.inner.clone();
 
                    let mut tmp_beta_hashmap = HashMap::new();
@@ -477,9 +479,11 @@ impl<G: Scope<Timestamp=Product<RootTimestamp, usize>>> Operators<G> for Stream<
         // get the common subset and the location of the key variables in the rhs
         let (_, rhs_index_location) = get_common_variables(lhs_attrs.clone(), rhs_attrs.clone());
 
+        let worker_index = self.scope().index().clone();
+
         // key exchanges
-        let lhs_pact = key_exchange2!(lhs_key_indices);
-        let rhs_pact = key_exchange2!(rhs_key_indices);
+        let lhs_pact = key_exchange3!(lhs_key_indices, worker_index.clone() as u64);
+        let rhs_pact = key_exchange3!(rhs_key_indices, worker_index.clone() as u64);
 
         // data structures
         // beta_tuple -> (tp, SatisfactionDs)
@@ -498,7 +502,7 @@ impl<G: Scope<Timestamp=Product<RootTimestamp, usize>>> Operators<G> for Stream<
         // counter
         let mut counter = 0;
 
-        let worker_index = self.scope().index().clone();
+
 
         let output_stream = self.binary_frontier(
             &rhs_stream,
@@ -643,7 +647,7 @@ impl<G: Scope<Timestamp=Product<RootTimestamp, usize>>> Operators<G> for Stream<
                         }
 
                         if end_of_stream_lhs && end_of_stream_rhs {
-                            println!("triggered");
+                            //println!("triggered");
                             capas.clear();
                         }
                     });
@@ -699,11 +703,11 @@ impl<G: Scope<Timestamp=Product<RootTimestamp, usize>>> Operators<G> for Stream<
                     (hash.clone() .. hash.clone()+1)
                 },
                 Record::MetaData(_) => {
-                    println!("in broadcast");
+                    /*println!("in broadcast");
                     for x in (0 .. peers) {
                         print!("{x} ");
                     }
-                    println!();
+                    println!();*/
                     (0 .. peers)
                 }
             };

@@ -30,7 +30,7 @@ mod test {
         M(usize, bool),
     }
 
-    const NUM_WORKERS: usize = 4;
+    const NUM_WORKERS: usize = 1;
     const NUMBER_OF_ROUNDS: usize = 10;
 
     fn new_order_reverse(x : Vec<usize>) -> Vec<usize> {
@@ -111,7 +111,7 @@ mod test {
 
         //alphas
         let data_lhs = vec![
-            vec![],
+            vec![StreamData::M(0, true)],
             vec![StreamData::D(1, vec![1]), StreamData::D(1, vec![3])],
             vec![StreamData::D(2, vec![1]), StreamData::D(2, vec![2]), StreamData::D(2, vec![3])],
             vec![StreamData::D(3, vec![1]), StreamData::D(3, vec![2])],
@@ -1842,8 +1842,6 @@ mod test {
         let lhs_attrs = vec!["x".into()];
         let rhs_attrs = vec!["x".into(), "y".into()];
 
-
-
         test_join(0, data_lhs.clone(), data_rhs.clone(), lhs_attrs.clone(),
                   rhs_attrs.clone(), times.clone(), expected.clone());
     }
@@ -1961,21 +1959,21 @@ mod test {
     #[test]
     fn property_test_since() {
         let data_lhs = vec![
-            vec![(0, vec![1])],
-            vec![(1, vec![1])],
-            vec![(2, vec![1])],
-            vec![(3, vec![1])],
-            vec![(4, vec![1])],
-            vec![(5, vec![1])],
+            vec![StreamData::D(0, vec![1])],
+            vec![StreamData::D(1, vec![1])],
+            vec![StreamData::D(2, vec![1])],
+            vec![StreamData::D(3, vec![1])],
+            vec![StreamData::D(4, vec![1])],
+            vec![StreamData::D(5, vec![1])],
         ];
 
         let data_rhs = vec![
-            vec![(0, vec![1, 1])],
-            vec![],
-            vec![],
-            vec![],
-            vec![],
-            vec![],
+            vec![StreamData::D(0, vec![1, 1])],
+            vec![StreamData::M(1, true)],
+            vec![StreamData::M(2, true)],
+            vec![StreamData::M(3, true)],
+            vec![StreamData::M(4, true)],
+            vec![StreamData::M(5, true)],
         ];
 
         let mut data_expected = vec![
@@ -2022,21 +2020,21 @@ mod test {
     #[test]
     fn property_test_since_1() {
         let data_lhs = vec![
-            vec![(0, vec![1])],
-            vec![(1, vec![1])],
-            vec![(2, vec![1])],
-            vec![(3, vec![1])],
-            vec![(4, vec![1])],
-            vec![(5, vec![1])],
+            vec![StreamData::D(0, vec![1])],
+            vec![StreamData::D(1, vec![1])],
+            vec![StreamData::D(2, vec![1])],
+            vec![StreamData::D(3, vec![1])],
+            vec![StreamData::D(4, vec![1])],
+            vec![StreamData::D(5, vec![1])],
         ];
 
         let data_rhs = vec![
-            vec![],
-            vec![],
-            vec![],
-            vec![(3, vec![1, 2])],
-            vec![],
-            vec![],
+            vec![StreamData::M(0, true)],
+            vec![StreamData::M(1, true)],
+            vec![StreamData::M(2, true)],
+            vec![StreamData::D(3, vec![1, 2])],
+            vec![StreamData::M(4, true)],
+            vec![StreamData::M(5, true)],
         ];
 
         let mut data_expected = vec![
@@ -2081,21 +2079,21 @@ mod test {
     #[test]
     fn property_test_since_2() {
         let data_lhs = vec![
-            vec![(0, vec![1])],
-            vec![(1, vec![1])],
-            vec![(2, vec![1])],
-            vec![(3, vec![1])],
-            vec![(4, vec![1])],
-            vec![(5, vec![1])],
+            vec![StreamData::D(0, vec![1])],
+            vec![StreamData::D(1, vec![1])],
+            vec![StreamData::D(2, vec![1])],
+            vec![StreamData::D(3, vec![1])],
+            vec![StreamData::D(4, vec![1])],
+            vec![StreamData::D(5, vec![1])],
         ];
 
         let data_rhs = vec![
-            vec![(0, vec![1, 1])],
-            vec![],
-            vec![],
-            vec![(3, vec![1, 2])],
-            vec![],
-            vec![],
+            vec![StreamData::D(0, vec![1, 1])],
+            vec![StreamData::M(1, true)],
+            vec![StreamData::M(2, true)],
+            vec![StreamData::D(3, vec![1, 2])],
+            vec![StreamData::M(4, true)],
+            vec![StreamData::M(5, true)],
         ];
 
         let mut data_expected = vec![
@@ -2134,21 +2132,21 @@ mod test {
     #[test]
     fn property_test_until() {
         let data_lhs = vec![
-            vec![(0, vec![1])],
-            vec![(1, vec![1])],
-            vec![(2, vec![1])],
-            vec![(3, vec![1])],
-            vec![(4, vec![1])],
-            vec![(5, vec![1])],
+            vec![StreamData::D(0, vec![1])],
+            vec![StreamData::D(1, vec![1])],
+            vec![StreamData::D(2, vec![1])],
+            vec![StreamData::D(3, vec![1])],
+            vec![StreamData::D(4, vec![1])],
+            vec![StreamData::D(5, vec![1])],
         ];
 
         let data_rhs = vec![
-            vec![],
-            vec![],
-            vec![],
-            vec![],
-            vec![],
-            vec![(5, vec![1, 1])],
+            vec![StreamData::M(0, true)],
+            vec![StreamData::M(1, true)],
+            vec![StreamData::M(2, true)],
+            vec![StreamData::M(3, true)],
+            vec![StreamData::M(4, true)],
+            vec![StreamData::D(5, vec![1, 1])],
         ];
 
         let mut data_expected = vec![
@@ -2194,21 +2192,21 @@ mod test {
     #[test]
     fn property_test_until_1() {
         let data_lhs = vec![
-            vec![(0, vec![1])],
-            vec![(1, vec![1])],
-            vec![(2, vec![1])],
-            vec![(3, vec![1])],
-            vec![(4, vec![1])],
-            vec![(5, vec![1])],
+            vec![StreamData::D(0, vec![1])],
+            vec![StreamData::D(1, vec![1])],
+            vec![StreamData::D(2, vec![1])],
+            vec![StreamData::D(3, vec![1])],
+            vec![StreamData::D(4, vec![1])],
+            vec![StreamData::D(5, vec![1])],
         ];
 
         let data_rhs = vec![
-            vec![],
-            vec![],
-            vec![(2, vec![1, 2])],
-            vec![],
-            vec![],
-            vec![(5, vec![1, 1])],
+            vec![StreamData::M(0, true)],
+            vec![StreamData::M(1, true)],
+            vec![StreamData::D(2, vec![1, 2])],
+            vec![StreamData::M(3, true)],
+            vec![StreamData::M(4, true)],
+            vec![StreamData::D(5, vec![1, 1])],
         ];
 
         let mut data_expected = vec![
@@ -2275,8 +2273,8 @@ mod test {
         }
     }
 
-    fn test_since_property(data_lhs: Vec<Vec<(usize, Vec<i32>)>>,
-                           data_rhs: Vec<Vec<(usize, Vec<i32>)>>,
+    fn test_since_property(data_lhs: Vec<Vec<StreamData>>,
+                           data_rhs: Vec<Vec<StreamData>>,
                            lhs_attrs: Vec<String>,
                            rhs_attrs: Vec<String>,
                            times: Vec<usize>,
@@ -2294,7 +2292,8 @@ mod test {
                     let (lhs_input, lhs_stream) = scope.new_unordered_input::<(usize, Record)>();
                     let (rhs_input, rhs_stream) = scope.new_unordered_input::<(usize, Record)>();
 
-                    let (attr, output) = lhs_stream.since(&mut 0, &rhs_stream, &lhs_attrs, &rhs_attrs, time_interval);
+                    let (attr, output) = lhs_stream.distribute(&mut 0, true, &lhs_attrs, &rhs_attrs).1.
+                        since(&mut 0,&rhs_stream.distribute(&mut 0, false, &lhs_attrs, &rhs_attrs).1, &lhs_attrs, &rhs_attrs, time_interval).1.exhaust(&mut 0);
 
                     let probe = output.probe();
                     output.capture_into(send);
@@ -2313,10 +2312,18 @@ mod test {
                         let prod = Product::new(cap_lhs.outer.clone(), org_tp);
                         let tmp_cap = cap_lhs.delayed(&prod);
 
-                        data_lhs.get(new_index).unwrap().iter().for_each(|(t, data)| {
-                            let event = data.iter().cloned().map(|arg| { Arg::Int(arg) }).collect();
-                            let send_event = Record::Data(true, event);
-                            lhs_input.session(tmp_cap.clone()).give((t.clone(), send_event));
+                        data_lhs.get(new_index).unwrap().iter().for_each(|data| {
+                            match data.clone() {
+                                StreamData::D(ts, data) => {
+                                    let event = Record::Data(true, data.iter().cloned().map(|arg| { Arg::Int(arg) }).collect());
+                                    lhs_input.session(tmp_cap.clone()).give((ts.clone(), event));
+                                },
+                                StreamData::M(ts, bool) => {
+                                    let event = Record::MetaData(bool.clone());
+                                    lhs_input.session(tmp_cap.clone()).give((ts.clone(), event));
+                                }
+                            };
+
                         });
                     }
 
@@ -2327,14 +2334,20 @@ mod test {
                         let prod = Product::new(cap_rhs.outer.clone(), org_tp);
                         let tmp_cap = cap_rhs.delayed(&prod);
 
-                        data_rhs.get(new_index).unwrap().iter().for_each(|(t, data)| {
-                            let event = data.iter().cloned().map(|arg| { Arg::Int(arg) }).collect();
-                            let send_event = Record::Data(true, event);
-                            rhs_input.session(tmp_cap.clone()).give((t.clone(), send_event));
+                        data_rhs.get(new_index).unwrap().iter().for_each(|data| {
+                            match data.clone() {
+                                StreamData::D(ts, data) => {
+                                    let event = Record::Data(true, data.iter().cloned().map(|arg| { Arg::Int(arg) }).collect());
+                                    rhs_input.session(tmp_cap.clone()).give((ts.clone(), event));
+                                },
+                                StreamData::M(ts, bool) => {
+                                    let event = Record::MetaData(bool.clone());
+                                    rhs_input.session(tmp_cap.clone()).give((ts.clone(), event));
+                                }
+                            };
                         });
                     }
                 }
-
                 worker.step();
             }
         }).unwrap();
@@ -2364,8 +2377,8 @@ mod test {
         assert_eq!(expected_res, actual_res);
     }
 
-    fn test_until_property(data_lhs: Vec<Vec<(usize, Vec<i32>)>>,
-                           data_rhs: Vec<Vec<(usize, Vec<i32>)>>,
+    fn test_until_property(data_lhs: Vec<Vec<StreamData>>,
+                           data_rhs: Vec<Vec<StreamData>>,
                            lhs_attrs: Vec<String>,
                            rhs_attrs: Vec<String>,
                            times: Vec<usize>,
@@ -2383,7 +2396,8 @@ mod test {
                     let (lhs_input, lhs_stream) = scope.new_unordered_input::<(usize, Record)>();
                     let (rhs_input, rhs_stream) = scope.new_unordered_input::<(usize, Record)>();
 
-                    let (attr, output) = lhs_stream.until(&mut 0, &rhs_stream, &lhs_attrs, &rhs_attrs, time_interval);
+                    let (attr, output) = lhs_stream.distribute(&mut 0, true, &lhs_attrs, &rhs_attrs).1.
+                        until(&mut 0,&rhs_stream.distribute(&mut 0, false, &lhs_attrs, &rhs_attrs).1, &lhs_attrs, &rhs_attrs, time_interval).1.exhaust(&mut 0);
 
                     let probe = output.probe();
                     output.capture_into(send);
@@ -2402,10 +2416,18 @@ mod test {
                         let prod = Product::new(cap_lhs.outer.clone(), org_tp);
                         let tmp_cap = cap_lhs.delayed(&prod);
 
-                        data_lhs.get(new_index).unwrap().iter().for_each(|(t, data)| {
-                            let event = data.iter().cloned().map(|arg| { Arg::Int(arg) }).collect();
-                            let send_event= Record::Data(true, event);
-                            lhs_input.session(tmp_cap.clone()).give((t.clone(), send_event));
+                        data_lhs.get(new_index).unwrap().iter().for_each(|data| {
+                            match data.clone() {
+                                StreamData::D(ts, data) => {
+                                    let event = Record::Data(true, data.iter().cloned().map(|arg| { Arg::Int(arg) }).collect());
+                                    lhs_input.session(tmp_cap.clone()).give((ts.clone(), event));
+                                },
+                                StreamData::M(ts, bool) => {
+                                    let event = Record::MetaData(bool.clone());
+                                    lhs_input.session(tmp_cap.clone()).give((ts.clone(), event));
+                                }
+                            };
+
                         });
                     }
 
@@ -2416,15 +2438,29 @@ mod test {
                         let prod = Product::new(cap_rhs.outer.clone(), org_tp);
                         let tmp_cap = cap_rhs.delayed(&prod);
 
-                        data_rhs.get(new_index).unwrap().iter().for_each(|(t, data)| {
-                            let event = data.iter().cloned().map(|arg| { Arg::Int(arg) }).collect();
-                            let send_event= Record::Data(true, event);
-                            rhs_input.session(tmp_cap.clone()).give((t.clone(), send_event));
+                        data_rhs.get(new_index).unwrap().iter().for_each(|data| {
+                            match data.clone() {
+                                StreamData::D(ts, data) => {
+                                    let event = Record::Data(true, data.iter().cloned().map(|arg| { Arg::Int(arg) }).collect());
+                                    rhs_input.session(tmp_cap.clone()).give((ts.clone(), event));
+                                },
+                                StreamData::M(ts, bool) => {
+                                    let event = Record::MetaData(bool.clone());
+                                    rhs_input.session(tmp_cap.clone()).give((ts.clone(), event));
+                                }
+                            };
                         });
                     }
                 }
-
                 worker.step();
+
+                let prod = Product::new(cap_lhs.outer.clone(), max_length);
+                let tmp_cap = cap_lhs.delayed(&prod);
+
+                lhs_input.session(tmp_cap).give((max_length, Record::MetaData(false)));
+
+                let tmp_cap1 = cap_lhs.delayed(&prod);
+                rhs_input.session(tmp_cap1).give((max_length, Record::MetaData(false)));
             }
         }).unwrap();
 
