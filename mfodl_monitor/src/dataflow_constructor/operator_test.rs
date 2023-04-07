@@ -30,7 +30,7 @@ mod test {
         M(usize, bool),
     }
 
-    const NUM_WORKERS: usize = 8;
+    const NUM_WORKERS: usize = 4;
     const NUMBER_OF_ROUNDS: usize = 10;
 
     fn new_order_reverse(x : Vec<usize>) -> Vec<usize> {
@@ -257,7 +257,7 @@ mod test {
 
         //alphas
         let data_lhs = vec![
-            vec![],
+            vec![StreamData::M(0, true)],
             vec![StreamData::D(1, vec![1]), StreamData::D(1, vec![3])],
             vec![StreamData::D(2, vec![1]), StreamData::D(2, vec![2]), StreamData::D(2, vec![3])],
             vec![StreamData::D(3, vec![1]), StreamData::D(3, vec![2])],
@@ -268,7 +268,7 @@ mod test {
         // betas
         let data_rhs = vec![
             vec![StreamData::D(0, vec![1, 10]), StreamData::D(0, vec![3, 10]), StreamData::D(0, vec![4, 10])],
-            vec![],
+            vec![StreamData::M(1, true)],
             vec![StreamData::D(2, vec![2, 100])],
             vec![StreamData::D(3, vec![5,5])],
             vec![StreamData::D(4, vec![6,6])],
@@ -354,7 +354,7 @@ mod test {
 
         //alphas
         let data_lhs = vec![
-            vec![],
+            vec![StreamData::M(0, true)],
             vec![StreamData::D(1, vec![1]), StreamData::D(1, vec![3])],
             vec![StreamData::D(2, vec![1]), StreamData::D(2, vec![2]), StreamData::D(2, vec![3])],
             vec![StreamData::D(3, vec![1]), StreamData::D(3, vec![2])],
@@ -365,7 +365,7 @@ mod test {
         // betas
         let data_rhs = vec![
             vec![StreamData::D(0, vec![1, 10]), StreamData::D(0, vec![3, 10]), StreamData::D(0, vec![4, 10])],
-            vec![],
+            vec![StreamData::M(1, true)],
             vec![StreamData::D(2, vec![2, 100])],
             vec![StreamData::D(3, vec![5,5])],
             vec![StreamData::D(4, vec![6,6])],
@@ -465,7 +465,7 @@ mod test {
         let data_lhs = vec![
             vec![StreamData::D(0, vec![1]), StreamData::D(0, vec![2])],
             vec![StreamData::D(1, vec![1])],
-            vec![],
+            vec![StreamData::M(2, true)],
             vec![StreamData::D(3, vec![1])],
             vec![StreamData::D(4, vec![1])],
             vec![StreamData::D(5, vec![1])],
@@ -475,14 +475,14 @@ mod test {
 
         // betas
         let data_rhs = vec![
-            vec![],
-            vec![],
+            vec![StreamData::M(0, true)],
+            vec![StreamData::M(1, true)],
             vec![StreamData::D(2, vec![1, 2])],
-            vec![],
-            vec![],
-            vec![],
+            vec![StreamData::M(3, true)],
+            vec![StreamData::M(4, true)],
+            vec![StreamData::M(5, true)],
             vec![StreamData::D(6, vec![2, 2])],
-            vec![],
+            vec![StreamData::M(7, true)],
         ];
 
         let times = vec![(0), (1), (2), (3), (4), (5), (6), (7)];
@@ -539,14 +539,14 @@ mod test {
         //alphas
         let data_lhs = vec![
             vec![StreamData::D(0, vec![1]), StreamData::D(0, vec![2])],
-            vec![],
+            vec![StreamData::M(1, true)],
             vec![StreamData::D(2, vec![1])],
             vec![StreamData::D(3, vec![2])],
         ];
 
         // betas
         let data_rhs = vec![
-            vec![],
+            vec![StreamData::M(0, true)],
             vec![StreamData::D(1, vec![1, 10])],
             vec![StreamData::D(2, vec![2, 10])],
         ];
@@ -593,7 +593,7 @@ mod test {
         ];
 
         let data_lhs = vec![
-            vec![],
+            vec![StreamData::M(0, true)],
             vec![StreamData::D(1, vec![1]), StreamData::D(1, vec![2])],
             vec![StreamData::D(2, vec![1])],
             vec![StreamData::D(3, vec![1])],
@@ -604,11 +604,11 @@ mod test {
         // betas
         let data_rhs = vec![
             vec![StreamData::D(0, vec![1, 1]), StreamData::D(0, vec![1, 100]), StreamData::D(0, vec![2, 100]), StreamData::D(0, vec![3, 100])],
-            vec![],
-            vec![],
-            vec![],
-            vec![],
-            vec![],
+            vec![StreamData::M(1, true)],
+            vec![StreamData::M(2, true)],
+            vec![StreamData::M(3, true)],
+            vec![StreamData::M(4, true)],
+            vec![StreamData::M(5, true)],
         ];
 
         let times = vec![(0), (1), (2), (3), (4), (5)];
@@ -641,7 +641,7 @@ mod test {
         ];
 
         let data_lhs = vec![
-            vec![],
+            vec![StreamData::M(0, true)],
             vec![StreamData::D(1, vec![1]), StreamData::D(1, vec![2])],
             vec![StreamData::D(2, vec![1])],
             vec![StreamData::D(3, vec![1])],
@@ -652,11 +652,11 @@ mod test {
         // betas
         let data_rhs = vec![
             vec![StreamData::D(0, vec![1, 1]), StreamData::D(0, vec![1, 100]), StreamData::D(0, vec![2, 100]), StreamData::D(0, vec![3, 100])],
-            vec![],
-            vec![],
-            vec![],
-            vec![],
-            vec![],
+            vec![StreamData::M(1, true)],
+            vec![StreamData::M(2, true)],
+            vec![StreamData::M(3, true)],
+            vec![StreamData::M(4, true)],
+            vec![StreamData::M(5, true)],
         ];
 
         let times = vec![(0), (1), (2), (3), (4), (5)];
@@ -2228,8 +2228,74 @@ mod test {
         for rhs in permutations_rhs.clone() {
             for lhs in permutations_lhs.clone() {
                 c += 1;
+                println!("--------------------------------------------------------------------------");
+                println!("RHS order: ");
+                for r in rhs.clone() {
+                    print!(" {r} ")
+                }
+
+                println!("\nLHS order: ");
+                for r in lhs.clone() {
+                    print!(" {r} ")
+                }
+                println!("");
+
                 test_until_property(data_lhs.clone(), data_rhs.clone(), lhs_attrs.clone(), rhs_attrs.clone(),
                                     times.clone(), data_expected.clone(), rhs.clone(), lhs.clone(), time_interval.clone());
+            }
+        }
+
+        println!("number of iterations: {}", c.clone());
+    }
+
+    #[test]
+    fn property_test_until_debug() {
+        let data_lhs = vec![
+            vec![StreamData::D(0, vec![1])],
+            vec![StreamData::D(1, vec![1])],
+            vec![StreamData::D(2, vec![1])],
+            vec![StreamData::D(3, vec![1])],
+            vec![StreamData::D(4, vec![1])],
+            vec![StreamData::D(5, vec![1])],
+        ];
+
+        let data_rhs = vec![
+            vec![StreamData::M(0, true)],
+            vec![StreamData::M(1, true)],
+            vec![StreamData::D(2, vec![1, 2])],
+            vec![StreamData::M(3, true)],
+            vec![StreamData::M(4, true)],
+            vec![StreamData::D(5, vec![1, 1])],
+        ];
+
+        let mut data_expected = vec![
+            (0, vec![(0, vec![1, 1]), (0, vec![1, 2])]),
+            (1, vec![(1, vec![1, 1]), (1, vec![1, 2])]),
+            (2, vec![(2, vec![1, 1]), (2, vec![1, 2])]),
+            (3, vec![(3, vec![1, 1])]),
+            (4, vec![(4, vec![1, 1])]),
+            (5, vec![(5, vec![1, 1])]),
+
+        ];
+
+        let times = vec![(0), (1), (2), (3), (4), (5)];
+
+        let lhs_attrs : Vec<String> = vec!["x".into()];
+        let rhs_attrs : Vec<String> = vec!["x".into(), "y".into()];
+
+        let mut vecs = &[0,1,2,3,4,5];
+        let permutations_lhs = permutations(vecs);
+
+        let mut c = 0;
+
+        let time_interval = TimeInterval::new(TS::new(0), TS::new(10));
+        for x in 0..200 {
+            for rhs in vec![vec![0,1,2,3,4,5]] {
+                for lhs in vec![vec![3,  1,  2,  4,  5,  0]] {
+                    c += 1;
+                    test_until_property(data_lhs.clone(), data_rhs.clone(), lhs_attrs.clone(), rhs_attrs.clone(),
+                                        times.clone(), data_expected.clone(), rhs.clone(), lhs.clone(), time_interval.clone());
+                }
             }
         }
 
@@ -2274,21 +2340,25 @@ mod test {
         let mut vecs = &[0,1,2,3,4,5];
         let permutations_lhs = permutations(vecs);
 
-        let permutations_rhs = vec![
-            vec![0,1,2,3,4,5],
-            vec![1,0,2,3,4,5],
-            vec![1,2,0,3,4,5],
-            vec![1,2,3,0,4,5],
-            vec![1,2,3,4,0,5],
-            vec![1,2,3,4,5,0],
-        ];
-
         let mut c = 0;
 
         let time_interval = TimeInterval::new(TS::new(0), TS::new(10));
         for rhs in &permutations_lhs[0..100] {
             for lhs in permutations_lhs.clone() {
                 c += 1;
+
+                println!("--------------------------------------------------------------------------");
+                println!("RHS order: ");
+                for r in rhs.clone() {
+                    print!(" {r} ")
+                }
+
+                println!("\nLHS order: ");
+                for r in lhs.clone() {
+                    print!(" {r} ")
+                }
+                println!("");
+
                 test_until_property(data_lhs.clone(), data_rhs.clone(), lhs_attrs.clone(), rhs_attrs.clone(),
                                     times.clone(), data_expected.clone(), rhs.clone(), lhs.clone(), time_interval.clone());
             }

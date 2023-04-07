@@ -528,9 +528,10 @@ impl<G: Scope<Timestamp=Product<RootTimestamp, usize>>> Operators<G> for Stream<
                         data.drain(..).for_each(|(ts, rec)| {
                             match rec {
                                 Record::Data(_, tuple) => {
+                                    //println!("---------- LHS Worker {}", worker_index.clone());
                                     for (tp_tmp, ts_tmp, sat) in process_alpha(tp, ts, &mut time_table, tuple.clone(), &mut alphas, &mut betas, &mut index, interval, &mut counter,false) {
                                         // add result into results
-                                        // println!("lhs result at {}", tp.clone());
+                                        println!("lhs result at {}:  TMP_TP {}: {} {}", tp.clone(), tp_tmp.clone(), sat[0].clone(), sat[1].clone());
                                         results.entry(tp_tmp).or_insert(Vec::new()).push((ts_tmp.clone(), Data(true, sat.clone())));
                                     }
                                 },
@@ -562,8 +563,9 @@ impl<G: Scope<Timestamp=Product<RootTimestamp, usize>>> Operators<G> for Stream<
                         data.drain(..).for_each(|(ts, rec)| {
                             match rec {
                                 Record::Data(_, tuple) => {
+                                   // println!("---------- RHS Worker {}", worker_index.clone());
                                     for (tp_tmp, ts_tmp, sat) in process_beta(tp, ts, &mut time_table, tuple.clone(), rhs_index_location.clone(), &mut alphas, &mut betas, &mut index, interval, &mut counter, false) {
-                                        //println!("rhs result at {}:  TMP_TP {}: {} {}", tp.clone(), tp_tmp.clone(), sat[0].clone(), sat[1].clone());
+                                        println!("rhs result at {}:  TMP_TP {}: {} {}", tp.clone(), tp_tmp.clone(), sat[0].clone(), sat[1].clone());
                                         results.entry(tp_tmp).or_insert(Vec::new()).push((ts_tmp.clone(), Record::Data(true, sat.clone())));
                                     }
                                 },
@@ -589,7 +591,15 @@ impl<G: Scope<Timestamp=Product<RootTimestamp, usize>>> Operators<G> for Stream<
 
                     for (tp_tmp, data) in results.iter_mut() {
                         if let Some(time) = capas.get(&tp_tmp) {
-                            output.session(time).give_iterator(data.drain(..));
+                            //println!("Length of capas {}", capas.len());
+                            for d in data.drain(..) {
+                                let (tmps_ts, tmp_d) = d.clone();
+                                println!("-- -- -- Send Output at TP {} TS {}", time.inner.clone(), tmps_ts);
+                                output.session(time).give(d);
+                            }
+                            //output.session(time).give_iterator(data.drain(..));
+                        }else if !data.is_empty() {
+                            println!("Cap is missing {tp_tmp}");
                         }
                     }
 
@@ -647,7 +657,7 @@ impl<G: Scope<Timestamp=Product<RootTimestamp, usize>>> Operators<G> for Stream<
                         }
 
                         if end_of_stream_lhs && end_of_stream_rhs {
-                            //println!("triggered");
+                            println!("triggered");
                             capas.clear();
                         }
                     });
@@ -701,9 +711,10 @@ impl<G: Scope<Timestamp=Product<RootTimestamp, usize>>> Operators<G> for Stream<
                     let k1 = split_keys(rec.clone(), &key_indices).0;
                     let hash = calculate_hash(&k1);
                     (hash.clone() .. hash.clone()+1)
+
                 },
                 Record::MetaData(_) => {
-                    /*println!("in broadcast");
+                    /* println!("in broadcast");
                     for x in (0 .. peers) {
                         print!("{x} ");
                     }
@@ -745,12 +756,17 @@ pub(crate) fn compute_beta_satisfaction(beta_record: Vec<Arg>, mut time_table: H
 }
 
 pub(crate) fn compute_alpha_satisfactions(beta_record: Vec<Arg>, mut beta_ds: &mut NaiveSatisfactionDs, mut time_table: HashMap<usize, usize>, time_interval: TimeInterval, current_tp: usize) -> Vec<(usize, usize, Vec<Arg>)> {
+    //println!("Alpha Sats:");
     // empty or vector with two elements
     let vals = beta_ds.output();
+
     // pattern match if empty no new satisfactions
     if vals.is_empty() {
+        //println!("No output");
         return vec![];
     }
+
+    //println!("Output [{}, {}]", vals[0].clone(), vals[1].clone());
 
 
     // interval computation for a timestamp
@@ -872,6 +888,7 @@ pub(crate) fn process_beta(tp : usize, ts : usize, tp_to_ts: &mut HashMap<usize,
                            tuple: Vec<Arg>, rhs_index_location : Vec<usize>, alphas : &mut HashMap<Vec<Arg>, NaiveSatisfactionDs>,
                            betas: &mut HashMap<Vec<Arg>, Vec<(usize, NaiveSatisfactionDs)>>, index: &mut HashMap<Vec<Arg>, Vec<Vec<Arg>>>, interval : TimeInterval, counter: &mut usize, mode : bool) -> Vec<(usize, usize, Vec<Arg>)> {
     tp_to_ts.entry(tp).or_insert_with(|| ts);
+    //println!("process beta: ");
     // check if beta exists if yes ignore (necessary?)
     let key_assignments = split_keys_values(tuple.clone(), rhs_index_location.clone());
 
@@ -885,13 +902,19 @@ pub(crate) fn process_beta(tp : usize, ts : usize, tp_to_ts: &mut HashMap<usize,
 
     // todo build in switch
     let mut satisfied = compute_beta_satisfaction(tuple.clone(), tp_to_ts.clone(), interval, tp.clone());
-
+    //println!("Output beta {}", satisfied.len()==1);
     // todo build in switch
     // check output
     //println!("Called from Beta: ");
     let mut sat1 = compute_alpha_satisfactions(tuple.clone(), &mut ds,
                                                tp_to_ts.clone(), interval, tp.clone());
     satisfied.append(&mut sat1);
+
+    /*for (i, t, sat) in satisfied.clone() {
+        print!("Produced Output: TP {i}, TS {i}");
+        print_rec(sat);
+        println!("")
+    }*/
 
     // insert to beta
     if betas.contains_key(&tuple.clone()) {
@@ -920,6 +943,8 @@ pub(crate) fn process_alpha(tp : usize, ts : usize, tp_to_ts: &mut HashMap<usize
     // also update all betas subscribed to the index entry or create an entry
     tp_to_ts.entry(tp).or_insert_with(|| ts);
 
+    //println!("Process Alpha:");
+
     // insert alpha tuple in data structure either by create a new entry or updating an existing one
     if !alphas.contains_key(&tuple.clone()) {
         // only NaiveSatisfactionDs for Beta need to be the represented mode (since/until)
@@ -935,9 +960,9 @@ pub(crate) fn process_alpha(tp : usize, ts : usize, tp_to_ts: &mut HashMap<usize
         alphas.entry(tuple.clone()).or_default().insert(tp.clone());
     }
 
-    /*println!("Alphas at Tp {}:", tp.clone());
-    print_vec(alphas.entry(tuple.clone()).or_default().copy_satisfactions());
-    println!("\n");*/
+    //println!("Alphas at Tp {}:", tp.clone());
+    //print_vec(alphas.entry(tuple.clone()).or_default().copy_satisfactions());
+    //println!("\n");
 
     // also update all betas subscribed to the index entry or create an entry
     if !index.contains_key(&tuple.clone()) {
@@ -953,8 +978,8 @@ pub(crate) fn process_alpha(tp : usize, ts : usize, tp_to_ts: &mut HashMap<usize
             to_remove.push(ent.clone());
         }
 
-        /*print_rec(ent.clone());
-        println!("");*/
+      //  print_rec(ent.clone());
+      //  println!("");
 
         let mut tmp_beta = betas.entry(ent.clone()).or_default();
         for (_, tmp) in tmp_beta {
@@ -964,6 +989,11 @@ pub(crate) fn process_alpha(tp : usize, ts : usize, tp_to_ts: &mut HashMap<usize
             let mut satisfied = compute_alpha_satisfactions(ent.clone(), tmp,
                                                             tp_to_ts.clone(), interval, tp.clone());
             results.append(&mut satisfied);
+        /*    for (i, t, sat) in results.clone() {
+                print!("Produced Output: TP {i}, TS {i}");
+                print_rec(sat);
+                println!("")
+            }*/
         }
     }
 
