@@ -440,7 +440,7 @@ impl<G: Scope<Timestamp=Product<RootTimestamp, usize>>> Operators<G> for Stream<
                    }
                }
 
-               alpha_notificator.for_each(&[lhs_input.frontier()], |time, _| {
+               alpha_notificator.for_each(&[lhs_input.frontier(), rhs_input.frontier()], |time, _| {
                    /*let tp = time.inner.clone();
                    // clean up alphas
                    for (_, alpha_ds) in alphas.iter_mut() {
@@ -448,7 +448,7 @@ impl<G: Scope<Timestamp=Product<RootTimestamp, usize>>> Operators<G> for Stream<
                    }*/
                });
 
-               beta_notificator.for_each(&[rhs_input.frontier()], |time, _| {
+               beta_notificator.for_each(&[lhs_input.frontier(), rhs_input.frontier()], |time, _| {
                    /*let tp = time.inner.clone();
 
                    let mut tmp_beta_hashmap = HashMap::new();
@@ -607,18 +607,17 @@ impl<G: Scope<Timestamp=Product<RootTimestamp, usize>>> Operators<G> for Stream<
                     // given each time check if it is save to release (no more output with time x, including some clean up)
                     // unsafe because true will be retained and false remove
                     // frontiers necessary to know if all data was received
-                    alpha_notificator.for_each(&[lhs_input.frontier()], |time, _| {
+                    alpha_notificator.for_each(&[lhs_input.frontier(), rhs_input.frontier()], |time, _| {
                         /*let tp = time.inner.clone();
-
                         // clean up alphas
                         for (_, alpha_ds) in alphas.iter_mut() {
                            alpha_ds.clean_up(tp.clone());
                         }*/
                     });
 
-                    beta_notificator.for_each(&[rhs_input.frontier()], |time, _| {
-                        /*// find gap in alpha
-                        let tp = time.inner.clone();
+                    beta_notificator.for_each(&[lhs_input.frontier(), rhs_input.frontier()], |time, _| {
+                        // find gap in alpha
+                        /*let tp = time.inner.clone();
                         let mut tmp_beta_hashmap = HashMap::new();
                         for (k, tmp_vec_beta ) in betas.iter() {
                             let mut new_vec = Vec::new();
