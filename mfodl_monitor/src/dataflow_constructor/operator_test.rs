@@ -2228,18 +2228,6 @@ mod test {
         for rhs in permutations_rhs.clone() {
             for lhs in permutations_lhs.clone() {
                 c += 1;
-                println!("--------------------------------------------------------------------------");
-                println!("RHS order: ");
-                for r in rhs.clone() {
-                    print!(" {r} ")
-                }
-
-                println!("\nLHS order: ");
-                for r in lhs.clone() {
-                    print!(" {r} ")
-                }
-                println!("");
-
                 test_until_property(data_lhs.clone(), data_rhs.clone(), lhs_attrs.clone(), rhs_attrs.clone(),
                                     times.clone(), data_expected.clone(), rhs.clone(), lhs.clone(), time_interval.clone());
             }
@@ -2289,7 +2277,7 @@ mod test {
         let mut c = 0;
 
         let time_interval = TimeInterval::new(TS::new(0), TS::new(10));
-        for x in 0..200 {
+        for x in 0..500 {
             for rhs in vec![vec![0,1,2,3,4,5]] {
                 for lhs in vec![vec![3,  1,  2,  4,  5,  0]] {
                     c += 1;
@@ -2329,7 +2317,6 @@ mod test {
             (3, vec![(3, vec![1, 1])]),
             (4, vec![(4, vec![1, 1])]),
             (5, vec![(5, vec![1, 1])]),
-
         ];
 
         let times = vec![(0), (1), (2), (3), (4), (5)];
@@ -2346,18 +2333,6 @@ mod test {
         for rhs in &permutations_lhs[0..100] {
             for lhs in permutations_lhs.clone() {
                 c += 1;
-
-                println!("--------------------------------------------------------------------------");
-                println!("RHS order: ");
-                for r in rhs.clone() {
-                    print!(" {r} ")
-                }
-
-                println!("\nLHS order: ");
-                for r in lhs.clone() {
-                    print!(" {r} ")
-                }
-                println!("");
 
                 test_until_property(data_lhs.clone(), data_rhs.clone(), lhs_attrs.clone(), rhs_attrs.clone(),
                                     times.clone(), data_expected.clone(), rhs.clone(), lhs.clone(), time_interval.clone());
@@ -2570,15 +2545,16 @@ mod test {
                     }
                 }
                 worker.step();
-
-                let prod = Product::new(cap_lhs.outer.clone(), max_length);
-                let tmp_cap = cap_lhs.delayed(&prod);
-
-                lhs_input.session(tmp_cap).give((max_length, Record::MetaData(false)));
-
-                let tmp_cap1 = cap_lhs.delayed(&prod);
-                rhs_input.session(tmp_cap1).give((max_length, Record::MetaData(false)));
             }
+
+            let prod = Product::new(cap_lhs.outer.clone(), max_length);
+            let tmp_cap = cap_lhs.delayed(&prod);
+            lhs_input.session(tmp_cap).give((max_length, Record::MetaData(false)));
+
+            let prod = Product::new(cap_rhs.outer.clone(), max_length);
+            let tmp_cap1 = cap_rhs.delayed(&prod);
+            rhs_input.session(tmp_cap1).give((max_length, Record::MetaData(false)));
+            worker.step();
         }).unwrap();
 
         let mut actual_res: Vec<_> = recv.extract().iter().cloned()
@@ -2790,115 +2766,11 @@ mod test {
             if join_var == 1 {
                 let prod = Product::new(cap_lhs.outer.clone(), max_length);
                 let tmp_cap = cap_lhs.delayed(&prod);
-
                 lhs_input.session(tmp_cap).give((max_length, Record::MetaData(false)));
 
-                let tmp_cap1 = cap_lhs.delayed(&prod);
+                let prod = Product::new(cap_rhs.outer.clone(), max_length);
+                let tmp_cap1 = cap_rhs.delayed(&prod);
                 rhs_input.session(tmp_cap1).give((max_length, Record::MetaData(false)));
-            }
-        }).unwrap();
-
-        let mut actual_res: Vec<_> = recv.extract().iter().cloned()
-            .map(|(time, tuples)| (time.inner, tuples))
-            .collect();
-
-        //Vector of (timepoint, Vector of (timestamp, data))
-        let mut expected_res = expected.into_iter().map(
-            |(timepoint, tuples)| {
-                // process tuples
-                let mut tmp_vec_in = vec![];
-                for (ts, tup) in tuples.iter() {
-                    let mut tmp_vec = vec![];
-                    for t in tup {
-                        tmp_vec.push(Arg::Int(*t))
-                    }
-
-                    tmp_vec_in.push((*ts, Record::Data(true, tmp_vec)));
-                }
-                (timepoint, tmp_vec_in)
-            }).collect();
-
-        sort_operator_result(&mut actual_res);
-        sort_operator_result(&mut expected_res);
-
-        // Printing results:
-        println!("\nExpected:");
-        print_operator_result(&expected_res);
-        println!("\nActual:");
-        print_operator_result(&actual_res);
-
-        assert_eq!(expected_res, actual_res);
-    }
-
-    fn test_temporal(join_var: i32,
-                     data_lhs: Vec<Vec<(usize, Vec<i32>)>>,
-                     data_rhs: Vec<Vec<(usize, Vec<i32>)>>,
-                     lhs_attrs: Vec<String>,
-                     rhs_attrs: Vec<String>,
-                     times: Vec<usize>,
-                     mut expected: Vec<(usize, Vec<(usize, Vec<i32>)>)>,
-                     time_interval : TimeInterval) {
-        let (send, recv) = ::std::sync::mpsc::channel();
-        let send = std::sync::Arc::new(std::sync::Mutex::new(send));
-        timely::execute(timely::Configuration::Process(NUM_WORKERS), move |worker| {
-            let send = send.lock().unwrap().clone();
-
-            let (mut lhs_input, mut rhs_input, probe) =
-                worker.dataflow::<usize, _, _>(|scope| {
-                    let (lhs_input, lhs_stream) = scope.new_input::<(usize, Record)>();
-                    let (rhs_input, rhs_stream) = scope.new_input::<(usize, Record)>();
-
-                    let (attr, output) = match join_var {
-                        0 => {
-                            lhs_stream.since(&mut 0, &rhs_stream, &lhs_attrs, &rhs_attrs, time_interval)
-                        },
-                        1 => {
-                            lhs_stream.until(&mut 0, &rhs_stream, &lhs_attrs, &rhs_attrs, time_interval)
-                        }
-                        _ => panic!()
-                    };
-
-                    let probe = output.probe();
-                    output.capture_into(send);
-                    (lhs_input, rhs_input, probe)
-                });
-
-
-            // give a list of pairs tp -> ts
-
-            let max_length = max(data_rhs.len(), data_lhs.len());
-            for round in 0usize..max_length {
-                if worker.index() == 0 {
-                    if round < data_lhs.len() {
-                        data_lhs.get(round).unwrap().iter().for_each(|(t, data)| {
-                            let event = Record::Data(true, data.iter().cloned().map(|arg| { Arg::Int(arg) }).collect());
-                            lhs_input.send((t.clone(), event));
-                        });
-                    }
-
-                    if round < data_rhs.len() {
-                        data_rhs.get(round).unwrap().iter().for_each(|(t, data)| {
-                            let event = Record::Data(true, data.iter().cloned().map(|arg| { Arg::Int(arg) }).collect());
-                            rhs_input.send((t.clone(), event));
-                        });
-                    }
-                }
-
-                let new_time = times[round];
-                if round < data_rhs.len() {
-                    lhs_input.advance_to(new_time);
-                }
-
-                if round < data_rhs.len() {
-                    rhs_input.advance_to(new_time);
-                }
-
-                if data_rhs.len() <= data_lhs.len() {
-                    worker.step_while(|| probe.less_than(rhs_input.time()));
-                }else {
-                    worker.step_while(|| probe.less_than(lhs_input.time()));
-                }
-
             }
         }).unwrap();
 

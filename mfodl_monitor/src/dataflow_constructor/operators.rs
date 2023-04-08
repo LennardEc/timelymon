@@ -354,9 +354,13 @@ impl<G: Scope<Timestamp=Product<RootTimestamp, usize>>> Operators<G> for Stream<
 
         let mut counter = 0;
 
-        let worker_index = self.scope().index().clone();
+        let mut end_of_stream_lhs = false;
+        let mut end_of_stream_rhs = false;
 
-        let output_stream = self.binary_frontier(&rhs_stream, lhs_pact, rhs_pact, "Since",
+        let output_stream = self.binary_frontier(&rhs_stream,
+                                                 lhs_pact,
+                                                 rhs_pact,
+                                                 "Since",
          move |cap,info | {
              let mut notificator = FrontierNotificator::new();
              let mut alpha_notificator = FrontierNotificator::new();
@@ -389,6 +393,7 @@ impl<G: Scope<Timestamp=Product<RootTimestamp, usize>>> Operators<G> for Stream<
                                if worker_index == 0 {
                                    output.session(&time).give((ts.clone(), MetaData(false)))
                                }
+                               end_of_stream_lhs = true;
                            },
                        }
                    });
@@ -421,6 +426,7 @@ impl<G: Scope<Timestamp=Product<RootTimestamp, usize>>> Operators<G> for Stream<
                                if worker_index == 0 {
                                    output.session(&time).give((ts.clone(), MetaData(false)))
                                }
+                               end_of_stream_rhs = true;
                            },
                        }
                    });
@@ -502,7 +508,10 @@ impl<G: Scope<Timestamp=Product<RootTimestamp, usize>>> Operators<G> for Stream<
         // counter
         let mut counter = 0;
 
-
+        let mut end_of_stream_lhs = false;
+        let mut end_of_stream_tp_lhs = 0;
+        let mut end_of_stream_rhs = false;
+        let mut end_of_stream_tp_rhs = 0;
 
         let output_stream = self.binary_frontier(
             &rhs_stream,
@@ -514,12 +523,9 @@ impl<G: Scope<Timestamp=Product<RootTimestamp, usize>>> Operators<G> for Stream<
                 let mut beta_notificator = FrontierNotificator::new();
                 let mut notificator = FrontierNotificator::new();
 
-                let mut end_of_stream_lhs = false;
-                let mut end_of_stream_rhs = false;
-
                 move |lhs_input, rhs_input, output| {
                     // hold on to edge changes until it is time.
-                    while let Some((time, data)) = lhs_input.next() {
+                    lhs_input.for_each(|time, data|  {
                         let tp = time.inner.clone();
                         let tp_prod = &Product::new(time.outer.clone(), tp.clone());
                         alpha_notificator.notify_at(time.delayed(tp_prod));
@@ -531,7 +537,7 @@ impl<G: Scope<Timestamp=Product<RootTimestamp, usize>>> Operators<G> for Stream<
                                     //println!("---------- LHS Worker {}", worker_index.clone());
                                     for (tp_tmp, ts_tmp, sat) in process_alpha(tp, ts, &mut time_table, tuple.clone(), &mut alphas, &mut betas, &mut index, interval, &mut counter,false) {
                                         // add result into results
-                                        println!("lhs result at {}:  TMP_TP {}: {} {}", tp.clone(), tp_tmp.clone(), sat[0].clone(), sat[1].clone());
+                                        //println!("lhs result at {}:  TMP_TP {}: {} {}", tp.clone(), tp_tmp.clone(), sat[0].clone(), sat[1].clone());
                                         results.entry(tp_tmp).or_insert(Vec::new()).push((ts_tmp.clone(), Data(true, sat.clone())));
                                     }
                                 },
@@ -544,17 +550,18 @@ impl<G: Scope<Timestamp=Product<RootTimestamp, usize>>> Operators<G> for Stream<
                                 },
                                 // forward end of stream
                                 Record::MetaData(false) => {
-                                    end_of_stream_lhs = true;
                                     if worker_index == 0 {
                                         output.session(&time).give((ts.clone(), MetaData(false)))
                                     }
+                                    end_of_stream_lhs = true;
+                                    end_of_stream_tp_lhs = tp.clone();
                                 },
                             }
                         });
                         capas.entry(tp.clone()).or_insert_with(|| time.retain());
-                    }
+                    });
 
-                    while let Some((time, data)) = rhs_input.next() {
+                    rhs_input.for_each(|time, data|  {
                         let tp = time.inner.clone();
                         let tp_prod = &Product::new(time.outer.clone(), tp.clone());
                         beta_notificator.notify_at(time.delayed(tp_prod));
@@ -565,7 +572,7 @@ impl<G: Scope<Timestamp=Product<RootTimestamp, usize>>> Operators<G> for Stream<
                                 Record::Data(_, tuple) => {
                                    // println!("---------- RHS Worker {}", worker_index.clone());
                                     for (tp_tmp, ts_tmp, sat) in process_beta(tp, ts, &mut time_table, tuple.clone(), rhs_index_location.clone(), &mut alphas, &mut betas, &mut index, interval, &mut counter, false) {
-                                        println!("rhs result at {}:  TMP_TP {}: {} {}", tp.clone(), tp_tmp.clone(), sat[0].clone(), sat[1].clone());
+                                       // println!("rhs result at {}:  TMP_TP {}: {} {}", tp.clone(), tp_tmp.clone(), sat[0].clone(), sat[1].clone());
                                         results.entry(tp_tmp).or_insert(Vec::new()).push((ts_tmp.clone(), Record::Data(true, sat.clone())));
                                     }
                                 },
@@ -578,28 +585,21 @@ impl<G: Scope<Timestamp=Product<RootTimestamp, usize>>> Operators<G> for Stream<
                                 },
                                 // forward end of stream
                                 Record::MetaData(false) => {
-                                    end_of_stream_rhs = true;
                                     if worker_index == 0 {
                                         output.session(&time).give((ts.clone(), MetaData(false)))
                                     }
+                                    end_of_stream_rhs = true;
+                                    end_of_stream_tp_rhs = tp.clone();
                                 },
                             }
                         });
                         capas.entry(tp.clone()).or_insert_with(|| time.retain());
-                    }
+                    });
 
 
                     for (tp_tmp, data) in results.iter_mut() {
                         if let Some(time) = capas.get(&tp_tmp) {
-                            //println!("Length of capas {}", capas.len());
-                            for d in data.drain(..) {
-                                let (tmps_ts, tmp_d) = d.clone();
-                                println!("-- -- -- Send Output at TP {} TS {}", time.inner.clone(), tmps_ts);
-                                output.session(time).give(d);
-                            }
-                            //output.session(time).give_iterator(data.drain(..));
-                        }else if !data.is_empty() {
-                            println!("Cap is missing {tp_tmp}");
+                            output.session(time).give_iterator(data.drain(..));
                         }
                     }
 
@@ -646,9 +646,12 @@ impl<G: Scope<Timestamp=Product<RootTimestamp, usize>>> Operators<G> for Stream<
                         // todo more efficent data structure to reduce iterations over capas
                         // to remove
                         let mut to_remove = Vec::new();
-                        for (tmp_tp, _) in capas.iter() {
+
+                        let current_ts = *time_table.entry(tp).or_default();
+                        for (tmp_tp, _) in capas.iter(){
                             //println!("---------- Capability TP {} + right bound {} < frontier tp {}", tmp_tp.clone(), b.clone(), tp.clone());
-                            if tmp_tp + b < tp {
+                            let tmp_ts = *time_table.entry(tmp_tp.clone()).or_default();
+                            if tmp_ts + b < current_ts {
                                 to_remove.push(tmp_tp.clone());
                             }
                         }
@@ -656,8 +659,8 @@ impl<G: Scope<Timestamp=Product<RootTimestamp, usize>>> Operators<G> for Stream<
                             capas.remove(&t);
                         }
 
-                        if end_of_stream_lhs && end_of_stream_rhs {
-                            println!("triggered");
+                        if end_of_stream_lhs && end_of_stream_rhs &&
+                            tp == end_of_stream_tp_lhs && tp == end_of_stream_tp_rhs {
                             capas.clear();
                         }
                     });
