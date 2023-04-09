@@ -1,10 +1,12 @@
 use std::cmp::min;
-use std::collections::{HashMap, HashSet};
+use std::collections::{BTreeMap, HashMap, HashSet};
 use std::{fmt, vec};
 use std::fmt::{Debug, Formatter};
 use std::fs::File;
 use std::io::Write;
 use std::iter::FromIterator;
+use std::ops::Bound::{Excluded, Included};
+use std::ops::Range;
 use abomonation::Abomonation;
 use nom::print;
 //use rustyline::CompletionType::List;
@@ -511,18 +513,21 @@ impl<G: Scope<Timestamp=Product<RootTimestamp, usize>>> Operators<G> for Stream<
         let mut index: HashMap<Vec<Arg>, Vec<Vec<Arg>>> = HashMap::new();
         // tp -> ts mapping
         let mut time_table : HashMap<usize, usize> = HashMap::new();
+        // saving all capabilities keys for faster access
+        let mut sorted_capas : BTreeMap<usize, usize> = BTreeMap::new();
         // saving all capabilities and the time point
-        //let mut capas : Vec<Capability<Product<RootTimestamp, usize>>> = Vec::new();
         let mut capas : HashMap<usize, Capability<Product<RootTimestamp, usize>>> = HashMap::new();
         // Result: safe time together with data, in each iteration iterate of each non empty entrance and send data
         let mut results : HashMap<usize, Vec<(usize, Record)>> = HashMap::new();
         // counter
         let mut counter = 0;
 
+
         let mut end_of_stream_lhs = false;
         let mut end_of_stream_tp_lhs = 0;
         let mut end_of_stream_rhs = false;
         let mut end_of_stream_tp_rhs = 0;
+
 
         let output_stream = self.binary_frontier(
             &rhs_stream,
@@ -570,7 +575,9 @@ impl<G: Scope<Timestamp=Product<RootTimestamp, usize>>> Operators<G> for Stream<
                                 },
                             }
                         });
+
                         capas.entry(tp.clone()).or_insert_with(|| time.retain());
+                        sorted_capas.insert(*time_table.entry(tp.clone()).or_default(), tp.clone());
                     });
 
                     rhs_input.for_each(|time, data|  {
@@ -585,7 +592,7 @@ impl<G: Scope<Timestamp=Product<RootTimestamp, usize>>> Operators<G> for Stream<
                                     beta_notificator.notify_at(time.delayed(tp_prod));
 
                                     for (tp_tmp, ts_tmp, sat) in process_beta(tp, ts, &mut time_table, tuple.clone(), rhs_index_location.clone(), &mut alphas, &mut betas, &mut index, interval, &mut counter, false) {
-                                       // println!("rhs result at {}:  TMP_TP {}: {} {}", tp.clone(), tp_tmp.clone(), sat[0].clone(), sat[1].clone());
+                                        //println!("rhs result at {}:  TMP_TP {}: {} {}", tp.clone(), tp_tmp.clone(), sat[0].clone(), sat[1].clone());
                                         results.entry(tp_tmp).or_insert(Vec::new()).push((ts_tmp.clone(), Record::Data(true, sat.clone())));
                                     }
                                 },
@@ -606,7 +613,9 @@ impl<G: Scope<Timestamp=Product<RootTimestamp, usize>>> Operators<G> for Stream<
                                 },
                             }
                         });
+
                         capas.entry(tp.clone()).or_insert_with(|| time.retain());
+                        sorted_capas.insert(*time_table.entry(tp.clone()).or_default(), tp.clone());
                     });
 
 
@@ -618,7 +627,7 @@ impl<G: Scope<Timestamp=Product<RootTimestamp, usize>>> Operators<G> for Stream<
 
 
                     alpha_notificator.for_each(&[lhs_input.frontier(), rhs_input.frontier()], |time, _| {
-                        // find the alphas that are safe to remove like notificator
+                        /*// find the alphas that are safe to remove like notificator
                         let current_tp = time.inner.clone();
                         let current_ts = *time_table.entry(current_tp.clone()).or_default();
 
@@ -633,7 +642,7 @@ impl<G: Scope<Timestamp=Product<RootTimestamp, usize>>> Operators<G> for Stream<
                             for (_, alpha_ds) in alphas.iter_mut() {
                                 alpha_ds.clean_up(current_tp.clone());
                             }
-                        }
+                        }*/
                     });
 
                     beta_notificator.for_each(&[lhs_input.frontier(), rhs_input.frontier()], |time, _| {
@@ -670,6 +679,39 @@ impl<G: Scope<Timestamp=Product<RootTimestamp, usize>>> Operators<G> for Stream<
 
                     // manage releasing of time points
                     notificator.for_each(&[lhs_input.frontier(), rhs_input.frontier()], |time, _| {
+                        let current_tp = time.inner.clone();
+                        let current_ts = *time_table.entry(current_tp.clone()).or_default();
+                        let b = match interval.get_end() {
+                            None => 0,
+                            Some(b) => b
+                        };
+
+                        if !(b > current_ts) {
+                            let cut_off = current_ts - b;
+                            let mut to_remove = Vec::new();
+                            for (_, key_tp) in sorted_capas.range((Included(0 as usize), Excluded(cut_off))) {
+                                //println!("Tp to remove: {}", key_tp.clone());
+                                if let Some(_) = capas.get(&key_tp) {
+                                        //println!("---------- Removed");
+                                    to_remove.push(key_tp.clone());
+                                }
+
+                            }
+                           // println!("");
+
+                            for t in to_remove {
+                                capas.remove(&t);
+                                sorted_capas.remove(&t);
+                            }
+                        }
+
+                        if end_of_stream_lhs && end_of_stream_rhs &&
+                            current_tp == end_of_stream_tp_lhs && current_tp == end_of_stream_tp_rhs {
+                            capas.clear();
+                        }
+                    });
+
+                    /*notificator.for_each(&[lhs_input.frontier(), rhs_input.frontier()], |time, _| {
                         let tp = time.inner.clone();
                         let b = match interval.get_end() {
                             None => 0,
@@ -696,7 +738,7 @@ impl<G: Scope<Timestamp=Product<RootTimestamp, usize>>> Operators<G> for Stream<
                             tp == end_of_stream_tp_lhs && tp == end_of_stream_tp_rhs {
                             capas.clear();
                         }
-                    });
+                    });*/
                 }});
         (rhs_attrs.clone(), output_stream)
     }

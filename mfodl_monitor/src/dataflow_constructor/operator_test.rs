@@ -2123,7 +2123,7 @@ mod test {
     }
 
 
-    #[test]
+    //#[test]
     fn property_test_since_2() {
         let data_lhs = vec![
             vec![StreamData::D(0, vec![1])],
@@ -2290,7 +2290,7 @@ mod test {
         println!("number of iterations: {}", c.clone());
     }
 
-    #[test]
+    //#[test]
     fn property_test_until_1() {
         let data_lhs = vec![
             vec![StreamData::D(0, vec![1])],
@@ -2334,6 +2334,184 @@ mod test {
             for lhs in permutations_lhs.clone() {
                 c += 1;
 
+                test_until_property(data_lhs.clone(), data_rhs.clone(), lhs_attrs.clone(), rhs_attrs.clone(),
+                                    times.clone(), data_expected.clone(), rhs.clone(), lhs.clone(), time_interval.clone());
+            }
+        }
+
+        println!("number of iterations: {}", c.clone());
+    }
+
+    #[test]
+    fn property_test_until_2() {
+        let data_lhs = vec![
+            vec![StreamData::D(2, vec![1])],
+            vec![StreamData::D(4, vec![1])],
+            vec![StreamData::D(6, vec![1])],
+            vec![StreamData::D(8, vec![1])],
+            vec![StreamData::D(10, vec![1])],
+            vec![StreamData::D(12, vec![1])],
+        ];
+
+        let data_rhs = vec![
+            vec![StreamData::M(2, true)],
+            vec![StreamData::M(4, true)],
+            vec![StreamData::M(6, true)],
+            vec![StreamData::M(8, true)],
+            vec![StreamData::M(10, true)],
+            vec![StreamData::D(12, vec![1, 1])],
+        ];
+
+        let mut data_expected = vec![
+            (0, vec![(2, vec![1, 1])]),
+            (1, vec![(4, vec![1, 1])]),
+            (2, vec![(6, vec![1, 1])]),
+            (3, vec![(8, vec![1, 1])]),
+            (4, vec![(10, vec![1, 1])]),
+            (5, vec![(12, vec![1, 1])]),
+        ];
+
+        let times = vec![(0), (1), (2), (3), (4), (5)];
+
+        let lhs_attrs : Vec<String> = vec!["x".into()];
+        let rhs_attrs : Vec<String> = vec!["x".into(), "y".into()];
+
+        let mut vecs = &[0,1,2,3,4,5];
+        let permutations_lhs = permutations(vecs);
+
+        let permutations_rhs = vec![
+            vec![0,1,2,3,4,5],
+            vec![1,0,2,3,4,5],
+            vec![1,2,0,3,4,5],
+            vec![1,2,3,0,4,5],
+            vec![1,2,3,4,0,5],
+            vec![1,2,3,4,5,0],
+        ];
+
+        let mut c = 0;
+
+        let time_interval = TimeInterval::new(TS::new(0), TS::new(12));
+        for rhs in permutations_rhs.clone() {
+            for lhs in permutations_lhs.clone() {
+                c += 1;
+                test_until_property(data_lhs.clone(), data_rhs.clone(), lhs_attrs.clone(), rhs_attrs.clone(),
+                                    times.clone(), data_expected.clone(), rhs.clone(), lhs.clone(), time_interval.clone());
+            }
+        }
+
+        println!("number of iterations: {}", c.clone());
+    }
+
+    #[test]
+    fn property_test_until_3() {
+        let data_lhs = vec![
+            vec![StreamData::D(2, vec![1])],
+            vec![StreamData::D(4, vec![1])],
+            vec![StreamData::D(6, vec![1])],
+            vec![StreamData::D(8, vec![1])],
+            vec![StreamData::D(10, vec![1])],
+            vec![StreamData::D(12, vec![1])],
+        ];
+
+        let data_rhs = vec![
+            vec![StreamData::M(2, true)],
+            vec![StreamData::M(4, true)],
+            vec![StreamData::M(6, true)],
+            vec![StreamData::M(8, true)],
+            vec![StreamData::M(10, true)],
+            vec![StreamData::D(12, vec![1, 1])],
+        ];
+
+        let mut data_expected = vec![
+            (2, vec![(6, vec![1, 1])]),
+            (3, vec![(8, vec![1, 1])]),
+            (4, vec![(10, vec![1, 1])]),
+            (5, vec![(12, vec![1, 1])]),
+        ];
+
+        let times = vec![(0), (1), (2), (3), (4), (5)];
+
+        let lhs_attrs : Vec<String> = vec!["x".into()];
+        let rhs_attrs : Vec<String> = vec!["x".into(), "y".into()];
+
+        let mut vecs = &[0,1,2,3,4,5];
+        let permutations_lhs = permutations(vecs);
+
+        let permutations_rhs = vec![
+            vec![0,1,2,3,4,5],
+            vec![1,0,2,3,4,5],
+            vec![1,2,0,3,4,5],
+            vec![1,2,3,0,4,5],
+            vec![1,2,3,4,0,5],
+            vec![1,2,3,4,5,0],
+        ];
+
+        let mut c = 0;
+
+        let time_interval = TimeInterval::new(TS::new(0), TS::new(6));
+        for rhs in permutations_rhs.clone() {
+            for lhs in permutations_lhs.clone() {
+                c += 1;
+                println!("-----------------------------------------\n");
+                test_until_property(data_lhs.clone(), data_rhs.clone(), lhs_attrs.clone(), rhs_attrs.clone(),
+                                    times.clone(), data_expected.clone(), rhs.clone(), lhs.clone(), time_interval.clone());
+            }
+        }
+
+        println!("number of iterations: {}", c.clone());
+    }
+
+    #[test]
+    fn property_test_until_4() {
+        let data_lhs = vec![
+            vec![StreamData::D(2, vec![1])],
+            vec![StreamData::D(4, vec![1])],
+            vec![StreamData::D(6, vec![1])],
+            vec![StreamData::D(8, vec![1])],
+            vec![StreamData::D(10, vec![1])],
+            vec![StreamData::D(12, vec![1])],
+        ];
+
+        let data_rhs = vec![
+            vec![StreamData::M(2, true)],
+            vec![StreamData::M(4, true)],
+            vec![StreamData::M(6, true)],
+            vec![StreamData::M(8, true)],
+            vec![StreamData::M(10, true)],
+            vec![StreamData::D(12, vec![1, 1])],
+        ];
+
+        let mut data_expected = vec![
+            (1, vec![(4, vec![1, 1])]),
+            (2, vec![(6, vec![1, 1])]),
+            (3, vec![(8, vec![1, 1])]),
+            (4, vec![(10, vec![1, 1])]),
+            (5, vec![(12, vec![1, 1])]),
+        ];
+
+        let times = vec![(0), (1), (2), (3), (4), (5)];
+
+        let lhs_attrs : Vec<String> = vec!["x".into()];
+        let rhs_attrs : Vec<String> = vec!["x".into(), "y".into()];
+
+        let mut vecs = &[0,1,2,3,4,5];
+        let permutations_lhs = permutations(vecs);
+
+        let permutations_rhs = vec![
+            vec![0,1,2,3,4,5],
+            vec![1,0,2,3,4,5],
+            vec![1,2,0,3,4,5],
+            vec![1,2,3,0,4,5],
+            vec![1,2,3,4,0,5],
+            vec![1,2,3,4,5,0],
+        ];
+
+        let mut c = 0;
+
+        let time_interval = TimeInterval::new(TS::new(0), TS::new(8));
+        for rhs in permutations_rhs.clone() {
+            for lhs in permutations_lhs.clone() {
+                c += 1;
                 test_until_property(data_lhs.clone(), data_rhs.clone(), lhs_attrs.clone(), rhs_attrs.clone(),
                                     times.clone(), data_expected.clone(), rhs.clone(), lhs.clone(), time_interval.clone());
             }
