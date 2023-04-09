@@ -370,12 +370,13 @@ impl<G: Scope<Timestamp=Product<RootTimestamp, usize>>> Operators<G> for Stream<
                lhs_input.for_each(|time, data|  {
                    let tp = time.inner.clone();
                    let tp_prod = &Product::new(time.outer.clone(), tp.clone());
-                   alpha_notificator.notify_at(time.delayed(tp_prod));
                    notificator.notify_at(time.delayed(tp_prod));
 
                    data.drain(..).for_each(|(ts, rec)| {
                        match rec {
                            Record::Data(_, tuple) => {
+
+                               alpha_notificator.notify_at(time.delayed(tp_prod));
                                for (tp_tmp, ts_tmp, sat) in process_alpha(tp, ts, &mut time_table, tuple.clone(), &mut alphas, &mut betas, &mut index, interval, &mut counter, true) {
                                    // add result into results
                                    results.entry(tp_tmp).or_insert(Vec::new()).push((ts_tmp.clone(), Record::Data(true, sat.clone())));
@@ -403,12 +404,12 @@ impl<G: Scope<Timestamp=Product<RootTimestamp, usize>>> Operators<G> for Stream<
                rhs_input.for_each(|time, data|  {
                    let tp = time.inner.clone();
                    let tp_prod = &Product::new(time.outer.clone(), tp.clone());
-                   beta_notificator.notify_at(time.delayed(tp_prod));
                    notificator.notify_at(time.delayed(tp_prod));
 
                    data.drain(..).for_each(|(ts, rec)| {
                        match rec {
                            Record::Data(_, tuple) => {
+                               beta_notificator.notify_at(time.delayed(tp_prod));
                                for (tp_tmp, ts_tmp, sat) in process_beta(tp, ts, &mut time_table, tuple.clone(), rhs_index_location.clone(), &mut alphas, &mut betas, &mut index, interval, &mut counter,true) {
                                    results.entry(tp_tmp).or_insert(Vec::new()).push((ts_tmp.clone(), Record::Data(true, sat.clone())));
                                }
@@ -441,34 +442,45 @@ impl<G: Scope<Timestamp=Product<RootTimestamp, usize>>> Operators<G> for Stream<
                }
 
                alpha_notificator.for_each(&[lhs_input.frontier(), rhs_input.frontier()], |time, _| {
-                   /*let tp = time.inner.clone();
-                   // clean up alphas
+                   let tp = time.inner.clone();
+                   // given both frontiers are advanced to the same time point, remove all satisfaction to the left of the frontier
+                   // -> no new beta can arrive and all other betas have the satisfactions already
                    for (_, alpha_ds) in alphas.iter_mut() {
                        alpha_ds.clean_up(tp.clone())
-                   }*/
+                   }
                });
 
                beta_notificator.for_each(&[lhs_input.frontier(), rhs_input.frontier()], |time, _| {
-                   /*let tp = time.inner.clone();
+                   let tp = time.inner.clone();
 
-                   let mut tmp_beta_hashmap = HashMap::new();
-                   for (k, tmp_vec_beta ) in betas.iter() {
+                   // check which alphas have gaps
+                   let mut alpha_keys = Vec::new();
+                   for (keys, alpha_ds) in alphas.iter_mut() {
+                       if alpha_ds.has_gap(tp).0 {
+                           alpha_keys.push(keys.clone());
+                           print_rec(keys.clone());
+                       }
+                   }
+
+                   // try to remove betas
+                   for k in alpha_keys {
                        let mut new_vec = Vec::new();
-                       for (tmp_tp, tmp_ds) in tmp_vec_beta {
-                           let mut t = NaiveSatisfactionDs::init(true, tmp_ds.satisfactions.clone(),
-                                                                 tmp_ds.bound.clone() as usize);
+                        for (tmp_tp, beta_ds) in betas.entry(k.clone()).or_default() {
+                           let mut t = NaiveSatisfactionDs::init(true, beta_ds.satisfactions.clone(), 0);
+                           t.slide_bound(beta_ds.bound.clone() as usize);
                            if !t.safe_to_remove(tp.clone()) {
                                new_vec.push((tmp_tp.clone(), t))
                            }
                        }
-                       tmp_beta_hashmap.insert(k.clone(), new_vec);
+                       betas.insert(k.clone(), new_vec);
                    }
-                   betas = tmp_beta_hashmap;
 
-                   // remove empty entries
-                   betas.retain(|rec, vec| {
-                       !vec.is_empty()
-                   });*/
+                   if !alpha_keys.is_empty() {
+                       // remove empty entries
+                       betas.retain(|rec, vec| {
+                           !vec.is_empty()
+                       });
+                   }
                });
 
                notificator.for_each(&[lhs_input.frontier(), rhs_input.frontier()], |time, _| {
@@ -528,13 +540,14 @@ impl<G: Scope<Timestamp=Product<RootTimestamp, usize>>> Operators<G> for Stream<
                     lhs_input.for_each(|time, data|  {
                         let tp = time.inner.clone();
                         let tp_prod = &Product::new(time.outer.clone(), tp.clone());
-                        alpha_notificator.notify_at(time.delayed(tp_prod));
                         notificator.notify_at(time.delayed(tp_prod));
 
                         data.drain(..).for_each(|(ts, rec)| {
                             match rec {
                                 Record::Data(_, tuple) => {
                                     //println!("---------- LHS Worker {}", worker_index.clone());
+                                    alpha_notificator.notify_at(time.delayed(tp_prod));
+
                                     for (tp_tmp, ts_tmp, sat) in process_alpha(tp, ts, &mut time_table, tuple.clone(), &mut alphas, &mut betas, &mut index, interval, &mut counter,false) {
                                         // add result into results
                                         //println!("lhs result at {}:  TMP_TP {}: {} {}", tp.clone(), tp_tmp.clone(), sat[0].clone(), sat[1].clone());
@@ -564,13 +577,14 @@ impl<G: Scope<Timestamp=Product<RootTimestamp, usize>>> Operators<G> for Stream<
                     rhs_input.for_each(|time, data|  {
                         let tp = time.inner.clone();
                         let tp_prod = &Product::new(time.outer.clone(), tp.clone());
-                        beta_notificator.notify_at(time.delayed(tp_prod));
                         notificator.notify_at(time.delayed(tp_prod));
 
                         data.drain(..).for_each(|(ts, rec)| {
                             match rec {
                                 Record::Data(_, tuple) => {
                                    // println!("---------- RHS Worker {}", worker_index.clone());
+                                    beta_notificator.notify_at(time.delayed(tp_prod));
+
                                     for (tp_tmp, ts_tmp, sat) in process_beta(tp, ts, &mut time_table, tuple.clone(), rhs_index_location.clone(), &mut alphas, &mut betas, &mut index, interval, &mut counter, false) {
                                        // println!("rhs result at {}:  TMP_TP {}: {} {}", tp.clone(), tp_tmp.clone(), sat[0].clone(), sat[1].clone());
                                         results.entry(tp_tmp).or_insert(Vec::new()).push((ts_tmp.clone(), Record::Data(true, sat.clone())));
@@ -1228,5 +1242,5 @@ pub(crate) fn print_rec(rec: Vec<Arg>) {
     for r in rec.clone() {
         print!("{} ", r);
     }
-    print!("]");
+    println!("]");
 }

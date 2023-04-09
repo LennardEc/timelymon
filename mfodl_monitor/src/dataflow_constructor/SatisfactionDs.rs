@@ -264,7 +264,7 @@ impl SatisfactionDs for NaiveSatisfactionDs {
         // the passed value is a gap or cut off, given that all values until the cut off are outputed the SatisfactionDs served it's purpose and can be discarded
         if self.since_or_until {
             // gap is to right of the bound
-            let is_relevant = gap_tp >= self.bound as usize;
+            let is_relevant = gap_tp > self.bound as usize;
             // produced output until gap
             let is_connected = if gap_tp > 0 {self.returned_satisfactions == (gap_tp - 1) as u64} else {false};
 
@@ -273,7 +273,7 @@ impl SatisfactionDs for NaiveSatisfactionDs {
             }
         }else {
             // gap is to left of the bound
-            let is_relevant = gap_tp <= self.bound as usize;
+            let is_relevant = gap_tp < self.bound as usize;
             // produced output until gap
             let is_connected = self.returned_satisfactions <= (gap_tp + 1) as u64;
 
@@ -347,8 +347,6 @@ fn has_gap_since(ds : &mut NaiveSatisfactionDs, gap_tp: usize) -> (bool, usize) 
         }else {
             (false, 0)
         }
-
-
     } else {
         (true, (ds.bound + 1) as usize)
     }

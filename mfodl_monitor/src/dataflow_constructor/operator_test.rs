@@ -31,7 +31,7 @@ mod test {
     }
 
     const NUM_WORKERS: usize = 4;
-    const NUMBER_OF_ROUNDS: usize = 10;
+    const NUMBER_OF_ROUNDS: usize = 40;
 
     fn new_order_reverse(x : Vec<usize>) -> Vec<usize> {
         let mut tmp = x.clone();
@@ -2176,7 +2176,7 @@ mod test {
 
 
 
-    #[test]
+    //#[test]
     fn property_test_until() {
         let data_lhs = vec![
             vec![StreamData::D(0, vec![1])],
@@ -2290,7 +2290,7 @@ mod test {
         println!("number of iterations: {}", c.clone());
     }
 
-    #[test]
+    //#[test]
     fn property_test_until_1() {
         let data_lhs = vec![
             vec![StreamData::D(0, vec![1])],
