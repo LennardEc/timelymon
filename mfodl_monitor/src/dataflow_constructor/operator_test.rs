@@ -2176,7 +2176,7 @@ mod test {
 
 
 
-    //#[test]
+    #[test]
     fn property_test_until() {
         let data_lhs = vec![
             vec![StreamData::D(0, vec![1])],
@@ -2290,7 +2290,7 @@ mod test {
         println!("number of iterations: {}", c.clone());
     }
 
-    //#[test]
+    #[test]
     fn property_test_until_1() {
         let data_lhs = vec![
             vec![StreamData::D(0, vec![1])],

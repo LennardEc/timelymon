@@ -458,12 +458,11 @@ impl<G: Scope<Timestamp=Product<RootTimestamp, usize>>> Operators<G> for Stream<
                    for (keys, alpha_ds) in alphas.iter_mut() {
                        if alpha_ds.has_gap(tp).0 {
                            alpha_keys.push(keys.clone());
-                           print_rec(keys.clone());
                        }
                    }
 
                    // try to remove betas
-                   for k in alpha_keys {
+                   for k in alpha_keys.clone() {
                        let mut new_vec = Vec::new();
                         for (tmp_tp, beta_ds) in betas.entry(k.clone()).or_default() {
                            let mut t = NaiveSatisfactionDs::init(true, beta_ds.satisfactions.clone(), 0);
@@ -617,35 +616,56 @@ impl<G: Scope<Timestamp=Product<RootTimestamp, usize>>> Operators<G> for Stream<
                         }
                     }
 
-                    // check if a capability can be released
-                    // given each time check if it is save to release (no more output with time x, including some clean up)
-                    // unsafe because true will be retained and false remove
-                    // frontiers necessary to know if all data was received
+
                     alpha_notificator.for_each(&[lhs_input.frontier(), rhs_input.frontier()], |time, _| {
-                        /*let tp = time.inner.clone();
-                        // clean up alphas
-                        for (_, alpha_ds) in alphas.iter_mut() {
-                           alpha_ds.clean_up(tp.clone());
-                        }*/
+                        // find the alphas that are safe to remove like notificator
+                        let current_tp = time.inner.clone();
+                        let current_ts = *time_table.entry(current_tp.clone()).or_default();
+
+                        let b = match interval.get_end() {
+                            None => 0, // cannot be reached
+                            Some(b) => b
+                        };
+
+                        // in case that curren_ts - b is smaller than 0 nothing can be removed
+                        if !(b > current_ts) {
+                            // clean up alphas
+                            for (_, alpha_ds) in alphas.iter_mut() {
+                                alpha_ds.clean_up(current_tp.clone());
+                            }
+                        }
                     });
 
                     beta_notificator.for_each(&[lhs_input.frontier(), rhs_input.frontier()], |time, _| {
-                        // find gap in alpha
-                        /*let tp = time.inner.clone();
-                        let mut tmp_beta_hashmap = HashMap::new();
-                        for (k, tmp_vec_beta ) in betas.iter() {
+                        let tp = time.inner.clone();
+
+                        // check which alphas have gaps
+                        let mut alpha_keys = Vec::new();
+                        for (keys, alpha_ds) in alphas.iter_mut() {
+                            if alpha_ds.has_gap(tp).0 {
+                                alpha_keys.push(keys.clone());
+                            }
+                        }
+
+                        // try to remove betas
+                        for k in alpha_keys.clone() {
                             let mut new_vec = Vec::new();
-                            for (tmp_tp, tmp_ds) in tmp_vec_beta {
-                                let mut t = NaiveSatisfactionDs::init(false, tmp_ds.satisfactions.clone(),
-                                                                      tmp_ds.bound.clone() as usize);
+                            for (tmp_tp, beta_ds) in betas.entry(k.clone()).or_default() {
+                                let mut t = NaiveSatisfactionDs::init(false, beta_ds.satisfactions.clone(), 0);
+                                t.slide_bound(beta_ds.bound.clone() as usize);
                                 if !t.safe_to_remove(tp.clone()) {
                                     new_vec.push((tmp_tp.clone(), t))
                                 }
                             }
-                            tmp_beta_hashmap.insert(k.clone(), new_vec);
+                            betas.insert(k.clone(), new_vec);
                         }
 
-                        betas = tmp_beta_hashmap;*/
+                        if !alpha_keys.is_empty() {
+                            // remove empty entries
+                            betas.retain(|rec, vec| {
+                                !vec.is_empty()
+                            });
+                        }
                     });
 
                     // manage releasing of time points
