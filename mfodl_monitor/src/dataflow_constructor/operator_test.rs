@@ -2123,7 +2123,7 @@ mod test {
     }
 
 
-    //#[test]
+    #[test]
     fn property_test_since_2() {
         let data_lhs = vec![
             vec![StreamData::D(0, vec![1])],
@@ -2290,7 +2290,7 @@ mod test {
         println!("number of iterations: {}", c.clone());
     }
 
-    //#[test]
+    #[test]
     fn property_test_until_1() {
         let data_lhs = vec![
             vec![StreamData::D(0, vec![1])],
@@ -2452,7 +2452,6 @@ mod test {
         for rhs in permutations_rhs.clone() {
             for lhs in permutations_lhs.clone() {
                 c += 1;
-                println!("-----------------------------------------\n");
                 test_until_property(data_lhs.clone(), data_rhs.clone(), lhs_attrs.clone(), rhs_attrs.clone(),
                                     times.clone(), data_expected.clone(), rhs.clone(), lhs.clone(), time_interval.clone());
             }

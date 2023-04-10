@@ -627,6 +627,7 @@ impl<G: Scope<Timestamp=Product<RootTimestamp, usize>>> Operators<G> for Stream<
 
 
                     alpha_notificator.for_each(&[lhs_input.frontier(), rhs_input.frontier()], |time, _| {
+                        // consider b
                         /*// find the alphas that are safe to remove like notificator
                         let current_tp = time.inner.clone();
                         let current_ts = *time_table.entry(current_tp.clone()).or_default();
@@ -643,6 +644,24 @@ impl<G: Scope<Timestamp=Product<RootTimestamp, usize>>> Operators<G> for Stream<
                                 alpha_ds.clean_up(current_tp.clone());
                             }
                         }*/
+
+                        // find the alphas that are safe to remove like notificator
+                        let current_tp = time.inner.clone();
+                        let current_ts = *time_table.entry(current_tp.clone()).or_default();
+
+                        let b = match interval.get_end() {
+                            None => 0, // cannot be reached
+                            Some(b) => b
+                        };
+
+                        if current_ts >= b + 1 {
+                            let cut_off = current_ts - b - 1;
+                            if let Some(k) = time_table.iter().find_map(|(k, v)| if *v == cut_off {Some(*k)} else {None}) {
+                                for (_, alpha_ds) in alphas.iter_mut() {
+                                    alpha_ds.clean_up(k.clone());
+                                }
+                            }
+                        }
                     });
 
                     beta_notificator.for_each(&[lhs_input.frontier(), rhs_input.frontier()], |time, _| {
