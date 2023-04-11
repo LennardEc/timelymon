@@ -364,6 +364,7 @@ impl<G: Scope<Timestamp=Product<RootTimestamp, usize>>> Operators<G> for Stream<
                            },
                            // forward end of stream
                            Record::MetaData(false) => {
+                               println!("EOS lhs Since at {}", tp.clone());
                                if worker_index == 0 {
                                    output.session(&time).give((ts.clone(), MetaData(false)))
                                }
@@ -402,6 +403,7 @@ impl<G: Scope<Timestamp=Product<RootTimestamp, usize>>> Operators<G> for Stream<
                            },
                            // forward end of stream
                            Record::MetaData(false) => {
+                               println!("EOS rhs Since at {}", tp.clone());
                                if worker_index == 0 {
                                    output.session(&time).give((ts.clone(), MetaData(false)))
                                }
@@ -611,7 +613,6 @@ impl<G: Scope<Timestamp=Product<RootTimestamp, usize>>> Operators<G> for Stream<
                             output.session(time).give_iterator(data.drain(..));
                         }
                     }
-
 
                     alpha_notificator.for_each(&[lhs_input.frontier(), rhs_input.frontier()], |time, _| {
                         // consider b

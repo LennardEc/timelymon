@@ -18,7 +18,7 @@ use timely_communication::allocator::Generic;
 use timeunits::{TS, TP};
 use timeunits::TP::{CURR, PREV};
 use constants::calculate_hash;
-use dataflow_constructor::dataflow_constructor::FlowValues::{Data, FullTable};
+use dataflow_constructor::dataflow_constructor::FlowValues::{Data, FullTable, MetaData};
 use parser::parser::*;
 use parser::formula_syntax_tree::*;
 use parser::formula_syntax_tree::Arg::*;
@@ -124,11 +124,25 @@ impl<'a, A: Allocate> DataflowConstructor<'a, A> {
                     // new parser needs to convert data into Record type and various subtypes
                     data.iter().for_each(|(ts, d)| {
                         let f = parse_formula(&d);
-                        let (name, vars, vals) =
-                            split_vars_from_vals(&f, &var_indices_copy, &val_indices_copy);
-                        if name == name_copy && vals == vals_copy {
-                            output.session(&time).give((ts.clone(), Data(true, vars.clone())));
-                        }
+                        println!("Base stream formula {}", f);
+                        match f.clone() {
+                            Fact(_, vec) => {
+                                if vec.is_empty() {
+                                    output.session(&time).give((ts.clone(), MetaData(true)));
+                                } else {
+                                    let (name, vars, vals) =
+                                        split_vars_from_vals(&f, &var_indices_copy, &val_indices_copy);
+                                    if name == name_copy && vals == vals_copy {
+                                        output.session(&time).give((ts.clone(), Data(true, vars.clone())));
+                                    }
+                                }
+                            },
+                            Eos => {
+                                println!("triggered base");
+                                output.session(&time).give((ts.clone(), MetaData(false)));
+                            },
+                            _ => {}
+                        };
                     })
                 }
             }
@@ -137,7 +151,7 @@ impl<'a, A: Allocate> DataflowConstructor<'a, A> {
         let plan = generate_evaluation_plan(f);
         self.stream_map.insert(plan, (f_vars.clone(), output.clone()));
 
-        (f_vars, output)
+        (vec![], output)
     }
 
     fn create_true_stream(&mut self, visitor: &mut usize, f: &Formula) -> (Vec<String>, MonitorStream<'a, A>) {
@@ -145,21 +159,31 @@ impl<'a, A: Allocate> DataflowConstructor<'a, A> {
         let (_, (_, f_vars), (_, _)) = split_fact(f);
         let mut stash : HashSet<usize> = HashSet::new();
 
-        let output = self.data_stream.unary(Pipeline, "True Stream", move |_cap, _info| {
+        let exchange = Exchange::new(move |event : &(usize, String)| {
+            calculate_hash(&event.1)
+        });
+
+        let output = self.data_stream.unary(exchange, "True Stream", move |_cap, _info| {
             move |input, output| {
                 while let Some((time, data)) = input.next() {
                     if data.len() == 0 {
                         return;
                     }
-                    let (ts, _) = data[0].clone();
-                    if !stash.contains(&ts) {
-                        output.session(&time).give((ts.clone(), FullTable(true)));
-                        stash.insert(ts.clone());
-                    }
-
-                    /*data.iter().for_each(|(ts, d)| {
-
-                    })*/
+                    let (ts, str) = data[0].clone();
+                    let f = parse_formula(&str);
+                    println!("True stream formula {}", f.clone());
+                    match f {
+                        Eos => {
+                            println!("triggered true");
+                            output.session(&time).give((ts.clone(), MetaData(false)))
+                        },
+                        _ => {
+                            if !stash.contains(&ts) {
+                                output.session(&time).give((ts.clone(), FullTable(true)));
+                                stash.insert(ts.clone());
+                            }
+                        }
+                    };
                 }
             }
         });
@@ -167,7 +191,7 @@ impl<'a, A: Allocate> DataflowConstructor<'a, A> {
         let plan = generate_evaluation_plan(f);
         self.stream_map.insert(plan, (f_vars.clone(), output.clone()));
 
-        (f_vars, output)
+        (vec![], output)
     }
 
     fn create_false_stream(&mut self, visitor: &mut usize, f: &Formula) -> (Vec<String>, MonitorStream<'a, A>) {
@@ -175,23 +199,28 @@ impl<'a, A: Allocate> DataflowConstructor<'a, A> {
         let (_, (_, f_vars), (_, _)) = split_fact(f);
         let mut stash : HashSet<usize> = HashSet::new();
 
-        let output = self.data_stream.unary(Pipeline, "False Stream", move |_cap, _info| {
+        let exchange = Exchange::new(move |event : &(usize, String)| {
+            calculate_hash(&event.1)
+        });
+
+        let output = self.data_stream.unary(exchange, "False Stream", move |_cap, _info| {
             move |input, output| {
                 while let Some((time, data)) = input.next() {
                     if data.len() == 0 {
                         return;
                     }
-                    let (ts, _) = data[0].clone();
-                    if !stash.contains(&ts) {
-                        output.session(&time).give((ts.clone(), FullTable(false)));
-                        stash.insert(ts.clone());
-                    }
-                    /*data.iter().for_each(|(ts, d)| {
-                        if !stash.contains(ts) {
-                            output.session(&time).give((ts.clone(), FullTable(false)));
-                            stash.insert(ts.clone());
+                    let (ts, str) = data[0].clone();
+                    match parse_formula(&str) {
+                        Eos => {
+                            output.session(&time).give((ts.clone(), MetaData(false)))
+                        },
+                        _ => {
+                            if !stash.contains(&ts) {
+                                output.session(&time).give((ts.clone(), FullTable(false)));
+                                stash.insert(ts.clone());
+                            }
                         }
-                    })*/
+                    };
                 }
             }
         });
@@ -199,7 +228,7 @@ impl<'a, A: Allocate> DataflowConstructor<'a, A> {
         let plan = generate_evaluation_plan(f);
         self.stream_map.insert(plan, (f_vars.clone(), output.clone()));
 
-        (f_vars, output)
+        (vec![], output)
     }
 
     fn create_stream(&mut self, visitor: &mut usize, f: &Formula) {
@@ -717,7 +746,8 @@ mod tests {
     fn once_test() {
         let data = vec![vec!["q(3, 5)"],
                         vec!["q(5, 7)"],
-                        vec!["q(8, 8)"]];
+                        vec!["q(8, 8)", "<eos>"],
+        ];
 
         let times = vec![(0, 0), (1, 1), (2, 2), (3, 3)];
 
@@ -739,12 +769,13 @@ mod tests {
         test_dataflow(policy, data, times, expected);
     }
 
-    //#[test]
+    #[test]
     fn eventually_test() {
         // EOS is missing
         let data = vec![vec!["q(3, 5)"],
                         vec!["q(5, 7)"],
-                        vec!["q(8, 8)"]];
+                        vec!["q(8, 8)", "<eos>"],
+        ];
 
         let times = vec![(0, 0), (1, 1), (2, 2), (3, 3)];
 

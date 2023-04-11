@@ -675,4 +675,13 @@ mod tests {
         let actual = parse_formula(input);
         assert_eq!(expected, actual);
     }
+
+    #[test]
+    fn named_eos() {
+        let input =  &format!("p(<eos>)");
+
+        let expected = build_fact("p", vec!["<eos>"]);
+        let actual = parse_formula(input);
+        assert_eq!(expected, actual);
+    }
 }
