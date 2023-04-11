@@ -19,7 +19,7 @@ use timeunits::*;
 ///                   '(' formula ')' |
 ///                   'E' var '.' formula_l1 |
 ///                   'A' var '.' formula_l1 |
-///                   p(arg+)
+///                   p(arg+) | p() | eos
 /// prev          --> '<prev> formula_l2'
 /// once          --> '<1> formula_l2'
 /// always        --> '<8> formula_l2'
@@ -197,7 +197,7 @@ named!(formula_l1<&str, Formula>,
 //              exists | forall | fact
 named!(formula_l2<&str, Formula>,
     ws!(alt_complete!(
-        true_f | false_f | bracketted_formula | exists | forall | fact |equals | not_equals
+        true_f | false_f | bracketted_formula | exists | forall | fact | empty_fact | eos | equals | not_equals
     ))
 );
 
@@ -216,6 +216,27 @@ named!(fact<&str, Formula>,
              char!(')')
         ) >>
         (build_fact_args(name, args))
+    ))
+);
+
+// Parses a FACT of the form:
+//   fact_name(arg+)
+named!(empty_fact<&str, Formula>,
+    ws!(do_parse!(
+        name: take_while!(|c| {
+            let forbidden_fact_name_chars = ['(', ')', '<', '|', '[', ']', '@',
+                                             '.', '+', '?', '='];
+            !forbidden_fact_name_chars.contains(&c)
+        }) >>
+        args: tag!("()") >>
+        (build_fact_args(name, vec![]))
+    ))
+);
+
+named!(eos<&str, Formula>,
+    ws!(do_parse!(
+        tag!("<eos>") >>
+        (build_eos())
     ))
 );
 
@@ -633,6 +654,24 @@ mod tests {
 
         let expected = build_conj(build_fact("p", vec![variable]),
                                   build_equals(variable, Arg::Int(5)));
+        let actual = parse_formula(input);
+        assert_eq!(expected, actual);
+    }
+
+    #[test]
+    fn empty_fact() {
+        let input =  &format!("p()");
+
+        let expected = build_fact("p", vec![]);
+        let actual = parse_formula(input);
+        assert_eq!(expected, actual);
+    }
+
+    #[test]
+    fn eos() {
+        let input =  &format!("<eos>");
+
+        let expected = build_eos();
         let actual = parse_formula(input);
         assert_eq!(expected, actual);
     }

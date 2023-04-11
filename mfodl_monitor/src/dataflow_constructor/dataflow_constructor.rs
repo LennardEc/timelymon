@@ -1,6 +1,5 @@
 use ::{parse_formula, std};
 use std::collections::{HashMap, HashSet};
-use std::simd::usizex2;
 use timely::Allocate;
 use timely::dataflow::Stream;
 use timely::dataflow::scopes::ScopeParent;
@@ -255,14 +254,17 @@ impl<'a, A: Allocate> DataflowConstructor<'a, A> {
             Expr::Since(e1, e2, interval) => {
                 let (attrs1, lhs) = self.create_stream_from_evaluation_plan(visitor, *e1);
                 let (attrs2, rhs) = self.create_stream_from_evaluation_plan(visitor, *e2);
-                // todo extend with distribute
-                lhs.since(visitor, &rhs, &attrs1, &attrs2, interval)
+                lhs.distribute(&mut 0, true, &attrs1, &attrs2).1.
+                    since(visitor,&rhs.distribute(&mut 0, false, &attrs1, &attrs2).1, &attrs1, &attrs2, interval)
+
+                //lhs.since(visitor, &rhs, &attrs1, &attrs2, interval)
             },
             Expr::Until(e1, e2, interval) => {
                 let (attrs1, lhs) = self.create_stream_from_evaluation_plan(visitor, *e1);
                 let (attrs2, rhs) = self.create_stream_from_evaluation_plan(visitor, *e2);
-                // todo extend with distribute
-                lhs.until(visitor, &rhs, &attrs1, &attrs2, interval)
+                lhs.distribute(&mut 0, true, &attrs1, &attrs2).1.
+                    until(visitor,&rhs.distribute(&mut 0, false, &attrs1, &attrs2).1, &attrs1, &attrs2, interval)
+                // lhs.until(visitor, &rhs, &attrs1, &attrs2, interval)
             },
             UnionJoin(e1, e2) => {
                 let (attrs1, lhs) = self.create_stream_from_evaluation_plan(visitor, *e1);
@@ -416,7 +418,7 @@ mod tests {
     use timely;
     use parser::formula_syntax_tree::Arg;
 
-    const NUM_WORKERS: usize = 1;
+    const NUM_WORKERS: usize = 4;
 
     #[test]
     fn split_vars_from_vals_test() {
@@ -707,6 +709,59 @@ mod tests {
             (0, vec![(0, Data(true, vec![Arg::Int(5), Arg::Int(4)]))]),
             (1, vec![(1, Data(true, vec![Arg::Int(7), Arg::Int(6)]))])
         ];
+
+        test_dataflow(policy, data, times, expected);
+    }
+
+    #[test]
+    fn once_test() {
+        let data = vec![vec!["q(3, 5)"],
+                        vec!["q(5, 7)"],
+                        vec!["q(8, 8)"]];
+
+        let times = vec![(0, 0), (1, 1), (2, 2), (3, 3)];
+
+        let policy = "true <S> [0, 1] q(x,y)".to_string();
+
+        let expected = vec![
+            (0, vec![(0, Data(true, vec![Arg::Int(3), Arg::Int(5)]))]),
+            (1, vec![(1, Data(true, vec![Arg::Int(5), Arg::Int(7)]))]),
+            (2, vec![(2, Data(true, vec![Arg::Int(8), Arg::Int(8)]))])
+        ];
+
+        test_dataflow(policy, data.clone(), times.clone(), expected);
+
+        let policy = "true <S> [1, 2] q(x,y)".to_string();
+
+        let times = vec![(0, 10), (1, 20), (2, 30), (3, 40)];
+        let expected = vec![];
+
+        test_dataflow(policy, data, times, expected);
+    }
+
+    //#[test]
+    fn eventually_test() {
+        // EOS is missing
+        let data = vec![vec!["q(3, 5)"],
+                        vec!["q(5, 7)"],
+                        vec!["q(8, 8)"]];
+
+        let times = vec![(0, 0), (1, 1), (2, 2), (3, 3)];
+
+        let policy = "true <U> [0, 1] q(x,y)".to_string();
+
+        let expected = vec![
+            (0, vec![(0, Data(true, vec![Arg::Int(3), Arg::Int(5)]))]),
+            (1, vec![(1, Data(true, vec![Arg::Int(5), Arg::Int(7)]))]),
+            (2, vec![(2, Data(true, vec![Arg::Int(8), Arg::Int(8)]))])
+        ];
+
+        test_dataflow(policy, data.clone(), times.clone(), expected);
+
+        let policy = "true <U> [1, 2] q(x,y)".to_string();
+
+        let times = vec![(0, 10), (1, 20), (2, 30), (3, 40)];
+        let expected = vec![];
 
         test_dataflow(policy, data, times, expected);
     }

@@ -9,6 +9,7 @@ use abomonation::Abomonation;
 pub enum Formula {
     True,
     False,
+    Eos,
     Fact(String, Vec<Arg>),
     Not(Box<Formula>),
     Equals(String, Box<Arg>),
@@ -113,6 +114,9 @@ impl fmt::Display for Formula {
             False => {
                 str.push_str("false");
             },
+            Eos => {
+                str.push_str("<eos>");
+            },
             FormulaError(message) => println!("{}", message),
         }
         
@@ -134,6 +138,10 @@ fn bracket_string(s: String) -> String {
 
 pub fn build_true() -> Formula {
     True
+}
+
+pub fn build_eos() -> Formula {
+    Eos
 }
 
 pub fn build_false() -> Formula {

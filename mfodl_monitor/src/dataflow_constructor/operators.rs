@@ -368,6 +368,9 @@ impl<G: Scope<Timestamp=Product<RootTimestamp, usize>>> Operators<G> for Stream<
                                    output.session(&time).give((ts.clone(), MetaData(false)))
                                }
                            },
+                           Record::FullTable(true) => {
+                               println!("Since worker {} received Full table at TP {} and TS {}", worker_index.clone(), tp.clone(), ts.clone());
+                           }
                            _ =>  {
                                output.session(&time).give((ts, rec))
                            }
@@ -548,6 +551,9 @@ impl<G: Scope<Timestamp=Product<RootTimestamp, usize>>> Operators<G> for Stream<
                                     end_of_stream_lhs = true;
                                     end_of_stream_tp_lhs = tp.clone();
                                 },
+                                Record::FullTable(true) => {
+                                    println!("Until worker {} received Full table at TP {} and TS {}", worker_index.clone(), tp.clone(), ts.clone());
+                                }
                                 _ =>  {
                                     output.session(&time).give((ts, rec))
                                 }
