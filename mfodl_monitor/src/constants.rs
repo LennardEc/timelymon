@@ -44,7 +44,7 @@ macro_rules! key_exchange1 {
     }};
 }
 
-macro_rules! key_exchange2 {
+macro_rules! key_exchange_non_temporal {
     ($indices:expr) => {{
         let is = $indices.clone();
         Exchange::new(move |(_, event): &(usize, Record)| {
@@ -58,7 +58,7 @@ macro_rules! key_exchange2 {
     }};
 }
 
-macro_rules! key_exchange3 {
+macro_rules! key_exchange_temporal {
     ($indices:expr, $ids:expr) => {{
         let is = $indices.clone();
         let id = $ids.clone();

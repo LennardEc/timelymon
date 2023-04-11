@@ -115,8 +115,8 @@ impl<G: Scope<Timestamp=Product<RootTimestamp, usize>>> Operators<G> for Stream<
         let mut tp_to_ts  = HashMap::new();
 
         // Key distribution for internal partition
-        let lhs_pact = key_exchange2!(lhs_key_indices);
-        let rhs_pact = key_exchange2!(rhs_key_indices);
+        let lhs_pact = key_exchange_non_temporal!(lhs_key_indices);
+        let rhs_pact = key_exchange_non_temporal!(rhs_key_indices);
 
         let output_stream = self.binary_notify(&rhs_stream, lhs_pact, rhs_pact,
                                                "Join", None, move |lhs_input, rhs_input, output, notificator| {
@@ -131,14 +131,9 @@ impl<G: Scope<Timestamp=Product<RootTimestamp, usize>>> Operators<G> for Stream<
                                 let joined_tuples = join_with_other(key, non_key, *time, &rhs_stash);
                                 joined_tuples.into_iter().for_each(|t| output.session(&time).give((ts, Record::Data(true,t))));
                             },
-                            // ts without data just forward
-                            Record::MetaData(true) => {
+                            _ =>  {
                                 output.session(&time).give((ts, rec))
-                            },
-                            // forward end of stream message
-                            Record::MetaData(false) => {
-                                output.session(&time).give((ts, rec))
-                            },
+                            }
                         }
                     });
                     notificator.notify_at(time.delayed(&time.time()));
@@ -155,14 +150,9 @@ impl<G: Scope<Timestamp=Product<RootTimestamp, usize>>> Operators<G> for Stream<
                                 let joined_tuples = join_with_other(key, non_key, *time, &lhs_stash);
                                 joined_tuples.into_iter().for_each(|t| output.session(&time).give((ts, Record::Data(true,t))));
                             },
-                            // ts without data just forward
-                            Record::MetaData(true) => {
+                            _ =>  {
                                 output.session(&time).give((ts, rec))
-                            },
-                            // forward end of stream message
-                            Record::MetaData(false) => {
-                                output.session(&time).give((ts, rec))
-                            },
+                            }
                         }
                     });
 
@@ -186,8 +176,8 @@ impl<G: Scope<Timestamp=Product<RootTimestamp, usize>>> Operators<G> for Stream<
 
         let mut acc_data = HashMap::new();
 
-        let lhs_pact = key_exchange2!(lhs_key_indices);
-        let rhs_pact = key_exchange2!(rhs_key_indices);
+        let lhs_pact = key_exchange_non_temporal!(lhs_key_indices);
+        let rhs_pact = key_exchange_non_temporal!(rhs_key_indices);
 
         let output_stream = self.binary_notify(&rhs_stream, lhs_pact, rhs_pact,
                                                "Union", None, move |lhs_input, rhs_input, output, notificator| {
@@ -208,14 +198,9 @@ impl<G: Scope<Timestamp=Product<RootTimestamp, usize>>> Operators<G> for Stream<
                                         entry.insert(ordered_tuple);
                                     }
                                 },
-                                // ts without data just forward
-                                Record::MetaData(true) => {
+                                _ =>  {
                                     output.session(&time).give((ts, rec))
-                                },
-                                // forward end of stream message
-                                Record::MetaData(false) => {
-                                    output.session(&time).give((ts, rec))
-                                },
+                                }
                             }
                         });
 
@@ -237,8 +222,8 @@ impl<G: Scope<Timestamp=Product<RootTimestamp, usize>>> Operators<G> for Stream<
         let (new_var_order, lhs_key_indices, rhs_key_indices)
             = find_common_bound_variables(lhs_attrs.clone(), rhs_attrs.clone());
 
-        let lhs_pact = key_exchange2!(lhs_key_indices);
-        let rhs_pact = key_exchange2!(rhs_key_indices);
+        let lhs_pact = key_exchange_non_temporal!(lhs_key_indices);
+        let rhs_pact = key_exchange_non_temporal!(rhs_key_indices);
 
         let mut lhs_stash = HashMap::new();
         let mut rhs_stash = HashMap::new();
@@ -256,14 +241,9 @@ impl<G: Scope<Timestamp=Product<RootTimestamp, usize>>> Operators<G> for Stream<
                                 tp_to_ts.entry(time_point).or_insert_with(|| ts);
                                 save_tuple(ordered_tuple, *time, &mut lhs_stash);
                             },
-                            // ts without data just forward
-                            Record::MetaData(true) => {
+                            _ =>  {
                                 output.session(&time).give((ts, rec))
-                            },
-                            // forward end of stream message
-                            Record::MetaData(false) => {
-                                output.session(&time).give((ts, rec))
-                            },
+                            }
                         }
                     });
 
@@ -279,14 +259,9 @@ impl<G: Scope<Timestamp=Product<RootTimestamp, usize>>> Operators<G> for Stream<
                                 tp_to_ts.entry(time_point).or_insert_with(|| ts);
                                 save_tuple(ordered_tuple, *time, &mut rhs_stash);
                             },
-                            // ts without data just forward
-                            Record::MetaData(true) => {
+                            _ =>  {
                                 output.session(&time).give((ts, rec))
-                            },
-                            // forward end of stream message
-                            Record::MetaData(false) => {
-                                output.session(&time).give((ts, rec))
-                            },
+                            }
                         }
                     });
                     notificator.notify_at(time.delayed(&time.time()));
@@ -316,7 +291,7 @@ impl<G: Scope<Timestamp=Product<RootTimestamp, usize>>> Operators<G> for Stream<
                     (ts, Record::Data(t, get_wanted_values(tuple, &indices)))
                 },
                 // forward metadata unchanged
-                Record::MetaData(_) => {
+                _ => {
                     (ts, rec)
                 },
             }
@@ -337,8 +312,8 @@ impl<G: Scope<Timestamp=Product<RootTimestamp, usize>>> Operators<G> for Stream<
         let worker_index = self.scope().index().clone();
 
         // key exchanges
-        let lhs_pact = key_exchange3!(lhs_key_indices, worker_index.clone() as u64);
-        let rhs_pact = key_exchange3!(rhs_key_indices, worker_index.clone() as u64);
+        let lhs_pact = key_exchange_temporal!(lhs_key_indices, worker_index.clone() as u64);
+        let rhs_pact = key_exchange_temporal!(rhs_key_indices, worker_index.clone() as u64);
 
         // data structures
         // beta_tuple -> (tp, SatisfactionDs)
@@ -355,9 +330,6 @@ impl<G: Scope<Timestamp=Product<RootTimestamp, usize>>> Operators<G> for Stream<
         let mut results : HashMap<usize, Vec<(usize, Record)>> = HashMap::new();
 
         let mut counter = 0;
-
-        let mut end_of_stream_lhs = false;
-        let mut end_of_stream_rhs = false;
 
         let output_stream = self.binary_frontier(&rhs_stream,
                                                  lhs_pact,
@@ -377,7 +349,6 @@ impl<G: Scope<Timestamp=Product<RootTimestamp, usize>>> Operators<G> for Stream<
                    data.drain(..).for_each(|(ts, rec)| {
                        match rec {
                            Record::Data(_, tuple) => {
-
                                alpha_notificator.notify_at(time.delayed(tp_prod));
                                for (tp_tmp, ts_tmp, sat) in process_alpha(tp, ts, &mut time_table, tuple.clone(), &mut alphas, &mut betas, &mut index, interval, &mut counter, true) {
                                    // add result into results
@@ -396,8 +367,10 @@ impl<G: Scope<Timestamp=Product<RootTimestamp, usize>>> Operators<G> for Stream<
                                if worker_index == 0 {
                                    output.session(&time).give((ts.clone(), MetaData(false)))
                                }
-                               end_of_stream_lhs = true;
                            },
+                           _ =>  {
+                               output.session(&time).give((ts, rec))
+                           }
                        }
                    });
                    capas.entry(tp.clone()).or_insert_with(|| time.retain());
@@ -429,8 +402,10 @@ impl<G: Scope<Timestamp=Product<RootTimestamp, usize>>> Operators<G> for Stream<
                                if worker_index == 0 {
                                    output.session(&time).give((ts.clone(), MetaData(false)))
                                }
-                               end_of_stream_rhs = true;
                            },
+                           _ =>  {
+                               output.session(&time).give((ts, rec))
+                           }
                        }
                    });
                    capas.entry(tp.clone()).or_insert_with(|| time.retain());
@@ -501,8 +476,8 @@ impl<G: Scope<Timestamp=Product<RootTimestamp, usize>>> Operators<G> for Stream<
         let worker_index = self.scope().index().clone();
 
         // key exchanges
-        let lhs_pact = key_exchange3!(lhs_key_indices, worker_index.clone() as u64);
-        let rhs_pact = key_exchange3!(rhs_key_indices, worker_index.clone() as u64);
+        let lhs_pact = key_exchange_temporal!(lhs_key_indices, worker_index.clone() as u64);
+        let rhs_pact = key_exchange_temporal!(rhs_key_indices, worker_index.clone() as u64);
 
         // data structures
         // beta_tuple -> (tp, SatisfactionDs)
@@ -573,6 +548,9 @@ impl<G: Scope<Timestamp=Product<RootTimestamp, usize>>> Operators<G> for Stream<
                                     end_of_stream_lhs = true;
                                     end_of_stream_tp_lhs = tp.clone();
                                 },
+                                _ =>  {
+                                    output.session(&time).give((ts, rec))
+                                }
                             }
                         });
 
@@ -611,6 +589,9 @@ impl<G: Scope<Timestamp=Product<RootTimestamp, usize>>> Operators<G> for Stream<
                                     end_of_stream_rhs = true;
                                     end_of_stream_tp_rhs = tp.clone();
                                 },
+                                _ =>  {
+                                    output.session(&time).give((ts, rec))
+                                }
                             }
                         });
 
@@ -628,23 +609,6 @@ impl<G: Scope<Timestamp=Product<RootTimestamp, usize>>> Operators<G> for Stream<
 
                     alpha_notificator.for_each(&[lhs_input.frontier(), rhs_input.frontier()], |time, _| {
                         // consider b
-                        /*// find the alphas that are safe to remove like notificator
-                        let current_tp = time.inner.clone();
-                        let current_ts = *time_table.entry(current_tp.clone()).or_default();
-
-                        let b = match interval.get_end() {
-                            None => 0, // cannot be reached
-                            Some(b) => b
-                        };
-
-                        // in case that curren_ts - b is smaller than 0 nothing can be removed
-                        if !(b > current_ts) {
-                            // clean up alphas
-                            for (_, alpha_ds) in alphas.iter_mut() {
-                                alpha_ds.clean_up(current_tp.clone());
-                            }
-                        }*/
-
                         // find the alphas that are safe to remove like notificator
                         let current_tp = time.inner.clone();
                         let current_ts = *time_table.entry(current_tp.clone()).or_default();
@@ -709,14 +673,10 @@ impl<G: Scope<Timestamp=Product<RootTimestamp, usize>>> Operators<G> for Stream<
                             let cut_off = current_ts - b;
                             let mut to_remove = Vec::new();
                             for (_, key_tp) in sorted_capas.range((Included(0 as usize), Excluded(cut_off))) {
-                                //println!("Tp to remove: {}", key_tp.clone());
                                 if let Some(_) = capas.get(&key_tp) {
-                                        //println!("---------- Removed");
                                     to_remove.push(key_tp.clone());
                                 }
-
                             }
-                           // println!("");
 
                             for t in to_remove {
                                 capas.remove(&t);
@@ -729,35 +689,6 @@ impl<G: Scope<Timestamp=Product<RootTimestamp, usize>>> Operators<G> for Stream<
                             capas.clear();
                         }
                     });
-
-                    /*notificator.for_each(&[lhs_input.frontier(), rhs_input.frontier()], |time, _| {
-                        let tp = time.inner.clone();
-                        let b = match interval.get_end() {
-                            None => 0,
-                            Some(b) => b
-                        };
-
-                        // todo more efficent data structure to reduce iterations over capas
-                        // to remove
-                        let mut to_remove = Vec::new();
-
-                        let current_ts = *time_table.entry(tp).or_default();
-                        for (tmp_tp, _) in capas.iter(){
-                            //println!("---------- Capability TP {} + right bound {} < frontier tp {}", tmp_tp.clone(), b.clone(), tp.clone());
-                            let tmp_ts = *time_table.entry(tmp_tp.clone()).or_default();
-                            if tmp_ts + b < current_ts {
-                                to_remove.push(tmp_tp.clone());
-                            }
-                        }
-                        for t in to_remove {
-                            capas.remove(&t);
-                        }
-
-                        if end_of_stream_lhs && end_of_stream_rhs &&
-                            tp == end_of_stream_tp_lhs && tp == end_of_stream_tp_rhs {
-                            capas.clear();
-                        }
-                    });*/
                 }});
         (rhs_attrs.clone(), output_stream)
     }
@@ -770,7 +701,7 @@ impl<G: Scope<Timestamp=Product<RootTimestamp, usize>>> Operators<G> for Stream<
         let output = timely::filter(self, move |(ts, rec)| {
             match rec {
                 Record::Data(_, tuple) => var_equals_val(tuple, &val, &indices),
-                Record::MetaData(_) => true
+                _ => true
             }
         });
 
@@ -785,7 +716,7 @@ impl<G: Scope<Timestamp=Product<RootTimestamp, usize>>> Operators<G> for Stream<
         let output = timely::filter(self, move |(ts, rec)| {
             match rec {
                 Record::Data(_, tuple) => !var_equals_val(tuple, &val, &indices),
-                Record::MetaData(_) => true
+                _ => true
             }
         });
 
@@ -804,18 +735,12 @@ impl<G: Scope<Timestamp=Product<RootTimestamp, usize>>> Operators<G> for Stream<
 
         let output = self.flat_map( move |data| {
             let range = match data.1.clone() {
-                Record::Data(_, rec) => {
+                Data(_, rec) => {
                     let k1 = split_keys(rec.clone(), &key_indices).0;
                     let hash = calculate_hash(&k1);
                     (hash.clone() .. hash.clone()+1)
-
                 },
-                Record::MetaData(_) => {
-                    /* println!("in broadcast");
-                    for x in (0 .. peers) {
-                        print!("{x} ");
-                    }
-                    println!();*/
+                _ => {
                     (0 .. peers)
                 }
             };

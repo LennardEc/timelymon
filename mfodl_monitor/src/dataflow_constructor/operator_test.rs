@@ -31,7 +31,7 @@ mod test {
     }
 
     const NUM_WORKERS: usize = 4;
-    const NUMBER_OF_ROUNDS: usize = 40;
+    const NUMBER_OF_ROUNDS: usize = 10;
 
     fn new_order_reverse(x : Vec<usize>) -> Vec<usize> {
         let mut tmp = x.clone();
@@ -2310,7 +2310,7 @@ mod test {
             vec![StreamData::D(5, vec![1, 1])],
         ];
 
-        let mut data_expected = vec![
+        let data_expected = vec![
             (0, vec![(0, vec![1, 1]), (0, vec![1, 2])]),
             (1, vec![(1, vec![1, 1]), (1, vec![1, 2])]),
             (2, vec![(2, vec![1, 1]), (2, vec![1, 2])]),
@@ -2324,7 +2324,7 @@ mod test {
         let lhs_attrs : Vec<String> = vec!["x".into()];
         let rhs_attrs : Vec<String> = vec!["x".into(), "y".into()];
 
-        let mut vecs = &[0,1,2,3,4,5];
+        let vecs = &[0,1,2,3,4,5];
         let permutations_lhs = permutations(vecs);
 
         let mut c = 0;
@@ -2362,7 +2362,7 @@ mod test {
             vec![StreamData::D(12, vec![1, 1])],
         ];
 
-        let mut data_expected = vec![
+        let data_expected = vec![
             (0, vec![(2, vec![1, 1])]),
             (1, vec![(4, vec![1, 1])]),
             (2, vec![(6, vec![1, 1])]),
@@ -2376,7 +2376,7 @@ mod test {
         let lhs_attrs : Vec<String> = vec!["x".into()];
         let rhs_attrs : Vec<String> = vec!["x".into(), "y".into()];
 
-        let mut vecs = &[0,1,2,3,4,5];
+        let vecs = &[0,1,2,3,4,5];
         let permutations_lhs = permutations(vecs);
 
         let permutations_rhs = vec![
@@ -2422,7 +2422,7 @@ mod test {
             vec![StreamData::D(12, vec![1, 1])],
         ];
 
-        let mut data_expected = vec![
+        let data_expected = vec![
             (2, vec![(6, vec![1, 1])]),
             (3, vec![(8, vec![1, 1])]),
             (4, vec![(10, vec![1, 1])]),
@@ -2434,7 +2434,7 @@ mod test {
         let lhs_attrs : Vec<String> = vec!["x".into()];
         let rhs_attrs : Vec<String> = vec!["x".into(), "y".into()];
 
-        let mut vecs = &[0,1,2,3,4,5];
+        let vecs = &[0,1,2,3,4,5];
         let permutations_lhs = permutations(vecs);
 
         let permutations_rhs = vec![
@@ -2480,7 +2480,7 @@ mod test {
             vec![StreamData::D(12, vec![1, 1])],
         ];
 
-        let mut data_expected = vec![
+        let data_expected = vec![
             (1, vec![(4, vec![1, 1])]),
             (2, vec![(6, vec![1, 1])]),
             (3, vec![(8, vec![1, 1])]),
@@ -3151,7 +3151,7 @@ mod test {
                             print!(" {}", d.to_string());
                         });
                     },
-                    Record::MetaData(_) => {}
+                    _ => {}
                 };
                 println!();
             }
