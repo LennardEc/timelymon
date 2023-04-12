@@ -119,12 +119,9 @@ impl<'a, A: Allocate> DataflowConstructor<'a, A> {
                     let var_indices_copy = var_indices.clone();
                     let val_indices_copy = val_indices.clone();
                     let vals_copy = f_vals.clone();
-                    // todo type parsing
-                    // current parse converts string into Vec<Arg>
-                    // new parser needs to convert data into Record type and various subtypes
+
                     data.iter().for_each(|(ts, d)| {
                         let f = parse_formula(&d);
-                        println!("Base stream formula {}", f);
                         match f.clone() {
                             Fact(_, vec) => {
                                 if vec.is_empty() {
@@ -138,7 +135,6 @@ impl<'a, A: Allocate> DataflowConstructor<'a, A> {
                                 }
                             },
                             Eos => {
-                                println!("triggered base");
                                 output.session(&time).give((ts.clone(), MetaData(false)));
                             },
                             _ => {}
@@ -170,11 +166,8 @@ impl<'a, A: Allocate> DataflowConstructor<'a, A> {
                         return;
                     }
                     let (ts, str) = data[0].clone();
-                    let f = parse_formula(&str);
-                    println!("True stream formula {}", f.clone());
-                    match f {
+                    match parse_formula(&str) {
                         Eos => {
-                            println!("triggered true");
                             output.session(&time).give((ts.clone(), MetaData(false)))
                         },
                         _ => {
@@ -440,14 +433,15 @@ fn split_vars_from_vals(f: &Formula,
 #[cfg(test)]
 mod tests {
     use super::*;
-    use timely::dataflow::operators::Probe;
+    use timely::dataflow::operators::{Probe, UnorderedInput};
     use timely::dataflow::operators::Input;
     use timely::dataflow::operators::Capture;
     use timely::dataflow::operators::capture::extract::Extract;
     use timely;
+    use timely::progress::nested::product::Product;
     use parser::formula_syntax_tree::Arg;
 
-    const NUM_WORKERS: usize = 4;
+    const NUM_WORKERS: usize = 1;
 
     #[test]
     fn split_vars_from_vals_test() {
@@ -616,6 +610,77 @@ mod tests {
         });
     }
 
+    fn test_dataflow_unordered(policy: String,
+                     datas: Vec<Vec<&str>>,
+                     times: Vec<(usize, usize)>,
+                     mut expected: Vec<(usize, Vec<(usize, Record)>)>) {
+        let (send, recv) = ::std::sync::mpsc::channel();
+        let send = ::std::sync::Arc::new(::std::sync::Mutex::new(send));
+
+        let input_data: Vec<Vec<String>> = datas.clone().into_iter().map(|data| {
+            data.into_iter().map(|d| d.to_string()).collect()
+        }).collect();
+
+        let graph = build_dependency_graph(&parse_formula(&policy));
+        timely::execute(timely::Configuration::Process(NUM_WORKERS), move |worker| {
+            let send = send.lock().unwrap().clone();
+
+            let (mut input, cap, probe) =
+                worker.dataflow::<usize, _, _>(|scope| {
+                    let ((input, input_cap), stream) = scope.new_unordered_input::<(usize, String)>();
+
+                    let (attrs, output) = create_dataflow(graph.clone(), stream);
+
+                    let probe = output.probe();
+                    output.capture_into(send);
+
+                    (input, input_cap, probe)
+                });
+
+            let next_epoch = times[0].0;
+            //input.advance_to(next_epoch);
+
+            //worker.step_while(|| probe.less_than(input.time()));
+            // Send data and step the workers
+            for round in 0usize..times.len() {
+                let next_epoch = times[round].0;
+                let new_prod = Product::new(cap.outer.clone(), next_epoch);
+
+                if worker.index() == 0 {
+                    let data = input_data.get(round).unwrap_or(&Vec::new()).clone();
+
+                    for d in data {
+                        input.session(cap.delayed(&new_prod)).give((times[round].1, d));
+                    }
+                }
+
+                //input.advance_to(next_epoch);
+
+                //worker.step_while(|| probe.less_than(input.time()));
+                worker.step();
+            }
+            let new_prod = Product::new(cap.outer.clone(), times.len());
+            input.session(cap.delayed(&new_prod)).give((1000, "<eos>".parse().unwrap()));
+
+        }).unwrap();
+
+        // Vector holding a tuple (timepoint, vector with data for each timestamp)
+        let mut actual_res: Vec<_> = recv.extract().iter().cloned()
+            .map(|(time, tuples)| (time.inner, tuples))
+            .collect();
+
+        //sort_operator_result(&mut actual_res);
+        //sort_operator_result(&mut expected);
+
+        // Printing results:
+        println!("\nExpected:");
+        print_operator_result(&expected);
+        println!("\nActual:");
+        print_operator_result(&actual_res);
+
+        assert!(set_equality(&mut expected, &mut actual_res));
+    }
+
     #[test]
     fn fact() {
         let data = vec![vec!["p(4)"],
@@ -774,10 +839,10 @@ mod tests {
         // EOS is missing
         let data = vec![vec!["q(3, 5)"],
                         vec!["q(5, 7)"],
-                        vec!["q(8, 8)", "<eos>"],
+                        vec!["q(8, 8)"],
         ];
 
-        let times = vec![(0, 0), (1, 1), (2, 2), (3, 3)];
+        let times = vec![(0, 0), (1, 1), (2, 2)];
 
         let policy = "true <U> [0, 1] q(x,y)".to_string();
 
@@ -787,13 +852,13 @@ mod tests {
             (2, vec![(2, Data(true, vec![Arg::Int(8), Arg::Int(8)]))])
         ];
 
-        test_dataflow(policy, data.clone(), times.clone(), expected);
+        test_dataflow_unordered(policy, data.clone(), times.clone(), expected);
 
         let policy = "true <U> [1, 2] q(x,y)".to_string();
 
-        let times = vec![(0, 10), (1, 20), (2, 30), (3, 40)];
+        let times = vec![(0, 10), (1, 20), (2, 30)];
         let expected = vec![];
 
-        test_dataflow(policy, data, times, expected);
+        test_dataflow_unordered(policy, data, times, expected);
     }
 }

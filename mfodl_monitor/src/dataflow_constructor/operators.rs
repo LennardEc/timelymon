@@ -364,13 +364,13 @@ impl<G: Scope<Timestamp=Product<RootTimestamp, usize>>> Operators<G> for Stream<
                            },
                            // forward end of stream
                            Record::MetaData(false) => {
-                               println!("EOS lhs Since at {}", tp.clone());
+                               //println!("EOS lhs Since at {}", tp.clone());
                                if worker_index == 0 {
                                    output.session(&time).give((ts.clone(), MetaData(false)))
                                }
                            },
                            Record::FullTable(true) => {
-                               println!("Since worker {} received Full table at TP {} and TS {}", worker_index.clone(), tp.clone(), ts.clone());
+                               //println!("Since worker {} received Full table at TP {} and TS {}", worker_index.clone(), tp.clone(), ts.clone());
                            }
                            _ =>  {
                                output.session(&time).give((ts, rec))
@@ -403,7 +403,7 @@ impl<G: Scope<Timestamp=Product<RootTimestamp, usize>>> Operators<G> for Stream<
                            },
                            // forward end of stream
                            Record::MetaData(false) => {
-                               println!("EOS rhs Since at {}", tp.clone());
+                               //println!("EOS rhs Since at {}", tp.clone());
                                if worker_index == 0 {
                                    output.session(&time).give((ts.clone(), MetaData(false)))
                                }
@@ -554,7 +554,7 @@ impl<G: Scope<Timestamp=Product<RootTimestamp, usize>>> Operators<G> for Stream<
                                     end_of_stream_tp_lhs = tp.clone();
                                 },
                                 Record::FullTable(true) => {
-                                    println!("Until worker {} received Full table at TP {} and TS {}", worker_index.clone(), tp.clone(), ts.clone());
+                                    //println!("Until worker {} received Full table at TP {} and TS {}", worker_index.clone(), tp.clone(), ts.clone());
                                 }
                                 _ =>  {
                                     output.session(&time).give((ts, rec))
