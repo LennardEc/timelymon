@@ -73,6 +73,14 @@ pub trait Operators<G: Scope<Timestamp=Product<RootTimestamp, usize>>> {
              interval : TimeInterval)
              -> (Vec<String>, Stream<G, (usize, Record)>);
 
+    fn once(&self,
+             visitor: &mut usize,
+             rhs_stream: &Stream<G, (usize, Record)>,
+             lhs_attrs: &Vec<String>,
+             rhs_attrs: &Vec<String>,
+             interval : TimeInterval)
+             -> (Vec<String>, Stream<G, (usize, Record)>);
+
     fn until(&self,
              visitor: &mut usize,
              rhs_stream: &Stream<G, (usize, Record)>,
@@ -472,6 +480,182 @@ impl<G: Scope<Timestamp=Product<RootTimestamp, usize>>> Operators<G> for Stream<
         (rhs_attrs.clone(), output_stream)
     }
 
+    fn once(&self, visitor: &mut usize, rhs_stream: &Stream<G, (usize, Record)>, lhs_attrs: &Vec<String>, rhs_attrs: &Vec<String>, interval : TimeInterval) -> (Vec<String>, Stream<G, (usize, Record)>) {
+        // update visitor
+        *visitor = visitor.clone()+1;
+
+        let (_, lhs_key_indices, rhs_key_indices) = find_common_bound_variables(lhs_attrs.clone(), rhs_attrs.clone());
+
+        // get the common subset and the location of the key variables in the rhs
+        let (_, rhs_index_location) = get_common_variables(lhs_attrs.clone(), rhs_attrs.clone());
+
+        let worker_index = self.scope().index().clone();
+
+        // key exchanges
+        let lhs_pact = key_exchange_temporal!(lhs_key_indices, worker_index.clone() as u64);
+        let rhs_pact = key_exchange_temporal!(rhs_key_indices, worker_index.clone() as u64);
+
+        // data structures
+        // beta_tuple -> (tp, SatisfactionDs)
+        let mut betas: HashMap<Vec<Arg>, Vec<(usize, NaiveSatisfactionDs)>> = HashMap::new();
+        // alpha_tuple -> SatisfactionDs
+        let mut alphas: HashMap<Vec<Arg>, NaiveSatisfactionDs> = HashMap::new();
+        // alpha_assignment -> list of beta_tuples (associated with a certain alpha)
+        let mut index: HashMap<Vec<Arg>, Vec<Vec<Arg>>> = HashMap::new();
+        // tp -> ts mapping
+        let mut time_table : HashMap<usize, usize> = HashMap::new();
+        // all received full tables
+        let mut received_true : HashSet<usize> = HashSet::new();
+        // saving all capabilities and the time point
+        let mut capas : HashMap<usize, Capability<Product<RootTimestamp, usize>>> = HashMap::new();
+        // Result: safe time together with data, in each iteration iterate of each non empty entrance and send data
+        let mut results : HashMap<usize, Vec<(usize, Record)>> = HashMap::new();
+
+        let mut counter = 0;
+
+        let alpha_tuple : Vec<Arg> = Vec::new();
+
+        let output_stream = self.binary_frontier(&rhs_stream,
+                                                 lhs_pact,
+                                                 rhs_pact,
+                                                 "Once",
+               move |cap,info | {
+                   let mut notificator = FrontierNotificator::new();
+                   let mut alpha_notificator = FrontierNotificator::new();
+                   let mut beta_notificator = FrontierNotificator::new();
+
+                   move |lhs_input, rhs_input, output| {
+                       lhs_input.for_each(|time, data|  {
+                           let tp = time.inner.clone();
+                           let tp_prod = &Product::new(time.outer.clone(), tp.clone());
+                           notificator.notify_at(time.delayed(tp_prod));
+
+                           data.drain(..).for_each(|(ts, rec)| {
+                               match rec {
+                                   Record::FullTable(true) => {
+                                       //println!("Since worker {} received Full table at TP {} and TS {}", worker_index.clone(), tp.clone(), ts.clone());
+                                       //received_true.insert(tp.clone());
+                                       alpha_notificator.notify_at(time.delayed(tp_prod));
+                                       for (tp_tmp, ts_tmp, sat) in process_alpha_2(tp, ts, &mut time_table, alpha_tuple.clone(), &mut alphas, &mut betas, &mut index, interval, &mut counter, true, &mut received_true) {
+                                           // add result into results
+                                           results.entry(tp_tmp).or_insert(Vec::new()).push((ts_tmp.clone(), Record::Data(true, sat.clone())));
+                                       }
+                                   },
+                                   // empty ts
+                                   Record::MetaData(true) => {
+                                       time_table.entry(tp.clone()).or_insert_with(|| ts.clone());
+                                       if worker_index == 0 {
+                                           output.session(&time).give((ts.clone(), MetaData(true)))
+                                       }
+                                   },
+                                   // forward end of stream
+                                   Record::MetaData(false) => {
+                                       //println!("EOS lhs Since at {}", tp.clone());
+                                       if worker_index == 0 {
+                                           output.session(&time).give((ts.clone(), MetaData(false)))
+                                       }
+                                   },
+                                   _ =>  {
+                                       output.session(&time).give((ts, rec))
+                                   }
+                               }
+                           });
+                           capas.entry(tp.clone()).or_insert_with(|| time.retain());
+                       });
+
+                       rhs_input.for_each(|time, data|  {
+                           let tp = time.inner.clone();
+                           let tp_prod = &Product::new(time.outer.clone(), tp.clone());
+                           notificator.notify_at(time.delayed(tp_prod));
+
+                           data.drain(..).for_each(|(ts, rec)| {
+                               match rec {
+                                   Record::Data(_, tuple) => {
+                                       beta_notificator.notify_at(time.delayed(tp_prod));
+                                       for (tp_tmp, ts_tmp, sat) in process_beta_2(tp, ts, &mut time_table, tuple.clone(), rhs_index_location.clone(), &mut alphas, &mut betas, &mut index, interval, &mut counter,true, alpha_tuple.clone()) {
+                                           results.entry(tp_tmp).or_insert(Vec::new()).push((ts_tmp.clone(), Record::Data(true, sat.clone())));
+                                       }
+                                   },
+                                   // empty ts
+                                   Record::MetaData(true) => {
+                                       time_table.entry(tp.clone()).or_insert_with(|| ts.clone());
+                                       //println!("------------------------------------- meta data at worker {}", worker_index.clone());
+                                       if worker_index == 0 {
+                                           output.session(&time).give((ts.clone(), MetaData(true)))
+                                       }
+                                   },
+                                   // forward end of stream
+                                   Record::MetaData(false) => {
+                                       //println!("EOS rhs Since at {}", tp.clone());
+                                       if worker_index == 0 {
+                                           output.session(&time).give((ts.clone(), MetaData(false)))
+                                       }
+                                   },
+                                   _ =>  {
+                                       output.session(&time).give((ts, rec))
+                                   }
+                               }
+                           });
+                           capas.entry(tp.clone()).or_insert_with(|| time.retain());
+                       });
+
+                       // send result at respective time point
+                       for (tp_tmp, data) in results.iter_mut() {
+                           if let Some(time) = capas.get(&tp_tmp) {
+                               output.session(time).give_iterator(data.drain(..));
+                           }
+                       }
+
+                       alpha_notificator.for_each(&[lhs_input.frontier(), rhs_input.frontier()], |time, _| {
+                           let tp = time.inner.clone();
+                           // given both frontiers are advanced to the same time point, remove all satisfaction to the left of the frontier
+                           // -> no new beta can arrive and all other betas have the satisfactions already
+                           for (_, alpha_ds) in alphas.iter_mut() {
+                               alpha_ds.clean_up(tp.clone())
+                           }
+                       });
+
+                       beta_notificator.for_each(&[lhs_input.frontier(), rhs_input.frontier()], |time, _| {
+                           let tp = time.inner.clone();
+
+                           // check which alphas have gaps
+                           let mut alpha_keys = Vec::new();
+                           for (keys, alpha_ds) in alphas.iter_mut() {
+                               if alpha_ds.has_gap(tp).0 {
+                                   alpha_keys.push(keys.clone());
+                               }
+                           }
+
+                           // try to remove betas
+                           for k in alpha_keys.clone() {
+                               let mut new_vec = Vec::new();
+                               for (tmp_tp, beta_ds) in betas.entry(k.clone()).or_default() {
+                                   let mut t = NaiveSatisfactionDs::init(true, beta_ds.satisfactions.clone(), 0);
+                                   t.slide_bound(beta_ds.bound.clone() as usize);
+                                   if !t.safe_to_remove(tp.clone()) {
+                                       new_vec.push((tmp_tp.clone(), t))
+                                   }
+                               }
+                               betas.insert(k.clone(), new_vec);
+                           }
+
+                           if !alpha_keys.is_empty() {
+                               // remove empty entries
+                               betas.retain(|rec, vec| {
+                                   !vec.is_empty()
+                               });
+                           }
+                       });
+
+                       notificator.for_each(&[lhs_input.frontier(), rhs_input.frontier()], |time, _| {
+                           // release capability for frontier tp
+                           capas.remove(&time.inner);
+                       });
+
+               }});
+        (rhs_attrs.clone(), output_stream)
+    }
+
     fn until(&self, visitor: &mut usize, rhs_stream: &Stream<G, (usize, Record)>, lhs_attrs: &Vec<String>, rhs_attrs: &Vec<String>, interval: TimeInterval) -> (Vec<String>, Stream<G, (usize, Record)>) {
         *visitor = visitor.clone()+1;
         let (_, lhs_key_indices, rhs_key_indices) = find_common_bound_variables(lhs_attrs.clone(), rhs_attrs.clone());
@@ -849,22 +1033,17 @@ pub(crate) fn mem_until(lowest_satisfied_tp: usize, highest_satisfied_tp: usize,
 
     match time_interval.get_start() {
         None => is_left_infinite = true,
-        //Some(x) => if highest_satisfied_ts < x {left_bound = 0} else { left_bound = x}
         Some(x) => a = x
     }
 
     match time_interval.get_end() {
         None => is_right_infinite = true,
-        //Some(x) => if highest_satisfied_ts < x {right_bound = 0} else { right_bound = x}
         Some(x) => b = x
     }
 
     return if !is_right_infinite && !is_left_infinite {
         // [a, b] interval
         alpha_ts + a <= beta_ts && alpha_ts + b >= beta_ts
-    /*} else if is_right_infinite {
-        // [a, inf) interval
-        alpha_ts + a <= beta_ts*/
     } else {
         // (inf, x)/] legal for since?
         false
@@ -881,34 +1060,25 @@ pub(crate) fn mem_since(lowest_satisfied_tp: usize, highest_satisfied_tp: usize,
 
     match time_interval.get_start() {
         None => is_left_infinite = true,
-        //Some(x) => if highest_satisfied_ts < x {left_bound = 0} else { left_bound = x}
         Some(x) => a = x
     }
 
     match time_interval.get_end() {
         None => is_right_infinite = true,
-        //Some(x) => if highest_satisfied_ts < x {right_bound = 0} else { right_bound = x}
         Some(x) => b = x
     }
 
     return if !is_right_infinite && !is_left_infinite {
         // [a, b] interval
         beta_ts + a <= alpha_ts && alpha_ts <= beta_ts + b
-        //lowest_satisfied_ts <= left_bound && right_bound <= highest_satisfied_ts
     } else if is_right_infinite {
         // [a, inf) interval
-        // check if zero time point was received
-        // let tau_0 = *tp_to_ts.entry(0).or_default();
-
         if a > alpha_ts {
             false
         }else {
-            // tau_0 <= alpha_ts && beta_ts <= alpha_ts - a
             beta_ts <= alpha_ts - a
         }
-        //lowest_satisfied_ts <= tau_0 && right_bound <= highest_satisfied_ts
     } else {
-        // (inf, x)/] legal for since?
         false
     }
 }
@@ -923,27 +1093,17 @@ pub(crate) fn process_beta(tp : usize, ts : usize, tp_to_ts: &mut HashMap<usize,
 
     // get alpha satisfactions for this beta
     let prev_alphas = alphas.entry(key_assignments.clone()).or_default().copy_satisfactions();
-    //print_vec(prev_alphas.clone());
     let mut ds = NaiveSatisfactionDs::init(mode,prev_alphas, 0);
     ds.slide_bound(tp);
-    //print_vec(ds.copy_satisfactions());
     *counter = counter.clone()+1;
 
-    // todo build in switch
     let mut satisfied = compute_beta_satisfaction(tuple.clone(), tp_to_ts.clone(), interval, tp.clone());
-    //println!("Output beta {}", satisfied.len()==1);
-    // todo build in switch
+
     // check output
-    //println!("Called from Beta: ");
     let mut sat1 = compute_alpha_satisfactions(tuple.clone(), &mut ds,
                                                tp_to_ts.clone(), interval, tp.clone());
     satisfied.append(&mut sat1);
 
-    /*for (i, t, sat) in satisfied.clone() {
-        print!("Produced Output: TP {i}, TS {i}");
-        print_rec(sat);
-        println!("")
-    }*/
 
     // insert to beta
     if betas.contains_key(&tuple.clone()) {
@@ -972,8 +1132,6 @@ pub(crate) fn process_alpha(tp : usize, ts : usize, tp_to_ts: &mut HashMap<usize
     // also update all betas subscribed to the index entry or create an entry
     tp_to_ts.entry(tp).or_insert_with(|| ts);
 
-    //println!("Process Alpha:");
-
     // insert alpha tuple in data structure either by create a new entry or updating an existing one
     if !alphas.contains_key(&tuple.clone()) {
         // only NaiveSatisfactionDs for Beta need to be the represented mode (since/until)
@@ -989,10 +1147,6 @@ pub(crate) fn process_alpha(tp : usize, ts : usize, tp_to_ts: &mut HashMap<usize
         alphas.entry(tuple.clone()).or_default().insert(tp.clone());
     }
 
-    //println!("Alphas at Tp {}:", tp.clone());
-    //print_vec(alphas.entry(tuple.clone()).or_default().copy_satisfactions());
-    //println!("\n");
-
     // also update all betas subscribed to the index entry or create an entry
     if !index.contains_key(&tuple.clone()) {
         index.insert(tuple.clone(), Vec::new());
@@ -1001,29 +1155,110 @@ pub(crate) fn process_alpha(tp : usize, ts : usize, tp_to_ts: &mut HashMap<usize
     // iterate through all subscribers
     let mut results = Vec::new();
     let mut to_remove = Vec::new();
-    //println!("beta length {}:", betas.len());
     for ent in index.entry(tuple.clone()).or_default() {
         if let None = betas.get(ent) {
             to_remove.push(ent.clone());
         }
 
-      //  print_rec(ent.clone());
-      //  println!("");
-
         let mut tmp_beta = betas.entry(ent.clone()).or_default();
         for (_, tmp) in tmp_beta {
             tmp.insert(tp.clone());
 
-            // todo build in switch
             let mut satisfied = compute_alpha_satisfactions(ent.clone(), tmp,
                                                             tp_to_ts.clone(), interval, tp.clone());
             results.append(&mut satisfied);
-        /*    for (i, t, sat) in results.clone() {
-                print!("Produced Output: TP {i}, TS {i}");
-                print_rec(sat);
-                println!("")
-            }*/
         }
+    }
+
+    for ent in to_remove {
+        index.remove(&ent);
+    }
+
+    return results
+}
+
+// for once and eventually
+pub(crate) fn process_beta_2(tp : usize, ts : usize, tp_to_ts: &mut HashMap<usize, usize>,
+                           tuple: Vec<Arg>, rhs_index_location : Vec<usize>, alphas : &mut HashMap<Vec<Arg>, NaiveSatisfactionDs>,
+                           betas: &mut HashMap<Vec<Arg>, Vec<(usize, NaiveSatisfactionDs)>>, index: &mut HashMap<Vec<Arg>, Vec<Vec<Arg>>>, interval : TimeInterval, counter: &mut usize, mode : bool, alpha_tuple : Vec<Arg>) -> Vec<(usize, usize, Vec<Arg>)> {
+    *counter = counter.clone()+1;
+    tp_to_ts.entry(tp).or_insert_with(|| ts);
+    //println!("process beta: ");
+    // check if beta exists if yes ignore (necessary?)
+    let key_assignments = split_keys_values(tuple.clone(), rhs_index_location.clone());
+
+    let prev_alphas = alphas.entry(alpha_tuple.clone()).or_default().copy_satisfactions();
+    let mut ds = NaiveSatisfactionDs::init(mode,prev_alphas, 0);
+    ds.slide_bound(tp);
+
+    // check output
+    let mut satisfied = compute_beta_satisfaction(tuple.clone(), tp_to_ts.clone(), interval, tp.clone());
+    let mut sat1 = compute_alpha_satisfactions(tuple.clone(), &mut ds, tp_to_ts.clone(), interval, tp.clone());
+    satisfied.append(&mut sat1);
+
+    // insert to beta
+    if betas.contains_key(&tuple.clone()) {
+        betas.entry(tuple.clone()).or_default().push((tp, ds));
+    }else {
+        betas.insert(tuple.clone(),vec![(tp, ds)]);
+    }
+
+    // insert subset tuple into index and subscribe
+    // either insert new entry with empty values or insert with existing beta satisfactions
+    if !index.contains_key(&alpha_tuple) {
+        index.insert(alpha_tuple.clone(), vec![tuple.clone()]);
+    }else {
+        index.entry(alpha_tuple.clone()).or_default().push(tuple.clone());
+    }
+
+    return satisfied
+}
+
+// for once and eventually
+pub(crate) fn process_alpha_2(tp : usize, ts : usize, tp_to_ts: &mut HashMap<usize, usize>,
+                            alpha : &mut NaiveSatisfactionDs, betas: &mut HashMap<Vec<Arg>, Vec<(usize, NaiveSatisfactionDs)>>, index: &mut HashMap<Vec<Arg>, Vec<Vec<Arg>>>,
+                            interval : TimeInterval, alpha_tuple : Vec<Arg>, received_true: &mut HashSet<usize>) -> Vec<(usize, usize, Vec<Arg>)> {
+    // Assumption 1: alpha already exist
+    // Assumption 2: index already contains the entry
+
+    // insert alpha tuple in data structure either by create a new entry or updating an existing one
+    // also update all betas subscribed to the index entry or create an entry
+    tp_to_ts.entry(tp).or_insert_with(|| ts);
+
+    // new version only maintains a single alpha satisfaction ds, holding all received full tables
+    // prevent duplicates entries
+
+    let is_in = received_true.contains(&tp);
+    if !is_in{
+        alpha.insert(tp.clone())
+    }
+
+    // index will have entry already
+    // also update all betas subscribed to the index entry or create an entry
+    /*if !index.contains_key(&alpha_tuple) {
+        index.insert(alpha_tuple.clone(), Vec::new());
+    }*/
+
+    // iterate through all subscribers
+    let mut results = Vec::new();
+    let mut to_remove = Vec::new();
+
+    //println!("beta length {}:", betas.len());
+    for ent in index.entry(alpha_tuple.clone()).or_default() {
+        if let None = betas.get(ent) {
+            to_remove.push(ent.clone());
+        }
+        for (_, tmp) in betas.entry(ent.clone()).or_default() {
+            if !is_in {
+                tmp.insert(tp.clone());
+                let mut satisfied = compute_alpha_satisfactions(ent.clone(), tmp, tp_to_ts.clone(), interval, tp.clone());
+                results.append(&mut satisfied);
+            }
+        }
+    }
+
+    if !is_in {
+        received_true.insert(tp.clone());
     }
 
     for ent in to_remove {
@@ -1037,16 +1272,13 @@ pub(crate) fn process_alpha(tp : usize, ts : usize, tp_to_ts: &mut HashMap<usize
 
 pub(crate) fn compute_ts_diff(current_tp: usize, tp_to_ts: &HashMap<usize, usize>) -> TS {
     if current_tp == 0 {return TS::flag(1);}
-
     if let Some(current_ts) = tp_to_ts.get(&current_tp) {
         let previous_tp = current_tp - 1;
-
         if let Some(previous_ts) = tp_to_ts.get(&previous_tp) {
             let ts_diff = current_ts - previous_ts;
             return TS::new(ts_diff);
         }
     }
-
     panic!("Computing timestamp difference with not enough information.")
 }
 
@@ -1134,7 +1366,6 @@ pub fn split_keys<T: Clone>(vec: Vec<T>, key_indices: &Vec<usize>) -> (Vec<T>, V
 pub fn get_common_variables(lhs: Vec<String>, rhs: Vec<String>) -> (Vec<String>, Vec<usize>) {
     let mut common = Vec::new();
     let mut index = Vec::new();
-
     lhs.clone().into_iter().enumerate().for_each(|(i, var_name)| {
         rhs.clone().into_iter().enumerate().for_each(|(j, var_name2)| {
             if var_name == var_name2 {
@@ -1143,7 +1374,6 @@ pub fn get_common_variables(lhs: Vec<String>, rhs: Vec<String>) -> (Vec<String>,
             }
         })
     });
-
     (common, index)
 }
 
@@ -1163,17 +1393,14 @@ pub fn find_common_bound_variables(fst: Vec<String>, snd: Vec<String>) -> (Vec<S
                     if var_name == var_name2 {
                         // First columns will be the common ones
                         new_var_name_order.push(var_name2);
-
                         lhs_key_indices.push(i);
                         rhs_key_indices.push(j);
                     }
-
                 })
         });
 
     // After the common columns will be the non key columns from the first stream
     transfer_non_key_attrs_to(&mut new_var_name_order, fst, &lhs_key_indices);
-
     // Finally we add the non key columns from the second stream
     transfer_non_key_attrs_to(&mut new_var_name_order, snd, &rhs_key_indices);
 
@@ -1201,9 +1428,7 @@ fn join_with_other(key: Vec<Arg>, non_key: Vec<Arg>, time: Product<RootTimestamp
     if let Some(ohs_timed_data) = stash.get(&tp(time)) {
         if let Some(ohs_non_keys) = ohs_timed_data.get(&key) {
             ohs_non_keys.into_iter().for_each(|ohs_non_key| {
-                let joined_tuple = join_matching_tuples(&key,
-                                                        &non_key,
-                                                        &ohs_non_key);
+                let joined_tuple = join_matching_tuples(&key, &non_key, &ohs_non_key);
                 joined_tuples.push(joined_tuple)
             });
         }
@@ -1215,9 +1440,7 @@ pub(crate) fn tp(time: Product<RootTimestamp, usize>) -> usize {
     time.inner.clone()
 }
 
-pub(crate) fn reorder_attributes(tuple: Vec<Arg>, indices: &Vec<usize>) -> Vec<Arg> {
-    split_keys(tuple, indices).0
-}
+pub(crate) fn reorder_attributes(tuple: Vec<Arg>, indices: &Vec<usize>) -> Vec<Arg> { split_keys(tuple, indices).0 }
 
 pub(crate) fn get_var_indices(attrs: &Vec<String>, var: String) -> Vec<usize> {
     let mut indices = vec![];
@@ -1238,7 +1461,6 @@ pub(crate) fn var_equals_val(tuple: &Vec<Arg>, val: &Arg, indices: &Vec<usize>) 
             }
         }
     });
-
     all_equal
 }
 
