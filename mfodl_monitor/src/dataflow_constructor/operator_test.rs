@@ -28,6 +28,7 @@ mod test {
     pub enum StreamData {
         D(usize, Vec<i32>),
         M(usize, bool),
+        F(usize, bool),
     }
 
     const NUM_WORKERS: usize = 4;
@@ -47,6 +48,86 @@ mod test {
     }
 
     // since tests ---------------------------------------------------------------------------------
+
+    #[test]
+    fn reorder_once() {
+        //alphas
+        let data_lhs = vec![
+            vec![StreamData::F(0, true)],
+            vec![StreamData::F(1, true)],
+            vec![StreamData::F(2, true)],
+            vec![StreamData::F(3, true)],
+            vec![StreamData::F(4, true)],
+            vec![StreamData::F(5, true)],
+        ];
+
+        // betas
+        let data_rhs = vec![
+            vec![StreamData::D(0, vec![1, 1]), StreamData::D(0, vec![3, 3])],
+            vec![StreamData::M(1, true)],
+            vec![StreamData::D(2, vec![2, 2])],
+            vec![StreamData::D(3, vec![5,5])],
+            vec![StreamData::M(4, true)],
+            vec![StreamData::D(5, vec![6,6])],
+        ];
+
+        let expected = vec![
+            (0, vec![(0, vec![1, 1]), (0, vec![3, 3])]),
+            (1, vec![(1, vec![1, 1]), (1, vec![3, 3])]),
+            (2, vec![(2, vec![1, 1]), (2, vec![2, 2]), (2, vec![3, 3])]),
+            (3, vec![(3, vec![1, 1]), (3, vec![2, 2]), (3, vec![3, 3]), (3, vec![5, 5])]),
+            (4, vec![(4, vec![1, 1]), (4, vec![2, 2]), (4, vec![3, 3]), (4, vec![5, 5])]),
+            (5, vec![(5, vec![1, 1]), (5, vec![2, 2]), (5, vec![3, 3]), (5, vec![5, 5]), (5, vec![6, 6])]),
+        ];
+
+        let times = vec![(0), (1), (2), (3), (4), (5)];
+
+        let lhs_attrs : Vec<String> = vec!["x".into()];
+        let rhs_attrs : Vec<String> = vec!["x".into(), "y".into()];
+
+        let time_interval = TimeInterval::new(TS::new(0), TS::new(7));
+        for x in 0..NUMBER_OF_ROUNDS {
+            test_temporal_reordered(2, data_lhs.clone(), data_rhs.clone(), lhs_attrs.clone(),
+                                    rhs_attrs.clone(), times.clone(), expected.clone(), new_order_shuffle, time_interval.clone());
+
+            test_temporal_reordered(2, data_lhs.clone(), data_rhs.clone(), lhs_attrs.clone(),
+                                    rhs_attrs.clone(), times.clone(), expected.clone(), new_order_reverse, time_interval.clone());
+        }
+
+        let expected = vec![
+            (1, vec![(1, vec![1, 1]), (1, vec![3, 3])]),
+            (2, vec![(2, vec![1, 1]), (2, vec![3, 3])]),
+            (3, vec![(3, vec![1, 1]), (3, vec![2, 2]), (3, vec![3, 3])]),
+            (4, vec![(4, vec![1, 1]), (4, vec![2, 2]), (4, vec![3, 3]), (4, vec![5, 5])]),
+            (5, vec![(5, vec![1, 1]), (5, vec![2, 2]), (5, vec![3, 3]), (5, vec![5, 5])]),
+        ];
+
+
+        let time_interval = TimeInterval::new(TS::new(1), TS::new(7));
+        for x in 0..NUMBER_OF_ROUNDS {
+            test_temporal_reordered(2, data_lhs.clone(), data_rhs.clone(), lhs_attrs.clone(),
+                                    rhs_attrs.clone(), times.clone(), expected.clone(), new_order_reverse, time_interval.clone());
+
+            test_temporal_reordered(2, data_lhs.clone(), data_rhs.clone(), lhs_attrs.clone(),
+                                    rhs_attrs.clone(), times.clone(), expected.clone(), new_order_reverse, time_interval.clone());
+        }
+
+        let expected = vec![
+            (4, vec![(4, vec![1, 1]), (4, vec![3, 3])]),
+            (5, vec![(5, vec![1, 1]), (5, vec![3, 3])]),
+        ];
+
+
+        let time_interval = TimeInterval::new(TS::new(4), TS::new(7));
+        for x in 0..NUMBER_OF_ROUNDS {
+            test_temporal_reordered(2, data_lhs.clone(), data_rhs.clone(), lhs_attrs.clone(),
+                                    rhs_attrs.clone(), times.clone(), expected.clone(), new_order_shuffle, time_interval.clone());
+
+            test_temporal_reordered(2, data_lhs.clone(), data_rhs.clone(), lhs_attrs.clone(),
+                                    rhs_attrs.clone(), times.clone(), expected.clone(), new_order_reverse, time_interval.clone());
+        }
+    }
+
 
     #[test]
     fn mult_worker_since() {
@@ -2590,6 +2671,10 @@ mod test {
                                 StreamData::M(ts, bool) => {
                                     let event = Record::MetaData(bool.clone());
                                     lhs_input.session(tmp_cap.clone()).give((ts.clone(), event));
+                                },
+                                StreamData::F(ts, bool) => {
+                                    let event = Record::FullTable(bool.clone());
+                                    lhs_input.session(tmp_cap.clone()).give((ts.clone(), event));
                                 }
                             };
 
@@ -2612,6 +2697,10 @@ mod test {
                                 StreamData::M(ts, bool) => {
                                     let event = Record::MetaData(bool.clone());
                                     rhs_input.session(tmp_cap.clone()).give((ts.clone(), event));
+                                },
+                                StreamData::F(ts, bool) => {
+                                    let event = Record::FullTable(bool.clone());
+                                    lhs_input.session(tmp_cap.clone()).give((ts.clone(), event));
                                 }
                             };
                         });
@@ -2694,6 +2783,10 @@ mod test {
                                 StreamData::M(ts, bool) => {
                                     let event = Record::MetaData(bool.clone());
                                     lhs_input.session(tmp_cap.clone()).give((ts.clone(), event));
+                                },
+                                StreamData::F(ts, bool) => {
+                                    let event = Record::FullTable(bool.clone());
+                                    lhs_input.session(tmp_cap.clone()).give((ts.clone(), event));
                                 }
                             };
 
@@ -2716,6 +2809,10 @@ mod test {
                                 StreamData::M(ts, bool) => {
                                     let event = Record::MetaData(bool.clone());
                                     rhs_input.session(tmp_cap.clone()).give((ts.clone(), event));
+                                },
+                                StreamData::F(ts, bool) => {
+                                    let event = Record::FullTable(bool.clone());
+                                    lhs_input.session(tmp_cap.clone()).give((ts.clone(), event));
                                 }
                             };
                         });
@@ -2863,8 +2960,8 @@ mod test {
                                 until(&mut 0,&rhs_stream.distribute(&mut 0, false, &lhs_attrs, &rhs_attrs).1, &lhs_attrs, &rhs_attrs, time_interval).1.exhaust(&mut 0)
                         },
                         2 => {
-                            let at : Vec<String> = Vec::new();
-                            (at.clone() ,lhs_stream.inspect(|(ts, val)| println!("TS: {}", ts.clone())))
+                            lhs_stream.distribute(&mut 0, true, &lhs_attrs, &rhs_attrs).1.
+                                once(&mut 0,&rhs_stream.distribute(&mut 0, false, &lhs_attrs, &rhs_attrs).1, &lhs_attrs, &rhs_attrs, time_interval).1.exhaust(&mut 0)
                         },
                         _ => panic!()
                     };
@@ -2909,6 +3006,10 @@ mod test {
                                 StreamData::M(ts, bool) => {
                                     let event = Record::MetaData(bool.clone());
                                     lhs_input.session(tmp_cap.clone()).give((ts.clone(), event));
+                                },
+                                StreamData::F(ts, bool) => {
+                                    let event = Record::FullTable(bool.clone());
+                                    lhs_input.session(tmp_cap.clone()).give((ts.clone(), event));
                                 }
                             };
 
@@ -2931,6 +3032,10 @@ mod test {
                                 StreamData::M(ts, bool) => {
                                     let event = Record::MetaData(bool.clone());
                                     rhs_input.session(tmp_cap.clone()).give((ts.clone(), event));
+                                },
+                                StreamData::F(ts, bool) => {
+                                    let event = Record::FullTable(bool.clone());
+                                    lhs_input.session(tmp_cap.clone()).give((ts.clone(), event));
                                 }
                             };
                         });

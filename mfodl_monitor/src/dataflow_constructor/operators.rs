@@ -500,6 +500,7 @@ impl<G: Scope<Timestamp=Product<RootTimestamp, usize>>> Operators<G> for Stream<
         let mut betas: HashMap<Vec<Arg>, Vec<(usize, NaiveSatisfactionDs)>> = HashMap::new();
         // alpha_tuple -> SatisfactionDs
         let mut alphas: HashMap<Vec<Arg>, NaiveSatisfactionDs> = HashMap::new();
+        let mut alpha = NaiveSatisfactionDs::empty(true);
         // alpha_assignment -> list of beta_tuples (associated with a certain alpha)
         let mut index: HashMap<Vec<Arg>, Vec<Vec<Arg>>> = HashMap::new();
         // tp -> ts mapping
@@ -514,6 +515,7 @@ impl<G: Scope<Timestamp=Product<RootTimestamp, usize>>> Operators<G> for Stream<
         let mut counter = 0;
 
         let alpha_tuple : Vec<Arg> = Vec::new();
+        index.insert(alpha_tuple.clone(), vec![]);
 
         let output_stream = self.binary_frontier(&rhs_stream,
                                                  lhs_pact,
@@ -536,9 +538,13 @@ impl<G: Scope<Timestamp=Product<RootTimestamp, usize>>> Operators<G> for Stream<
                                        //println!("Since worker {} received Full table at TP {} and TS {}", worker_index.clone(), tp.clone(), ts.clone());
                                        //received_true.insert(tp.clone());
                                        alpha_notificator.notify_at(time.delayed(tp_prod));
-                                       for (tp_tmp, ts_tmp, sat) in process_alpha_2(tp, ts, &mut time_table, alpha_tuple.clone(), &mut alphas, &mut betas, &mut index, interval, &mut counter, true, &mut received_true) {
-                                           // add result into results
-                                           results.entry(tp_tmp).or_insert(Vec::new()).push((ts_tmp.clone(), Record::Data(true, sat.clone())));
+
+                                       if !received_true.contains(&tp) {
+                                           for (tp_tmp, ts_tmp, sat) in process_alpha_2(tp, ts, &mut time_table, &mut alpha,  &mut betas, &mut index, interval, alpha_tuple.clone(),  &mut received_true) {
+                                               // add result into results
+                                               results.entry(tp_tmp).or_insert(Vec::new()).push((ts_tmp.clone(), Record::Data(true, sat.clone())));
+                                           }
+                                           received_true.insert(tp.clone());
                                        }
                                    },
                                    // empty ts
@@ -572,7 +578,7 @@ impl<G: Scope<Timestamp=Product<RootTimestamp, usize>>> Operators<G> for Stream<
                                match rec {
                                    Record::Data(_, tuple) => {
                                        beta_notificator.notify_at(time.delayed(tp_prod));
-                                       for (tp_tmp, ts_tmp, sat) in process_beta_2(tp, ts, &mut time_table, tuple.clone(), rhs_index_location.clone(), &mut alphas, &mut betas, &mut index, interval, &mut counter,true, alpha_tuple.clone()) {
+                                       for (tp_tmp, ts_tmp, sat) in process_beta_2(tp, ts, &mut time_table, tuple.clone(), rhs_index_location.clone(), &mut alpha, &mut betas, &mut index, interval, &mut counter,true, alpha_tuple.clone()) {
                                            results.entry(tp_tmp).or_insert(Vec::new()).push((ts_tmp.clone(), Record::Data(true, sat.clone())));
                                        }
                                    },
@@ -610,9 +616,7 @@ impl<G: Scope<Timestamp=Product<RootTimestamp, usize>>> Operators<G> for Stream<
                            let tp = time.inner.clone();
                            // given both frontiers are advanced to the same time point, remove all satisfaction to the left of the frontier
                            // -> no new beta can arrive and all other betas have the satisfactions already
-                           for (_, alpha_ds) in alphas.iter_mut() {
-                               alpha_ds.clean_up(tp.clone())
-                           }
+                           alpha.clean_up(tp.clone())
                        });
 
                        beta_notificator.for_each(&[lhs_input.frontier(), rhs_input.frontier()], |time, _| {
@@ -1083,6 +1087,7 @@ pub(crate) fn mem_since(lowest_satisfied_tp: usize, highest_satisfied_tp: usize,
     }
 }
 
+// for since and until
 pub(crate) fn process_beta(tp : usize, ts : usize, tp_to_ts: &mut HashMap<usize, usize>,
                            tuple: Vec<Arg>, rhs_index_location : Vec<usize>, alphas : &mut HashMap<Vec<Arg>, NaiveSatisfactionDs>,
                            betas: &mut HashMap<Vec<Arg>, Vec<(usize, NaiveSatisfactionDs)>>, index: &mut HashMap<Vec<Arg>, Vec<Vec<Arg>>>, interval : TimeInterval, counter: &mut usize, mode : bool) -> Vec<(usize, usize, Vec<Arg>)> {
@@ -1123,7 +1128,7 @@ pub(crate) fn process_beta(tp : usize, ts : usize, tp_to_ts: &mut HashMap<usize,
     return satisfied
 }
 
-
+// for since and until
 pub(crate) fn process_alpha(tp : usize, ts : usize, tp_to_ts: &mut HashMap<usize, usize>,
                             tuple: Vec<Arg>, alphas : &mut HashMap<Vec<Arg>, NaiveSatisfactionDs>,
                             betas: &mut HashMap<Vec<Arg>, Vec<(usize, NaiveSatisfactionDs)>>, index: &mut HashMap<Vec<Arg>, Vec<Vec<Arg>>>,
@@ -1179,16 +1184,15 @@ pub(crate) fn process_alpha(tp : usize, ts : usize, tp_to_ts: &mut HashMap<usize
 
 // for once and eventually
 pub(crate) fn process_beta_2(tp : usize, ts : usize, tp_to_ts: &mut HashMap<usize, usize>,
-                           tuple: Vec<Arg>, rhs_index_location : Vec<usize>, alphas : &mut HashMap<Vec<Arg>, NaiveSatisfactionDs>,
+                           tuple: Vec<Arg>, rhs_index_location : Vec<usize>, alpha : &mut NaiveSatisfactionDs,
                            betas: &mut HashMap<Vec<Arg>, Vec<(usize, NaiveSatisfactionDs)>>, index: &mut HashMap<Vec<Arg>, Vec<Vec<Arg>>>, interval : TimeInterval, counter: &mut usize, mode : bool, alpha_tuple : Vec<Arg>) -> Vec<(usize, usize, Vec<Arg>)> {
     *counter = counter.clone()+1;
     tp_to_ts.entry(tp).or_insert_with(|| ts);
     //println!("process beta: ");
     // check if beta exists if yes ignore (necessary?)
-    let key_assignments = split_keys_values(tuple.clone(), rhs_index_location.clone());
+    //let key_assignments = split_keys_values(tuple.clone(), rhs_index_location.clone());
 
-    let prev_alphas = alphas.entry(alpha_tuple.clone()).or_default().copy_satisfactions();
-    let mut ds = NaiveSatisfactionDs::init(mode,prev_alphas, 0);
+    let mut ds = NaiveSatisfactionDs::init(mode,alpha.copy_satisfactions(), 0);
     ds.slide_bound(tp);
 
     // check output
@@ -1227,11 +1231,7 @@ pub(crate) fn process_alpha_2(tp : usize, ts : usize, tp_to_ts: &mut HashMap<usi
 
     // new version only maintains a single alpha satisfaction ds, holding all received full tables
     // prevent duplicates entries
-
-    let is_in = received_true.contains(&tp);
-    if !is_in{
-        alpha.insert(tp.clone())
-    }
+    alpha.insert(tp.clone());
 
     // index will have entry already
     // also update all betas subscribed to the index entry or create an entry
@@ -1243,23 +1243,18 @@ pub(crate) fn process_alpha_2(tp : usize, ts : usize, tp_to_ts: &mut HashMap<usi
     let mut results = Vec::new();
     let mut to_remove = Vec::new();
 
-    //println!("beta length {}:", betas.len());
     for ent in index.entry(alpha_tuple.clone()).or_default() {
         if let None = betas.get(ent) {
             to_remove.push(ent.clone());
         }
         for (_, tmp) in betas.entry(ent.clone()).or_default() {
-            if !is_in {
-                tmp.insert(tp.clone());
-                let mut satisfied = compute_alpha_satisfactions(ent.clone(), tmp, tp_to_ts.clone(), interval, tp.clone());
-                results.append(&mut satisfied);
-            }
+            tmp.insert(tp.clone());
+            let mut satisfied = compute_alpha_satisfactions(ent.clone(), tmp, tp_to_ts.clone(), interval, tp.clone());
+            results.append(&mut satisfied);
         }
     }
 
-    if !is_in {
-        received_true.insert(tp.clone());
-    }
+    received_true.insert(tp.clone());
 
     for ent in to_remove {
         index.remove(&ent);
@@ -1267,7 +1262,6 @@ pub(crate) fn process_alpha_2(tp : usize, ts : usize, tp_to_ts: &mut HashMap<usi
 
     return results
 }
-
 
 
 pub(crate) fn compute_ts_diff(current_tp: usize, tp_to_ts: &HashMap<usize, usize>) -> TS {

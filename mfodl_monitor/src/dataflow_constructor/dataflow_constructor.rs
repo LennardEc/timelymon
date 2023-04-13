@@ -171,9 +171,10 @@ impl<'a, A: Allocate> DataflowConstructor<'a, A> {
                             output.session(&time).give((ts.clone(), MetaData(false)))
                         },
                         _ => {
-                            if !stash.contains(&ts) {
+                            let tp = time.inner.clone();
+                            if !stash.contains(&tp) {
                                 output.session(&time).give((ts.clone(), FullTable(true)));
-                                stash.insert(ts.clone());
+                                stash.insert(tp.clone());
                             }
                         }
                     };
