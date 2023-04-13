@@ -613,42 +613,35 @@ impl<G: Scope<Timestamp=Product<RootTimestamp, usize>>> Operators<G> for Stream<
                        }
 
                        alpha_notificator.for_each(&[lhs_input.frontier(), rhs_input.frontier()], |time, _| {
-                           let tp = time.inner.clone();
                            // given both frontiers are advanced to the same time point, remove all satisfaction to the left of the frontier
                            // -> no new beta can arrive and all other betas have the satisfactions already
-                           alpha.clean_up(tp.clone())
+                           alpha.clean_up(time.inner.clone())
                        });
 
                        beta_notificator.for_each(&[lhs_input.frontier(), rhs_input.frontier()], |time, _| {
                            let tp = time.inner.clone();
 
                            // check which alphas have gaps
-                           let mut alpha_keys = Vec::new();
-                           for (keys, alpha_ds) in alphas.iter_mut() {
-                               if alpha_ds.has_gap(tp).0 {
-                                   alpha_keys.push(keys.clone());
-                               }
-                           }
-
-                           // try to remove betas
-                           for k in alpha_keys.clone() {
-                               let mut new_vec = Vec::new();
-                               for (tmp_tp, beta_ds) in betas.entry(k.clone()).or_default() {
-                                   let mut t = NaiveSatisfactionDs::init(true, beta_ds.satisfactions.clone(), 0);
-                                   t.slide_bound(beta_ds.bound.clone() as usize);
-                                   if !t.safe_to_remove(tp.clone()) {
-                                       new_vec.push((tmp_tp.clone(), t))
+                           if alpha.has_gap(tp.clone()).0 {
+                               for k in index.entry(alpha_tuple.clone()).or_default() {
+                                   let mut new_vec = Vec::new();
+                                   for (tmp_tp, beta_ds) in betas.entry(k.clone()).or_default() {
+                                       let mut t = NaiveSatisfactionDs::init(true, beta_ds.satisfactions.clone(), 0);
+                                       t.slide_bound(beta_ds.bound.clone() as usize);
+                                       if !t.safe_to_remove(tp.clone()) {
+                                           new_vec.push((tmp_tp.clone(), t))
+                                       }
                                    }
+                                   betas.insert(k.clone(), new_vec);
                                }
-                               betas.insert(k.clone(), new_vec);
                            }
 
-                           if !alpha_keys.is_empty() {
+
                                // remove empty entries
-                               betas.retain(|rec, vec| {
-                                   !vec.is_empty()
-                               });
-                           }
+                           betas.retain(|rec, vec| {
+                               !vec.is_empty()
+                           });
+
                        });
 
                        notificator.for_each(&[lhs_input.frontier(), rhs_input.frontier()], |time, _| {
