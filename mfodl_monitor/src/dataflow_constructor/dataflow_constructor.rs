@@ -443,7 +443,7 @@ mod tests {
     use dataflow_constructor::operators::print_rec;
     use parser::formula_syntax_tree::Arg;
 
-    const NUM_WORKERS: usize = 1;
+    const NUM_WORKERS: usize = 4;
 
     #[test]
     fn split_vars_from_vals_test() {
@@ -841,6 +841,33 @@ mod tests {
         ];
 
         test_dataflow(policy, data, times, expected);
+
+        let data = vec![vec!["q(3, 5)"],
+                        vec!["q(5, 7)"],
+                        vec!["q(8, 8)", "<eos>"],
+        ];
+
+        let times = vec![(0, 0), (1, 1), (2, 2), (3, 3)];
+
+        let policy = "Once [0, 1] q(x,y)".to_string();
+
+        let expected = vec![
+            (0, vec![(0, Data(true, vec![Arg::Int(3), Arg::Int(5)]))]),
+            (1, vec![(1, Data(true, vec![Arg::Int(3), Arg::Int(5)])), (1, Data(true, vec![Arg::Int(5), Arg::Int(7)]))]),
+            (2, vec![(2, Data(true, vec![Arg::Int(5), Arg::Int(7)])), (2, Data(true, vec![Arg::Int(8), Arg::Int(8)]))])
+        ];
+
+        test_dataflow(policy, data.clone(), times.clone(), expected);
+
+        let policy = "Once [10, 20] q(x,y)".to_string();
+
+        let times = vec![(0, 10), (1, 20), (2, 30), (3, 40)];
+        let expected = vec![
+            (1, vec![(20, Data(true, vec![Arg::Int(3), Arg::Int(5)]))]),
+            (2, vec![(30, Data(true, vec![Arg::Int(3), Arg::Int(5)])), (30, Data(true, vec![Arg::Int(5), Arg::Int(7)]))])
+        ];
+
+        test_dataflow(policy, data, times, expected);
     }
 
     #[test]
@@ -873,4 +900,61 @@ mod tests {
 
         test_dataflow_unordered(policy, data, times, expected);
     }
+
+    #[test]
+    fn benchmark_test() {
+        // EOS is missing
+        let times = vec![(0, 0), (1, 1), (2, 2)];
+
+        let data = vec![
+            vec!["A(1, 1)", "B(1, 2)"],
+            vec!["A(1, 2)", "B(2, 1)"],
+            vec!["B(2, 2)", "A(2, 2)"],
+        ];
+
+        // join A && B
+        let policy = "A(x,y) && B(y,z) ".to_string();
+
+        let expected = vec![
+            (0, vec![(0, Data(true, vec![Arg::Int(1), Arg::Int(1), Arg::Int(2)]))]),
+            (1, vec![(1, Data(true, vec![Arg::Int(1), Arg::Int(2), Arg::Int(1)]))]),
+            (2, vec![(2, Data(true, vec![Arg::Int(2), Arg::Int(2), Arg::Int(2)]))])
+        ];
+
+        test_dataflow_unordered(policy, data.clone(), times.clone(), expected);
+
+        // once and join
+        let policy = "Once [0, 7] (A(x,y) && B(y,z)) ".to_string();
+        let expected = vec![
+            (0, vec![(0, Data(true, vec![Arg::Int(1), Arg::Int(1), Arg::Int(2)]))]),
+            (1, vec![(1, Data(true, vec![Arg::Int(1), Arg::Int(1), Arg::Int(2)])), (1, Data(true, vec![Arg::Int(1), Arg::Int(2), Arg::Int(1)]))]),
+            (2, vec![(2, Data(true, vec![Arg::Int(1), Arg::Int(1), Arg::Int(2)])), (1, Data(true, vec![Arg::Int(1), Arg::Int(2), Arg::Int(1)])), (2, Data(true, vec![Arg::Int(2), Arg::Int(2), Arg::Int(2)]))])
+        ];
+
+        test_dataflow_unordered(policy, data.clone(), times.clone(), expected);
+
+
+
+        // && ~ true <U> [0, 7] C(z,x)
+
+        let times = vec![(0, 0), (1, 1), (2, 2), (3, 3), (4, 4)];
+        let policy = "true <S> [0, 7] (A(x,y) && B(y,z)) ".to_string();
+        //let policy = "A(x,y) && B(y,z) && ~ true <U> [0, 7] C(z,x)".to_string();
+
+
+        let expected = vec![
+            (0, vec![(0, Data(true, vec![Arg::Int(3), Arg::Int(5)])), (0, Data(true, vec![Arg::Int(5), Arg::Int(7)]))]),
+            (1, vec![(1, Data(true, vec![Arg::Int(5), Arg::Int(7)])), (1, Data(true, vec![Arg::Int(8), Arg::Int(8)]))]),
+            (2, vec![(2, Data(true, vec![Arg::Int(8), Arg::Int(8)]))])
+        ];
+
+        test_dataflow_unordered(policy, data.clone(), times.clone(), expected);
+
+        let policy = "(true <S> [0, 7] (A(x,y) && B(y,z)) && ~ (true <U> [0, 7] C(z,x)) ".to_string();
+
+
+    }
+
+
+
 }

@@ -197,8 +197,38 @@ named!(formula_l1<&str, Formula>,
 //              exists | forall | fact
 named!(formula_l2<&str, Formula>,
     ws!(alt_complete!(
-        true_f | false_f | bracketted_formula | exists | forall | fact | empty_fact | eos | equals | not_equals
+        true_f | false_f | bracketted_formula | exists | forall | fact | empty_fact | eos | equals | not_equals | once | eventually
     ))
+);
+
+named!(once<&str, Formula>,
+    ws!(do_parse!(
+        tag!("Once") >>
+        time_frame: interval >>
+        rhs: formula_l1 >>
+            (
+                match time_frame {
+                    Some((start, end)) => (build_once(rhs, TimeInterval::new(TS::new(start), TS::new(end)))),
+                    None => (build_once(rhs, TimeInterval::new(TS::new(0), TS::INFINITY))),
+                }
+            )
+        )
+    )
+);
+
+named!(eventually<&str, Formula>,
+    ws!(do_parse!(
+        tag!("Eventually") >>
+        time_frame: interval >>
+        rhs: formula_l1 >>
+            (
+                match time_frame {
+                    Some((start, end)) => (build_eventually(rhs, TimeInterval::new(TS::new(start), TS::new(end)))),
+                    None => (build_eventually(rhs, TimeInterval::new(TS::new(0), TS::new(1)))),
+                }
+            )
+        )
+    )
 );
 
 // Parses a FACT of the form:

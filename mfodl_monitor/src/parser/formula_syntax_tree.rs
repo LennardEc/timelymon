@@ -240,3 +240,11 @@ pub fn build_since(lhs: Formula, rhs: Formula, interval: TimeInterval) -> Formul
 pub fn build_until(lhs: Formula, rhs: Formula, interval: TimeInterval) -> Formula {
     Until(Box::new(lhs), Box::new(rhs), interval)
 }
+
+pub fn build_once(rhs: Formula, interval: TimeInterval) -> Formula {
+    Since(Box::new(True), Box::new(rhs), interval)
+}
+
+pub fn build_eventually(rhs: Formula, interval: TimeInterval) -> Formula {
+    Until(Box::new(True), Box::new(rhs), interval)
+}
