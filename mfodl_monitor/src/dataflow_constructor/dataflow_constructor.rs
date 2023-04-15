@@ -18,7 +18,7 @@ use timely_communication::allocator::Generic;
 use timeunits::{TS, TP};
 use timeunits::TP::{CURR, PREV};
 use constants::calculate_hash;
-use dataflow_constructor::dataflow_constructor::FlowValues::{Data, FullTable, MetaData};
+use dataflow_constructor::dataflow_constructor::FlowValues::{Data, MetaData};
 use parser::parser::*;
 use parser::formula_syntax_tree::*;
 use parser::formula_syntax_tree::Arg::*;
@@ -34,8 +34,7 @@ use dataflow_constructor::operators::{Operators};
 pub enum FlowValues {
     Data(bool, Vec<Arg>),
     // meta data is bool, bool; first indicates if it is a timestamp (true) or end of stream (false)
-    MetaData(bool),
-    FullTable(bool),
+    MetaData(bool, bool),
 }
 
 pub type Record = FlowValues;
@@ -125,7 +124,7 @@ impl<'a, A: Allocate> DataflowConstructor<'a, A> {
                         match f.clone() {
                             Fact(_, vec) => {
                                 if vec.is_empty() {
-                                    output.session(&time).give((ts.clone(), MetaData(true)));
+                                    output.session(&time).give((ts.clone(), MetaData(true, true)));
                                 } else {
                                     let (name, vars, vals) =
                                         split_vars_from_vals(&f, &var_indices_copy, &val_indices_copy);
@@ -135,7 +134,7 @@ impl<'a, A: Allocate> DataflowConstructor<'a, A> {
                                 }
                             },
                             Eos => {
-                                output.session(&time).give((ts.clone(), MetaData(false)));
+                                output.session(&time).give((ts.clone(), MetaData(false, false)));
                             },
                             _ => {}
                         };
@@ -168,12 +167,12 @@ impl<'a, A: Allocate> DataflowConstructor<'a, A> {
                     let (ts, str) = data[0].clone();
                     match parse_formula(&str) {
                         Eos => {
-                            output.session(&time).give((ts.clone(), MetaData(false)))
+                            output.session(&time).give((ts.clone(), MetaData(false, false)))
                         },
                         _ => {
                             let tp = time.inner.clone();
                             if !stash.contains(&tp) {
-                                output.session(&time).give((ts.clone(), FullTable(true)));
+                                output.session(&time).give((ts.clone(), MetaData(true, true)));
                                 stash.insert(tp.clone());
                             }
                         }
@@ -206,12 +205,12 @@ impl<'a, A: Allocate> DataflowConstructor<'a, A> {
                     let (ts, str) = data[0].clone();
                     match parse_formula(&str) {
                         Eos => {
-                            output.session(&time).give((ts.clone(), MetaData(false)))
+                            output.session(&time).give((ts.clone(), MetaData(false, false)))
                         },
                         _ => {
                             let tp = time.inner.clone();
                             if !stash.contains(&tp) {
-                                output.session(&time).give((ts.clone(), FullTable(false)));
+                                output.session(&time).give((ts.clone(), MetaData(true, false)));
                                 stash.insert(tp.clone());
                             }
                         }
@@ -441,6 +440,7 @@ mod tests {
     use timely::dataflow::operators::capture::extract::Extract;
     use timely;
     use timely::progress::nested::product::Product;
+    use dataflow_constructor::operators::print_rec;
     use parser::formula_syntax_tree::Arg;
 
     const NUM_WORKERS: usize = 1;
@@ -567,23 +567,27 @@ mod tests {
                 return false
             }
 
-            for (_tp, rec) in tmp_res.clone() {
-                let mut is_in = false;
-                for (_tp, rec1) in tmp_res1.clone() {
-                    is_in = match rec.clone() {
-                        Data(_, mut val) => {
-                          match rec1 {
-                              Data(_, mut val1) => {
-                                  val.sort();
-                                  val1.sort();
-                                  val == val1
-                              },
-                              _=> true
-                          }
-                        },
-                        _ => true
-                    }
+            for j in 0..(tmp_res.len()) {
+                let (rec_ts, mut rec) = tmp_res[j].clone();
+                let (rec_ts1, mut rec1) = tmp_res1[j].clone();
+
+                if rec_ts != rec_ts1 {
+                    return false
                 }
+
+                let is_in = match rec.clone() {
+                    Data(_, mut val) => {
+                        match rec1 {
+                            Data(_, mut val1) => {
+                                val.sort();
+                                val1.sort();
+                                val == val1
+                            },
+                            _=> true
+                        }
+                    },
+                    _ => true
+                };
 
                 if !is_in {
                     return false
@@ -822,16 +826,19 @@ mod tests {
 
         let expected = vec![
             (0, vec![(0, Data(true, vec![Arg::Int(3), Arg::Int(5)]))]),
-            (1, vec![(1, Data(true, vec![Arg::Int(5), Arg::Int(7)]))]),
-            (2, vec![(2, Data(true, vec![Arg::Int(8), Arg::Int(8)]))])
+            (1, vec![(1, Data(true, vec![Arg::Int(3), Arg::Int(5)])), (1, Data(true, vec![Arg::Int(5), Arg::Int(7)]))]),
+            (2, vec![(2, Data(true, vec![Arg::Int(5), Arg::Int(7)])), (2, Data(true, vec![Arg::Int(8), Arg::Int(8)]))])
         ];
 
         test_dataflow(policy, data.clone(), times.clone(), expected);
 
-        let policy = "true <S> [1, 2] q(x,y)".to_string();
+        let policy = "true <S> [10, 20] q(x,y)".to_string();
 
         let times = vec![(0, 10), (1, 20), (2, 30), (3, 40)];
-        let expected = vec![];
+        let expected = vec![
+            (1, vec![(20, Data(true, vec![Arg::Int(3), Arg::Int(5)]))]),
+            (2, vec![(30, Data(true, vec![Arg::Int(3), Arg::Int(5)])), (30, Data(true, vec![Arg::Int(5), Arg::Int(7)]))])
+        ];
 
         test_dataflow(policy, data, times, expected);
     }
@@ -849,17 +856,20 @@ mod tests {
         let policy = "true <U> [0, 1] q(x,y)".to_string();
 
         let expected = vec![
-            (0, vec![(0, Data(true, vec![Arg::Int(3), Arg::Int(5)]))]),
-            (1, vec![(1, Data(true, vec![Arg::Int(5), Arg::Int(7)]))]),
+            (0, vec![(0, Data(true, vec![Arg::Int(3), Arg::Int(5)])), (0, Data(true, vec![Arg::Int(5), Arg::Int(7)]))]),
+            (1, vec![(1, Data(true, vec![Arg::Int(5), Arg::Int(7)])), (1, Data(true, vec![Arg::Int(8), Arg::Int(8)]))]),
             (2, vec![(2, Data(true, vec![Arg::Int(8), Arg::Int(8)]))])
         ];
 
         test_dataflow_unordered(policy, data.clone(), times.clone(), expected);
 
-        let policy = "true <U> [1, 2] q(x,y)".to_string();
+        let policy = "true <U> [10, 20] q(x,y)".to_string();
 
         let times = vec![(0, 10), (1, 20), (2, 30)];
-        let expected = vec![];
+        let expected = vec![
+            (0, vec![(10, Data(true, vec![Arg::Int(5), Arg::Int(7)])), (10, Data(true, vec![Arg::Int(8), Arg::Int(8)]))]),
+            (1, vec![(20, Data(true, vec![Arg::Int(8), Arg::Int(8)]))])
+        ];
 
         test_dataflow_unordered(policy, data, times, expected);
     }

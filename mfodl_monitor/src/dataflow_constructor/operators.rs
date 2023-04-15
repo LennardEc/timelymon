@@ -73,14 +73,6 @@ pub trait Operators<G: Scope<Timestamp=Product<RootTimestamp, usize>>> {
              interval : TimeInterval)
              -> (Vec<String>, Stream<G, (usize, Record)>);
 
-    fn once(&self,
-             visitor: &mut usize,
-             rhs_stream: &Stream<G, (usize, Record)>,
-             lhs_attrs: &Vec<String>,
-             rhs_attrs: &Vec<String>,
-             interval : TimeInterval)
-             -> (Vec<String>, Stream<G, (usize, Record)>);
-
     fn until(&self,
              visitor: &mut usize,
              rhs_stream: &Stream<G, (usize, Record)>,
@@ -365,24 +357,26 @@ impl<G: Scope<Timestamp=Product<RootTimestamp, usize>>> Operators<G> for Stream<
                                }
                            },
                            // empty ts
-                           Record::MetaData(true) => {
+                           Record::MetaData(true, is_true) => {
                                time_table.entry(tp.clone()).or_insert_with(|| ts.clone());
+                               if is_true {
+                                   println!("Data lhs Since at worker {}", worker_index.clone());
+                                   alpha_notificator.notify_at(time.delayed(tp_prod));
+                                   for (tp_tmp, ts_tmp, sat) in process_alpha(tp, ts, &mut time_table, vec![], &mut alphas, &mut betas, &mut index, interval, &mut counter, true) {
+                                       results.entry(tp_tmp).or_insert(Vec::new()).push((ts_tmp.clone(), Record::Data(true, sat.clone())));
+                                   }
+                               }
+
                                if worker_index == 0 {
-                                   output.session(&time).give((ts.clone(), MetaData(true)))
+                                   output.session(&time).give((ts.clone(), MetaData(true, is_true)))
                                }
                            },
                            // forward end of stream
-                           Record::MetaData(false) => {
+                           Record::MetaData(false, is_true) => {
                                //println!("EOS lhs Since at {}", tp.clone());
                                if worker_index == 0 {
-                                   output.session(&time).give((ts.clone(), MetaData(false)))
+                                   output.session(&time).give((ts.clone(), MetaData(false, is_true)))
                                }
-                           },
-                           Record::FullTable(true) => {
-                               //println!("Since worker {} received Full table at TP {} and TS {}", worker_index.clone(), tp.clone(), ts.clone());
-                           }
-                           _ =>  {
-                               output.session(&time).give((ts, rec))
                            }
                        }
                    });
@@ -404,22 +398,19 @@ impl<G: Scope<Timestamp=Product<RootTimestamp, usize>>> Operators<G> for Stream<
                                }
                            },
                            // empty ts
-                           Record::MetaData(true) => {
+                           Record::MetaData(true, is) => {
                                time_table.entry(tp.clone()).or_insert_with(|| ts.clone());
                                //println!("------------------------------------- meta data at worker {}", worker_index.clone());
                                if worker_index == 0 {
-                                   output.session(&time).give((ts.clone(), MetaData(true)))
+                                   output.session(&time).give((ts.clone(), MetaData(true, is)))
                                }
                            },
                            // forward end of stream
-                           Record::MetaData(false) => {
+                           Record::MetaData(false, is) => {
                                //println!("EOS rhs Since at {}", tp.clone());
                                if worker_index == 0 {
-                                   output.session(&time).give((ts.clone(), MetaData(false)))
+                                   output.session(&time).give((ts.clone(), MetaData(false, is)))
                                }
-                           },
-                           _ =>  {
-                               output.session(&time).give((ts, rec))
                            }
                        }
                    });
@@ -479,179 +470,6 @@ impl<G: Scope<Timestamp=Product<RootTimestamp, usize>>> Operators<G> for Stream<
                    capas.remove(&time.inner);
                });
            }});
-        (rhs_attrs.clone(), output_stream)
-    }
-
-    fn once(&self, visitor: &mut usize, rhs_stream: &Stream<G, (usize, Record)>, lhs_attrs: &Vec<String>, rhs_attrs: &Vec<String>, interval : TimeInterval) -> (Vec<String>, Stream<G, (usize, Record)>) {
-        // update visitor
-        *visitor = visitor.clone()+1;
-
-        let (_, lhs_key_indices, rhs_key_indices) = find_common_bound_variables(lhs_attrs.clone(), rhs_attrs.clone());
-
-        // get the common subset and the location of the key variables in the rhs
-        let (_, rhs_index_location) = get_common_variables(lhs_attrs.clone(), rhs_attrs.clone());
-
-        let worker_index = self.scope().index().clone();
-
-        // key exchanges
-        let lhs_pact = key_exchange_temporal!(lhs_key_indices, worker_index.clone() as u64);
-        let rhs_pact = key_exchange_temporal!(rhs_key_indices, worker_index.clone() as u64);
-
-        // data structures
-        // beta_tuple -> (tp, SatisfactionDs)
-        let mut betas: HashMap<Vec<Arg>, Vec<(usize, NaiveSatisfactionDs)>> = HashMap::new();
-        // alpha_tuple -> SatisfactionDs
-        let mut alphas: HashMap<Vec<Arg>, NaiveSatisfactionDs> = HashMap::new();
-        let mut alpha = NaiveSatisfactionDs::empty(true);
-        // alpha_assignment -> list of beta_tuples (associated with a certain alpha)
-        let mut index: HashMap<Vec<Arg>, Vec<Vec<Arg>>> = HashMap::new();
-        // tp -> ts mapping
-        let mut time_table : HashMap<usize, usize> = HashMap::new();
-        // all received full tables
-        let mut received_true : HashSet<usize> = HashSet::new();
-        // saving all capabilities and the time point
-        let mut capas : HashMap<usize, Capability<Product<RootTimestamp, usize>>> = HashMap::new();
-        // Result: safe time together with data, in each iteration iterate of each non empty entrance and send data
-        let mut results : HashMap<usize, Vec<(usize, Record)>> = HashMap::new();
-
-        let mut counter = 0;
-
-        let alpha_tuple : Vec<Arg> = Vec::new();
-        index.insert(alpha_tuple.clone(), vec![]);
-
-        let output_stream = self.binary_frontier(&rhs_stream,
-                                                 lhs_pact,
-                                                 rhs_pact,
-                                                 "Once",
-               move |cap,info | {
-                   let mut notificator = FrontierNotificator::new();
-                   let mut alpha_notificator = FrontierNotificator::new();
-                   let mut beta_notificator = FrontierNotificator::new();
-
-                   move |lhs_input, rhs_input, output| {
-                       lhs_input.for_each(|time, data|  {
-                           let tp = time.inner.clone();
-                           let tp_prod = &Product::new(time.outer.clone(), tp.clone());
-                           notificator.notify_at(time.delayed(tp_prod));
-
-                           data.drain(..).for_each(|(ts, rec)| {
-                               match rec {
-                                   Record::FullTable(true) => {
-                                       //println!("Since worker {} received Full table at TP {} and TS {}", worker_index.clone(), tp.clone(), ts.clone());
-                                       //received_true.insert(tp.clone());
-                                       alpha_notificator.notify_at(time.delayed(tp_prod));
-
-                                       if !received_true.contains(&tp) {
-                                           for (tp_tmp, ts_tmp, sat) in process_alpha_2(tp, ts, &mut time_table, &mut alpha,  &mut betas, &mut index, interval, alpha_tuple.clone(),  &mut received_true) {
-                                               // add result into results
-                                               results.entry(tp_tmp).or_insert(Vec::new()).push((ts_tmp.clone(), Record::Data(true, sat.clone())));
-                                           }
-                                           received_true.insert(tp.clone());
-                                       }
-                                   },
-                                   // empty ts
-                                   Record::MetaData(true) => {
-                                       time_table.entry(tp.clone()).or_insert_with(|| ts.clone());
-                                       if worker_index == 0 {
-                                           output.session(&time).give((ts.clone(), MetaData(true)))
-                                       }
-                                   },
-                                   // forward end of stream
-                                   Record::MetaData(false) => {
-                                       //println!("EOS lhs Since at {}", tp.clone());
-                                       if worker_index == 0 {
-                                           output.session(&time).give((ts.clone(), MetaData(false)))
-                                       }
-                                   },
-                                   _ =>  {
-                                       output.session(&time).give((ts, rec))
-                                   }
-                               }
-                           });
-                           capas.entry(tp.clone()).or_insert_with(|| time.retain());
-                       });
-
-                       rhs_input.for_each(|time, data|  {
-                           let tp = time.inner.clone();
-                           let tp_prod = &Product::new(time.outer.clone(), tp.clone());
-                           notificator.notify_at(time.delayed(tp_prod));
-
-                           data.drain(..).for_each(|(ts, rec)| {
-                               match rec {
-                                   Record::Data(_, tuple) => {
-                                       beta_notificator.notify_at(time.delayed(tp_prod));
-                                       for (tp_tmp, ts_tmp, sat) in process_beta_2(tp, ts, &mut time_table, tuple.clone(), rhs_index_location.clone(), &mut alpha, &mut betas, &mut index, interval, &mut counter,true, alpha_tuple.clone()) {
-                                           results.entry(tp_tmp).or_insert(Vec::new()).push((ts_tmp.clone(), Record::Data(true, sat.clone())));
-                                       }
-                                   },
-                                   // empty ts
-                                   Record::MetaData(true) => {
-                                       time_table.entry(tp.clone()).or_insert_with(|| ts.clone());
-                                       //println!("------------------------------------- meta data at worker {}", worker_index.clone());
-                                       if worker_index == 0 {
-                                           output.session(&time).give((ts.clone(), MetaData(true)))
-                                       }
-                                   },
-                                   // forward end of stream
-                                   Record::MetaData(false) => {
-                                       //println!("EOS rhs Since at {}", tp.clone());
-                                       if worker_index == 0 {
-                                           output.session(&time).give((ts.clone(), MetaData(false)))
-                                       }
-                                   },
-                                   _ =>  {
-                                       output.session(&time).give((ts, rec))
-                                   }
-                               }
-                           });
-                           capas.entry(tp.clone()).or_insert_with(|| time.retain());
-                       });
-
-                       // send result at respective time point
-                       for (tp_tmp, data) in results.iter_mut() {
-                           if let Some(time) = capas.get(&tp_tmp) {
-                               output.session(time).give_iterator(data.drain(..));
-                           }
-                       }
-
-                       alpha_notificator.for_each(&[lhs_input.frontier(), rhs_input.frontier()], |time, _| {
-                           // given both frontiers are advanced to the same time point, remove all satisfaction to the left of the frontier
-                           // -> no new beta can arrive and all other betas have the satisfactions already
-                           alpha.clean_up(time.inner.clone())
-                       });
-
-                       beta_notificator.for_each(&[lhs_input.frontier(), rhs_input.frontier()], |time, _| {
-                           let tp = time.inner.clone();
-
-                           // check which alphas have gaps
-                           if alpha.has_gap(tp.clone()).0 {
-                               for k in index.entry(alpha_tuple.clone()).or_default() {
-                                   let mut new_vec = Vec::new();
-                                   for (tmp_tp, beta_ds) in betas.entry(k.clone()).or_default() {
-                                       let mut t = NaiveSatisfactionDs::init(true, beta_ds.satisfactions.clone(), 0);
-                                       t.slide_bound(beta_ds.bound.clone() as usize);
-                                       if !t.safe_to_remove(tp.clone()) {
-                                           new_vec.push((tmp_tp.clone(), t))
-                                       }
-                                   }
-                                   betas.insert(k.clone(), new_vec);
-                               }
-                           }
-
-
-                               // remove empty entries
-                           betas.retain(|rec, vec| {
-                               !vec.is_empty()
-                           });
-
-                       });
-
-                       notificator.for_each(&[lhs_input.frontier(), rhs_input.frontier()], |time, _| {
-                           // release capability for frontier tp
-                           capas.remove(&time.inner);
-                       });
-
-               }});
         (rhs_attrs.clone(), output_stream)
     }
 
@@ -722,26 +540,29 @@ impl<G: Scope<Timestamp=Product<RootTimestamp, usize>>> Operators<G> for Stream<
                                     }
                                 },
                                 // empty ts
-                                Record::MetaData(true) => {
+                                Record::MetaData(true, is_true) => {
+
                                     time_table.entry(tp.clone()).or_insert_with(|| ts.clone());
+                                    if is_true {
+                                        println!("Data lhs Since at worker {}", worker_index.clone());
+                                        alpha_notificator.notify_at(time.delayed(tp_prod));
+                                        for (tp_tmp, ts_tmp, sat) in process_alpha(tp, ts, &mut time_table, vec![], &mut alphas, &mut betas, &mut index, interval, &mut counter, false) {
+                                            results.entry(tp_tmp).or_insert(Vec::new()).push((ts_tmp.clone(), Record::Data(true, sat.clone())));
+                                        }
+                                    }
+
                                     if worker_index == 0 {
-                                        output.session(&time).give((ts.clone(), MetaData(true)))
+                                        output.session(&time).give((ts.clone(), MetaData(true, is_true)))
                                     }
                                 },
                                 // forward end of stream
-                                Record::MetaData(false) => {
+                                Record::MetaData(false, is_true) => {
                                     if worker_index == 0 {
-                                        output.session(&time).give((ts.clone(), MetaData(false)))
+                                        output.session(&time).give((ts.clone(), MetaData(false, is_true)))
                                     }
                                     end_of_stream_lhs = true;
                                     end_of_stream_tp_lhs = tp.clone();
                                 },
-                                Record::FullTable(true) => {
-                                    //println!("Until worker {} received Full table at TP {} and TS {}", worker_index.clone(), tp.clone(), ts.clone());
-                                }
-                                _ =>  {
-                                    output.session(&time).give((ts, rec))
-                                }
                             }
                         });
 
@@ -766,22 +587,19 @@ impl<G: Scope<Timestamp=Product<RootTimestamp, usize>>> Operators<G> for Stream<
                                     }
                                 },
                                 // empty ts
-                                Record::MetaData(true) => {
+                                Record::MetaData(true, is) => {
                                     time_table.entry(tp.clone()).or_insert_with(|| ts.clone());
                                     if worker_index == 0 {
-                                        output.session(&time).give((ts.clone(), MetaData(true)))
+                                        output.session(&time).give((ts.clone(), MetaData(true, is)))
                                     }
                                 },
                                 // forward end of stream
-                                Record::MetaData(false) => {
+                                Record::MetaData(false, is) => {
                                     if worker_index == 0 {
-                                        output.session(&time).give((ts.clone(), MetaData(false)))
+                                        output.session(&time).give((ts.clone(), MetaData(false, is)))
                                     }
                                     end_of_stream_rhs = true;
                                     end_of_stream_tp_rhs = tp.clone();
-                                },
-                                _ =>  {
-                                    output.session(&time).give((ts, rec))
                                 }
                             }
                         });

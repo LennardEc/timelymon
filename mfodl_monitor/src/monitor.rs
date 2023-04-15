@@ -73,7 +73,6 @@ fn print_result(input: Record, tp: usize, prev_tp: &mut i32) {
             }
             println!();
         },
-        Record::MetaData(_) => {}
         _ => {}
     }
     

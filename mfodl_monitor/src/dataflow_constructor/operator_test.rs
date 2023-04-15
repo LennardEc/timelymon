@@ -27,8 +27,7 @@ mod test {
     #[derive(Abomonation, Clone, Debug, PartialEq, Eq, PartialOrd, Ord)]
     pub enum StreamData {
         D(usize, Vec<i32>),
-        M(usize, bool),
-        F(usize, bool),
+        M(usize, bool)
     }
 
     const NUM_WORKERS: usize = 4;
@@ -132,12 +131,12 @@ mod test {
     fn reorder_once() {
         //alphas
         let data_lhs = vec![
-            vec![StreamData::F(0, true)],
-            vec![StreamData::F(1, true)],
-            vec![StreamData::F(2, true)],
-            vec![StreamData::F(3, true)],
-            vec![StreamData::F(4, true)],
-            vec![StreamData::F(5, true)],
+            vec![StreamData::M(0, true)],
+            vec![StreamData::M(1, true)],
+            vec![StreamData::M(2, true)],
+            vec![StreamData::M(3, true)],
+            vec![StreamData::M(4, true)],
+            vec![StreamData::M(5, true)],
         ];
 
         // betas
@@ -2763,13 +2762,10 @@ mod test {
                                     lhs_input.session(tmp_cap.clone()).give((ts.clone(), event));
                                 },
                                 StreamData::M(ts, bool) => {
-                                    let event = Record::MetaData(bool.clone());
-                                    lhs_input.session(tmp_cap.clone()).give((ts.clone(), event));
-                                },
-                                StreamData::F(ts, bool) => {
-                                    let event = Record::FullTable(bool.clone());
+                                    let event = Record::MetaData(bool.clone(), bool);
                                     lhs_input.session(tmp_cap.clone()).give((ts.clone(), event));
                                 }
+                                _ => {}
                             };
 
                         });
@@ -2789,12 +2785,8 @@ mod test {
                                     rhs_input.session(tmp_cap.clone()).give((ts.clone(), event));
                                 },
                                 StreamData::M(ts, bool) => {
-                                    let event = Record::MetaData(bool.clone());
+                                    let event = Record::MetaData(bool.clone(), bool);
                                     rhs_input.session(tmp_cap.clone()).give((ts.clone(), event));
-                                },
-                                StreamData::F(ts, bool) => {
-                                    let event = Record::FullTable(bool.clone());
-                                    lhs_input.session(tmp_cap.clone()).give((ts.clone(), event));
                                 }
                             };
                         });
@@ -2875,11 +2867,7 @@ mod test {
                                     lhs_input.session(tmp_cap.clone()).give((ts.clone(), event));
                                 },
                                 StreamData::M(ts, bool) => {
-                                    let event = Record::MetaData(bool.clone());
-                                    lhs_input.session(tmp_cap.clone()).give((ts.clone(), event));
-                                },
-                                StreamData::F(ts, bool) => {
-                                    let event = Record::FullTable(bool.clone());
+                                    let event = Record::MetaData(bool.clone(), bool);
                                     lhs_input.session(tmp_cap.clone()).give((ts.clone(), event));
                                 }
                             };
@@ -2901,12 +2889,8 @@ mod test {
                                     rhs_input.session(tmp_cap.clone()).give((ts.clone(), event));
                                 },
                                 StreamData::M(ts, bool) => {
-                                    let event = Record::MetaData(bool.clone());
+                                    let event = Record::MetaData(bool.clone(), bool);
                                     rhs_input.session(tmp_cap.clone()).give((ts.clone(), event));
-                                },
-                                StreamData::F(ts, bool) => {
-                                    let event = Record::FullTable(bool.clone());
-                                    lhs_input.session(tmp_cap.clone()).give((ts.clone(), event));
                                 }
                             };
                         });
@@ -2917,11 +2901,11 @@ mod test {
 
             let prod = Product::new(cap_lhs.outer.clone(), max_length);
             let tmp_cap = cap_lhs.delayed(&prod);
-            lhs_input.session(tmp_cap).give((max_length, Record::MetaData(false)));
+            lhs_input.session(tmp_cap).give((max_length, Record::MetaData(false, false)));
 
             let prod = Product::new(cap_rhs.outer.clone(), max_length);
             let tmp_cap1 = cap_rhs.delayed(&prod);
-            rhs_input.session(tmp_cap1).give((max_length, Record::MetaData(false)));
+            rhs_input.session(tmp_cap1).give((max_length, Record::MetaData(false, false)));
             worker.step();
         }).unwrap();
 
@@ -3052,11 +3036,7 @@ mod test {
                         1 => {
                             lhs_stream.distribute(&mut 0, true, &lhs_attrs, &rhs_attrs).1.
                                 until(&mut 0,&rhs_stream.distribute(&mut 0, false, &lhs_attrs, &rhs_attrs).1, &lhs_attrs, &rhs_attrs, time_interval).1.exhaust(&mut 0)
-                        },
-                        2 => {
-                            lhs_stream.distribute(&mut 0, true, &lhs_attrs, &rhs_attrs).1.
-                                once(&mut 0,&rhs_stream.distribute(&mut 0, false, &lhs_attrs, &rhs_attrs).1, &lhs_attrs, &rhs_attrs, time_interval).1.exhaust(&mut 0)
-                        },
+                        }
                         _ => panic!()
                     };
 
@@ -3098,11 +3078,7 @@ mod test {
                                     lhs_input.session(tmp_cap.clone()).give((ts.clone(), event));
                                 },
                                 StreamData::M(ts, bool) => {
-                                    let event = Record::MetaData(bool.clone());
-                                    lhs_input.session(tmp_cap.clone()).give((ts.clone(), event));
-                                },
-                                StreamData::F(ts, bool) => {
-                                    let event = Record::FullTable(bool.clone());
+                                    let event = Record::MetaData(bool.clone(), bool);
                                     lhs_input.session(tmp_cap.clone()).give((ts.clone(), event));
                                 }
                             };
@@ -3124,12 +3100,8 @@ mod test {
                                     rhs_input.session(tmp_cap.clone()).give((ts.clone(), event));
                                 },
                                 StreamData::M(ts, bool) => {
-                                    let event = Record::MetaData(bool.clone());
+                                    let event = Record::MetaData(bool.clone(), bool);
                                     rhs_input.session(tmp_cap.clone()).give((ts.clone(), event));
-                                },
-                                StreamData::F(ts, bool) => {
-                                    let event = Record::FullTable(bool.clone());
-                                    lhs_input.session(tmp_cap.clone()).give((ts.clone(), event));
                                 }
                             };
                         });
@@ -3142,11 +3114,11 @@ mod test {
             if join_var == 1 {
                 let prod = Product::new(cap_lhs.outer.clone(), max_length);
                 let tmp_cap = cap_lhs.delayed(&prod);
-                lhs_input.session(tmp_cap).give((max_length, Record::MetaData(false)));
+                lhs_input.session(tmp_cap).give((max_length, Record::MetaData(false, false)));
 
                 let prod = Product::new(cap_rhs.outer.clone(), max_length);
                 let tmp_cap1 = cap_rhs.delayed(&prod);
-                rhs_input.session(tmp_cap1).give((max_length, Record::MetaData(false)));
+                rhs_input.session(tmp_cap1).give((max_length, Record::MetaData(false, false)));
             }
         }).unwrap();
 
