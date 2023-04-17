@@ -18,7 +18,7 @@ mod test {
     use timely::dataflow::{InputHandle, ProbeHandle};
     use timely::progress::nested::product::Product;
     use dataflow_constructor::dataflow_constructor::Record;
-    use dataflow_constructor::operators::{find_common_bound_variables, get_common_variables, Operators, split_keys, split_keys_values, process_alpha, process_beta, compute_beta_satisfaction, compute_alpha_satisfactions, mem_since, mem_until, get_wanted_indices};
+    use dataflow_constructor::operators::{find_common_bound_variables1, restore_original_order, find_common_bound_variables, get_common_variables, Operators, split_keys, split_keys_values, process_alpha, process_beta, compute_beta_satisfaction, compute_alpha_satisfactions, mem_since, mem_until, get_wanted_indices};
     use dataflow_constructor::SatisfactionDs::{Intervals, NaiveSatisfactionDs, SatisfactionDs};
     use dataflow_constructor::SatisfactionDs::Intervals::{Interval, Literal};
     use parser::formula_syntax_tree::Arg;
@@ -2017,8 +2017,8 @@ mod test {
 
         let times = vec![(1), (2), (3)];
 
-        let lhs_attrs = vec!["x".into(), "y".into()];
-        let rhs_attrs = vec!["x".into(), "y".into()];
+        let lhs_attrs = vec!["x".into()];
+        let rhs_attrs = vec!["x".into()];
 
         let mut expected = vec![
             (0, vec![(0, vec![1]), (0, vec![2])]),
@@ -3264,4 +3264,47 @@ mod test {
 
         return true;
     }
+
+    #[test]
+    fn restore_original_order_test() {
+        // b a c
+        let tup = vec![Arg::Int(2), Arg::Int(1), Arg::Int(1)];
+        let lhs_attrs = vec!["a".to_string(), "b".to_string()];
+        let rhs_attrs = vec!["b".to_string(), "c".to_string()];
+
+        let org_order = vec!["a".to_string(), "b".to_string(), "c".to_string()];
+        let (new_order, _, _) = find_common_bound_variables(lhs_attrs.clone(), rhs_attrs.clone());
+
+        for i in new_order.clone() {
+            print!(" {} ", i);
+        }
+
+        let new_tup = restore_original_order(tup.clone(), lhs_attrs.clone(), rhs_attrs.clone(), new_order.clone());
+
+        assert_eq!(new_tup, vec![Arg::Int(1), Arg::Int(2), Arg::Int(1)])
+    }
+
+    #[test]
+    fn find_common_bound_variables1_test() {
+        let lhs_attrs = vec!["a".to_string(), "b".to_string()];
+        let rhs_attrs = vec!["b".to_string(), "c".to_string()];
+
+        let (order, lhs_key, rhs_key) = find_common_bound_variables1(lhs_attrs.clone(), rhs_attrs.clone());
+
+        assert_eq!(order, vec!["a".to_string(), "b".to_string(), "c".to_string()]);
+        assert_eq!(1, lhs_key[0]);
+        assert_eq!(0, rhs_key[0]);
+
+        let lhs_attrs = vec!["a".to_string(), "b".to_string(), "c".to_string()];
+        let rhs_attrs = vec!["b".to_string(), "c".to_string(), "d".to_string()];
+
+        let (order, lhs_key, rhs_key) = find_common_bound_variables1(lhs_attrs.clone(), rhs_attrs.clone());
+
+        assert_eq!(order, vec!["a".to_string(), "b".to_string(), "c".to_string(), "d".to_string()]);
+        assert_eq!(1, lhs_key[0]);
+        assert_eq!(2, lhs_key[1]);
+        assert_eq!(0, rhs_key[0]);
+        assert_eq!(1, rhs_key[1]);
+    }
+
 }

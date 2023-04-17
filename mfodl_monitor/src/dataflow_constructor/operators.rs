@@ -106,8 +106,36 @@ impl<G: Scope<Timestamp=Product<RootTimestamp, usize>>> Operators<G> for Stream<
     fn join(&self, visitor: &mut usize, rhs_stream: &Stream<G, (usize, Record)>, lhs_attrs: &Vec<String>, rhs_attrs: &Vec<String>) -> (Vec<String>, Stream<G, (usize, Record)>) {
         *visitor = visitor.clone()+1;
 
+        println!("-----------------");
+        for n in lhs_attrs.clone() {
+            print!("{} ", n)
+        }
+
+        for n in rhs_attrs.clone() {
+            print!("{} ", n)
+        }
+
         // keys to join on
-        let (new_attrs, lhs_key_indices, rhs_key_indices) = find_common_bound_variables(lhs_attrs.clone(), rhs_attrs.clone());
+        let (new_attrs, lhs_key_indices, rhs_key_indices) = find_common_bound_variables1(lhs_attrs.clone(), rhs_attrs.clone());
+
+        println!("-------new atts----------");
+        for n in new_attrs.clone() {
+            print!("{} ", n)
+        }
+
+        println!();
+
+        for x in lhs_key_indices.clone() {
+            print!(" {} ", x)
+        }
+
+        println!();
+
+        for x in rhs_key_indices.clone() {
+            print!(" {} ", x)
+        }
+
+        println!();
 
         // data structures
         let mut lhs_stash = HashMap::new();
@@ -128,7 +156,8 @@ impl<G: Scope<Timestamp=Product<RootTimestamp, usize>>> Operators<G> for Stream<
                                 let (key, non_key) = split_keys(tuple, &lhs_key_indices);
                                 save_keyed_tuple(&key, &non_key, *time, &mut lhs_stash);
                                 tp_to_ts.entry(time_point).or_insert_with(|| ts);
-                                let joined_tuples = join_with_other(key, non_key, *time, &rhs_stash);
+                                let joined_tuples = join_with_other(key, non_key, *time, &rhs_stash, true);
+                                //joined_tuples.into_iter().for_each(|t| output.session(&time).give((ts, Record::Data(true,restore_original_order(t, lhs_att.clone(), rhs_att.clone(), new_att.clone())))));
                                 joined_tuples.into_iter().for_each(|t| output.session(&time).give((ts, Record::Data(true,t))));
                             },
                             _ =>  {
@@ -147,7 +176,8 @@ impl<G: Scope<Timestamp=Product<RootTimestamp, usize>>> Operators<G> for Stream<
                                 let (key, non_key) = split_keys(tuple, &rhs_key_indices);
                                 save_keyed_tuple(&key, &non_key, *time, &mut rhs_stash);
                                 tp_to_ts.entry(time_point).or_insert_with(|| ts);
-                                let joined_tuples = join_with_other(key, non_key, *time, &lhs_stash);
+                                let joined_tuples = join_with_other(key, non_key, *time, &lhs_stash, false);
+                                //joined_tuples.into_iter().for_each(|t| output.session(&time).give((ts, Record::Data(true,restore_original_order(t, lhs_att.clone(), rhs_att.clone(), new_att.clone())))));
                                 joined_tuples.into_iter().for_each(|t| output.session(&time).give((ts, Record::Data(true,t))));
                             },
                             _ =>  {
@@ -219,8 +249,37 @@ impl<G: Scope<Timestamp=Product<RootTimestamp, usize>>> Operators<G> for Stream<
 
     fn anti_join(&self, visitor: &mut usize, rhs_stream: &Stream<G, (usize, Record)>, lhs_attrs: &Vec<String>, rhs_attrs: &Vec<String>) -> (Vec<String>, Stream<G, (usize, Record)>) {
         *visitor = visitor.clone()+1;
+
+        println!("-----------------");
+        for n in lhs_attrs.clone() {
+            print!("{} ", n)
+        }
+
+        for n in rhs_attrs.clone() {
+            print!("{} ", n)
+        }
+
         let (new_var_order, lhs_key_indices, rhs_key_indices)
             = find_common_bound_variables(lhs_attrs.clone(), rhs_attrs.clone());
+
+        println!("-------new atts----------");
+        for n in new_var_order.clone() {
+            print!("{} ", n)
+        }
+
+        println!();
+
+        for x in lhs_key_indices.clone() {
+            print!(" {} ", x)
+        }
+
+        println!();
+
+        for x in rhs_key_indices.clone() {
+            print!(" {} ", x)
+        }
+
+        println!();
 
         let lhs_pact = key_exchange_non_temporal!(lhs_key_indices);
         let rhs_pact = key_exchange_non_temporal!(rhs_key_indices);
@@ -237,9 +296,12 @@ impl<G: Scope<Timestamp=Product<RootTimestamp, usize>>> Operators<G> for Stream<
                     data.drain(..).for_each(|(ts, rec)| {
                         match rec {
                             Record::Data(_, tuple) => {
-                                let ordered_tuple = reorder_attributes(tuple, &lhs_key_indices);
+                                println!("Lhs at ts {}", ts.clone());
+                                print_rec(tuple.clone());
+                                //let ordered_tuple = reorder_attributes(tuple, &lhs_key_indices);
                                 tp_to_ts.entry(time_point).or_insert_with(|| ts);
-                                save_tuple(ordered_tuple, *time, &mut lhs_stash);
+                                //save_tuple(ordered_tuple, *time, &mut lhs_stash);
+                                save_tuple(tuple, *time, &mut lhs_stash);
                             },
                             _ =>  {
                                 output.session(&time).give((ts, rec))
@@ -255,9 +317,12 @@ impl<G: Scope<Timestamp=Product<RootTimestamp, usize>>> Operators<G> for Stream<
                     data.drain(..).for_each(|(ts, rec)| {
                         match rec {
                             Record::Data(_, tuple) => {
-                                let ordered_tuple = reorder_attributes(tuple, &rhs_key_indices);
+                                println!("Rhs at ts {}", ts.clone());
+                                print_rec(tuple.clone());
+                                //let ordered_tuple = reorder_attributes(tuple, &rhs_key_indices);
                                 tp_to_ts.entry(time_point).or_insert_with(|| ts);
-                                save_tuple(ordered_tuple, *time, &mut rhs_stash);
+                                //save_tuple(ordered_tuple, *time, &mut rhs_stash);
+                                save_tuple(tuple, *time, &mut rhs_stash);
                             },
                             _ =>  {
                                 output.session(&time).give((ts, rec))
@@ -273,8 +338,16 @@ impl<G: Scope<Timestamp=Product<RootTimestamp, usize>>> Operators<G> for Stream<
                     let lhs = lhs_stash.remove(&timepoint).unwrap_or(HashSet::new());
                     let rhs = rhs_stash.remove(&timepoint).unwrap_or(HashSet::new());
 
+                    // given data with the same tp find all lhs tuples not in rhs non matching key assignments
+                    // given to hash sets and the key assignments build a hashset rhs only containing the key elems, if lhs not in rhs_hash output
+
+
+
                     let ts = tp_to_ts.entry(timepoint).or_default();
-                    lhs.difference(&rhs).for_each(|t| output.session(&cap.0).give((ts.clone(), Record::Data(true, t.clone()))));
+                    //lhs.difference(&rhs).for_each(|t| output.session(&cap.0).give((ts.clone(), Record::Data(true, t.clone()))));
+                    for x in anti_join_difference(lhs.clone(), rhs.clone(), lhs_key_indices.clone(), rhs_key_indices.clone()) {
+                        output.session(&cap.0).give((ts.clone(), Record::Data(true, x.clone())))
+                    }
                 }
             });
 
@@ -283,7 +356,25 @@ impl<G: Scope<Timestamp=Product<RootTimestamp, usize>>> Operators<G> for Stream<
 
     fn projection(&self, visitor: &mut usize, attrs: &Vec<String>, unwanted_vars: &Vec<String>) -> (Vec<String>, Stream<G, (usize, Record)>) {
         *visitor = visitor.clone()+1;
+        /*for x in attrs.clone() {
+            print!(" {} ", x);
+        }
+
+        println!("Unwanted\n");
+        for x in unwanted_vars.clone() {
+            print!(" {} ", x);
+        }
+        println!("Unwanted\n");*/
+
         let (indices, new_attrs) = get_wanted_indices(&attrs, &unwanted_vars);
+
+        /*for x in new_attrs.clone() {
+            print!(" {} ", x);
+        }
+
+        for x in indices.clone() {
+            print!(" {} ", x);
+        }*/
 
         let stream = self.map(move |(ts, rec)| {
             match rec {
@@ -771,6 +862,33 @@ impl<G: Scope<Timestamp=Product<RootTimestamp, usize>>> Operators<G> for Stream<
     }
 }
 
+fn anti_join_difference(lhs: HashSet<Vec<Arg>>, rhs: HashSet<Vec<Arg>>, lhs_keys: Vec<usize>, rhs_keys: Vec<usize>) -> Vec<Vec<Arg>> {
+    let mut res : Vec<Vec<Arg>> = Vec::new();
+
+    // create a hashset of only the keys
+    let mut rhs_hash_keys = HashSet::new();
+    for rh in rhs {
+        let mut tmp_vec = Vec::new();
+        for i in rhs_keys.clone() {
+            tmp_vec.push(rh[i].clone())
+        }
+        rhs_hash_keys.insert(tmp_vec);
+    }
+
+    for lh in lhs {
+        let mut lhs_signature = Vec::new();
+        for i in lhs_keys.clone() {
+            lhs_signature.push(lh[i].clone())
+        }
+
+        if !rhs_hash_keys.contains(&lhs_signature) {
+            res.push(lh)
+        }
+    }
+
+    return res;
+}
+
 pub(crate) fn compute_beta_satisfaction(beta_record: Vec<Arg>, mut time_table: HashMap<usize, usize>, time_interval: TimeInterval, current_tp: usize) -> Vec<(usize, usize, Vec<Arg>)> {
     let start_is_zero = match time_interval.get_start() {
         None => false,
@@ -1131,11 +1249,138 @@ pub(crate) fn get_wanted_values(tuple: Vec<Arg>, indices: &Vec<usize>) -> Vec<Ar
     wanted_values
 }
 
-pub(crate) fn join_matching_tuples<D: Eq+Clone>(keys: &Vec<D>, non_keys1: &Vec<D>, non_keys2: &Vec<D>) -> Vec<D> {
-    let mut res: Vec<D> = (*keys).clone();
-    res.append(&mut non_keys1.clone());
-    res.append(&mut non_keys2.clone());
-    res
+pub(crate) fn join_matching_tuples<D: Eq+Clone>(keys: &Vec<D>, non_keys1: &Vec<D>, non_keys2: &Vec<D>, is_lhs : bool) -> Vec<D> {
+    return if is_lhs {
+        let mut res: Vec<D> = non_keys1.clone();
+        res.append(&mut (*keys).clone());
+        res.append(&mut non_keys2.clone());
+        res
+    } else {
+        let mut res: Vec<D> = non_keys2.clone();
+        res.append(&mut (*keys).clone());
+        res.append(&mut non_keys1.clone());
+        res
+    }
+}
+
+// get the common variables and the location of the common variables in fst
+pub fn get_common_variables(lhs: Vec<String>, rhs: Vec<String>) -> (Vec<String>, Vec<usize>) {
+    let mut common = Vec::new();
+    let mut index = Vec::new();
+    lhs.clone().into_iter().enumerate().for_each(|(i, var_name)| {
+        rhs.clone().into_iter().enumerate().for_each(|(j, var_name2)| {
+            if var_name == var_name2 {
+                common.push(var_name.clone());
+                index.push(j);
+            }
+        })
+    });
+    (common, index)
+}
+
+// We assume here that all strings in 'fst' are unique and all strings in 'snd'
+// are unique.
+pub fn find_common_bound_variables(fst: Vec<String>, snd: Vec<String>) -> (Vec<String>, Vec<usize>, Vec<usize>) {
+    let mut new_var_name_order = Vec::new();
+    let mut lhs_key_indices = Vec::new();
+    let mut rhs_key_indices = Vec::new();
+
+    fst.clone()
+        .into_iter()
+        .enumerate()
+        .for_each(|(i, var_name)| {
+            snd.clone().into_iter()
+                .enumerate()
+                .for_each(|(j, var_name2)| {
+                    if var_name == var_name2 {
+                        // First columns will be the common ones
+                        new_var_name_order.push(var_name2);
+                        lhs_key_indices.push(i);
+                        rhs_key_indices.push(j);
+                    }
+                })
+        });
+    // After the common columns will be the non key columns from the first stream
+    transfer_non_key_attrs_to(&mut new_var_name_order, fst, &lhs_key_indices);
+    // Finally we add the non key columns from the second stream
+    transfer_non_key_attrs_to(&mut new_var_name_order, snd, &rhs_key_indices);
+
+    (new_var_name_order, lhs_key_indices, rhs_key_indices)
+}
+
+pub fn find_common_bound_variables1(fst: Vec<String>, snd: Vec<String>) -> (Vec<String>, Vec<usize>, Vec<usize>) {
+    let mut new_var_name_order = Vec::new();
+    let mut lhs_key_indices = Vec::new();
+    let mut rhs_key_indices = Vec::new();
+
+    fst.clone()
+        .into_iter()
+        .enumerate()
+        .for_each(|(i, var_name)| {
+            snd.clone().into_iter()
+                .enumerate()
+                .for_each(|(j, var_name2)| {
+                    if var_name == var_name2 {
+                        // First columns will be the common ones
+                        new_var_name_order.push(var_name2);
+                        lhs_key_indices.push(i);
+                        rhs_key_indices.push(j);
+                    }
+                })
+        });
+
+    println!("length new_war_order {}", new_var_name_order.len());
+
+    // join variables on key  a b, b c -> a b c and sort
+
+    let mut tmp_snd = snd.clone();
+    for t in rhs_key_indices.clone() {
+        println!("rhs key indices {}", t.clone());
+        tmp_snd.swap_remove(t);
+    }
+
+    let mut tmp_vec = fst.clone();
+    tmp_vec.append(&mut tmp_snd);
+
+    /*lhs_key_indices.clear();
+    rhs_key_indices.clear();
+    for i in 0..tmp_vec.len() {
+        for var in new_var_name_order.clone() {
+            if tmp_vec[i] == var {
+                lhs_key_indices.push(i);
+                rhs_key_indices.push(i);
+            }
+        }
+    }
+
+    println!("\nFinal ordering");
+    for x in tmp_vec.clone() {
+        print!(" {} ", x);
+    }
+
+    println!("\nRhs and LHS key index");
+    for i in 0..lhs_key_indices.len() {
+        print!("Key {},  LHS {}  RHS {}", new_var_name_order[i].clone(), lhs_key_indices[i], rhs_key_indices[i]);
+    }*/
+
+    println!();
+    // modify lhs_key
+
+    // modify rhs_key
+
+    // After the common columns will be the non key columns from the first stream
+    // transfer_non_key_attrs_to(&mut new_var_name_order, fst, &lhs_key_indices);
+    // Finally we add the non key columns from the second stream
+    // transfer_non_key_attrs_to(&mut new_var_name_order, snd, &rhs_key_indices);
+
+    //new_var_name_order.sort_by(|a, b| a.to_lowercase().cmp(&b.to_lowercase()));
+
+    (tmp_vec, lhs_key_indices, rhs_key_indices)
+}
+
+fn transfer_non_key_attrs_to(attrs: &mut Vec<String>, vec: Vec<String>, key_indices: &Vec<usize>) {
+    let (_keys, mut non_keys) = split_keys(vec, key_indices);
+    attrs.append(&mut non_keys);
 }
 
 pub fn split_keys_values(vec: Vec<Arg>, key_indices: Vec<usize>) -> Vec<Arg> {
@@ -1168,29 +1413,45 @@ pub fn split_keys<T: Clone>(vec: Vec<T>, key_indices: &Vec<usize>) -> (Vec<T>, V
     (keys, non_keys)
 }
 
-// get the common variables and the location of the common variables in fst
-pub fn get_common_variables(lhs: Vec<String>, rhs: Vec<String>) -> (Vec<String>, Vec<usize>) {
-    let mut common = Vec::new();
-    let mut index = Vec::new();
-    lhs.clone().into_iter().enumerate().for_each(|(i, var_name)| {
-        rhs.clone().into_iter().enumerate().for_each(|(j, var_name2)| {
-            if var_name == var_name2 {
-                common.push(var_name.clone());
-                index.push(j);
-            }
-        })
-    });
-    (common, index)
+pub(crate) fn save_keyed_tuple(key: &Vec<Arg>, non_key: &Vec<Arg>, time: Product<RootTimestamp, usize>, stash: &mut HashMap<usize, HashMap<Vec<Arg>, Vec<Vec<Arg>>>>) {
+    stash.entry(tp(time)).or_insert_with(HashMap::new)
+        .entry(key.clone()).or_insert_with(Vec::new)
+        .push(non_key.clone());
 }
 
-// We assume here that all strings in 'fst' are unique and all strings in 'snd'
-// are unique.
-pub fn find_common_bound_variables(fst: Vec<String>, snd: Vec<String>) -> (Vec<String>, Vec<usize>, Vec<usize>) {
+pub(crate) fn save_tuple(tuple: Vec<Arg>, time: Product<RootTimestamp, usize>, stash: &mut HashMap<usize, HashSet<Vec<Arg>>>) {
+    stash.entry(tp(time)).or_insert_with(HashSet::new)
+        .insert(tuple);
+}
+
+fn join_with_other(key: Vec<Arg>, non_key: Vec<Arg>, time: Product<RootTimestamp, usize>, stash: &HashMap<usize, HashMap<Vec<Arg>, Vec<Vec<Arg>>>>, is_lhs: bool) -> Vec<Vec<Arg>> {
+    let mut joined_tuples = Vec::new();
+    if let Some(ohs_timed_data) = stash.get(&tp(time)) {
+        if let Some(ohs_non_keys) = ohs_timed_data.get(&key) {
+            ohs_non_keys.into_iter().for_each(|ohs_non_key| {
+                let joined_tuple = join_matching_tuples(&key, &non_key, &ohs_non_key, is_lhs);
+                // restore order
+
+                joined_tuples.push(joined_tuple)
+            });
+        }
+    }
+    joined_tuples
+}
+
+pub(crate) fn tp(time: Product<RootTimestamp, usize>) -> usize {
+    time.inner.clone()
+}
+
+pub(crate) fn reorder_attributes(tuple: Vec<Arg>, indices: &Vec<usize>) -> Vec<Arg> { split_keys(tuple, indices).0 }
+
+pub(crate) fn restore_original_order(tuple: Vec<Arg>, fst: Vec<String>, snd: Vec<String>, new_var_order : Vec<String>) -> Vec<Arg> {
     let mut new_var_name_order = Vec::new();
     let mut lhs_key_indices = Vec::new();
     let mut rhs_key_indices = Vec::new();
 
-    fst.clone().into_iter()
+    fst.clone()
+        .into_iter()
         .enumerate()
         .for_each(|(i, var_name)| {
             snd.clone().into_iter()
@@ -1205,48 +1466,38 @@ pub fn find_common_bound_variables(fst: Vec<String>, snd: Vec<String>) -> (Vec<S
                 })
         });
 
-    // After the common columns will be the non key columns from the first stream
-    transfer_non_key_attrs_to(&mut new_var_name_order, fst, &lhs_key_indices);
-    // Finally we add the non key columns from the second stream
-    transfer_non_key_attrs_to(&mut new_var_name_order, snd, &rhs_key_indices);
-
-    (new_var_name_order, lhs_key_indices, rhs_key_indices)
-}
-
-fn transfer_non_key_attrs_to(attrs: &mut Vec<String>, vec: Vec<String>, key_indices: &Vec<usize>) {
-    let (_keys, mut non_keys) = split_keys(vec, key_indices);
-    attrs.append(&mut non_keys);
-}
-
-pub(crate) fn save_keyed_tuple(key: &Vec<Arg>, non_key: &Vec<Arg>, time: Product<RootTimestamp, usize>, stash: &mut HashMap<usize, HashMap<Vec<Arg>, Vec<Vec<Arg>>>>) {
-    stash.entry(tp(time)).or_insert_with(HashMap::new)
-        .entry(key.clone()).or_insert_with(Vec::new)
-        .push(non_key.clone());
-}
-
-pub(crate) fn save_tuple(tuple: Vec<Arg>, time: Product<RootTimestamp, usize>, stash: &mut HashMap<usize, HashSet<Vec<Arg>>>) {
-    stash.entry(tp(time)).or_insert_with(HashSet::new)
-        .insert(tuple);
-}
-
-fn join_with_other(key: Vec<Arg>, non_key: Vec<Arg>, time: Product<RootTimestamp, usize>, stash: &HashMap<usize, HashMap<Vec<Arg>, Vec<Vec<Arg>>>>) -> Vec<Vec<Arg>> {
-    let mut joined_tuples = Vec::new();
-    if let Some(ohs_timed_data) = stash.get(&tp(time)) {
-        if let Some(ohs_non_keys) = ohs_timed_data.get(&key) {
-            ohs_non_keys.into_iter().for_each(|ohs_non_key| {
-                let joined_tuple = join_matching_tuples(&key, &non_key, &ohs_non_key);
-                joined_tuples.push(joined_tuple)
-            });
-        }
+    let mut tmp_snd = snd.clone();
+    for t in rhs_key_indices.clone() {
+        tmp_snd.remove(t);
     }
-    joined_tuples
-}
+    let mut ordered_vec = fst.clone();
+    ordered_vec.append(&mut tmp_snd);
 
-pub(crate) fn tp(time: Product<RootTimestamp, usize>) -> usize {
-    time.inner.clone()
-}
+    let mut pos : Vec<usize> = Vec::new();
+    // find variable position from original in new_var_order
+    for v in ordered_vec.clone() {
+        new_var_order.iter().enumerate().for_each(|(ind, name)| {
+            if v == *name {
+                pos.push(ind.clone());
+            }
+        });
+    }
 
-pub(crate) fn reorder_attributes(tuple: Vec<Arg>, indices: &Vec<usize>) -> Vec<Arg> { split_keys(tuple, indices).0 }
+    let mut vec_new_tup = Vec::new();
+    let mut new_names = Vec::new();
+    for ind in pos.clone() {
+        vec_new_tup.push(tuple[ind].clone());
+        new_names.push(new_var_order[ind].clone());
+    }
+
+    println!("Reordered in operator:");
+    for x in new_names.clone() {
+        print!(" {} ", x);
+    }
+    println!("");
+
+    return vec_new_tup;
+}
 
 pub(crate) fn get_var_indices(attrs: &Vec<String>, var: String) -> Vec<usize> {
     let mut indices = vec![];
