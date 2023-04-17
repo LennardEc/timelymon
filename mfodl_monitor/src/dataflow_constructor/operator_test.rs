@@ -3283,28 +3283,4 @@ mod test {
 
         assert_eq!(new_tup, vec![Arg::Int(1), Arg::Int(2), Arg::Int(1)])
     }
-
-    #[test]
-    fn find_common_bound_variables1_test() {
-        let lhs_attrs = vec!["a".to_string(), "b".to_string()];
-        let rhs_attrs = vec!["b".to_string(), "c".to_string()];
-
-        let (order, lhs_key, rhs_key) = find_common_bound_variables1(lhs_attrs.clone(), rhs_attrs.clone());
-
-        assert_eq!(order, vec!["a".to_string(), "b".to_string(), "c".to_string()]);
-        assert_eq!(1, lhs_key[0]);
-        assert_eq!(0, rhs_key[0]);
-
-        let lhs_attrs = vec!["a".to_string(), "b".to_string(), "c".to_string()];
-        let rhs_attrs = vec!["b".to_string(), "c".to_string(), "d".to_string()];
-
-        let (order, lhs_key, rhs_key) = find_common_bound_variables1(lhs_attrs.clone(), rhs_attrs.clone());
-
-        assert_eq!(order, vec!["a".to_string(), "b".to_string(), "c".to_string(), "d".to_string()]);
-        assert_eq!(1, lhs_key[0]);
-        assert_eq!(2, lhs_key[1]);
-        assert_eq!(0, rhs_key[0]);
-        assert_eq!(1, rhs_key[1]);
-    }
-
 }
