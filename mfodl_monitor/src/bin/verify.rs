@@ -52,9 +52,7 @@ fn main() {
             let syntax_tree = parse_formula(&policy);
             eprintln!("Recognised formula: {}...", syntax_tree.to_string());
             let dependency_graph = build_dependency_graph(&syntax_tree);
-            let (attrs, output) = create_dataflow(dependency_graph,
-                                                  data_stream,
-                                                  time_stream);
+            let (attrs, output) = create_dataflow(dependency_graph, data_stream);
             
             //let mut prev_tp = 0;
             //output.inspect_time(move |time, tuple| {

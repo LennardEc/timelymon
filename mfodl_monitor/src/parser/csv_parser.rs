@@ -15,7 +15,6 @@ pub fn parse_csv_file_to_vec(path : String) -> BTreeMap<(usize, usize), Vec<Stri
         let mut file = BufReader::new(&f);
         let mut write_f = File::create("./data/whole_data");
         if let Ok(mut w_f) = write_f {
-            //let mut write_file = BufWriter::new(&w_f);
             for line in file.lines() {
                 let l = line.unwrap();
                 match parse_command(&l) {
@@ -38,6 +37,23 @@ pub fn parse_csv_file_to_vec(path : String) -> BTreeMap<(usize, usize), Vec<Stri
             }
         }
     }
+
+    let mut write_f = File::create("./data/whole_data");
+    if let Ok(mut w_f) = write_f {
+        result.iter().for_each(|((tp, ts), tuples)| {
+            let new_line = format!("@{}\n", ts.clone());
+            if let Ok(b) = w_f.write(new_line.as_bytes()) {
+                for tup in tuples.clone() {
+                    let x = format!("{}\n", tup.clone());
+                    w_f.write(x.as_bytes());
+                }
+
+            } else {
+                println!("Could not write line: ");
+            }
+        });
+    }
+
     result
 }
 

@@ -1116,11 +1116,13 @@ mod tests {
         /*println!("\nExpected:");
         print_operator_result(&expected);
         println!("\nActual:");
-        print_operator_result(&actual_res);
+
 
 
         assert!(set_equality(&mut expected, &mut actual_res));*/
         println!("-------------------- finsihed -------------------");
         println!("Actual res length {}", actual_res.len());
+
+        print_operator_result(&actual_res);
     }
 }
