@@ -23,6 +23,7 @@ use parser::parser::*;
 use parser::formula_syntax_tree::*;
 use parser::formula_syntax_tree::Arg::*;
 use parser::formula_syntax_tree::Formula::*;
+use parser::csv_parser::*;
 use dependency_graph_generator::dependency_graph::DependencyGraph;
 use dependency_graph_generator::dependency_graph_generator::build_dependency_graph;
 use evaluation_plan_generator::evaluation_plan_generator::*;
@@ -433,6 +434,7 @@ fn split_vars_from_vals(f: &Formula,
 
 #[cfg(test)]
 mod tests {
+    use std::time::Instant;
     use super::*;
     use timely::dataflow::operators::{Probe, UnorderedInput};
     use timely::dataflow::operators::Input;
@@ -443,7 +445,7 @@ mod tests {
     use dataflow_constructor::operators::print_rec;
     use parser::formula_syntax_tree::Arg;
 
-    const NUM_WORKERS: usize = 1;
+    const NUM_WORKERS: usize = 6;
 
     #[test]
     fn split_vars_from_vals_test() {
@@ -1021,6 +1023,104 @@ mod tests {
         }
     }
 
+    #[test]
+    fn timed_benchmark() {
+        let start = Instant::now();
+        let policy = "(Once [0, 7] (A(x,y) && B(y,z))) && (~Eventually [0, 7] C(z, x))".to_string();
+        let mut result = parse_csv_file_to_vec("./data/f".to_string());
+
+        let mut times = Vec::new();
+        let mut datas = Vec::new();
+
+        result.iter().for_each(|((tp, ts), tuples)| {
+            println!("{}", tp.clone());
+            times.push((tp.clone(), ts.clone()));
+            datas.push(tuples.clone());
+        });
+
+        println!("Time elapsed preparation is: {:?}", start.elapsed());
+
+        //times.reverse();
+        //datas.reverse();
+
+        test_dataflow_unordered_timed(policy, datas, times, vec![]);
+    }
+
+    fn test_dataflow_unordered_timed(policy: String,
+                                     datas: Vec<Vec<String>>,
+                                     times: Vec<(usize, usize)>,
+                                     mut expected: Vec<(usize, Vec<(usize, Record)>)>) {
+        let start_overhead = Instant::now();
+        let (send, recv) = ::std::sync::mpsc::channel();
+        let send = ::std::sync::Arc::new(::std::sync::Mutex::new(send));
+
+        let input_data: Vec<Vec<String>> = datas.clone().into_iter().map(|data| {
+            data.into_iter().map(|d| d.to_string()).collect()
+        }).collect();
+
+        let graph = build_dependency_graph(&parse_formula(&policy));
+        timely::execute(timely::Configuration::Process(1), move |worker| {
+            let send = send.lock().unwrap().clone();
+
+            let (mut input, cap, probe) =
+                worker.dataflow::<usize, _, _>(|scope| {
+                    let ((input, input_cap), stream) = scope.new_unordered_input::<(usize, String)>();
+
+                    let (attrs, output) = create_dataflow(graph.clone(), stream);
+
+                    let probe = output.probe();
+                    output.capture_into(send);
+
+                    (input, input_cap, probe)
+                });
+
+            // let next_epoch = times[0].0;
+            //input.advance_to(next_epoch);
+            println!("Time elapsed for overhead: {:?}", start_overhead.elapsed());
+            //worker.step_while(|| probe.less_than(input.time()));
+            // Send data and step the workers
+            let start_computation = Instant::now();
+            for round in 0usize..times.len() {
+                let next_epoch = times[round].0;
+                let new_prod = Product::new(cap.outer.clone(), next_epoch);
+
+                if worker.index() == 0 {
+                    let data = input_data.get(round).unwrap_or(&Vec::new()).clone();
+
+                    for d in data {
+                        input.session(cap.delayed(&new_prod)).give((times[round].1, d));
+                    }
+                }
+
+                //input.advance_to(next_epoch);
+
+                //worker.step_while(|| probe.less_than(input.time()));
+                worker.step();
+            }
+            let new_prod = Product::new(cap.outer.clone(), times.len());
+            input.session(cap.delayed(&new_prod)).give((10000, "<eos>".parse().unwrap()));
+
+            println!("Time elapsed for computation: {:?}", start_computation.elapsed());
+        }).unwrap();
+
+        // Vector holding a tuple (timepoint, vector with data for each timestamp)
+        let mut actual_res: Vec<_> = recv.extract().iter().cloned()
+            .map(|(time, tuples)| (time.inner, tuples))
+            .collect();
 
 
+        //sort_operator_result(&mut actual_res);
+        //sort_operator_result(&mut expected);
+
+        // Printing results:
+        /*println!("\nExpected:");
+        print_operator_result(&expected);
+        println!("\nActual:");
+        print_operator_result(&actual_res);
+
+
+        assert!(set_equality(&mut expected, &mut actual_res));*/
+        println!("-------------------- finsihed -------------------");
+        println!("Actual res length {}", actual_res.len());
+    }
 }

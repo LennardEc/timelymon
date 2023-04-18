@@ -34,7 +34,7 @@ use constants::calculate_hash;
 use dataflow_constructor::dataflow_constructor::FlowValues::{Data, MetaData};
 use parser::formula_syntax_tree::{Arg, build_false};
 use dataflow_constructor::dataflow_constructor::Record;
-use dataflow_constructor::SatisfactionDs::{SatisfactionDs, NaiveSatisfactionDs, Intervals};
+use dataflow_constructor::satisfaction_ds::{SatisfactionDs, NaiveSatisfactionDs, Intervals};
 use TP;
 
 // We need to use Record instead of D, because we need to be able to access the

@@ -19,8 +19,8 @@ mod test {
     use timely::progress::nested::product::Product;
     use dataflow_constructor::dataflow_constructor::Record;
     use dataflow_constructor::operators::{find_common_bound_variables1, restore_original_order, find_common_bound_variables, get_common_variables, Operators, split_keys, split_keys_values, process_alpha, process_beta, compute_beta_satisfaction, compute_alpha_satisfactions, mem_since, mem_until, get_wanted_indices};
-    use dataflow_constructor::SatisfactionDs::{Intervals, NaiveSatisfactionDs, SatisfactionDs};
-    use dataflow_constructor::SatisfactionDs::Intervals::{Interval, Literal};
+    use dataflow_constructor::satisfaction_ds::{Intervals, NaiveSatisfactionDs, SatisfactionDs};
+    use dataflow_constructor::satisfaction_ds::Intervals::{Interval, Literal};
     use parser::formula_syntax_tree::Arg;
     use timeunits::TimeInterval;
 

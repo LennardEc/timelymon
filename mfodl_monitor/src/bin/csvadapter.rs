@@ -42,7 +42,34 @@ fn main() {
             }
         }
     }
-}   
+}
+
+fn parse_csv_file_to_vec(path : String) {
+    if let Ok(f) = File::open(path) {
+        let mut file = BufReader::new(&f);
+        //let mut write_f = File::create("./data/whole_data");
+        if let Ok(mut w_f) = write_f {
+            //let mut write_file = BufWriter::new(&w_f);
+            for line in file.lines() {
+                let l = line.unwrap();
+                match parse_command(&l) {
+                    Done(_a, (f, tp, ts)) => {
+                        let new_line = format!("{} {} {}\n", tp, ts, f.to_string());
+
+                        /*if let Ok(b) = write_file.write(new_line.as_bytes()) {
+                        } else {
+                            println!("Could not write line: {}", l.to_string());
+                        }*/
+                    },
+                    Error(m) => {
+                    },
+                    Incomplete(m) => {
+                    }
+                }
+            }
+        }
+    }
+}
 
 named!(parse_command<&str, (Formula, usize, usize)>,
     ws!(do_parse!(

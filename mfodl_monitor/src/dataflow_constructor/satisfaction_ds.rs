@@ -1,6 +1,6 @@
 use std::fmt;
 use std::fmt::Formatter;
-use dataflow_constructor::SatisfactionDs::Intervals::{Interval, Literal};
+use dataflow_constructor::satisfaction_ds::Intervals::{Interval, Literal};
 
 pub trait SatisfactionDs {
     fn empty(since_or_until : bool) -> Self;
@@ -197,13 +197,17 @@ impl SatisfactionDs for NaiveSatisfactionDs {
         // case 3 left and right connection merge into new_i+1 and remove new_i-1
         // case 4 no connect add at new index
 
-        // todo occasionally called with 0 and causes overflow exchange with find_index_neg
         // all index should be in the interval (0, n)
         //let index = find_index(self.satisfactions.clone(), time_point);
         let index = match find_index_neg(self.satisfactions.clone(), time_point) {
             None => 0,
             Some(a) => a
         };
+
+        // element already exists
+        if index == 0 {
+            return;
+        }
 
         let left_connect = compare(&self.satisfactions[index - 1], time_point - 1) == 0;
         let right_connect = compare(&self.satisfactions[index], time_point + 1) == 0;
@@ -602,8 +606,8 @@ fn print_vec(vec1 : Vec<Intervals>) {
 mod test_ds {
     use std::cmp::Ordering;
     use std::collections::HashMap;
-    use dataflow_constructor::SatisfactionDs::{compare, find_index, find_index_neg, Intervals, NaiveSatisfactionDs, SatisfactionDs};
-    use dataflow_constructor::SatisfactionDs::Intervals::{Interval, Literal};
+    use dataflow_constructor::satisfaction_ds::{compare, find_index, find_index_neg, Intervals, NaiveSatisfactionDs, SatisfactionDs};
+    use dataflow_constructor::satisfaction_ds::Intervals::{Interval, Literal};
 
     fn interval_eq(int1 : Intervals, int2 : Intervals) -> bool {
         let res = match int1 {
