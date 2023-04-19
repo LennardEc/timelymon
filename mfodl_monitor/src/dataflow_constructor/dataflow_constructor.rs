@@ -1060,7 +1060,6 @@ mod tests {
         let graph = build_dependency_graph(&parse_formula(&policy));
         timely::execute(timely::Configuration::Process(4), move |worker| {
             let send = send.lock().unwrap().clone();
-
             let (mut input, cap, probe) =
                 worker.dataflow::<usize, _, _>(|scope| {
                     let ((input, input_cap), stream) = scope.new_unordered_input::<(usize, String)>();
@@ -1073,10 +1072,7 @@ mod tests {
                     (input, input_cap, probe)
                 });
 
-            // let next_epoch = times[0].0;
-            //input.advance_to(next_epoch);
             println!("Time elapsed for overhead: {:?}", start_overhead.elapsed());
-            //worker.step_while(|| probe.less_than(input.time()));
             // Send data and step the workers
             let start_computation = Instant::now();
             for round in 0usize..times.len() {
@@ -1091,9 +1087,6 @@ mod tests {
                     }
                 }
 
-                //input.advance_to(next_epoch);
-
-                //worker.step_while(|| probe.less_than(input.time()));
                 worker.step();
             }
             let new_prod = Product::new(cap.outer.clone(), times.len());
