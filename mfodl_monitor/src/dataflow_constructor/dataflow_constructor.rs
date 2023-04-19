@@ -1125,4 +1125,10 @@ mod tests {
 
         print_operator_result(&actual_res);
     }
+
+    #[test]
+    fn verify_results() {
+        let res = parse_verimon_results("./data/VerimonResults".to_string());
+        println!("length res {}", res.len())
+    }
 }
