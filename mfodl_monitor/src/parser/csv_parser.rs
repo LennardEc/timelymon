@@ -19,15 +19,7 @@ pub fn parse_csv_file_to_vec(path : String) -> BTreeMap<(usize, usize), Vec<Stri
                 let l = line.unwrap();
                 match parse_command(&l) {
                     Done(_a, (f, tp, ts)) => {
-                        //let new_line = format!("{} {} {}\n", tp, ts, f.to_string());
-                        //print!("{}", new_line.clone());
-
                         result.entry((tp.clone(), ts.clone())).or_default().push(f.to_string());
-
-                        /*if let Ok(b) = write_file.write(new_line.as_bytes()) {
-                        } else {
-                            println!("Could not write line: {}", l.to_string());
-                        }*/
                     },
                     Error(m) => {
                     },
@@ -47,7 +39,6 @@ pub fn parse_csv_file_to_vec(path : String) -> BTreeMap<(usize, usize), Vec<Stri
                     let x = format!("{}\n", tup.clone());
                     w_f.write(x.as_bytes());
                 }
-
             } else {
                 println!("Could not write line: ");
             }
@@ -66,7 +57,6 @@ pub fn parse_verimon_results(path : String) -> BTreeMap<(usize, usize), Vec<Vec<
             let l = line.unwrap();
             match parse_result(&l) {
                 Done(_a, (tp, ts, mut vec)) => {
-                    println!("Inside");
                     result.entry((tp.clone(), ts.clone())).or_default().append(&mut vec);
                 },
                 _ => {
@@ -78,12 +68,14 @@ pub fn parse_verimon_results(path : String) -> BTreeMap<(usize, usize), Vec<Vec<
     result
 }
 
-
+// todo parse signature
 named!(parse_result<&str, (usize, usize, Vec<Vec<Arg>>)>,
     ws!(do_parse!(
+        //tag!("@1 (time point 1): ") >>
         tag!("@") >>
         ts: digit >>
-        tag!(" (time point ") >>
+        tag!("(time point ") >>
+        //tag!(" (time point ") >>
         tp: digit >>
         tag!("): ") >>
         vecs: tuples >>

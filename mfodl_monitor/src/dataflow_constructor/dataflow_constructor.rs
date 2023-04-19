@@ -434,6 +434,7 @@ fn split_vars_from_vals(f: &Formula,
 
 #[cfg(test)]
 mod tests {
+    use std::collections::BTreeMap;
     use std::time::Instant;
     use super::*;
     use timely::dataflow::operators::{Probe, UnorderedInput};
@@ -1033,23 +1034,21 @@ mod tests {
         let mut datas = Vec::new();
 
         result.iter().for_each(|((tp, ts), tuples)| {
-            println!("{}", tp.clone());
             times.push((tp.clone(), ts.clone()));
             datas.push(tuples.clone());
         });
 
         println!("Time elapsed preparation is: {:?}", start.elapsed());
 
-        //times.reverse();
-        //datas.reverse();
+        let mut expected = parse_verimon_results("./data/VerimonResults".to_string());
 
-        test_dataflow_unordered_timed(policy, datas, times, vec![]);
+        test_dataflow_unordered_timed(policy, datas, times, &mut expected);
     }
 
     fn test_dataflow_unordered_timed(policy: String,
                                      datas: Vec<Vec<String>>,
                                      times: Vec<(usize, usize)>,
-                                     mut expected: Vec<(usize, Vec<(usize, Record)>)>) {
+                                     expected: &mut BTreeMap<(usize, usize), Vec<Vec<Arg>>>) {
         let start_overhead = Instant::now();
         let (send, recv) = ::std::sync::mpsc::channel();
         let send = ::std::sync::Arc::new(::std::sync::Mutex::new(send));
@@ -1059,7 +1058,7 @@ mod tests {
         }).collect();
 
         let graph = build_dependency_graph(&parse_formula(&policy));
-        timely::execute(timely::Configuration::Process(1), move |worker| {
+        timely::execute(timely::Configuration::Process(4), move |worker| {
             let send = send.lock().unwrap().clone();
 
             let (mut input, cap, probe) =
@@ -1108,27 +1107,63 @@ mod tests {
             .map(|(time, tuples)| (time.inner, tuples))
             .collect();
 
+        let mut btree_res = BTreeMap::new();
+        actual_res.iter().for_each(|(tp, data)| {
+            let mut tmp_vec = Vec::new();
+            let mut ts = data[0].0;
+            data.iter().for_each(|(_, rec)| {
+                match rec {
+                    Data(_, rec) => {
+                        tmp_vec.push(rec.clone())
+                    }
+                    MetaData(_, _) => {}
+                }
+            });
 
-        //sort_operator_result(&mut actual_res);
-        //sort_operator_result(&mut expected);
+            btree_res.insert((tp.clone(), ts), tmp_vec);
 
-        // Printing results:
-        /*println!("\nExpected:");
-        print_operator_result(&expected);
-        println!("\nActual:");
+        });
 
-
-
-        assert!(set_equality(&mut expected, &mut actual_res));*/
         println!("-------------------- finsihed -------------------");
         println!("Actual res length {}", actual_res.len());
 
-        print_operator_result(&actual_res);
+
+
+        assert!(verify_results( btree_res, expected.clone()))
     }
 
-    #[test]
-    fn verify_results() {
-        let res = parse_verimon_results("./data/VerimonResults".to_string());
-        println!("length res {}", res.len())
+    fn verify_results(actual: BTreeMap<(usize, usize), Vec<Vec<Arg>>>, expected : BTreeMap<(usize, usize), Vec<Vec<Arg>>>) -> bool {
+        if actual.len() != expected.len() {
+            println!("Unequal length");
+            return false
+        }
+
+        for (key, mut values) in actual {
+            if let Some(exp_values) = expected.get(&key) {
+
+                if values.len() != exp_values.len() {
+                    println!("Unequal number of records at Keys: ({}, {})", key.0.clone(), key.1.clone());
+                    return false
+                }
+
+                //values.sort();
+                //exp_values.sort();
+
+                for i in 0..values.len() {
+                    let act_val = values[i].clone();
+                    let exp_val = exp_values[i].clone();
+
+                    if act_val != exp_val {
+                        println!("Value miss match at Keys: ({}, {}) and index {}", key.0.clone(), key.1.clone(), i);
+                        return false
+                    }
+                }
+            }else {
+                println!("Miss matching Keys: ({}, {})", key.0.clone(), key.1.clone());
+                return false
+            }
+        }
+        println!("Results Verified succesfully");
+        return true
     }
 }
