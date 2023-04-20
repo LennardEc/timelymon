@@ -48,7 +48,7 @@ macro_rules! rnd_vec {
 }
 
 fn main() {
-    let count = NUM_TESTS;
+    /*let count = NUM_TESTS;
     let mut pb = ProgressBar::new(count as u64);
     for _i in 0..NUM_TESTS {
         pb.inc();
@@ -61,9 +61,9 @@ fn main() {
         assert_eq!(f_t, f_tree);
     }
 
-    pb.finish_print(&format!("Ran {} tests successfully. No failures were found.", NUM_TESTS));
+    pb.finish_print(&format!("Ran {} tests successfully. No failures were found.", NUM_TESTS));*/
 }
-
+/*
 fn gen_random_formula_tree(n: i32) -> Formula {
     let args = rnd_vec!();
     let fact_args = args.into_iter().map(|a| Arg::Str(a)).collect();
@@ -118,4 +118,4 @@ fn gen_random_regex_tree(n: i32) -> Regex {
                           gen_random_regex_tree(gnr.gen_range(0, n))),
         _ => build_stub()
     }
-}
+}*/

@@ -442,6 +442,7 @@ mod tests {
     use timely::dataflow::operators::Capture;
     use timely::dataflow::operators::capture::extract::Extract;
     use timely;
+    use timely::execute;
     use timely::progress::nested::product::Product;
     use dataflow_constructor::operators::print_rec;
     use parser::formula_syntax_tree::Arg;
@@ -1027,7 +1028,7 @@ mod tests {
     #[test]
     fn timed_benchmark() {
         let start = Instant::now();
-        let policy = "(Once [0, 7] (A(x,y) && B(y,z))) && (~Eventually [0, 7] C(z, x))".to_string();
+        let policy = "((Once [0, 7] A(x,y)) && B(y,z)) && (~Eventually [0, 7] C(z, x))".to_string();
         let mut result = parse_csv_file_to_vec("./data/f".to_string());
 
         let mut times = Vec::new();
@@ -1038,9 +1039,8 @@ mod tests {
             datas.push(tuples.clone());
         });
 
+        let mut expected = parse_verimon_results("./data/VerimonResults1".to_string());
         println!("Time elapsed preparation is: {:?}", start.elapsed());
-
-        let mut expected = parse_verimon_results("./data/VerimonResults".to_string());
 
         test_dataflow_unordered_timed(policy, datas, times, &mut expected);
     }
@@ -1058,6 +1058,7 @@ mod tests {
         }).collect();
 
         let graph = build_dependency_graph(&parse_formula(&policy));
+        let time_execute = Instant::now();
         timely::execute(timely::Configuration::Process(4), move |worker| {
             let send = send.lock().unwrap().clone();
             let (mut input, cap, probe) =
@@ -1094,7 +1095,9 @@ mod tests {
 
             println!("Time elapsed for computation: {:?}", start_computation.elapsed());
         }).unwrap();
+        println!("Time execute block: {:?}", time_execute.elapsed());
 
+        let start_post = Instant::now();
         // Vector holding a tuple (timepoint, vector with data for each timestamp)
         let mut actual_res: Vec<_> = recv.extract().iter().cloned()
             .map(|(time, tuples)| (time.inner, tuples))
@@ -1117,12 +1120,10 @@ mod tests {
 
         });
 
+        let verdict = verify_results( btree_res, expected.clone());
+        assert!(verdict);
         println!("-------------------- finsihed -------------------");
-        println!("Actual res length {}", actual_res.len());
-
-
-
-        assert!(verify_results( btree_res, expected.clone()))
+        println!("Time elapsed for post-processing and verification: {:?}", start_post.elapsed());
     }
 
     fn verify_results(actual: BTreeMap<(usize, usize), Vec<Vec<Arg>>>, expected : BTreeMap<(usize, usize), Vec<Vec<Arg>>>) -> bool {

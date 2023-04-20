@@ -43,11 +43,11 @@ fn main() {
         
 	let timer = ::std::time::Instant::now();         
 
-        let (mut input, mut time_input, probe)
+        let (mut input, probe)
                     = worker.dataflow::<usize,_,_>(|scope| {
             
-            let (input, data_stream) = scope.new_input::<String>();
-            let (time_input, time_stream) = scope.new_input::<usize>();
+            let (input, data_stream) = scope.new_input::<(usize, String)>();
+            //let (time_input, time_stream) = scope.new_input::<usize>();
             
             let syntax_tree = parse_formula(&policy);
             eprintln!("Recognised formula: {}...", syntax_tree.to_string());
@@ -66,7 +66,7 @@ fn main() {
             //});
 
             output.capture_into(send);
-            (input, time_input, output.probe())
+            (input, output.probe())
         });
        
          let mut preloaded = Vec::new();
@@ -86,10 +86,9 @@ fn main() {
         println!("{:?}\tworker {} loaded", timer.elapsed(), worker.index());
 
         let mut prev_tp: i32 = -1;
-	let mut start = timer.elapsed();
+	    let mut start = timer.elapsed();
         for (tp, ts, event) in preloaded.drain(..) {
             if tp as i32 > prev_tp {
-                time_input.advance_to(tp);
                 input.advance_to(tp);
                 worker.step_while(|| probe.less_than(input.time()));
                 prev_tp = tp as i32;
@@ -99,12 +98,11 @@ fn main() {
                     let in_ms = duration.as_secs() * 1000 +
                                       duration.subsec_nanos() as u64 / 1000000;
                     send_latency.send(in_ms);
-		    start = timer.elapsed();
+		        start = timer.elapsed();
                 }
             }
 
-            time_input.send(ts);
-            input.send(event.to_string().clone());
+            input.send((ts, event.to_string().clone()));
         }
     }).unwrap();
     

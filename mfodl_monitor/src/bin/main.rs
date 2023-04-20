@@ -1,5 +1,141 @@
 extern crate mfodl_monitor;
+extern crate timely;
+
+use std::collections::BTreeMap;
+use std::time::Instant;
+use timely::dataflow::operators::capture::Extract;
+use timely::dataflow::operators::{Capture, Probe, UnorderedInput};
+use timely::progress::nested::product::Product;
+use mfodl_monitor::{build_dependency_graph, create_dataflow, parse_formula};
+use mfodl_monitor::dataflow_constructor::dataflow_constructor::FlowValues::{Data, MetaData};
+use mfodl_monitor::parser::csv_parser::{parse_csv_file_to_vec, parse_verimon_results};
+use mfodl_monitor::parser::formula_syntax_tree::Arg;
 
 fn main() {
-    mfodl_monitor::main();
+    let full_time = Instant::now();
+    let start = Instant::now();
+    let policy = "((Once [0, 7] A(x,y)) && B(y,z)) && (~Eventually [0, 7] C(z, x))".to_string();
+    let mut result = parse_csv_file_to_vec("./data/f".to_string());
+
+    let mut times = Vec::new();
+    let mut datas = Vec::new();
+
+    result.iter().for_each(|((tp, ts), tuples)| {
+        times.push((tp.clone(), ts.clone()));
+        datas.push(tuples.clone());
+    });
+
+    let mut expected = parse_verimon_results("./data/VerimonResults1".to_string());
+    println!("Time elapsed preparation is: {:?}", start.elapsed());
+
+    let start_overhead = Instant::now();
+    let (send, recv) = ::std::sync::mpsc::channel();
+    let send = ::std::sync::Arc::new(::std::sync::Mutex::new(send));
+
+    let input_data: Vec<Vec<String>> = datas.clone().into_iter().map(|data| {
+        data.into_iter().map(|d| d.to_string()).collect()
+    }).collect();
+
+    let graph = build_dependency_graph(&parse_formula(&policy));
+    let time_execute = Instant::now();
+    timely::execute(timely::Configuration::Process(1), move |worker| {
+        let send = send.lock().unwrap().clone();
+        let (mut input, cap, probe) =
+            worker.dataflow::<usize, _, _>(|scope| {
+                let ((input, input_cap), stream) = scope.new_unordered_input::<(usize, String)>();
+
+                let (attrs, output) = create_dataflow(graph.clone(), stream);
+
+                let probe = output.probe();
+                output.capture_into(send);
+
+                (input, input_cap, probe)
+            });
+
+        println!("Time elapsed for overhead: {:?}", start_overhead.elapsed());
+        // Send data and step the workers
+        let start_computation = Instant::now();
+
+        for round in 0usize..times.len() {
+            let next_epoch = times[round].0;
+            let new_prod = Product::new(cap.outer.clone(), next_epoch);
+
+            if worker.index() == 0 {
+                let data = input_data.get(round).unwrap_or(&Vec::new()).clone();
+                for d in data {
+                    input.session(cap.delayed(&new_prod)).give((times[round].1, d));
+                }
+            }
+
+            worker.step();
+        }
+        let new_prod = Product::new(cap.outer.clone(), times.len());
+        input.session(cap.delayed(&new_prod)).give((10000, "<eos>".parse().unwrap()));
+
+        println!("Time elapsed for computation: {:?}", start_computation.elapsed());
+    }).unwrap();
+    println!("Time execute block: {:?}", time_execute.elapsed());
+
+    let start_post = Instant::now();
+    // Vector holding a tuple (timepoint, vector with data for each timestamp)
+    let mut actual_res: Vec<_> = recv.extract().iter().cloned()
+        .map(|(time, tuples)| (time.inner, tuples))
+        .collect();
+
+    let mut btree_res = BTreeMap::new();
+    actual_res.iter().for_each(|(tp, data)| {
+        let mut tmp_vec = Vec::new();
+        let mut ts = data[0].0;
+        data.iter().for_each(|(_, rec)| {
+            match rec {
+                Data(_, rec) => {
+                    tmp_vec.push(rec.clone())
+                }
+                MetaData(_, _) => {}
+            }
+        });
+
+        btree_res.insert((tp.clone(), ts), tmp_vec);
+    });
+
+    let verdict = verify_results(btree_res, expected.clone());
+    assert!(verdict);
+    println!("-------------------- finsihed -------------------");
+    println!("Time elapsed for post-processing and verification: {:?}", start_post.elapsed());
+    println!("Full Time: {:?}", full_time.elapsed());
+}
+
+fn verify_results(actual: BTreeMap<(usize, usize), Vec<Vec<Arg>>>, expected : BTreeMap<(usize, usize), Vec<Vec<Arg>>>) -> bool {
+    if actual.len() != expected.len() {
+        println!("Unequal length");
+        return false
+    }
+
+    for (key, mut values) in actual {
+        if let Some(exp_values) = expected.get(&key) {
+
+            if values.len() != exp_values.len() {
+                println!("Unequal number of records at Keys: ({}, {})", key.0.clone(), key.1.clone());
+                return false
+            }
+
+            //values.sort();
+            //exp_values.sort();
+
+            for i in 0..values.len() {
+                let act_val = values[i].clone();
+                let exp_val = exp_values[i].clone();
+
+                if act_val != exp_val {
+                    println!("Value miss match at Keys: ({}, {}) and index {}", key.0.clone(), key.1.clone(), i);
+                    return false
+                }
+            }
+        }else {
+            println!("Miss matching Keys: ({}, {})", key.0.clone(), key.1.clone());
+            return false
+        }
+    }
+    println!("Results Verified succesfully");
+    return true
 }

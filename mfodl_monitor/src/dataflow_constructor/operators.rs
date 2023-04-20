@@ -746,13 +746,27 @@ impl<G: Scope<Timestamp=Product<RootTimestamp, usize>>> Operators<G> for Stream<
         let (_, lhs_key_indices, rhs_key_indices) = find_common_bound_variables(lhs_attrs.clone(),
                                                                                 rhs_attrs.clone());
 
-        let key_indices = if side {lhs_key_indices.clone()} else {rhs_key_indices.clone()};
+        let key_indices = if side {
+            lhs_key_indices
+        } else {
+            // Indicates if the operator is a Once or Eventually
+            if rhs_key_indices.is_empty() {
+                let mut tmp = vec![];
+                for i in 0..rhs_attrs.len() {
+                    tmp.push(i);
+                }
+                tmp
+            }else {
+                rhs_key_indices
+            }
+        };
 
         let output = self.flat_map( move |data| {
             let range = match data.1.clone() {
                 Data(_, rec) => {
                     let k1 = split_keys(rec.clone(), &key_indices).0;
                     let hash = calculate_hash(&k1);
+                    //println!("Hash clone: {}", hash.clone());
                     (hash.clone() .. hash.clone()+1)
                 },
                 _ => {
