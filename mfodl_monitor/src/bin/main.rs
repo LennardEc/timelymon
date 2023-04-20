@@ -25,6 +25,9 @@ fn main() {
         datas.push(tuples.clone());
     });
 
+    times.reverse();
+    datas.reverse();
+
     let mut expected = parse_verimon_results("./data/VerimonResults1".to_string());
     println!("Time elapsed preparation is: {:?}", start.elapsed());
 

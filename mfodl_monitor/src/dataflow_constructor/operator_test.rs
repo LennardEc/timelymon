@@ -52,12 +52,12 @@ mod test {
     fn reorder_once_since() {
         //alphas
         let data_lhs = vec![
-            vec![StreamData::D(0, vec![])],
-            vec![StreamData::D(1, vec![])],
-            vec![StreamData::D(2, vec![])],
-            vec![StreamData::D(3, vec![])],
-            vec![StreamData::D(4, vec![])],
-            vec![StreamData::D(5, vec![])],
+            vec![StreamData::M(0, true)],
+            vec![StreamData::M(1, true)],
+            vec![StreamData::M(2, true)],
+            vec![StreamData::M(3, true)],
+            vec![StreamData::M(4, true)],
+            vec![StreamData::M(5, true)],
         ];
 
         // betas
