@@ -1,5 +1,6 @@
 use ::{parse_formula, std};
 use std::collections::{HashMap, HashSet};
+use std::time::Instant;
 use timely::Allocate;
 use timely::dataflow::Stream;
 use timely::dataflow::scopes::ScopeParent;
@@ -19,6 +20,7 @@ use timeunits::{TS, TP};
 use timeunits::TP::{CURR, PREV};
 use constants::calculate_hash;
 use dataflow_constructor::dataflow_constructor::FlowValues::{Data, MetaData};
+use dataflow_constructor::operators::Profiling;
 use parser::parser::*;
 use parser::formula_syntax_tree::*;
 use parser::formula_syntax_tree::Arg::*;
@@ -108,8 +110,17 @@ impl<'a, A: Allocate> DataflowConstructor<'a, A> {
             calculate_hash(&event.1)
         });
 
+        let mut profiler = Profiling {
+            op_name: format!("Base Stream {}", f_name.clone()).to_string(),
+            worker_id: self.data_stream.scope().index() as u64,
+            aggregated_time: 0,
+            received_events: 0,
+            already_printed: false,
+        };
+
         let output = self.data_stream.unary(exchange, "Base Stream", move |_cap, _info| {
             move |input, output| {
+                let start = Instant::now();
                 while let Some((time, data)) = input.next() {
                     if data.len() == 0 {
                         return;
@@ -135,12 +146,15 @@ impl<'a, A: Allocate> DataflowConstructor<'a, A> {
                                 }
                             },
                             Eos => {
+                                println!("{}", profiler);
                                 output.session(&time).give((ts.clone(), MetaData(false, false)));
                             },
                             _ => {}
                         };
+                        profiler.received_events += 1;
                     })
                 }
+                profiler.aggregated_time += start.elapsed().as_micros();
             }
         });
 
@@ -159,8 +173,17 @@ impl<'a, A: Allocate> DataflowConstructor<'a, A> {
             calculate_hash(&event.1)
         });
 
+        let mut profiler = Profiling {
+            op_name: "True stream".to_string(),
+            worker_id: self.data_stream.scope().index() as u64,
+            aggregated_time: 0,
+            received_events: 0,
+            already_printed: false,
+        };
+
         let output = self.data_stream.unary(exchange, "True Stream", move |_cap, _info| {
             move |input, output| {
+                let start = Instant::now();
                 while let Some((time, data)) = input.next() {
                     if data.len() == 0 {
                         return;
@@ -168,6 +191,7 @@ impl<'a, A: Allocate> DataflowConstructor<'a, A> {
                     let (ts, str) = data[0].clone();
                     match parse_formula(&str) {
                         Eos => {
+                            println!("{}", profiler);
                             output.session(&time).give((ts.clone(), MetaData(false, false)))
                         },
                         _ => {
@@ -178,7 +202,9 @@ impl<'a, A: Allocate> DataflowConstructor<'a, A> {
                             }
                         }
                     };
+                    profiler.received_events += 1;
                 }
+                profiler.aggregated_time += start.elapsed().as_micros();
             }
         });
 

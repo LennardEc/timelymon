@@ -2,6 +2,7 @@ extern crate mfodl_monitor;
 extern crate timely;
 
 use std::collections::BTreeMap;
+use std::iter::zip;
 use std::time::Instant;
 use timely::dataflow::operators::capture::Extract;
 use timely::dataflow::operators::{Capture, Probe, UnorderedInput};
@@ -64,9 +65,13 @@ fn main() {
                 let new_prod = Product::new(cap.outer.clone(), next_epoch);
 
                 let data = input_data.get(round).unwrap_or(&Vec::new()).clone();
+
+                let mut send_data = Vec::new();
                 for d in data {
-                    input.session(cap.delayed(&new_prod)).give((times[round].1, d));
+                    send_data.push((times[round].1, d));
                 }
+
+                input.session(cap.delayed(&new_prod)).give_iterator(send_data.into_iter());
 
                 worker.step();
             }
