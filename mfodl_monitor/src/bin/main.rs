@@ -58,22 +58,21 @@ fn main() {
         println!("Time elapsed for overhead: {:?}", start_overhead.elapsed());
         // Send data and step the workers
         let start_computation = Instant::now();
+        if worker.index() == 0 {
+            for round in 0usize..times.len() {
+                let next_epoch = times[round].0;
+                let new_prod = Product::new(cap.outer.clone(), next_epoch);
 
-        for round in 0usize..times.len() {
-            let next_epoch = times[round].0;
-            let new_prod = Product::new(cap.outer.clone(), next_epoch);
-
-            if worker.index() == 0 {
                 let data = input_data.get(round).unwrap_or(&Vec::new()).clone();
                 for d in data {
                     input.session(cap.delayed(&new_prod)).give((times[round].1, d));
                 }
-            }
 
-            worker.step();
+                worker.step();
+            }
+            let new_prod = Product::new(cap.outer.clone(), times.len());
+            input.session(cap.delayed(&new_prod)).give((10000, "<eos>".parse().unwrap()));
         }
-        let new_prod = Product::new(cap.outer.clone(), times.len());
-        input.session(cap.delayed(&new_prod)).give((10000, "<eos>".parse().unwrap()));
 
         println!("Time elapsed for computation: {:?}", start_computation.elapsed());
     }).unwrap();
@@ -114,9 +113,8 @@ fn verify_results(actual: BTreeMap<(usize, usize), Vec<Vec<Arg>>>, expected : BT
         return false
     }
 
-    for (key, mut values) in actual {
+    for (key, values) in actual {
         if let Some(exp_values) = expected.get(&key) {
-
             if values.len() != exp_values.len() {
                 println!("Unequal number of records at Keys: ({}, {})", key.0.clone(), key.1.clone());
                 return false
