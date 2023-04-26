@@ -33,7 +33,7 @@ w = 31
 open(save_to, 'w').close()
 for (name, p) in policies:
     input_file = "../data/twenty_million_1000000"
-    command = dir_path + "/run_release.sh " + " -w " + str(w) + " -p \"" + p + "\" -f " + input_file + " -v -o " + result_file_path + " -n \"" + name + "\""
+    command = dir_path + "/run_release.sh " + " -w " + str(w) + " -p \"" + p + "\" -Benchmark_10K " + input_file + " -v -o " + result_file_path + " -n \"" + name + "\""
     subprocess.call(command, shell=True)
     
     file_with_recorded_results = open(result_file_path)

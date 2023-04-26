@@ -59,8 +59,8 @@ fn main() {
             //    let s = print_result(tuple, time.inner, &mut prev_tp);
 	    //    let file_name = "correctness_experiment_result";
             //    let file = OpenOptions::new().append(true).open(file_name);
-	    //    if let Ok(mut f) = file { 
-    	    //        f.write(&s.as_bytes());
+	    //    if let Ok(mut Benchmark_10K) = file {
+    	    //        Benchmark_10K.write(&s.as_bytes());
   	    //    }
 	    //    
             //});

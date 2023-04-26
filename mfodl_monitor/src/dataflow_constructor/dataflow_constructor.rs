@@ -1055,7 +1055,7 @@ mod tests {
     fn timed_benchmark() {
         let start = Instant::now();
         let policy = "((Once [0, 7] A(x,y)) && B(y,z)) && (~Eventually [0, 7] C(z, x))".to_string();
-        let mut result = parse_csv_file_to_vec("./data/f".to_string());
+        let mut result = parse_csv_file_to_vec("./data/Benchmark_10K".to_string(), "Benchmark_10K".to_string());
 
         let mut times = Vec::new();
         let mut datas = Vec::new();
@@ -1065,7 +1065,7 @@ mod tests {
             datas.push(tuples.clone());
         });
 
-        let mut expected = parse_verimon_results("./data/VerimonResults1".to_string());
+        let mut expected = parse_verimon_results("./data/VerimonResults_10K".to_string());
         println!("Time elapsed preparation is: {:?}", start.elapsed());
 
         test_dataflow_unordered_timed(policy, datas, times, &mut expected);

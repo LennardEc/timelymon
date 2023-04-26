@@ -9,28 +9,25 @@ use std::fs::File;
 use std::env;
 use parser::formula_syntax_tree::{Arg, build_fact_args, Formula};
 
-pub fn parse_csv_file_to_vec(path : String) -> BTreeMap<(usize, usize), Vec<String>> {
+pub fn parse_csv_file_to_vec(path : String, name : String) -> BTreeMap<(usize, usize), Vec<String>> {
     let mut result : BTreeMap<(usize, usize), Vec<String>> = BTreeMap::new();
-    if let Ok(f) = File::open(path) {
+    if let Ok(f) = File::open(path.clone()) {
         let mut file = BufReader::new(&f);
-        let mut write_f = File::create("./data/whole_data");
-        if let Ok(mut w_f) = write_f {
-            for line in file.lines() {
-                let l = line.unwrap();
-                match parse_command(&l) {
-                    Done(_a, (f, tp, ts)) => {
-                        result.entry((tp.clone(), ts.clone())).or_default().push(f.to_string());
-                    },
-                    Error(m) => {
-                    },
-                    Incomplete(m) => {
-                    }
+        for line in file.lines() {
+            let l = line.unwrap();
+            match parse_command(&l) {
+                Done(_a, (f, tp, ts)) => {
+                    result.entry((tp.clone(), ts.clone())).or_default().push(f.to_string());
+                },
+                Error(m) => {
+                },
+                Incomplete(m) => {
                 }
             }
         }
     }
-
-    let mut write_f = File::create("./data/whole_data");
+    let string = format!("C:/Users/Admin/CLionProjects/MasterThesisGitLab/mfodl_monitor/data/verimon_data_{}", name.to_string());
+    let mut write_f = File::create(string);
     if let Ok(mut w_f) = write_f {
         result.iter().for_each(|((tp, ts), tuples)| {
             let new_line = format!("@{}\n", ts.clone());
@@ -60,6 +57,7 @@ pub fn parse_verimon_results(path : String) -> BTreeMap<(usize, usize), Vec<Vec<
                     result.entry((tp.clone(), ts.clone())).or_default().append(&mut vec);
                 },
                 _ => {
+                    println!("-------------------- error ------------------")
                 }
             }
         }

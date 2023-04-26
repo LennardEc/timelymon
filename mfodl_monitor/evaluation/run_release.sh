@@ -49,7 +49,7 @@ function main() {
 	case "$opt" in
 	    r) rate=$OPTARG ;;
 	    w) workers=$OPTARG ;;
-	    f) input_data_file=$OPTARG ;;
+	    Benchmark_10K) input_data_file=$OPTARG ;;
 	    p) policy=${OPTARG} ;;
             v) verbose=true ;;
 	    o) output=${OPTARG} ;;

@@ -37,7 +37,7 @@ impl DependencyGraph {
 
     /// Insert a formula in the dependency graph.
     /// Preconditions:
-    ///   - 'f' is not in the graph already
+    ///   - 'Benchmark_10K' is not in the graph already
     ///   - all 'subformulas' have already been inserted in the graph
     pub fn insert(&mut self, f: Formula, subformulas: Vec<Formula>) {
         if let FormulaError(message) = f {
@@ -64,7 +64,7 @@ impl DependencyGraph {
 
     /// Update an existing entry in the graph.
     /// Preconditions:
-    ///   - 'f' should already be in the graph
+    ///   - 'Benchmark_10K' should already be in the graph
     ///   -  all 'subformulas' should already be in the graph
     pub fn update(&mut self, f: &Formula, subformulas: Vec<Formula>) {
         // Invalidate the update if the formula is not in the graph already.

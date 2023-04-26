@@ -8,6 +8,7 @@ use timely::dataflow::operators::capture::Extract;
 use timely::dataflow::operators::{Capture, Probe, UnorderedInput};
 use timely::progress::nested::product::Product;
 use mfodl_monitor::{build_dependency_graph, create_dataflow, parse_formula};
+use mfodl_monitor::dataflow_constructor::dataflow_constructor::FlowValues;
 use mfodl_monitor::dataflow_constructor::dataflow_constructor::FlowValues::{Data, MetaData};
 use mfodl_monitor::parser::csv_parser::{parse_csv_file_to_vec, parse_verimon_results};
 use mfodl_monitor::parser::formula_syntax_tree::Arg;
@@ -15,8 +16,10 @@ use mfodl_monitor::parser::formula_syntax_tree::Arg;
 fn main() {
     let full_time = Instant::now();
     let start = Instant::now();
+    //((ONCE[0,7] A(x,y)) IMPLIES NOT B(y,z)) OR EVENTUALLY[0,7] C(z,x)
     let policy = "((Once [0, 7] A(x,y)) && B(y,z)) && (~Eventually [0, 7] C(z, x))".to_string();
-    let mut result = parse_csv_file_to_vec("./data/f".to_string());
+    //let policy = "((Once [0, 7] A(x,y)) -> ~ B(y,z)) || Eventually [0, 7] C(z, x)".to_string();
+    let mut result = parse_csv_file_to_vec("./data/Benchmark_10K".to_string(), "Benchmark_10K".to_string());
 
     let mut times = Vec::new();
     let mut datas = Vec::new();
@@ -26,10 +29,10 @@ fn main() {
         datas.push(tuples.clone());
     });
 
-    times.reverse();
-    datas.reverse();
+    //times.reverse();
+    //datas.reverse();
 
-    let mut expected = parse_verimon_results("./data/VerimonResults1".to_string());
+    let mut expected = parse_verimon_results("./data/VerimonResults_10K".to_string());
     println!("Time elapsed preparation is: {:?}", start.elapsed());
 
     let start_overhead = Instant::now();
@@ -105,6 +108,7 @@ fn main() {
         btree_res.insert((tp.clone(), ts), tmp_vec);
     });
 
+    //print_operator_result(btree_res.clone());
     let verdict = verify_results(btree_res, expected.clone());
     assert!(verdict);
     println!("-------------------- finsihed -------------------");
@@ -114,7 +118,7 @@ fn main() {
 
 fn verify_results(actual: BTreeMap<(usize, usize), Vec<Vec<Arg>>>, expected : BTreeMap<(usize, usize), Vec<Vec<Arg>>>) -> bool {
     if actual.len() != expected.len() {
-        println!("Unequal length");
+        println!("Unequal length actual {} != expected {}", actual.len(), expected.len());
         return false
     }
 
@@ -144,4 +148,18 @@ fn verify_results(actual: BTreeMap<(usize, usize), Vec<Vec<Arg>>>, expected : BT
     }
     println!("Results Verified succesfully");
     return true
+}
+
+fn print_operator_result(res: BTreeMap<(usize, usize), Vec<Vec<Arg>>>) {
+    res.iter().for_each(|((time, ts), tuples)| {
+        println!("Tp {}: ", time);
+        for tuple in tuples {
+            print!("    ");
+            print!("TS {}:", ts);
+            for v_ in tuple {
+                print!(" {}  ", v_.to_string())
+            }
+            println!();
+        }
+    });
 }
