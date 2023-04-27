@@ -1,0 +1,12 @@
+WSL ubuntu terminal
+B instead of C (more events)
+        Rust     Verimon   Reverse Rust    4 worker   6 worker   8 worker
+10K   0.166s      0.930s         0.164s      0.137s     0.140s     0.156s
+20K   0.610s      1.173s         0.555s      0.455s     0.475s     0.486s
+100K  2.140s      6.617s         1.737s      1.488s     1.441s     1.362s
+
+Original formula with C
+        Rust     Verimon  Reverse Rust
+10K   3.412s      0.947s        3.774s
+20K  35.165s      1.098s       36.074s
+100K     n/a      2.685s           n/a

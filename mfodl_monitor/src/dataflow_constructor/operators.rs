@@ -558,6 +558,11 @@ impl<G: Scope<Timestamp=Product<RootTimestamp, usize>>> Operators<G> for Stream<
         // get the common subset and the location of the key variables in the rhs
         let (_, rhs_index_location) = get_common_variables(lhs_attrs.clone(), rhs_attrs.clone());
 
+        println!("rhs_index_location");
+        for x in rhs_index_location.clone() {
+            print!(" {} ", x.clone());
+        }
+
         let worker_index = self.scope().index().clone();
 
         // key exchanges
@@ -634,7 +639,7 @@ impl<G: Scope<Timestamp=Product<RootTimestamp, usize>>> Operators<G> for Stream<
                                         //println!("Data lhs Since at worker {}", worker_index.clone());
                                         alpha_notificator.notify_at(time.delayed(tp_prod));
                                         for (tp_tmp, ts_tmp, sat) in process_alpha(tp, ts, &mut time_table, vec![], &mut alphas, &mut betas, &mut index, interval, &mut counter, false) {
-                                            results.entry(tp_tmp).or_insert(Vec::new()).push((ts_tmp.clone(), Record::Data(true, sat.clone())));
+                                            results.entry(tp_tmp).or_insert(Vec::new()).push((ts_tmp.clone(), Data(true, sat.clone())));
                                         }
                                     }
 

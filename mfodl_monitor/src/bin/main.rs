@@ -17,9 +17,11 @@ fn main() {
     let full_time = Instant::now();
     let start = Instant::now();
     //((ONCE[0,7] A(x,y)) IMPLIES NOT B(y,z)) OR EVENTUALLY[0,7] C(z,x)
-    let policy = "((Once [0, 7] A(x,y)) && B(y,z)) && (~Eventually [0, 7] C(z, x))".to_string();
+    let policy = "((Once [0, 7] A(x,y)) && B(y,z)) && (~Eventually [0, 7] B(z, x))".to_string();
+    //let policy = "(Once [0, 7] A(x,y)) && B(y,z)".to_string();
+    //let policy = "(Eventually [0, 7] C(z, x))".to_string();
     //let policy = "((Once [0, 7] A(x,y)) -> ~ B(y,z)) || Eventually [0, 7] C(z, x)".to_string();
-    let mut result = parse_csv_file_to_vec("./data/Benchmark_10K".to_string(), "Benchmark_10K".to_string());
+    let mut result = parse_csv_file_to_vec("./data/Benchmark_20K".to_string(), "Benchmark_20K".to_string());
 
     let mut times = Vec::new();
     let mut datas = Vec::new();
@@ -32,7 +34,7 @@ fn main() {
     //times.reverse();
     //datas.reverse();
 
-    let mut expected = parse_verimon_results("./data/VerimonResults_10K".to_string());
+    let mut expected = parse_verimon_results("./data/VerimonResults_20K".to_string());
     println!("Time elapsed preparation is: {:?}", start.elapsed());
 
     let start_overhead = Instant::now();
@@ -45,7 +47,7 @@ fn main() {
 
     let graph = build_dependency_graph(&parse_formula(&policy));
     let time_execute = Instant::now();
-    timely::execute(timely::Configuration::Process(1), move |worker| {
+    timely::execute(timely::Configuration::Process(8), move |worker| {
         let send = send.lock().unwrap().clone();
         let (mut input, cap, probe) =
             worker.dataflow::<usize, _, _>(|scope| {
@@ -75,11 +77,11 @@ fn main() {
                 }
 
                 input.session(cap.delayed(&new_prod)).give_iterator(send_data.into_iter());
-
                 worker.step();
             }
             let new_prod = Product::new(cap.outer.clone(), times.len());
             input.session(cap.delayed(&new_prod)).give((10000, "<eos>".parse().unwrap()));
+            worker.step();
         }
 
         println!("Time elapsed for computation: {:?}", start_computation.elapsed());
