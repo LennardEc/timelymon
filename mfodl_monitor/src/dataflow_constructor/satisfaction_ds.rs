@@ -52,7 +52,7 @@ fn find_index(tmp : Vec<Intervals>, k: usize) -> usize {
     let mut end = tmp.len() - 1;
     // Traverse the search space
     while start <= end {
-        let mut mid = (start + end) / 2;
+        let mid = (start + end) / 2;
         // If k is found
         let comp = compare(&tmp[mid], k);
         if comp == 0 {
@@ -71,7 +71,7 @@ fn find_index_neg(tmp : Vec<Intervals>, k: usize) -> Option<usize> {
     let mut end = (tmp.len() - 1) as i64;
     // Traverse the search space
     while start <= end as i64 {
-        let mut mid = (start + end) / 2;
+        let mid = (start + end) / 2;
         // If k is found
         if mid < 0 {
             return None
@@ -475,7 +475,7 @@ fn slide_lower_bound(ds : &mut NaiveSatisfactionDs, new_bound: usize) {
     // clean satisfactions if non-empty
     if !no_clean_flag {
         // new bound +1 because we only want to consider values bigger than new_bound not equal
-        let mut new_ind = match find_index_neg(ds.satisfactions.clone(), new_bound+1) {
+        let new_ind = match find_index_neg(ds.satisfactions.clone(), new_bound+1) {
             None => 0,
             Some(a) => a
         };
@@ -533,7 +533,7 @@ fn slide_upper_bound(ds : &mut NaiveSatisfactionDs, new_bound: usize) {
     // clean satisfactions if non-empty
     if !no_clean_flag {
         // new bound + 1 because we only want to consider values bigger than new_bound not equal
-        let mut new_ind = match find_index_neg(ds.satisfactions.clone(), new_bound-1) {
+        let new_ind = match find_index_neg(ds.satisfactions.clone(), new_bound-1) {
             None => 0,
             Some(a) => a
         };

@@ -1,27 +1,15 @@
-use std::cmp::min;
 use std::collections::{BTreeMap, HashMap, HashSet};
 use std::{fmt, vec};
-use std::fmt::{Debug, Formatter};
-use std::fs::File;
-use std::io::Write;
+use std::fmt::{Formatter};
 use std::iter::FromIterator;
 use std::ops::Bound::{Excluded, Included};
-use std::ops::Range;
 use std::time::Instant;
-use abomonation::Abomonation;
-use nom::print;
 //use rustyline::CompletionType::List;
 use timely::dataflow::{Stream, Scope};
-use timely::dataflow::operators::{CapabilityRef, Exchange as op, Operator};
-use timely::dataflow::channels::pact::ParallelizationContract;
-use timely::dataflow::channels::pushers::Tee;
-use timely::dataflow::operators::generic::OutputHandle;
+use timely::dataflow::operators::{Exchange as op, Operator};
 use timely::dataflow::operators::Capability;
 use timely::dataflow::operators::{Map, Filter as timely};
-use timely::dataflow::operators::generic::builder_rc::OperatorBuilder;
-use timely::dataflow::operators::generic::Notificator;
 use timely::dataflow::operators::generic::FrontierNotificator;
-use timely::dataflow::operators::generic::FrontieredInputHandle;
 use timely::progress::nested::product::Product;
 use timely::progress::timestamp::RootTimestamp;
 use timely::dataflow::channels::pact::Exchange;
@@ -369,7 +357,7 @@ impl<G: Scope<Timestamp=Product<RootTimestamp, usize>>> Operators<G> for Stream<
         // update visitor
         *visitor = visitor.clone()+1;
 
-        let (_, lhs_key_indices, rhs_key_indices) = find_common_bound_variables(lhs_attrs.clone(), rhs_attrs.clone());
+        //let (_, lhs_key_indices, rhs_key_indices) = find_common_bound_variables(lhs_attrs.clone(), rhs_attrs.clone());
 
         // get the common subset and the location of the key variables in the rhs
         let (_, rhs_index_location) = get_common_variables(lhs_attrs.clone(), rhs_attrs.clone());
@@ -408,7 +396,7 @@ impl<G: Scope<Timestamp=Product<RootTimestamp, usize>>> Operators<G> for Stream<
                                                  lhs_pact,
                                                  rhs_pact,
                                                  "Since",
-         move |cap,info | {
+         move |_cap,_info | {
              let mut notificator = FrontierNotificator::new();
              let mut alpha_notificator = FrontierNotificator::new();
              let mut beta_notificator = FrontierNotificator::new();
@@ -448,7 +436,7 @@ impl<G: Scope<Timestamp=Product<RootTimestamp, usize>>> Operators<G> for Stream<
                            // forward end of stream
                            Record::MetaData(false, is_true) => {
                                //println!("EOS lhs Since at {}", tp.clone());
-                               println!("{}", profiler);
+                               //println!("{}", profiler);
                                if worker_index == 0 {
                                    output.session(&time).give((ts.clone(), MetaData(false, is_true)))
                                }
@@ -536,7 +524,7 @@ impl<G: Scope<Timestamp=Product<RootTimestamp, usize>>> Operators<G> for Stream<
 
                    if !alpha_keys.is_empty() {
                        // remove empty entries
-                       betas.retain(|rec, vec| {
+                       betas.retain(|_rec, vec| {
                            !vec.is_empty()
                        });
                    }
@@ -554,7 +542,7 @@ impl<G: Scope<Timestamp=Product<RootTimestamp, usize>>> Operators<G> for Stream<
 
     fn until(&self, visitor: &mut usize, rhs_stream: &Stream<G, (usize, Record)>, lhs_attrs: &Vec<String>, rhs_attrs: &Vec<String>, interval: TimeInterval) -> (Vec<String>, Stream<G, (usize, Record)>) {
         *visitor = visitor.clone()+1;
-        let (_, lhs_key_indices, rhs_key_indices) = find_common_bound_variables(lhs_attrs.clone(), rhs_attrs.clone());
+        //let (_, lhs_key_indices, rhs_key_indices) = find_common_bound_variables(lhs_attrs.clone(), rhs_attrs.clone());
         // get the common subset and the location of the key variables in the rhs
         let (_, rhs_index_location) = get_common_variables(lhs_attrs.clone(), rhs_attrs.clone());
 
@@ -602,7 +590,7 @@ impl<G: Scope<Timestamp=Product<RootTimestamp, usize>>> Operators<G> for Stream<
             lhs_pact,
             rhs_pact,
             "Until",
-            |capability, info| {
+            |_capability, _info| {
                 let mut alpha_notificator = FrontierNotificator::new();
                 let mut beta_notificator = FrontierNotificator::new();
                 let mut notificator = FrontierNotificator::new();
@@ -644,7 +632,7 @@ impl<G: Scope<Timestamp=Product<RootTimestamp, usize>>> Operators<G> for Stream<
                                 },
                                 // forward end of stream
                                 Record::MetaData(false, is_true) => {
-                                    println!("{}", profiler);
+                                    //println!("{}", profiler);
                                     if worker_index == 0 {
                                         output.session(&time).give((ts.clone(), MetaData(false, is_true)))
                                     }
@@ -752,7 +740,7 @@ impl<G: Scope<Timestamp=Product<RootTimestamp, usize>>> Operators<G> for Stream<
 
                         if !alpha_keys.is_empty() {
                             // remove empty entries
-                            betas.retain(|rec, vec| {
+                            betas.retain(|_rec, vec| {
                                 !vec.is_empty()
                             });
                         }
@@ -798,7 +786,7 @@ impl<G: Scope<Timestamp=Product<RootTimestamp, usize>>> Operators<G> for Stream<
 
         let indices = get_var_indices(&attrs, var);
 
-        let output = timely::filter(self, move |(ts, rec)| {
+        let output = timely::filter(self, move |(_ts, rec)| {
             match rec {
                 Record::Data(_, tuple) => var_equals_val(tuple, &val, &indices),
                 _ => true
@@ -813,7 +801,7 @@ impl<G: Scope<Timestamp=Product<RootTimestamp, usize>>> Operators<G> for Stream<
 
         let indices = get_var_indices(&attrs, var);
 
-        let output = timely::filter(self, move |(ts, rec)| {
+        let output = timely::filter(self, move |(_ts, rec)| {
             match rec {
                 Record::Data(_, tuple) => !var_equals_val(tuple, &val, &indices),
                 _ => true
@@ -869,7 +857,7 @@ impl<G: Scope<Timestamp=Product<RootTimestamp, usize>>> Operators<G> for Stream<
     fn exhaust(&self, visitor: &mut usize) -> (Vec<String>, Stream<G, (usize, Record)>) {
         *visitor = visitor.clone()+1;
 
-        (vec![], timely::filter(self, move |(ts, tuple)| {
+        (vec![], timely::filter(self, move |(_ts, tuple)| {
             match tuple {
                 Record::Data(true, _) => true,
                 _ => false
@@ -918,7 +906,7 @@ pub(crate) fn compute_beta_satisfaction(beta_record: Vec<Arg>, mut time_table: H
     }
 }
 
-pub(crate) fn compute_alpha_satisfactions(beta_record: Vec<Arg>, mut beta_ds: &mut NaiveSatisfactionDs, mut time_table: HashMap<usize, usize>, time_interval: TimeInterval, current_tp: usize) -> Vec<(usize, usize, Vec<Arg>)> {
+pub(crate) fn compute_alpha_satisfactions(beta_record: Vec<Arg>, beta_ds: &mut NaiveSatisfactionDs, mut time_table: HashMap<usize, usize>, time_interval: TimeInterval, current_tp: usize) -> Vec<(usize, usize, Vec<Arg>)> {
     //println!("Alpha Sats:");
     // empty or vector with two elements
     let vals = beta_ds.output();
@@ -1111,7 +1099,7 @@ pub(crate) fn process_alpha(tp : usize, ts : usize, tp_to_ts: &mut HashMap<usize
             to_remove.push(ent.clone());
         }
 
-        let mut tmp_beta = betas.entry(ent.clone()).or_default();
+        let tmp_beta = betas.entry(ent.clone()).or_default();
         for (_, tmp) in tmp_beta {
             tmp.insert(tp.clone());
 
@@ -1129,7 +1117,7 @@ pub(crate) fn process_alpha(tp : usize, ts : usize, tp_to_ts: &mut HashMap<usize
 }
 
 // for once and eventually
-pub(crate) fn process_beta_2(tp : usize, ts : usize, tp_to_ts: &mut HashMap<usize, usize>,
+/*pub(crate) fn process_beta_2(tp : usize, ts : usize, tp_to_ts: &mut HashMap<usize, usize>,
                            tuple: Vec<Arg>, rhs_index_location : Vec<usize>, alpha : &mut NaiveSatisfactionDs,
                            betas: &mut HashMap<Vec<Arg>, Vec<(usize, NaiveSatisfactionDs)>>, index: &mut HashMap<Vec<Arg>, Vec<Vec<Arg>>>, interval : TimeInterval, counter: &mut usize, mode : bool, alpha_tuple : Vec<Arg>) -> Vec<(usize, usize, Vec<Arg>)> {
     *counter = counter.clone()+1;
@@ -1207,7 +1195,7 @@ pub(crate) fn process_alpha_2(tp : usize, ts : usize, tp_to_ts: &mut HashMap<usi
     }
 
     return results
-}
+}*/
 
 
 pub(crate) fn compute_ts_diff(current_tp: usize, tp_to_ts: &HashMap<usize, usize>) -> TS {
@@ -1283,7 +1271,7 @@ pub(crate) fn join_matching_tuples<D: Eq+Clone>(keys: &Vec<D>, non_keys1: &Vec<D
 pub fn get_common_variables(lhs: Vec<String>, rhs: Vec<String>) -> (Vec<String>, Vec<usize>) {
     let mut common = Vec::new();
     let mut index = Vec::new();
-    lhs.clone().into_iter().enumerate().for_each(|(i, var_name)| {
+    lhs.clone().into_iter().enumerate().for_each(|(_i, var_name)| {
         rhs.clone().into_iter().enumerate().for_each(|(j, var_name2)| {
             if var_name == var_name2 {
                 common.push(var_name.clone());

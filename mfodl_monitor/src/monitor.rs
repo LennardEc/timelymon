@@ -23,7 +23,7 @@ pub fn monitor_start(policy: String, filepath: String) {
         let (mut input, probe) = worker.dataflow::<usize, _, _>(|scope| {
             let (input, data_stream) = scope.new_input::<(usize, String)>();
 
-            let (attrs, output) =
+            let (_attrs, output) =
                 create_dataflow(dependency_graph.clone(), data_stream);
 
             let mut prev_tp = -1;
@@ -35,7 +35,7 @@ pub fn monitor_start(policy: String, filepath: String) {
         });
 
         if let Ok(fi) = File::open(&filepath) {
-            let mut file = BufReader::new(&fi);
+            let file = BufReader::new(&fi);
             let mut prev_tp: i32 = -1;
             for line in file.lines() {
                 let (tp, ts, event) = extract_data(line);
@@ -79,7 +79,7 @@ fn print_result(input: Record, tp: usize, prev_tp: &mut i32) {
 }
 
 fn extract_data(line: Result<String, ::std::io::Error>) -> (usize, usize, String) {
-    let mut l = line.unwrap();
+    let l = line.unwrap();
 
     let args: Vec<&str> = l.splitn(3, ' ').collect();
     let tp = args[0].parse::<usize>().unwrap();
