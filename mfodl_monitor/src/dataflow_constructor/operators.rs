@@ -558,11 +558,6 @@ impl<G: Scope<Timestamp=Product<RootTimestamp, usize>>> Operators<G> for Stream<
         // get the common subset and the location of the key variables in the rhs
         let (_, rhs_index_location) = get_common_variables(lhs_attrs.clone(), rhs_attrs.clone());
 
-        println!("rhs_index_location");
-        for x in rhs_index_location.clone() {
-            print!(" {} ", x.clone());
-        }
-
         let worker_index = self.scope().index().clone();
 
         // key exchanges
