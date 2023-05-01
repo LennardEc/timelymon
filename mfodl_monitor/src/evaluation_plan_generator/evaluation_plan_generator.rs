@@ -1,5 +1,4 @@
 use std::fmt;
-use std::collections::HashMap;
 use nom::ErrorKind::ExprOpt;
 
 use timeunits::*;

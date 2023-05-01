@@ -71,7 +71,7 @@ pub fn create_dataflow<'a, A: Allocate>(graph: DependencyGraph, data_stream: Dat
 
             dataflow_constructor.create_stream(&mut visitor, &f);
 
-            let mut dependants = graph.get_formula_dependants(&f);
+            let dependants = graph.get_formula_dependants(&f);
             dependants.into_iter().for_each(|dependant| {
                 if !dataflow_constructor.stream_exists(&dependant) &&
                     !new_todo.contains(&dependant) {
@@ -288,7 +288,7 @@ impl<'a, A: Allocate> DataflowConstructor<'a, A> {
                 let (attrs, stream) = self.get_stream(&*f);
                 if let PREV = tp {
                     *visitor = visitor.clone() + 1;
-                    (attrs, stream.delay(|d, tp| {
+                    (attrs, stream.delay(|_d, tp| {
                         RootTimestamp::new(tp.inner.clone() + 1)
                     }))
                 } else {

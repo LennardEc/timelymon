@@ -1,7 +1,6 @@
 use std::hash::Hash;
 use std::collections::HashSet;
 
-use timeunits::*;
 use parser::formula_syntax_tree::*;
 use parser::formula_syntax_tree::Formula::*;
 
@@ -67,6 +66,8 @@ mod tests {
     use super::*;
     use constants::get_diff;
     use std::string::ToString;
+    use timeunits::TimeInterval;
+    use TS;
 
     fn print_test_results<F: ToString>(f: &F, expected: &Vec<F>, actual: &Vec<F>) {
         println!("Testing formula: {}\n", f.to_string());
