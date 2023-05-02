@@ -449,8 +449,8 @@ for Stream<G, (usize, Record)>
 
         // data structures
         // beta_tuple -> (tp, SatisfactionDs)
-        //let mut betas: HashMap<Vec<Arg>, HashMap<usize, NaiveSatisfactionDs>> = HashMap::new();
-        let mut betas: HashMap<Vec<Arg>, Vec<(usize, NaiveSatisfactionDs)>> = HashMap::new();
+        let mut betas: HashMap<Vec<Arg>, HashMap<usize, NaiveSatisfactionDs>> = HashMap::new();
+        //let mut betas: HashMap<Vec<Arg>, Vec<(usize, NaiveSatisfactionDs)>> = HashMap::new();
         // alpha_tuple -> SatisfactionDs
         let mut alphas: HashMap<Vec<Arg>, NaiveSatisfactionDs> = HashMap::new();
         // alpha_assignment -> list of beta_tuples (associated with a certain alpha)
@@ -658,7 +658,11 @@ for Stream<G, (usize, Record)>
                                         new_vec.push((*tmp_tp, t))
                                     }
                                 }
-                                betas.insert(k, new_vec);
+                                let mut tmp_hash = HashMap::new();
+                                for (tp, ds) in new_vec {
+                                    tmp_hash.insert(tp, ds);
+                                }
+                                betas.insert(k, tmp_hash);
                             }
 
                             if !alpha_keys.is_empty() {
@@ -704,7 +708,8 @@ for Stream<G, (usize, Record)>
 
         // data structures
         // beta_tuple -> (tp, SatisfactionDs)
-        let mut betas: HashMap<Vec<Arg>, Vec<(usize, NaiveSatisfactionDs)>> = HashMap::new();
+        let mut betas: HashMap<Vec<Arg>, HashMap<usize, NaiveSatisfactionDs>> = HashMap::new();
+        //let mut betas: HashMap<Vec<Arg>, Vec<(usize, NaiveSatisfactionDs)>> = HashMap::new();
         // alpha_tuple -> SatisfactionDs
         let mut alphas: HashMap<Vec<Arg>, NaiveSatisfactionDs> = HashMap::new();
         // alpha_assignment -> list of beta_tuples (associated with a certain alpha)
@@ -946,7 +951,11 @@ for Stream<G, (usize, Record)>
                                         new_vec.push((*tmp_tp, t))
                                     }
                                 }
-                                betas.insert(k.clone(), new_vec);
+                                let mut tmp_hash = HashMap::new();
+                                for (tp, ds) in new_vec {
+                                    tmp_hash.insert(tp, ds);
+                                }
+                                betas.insert(k, tmp_hash);
                             }
 
                             if !alpha_keys.is_empty() {
@@ -1298,7 +1307,7 @@ pub(crate) fn process_beta(
     tuple: Vec<Arg>,
     rhs_index_location: Vec<usize>,
     alphas: &mut HashMap<Vec<Arg>, NaiveSatisfactionDs>,
-    betas: &mut HashMap<Vec<Arg>, Vec<(usize, NaiveSatisfactionDs)>>,
+    betas: &mut HashMap<Vec<Arg>, HashMap<usize, NaiveSatisfactionDs>>,
     index: &mut HashMap<Vec<Arg>, Vec<Vec<Arg>>>,
     interval: TimeInterval,
     counter: &mut usize,
@@ -1328,9 +1337,13 @@ pub(crate) fn process_beta(
 
     // insert to beta
     if betas.contains_key(&tuple) {
-        betas.entry(tuple.clone()).or_default().push((tp, ds));
+        if !betas.entry(tuple.clone()).or_default().contains_key(&tp){
+            betas.entry(tuple.clone()).or_default().insert(tp, ds);
+        }
     } else {
-        betas.insert(tuple.clone(), vec![(tp, ds)]);
+        let mut tmp_hash = HashMap::new();
+        tmp_hash.insert(tp, ds);
+        betas.insert(tuple.clone(), tmp_hash);
     }
 
     // insert subset tuple into index and subscribe
@@ -1354,7 +1367,7 @@ pub(crate) fn process_alpha(
     tp_to_ts: &mut HashMap<usize, usize>,
     tuple: Vec<Arg>,
     alphas: &mut HashMap<Vec<Arg>, NaiveSatisfactionDs>,
-    betas: &mut HashMap<Vec<Arg>, Vec<(usize, NaiveSatisfactionDs)>>,
+    betas: &mut HashMap<Vec<Arg>, HashMap<usize, NaiveSatisfactionDs>>,
     index: &mut HashMap<Vec<Arg>, Vec<Vec<Arg>>>,
     interval: TimeInterval,
     counter: &mut usize,
