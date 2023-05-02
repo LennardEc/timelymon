@@ -329,7 +329,15 @@ Dataset 20K, Function reverse, Runs 10
     micros: 323939   worker 6
     micros: 339746   worker 8
 
-    Dataset 20K with 6 workers and 10 runs
+
+
+
+
+
+
+
+
+Dataset 20K with 6 workers and 10 runs
         Avg. Time in micros: 4890338   Function [in_order]
         Avg. Time in micros: 5012999   Function [reverse]
     Dataset 100K with 1 workers and 10 runs
