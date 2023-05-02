@@ -1507,7 +1507,7 @@ mod test {
         ds.insert(4);
 
         // print satisfactions for tp 1,2,3,4
-        let mut res = compute_alpha_satisfactions(beta_rec.clone(), &mut ds, tp_to_ts.clone(), TimeInterval::new(TS::FINITE(0), TS::INFINITY), 4);
+        let mut res = compute_alpha_satisfactions(beta_rec.clone(), &mut ds, &tp_to_ts, TimeInterval::new(TS::FINITE(0), TS::INFINITY), 4);
         let mut exc_res = vec![(1, 1, vec![Arg::Int(1), Arg::Int(2)]), (2, 2, vec![Arg::Int(1), Arg::Int(2)]), (3, 3, vec![Arg::Int(1), Arg::Int(2)]), (4, 4, vec![Arg::Int(1), Arg::Int(2)])];
         assert!(ts_vec_eq(res.clone(), exc_res.clone()));
         for (tp_res, ts_res, tuple_res) in res {
@@ -1517,13 +1517,13 @@ mod test {
         ds.insert(6);
 
         // inserting 6 and outputting returns empty set
-        let res = compute_alpha_satisfactions(beta_rec.clone(), &mut ds, tp_to_ts.clone(), TimeInterval::new(TS::FINITE(0), TS::INFINITY), 4);
+        let res = compute_alpha_satisfactions(beta_rec.clone(), &mut ds, &tp_to_ts, TimeInterval::new(TS::FINITE(0), TS::INFINITY), 4);
         let mut exc_res = vec![];
         assert!(ts_vec_eq(res.clone(), exc_res));
 
         ds.insert(5);
         // print satisfactions for tp 5, 6
-        let res = compute_alpha_satisfactions(beta_rec.clone(), &mut ds, tp_to_ts.clone(), TimeInterval::new(TS::FINITE(0), TS::INFINITY), 6);
+        let res = compute_alpha_satisfactions(beta_rec.clone(), &mut ds, &tp_to_ts, TimeInterval::new(TS::FINITE(0), TS::INFINITY), 6);
         let mut exc_res = vec![(5, 5, vec![Arg::Int(1), Arg::Int(2)]), (6, 6, vec![Arg::Int(1), Arg::Int(2)])];
         assert!(ts_vec_eq(res.clone(), exc_res));
         for (tp_res, ts_res, tuple_res) in res {
@@ -1532,7 +1532,7 @@ mod test {
 
         ds.insert(7);
         // output single satisfaction tp 7
-        let res = compute_alpha_satisfactions(beta_rec.clone(), &mut ds, tp_to_ts.clone(), TimeInterval::new(TS::FINITE(0), TS::INFINITY), 7);
+        let res = compute_alpha_satisfactions(beta_rec.clone(), &mut ds, &tp_to_ts, TimeInterval::new(TS::FINITE(0), TS::INFINITY), 7);
         let mut exc_res = vec![(7, 7, vec![Arg::Int(1), Arg::Int(2)])];
         assert!(ts_vec_eq(res.clone(), exc_res));
         for (tp_res, ts_res, tuple_res) in res {
@@ -1558,7 +1558,7 @@ mod test {
         ds.insert(4);
 
         // print satisfactions for tp 1,2,3,4
-        let mut res = compute_alpha_satisfactions(beta_rec.clone(), &mut ds, tp_to_ts.clone(), TimeInterval::new(TS::FINITE(2), TS::FINITE(3)), 4);
+        let mut res = compute_alpha_satisfactions(beta_rec.clone(), &mut ds, &tp_to_ts, TimeInterval::new(TS::FINITE(2), TS::FINITE(3)), 4);
         let mut exc_res = vec![(1, 4, vec![Arg::Int(1), Arg::Int(2)])];
         assert!(ts_vec_eq(res.clone(), exc_res.clone()));
         for (tp_res, ts_res, tuple_res) in res {
@@ -1568,13 +1568,13 @@ mod test {
         ds.insert(6);
 
         // inserting 6 and outputting returns empty set
-        let res = compute_alpha_satisfactions(beta_rec.clone(), &mut ds, tp_to_ts.clone(), TimeInterval::new(TS::FINITE(2), TS::FINITE(3)), 4);
+        let res = compute_alpha_satisfactions(beta_rec.clone(), &mut ds, &tp_to_ts, TimeInterval::new(TS::FINITE(2), TS::FINITE(3)), 4);
         let mut exc_res = vec![];
         assert!(ts_vec_eq(res.clone(), exc_res));
 
         ds.insert(5);
         // print satisfactions for tp 5, 6
-        let res = compute_alpha_satisfactions(beta_rec.clone(), &mut ds, tp_to_ts.clone(), TimeInterval::new(TS::FINITE(2), TS::FINITE(3)), 6);
+        let res = compute_alpha_satisfactions(beta_rec.clone(), &mut ds, &tp_to_ts, TimeInterval::new(TS::FINITE(2), TS::FINITE(3)), 6);
         let mut exc_res = vec![];
         assert!(ts_vec_eq(res.clone(), exc_res));
         for (tp_res, ts_res, tuple_res) in res {
@@ -1583,7 +1583,7 @@ mod test {
 
         ds.insert(7);
         // output single satisfaction tp 7
-        let res = compute_alpha_satisfactions(beta_rec.clone(), &mut ds, tp_to_ts.clone(), TimeInterval::new(TS::FINITE(2), TS::FINITE(3)), 7);
+        let res = compute_alpha_satisfactions(beta_rec.clone(), &mut ds, &tp_to_ts, TimeInterval::new(TS::FINITE(2), TS::FINITE(3)), 7);
         let mut exc_res = vec![];
         assert!(ts_vec_eq(res.clone(), exc_res));
         for (tp_res, ts_res, tuple_res) in res {
@@ -1602,7 +1602,7 @@ mod test {
         ds.insert(4);
 
         // print satisfactions for tp 2,3,4
-        let mut res = compute_alpha_satisfactions(beta_rec.clone(), &mut ds, tp_to_ts.clone(), TimeInterval::new(TS::FINITE(2), TS::FINITE(3)), 4);
+        let mut res = compute_alpha_satisfactions(beta_rec.clone(), &mut ds, &tp_to_ts, TimeInterval::new(TS::FINITE(2), TS::FINITE(3)), 4);
         let mut exc_res = vec![];
         assert!(ts_vec_eq(res.clone(), exc_res.clone()));
         for (tp_res, ts_res, tuple_res) in res {
@@ -1612,13 +1612,13 @@ mod test {
         ds.insert(6);
 
         // inserting 6 and outputting returns empty set
-        let res = compute_alpha_satisfactions(beta_rec.clone(), &mut ds, tp_to_ts.clone(), TimeInterval::new(TS::FINITE(2), TS::FINITE(3)), 4);
+        let res = compute_alpha_satisfactions(beta_rec.clone(), &mut ds, &tp_to_ts, TimeInterval::new(TS::FINITE(2), TS::FINITE(3)), 4);
         let mut exc_res = vec![];
         assert!(ts_vec_eq(res.clone(), exc_res));
 
         ds.insert(5);
         // print satisfactions for tp 5, 6
-        let res = compute_alpha_satisfactions(beta_rec.clone(), &mut ds, tp_to_ts.clone(), TimeInterval::new(TS::FINITE(2), TS::FINITE(3)), 6);
+        let res = compute_alpha_satisfactions(beta_rec.clone(), &mut ds, &tp_to_ts, TimeInterval::new(TS::FINITE(2), TS::FINITE(3)), 6);
         let mut exc_res = vec![];
         assert!(ts_vec_eq(res.clone(), exc_res));
         for (tp_res, ts_res, tuple_res) in res {
@@ -1627,7 +1627,7 @@ mod test {
 
         ds.insert(7);
         // output single satisfaction tp 7
-        let res = compute_alpha_satisfactions(beta_rec.clone(), &mut ds, tp_to_ts.clone(), TimeInterval::new(TS::FINITE(2), TS::FINITE(3)), 7);
+        let res = compute_alpha_satisfactions(beta_rec.clone(), &mut ds, &tp_to_ts, TimeInterval::new(TS::FINITE(2), TS::FINITE(3)), 7);
         let mut exc_res = vec![];
         assert!(ts_vec_eq(res.clone(), exc_res));
         for (tp_res, ts_res, tuple_res) in res {
@@ -1640,202 +1640,202 @@ mod test {
         // tp == ts
         let mut tp_to_ts : HashMap<usize, usize> = HashMap::from([(0, 0), (1, 1), (2, 2), (3, 3), (4, 4), (5, 5)]);
         // 2 [0,1]; 0 + 0 <= 1 left holds; 1 <= 0 + 1 right holds
-        assert!(mem_since(0, 1, TimeInterval::new(TS::FINITE(0), TS::FINITE(1)), tp_to_ts.clone()));
+        assert!(mem_since(0, 1, TimeInterval::new(TS::FINITE(0), TS::FINITE(1)), &tp_to_ts));
         // 2 [0,1] -> [1, 2]; 0 + 0 <= 2 left holds; 2 <= 0 + 1 is violated
-        assert!(!mem_since(0, 2, TimeInterval::new(TS::FINITE(0), TS::FINITE(1)), tp_to_ts.clone()));
+        assert!(!mem_since(0, 2, TimeInterval::new(TS::FINITE(0), TS::FINITE(1)), &tp_to_ts));
 
         // 4 [1,2]; 0 + 1 <= 4 left holds;  4 <= 0 + 2 right holds
-        assert!(!mem_since(0, 4, TimeInterval::new(TS::FINITE(1), TS::FINITE(2)), tp_to_ts.clone()));
+        assert!(!mem_since(0, 4, TimeInterval::new(TS::FINITE(1), TS::FINITE(2)), &tp_to_ts));
         // 4 [1,2]; 4 + 1 <= 4 doesn't left bound; 4 <= 4 + 2 right holds
-        assert!(!mem_since(4, 4, TimeInterval::new(TS::FINITE(1), TS::FINITE(2)), tp_to_ts.clone()));
+        assert!(!mem_since(4, 4, TimeInterval::new(TS::FINITE(1), TS::FINITE(2)), &tp_to_ts));
         // 4 [1,2]; 3 + 1 <= 4 doesn't left bound; 4 <= 3 + 2 right holds
-        assert!(mem_since(3, 4, TimeInterval::new(TS::FINITE(1), TS::FINITE(2)), tp_to_ts.clone()));
+        assert!(mem_since(3, 4, TimeInterval::new(TS::FINITE(1), TS::FINITE(2)), &tp_to_ts));
 
         // 4 [0,3]; 2 + 0 <= 4 left holds; 4 <= 2 + 3 right holds
-        assert!(mem_since(2, 4, TimeInterval::new(TS::FINITE(0), TS::FINITE(3)), tp_to_ts.clone()));
+        assert!(mem_since(2, 4, TimeInterval::new(TS::FINITE(0), TS::FINITE(3)), &tp_to_ts));
         // 4 [0,3]; 1 + 0 <= 4 left holds; 4 <= 1 + 3 right holds
-        assert!(mem_since(1, 4, TimeInterval::new(TS::FINITE(0), TS::FINITE(3)), tp_to_ts.clone()));
+        assert!(mem_since(1, 4, TimeInterval::new(TS::FINITE(0), TS::FINITE(3)), &tp_to_ts));
     }
 
     #[test]
     fn mem_since_test_inf_at_0() {
         let mut tp_to_ts : HashMap<usize, usize> = HashMap::from([(0, 2), (1, 4), (2, 6), (3, 8), (4, 10), (5, 12)]);
-        assert!(mem_since(0, 0, TimeInterval::new(TS::FINITE(0), TS::INFINITY), tp_to_ts.clone()));
-        assert!(mem_since(0, 1, TimeInterval::new(TS::FINITE(0), TS::INFINITY), tp_to_ts.clone()));
-        assert!(mem_since(0, 2, TimeInterval::new(TS::FINITE(0), TS::INFINITY), tp_to_ts.clone()));
+        assert!(mem_since(0, 0, TimeInterval::new(TS::FINITE(0), TS::INFINITY), &tp_to_ts));
+        assert!(mem_since(0, 1, TimeInterval::new(TS::FINITE(0), TS::INFINITY), &tp_to_ts));
+        assert!(mem_since(0, 2, TimeInterval::new(TS::FINITE(0), TS::INFINITY), &tp_to_ts));
 
 
-        assert!(!mem_since(0, 0, TimeInterval::new(TS::FINITE(1), TS::INFINITY), tp_to_ts.clone()));
-        assert!(mem_since(0, 1, TimeInterval::new(TS::FINITE(1), TS::INFINITY), tp_to_ts.clone()));
-        assert!(mem_since(0, 2, TimeInterval::new(TS::FINITE(1), TS::INFINITY), tp_to_ts.clone()));
+        assert!(!mem_since(0, 0, TimeInterval::new(TS::FINITE(1), TS::INFINITY), &tp_to_ts));
+        assert!(mem_since(0, 1, TimeInterval::new(TS::FINITE(1), TS::INFINITY), &tp_to_ts));
+        assert!(mem_since(0, 2, TimeInterval::new(TS::FINITE(1), TS::INFINITY), &tp_to_ts.clone()));
 
 
-        assert!(!mem_since(0, 0, TimeInterval::new(TS::FINITE(2), TS::INFINITY), tp_to_ts.clone()));
-        assert!(mem_since(0, 1, TimeInterval::new(TS::FINITE(2), TS::INFINITY), tp_to_ts.clone()));
-        assert!(mem_since(0, 2, TimeInterval::new(TS::FINITE(2), TS::INFINITY), tp_to_ts.clone()));
-        assert!(mem_since(0, 3, TimeInterval::new(TS::FINITE(2), TS::INFINITY), tp_to_ts.clone()));
+        assert!(!mem_since(0, 0, TimeInterval::new(TS::FINITE(2), TS::INFINITY), &tp_to_ts.clone()));
+        assert!(mem_since(0, 1, TimeInterval::new(TS::FINITE(2), TS::INFINITY), &tp_to_ts.clone()));
+        assert!(mem_since(0, 2, TimeInterval::new(TS::FINITE(2), TS::INFINITY), &tp_to_ts.clone()));
+        assert!(mem_since(0, 3, TimeInterval::new(TS::FINITE(2), TS::INFINITY), &tp_to_ts.clone()));
 
 
-        assert!(!mem_since(0, 0, TimeInterval::new(TS::FINITE(3), TS::INFINITY), tp_to_ts.clone()));
-        assert!(!mem_since(0, 1, TimeInterval::new(TS::FINITE(3), TS::INFINITY), tp_to_ts.clone()));
-        assert!(mem_since(0, 2, TimeInterval::new(TS::FINITE(3), TS::INFINITY), tp_to_ts.clone()));
-        assert!(mem_since(0, 3, TimeInterval::new(TS::FINITE(3), TS::INFINITY), tp_to_ts.clone()));
+        assert!(!mem_since(0, 0, TimeInterval::new(TS::FINITE(3), TS::INFINITY), &tp_to_ts.clone()));
+        assert!(!mem_since(0, 1, TimeInterval::new(TS::FINITE(3), TS::INFINITY), &tp_to_ts.clone()));
+        assert!(mem_since(0, 2, TimeInterval::new(TS::FINITE(3), TS::INFINITY), &tp_to_ts.clone()));
+        assert!(mem_since(0, 3, TimeInterval::new(TS::FINITE(3), TS::INFINITY), &tp_to_ts.clone()));
 
 
-        assert!(!mem_since(0, 0, TimeInterval::new(TS::FINITE(4), TS::INFINITY), tp_to_ts.clone()));
-        assert!(!mem_since(0, 1, TimeInterval::new(TS::FINITE(4), TS::INFINITY), tp_to_ts.clone()));
-        assert!(mem_since(0, 2, TimeInterval::new(TS::FINITE(4), TS::INFINITY), tp_to_ts.clone()));
-        assert!(mem_since(0, 3, TimeInterval::new(TS::FINITE(4), TS::INFINITY), tp_to_ts.clone()));
-        assert!(mem_since(0, 4, TimeInterval::new(TS::FINITE(4), TS::INFINITY), tp_to_ts.clone()));
+        assert!(!mem_since(0, 0, TimeInterval::new(TS::FINITE(4), TS::INFINITY), &tp_to_ts.clone()));
+        assert!(!mem_since(0, 1, TimeInterval::new(TS::FINITE(4), TS::INFINITY), &tp_to_ts.clone()));
+        assert!(mem_since(0, 2, TimeInterval::new(TS::FINITE(4), TS::INFINITY), &tp_to_ts.clone()));
+        assert!(mem_since(0, 3, TimeInterval::new(TS::FINITE(4), TS::INFINITY), &tp_to_ts.clone()));
+        assert!(mem_since(0, 4, TimeInterval::new(TS::FINITE(4), TS::INFINITY), &tp_to_ts.clone()));
 
 
-        assert!(!mem_since(0, 0, TimeInterval::new(TS::FINITE(5), TS::INFINITY), tp_to_ts.clone()));
-        assert!(!mem_since(0, 1, TimeInterval::new(TS::FINITE(5), TS::INFINITY), tp_to_ts.clone()));
-        assert!(!mem_since(0, 2, TimeInterval::new(TS::FINITE(5), TS::INFINITY), tp_to_ts.clone()));
-        assert!(mem_since(0, 3, TimeInterval::new(TS::FINITE(5), TS::INFINITY), tp_to_ts.clone()));
-        assert!(mem_since(0, 4, TimeInterval::new(TS::FINITE(5), TS::INFINITY), tp_to_ts.clone()));
+        assert!(!mem_since(0, 0, TimeInterval::new(TS::FINITE(5), TS::INFINITY), &tp_to_ts.clone()));
+        assert!(!mem_since(0, 1, TimeInterval::new(TS::FINITE(5), TS::INFINITY), &tp_to_ts.clone()));
+        assert!(!mem_since(0, 2, TimeInterval::new(TS::FINITE(5), TS::INFINITY), &tp_to_ts.clone()));
+        assert!(mem_since(0, 3, TimeInterval::new(TS::FINITE(5), TS::INFINITY), &tp_to_ts.clone()));
+        assert!(mem_since(0, 4, TimeInterval::new(TS::FINITE(5), TS::INFINITY), &tp_to_ts.clone()));
     }
 
     #[test]
     fn mem_since_test_inf_at_x() {
         let mut tp_to_ts : HashMap<usize, usize> = HashMap::from([(0, 2), (1, 4), (2, 6), (3, 8), (4, 10), (5, 12)]);
-        assert!(!mem_since(1, 0, TimeInterval::new(TS::FINITE(0), TS::INFINITY), tp_to_ts.clone()));
-        assert!(mem_since(1, 1, TimeInterval::new(TS::FINITE(0), TS::INFINITY), tp_to_ts.clone()));
-        assert!(mem_since(1, 2, TimeInterval::new(TS::FINITE(0), TS::INFINITY), tp_to_ts.clone()));
+        assert!(!mem_since(1, 0, TimeInterval::new(TS::FINITE(0), TS::INFINITY), &tp_to_ts.clone()));
+        assert!(mem_since(1, 1, TimeInterval::new(TS::FINITE(0), TS::INFINITY), &tp_to_ts.clone()));
+        assert!(mem_since(1, 2, TimeInterval::new(TS::FINITE(0), TS::INFINITY), &tp_to_ts.clone()));
 
 
-        assert!(!mem_since(1, 0, TimeInterval::new(TS::FINITE(1), TS::INFINITY), tp_to_ts.clone()));
-        assert!(!mem_since(1, 1, TimeInterval::new(TS::FINITE(1), TS::INFINITY), tp_to_ts.clone()));
-        assert!(mem_since(1, 2, TimeInterval::new(TS::FINITE(1), TS::INFINITY), tp_to_ts.clone()));
-        assert!(mem_since(1, 3, TimeInterval::new(TS::FINITE(1), TS::INFINITY), tp_to_ts.clone()));
+        assert!(!mem_since(1, 0, TimeInterval::new(TS::FINITE(1), TS::INFINITY), &tp_to_ts.clone()));
+        assert!(!mem_since(1, 1, TimeInterval::new(TS::FINITE(1), TS::INFINITY), &tp_to_ts.clone()));
+        assert!(mem_since(1, 2, TimeInterval::new(TS::FINITE(1), TS::INFINITY), &tp_to_ts.clone()));
+        assert!(mem_since(1, 3, TimeInterval::new(TS::FINITE(1), TS::INFINITY), &tp_to_ts.clone()));
 
 
-        assert!(!mem_since(2, 0, TimeInterval::new(TS::FINITE(2), TS::INFINITY), tp_to_ts.clone()));
-        assert!(!mem_since(2, 1, TimeInterval::new(TS::FINITE(2), TS::INFINITY), tp_to_ts.clone()));
-        assert!(!mem_since(2, 2, TimeInterval::new(TS::FINITE(2), TS::INFINITY), tp_to_ts.clone()));
-        assert!(mem_since(2, 3, TimeInterval::new(TS::FINITE(2), TS::INFINITY), tp_to_ts.clone()));
+        assert!(!mem_since(2, 0, TimeInterval::new(TS::FINITE(2), TS::INFINITY), &tp_to_ts.clone()));
+        assert!(!mem_since(2, 1, TimeInterval::new(TS::FINITE(2), TS::INFINITY), &tp_to_ts.clone()));
+        assert!(!mem_since(2, 2, TimeInterval::new(TS::FINITE(2), TS::INFINITY), &tp_to_ts.clone()));
+        assert!(mem_since(2, 3, TimeInterval::new(TS::FINITE(2), TS::INFINITY), &tp_to_ts.clone()));
 
 
-        assert!(!mem_since(2, 2, TimeInterval::new(TS::FINITE(3), TS::INFINITY), tp_to_ts.clone()));
-        assert!(!mem_since(2, 3, TimeInterval::new(TS::FINITE(3), TS::INFINITY), tp_to_ts.clone()));
-        assert!(mem_since(2, 4, TimeInterval::new(TS::FINITE(3), TS::INFINITY), tp_to_ts.clone()));
-        assert!(mem_since(2, 5, TimeInterval::new(TS::FINITE(3), TS::INFINITY), tp_to_ts.clone()));
+        assert!(!mem_since(2, 2, TimeInterval::new(TS::FINITE(3), TS::INFINITY), &tp_to_ts.clone()));
+        assert!(!mem_since(2, 3, TimeInterval::new(TS::FINITE(3), TS::INFINITY), &tp_to_ts.clone()));
+        assert!(mem_since(2, 4, TimeInterval::new(TS::FINITE(3), TS::INFINITY), &tp_to_ts.clone()));
+        assert!(mem_since(2, 5, TimeInterval::new(TS::FINITE(3), TS::INFINITY), &tp_to_ts.clone()));
 
 
-        assert!(!mem_since(3, 3, TimeInterval::new(TS::FINITE(4), TS::INFINITY), tp_to_ts.clone()));
-        assert!(!mem_since(3, 4, TimeInterval::new(TS::FINITE(4), TS::INFINITY), tp_to_ts.clone()));
-        assert!(mem_since(3, 5, TimeInterval::new(TS::FINITE(4), TS::INFINITY), tp_to_ts.clone()));
+        assert!(!mem_since(3, 3, TimeInterval::new(TS::FINITE(4), TS::INFINITY), &tp_to_ts.clone()));
+        assert!(!mem_since(3, 4, TimeInterval::new(TS::FINITE(4), TS::INFINITY), &tp_to_ts.clone()));
+        assert!(mem_since(3, 5, TimeInterval::new(TS::FINITE(4), TS::INFINITY), &tp_to_ts.clone()));
     }
 
     #[test]
     fn mem_since_test_eq_ts() {
         let mut tp_to_ts : HashMap<usize, usize> = HashMap::from([(0, 2), (1, 4), (2, 4), (3, 8), (4, 10), (5, 10)]);
-        assert!(mem_since(0, 1, TimeInterval::new(TS::FINITE(0), TS::INFINITY), tp_to_ts.clone()));
-        assert!(mem_since(0, 1, TimeInterval::new(TS::FINITE(1), TS::INFINITY), tp_to_ts.clone()));
-        assert!(mem_since(0, 2, TimeInterval::new(TS::FINITE(0), TS::INFINITY), tp_to_ts.clone()));
-        assert!(mem_since(0, 2, TimeInterval::new(TS::FINITE(1), TS::INFINITY), tp_to_ts.clone()));
+        assert!(mem_since(0, 1, TimeInterval::new(TS::FINITE(0), TS::INFINITY), &tp_to_ts.clone()));
+        assert!(mem_since(0, 1, TimeInterval::new(TS::FINITE(1), TS::INFINITY), &tp_to_ts.clone()));
+        assert!(mem_since(0, 2, TimeInterval::new(TS::FINITE(0), TS::INFINITY), &tp_to_ts.clone()));
+        assert!(mem_since(0, 2, TimeInterval::new(TS::FINITE(1), TS::INFINITY), &tp_to_ts.clone()));
 
 
-        assert!(!mem_since(1, 2, TimeInterval::new(TS::FINITE(1), TS::INFINITY), tp_to_ts.clone()));
-        assert!(mem_since(0, 5, TimeInterval::new(TS::FINITE(2), TS::INFINITY), tp_to_ts.clone()));
-        assert!(mem_since(1, 5, TimeInterval::new(TS::FINITE(3), TS::INFINITY), tp_to_ts.clone()));
+        assert!(!mem_since(1, 2, TimeInterval::new(TS::FINITE(1), TS::INFINITY), &tp_to_ts.clone()));
+        assert!(mem_since(0, 5, TimeInterval::new(TS::FINITE(2), TS::INFINITY), &tp_to_ts.clone()));
+        assert!(mem_since(1, 5, TimeInterval::new(TS::FINITE(3), TS::INFINITY), &tp_to_ts.clone()));
 
 
-        assert!(mem_since(0, 4, TimeInterval::new(TS::FINITE(2), TS::INFINITY), tp_to_ts.clone()));
-        assert!(mem_since(1, 4, TimeInterval::new(TS::FINITE(3), TS::INFINITY), tp_to_ts.clone()));
+        assert!(mem_since(0, 4, TimeInterval::new(TS::FINITE(2), TS::INFINITY), &tp_to_ts.clone()));
+        assert!(mem_since(1, 4, TimeInterval::new(TS::FINITE(3), TS::INFINITY), &tp_to_ts.clone()));
 
 
-        assert!(mem_since(0, 1, TimeInterval::new(TS::FINITE(2), TS::FINITE(3)), tp_to_ts.clone()));
-        assert!(mem_since(0, 2, TimeInterval::new(TS::FINITE(2), TS::FINITE(3)), tp_to_ts.clone()));
-        assert!(!mem_since(0, 3, TimeInterval::new(TS::FINITE(2), TS::FINITE(3)), tp_to_ts.clone()));
+        assert!(mem_since(0, 1, TimeInterval::new(TS::FINITE(2), TS::FINITE(3)), &tp_to_ts.clone()));
+        assert!(mem_since(0, 2, TimeInterval::new(TS::FINITE(2), TS::FINITE(3)), &tp_to_ts.clone()));
+        assert!(!mem_since(0, 3, TimeInterval::new(TS::FINITE(2), TS::FINITE(3)), &tp_to_ts.clone()));
 
 
-        assert!(mem_since(1, 3, TimeInterval::new(TS::FINITE(3), TS::FINITE(4)), tp_to_ts.clone()));
-        assert!(!mem_since(1, 4, TimeInterval::new(TS::FINITE(3), TS::FINITE(4)), tp_to_ts.clone()));
+        assert!(mem_since(1, 3, TimeInterval::new(TS::FINITE(3), TS::FINITE(4)), &tp_to_ts.clone()));
+        assert!(!mem_since(1, 4, TimeInterval::new(TS::FINITE(3), TS::FINITE(4)), &tp_to_ts.clone()));
     }
 
     #[test]
     fn mem_since_until() {
         // tp == ts
         let mut tp_to_ts : HashMap<usize, usize> = HashMap::from([(0, 0), (1, 1), (2, 2), (3, 3), (4, 4), (5, 5)]);
-        assert!(mem_until(4, 3, TimeInterval::new(TS::FINITE(0), TS::FINITE(1)), tp_to_ts.clone()));
-        assert!(mem_until(4, 4, TimeInterval::new(TS::FINITE(0), TS::FINITE(1)), tp_to_ts.clone()));
+        assert!(mem_until(4, 3, TimeInterval::new(TS::FINITE(0), TS::FINITE(1)), &tp_to_ts.clone()));
+        assert!(mem_until(4, 4, TimeInterval::new(TS::FINITE(0), TS::FINITE(1)), &tp_to_ts.clone()));
 
-        assert!(!mem_until(4, 4, TimeInterval::new(TS::FINITE(1), TS::FINITE(2)), tp_to_ts.clone()));
-        assert!(mem_until(4, 3, TimeInterval::new(TS::FINITE(1), TS::FINITE(2)), tp_to_ts.clone()));
-        assert!(mem_until(4, 2, TimeInterval::new(TS::FINITE(1), TS::FINITE(2)), tp_to_ts.clone()));
-        assert!(!mem_until(4, 1, TimeInterval::new(TS::FINITE(1), TS::FINITE(2)), tp_to_ts.clone()));
+        assert!(!mem_until(4, 4, TimeInterval::new(TS::FINITE(1), TS::FINITE(2)), &tp_to_ts.clone()));
+        assert!(mem_until(4, 3, TimeInterval::new(TS::FINITE(1), TS::FINITE(2)), &tp_to_ts.clone()));
+        assert!(mem_until(4, 2, TimeInterval::new(TS::FINITE(1), TS::FINITE(2)), &tp_to_ts.clone()));
+        assert!(!mem_until(4, 1, TimeInterval::new(TS::FINITE(1), TS::FINITE(2)), &tp_to_ts.clone()));
 
 
-        assert!(mem_until(4, 4, TimeInterval::new(TS::FINITE(0), TS::FINITE(3)), tp_to_ts.clone()));
-        assert!(mem_until(4, 3, TimeInterval::new(TS::FINITE(0), TS::FINITE(3)), tp_to_ts.clone()));
-        assert!(mem_until(4, 2, TimeInterval::new(TS::FINITE(0), TS::FINITE(3)), tp_to_ts.clone()));
-        assert!(mem_until(4, 1, TimeInterval::new(TS::FINITE(0), TS::FINITE(3)), tp_to_ts.clone()));
-        assert!(!mem_until(4, 0, TimeInterval::new(TS::FINITE(0), TS::FINITE(3)), tp_to_ts.clone()));
+        assert!(mem_until(4, 4, TimeInterval::new(TS::FINITE(0), TS::FINITE(3)), &tp_to_ts.clone()));
+        assert!(mem_until(4, 3, TimeInterval::new(TS::FINITE(0), TS::FINITE(3)), &tp_to_ts.clone()));
+        assert!(mem_until(4, 2, TimeInterval::new(TS::FINITE(0), TS::FINITE(3)), &tp_to_ts.clone()));
+        assert!(mem_until(4, 1, TimeInterval::new(TS::FINITE(0), TS::FINITE(3)), &tp_to_ts.clone()));
+        assert!(!mem_until(4, 0, TimeInterval::new(TS::FINITE(0), TS::FINITE(3)), &tp_to_ts.clone()));
     }
 
     #[test]
     fn mem_until_test_eq_ts() {
         let mut tp_to_ts : HashMap<usize, usize> = HashMap::from([(0, 2), (1, 4), (2, 4), (3, 8), (4, 10), (5, 10)]);
-        assert!(mem_until(5, 5, TimeInterval::new(TS::FINITE(0), TS::FINITE(8)), tp_to_ts.clone()));
-        assert!(mem_until(5, 4, TimeInterval::new(TS::FINITE(0), TS::FINITE(8)), tp_to_ts.clone()));
-        assert!(mem_until(5, 3, TimeInterval::new(TS::FINITE(0), TS::FINITE(8)), tp_to_ts.clone()));
-        assert!(mem_until(5, 2, TimeInterval::new(TS::FINITE(0), TS::FINITE(8)), tp_to_ts.clone()));
-        assert!(mem_until(5, 1, TimeInterval::new(TS::FINITE(0), TS::FINITE(8)), tp_to_ts.clone()));
-        assert!(mem_until(5, 0, TimeInterval::new(TS::FINITE(0), TS::FINITE(8)), tp_to_ts.clone()));
+        assert!(mem_until(5, 5, TimeInterval::new(TS::FINITE(0), TS::FINITE(8)), &tp_to_ts.clone()));
+        assert!(mem_until(5, 4, TimeInterval::new(TS::FINITE(0), TS::FINITE(8)), &tp_to_ts.clone()));
+        assert!(mem_until(5, 3, TimeInterval::new(TS::FINITE(0), TS::FINITE(8)), &tp_to_ts.clone()));
+        assert!(mem_until(5, 2, TimeInterval::new(TS::FINITE(0), TS::FINITE(8)), &tp_to_ts.clone()));
+        assert!(mem_until(5, 1, TimeInterval::new(TS::FINITE(0), TS::FINITE(8)), &tp_to_ts.clone()));
+        assert!(mem_until(5, 0, TimeInterval::new(TS::FINITE(0), TS::FINITE(8)), &tp_to_ts.clone()));
 
-        assert!(!mem_until(5, 5, TimeInterval::new(TS::FINITE(1), TS::FINITE(8)), tp_to_ts.clone()));
-        assert!(!mem_until(5, 4, TimeInterval::new(TS::FINITE(1), TS::FINITE(8)), tp_to_ts.clone()));
-        assert!(mem_until(5, 3, TimeInterval::new(TS::FINITE(1), TS::FINITE(8)), tp_to_ts.clone()));
-        assert!(mem_until(5, 2, TimeInterval::new(TS::FINITE(1), TS::FINITE(8)), tp_to_ts.clone()));
-        assert!(mem_until(5, 1, TimeInterval::new(TS::FINITE(1), TS::FINITE(8)), tp_to_ts.clone()));
-        assert!(mem_until(5, 0, TimeInterval::new(TS::FINITE(1), TS::FINITE(8)), tp_to_ts.clone()));
+        assert!(!mem_until(5, 5, TimeInterval::new(TS::FINITE(1), TS::FINITE(8)), &tp_to_ts.clone()));
+        assert!(!mem_until(5, 4, TimeInterval::new(TS::FINITE(1), TS::FINITE(8)), &tp_to_ts.clone()));
+        assert!(mem_until(5, 3, TimeInterval::new(TS::FINITE(1), TS::FINITE(8)), &tp_to_ts.clone()));
+        assert!(mem_until(5, 2, TimeInterval::new(TS::FINITE(1), TS::FINITE(8)), &tp_to_ts.clone()));
+        assert!(mem_until(5, 1, TimeInterval::new(TS::FINITE(1), TS::FINITE(8)), &tp_to_ts.clone()));
+        assert!(mem_until(5, 0, TimeInterval::new(TS::FINITE(1), TS::FINITE(8)), &tp_to_ts.clone()));
 
-        assert!(!mem_until(5, 5, TimeInterval::new(TS::FINITE(2), TS::FINITE(8)), tp_to_ts.clone()));
-        assert!(!mem_until(5, 4, TimeInterval::new(TS::FINITE(2), TS::FINITE(8)), tp_to_ts.clone()));
-        assert!(mem_until(5, 3, TimeInterval::new(TS::FINITE(2), TS::FINITE(8)), tp_to_ts.clone()));
-        assert!(mem_until(5, 2, TimeInterval::new(TS::FINITE(2), TS::FINITE(8)), tp_to_ts.clone()));
-        assert!(mem_until(5, 1, TimeInterval::new(TS::FINITE(2), TS::FINITE(8)), tp_to_ts.clone()));
-        assert!(mem_until(5, 0, TimeInterval::new(TS::FINITE(2), TS::FINITE(8)), tp_to_ts.clone()));
+        assert!(!mem_until(5, 5, TimeInterval::new(TS::FINITE(2), TS::FINITE(8)), &tp_to_ts.clone()));
+        assert!(!mem_until(5, 4, TimeInterval::new(TS::FINITE(2), TS::FINITE(8)), &tp_to_ts.clone()));
+        assert!(mem_until(5, 3, TimeInterval::new(TS::FINITE(2), TS::FINITE(8)), &tp_to_ts.clone()));
+        assert!(mem_until(5, 2, TimeInterval::new(TS::FINITE(2), TS::FINITE(8)), &tp_to_ts.clone()));
+        assert!(mem_until(5, 1, TimeInterval::new(TS::FINITE(2), TS::FINITE(8)), &tp_to_ts.clone()));
+        assert!(mem_until(5, 0, TimeInterval::new(TS::FINITE(2), TS::FINITE(8)), &tp_to_ts.clone()));
 
-        assert!(!mem_until(5, 5, TimeInterval::new(TS::FINITE(3), TS::FINITE(8)), tp_to_ts.clone()));
-        assert!(!mem_until(5, 4, TimeInterval::new(TS::FINITE(3), TS::FINITE(8)), tp_to_ts.clone()));
-        assert!(!mem_until(5, 3, TimeInterval::new(TS::FINITE(3), TS::FINITE(8)), tp_to_ts.clone()));
-        assert!(mem_until(5, 2, TimeInterval::new(TS::FINITE(3), TS::FINITE(8)), tp_to_ts.clone()));
-        assert!(mem_until(5, 1, TimeInterval::new(TS::FINITE(3), TS::FINITE(8)), tp_to_ts.clone()));
-        assert!(mem_until(5, 0, TimeInterval::new(TS::FINITE(3), TS::FINITE(8)), tp_to_ts.clone()));
+        assert!(!mem_until(5, 5, TimeInterval::new(TS::FINITE(3), TS::FINITE(8)), &tp_to_ts.clone()));
+        assert!(!mem_until(5, 4, TimeInterval::new(TS::FINITE(3), TS::FINITE(8)), &tp_to_ts.clone()));
+        assert!(!mem_until(5, 3, TimeInterval::new(TS::FINITE(3), TS::FINITE(8)), &tp_to_ts.clone()));
+        assert!(mem_until(5, 2, TimeInterval::new(TS::FINITE(3), TS::FINITE(8)), &tp_to_ts.clone()));
+        assert!(mem_until(5, 1, TimeInterval::new(TS::FINITE(3), TS::FINITE(8)), &tp_to_ts.clone()));
+        assert!(mem_until(5, 0, TimeInterval::new(TS::FINITE(3), TS::FINITE(8)), &tp_to_ts.clone()));
     }
 
     #[test]
     fn mem_until_test_eq_ts_2() {
         let mut tp_to_ts : HashMap<usize, usize> = HashMap::from([(0, 2), (1, 4), (2, 4), (3, 8), (4, 10), (5, 10)]);
-        assert!(!mem_until(5, 5, TimeInterval::new(TS::FINITE(4), TS::FINITE(6)), tp_to_ts.clone()));
-        assert!(!mem_until(5, 4, TimeInterval::new(TS::FINITE(4), TS::FINITE(6)), tp_to_ts.clone()));
-        assert!(!mem_until(5, 3, TimeInterval::new(TS::FINITE(4), TS::FINITE(6)), tp_to_ts.clone()));
-        assert!(mem_until(5, 2, TimeInterval::new(TS::FINITE(4), TS::FINITE(6)), tp_to_ts.clone()));
-        assert!(mem_until(5, 1, TimeInterval::new(TS::FINITE(4), TS::FINITE(6)), tp_to_ts.clone()));
-        assert!(!mem_until(5, 0, TimeInterval::new(TS::FINITE(4), TS::FINITE(6)), tp_to_ts.clone()));
+        assert!(!mem_until(5, 5, TimeInterval::new(TS::FINITE(4), TS::FINITE(6)), &tp_to_ts));
+        assert!(!mem_until(5, 4, TimeInterval::new(TS::FINITE(4), TS::FINITE(6)), &tp_to_ts));
+        assert!(!mem_until(5, 3, TimeInterval::new(TS::FINITE(4), TS::FINITE(6)), &tp_to_ts));
+        assert!(mem_until(5, 2, TimeInterval::new(TS::FINITE(4), TS::FINITE(6)), &tp_to_ts));
+        assert!(mem_until(5, 1, TimeInterval::new(TS::FINITE(4), TS::FINITE(6)), &tp_to_ts));
+        assert!(!mem_until(5, 0, TimeInterval::new(TS::FINITE(4), TS::FINITE(6)), &tp_to_ts));
 
-        assert!(!mem_until(5, 5, TimeInterval::new(TS::FINITE(8), TS::FINITE(8)), tp_to_ts.clone()));
-        assert!(!mem_until(5, 4, TimeInterval::new(TS::FINITE(8), TS::FINITE(8)), tp_to_ts.clone()));
-        assert!(!mem_until(5, 3, TimeInterval::new(TS::FINITE(8), TS::FINITE(8)), tp_to_ts.clone()));
-        assert!(!mem_until(5, 2, TimeInterval::new(TS::FINITE(8), TS::FINITE(8)), tp_to_ts.clone()));
-        assert!(!mem_until(5, 1, TimeInterval::new(TS::FINITE(8), TS::FINITE(8)), tp_to_ts.clone()));
-        assert!(mem_until(5, 0, TimeInterval::new(TS::FINITE(8), TS::FINITE(8)), tp_to_ts.clone()));
+        assert!(!mem_until(5, 5, TimeInterval::new(TS::FINITE(8), TS::FINITE(8)), &tp_to_ts.clone()));
+        assert!(!mem_until(5, 4, TimeInterval::new(TS::FINITE(8), TS::FINITE(8)), &tp_to_ts.clone()));
+        assert!(!mem_until(5, 3, TimeInterval::new(TS::FINITE(8), TS::FINITE(8)), &tp_to_ts.clone()));
+        assert!(!mem_until(5, 2, TimeInterval::new(TS::FINITE(8), TS::FINITE(8)), &tp_to_ts.clone()));
+        assert!(!mem_until(5, 1, TimeInterval::new(TS::FINITE(8), TS::FINITE(8)), &tp_to_ts.clone()));
+        assert!(mem_until(5, 0, TimeInterval::new(TS::FINITE(8), TS::FINITE(8)), &tp_to_ts.clone()));
 
-        assert!(mem_until(5, 5, TimeInterval::new(TS::FINITE(0), TS::FINITE(3)), tp_to_ts.clone()));
-        assert!(mem_until(5, 4, TimeInterval::new(TS::FINITE(0), TS::FINITE(3)), tp_to_ts.clone()));
-        assert!(mem_until(5, 3, TimeInterval::new(TS::FINITE(0), TS::FINITE(3)), tp_to_ts.clone()));
-        assert!(!mem_until(5, 2, TimeInterval::new(TS::FINITE(0), TS::FINITE(3)), tp_to_ts.clone()));
-        assert!(!mem_until(5, 1, TimeInterval::new(TS::FINITE(0), TS::FINITE(3)), tp_to_ts.clone()));
-        assert!(!mem_until(5, 0, TimeInterval::new(TS::FINITE(0), TS::FINITE(3)), tp_to_ts.clone()));
+        assert!(mem_until(5, 5, TimeInterval::new(TS::FINITE(0), TS::FINITE(3)), &tp_to_ts.clone()));
+        assert!(mem_until(5, 4, TimeInterval::new(TS::FINITE(0), TS::FINITE(3)), &tp_to_ts.clone()));
+        assert!(mem_until(5, 3, TimeInterval::new(TS::FINITE(0), TS::FINITE(3)), &tp_to_ts.clone()));
+        assert!(!mem_until(5, 2, TimeInterval::new(TS::FINITE(0), TS::FINITE(3)), &tp_to_ts.clone()));
+        assert!(!mem_until(5, 1, TimeInterval::new(TS::FINITE(0), TS::FINITE(3)), &tp_to_ts.clone()));
+        assert!(!mem_until(5, 0, TimeInterval::new(TS::FINITE(0), TS::FINITE(3)), &tp_to_ts.clone()));
 
-        assert!(mem_until(5, 5, TimeInterval::new(TS::FINITE(0), TS::FINITE(7)), tp_to_ts.clone()));
-        assert!(mem_until(5, 4, TimeInterval::new(TS::FINITE(0), TS::FINITE(7)), tp_to_ts.clone()));
-        assert!(mem_until(5, 3, TimeInterval::new(TS::FINITE(0), TS::FINITE(7)), tp_to_ts.clone()));
-        assert!(mem_until(5, 2, TimeInterval::new(TS::FINITE(0), TS::FINITE(7)), tp_to_ts.clone()));
-        assert!(mem_until(5, 1, TimeInterval::new(TS::FINITE(0), TS::FINITE(7)), tp_to_ts.clone()));
-        assert!(!mem_until(5, 0, TimeInterval::new(TS::FINITE(0), TS::FINITE(7)), tp_to_ts.clone()));
+        assert!(mem_until(5, 5, TimeInterval::new(TS::FINITE(0), TS::FINITE(7)), &tp_to_ts.clone()));
+        assert!(mem_until(5, 4, TimeInterval::new(TS::FINITE(0), TS::FINITE(7)), &tp_to_ts.clone()));
+        assert!(mem_until(5, 3, TimeInterval::new(TS::FINITE(0), TS::FINITE(7)), &tp_to_ts.clone()));
+        assert!(mem_until(5, 2, TimeInterval::new(TS::FINITE(0), TS::FINITE(7)), &tp_to_ts.clone()));
+        assert!(mem_until(5, 1, TimeInterval::new(TS::FINITE(0), TS::FINITE(7)), &tp_to_ts.clone()));
+        assert!(!mem_until(5, 0, TimeInterval::new(TS::FINITE(0), TS::FINITE(7)), &tp_to_ts.clone()));
     }
 
     #[test]
