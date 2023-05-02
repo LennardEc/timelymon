@@ -47,26 +47,8 @@ fn compare(interval : &Intervals, time_point : usize) -> i8 {
     }
 }
 
-fn find_index(tmp : Vec<Intervals>, k: usize) -> usize {
-    let mut start = 0;
-    let mut end = tmp.len() - 1;
-    // Traverse the search space
-    while start <= end {
-        let mid = (start + end) / 2;
-        // If k is found
-        let comp = compare(&tmp[mid], k);
-        if comp == 0 {
-            return mid;
-        } else if comp == 1 {
-            start = mid + 1;
-        } else {
-            end = mid - 1;
-        }
-    }
-    return end+1;
-}
 
-fn find_index_neg(tmp : Vec<Intervals>, k: usize) -> Option<usize> {
+fn find_index_neg(tmp : &Vec<Intervals>, k: usize) -> Option<usize> {
     let mut start = 0 as i64;
     let mut end = (tmp.len() - 1) as i64;
     // Traverse the search space
@@ -120,7 +102,7 @@ impl SatisfactionDs for NaiveSatisfactionDs {
     }
 
     fn get_bound(self: &mut Self) -> u64 {
-        self.bound.clone()
+        self.bound
     }
 
     fn copy_satisfactions(self: &mut Self) -> Vec<Intervals> {
@@ -199,7 +181,7 @@ impl SatisfactionDs for NaiveSatisfactionDs {
 
         // all index should be in the interval (0, n)
         //let index = find_index(self.satisfactions.clone(), time_point);
-        let index = match find_index_neg(self.satisfactions.clone(), time_point) {
+        let index = match find_index_neg(&self.satisfactions, time_point) {
             None => 0,
             Some(a) => a
         };
@@ -257,10 +239,10 @@ impl SatisfactionDs for NaiveSatisfactionDs {
         // function called only called on SatisfactionsDs used to store all alpha satisfactions
         // remove everything to the left of including time_point like sliding (but always left)
         let mut tmp_sats = NaiveSatisfactionDs::init(true, self.copy_satisfactions(), 0);
-        tmp_sats.slide_bound(time_point.clone());
+        tmp_sats.slide_bound(time_point);
         self.satisfactions = tmp_sats.copy_satisfactions();
-        self.bound = time_point.clone() as u64;
-        self.returned_satisfactions = time_point.clone() as u64;
+        self.bound = time_point as u64;
+        self.returned_satisfactions = time_point as u64;
     }
 
     fn safe_to_remove(self: &mut Self, gap_tp: usize) -> bool {
@@ -306,7 +288,7 @@ impl SatisfactionDs for NaiveSatisfactionDs {
             return true
         }
 
-        let index = find_index_neg(self.copy_satisfactions(), gap_tp.clone());
+        let index = find_index_neg(&self.satisfactions, gap_tp);
         if let Some(ind) = index {
             if ind >= self.satisfactions.len() {
                 return true
@@ -412,9 +394,9 @@ fn output_until(ds : &mut NaiveSatisfactionDs) -> Vec<usize> {
     // if the last element is connected and the new longest sequence is smaller than the smallest returned satisfaction
     return if last_elem_connect && (longest_seq < &ds.returned_satisfactions) {
         let lower_elem = if &ds.returned_satisfactions >= &1 {&ds.returned_satisfactions - 1} else {0};
-        ds.returned_satisfactions = longest_seq.clone();
+        ds.returned_satisfactions = *longest_seq;
         //vec![lower_elem as usize, longest_seq.clone() as usize]
-        vec![longest_seq.clone() as usize, lower_elem as usize]
+        vec![*longest_seq as usize, lower_elem as usize]
     } else {
         vec![]
     }
@@ -446,8 +428,8 @@ fn output_since(ds : &mut NaiveSatisfactionDs) -> Vec<usize> {
     // if the first element is connected and the new longest sequence is bigger than the highest returned satisfaction
     return if first_elem_connect && (longest_seq > &ds.returned_satisfactions) {
         let lower_elem = &ds.returned_satisfactions + 1;
-        ds.returned_satisfactions = longest_seq.clone();
-        vec![lower_elem as usize, longest_seq.clone() as usize]
+        ds.returned_satisfactions = *longest_seq;
+        vec![lower_elem as usize, *longest_seq as usize]
     } else {
         vec![]
     }
@@ -475,7 +457,7 @@ fn slide_lower_bound(ds : &mut NaiveSatisfactionDs, new_bound: usize) {
     // clean satisfactions if non-empty
     if !no_clean_flag {
         // new bound +1 because we only want to consider values bigger than new_bound not equal
-        let new_ind = match find_index_neg(ds.satisfactions.clone(), new_bound+1) {
+        let new_ind = match find_index_neg(&ds.satisfactions, new_bound+1) {
             None => 0,
             Some(a) => a
         };
@@ -533,7 +515,7 @@ fn slide_upper_bound(ds : &mut NaiveSatisfactionDs, new_bound: usize) {
     // clean satisfactions if non-empty
     if !no_clean_flag {
         // new bound + 1 because we only want to consider values bigger than new_bound not equal
-        let new_ind = match find_index_neg(ds.satisfactions.clone(), new_bound-1) {
+        let new_ind = match find_index_neg(&ds.satisfactions, new_bound-1) {
             None => 0,
             Some(a) => a
         };
@@ -541,8 +523,8 @@ fn slide_upper_bound(ds : &mut NaiveSatisfactionDs, new_bound: usize) {
 
 
         let smaller_than_min = match ds.satisfactions[0] {
-            Literal(a) => new_bound < a.clone() as usize,
-            Interval(a, _) => new_bound < a.clone() as usize
+            Literal(a) => new_bound < a as usize,
+            Interval(a, _) => new_bound < a as usize
         };
 
         // if all the elements are bigger than the new_bound (index comparison not values)
@@ -606,7 +588,7 @@ fn print_vec(vec1 : Vec<Intervals>) {
 mod test_ds {
     use std::cmp::Ordering;
     use std::collections::HashMap;
-    use dataflow_constructor::satisfaction_ds::{compare, find_index, find_index_neg, Intervals, NaiveSatisfactionDs, SatisfactionDs};
+    use dataflow_constructor::satisfaction_ds::{compare, find_index_neg, Intervals, NaiveSatisfactionDs, SatisfactionDs};
     use dataflow_constructor::satisfaction_ds::Intervals::{Interval, Literal};
 
     fn interval_eq(int1 : Intervals, int2 : Intervals) -> bool {
@@ -1079,21 +1061,6 @@ mod test_ds {
         assert_eq!(ds4.satisfactions, vec![Literal(2)]);
     }
 
-    #[test]
-    fn find_index_test() {
-        let data = vec![Interval(1,7), Literal(9), Interval(15, 56), Literal(58), Interval(60,78)];
-        let mut new_ind = find_index(data.clone(), 1);
-        assert_eq!(0, new_ind);
-
-        let mut new_ind = find_index(data.clone(), 57);
-        assert_eq!(3, new_ind);
-
-        let mut new_ind = find_index(data.clone(), 78);
-        assert_eq!(4, new_ind);
-
-        let mut new_ind = find_index(data.clone(), 79);
-        assert_eq!(5, new_ind);
-    }
 
     #[test]
     fn slide_test_until() {
@@ -1324,10 +1291,10 @@ mod test_ds {
     fn find_index_neg_test() {
         let data = vec![Interval(4, 12), Interval(16,30), Literal(32)];
 
-        assert_eq!(Some(0), find_index_neg(data.clone(), 0));
-        assert_eq!(Some(1), find_index_neg(data.clone(), 13));
-        assert_eq!(Some(2), find_index_neg(data.clone(), 32));
-        assert_eq!(Some(3), find_index_neg(data.clone(), 100));
+        assert_eq!(Some(0), find_index_neg(&data, 0));
+        assert_eq!(Some(1), find_index_neg(&data, 13));
+        assert_eq!(Some(2), find_index_neg(&data, 32));
+        assert_eq!(Some(3), find_index_neg(&data, 100));
     }
 
     #[test]

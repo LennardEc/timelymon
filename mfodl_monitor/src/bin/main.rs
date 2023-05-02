@@ -134,8 +134,8 @@ fn main() {
                          ("reverse".to_string(), reverse_order_input as fn(String, String, String, usize)),
                          ("out_order".to_string(), out_order_input as fn(String, String, String, usize)),
                          ("out_order_tuple".to_string(), out_order_tuple_input as fn(String, String, String, usize))];*/
-    let data_specs = vec!["10K".to_string(), "20K".to_string(), "100K".to_string()];
-    let num_workers = vec![1, 2, 4, 6, 8];
+    let data_specs = vec!["10K".to_string()]; //vec!["10K".to_string(), "20K".to_string(), "100K".to_string()];
+    let num_workers = vec![1]; //vec![1, 2, 4, 6, 8];
     let num_runs = 10;
 
     let mut res_fun : HashMap<String, Vec<String>> = HashMap::new();

@@ -244,3 +244,87 @@ Dataset 20K, Function in_order, Runs 10
     micros: 306277   worker 4
     micros: 303536   worker 6
     micros: 321142   worker 8
+
+
+Dataset 100K with 4 workers and 10 runs
+    Avg. Time in micros: 1258945   Function [in_order]
+    Avg. Time in micros: 1124699   Function [reverse]
+Dataset 100K with 8 workers and 10 runs
+    Avg. Time in micros: 1333049   Function [in_order]
+    Avg. Time in micros: 1224133   Function [reverse]
+Dataset 10K with 2 workers and 10 runs
+    Avg. Time in micros: 119759   Function [in_order]
+    Avg. Time in micros: 119581   Function [reverse]
+Dataset 10K with 4 workers and 10 runs
+    Avg. Time in micros: 111666   Function [in_order]
+    Avg. Time in micros: 110653   Function [reverse]
+Dataset 100K with 2 workers and 10 runs
+    Avg. Time in micros: 1399400   Function [in_order]
+    Avg. Time in micros: 1276362   Function [reverse]
+Dataset 20K with 4 workers and 10 runs
+    Avg. Time in micros: 313508   Function [in_order]
+    Avg. Time in micros: 309983   Function [reverse]
+Dataset 10K with 6 workers and 10 runs
+    Avg. Time in micros: 109252   Function [in_order]
+    Avg. Time in micros: 107627   Function [reverse]
+Dataset 20K with 8 workers and 10 runs
+    Avg. Time in micros: 329671   Function [in_order]
+    Avg. Time in micros: 339746   Function [reverse]
+Dataset 10K with 8 workers and 10 runs
+    Avg. Time in micros: 115237   Function [in_order]
+    Avg. Time in micros: 110126   Function [reverse]
+Dataset 100K with 6 workers and 10 runs
+    Avg. Time in micros: 1243883   Function [in_order]
+    Avg. Time in micros: 1106296   Function [reverse]
+Dataset 100K with 1 workers and 10 runs
+    Avg. Time in micros: 1654563   Function [in_order]
+    Avg. Time in micros: 1474284   Function [reverse]
+Dataset 20K with 1 workers and 10 runs
+    Avg. Time in micros: 389255   Function [in_order]
+    Avg. Time in micros: 389659   Function [reverse]
+Dataset 20K with 2 workers and 10 runs
+    Avg. Time in micros: 333838   Function [in_order]
+    Avg. Time in micros: 356114   Function [reverse]
+Dataset 20K with 6 workers and 10 runs
+    Avg. Time in micros: 313120   Function [in_order]
+    Avg. Time in micros: 323939   Function [reverse]
+Dataset 10K with 1 workers and 10 runs
+    Avg. Time in micros: 143914   Function [in_order]
+    Avg. Time in micros: 142616   Function [reverse]
+
+Dataset 10K, Function reverse, Runs 10
+    micros: 142616   worker 1
+    micros: 119581   worker 2
+    micros: 110653   worker 4
+    micros: 107627   worker 6
+    micros: 110126   worker 8
+Dataset 100K, Function reverse, Runs 10
+    micros: 1474284   worker 1
+    micros: 1276362   worker 2
+    micros: 1124699   worker 4
+    micros: 1106296   worker 6
+    micros: 1224133   worker 8
+Dataset 100K, Function in_order, Runs 10
+    micros: 1654563   worker 1
+    micros: 1399400   worker 2
+    micros: 1258945   worker 4
+    micros: 1243883   worker 6
+    micros: 1333049   worker 8
+Dataset 10K, Function in_order, Runs 10
+    micros: 143914   worker 1
+    micros: 119759   worker 2
+    micros: 111666   worker 4
+    micros: 109252   worker 6
+    micros: 115237   worker 8
+Dataset 20K, Function in_order, Runs 10
+    micros: 389255   worker 1
+    micros: 333838   worker 2
+    micros: 313508   worker 4
+    micros: 313120   worker 6
+    micros: 329671   worker 8
+Dataset 20K, Function reverse, Runs 10
+    micros: 389659   worker 1
+    micros: 356114   worker 2
+    micros: 309983   worker 4
+    micros: 323939   worker 6
+    micros: 339746   worker 8
