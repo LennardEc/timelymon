@@ -1494,7 +1494,7 @@ mod test {
 
         let mut ds = NaiveSatisfactionDs::empty(true);
 
-        let mut res = compute_beta_satisfaction(beta_rec.clone(), tp_to_ts.clone(), TimeInterval::new(TS::FINITE(0), TS::INFINITY), 0);
+        let mut res = compute_beta_satisfaction(beta_rec.clone(), &tp_to_ts, TimeInterval::new(TS::FINITE(0), TS::INFINITY), 0);
         let mut exc_res = vec![(0, 2, vec![Arg::Int(1), Arg::Int(2)])];
         assert!(ts_vec_eq(res.clone(), exc_res.clone()));
         for (tp_res, ts_res, tuple_res) in res {
@@ -1546,7 +1546,7 @@ mod test {
         let beta_rec = vec![Arg::Int(1), Arg::Int(2)];
         let mut ds = NaiveSatisfactionDs::empty(true);
 
-        let mut res = compute_beta_satisfaction(beta_rec.clone(), tp_to_ts.clone(), TimeInterval::new(TS::FINITE(2), TS::FINITE(3)), 0);
+        let mut res = compute_beta_satisfaction(beta_rec.clone(), &tp_to_ts, TimeInterval::new(TS::FINITE(2), TS::FINITE(3)), 0);
         let mut exc_res = vec![];
         assert!(ts_vec_eq(res.clone(), exc_res.clone()));
         for (tp_res, ts_res, tuple_res) in res {

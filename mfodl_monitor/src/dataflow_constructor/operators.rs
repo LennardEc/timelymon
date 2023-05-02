@@ -436,8 +436,7 @@ for Stream<G, (usize, Record)>
         // update visitor
         *visitor = visitor.clone() + 1;
 
-        let (_, lhs_key_indices, rhs_key_indices) =
-            find_common_bound_variables(lhs_attrs.clone(), rhs_attrs.clone());
+        //let (_, lhs_key_indices, rhs_key_indices) = find_common_bound_variables(lhs_attrs.clone(), rhs_attrs.clone());
 
         // get the common subset and the location of the key variables in the rhs
         let (_, rhs_index_location) = get_common_variables(lhs_attrs.clone(), rhs_attrs.clone());
@@ -445,8 +444,8 @@ for Stream<G, (usize, Record)>
         let worker_index = self.scope().index().clone();
 
         // key exchanges
-        let lhs_pact = key_exchange_temporal!(lhs_key_indices, worker_index.clone() as u64);
-        let rhs_pact = key_exchange_temporal!(rhs_key_indices, worker_index.clone() as u64);
+        let lhs_pact = key_exchange_temporal!(lhs_key_indices, worker_index as u64);
+        let rhs_pact = key_exchange_temporal!(rhs_key_indices, worker_index as u64);
 
         // data structures
         // beta_tuple -> (tp, SatisfactionDs)
@@ -486,8 +485,8 @@ for Stream<G, (usize, Record)>
                 move |lhs_input, rhs_input, output| {
                     let start_exec = Instant::now();
                     lhs_input.for_each(|time, data| {
-                        let tp = time.inner.clone();
-                        let tp_prod = &Product::new(time.outer.clone(), tp.clone());
+                        let tp = time.inner;
+                        let tp_prod = &Product::new(time.outer, tp);
                         notificator.notify_at(time.delayed(tp_prod));
 
                         data.drain(..).for_each(|(ts, rec)| {
@@ -499,7 +498,7 @@ for Stream<G, (usize, Record)>
                                         tp,
                                         ts,
                                         &mut time_table,
-                                        tuple.clone(),
+                                        tuple,
                                         &mut alphas,
                                         &mut betas,
                                         &mut index,
@@ -509,14 +508,14 @@ for Stream<G, (usize, Record)>
                                     ) {
                                         // add result into results
                                         results.entry(tp_tmp).or_insert(Vec::new()).push((
-                                            ts_tmp.clone(),
-                                            Record::Data(true, sat.clone()),
+                                            ts_tmp,
+                                            Record::Data(true, sat),
                                         ));
                                     }
                                 }
                                 // empty ts
                                 Record::MetaData(true, is_true) => {
-                                    time_table.entry(tp.clone()).or_insert_with(|| ts.clone());
+                                    time_table.entry(tp).or_insert_with(|| ts);
                                     if is_true {
                                         // println!("Data lhs Since at worker {}", worker_index.clone());
                                         alpha_notificator.notify_at(time.delayed(tp_prod));
@@ -533,8 +532,8 @@ for Stream<G, (usize, Record)>
                                             true,
                                         ) {
                                             results.entry(tp_tmp).or_insert(Vec::new()).push((
-                                                ts_tmp.clone(),
-                                                Record::Data(true, sat.clone()),
+                                                ts_tmp,
+                                                Record::Data(true, sat),
                                             ));
                                         }
                                     }
@@ -542,7 +541,7 @@ for Stream<G, (usize, Record)>
                                     if worker_index == 0 {
                                         output
                                             .session(&time)
-                                            .give((ts.clone(), MetaData(true, is_true)))
+                                            .give((ts, MetaData(true, is_true)))
                                     }
                                 }
                                 // forward end of stream
@@ -552,18 +551,18 @@ for Stream<G, (usize, Record)>
                                     if worker_index == 0 {
                                         output
                                             .session(&time)
-                                            .give((ts.clone(), MetaData(false, is_true)))
+                                            .give((ts, MetaData(false, is_true)))
                                     }
                                 }
                             }
                             profiler.received_events += 1;
                         });
-                        capas.entry(tp.clone()).or_insert_with(|| time.retain());
+                        capas.entry(tp).or_insert_with(|| time.retain());
                     });
 
                     rhs_input.for_each(|time, data| {
-                        let tp = time.inner.clone();
-                        let tp_prod = &Product::new(time.outer.clone(), tp.clone());
+                        let tp = time.inner;
+                        let tp_prod = &Product::new(time.outer, tp);
                         notificator.notify_at(time.delayed(tp_prod));
 
                         data.drain(..).for_each(|(ts, rec)| {
@@ -575,7 +574,7 @@ for Stream<G, (usize, Record)>
                                         tp,
                                         ts,
                                         &mut time_table,
-                                        tuple.clone(),
+                                        tuple,
                                         rhs_index_location.clone(),
                                         &mut alphas,
                                         &mut betas,
@@ -585,17 +584,17 @@ for Stream<G, (usize, Record)>
                                         true,
                                     ) {
                                         results.entry(tp_tmp).or_insert(Vec::new()).push((
-                                            ts_tmp.clone(),
-                                            Record::Data(true, sat.clone()),
+                                            ts_tmp,
+                                            Record::Data(true, sat),
                                         ));
                                     }
                                 }
                                 // empty ts
                                 Record::MetaData(true, is) => {
-                                    time_table.entry(tp.clone()).or_insert_with(|| ts.clone());
+                                    time_table.entry(tp).or_insert_with(|| ts);
                                     //println!("------------------------------------- meta data at worker {}", worker_index.clone());
                                     if worker_index == 0 {
-                                        output.session(&time).give((ts.clone(), MetaData(true, is)))
+                                        output.session(&time).give((ts, MetaData(true, is)))
                                     }
                                 }
                                 // forward end of stream
@@ -604,13 +603,13 @@ for Stream<G, (usize, Record)>
                                     if worker_index == 0 {
                                         output
                                             .session(&time)
-                                            .give((ts.clone(), MetaData(false, is)))
+                                            .give((ts, MetaData(false, is)))
                                     }
                                 }
                             }
                             profiler.received_events += 1;
                         });
-                        capas.entry(tp.clone()).or_insert_with(|| time.retain());
+                        capas.entry(tp).or_insert_with(|| time.retain());
                     });
 
                     // send result at respective time point
@@ -623,11 +622,11 @@ for Stream<G, (usize, Record)>
                     alpha_notificator.for_each(
                         &[lhs_input.frontier(), rhs_input.frontier()],
                         |time, _| {
-                            let tp = time.inner.clone();
+                            let tp = time.inner;
                             // given both frontiers are advanced to the same time point, remove all satisfaction to the left of the frontier
                             // -> no new beta can arrive and all other betas have the satisfactions already
                             for (_, alpha_ds) in alphas.iter_mut() {
-                                alpha_ds.clean_up(tp.clone())
+                                alpha_ds.clean_up(tp)
                             }
                         },
                     );
@@ -635,7 +634,7 @@ for Stream<G, (usize, Record)>
                     beta_notificator.for_each(
                         &[lhs_input.frontier(), rhs_input.frontier()],
                         |time, _| {
-                            let tp = time.inner.clone();
+                            let tp = time.inner;
 
                             // check which alphas have gaps
                             let mut alpha_keys = Vec::new();
@@ -654,12 +653,12 @@ for Stream<G, (usize, Record)>
                                         beta_ds.satisfactions.clone(),
                                         0,
                                     );
-                                    t.slide_bound(beta_ds.bound.clone() as usize);
-                                    if !t.safe_to_remove(tp.clone()) {
-                                        new_vec.push((tmp_tp.clone(), t))
+                                    t.slide_bound(beta_ds.bound as usize);
+                                    if !t.safe_to_remove(tp) {
+                                        new_vec.push((*tmp_tp, t))
                                     }
                                 }
-                                betas.insert(k.clone(), new_vec);
+                                betas.insert(k, new_vec);
                             }
 
                             if !alpha_keys.is_empty() {
@@ -693,16 +692,15 @@ for Stream<G, (usize, Record)>
         interval: TimeInterval,
     ) -> (Vec<String>, Stream<G, (usize, Record)>) {
         *visitor = visitor.clone() + 1;
-        let (_, lhs_key_indices, rhs_key_indices) =
-            find_common_bound_variables(lhs_attrs.clone(), rhs_attrs.clone());
+        //let (_, lhs_key_indices, rhs_key_indices) = find_common_bound_variables(lhs_attrs.clone(), rhs_attrs.clone());
         // get the common subset and the location of the key variables in the rhs
         let (_, rhs_index_location) = get_common_variables(lhs_attrs.clone(), rhs_attrs.clone());
 
         let worker_index = self.scope().index().clone();
 
         // key exchanges
-        let lhs_pact = key_exchange_temporal!(lhs_key_indices, worker_index.clone() as u64);
-        let rhs_pact = key_exchange_temporal!(rhs_key_indices, worker_index.clone() as u64);
+        let lhs_pact = key_exchange_temporal!(lhs_key_indices, worker_index as u64);
+        let rhs_pact = key_exchange_temporal!(rhs_key_indices, worker_index as u64);
 
         // data structures
         // beta_tuple -> (tp, SatisfactionDs)
@@ -749,8 +747,8 @@ for Stream<G, (usize, Record)>
                     let start_exec = Instant::now();
                     // hold on to edge changes until it is time.
                     lhs_input.for_each(|time, data| {
-                        let tp = time.inner.clone();
-                        let tp_prod = &Product::new(time.outer.clone(), tp.clone());
+                        let tp = time.inner;
+                        let tp_prod = &Product::new(time.outer, tp);
                         notificator.notify_at(time.delayed(tp_prod));
 
                         data.drain(..).for_each(|(ts, rec)| {
@@ -763,7 +761,7 @@ for Stream<G, (usize, Record)>
                                         tp,
                                         ts,
                                         &mut time_table,
-                                        tuple.clone(),
+                                        tuple,
                                         &mut alphas,
                                         &mut betas,
                                         &mut index,
@@ -776,12 +774,12 @@ for Stream<G, (usize, Record)>
                                         results
                                             .entry(tp_tmp)
                                             .or_insert(Vec::new())
-                                            .push((ts_tmp.clone(), Data(true, sat.clone())));
+                                            .push((ts_tmp, Data(true, sat)));
                                     }
                                 }
                                 // empty ts
                                 Record::MetaData(true, is_true) => {
-                                    time_table.entry(tp.clone()).or_insert_with(|| ts.clone());
+                                    time_table.entry(tp).or_insert_with(|| ts);
                                     if is_true {
                                         //println!("Data lhs Since at worker {}", worker_index.clone());
                                         alpha_notificator.notify_at(time.delayed(tp_prod));
@@ -800,14 +798,14 @@ for Stream<G, (usize, Record)>
                                             results
                                                 .entry(tp_tmp)
                                                 .or_insert(Vec::new())
-                                                .push((ts_tmp.clone(), Data(true, sat.clone())));
+                                                .push((ts_tmp, Data(true, sat)));
                                         }
                                     }
 
                                     if worker_index == 0 {
                                         output
                                             .session(&time)
-                                            .give((ts.clone(), MetaData(true, is_true)))
+                                            .give((ts, MetaData(true, is_true)))
                                     }
                                 }
                                 // forward end of stream
@@ -816,22 +814,22 @@ for Stream<G, (usize, Record)>
                                     if worker_index == 0 {
                                         output
                                             .session(&time)
-                                            .give((ts.clone(), MetaData(false, is_true)))
+                                            .give((ts, MetaData(false, is_true)))
                                     }
                                     end_of_stream_lhs = true;
-                                    end_of_stream_tp_lhs = tp.clone();
+                                    end_of_stream_tp_lhs = tp;
                                 }
                             }
                             profiler.received_events += 1;
                         });
 
-                        capas.entry(tp.clone()).or_insert_with(|| time.retain());
-                        sorted_capas.insert(*time_table.entry(tp.clone()).or_default(), tp.clone());
+                        capas.entry(tp).or_insert_with(|| time.retain());
+                        sorted_capas.insert(*time_table.entry(tp).or_default(), tp);
                     });
 
                     rhs_input.for_each(|time, data| {
-                        let tp = time.inner.clone();
-                        let tp_prod = &Product::new(time.outer.clone(), tp.clone());
+                        let tp = time.inner;
+                        let tp_prod = &Product::new(time.outer, tp);
                         notificator.notify_at(time.delayed(tp_prod));
 
                         data.drain(..).for_each(|(ts, rec)| {
@@ -844,7 +842,7 @@ for Stream<G, (usize, Record)>
                                         tp,
                                         ts,
                                         &mut time_table,
-                                        tuple.clone(),
+                                        tuple,
                                         rhs_index_location.clone(),
                                         &mut alphas,
                                         &mut betas,
@@ -855,16 +853,16 @@ for Stream<G, (usize, Record)>
                                     ) {
                                         //println!("rhs result at {}:  TMP_TP {}: {} {}", tp.clone(), tp_tmp.clone(), sat[0].clone(), sat[1].clone());
                                         results.entry(tp_tmp).or_insert(Vec::new()).push((
-                                            ts_tmp.clone(),
-                                            Record::Data(true, sat.clone()),
+                                            ts_tmp,
+                                            Record::Data(true, sat),
                                         ));
                                     }
                                 }
                                 // empty ts
                                 Record::MetaData(true, is) => {
-                                    time_table.entry(tp.clone()).or_insert_with(|| ts.clone());
+                                    time_table.entry(tp).or_insert_with(|| ts);
                                     if worker_index == 0 {
-                                        output.session(&time).give((ts.clone(), MetaData(true, is)))
+                                        output.session(&time).give((ts, MetaData(true, is)))
                                     }
                                 }
                                 // forward end of stream
@@ -872,17 +870,17 @@ for Stream<G, (usize, Record)>
                                     if worker_index == 0 {
                                         output
                                             .session(&time)
-                                            .give((ts.clone(), MetaData(false, is)))
+                                            .give((ts, MetaData(false, is)))
                                     }
                                     end_of_stream_rhs = true;
-                                    end_of_stream_tp_rhs = tp.clone();
+                                    end_of_stream_tp_rhs = tp;
                                 }
                             }
                             profiler.received_events += 1;
                         });
 
-                        capas.entry(tp.clone()).or_insert_with(|| time.retain());
-                        sorted_capas.insert(*time_table.entry(tp.clone()).or_default(), tp.clone());
+                        capas.entry(tp).or_insert_with(|| time.retain());
+                        sorted_capas.insert(*time_table.entry(tp).or_default(), tp);
                     });
 
                     for (tp_tmp, data) in results.iter_mut() {
@@ -896,8 +894,8 @@ for Stream<G, (usize, Record)>
                         |time, _| {
                             // consider b
                             // find the alphas that are safe to remove like notificator
-                            let current_tp = time.inner.clone();
-                            let current_ts = *time_table.entry(current_tp.clone()).or_default();
+                            let current_tp = time.inner;
+                            let current_ts = *time_table.entry(current_tp).or_default();
 
                             let b = match interval.get_end() {
                                 None => 0, // cannot be reached
@@ -914,7 +912,7 @@ for Stream<G, (usize, Record)>
                                     }
                                 }) {
                                     for (_, alpha_ds) in alphas.iter_mut() {
-                                        alpha_ds.clean_up(k.clone());
+                                        alpha_ds.clean_up(k);
                                     }
                                 }
                             }
@@ -924,7 +922,7 @@ for Stream<G, (usize, Record)>
                     beta_notificator.for_each(
                         &[lhs_input.frontier(), rhs_input.frontier()],
                         |time, _| {
-                            let tp = time.inner.clone();
+                            let tp = time.inner;
 
                             // check which alphas have gaps
                             let mut alpha_keys = Vec::new();
@@ -940,12 +938,12 @@ for Stream<G, (usize, Record)>
                                 for (tmp_tp, beta_ds) in betas.entry(k.clone()).or_default() {
                                     let mut t = NaiveSatisfactionDs::init(
                                         false,
-                                        beta_ds.satisfactions.clone(),
+                                        beta_ds.copy_satisfactions(),
                                         0,
                                     );
-                                    t.slide_bound(beta_ds.bound.clone() as usize);
-                                    if !t.safe_to_remove(tp.clone()) {
-                                        new_vec.push((tmp_tp.clone(), t))
+                                    t.slide_bound(beta_ds.bound as usize);
+                                    if !t.safe_to_remove(tp) {
+                                        new_vec.push((*tmp_tp, t))
                                     }
                                 }
                                 betas.insert(k.clone(), new_vec);
@@ -962,8 +960,8 @@ for Stream<G, (usize, Record)>
                     notificator.for_each(
                         &[lhs_input.frontier(), rhs_input.frontier()],
                         |time, _| {
-                            let current_tp = time.inner.clone();
-                            let current_ts = *time_table.entry(current_tp.clone()).or_default();
+                            let current_tp = time.inner;
+                            let current_ts = *time_table.entry(current_tp).or_default();
                             let b = match interval.get_end() {
                                 None => 0,
                                 Some(b) => b,
@@ -976,7 +974,7 @@ for Stream<G, (usize, Record)>
                                 sorted_capas.range((Included(0 as usize), Excluded(cut_off)))
                                 {
                                     if let Some(_) = capas.get(&key_tp) {
-                                        to_remove.push(key_tp.clone());
+                                        to_remove.push(*key_tp);
                                     }
                                 }
 
@@ -1074,10 +1072,9 @@ for Stream<G, (usize, Record)>
             .flat_map(move |data| {
                 let range = match data.1.clone() {
                     Data(_, rec) => {
-                        let k1 = split_keys(rec.clone(), &key_indices).0;
+                        let k1 = split_keys(rec, &key_indices).0;
                         let hash = calculate_hash(&k1);
-                        //println!("Hash clone: {}", hash.clone());
-                        (hash.clone()..hash.clone() + 1)
+                        (hash..hash + 1)
                     }
                     _ => (0..peers),
                 };
@@ -1116,16 +1113,16 @@ fn anti_join_difference(
     let mut rhs_hash_keys = HashSet::new();
     for rh in rhs {
         let mut tmp_vec = Vec::new();
-        for i in rhs_keys.clone() {
-            tmp_vec.push(rh[i].clone())
+        for i in rhs_keys.iter() {
+            tmp_vec.push(rh[*i].clone())
         }
         rhs_hash_keys.insert(tmp_vec);
     }
 
     for lh in lhs {
         let mut lhs_signature = Vec::new();
-        for i in lhs_keys.clone() {
-            lhs_signature.push(lh[i].clone())
+        for i in lhs_keys.iter() {
+            lhs_signature.push(lh[*i].clone())
         }
 
         if !rhs_hash_keys.contains(&lhs_signature) {
@@ -1138,7 +1135,7 @@ fn anti_join_difference(
 
 pub(crate) fn compute_beta_satisfaction(
     beta_record: Vec<Arg>,
-    mut time_table: HashMap<usize, usize>,
+    time_table: &HashMap<usize, usize>,
     time_interval: TimeInterval,
     current_tp: usize,
 ) -> Vec<(usize, usize, Vec<Arg>)> {
@@ -1147,8 +1144,8 @@ pub(crate) fn compute_beta_satisfaction(
         Some(x) => (x == 0),
     };
     return if start_is_zero {
-        let ts = time_table.entry(current_tp).or_default();
-        vec![(current_tp, ts.clone(), beta_record.clone())]
+        let ts = *time_table.get(&current_tp).unwrap_or(&0);
+        vec![(current_tp, ts, beta_record)]
     } else {
         vec![]
     };
@@ -1179,7 +1176,7 @@ pub(crate) fn compute_alpha_satisfactions(
     // check if lower bound of beta is equal or bigger than lower bound interval
     // check if highest ts is equal or bigger than upper bound interval
     let lowest_satisfied_tp = beta_ds.get_bound();
-    let ts = time_table.get(&vals[0]).unwrap_or(&0);
+    let ts = *time_table.get(&vals[0]).unwrap_or(&0);
     return if vals[0] == vals[1] {
         if beta_ds.since_or_until {
             if mem_since(
@@ -1188,7 +1185,7 @@ pub(crate) fn compute_alpha_satisfactions(
                 time_interval,
                 time_table,
             ) {
-                vec![(vals[0], ts.clone(), beta_record.clone())]
+                vec![(vals[0], ts, beta_record.clone())]
             } else {
                 vec![]
             }
@@ -1199,7 +1196,7 @@ pub(crate) fn compute_alpha_satisfactions(
                 time_interval,
                 time_table,
             ) {
-                vec![(vals[0], ts.clone(), beta_record.clone())]
+                vec![(vals[0], ts, beta_record.clone())]
             } else {
                 vec![]
             }
@@ -1208,14 +1205,14 @@ pub(crate) fn compute_alpha_satisfactions(
         let mut new_res = Vec::new();
         // returned interval
         for i in vals[0]..vals[1] + 1 {
-            let ts = time_table.get(&i).unwrap_or(&0);
+            let ts = *time_table.get(&i).unwrap_or(&0);
             if beta_ds.since_or_until {
                 if mem_since(lowest_satisfied_tp as usize, i, time_interval, time_table) {
-                    new_res.push((i, ts.clone(), beta_record.clone()));
+                    new_res.push((i, ts, beta_record.clone()));
                 }
             } else {
                 if mem_until(lowest_satisfied_tp as usize, i, time_interval, time_table) {
-                    new_res.push((i, ts.clone(), beta_record.clone()));
+                    new_res.push((i, ts, beta_record.clone()));
                 }
             }
         }
@@ -1310,7 +1307,7 @@ pub(crate) fn process_beta(
     tp_to_ts.entry(tp).or_insert_with(|| ts);
     //println!("process beta: ");
     // check if beta exists if yes ignore (necessary?)
-    let key_assignments = split_keys_values(tuple.clone(), rhs_index_location.clone());
+    let key_assignments = split_keys_values(tuple.clone(), rhs_index_location);
 
     // get alpha satisfactions for this beta
     let prev_alphas = alphas
@@ -1322,15 +1319,15 @@ pub(crate) fn process_beta(
     *counter = counter.clone() + 1;
 
     let mut satisfied =
-        compute_beta_satisfaction(tuple.clone(), tp_to_ts.clone(), interval, tp.clone());
+        compute_beta_satisfaction(tuple.clone(), &tp_to_ts, interval, tp);
 
     // check output
     let mut sat1 =
-        compute_alpha_satisfactions(tuple.clone(), &mut ds, &tp_to_ts, interval, tp.clone());
+        compute_alpha_satisfactions(tuple.clone(), &mut ds, &tp_to_ts, interval, tp);
     satisfied.append(&mut sat1);
 
     // insert to beta
-    if betas.contains_key(&tuple.clone()) {
+    if betas.contains_key(&tuple) {
         betas.entry(tuple.clone()).or_default().push((tp, ds));
     } else {
         betas.insert(tuple.clone(), vec![(tp, ds)]);
@@ -1338,13 +1335,13 @@ pub(crate) fn process_beta(
 
     // insert subset tuple into index and subscribe
     // either insert new entry with empty values or insert with existing beta satisfactions
-    if !index.contains_key(&key_assignments.clone()) {
-        index.insert(key_assignments.clone(), vec![tuple.clone()]);
+    if !index.contains_key(&key_assignments) {
+        index.insert(key_assignments, vec![tuple]);
     } else {
         index
-            .entry(key_assignments.clone())
+            .entry(key_assignments)
             .or_default()
-            .push(tuple.clone());
+            .push(tuple);
     }
 
     return satisfied;
@@ -1368,7 +1365,7 @@ pub(crate) fn process_alpha(
     tp_to_ts.entry(tp).or_insert_with(|| ts);
 
     // insert alpha tuple in data structure either by create a new entry or updating an existing one
-    if !alphas.contains_key(&tuple.clone()) {
+    if !alphas.contains_key(&tuple) {
         // only NaiveSatisfactionDs for Beta need to be the represented mode (since/until)
         let mut ds = NaiveSatisfactionDs::empty(true);
         ds.insert(tp);
@@ -1379,28 +1376,28 @@ pub(crate) fn process_alpha(
         tmp.since_or_until = true;
         tmp.insert(tp);
     } else {
-        alphas.entry(tuple.clone()).or_default().insert(tp.clone());
+        alphas.entry(tuple.clone()).or_default().insert(tp);
     }
 
     // also update all betas subscribed to the index entry or create an entry
-    if !index.contains_key(&tuple.clone()) {
+    if !index.contains_key(&tuple) {
         index.insert(tuple.clone(), Vec::new());
     }
 
     // iterate through all subscribers
     let mut results = Vec::new();
     let mut to_remove = Vec::new();
-    for ent in index.entry(tuple.clone()).or_default() {
+    for ent in index.entry(tuple).or_default() {
         if let None = betas.get(ent) {
             to_remove.push(ent.clone());
         }
 
         let mut tmp_beta = betas.entry(ent.clone()).or_default();
         for (_, tmp) in tmp_beta {
-            tmp.insert(tp.clone());
+            tmp.insert(tp);
 
             let mut satisfied =
-                compute_alpha_satisfactions(ent.clone(), tmp, &tp_to_ts, interval, tp.clone());
+                compute_alpha_satisfactions(ent.clone(), tmp, &tp_to_ts, interval, tp);
             results.append(&mut satisfied);
         }
     }
@@ -1411,116 +1408,6 @@ pub(crate) fn process_alpha(
 
     return results;
 }
-
-// for once and eventually
-// pub(crate) fn process_beta_2(
-//     tp: usize,
-//     ts: usize,
-//     tp_to_ts: &mut HashMap<usize, usize>,
-//     tuple: Vec<Arg>,
-//     rhs_index_location: Vec<usize>,
-//     alpha: &mut NaiveSatisfactionDs,
-//     betas: &mut HashMap<Vec<Arg>, Vec<(usize, NaiveSatisfactionDs)>>,
-//     index: &mut HashMap<Vec<Arg>, Vec<Vec<Arg>>>,
-//     interval: TimeInterval,
-//     counter: &mut usize,
-//     mode: bool,
-//     alpha_tuple: Vec<Arg>,
-// ) -> Vec<(usize, usize, Vec<Arg>)> {
-//     *counter = counter.clone() + 1;
-//     tp_to_ts.entry(tp).or_insert_with(|| ts);
-//     //println!("process beta: ");
-//     // check if beta exists if yes ignore (necessary?)
-//     //let key_assignments = split_keys_values(tuple.clone(), rhs_index_location.clone());
-
-//     let mut ds = NaiveSatisfactionDs::init(mode, alpha.copy_satisfactions(), 0);
-//     ds.slide_bound(tp);
-
-//     // check output
-//     let mut satisfied =
-//         compute_beta_satisfaction(tuple.clone(), tp_to_ts.clone(), interval, tp.clone());
-//     let mut sat1 =
-//         compute_alpha_satisfactions(tuple.clone(), &mut ds, &mut tp_to_ts, interval, tp.clone());
-//     satisfied.append(&mut sat1);
-
-//     // insert to beta
-//     if betas.contains_key(&tuple.clone()) {
-//         betas.entry(tuple.clone()).or_default().push((tp, ds));
-//     } else {
-//         betas.insert(tuple.clone(), vec![(tp, ds)]);
-//     }
-
-//     // insert subset tuple into index and subscribe
-//     // either insert new entry with empty values or insert with existing beta satisfactions
-//     if !index.contains_key(&alpha_tuple) {
-//         index.insert(alpha_tuple.clone(), vec![tuple.clone()]);
-//     } else {
-//         index
-//             .entry(alpha_tuple.clone())
-//             .or_default()
-//             .push(tuple.clone());
-//     }
-
-//     return satisfied;
-// }
-
-// for once and eventually
-// pub(crate) fn process_alpha_2(
-//     tp: usize,
-//     ts: usize,
-//     tp_to_ts: &mut HashMap<usize, usize>,
-//     alpha: &mut NaiveSatisfactionDs,
-//     betas: &mut HashMap<Vec<Arg>, Vec<(usize, NaiveSatisfactionDs)>>,
-//     index: &mut HashMap<Vec<Arg>, Vec<Vec<Arg>>>,
-//     interval: TimeInterval,
-//     alpha_tuple: Vec<Arg>,
-//     received_true: &mut HashSet<usize>,
-// ) -> Vec<(usize, usize, Vec<Arg>)> {
-//     // Assumption 1: alpha already exist
-//     // Assumption 2: index already contains the entry
-
-//     // insert alpha tuple in data structure either by create a new entry or updating an existing one
-//     // also update all betas subscribed to the index entry or create an entry
-//     tp_to_ts.entry(tp).or_insert_with(|| ts);
-
-//     // new version only maintains a single alpha satisfaction ds, holding all received full tables
-//     // prevent duplicates entries
-//     alpha.insert(tp.clone());
-
-//     // index will have entry already
-//     // also update all betas subscribed to the index entry or create an entry
-//     /*if !index.contains_key(&alpha_tuple) {
-//         index.insert(alpha_tuple.clone(), Vec::new());
-//     }*/
-//     // iterate through all subscribers
-//     let mut results = Vec::new();
-//     let mut to_remove = Vec::new();
-
-//     for ent in index.entry(alpha_tuple.clone()).or_default() {
-//         if let None = betas.get(ent) {
-//             to_remove.push(ent.clone());
-//         }
-//         for (_, tmp) in betas.entry(ent.clone()).or_default() {
-//             tmp.insert(tp.clone());
-//             let mut satisfied = compute_alpha_satisfactions(
-//                 ent.clone(),
-//                 tmp,
-//                 tp_to_ts.clone(),
-//                 interval,
-//                 tp.clone(),
-//             );
-//             results.append(&mut satisfied);
-//         }
-//     }
-
-//     received_true.insert(tp.clone());
-
-//     for ent in to_remove {
-//         index.remove(&ent);
-//     }
-
-//     return results;
-// }
 
 pub(crate) fn compute_ts_diff(current_tp: usize, tp_to_ts: &HashMap<usize, usize>) -> TS {
     if current_tp == 0 {
