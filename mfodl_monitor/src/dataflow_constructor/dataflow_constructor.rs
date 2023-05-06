@@ -4,7 +4,7 @@ use std::time::Instant;
 use timely::Allocate;
 use timely::dataflow::Stream;
 use timely::dataflow::scopes::ScopeParent;
-use timely::dataflow::operators::ToStream;
+use timely::dataflow::operators::{FrontierNotificator, ToStream};
 use timely::dataflow::operators::Operator;
 use timely::progress::timestamp::RootTimestamp;
 use timely::dataflow::operators::{Inspect, LoopVariable};
@@ -118,7 +118,7 @@ impl<'a, A: Allocate> DataflowConstructor<'a, A> {
             already_printed: false,
         };
 
-        let output = self.data_stream.unary(exchange, "Base Stream", move |_cap, _info| {
+        /*let output = self.data_stream.unary(exchange, "Base Stream", move |_cap, _info| {
             move |input, output| {
                 let start = Instant::now();
                 while let Some((time, data)) = input.next() {
@@ -156,7 +156,70 @@ impl<'a, A: Allocate> DataflowConstructor<'a, A> {
                 }
                 profiler.aggregated_time += start.elapsed().as_micros();
             }
+        });*/
+
+        let output = self.data_stream.unary_frontier(exchange, "Base Stream", move |_cap, _info| {
+            let mut notifier = FrontierNotificator::new();
+            let mut stash: HashMap<(usize, usize), HashSet<String>>  = HashMap::new();
+            move |input, output| {
+                let start = Instant::now();
+                while let Some((time, data)) = input.next() {
+                    if data.len() == 0 {
+                        return;
+                    }
+
+                    let tp = time.inner;
+
+                    let name_copy = f_name.clone();
+                    let var_indices_copy = var_indices.clone();
+                    let val_indices_copy = val_indices.clone();
+                    let vals_copy = f_vals.clone();
+
+                    data.iter().for_each(|(ts, d)| {
+                        let f = parse_formula(&d);
+                        match f.clone() {
+                            Fact(_, vec) => {
+                                if vec.is_empty() {
+                                    output.session(&time).give((ts.clone(), MetaData(true, true)));
+                                } else {
+                                    let (name, vars, vals) =
+                                        split_vars_from_vals(&f, &var_indices_copy, &val_indices_copy);
+                                    if name == name_copy && vals == vals_copy {
+                                        output.session(&time).give((*ts, Data(true, vars.clone())));
+                                        /*if stash.contains_key(&(tp, *ts)) {
+                                            if !stash.entry((tp, *ts)).or_default().contains(d) {
+                                                stash.entry((tp, *ts)).or_default().insert(d.clone());
+                                                output.session(&time).give((*ts, Data(true, vars.clone())));
+                                            }
+                                        }else {
+                                            let mut tmp = HashSet::new();
+                                            tmp.insert(d.clone());
+                                            stash.insert((tp, *ts), tmp);
+
+                                            output.session(&time).give((*ts, Data(true, vars.clone())));
+                                        }*/
+                                    }
+                                }
+                            },
+                            Eos => {
+                                println!("{}", profiler);
+                                output.session(&time).give((ts.clone(), MetaData(false, false)));
+                            },
+                            _ => {}
+                        };
+                        profiler.received_events += 1;
+                    })
+                }
+
+                notifier.for_each(&[input.frontier()], |time, _inf| {
+                    // todo not able to deal with tp != ts cases for now
+                    //stash.remove(&(time.inner, time.inner));
+                });
+
+                profiler.aggregated_time += start.elapsed().as_micros();
+            }
         });
+
 
         let plan = generate_evaluation_plan(f);
         self.stream_map.insert(plan, (f_vars.clone(), output.clone()));

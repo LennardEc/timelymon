@@ -51,10 +51,11 @@ pub fn parse_verimon_results(path : String) -> BTreeMap<(usize, usize), Vec<Vec<
             let l = line.unwrap();
             match parse_result(&l) {
                 Done(_a, (tp, ts, mut vec)) => {
+                    //println!("tp {} and ts {} length {}", tp.clone(), ts.clone(), vec.len());
                     result.entry((tp.clone(), ts.clone())).or_default().append(&mut vec);
                 },
                 _ => {
-                    println!("-------------------- error ------------------")
+                    println!("-------------------- error  while parsing VeriMon result file ------------------")
                 }
             }
         }
@@ -97,6 +98,16 @@ fn tuples(input: &str) -> IResult<&str, Vec<Vec<Arg>>> {
     return Done(str, res);
 }
 
+/*named!(tuple<&str, Vec<Arg>>,
+    ws!(do_parse!(
+        tag!("(") >>
+        t0: arg >>
+        tag!(",") >>
+        t1: arg >>
+        tag!(")") >>
+        (vec![t0, t1])
+    ))
+);*/
 
 named!(tuple<&str, Vec<Arg>>,
     ws!(do_parse!(

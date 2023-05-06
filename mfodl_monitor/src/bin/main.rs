@@ -128,14 +128,15 @@ use mfodl_monitor::parser::formula_syntax_tree::Arg;
 
 fn main() {
     println!("Benchmark:");
-    let policy = "((Once [0, 7] A(x,y)) && B(y,z)) && (~Eventually [0, 7] C(z, x))".to_string();
-    let functions = vec![("in_order".to_string(), in_order_input as fn(String, String, String, usize)), ("reverse".to_string(), reverse_order_input as fn(String, String, String, usize))];
-    /*vec![("in_order".to_string(), in_order_input as fn(String, String, String, usize)),
+    let policy = "((Once [0, 7] A(x,y)) && B(y,z)) && (~Eventually [0, 7] B(z, x))".to_string();
+    //let policy = "Eventually [0, 7] C(z, x)".to_string();
+    let functions = vec![("in_order".to_string(), in_order_input as fn(String, String, String, usize))]; /*,
                          ("reverse".to_string(), reverse_order_input as fn(String, String, String, usize)),
                          ("out_order".to_string(), out_order_input as fn(String, String, String, usize)),
                          ("out_order_tuple".to_string(), out_order_tuple_input as fn(String, String, String, usize))];*/
-    let data_specs = vec!["10K".to_string(), "20K".to_string(), "100K".to_string()];
-    let num_workers = vec![1, 2, 4, 6, 8];
+
+    let data_specs = vec!["100K".to_string()];//vec!["10K".to_string(), "20K".to_string(), "100K".to_string()];
+    let num_workers = vec![1];//, 4, 6];
     let num_runs = 10;
 
     let mut res_fun : HashMap<String, Vec<String>> = HashMap::new();
@@ -143,7 +144,8 @@ fn main() {
     for (name, func) in functions {
         for path in data_specs.clone() {
             let path_data =  format!("./data/Benchmark_{}", path);
-            let path_result = format!("./data/VerimonResults_{}", path);
+            //let path_result = format!("./data/VerimonResults_{}B", path);
+            let path_result = format!("./data/VerimonResults_{}B", path);
             for nm_workers in num_workers.clone() {
                 println!("Dataset {} with {} workers and {} runs", path.clone(), nm_workers.clone(), num_runs.clone());
                 let mut time_per_run = Vec::new();
@@ -580,7 +582,7 @@ fn verify_results(actual: BTreeMap<(usize, usize), Vec<Vec<Arg>>>, expected : BT
     for (key, values) in actual {
         if let Some(exp_values) = expected.get(&key) {
             if values.len() != exp_values.len() {
-                println!("Unequal number of records at Keys: ({}, {})", key.0.clone(), key.1.clone());
+                println!("Unequal number of records at Keys: ({}, {})   actual {} != expected {}", key.0.clone(), key.1.clone(), values.len(), exp_values.len());
                 return false
             }
 

@@ -547,7 +547,7 @@ for Stream<G, (usize, Record)>
                                 // forward end of stream
                                 Record::MetaData(false, is_true) => {
                                     //println!("EOS lhs Since at {}", tp.clone());
-                                    //println!("{}", profiler);
+                                    println!("{}", profiler);
                                     if worker_index == 0 {
                                         output
                                             .session(&time)
@@ -725,6 +725,8 @@ for Stream<G, (usize, Record)>
         // counter
         let mut counter = 0;
 
+        let mut unique_res : HashSet<(usize, usize, Vec<Arg>)> = HashSet::new();
+
         let mut end_of_stream_lhs = false;
         let mut end_of_stream_tp_lhs = 0;
         let mut end_of_stream_rhs = false;
@@ -776,6 +778,13 @@ for Stream<G, (usize, Record)>
                                     ) {
                                         // add result into results
                                         //println!("lhs result at {}:  TMP_TP {}: {} {}", tp.clone(), tp_tmp.clone(), sat[0].clone(), sat[1].clone());
+                                        /*if !unique_res.contains(&(tp_tmp, ts_tmp, sat.clone())) {
+                                            unique_res.insert((tp_tmp, ts_tmp, sat.clone()));
+                                            results
+                                                .entry(tp_tmp)
+                                                .or_insert(Vec::new())
+                                                .push((ts_tmp, Data(true, sat)));
+                                        }*/
                                         results
                                             .entry(tp_tmp)
                                             .or_insert(Vec::new())
@@ -800,6 +809,13 @@ for Stream<G, (usize, Record)>
                                             &mut counter,
                                             false,
                                         ) {
+                                            /*if !unique_res.contains(&(tp_tmp, ts_tmp, sat.clone())) {
+                                                unique_res.insert((tp_tmp, ts_tmp, sat.clone()));
+                                                results
+                                                    .entry(tp_tmp)
+                                                    .or_insert(Vec::new())
+                                                    .push((ts_tmp, Data(true, sat)));
+                                            }*/
                                             results
                                                 .entry(tp_tmp)
                                                 .or_insert(Vec::new())
@@ -815,7 +831,7 @@ for Stream<G, (usize, Record)>
                                 }
                                 // forward end of stream
                                 Record::MetaData(false, is_true) => {
-                                    //println!("{}", profiler);
+                                    println!("{}", profiler);
                                     if worker_index == 0 {
                                         output
                                             .session(&time)
@@ -857,10 +873,18 @@ for Stream<G, (usize, Record)>
                                         false,
                                     ) {
                                         //println!("rhs result at {}:  TMP_TP {}: {} {}", tp.clone(), tp_tmp.clone(), sat[0].clone(), sat[1].clone());
-                                        results.entry(tp_tmp).or_insert(Vec::new()).push((
-                                            ts_tmp,
-                                            Record::Data(true, sat),
-                                        ));
+                                        /*if !unique_res.contains(&(tp_tmp, ts_tmp, sat.clone())) {
+                                            unique_res.insert((tp_tmp, ts_tmp, sat.clone()));
+                                            results
+                                                .entry(tp_tmp)
+                                                .or_insert(Vec::new())
+                                                .push((ts_tmp, Data(true, sat)));
+                                        }*/
+
+                                        results
+                                            .entry(tp_tmp)
+                                            .or_insert(Vec::new())
+                                            .push((ts_tmp, Data(true, sat)));
                                     }
                                 }
                                 // empty ts
@@ -1083,7 +1107,7 @@ for Stream<G, (usize, Record)>
                     Data(_, rec) => {
                         let k1 = split_keys(rec, &key_indices).0;
                         let hash = calculate_hash(&k1);
-                        (hash..hash + 1)
+                        (hash.. (hash+1))
                     }
                     _ => (0..peers),
                 };
@@ -1406,12 +1430,12 @@ pub(crate) fn process_alpha(
         }
 
         let mut tmp_beta = betas.entry(ent.clone()).or_default();
-        for (_, tmp) in tmp_beta {
-            tmp.insert(tp);
-
-            let mut satisfied =
-                compute_alpha_satisfactions(ent.clone(), tmp, &tp_to_ts, interval, tp);
-            results.append(&mut satisfied);
+        for (ds_tp, tmp) in tmp_beta {
+            if *ds_tp < tp {
+                tmp.insert(tp);
+                let mut satisfied = compute_alpha_satisfactions(ent.clone(), tmp, &tp_to_ts, interval, tp);
+                results.append(&mut satisfied);
+            }
         }
     }
 
