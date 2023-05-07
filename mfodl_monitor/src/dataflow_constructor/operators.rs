@@ -778,17 +778,17 @@ for Stream<G, (usize, Record)>
                                     ) {
                                         // add result into results
                                         //println!("lhs result at {}:  TMP_TP {}: {} {}", tp.clone(), tp_tmp.clone(), sat[0].clone(), sat[1].clone());
-                                        /*if !unique_res.contains(&(tp_tmp, ts_tmp, sat.clone())) {
+                                        if !unique_res.contains(&(tp_tmp, ts_tmp, sat.clone())) {
                                             unique_res.insert((tp_tmp, ts_tmp, sat.clone()));
                                             results
                                                 .entry(tp_tmp)
                                                 .or_insert(Vec::new())
                                                 .push((ts_tmp, Data(true, sat)));
-                                        }*/
-                                        results
+                                        }
+                                        /*results
                                             .entry(tp_tmp)
                                             .or_insert(Vec::new())
-                                            .push((ts_tmp, Data(true, sat)));
+                                            .push((ts_tmp, Data(true, sat)));*/
                                     }
                                 }
                                 // empty ts
@@ -809,17 +809,17 @@ for Stream<G, (usize, Record)>
                                             &mut counter,
                                             false,
                                         ) {
-                                            /*if !unique_res.contains(&(tp_tmp, ts_tmp, sat.clone())) {
+                                            if !unique_res.contains(&(tp_tmp, ts_tmp, sat.clone())) {
                                                 unique_res.insert((tp_tmp, ts_tmp, sat.clone()));
                                                 results
                                                     .entry(tp_tmp)
                                                     .or_insert(Vec::new())
                                                     .push((ts_tmp, Data(true, sat)));
-                                            }*/
-                                            results
+                                            }
+                                            /*results
                                                 .entry(tp_tmp)
                                                 .or_insert(Vec::new())
-                                                .push((ts_tmp, Data(true, sat)));
+                                                .push((ts_tmp, Data(true, sat)));*/
                                         }
                                     }
 
@@ -873,18 +873,17 @@ for Stream<G, (usize, Record)>
                                         false,
                                     ) {
                                         //println!("rhs result at {}:  TMP_TP {}: {} {}", tp.clone(), tp_tmp.clone(), sat[0].clone(), sat[1].clone());
-                                        /*if !unique_res.contains(&(tp_tmp, ts_tmp, sat.clone())) {
+                                        if !unique_res.contains(&(tp_tmp, ts_tmp, sat.clone())) {
                                             unique_res.insert((tp_tmp, ts_tmp, sat.clone()));
                                             results
                                                 .entry(tp_tmp)
                                                 .or_insert(Vec::new())
                                                 .push((ts_tmp, Data(true, sat)));
-                                        }*/
-
-                                        results
+                                        }
+                                        /*results
                                             .entry(tp_tmp)
                                             .or_insert(Vec::new())
-                                            .push((ts_tmp, Data(true, sat)));
+                                            .push((ts_tmp, Data(true, sat)));*/
                                     }
                                 }
                                 // empty ts

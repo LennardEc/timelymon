@@ -158,7 +158,7 @@ impl<'a, A: Allocate> DataflowConstructor<'a, A> {
             }
         });*/
 
-        let output = self.data_stream.unary_frontier(exchange, "Base Stream", move |_cap, _info| {
+        let output = self.data_stream.unary_frontier(Pipeline, "Base Stream", move |_cap, _info| {
             let mut notifier = FrontierNotificator::new();
             let mut stash: HashMap<(usize, usize), HashSet<String>>  = HashMap::new();
             move |input, output| {
@@ -185,8 +185,8 @@ impl<'a, A: Allocate> DataflowConstructor<'a, A> {
                                     let (name, vars, vals) =
                                         split_vars_from_vals(&f, &var_indices_copy, &val_indices_copy);
                                     if name == name_copy && vals == vals_copy {
-                                        output.session(&time).give((*ts, Data(true, vars.clone())));
-                                        /*if stash.contains_key(&(tp, *ts)) {
+                                        //output.session(&time).give((*ts, Data(true, vars.clone())));
+                                        if stash.contains_key(&(tp, *ts)) {
                                             if !stash.entry((tp, *ts)).or_default().contains(d) {
                                                 stash.entry((tp, *ts)).or_default().insert(d.clone());
                                                 output.session(&time).give((*ts, Data(true, vars.clone())));
@@ -197,7 +197,7 @@ impl<'a, A: Allocate> DataflowConstructor<'a, A> {
                                             stash.insert((tp, *ts), tmp);
 
                                             output.session(&time).give((*ts, Data(true, vars.clone())));
-                                        }*/
+                                        }
                                     }
                                 }
                             },
@@ -213,7 +213,7 @@ impl<'a, A: Allocate> DataflowConstructor<'a, A> {
 
                 notifier.for_each(&[input.frontier()], |time, _inf| {
                     // todo not able to deal with tp != ts cases for now
-                    //stash.remove(&(time.inner, time.inner));
+                    stash.remove(&(time.inner, time.inner));
                 });
 
                 profiler.aggregated_time += start.elapsed().as_micros();
@@ -244,7 +244,7 @@ impl<'a, A: Allocate> DataflowConstructor<'a, A> {
             already_printed: false,
         };
 
-        let output = self.data_stream.unary(exchange, "True Stream", move |_cap, _info| {
+        let output = self.data_stream.unary(Pipeline, "True Stream", move |_cap, _info| {
             move |input, output| {
                 let start = Instant::now();
                 while let Some((time, data)) = input.next() {
