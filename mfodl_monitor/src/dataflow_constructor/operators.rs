@@ -422,6 +422,8 @@ for Stream<G, (usize, Record)>
 
         let mut counter = 0;
 
+        let mut unique_res : HashSet<(usize, usize, Vec<Arg>)> = HashSet::new();
+
 
         let output_stream = self.binary_frontier(
             &rhs_stream,
@@ -457,10 +459,13 @@ for Stream<G, (usize, Record)>
                                         true,
                                     ) {
                                         // add result into results
-                                        results.entry(tp_tmp).or_insert(Vec::new()).push((
-                                            ts_tmp,
-                                            Record::Data(true, sat),
-                                        ));
+                                        if !unique_res.contains(&(tp_tmp, ts_tmp, sat.clone())) {
+                                            unique_res.insert((tp_tmp, ts_tmp, sat.clone()));
+                                            results
+                                                .entry(tp_tmp)
+                                                .or_insert(Vec::new())
+                                                .push((ts_tmp, Data(true, sat)));
+                                        }
                                     }
                                 }
                                 // empty ts
@@ -481,10 +486,13 @@ for Stream<G, (usize, Record)>
                                             &mut counter,
                                             true,
                                         ) {
-                                            results.entry(tp_tmp).or_insert(Vec::new()).push((
-                                                ts_tmp,
-                                                Record::Data(true, sat),
-                                            ));
+                                            if !unique_res.contains(&(tp_tmp, ts_tmp, sat.clone())) {
+                                                unique_res.insert((tp_tmp, ts_tmp, sat.clone()));
+                                                results
+                                                    .entry(tp_tmp)
+                                                    .or_insert(Vec::new())
+                                                    .push((ts_tmp, Data(true, sat)));
+                                            }
                                         }
                                     }
 
@@ -530,10 +538,13 @@ for Stream<G, (usize, Record)>
                                         &mut counter,
                                         true,
                                     ) {
-                                        results.entry(tp_tmp).or_insert(Vec::new()).push((
-                                            ts_tmp,
-                                            Record::Data(true, sat),
-                                        ));
+                                        if !unique_res.contains(&(tp_tmp, ts_tmp, sat.clone())) {
+                                            unique_res.insert((tp_tmp, ts_tmp, sat.clone()));
+                                            results
+                                                .entry(tp_tmp)
+                                                .or_insert(Vec::new())
+                                                .push((ts_tmp, Data(true, sat)));
+                                        }
                                     }
                                 }
                                 // empty ts
@@ -1360,13 +1371,23 @@ pub(crate) fn process_alpha(
         }
 
         let mut tmp_beta = betas.entry(ent.clone()).or_default();
-        for (ds_tp, tmp) in tmp_beta {
-            if *ds_tp < tp {
+        if tmp_beta.len() == 1 {
+            for (_, tmp) in tmp_beta {
                 tmp.insert(tp);
                 let mut satisfied = compute_alpha_satisfactions(ent.clone(), tmp, &tp_to_ts, interval, tp);
                 results.append(&mut satisfied);
+
+            }
+        }else {
+            for (ds_tp, tmp) in tmp_beta {
+                if *ds_tp < tp {
+                    tmp.insert(tp);
+                    let mut satisfied = compute_alpha_satisfactions(ent.clone(), tmp, &tp_to_ts, interval, tp);
+                    results.append(&mut satisfied);
+                }
             }
         }
+
     }
 
     for ent in to_remove {
