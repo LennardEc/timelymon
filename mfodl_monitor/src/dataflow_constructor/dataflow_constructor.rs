@@ -118,47 +118,7 @@ impl<'a, A: Allocate> DataflowConstructor<'a, A> {
             already_printed: false,
         };
 
-        /*let output = self.data_stream.unary(exchange, "Base Stream", move |_cap, _info| {
-            move |input, output| {
-                let start = Instant::now();
-                while let Some((time, data)) = input.next() {
-                    if data.len() == 0 {
-                        return;
-                    }
-
-                    let name_copy = f_name.clone();
-                    let var_indices_copy = var_indices.clone();
-                    let val_indices_copy = val_indices.clone();
-                    let vals_copy = f_vals.clone();
-
-                    data.iter().for_each(|(ts, d)| {
-                        let f = parse_formula(&d);
-                        match f.clone() {
-                            Fact(_, vec) => {
-                                if vec.is_empty() {
-                                    output.session(&time).give((ts.clone(), MetaData(true, true)));
-                                } else {
-                                    let (name, vars, vals) =
-                                        split_vars_from_vals(&f, &var_indices_copy, &val_indices_copy);
-                                    if name == name_copy && vals == vals_copy {
-                                        output.session(&time).give((ts.clone(), Data(true, vars.clone())));
-                                    }
-                                }
-                            },
-                            Eos => {
-                                println!("{}", profiler);
-                                output.session(&time).give((ts.clone(), MetaData(false, false)));
-                            },
-                            _ => {}
-                        };
-                        profiler.received_events += 1;
-                    })
-                }
-                profiler.aggregated_time += start.elapsed().as_micros();
-            }
-        });*/
-
-        let output = self.data_stream.unary_frontier(Pipeline, "Base Stream", move |_cap, _info| {
+        let output = self.data_stream.unary_frontier(exchange, "Base Stream", move |_cap, _info| {
             let mut notifier = FrontierNotificator::new();
             let mut stash: HashMap<(usize, usize), HashSet<String>>  = HashMap::new();
             move |input, output| {
@@ -232,10 +192,6 @@ impl<'a, A: Allocate> DataflowConstructor<'a, A> {
         let (_, (_, f_vars), (_, _)) = split_fact(f);
         let mut stash : HashSet<usize> = HashSet::new();
 
-        let exchange = Exchange::new(move |event : &(usize, String)| {
-            calculate_hash(&event.1)
-        });
-
         let mut profiler = Profiling {
             op_name: "True stream".to_string(),
             worker_id: self.data_stream.scope().index() as u64,
@@ -282,11 +238,7 @@ impl<'a, A: Allocate> DataflowConstructor<'a, A> {
         let (_, (_, f_vars), (_, _)) = split_fact(f);
         let mut stash : HashSet<usize> = HashSet::new();
 
-        let exchange = Exchange::new(move |event : &(usize, String)| {
-            calculate_hash(&event.1)
-        });
-
-        let output = self.data_stream.unary(exchange, "False Stream", move |_cap, _info| {
+        let output = self.data_stream.unary(Pipeline, "False Stream", move |_cap, _info| {
             move |input, output| {
                 while let Some((time, data)) = input.next() {
                     if data.len() == 0 {

@@ -130,8 +130,7 @@ fn main() {
     println!("Benchmark:");
     let policy = "((Once [0, 7] A(x,y)) && B(y,z)) && (~Eventually [0, 7] C(z, x))".to_string();
     //let policy = "Eventually [0, 7] C(z, x)".to_string();
-    let functions = vec![
-                         ("in_order".to_string(), in_order_input as fn(String, String, String, usize)),
+    let functions = vec![("in_order".to_string(), in_order_input as fn(String, String, String, usize)),
                          ("reverse".to_string(), reverse_order_input as fn(String, String, String, usize)),
                          ("out_order".to_string(), out_order_input as fn(String, String, String, usize)),
                          ("out_order_tuple".to_string(), out_order_tuple_input as fn(String, String, String, usize))];
