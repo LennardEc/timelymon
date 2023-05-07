@@ -156,14 +156,6 @@ for Stream<G, (usize, Record)>
         let lhs_pact = key_exchange_non_temporal!(lhs_key_indices);
         let rhs_pact = key_exchange_non_temporal!(rhs_key_indices);
 
-        let mut profiler = Profiling {
-            op_name: "Join".to_string(),
-            worker_id: self.scope().index() as u64,
-            aggregated_time: 0,
-            received_events: 0,
-            already_printed: false,
-        };
-
         let output_stream = self.binary_notify(
             &rhs_stream,
             lhs_pact,
@@ -171,7 +163,6 @@ for Stream<G, (usize, Record)>
             "Join",
             None,
             move |lhs_input, rhs_input, output, notificator| {
-                let start_exec = Instant::now();
                 lhs_input.for_each(|time, data| {
                     let time_point = time.inner.clone();
                     data.drain(..).for_each(|(ts, rec)| {
@@ -187,17 +178,8 @@ for Stream<G, (usize, Record)>
                                     output.session(&time).give((ts, Record::Data(true, t)))
                                 });
                             }
-                            MetaData(false, false) => {
-                                if !profiler.already_printed {
-                                    println!("{}", profiler);
-                                    profiler.already_printed = true;
-                                }
-
-                                output.session(&time).give((ts, rec))
-                            }
                             _ => output.session(&time).give((ts, rec)),
                         }
-                        profiler.received_events += 1;
                     });
                     notificator.notify_at(time.delayed(&time.time()));
                 });
@@ -219,7 +201,6 @@ for Stream<G, (usize, Record)>
                             }
                             _ => output.session(&time).give((ts, rec)),
                         }
-                        profiler.received_events += 1;
                     });
 
                     notificator.notify_at(time.delayed(&time.time()));
@@ -230,8 +211,6 @@ for Stream<G, (usize, Record)>
                     lhs_stash.remove(&timepoint);
                     rhs_stash.remove(&timepoint);
                 }
-
-                profiler.aggregated_time += start_exec.elapsed().as_micros();
             },
         );
 
@@ -318,14 +297,6 @@ for Stream<G, (usize, Record)>
         let mut rhs_stash = HashMap::new();
         let mut tp_to_ts = HashMap::new();
 
-        let mut profiler = Profiling {
-            op_name: "AntiJoin".to_string(),
-            worker_id: self.scope().index() as u64,
-            aggregated_time: 0,
-            received_events: 0,
-            already_printed: false,
-        };
-
         let output_stream = self.binary_notify(
             &rhs_stream,
             lhs_pact,
@@ -333,7 +304,6 @@ for Stream<G, (usize, Record)>
             "Anti Join",
             None,
             move |lhs_input, rhs_input, output, notificator| {
-                let start_exec = Instant::now();
                 lhs_input.for_each(|time, data| {
                     let time_point = time.inner.clone();
                     data.drain(..).for_each(|(ts, rec)| {
@@ -344,17 +314,8 @@ for Stream<G, (usize, Record)>
                                 //save_tuple(ordered_tuple, *time, &mut lhs_stash);
                                 save_tuple(tuple, *time, &mut lhs_stash);
                             }
-                            MetaData(false, false) => {
-                                if !profiler.already_printed {
-                                    println!("{}", profiler);
-                                    profiler.already_printed = true;
-                                }
-
-                                output.session(&time).give((ts, rec))
-                            }
                             _ => output.session(&time).give((ts, rec)),
                         }
-                        profiler.received_events += 1;
                     });
 
                     notificator.notify_at(time.delayed(&time.time()));
@@ -372,7 +333,6 @@ for Stream<G, (usize, Record)>
                             }
                             _ => output.session(&time).give((ts, rec)),
                         }
-                        profiler.received_events += 1;
                     });
                     notificator.notify_at(time.delayed(&time.time()));
                 });
@@ -396,8 +356,6 @@ for Stream<G, (usize, Record)>
                             .give((ts.clone(), Record::Data(true, x.clone())))
                     }
                 }
-
-                profiler.aggregated_time += start_exec.elapsed().as_micros();
             },
         );
 
@@ -464,13 +422,6 @@ for Stream<G, (usize, Record)>
 
         let mut counter = 0;
 
-        let mut profiler = Profiling {
-            op_name: "Since".to_string(),
-            worker_id: self.scope().index() as u64,
-            aggregated_time: 0,
-            received_events: 0,
-            already_printed: false,
-        };
 
         let output_stream = self.binary_frontier(
             &rhs_stream,
@@ -483,7 +434,6 @@ for Stream<G, (usize, Record)>
                 let mut beta_notificator = FrontierNotificator::new();
 
                 move |lhs_input, rhs_input, output| {
-                    let start_exec = Instant::now();
                     lhs_input.for_each(|time, data| {
                         let tp = time.inner;
                         let tp_prod = &Product::new(time.outer, tp);
@@ -546,8 +496,6 @@ for Stream<G, (usize, Record)>
                                 }
                                 // forward end of stream
                                 Record::MetaData(false, is_true) => {
-                                    //println!("EOS lhs Since at {}", tp.clone());
-                                    println!("{}", profiler);
                                     if worker_index == 0 {
                                         output
                                             .session(&time)
@@ -555,7 +503,6 @@ for Stream<G, (usize, Record)>
                                     }
                                 }
                             }
-                            profiler.received_events += 1;
                         });
                         capas.entry(tp).or_insert_with(|| time.retain());
                     });
@@ -607,7 +554,6 @@ for Stream<G, (usize, Record)>
                                     }
                                 }
                             }
-                            profiler.received_events += 1;
                         });
                         capas.entry(tp).or_insert_with(|| time.retain());
                     });
@@ -679,8 +625,6 @@ for Stream<G, (usize, Record)>
                             capas.remove(&time.inner);
                         },
                     );
-
-                    profiler.aggregated_time += start_exec.elapsed().as_micros();
                 }
             },
         );
@@ -732,13 +676,6 @@ for Stream<G, (usize, Record)>
         let mut end_of_stream_rhs = false;
         let mut end_of_stream_tp_rhs = 0;
 
-        let mut profiler = Profiling {
-            op_name: "Until".to_string(),
-            worker_id: self.scope().index() as u64,
-            aggregated_time: 0,
-            received_events: 0,
-            already_printed: false,
-        };
 
         let output_stream = self.binary_frontier(
             &rhs_stream,
@@ -751,7 +688,6 @@ for Stream<G, (usize, Record)>
                 let mut notificator = FrontierNotificator::new();
 
                 move |lhs_input, rhs_input, output| {
-                    let start_exec = Instant::now();
                     // hold on to edge changes until it is time.
                     lhs_input.for_each(|time, data| {
                         let tp = time.inner;
@@ -831,7 +767,6 @@ for Stream<G, (usize, Record)>
                                 }
                                 // forward end of stream
                                 Record::MetaData(false, is_true) => {
-                                    println!("{}", profiler);
                                     if worker_index == 0 {
                                         output
                                             .session(&time)
@@ -841,7 +776,6 @@ for Stream<G, (usize, Record)>
                                     end_of_stream_tp_lhs = tp;
                                 }
                             }
-                            profiler.received_events += 1;
                         });
 
                         capas.entry(tp).or_insert_with(|| time.retain());
@@ -904,7 +838,6 @@ for Stream<G, (usize, Record)>
                                     end_of_stream_tp_rhs = tp;
                                 }
                             }
-                            profiler.received_events += 1;
                         });
 
                         capas.entry(tp).or_insert_with(|| time.retain());
@@ -1025,8 +958,6 @@ for Stream<G, (usize, Record)>
                             }
                         },
                     );
-
-                    profiler.aggregated_time += start_exec.elapsed().as_micros();
                 }
             },
         );

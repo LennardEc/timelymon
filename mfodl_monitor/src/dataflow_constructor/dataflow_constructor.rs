@@ -110,19 +110,10 @@ impl<'a, A: Allocate> DataflowConstructor<'a, A> {
             calculate_hash(&event.1)
         });
 
-        let mut profiler = Profiling {
-            op_name: format!("Base Stream {}", f_name.clone()).to_string(),
-            worker_id: self.data_stream.scope().index() as u64,
-            aggregated_time: 0,
-            received_events: 0,
-            already_printed: false,
-        };
-
         let output = self.data_stream.unary_frontier(exchange, "Base Stream", move |_cap, _info| {
             let mut notifier = FrontierNotificator::new();
             let mut stash: HashMap<(usize, usize), HashSet<String>>  = HashMap::new();
             move |input, output| {
-                let start = Instant::now();
                 while let Some((time, data)) = input.next() {
                     if data.len() == 0 {
                         return;
@@ -162,12 +153,10 @@ impl<'a, A: Allocate> DataflowConstructor<'a, A> {
                                 }
                             },
                             Eos => {
-                                println!("{}", profiler);
                                 output.session(&time).give((ts.clone(), MetaData(false, false)));
                             },
                             _ => {}
                         };
-                        profiler.received_events += 1;
                     })
                 }
 
@@ -175,8 +164,6 @@ impl<'a, A: Allocate> DataflowConstructor<'a, A> {
                     // todo not able to deal with tp != ts cases for now
                     stash.remove(&(time.inner, time.inner));
                 });
-
-                profiler.aggregated_time += start.elapsed().as_micros();
             }
         });
 
@@ -192,17 +179,8 @@ impl<'a, A: Allocate> DataflowConstructor<'a, A> {
         let (_, (_, f_vars), (_, _)) = split_fact(f);
         let mut stash : HashSet<usize> = HashSet::new();
 
-        let mut profiler = Profiling {
-            op_name: "True stream".to_string(),
-            worker_id: self.data_stream.scope().index() as u64,
-            aggregated_time: 0,
-            received_events: 0,
-            already_printed: false,
-        };
-
         let output = self.data_stream.unary(Pipeline, "True Stream", move |_cap, _info| {
             move |input, output| {
-                let start = Instant::now();
                 while let Some((time, data)) = input.next() {
                     if data.len() == 0 {
                         return;
@@ -210,7 +188,6 @@ impl<'a, A: Allocate> DataflowConstructor<'a, A> {
                     let (ts, str) = data[0].clone();
                     match parse_formula(&str) {
                         Eos => {
-                            println!("{}", profiler);
                             output.session(&time).give((ts.clone(), MetaData(false, false)))
                         },
                         _ => {
@@ -221,9 +198,7 @@ impl<'a, A: Allocate> DataflowConstructor<'a, A> {
                             }
                         }
                     };
-                    profiler.received_events += 1;
                 }
-                profiler.aggregated_time += start.elapsed().as_micros();
             }
         });
 
