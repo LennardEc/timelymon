@@ -245,6 +245,16 @@ pub fn build_once(rhs: Formula, interval: TimeInterval) -> Formula {
     Since(Box::new(True), Box::new(rhs), interval)
 }
 
+pub fn build_historically(rhs: Formula, interval: TimeInterval) -> Formula {
+    build_not(build_once(build_not(rhs), interval))
+}
+
+
 pub fn build_eventually(rhs: Formula, interval: TimeInterval) -> Formula {
     Until(Box::new(True), Box::new(rhs), interval)
+}
+
+pub fn build_always(rhs: Formula, interval: TimeInterval) -> Formula {
+    //build_not(Until(Box::new(True), Box::new(build_not(rhs)), interval))
+    build_not(build_eventually(build_not(rhs), interval))
 }

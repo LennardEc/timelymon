@@ -15,6 +15,8 @@ use timeunits::*;
 ///                   formula_l2
 /// formula_l2    --> once            |
 ///                   always          |
+///                   historically    |
+///                   always
 ///                   '(' formula ')' |
 ///                   'E' var '.' formula_l1 |
 ///                   'A' var '.' formula_l1 |
@@ -189,13 +191,46 @@ named!(formula_l1<&str, Formula>,
     ))
 );
 
-// formula_l2 = temporal | once | always | prev | bracketted_formula |
+// formula_l2 = temporal | once | historically | always | prev | bracketted_formula |
 //              exists | forall | fact
 named!(formula_l2<&str, Formula>,
     ws!(alt_complete!(
-        true_f | false_f | bracketted_formula | exists | forall | fact | empty_fact | eos | equals | not_equals | once | eventually
+        true_f | false_f | bracketted_formula | exists | forall | fact | empty_fact | eos | equals | not_equals | once | eventually | always | historically
     ))
 );
+
+
+named!(always<&str, Formula>,
+    ws!(do_parse!(
+        tag!("Always") >>
+        time_frame: interval >>
+        rhs: formula_l1 >>
+            (
+                match time_frame {
+                    Some((start, end)) => (build_always(rhs, TimeInterval::new(TS::new(start), TS::new(end)))),
+                    None => (build_always(rhs, TimeInterval::new(TS::new(0), TS::INFINITY))),
+                }
+            )
+        )
+    )
+);
+
+
+named!(historically<&str, Formula>,
+    ws!(do_parse!(
+        tag!("Historically") >>
+        time_frame: interval >>
+        rhs: formula_l1 >>
+            (
+                match time_frame {
+                    Some((start, end)) => (build_historically(rhs, TimeInterval::new(TS::new(start), TS::new(end)))),
+                    None => (build_historically(rhs, TimeInterval::new(TS::new(0), TS::INFINITY))),
+                }
+            )
+        )
+    )
+);
+
 
 named!(once<&str, Formula>,
     ws!(do_parse!(
@@ -439,6 +474,41 @@ mod tests {
         print!("{}",expected_output);
         assert_eq!(expected_output, output);
     }
+
+    #[test]
+    fn once_basic() {
+        let input =  &format!("Once [0,1] {s}", s = TEST_FACT);
+        let output = parse_formula(input);
+        let expected_output = build_once( TEST_FORMULA!(), TimeInterval::new(TS::new(0), TS::new(1)));
+        assert_eq!(expected_output, output);
+    }
+
+    #[test]
+    fn eventually_basic() {
+        let input =  &format!("Eventually [0,1] {s}", s = TEST_FACT);
+        let output = parse_formula(input);
+        let expected_output = build_eventually( TEST_FORMULA!(), TimeInterval::new(TS::new(0), TS::new(1)));
+        assert_eq!(expected_output, output);
+    }
+
+    #[test]
+    fn historically_basic() {
+        let input =  &format!("Historically [0,1] {s}", s = TEST_FACT);
+        let output = parse_formula(input);
+        //let expected_output = build_historically( TEST_FORMULA!(), TimeInterval::new(TS::new(0), TS::new(1)));
+        let expected_output = build_not(build_once(build_not(TEST_FORMULA!()), TimeInterval::new(TS::new(0), TS::new(1))));
+        assert_eq!(expected_output, output);
+    }
+
+    #[test]
+    fn always_basic() {
+        let input =  &format!("Always [0,1] {s}", s = TEST_FACT);
+        let output = parse_formula(input);
+        //let expected_output = build_historically( TEST_FORMULA!(), TimeInterval::new(TS::new(0), TS::new(1)));
+        let expected_output = build_not(build_eventually(build_not(TEST_FORMULA!()), TimeInterval::new(TS::new(0), TS::new(1))));
+        assert_eq!(expected_output, output);
+    }
+
 
     #[test]
     fn arg_string() {
