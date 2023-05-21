@@ -15,14 +15,10 @@ use timeunits::*;
 ///                   formula_l2
 /// formula_l2    --> once            |
 ///                   always          |
-///                   prev            |
 ///                   '(' formula ')' |
 ///                   'E' var '.' formula_l1 |
 ///                   'A' var '.' formula_l1 |
 ///                   p(arg+) | p() | eos
-/// prev          --> '<prev> formula_l2'
-/// once          --> '<1> formula_l2'
-/// always        --> '<8> formula_l2'
 
 // This is the public method to parse a formula.
 pub fn parse_formula(s: &str) -> Formula {

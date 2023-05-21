@@ -120,7 +120,6 @@ fn generate_boolean_evaluation_plan(f: Formula) -> Expr {
 
             build_antijoin(lhs_expr, rhs_expr)
         },
-        //TODO think about time
         Formula::Since(lhs, rhs, interval) => {
             let lhs_expr = build_assignment(CURR, *lhs);
             let rhs_expr = build_assignment(CURR, *rhs);

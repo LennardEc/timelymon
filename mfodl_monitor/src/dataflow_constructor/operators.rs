@@ -466,6 +466,10 @@ for Stream<G, (usize, Record)>
                                                 .or_insert(Vec::new())
                                                 .push((ts_tmp, Data(true, sat)));
                                         }
+                                        /*results
+                                            .entry(tp_tmp)
+                                            .or_insert(Vec::new())
+                                            .push((ts_tmp, Data(true, sat)));*/
                                     }
                                 }
                                 // empty ts
@@ -493,6 +497,10 @@ for Stream<G, (usize, Record)>
                                                     .or_insert(Vec::new())
                                                     .push((ts_tmp, Data(true, sat)));
                                             }
+                                            /*results
+                                                .entry(tp_tmp)
+                                                .or_insert(Vec::new())
+                                                .push((ts_tmp, Data(true, sat)));*/
                                         }
                                     }
 
@@ -1371,7 +1379,15 @@ pub(crate) fn process_alpha(
         }
 
         let mut tmp_beta = betas.entry(ent.clone()).or_default();
-        if tmp_beta.len() == 1 {
+        for (ds_tp, tmp) in tmp_beta { // single loop
+            //if *ds_tp < tp { // single if
+            if is_relevant(tp, tmp.bound as usize, tmp.since_or_until){
+                tmp.insert(tp);
+                let mut satisfied = compute_alpha_satisfactions(ent.clone(), tmp, &tp_to_ts, interval, tp);
+                results.append(&mut satisfied);
+            }
+        }
+        /*if tmp_beta.len() == 1 {
             for (_, tmp) in tmp_beta {
                 tmp.insert(tp);
                 let mut satisfied = compute_alpha_satisfactions(ent.clone(), tmp, &tp_to_ts, interval, tp);
@@ -1379,15 +1395,15 @@ pub(crate) fn process_alpha(
 
             }
         }else {
-            for (ds_tp, tmp) in tmp_beta {
-                if *ds_tp < tp {
+            for (_, tmp) in tmp_beta {
+                if is_relevant(tp, tmp.bound as usize, tmp.since_or_until){
+                //if *ds_tp < tp {
                     tmp.insert(tp);
                     let mut satisfied = compute_alpha_satisfactions(ent.clone(), tmp, &tp_to_ts, interval, tp);
                     results.append(&mut satisfied);
                 }
             }
-        }
-
+        }*/
     }
 
     for ent in to_remove {
@@ -1395,6 +1411,14 @@ pub(crate) fn process_alpha(
     }
 
     return results;
+}
+
+fn is_relevant(current_tp: usize, bound: usize, mode: bool) -> bool {
+    return if mode { // since case
+        current_tp > bound
+    } else {
+        current_tp < bound
+    }
 }
 
 pub(crate) fn compute_ts_diff(current_tp: usize, tp_to_ts: &HashMap<usize, usize>) -> TS {

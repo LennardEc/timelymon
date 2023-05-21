@@ -1,6 +1,6 @@
 use std::collections::BTreeMap;
 use nom::IResult::*;
-use nom::{digit, alphanumeric, IResult};
+use nom::{digit, alphanumeric, IResult, print};
 use std::io::{BufRead, BufReader};
 use std::io::BufWriter;
 use std::io::Write;
@@ -23,7 +23,7 @@ pub fn parse_csv_file_to_vec(path : String, name : String) -> BTreeMap<(usize, u
             }
         }
     }
-    let string = format!("C:/Users/Admin/CLionProjects/MasterThesisGitLab/mfodl_monitor/data/verimon_data_{}", name.to_string());
+    /*let string = format!("C:/Users/Admin/CLionProjects/MasterThesisGitLab/mfodl_monitor/data/verimon_data_{}", name.to_string());
     let write_f = File::create(string);
     if let Ok(mut w_f) = write_f {
         result.iter().for_each(|((_tp, ts), tuples)| {
@@ -38,7 +38,7 @@ pub fn parse_csv_file_to_vec(path : String, name : String) -> BTreeMap<(usize, u
             }
         });
     }
-
+    */
     result
 }
 

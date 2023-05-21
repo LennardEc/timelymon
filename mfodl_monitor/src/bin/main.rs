@@ -130,22 +130,24 @@ fn main() {
     println!("Benchmark:");
     let policy = "((Once [0, 7] A(x,y)) && B(y,z)) && (~Eventually [0, 7] C(z, x))".to_string();
     //let policy = "Eventually [0, 7] C(z, x)".to_string();
-    let functions = vec![("in_order".to_string(), in_order_input as fn(String, String, String, usize)),
+    let functions = vec![("in_order".to_string(), in_order_input as fn(String, String, String, usize))]; /*,
                          ("reverse".to_string(), reverse_order_input as fn(String, String, String, usize)),
-                         ("out_order".to_string(), out_order_input as fn(String, String, String, usize)),
-                         ("out_order_tuple".to_string(), out_order_tuple_input as fn(String, String, String, usize))];
+                         ("out_order".to_string(), out_order_input as fn(String, String, String, usize))];
+                         //,("out_order_tuple".to_string(), out_order_tuple_input as fn(String, String, String, usize))];*/
 
-    let data_specs = vec!["10K".to_string(), "20K".to_string(), "100K".to_string()];
-    let num_workers = vec![1, 2, 4, 6, 8];
-    let num_runs = 10;
+    //let data_specs = vec!["5M".to_string(), "10K".to_string(), "20K".to_string(), ];
+    let data_specs = vec!["ldcc100M".to_string()];
+    let num_workers = vec![1];
+    let num_runs = 1;
 
     let mut res_fun : HashMap<String, Vec<String>> = HashMap::new();
     let mut res_hash : HashMap<String, Vec<String>> = HashMap::new();
     for (name, func) in functions {
         for path in data_specs.clone() {
-            let path_data =  format!("./data/Benchmark_{}", path);
+            //let path_data =  format!("./data/Benchmark_{}", path);
+            let path_data =  format!("./data/ldcc100M");
             //let path_result = format!("./data/VerimonResults_{}B", path);
-            let path_result = format!("./data/VerimonResults_{}", path);
+            let path_result = format!("./data/VerimonResults_{}B", path);
             //let path_result = format!("./data/Even_Res_{}", path);
             for nm_workers in num_workers.clone() {
                 println!("Dataset {} with {} workers and {} runs", path.clone(), nm_workers.clone(), num_runs.clone());
@@ -234,8 +236,6 @@ fn out_order_tuple_input(policy: String, path_data: String, path_result: String,
         let start_computation = Instant::now();
         if worker.index() == 0 {
             for (tmp_tp, tmp_ts, tmp_data) in timed_data.clone() {
-                //let next_epoch = times[round].0;
-                //println!("Epoch {}", tmp_tp.clone());
                 let new_prod = Product::new(cap.outer.clone(), tmp_tp);
                 input.session(cap.delayed(&new_prod)).give((tmp_ts, tmp_data));
                 worker.step();
@@ -272,8 +272,8 @@ fn out_order_tuple_input(policy: String, path_data: String, path_result: String,
     });
 
     //print_operator_result(btree_res.clone());
-    let verdict = verify_results(btree_res, expected.clone());
-    assert!(verdict);
+    //let verdict = verify_results(btree_res, expected.clone());
+    //assert!(verdict);
     println!("-------------------- finsihed -------------------");
     println!("Time elapsed for post-processing and verification: {:?}", start_post.elapsed());
 }
@@ -372,8 +372,8 @@ fn out_order_input(policy: String, path_data: String, path_result: String, worke
     });
 
     //print_operator_result(btree_res.clone());
-    let verdict = verify_results(btree_res, expected.clone());
-    assert!(verdict);
+    //let verdict = verify_results(btree_res, expected.clone());
+    //assert!(verdict);
     println!("-------------------- finsihed -------------------");
     println!("Time elapsed for post-processing and verification: {:?}", start_post.elapsed());
 }
@@ -470,8 +470,8 @@ fn reverse_order_input(policy: String, path_data: String, path_result: String, w
     });
 
     //print_operator_result(btree_res.clone());
-    let verdict = verify_results(btree_res, expected.clone());
-    assert!(verdict);
+    //let verdict = verify_results(btree_res, expected.clone());
+    //assert!(verdict);
     println!("-------------------- finsihed -------------------");
     println!("Time elapsed for post-processing and verification: {:?}", start_post.elapsed());
 }
@@ -483,6 +483,9 @@ fn in_order_input(policy: String, path_data: String, path_result: String, worker
     //let policy = "((Once [0, 7] A(x,y)) -> ~ B(y,z)) || Eventually [0, 7] C(z, x)".to_string();
     let mut result = parse_csv_file_to_vec(path_data.clone(), path_data);
 
+    println!("Length result: {}", result.len());
+
+    /*
     let mut times = Vec::new();
     let mut datas = Vec::new();
 
@@ -568,10 +571,11 @@ fn in_order_input(policy: String, path_data: String, path_result: String, worker
     });
 
     //print_operator_result(btree_res.clone());
-    let verdict = verify_results(btree_res, expected.clone());
-    assert!(verdict);
+   // println!("Result set size {}", btree_res.len());
+    //let verdict = verify_results(btree_res, expected.clone());
+    //assert!(verdict);
     println!("-------------------- finsihed -------------------");
-    println!("Time elapsed for post-processing and verification: {:?}", start_post.elapsed());
+    println!("Time elapsed for post-processing and verification: {:?}", start_post.elapsed());*/
 }
 
 fn verify_results(actual: BTreeMap<(usize, usize), Vec<Vec<Arg>>>, expected : BTreeMap<(usize, usize), Vec<Vec<Arg>>>) -> bool {

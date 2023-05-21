@@ -36,7 +36,8 @@ use dataflow_constructor::operators::{Operators};
 #[derive(Abomonation, Clone, Debug, PartialEq, Eq, PartialOrd, Ord)]
 pub enum FlowValues {
     Data(bool, Vec<Arg>),
-    // meta data is bool, bool; first indicates if it is a timestamp (true) or end of stream (false)
+    // meta data is bool, bool; first indicates if it is a timestamp (true) or end of stream (false),
+    // second bool is either true for True stream or false for False false stream
     MetaData(bool, bool),
 }
 
@@ -296,15 +297,12 @@ impl<'a, A: Allocate> DataflowConstructor<'a, A> {
                 let (attrs2, rhs) = self.create_stream_from_evaluation_plan(visitor, *e2);
                 lhs.distribute(&mut 0, true, &attrs1, &attrs2).1.
                     since(visitor,&rhs.distribute(&mut 0, false, &attrs1, &attrs2).1, &attrs1, &attrs2, interval)
-
-                //lhs.since(visitor, &rhs, &attrs1, &attrs2, interval)
             },
             Expr::Until(e1, e2, interval) => {
                 let (attrs1, lhs) = self.create_stream_from_evaluation_plan(visitor, *e1);
                 let (attrs2, rhs) = self.create_stream_from_evaluation_plan(visitor, *e2);
                 lhs.distribute(&mut 0, true, &attrs1, &attrs2).1.
                     until(visitor,&rhs.distribute(&mut 0, false, &attrs1, &attrs2).1, &attrs1, &attrs2, interval)
-                // lhs.until(visitor, &rhs, &attrs1, &attrs2, interval)
             },
             UnionJoin(e1, e2) => {
                 let (attrs1, lhs) = self.create_stream_from_evaluation_plan(visitor, *e1);

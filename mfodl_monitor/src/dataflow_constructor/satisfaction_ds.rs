@@ -220,8 +220,6 @@ impl SatisfactionDs for NaiveSatisfactionDs {
         } else {
             self.satisfactions.insert(index, Literal(time_point as u64));
         }
-
-
     }
 
     fn output(&mut self) -> Vec<usize> {
@@ -247,7 +245,7 @@ impl SatisfactionDs for NaiveSatisfactionDs {
 
     fn safe_to_remove(self: &mut Self, gap_tp: usize) -> bool {
         // function called only on betas to check if a certain SatisfactionDs can be removed
-        // the passed value is a gap or cut off, given that all values until the cut off are outputed the SatisfactionDs served it's purpose and can be discarded
+        // the passed value is a gap or cut off, given that all values until the cut off are outputted the SatisfactionDs served it's purpose and can be discarded
         if self.since_or_until {
             // gap is to right of the bound
             let is_relevant = gap_tp > self.bound as usize;
@@ -405,13 +403,6 @@ fn output_until(ds : &mut NaiveSatisfactionDs) -> Vec<usize> {
 fn output_since(ds : &mut NaiveSatisfactionDs) -> Vec<usize> {
     let head = &ds.satisfactions[0];
 
-    // check if the first element is connected to the lower bound in other words consecutive
-    /*let first_elem_connect = match head {
-        // new case a-1 can be negative!
-        Literal(a) => if *a == ds.bound {true} else {a-1 == ds.bound },
-        Interval(a, _) => if *a == ds.bound {true} else {a-1 == ds.bound },
-    };*/
-
     let first_elem_connect = match head {
         // new case a-1 can be negative!
         Literal(a) => if *a == ds.bound {true} else { if *a >= 1 {a-1 == ds.bound} else {false}},
@@ -469,7 +460,7 @@ fn slide_lower_bound(ds : &mut NaiveSatisfactionDs, new_bound: usize) {
             let new_first = match ds.satisfactions[new_ind] {
                 Literal(a) => Literal(a),
                 // if new bound is in the middle -> adjust interval or
-                // if new bound is the last element of the interval change to
+                // if new bound is the last element of the interval change to Literal
                 Interval(a, b) => if (a < new_bound as u64) && ((new_bound as u64) < b) {Interval((new_bound + 1) as u64, b)}
                 else if (new_bound as u64) + 1 == b {Literal(b)} else {Interval(a, b)}
             };
