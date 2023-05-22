@@ -1,4 +1,4 @@
-use std::collections::BTreeMap;
+use std::collections::{BTreeMap, HashSet};
 use nom::IResult::*;
 use nom::{digit, alphanumeric, IResult, print};
 use std::io::{BufRead, BufReader};
@@ -40,6 +40,63 @@ pub fn parse_csv_file_to_vec(path : String, name : String) -> BTreeMap<(usize, u
     }
     */
     result
+}
+
+pub fn parse_delay_csv_file_to_vec(path : String) -> (usize, Vec<(usize, Vec<(usize, String)>)>) {
+    let mut result : Vec<(usize, usize, String)> = Vec::new();
+    let mut tps : HashSet<usize> = HashSet::new();
+    if let Ok(f) = File::open(path.clone()) {
+        let file = BufReader::new(&f);
+        for line in file.lines() {
+            let l = line.unwrap();
+            match parse_delay_command(&l) {
+                Done(_a, (f, tp, ts)) => {
+                    result.push((tp.clone(), ts.clone(), f.to_string()));
+                    //println!("TP: {}    TS: {}    Pred: {}", tp, ts, f.to_string());
+                    tps.insert(tp);
+                },
+                _ => {
+                    //watermarks.push(c);
+                }
+            }
+        }
+    }
+
+    // group as much as possible to use give iterator
+    // aggregate all connected elements
+    let mut agg_res: Vec<(usize,  Vec<(usize, String)>)> = Vec::new();
+    let mut tmp_res = Vec::new();
+
+    for i in 0..(result.len()-2) {
+        let (tp, ts, res) = result[i].clone();
+        let mut curr = result[i].0;
+        let mut next = result[i+1].0;
+
+        if curr != next {
+            // end of segment
+            tmp_res.push((ts, res));
+            agg_res.push((tp, tmp_res.clone()));
+            tmp_res.clear();
+        }else {
+            // inside segment
+            tmp_res.push((ts, res));
+        }
+    }
+
+    let ind = result.len()-1;
+    tmp_res.push((result[ind].1, result[ind].2.clone()));
+    agg_res.push((result[ind].0, tmp_res.clone()));
+
+    let mut vals = 0;
+    for (_, vec) in agg_res.clone() {
+        vals += vec.len();
+    }
+
+    println!("Number of timepoint: {}", tps.len());
+    println!("Agg. results length: {}", agg_res.len());
+    println!("Number of elements : {}", vals);
+
+    (tps.len(), agg_res)
 }
 
 
@@ -122,6 +179,25 @@ named!(tuple<&str, Vec<Arg>>,
     ))
 );
 
+named!(parse_delay_command<&str, (Formula, usize, usize)>,
+    ws!(do_parse!(
+        digit >> tag!("'") >>
+        command: take_until!(",") >>
+        char!(',') >>
+        tag!("tp") >>
+        char!('=') >>
+        tp: digit >>
+        char!(',') >>
+        tag!("ts") >>
+        char!('=') >>
+        ts: digit >>
+        char!(',') >>
+        alphanumeric >>
+        char!('=') >>
+        args: separated_list_complete!(attr_name, arg) >>
+        (build_fact_args(command, args), tp.parse::<usize>().unwrap(), ts.parse::<usize>().unwrap())
+    ))
+);
 
 
 named!(parse_command<&str, (Formula, usize, usize)>,

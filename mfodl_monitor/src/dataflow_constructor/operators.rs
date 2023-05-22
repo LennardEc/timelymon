@@ -1379,7 +1379,7 @@ pub(crate) fn process_alpha(
         }
 
         let mut tmp_beta = betas.entry(ent.clone()).or_default();
-        for (ds_tp, tmp) in tmp_beta { // single loop
+        for (_, tmp) in tmp_beta { // single loop
             //if *ds_tp < tp { // single if
             if is_relevant(tp, tmp.bound as usize, tmp.since_or_until){
                 tmp.insert(tp);
@@ -1415,9 +1415,9 @@ pub(crate) fn process_alpha(
 
 fn is_relevant(current_tp: usize, bound: usize, mode: bool) -> bool {
     return if mode { // since case
-        current_tp > bound
+        current_tp >= bound
     } else {
-        current_tp < bound
+        current_tp <= bound
     }
 }
 
