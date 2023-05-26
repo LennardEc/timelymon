@@ -128,9 +128,16 @@ use mfodl_monitor::parser::formula_syntax_tree::Arg;
 }*/
 
 fn main() {
-    println!("Benchmark:");
+    /*println!("Case Study:");
+    let policy = "Eventually [0,10] insert(user1, db2, p, data)".to_string();
+    let path_data =  format!("./data/ldcc10M.csv");
+    let full_time = Instant::now();
+    in_order_input(policy.clone(), path_data.clone(), "".to_string(), 8);
+    println!("Elapsed full time: {}", full_time.elapsed().as_micros());*/
+    /*println!("Benchmark:");
     let policy = "((Once [0, 7] A(x,y)) && B(y,z)) && (~Eventually [0, 7] C(z, x))".to_string();
     //let policy = "Eventually [0, 7] C(z, x)".to_string();
+
     let functions = vec![("delay_input".to_string(), delay_input as fn(String, String, String, usize))];/*
                         ("in_order".to_string(), in_order_input as fn(String, String, String, usize)),
                          ("reverse".to_string(), reverse_order_input as fn(String, String, String, usize)),
@@ -139,16 +146,16 @@ fn main() {
 
     //let data_specs = vec!["5M".to_string(), "10K".to_string(), "20K".to_string(), ];
     //let data_specs = vec!["50K50TS".to_string(), "50K1000TS".to_string(), "100K100TS".to_string(),
-     //                     "100K1000TS".to_string(), "250K250TS".to_string(), "250K1000TS".to_string()];
+    //                     "100K1000TS".to_string(), "250K250TS".to_string(), "250K1000TS".to_string()];
 
     //let data_specs = vec!["50K50TS".to_string(), "100K100TS".to_string(), "50K1000TS".to_string()]; //, "250K250TS".to_string()];
     //let data_specs = vec!["50K1000TS".to_string(), "100K1000TS".to_string(), "250K1000TS".to_string()];
     let data_specs = vec!["50K2md5".to_string(), "50K2md15".to_string(), "50K2md25".to_string(), "50K5md5".to_string(), "50K5md15".to_string(), "50K5md25".to_string(),
-                                     "100K2md5".to_string(), "100K2md15".to_string(), "100K2md25".to_string(), "100K5md5".to_string(), "100K5md15".to_string(), "100K5md25".to_string(),
-                                     "250K2md5".to_string(), "250K2md15".to_string(), "250K2md25".to_string(), "250K5md5".to_string(), "250K5md15".to_string(), "250K5md25".to_string()
+                          "100K2md5".to_string(), "100K2md15".to_string(), "100K2md25".to_string(), "100K5md5".to_string(), "100K5md15".to_string(), "100K5md25".to_string(),
+                          "250K2md5".to_string(), "250K2md15".to_string(), "250K2md25".to_string(), "250K5md5".to_string(), "250K5md15".to_string(), "250K5md25".to_string()
     ];
-    let num_workers = vec![6, 8];
-    let num_runs = 5;
+    let num_workers = vec![1, 2, 4, 6, 8];
+    let num_runs = 10;
 
     let mut res_fun : HashMap<String, Vec<String>> = HashMap::new();
     let mut res_hash : HashMap<String, Vec<String>> = HashMap::new();
@@ -178,11 +185,12 @@ fn main() {
                 res_hash.entry(key.clone()).or_default().push(value);
 
                 let key = format!("Dataset {}, Function {}, Runs {}", path.clone(), name.clone(), num_runs.clone());
-                let value = format!("    micros: {}   worker {}", tmp_time.clone(), nm_workers.clone());
+                //let value = format!("    micros: {}   worker {}", tmp_time.clone(), nm_workers.clone());
+                let value = format!("{}", tmp_time.clone());
                 res_fun.entry(key.clone()).or_default().push(value);
             }
         }
-    }
+    }*/
 
     /*for (key, val) in res_hash.clone() {
         println!("{}", key);
@@ -199,19 +207,19 @@ fn main() {
     }*/
 
     println!("Benchmark2:");
-    let policy = "((Once [0, 7] A(x,y)) && B(y,z)) && (~Eventually [0, 7] c(z, x))".to_string();
+    let policy = "((Once [0, 7] A(x,y)) && B(x,z)) && (~Eventually [0, 7] C(z, x))".to_string();
     //let policy = "Eventually [0, 7] C(z, x)".to_string();
-    let functions = vec![("in_order".to_string(), in_order_input as fn(String, String, String, usize))]; /*,
-                                ("reverse".to_string(), reverse_order_input as fn(String, String, String, usize)),
-                                ("out_order".to_string(), out_order_input as fn(String, String, String, usize))];
-    //,("out_order_tuple".to_string(), out_order_tuple_input as fn(String, String, String, usize))];*/
+    let functions = vec![("in_order".to_string(), in_order_input as fn(String, String, String, usize)),];
+                                //("reverse".to_string(), reverse_order_input as fn(String, String, String, usize)),
+                                //("out_order".to_string(), out_order_input as fn(String, String, String, usize)),
+                                //("out_order_tuple".to_string(), out_order_tuple_input as fn(String, String, String, usize))];
 
     //let data_specs = vec!["5M".to_string(), "10K".to_string(), "20K".to_string(), ];
     //let data_specs = vec!["50K50TS".to_string(), "50K1000TS".to_string(), "100K100TS".to_string(),
     //                     "100K1000TS".to_string(), "250K250TS".to_string(), "250K1000TS".to_string()];
 
     let data_specs = vec!["50K50TS".to_string(), "100K100TS".to_string(), "250K250TS".to_string()];
-    let num_workers = vec![6, 8];
+    let num_workers = vec![6,8];
     let num_runs = 5;
 
     let mut res_fun1 : HashMap<String, Vec<String>> = HashMap::new();
@@ -242,13 +250,14 @@ fn main() {
                 res_hash1.entry(key.clone()).or_default().push(value);
 
                 let key = format!("Dataset {}, Function {}, Runs {}", path.clone(), name.clone(), num_runs.clone());
-                let value = format!("    micros: {}   worker {}", tmp_time.clone(), nm_workers.clone());
+                //let value = format!("    micros: {}   worker {}", tmp_time.clone(), nm_workers.clone());
+                let value = format!("{}", tmp_time.clone());
                 res_fun1.entry(key.clone()).or_default().push(value);
             }
         }
     }
 
-    println!("------------------Delay---------------------:");
+    /*println!("------------------Delay---------------------:");
     for (key, val) in res_hash.clone() {
         println!("{}", key);
         for v in val {
@@ -257,11 +266,13 @@ fn main() {
     }
     println!();
     for (key, val) in res_fun.clone() {
-        println!("{}", key);
+        println!("#{}", key);
+        print!("[");
         for v in val {
-            println!("{}", v);
+            print!(" {}, ", v);
         }
-    }
+        println!("]");
+    }*/
 
     println!("------------------In order---------------------:");
     for (key, val) in res_hash1.clone() {
@@ -272,10 +283,12 @@ fn main() {
     }
     println!();
     for (key, val) in res_fun1.clone() {
-        println!("{}", key);
+        println!("#{}", key);
+        print!("[");
         for v in val {
-            println!("{}", v);
+            print!(" {}, ", v);
         }
+        println!("]");
     }
 }
 
@@ -317,12 +330,18 @@ fn delay_input(policy: String, path_data: String, _ : String, workers: usize) {
                 prods.insert(i, Product::new(cap.outer.clone(), i));
             }
 
+            let mut c = 0;
             for (tmp_tp, tmp_data) in result.clone() {
                 let new_prod = prods.entry(tmp_tp).or_default();
+                //println!("length tmp_data {}", tmp_data.len());
+                c += tmp_data.len();
                 input.session(cap.delayed(new_prod)).give_iterator(tmp_data.into_iter());
-                worker.step();
+                if c > 500 {
+                    worker.step();
+                    c = 0;
+                }
             }
-
+            worker.step();
             let new_prod = Product::new(cap.outer.clone(), result.len());
             input.session(cap.delayed(&new_prod)).give((10000, "<eos>".parse().unwrap()));
             worker.step();
@@ -392,11 +411,22 @@ fn out_order_tuple_input(policy: String, path_data: String, path_result: String,
         // Send data and step the workers
         let start_computation = Instant::now();
         if worker.index() == 0 {
-            for (tmp_tp, tmp_ts, tmp_data) in timed_data.clone() {
-                let new_prod = Product::new(cap.outer.clone(), tmp_tp);
-                input.session(cap.delayed(&new_prod)).give((tmp_ts, tmp_data));
-                worker.step();
+            let mut prods = HashMap::new();
+            for i in 0..result.len() {
+                prods.insert(i, Product::new(cap.outer.clone(), i));
             }
+            let mut c = 0;
+            for (tmp_tp, tmp_ts, tmp_data) in timed_data.clone() {
+                let new_prod = prods.entry(tmp_tp).or_default();
+                input.session(cap.delayed(&new_prod)).give((tmp_ts, tmp_data));
+
+                if c % 500 == 0 {
+                    worker.step();
+                }
+                c += 1;
+            }
+            worker.step();
+
             let new_prod = Product::new(cap.outer.clone(), result.len());
             input.session(cap.delayed(&new_prod)).give((10000, "<eos>".parse().unwrap()));
             worker.step();
@@ -651,7 +681,7 @@ fn in_order_input(policy: String, path_data: String, path_result: String, worker
         datas.push(tuples.clone());
     });
 
-    let mut expected = parse_verimon_results(path_result);
+    //let mut expected = parse_verimon_results(path_result);
     println!("Time elapsed preparation is: {:?}", start.elapsed());
 
     let start_overhead = Instant::now();
@@ -697,7 +727,7 @@ fn in_order_input(policy: String, path_data: String, path_result: String, worker
                 worker.step();
             }
             let new_prod = Product::new(cap.outer.clone(), times.len());
-            input.session(cap.delayed(&new_prod)).give((10000, "<eos>".parse().unwrap()));
+            input.session(cap.delayed(&new_prod)).give((10000000, "<eos>".parse().unwrap()));
             worker.step();
         }
 
@@ -711,7 +741,7 @@ fn in_order_input(policy: String, path_data: String, path_result: String, worker
         .map(|(time, tuples)| (time.inner, tuples))
         .collect();
 
-    let mut btree_res = BTreeMap::new();
+    /*let mut btree_res = BTreeMap::new();
     actual_res.iter().for_each(|(tp, data)| {
         let mut tmp_vec = Vec::new();
         let mut ts = data[0].0;
@@ -725,7 +755,7 @@ fn in_order_input(policy: String, path_data: String, path_result: String, worker
         });
 
         btree_res.insert((tp.clone(), ts), tmp_vec);
-    });
+    });*/
 
     //print_operator_result(btree_res.clone());
    // println!("Result set size {}", btree_res.len());

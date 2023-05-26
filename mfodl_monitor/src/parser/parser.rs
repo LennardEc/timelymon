@@ -430,6 +430,7 @@ mod tests {
     use parser::formula_syntax_tree::*;
     use parser::formula_syntax_tree::Formula::*;
     use parser::formula_syntax_tree::Arg::{Int, Var, Str};
+    use parser::parser::eventually;
 
     #[test]
     fn implication_basic() {
@@ -780,4 +781,31 @@ mod tests {
         let actual = parse_formula(input);
         assert_eq!(expected, actual);
     }
+
+    #[test]
+    fn nokia() {
+        let input = &format!("Auser.Adata.insert(user,db1,p,data)&&data!='[unknown]'");
+        let expected = build_anticonj(build_not_equals("data", Str("[unknown]".to_string())),
+                                      build_exists("user", build_exists("data",
+                                                                        build_not(build_fact("insert", vec!["user", "db1", "p", "data"])))));
+        let actual = parse_formula(input);
+        println!("{}", actual);
+        assert_eq!(expected, actual);
+    }
+
+    #[test]
+    fn nokia1() {
+        let lhs = &format!("Auser.Adata.insert(user,db1,p,data)&&data!='[unknown]'");
+        let rhs = &format!("Auser.Adata.insert(user,db1,p,data)&&data!='[unknown]'->Once[0,1]Eventually[0,108000] Euser1. insert(user1, db2, p, data) || delete(user1, db1, p, data)");
+        //let input = &format!("Once [0, 1] (Eventually [0, 108000] (Euser1. (insert(user1, db2, p, data) || delete(user1, db1, p, data))))");
+        let input = &format!("Auser.Adata.insert(user,db1,p,data)&&data!='[unknown]'->Once[0,1](Eventually[0,108000] insert(user1, db2, p, data)");
+        let expected = build_anticonj(build_not_equals("data", Str("[unknown]".to_string())),
+                                      build_exists("user", build_exists("data",
+                                                                        build_not(build_fact("insert", vec!["user", "db1", "p", "data"])))));
+        let actual = parse_formula(rhs);
+        println!("{}", rhs);
+        assert_eq!(expected, actual);
+    }
+
+
 }

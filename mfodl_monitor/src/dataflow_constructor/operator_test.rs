@@ -30,7 +30,7 @@ mod test {
     }
 
     const NUM_WORKERS: usize = 4;
-    const NUMBER_OF_ROUNDS: usize = 20;
+    const NUMBER_OF_ROUNDS: usize = 100;
 
     fn new_order_reverse(x : Vec<usize>) -> Vec<usize> {
         let mut tmp = x.clone();
