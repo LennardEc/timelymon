@@ -456,7 +456,6 @@ for Stream<G, (usize, Record)>
                                         &mut index,
                                         interval,
                                         &mut counter,
-                                        true,
                                     ) {
                                         // add result into results
                                         if !unique_res.contains(&(tp_tmp, ts_tmp, sat.clone())) {
@@ -488,7 +487,6 @@ for Stream<G, (usize, Record)>
                                             &mut index,
                                             interval,
                                             &mut counter,
-                                            true,
                                         ) {
                                             if !unique_res.contains(&(tp_tmp, ts_tmp, sat.clone())) {
                                                 unique_res.insert((tp_tmp, ts_tmp, sat.clone()));
@@ -715,7 +713,7 @@ for Stream<G, (usize, Record)>
 
                         data.drain(..).for_each(|(ts, rec)| {
                             match rec {
-                                Record::Data(_, tuple) => {
+                                Data(_, tuple) => {
                                     //println!("---------- LHS Worker {}", worker_index.clone());
                                     alpha_notificator.notify_at(time.delayed(tp_prod));
 
@@ -729,7 +727,6 @@ for Stream<G, (usize, Record)>
                                         &mut index,
                                         interval,
                                         &mut counter,
-                                        false,
                                     ) {
                                         // add result into results
                                         //println!("lhs result at {}:  TMP_TP {}: {} {}", tp.clone(), tp_tmp.clone(), sat[0].clone(), sat[1].clone());
@@ -747,7 +744,7 @@ for Stream<G, (usize, Record)>
                                     }
                                 }
                                 // empty ts
-                                Record::MetaData(true, is_true) => {
+                                MetaData(true, is_true) => {
                                     time_table.entry(tp).or_insert_with(|| ts);
                                     if is_true {
                                         //println!("Data lhs Since at worker {}", worker_index.clone());
@@ -762,7 +759,6 @@ for Stream<G, (usize, Record)>
                                             &mut index,
                                             interval,
                                             &mut counter,
-                                            false,
                                         ) {
                                             if !unique_res.contains(&(tp_tmp, ts_tmp, sat.clone())) {
                                                 unique_res.insert((tp_tmp, ts_tmp, sat.clone()));
@@ -785,7 +781,7 @@ for Stream<G, (usize, Record)>
                                     }
                                 }
                                 // forward end of stream
-                                Record::MetaData(false, is_true) => {
+                                MetaData(false, is_true) => {
                                     if worker_index == 0 {
                                         output
                                             .session(&time)
@@ -995,7 +991,7 @@ for Stream<G, (usize, Record)>
         let indices = get_var_indices(&attrs, var);
 
         let output = timely::filter(self, move |(ts, rec)| match rec {
-            Record::Data(_, tuple) => var_equals_val(tuple, &val, &indices),
+            Data(_, tuple) => var_equals_val(tuple, &val, &indices),
             _ => true,
         });
 
@@ -1014,7 +1010,7 @@ for Stream<G, (usize, Record)>
         let indices = get_var_indices(&attrs, var);
 
         let output = timely::filter(self, move |(ts, rec)| match rec {
-            Record::Data(_, tuple) => !var_equals_val(tuple, &val, &indices),
+            Data(_, tuple) => !var_equals_val(tuple, &val, &indices),
             _ => true,
         });
 
@@ -1076,7 +1072,7 @@ for Stream<G, (usize, Record)>
         (
             vec![],
             timely::filter(self, move |(ts, tuple)| match tuple {
-                Record::Data(true, _) => true,
+                Data(true, _) => true,
                 _ => false,
             }),
         )
@@ -1138,9 +1134,7 @@ pub(crate) fn compute_alpha_satisfactions(
     mut beta_ds: &mut NaiveSatisfactionDs,
     time_table: &HashMap<usize, usize>,
     time_interval: TimeInterval,
-    current_tp: usize,
 ) -> Vec<(usize, usize, Vec<Arg>)> {
-    //println!("Alpha Sats:");
     // empty or vector with two elements
     let vals = beta_ds.output();
 
@@ -1285,7 +1279,7 @@ pub(crate) fn process_beta(
 
     // check output
     let mut sat1 =
-        compute_alpha_satisfactions(tuple.clone(), &mut ds, &tp_to_ts, interval, tp);
+        compute_alpha_satisfactions(tuple.clone(), &mut ds, &tp_to_ts, interval);
     satisfied.append(&mut sat1);
 
     // insert to beta
@@ -1324,7 +1318,6 @@ pub(crate) fn process_alpha(
     index: &mut HashMap<Vec<Arg>, Vec<Vec<Arg>>>,
     interval: TimeInterval,
     counter: &mut usize,
-    mode: bool,
 ) -> Vec<(usize, usize, Vec<Arg>)> {
     // insert alpha tuple in data structure either by create a new entry or updating an existing one
     // also update all betas subscribed to the index entry or create an entry
@@ -1363,27 +1356,10 @@ pub(crate) fn process_alpha(
             //if *ds_tp < tp { // single if
             if is_relevant(tp, tmp.bound as usize, tmp.since_or_until){
                 tmp.insert(tp);
-                let mut satisfied = compute_alpha_satisfactions(ent.clone(), tmp, &tp_to_ts, interval, tp);
+                let mut satisfied = compute_alpha_satisfactions(ent.clone(), tmp, &tp_to_ts, interval);
                 results.append(&mut satisfied);
             }
         }
-        /*if tmp_beta.len() == 1 {
-            for (_, tmp) in tmp_beta {
-                tmp.insert(tp);
-                let mut satisfied = compute_alpha_satisfactions(ent.clone(), tmp, &tp_to_ts, interval, tp);
-                results.append(&mut satisfied);
-
-            }
-        }else {
-            for (_, tmp) in tmp_beta {
-                if is_relevant(tp, tmp.bound as usize, tmp.since_or_until){
-                //if *ds_tp < tp {
-                    tmp.insert(tp);
-                    let mut satisfied = compute_alpha_satisfactions(ent.clone(), tmp, &tp_to_ts, interval, tp);
-                    results.append(&mut satisfied);
-                }
-            }
-        }*/
     }
 
     for ent in to_remove {
@@ -1399,50 +1375,6 @@ fn is_relevant(current_tp: usize, bound: usize, mode: bool) -> bool {
     } else {
         current_tp <= bound
     }
-}
-
-pub(crate) fn compute_ts_diff(current_tp: usize, tp_to_ts: &HashMap<usize, usize>) -> TS {
-    if current_tp == 0 {
-        return TS::flag(1);
-    }
-    if let Some(current_ts) = tp_to_ts.get(&current_tp) {
-        let previous_tp = current_tp - 1;
-        if let Some(previous_ts) = tp_to_ts.get(&previous_tp) {
-            let ts_diff = current_ts - previous_ts;
-            return TS::new(ts_diff);
-        }
-    }
-    panic!("Computing timestamp difference with not enough information.")
-}
-
-pub(crate) fn clear_stash_for_tp(
-    tp: usize,
-    stash: &mut HashMap<usize, HashMap<TS, Vec<Vec<Arg>>>>,
-) -> HashMap<TS, Vec<Vec<Arg>>> {
-    stash.remove(&tp).unwrap_or(HashMap::new())
-}
-
-pub(crate) fn insert_data_in_stash(
-    data: &mut Content<Vec<Arg>>,
-    tp: usize,
-    ts_diff: TS,
-    stash: &mut HashMap<usize, HashMap<TS, Vec<Vec<Arg>>>>,
-) {
-    stash
-        .entry(tp)
-        .or_insert_with(HashMap::new)
-        .entry(ts_diff)
-        .or_insert_with(Vec::new)
-        .append(&mut Vec::from_iter(data.iter().cloned()));
-}
-
-pub(crate) fn get_data_for_ts_diff(
-    ts_diff: TS,
-    mut tp_stash: HashMap<TS, Vec<Vec<Arg>>>,
-) -> Vec<Vec<Arg>> {
-    tp_stash
-        .remove(&ts_diff)
-        .unwrap_or(tp_stash.remove(&TS::infinity()).unwrap_or(Vec::new()))
 }
 
 pub(crate) fn get_wanted_indices(
