@@ -1150,52 +1150,32 @@ pub(crate) fn compute_alpha_satisfactions(
         return vec![];
     }
 
-    //println!("Output [{}, {}]", vals[0].clone(), vals[1].clone());
-
     // interval computation for a timestamp
     // get lower bound for ts given interval
     // get higher bound fot ts given interval
     // check if lower bound of beta is equal or bigger than lower bound interval
     // check if highest ts is equal or bigger than upper bound interval
+    let fun = if beta_ds.since_or_until {mem_since} else {mem_until};
     let lowest_satisfied_tp = beta_ds.get_bound();
     let ts = *time_table.get(&vals[0]).unwrap_or(&0);
     return if vals[0] == vals[1] {
-        if beta_ds.since_or_until {
-            if mem_since(
-                lowest_satisfied_tp as usize,
-                vals[0],
-                time_interval,
-                time_table,
-            ) {
-                vec![(vals[0], ts, beta_record.clone())]
-            } else {
-                vec![]
-            }
+        if fun(
+            lowest_satisfied_tp as usize,
+            vals[0],
+            time_interval,
+            time_table,
+        ) {
+            vec![(vals[0], ts, beta_record.clone())]
         } else {
-            if mem_until(
-                lowest_satisfied_tp as usize,
-                vals[0],
-                time_interval,
-                time_table,
-            ) {
-                vec![(vals[0], ts, beta_record.clone())]
-            } else {
-                vec![]
-            }
+            vec![]
         }
     } else {
         let mut new_res = Vec::new();
         // returned interval
         for i in vals[0]..vals[1] + 1 {
-            let ts = *time_table.get(&i).unwrap_or(&0);
-            if beta_ds.since_or_until {
-                if mem_since(lowest_satisfied_tp as usize, i, time_interval, time_table) {
-                    new_res.push((i, ts, beta_record.clone()));
-                }
-            } else {
-                if mem_until(lowest_satisfied_tp as usize, i, time_interval, time_table) {
-                    new_res.push((i, ts, beta_record.clone()));
-                }
+            if fun(lowest_satisfied_tp as usize, i, time_interval, time_table) {
+                let ts = *time_table.get(&i).unwrap_or(&0);
+                new_res.push((i, ts, beta_record.clone()));
             }
         }
         new_res
