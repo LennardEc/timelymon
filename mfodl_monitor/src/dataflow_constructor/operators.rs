@@ -118,6 +118,14 @@ pub trait Operators<G: Scope<Timestamp = Product<RootTimestamp, usize>>> {
     ) -> (Vec<String>, Stream<G, (usize, Record)>);
 
     fn exhaust(&self, visitor: &mut usize) -> (Vec<String>, Stream<G, (usize, Record)>);
+
+    fn equality(
+        &self,
+        visitor: &mut usize,
+        attrs: &Vec<String>,
+        target: &String,
+        new_attr: &String
+    ) -> (Vec<String>, Stream<G, (usize, Record)>);
 }
 
 impl<G: Scope<Timestamp = Product<RootTimestamp, usize>>> Operators<G>
@@ -1052,6 +1060,37 @@ impl<G: Scope<Timestamp = Product<RootTimestamp, usize>>> Operators<G>
                 _ => false,
             }),
         )
+    }
+
+    fn equality(&self, visitor: &mut usize, attrs: &Vec<String>, target: &String, new_attr: &String) -> (Vec<String>, Stream<G, (usize, Record)>) {
+        *visitor = visitor.clone() + 1;
+
+        let mut target_index = 0;
+        for (ind, fv) in attrs.into_iter().enumerate() {
+            if fv == target {
+                target_index = ind;
+            }
+        }
+        // add the new index at the end and find the index from where to copy
+        //let (indices, eq_attrs) = get_wanted_indices(&attrs, unwanted_vars);
+
+        //attrs.push(new_attr);
+        let mut new_attrs = attrs.clone();
+        new_attrs.push(new_attr.clone());
+
+        let stream = self.map(move |(ts, rec)| {
+            match rec {
+                Data(t, mut tuple) => {
+                    //let mut tup = tuple.clone();
+                    tuple.push(tuple[target_index].clone());
+                    (ts, Data(t, tuple))
+                },
+                // forward metadata unchanged
+                _ => (ts, rec),
+            }
+        });
+
+        (new_attrs, stream)
     }
 }
 

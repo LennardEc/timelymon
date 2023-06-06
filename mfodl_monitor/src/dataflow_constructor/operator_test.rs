@@ -3532,6 +3532,77 @@ mod test {
         println!("number of iterations: {}", c.clone());
     }
 
+    #[test]
+    fn test_equality() {
+        let schema = vec!["a".to_string(), "b".to_string()];
+        let target = "b".to_string();
+        let new_var = "c".to_string();
+
+        let data = vec![
+            vec![(0, vec![0, 0]), (0, vec![2, 2])],
+            vec![(1, vec![1, 1]), (1, vec![3, 3])],
+            vec![(2, vec![5, 5])]
+        ];
+
+        let exp = vec![
+            (0, vec![(0, vec![0, 0, 0]), (0, vec![2, 2, 2])]),
+            (1, vec![(1, vec![1, 1, 1]), (1, vec![3, 3, 3])]),
+            (2, vec![(2, vec![5, 5, 5])]),
+        ];
+
+        let times = vec![(0,1),(1,2),(2,3)];
+
+        test_equal(data, schema, target, new_var, times,exp);
+    }
+
+    #[test]
+    fn test_equality1() {
+        let schema = vec!["a".to_string()];
+        let target = "a".to_string();
+        let new_var = "c".to_string();
+
+        let data = vec![
+            vec![(0, vec![0]), (0, vec![2])],
+            vec![(1, vec![1]), (1, vec![3])],
+            vec![(2, vec![5])]
+        ];
+
+        let exp = vec![
+            (0, vec![(0, vec![0, 0]), (0, vec![2, 2])]),
+            (1, vec![(1, vec![1, 1]), (1, vec![3, 3])]),
+            (2, vec![(2, vec![5, 5])]),
+        ];
+
+        let times = vec![(0,1),(1,2),(2,3)];
+
+        test_equal(data, schema, target, new_var, times,exp);
+    }
+
+
+    #[test]
+    fn test_equality2() {
+        let schema = vec!["a".to_string(), "b".to_string()];
+        let target = "a".to_string();
+        let new_var = "c".to_string();
+
+        let data = vec![
+            vec![(0, vec![0, 1]), (0, vec![2, 3])],
+            vec![(1, vec![1, 2]), (1, vec![3, 4])],
+            vec![(2, vec![5, 6])]
+        ];
+
+        let exp = vec![
+            (0, vec![(0, vec![0, 1, 0]), (0, vec![2, 3, 2])]),
+            (1, vec![(1, vec![1, 2, 1]), (1, vec![3, 4, 3])]),
+            (2, vec![(2, vec![5, 6, 5])]),
+        ];
+
+        let times = vec![(0,1),(1,2),(2,3)];
+
+        test_equal(data, schema, target, new_var, times,exp);
+    }
+
+
     // test functions ------------------------------------------------------------------------------
     fn permutations(v: &[usize]) -> Vec<Vec<usize>> {
         if v.len() == 0 {
@@ -4160,6 +4231,89 @@ mod test {
             }
         })
         .unwrap();
+
+        let mut actual_res: Vec<_> = recv
+            .extract()
+            .iter()
+            .cloned()
+            .map(|(time, tuples)| (time.inner, tuples))
+            .collect();
+
+        //Vector of (timepoint, Vector of (timestamp, data))
+        let mut expected_res = expected
+            .into_iter()
+            .map(|(timepoint, tuples)| {
+                // process tuples
+                let mut tmp_vec_in = vec![];
+                for (ts, tup) in tuples.iter() {
+                    let mut tmp_vec = vec![];
+                    for t in tup {
+                        tmp_vec.push(Arg::Int(*t))
+                    }
+
+                    tmp_vec_in.push((*ts, Record::Data(true, tmp_vec)));
+                }
+                (timepoint, tmp_vec_in)
+            })
+            .collect();
+
+        sort_operator_result(&mut actual_res);
+        sort_operator_result(&mut expected_res);
+
+        // Printing results:
+        println!("\nExpected:");
+        print_operator_result(&expected_res);
+        println!("\nActual:");
+        print_operator_result(&actual_res);
+
+        assert_eq!(expected_res, actual_res);
+    }
+
+    fn test_equal(
+        data: Vec<Vec<(usize, Vec<i32>)>>,
+        attrs: Vec<String>,
+        target: String,
+        new_attr: String,
+        times : Vec<(usize, usize)>,
+        expected: Vec<(usize, Vec<(usize, Vec<i32>)>)>,
+    ) {
+        let (send, recv) = ::std::sync::mpsc::channel();
+        let send = std::sync::Arc::new(std::sync::Mutex::new(send));
+        timely::execute(timely::Configuration::Process(1), move |worker| {
+            let send = send.lock().unwrap().clone();
+
+            let (mut input, probe) = worker.dataflow::<usize, _, _>(|scope| {
+                let (input, stream) = scope.new_input::<(usize, Record)>();
+
+                let (attr, output) = stream.equality(&mut 0, &attrs, &target, &new_attr);
+
+                for x in attr {
+                    print!("{x}, ");
+                }
+                println!();
+
+                let probe = output.probe();
+                output.capture_into(send);
+                (input, probe)
+            });
+
+            //let max_length = max(data_rhs.len(), data_lhs.len());
+            for (round, tp) in times.clone() {
+                if worker.index() == 0 {
+                    data.get(round).unwrap().iter().for_each(|(t, data)| {
+                        let event = Record::Data(
+                                true,
+                                data.iter().cloned().map(|arg| Arg::Int(arg)).collect(),
+                        );
+                        input.send((t.clone(), event));
+                    });
+                }
+
+                input.advance_to(tp);
+
+                worker.step();
+            }
+        }).unwrap();
 
         let mut actual_res: Vec<_> = recv
             .extract()
