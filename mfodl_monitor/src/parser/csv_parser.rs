@@ -263,13 +263,13 @@ named!(number<&str, Arg>,
 
 #[cfg(test)]
 mod tests {
-    use constants::TEST_FACT;
-    use parse_formula;
+    
+    
     use parser::csv_parser::{parse_result, tuple, tuples};
-    use parser::formula_syntax_tree::Arg::{Int, Str, Var};
-    use parser::formula_syntax_tree::Formula::*;
+    
+    
     use parser::formula_syntax_tree::*;
-    use timeunits::{TimeInterval, TS};
+    
 
     #[test]
     fn tuple_test() {

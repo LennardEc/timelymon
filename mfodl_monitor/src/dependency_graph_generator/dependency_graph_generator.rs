@@ -110,7 +110,7 @@ mod tests {
     fn fact_basic() {
         let formula = TEST_FORMULA!();
 
-        let mut expected = vec![formula.clone()];
+        let expected = vec![formula.clone()];
 
         test(formula, expected);
     }
@@ -121,7 +121,7 @@ mod tests {
         let rhs = TEST_FORMULA!(x => 2);
         let formula = build_conj(lhs.clone(), rhs.clone());
 
-        let mut expected = vec![rhs, lhs, formula.clone()];
+        let expected = vec![rhs, lhs, formula.clone()];
 
         test(formula, expected);
     }
@@ -130,7 +130,7 @@ mod tests {
     fn exists_basic() {
         let formula = build_exists("x", TEST_FORMULA!());
 
-        let mut expected = vec![formula.clone(), TEST_FORMULA!()];
+        let expected = vec![formula.clone(), TEST_FORMULA!()];
 
         test(formula, expected);
     }

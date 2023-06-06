@@ -707,10 +707,10 @@ fn print_vec(vec1: Vec<Intervals>) {
 mod test_ds {
     use dataflow_constructor::satisfaction_ds::Intervals::{Interval, Literal};
     use dataflow_constructor::satisfaction_ds::{
-        compare, find_index_neg, Intervals, NaiveSatisfactionDs, SatisfactionDs,
+        find_index_neg, Intervals, NaiveSatisfactionDs, SatisfactionDs,
     };
-    use std::cmp::Ordering;
-    use std::collections::HashMap;
+    
+    
 
     fn interval_eq(int1: Intervals, int2: Intervals) -> bool {
         let res = match int1 {

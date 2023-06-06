@@ -3224,7 +3224,7 @@ mod test {
             vec![StreamData::D(5, vec![1, 1])],
         ];
 
-        let mut data_expected = vec![
+        let data_expected = vec![
             (0, vec![(0, vec![1, 1]), (0, vec![1, 2])]),
             (1, vec![(1, vec![1, 1]), (1, vec![1, 2])]),
             (2, vec![(2, vec![1, 1]), (2, vec![1, 2])]),
@@ -3238,13 +3238,13 @@ mod test {
         let lhs_attrs: Vec<String> = vec!["x".into()];
         let rhs_attrs: Vec<String> = vec!["x".into(), "y".into()];
 
-        let mut vecs = &[0, 1, 2, 3, 4, 5];
-        let permutations_lhs = permutations(vecs);
+        let vecs = &[0, 1, 2, 3, 4, 5];
+        let _permutations_lhs = permutations(vecs);
 
         let mut c = 0;
 
         let time_interval = TimeInterval::new(TS::new(0), TS::new(10));
-        for x in 0..500 {
+        for _x in 0..500 {
             for rhs in vec![vec![0, 1, 2, 3, 4, 5]] {
                 for lhs in vec![vec![3, 1, 2, 4, 5, 0]] {
                     c += 1;
@@ -3496,7 +3496,7 @@ mod test {
         let lhs_attrs: Vec<String> = vec!["x".into()];
         let rhs_attrs: Vec<String> = vec!["x".into(), "y".into()];
 
-        let mut vecs = &[0, 1, 2, 3, 4, 5];
+        let vecs = &[0, 1, 2, 3, 4, 5];
         let permutations_lhs = permutations(vecs);
 
         let permutations_rhs = vec![
@@ -3560,7 +3560,7 @@ mod test {
         lhs_attrs: Vec<String>,
         rhs_attrs: Vec<String>,
         times: Vec<usize>,
-        mut expected: Vec<(usize, Vec<(usize, Vec<i32>)>)>,
+        expected: Vec<(usize, Vec<(usize, Vec<i32>)>)>,
         new_order_lhs: Vec<usize>,
         new_order_rhs: Vec<usize>,
         time_interval: TimeInterval,
@@ -3570,12 +3570,12 @@ mod test {
         timely::execute(timely::Configuration::Process(NUM_WORKERS), move |worker| {
             let send = send.lock().unwrap().clone();
 
-            let ((mut lhs_input, mut cap_lhs), (mut rhs_input, mut cap_rhs), probe) = worker
+            let ((mut lhs_input, cap_lhs), (mut rhs_input, cap_rhs), _probe) = worker
                 .dataflow::<usize, _, _>(|scope| {
                     let (lhs_input, lhs_stream) = scope.new_unordered_input::<(usize, Record)>();
                     let (rhs_input, rhs_stream) = scope.new_unordered_input::<(usize, Record)>();
 
-                    let (attr, output) = lhs_stream
+                    let (_attr, output) = lhs_stream
                         .distribute(&mut 0, true, &lhs_attrs, &rhs_attrs)
                         .1
                         .since(
@@ -3690,7 +3690,7 @@ mod test {
         lhs_attrs: Vec<String>,
         rhs_attrs: Vec<String>,
         times: Vec<usize>,
-        mut expected: Vec<(usize, Vec<(usize, Vec<i32>)>)>,
+        expected: Vec<(usize, Vec<(usize, Vec<i32>)>)>,
         new_order_lhs: Vec<usize>,
         new_order_rhs: Vec<usize>,
         time_interval: TimeInterval,
@@ -3700,12 +3700,12 @@ mod test {
         timely::execute(timely::Configuration::Process(NUM_WORKERS), move |worker| {
             let send = send.lock().unwrap().clone();
 
-            let ((mut lhs_input, mut cap_lhs), (mut rhs_input, mut cap_rhs), probe) = worker
+            let ((mut lhs_input, cap_lhs), (mut rhs_input, cap_rhs), _probe) = worker
                 .dataflow::<usize, _, _>(|scope| {
                     let (lhs_input, lhs_stream) = scope.new_unordered_input::<(usize, Record)>();
                     let (rhs_input, rhs_stream) = scope.new_unordered_input::<(usize, Record)>();
 
-                    let (attr, output) = lhs_stream
+                    let (_attr, output) = lhs_stream
                         .distribute(&mut 0, true, &lhs_attrs, &rhs_attrs)
                         .1
                         .until(
@@ -3831,7 +3831,7 @@ mod test {
         attrs: Vec<String>,
         unwanted_attrs: Vec<String>,
         times: Vec<(usize, usize)>,
-        mut expected: Vec<(usize, Vec<(usize, Vec<i32>)>)>,
+        expected: Vec<(usize, Vec<(usize, Vec<i32>)>)>,
     ) {
         let (send, recv) = ::std::sync::mpsc::channel();
         let send = std::sync::Arc::new(std::sync::Mutex::new(send));
@@ -3842,7 +3842,7 @@ mod test {
             let (mut input, probe) = worker.dataflow::<usize, _, _>(|scope| {
                 let (input, stream) = scope.new_input::<(usize, Record)>();
 
-                let (attrs, output) = stream.projection(&mut 0, &attrs, &unwanted_attrs);
+                let (_attrs, output) = stream.projection(&mut 0, &attrs, &unwanted_attrs);
 
                 let probe = output.probe();
                 output.capture_into(send);
@@ -3912,7 +3912,7 @@ mod test {
         lhs_attrs: Vec<String>,
         rhs_attrs: Vec<String>,
         times: Vec<usize>,
-        mut expected: Vec<(usize, Vec<(usize, Vec<i32>)>)>,
+        expected: Vec<(usize, Vec<(usize, Vec<i32>)>)>,
         new_order: fn(Vec<usize>) -> Vec<usize>,
         time_interval: TimeInterval,
     ) {
@@ -3921,12 +3921,12 @@ mod test {
         timely::execute(timely::Configuration::Process(NUM_WORKERS), move |worker| {
             let send = send.lock().unwrap().clone();
 
-            let ((mut lhs_input, mut cap_lhs), (mut rhs_input, mut cap_rhs), probe) = worker
+            let ((mut lhs_input, cap_lhs), (mut rhs_input, cap_rhs), _probe) = worker
                 .dataflow::<usize, _, _>(|scope| {
                     let (lhs_input, lhs_stream) = scope.new_unordered_input::<(usize, Record)>();
                     let (rhs_input, rhs_stream) = scope.new_unordered_input::<(usize, Record)>();
 
-                    let (attr, output) = match join_var {
+                    let (_attr, output) = match join_var {
                         0 => {
                             //lhs_stream.since(&mut 0, &rhs_stream, &lhs_attrs, &rhs_attrs, time_interval)
                             lhs_stream
@@ -4096,7 +4096,7 @@ mod test {
         lhs_attrs: Vec<String>,
         rhs_attrs: Vec<String>,
         times: Vec<usize>,
-        mut expected: Vec<(usize, Vec<(usize, Vec<i32>)>)>,
+        expected: Vec<(usize, Vec<(usize, Vec<i32>)>)>,
     ) {
         let (send, recv) = ::std::sync::mpsc::channel();
         let send = std::sync::Arc::new(std::sync::Mutex::new(send));
@@ -4107,7 +4107,7 @@ mod test {
                 let (lhs_input, lhs_stream) = scope.new_input::<(usize, Record)>();
                 let (rhs_input, rhs_stream) = scope.new_input::<(usize, Record)>();
 
-                let (attr, output) = match join_var {
+                let (_attr, output) = match join_var {
                     0 => lhs_stream.join(&mut 0, &rhs_stream, &lhs_attrs, &rhs_attrs),
                     1 => lhs_stream.union(&mut 0, &rhs_stream, &lhs_attrs, &rhs_attrs),
                     2 => lhs_stream.anti_join(&mut 0, &rhs_stream, &lhs_attrs, &rhs_attrs),
@@ -4201,7 +4201,7 @@ mod test {
     // helper functions ----------------------------------------------------------------------------
     fn print_output_result(res: Vec<(usize, usize, Vec<Arg>)>) {
         println!("Output: ");
-        for (tp, ts, rs) in res.clone() {
+        for (tp, _ts, rs) in res.clone() {
             print!("TP: {}  ", tp);
             print_rec(rs.clone());
         }
@@ -4259,7 +4259,7 @@ mod test {
 
     fn sort_operator_result(res: &mut Vec<(usize, Vec<(usize, Record)>)>) {
         res.sort();
-        for (ts, tuples) in res.iter_mut() {
+        for (_ts, tuples) in res.iter_mut() {
             tuples.sort();
         }
     }
@@ -4321,7 +4321,7 @@ mod test {
         let lhs_attrs = vec!["a".to_string(), "b".to_string()];
         let rhs_attrs = vec!["b".to_string(), "c".to_string()];
 
-        let org_order = vec!["a".to_string(), "b".to_string(), "c".to_string()];
+        let _org_order = vec!["a".to_string(), "b".to_string(), "c".to_string()];
         let (new_order, _, _) = find_common_bound_variables(lhs_attrs.clone(), rhs_attrs.clone());
 
         for i in new_order.clone() {

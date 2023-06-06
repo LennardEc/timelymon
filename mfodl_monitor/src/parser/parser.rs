@@ -425,7 +425,7 @@ mod tests {
     use parser::formula_syntax_tree::Arg::{Int, Str, Var};
     use parser::formula_syntax_tree::Formula::*;
     use parser::formula_syntax_tree::*;
-    use parser::parser::eventually;
+    
     use timeunits::{TimeInterval, TS};
 
     #[test]
@@ -855,10 +855,10 @@ mod tests {
 
     #[test]
     fn nokia1() {
-        let lhs = &format!("Auser.Adata.insert(user,db1,p,data)&&data!='[unknown]'");
+        let _lhs = &format!("Auser.Adata.insert(user,db1,p,data)&&data!='[unknown]'");
         let rhs = &format!("Auser.Adata.insert(user,db1,p,data)&&data!='[unknown]'->Once[0,1]Eventually[0,108000] Euser1. insert(user1, db2, p, data) || delete(user1, db1, p, data)");
         //let input = &format!("Once [0, 1] (Eventually [0, 108000] (Euser1. (insert(user1, db2, p, data) || delete(user1, db1, p, data))))");
-        let input = &format!("Auser.Adata.insert(user,db1,p,data)&&data!='[unknown]'->Once[0,1](Eventually[0,108000] insert(user1, db2, p, data)");
+        let _input = &format!("Auser.Adata.insert(user,db1,p,data)&&data!='[unknown]'->Once[0,1](Eventually[0,108000] insert(user1, db2, p, data)");
         let expected = build_anticonj(
             build_not_equals("data", Str("[unknown]".to_string())),
             build_exists(
