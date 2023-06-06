@@ -1,37 +1,40 @@
-use ::{parse_formula, std};
+#![allow(unused_imports)]
+#![allow(dead_code)]
+
 use std::collections::{HashMap, HashSet};
 use std::time::Instant;
-use timely::Allocate;
-use timely::dataflow::Stream;
-use timely::dataflow::scopes::ScopeParent;
-use timely::dataflow::operators::{FrontierNotificator, ToStream};
-use timely::dataflow::operators::Operator;
-use timely::progress::timestamp::RootTimestamp;
-use timely::dataflow::operators::{Inspect, LoopVariable};
-use timely::dataflow::operators::generic::source;
 use timely::dataflow::channels::pact::{Exchange, Pipeline};
 use timely::dataflow::operators::feedback::ConnectLoop;
+use timely::dataflow::operators::generic::source;
+use timely::dataflow::operators::Delay;
+use timely::dataflow::operators::Operator;
+use timely::dataflow::operators::{FrontierNotificator, ToStream};
+use timely::dataflow::operators::{Inspect, LoopVariable};
 use timely::dataflow::scopes::Child;
 use timely::dataflow::scopes::Root;
-use timely::dataflow::operators::Delay;
+use timely::dataflow::scopes::ScopeParent;
+use timely::dataflow::Stream;
+use timely::progress::timestamp::RootTimestamp;
+use timely::Allocate;
 use timely_communication::allocator::Generic;
+use {parse_formula, std};
 
-use timeunits::{TS, TP};
-use timeunits::TP::{CURR, PREV};
 use constants::calculate_hash;
 use dataflow_constructor::dataflow_constructor::FlowValues::{Data, MetaData};
 use dataflow_constructor::operators::Profiling;
-use parser::parser::*;
-use parser::formula_syntax_tree::*;
-use parser::formula_syntax_tree::Arg::*;
-use parser::formula_syntax_tree::Formula::*;
-use parser::csv_parser::*;
 use dependency_graph_generator::dependency_graph::DependencyGraph;
 use dependency_graph_generator::dependency_graph_generator::build_dependency_graph;
-use evaluation_plan_generator::evaluation_plan_generator::*;
 use evaluation_plan_generator::evaluation_plan_generator::Expr::*;
+use evaluation_plan_generator::evaluation_plan_generator::*;
+use parser::csv_parser::*;
+use parser::formula_syntax_tree::Arg::*;
+use parser::formula_syntax_tree::Formula::*;
+use parser::formula_syntax_tree::*;
+use parser::parser::*;
+use timeunits::TP::{CURR, PREV};
+use timeunits::{TP, TS};
 
-use dataflow_constructor::operators::{Operators};
+use dataflow_constructor::operators::Operators;
 
 #[derive(Abomonation, Clone, Debug, PartialEq, Eq, PartialOrd, Ord)]
 pub enum FlowValues {

@@ -1,7 +1,6 @@
-#[macro_use]
-extern crate text_io;
 extern crate mfodl_monitor;
 extern crate rustyline;
+extern crate text_io;
 extern crate timely;
 
 use rustyline::error::ReadlineError;

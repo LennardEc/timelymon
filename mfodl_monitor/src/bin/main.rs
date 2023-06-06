@@ -1,3 +1,5 @@
+#![allow(dead_code)]
+
 extern crate mfodl_monitor;
 extern crate rand;
 extern crate timely;

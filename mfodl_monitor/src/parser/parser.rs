@@ -1,4 +1,7 @@
+#![allow(dead_code)]
+#![allow(unused_doc_comments)]
 use nom::IResult::Done;
+
 use nom::{alpha, alphanumeric, digit};
 
 use parser::formula_syntax_tree::*;
@@ -425,7 +428,7 @@ mod tests {
     use parser::formula_syntax_tree::Arg::{Int, Str, Var};
     use parser::formula_syntax_tree::Formula::*;
     use parser::formula_syntax_tree::*;
-    
+
     use timeunits::{TimeInterval, TS};
 
     #[test]

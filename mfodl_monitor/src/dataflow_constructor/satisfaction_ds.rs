@@ -1,3 +1,5 @@
+#![allow(dead_code)]
+
 use dataflow_constructor::satisfaction_ds::Intervals::{Interval, Literal};
 use std::fmt;
 use std::fmt::Formatter;
@@ -709,8 +711,6 @@ mod test_ds {
     use dataflow_constructor::satisfaction_ds::{
         find_index_neg, Intervals, NaiveSatisfactionDs, SatisfactionDs,
     };
-    
-    
 
     fn interval_eq(int1: Intervals, int2: Intervals) -> bool {
         let res = match int1 {

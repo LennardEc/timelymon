@@ -1,7 +1,7 @@
+#![allow(dead_code)]
+
 use std::collections::{BTreeMap, HashMap, HashSet};
 use std::fmt::Formatter;
-
-use std::io::Write;
 
 use std::ops::Bound::{Excluded, Included};
 

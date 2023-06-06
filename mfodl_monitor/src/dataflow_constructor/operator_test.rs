@@ -1,3 +1,4 @@
+#[allow(dead_code)]
 #[cfg(test)]
 mod test {
     use rand::{Rng, StdRng};
@@ -3620,7 +3621,6 @@ mod test {
                                     let event = Record::MetaData(bool.clone(), bool);
                                     lhs_input.session(tmp_cap.clone()).give((ts.clone(), event));
                                 }
-                                _ => {}
                             };
                         });
                     }

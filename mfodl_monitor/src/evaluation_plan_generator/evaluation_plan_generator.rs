@@ -1,3 +1,5 @@
+#![allow(dead_code)]
+
 use std::fmt;
 
 use parser::formula_syntax_tree::Formula::*;
