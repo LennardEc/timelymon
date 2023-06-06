@@ -14,6 +14,7 @@ pub enum Formula {
     Equals(String, Box<Arg>),
     NotEquals(String, Box<Arg>),
     Conj(Box<Formula>, Box<Formula>),
+    Disj(Box<Formula>, Box<Formula>),
     AntiConj(Box<Formula>, Box<Formula>),
     Exists(String, Box<Formula>),
     Since(Box<Formula>, Box<Formula>, TimeInterval),
@@ -97,6 +98,13 @@ impl fmt::Display for Formula {
                 let mut tmp = String::new();
                 tmp.push_str(&(*f1).to_string());
                 tmp.push_str(&"&&");
+                tmp.push_str(&(f2).to_string());
+                str.push_str(&bracket_string(tmp));
+            }
+            Disj(f1, f2) => {
+                let mut tmp = String::new();
+                tmp.push_str(&(*f1).to_string());
+                tmp.push_str(&"||");
                 tmp.push_str(&(f2).to_string());
                 str.push_str(&bracket_string(tmp));
             }
@@ -215,7 +223,7 @@ pub fn build_anticonj(lhs: Formula, rhs: Formula) -> Formula {
 }
 
 pub fn build_disj(lhs: Formula, rhs: Formula) -> Formula {
-    build_not(build_conj(build_not(lhs), build_not(rhs)))
+    Disj(Box::new(lhs), Box::new(rhs))
 }
 
 pub fn build_implication(lhs: Formula, rhs: Formula) -> Formula {

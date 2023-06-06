@@ -119,6 +119,12 @@ fn generate_boolean_evaluation_plan(f: Formula) -> Expr {
                 }
             }
         }
+        Disj(lhs, rhs) => {
+            let lhs_expr = build_assignment(CURR, *lhs);
+            let rhs_expr = build_assignment(CURR, *rhs);
+
+            build_union(lhs_expr, rhs_expr)
+        }
         AntiConj(lhs, rhs) => {
             let lhs_expr = build_assignment(CURR, *lhs);
             let rhs_expr = build_assignment(CURR, *rhs);
@@ -265,7 +271,7 @@ mod tests {
 
         let f = build_disj(lhs.clone(), rhs.clone());
 
-        let expected = build_join(
+        let expected = build_union(
             build_assignment(TP::CURR, lhs),
             build_assignment(TP::CURR, rhs),
         );

@@ -100,7 +100,7 @@ fn main() {
     }*/
 
     println!("Benchmark2:");
-    let policy = "((Once [0, 7] A(x,y)) && B(x,z)) && (~Eventually [0, 7] C(z, x))".to_string();
+    let policy = "((Once [0, 7] A(x,y)) && B(x,z)) || (~Eventually [0, 7] C(z, x))".to_string();
     //let policy = "Eventually [0, 7] C(z, x)".to_string();
     let functions = vec![(
         "in_order".to_string(),
