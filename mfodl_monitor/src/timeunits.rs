@@ -1,42 +1,39 @@
+use std::fmt;
 use std::ops::Add;
 use std::ops::AddAssign;
 use std::ops::Sub;
 use std::ops::SubAssign;
-use std::fmt;
-use timeunits::TS::*;
 use timeunits::TP::*;
+use timeunits::TS::*;
 
 #[derive(Debug, Copy, Clone, PartialEq, Eq, Hash, PartialOrd, Ord, Abomonation)]
 pub struct TimeInterval {
     pub start: TS,
-    pub end: TS
+    pub end: TS,
 }
-
 
 impl TimeInterval {
     pub fn new(start: TS, end: TS) -> TimeInterval {
-        TimeInterval {start, end}
+        TimeInterval { start, end }
     }
 
     pub fn get_start(self) -> Option<usize> {
         match self {
-            TimeInterval {start, end } =>
-                match start {
-                    FINITE(x) => Option::Some(x),
-                    INFINITY => Option::None,
-                    _ => Option::None
-                }
+            TimeInterval { start, end: _ } => match start {
+                FINITE(x) => Option::Some(x),
+                INFINITY => Option::None,
+                _ => Option::None,
+            },
         }
     }
 
     pub fn get_end(self) -> Option<usize> {
         match self {
-            TimeInterval {start, end } =>
-                match end {
-                    FINITE(x) => Option::Some(x),
-                    INFINITY => Option::None,
-                    _ => Option::None
-                }
+            TimeInterval { start: _, end } => match end {
+                FINITE(x) => Option::Some(x),
+                INFINITY => Option::None,
+                _ => Option::None,
+            },
         }
     }
 }
@@ -72,15 +69,19 @@ impl SubAssign<usize> for TimeInterval {
 #[derive(Debug, Copy, Clone, PartialEq, Eq, Hash, PartialOrd, Ord, Abomonation)]
 pub enum TP {
     CURR,
-    PREV
+    PREV,
 }
 
 impl fmt::Display for TP {
     fn fmt(&self, f: &mut fmt::Formatter) -> fmt::Result {
-        write!(f, "{}", match self {
-            CURR => String::from("current"),
-            PREV => String::from("previous")
-        })
+        write!(
+            f,
+            "{}",
+            match self {
+                CURR => String::from("current"),
+                PREV => String::from("previous"),
+            }
+        )
     }
 }
 
@@ -88,7 +89,7 @@ impl fmt::Display for TP {
 pub enum TS {
     FINITE(usize),
     FLAG(usize),
-    INFINITY
+    INFINITY,
 }
 
 impl TS {
@@ -110,11 +111,15 @@ impl TS {
 
 impl fmt::Display for TS {
     fn fmt(&self, f: &mut fmt::Formatter) -> fmt::Result {
-        write!(f, "{}", match self {
-            FINITE(n) => n.to_string(),
-            INFINITY => "INFINITY".into(),
-            FLAG(n) => format!("FLAG({})", n)
-        })
+        write!(
+            f,
+            "{}",
+            match self {
+                FINITE(n) => n.to_string(),
+                INFINITY => "INFINITY".into(),
+                FLAG(n) => format!("FLAG({})", n),
+            }
+        )
     }
 }
 
@@ -123,7 +128,7 @@ impl Add for TS {
 
     fn add(self, other: TS) -> TS {
         match (self, other) {
-            (FINITE(ts1), FINITE(ts2)) => TS::FINITE(ts1+ts2),
+            (FINITE(ts1), FINITE(ts2)) => TS::FINITE(ts1 + ts2),
             (TS::INFINITY, _) => TS::INFINITY,
             (_, TS::INFINITY) => TS::INFINITY,
             (FLAG(n), _) | (_, FLAG(n)) => FLAG(n),
@@ -136,9 +141,9 @@ impl Add<usize> for TS {
 
     fn add(self, n: usize) -> TS {
         match self {
-            FINITE(ts) => { FINITE(ts + n) },
+            FINITE(ts) => FINITE(ts + n),
             INFINITY => INFINITY,
-            FLAG(n) => FLAG(n)
+            FLAG(n) => FLAG(n),
         }
     }
 }
@@ -169,8 +174,8 @@ impl Sub for TS {
                     res = lhs - rhs;
                 }
                 FINITE(res)
-            },
-            (FLAG(n), _) | (_, FLAG(n))=> FLAG(n)
+            }
+            (FLAG(n), _) | (_, FLAG(n)) => FLAG(n),
         }
     }
 }
@@ -180,9 +185,9 @@ impl Sub<usize> for TS {
 
     fn sub(self, n: usize) -> TS {
         match self {
-            FINITE(ts) => { FINITE(if n >= ts {0} else {ts - n})},
+            FINITE(ts) => FINITE(if n >= ts { 0 } else { ts - n }),
             INFINITY => INFINITY,
-            FLAG(n) => FLAG(n)
+            FLAG(n) => FLAG(n),
         }
     }
 }
@@ -219,7 +224,7 @@ mod tests {
         actual = ts1 + ts2;
 
         assert_eq!(expected, actual);
-        
+
         ts2 = INFINITY;
 
         expected = INFINITY;
@@ -244,7 +249,7 @@ mod tests {
         ts1 += ts2;
 
         assert_eq!(expected, ts1);
-        
+
         ts2 = INFINITY;
 
         expected = INFINITY;
@@ -269,7 +274,7 @@ mod tests {
         actual = ts1 - ts2;
 
         assert_eq!(expected, actual);
-        
+
         ts2 = INFINITY;
 
         expected = INFINITY;
@@ -277,7 +282,7 @@ mod tests {
 
         assert_eq!(expected, actual);
     }
-    
+
     #[test]
     fn timestamp_sub_assign() {
         let mut ts1 = FINITE(2);
@@ -294,7 +299,7 @@ mod tests {
         ts1 -= ts2;
 
         assert_eq!(expected, ts1);
-        
+
         ts2 = INFINITY;
 
         expected = INFINITY;

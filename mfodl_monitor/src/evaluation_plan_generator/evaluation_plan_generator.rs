@@ -257,6 +257,21 @@ mod tests {
     }
 
     #[test]
+    fn disj_plan() {
+        let lhs = TEST_FORMULA!(x => 1);
+        let rhs = TEST_FORMULA!(x => 2);
+
+        let f = build_disj(lhs.clone(), rhs.clone());
+
+        let expected = build_join(
+            build_assignment(TP::CURR, lhs),
+            build_assignment(TP::CURR, rhs),
+        );
+
+        test_bool_formula(f, expected)
+    }
+
+    #[test]
     fn exists_plan() {
         let subf = TEST_FORMULA!();
         let f = build_exists("x".into(), subf.clone());

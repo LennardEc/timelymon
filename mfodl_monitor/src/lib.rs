@@ -1,9 +1,9 @@
 #[macro_use]
 extern crate nom;
-extern crate timely;
 extern crate core;
+extern crate timely;
 extern crate timely_communication;
-#[macro_use]
+// #[macro_use]
 extern crate abomonation;
 #[macro_use]
 extern crate abomonation_derive;
@@ -11,21 +11,20 @@ extern crate rand;
 
 #[macro_use]
 mod constants;
-pub mod monitor;
-pub mod timeunits;
-pub mod parser;
-pub mod dependency_graph_generator;
 pub mod dataflow_constructor;
+pub mod dependency_graph_generator;
 mod evaluation_plan_generator;
+pub mod monitor;
+pub mod parser;
+pub mod timeunits;
 
-pub use monitor::monitor_start;
+pub use dataflow_constructor::dataflow_constructor::create_dataflow;
 pub use dependency_graph_generator::dependency_graph_generator::build_dependency_graph;
+pub use evaluation_plan_generator::evaluation_plan_generator::generate_evaluation_plan;
+pub use evaluation_plan_generator::evaluation_plan_generator::Expr;
+pub use monitor::monitor_start;
+pub use parser::formula_syntax_tree::Formula;
 pub use parser::parser::parse_formula;
 pub use timeunits::{TP, TS};
-pub use parser::formula_syntax_tree::Formula;
-pub use dataflow_constructor::dataflow_constructor::create_dataflow;
-pub use evaluation_plan_generator::evaluation_plan_generator::Expr;
-pub use evaluation_plan_generator::evaluation_plan_generator::generate_evaluation_plan;
 
-pub fn main() {
-}
+pub fn main() {}

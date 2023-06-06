@@ -8,20 +8,20 @@ use mfodl_monitor::dataflow_constructor::dataflow_constructor::create_dataflow;
 use std::io::BufReader;
 use std::io::BufRead;
 use std::fs::File;
-use std::io::Write;
-use std::collections::HashMap;
+
+
 use timely::Configuration;
 use timely::dataflow::operators::Input;
 use timely::dataflow::operators::Capture;
-use timely::dataflow::operators::capture::Extract;
+
 use timely::dataflow::operators::Probe;
-use std::time::SystemTime;
-use pbr::ProgressBar;
-use timely::dataflow::operators::Inspect;
-use std::fs::OpenOptions;
+
+
+
+
 
 fn main() {
-    let (send, recv) = ::std::sync::mpsc::channel();
+    let (send, _recv) = ::std::sync::mpsc::channel();
     let send = std::sync::Arc::new(std::sync::Mutex::new(send));
 
     let (send_latency, recv_latency) = ::std::sync::mpsc::channel();
@@ -31,11 +31,11 @@ fn main() {
         verify <policy> <data_file_path> <number_of_workers> <event_rate> <output_file>\n
         E.g. cargo run --bin verify -- 'p(x)' ./data/one_hour 2 1000 ./tmp \n\n";
     let args: Vec<String> = std::env::args().collect();
-    let policy = args.get(1).unwrap_or_else(|| panic!(input_error)).clone();
-    let filepath = args.get(2).unwrap_or_else(|| panic!(input_error)).clone();
-    let num_threads = args.get(3).unwrap_or_else(|| panic!(input_error)).parse::<usize>().unwrap().clone();
-    let event_rate = args.get(4).unwrap_or_else(|| panic!(input_error)).parse::<usize>().unwrap().clone();
-    let output_file = args.get(5).unwrap_or_else(|| panic!(input_error)).clone();
+    let policy = args.get(1).unwrap_or_else(|| panic!("{}", input_error)).clone();
+    let filepath = args.get(2).unwrap_or_else(|| panic!("{}", input_error)).clone();
+    let num_threads = args.get(3).unwrap_or_else(|| panic!("{}", input_error)).parse::<usize>().unwrap();
+    let _event_rate = args.get(4).unwrap_or_else(|| panic!("{}", input_error)).parse::<usize>().unwrap();
+    let output_file = args.get(5).unwrap_or_else(|| panic!("{}", input_error)).clone();
 
     timely::execute(Configuration::Process(num_threads), move |worker| {
         let send = send.lock().unwrap().clone();
@@ -50,9 +50,9 @@ fn main() {
             //let (time_input, time_stream) = scope.new_input::<usize>();
             
             let syntax_tree = parse_formula(&policy);
-            eprintln!("Recognised formula: {}...", syntax_tree.to_string());
+            eprintln!("Recognised formula: {}...", syntax_tree);
             let dependency_graph = build_dependency_graph(&syntax_tree);
-            let (attrs, output) = create_dataflow(dependency_graph, data_stream);
+            let (_attrs, output) = create_dataflow(dependency_graph, data_stream);
             
             //let mut prev_tp = 0;
             //output.inspect_time(move |time, tuple| {
@@ -72,7 +72,7 @@ fn main() {
          let mut preloaded = Vec::new();
              if let Ok(fi) = File::open(&filepath) {
                  println!("Opened file");
-                 let mut file = BufReader::new(&fi);
+                 let file = BufReader::new(&fi);
                  for (counter, line) in file.lines().enumerate() {
                      if counter % worker.peers() == worker.index() {
                          // preload
@@ -117,7 +117,7 @@ fn main() {
     println!("\nAverage latency: {}", latency_median);
 
     let mut latencies_str = String::new();
-    latencies_str.push_str(&format!("{}\n",latency_median.to_string()));
+    latencies_str.push_str(&format!("{}\n",latency_median));
 
     let fst = all_durations.remove(0);
     latencies_str.push_str(&fst.to_string());
@@ -134,20 +134,20 @@ fn main() {
     //    .collect();
 }
 
-fn print_result<T: ToString>(tuple: &Vec<T>, tp: usize, prev_tp: &mut usize) -> String {
+fn print_result<T: ToString>(tuple: &Vec<T>, tp: usize, _prev_tp: &mut usize) -> String {
     let mut s = String::new();
     s.push_str(&format!("Tp {}: ", tp));
     
-    s.push_str(&format!("    "));
+    s.push_str("    ");
     for t in tuple {
         s.push_str(&format!("  {}  ", t.to_string()));
     }
-    s.push_str(&format!("\n"));
+    s.push('\n');
 	s
 }
 
 fn extract_data(line: Result<String, ::std::io::Error>) -> (usize, usize, String) {
-    let mut l = line.unwrap();
+    let l = line.unwrap();
 
     let args: Vec<&str> = l.splitn(3, ' ').collect();  
     let tp = args[0].parse::<usize>().unwrap();

@@ -1,25 +1,25 @@
-use std::collections::{BTreeMap, HashSet};
 use nom::IResult::*;
-use nom::{digit, alphanumeric, IResult, print};
+use nom::{alphanumeric, digit, IResult};
+use std::collections::{BTreeMap, HashSet};
 use std::io::{BufRead, BufReader};
-use std::io::BufWriter;
-use std::io::Write;
-use std::fs::File;
-use parser::formula_syntax_tree::{Arg, build_fact_args, Formula};
 
-pub fn parse_csv_file_to_vec(path : String, name : String) -> BTreeMap<(usize, usize), Vec<String>> {
-    let mut result : BTreeMap<(usize, usize), Vec<String>> = BTreeMap::new();
+use parser::formula_syntax_tree::{build_fact_args, Arg, Formula};
+use std::fs::File;
+
+pub fn parse_csv_file_to_vec(path: String, _name: String) -> BTreeMap<(usize, usize), Vec<String>> {
+    let mut result: BTreeMap<(usize, usize), Vec<String>> = BTreeMap::new();
     if let Ok(f) = File::open(path.clone()) {
         let file = BufReader::new(&f);
         for line in file.lines() {
             let l = line.unwrap();
             match parse_command(&l) {
                 Done(_a, (f, tp, ts)) => {
-                    result.entry((tp.clone(), ts.clone())).or_default().push(f.to_string());
-                },
-                _ => {
-
+                    result
+                        .entry((tp.clone(), ts.clone()))
+                        .or_default()
+                        .push(f.to_string());
                 }
+                _ => {}
             }
         }
     }
@@ -42,9 +42,9 @@ pub fn parse_csv_file_to_vec(path : String, name : String) -> BTreeMap<(usize, u
     result
 }
 
-pub fn parse_delay_csv_file_to_vec(path : String) -> (usize, Vec<(usize, Vec<(usize, String)>)>) {
-    let mut result : Vec<(usize, usize, String)> = Vec::new();
-    let mut tps : HashSet<usize> = HashSet::new();
+pub fn parse_delay_csv_file_to_vec(path: String) -> (usize, Vec<(usize, Vec<(usize, String)>)>) {
+    let mut result: Vec<(usize, usize, String)> = Vec::new();
+    let mut tps: HashSet<usize> = HashSet::new();
     if let Ok(f) = File::open(path.clone()) {
         let file = BufReader::new(&f);
         for line in file.lines() {
@@ -54,7 +54,7 @@ pub fn parse_delay_csv_file_to_vec(path : String) -> (usize, Vec<(usize, Vec<(us
                     result.push((tp.clone(), ts.clone(), f.to_string()));
                     //println!("TP: {}    TS: {}    Pred: {}", tp, ts, f.to_string());
                     tps.insert(tp);
-                },
+                }
                 _ => {
                     //watermarks.push(c);
                 }
@@ -64,26 +64,26 @@ pub fn parse_delay_csv_file_to_vec(path : String) -> (usize, Vec<(usize, Vec<(us
 
     // group as much as possible to use give iterator
     // aggregate all connected elements
-    let mut agg_res: Vec<(usize,  Vec<(usize, String)>)> = Vec::new();
+    let mut agg_res: Vec<(usize, Vec<(usize, String)>)> = Vec::new();
     let mut tmp_res = Vec::new();
 
-    for i in 0..(result.len()-2) {
+    for i in 0..(result.len() - 2) {
         let (tp, ts, res) = result[i].clone();
-        let mut curr = result[i].0;
-        let mut next = result[i+1].0;
+        let curr = result[i].0;
+        let next = result[i + 1].0;
 
         if curr != next {
             // end of segment
             tmp_res.push((ts, res));
             agg_res.push((tp, tmp_res.clone()));
             tmp_res.clear();
-        }else {
+        } else {
             // inside segment
             tmp_res.push((ts, res));
         }
     }
 
-    let ind = result.len()-1;
+    let ind = result.len() - 1;
     tmp_res.push((result[ind].1, result[ind].2.clone()));
     agg_res.push((result[ind].0, tmp_res.clone()));
 
@@ -99,9 +99,8 @@ pub fn parse_delay_csv_file_to_vec(path : String) -> (usize, Vec<(usize, Vec<(us
     (tps.len(), agg_res)
 }
 
-
-pub fn parse_verimon_results(path : String) -> BTreeMap<(usize, usize), Vec<Vec<Arg>>> {
-    let mut result : BTreeMap<(usize, usize), Vec<Vec<Arg>>> = BTreeMap::new();
+pub fn parse_verimon_results(path: String) -> BTreeMap<(usize, usize), Vec<Vec<Arg>>> {
+    let mut result: BTreeMap<(usize, usize), Vec<Vec<Arg>>> = BTreeMap::new();
     if let Ok(f) = File::open(path) {
         let file = BufReader::new(&f);
         for line in file.lines() {
@@ -109,8 +108,11 @@ pub fn parse_verimon_results(path : String) -> BTreeMap<(usize, usize), Vec<Vec<
             match parse_result(&l) {
                 Done(_a, (tp, ts, mut vec)) => {
                     //println!("tp {} and ts {} length {}", tp.clone(), ts.clone(), vec.len());
-                    result.entry((tp.clone(), ts.clone())).or_default().append(&mut vec);
-                },
+                    result
+                        .entry((tp.clone(), ts.clone()))
+                        .or_default()
+                        .append(&mut vec);
+                }
                 _ => {
                     println!("-------------------- error  while parsing VeriMon result file ------------------")
                 }
@@ -146,9 +148,7 @@ fn tuples(input: &str) -> IResult<&str, Vec<Vec<Arg>>> {
                 res.push(r);
                 str = st;
             }
-            _ => {
-                break
-            }
+            _ => break,
         }
     }
 
@@ -198,7 +198,6 @@ named!(parse_delay_command<&str, (Formula, usize, usize)>,
         (build_fact_args(command, args), tp.parse::<usize>().unwrap(), ts.parse::<usize>().unwrap())
     ))
 );
-
 
 named!(parse_command<&str, (Formula, usize, usize)>,
     ws!(do_parse!(
@@ -264,13 +263,13 @@ named!(number<&str, Arg>,
 
 #[cfg(test)]
 mod tests {
-    use parse_formula;
-    use timeunits::{TimeInterval, TS};
     use constants::TEST_FACT;
+    use parse_formula;
     use parser::csv_parser::{parse_result, tuple, tuples};
-    use parser::formula_syntax_tree::*;
+    use parser::formula_syntax_tree::Arg::{Int, Str, Var};
     use parser::formula_syntax_tree::Formula::*;
-    use parser::formula_syntax_tree::Arg::{Int, Var, Str};
+    use parser::formula_syntax_tree::*;
+    use timeunits::{TimeInterval, TS};
 
     #[test]
     fn tuple_test() {
@@ -284,22 +283,37 @@ mod tests {
     #[test]
     fn tuples_test() {
         let tmp = tuples("(1,2,3) (10,20,30)").unwrap().1;
-        assert_eq!(vec![vec![Arg::Int(1), Arg::Int(2), Arg::Int(3)],
-                        vec![Arg::Int(10), Arg::Int(20), Arg::Int(30)]], tmp);
+        assert_eq!(
+            vec![
+                vec![Arg::Int(1), Arg::Int(2), Arg::Int(3)],
+                vec![Arg::Int(10), Arg::Int(20), Arg::Int(30)]
+            ],
+            tmp
+        );
 
         let tmp = tuples("(4,626199108,3) (8,177376714,1)").unwrap().1;
-        assert_eq!(vec![vec![Arg::Int(4), Arg::Int(626199108), Arg::Int(3)],
-                        vec![Arg::Int(8), Arg::Int(177376714), Arg::Int(1)]], tmp);
-
+        assert_eq!(
+            vec![
+                vec![Arg::Int(4), Arg::Int(626199108), Arg::Int(3)],
+                vec![Arg::Int(8), Arg::Int(177376714), Arg::Int(1)]
+            ],
+            tmp
+        );
     }
 
     #[test]
     fn parse_result_test() {
-        let tmp = parse_result("@1 (time point 1): (4,626199108,3) (8,177376714,1)").unwrap().1;
+        let tmp = parse_result("@1 (time point 1): (4,626199108,3) (8,177376714,1)")
+            .unwrap()
+            .1;
         assert_eq!(tmp.0, 1);
         assert_eq!(tmp.1, 1);
-        assert_eq!(vec![vec![Arg::Int(4), Arg::Int(626199108), Arg::Int(3)],
-                        vec![Arg::Int(8), Arg::Int(177376714), Arg::Int(1)]], tmp.2);
+        assert_eq!(
+            vec![
+                vec![Arg::Int(4), Arg::Int(626199108), Arg::Int(3)],
+                vec![Arg::Int(8), Arg::Int(177376714), Arg::Int(1)]
+            ],
+            tmp.2
+        );
     }
 }
-

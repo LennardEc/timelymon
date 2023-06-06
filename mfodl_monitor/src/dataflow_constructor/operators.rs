@@ -1,42 +1,30 @@
-use abomonation::Abomonation;
-use nom::print;
-use std::cmp::min;
 use std::collections::{BTreeMap, HashMap, HashSet};
-use std::fmt::{Debug, Formatter};
-use std::fs::File;
+use std::fmt::Formatter;
+
 use std::io::Write;
-use std::iter::FromIterator;
+
 use std::ops::Bound::{Excluded, Included};
-use std::ops::Range;
-use std::time::Instant;
+
 use std::{fmt, vec};
 //use rustyline::CompletionType::List;
 use timely::dataflow::channels::pact::Exchange;
-use timely::dataflow::channels::pact::ParallelizationContract;
-use timely::dataflow::channels::pact::Pipeline;
-use timely::dataflow::channels::pushers::Tee;
-use timely::dataflow::channels::Content;
-use timely::dataflow::operators::generic::builder_rc::OperatorBuilder;
+
 use timely::dataflow::operators::generic::FrontierNotificator;
-use timely::dataflow::operators::generic::FrontieredInputHandle;
-use timely::dataflow::operators::generic::Notificator;
-use timely::dataflow::operators::generic::OutputHandle;
+
 use timely::dataflow::operators::Capability;
-use timely::dataflow::operators::{CapabilityRef, Exchange as op, Operator};
+use timely::dataflow::operators::{Exchange as op, Operator};
 use timely::dataflow::operators::{Filter as timely, Map};
 use timely::dataflow::{Scope, Stream};
-use timely::progress::frontier::MutableAntichain;
+
 use timely::progress::nested::product::Product;
 use timely::progress::timestamp::RootTimestamp;
-use timely::PartialOrder;
 
 use constants::calculate_hash;
 use dataflow_constructor::dataflow_constructor::FlowValues::{Data, MetaData};
 use dataflow_constructor::dataflow_constructor::Record;
 use dataflow_constructor::satisfaction_ds::{Intervals, NaiveSatisfactionDs, SatisfactionDs};
-use parser::formula_syntax_tree::{build_false, Arg};
-use timeunits::{TimeInterval, TS};
-use TP;
+use parser::formula_syntax_tree::Arg;
+use timeunits::TimeInterval;
 
 pub struct Profiling {
     pub(crate) op_name: String,
@@ -429,7 +417,7 @@ impl<G: Scope<Timestamp = Product<RootTimestamp, usize>>> Operators<G>
             lhs_pact,
             rhs_pact,
             "Since",
-            move |cap, info| {
+            move |_cap, _info| {
                 let mut notificator = FrontierNotificator::new();
                 let mut alpha_notificator = FrontierNotificator::new();
                 let mut beta_notificator = FrontierNotificator::new();
@@ -624,7 +612,7 @@ impl<G: Scope<Timestamp = Product<RootTimestamp, usize>>> Operators<G>
 
                             if !alpha_keys.is_empty() {
                                 // remove empty entries
-                                betas.retain(|rec, vec| !vec.is_empty());
+                                betas.retain(|_rec, vec| !vec.is_empty());
                             }
                         },
                     );
@@ -692,7 +680,7 @@ impl<G: Scope<Timestamp = Product<RootTimestamp, usize>>> Operators<G>
             lhs_pact,
             rhs_pact,
             "Until",
-            |capability, info| {
+            |_capability, _info| {
                 let mut alpha_notificator = FrontierNotificator::new();
                 let mut beta_notificator = FrontierNotificator::new();
                 let mut notificator = FrontierNotificator::new();
@@ -919,7 +907,7 @@ impl<G: Scope<Timestamp = Product<RootTimestamp, usize>>> Operators<G>
 
                             if !alpha_keys.is_empty() {
                                 // remove empty entries
-                                betas.retain(|rec, vec| !vec.is_empty());
+                                betas.retain(|_rec, vec| !vec.is_empty());
                             }
                         },
                     );
@@ -978,7 +966,7 @@ impl<G: Scope<Timestamp = Product<RootTimestamp, usize>>> Operators<G>
 
         let indices = get_var_indices(&attrs, var);
 
-        let output = timely::filter(self, move |(ts, rec)| match rec {
+        let output = timely::filter(self, move |(_ts, rec)| match rec {
             Data(_, tuple) => var_equals_val(tuple, &val, &indices),
             _ => true,
         });
@@ -997,7 +985,7 @@ impl<G: Scope<Timestamp = Product<RootTimestamp, usize>>> Operators<G>
 
         let indices = get_var_indices(&attrs, var);
 
-        let output = timely::filter(self, move |(ts, rec)| match rec {
+        let output = timely::filter(self, move |(_ts, rec)| match rec {
             Data(_, tuple) => !var_equals_val(tuple, &val, &indices),
             _ => true,
         });
@@ -1059,7 +1047,7 @@ impl<G: Scope<Timestamp = Product<RootTimestamp, usize>>> Operators<G>
 
         (
             vec![],
-            timely::filter(self, move |(ts, tuple)| match tuple {
+            timely::filter(self, move |(_ts, tuple)| match tuple {
                 Data(true, _) => true,
                 _ => false,
             }),
@@ -1107,7 +1095,7 @@ pub(crate) fn compute_beta_satisfaction(
 ) -> Vec<(usize, usize, Vec<Arg>)> {
     let start_is_zero = match time_interval.get_start() {
         None => false,
-        Some(x) => (x == 0),
+        Some(x) => x == 0,
     };
     return if start_is_zero {
         let ts = *time_table.get(&current_tp).unwrap_or(&0);
@@ -1119,7 +1107,7 @@ pub(crate) fn compute_beta_satisfaction(
 
 pub(crate) fn compute_alpha_satisfactions(
     beta_record: Vec<Arg>,
-    mut beta_ds: &mut NaiveSatisfactionDs,
+    beta_ds: &mut NaiveSatisfactionDs,
     time_table: &HashMap<usize, usize>,
     time_interval: TimeInterval,
 ) -> Vec<(usize, usize, Vec<Arg>)> {
@@ -1204,7 +1192,7 @@ pub(crate) fn mem_since(
     lowest_satisfied_tp: usize,
     highest_satisfied_tp: usize,
     time_interval: TimeInterval,
-    mut tp_to_ts: &HashMap<usize, usize>,
+    tp_to_ts: &HashMap<usize, usize>,
 ) -> bool {
     let beta_ts = *tp_to_ts.get(&lowest_satisfied_tp).unwrap_or(&0);
     let alpha_ts = *tp_to_ts.get(&highest_satisfied_tp).unwrap_or(&0);
@@ -1338,7 +1326,7 @@ pub(crate) fn process_alpha(
             to_remove.push(ent.clone());
         }
 
-        let mut tmp_beta = betas.entry(ent.clone()).or_default();
+        let tmp_beta = betas.entry(ent.clone()).or_default();
         for (_, tmp) in tmp_beta {
             // single loop
             //if *ds_tp < tp { // single if
@@ -1423,7 +1411,7 @@ pub fn get_common_variables(lhs: Vec<String>, rhs: Vec<String>) -> (Vec<String>,
     lhs.clone()
         .into_iter()
         .enumerate()
-        .for_each(|(i, var_name)| {
+        .for_each(|(_i, var_name)| {
             rhs.clone()
                 .into_iter()
                 .enumerate()

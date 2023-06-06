@@ -3,15 +3,15 @@ extern crate timely;
 extern crate rand;
 
 use std::collections::{BTreeMap, HashMap};
-use std::iter::zip;
+
 use std::time::Instant;
 use rand::{Rng, StdRng};
 use timely::dataflow::operators::capture::Extract;
-use timely::dataflow::operators::{Capture, Input, Probe, UnorderedInput};
+use timely::dataflow::operators::{Capture, Probe, UnorderedInput};
 use timely::progress::nested::product::Product;
 use timely::progress::timestamp::RootTimestamp;
 use mfodl_monitor::{build_dependency_graph, create_dataflow, parse_formula};
-use mfodl_monitor::dataflow_constructor::dataflow_constructor::FlowValues;
+
 use mfodl_monitor::dataflow_constructor::dataflow_constructor::FlowValues::{Data, MetaData};
 use mfodl_monitor::parser::csv_parser::{parse_csv_file_to_vec, parse_delay_csv_file_to_vec, parse_verimon_results};
 use mfodl_monitor::parser::formula_syntax_tree::Arg;
@@ -125,7 +125,7 @@ fn main() {
                 let mut time_per_run = Vec::new();
                 for _ in 0..num_runs {
                     let full_time = Instant::now();
-                    func(policy.clone(), path_data.clone(), path_result.clone(), nm_workers.clone());
+                    func(policy.clone(), path_data.clone(), path_result.clone(), nm_workers);
                     time_per_run.push(full_time.elapsed().as_micros());
                 }
                 let mut tmp_time = 0;
@@ -184,7 +184,7 @@ fn main() {
 
 fn delay_input(policy: String, path_data: String, _ : String, workers: usize) {
     let start = Instant::now();
-    let (tps, result) = parse_delay_csv_file_to_vec(path_data.clone());
+    let (tps, result) = parse_delay_csv_file_to_vec(path_data);
     println!("Size res: {}", result.len());
 
     //let mut expected = parse_verimon_results(path_result);
@@ -198,11 +198,11 @@ fn delay_input(policy: String, path_data: String, _ : String, workers: usize) {
     let time_execute = Instant::now();
     timely::execute(timely::Configuration::Process(workers), move |worker| {
         let send = send.lock().unwrap().clone();
-        let (mut input, cap, probe) =
+        let (mut input, cap, _probe) =
             worker.dataflow::<usize, _, _>(|scope| {
                 let ((input, input_cap), stream) = scope.new_unordered_input::<(usize, String)>();
 
-                let (attrs, output) = create_dataflow(graph.clone(), stream);
+                let (_attrs, output) = create_dataflow(graph.clone(), stream);
 
                 let probe = output.probe();
                 output.capture_into(send);
@@ -216,7 +216,7 @@ fn delay_input(policy: String, path_data: String, _ : String, workers: usize) {
         if worker.index() == 0 {
             let mut prods : HashMap<usize, Product<RootTimestamp, usize>> = HashMap::new();
             for i in 0..tps {
-                prods.insert(i, Product::new(cap.outer.clone(), i));
+                prods.insert(i, Product::new(cap.outer, i));
             }
 
             let mut c = 0;
@@ -231,7 +231,7 @@ fn delay_input(policy: String, path_data: String, _ : String, workers: usize) {
                 }
             }
             worker.step();
-            let new_prod = Product::new(cap.outer.clone(), result.len());
+            let new_prod = Product::new(cap.outer, result.len());
             input.session(cap.delayed(&new_prod)).give((10000, "<eos>".parse().unwrap()));
             worker.step();
         }
@@ -242,7 +242,7 @@ fn delay_input(policy: String, path_data: String, _ : String, workers: usize) {
 
     let start_post = Instant::now();
     // Vector holding a tuple (timepoint, vector with data for each timestamp)
-    let mut actual_res: Vec<_> = recv.extract().iter().cloned()
+    let _actual_res: Vec<_> = recv.extract().iter().cloned()
         .map(|(time, tuples)| (time.inner, tuples))
         .collect();
 
@@ -260,20 +260,20 @@ fn out_order_tuple_input(policy: String, path_data: String, path_result: String,
 
     let mut res_hash = HashMap::new();
     result.iter().for_each(|((tp, ts), tuples)| {
-        res_hash.insert((tp.clone(), ts.clone()), tuples.clone());
+        res_hash.insert((*tp, *ts), tuples.clone());
     });
 
     let mut timed_data = Vec::new();
     res_hash.iter().for_each(|((tp, ts), tuples)| {
         for tup in tuples {
-            timed_data.push((tp.clone(), ts.clone(), tup.clone()));
+            timed_data.push((*tp, *ts, tup.clone()));
         }
     });
 
     let mut rng = StdRng::new().unwrap();
     rng.shuffle(&mut timed_data);
 
-    let mut expected = parse_verimon_results(path_result);
+    let _expected = parse_verimon_results(path_result);
     println!("Time elapsed preparation is: {:?}", start.elapsed());
 
     let start_overhead = Instant::now();
@@ -284,11 +284,11 @@ fn out_order_tuple_input(policy: String, path_data: String, path_result: String,
     let time_execute = Instant::now();
     timely::execute(timely::Configuration::Process(workers), move |worker| {
         let send = send.lock().unwrap().clone();
-        let (mut input, cap, probe) =
+        let (mut input, cap, _probe) =
             worker.dataflow::<usize, _, _>(|scope| {
                 let ((input, input_cap), stream) = scope.new_unordered_input::<(usize, String)>();
 
-                let (attrs, output) = create_dataflow(graph.clone(), stream);
+                let (_attrs, output) = create_dataflow(graph.clone(), stream);
 
                 let probe = output.probe();
                 output.capture_into(send);
@@ -302,12 +302,12 @@ fn out_order_tuple_input(policy: String, path_data: String, path_result: String,
         if worker.index() == 0 {
             let mut prods = HashMap::new();
             for i in 0..result.len() {
-                prods.insert(i, Product::new(cap.outer.clone(), i));
+                prods.insert(i, Product::new(cap.outer, i));
             }
             let mut c = 0;
             for (tmp_tp, tmp_ts, tmp_data) in timed_data.clone() {
                 let new_prod = prods.entry(tmp_tp).or_default();
-                input.session(cap.delayed(&new_prod)).give((tmp_ts, tmp_data));
+                input.session(cap.delayed(new_prod)).give((tmp_ts, tmp_data));
 
                 if c % 500 == 0 {
                     worker.step();
@@ -316,7 +316,7 @@ fn out_order_tuple_input(policy: String, path_data: String, path_result: String,
             }
             worker.step();
 
-            let new_prod = Product::new(cap.outer.clone(), result.len());
+            let new_prod = Product::new(cap.outer, result.len());
             input.session(cap.delayed(&new_prod)).give((10000, "<eos>".parse().unwrap()));
             worker.step();
         }
@@ -327,14 +327,14 @@ fn out_order_tuple_input(policy: String, path_data: String, path_result: String,
 
     let start_post = Instant::now();
     // Vector holding a tuple (timepoint, vector with data for each timestamp)
-    let mut actual_res: Vec<_> = recv.extract().iter().cloned()
+    let actual_res: Vec<_> = recv.extract().iter().cloned()
         .map(|(time, tuples)| (time.inner, tuples))
         .collect();
 
     let mut btree_res = BTreeMap::new();
     actual_res.iter().for_each(|(tp, data)| {
         let mut tmp_vec = Vec::new();
-        let mut ts = data[0].0;
+        let ts = data[0].0;
         data.iter().for_each(|(_, rec)| {
             match rec {
                 Data(_, rec) => {
@@ -344,7 +344,7 @@ fn out_order_tuple_input(policy: String, path_data: String, path_result: String,
             }
         });
 
-        btree_res.insert((tp.clone(), ts), tmp_vec);
+        btree_res.insert((*tp, ts), tmp_vec);
     });
 
     //print_operator_result(btree_res.clone());
@@ -360,37 +360,37 @@ fn out_order_input(policy: String, path_data: String, path_result: String, worke
 
     let mut res_hash = HashMap::new();
     result.iter().for_each(|((tp, ts), tuples)| {
-        res_hash.insert((tp.clone(), ts.clone()), tuples.clone());
+        res_hash.insert((*tp, *ts), tuples.clone());
     });
 
     let mut times = Vec::new();
     let mut datas = Vec::new();
 
     res_hash.iter().for_each(|((tp, ts), tuples)| {
-        times.push((tp.clone(), ts.clone()));
+        times.push((*tp, *ts));
         datas.push(tuples.clone());
     });
 
-    let mut expected = parse_verimon_results(path_result);
+    let _expected = parse_verimon_results(path_result);
     println!("Time elapsed preparation is: {:?}", start.elapsed());
 
     let start_overhead = Instant::now();
     let (send, recv) = ::std::sync::mpsc::channel();
     let send = ::std::sync::Arc::new(::std::sync::Mutex::new(send));
 
-    let input_data: Vec<Vec<String>> = datas.clone().into_iter().map(|data| {
-        data.into_iter().map(|d| d.to_string()).collect()
+    let input_data: Vec<Vec<String>> = datas.into_iter().map(|data| {
+        data.into_iter().collect()
     }).collect();
 
     let graph = build_dependency_graph(&parse_formula(&policy));
     let time_execute = Instant::now();
     timely::execute(timely::Configuration::Process(workers), move |worker| {
         let send = send.lock().unwrap().clone();
-        let (mut input, cap, probe) =
+        let (mut input, cap, _probe) =
             worker.dataflow::<usize, _, _>(|scope| {
                 let ((input, input_cap), stream) = scope.new_unordered_input::<(usize, String)>();
 
-                let (attrs, output) = create_dataflow(graph.clone(), stream);
+                let (_attrs, output) = create_dataflow(graph.clone(), stream);
 
                 let probe = output.probe();
                 output.capture_into(send);
@@ -404,7 +404,7 @@ fn out_order_input(policy: String, path_data: String, path_result: String, worke
         if worker.index() == 0 {
             for round in 0usize..times.len() {
                 let next_epoch = times[round].0;
-                let new_prod = Product::new(cap.outer.clone(), next_epoch);
+                let new_prod = Product::new(cap.outer, next_epoch);
 
                 let data = input_data.get(round).unwrap_or(&Vec::new()).clone();
 
@@ -416,7 +416,7 @@ fn out_order_input(policy: String, path_data: String, path_result: String, worke
                 input.session(cap.delayed(&new_prod)).give_iterator(send_data.into_iter());
                 worker.step();
             }
-            let new_prod = Product::new(cap.outer.clone(), times.len());
+            let new_prod = Product::new(cap.outer, times.len());
             input.session(cap.delayed(&new_prod)).give((10000, "<eos>".parse().unwrap()));
             worker.step();
         }
@@ -427,14 +427,14 @@ fn out_order_input(policy: String, path_data: String, path_result: String, worke
 
     let start_post = Instant::now();
     // Vector holding a tuple (timepoint, vector with data for each timestamp)
-    let mut actual_res: Vec<_> = recv.extract().iter().cloned()
+    let actual_res: Vec<_> = recv.extract().iter().cloned()
         .map(|(time, tuples)| (time.inner, tuples))
         .collect();
 
     let mut btree_res = BTreeMap::new();
     actual_res.iter().for_each(|(tp, data)| {
         let mut tmp_vec = Vec::new();
-        let mut ts = data[0].0;
+        let ts = data[0].0;
         data.iter().for_each(|(_, rec)| {
             match rec {
                 Data(_, rec) => {
@@ -444,7 +444,7 @@ fn out_order_input(policy: String, path_data: String, path_result: String, worke
             }
         });
 
-        btree_res.insert((tp.clone(), ts), tmp_vec);
+        btree_res.insert((*tp, ts), tmp_vec);
     });
 
     //print_operator_result(btree_res.clone());
@@ -456,20 +456,20 @@ fn out_order_input(policy: String, path_data: String, path_result: String, worke
 
 fn reverse_order_input(policy: String, path_data: String, path_result: String, workers: usize) {
     let start = Instant::now();
-    let mut result = parse_csv_file_to_vec(path_data.clone(), path_data);
+    let result = parse_csv_file_to_vec(path_data.clone(), path_data);
 
     let mut times = Vec::new();
     let mut datas = Vec::new();
 
     result.iter().for_each(|((tp, ts), tuples)| {
-        times.push((tp.clone(), ts.clone()));
+        times.push((*tp, *ts));
         datas.push(tuples.clone());
     });
 
     times.reverse();
     datas.reverse();
 
-    let mut expected = parse_verimon_results(path_result);
+    let _expected = parse_verimon_results(path_result);
     println!("Time elapsed preparation is: {:?}", start.elapsed());
 
     let start_overhead = Instant::now();
@@ -477,18 +477,18 @@ fn reverse_order_input(policy: String, path_data: String, path_result: String, w
     let send = ::std::sync::Arc::new(::std::sync::Mutex::new(send));
 
     let input_data: Vec<Vec<String>> = datas.clone().into_iter().map(|data| {
-        data.into_iter().map(|d| d.to_string()).collect()
+        data.into_iter().collect()
     }).collect();
 
     let graph = build_dependency_graph(&parse_formula(&policy));
     let time_execute = Instant::now();
     timely::execute(timely::Configuration::Process(workers), move |worker| {
         let send = send.lock().unwrap().clone();
-        let (mut input, cap, probe) =
+        let (mut input, cap, _probe) =
             worker.dataflow::<usize, _, _>(|scope| {
                 let ((input, input_cap), stream) = scope.new_unordered_input::<(usize, String)>();
 
-                let (attrs, output) = create_dataflow(graph.clone(), stream);
+                let (_attrs, output) = create_dataflow(graph.clone(), stream);
 
                 let probe = output.probe();
                 output.capture_into(send);
@@ -502,7 +502,7 @@ fn reverse_order_input(policy: String, path_data: String, path_result: String, w
         if worker.index() == 0 {
             for round in 0usize..times.len() {
                 let next_epoch = times[round].0;
-                let new_prod = Product::new(cap.outer.clone(), next_epoch);
+                let new_prod = Product::new(cap.outer, next_epoch);
 
                 let data = input_data.get(round).unwrap_or(&Vec::new()).clone();
 
@@ -514,7 +514,7 @@ fn reverse_order_input(policy: String, path_data: String, path_result: String, w
                 input.session(cap.delayed(&new_prod)).give_iterator(send_data.into_iter());
                 worker.step();
             }
-            let new_prod = Product::new(cap.outer.clone(), times.len());
+            let new_prod = Product::new(cap.outer, times.len());
             input.session(cap.delayed(&new_prod)).give((10000, "<eos>".parse().unwrap()));
             worker.step();
         }
@@ -525,14 +525,14 @@ fn reverse_order_input(policy: String, path_data: String, path_result: String, w
 
     let start_post = Instant::now();
     // Vector holding a tuple (timepoint, vector with data for each timestamp)
-    let mut actual_res: Vec<_> = recv.extract().iter().cloned()
+    let actual_res: Vec<_> = recv.extract().iter().cloned()
         .map(|(time, tuples)| (time.inner, tuples))
         .collect();
 
     let mut btree_res = BTreeMap::new();
     actual_res.iter().for_each(|(tp, data)| {
         let mut tmp_vec = Vec::new();
-        let mut ts = data[0].0;
+        let ts = data[0].0;
         data.iter().for_each(|(_, rec)| {
             match rec {
                 Data(_, rec) => {
@@ -542,7 +542,7 @@ fn reverse_order_input(policy: String, path_data: String, path_result: String, w
             }
         });
 
-        btree_res.insert((tp.clone(), ts), tmp_vec);
+        btree_res.insert((*tp, ts), tmp_vec);
     });
 
     //print_operator_result(btree_res.clone());
@@ -552,12 +552,12 @@ fn reverse_order_input(policy: String, path_data: String, path_result: String, w
     println!("Time elapsed for post-processing and verification: {:?}", start_post.elapsed());
 }
 
-fn in_order_input(policy: String, path_data: String, path_result: String, workers: usize) {
+fn in_order_input(policy: String, path_data: String, _path_result: String, workers: usize) {
     let start = Instant::now();
     //((ONCE[0,7] A(x,y)) IMPLIES NOT B(y,z)) OR EVENTUALLY[0,7] C(z,x)
     //let policy = "((Once [0, 7] A(x,y)) && B(y,z)) && (~Eventually [0, 7] C(z, x))".to_string();
     //let policy = "((Once [0, 7] A(x,y)) -> ~ B(y,z)) || Eventually [0, 7] C(z, x)".to_string();
-    let mut result = parse_csv_file_to_vec(path_data.clone(), path_data);
+    let result = parse_csv_file_to_vec(path_data.clone(), path_data);
 
     println!("Length result: {}", result.len());
 
@@ -566,7 +566,7 @@ fn in_order_input(policy: String, path_data: String, path_result: String, worker
     let mut datas = Vec::new();
 
     result.iter().for_each(|((tp, ts), tuples)| {
-        times.push((tp.clone(), ts.clone()));
+        times.push((*tp, *ts));
         datas.push(tuples.clone());
     });
 
@@ -577,19 +577,19 @@ fn in_order_input(policy: String, path_data: String, path_result: String, worker
     let (send, recv) = ::std::sync::mpsc::channel();
     let send = ::std::sync::Arc::new(::std::sync::Mutex::new(send));
 
-    let input_data: Vec<Vec<String>> = datas.clone().into_iter().map(|data| {
-        data.into_iter().map(|d| d.to_string()).collect()
+    let input_data: Vec<Vec<String>> = datas.into_iter().map(|data| {
+        data.into_iter().collect()
     }).collect();
 
     let graph = build_dependency_graph(&parse_formula(&policy));
     let time_execute = Instant::now();
     timely::execute(timely::Configuration::Process(workers), move |worker| {
         let send = send.lock().unwrap().clone();
-        let (mut input, cap, probe) =
+        let (mut input, cap, _probe) =
             worker.dataflow::<usize, _, _>(|scope| {
                 let ((input, input_cap), stream) = scope.new_unordered_input::<(usize, String)>();
 
-                let (attrs, output) = create_dataflow(graph.clone(), stream);
+                let (_attrs, output) = create_dataflow(graph.clone(), stream);
 
                 let probe = output.probe();
                 output.capture_into(send);
@@ -603,7 +603,7 @@ fn in_order_input(policy: String, path_data: String, path_result: String, worker
         if worker.index() == 0 {
             for round in 0usize..times.len() {
                 let next_epoch = times[round].0;
-                let new_prod = Product::new(cap.outer.clone(), next_epoch);
+                let new_prod = Product::new(cap.outer, next_epoch);
 
                 let data = input_data.get(round).unwrap_or(&Vec::new()).clone();
 
@@ -615,7 +615,7 @@ fn in_order_input(policy: String, path_data: String, path_result: String, worker
                 input.session(cap.delayed(&new_prod)).give_iterator(send_data.into_iter());
                 worker.step();
             }
-            let new_prod = Product::new(cap.outer.clone(), times.len());
+            let new_prod = Product::new(cap.outer, times.len());
             input.session(cap.delayed(&new_prod)).give((10000000, "<eos>".parse().unwrap()));
             worker.step();
         }
@@ -626,7 +626,7 @@ fn in_order_input(policy: String, path_data: String, path_result: String, worker
 
     let start_post = Instant::now();
     // Vector holding a tuple (timepoint, vector with data for each timestamp)
-    let actual_res: Vec<_> = recv.extract().iter().cloned()
+    let _actual_res: Vec<_> = recv.extract().iter().cloned()
         .map(|(time, tuples)| (time.inner, tuples))
         .collect();
 
@@ -685,7 +685,7 @@ fn verify_results(actual: BTreeMap<(usize, usize), Vec<Vec<Arg>>>, expected : BT
         }
     }
     println!("Results Verified succesfully");
-    return true
+    true
 }
 
 fn print_operator_result(res: BTreeMap<(usize, usize), Vec<Vec<Arg>>>) {
@@ -695,7 +695,7 @@ fn print_operator_result(res: BTreeMap<(usize, usize), Vec<Vec<Arg>>>) {
             print!("    ");
             print!("TS {}:", ts);
             for v_ in tuple {
-                print!(" {}  ", v_.to_string())
+                print!(" {}  ", v_)
             }
             println!();
         }

@@ -2861,7 +2861,7 @@ mod test {
         let lhs_attrs = vec!["x".into()];
         let rhs_attrs = vec!["x".into()];
 
-        let mut expected = vec![
+        let expected = vec![
             (0, vec![(0, vec![1]), (0, vec![2])]),
             (1, vec![(1, vec![3]), (1, vec![5])]),
             (2, vec![(2, vec![6]), (2, vec![7])]),
@@ -2960,7 +2960,7 @@ mod test {
             vec![StreamData::M(5, true)],
         ];
 
-        let mut data_expected = vec![
+        let data_expected = vec![
             (0, vec![(0, vec![1, 1])]),
             (1, vec![(1, vec![1, 1])]),
             (2, vec![(2, vec![1, 1])]),
@@ -2974,7 +2974,7 @@ mod test {
         let lhs_attrs: Vec<String> = vec!["x".into()];
         let rhs_attrs: Vec<String> = vec!["x".into(), "y".into()];
 
-        let mut vecs = &[0, 1, 2, 3, 4, 5];
+        let vecs = &[0, 1, 2, 3, 4, 5];
         let permutations_lhs = permutations(vecs);
 
         let permutations_rhs = vec![
@@ -3029,7 +3029,7 @@ mod test {
             vec![StreamData::M(5, true)],
         ];
 
-        let mut data_expected = vec![
+        let data_expected = vec![
             (3, vec![(3, vec![1, 2])]),
             (4, vec![(4, vec![1, 2])]),
             (5, vec![(5, vec![1, 2])]),
@@ -3040,7 +3040,7 @@ mod test {
         let lhs_attrs: Vec<String> = vec!["x".into()];
         let rhs_attrs: Vec<String> = vec!["x".into(), "y".into()];
 
-        let mut vecs = &[0, 1, 2, 3, 4, 5];
+        let vecs = &[0, 1, 2, 3, 4, 5];
         let permutations_lhs = permutations(vecs);
 
         // zero and three all permutations
@@ -3096,7 +3096,7 @@ mod test {
             vec![StreamData::M(5, true)],
         ];
 
-        let mut data_expected = vec![
+        let data_expected = vec![
             (0, vec![(0, vec![1, 1])]),
             (1, vec![(1, vec![1, 1])]),
             (2, vec![(2, vec![1, 1])]),
@@ -3110,7 +3110,7 @@ mod test {
         let lhs_attrs: Vec<String> = vec!["x".into()];
         let rhs_attrs: Vec<String> = vec!["x".into(), "y".into()];
 
-        let mut vecs = &[0, 1, 2, 3, 4, 5];
+        let vecs = &[0, 1, 2, 3, 4, 5];
         let permutations_lhs = permutations(vecs);
 
         let mut c = 0;
@@ -3155,7 +3155,7 @@ mod test {
             vec![StreamData::D(5, vec![1, 1])],
         ];
 
-        let mut data_expected = vec![
+        let data_expected = vec![
             (0, vec![(0, vec![1, 1])]),
             (1, vec![(1, vec![1, 1])]),
             (2, vec![(2, vec![1, 1])]),
@@ -3169,7 +3169,7 @@ mod test {
         let lhs_attrs: Vec<String> = vec!["x".into()];
         let rhs_attrs: Vec<String> = vec!["x".into(), "y".into()];
 
-        let mut vecs = &[0, 1, 2, 3, 4, 5];
+        let vecs = &[0, 1, 2, 3, 4, 5];
         let permutations_lhs = permutations(vecs);
 
         let permutations_rhs = vec![
