@@ -1,10 +1,9 @@
 use std::fmt;
-use nom::ErrorKind::ExprOpt;
 
-use timeunits::*;
-use timeunits::TP::*;
-use parser::formula_syntax_tree::*;
 use parser::formula_syntax_tree::Formula::*;
+use parser::formula_syntax_tree::*;
+use timeunits::TP::*;
+use timeunits::*;
 
 use evaluation_plan_generator::evaluation_plan_generator::Expr::*;
 
@@ -25,7 +24,7 @@ pub enum Expr {
     Filter(String, Arg, Box<Expr>),
     NegFilter(String, Arg, Box<Expr>),
     Antijoin(Box<Expr>, Box<Expr>),
-    Error(String)
+    Error(String),
 }
 
 impl fmt::Display for Expr {
@@ -36,47 +35,55 @@ impl fmt::Display for Expr {
             FULL => s.push_str(&"FULL"),
             EMPTY => s.push_str(&"EMPTY"),
             Assign(timepoint, formula) => {
-                s.push_str(&format!("A({}, {})",
-                                    timepoint.to_string(),
-                                    formula.to_string()));
-            },
+                s.push_str(&format!(
+                    "A({}, {})",
+                    timepoint.to_string(),
+                    formula.to_string()
+                ));
+            }
             UnionJoin(lhs, rhs) => {
-                s.push_str(&format!("UnionJoin({}, {})",
-                                    lhs.to_string(),
-                                    rhs.to_string()));
-            },
+                s.push_str(&format!(
+                    "UnionJoin({}, {})",
+                    lhs.to_string(),
+                    rhs.to_string()
+                ));
+            }
             Join(lhs, rhs) => {
-                s.push_str(&format!("Join({}, {})",
-                                    lhs.to_string(),
-                                    rhs.to_string()));
-            },
+                s.push_str(&format!("Join({}, {})", lhs, rhs));
+            }
             Expr::Since(lhs, rhs, _) => {
-                s.push_str(&format!("Since({}, {})",
-                                    lhs.to_string(),
-                                    rhs.to_string()));
-            },
+                s.push_str(&format!("Since({}, {})", lhs, rhs));
+            }
             Expr::Until(lhs, rhs, _) => {
-                s.push_str(&format!("Until({}, {})",
-                                    lhs.to_string(),
-                                    rhs.to_string()));
-            },
+                s.push_str(&format!("Until({}, {})", lhs, rhs));
+            }
             Project(var, expr) => {
-                s.push_str(&format!("Cut column {} from {}", var, expr.to_string()));
-            },
+                s.push_str(&format!("Cut column {} from {}", var, expr));
+            }
             Antijoin(lhs, rhs) => {
-                s.push_str(&format!("Antijoin({}, {})",
-                                    lhs.to_string(),
-                                    rhs.to_string()));
-            },
+                s.push_str(&format!(
+                    "Antijoin({}, {})",
+                    lhs.to_string(),
+                    rhs.to_string()
+                ));
+            }
             Filter(var, val, expr) => {
-                s.push_str(&format!("Filter all {} != {} from {}", var, val,
-                                    expr.to_string()));
-            },
+                s.push_str(&format!(
+                    "Filter all {} != {} from {}",
+                    var,
+                    val,
+                    expr.to_string()
+                ));
+            }
             NegFilter(var, val, expr) => {
-                s.push_str(&format!("Filter all {} == {} from {}", var, val,
-                                    expr.to_string()));
-            },
-            Error(message) => s.push_str(&message)
+                s.push_str(&format!(
+                    "Filter all {} == {} from {}",
+                    var,
+                    val,
+                    expr.to_string()
+                ));
+            }
+            Error(message) => s.push_str(&message),
         }
         write!(f, "{}", s)
     }
@@ -84,9 +91,7 @@ impl fmt::Display for Expr {
 
 pub fn generate_evaluation_plan(f: &Formula) -> Expr {
     match f.clone() {
-        _ => {
-            generate_boolean_evaluation_plan(f.clone())
-        }
+        _ => generate_boolean_evaluation_plan(f.clone()),
     }
 }
 
@@ -95,50 +100,51 @@ fn generate_boolean_evaluation_plan(f: Formula) -> Expr {
         True => FULL,
         False => EMPTY,
         Fact(_, _) => build_assignment(CURR, f),
-        Not(_subf) => Error(format!("Error while generating an evaluation plan
+        Not(_subf) => Error(format!(
+            "Error while generating an evaluation plan
                                     for {}. It is not allowed to have a negation
                                     formula which is not in the form of A&&~B.",
-                                    f.to_string())),
+            f.to_string()
+        )),
         Conj(lhs, rhs) => {
             let lhs_expr = build_assignment(CURR, *lhs);
             match *rhs.clone() {
-                Equals(var, val) => {
-                    build_filter(var, *val, lhs_expr)
-                },
-                NotEquals(var, val) => {
-                    build_neg_filter(var, *val, lhs_expr)
-                },
+                Equals(var, val) => build_filter(var, *val, lhs_expr),
+                NotEquals(var, val) => build_neg_filter(var, *val, lhs_expr),
                 _ => {
                     let rhs_expr = build_assignment(CURR, *rhs);
                     build_join(lhs_expr, rhs_expr)
                 }
             }
-        },
+        }
         AntiConj(lhs, rhs) => {
             let lhs_expr = build_assignment(CURR, *lhs);
             let rhs_expr = build_assignment(CURR, *rhs);
 
             build_antijoin(lhs_expr, rhs_expr)
-        },
+        }
         Formula::Since(lhs, rhs, interval) => {
             let lhs_expr = build_assignment(CURR, *lhs);
             let rhs_expr = build_assignment(CURR, *rhs);
 
             build_since(lhs_expr, rhs_expr, interval)
-        },
+        }
         Formula::Until(lhs, rhs, interval) => {
             let lhs_expr = build_assignment(CURR, *lhs);
             let rhs_expr = build_assignment(CURR, *rhs);
 
             build_until(lhs_expr, rhs_expr, interval)
-        },
+        }
         Exists(var, subf) => {
             let subf_expr = build_assignment(CURR, *subf);
             build_neg_projection(var, subf_expr)
-        },
+        }
 
-        _ => Error(format!("Unrecognised formula for boolean evaluation plan
-                            generation: {:?}", f))
+        _ => Error(format!(
+            "Unrecognised formula for boolean evaluation plan
+                            generation: {:?}",
+            f
+        )),
     }
 }
 
@@ -147,7 +153,7 @@ fn build_union(lhs: Expr, rhs: Expr) -> Expr {
         match (lhs, rhs) {
             (FULL, _) | (_, FULL) => FULL,
             (expr, EMPTY) | (EMPTY, expr) => expr,
-            (lhs, rhs)  => {
+            (lhs, rhs) => {
                 if lhs == rhs {
                     lhs
                 } else {
@@ -165,7 +171,7 @@ fn build_join(lhs: Expr, rhs: Expr) -> Expr {
         match (lhs, rhs) {
             (EMPTY, _) | (_, EMPTY) => EMPTY,
             (FULL, expr) | (expr, FULL) => expr,
-            (lhs, rhs)  => {
+            (lhs, rhs) => {
                 if lhs == rhs {
                     return lhs;
                 }
@@ -182,7 +188,7 @@ fn build_neg_projection(var: String, expr: Expr) -> Expr {
     Project(var, Box::new(expr))
 }
 
-fn build_antijoin(lhs: Expr, rhs:Expr) -> Expr {
+fn build_antijoin(lhs: Expr, rhs: Expr) -> Expr {
     Antijoin(Box::new(lhs), Box::new(rhs))
 }
 
@@ -199,7 +205,7 @@ fn build_assignment(i: TP, f: Formula) -> Expr {
         match f.clone() {
             True => FULL,
             False => EMPTY,
-            _ => Assign(i, Box::new(f))
+            _ => Assign(i, Box::new(f)),
         }
     } else {
         Assign(i, Box::new(f))
@@ -214,12 +220,10 @@ fn build_neg_filter(var: String, val: Arg, expr: Expr) -> Expr {
     NegFilter(var, val, Box::new(expr))
 }
 
-
 #[cfg(test)]
 mod tests {
-    use evaluation_plan_generator::evaluation_plan_generator;
-    use parser::formula_syntax_tree;
     use super::*;
+    use parser::formula_syntax_tree;
     use timeunits::TS;
 
     fn test_bool_formula(f: Formula, expected: Expr) {
@@ -242,10 +246,12 @@ mod tests {
         let lhs = TEST_FORMULA!(x => 1);
         let rhs = TEST_FORMULA!(x => 2);
 
-        let f = build_conj(lhs.clone(), rhs.clone()); 
+        let f = build_conj(lhs.clone(), rhs.clone());
 
-        let expected = build_join(build_assignment(TP::CURR, lhs),
-                                  build_assignment(TP::CURR, rhs));
+        let expected = build_join(
+            build_assignment(TP::CURR, lhs),
+            build_assignment(TP::CURR, rhs),
+        );
 
         test_bool_formula(f, expected)
     }
@@ -255,8 +261,7 @@ mod tests {
         let subf = TEST_FORMULA!();
         let f = build_exists("x".into(), subf.clone());
 
-        let expected = build_neg_projection("x".into(), 
-                                build_assignment(TP::CURR, subf));
+        let expected = build_neg_projection("x".into(), build_assignment(TP::CURR, subf));
 
         test_bool_formula(f, expected)
     }
@@ -268,8 +273,10 @@ mod tests {
 
         let f = build_conj(lhs.clone(), build_not(rhs.clone()));
 
-        let expected = build_antijoin(build_assignment(TP::CURR, lhs), 
-                                      build_assignment(TP::CURR, rhs));
+        let expected = build_antijoin(
+            build_assignment(TP::CURR, lhs),
+            build_assignment(TP::CURR, rhs),
+        );
 
         test_bool_formula(f, expected);
     }
@@ -279,10 +286,17 @@ mod tests {
         let lhs = TEST_FORMULA!(x => 1);
         let rhs = TEST_FORMULA!(x => 2);
 
-        let f = formula_syntax_tree::build_since(lhs.clone(), rhs.clone(), TimeInterval::new(TS::new(1), TS::new(5)));
+        let f = formula_syntax_tree::build_since(
+            lhs.clone(),
+            rhs.clone(),
+            TimeInterval::new(TS::new(1), TS::new(5)),
+        );
 
-        let expected = build_since(build_assignment(TP::CURR, lhs),
-                                      build_assignment(TP::CURR, rhs), TimeInterval::new(TS::new(1), TS::new(5)));
+        let expected = build_since(
+            build_assignment(TP::CURR, lhs),
+            build_assignment(TP::CURR, rhs),
+            TimeInterval::new(TS::new(1), TS::new(5)),
+        );
 
         test_bool_formula(f, expected);
     }
@@ -292,12 +306,18 @@ mod tests {
         let lhs = TEST_FORMULA!(x => 1);
         let rhs = TEST_FORMULA!(x => 2);
 
-        let f = formula_syntax_tree::build_until(lhs.clone(), rhs.clone(), TimeInterval::new(TS::new(1), TS::new(5)));
+        let f = formula_syntax_tree::build_until(
+            lhs.clone(),
+            rhs.clone(),
+            TimeInterval::new(TS::new(1), TS::new(5)),
+        );
 
-        let expected = build_until(build_assignment(TP::CURR, lhs),
-                                                              build_assignment(TP::CURR, rhs), TimeInterval::new(TS::new(1), TS::new(5)));
+        let expected = build_until(
+            build_assignment(TP::CURR, lhs),
+            build_assignment(TP::CURR, rhs),
+            TimeInterval::new(TS::new(1), TS::new(5)),
+        );
 
         test_bool_formula(f, expected);
     }
-
 }
