@@ -2,10 +2,10 @@ extern crate rand;
 extern crate mfodl_monitor;
 extern crate pbr;
 
-use rand::Rng;
-use mfodl_monitor::parser::formula_syntax_tree::*;
-use pbr::ProgressBar;
-use mfodl_monitor::timeunits::TS;
+
+
+
+
 
 static MAX_RANDOM_NUMBER: i32  = 5; // This is used for the number of parameters a fact has.
 static FORMULA_TREE_DEPTH: i32 = 100000;

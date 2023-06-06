@@ -133,7 +133,7 @@ pub trait Operators<G: Scope<Timestamp = Product<RootTimestamp, usize>>> {
 }
 
 impl<G: Scope<Timestamp = Product<RootTimestamp, usize>>> Operators<G>
-for Stream<G, (usize, Record)>
+    for Stream<G, (usize, Record)>
 {
     fn join(
         &self,
@@ -340,8 +340,8 @@ for Stream<G, (usize, Record)>
                 while let Some(cap) = notificator.next() {
                     let timepoint = tp(*cap.0);
 
-                    let lhs = lhs_stash.remove(&timepoint).unwrap_or(HashSet::new());
-                    let rhs = rhs_stash.remove(&timepoint).unwrap_or(HashSet::new());
+                    let lhs = lhs_stash.remove(&timepoint).unwrap_or_default();
+                    let rhs = rhs_stash.remove(&timepoint).unwrap_or_default();
 
                     let ts = tp_to_ts.entry(timepoint).or_default();
                     //lhs.difference(&rhs).for_each(|t| output.session(&cap.0).give((ts.clone(), Record::Data(true, t.clone()))));
@@ -370,7 +370,7 @@ for Stream<G, (usize, Record)>
     ) -> (Vec<String>, Stream<G, (usize, Record)>) {
         *visitor = visitor.clone() + 1;
 
-        let (indices, new_attrs) = get_wanted_indices(&attrs, &unwanted_vars);
+        let (indices, new_attrs) = get_wanted_indices(&attrs, unwanted_vars);
 
         let stream = self.map(move |(ts, rec)| {
             match rec {
@@ -422,8 +422,7 @@ for Stream<G, (usize, Record)>
 
         let mut counter = 0;
 
-        let mut unique_res : HashSet<(usize, usize, Vec<Arg>)> = HashSet::new();
-
+        let mut unique_res: HashSet<(usize, usize, Vec<Arg>)> = HashSet::new();
 
         let output_stream = self.binary_frontier(
             &rhs_stream,
@@ -466,9 +465,9 @@ for Stream<G, (usize, Record)>
                                                 .push((ts_tmp, Data(true, sat)));
                                         }
                                         /*results
-                                            .entry(tp_tmp)
-                                            .or_insert(Vec::new())
-                                            .push((ts_tmp, Data(true, sat)));*/
+                                        .entry(tp_tmp)
+                                        .or_insert(Vec::new())
+                                        .push((ts_tmp, Data(true, sat)));*/
                                     }
                                 }
                                 // empty ts
@@ -488,7 +487,8 @@ for Stream<G, (usize, Record)>
                                             interval,
                                             &mut counter,
                                         ) {
-                                            if !unique_res.contains(&(tp_tmp, ts_tmp, sat.clone())) {
+                                            if !unique_res.contains(&(tp_tmp, ts_tmp, sat.clone()))
+                                            {
                                                 unique_res.insert((tp_tmp, ts_tmp, sat.clone()));
                                                 results
                                                     .entry(tp_tmp)
@@ -496,24 +496,20 @@ for Stream<G, (usize, Record)>
                                                     .push((ts_tmp, Data(true, sat)));
                                             }
                                             /*results
-                                                .entry(tp_tmp)
-                                                .or_insert(Vec::new())
-                                                .push((ts_tmp, Data(true, sat)));*/
+                                            .entry(tp_tmp)
+                                            .or_insert(Vec::new())
+                                            .push((ts_tmp, Data(true, sat)));*/
                                         }
                                     }
 
                                     if worker_index == 0 {
-                                        output
-                                            .session(&time)
-                                            .give((ts, MetaData(true, is_true)))
+                                        output.session(&time).give((ts, MetaData(true, is_true)))
                                     }
                                 }
                                 // forward end of stream
                                 Record::MetaData(false, is_true) => {
                                     if worker_index == 0 {
-                                        output
-                                            .session(&time)
-                                            .give((ts, MetaData(false, is_true)))
+                                        output.session(&time).give((ts, MetaData(false, is_true)))
                                     }
                                 }
                             }
@@ -565,9 +561,7 @@ for Stream<G, (usize, Record)>
                                 Record::MetaData(false, is) => {
                                     //println!("EOS rhs Since at {}", tp.clone());
                                     if worker_index == 0 {
-                                        output
-                                            .session(&time)
-                                            .give((ts, MetaData(false, is)))
+                                        output.session(&time).give((ts, MetaData(false, is)))
                                     }
                                 }
                             }
@@ -686,13 +680,12 @@ for Stream<G, (usize, Record)>
         // counter
         let mut counter = 0;
 
-        let mut unique_res : HashSet<(usize, usize, Vec<Arg>)> = HashSet::new();
+        let mut unique_res: HashSet<(usize, usize, Vec<Arg>)> = HashSet::new();
 
         let mut end_of_stream_lhs = false;
         let mut end_of_stream_tp_lhs = 0;
         let mut end_of_stream_rhs = false;
         let mut end_of_stream_tp_rhs = 0;
-
 
         let output_stream = self.binary_frontier(
             &rhs_stream,
@@ -738,9 +731,9 @@ for Stream<G, (usize, Record)>
                                                 .push((ts_tmp, Data(true, sat)));
                                         }
                                         /*results
-                                            .entry(tp_tmp)
-                                            .or_insert(Vec::new())
-                                            .push((ts_tmp, Data(true, sat)));*/
+                                        .entry(tp_tmp)
+                                        .or_insert(Vec::new())
+                                        .push((ts_tmp, Data(true, sat)));*/
                                     }
                                 }
                                 // empty ts
@@ -760,7 +753,8 @@ for Stream<G, (usize, Record)>
                                             interval,
                                             &mut counter,
                                         ) {
-                                            if !unique_res.contains(&(tp_tmp, ts_tmp, sat.clone())) {
+                                            if !unique_res.contains(&(tp_tmp, ts_tmp, sat.clone()))
+                                            {
                                                 unique_res.insert((tp_tmp, ts_tmp, sat.clone()));
                                                 results
                                                     .entry(tp_tmp)
@@ -768,24 +762,20 @@ for Stream<G, (usize, Record)>
                                                     .push((ts_tmp, Data(true, sat)));
                                             }
                                             /*results
-                                                .entry(tp_tmp)
-                                                .or_insert(Vec::new())
-                                                .push((ts_tmp, Data(true, sat)));*/
+                                            .entry(tp_tmp)
+                                            .or_insert(Vec::new())
+                                            .push((ts_tmp, Data(true, sat)));*/
                                         }
                                     }
 
                                     if worker_index == 0 {
-                                        output
-                                            .session(&time)
-                                            .give((ts, MetaData(true, is_true)))
+                                        output.session(&time).give((ts, MetaData(true, is_true)))
                                     }
                                 }
                                 // forward end of stream
                                 MetaData(false, is_true) => {
                                     if worker_index == 0 {
-                                        output
-                                            .session(&time)
-                                            .give((ts, MetaData(false, is_true)))
+                                        output.session(&time).give((ts, MetaData(false, is_true)))
                                     }
                                     end_of_stream_lhs = true;
                                     end_of_stream_tp_lhs = tp;
@@ -830,9 +820,9 @@ for Stream<G, (usize, Record)>
                                                 .push((ts_tmp, Data(true, sat)));
                                         }
                                         /*results
-                                            .entry(tp_tmp)
-                                            .or_insert(Vec::new())
-                                            .push((ts_tmp, Data(true, sat)));*/
+                                        .entry(tp_tmp)
+                                        .or_insert(Vec::new())
+                                        .push((ts_tmp, Data(true, sat)));*/
                                     }
                                 }
                                 // empty ts
@@ -845,9 +835,7 @@ for Stream<G, (usize, Record)>
                                 // forward end of stream
                                 Record::MetaData(false, is) => {
                                     if worker_index == 0 {
-                                        output
-                                            .session(&time)
-                                            .give((ts, MetaData(false, is)))
+                                        output.session(&time).give((ts, MetaData(false, is)))
                                     }
                                     end_of_stream_rhs = true;
                                     end_of_stream_tp_rhs = tp;
@@ -951,7 +939,7 @@ for Stream<G, (usize, Record)>
                                 let cut_off = current_ts - b;
                                 let mut to_remove = Vec::new();
                                 for (_, key_tp) in
-                                sorted_capas.range((Included(0 as usize), Excluded(cut_off)))
+                                    sorted_capas.range((Included(0 as usize), Excluded(cut_off)))
                                 {
                                     if let Some(_) = capas.get(&key_tp) {
                                         to_remove.push(*key_tp);
@@ -1052,9 +1040,9 @@ for Stream<G, (usize, Record)>
                     Data(_, rec) => {
                         let k1 = split_keys(rec, &key_indices).0;
                         let hash = calculate_hash(&k1);
-                        (hash.. (hash+1))
+                        hash..hash + 1
                     }
-                    _ => (0..peers),
+                    _ => 0..peers,
                 };
                 range.map(move |i| (i, data.clone()))
             })
@@ -1149,7 +1137,11 @@ pub(crate) fn compute_alpha_satisfactions(
     // get higher bound fot ts given interval
     // check if lower bound of beta is equal or bigger than lower bound interval
     // check if highest ts is equal or bigger than upper bound interval
-    let fun = if beta_ds.since_or_until {mem_since} else {mem_until};
+    let fun = if beta_ds.since_or_until {
+        mem_since
+    } else {
+        mem_until
+    };
     let lowest_satisfied_tp = beta_ds.get_bound();
     let ts = *time_table.get(&vals[0]).unwrap_or(&0);
     return if vals[0] == vals[1] {
@@ -1274,17 +1266,15 @@ pub(crate) fn process_beta(
     ds.slide_bound(tp);
     *counter = counter.clone() + 1;
 
-    let mut satisfied =
-        compute_beta_satisfaction(tuple.clone(), &tp_to_ts, interval, tp);
+    let mut satisfied = compute_beta_satisfaction(tuple.clone(), &tp_to_ts, interval, tp);
 
     // check output
-    let mut sat1 =
-        compute_alpha_satisfactions(tuple.clone(), &mut ds, &tp_to_ts, interval);
+    let mut sat1 = compute_alpha_satisfactions(tuple.clone(), &mut ds, &tp_to_ts, interval);
     satisfied.append(&mut sat1);
 
     // insert to beta
     if betas.contains_key(&tuple) {
-        if !betas.entry(tuple.clone()).or_default().contains_key(&tp){
+        if !betas.entry(tuple.clone()).or_default().contains_key(&tp) {
             betas.entry(tuple.clone()).or_default().insert(tp, ds);
         }
     } else {
@@ -1298,10 +1288,7 @@ pub(crate) fn process_beta(
     if !index.contains_key(&key_assignments) {
         index.insert(key_assignments, vec![tuple]);
     } else {
-        index
-            .entry(key_assignments)
-            .or_default()
-            .push(tuple);
+        index.entry(key_assignments).or_default().push(tuple);
     }
 
     return satisfied;
@@ -1352,11 +1339,13 @@ pub(crate) fn process_alpha(
         }
 
         let mut tmp_beta = betas.entry(ent.clone()).or_default();
-        for (_, tmp) in tmp_beta { // single loop
+        for (_, tmp) in tmp_beta {
+            // single loop
             //if *ds_tp < tp { // single if
-            if is_relevant(tp, tmp.bound as usize, tmp.since_or_until){
+            if is_relevant(tp, tmp.bound as usize, tmp.since_or_until) {
                 tmp.insert(tp);
-                let mut satisfied = compute_alpha_satisfactions(ent.clone(), tmp, &tp_to_ts, interval);
+                let mut satisfied =
+                    compute_alpha_satisfactions(ent.clone(), tmp, &tp_to_ts, interval);
                 results.append(&mut satisfied);
             }
         }
@@ -1370,11 +1359,12 @@ pub(crate) fn process_alpha(
 }
 
 fn is_relevant(current_tp: usize, bound: usize, mode: bool) -> bool {
-    return if mode { // since case
+    return if mode {
+        // since case
         current_tp >= bound
     } else {
         current_tp <= bound
-    }
+    };
 }
 
 pub(crate) fn get_wanted_indices(
@@ -1711,4 +1701,3 @@ pub(crate) fn print_rec(rec: Vec<Arg>) {
     }
     println!("]");
 }
-

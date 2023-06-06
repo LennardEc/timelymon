@@ -31,7 +31,7 @@ fn main() {
                 rl.add_history_entry(ll);
 
                 let args: Vec<&str> = l.splitn(2, ' ').collect();
-                let command: &str = args.get(0).unwrap();
+                let command: &str = args.first().unwrap();
 
                 if !is_command(command) {
                     let formula_string = args.join("");
@@ -43,30 +43,30 @@ fn main() {
                     break;
                 }
 
-                let f = parse_formula(&args.get(1).unwrap_or(&&command.clone()[..]));
-                println!("{}", f.to_string());
+                let f = parse_formula(args.get(1).unwrap_or(&command.clone()));
+                println!("{}", f);
 
-                match &command[..] {
+                match command {
                     "q" => return,
                     "subf" => {
                         let graph = build_dependency_graph(&f);
                         println!("\nSubformulas:");
 
                         for f in graph.get_all_subformulas() {
-                            println!("{}", f.to_string());
+                            println!("{}", f);
                         }
                     }
                     "graph" => {
                         let graph = build_dependency_graph(&f);
 
                         println!("\nGraph:\n");
-                        println!("{}", graph.to_string());
+                        println!("{}", graph);
                     }
                     "allplans" => {
                         let plan = generate_evaluation_plan(&f);
 
                         println!("\nAll evaluation plans: \n");
-                        println!("{}", plan.to_string())
+                        println!("{}", plan)
                     }
                     "monitor" => {
                         monitor_start(f.to_string(), "./data/dummy_data".to_owned());
