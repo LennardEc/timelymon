@@ -385,6 +385,11 @@ impl<'a, A: Allocate> DataflowConstructor<'a, A> {
 
                 stream.projection(visitor, &attrs, &vec![var])
             }
+            Extend(var1, var2, expr) => {
+                let (attrs, stream) = self.create_stream_from_evaluation_plan(visitor, *expr);
+
+                stream.equality(visitor, &attrs, &var1, &var2)
+            }
             Filter(var, val, expr) => {
                 let (attrs, stream) = self.create_stream_from_evaluation_plan(visitor, *expr);
 
@@ -442,7 +447,7 @@ impl<'a, A: Allocate> DataflowConstructor<'a, A> {
 fn contains_circular_dependency(f: &Formula, plan: &Expr) -> bool {
     match plan {
         Assign(_, subf) => *subf.clone() == f.clone(),
-        Project(_, expr) | Filter(_, _, expr) | NegFilter(_, _, expr) => {
+        Project(_, expr) | Extend(_, _, expr) | Filter(_, _, expr) | NegFilter(_, _, expr) => {
             contains_circular_dependency(f, expr)
         }
         UnionJoin(lhs, rhs)

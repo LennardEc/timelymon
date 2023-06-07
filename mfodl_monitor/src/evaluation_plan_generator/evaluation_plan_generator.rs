@@ -23,6 +23,7 @@ pub enum Expr {
     // This is a table with all columns from the subexpression, but the column
     // specified by the string is omitted.
     Project(String, Box<Expr>),
+    Extend(String, String, Box<Expr>),
     Filter(String, Arg, Box<Expr>),
     NegFilter(String, Arg, Box<Expr>),
     Antijoin(Box<Expr>, Box<Expr>),
@@ -58,6 +59,9 @@ impl fmt::Display for Expr {
             }
             Expr::Until(lhs, rhs, _) => {
                 s.push_str(&format!("Until({}, {})", lhs, rhs));
+            }
+            Extend(var1, var2, expr) => {
+                s.push_str(&format!("Extend column {} with {} in {}", var1, var2, expr));
             }
             Project(var, expr) => {
                 s.push_str(&format!("Cut column {} from {}", var, expr));
@@ -113,11 +117,11 @@ fn generate_boolean_evaluation_plan(f: Formula) -> Expr {
             let lhs_expr = build_assignment(CURR, *lhs);
             match *rhs.clone() {
                 Equals(var, val) => match *val.clone() {
-                    Arg::Var(_s) => {
+                    Arg::Var(var2) => {
                         if fv.contains(&val) {
                             build_filter(var, *val, lhs_expr)
                         } else {
-                            build_filter(var, *val, lhs_expr)
+                            build_extend(var, var2, lhs_expr)
                         }
                     }
                     _ => build_filter(var, *val, lhs_expr),
@@ -232,6 +236,10 @@ fn build_assignment(i: TP, f: Formula) -> Expr {
 
 fn build_filter(var: String, val: Arg, expr: Expr) -> Expr {
     Filter(var, val, Box::new(expr))
+}
+
+fn build_extend(var1: String, var2: String, expr: Expr) -> Expr {
+    Extend(var1, var2, Box::new(expr))
 }
 
 fn build_neg_filter(var: String, val: Arg, expr: Expr) -> Expr {
