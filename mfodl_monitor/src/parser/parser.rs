@@ -158,7 +158,7 @@ named!(equals<&str, Formula>,
         var: variable >>
         tag!("==") >>
         val: ws!(alt_complete!(
-                string | number
+                string | number | variable
             )) >>
         ({
             match var {
@@ -175,7 +175,7 @@ named!(not_equals<&str, Formula>,
         var: variable >>
         tag!("!=") >>
         val: ws!(alt_complete!(
-                string | number
+                string | number | variable
             )) >>
         ({
             match var {
@@ -793,6 +793,34 @@ mod tests {
         let expected = build_conj(
             build_fact("p", vec![variable.clone()]),
             build_equals(variable, Arg::Int(5)),
+        );
+        let actual = parse_formula(input);
+        assert_eq!(expected, actual);
+    }
+
+    #[test]
+    fn equals_var_var() {
+        let variable1 = "x";
+        let variable2 = "y";
+        let input = &format!("p({v},{w})&&{v}=={w}", v = variable1, w = variable2);
+
+        let expected = build_conj(
+            build_fact("p", vec![variable1.clone(), variable2.clone()]),
+            build_equals(variable1, Arg::Var(variable2.to_string())),
+        );
+        let actual = parse_formula(input);
+        assert_eq!(expected, actual);
+    }
+
+    #[test]
+    fn not_equals_var_var() {
+        let variable1 = "x";
+        let variable2 = "y";
+        let input = &format!("p({v},{w})&&{v}!={w}", v = variable1, w = variable2);
+
+        let expected = build_conj(
+            build_fact("p", vec![variable1.clone(), variable2.clone()]),
+            build_not_equals(variable1, Arg::Var(variable2.to_string())),
         );
         let actual = parse_formula(input);
         assert_eq!(expected, actual);

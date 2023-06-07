@@ -109,9 +109,19 @@ fn generate_boolean_evaluation_plan(f: Formula) -> Expr {
             f.to_string()
         )),
         Conj(lhs, rhs) => {
+            let fv = free_variables(*lhs.clone());
             let lhs_expr = build_assignment(CURR, *lhs);
             match *rhs.clone() {
-                Equals(var, val) => build_filter(var, *val, lhs_expr),
+                Equals(var, val) => match *val.clone() {
+                    Arg::Var(_s) => {
+                        if fv.contains(&val) {
+                            build_filter(var, *val, lhs_expr)
+                        } else {
+                            build_filter(var, *val, lhs_expr)
+                        }
+                    }
+                    _ => build_filter(var, *val, lhs_expr),
+                },
                 NotEquals(var, val) => build_neg_filter(var, *val, lhs_expr),
                 _ => {
                     let rhs_expr = build_assignment(CURR, *rhs);
@@ -259,6 +269,41 @@ mod tests {
         let expected = build_join(
             build_assignment(TP::CURR, lhs),
             build_assignment(TP::CURR, rhs),
+        );
+
+        test_bool_formula(f, expected)
+    }
+
+    #[test]
+    fn conj_plan_var_equals_int() {
+        let variable = "x";
+        let lhs = build_fact("p", vec![variable.clone()]);
+        let rhs = build_equals(variable, Arg::Int(5));
+
+        let f = build_conj(lhs.clone(), rhs.clone());
+
+        let expected = build_filter(
+            variable.to_string(),
+            Arg::Int(5),
+            build_assignment(TP::CURR, lhs),
+        );
+
+        test_bool_formula(f, expected)
+    }
+
+    #[test]
+    fn conj_plan_var_equals_var() {
+        let variable1 = "x";
+        let variable2 = "y";
+        let lhs = build_fact("p", vec![variable1.clone(), variable2.clone()]);
+        let rhs = build_equals(variable1, Arg::Var(variable2.to_string()));
+
+        let f = build_conj(lhs.clone(), rhs.clone());
+
+        let expected = build_filter(
+            variable1.to_string(),
+            Arg::Var(variable2.to_string()),
+            build_assignment(TP::CURR, lhs),
         );
 
         test_bool_formula(f, expected)

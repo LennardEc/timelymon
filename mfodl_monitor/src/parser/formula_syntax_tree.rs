@@ -1,4 +1,4 @@
-use std::{collections::HashSet, fmt};
+use std::fmt;
 
 use constants::CONJ_NEG_ERROR;
 use parser::formula_syntax_tree::Formula::*;

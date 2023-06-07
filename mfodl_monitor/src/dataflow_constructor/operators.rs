@@ -1,6 +1,6 @@
 #![allow(dead_code)]
 
-use std::collections::{BTreeMap, HashMap, HashSet};
+use std::collections::{BTreeMap, BTreeSet, HashMap, HashSet};
 use std::fmt::Formatter;
 
 use std::ops::Bound::{Excluded, Included};
@@ -25,6 +25,8 @@ use dataflow_constructor::dataflow_constructor::Record;
 use dataflow_constructor::satisfaction_ds::{Intervals, NaiveSatisfactionDs, SatisfactionDs};
 use parser::formula_syntax_tree::Arg;
 use timeunits::TimeInterval;
+
+use crate::parser::formula_syntax_tree::is_var;
 
 pub struct Profiling {
     pub(crate) op_name: String,
@@ -124,7 +126,7 @@ pub trait Operators<G: Scope<Timestamp = Product<RootTimestamp, usize>>> {
         visitor: &mut usize,
         attrs: &Vec<String>,
         target: &String,
-        new_attr: &String
+        new_attr: &String,
     ) -> (Vec<String>, Stream<G, (usize, Record)>);
 }
 
@@ -972,10 +974,21 @@ impl<G: Scope<Timestamp = Product<RootTimestamp, usize>>> Operators<G>
     ) -> (Vec<String>, Stream<G, (usize, Record)>) {
         *visitor = visitor.clone() + 1;
 
-        let indices = get_var_indices(&attrs, var);
+        let indices = match val.clone() {
+            Arg::Var(var2) => {
+                let mut indices1 = get_var_indices(&attrs, var);
+                let mut indices2 = get_var_indices(&attrs, var2);
+                indices1.append(&mut indices2);
+                indices1
+            }
+            _ => get_var_indices(&attrs, var),
+        };
 
         let output = timely::filter(self, move |(_ts, rec)| match rec {
-            Data(_, tuple) => var_equals_val(tuple, &val, &indices),
+            Data(_, tuple) => match val.clone() {
+                Arg::Var(_) => var_equals_var(tuple, &indices),
+                _ => var_equals_val(tuple, &val, &indices),
+            },
             _ => true,
         });
 
@@ -991,10 +1004,21 @@ impl<G: Scope<Timestamp = Product<RootTimestamp, usize>>> Operators<G>
     ) -> (Vec<String>, Stream<G, (usize, Record)>) {
         *visitor = visitor.clone() + 1;
 
-        let indices = get_var_indices(&attrs, var);
+        let indices = match val.clone() {
+            Arg::Var(var2) => {
+                let mut indices1 = get_var_indices(&attrs, var);
+                let mut indices2 = get_var_indices(&attrs, var2);
+                indices1.append(&mut indices2);
+                indices1
+            }
+            _ => get_var_indices(&attrs, var),
+        };
 
         let output = timely::filter(self, move |(_ts, rec)| match rec {
-            Data(_, tuple) => !var_equals_val(tuple, &val, &indices),
+            Data(_, tuple) => match val.clone() {
+                Arg::Var(_) => !var_equals_var(tuple, &indices),
+                _ => !var_equals_val(tuple, &val, &indices),
+            },
             _ => true,
         });
 
@@ -1062,7 +1086,13 @@ impl<G: Scope<Timestamp = Product<RootTimestamp, usize>>> Operators<G>
         )
     }
 
-    fn equality(&self, visitor: &mut usize, attrs: &Vec<String>, target: &String, new_attr: &String) -> (Vec<String>, Stream<G, (usize, Record)>) {
+    fn equality(
+        &self,
+        visitor: &mut usize,
+        attrs: &Vec<String>,
+        target: &String,
+        new_attr: &String,
+    ) -> (Vec<String>, Stream<G, (usize, Record)>) {
         *visitor = visitor.clone() + 1;
 
         let mut target_index = 0;
@@ -1084,7 +1114,7 @@ impl<G: Scope<Timestamp = Product<RootTimestamp, usize>>> Operators<G>
                     //let mut tup = tuple.clone();
                     tuple.push(tuple[target_index].clone());
                     (ts, Data(t, tuple))
-                },
+                }
                 // forward metadata unchanged
                 _ => (ts, rec),
             }
@@ -1699,6 +1729,16 @@ pub(crate) fn get_var_indices(attrs: &Vec<String>, var: String) -> Vec<usize> {
         }
     });
     indices
+}
+
+pub(crate) fn var_equals_var(tuple: &Vec<Arg>, indices: &Vec<usize>) -> bool {
+    let mut vars = BTreeSet::new();
+    indices.iter().for_each(|i| {
+        if let Some(value) = tuple.get(*i) {
+            vars.insert(value);
+        }
+    });
+    vars.len() <= 1
 }
 
 pub(crate) fn var_equals_val(tuple: &Vec<Arg>, val: &Arg, indices: &Vec<usize>) -> bool {
