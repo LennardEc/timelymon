@@ -392,7 +392,8 @@ for Stream<G, (usize, Record)>
         interval: TimeInterval,
     ) -> (Vec<String>, Stream<G, (usize, Record)>) {
         // update visitor
-        *visitor = visitor.clone() + 1;
+        todo!()
+        /* *visitor = visitor.clone() + 1;
 
         //let (_, lhs_key_indices, rhs_key_indices) = find_common_bound_variables(lhs_attrs.clone(), rhs_attrs.clone());
 
@@ -585,53 +586,13 @@ for Stream<G, (usize, Record)>
                     alpha_notificator.for_each(
                         &[lhs_input.frontier(), rhs_input.frontier()],
                         |time, _| {
-                            let tp = time.inner;
-                            // given both frontiers are advanced to the same time point, remove all satisfaction to the left of the frontier
-                            // -> no new beta can arrive and all other betas have the satisfactions already
-                            for (_, alpha_ds) in alphas.iter_mut() {
-                                alpha_ds.clean_up(tp)
-                            }
                         },
                     );
 
                     beta_notificator.for_each(
                         &[lhs_input.frontier(), rhs_input.frontier()],
                         |time, _| {
-                            let tp = time.inner;
 
-                            // check which alphas have gaps
-                            let mut alpha_keys = Vec::new();
-                            for (keys, alpha_ds) in alphas.iter_mut() {
-                                if alpha_ds.has_gap(tp).0 {
-                                    alpha_keys.push(keys.clone());
-                                }
-                            }
-
-                            // try to remove betas
-                            for k in alpha_keys.clone() {
-                                let mut new_vec = Vec::new();
-                                for (tmp_tp, beta_ds) in betas.entry(k.clone()).or_default() {
-                                    let mut t = NaiveSatisfactionDs::init(
-                                        true,
-                                        beta_ds.satisfactions.clone(),
-                                        0,
-                                    );
-                                    t.slide_bound(beta_ds.bound as usize);
-                                    if !t.safe_to_remove(tp) {
-                                        new_vec.push((*tmp_tp, t))
-                                    }
-                                }
-                                let mut tmp_hash = HashMap::new();
-                                for (tp, ds) in new_vec {
-                                    tmp_hash.insert(tp, ds);
-                                }
-                                betas.insert(k, tmp_hash);
-                            }
-
-                            if !alpha_keys.is_empty() {
-                                // remove empty entries
-                                betas.retain(|rec, vec| !vec.is_empty());
-                            }
                         },
                     );
 
@@ -645,7 +606,7 @@ for Stream<G, (usize, Record)>
                 }
             },
         );
-        (rhs_attrs.clone(), output_stream)
+        (rhs_attrs.clone(), output_stream)*/
     }
 
     fn until(
@@ -656,6 +617,8 @@ for Stream<G, (usize, Record)>
         rhs_attrs: &Vec<String>,
         interval: TimeInterval,
     ) -> (Vec<String>, Stream<G, (usize, Record)>) {
+        todo!()
+        /*
         *visitor = visitor.clone() + 1;
         //let (_, lhs_key_indices, rhs_key_indices) = find_common_bound_variables(lhs_attrs.clone(), rhs_attrs.clone());
         // get the common subset and the location of the key variables in the rhs
@@ -865,76 +828,9 @@ for Stream<G, (usize, Record)>
                         }
                     }
 
-                    alpha_notificator.for_each(
-                        &[lhs_input.frontier(), rhs_input.frontier()],
-                        |time, _| {
-                            // consider b
-                            // find the alphas that are safe to remove like notificator
-                            let current_tp = time.inner;
-                            let current_ts = *time_table.entry(current_tp).or_default();
+                    alpha_notificator.for_each(&[lhs_input.frontier(), rhs_input.frontier()], |time, _| {}, );
 
-                            let b = match interval.get_end() {
-                                None => 0, // cannot be reached
-                                Some(b) => b,
-                            };
-
-                            if current_ts >= b + 1 {
-                                let cut_off = current_ts - b - 1;
-                                if let Some(k) = time_table.iter().find_map(|(k, v)| {
-                                    if *v == cut_off {
-                                        Some(*k)
-                                    } else {
-                                        None
-                                    }
-                                }) {
-                                    for (_, alpha_ds) in alphas.iter_mut() {
-                                        alpha_ds.clean_up(k);
-                                    }
-                                }
-                            }
-                        },
-                    );
-
-                    beta_notificator.for_each(
-                        &[lhs_input.frontier(), rhs_input.frontier()],
-                        |time, _| {
-                            let tp = time.inner;
-
-                            // check which alphas have gaps
-                            let mut alpha_keys = Vec::new();
-                            for (keys, alpha_ds) in alphas.iter_mut() {
-                                if alpha_ds.has_gap(tp).0 {
-                                    alpha_keys.push(keys.clone());
-                                }
-                            }
-
-                            // try to remove betas
-                            for k in alpha_keys.clone() {
-                                let mut new_vec = Vec::new();
-                                for (tmp_tp, beta_ds) in betas.entry(k.clone()).or_default() {
-                                    let mut t = NaiveSatisfactionDs::init(
-                                        false,
-                                        beta_ds.copy_satisfactions(),
-                                        0,
-                                    );
-                                    t.slide_bound(beta_ds.bound as usize);
-                                    if !t.safe_to_remove(tp) {
-                                        new_vec.push((*tmp_tp, t))
-                                    }
-                                }
-                                let mut tmp_hash = HashMap::new();
-                                for (tp, ds) in new_vec {
-                                    tmp_hash.insert(tp, ds);
-                                }
-                                betas.insert(k, tmp_hash);
-                            }
-
-                            if !alpha_keys.is_empty() {
-                                // remove empty entries
-                                betas.retain(|rec, vec| !vec.is_empty());
-                            }
-                        },
-                    );
+                    beta_notificator.for_each(&[lhs_input.frontier(), rhs_input.frontier()], |time, _| {}, );
 
                     // manage releasing of time points
                     notificator.for_each(
@@ -976,7 +872,7 @@ for Stream<G, (usize, Record)>
                 }
             },
         );
-        (rhs_attrs.clone(), output_stream)
+        (rhs_attrs.clone(), output_stream)*/
     }
 
     fn filter(
@@ -1111,7 +1007,7 @@ fn anti_join_difference(
     return res;
 }
 
-pub(crate) fn compute_beta_satisfaction(
+/*pub(crate) fn compute_beta_satisfaction(
     beta_record: Vec<Arg>,
     time_table: &HashMap<usize, usize>,
     time_interval: TimeInterval,
@@ -1367,7 +1263,7 @@ pub(crate) fn process_alpha(
     }
 
     return results;
-}
+}*/
 
 fn is_relevant(current_tp: usize, bound: usize, mode: bool) -> bool {
     return if mode { // since case
