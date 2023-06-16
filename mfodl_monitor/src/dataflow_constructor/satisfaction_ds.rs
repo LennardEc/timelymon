@@ -671,6 +671,8 @@ fn print_vec(vec1 : Vec<Intervals>) {
 mod test_ds {
     use std::cmp::Ordering;
     use std::collections::HashMap;
+    use std::vec;
+
     extern crate itertools;
     use dataflow_constructor::satisfaction_ds::test_ds::itertools::Itertools;
     //use itertools::Itertool;
@@ -964,7 +966,129 @@ mod test_ds {
 
 
     // output test
+    #[test]
+    fn output_property_test_1_sub() {
+        let items = [0,1,2,3,4,5];
+        for perm in items.iter().permutations(items.len()) {
+            let mut ds = NaiveSatisfactionDs::empty(true);
+            let mut ds1 = NaiveSatisfactionDs::empty(false);
 
+            ds.add_subscriber(vec![Arg::Int(1)], 0);
+            ds1.add_subscriber(vec![Arg::Int(2)], 5);
+
+            let mut ds_out = vec![];
+            let mut ds1_out = vec![];
+
+            for i in perm {
+                ds.insert(i.clone());
+                ds1.insert(i.clone());
+
+                ds_out.append(&mut ds.output());
+                ds1_out.append(&mut ds1.output());
+            }
+
+            assert_eq!(vec![1,2,3,4,5], order_output(ds_out).entry(vec![Arg::Int(1)]).or_default().clone());
+            assert_eq!(vec![0,1,2,3,4], order_output(ds1_out).entry(vec![Arg::Int(2)]).or_default().clone());
+        }
+    }
+
+    #[test]
+    fn output_property_test_2_sub() {
+        let items = [0,1,2,3,4,5];
+        for perm in items.iter().permutations(items.len()) {
+            let mut ds = NaiveSatisfactionDs::empty(true);
+            let mut ds1 = NaiveSatisfactionDs::empty(false);
+
+            ds.add_subscriber(vec![Arg::Int(1)], 0);
+            ds.add_subscriber(vec![Arg::Int(2)], 2);
+            ds1.add_subscriber(vec![Arg::Int(3)], 5);
+            ds1.add_subscriber(vec![Arg::Int(4)], 3);
+
+            let mut ds_out = vec![];
+            let mut ds1_out = vec![];
+
+            for i in perm {
+                ds.insert(i.clone());
+                ds1.insert(i.clone());
+
+                ds_out.append(&mut ds.output());
+                ds1_out.append(&mut ds1.output());
+            }
+
+            let mut res_since = order_output(ds_out);
+            let mut res_until = order_output(ds1_out);
+
+            assert_eq!(vec![1,2,3,4,5], res_since.entry(vec![Arg::Int(1)]).or_default().clone());
+            assert_eq!(vec![3,4,5], res_since.entry(vec![Arg::Int(2)]).or_default().clone());
+            assert_eq!(vec![0,1,2,3,4], res_until.entry(vec![Arg::Int(3)]).or_default().clone());
+            assert_eq!(vec![0,1,2], res_until.entry(vec![Arg::Int(4)]).or_default().clone());
+        }
+    }
+
+    #[test]
+    fn unzip_output_test() {
+        let correct = vec![0,1,2,3,4,5];
+
+        let example1 = unzip_output(vec![vec![1, 3], vec![0,0], vec![4,4], vec![], vec![5,5]]);
+        assert_eq!(correct, example1);
+
+        let example2 = unzip_output(vec![vec![0, 5]]);
+        assert_eq!(correct, example1);
+    }
+
+    #[test]
+    fn order_output_test() {
+        let correct = vec![0,1,2,3,4,5];
+        let input = vec![
+            (vec![Arg::Int(1)], vec![1,3]),
+            (vec![Arg::Int(2)], vec![0, 5]),
+            (vec![Arg::Int(1)], vec![0,0]),
+            (vec![Arg::Int(2)], vec![]),
+            (vec![Arg::Int(1)], vec![4,4]),
+            (vec![Arg::Int(3)], vec![0,3]),
+            (vec![Arg::Int(1)], vec![5,5]),
+            (vec![Arg::Int(3)], vec![4,5]),
+        ];
+
+        let mut res = order_output(input);
+
+        assert_eq!(correct, res.entry(vec![Arg::Int(1)]).or_default().clone());
+        assert_eq!(correct, res.entry(vec![Arg::Int(2)]).or_default().clone());
+        assert_eq!(correct, res.entry(vec![Arg::Int(3)]).or_default().clone());
+    }
+
+
+    fn order_output(res : Vec<(Vec<Arg>, Vec<usize>)>) -> HashMap<Vec<Arg>, Vec<usize>> {
+        let mut hash : HashMap<Vec<Arg>, Vec<Vec<usize>>> = HashMap::new();
+        for (valuation, vec) in res {
+            hash.entry(valuation).or_default().push(vec);
+        }
+
+        let mut res_hash : HashMap<Vec<Arg>, Vec<usize>> = HashMap::new();
+        for (k, vec) in hash {
+            res_hash.insert(k, unzip_output(vec));
+        }
+
+        return res_hash;
+    }
+
+
+    fn unzip_output(res : Vec<Vec<usize>>) -> Vec<usize> {
+        let mut new_res = vec![];
+        for ve in res {
+            if ve.len() > 1 {
+                if ve[0] == ve[1] {
+                    new_res.push(ve[0])
+                }else {
+                    for v in ve[0]..ve[1]+1 {
+                        new_res.push(v);
+                    }
+                }
+            }
+        }
+        new_res.sort();
+        return new_res
+    }
 
 
 
