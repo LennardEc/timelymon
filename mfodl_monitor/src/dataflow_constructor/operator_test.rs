@@ -1,4 +1,4 @@
-/*#[cfg(test)]
+#[cfg(test)]
 mod test {
     use super::*;
     use ::{std, TS};
@@ -990,7 +990,7 @@ mod test {
     }
 
 
-    #[test]
+    /*#[test]
     fn compute_satisfactions_since_test_1() {
         let mut tp_to_ts : HashMap<usize, usize> = HashMap::from([(0, 2), (1, 4), (2, 6), (3, 8), (4, 10), (5, 12), (6, 14), (7, 16)]);
         let beta_rec = vec![Arg::Int(1), Arg::Int(2)];
@@ -1136,7 +1136,7 @@ mod test {
         for (tp_res, ts_res, tuple_res) in res {
             println!("Result TP {}\n  TS {}: {} {}", tp_res, ts_res, tuple_res[0], tuple_res[1])
         }
-    }
+    }*/
 
     #[test]
     fn mem_since_test() {
@@ -2786,4 +2786,4 @@ mod test {
 
         assert_eq!(new_tup, vec![Arg::Int(1), Arg::Int(2), Arg::Int(1)])
     }
-}*/
+}

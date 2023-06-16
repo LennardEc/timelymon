@@ -23,7 +23,7 @@ fn main() {
     let full_time = Instant::now();
     in_order_input(policy.clone(), path_data.clone(), "".to_string(), 8);
     println!("Elapsed full time: {}", full_time.elapsed().as_micros());*/
-    /*println!("Benchmark:");
+    println!("Benchmark:");
     let policy = "((Once [0, 7] A(x,y)) && B(y,z)) && (~Eventually [0, 7] C(z, x))".to_string();
     //let policy = "Eventually [0, 7] C(z, x)".to_string();
 
@@ -79,7 +79,7 @@ fn main() {
                 res_fun.entry(key.clone()).or_default().push(value);
             }
         }
-    }*/
+    }
 
     /*for (key, val) in res_hash.clone() {
         println!("{}", key);
@@ -99,16 +99,16 @@ fn main() {
     let policy = "((Once [0, 7] A(x,y)) && B(x,z)) && (~Eventually [0, 7] C(z, x))".to_string();
     //let policy = "Eventually [0, 7] C(z, x)".to_string();
     let functions = vec![("in_order".to_string(), in_order_input as fn(String, String, String, usize)),];
-                                //("reverse".to_string(), reverse_order_input as fn(String, String, String, usize)),
-                                //("out_order".to_string(), out_order_input as fn(String, String, String, usize)),
-                                //("out_order_tuple".to_string(), out_order_tuple_input as fn(String, String, String, usize))];
+                                ("reverse".to_string(), reverse_order_input as fn(String, String, String, usize)),
+                                ("out_order".to_string(), out_order_input as fn(String, String, String, usize)),
+                                ("out_order_tuple".to_string(), out_order_tuple_input as fn(String, String, String, usize))];
 
     //let data_specs = vec!["5M".to_string(), "10K".to_string(), "20K".to_string(), ];
     //let data_specs = vec!["50K50TS".to_string(), "50K1000TS".to_string(), "100K100TS".to_string(),
     //                     "100K1000TS".to_string(), "250K250TS".to_string(), "250K1000TS".to_string()];
 
     let data_specs = vec!["50K50TS".to_string(), "100K100TS".to_string(), "250K250TS".to_string()];
-    let num_workers = vec![6,8];
+    let num_workers = vec![1, 2, 4, 6, 8];
     let num_runs = 5;
 
     let mut res_fun1 : HashMap<String, Vec<String>> = HashMap::new();
@@ -146,7 +146,7 @@ fn main() {
         }
     }
 
-    /*println!("------------------Delay---------------------:");
+    println!("------------------Delay---------------------:");
     for (key, val) in res_hash.clone() {
         println!("{}", key);
         for v in val {
@@ -161,7 +161,7 @@ fn main() {
             print!(" {}, ", v);
         }
         println!("]");
-    }*/
+    }
 
     println!("------------------In order---------------------:");
     for (key, val) in res_hash1.clone() {

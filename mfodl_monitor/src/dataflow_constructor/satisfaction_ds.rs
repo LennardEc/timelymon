@@ -8,6 +8,7 @@
 //   3.1 compare performance
 
 
+use std::collections::HashMap;
 use std::fmt;
 use std::fmt::Formatter;
 use dataflow_constructor::dataflow_constructor::Record;
@@ -34,7 +35,7 @@ pub trait SatisfactionDs {
 
     //fn slide_bound(self: &mut Self, new_bound: usize);
     fn insert(self: &mut Self, time_point : usize);
-    fn output(self: &mut Self) -> Vec<(Vec<Arg>, Vec<usize>)>;
+    fn output(self: &mut Self) -> Vec<(Vec<Arg>, Vec<usize>, usize)>;
     //fn clean_up(self: &mut Self, time_point: usize);
     //fn safe_remove_subscriber(self: &mut Self, frontier: usize);
     //fn has_gap(self: &mut Self, gap_tp: usize) -> (bool, usize);
@@ -68,6 +69,8 @@ pub struct NaiveSatisfactionDs {
     pub(crate) satisfactions: Vec<Intervals>,
     pub(crate) since_or_until: bool,
     pub(crate) subscriber: Vec<Subscriber>,
+    // valuation to bound
+    //pub(crate) bound_mapping: HashMap<Vec<A>>
 }
 
 
@@ -261,21 +264,31 @@ impl SatisfactionDs for NaiveSatisfactionDs {
         }
     }*/
 
-    fn output(&mut self) -> Vec<(Vec<Arg>, Vec<usize>)> {
+    //
+    fn output(&mut self) -> Vec<(Vec<Arg>, Vec<usize>, usize)> {
         if self.satisfactions.is_empty() { return vec![] };
 
         let mut res = vec![];
         if self.since_or_until {
-            //true -> since
-            let head = self.satisfactions[0].clone();
             for sub in self.subscriber.iter_mut() {
-                res.push((sub.record.clone(), output_since(head, sub)));
+                if let Some(ind) = find_index_neg(&self.satisfactions, sub.bound as usize + 1) {
+                    if ind != self.satisfactions.len() {
+                        res.push((sub.record.clone(), output_since(self.satisfactions[ind].clone(), sub), sub.bound as usize));
+                    }
+                }
             }
         } else {
-            let tail = self.satisfactions[self.satisfactions.len()-1].clone();
             for sub in self.subscriber.iter_mut() {
-                res.push((sub.record.clone(), output_until(tail, sub)))
+                if let Some(ind) = find_index_neg(&self.satisfactions, sub.bound as usize - 1) {
+                    if ind != self.satisfactions.len() {
+                        res.push((sub.record.clone(), output_until(self.satisfactions[ind].clone(), sub), sub.bound as usize))
+                    }
+                }
             }
+            /*let tail = self.satisfactions[self.satisfactions.len()-1].clone();
+            for sub in self.subscriber.iter_mut() {
+                res.push((sub.record.clone(), output_until(tail, sub), sub.bound as usize))
+            }*/
         }
 
         return res
@@ -675,7 +688,6 @@ mod test_ds {
 
     extern crate itertools;
     use dataflow_constructor::satisfaction_ds::test_ds::itertools::Itertools;
-    //use itertools::Itertool;
     use dataflow_constructor::satisfaction_ds::{compare, find_index_neg, Intervals, NaiveSatisfactionDs, SatisfactionDs, Subscriber};
     use dataflow_constructor::satisfaction_ds::Intervals::{Interval, Literal};
     use parser::formula_syntax_tree::Arg;
@@ -1040,14 +1052,14 @@ mod test_ds {
     fn order_output_test() {
         let correct = vec![0,1,2,3,4,5];
         let input = vec![
-            (vec![Arg::Int(1)], vec![1,3]),
-            (vec![Arg::Int(2)], vec![0, 5]),
-            (vec![Arg::Int(1)], vec![0,0]),
-            (vec![Arg::Int(2)], vec![]),
-            (vec![Arg::Int(1)], vec![4,4]),
-            (vec![Arg::Int(3)], vec![0,3]),
-            (vec![Arg::Int(1)], vec![5,5]),
-            (vec![Arg::Int(3)], vec![4,5]),
+            (vec![Arg::Int(1)], vec![1,3], 0),
+            (vec![Arg::Int(2)], vec![0, 5], 0),
+            (vec![Arg::Int(1)], vec![0,0], 0),
+            (vec![Arg::Int(2)], vec![], 0),
+            (vec![Arg::Int(1)], vec![4,4], 0),
+            (vec![Arg::Int(3)], vec![0,3], 0),
+            (vec![Arg::Int(1)], vec![5,5], 0),
+            (vec![Arg::Int(3)], vec![4,5], 0),
         ];
 
         let mut res = order_output(input);
@@ -1058,9 +1070,9 @@ mod test_ds {
     }
 
 
-    fn order_output(res : Vec<(Vec<Arg>, Vec<usize>)>) -> HashMap<Vec<Arg>, Vec<usize>> {
+    fn order_output(res : Vec<(Vec<Arg>, Vec<usize>, usize)>) -> HashMap<Vec<Arg>, Vec<usize>> {
         let mut hash : HashMap<Vec<Arg>, Vec<Vec<usize>>> = HashMap::new();
-        for (valuation, vec) in res {
+        for (valuation, vec, bound) in res {
             hash.entry(valuation).or_default().push(vec);
         }
 
