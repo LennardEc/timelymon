@@ -43,8 +43,8 @@ fn main() {
                           "100K2md5".to_string(), "100K2md15".to_string(), "100K2md25".to_string(), "100K5md5".to_string(), "100K5md15".to_string(), "100K5md25".to_string(),
                           "250K2md5".to_string(), "250K2md15".to_string(), "250K2md25".to_string(), "250K5md5".to_string(), "250K5md15".to_string(), "250K5md25".to_string()
     ];
-    let num_workers = vec![1, 2, 4, 6, 8];
-    let num_runs = 10;
+    let num_workers = vec![6, 8];
+    let num_runs = 5;
 
     let mut res_fun : HashMap<String, Vec<String>> = HashMap::new();
     let mut res_hash : HashMap<String, Vec<String>> = HashMap::new();
@@ -98,7 +98,7 @@ fn main() {
     println!("Benchmark2:");
     let policy = "((Once [0, 7] A(x,y)) && B(x,z)) && (~Eventually [0, 7] C(z, x))".to_string();
     //let policy = "Eventually [0, 7] C(z, x)".to_string();
-    let functions = vec![("in_order".to_string(), in_order_input as fn(String, String, String, usize)),];
+    let functions = vec![("in_order".to_string(), in_order_input as fn(String, String, String, usize)),
                                 ("reverse".to_string(), reverse_order_input as fn(String, String, String, usize)),
                                 ("out_order".to_string(), out_order_input as fn(String, String, String, usize)),
                                 ("out_order_tuple".to_string(), out_order_tuple_input as fn(String, String, String, usize))];
@@ -108,7 +108,7 @@ fn main() {
     //                     "100K1000TS".to_string(), "250K250TS".to_string(), "250K1000TS".to_string()];
 
     let data_specs = vec!["50K50TS".to_string(), "100K100TS".to_string(), "250K250TS".to_string()];
-    let num_workers = vec![1, 2, 4, 6, 8];
+    let num_workers = vec![ 6, 8];
     let num_runs = 5;
 
     let mut res_fun1 : HashMap<String, Vec<String>> = HashMap::new();
@@ -309,7 +309,7 @@ fn out_order_tuple_input(policy: String, path_data: String, path_result: String,
                 let new_prod = prods.entry(tmp_tp).or_default();
                 input.session(cap.delayed(&new_prod)).give((tmp_ts, tmp_data));
 
-                if c % 500 == 0 {
+                if c % 1000 == 0 {
                     worker.step();
                 }
                 c += 1;

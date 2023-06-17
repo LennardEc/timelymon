@@ -10,6 +10,8 @@ use std::ops::Bound::{Excluded, Included};
 use std::ops::Range;
 use std::time::Instant;
 use std::{fmt, vec};
+extern crate unroll;
+use self::unroll::unroll_for_loops;
 //use rustyline::CompletionType::List;
 use timely::dataflow::channels::pact::Exchange;
 use timely::dataflow::channels::pact::ParallelizationContract;
@@ -420,8 +422,6 @@ for Stream<G, (usize, Record)>
         // Result: safe time together with data, in each iteration iterate of each non empty entrance and send data
         let mut results: HashMap<usize, Vec<(usize, Record)>> = HashMap::new();
 
-        let mut counter = 0;
-
         let mut unique_res : HashSet<(usize, usize, Vec<Arg>)> = HashSet::new();
 
 
@@ -463,10 +463,6 @@ for Stream<G, (usize, Record)>
                                                 .or_insert(Vec::new())
                                                 .push((ts_tmp, Data(true, sat)));
                                         }
-                                        /*results
-                                            .entry(tp_tmp)
-                                            .or_insert(Vec::new())
-                                            .push((ts_tmp, Data(true, sat)));*/
                                     }
                                 }
                                 // empty ts
@@ -491,10 +487,6 @@ for Stream<G, (usize, Record)>
                                                     .or_insert(Vec::new())
                                                     .push((ts_tmp, Data(true, sat)));
                                             }
-                                            /*results
-                                                .entry(tp_tmp)
-                                                .or_insert(Vec::new())
-                                                .push((ts_tmp, Data(true, sat)));*/
                                         }
                                     }
 
@@ -535,7 +527,6 @@ for Stream<G, (usize, Record)>
                                         rhs_index_location.clone(),
                                         &mut alphas,
                                         interval,
-                                        &mut counter,
                                         true,
                                     ) {
                                         if !unique_res.contains(&(tp_tmp, ts_tmp, sat.clone())) {
@@ -642,8 +633,6 @@ for Stream<G, (usize, Record)>
         let mut capas: HashMap<usize, Capability<Product<RootTimestamp, usize>>> = HashMap::new();
         // Result: safe time together with data, in each iteration iterate of each non empty entrance and send data
         let mut results: HashMap<usize, Vec<(usize, Record)>> = HashMap::new();
-        // counter
-        let mut counter = 0;
 
         let mut unique_res : HashSet<(usize, usize, Vec<Arg>)> = HashSet::new();
 
@@ -669,35 +658,19 @@ for Stream<G, (usize, Record)>
                         let tp = time.inner;
                         let tp_prod = &Product::new(time.outer, tp);
                         notificator.notify_at(time.delayed(tp_prod));
-
                         data.drain(..).for_each(|(ts, rec)| {
                             match rec {
                                 Data(_, tuple) => {
                                     //println!("---------- LHS Worker {}", worker_index.clone());
                                     alpha_notificator.notify_at(time.delayed(tp_prod));
-
-                                    for (tp_tmp, ts_tmp, sat) in process_alpha(
-                                        tp,
-                                        ts,
-                                        &mut time_table,
-                                        tuple,
-                                        &mut alphas,
-                                        interval,
-                                        false,
-                                    ) {
-                                        // add result into results
-                                        //println!("lhs result at {}:  TMP_TP {}: {} {}", tp.clone(), tp_tmp.clone(), sat[0].clone(), sat[1].clone());
+                                    for (tp_tmp, ts_tmp, sat) in process_alpha(tp, ts, &mut time_table, tuple,
+                                        &mut alphas, interval, false) {
                                         if !unique_res.contains(&(tp_tmp, ts_tmp, sat.clone())) {
                                             unique_res.insert((tp_tmp, ts_tmp, sat.clone()));
-                                            results
-                                                .entry(tp_tmp)
+                                            results.entry(tp_tmp)
                                                 .or_insert(Vec::new())
                                                 .push((ts_tmp, Data(true, sat)));
                                         }
-                                        /*results
-                                            .entry(tp_tmp)
-                                            .or_insert(Vec::new())
-                                            .push((ts_tmp, Data(true, sat)));*/
                                     }
                                 }
                                 // empty ts
@@ -706,40 +679,26 @@ for Stream<G, (usize, Record)>
                                     if is_true {
                                         //println!("Data lhs Since at worker {}", worker_index.clone());
                                         alpha_notificator.notify_at(time.delayed(tp_prod));
-                                        for (tp_tmp, ts_tmp, sat) in process_alpha(
-                                            tp,
-                                            ts,
-                                            &mut time_table,
-                                            vec![],
-                                            &mut alphas,
-                                            interval,
-                                            false,
-                                        ) {
+                                        for (tp_tmp, ts_tmp, sat) in process_alpha(tp, ts, &mut time_table, vec![],
+                                            &mut alphas, interval, false, ) {
                                             if !unique_res.contains(&(tp_tmp, ts_tmp, sat.clone())) {
                                                 unique_res.insert((tp_tmp, ts_tmp, sat.clone()));
-                                                results
-                                                    .entry(tp_tmp)
+                                                results.entry(tp_tmp)
                                                     .or_insert(Vec::new())
                                                     .push((ts_tmp, Data(true, sat)));
                                             }
-                                            /*results
-                                                .entry(tp_tmp)
-                                                .or_insert(Vec::new())
-                                                .push((ts_tmp, Data(true, sat)));*/
                                         }
                                     }
 
                                     if worker_index == 0 {
-                                        output
-                                            .session(&time)
+                                        output.session(&time)
                                             .give((ts, MetaData(true, is_true)))
                                     }
                                 }
                                 // forward end of stream
                                 MetaData(false, is_true) => {
                                     if worker_index == 0 {
-                                        output
-                                            .session(&time)
+                                        output.session(&time)
                                             .give((ts, MetaData(false, is_true)))
                                     }
                                     end_of_stream_lhs = true;
@@ -762,30 +721,14 @@ for Stream<G, (usize, Record)>
                                 Record::Data(_, tuple) => {
                                     // println!("---------- RHS Worker {}", worker_index.clone());
                                     beta_notificator.notify_at(time.delayed(tp_prod));
-
-                                    for (tp_tmp, ts_tmp, sat) in process_beta(
-                                        tp,
-                                        ts,
-                                        &mut time_table,
-                                        tuple,
-                                        rhs_index_location.clone(),
-                                        &mut alphas,
-                                        interval,
-                                        &mut counter,
-                                        false,
-                                    ) {
-                                        //println!("rhs result at {}:  TMP_TP {}: {} {}", tp.clone(), tp_tmp.clone(), sat[0].clone(), sat[1].clone());
+                                    for (tp_tmp, ts_tmp, sat) in process_beta(tp, ts, &mut time_table, tuple,
+                                        rhs_index_location.clone(), &mut alphas, interval, false, ) {
                                         if !unique_res.contains(&(tp_tmp, ts_tmp, sat.clone())) {
                                             unique_res.insert((tp_tmp, ts_tmp, sat.clone()));
-                                            results
-                                                .entry(tp_tmp)
+                                            results.entry(tp_tmp)
                                                 .or_insert(Vec::new())
                                                 .push((ts_tmp, Data(true, sat)));
                                         }
-                                        /*results
-                                            .entry(tp_tmp)
-                                            .or_insert(Vec::new())
-                                            .push((ts_tmp, Data(true, sat)));*/
                                     }
                                 }
                                 // empty ts
@@ -798,8 +741,7 @@ for Stream<G, (usize, Record)>
                                 // forward end of stream
                                 Record::MetaData(false, is) => {
                                     if worker_index == 0 {
-                                        output
-                                            .session(&time)
+                                        output.session(&time)
                                             .give((ts, MetaData(false, is)))
                                     }
                                     end_of_stream_rhs = true;
@@ -818,9 +760,13 @@ for Stream<G, (usize, Record)>
                         }
                     }
 
-                    alpha_notificator.for_each(&[lhs_input.frontier(), rhs_input.frontier()], |time, _| {}, );
+                    alpha_notificator.for_each(&[lhs_input.frontier(), rhs_input.frontier()], |time, _| {
 
-                    beta_notificator.for_each(&[lhs_input.frontier(), rhs_input.frontier()], |time, _| {}, );
+                    }, );
+
+                    beta_notificator.for_each(&[lhs_input.frontier(), rhs_input.frontier()], |time, _| {
+
+                    }, );
 
                     // manage releasing of time points
                     notificator.for_each(
@@ -836,9 +782,7 @@ for Stream<G, (usize, Record)>
                             if !(b > current_ts) {
                                 let cut_off = current_ts - b;
                                 let mut to_remove = Vec::new();
-                                for (_, key_tp) in
-                                sorted_capas.range((Included(0 as usize), Excluded(cut_off)))
-                                {
+                                for (_, key_tp) in sorted_capas.range((Included(0 as usize), Excluded(cut_off))) {
                                     if let Some(_) = capas.get(&key_tp) {
                                         to_remove.push(*key_tp);
                                     }
@@ -1019,31 +963,30 @@ pub(crate) fn compute_alpha_satisfactions(
     mut alpha_ds: &mut NaiveSatisfactionDs,
     time_table: &HashMap<usize, usize>,
     time_interval: TimeInterval,
+    beta_or_alpha : bool
 ) -> Vec<(usize, usize, Vec<Arg>)> {
     // empty or vector with two elements
-    let out = alpha_ds.output();
+    let out = if beta_or_alpha {
+        alpha_ds.single_output()
+    } else {
+        alpha_ds.output()
+    };
 
-    //println!("Number subscriber {}", alpha_ds.subscriber.len());
-
-    // interval computation for a timestamp
-    // get lower bound for ts given interval
-    // get higher bound fot ts given interval
-    // check if lower bound of beta is equal or bigger than lower bound interval
-    // check if highest ts is equal or bigger than upper bound interval
     let fun = if alpha_ds.since_or_until {mem_since} else {mem_until};
     let mut new_res = vec![];
-    for (valuation, vals, bound) in out {
-        if vals.len() > 0 {
+    new_res.reserve(out.len());
 
+    for (valuation, vals, bound) in out.iter() {
+        if vals.len() > 0 {
             if vals[0] == vals[1] {
                 let ts = *time_table.get(&vals[0]).unwrap_or(&0);
-                if fun(bound as usize, vals[0], time_interval, time_table) {
+                if fun(*bound as usize, vals[0], time_interval, time_table) {
                     new_res.push((vals[0], ts, valuation.clone()));
                 }
             } else {
                 // returned interval
                 for i in vals[0]..vals[1] + 1 {
-                    if fun(bound as usize, i, time_interval, time_table) {
+                    if fun(*bound as usize, i, time_interval, time_table) {
                         let ts = *time_table.get(&i).unwrap_or(&0);
                         new_res.push((i, ts, valuation.clone()));
                     }
@@ -1134,7 +1077,6 @@ pub(crate) fn process_beta(
     rhs_index_location: Vec<usize>,
     alphas: &mut HashMap<Vec<Arg>, NaiveSatisfactionDs>,
     interval: TimeInterval,
-    counter: &mut usize,
     mode: bool,
 ) -> Vec<(usize, usize, Vec<Arg>)> {
     tp_to_ts.entry(tp).or_insert_with(|| ts);
@@ -1147,7 +1089,7 @@ pub(crate) fn process_beta(
         alphas.insert(key_assignments.clone(), NaiveSatisfactionDs::empty(mode));
     };
 
-    let alphas_ds = alphas.entry(key_assignments.clone()).or_default();
+    let alphas_ds = alphas.entry(key_assignments).or_default();
     // add subscriber
     alphas_ds.add_subscriber(tuple.clone(), tp);
     //alphas_ds.add_subscriber(tuple.clone(), tp+1);
@@ -1158,7 +1100,7 @@ pub(crate) fn process_beta(
     let mut satisfied = compute_beta_satisfaction(tuple, &tp_to_ts, interval, tp);
 
     // check output
-    let mut sat1 = compute_alpha_satisfactions(alphas_ds, &tp_to_ts, interval);
+    let mut sat1 = compute_alpha_satisfactions(alphas_ds, &tp_to_ts, interval, true);
     satisfied.append(&mut sat1);
 
     return satisfied;
@@ -1192,8 +1134,7 @@ pub(crate) fn process_alpha(
     }
 
     let mut alpha_ds = alphas.entry(tuple).or_default();
-
-    return compute_alpha_satisfactions(alpha_ds, &tp_to_ts, interval);
+    return compute_alpha_satisfactions(alpha_ds, &tp_to_ts, interval, false);
 }
 
 fn is_relevant(current_tp: usize, bound: usize, mode: bool) -> bool {
