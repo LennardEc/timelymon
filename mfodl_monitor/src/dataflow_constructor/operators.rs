@@ -396,8 +396,6 @@ for Stream<G, (usize, Record)>
         // update visitor
         *visitor = visitor.clone() + 1;
 
-        //let (_, lhs_key_indices, rhs_key_indices) = find_common_bound_variables(lhs_attrs.clone(), rhs_attrs.clone());
-
         // get the common subset and the location of the key variables in the rhs
         let (_, rhs_index_location) = get_common_variables(lhs_attrs.clone(), rhs_attrs.clone());
 
@@ -408,13 +406,8 @@ for Stream<G, (usize, Record)>
         let rhs_pact = key_exchange_temporal!(rhs_key_indices, worker_index as u64);
 
         // data structures
-        // beta_tuple -> (tp, SatisfactionDs)
-        //let mut betas: HashMap<Vec<Arg>, HashMap<usize, NaiveSatisfactionDs>> = HashMap::new();
-        //let mut betas: HashMap<Vec<Arg>, Vec<(usize, NaiveSatisfactionDs)>> = HashMap::new();
         // alpha_tuple -> SatisfactionDs
         let mut alphas: HashMap<Vec<Arg>, NaiveSatisfactionDs> = HashMap::new();
-        // alpha_assignment -> list of beta_tuples (associated with a certain alpha)
-        //let mut index: HashMap<Vec<Arg>, Vec<Vec<Arg>>> = HashMap::new();
         // tp -> ts mapping
         let mut time_table: HashMap<usize, usize> = HashMap::new();
         // saving all capabilities and the time point
@@ -444,22 +437,13 @@ for Stream<G, (usize, Record)>
                         data.drain(..).for_each(|(ts, rec)| {
                             match rec {
                                 Record::Data(_, tuple) => {
-                                    //println!("Data lhs Since at worker {}", worker_index.clone());
                                     alpha_notificator.notify_at(time.delayed(tp_prod));
-                                    for (tp_tmp, ts_tmp, sat) in process_alpha(
-                                        tp,
-                                        ts,
-                                        &mut time_table,
-                                        tuple,
-                                        &mut alphas,
-                                        interval,
-                                        true,
-                                    ) {
+                                    for (tp_tmp, ts_tmp, sat) in process_alpha(tp, ts, &mut time_table, tuple,
+                                        &mut alphas, interval, true, ) {
                                         // add result into results
                                         if !unique_res.contains(&(tp_tmp, ts_tmp, sat.clone())) {
                                             unique_res.insert((tp_tmp, ts_tmp, sat.clone()));
-                                            results
-                                                .entry(tp_tmp)
+                                            results.entry(tp_tmp)
                                                 .or_insert(Vec::new())
                                                 .push((ts_tmp, Data(true, sat)));
                                         }
@@ -471,19 +455,11 @@ for Stream<G, (usize, Record)>
                                     if is_true {
                                         // println!("Data lhs Since at worker {}", worker_index.clone());
                                         alpha_notificator.notify_at(time.delayed(tp_prod));
-                                        for (tp_tmp, ts_tmp, sat) in process_alpha(
-                                            tp,
-                                            ts,
-                                            &mut time_table,
-                                            vec![],
-                                            &mut alphas,
-                                            interval,
-                                            true,
-                                        ) {
+                                        for (tp_tmp, ts_tmp, sat) in process_alpha(tp, ts, &mut time_table, vec![],
+                                            &mut alphas, interval, true, ) {
                                             if !unique_res.contains(&(tp_tmp, ts_tmp, sat.clone())) {
                                                 unique_res.insert((tp_tmp, ts_tmp, sat.clone()));
-                                                results
-                                                    .entry(tp_tmp)
+                                                results.entry(tp_tmp)
                                                     .or_insert(Vec::new())
                                                     .push((ts_tmp, Data(true, sat)));
                                             }
@@ -491,16 +467,14 @@ for Stream<G, (usize, Record)>
                                     }
 
                                     if worker_index == 0 {
-                                        output
-                                            .session(&time)
+                                        output.session(&time)
                                             .give((ts, MetaData(true, is_true)))
                                     }
                                 }
                                 // forward end of stream
                                 Record::MetaData(false, is_true) => {
                                     if worker_index == 0 {
-                                        output
-                                            .session(&time)
+                                        output.session(&time)
                                             .give((ts, MetaData(false, is_true)))
                                     }
                                 }
@@ -517,22 +491,12 @@ for Stream<G, (usize, Record)>
                         data.drain(..).for_each(|(ts, rec)| {
                             match rec {
                                 Record::Data(_, tuple) => {
-                                    //println!("Data rhs Since at worker {}", worker_index.clone());
                                     beta_notificator.notify_at(time.delayed(tp_prod));
-                                    for (tp_tmp, ts_tmp, sat) in process_beta(
-                                        tp,
-                                        ts,
-                                        &mut time_table,
-                                        tuple,
-                                        rhs_index_location.clone(),
-                                        &mut alphas,
-                                        interval,
-                                        true,
-                                    ) {
+                                    for (tp_tmp, ts_tmp, sat) in process_beta(tp, ts, &mut time_table, tuple,
+                                       rhs_index_location.clone(), &mut alphas, interval, true, ) {
                                         if !unique_res.contains(&(tp_tmp, ts_tmp, sat.clone())) {
                                             unique_res.insert((tp_tmp, ts_tmp, sat.clone()));
-                                            results
-                                                .entry(tp_tmp)
+                                            results.entry(tp_tmp)
                                                 .or_insert(Vec::new())
                                                 .push((ts_tmp, Data(true, sat)));
                                         }
@@ -610,8 +574,7 @@ for Stream<G, (usize, Record)>
         interval: TimeInterval,
     ) -> (Vec<String>, Stream<G, (usize, Record)>) {
         *visitor = visitor.clone() + 1;
-        //let (_, lhs_key_indices, rhs_key_indices) = find_common_bound_variables(lhs_attrs.clone(), rhs_attrs.clone());
-        // get the common subset and the location of the key variables in the rhs
+
         let (_, rhs_index_location) = get_common_variables(lhs_attrs.clone(), rhs_attrs.clone());
 
         let worker_index = self.scope().index().clone();
@@ -621,8 +584,6 @@ for Stream<G, (usize, Record)>
         let rhs_pact = key_exchange_temporal!(rhs_key_indices, worker_index as u64);
 
         // data structures
-        // beta_tuple -> (tp, SatisfactionDs)
-        //let mut betas: HashMap<Vec<Arg>, Vec<(usize, NaiveSatisfactionDs)>> = HashMap::new();
         // alpha_tuple -> SatisfactionDs
         let mut alphas: HashMap<Vec<Arg>, NaiveSatisfactionDs> = HashMap::new();
         // tp -> ts mapping
