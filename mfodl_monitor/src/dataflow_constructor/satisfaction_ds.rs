@@ -40,6 +40,7 @@ pub trait SatisfactionDs {
     fn insert(self: &mut Self, time_point : usize);
     fn single_output(self: &mut Self) -> Vec<(Vec<Arg>, Vec<usize>, usize)>;
     fn output(self: &mut Self) -> Vec<(Vec<Arg>, Vec<usize>, usize)>;
+    fn safe_remove_subscriber(self: &mut Self, gap_tp: usize);
     //fn clean_up(self: &mut Self, time_point: usize);
     //fn safe_remove_subscriber(self: &mut Self, frontier: usize);
     //fn has_gap(self: &mut Self, gap_tp: usize) -> (bool, usize);
@@ -145,10 +146,12 @@ impl SatisfactionDs for NaiveSatisfactionDs {
     fn empty(mode : bool) -> Self{
         let mut x: Vec<Subscriber> = vec![];
         x.reserve(1000);
+        let mut sats : Vec<Intervals> = vec![];
+        sats.reserve(25); // arbitrary value
 
         NaiveSatisfactionDs {
             subscriber: x,
-            satisfactions: vec![],
+            satisfactions: sats,
             since_or_until: mode
         }
     }
@@ -316,43 +319,30 @@ impl SatisfactionDs for NaiveSatisfactionDs {
             let elem = self.satisfactions[0].clone();
             if self.since_or_until {
                 for sub in self.subscriber.iter_mut() {
-                    //let sub = self.subscriber[i].borrow_mut();
-                    //if tp > sub.returned_satisfactions as usize {
-                        res.push((sub.record.clone(), output_since(elem, sub), sub.bound as usize));
-
-                    //}
+                    res.push((sub.record.clone(), output_since(elem, sub), sub.bound as usize));
                 }
             } else {
                 for sub in self.subscriber.iter_mut() {
-                    //let sub = self.subscriber[i].borrow_mut();
-                    //if tp < sub.returned_satisfactions as usize {
-                        res.push((sub.record.clone(), output_until(elem, sub), sub.bound as usize))
-                    //}
+                    res.push((sub.record.clone(), output_until(elem, sub), sub.bound as usize))
                 }
             }
         }else  {
             if self.since_or_until {
                 for sub in self.subscriber.iter_mut() {
-                    //let sub = self.subscriber[i].borrow_mut();
-                    //if tp >= sub.bound as usize {
                     if let Some(ind) = find_index_neg(&self.satisfactions, sub.bound as usize + 1) {
                         if ind != length {
                             res.push((sub.record.clone(), output_since(self.satisfactions[ind].clone(), sub), sub.bound as usize));
                         }
                     }
-                    //}
                 }
             } else {
                 for sub in self.subscriber.iter_mut() {
-                    //let sub = self.subscriber[i].borrow_mut();
-                    //if tp <= sub.bound as usize {
                     let b = if sub.bound > 1 { sub.bound as usize - 1 } else { 0 };
                     if let Some(ind) = find_index_neg(&self.satisfactions, b) {
                         if ind != length {
                             res.push((sub.record.clone(), output_until(self.satisfactions[ind].clone(), sub), sub.bound as usize))
                         }
                     }
-                    // }
                 }
             }
         }
@@ -367,14 +357,14 @@ impl SatisfactionDs for NaiveSatisfactionDs {
         tmp_sats.satisfactions = self.satisfactions.clone();
         tmp_sats.slide_bound(time_point);
         self.satisfactions = tmp_sats.satisfactions.clone();
-    }
+    }*/
 
     fn safe_remove_subscriber(self: &mut Self, gap_tp: usize) {
-        self.subscriber.retain(!safe_to_remove_sub(self.since_or_until, sub, gap_tp));
+        self.subscriber.retain(|sub|!safe_to_remove_sub(self.since_or_until, sub.bound as usize, sub.returned_satisfactions as usize, gap_tp));
     }
 
 
-    fn has_gap(self: &mut Self, gap_tp: usize) -> (bool, usize) {
+    /*fn has_gap(self: &mut Self, gap_tp: usize) -> (bool, usize) {
         // upper or lower bound of search space
         // return if there is a gap and return the first gap
         if self.since_or_until {
@@ -476,32 +466,32 @@ fn has_gap_until(ds : &mut NaiveSatisfactionDs, gap_tp: usize) -> (bool, usize) 
     }else {
         (true, (ds.bound - 1) as usize)
     }
-}
+}*/
 
-fn safe_to_remove_sub(mode : bool, sub : Subscriber, gap_tp : usize) -> bool {
+fn safe_to_remove_sub(mode : bool, bound : usize, returned_satisfactions : usize, gap_tp : usize) -> bool {
     // function called only on betas to check if a certain SatisfactionDs can be removed
     // the passed value is a gap or cut off, given that all values until the cut off are outputted the SatisfactionDs served it's purpose and can be discarded
     if mode {
         // gap is to right of the bound
-        let is_relevant = gap_tp > sub.bound as usize;
+        let is_relevant = gap_tp > bound as usize;
         // produced output until gap
-        let is_connected = if gap_tp > 0 {sub.returned_satisfactions == (gap_tp - 1) as u64} else {false};
+        let is_connected = if gap_tp > 0 {returned_satisfactions == (gap_tp - 1)} else {false};
 
         if is_relevant && is_connected {
             return true
         }
     }else {
         // gap is to left of the bound
-        let is_relevant = gap_tp < sub.bound as usize;
+        let is_relevant = gap_tp < bound as usize;
         // produced output until gap
-        let is_connected = sub.returned_satisfactions <= (gap_tp + 1) as u64;
+        let is_connected = returned_satisfactions <= (gap_tp + 1);
 
         if is_relevant && is_connected {
             return true
         }
     }
     return false
-}*/
+}
 
 /*fn output_until_wrapper(ds : &mut NaiveSatisfactionDs) -> Vec<(Vec<Arg>, Vec<usize>)> {
     for (record, bound, returned_sats) in ds.subscriber {

@@ -348,8 +348,8 @@ for Stream<G, (usize, Record)>
                     let ts = tp_to_ts.entry(timepoint).or_default();
                     //lhs.difference(&rhs).for_each(|t| output.session(&cap.0).give((ts.clone(), Record::Data(true, t.clone()))));
                     for x in anti_join_difference(
-                        lhs.clone(),
-                        rhs.clone(),
+                        lhs,
+                        rhs,
                         lhs_key_indices.clone(),
                         rhs_key_indices.clone(),
                     ) {
@@ -376,7 +376,7 @@ for Stream<G, (usize, Record)>
 
         let stream = self.map(move |(ts, rec)| {
             match rec {
-                Record::Data(t, tuple) => (ts, Record::Data(t, get_wanted_values(tuple, &indices))),
+                Data(t, tuple) => (ts, Data(t, get_wanted_values(tuple, &indices))),
                 // forward metadata unchanged
                 _ => (ts, rec),
             }
@@ -534,6 +534,7 @@ for Stream<G, (usize, Record)>
                     alpha_notificator.for_each(
                         &[lhs_input.frontier(), rhs_input.frontier()],
                         |time, _| {
+
                         },
                     );
 
