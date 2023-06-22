@@ -1,12 +1,15 @@
+extern crate clap;
+
 use nom::IResult::*;
 use nom::{alphanumeric, digit, IResult};
 use std::collections::{BTreeMap, HashSet};
 use std::io::{BufRead, BufReader};
+use std::path::PathBuf;
 
 use parser::formula_syntax_tree::{build_fact_args, Arg, Formula};
 use std::fs::File;
 
-pub fn parse_csv_file_to_vec(path: String, _name: String) -> BTreeMap<(usize, usize), Vec<String>> {
+pub fn parse_csv_file_to_vec(path: PathBuf) -> BTreeMap<(usize, usize), Vec<String>> {
     let mut result: BTreeMap<(usize, usize), Vec<String>> = BTreeMap::new();
     if let Ok(f) = File::open(path.clone()) {
         let file = BufReader::new(&f);
@@ -263,13 +266,10 @@ named!(number<&str, Arg>,
 
 #[cfg(test)]
 mod tests {
-    
-    
+
     use parser::csv_parser::{parse_result, tuple, tuples};
-    
-    
+
     use parser::formula_syntax_tree::*;
-    
 
     #[test]
     fn tuple_test() {

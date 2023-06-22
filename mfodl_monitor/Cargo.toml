@@ -13,6 +13,7 @@ abomonation = "0.5.0"
 timely_communication = "0.6.0"
 abomonation_derive = "*"
 rustyline = "5.0.0"
+clap = { version = "4.3.5", features = ["derive"] }
 
 [lib]
 name = "mfodl_monitor"
