@@ -1,7 +1,7 @@
 [package]
-name = "mfodl_monitor"
-version = "0.1.0"
-authors = ["galinapeycheva <galinap@ethz.ch>"]
+name = "timelymon"
+version = "0.2.0"
+authors = ["galinapeycheva <galinap@ethz.ch>", "Dmitriy Traytel <traytel@di.ku.dk>", "Lennard Reese <lere@di.ku.dk>", "Rafael Castro <rasi@di.ku.dk>"]
 
 [dependencies]
 nom = "^3.2"
@@ -20,7 +20,7 @@ name = "mfodl_monitor"
 path = "src/lib.rs"
 
 [[bin]]
-name = "main"
+name = "timelymon"
 path = "src/bin/main.rs"
 
 [[bin]]

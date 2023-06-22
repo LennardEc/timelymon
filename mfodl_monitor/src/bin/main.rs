@@ -5,86 +5,60 @@ extern crate mfodl_monitor;
 extern crate rand;
 extern crate timely;
 
-use std::collections::{BTreeMap, HashMap};
+use std::collections::BTreeMap;
+use std::println;
 
 use clap::Parser;
+use mfodl_monitor::parser::formula_syntax_tree::Arg;
 use mfodl_monitor::{build_dependency_graph, create_dataflow, parse_formula};
-// use rand::{Rng, StdRng};
 use std::path::PathBuf;
 use std::time::Instant;
 use timely::dataflow::operators::capture::Extract;
 use timely::dataflow::operators::{Capture, Probe, UnorderedInput};
 use timely::progress::nested::product::Product;
-// use timely::progress::timestamp::RootTimestamp;
 
-use mfodl_monitor::dataflow_constructor::dataflow_constructor::FlowValues::{Data, MetaData};
-use mfodl_monitor::parser::csv_parser::{
-    parse_csv_file_to_vec, parse_delay_csv_file_to_vec, parse_verimon_results,
-};
-use mfodl_monitor::parser::formula_syntax_tree::Arg;
+use mfodl_monitor::parser::csv_parser::parse_csv_file_to_vec;
 
 ///Timelymon is a First-Order Monitoring tool which transparently supports parallel execution
 #[derive(Debug, Parser)]
 #[clap(name = "timelymon", version = "0.1.0")]
-pub struct Args {
-    /// Policy string
+pub struct ProgArgs {
+    /// Policy string. Example: "((Once [0, 7] A(x,y)) && B(y,z)) && (~Eventually [0, 7] C(z, x))"
     policy: String,
 
-    /// Data set file
+    /// Data set file. Example: data/100K5md25sd_out_of_order.csv
     file: PathBuf,
+
+    //Number of workers
+    #[arg(short, long, default_value_t = 1)]
+    workers: usize,
 }
 
 fn main() {
-    let args = Args::parse();
+    let args = ProgArgs::parse();
 
-    let policy = "B(x,z) && x == w".to_string();
+    let policy = args.policy;
     let path_data = args.file;
+    let num_workers = args.workers;
 
-    let data_specs = vec![
-        "50K50TS".to_string(),
-        "100K100TS".to_string(),
-        "250K250TS".to_string(),
-    ];
-    let num_workers = 1;
-    let num_runs = 5;
+    println!("{} {:?}", policy.clone(), path_data.clone());
 
-    let mut res_fun1: HashMap<String, Vec<String>> = HashMap::new();
-    let mut res_hash1: HashMap<String, Vec<String>> = HashMap::new();
-    println!(
-        "Dataset {:?} with {} workers and {} runs",
-        path_data.to_str(),
-        num_workers.clone(),
-        num_runs.clone()
-    );
-    let mut time_per_run = Vec::new();
-    let full_time = Instant::now();
     execute(policy.clone(), path_data.clone(), num_workers);
-    time_per_run.push(full_time.elapsed().as_micros());
-    res_fun1.entry(key.clone()).or_default().push(value);
-
-    println!("------------------In order---------------------:");
-    for (key, val) in res_hash1.clone() {
-        println!("{}", key);
-        for v in val {
-            println!("{}", v);
-        }
-    }
-
-    for (key, val) in res_fun1.clone() {
-        println!("#{}", key);
-        print!("[");
-        for v in val {
-            print!(" {}, ", v);
-        }
-        println!("]");
-    }
 }
 
-fn execute(policy: String, path_data: PathBuf, workers: usize) {
+fn execute(
+    policy: String,
+    path_data: PathBuf,
+    workers: usize,
+) -> Vec<(
+    usize,
+    Vec<(
+        usize,
+        mfodl_monitor::dataflow_constructor::dataflow_constructor::FlowValues,
+    )>,
+)> {
     let start = Instant::now();
     let result = parse_csv_file_to_vec(path_data.clone());
-
-    println!("Length result: {}", result.len());
 
     let mut times = Vec::new();
     let mut datas = Vec::new();
@@ -97,7 +71,7 @@ fn execute(policy: String, path_data: PathBuf, workers: usize) {
     //let mut expected = parse_verimon_results(path_result);
     println!("Time elapsed preparation is: {:?}", start.elapsed());
 
-    let start_overhead = Instant::now();
+    let _start_overhead = Instant::now();
     let (send, recv) = ::std::sync::mpsc::channel();
     let send = ::std::sync::Arc::new(::std::sync::Mutex::new(send));
 
@@ -121,9 +95,10 @@ fn execute(policy: String, path_data: PathBuf, workers: usize) {
             (input, input_cap, probe)
         });
 
-        println!("Time elapsed for overhead: {:?}", start_overhead.elapsed());
+        // eprintln!("Time elapsed for overhead: {:?}", start_overhead.elapsed());
+        let _start_computation = Instant::now();
+
         // Send data and step the workers
-        let start_computation = Instant::now();
         if worker.index() == 0 {
             for round in 0usize..times.len() {
                 let next_epoch = times[round].0;
@@ -148,32 +123,23 @@ fn execute(policy: String, path_data: PathBuf, workers: usize) {
             worker.step();
         }
 
-        println!(
-            "Time elapsed for computation: {:?}",
-            start_computation.elapsed()
-        );
+        // eprintln!(
+        //     "Time elapsed for computation: {:?}",
+        //     start_computation.elapsed()
+        // );
     })
     .unwrap();
     println!("Time execute block: {:?}", time_execute.elapsed());
 
-    let start_post = Instant::now();
     // Vector holding a tuple (timepoint, vector with data for each timestamp)
-    let _actual_res: Vec<_> = recv
+    let res: Vec<_> = recv
         .extract()
         .iter()
         .cloned()
         .map(|(time, tuples)| (time.inner, tuples))
         .collect();
 
-    //print_operator_result(btree_res.clone());
-    // println!("Result set size {}", btree_res.len());
-    //let verdict = verify_results(btree_res, expected.clone());
-    //assert!(verdict);
-    println!("-------------------- finsihed -------------------");
-    println!(
-        "Time elapsed for post-processing and verification: {:?}",
-        start_post.elapsed()
-    );
+    return res;
 }
 
 fn verify_results(

@@ -26,7 +26,7 @@ use dataflow_constructor::satisfaction_ds::{Intervals, NaiveSatisfactionDs, Sati
 use parser::formula_syntax_tree::Arg;
 use timeunits::TimeInterval;
 
-use crate::parser::formula_syntax_tree::is_var;
+
 
 pub struct Profiling {
     pub(crate) op_name: String,

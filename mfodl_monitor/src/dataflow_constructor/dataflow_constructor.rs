@@ -57,7 +57,7 @@ pub fn create_dataflow<'a, A: Allocate>(
     graph: DependencyGraph,
     data_stream: DataStream<'a, A>,
 ) -> (Vec<String>, MonitorStream<'a, A>) {
-    eprintln!("Initializing dataflow...");
+    // eprintln!("Initializing dataflow...");
 
     let mut dataflow_constructor = DataflowConstructor {
         data_stream,
@@ -69,10 +69,10 @@ pub fn create_dataflow<'a, A: Allocate>(
     let mut new_todo = Vec::new();
     let mut visitor = 0;
 
-    eprintln!(
-        "Starting to build {} base dataflow operators...",
-        todo.len()
-    );
+    // eprintln!(
+    //     "Starting to build {} base dataflow operators...",
+    //     todo.len()
+    // );
     while todo.len() != 0 {
         todo.retain(|f| {
             let dependencies = graph.get_formula_dependencies(&f);
@@ -99,11 +99,8 @@ pub fn create_dataflow<'a, A: Allocate>(
         todo.append(&mut new_todo);
     }
 
-    eprintln!("Initialised {} operators...", visitor);
-
     let policy = graph.get_policy_formula();
     if dataflow_constructor.stream_exists(&policy) {
-        eprintln!("Dataflow ready...");
         let (tmp_str, tmp_stream) = dataflow_constructor.get_stream(&policy);
         // add exhaust operator to filter all metadata before pushing data to output
         return (tmp_str.clone(), tmp_stream.exhaust(&mut 0).1.clone());
