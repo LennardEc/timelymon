@@ -415,6 +415,8 @@ for Stream<G, (usize, Record)>
         // Result: safe time together with data, in each iteration iterate of each non empty entrance and send data
         let mut results: HashMap<usize, Vec<(usize, Record)>> = HashMap::new();
 
+        let mut unique_beta : HashMap<usize, HashSet<Vec<Arg>>> = HashMap::new();
+
         let mut unique_res : HashSet<(usize, usize, Vec<Arg>)> = HashSet::new();
 
 
@@ -493,7 +495,7 @@ for Stream<G, (usize, Record)>
                                 Record::Data(_, tuple) => {
                                     beta_notificator.notify_at(time.delayed(tp_prod));
                                     for (tp_tmp, ts_tmp, sat) in process_beta(tp, ts, &mut time_table, tuple,
-                                       rhs_index_location.clone(), &mut alphas, interval, true, ) {
+                                       rhs_index_location.clone(), &mut alphas, interval, true, &mut unique_beta) {
                                         if !unique_res.contains(&(tp_tmp, ts_tmp, sat.clone())) {
                                             unique_res.insert((tp_tmp, ts_tmp, sat.clone()));
                                             results.entry(tp_tmp)
@@ -596,6 +598,8 @@ for Stream<G, (usize, Record)>
         // Result: safe time together with data, in each iteration iterate of each non empty entrance and send data
         let mut results: HashMap<usize, Vec<(usize, Record)>> = HashMap::new();
 
+        let mut unique_beta : HashMap<usize, HashSet<Vec<Arg>>> = HashMap::new();
+
         let mut unique_res : HashSet<(usize, usize, Vec<Arg>)> = HashSet::new();
 
         let mut end_of_stream_lhs = false;
@@ -684,7 +688,7 @@ for Stream<G, (usize, Record)>
                                     // println!("---------- RHS Worker {}", worker_index.clone());
                                     beta_notificator.notify_at(time.delayed(tp_prod));
                                     for (tp_tmp, ts_tmp, sat) in process_beta(tp, ts, &mut time_table, tuple,
-                                        rhs_index_location.clone(), &mut alphas, interval, false, ) {
+                                        rhs_index_location.clone(), &mut alphas, interval, false, &mut unique_beta) {
                                         if !unique_res.contains(&(tp_tmp, ts_tmp, sat.clone())) {
                                             unique_res.insert((tp_tmp, ts_tmp, sat.clone()));
                                             results.entry(tp_tmp)
@@ -927,7 +931,6 @@ pub(crate) fn compute_alpha_satisfactions(
     time_interval: TimeInterval,
     beta_or_alpha : bool
 ) -> Vec<(usize, usize, Vec<Arg>)> {
-    // empty or vector with two elements
     let out = if beta_or_alpha {
         alpha_ds.single_output()
     } else {
@@ -938,20 +941,14 @@ pub(crate) fn compute_alpha_satisfactions(
     let mut new_res = vec![];
     new_res.reserve(out.len());
 
+    // todo nested loop n^2
+    // but for in-order there is always only one new output value so n
     for (valuation, vals, bound) in out.iter() {
         if vals.len() > 0 {
-            if vals[0] == vals[1] {
-                let ts = *time_table.get(&vals[0]).unwrap_or(&0);
-                if fun(*bound as usize, vals[0], time_interval, time_table) {
-                    new_res.push((vals[0], ts, valuation.clone()));
-                }
-            } else {
-                // returned interval
-                for i in vals[0]..vals[1] + 1 {
-                    if fun(*bound as usize, i, time_interval, time_table) {
-                        let ts = *time_table.get(&i).unwrap_or(&0);
-                        new_res.push((i, ts, valuation.clone()));
-                    }
+            for i in vals[0]..vals[1] + 1 {
+                if fun(*bound as usize, i, time_interval, time_table) {
+                    let ts = *time_table.get(&i).unwrap_or(&0);
+                    new_res.push((i, ts, valuation.clone()));
                 }
             }
         }
@@ -984,10 +981,8 @@ pub(crate) fn mem_until(
     }
 
     return if !is_right_infinite && !is_left_infinite {
-        // [a, b] interval
         alpha_ts + a <= beta_ts && alpha_ts + b >= beta_ts
     } else {
-        // (inf, x)/] legal for since?
         false
     };
 }
@@ -1015,19 +1010,18 @@ pub(crate) fn mem_since(
         Some(x) => b = x,
     }
 
-    return if !is_right_infinite && !is_left_infinite {
+
+    if !is_right_infinite && !is_left_infinite {
         // [a, b] interval
-        beta_ts + a <= alpha_ts && alpha_ts <= beta_ts + b
-    } else if is_right_infinite {
+        return beta_ts + a <= alpha_ts && alpha_ts <= beta_ts + b
+    }
+
+    if is_right_infinite && !(a > alpha_ts) {
         // [a, inf) interval
-        if a > alpha_ts {
-            false
-        } else {
-            beta_ts <= alpha_ts - a
-        }
-    } else {
-        false
-    };
+        return beta_ts <= alpha_ts - a
+    }
+
+    return false
 }
 
 // for since and until
@@ -1040,28 +1034,30 @@ pub(crate) fn process_beta(
     alphas: &mut HashMap<Vec<Arg>, NaiveSatisfactionDs>,
     interval: TimeInterval,
     mode: bool,
+    unique_beta: &mut HashMap<usize, HashSet<Vec<Arg>>>
 ) -> Vec<(usize, usize, Vec<Arg>)> {
     tp_to_ts.entry(tp).or_insert_with(|| ts);
-    //println!("process beta: ");
-    // check if beta exists if yes ignore (necessary?)
     let key_assignments = split_keys_values(tuple.clone(), rhs_index_location);
+
+    // prevent duplication
+    if unique_beta.contains_key(&tp) && unique_beta.entry(tp).or_default().contains(&tuple) {
+        return vec![]
+    }
 
     // get alpha
     if !alphas.contains_key(&key_assignments) {
         alphas.insert(key_assignments.clone(), NaiveSatisfactionDs::empty(mode));
     };
 
-    let alphas_ds = alphas.entry(key_assignments).or_default();
     // add subscriber
+    let alphas_ds = alphas.entry(key_assignments).or_default();
     alphas_ds.add_subscriber(tuple.clone(), tp);
-    //alphas_ds.add_subscriber(tuple.clone(), tp+1);
 
-    //println!("Add sub num {}", alphas_ds.subscriber.len());
-
-
-    let mut satisfied = compute_beta_satisfaction(tuple, &tp_to_ts, interval, tp);
+    // add new beta
+    unique_beta.entry(tp).or_default().insert(tuple.clone());
 
     // check output
+    let mut satisfied = compute_beta_satisfaction(tuple, &tp_to_ts, interval, tp);
     let mut sat1 = compute_alpha_satisfactions(alphas_ds, &tp_to_ts, interval, true);
     satisfied.append(&mut sat1);
 
@@ -1083,14 +1079,9 @@ pub(crate) fn process_alpha(
     tp_to_ts.entry(tp).or_insert_with(|| ts);
     // insert alpha tuple in data structure either by create a new entry or updating an existing one
     if !alphas.contains_key(&tuple) {
-        // only NaiveSatisfactionDs for Beta need to be the represented mode (since/until)
         let mut ds = NaiveSatisfactionDs::empty(mode);
         ds.insert(tp);
         alphas.insert(tuple.clone(), ds);
-    /*} else if !alphas.entry(tuple.clone()).or_default().since_or_until {
-        let mut tmp = alphas.entry(tuple.clone()).or_default();
-        tmp.since_or_until = true;
-        tmp.insert(tp);*/
     } else {
         alphas.entry(tuple.clone()).or_default().insert(tp);
     }
