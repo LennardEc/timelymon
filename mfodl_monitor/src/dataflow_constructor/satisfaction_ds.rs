@@ -279,30 +279,19 @@ impl SatisfactionDs for NaiveSatisfactionDs {
         if self.satisfactions.is_empty() { return vec![] };
         let length = self.satisfactions.len();
         let length_sub = self.subscriber.len()-1;
+        let func = if self.since_or_until {output_since} else {output_until};
         let mut res = vec![];
         res.reserve(1);
 
         let sub = self.subscriber[length_sub].borrow_mut();
         if length == 1 {
             let elem = self.satisfactions[0].clone();
-            if self.since_or_until {
-                res.push((sub.record.clone(), output_since(elem, sub), sub.bound as usize));
-            } else {
-                res.push((sub.record.clone(), output_until(elem, sub), sub.bound as usize))
-            }
+            res.push((sub.record.clone(), func(elem, sub), sub.bound as usize))
         }else {
-            if self.since_or_until {
-                if let Some(ind) = find_index_neg(&self.satisfactions, sub.bound as usize + 1) {
-                    if ind != length {
-                        res.push((sub.record.clone(), output_since(self.satisfactions[ind].clone(), sub), sub.bound as usize));
-                    }
-                }
-            } else {
-                let b = if sub.bound > 1 { sub.bound as usize - 1 } else { 0 };
-                if let Some(ind) = find_index_neg(&self.satisfactions, b) {
-                    if ind != length {
-                        res.push((sub.record.clone(), output_until(self.satisfactions[ind].clone(), sub), sub.bound as usize))
-                    }
+            let b = if self.since_or_until {sub.bound as usize + 1} else {if sub.bound > 1 { sub.bound as usize - 1 } else { 0 }};
+            if let Some(ind) = find_index_neg(&self.satisfactions, b) {
+                if ind != length {
+                    res.push((sub.record.clone(), func(self.satisfactions[ind].clone(), sub), sub.bound as usize))
                 }
             }
         }
@@ -314,34 +303,20 @@ impl SatisfactionDs for NaiveSatisfactionDs {
         if self.satisfactions.is_empty() { return vec![] };
         let length = self.satisfactions.len();
         let mut res = vec![];
+        let func = if self.since_or_until {output_since} else {output_until};
+
         res.reserve(self.subscriber.len());
         if length == 1 {
             let elem = self.satisfactions[0].clone();
-            if self.since_or_until {
-                for sub in self.subscriber.iter_mut() {
-                    res.push((sub.record.clone(), output_since(elem, sub), sub.bound as usize));
-                }
-            } else {
-                for sub in self.subscriber.iter_mut() {
-                    res.push((sub.record.clone(), output_until(elem, sub), sub.bound as usize))
-                }
+            for sub in self.subscriber.iter_mut() {
+                res.push((sub.record.clone(), func(elem, sub), sub.bound as usize));
             }
-        }else  {
-            if self.since_or_until {
-                for sub in self.subscriber.iter_mut() {
-                    if let Some(ind) = find_index_neg(&self.satisfactions, sub.bound as usize + 1) {
-                        if ind != length {
-                            res.push((sub.record.clone(), output_since(self.satisfactions[ind].clone(), sub), sub.bound as usize));
-                        }
-                    }
-                }
-            } else {
-                for sub in self.subscriber.iter_mut() {
-                    let b = if sub.bound > 1 { sub.bound as usize - 1 } else { 0 };
-                    if let Some(ind) = find_index_neg(&self.satisfactions, b) {
-                        if ind != length {
-                            res.push((sub.record.clone(), output_until(self.satisfactions[ind].clone(), sub), sub.bound as usize))
-                        }
+        }else {
+            for sub in self.subscriber.iter_mut() {
+                let b = if self.since_or_until {sub.bound as usize + 1} else {if sub.bound > 1 { sub.bound as usize - 1 } else { 0 }};
+                if let Some(ind) = find_index_neg(&self.satisfactions, b) {
+                    if ind != length {
+                        res.push((sub.record.clone(), func(self.satisfactions[ind].clone(), sub), sub.bound as usize));
                     }
                 }
             }
@@ -360,7 +335,7 @@ impl SatisfactionDs for NaiveSatisfactionDs {
     }*/
 
     fn safe_remove_subscriber(self: &mut Self, gap_tp: usize) {
-        self.subscriber.retain(|sub|!safe_to_remove_sub(self.since_or_until, sub.bound as usize, sub.returned_satisfactions as usize, gap_tp));
+    //    self.subscriber.retain(|sub|!safe_to_remove_sub(self.since_or_until, sub.bound as usize, sub.returned_satisfactions as usize, gap_tp));
     }
 
 
