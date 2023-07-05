@@ -15,8 +15,6 @@ use std::fmt::Formatter;
 use dataflow_constructor::dataflow_constructor::Record;
 use dataflow_constructor::satisfaction_ds::Intervals::{Interval, Literal};
 use parser::formula_syntax_tree::Arg;
-extern crate unroll;
-use self::unroll::unroll_for_loops;
 
 pub trait SatsCollection {
     fn empty(since_or_until : bool) -> Self;
@@ -38,8 +36,10 @@ pub trait SatisfactionDs {
 
     //fn slide_bound(self: &mut Self, new_bound: usize);
     fn insert(self: &mut Self, time_point : usize);
+    fn slide_bound(&mut self, new_bound: usize);
     fn single_output(self: &mut Self) -> Vec<(Vec<Arg>, Vec<usize>, usize)>;
     fn output(self: &mut Self) -> Vec<(Vec<Arg>, Vec<usize>, usize)>;
+    fn clean_up(self: &mut Self, time_point: usize);
     fn safe_remove_subscriber(self: &mut Self, gap_tp: usize);
     //fn clean_up(self: &mut Self, time_point: usize);
     //fn safe_remove_subscriber(self: &mut Self, frontier: usize);
@@ -267,13 +267,13 @@ impl SatisfactionDs for NaiveSatisfactionDs {
         }
     }
 
-    /*fn slide_bound(&mut self, new_bound: usize) {
+    fn slide_bound(&mut self, new_bound: usize) {
         if self.since_or_until {
             slide_lower_bound(self, new_bound)
         }else {
             slide_upper_bound(self, new_bound)
         }
-    }*/
+    }
 
     fn single_output(&mut self) -> Vec<(Vec<Arg>, Vec<usize>, usize)> {
         if self.satisfactions.is_empty() { return vec![] };
@@ -304,12 +304,13 @@ impl SatisfactionDs for NaiveSatisfactionDs {
         let length = self.satisfactions.len();
         let mut res = vec![];
         let func = if self.since_or_until {output_since} else {output_until};
-
         res.reserve(self.subscriber.len());
+
+        // todo unroll
         if length == 1 {
             let elem = self.satisfactions[0].clone();
             for sub in self.subscriber.iter_mut() {
-                res.push((sub.record.clone(), func(elem, sub), sub.bound as usize));
+                    res.push((sub.record.clone(), func(elem, sub), sub.bound as usize));
             }
         }else {
             for sub in self.subscriber.iter_mut() {
@@ -325,17 +326,19 @@ impl SatisfactionDs for NaiveSatisfactionDs {
         return res
     }
 
-    /*fn clean_up(self: &mut Self, time_point: usize) {
+    fn clean_up(self: &mut Self, time_point: usize) {
         // function called only called on SatisfactionsDs used to store all alpha satisfactions
         // remove everything to the left of including time_point like sliding (but always left)
-        let mut tmp_sats = NaiveSatisfactionDs::empty(true);
-        tmp_sats.satisfactions = self.satisfactions.clone();
-        tmp_sats.slide_bound(time_point);
-        self.satisfactions = tmp_sats.satisfactions.clone();
-    }*/
+
+        let mut tmp_ds = NaiveSatisfactionDs::empty(true);
+        tmp_ds.satisfactions = self.satisfactions.clone();
+        tmp_ds.slide_bound(time_point);
+        self.satisfactions = tmp_ds.satisfactions;
+    }
 
     fn safe_remove_subscriber(self: &mut Self, gap_tp: usize) {
-    //    self.subscriber.retain(|sub|!safe_to_remove_sub(self.since_or_until, sub.bound as usize, sub.returned_satisfactions as usize, gap_tp));
+        let mode = self.since_or_until;
+        self.subscriber.retain(|sub|!safe_to_remove_sub(mode, sub.bound as usize, sub.returned_satisfactions as usize, gap_tp));
     }
 
 
@@ -468,45 +471,6 @@ fn safe_to_remove_sub(mode : bool, bound : usize, returned_satisfactions : usize
     return false
 }
 
-/*fn output_until_wrapper(ds : &mut NaiveSatisfactionDs) -> Vec<(Vec<Arg>, Vec<usize>)> {
-    for (record, bound, returned_sats) in ds.subscriber {
-        // find_index of element check if element exists
-        if let Some(index) = find_index_neg(&ds.satisfactions, bound as usize) {
-
-        }
-    }
-
-    return vec![]
-}
-
-fn tmp_output_until(bound: &mut usize, returned_satisfactions: &mut usize) -> Vec<usize> {
-    let last = &ds.satisfactions.len()-1;
-    let tail = &ds.satisfactions[last];
-
-    // check if the first element is connected to the lower bound in other words consecutive
-    let last_elem_connect = match tail {
-        Literal(a) => if *a == *bound as u64 {true} else {a+1 == *bound as u64 },
-        Interval(_, b) => if *b >= *bound as u64 {true} else {b+1 >= *bound as u64 },
-    };
-
-    // get the former smallest element
-    let longest_seq = match tail {
-        Literal(a) => a,
-        Interval(a, _) => a,
-    };
-
-    // return an empty vector if there is no connection between upper bound and minimum
-    // if the last element is connected and the new longest sequence is smaller than the smallest returned satisfaction
-    return if last_elem_connect && (longest_seq < &(returned_satisfactions as u64)) {
-        let lower_elem = if *returned_satisfactions >= *1 {*returned_satisfactions - 1} else {0};
-        returned_satisfactions = *longest_seq;
-        vec![*longest_seq as usize, lower_elem as usize]
-    } else {
-        vec![]
-    }
-}*/
-
-
 
 fn output_until(tail :Intervals, sub : &mut Subscriber) -> Vec<usize> {
     let bound = sub.bound;
@@ -562,16 +526,9 @@ fn output_since(head :Intervals, sub : &mut Subscriber) -> Vec<usize> {
     }
 }
 
-/*fn slide_lower_bound(ds : &mut NaiveSatisfactionDs, new_bound: usize) {
+fn slide_lower_bound(ds : &mut NaiveSatisfactionDs, new_bound: usize) {
     // slide lower bound to the right
-    if new_bound <= ds.bound as usize {
-        return;
-    }
-
-    let is_empty = ds.satisfactions.is_empty();
-    if is_empty {
-        ds.bound = new_bound as u64;
-        ds.returned_satisfactions = new_bound as u64;
+    if ds.satisfactions.is_empty() {
         return;
     }
 
@@ -602,7 +559,6 @@ fn output_since(head :Intervals, sub : &mut Subscriber) -> Vec<usize> {
             };
 
             ds.satisfactions[new_ind] = new_first;
-
             let mut counter = 0;
             ds.satisfactions.retain(|_| {
                 let t = counter < new_ind;
@@ -611,22 +567,11 @@ fn output_since(head :Intervals, sub : &mut Subscriber) -> Vec<usize> {
             );
         }
     }
-
-    // set new values
-    ds.bound = new_bound as u64;
-    ds.returned_satisfactions = new_bound as u64;
 }
 
 fn slide_upper_bound(ds : &mut NaiveSatisfactionDs, new_bound: usize) {
     // slide upper bound to the left
-    if new_bound == ds.bound as usize {
-        return;
-    }
-
-    let is_empty = ds.satisfactions.is_empty();
-    if is_empty {
-        ds.bound = new_bound as u64;
-        ds.returned_satisfactions = new_bound as u64;
+    if ds.satisfactions.is_empty() {
         return;
     }
 
@@ -641,13 +586,10 @@ fn slide_upper_bound(ds : &mut NaiveSatisfactionDs, new_bound: usize) {
 
     // clean satisfactions if non-empty
     if !no_clean_flag {
-        // new bound + 1 because we only want to consider values bigger than new_bound not equal
-        let new_ind = match find_index_neg(&ds.satisfactions, new_bound-1) {
+        let new_ind = match find_index_neg(&ds.satisfactions, if new_bound > 0 {new_bound - 1} else {0}) {
             None => 0,
             Some(a) => a
         };
-        //println!("new_ind: {}", new_ind.clone());
-
 
         let smaller_than_min = match ds.satisfactions[0] {
             Literal(a) => new_bound < a as usize,
@@ -696,11 +638,7 @@ fn slide_upper_bound(ds : &mut NaiveSatisfactionDs, new_bound: usize) {
             );
         }
     }
-
-    // set new values
-    ds.bound = new_bound as u64;
-    ds.returned_satisfactions = new_bound as u64;
-}*/
+}
 
 
 fn print_vec(vec1 : Vec<Intervals>) {
@@ -1145,164 +1083,11 @@ mod test_ds {
     }
 
 
-
-  /*
-    #[test]
-    fn output_test_since_1() {
-        let mut ds = NaiveSatisfactionDs::empty(true);
-
-        // [] 4 -> [4] no satisfaction
-        ds.insert(4);
-        assert_eq!(ds.output(), vec![]);
-
-        // [4] 5 -> [(4,5)] no satisfaction
-        ds.insert(5);
-        assert_eq!(ds.output(), vec![]);
-
-        // [(4,5)] 1 -> [1, (4,5)] satisfaction {1}
-        ds.insert(1);
-        assert_eq!(ds.output(), vec![1,1]);
-
-        // [1, (4,5)] 2 -> [(1,2), (4,5)] satisfaction {2}
-        ds.insert(2);
-        assert_eq!(ds.output(), vec![2,2]);
-
-        // [(1,2), (4,5)] 3 -> [(1,5)] satisfaction {3,4,5}
-        ds.insert(3);
-        assert_eq!(ds.output(), vec![3,5]);
-
-        // [(1,5)] 7 -> [(1,5), 7] no satisfaction
-        ds.insert(7);
-        assert_eq!(ds.output(), vec![]);
-
-        // [(1,5), 7] 6 -> [(1,7)] satisfaction {6,7}
-        ds.insert(6);
-        assert_eq!(ds.output(), vec![6,7]);
-    }
-
-    #[test]
-    fn output_test_since_2() {
-        let mut ds = NaiveSatisfactionDs::empty(true);
-
-        // [] 4 -> [4] no satisfaction
-        ds.insert(4);
-        assert_eq!(ds.output(), vec![4,4]);
-
-        // [4] 5 -> [(4,5)] no satisfaction
-        ds.insert(5);
-        assert_eq!(ds.output(), vec![5,5]);
-
-        // [(4,5)] 7 -> [(4,5), 7] no satisfaction
-        ds.insert(7);
-        assert_eq!(ds.output(), vec![]);
-
-        // [(4,5), 7] 6 -> [(4,7)] satisfaction {6,7}
-        ds.insert(6);
-        assert_eq!(ds.output(), vec![6,7]);
-    }
-
-    #[test]
-    fn output_test_since_3() {
-        let mut ds = NaiveSatisfactionDs::empty(true);
-        // [] 0 -> [0] no satisfaction
-        ds.insert(0);
-        assert_eq!(ds.output(), vec![]);
-
-        print_vec(ds.satisfactions.clone());
-
-        println!("lower bound {}", ds.bound.clone());
-        println!("returned sats {}", ds.returned_satisfactions.clone());
-
-        ds.insert(3);
-        print_vec(ds.satisfactions.clone());
-
-        assert_eq!(ds.output(), vec![3, 3]);
-    }
-
-    #[test]
-    fn output_test_until_1() {
-        let mut ds = NaiveSatisfactionDs::empty(false);
-        ds.slide_bound(6);
-
-        // [] 4 -> [4] no satisfaction
-        ds.insert(4);
-        assert_eq!(ds.output(), vec![]);
-
-        // [4] 5 -> [(4,5)] 4 and 5
-        ds.insert(5);
-        assert_eq!(ds.output(), vec![4,5]);
-
-        // [(4,5)] 1 -> [1, (4,5)] v
-        ds.insert(1);
-        assert_eq!(ds.output(), vec![]);
-
-        // [1, (4,5)] 2 -> [(1,2), (4,5)] no satisfaction
-        ds.insert(2);
-        assert_eq!(ds.output(), vec![]);
-
-        // [(1,2), (4,5)] 3 -> [(1,5)] satisfaction {1,2,3}
-        ds.insert(3);
-        assert_eq!(ds.output(), vec![1, 3]);
-
-        // [(1,5)] 0 -> [(0,5)] 1 satisfaction
-        ds.insert(0);
-        assert_eq!(ds.output(), vec![0,0]);
-    }
-
-    #[test]
-    fn output_test_until_2() {
-        let mut ds = NaiveSatisfactionDs::empty(false);
-        ds.slide_bound(5);
-
-        // [] 4 -> [4] no satisfaction
-        ds.insert(4);
-        assert_eq!(ds.output(), vec![4,4]);
-
-        // [4] 3 -> [(3,4)] no satisfaction
-        ds.insert(3);
-        assert_eq!(ds.output(), vec![3,3]);
-
-        // [(3, 4)] 0 -> [0, (3, 4)] no satisfaction
-        ds.insert(0);
-        assert_eq!(ds.output(), vec![]);
-
-        // [0, (3, 4)] 1 -> [(0, 1), (3, 4)] no satisfaction
-        ds.insert(1);
-        assert_eq!(ds.output(), vec![]);
-
-        // [(0, 1), (3, 4)] 2 -> [(0, 4)] no satisfaction
-        ds.insert(2);
-        assert_eq!(ds.output(), vec![0,2]);
-    }
-
-    #[test]
-    fn output_test_until_3() {
-        let mut ds = NaiveSatisfactionDs::empty(false);
-        ds.slide_bound(4);
-
-        // [4] 3 -> [(3,4)] no satisfaction
-        ds.insert(3);
-        assert_eq!(ds.output(), vec![3,3]);
-
-        // [(3, 4)] 0 -> [0, (3, 4)] no satisfaction
-        ds.insert(0);
-        assert_eq!(ds.output(), vec![]);
-
-        // [0, (3, 4)] 1 -> [(0, 1), (3, 4)] no satisfaction
-        ds.insert(1);
-        assert_eq!(ds.output(), vec![]);
-
-        // [(0, 1), (3, 4)] 2 -> [(0, 4)] no satisfaction
-        ds.insert(2);
-        assert_eq!(ds.output(), vec![0,2]);
-    }
-
     #[test]
     fn slide_test_since() {
         let data = vec![Interval(1,7), Literal(9), Interval(15, 56), Literal(58), Interval(60,78)];
-        let mut ds = NaiveSatisfactionDs::init(true, data.clone(), 0);
-
-        assert_eq!(ds.output(), vec![1,7]);
+        let mut ds = NaiveSatisfactionDs::empty(true);
+        ds.satisfactions = data.clone();
 
         // remove elements that fall out of the interval
         // clean all elements that are smaller or equal to 7
@@ -1317,7 +1102,6 @@ mod test_ds {
         ds.slide_bound(57);
         assert_eq!(ds.satisfactions, vec![Literal(58), Interval(60,78)]);
 
-
         // remove all elements if the new bound is higher than all elements
         ds.satisfactions = data.clone();
         ds.slide_bound(100);
@@ -1325,27 +1109,32 @@ mod test_ds {
 
         //let mut ds1 = NaiveSatisfactionDs { lower_bound: 0, satisfactions: vec![], returned_satisfactions : 0 };
 
-        let mut ds1 = NaiveSatisfactionDs::init(true,data.clone(), 0);
+        let mut ds1 = NaiveSatisfactionDs::empty(true);
+        ds1.satisfactions = data.clone();
         ds1.slide_bound(78);
         assert_eq!(ds1.satisfactions, vec![]);
 
         // keep all elements
         let data1 = vec![Interval(4,7), Literal(9), Interval(15, 56), Literal(58), Interval(60,78)];
-        let mut ds2 = NaiveSatisfactionDs::init(true, data1.clone(), 0);
+        let mut ds2 = NaiveSatisfactionDs::empty(true);
+        ds2.satisfactions = data1.clone();
         ds2.slide_bound(2);
         assert_eq!(ds2.satisfactions, vec![Interval(4,7), Literal(9), Interval(15, 56), Literal(58), Interval(60,78)]);
 
-        let mut ds2 = NaiveSatisfactionDs::init(true,data1.clone(), 0);
+        let mut ds2 = NaiveSatisfactionDs::empty(true);
+        ds2.satisfactions = data1.clone();
         ds2.slide_bound(0);
         assert_eq!(ds2.satisfactions, vec![Interval(4,7), Literal(9), Interval(15, 56), Literal(58), Interval(60,78)]);
 
         let data2 = vec![Literal(0), Literal(3)];
-        let mut ds3 = NaiveSatisfactionDs::init(true, data2.clone(), 0);
+        let mut ds3 = NaiveSatisfactionDs::empty(true);
+        ds3.satisfactions = data2.clone();
         ds3.slide_bound(2);
         assert_eq!(ds3.satisfactions, vec![Literal(3)]);
 
         let data3 = vec![Literal(0), Literal(2)];
-        let mut ds4 = NaiveSatisfactionDs::init(true, data3.clone(), 0);
+        let mut ds4 = NaiveSatisfactionDs::empty(true);
+        ds4.satisfactions = data3.clone();
         ds4.slide_bound(1);
         assert_eq!(ds4.satisfactions, vec![Literal(2)]);
     }
@@ -1354,15 +1143,15 @@ mod test_ds {
     #[test]
     fn slide_test_until() {
         let data = vec![Interval(1,7), Literal(9), Interval(15, 56), Literal(58), Interval(60,78)];
-        let mut ds = NaiveSatisfactionDs::init(false, data.clone(), 0);
+        let mut ds = NaiveSatisfactionDs::empty(false);
+        ds.satisfactions = data.clone();
 
         // remove elements that fall out of the interval
         // clean all elements that are smaller or equal to 7
         ds.slide_bound(57);
         assert_eq!(ds.satisfactions, vec![Interval(1,7), Literal(9), Interval(15, 56)]);
-        assert_eq!(ds.output(), vec![15, 56]);
-
         ds.satisfactions = data.clone();
+
         ds.slide_bound(56);
         assert_eq!(ds.satisfactions, vec![Interval(1,7), Literal(9), Interval(15, 55)]);
 
@@ -1378,17 +1167,20 @@ mod test_ds {
         ds.slide_bound(15);
         assert_eq!(ds.satisfactions, vec![Interval(1,7), Literal(9), Literal(15)]);
 
-        let mut ds1 = NaiveSatisfactionDs::init(false,data.clone(), 0);
+        let mut ds1 = NaiveSatisfactionDs::empty(false);
+        ds1.satisfactions = data.clone();
         ds1.slide_bound(78);
         assert_eq!(ds1.satisfactions, vec![Interval(1,7), Literal(9), Interval(15, 56), Literal(58), Interval(60,77)]);
 
         // keep all elements
         let data1 = vec![Interval(4,7), Literal(9), Interval(15, 56), Literal(58), Interval(60,78)];
-        let mut ds2 = NaiveSatisfactionDs::init(false, data1.clone(), 0);
+        let mut ds2 = NaiveSatisfactionDs::empty(false);
+        ds2.satisfactions = data1.clone();
         ds2.slide_bound(10);
         assert_eq!(ds2.satisfactions, vec![Interval(4,7), Literal(9)]);
 
-        let mut ds2 = NaiveSatisfactionDs::init(false,data1.clone(), 0);
+        let mut ds2 = NaiveSatisfactionDs::empty(false);
+        ds2.satisfactions = data1.clone();
         ds2.slide_bound(7);
         assert_eq!(ds2.satisfactions, vec![Interval(4,6)]);
     }
@@ -1397,42 +1189,45 @@ mod test_ds {
     fn clean_up_test() {
         // given a time point of an advanced frontier or gap remove every satisfaction <= the given time point
         let data = vec![Interval(1,7), Literal(9), Interval(15, 56), Literal(58), Interval(60,78)];
-        let mut ds_since = NaiveSatisfactionDs::init(true, data.clone(), 0);
-        let mut ds_until = NaiveSatisfactionDs::init(false, data.clone(), 0);
+        let mut ds_since = NaiveSatisfactionDs::empty(true);
+        ds_since.satisfactions = data.clone();
+        let mut ds_until = NaiveSatisfactionDs::empty(false);
+        ds_until.satisfactions = data.clone();
         ds_until.slide_bound(58);
 
         // both receive it is safe to drop everything including 0
         ds_since.clean_up(0);
         ds_until.clean_up(0);
 
-        assert_eq!(ds_since.copy_satisfactions(), data.clone());
-        assert_eq!(ds_until.copy_satisfactions(), vec![Interval(1,7), Literal(9), Interval(15, 56), Literal(58)]);
+        assert_eq!(ds_since.satisfactions, data.clone());
+        assert_eq!(ds_until.satisfactions, vec![Interval(1,7), Literal(9), Interval(15, 56), Literal(58)]);
 
-        assert_eq!(ds_since.copy_satisfactions(), data.clone());
-        assert_eq!(ds_until.copy_satisfactions(), vec![Interval(1,7), Literal(9), Interval(15, 56), Literal(58)]);
+        assert_eq!(ds_since.satisfactions, data.clone());
+        assert_eq!(ds_until.satisfactions, vec![Interval(1,7), Literal(9), Interval(15, 56), Literal(58)]);
 
         // both receive the notification that time point 8 is a gap
         ds_since.clean_up(8);
         ds_until.clean_up(8);
 
-        assert_eq!(ds_since.copy_satisfactions(), vec![Literal(9), Interval(15, 56), Literal(58), Interval(60,78)]);
-        assert_eq!(ds_until.copy_satisfactions(), vec![Literal(9), Interval(15, 56), Literal(58)]);
+        assert_eq!(ds_since.satisfactions, vec![Literal(9), Interval(15, 56), Literal(58), Interval(60,78)]);
+        assert_eq!(ds_until.satisfactions, vec![Literal(9), Interval(15, 56), Literal(58)]);
 
         // both receive it is safe to drop everything including 20
         ds_since.clean_up(20);
         ds_until.clean_up(20);
 
-        assert_eq!(ds_since.copy_satisfactions(), vec![Interval(21, 56), Literal(58), Interval(60,78)]);
-        assert_eq!(ds_until.copy_satisfactions(), vec![Interval(21, 56), Literal(58)]);
+        assert_eq!(ds_since.satisfactions, vec![Interval(21, 56), Literal(58), Interval(60,78)]);
+        assert_eq!(ds_until.satisfactions, vec![Interval(21, 56), Literal(58)]);
 
         // both receive it is safe to drop everything including 100
         ds_since.clean_up(100);
         ds_until.clean_up(100);
 
-        assert_eq!(ds_since.copy_satisfactions(), vec![]);
-        assert_eq!(ds_until.copy_satisfactions(), vec![]);
+        assert_eq!(ds_since.satisfactions, vec![]);
+        assert_eq!(ds_until.satisfactions, vec![]);
     }
 
+    /*
     #[test]
     fn safe_to_remove_test() {
         let data = vec![Interval(1,7), Literal(9), Interval(15, 56), Literal(58), Interval(60,78)];

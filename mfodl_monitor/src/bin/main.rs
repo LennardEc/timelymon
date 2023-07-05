@@ -23,7 +23,7 @@ fn main() {
     let full_time = Instant::now();
     in_order_input(policy.clone(), path_data.clone(), "".to_string(), 8);
     println!("Elapsed full time: {}", full_time.elapsed().as_micros());*/
-    println!("Benchmark:");
+    /*println!("Benchmark:");
     let policy = "((Once [0, 7] A(x,y)) && B(y,z)) && (~Eventually [0, 7] C(z, x))".to_string();
     //let policy = "Eventually [0, 7] C(z, x)".to_string();
 
@@ -79,7 +79,7 @@ fn main() {
                 res_fun.entry(key.clone()).or_default().push(value);
             }
         }
-    }
+    }*/
 
     /*for (key, val) in res_hash.clone() {
         println!("{}", key);
@@ -146,7 +146,7 @@ fn main() {
         }
     }
 
-    println!("------------------Delay---------------------:");
+    /*println!("------------------Delay---------------------:");
     for (key, val) in res_hash.clone() {
         println!("{}", key);
         for v in val {
@@ -161,7 +161,7 @@ fn main() {
             print!(" {}, ", v);
         }
         println!("]");
-    }
+    }*/
 
     println!("------------------In order---------------------:");
     for (key, val) in res_hash1.clone() {
