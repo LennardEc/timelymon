@@ -144,10 +144,8 @@ fn find_index_subs(tmp : &Vec<Subscriber>, k: usize) -> Option<usize> {
 
 impl SatisfactionDs for NaiveSatisfactionDs {
     fn empty(mode : bool) -> Self{
-        let mut x: Vec<Subscriber> = vec![];
-        x.reserve(1000);
-        let mut sats : Vec<Intervals> = vec![];
-        sats.reserve(25); // arbitrary value
+        let mut x: Vec<Subscriber> = Vec::with_capacity(1000);
+        let mut sats : Vec<Intervals> = Vec::with_capacity(25); // arbitrary value
 
         NaiveSatisfactionDs {
             subscriber: x,
@@ -302,9 +300,8 @@ impl SatisfactionDs for NaiveSatisfactionDs {
     fn output(&mut self) -> Vec<(Vec<Arg>, Vec<usize>, usize)> {
         if self.satisfactions.is_empty() { return vec![] };
         let length = self.satisfactions.len();
-        let mut res = vec![];
+        let mut res = Vec::with_capacity(self.subscriber.len());
         let func = if self.since_or_until {output_since} else {output_until};
-        res.reserve(self.subscriber.len());
 
         // todo unroll
         if length == 1 {

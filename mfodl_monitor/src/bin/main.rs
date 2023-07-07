@@ -98,16 +98,16 @@ fn main() {
     println!("Benchmark2:");
     let policy = "((Once [0, 7] A(x,y)) && B(x,z)) && (~Eventually [0, 7] C(z, x))".to_string();
     //let policy = "Eventually [0, 7] C(z, x)".to_string();
-    let functions = vec![("in_order".to_string(), in_order_input as fn(String, String, String, usize))]; /*],
+    let functions = vec![("in_order".to_string(), in_order_input as fn(String, String, String, usize)),
                                 ("reverse".to_string(), reverse_order_input as fn(String, String, String, usize)),
                                 ("out_order".to_string(), out_order_input as fn(String, String, String, usize)),
-                                ("out_order_tuple".to_string(), out_order_tuple_input as fn(String, String, String, usize))];*/
+                                ("out_order_tuple".to_string(), out_order_tuple_input as fn(String, String, String, usize))];
 
     //let data_specs = vec!["5M".to_string(), "10K".to_string(), "20K".to_string(), ];
     //let data_specs = vec!["50K50TS".to_string(), "50K1000TS".to_string(), "100K100TS".to_string(),
     //                     "100K1000TS".to_string(), "250K250TS".to_string(), "250K1000TS".to_string()];
 
-    let data_specs = vec!["50K50TS".to_string()]; //, "100K100TS".to_string(), "250K250TS".to_string()];
+    let data_specs = vec!["50K50TS".to_string(), "100K100TS".to_string(), "250K250TS".to_string()];
     let num_workers = vec![6]; //, 8];
     let num_runs = 5;
 
@@ -309,7 +309,7 @@ fn out_order_tuple_input(policy: String, path_data: String, path_result: String,
                 let new_prod = prods.entry(tmp_tp).or_default();
                 input.session(cap.delayed(&new_prod)).give((tmp_ts, tmp_data));
 
-                if c % 1000 == 0 {
+                if c % 500 == 0 {
                     worker.step();
                 }
                 c += 1;
@@ -554,9 +554,6 @@ fn reverse_order_input(policy: String, path_data: String, path_result: String, w
 
 fn in_order_input(policy: String, path_data: String, path_result: String, workers: usize) {
     let start = Instant::now();
-    //((ONCE[0,7] A(x,y)) IMPLIES NOT B(y,z)) OR EVENTUALLY[0,7] C(z,x)
-    //let policy = "((Once [0, 7] A(x,y)) && B(y,z)) && (~Eventually [0, 7] C(z, x))".to_string();
-    //let policy = "((Once [0, 7] A(x,y)) -> ~ B(y,z)) || Eventually [0, 7] C(z, x)".to_string();
     let mut result = parse_csv_file_to_vec(path_data.clone(), path_data);
 
     println!("Length result: {}", result.len());
@@ -666,9 +663,6 @@ fn verify_results(actual: BTreeMap<(usize, usize), Vec<Vec<Arg>>>, expected : BT
                 println!("Unequal number of records at Keys: ({}, {})   actual {} != expected {}", key.0.clone(), key.1.clone(), values.len(), exp_values.len());
                 return false
             }
-
-            //values.sort();
-            //exp_values.sort();
 
             for i in 0..values.len() {
                 let act_val = values[i].clone();

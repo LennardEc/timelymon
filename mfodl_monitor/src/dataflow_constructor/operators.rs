@@ -930,8 +930,7 @@ pub(crate) fn compute_alpha_satisfactions(
     };
 
     let fun = if alpha_ds.since_or_until {mem_since} else {mem_until};
-    let mut new_res = vec![];
-    new_res.reserve(out.len());
+    let mut new_res = Vec::with_capacity(out.len());
 
     // todo nested loop n^2   flatten with a parallel library was ineffective (spawning threads within the framework and/or size of the task is overkill)
     out.iter().for_each(|(valuation, vals, bound)| {
@@ -1074,12 +1073,15 @@ pub(crate) fn process_beta(
 
     // check output
     let res = alphas_ds.subscriber.len();
-    let mut satisfied = vec![];
-    satisfied.reserve(1 + res);
-    satisfied.append(&mut compute_beta_satisfaction(tuple, &tp_to_ts, interval, tp));
+    let mut satisfied = Vec::with_capacity(1 + res);
 
-    let mut sat1 = vec![];
-    sat1.reserve(alphas_ds.subscriber.len());
+    // check if interval includes bound
+    if match interval.get_start() { None => false, Some(x) => (x == 0)} {
+        let ts = *tp_to_ts.get(&tp).unwrap_or(&0);
+        satisfied.push((tp, ts ,tuple));
+    };
+
+    let mut sat1 = Vec::with_capacity(alphas_ds.subscriber.len());
     sat1.append(&mut compute_alpha_satisfactions(alphas_ds, &tp_to_ts, interval, true));
     satisfied.append(&mut sat1);
 
@@ -1109,8 +1111,7 @@ pub(crate) fn process_alpha(
     }
 
     let mut alpha_ds = alphas.entry(tuple).or_default();
-    let mut res = vec![];
-    res.reserve(alpha_ds.subscriber.len());
+    let mut res = Vec::with_capacity(alpha_ds.subscriber.len());
     res.append(&mut compute_alpha_satisfactions(alpha_ds, &tp_to_ts, interval, false));
     return res;
 }
