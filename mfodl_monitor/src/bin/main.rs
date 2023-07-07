@@ -98,17 +98,17 @@ fn main() {
     println!("Benchmark2:");
     let policy = "((Once [0, 7] A(x,y)) && B(x,z)) && (~Eventually [0, 7] C(z, x))".to_string();
     //let policy = "Eventually [0, 7] C(z, x)".to_string();
-    let functions = vec![("in_order".to_string(), in_order_input as fn(String, String, String, usize)),
+    let functions = vec![("in_order".to_string(), in_order_input as fn(String, String, String, usize))]; /*],
                                 ("reverse".to_string(), reverse_order_input as fn(String, String, String, usize)),
                                 ("out_order".to_string(), out_order_input as fn(String, String, String, usize)),
-                                ("out_order_tuple".to_string(), out_order_tuple_input as fn(String, String, String, usize))];
+                                ("out_order_tuple".to_string(), out_order_tuple_input as fn(String, String, String, usize))];*/
 
     //let data_specs = vec!["5M".to_string(), "10K".to_string(), "20K".to_string(), ];
     //let data_specs = vec!["50K50TS".to_string(), "50K1000TS".to_string(), "100K100TS".to_string(),
     //                     "100K1000TS".to_string(), "250K250TS".to_string(), "250K1000TS".to_string()];
 
-    let data_specs = vec!["50K50TS".to_string(), "100K100TS".to_string(), "250K250TS".to_string()];
-    let num_workers = vec![ 6, 8];
+    let data_specs = vec!["50K50TS".to_string()]; //, "100K100TS".to_string(), "250K250TS".to_string()];
+    let num_workers = vec![6]; //, 8];
     let num_runs = 5;
 
     let mut res_fun1 : HashMap<String, Vec<String>> = HashMap::new();

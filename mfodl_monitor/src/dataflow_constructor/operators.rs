@@ -39,6 +39,9 @@ use parser::formula_syntax_tree::{build_false, Arg};
 use timeunits::{TimeInterval, TS};
 use TP;
 
+extern crate rayon;
+use rayon::prelude::*;
+
 pub struct Profiling {
     pub(crate) op_name: String,
     pub(crate) worker_id: u64,
@@ -930,9 +933,7 @@ pub(crate) fn compute_alpha_satisfactions(
     let mut new_res = vec![];
     new_res.reserve(out.len());
 
-    // todo nested loop n^2
-    // but for in-order there is always only one new output value so n
-
+    // todo nested loop n^2   flatten with a parallel library was ineffective (spawning threads within the framework and/or size of the task is overkill)
     out.iter().for_each(|(valuation, vals, bound)| {
         if vals.len() > 0 {
             let beta_ts = *time_table.get(&bound).unwrap_or(&0);
@@ -946,8 +947,43 @@ pub(crate) fn compute_alpha_satisfactions(
         }
     });
 
-
     return new_res;
+
+    /*// count elements
+   let mut num_of_elems = 0;
+   out.iter().for_each(|(_, vals, _)| {
+       if vals.len() > 0 {
+           num_of_elems += vals[1] + 1 - vals[0]
+       }
+   });
+
+   // flatten list into n elements
+   let mut flat_list = vec![];
+   flat_list.reserve(num_of_elems);
+   out.iter().for_each(|(valuation, vals, bound)| {
+       if vals.len() > 0 {
+           let beta_ts = *time_table.get(&bound).unwrap_or(&0);
+           for ind in vals[0]..vals[1] + 1 {
+               let alpha_ts = *time_table.get(&ind).unwrap_or(&0);
+               let ts = *time_table.get(&ind).unwrap_or(&0);
+               flat_list.push((beta_ts, alpha_ts, ind, ts, valuation.clone()));
+           }
+       }
+   });
+
+   // map and filter
+   let mut par_iter = flat_list.iter().filter_map(
+       |(beta_ts, alpha_ts, i, ts, valuation)| {
+           if fun(*beta_ts, *alpha_ts, time_interval) {
+               Some((i, ts, valuation.clone()))
+           } else {
+               None
+           }
+       }
+   );
+
+   let test : Vec<(usize, usize, Vec<Arg>)>  = par_iter.map(|(x0, x1, x2)| (*x0, *x1, x2)).collect();
+   return test;*/
 }
 
 pub(crate) fn mem_until(
