@@ -1,11 +1,11 @@
 use abomonation::Abomonation;
 use nom::print;
-use std::cmp::min;
+use std::cmp::{max, min};
 use std::collections::{BTreeMap, HashMap, HashSet};
 use std::fmt::{Debug, Formatter};
 use std::fs::File;
 use std::io::Write;
-use std::iter::FromIterator;
+use std::iter::{FromIterator, zip};
 use std::ops::Bound::{Excluded, Included};
 use std::ops::Range;
 use std::time::Instant;
@@ -171,14 +171,11 @@ for Stream<G, (usize, Record)>
                     let time_point = time.inner.clone();
                     data.drain(..).for_each(|(ts, rec)| {
                         match rec {
-                            Record::Data(_, tuple) => {
+                            Data(_, tuple) => {
                                 let (key, non_key) = split_keys(tuple, &lhs_key_indices);
                                 save_keyed_tuple(&key, &non_key, *time, &mut lhs_stash);
                                 tp_to_ts.entry(time_point).or_insert_with(|| ts);
-                                let joined_tuples =
-                                    join_with_other(key, non_key, *time, &rhs_stash, true);
-                                //joined_tuples.into_iter().for_each(|t| output.session(&time).give((ts, Record::Data(true,restore_original_order(t, lhs_att.clone(), rhs_att.clone(), new_att.clone())))));
-                                joined_tuples.into_iter().for_each(|t| {
+                                join_with_other(key, non_key, *time, &rhs_stash, true).into_iter().for_each(|t| {
                                     output.session(&time).give((ts, Record::Data(true, t)))
                                 });
                             }
@@ -192,15 +189,12 @@ for Stream<G, (usize, Record)>
                     let time_point = time.inner.clone();
                     data.drain(..).for_each(|(ts, rec)| {
                         match rec {
-                            Record::Data(_, tuple) => {
+                            Data(_, tuple) => {
                                 let (key, non_key) = split_keys(tuple, &rhs_key_indices);
                                 save_keyed_tuple(&key, &non_key, *time, &mut rhs_stash);
                                 tp_to_ts.entry(time_point).or_insert_with(|| ts);
-                                let joined_tuples =
-                                    join_with_other(key, non_key, *time, &lhs_stash, false);
-                                //joined_tuples.into_iter().for_each(|t| output.session(&time).give((ts, Record::Data(true,restore_original_order(t, lhs_att.clone(), rhs_att.clone(), new_att.clone())))));
-                                joined_tuples.into_iter().for_each(|t| {
-                                    output.session(&time).give((ts, Record::Data(true, t)))
+                                join_with_other(key, non_key, *time, &lhs_stash, false).into_iter().for_each(|t| {
+                                    output.session(&time).give((ts, Data(true, t)))
                                 });
                             }
                             _ => output.session(&time).give((ts, rec)),
@@ -233,7 +227,6 @@ for Stream<G, (usize, Record)>
             find_common_bound_variables(lhs_attrs.clone(), rhs_attrs.clone());
 
         let mut acc_data = HashMap::new();
-
         let lhs_pact = key_exchange_non_temporal!(lhs_key_indices);
         let rhs_pact = key_exchange_non_temporal!(rhs_key_indices);
 
@@ -250,17 +243,12 @@ for Stream<G, (usize, Record)>
                         input.for_each(|time, data| {
                             data.drain(..).for_each(|(ts, rec)| {
                                 match rec {
-                                    Record::Data(_, tuple) => {
+                                    Data(_, tuple) => {
                                         let ordered_tuple = reorder_attributes(tuple, key_indices);
-                                        let entry =
-                                            acc_data.entry(tp(*time)).or_insert_with(HashSet::new);
-
+                                        let entry = acc_data.entry(tp(*time)).or_insert_with(HashSet::new);
                                         // Output data only if it is new.
                                         if !entry.contains(&ordered_tuple) {
-                                            output.session(&time).give((
-                                                ts,
-                                                Record::Data(true, ordered_tuple.clone()),
-                                            ));
+                                            output.session(&time).give((ts, Data(true, ordered_tuple.clone()), ));
                                             entry.insert(ordered_tuple);
                                         }
                                     }
@@ -312,10 +300,8 @@ for Stream<G, (usize, Record)>
                     let time_point = time.inner.clone();
                     data.drain(..).for_each(|(ts, rec)| {
                         match rec {
-                            Record::Data(_, tuple) => {
-                                //let ordered_tuple = reorder_attributes(tuple, &lhs_key_indices);
+                            Data(_, tuple) => {
                                 tp_to_ts.entry(time_point).or_insert_with(|| ts);
-                                //save_tuple(ordered_tuple, *time, &mut lhs_stash);
                                 save_tuple(tuple, *time, &mut lhs_stash);
                             }
                             _ => output.session(&time).give((ts, rec)),
@@ -330,9 +316,7 @@ for Stream<G, (usize, Record)>
                     data.drain(..).for_each(|(ts, rec)| {
                         match rec {
                             Data(_, tuple) => {
-                                //let ordered_tuple = reorder_attributes(tuple, &rhs_key_indices);
                                 tp_to_ts.entry(time_point).or_insert_with(|| ts);
-                                //save_tuple(ordered_tuple, *time, &mut rhs_stash);
                                 save_tuple(tuple, *time, &mut rhs_stash);
                             }
                             _ => output.session(&time).give((ts, rec)),
@@ -348,16 +332,15 @@ for Stream<G, (usize, Record)>
                     let rhs = rhs_stash.remove(&timepoint).unwrap_or(HashSet::new());
 
                     let ts = tp_to_ts.entry(timepoint).or_default();
-                    //lhs.difference(&rhs).for_each(|t| output.session(&cap.0).give((ts.clone(), Record::Data(true, t.clone()))));
-                    for x in anti_join_difference(
-                        lhs,
-                        rhs,
-                        lhs_key_indices.clone(),
-                        rhs_key_indices.clone(),
-                    ) {
-                        output
-                            .session(&cap.0)
-                            .give((ts.clone(), Record::Data(true, x.clone())))
+
+                    if !lhs.is_empty() && !rhs.is_empty(){
+                        for x in anti_join_difference(lhs, rhs, lhs_key_indices.clone(), rhs_key_indices.clone()) {
+                            output.session(&cap.0).give((ts.clone(), Data(true, x.clone())))
+                        }
+                    } else if rhs.is_empty() {
+                        for x in lhs {
+                            output.session(&cap.0).give((ts.clone(), Data(true, x.clone())))
+                        }
                     }
                 }
             },
@@ -444,8 +427,11 @@ for Stream<G, (usize, Record)>
                                     });
                                 }
                                 // empty ts
-                                MetaData(true, is_true) => {
-                                    time_table.entry(tp).or_insert_with(|| ts);
+                                MetaData(flag, is_true) => {
+                                    if flag {
+                                        time_table.entry(tp).or_insert_with(|| ts);
+                                    }
+
                                     if is_true {
                                         process_alpha(tp, ts, &mut time_table, vec![], &mut alphas, interval, true).iter().for_each( |(tp_tmp, ts_tmp, sat)| {
                                             let has_tp = unique_res.contains_key(&tp_tmp);
@@ -460,15 +446,7 @@ for Stream<G, (usize, Record)>
                                     }
 
                                     if worker_index == 0 {
-                                        output.session(&time)
-                                            .give((ts, MetaData(true, is_true)))
-                                    }
-                                }
-                                // forward end of stream
-                                MetaData(false, is_true) => {
-                                    if worker_index == 0 {
-                                        output.session(&time)
-                                            .give((ts, MetaData(false, is_true)))
+                                        output.session(&time).give((ts, MetaData(flag, is_true)))
                                     }
                                 }
                             }
@@ -495,17 +473,12 @@ for Stream<G, (usize, Record)>
                                         }
                                     });
                                 }
-                                // empty ts
-                                MetaData(true, is) => {
-                                    time_table.entry(tp).or_insert_with(|| ts);
-                                    if worker_index == 0 {
-                                        output.session(&time).give((ts, MetaData(true, is)))
+                                MetaData(flag, is) => {
+                                    if flag { // empty ts
+                                        time_table.entry(tp).or_insert_with(|| ts);
                                     }
-                                }
-                                // forward end of stream
-                                MetaData(false, is) => {
                                     if worker_index == 0 {
-                                        output.session(&time).give((ts, MetaData(false, is)))
+                                        output.session(&time).give((ts, MetaData(flag, is)))
                                     }
                                 }
                             }
@@ -514,7 +487,7 @@ for Stream<G, (usize, Record)>
                     });
 
                     // send result at respective time point
-                    results.iter_mut().for_each( |(tp_tmp, data)| {
+                    results.iter_mut().for_each(|(tp_tmp, data)| {
                         if let Some(time) = capas.get(&tp_tmp) {
                             output.session(time).give_iterator(data.drain(..));
                         }
@@ -652,21 +625,17 @@ for Stream<G, (usize, Record)>
                                         }
                                     });
                                 }
-                                // empty ts
-                                MetaData(true, is) => {
-                                    time_table.entry(tp).or_insert_with(|| ts);
-                                    if worker_index == 0 {
-                                        output.session(&time).give((ts, MetaData(true, is)))
+                                MetaData(flag, is) => {
+                                    if flag {
+                                        time_table.entry(tp).or_insert_with(|| ts);
+                                    }else {
+                                        end_of_stream_rhs = true;
+                                        end_of_stream_tp_rhs = tp;
                                     }
-                                }
-                                // forward end of stream
-                                MetaData(false, is) => {
+
                                     if worker_index == 0 {
-                                        output.session(&time)
-                                            .give((ts, MetaData(false, is)))
+                                        output.session(&time).give((ts, MetaData(flag, is)))
                                     }
-                                    end_of_stream_rhs = true;
-                                    end_of_stream_tp_rhs = tp;
                                 }
                             }
                         });
@@ -688,7 +657,6 @@ for Stream<G, (usize, Record)>
 
                             let current_tp = time.inner;
                             alphas.iter_mut().for_each(|(_, ds)| { ds.safe_remove_subscriber(current_tp); });
-
 
                             let current_ts = *time_table.entry(current_tp).or_default();
                             let b = match interval.get_end() {
@@ -735,9 +703,7 @@ for Stream<G, (usize, Record)>
         val: Arg,
     ) -> (Vec<String>, Stream<G, (usize, Record)>) {
         *visitor = visitor.clone() + 1;
-
         let indices = get_var_indices(&attrs, var);
-
         let output = timely::filter(self, move |(ts, rec)| match rec {
             Data(_, tuple) => var_equals_val(tuple, &val, &indices),
             _ => true,
@@ -795,16 +761,16 @@ for Stream<G, (usize, Record)>
         };
 
         let output = self
-            .flat_map(move |data| {
-                let range = match data.1.clone() {
+            .flat_map(move |(ts, data)| {
+                let range = match &data {
                     Data(_, rec) => {
-                        let k1 = split_keys(rec, &key_indices).0;
+                        let k1 = split_keys_ref(rec, &key_indices);
                         let hash = calculate_hash(&k1);
                         (hash.. (hash+1))
                     }
                     _ => (0..peers),
                 };
-                range.map(move |i| (i, data.clone()))
+                range.map(move |i| (i, (ts, data.clone())))
             })
             .exchange(|ix| ix.0)
             .map(|i| i.1);
@@ -818,7 +784,7 @@ for Stream<G, (usize, Record)>
         *visitor = visitor.clone() + 1;
         (
             vec![],
-            timely::filter(self, move |(ts, tuple)| match tuple {
+            timely::filter(self, move |(_, tuple)| match tuple {
                 Data(true, _) => true,
                 _ => false,
             }),
@@ -826,39 +792,35 @@ for Stream<G, (usize, Record)>
     }
 }
 
+
 fn anti_join_difference(
     lhs: HashSet<Vec<Arg>>,
     rhs: HashSet<Vec<Arg>>,
     lhs_keys: Vec<usize>,
     rhs_keys: Vec<usize>,
 ) -> Vec<Vec<Arg>> {
-    let mut res: Vec<Vec<Arg>> = Vec::new();
+    let mut res: Vec<Vec<Arg>> = Vec::with_capacity(max(lhs.len(), rhs.len()));
 
-    // create a hashset of only the keys
-    let mut rhs_hash_keys = HashSet::new();
-    for rh in rhs {
-        let mut tmp_vec = Vec::new();
-        for i in rhs_keys.iter() {
-            tmp_vec.push(rh[*i].clone())
-        }
+    let mut rhs_hash_keys = HashSet::with_capacity(rhs.len());
+    rhs.iter().for_each(|rh| {
+        let mut tmp_vec = Vec::with_capacity(rhs_keys.len());
+        rhs_keys.iter().for_each(|i| tmp_vec.push(rh[*i].clone()));
         rhs_hash_keys.insert(tmp_vec);
-    }
+    });
 
-    for lh in lhs {
-        let mut lhs_signature = Vec::new();
-        for i in lhs_keys.iter() {
-            lhs_signature.push(lh[*i].clone())
-        }
+    lhs.into_iter().for_each(|lh| {
+        let mut lhs_signature = Vec::with_capacity(lhs_keys.len());
+        lhs_keys.iter().for_each(|i| lhs_signature.push(lh[*i].clone()));
 
         if !rhs_hash_keys.contains(&lhs_signature) {
             res.push(lh)
         }
-    }
+    });
 
     return res;
 }
 
-pub(crate) fn compute_beta_satisfaction(
+/*pub(crate) fn compute_beta_satisfaction(
     beta_record: Vec<Arg>, time_table: &HashMap<usize, usize>,
     time_interval: TimeInterval, current_tp: usize) -> Vec<(usize, usize, Vec<Arg>)> {
     let start_is_zero = match time_interval.get_start() {
@@ -871,7 +833,7 @@ pub(crate) fn compute_beta_satisfaction(
     } else {
         vec![]
     };
-}
+}*/
 
 pub(crate) fn compute_alpha_satisfactions(
     mut alpha_ds: &mut NaiveSatisfactionDs,
@@ -1263,6 +1225,18 @@ pub fn split_keys<T: Clone>(vec: Vec<T>, key_indices: &Vec<usize>) -> (Vec<T>, V
     (keys, non_keys)
 }
 
+pub fn split_keys_ref<T: Clone>(vec: &Vec<T>, key_indices: &Vec<usize>) -> Vec<T> {
+    let mut keys = vec![];
+
+    key_indices.iter().for_each(|i| {
+        if let Some(elem) = vec.get(*i) {
+            keys.push((*elem).clone());
+        }
+    });
+
+    keys
+}
+
 pub(crate) fn save_keyed_tuple(
     key: &Vec<Arg>,
     non_key: &Vec<Arg>,
@@ -1300,8 +1274,6 @@ fn join_with_other(
         if let Some(ohs_non_keys) = ohs_timed_data.get(&key) {
             ohs_non_keys.into_iter().for_each(|ohs_non_key| {
                 let joined_tuple = join_matching_tuples(&key, &non_key, &ohs_non_key, is_lhs);
-                // restore order
-
                 joined_tuples.push(joined_tuple)
             });
         }

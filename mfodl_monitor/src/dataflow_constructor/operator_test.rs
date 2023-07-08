@@ -17,7 +17,7 @@ mod test {
     use timely::dataflow::{InputHandle, ProbeHandle};
     use timely::progress::nested::product::Product;
     use dataflow_constructor::dataflow_constructor::Record;
-    use dataflow_constructor::operators::{find_common_bound_variables1, restore_original_order, find_common_bound_variables, get_common_variables, Operators, split_keys, split_keys_values, process_alpha, process_beta, compute_beta_satisfaction, compute_alpha_satisfactions, mem_since, mem_until, get_wanted_indices};
+    use dataflow_constructor::operators::{find_common_bound_variables1, restore_original_order, find_common_bound_variables, get_common_variables, Operators, split_keys, split_keys_values, process_alpha, process_beta, compute_alpha_satisfactions, mem_since, mem_until, get_wanted_indices};
     use dataflow_constructor::satisfaction_ds::{Intervals, NaiveSatisfactionDs, SatisfactionDs};
     use dataflow_constructor::satisfaction_ds::Intervals::{Interval, Literal};
     use parser::formula_syntax_tree::Arg;
@@ -29,7 +29,7 @@ mod test {
         M(usize, bool)
     }
 
-    const NUM_WORKERS: usize = 1;
+    const NUM_WORKERS: usize = 2;
     const NUMBER_OF_ROUNDS: usize = 100;
 
     fn new_order_reverse(x : Vec<usize>) -> Vec<usize> {

@@ -303,7 +303,6 @@ impl SatisfactionDs for NaiveSatisfactionDs {
         let mut res = Vec::with_capacity(self.subscriber.len());
         let func = if self.since_or_until {output_since} else {output_until};
 
-        // todo unroll
         if length == 1 {
             let elem = self.satisfactions[0].clone();
             for sub in self.subscriber.iter_mut() {
@@ -334,7 +333,7 @@ impl SatisfactionDs for NaiveSatisfactionDs {
 
     fn safe_remove_subscriber(self: &mut Self, gap_tp: usize) {
         let mode = self.since_or_until;
-        self.subscriber.retain(|sub|!safe_to_remove_sub(mode, sub.bound as usize, sub.returned_satisfactions as usize, gap_tp));
+        self.subscriber.retain(|sub| { !safe_to_remove_sub(mode, sub.bound as usize, sub.returned_satisfactions as usize, gap_tp) });
     }
 
 
