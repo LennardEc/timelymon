@@ -326,7 +326,6 @@ impl SatisfactionDs for NaiveSatisfactionDs {
     fn clean_up(self: &mut Self, time_point: usize) {
         // function called only called on SatisfactionsDs used to store all alpha satisfactions
         // remove everything to the left of including time_point like sliding (but always left)
-
         let mut tmp_ds = NaiveSatisfactionDs::empty(true);
         tmp_ds.satisfactions = self.satisfactions.clone();
         tmp_ds.slide_bound(time_point);
@@ -444,11 +443,10 @@ fn has_gap_until(ds : &mut NaiveSatisfactionDs, gap_tp: usize) -> (bool, usize) 
 }*/
 
 fn safe_to_remove_sub(mode : bool, bound : usize, returned_satisfactions : usize, gap_tp : usize) -> bool {
-    // function called only on betas to check if a certain SatisfactionDs can be removed
-    // the passed value is a gap or cut off, given that all values until the cut off are outputted the SatisfactionDs served it's purpose and can be discarded
+    // the passed value gap_tp is a gap or cut off, given that all values until the cut off are outputted the subscriber served it's purpose and can be discarded
     if mode {
         // gap is to right of the bound
-        let is_relevant = gap_tp > bound as usize;
+        let is_relevant = gap_tp >= bound as usize;
         // produced output until gap
         let is_connected = if gap_tp > 0 {returned_satisfactions == (gap_tp - 1)} else {false};
 
@@ -457,7 +455,7 @@ fn safe_to_remove_sub(mode : bool, bound : usize, returned_satisfactions : usize
         }
     }else {
         // gap is to left of the bound
-        let is_relevant = gap_tp < bound as usize;
+        let is_relevant = gap_tp <= bound as usize;
         // produced output until gap
         let is_connected = returned_satisfactions <= (gap_tp + 1);
 

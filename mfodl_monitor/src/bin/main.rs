@@ -43,7 +43,7 @@ fn main() {
                           "100K2md5".to_string(), "100K2md15".to_string(), "100K2md25".to_string(), "100K5md5".to_string(), "100K5md15".to_string(), "100K5md25".to_string(),
                           "250K2md5".to_string(), "250K2md15".to_string(), "250K2md25".to_string(), "250K5md5".to_string(), "250K5md15".to_string(), "250K5md25".to_string()
     ];
-    let num_workers = vec![6, 8];
+    let num_workers = vec![8];
     let num_runs = 5;
 
     let mut res_fun : HashMap<String, Vec<String>> = HashMap::new();
@@ -108,7 +108,7 @@ fn main() {
     //                     "100K1000TS".to_string(), "250K250TS".to_string(), "250K1000TS".to_string()];
 
     let data_specs = vec!["50K50TS".to_string(), "100K100TS".to_string(), "250K250TS".to_string()];
-    let num_workers = vec![6]; //, 8];
+    let num_workers = vec![8]; //, 8];
     let num_runs = 5;
 
     let mut res_fun1 : HashMap<String, Vec<String>> = HashMap::new();

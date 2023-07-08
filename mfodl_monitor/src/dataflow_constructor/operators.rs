@@ -329,7 +329,7 @@ for Stream<G, (usize, Record)>
                     let time_point = time.inner.clone();
                     data.drain(..).for_each(|(ts, rec)| {
                         match rec {
-                            Record::Data(_, tuple) => {
+                            Data(_, tuple) => {
                                 //let ordered_tuple = reorder_attributes(tuple, &rhs_key_indices);
                                 tp_to_ts.entry(time_point).or_insert_with(|| ts);
                                 //save_tuple(ordered_tuple, *time, &mut rhs_stash);
@@ -421,8 +421,6 @@ for Stream<G, (usize, Record)>
             "Since",
             move |cap, info| {
                 let mut notificator = FrontierNotificator::new();
-                let mut alpha_notificator = FrontierNotificator::new();
-                let mut beta_notificator = FrontierNotificator::new();
 
                 move |lhs_input, rhs_input, output| {
                     lhs_input.for_each(|time, data| {
@@ -433,7 +431,6 @@ for Stream<G, (usize, Record)>
                         data.drain(..).for_each(|(ts, rec)| {
                             match rec {
                                 Data(_, tuple) => {
-                                    alpha_notificator.notify_at(time.delayed(tp_prod));
                                     process_alpha(tp, ts, &mut time_table, tuple, &mut alphas, interval, true).iter().for_each( |(tp_tmp, ts_tmp, sat)| {
                                         let has_tp = unique_res.contains_key(&tp_tmp);
                                         let is_in_set = if has_tp {unique_res.entry(*tp_tmp).or_default().contains(sat)} else {false};
@@ -450,12 +447,9 @@ for Stream<G, (usize, Record)>
                                 MetaData(true, is_true) => {
                                     time_table.entry(tp).or_insert_with(|| ts);
                                     if is_true {
-                                        // println!("Data lhs Since at worker {}", worker_index.clone());
-                                        alpha_notificator.notify_at(time.delayed(tp_prod));
                                         process_alpha(tp, ts, &mut time_table, vec![], &mut alphas, interval, true).iter().for_each( |(tp_tmp, ts_tmp, sat)| {
                                             let has_tp = unique_res.contains_key(&tp_tmp);
                                             let is_in_set = if has_tp {unique_res.entry(*tp_tmp).or_default().contains(sat)} else {false};
-
                                             if !is_in_set {
                                                 results.entry(*tp_tmp)
                                                     .or_insert(Vec::new())
@@ -490,12 +484,9 @@ for Stream<G, (usize, Record)>
                         data.drain(..).for_each(|(ts, rec)| {
                             match rec {
                                 Data(_, tuple) => {
-                                    beta_notificator.notify_at(time.delayed(tp_prod));
-
                                     process_beta(tp, ts, &mut time_table, tuple, rhs_index_location.clone(), &mut alphas, interval, true, &mut unique_beta).iter().for_each(|(tp_tmp, ts_tmp, sat)| {
                                         let has_tp = unique_res.contains_key(&tp_tmp);
                                         let is_in_set = if has_tp {unique_res.entry(*tp_tmp).or_default().contains(sat)} else {false};
-
                                         if !is_in_set {
                                             results.entry(*tp_tmp)
                                                 .or_insert(Vec::new())
@@ -529,22 +520,12 @@ for Stream<G, (usize, Record)>
                         }
                     });
 
-                    alpha_notificator.for_each(&[lhs_input.frontier(), rhs_input.frontier()], |time, _| {
-                        //let tp = time.inner;
-                        //alphas.iter_mut().for_each(|(_, alpha_ds)| alpha_ds.clean_up(tp));
-                    });
-
-                    beta_notificator.for_each(
-                        &[lhs_input.frontier(), rhs_input.frontier()],
-                        |time, _| {
-
-                        },
-                    );
-
                     notificator.for_each(&[lhs_input.frontier(), rhs_input.frontier()], |time, _| {
-                            // release capability for frontier tp
-                            capas.remove(&time.inner);
-                            unique_res.remove(&time.inner);
+                        let tp = time.inner;
+                        alphas.iter_mut().for_each(|(_, ds)| { ds.safe_remove_subscriber(tp); });
+                        // release capability for frontier tp
+                        capas.remove(&tp);
+                        unique_res.remove(&tp);
                     });
                 }
             },
@@ -594,8 +575,6 @@ for Stream<G, (usize, Record)>
             Pipeline,
             "Until",
             |capability, info| {
-                let mut alpha_notificator = FrontierNotificator::new();
-                let mut beta_notificator = FrontierNotificator::new();
                 let mut notificator = FrontierNotificator::new();
 
                 move |lhs_input, rhs_input, output| {
@@ -606,7 +585,6 @@ for Stream<G, (usize, Record)>
                         data.drain(..).for_each(|(ts, rec)| {
                             match rec {
                                 Data(_, tuple) => {
-                                    alpha_notificator.notify_at(time.delayed(tp_prod));
                                     process_alpha(tp, ts, &mut time_table, tuple, &mut alphas, interval, false).iter().for_each( |(tp_tmp, ts_tmp, sat)| {
                                         let has_tp = unique_res.contains_key(&tp_tmp);
                                         let is_in_set = if has_tp {unique_res.entry(*tp_tmp).or_default().contains(sat)} else {false};
@@ -622,7 +600,6 @@ for Stream<G, (usize, Record)>
                                 MetaData(true, is_true) => {
                                     time_table.entry(tp).or_insert_with(|| ts);
                                     if is_true {
-                                        alpha_notificator.notify_at(time.delayed(tp_prod));
                                         process_alpha(tp, ts, &mut time_table, vec![], &mut alphas, interval, false).iter().for_each( |(tp_tmp, ts_tmp, sat)| {
                                             let has_tp = unique_res.contains_key(&tp_tmp);
                                             let is_in_set = if has_tp {unique_res.entry(*tp_tmp).or_default().contains(sat)} else {false};
@@ -664,7 +641,6 @@ for Stream<G, (usize, Record)>
                         data.drain(..).for_each(|(ts, rec)| {
                             match rec {
                                 Data(_, tuple) => {
-                                    beta_notificator.notify_at(time.delayed(tp_prod));
                                     process_beta(tp, ts, &mut time_table, tuple, rhs_index_location.clone(), &mut alphas, interval, false, &mut unique_beta).iter().for_each(|(tp_tmp, ts_tmp, sat)| {
                                         let has_tp = unique_res.contains_key(&tp_tmp);
                                         let is_in_set = if has_tp {unique_res.entry(*tp_tmp).or_default().contains(sat)} else {false};
@@ -705,35 +681,15 @@ for Stream<G, (usize, Record)>
                         }
                     });
 
-                    alpha_notificator.for_each(&[lhs_input.frontier(), rhs_input.frontier()], |time, _| {
-                        /*let current_tp = time.inner;
-                        let current_ts = *time_table.entry(current_tp).or_default();
-
-                        let b = match interval.get_end() {
-                            None => 0, // cannot be reached
-                            Some(b) => b,
-                        };
-
-                        if current_ts >= b + 1 {
-                            let cut_off = current_ts - b - 1;
-                            if let Some(k) = time_table.iter().find_map(|(k, v)| {
-                                if *v == cut_off { Some(*k) } else { None } }) {
-                                for (_, alpha_ds) in alphas.iter_mut() {
-                                    alpha_ds.clean_up(k);
-                                }
-                            }
-                        }*/
-                    });
-
-                    beta_notificator.for_each(&[lhs_input.frontier(), rhs_input.frontier()], |time, _| {
-
-                    }, );
-
                     // manage releasing of time points
                     notificator.for_each(
                         &[lhs_input.frontier(), rhs_input.frontier()],
                         |time, _| {
+
                             let current_tp = time.inner;
+                            alphas.iter_mut().for_each(|(_, ds)| { ds.safe_remove_subscriber(current_tp); });
+
+
                             let current_ts = *time_table.entry(current_tp).or_default();
                             let b = match interval.get_end() {
                                 None => 0,
