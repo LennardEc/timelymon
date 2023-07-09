@@ -1,27 +1,32 @@
 #![allow(dead_code)]
 
-extern crate clap;
 extern crate mfodl_monitor;
 extern crate rand;
+extern crate structopt;
 extern crate timely;
 
 use std::collections::BTreeMap;
 use std::println;
 
-use clap::Parser;
 use mfodl_monitor::parser::formula_syntax_tree::Arg;
 use mfodl_monitor::{build_dependency_graph, create_dataflow, parse_formula};
 use std::path::PathBuf;
 use std::time::Instant;
+use structopt::StructOpt;
 use timely::dataflow::operators::capture::Extract;
-use timely::dataflow::operators::{Capture, Probe, UnorderedInput};
+use timely::dataflow::operators::capture::{Capture, EventWriter};
+use timely::dataflow::operators::{Probe, UnorderedInput};
 use timely::progress::nested::product::Product;
 
 use mfodl_monitor::parser::csv_parser::parse_csv_file_to_vec;
 
-///Timelymon is a First-Order Monitoring tool which transparently supports parallel execution
-#[derive(Debug, Parser)]
-#[clap(name = "timelymon", version = "0.1.0")]
+// const MODE_VALS: &[&str] = &["order", "out_of_order"];
+
+#[derive(Debug, StructOpt)]
+#[structopt(
+    name = "Timelymon",
+    about = "Timelymon is a First-Order Monitoring tool which transparently supports parallel workers."
+)]
 pub struct ProgArgs {
     /// Policy string. Example: "((Once [0, 7] A(x,y)) && B(y,z)) && (~Eventually [0, 7] C(z, x))"
     policy: String,
@@ -30,12 +35,16 @@ pub struct ProgArgs {
     file: PathBuf,
 
     //Number of workers
-    #[arg(short, long, default_value_t = 1)]
+    #[structopt(short, long, default_value = "1")]
     workers: usize,
+
+    /// Save output to file
+    #[structopt(short, long)]
+    output_file: Option<String>,
 }
 
 fn main() {
-    let args = ProgArgs::parse();
+    let args = ProgArgs::from_args();
 
     let policy = args.policy;
     let path_data = args.file;
