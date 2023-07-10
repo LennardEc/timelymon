@@ -39,9 +39,6 @@ use parser::formula_syntax_tree::{build_false, Arg};
 use timeunits::{TimeInterval, TS};
 use TP;
 
-extern crate rayon;
-use rayon::prelude::*;
-
 pub struct Profiling {
     pub(crate) op_name: String,
     pub(crate) worker_id: u64,

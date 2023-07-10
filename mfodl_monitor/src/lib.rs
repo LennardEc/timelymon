@@ -8,7 +8,6 @@ extern crate abomonation;
 #[macro_use]
 extern crate abomonation_derive;
 extern crate rand;
-extern crate rayon;
 
 #[macro_use]
 mod constants;
