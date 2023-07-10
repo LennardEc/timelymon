@@ -21,7 +21,7 @@ use mfodl_monitor::parser::csv_parser::{
 use mfodl_monitor::parser::formula_syntax_tree::Arg;
 
 fn main() {
-    println!("Benchmark:");
+    /*println!("Benchmark:");
     let policy = "((Once [0, 7] A(x,y)) && B(y,z)) && (~Eventually [0, 7] C(z, x))".to_string();
 
     let functions = vec![("in_order".to_string(), in_order_input as fn(String, String, String, usize)),
@@ -39,6 +39,68 @@ fn main() {
         for path in data_specs.clone() {
             let path_data =  format!("./data/Benchmark_{}", path);
             let path_result = format!("./data/VerimonResults_{}", path);
+
+            for nm_workers in num_workers.clone() {
+                println!("Dataset {} with {} workers and {} runs", path.clone(), nm_workers.clone(), num_runs.clone());
+                let mut time_per_run = Vec::new();
+                for _ in 0..num_runs {
+                    let full_time = Instant::now();
+                    func(policy.clone(), path_data.clone(), path_result.clone(), nm_workers.clone());
+                    time_per_run.push(full_time.elapsed().as_micros());
+                }
+                let mut tmp_time = 0;
+                for t in time_per_run {
+                    tmp_time += t;
+                }
+                tmp_time /= num_runs;
+
+                let key = format!("Dataset {} with {} workers and {} runs", path.clone(), nm_workers.clone(), num_runs.clone());
+                let value = format!("    Avg. Time in micros: {}   Function [{}]  ", tmp_time.clone(), name.clone());
+                res_hash.entry(key.clone()).or_default().push(value);
+
+                let key = format!("Dataset {}, Function {}, Runs {}", path.clone(), name.clone(), num_runs.clone());
+                //let value = format!("    micros: {}   worker {}", tmp_time.clone(), nm_workers.clone());
+                let value = format!("{}", tmp_time.clone());
+                res_fun.entry(key.clone()).or_default().push(value);
+            }
+        }
+    }
+
+    println!("------------------In order---------------------:");
+    for (key, val) in res_hash.clone() {
+        println!("{}", key);
+        for v in val {
+            println!("{}", v);
+        }
+    }
+    println!();
+    for (key, val) in res_fun.clone() {
+        println!("#{}", key);
+        print!("[");
+        for v in val {
+            print!(" {}, ", v);
+        }
+        println!("]");
+    }*/
+
+    println!("Benchmark:");
+    let policy = "((Once [0, 7] A(x,y)) && B(y,z)) && (~Eventually [0, 7] C(z, x))".to_string();
+
+    let functions = vec![("in_order".to_string(), in_order_input as fn(String, String, String, usize))]; /*,
+                         ("reverse".to_string(), reverse_order_input as fn(String, String, String, usize)),
+                         ("out_order".to_string(), out_order_input as fn(String, String, String, usize)),
+                         ("out_order_tuple".to_string(), out_order_tuple_input as fn(String, String, String, usize))];*/
+
+    let data_specs = vec!["250K250TS".to_string()];//, "20K".to_string(), "100K".to_string()];
+    let num_workers = vec![8];
+    let num_runs = 1;
+
+    let mut res_fun : HashMap<String, Vec<String>> = HashMap::new();
+    let mut res_hash : HashMap<String, Vec<String>> = HashMap::new();
+    for (name, func) in functions {
+        for path in data_specs.clone() {
+            let path_data =  format!("./data/{}.csv", path);
+            let path_result = format!("./data/triangle_result_{}", path);
 
             for nm_workers in num_workers.clone() {
                 println!("Dataset {} with {} workers and {} runs", path.clone(), nm_workers.clone(), num_runs.clone());
