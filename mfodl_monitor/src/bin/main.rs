@@ -21,6 +21,71 @@ use mfodl_monitor::parser::csv_parser::{
 use mfodl_monitor::parser::formula_syntax_tree::Arg;
 
 fn main() {
+    /*println!("Benchmark:");
+    let policy = "((Once [0, 7] A(x,y)) && B(y,z)) && (~Eventually [0, 7] C(z, x))".to_string();
+
+    let functions = vec![("in_order".to_string(), in_order_input as fn(String, String, String, usize)),
+                         ("reverse".to_string(), reverse_order_input as fn(String, String, String, usize)),
+                         ("out_order".to_string(), out_order_input as fn(String, String, String, usize)),
+                         ("out_order_tuple".to_string(), out_order_tuple_input as fn(String, String, String, usize))];
+
+    let data_specs = vec!["10K".to_string(), "20K".to_string(), "100K".to_string()];
+    let num_workers = vec![8];
+    let num_runs = 5;
+
+    let mut res_fun : HashMap<String, Vec<String>> = HashMap::new();
+    let mut res_hash : HashMap<String, Vec<String>> = HashMap::new();
+    for (name, func) in functions {
+        for path in data_specs.clone() {
+            let path_data =  format!("./data/Benchmark_{}", path);
+            let path_result = format!("./data/VerimonResults_{}", path);
+
+            for nm_workers in num_workers.clone() {
+                println!("Dataset {} with {} workers and {} runs", path.clone(), nm_workers.clone(), num_runs.clone());
+                let mut time_per_run = Vec::new();
+                for _ in 0..num_runs {
+                    let full_time = Instant::now();
+                    func(policy.clone(), path_data.clone(), path_result.clone(), nm_workers.clone());
+                    time_per_run.push(full_time.elapsed().as_micros());
+                }
+                let mut tmp_time = 0;
+                for t in time_per_run {
+                    tmp_time += t;
+                }
+                tmp_time /= num_runs;
+
+                let key = format!("Dataset {} with {} workers and {} runs", path.clone(), nm_workers.clone(), num_runs.clone());
+                let value = format!("    Avg. Time in micros: {}   Function [{}]  ", tmp_time.clone(), name.clone());
+                res_hash.entry(key.clone()).or_default().push(value);
+
+                let key = format!("Dataset {}, Function {}, Runs {}", path.clone(), name.clone(), num_runs.clone());
+                //let value = format!("    micros: {}   worker {}", tmp_time.clone(), nm_workers.clone());
+                let value = format!("{}", tmp_time.clone());
+                res_fun.entry(key.clone()).or_default().push(value);
+            }
+        }
+    }
+
+    println!("------------------In order---------------------:");
+    for (key, val) in res_hash.clone() {
+        println!("{}", key);
+        for v in val {
+            println!("{}", v);
+        }
+    }
+    println!();
+    for (key, val) in res_fun.clone() {
+        println!("#{}", key);
+        print!("[");
+        for v in val {
+            print!(" {}, ", v);
+        }
+        println!("]");
+    }*/
+
+
+
+
     /*println!("Case Study:");
     let policy = "Eventually [0,10] insert(user1, db2, p, data)".to_string();
     let path_data =  format!("./data/ldcc10M.csv");
@@ -47,8 +112,8 @@ fn main() {
                           "100K2md5".to_string(), "100K2md15".to_string(), "100K2md25".to_string(), "100K5md5".to_string(), "100K5md15".to_string(), "100K5md25".to_string(),
                           "250K2md5".to_string(), "250K2md15".to_string(), "250K2md25".to_string(), "250K5md5".to_string(), "250K5md15".to_string(), "250K5md25".to_string()
     ];
-    let num_workers = vec![1, 2, 4, 6, 8];
-    let num_runs = 10;
+    let num_workers = vec![8];
+    let num_runs = 5;
 
     let mut res_fun : HashMap<String, Vec<String>> = HashMap::new();
     let mut res_hash : HashMap<String, Vec<String>> = HashMap::new();
@@ -102,24 +167,17 @@ fn main() {
     println!("Benchmark2:");
     let policy = "((Once [0, 7] A(x,y)) && B(x,z)) && (~Eventually [0, 7] C(z, x))".to_string();
     //let policy = "Eventually [0, 7] C(z, x)".to_string();
-    let functions = vec![(
-        "in_order".to_string(),
-        in_order_input as fn(String, String, String, usize),
-    )];
-    //("reverse".to_string(), reverse_order_input as fn(String, String, String, usize)),
-    //("out_order".to_string(), out_order_input as fn(String, String, String, usize)),
-    //("out_order_tuple".to_string(), out_order_tuple_input as fn(String, String, String, usize))];
+    let functions = vec![("in_order".to_string(), in_order_input as fn(String, String, String, usize)),
+                                ("reverse".to_string(), reverse_order_input as fn(String, String, String, usize)),
+                                ("out_order".to_string(), out_order_input as fn(String, String, String, usize)), ];
+    //("out_order_tuple".to_string(), out_order_tuple_input as fn(String, String, String, usize))
 
     //let data_specs = vec!["5M".to_string(), "10K".to_string(), "20K".to_string(), ];
     //let data_specs = vec!["50K50TS".to_string(), "50K1000TS".to_string(), "100K100TS".to_string(),
     //                     "100K1000TS".to_string(), "250K250TS".to_string(), "250K1000TS".to_string()];
 
-    let data_specs = vec![
-        "50K50TS".to_string(),
-        "100K100TS".to_string(),
-        "250K250TS".to_string(),
-    ];
-    let num_workers = vec![6, 8];
+    let data_specs = vec!["50K50TS".to_string(), "100K100TS".to_string(), "250K250TS".to_string()];
+    let num_workers = vec![8]; //, 8];
     let num_runs = 5;
 
     let mut res_fun1: HashMap<String, Vec<String>> = HashMap::new();
@@ -216,12 +274,13 @@ fn main() {
     }
 }
 
-fn delay_input(policy: String, path_data: String, _: String, workers: usize) {
+
+fn delay_input(policy: String, path_data: String, path_result : String, workers: usize) {
     let start = Instant::now();
     let (tps, result) = parse_delay_csv_file_to_vec(path_data);
     println!("Size res: {}", result.len());
 
-    //let mut expected = parse_verimon_results(path_result);
+    let mut expected = parse_verimon_results(path_result);
     println!("Time elapsed preparation is: {:?}", start.elapsed());
 
     let start_overhead = Instant::now();
@@ -290,9 +349,25 @@ fn delay_input(policy: String, path_data: String, _: String, workers: usize) {
         .map(|(time, tuples)| (time.inner, tuples))
         .collect();
 
+    let mut btree_res = BTreeMap::new();
+    actual_res.iter().for_each(|(tp, data)| {
+        let mut tmp_vec = Vec::new();
+        let mut ts = data[0].0;
+        data.iter().for_each(|(_, rec)| {
+            match rec {
+                Data(_, rec) => {
+                    tmp_vec.push(rec.clone())
+                }
+                MetaData(_, _) => {}
+            }
+        });
+
+        btree_res.insert((tp.clone(), ts), tmp_vec);
+    });
+
     //print_operator_result(btree_res.clone());
-    //let verdict = verify_results(btree_res, expected.clone());
-    //assert!(verdict);
+    let verdict = verify_results(btree_res, expected.clone());
+    assert!(verdict);
     println!("-------------------- finsihed -------------------");
     println!(
         "Time elapsed for post-processing and verification: {:?}",
@@ -400,8 +475,8 @@ fn out_order_tuple_input(policy: String, path_data: String, path_result: String,
     });
 
     //print_operator_result(btree_res.clone());
-    //let verdict = verify_results(btree_res, expected.clone());
-    //assert!(verdict);
+    let verdict = verify_results(btree_res, expected.clone());
+    assert!(verdict);
     println!("-------------------- finsihed -------------------");
     println!(
         "Time elapsed for post-processing and verification: {:?}",
@@ -510,8 +585,8 @@ fn out_order_input(policy: String, path_data: String, path_result: String, worke
     });
 
     //print_operator_result(btree_res.clone());
-    //let verdict = verify_results(btree_res, expected.clone());
-    //assert!(verdict);
+    let verdict = verify_results(btree_res, expected.clone());
+    assert!(verdict);
     println!("-------------------- finsihed -------------------");
     println!(
         "Time elapsed for post-processing and verification: {:?}",
@@ -619,8 +694,8 @@ fn reverse_order_input(policy: String, path_data: String, path_result: String, w
     });
 
     //print_operator_result(btree_res.clone());
-    //let verdict = verify_results(btree_res, expected.clone());
-    //assert!(verdict);
+    let verdict = verify_results(btree_res, expected.clone());
+    assert!(verdict);
     println!("-------------------- finsihed -------------------");
     println!(
         "Time elapsed for post-processing and verification: {:?}",
@@ -630,10 +705,7 @@ fn reverse_order_input(policy: String, path_data: String, path_result: String, w
 
 fn in_order_input(policy: String, path_data: String, _path_result: String, workers: usize) {
     let start = Instant::now();
-    //((ONCE[0,7] A(x,y)) IMPLIES NOT B(y,z)) OR EVENTUALLY[0,7] C(z,x)
-    //let policy = "((Once [0, 7] A(x,y)) && B(y,z)) && (~Eventually [0, 7] C(z, x))".to_string();
-    //let policy = "((Once [0, 7] A(x,y)) -> ~ B(y,z)) || Eventually [0, 7] C(z, x)".to_string();
-    let result = parse_csv_file_to_vec(path_data.clone(), path_data);
+    let mut result = parse_csv_file_to_vec(path_data.clone(), path_data);
 
     println!("Length result: {}", result.len());
 
@@ -645,7 +717,7 @@ fn in_order_input(policy: String, path_data: String, _path_result: String, worke
         datas.push(tuples.clone());
     });
 
-    //let mut expected = parse_verimon_results(path_result);
+    let mut expected = parse_verimon_results(path_result);
     println!("Time elapsed preparation is: {:?}", start.elapsed());
 
     let start_overhead = Instant::now();
@@ -716,7 +788,7 @@ fn in_order_input(policy: String, path_data: String, _path_result: String, worke
         .map(|(time, tuples)| (time.inner, tuples))
         .collect();
 
-    /*let mut btree_res = BTreeMap::new();
+    let mut btree_res = BTreeMap::new();
     actual_res.iter().for_each(|(tp, data)| {
         let mut tmp_vec = Vec::new();
         let mut ts = data[0].0;
@@ -730,12 +802,12 @@ fn in_order_input(policy: String, path_data: String, _path_result: String, worke
         });
 
         btree_res.insert((tp.clone(), ts), tmp_vec);
-    });*/
+    });
 
     //print_operator_result(btree_res.clone());
-    // println!("Result set size {}", btree_res.len());
-    //let verdict = verify_results(btree_res, expected.clone());
-    //assert!(verdict);
+   // println!("Result set size {}", btree_res.len());
+    let verdict = verify_results(btree_res, expected.clone());
+    assert!(verdict);
     println!("-------------------- finsihed -------------------");
     println!(
         "Time elapsed for post-processing and verification: {:?}",
@@ -768,9 +840,6 @@ fn verify_results(
                 );
                 return false;
             }
-
-            //values.sort();
-            //exp_values.sort();
 
             for i in 0..values.len() {
                 let act_val = values[i].clone();
