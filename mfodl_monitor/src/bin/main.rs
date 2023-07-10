@@ -21,7 +21,7 @@ use mfodl_monitor::parser::csv_parser::{
 use mfodl_monitor::parser::formula_syntax_tree::Arg;
 
 fn main() {
-    /*println!("Benchmark:");
+    println!("Benchmark:");
     let policy = "((Once [0, 7] A(x,y)) && B(y,z)) && (~Eventually [0, 7] C(z, x))".to_string();
 
     let functions = vec![("in_order".to_string(), in_order_input as fn(String, String, String, usize)),
@@ -81,7 +81,7 @@ fn main() {
             print!(" {}, ", v);
         }
         println!("]");
-    }*/
+    }
 
 
 
@@ -164,7 +164,7 @@ fn main() {
         }
     }*/
 
-    println!("Benchmark2:");
+    /*println!("Benchmark2:");
     let policy = "((Once [0, 7] A(x,y)) && B(x,z)) && (~Eventually [0, 7] C(z, x))".to_string();
     //let policy = "Eventually [0, 7] C(z, x)".to_string();
     let functions = vec![("in_order".to_string(), in_order_input as fn(String, String, String, usize)),
@@ -271,7 +271,7 @@ fn main() {
             print!(" {}, ", v);
         }
         println!("]");
-    }
+    }*/
 }
 
 
@@ -342,7 +342,7 @@ fn delay_input(policy: String, path_data: String, path_result : String, workers:
 
     let start_post = Instant::now();
     // Vector holding a tuple (timepoint, vector with data for each timestamp)
-    let _actual_res: Vec<_> = recv
+    let actual_res: Vec<_> = recv
         .extract()
         .iter()
         .cloned()
@@ -394,7 +394,7 @@ fn out_order_tuple_input(policy: String, path_data: String, path_result: String,
     let mut rng = StdRng::new().unwrap();
     rng.shuffle(&mut timed_data);
 
-    let _expected = parse_verimon_results(path_result);
+    let expected = parse_verimon_results(path_result);
     println!("Time elapsed preparation is: {:?}", start.elapsed());
 
     let start_overhead = Instant::now();
@@ -501,7 +501,7 @@ fn out_order_input(policy: String, path_data: String, path_result: String, worke
         datas.push(tuples.clone());
     });
 
-    let _expected = parse_verimon_results(path_result);
+    let expected = parse_verimon_results(path_result);
     println!("Time elapsed preparation is: {:?}", start.elapsed());
 
     let start_overhead = Instant::now();
@@ -609,7 +609,7 @@ fn reverse_order_input(policy: String, path_data: String, path_result: String, w
     times.reverse();
     datas.reverse();
 
-    let _expected = parse_verimon_results(path_result);
+    let expected = parse_verimon_results(path_result);
     println!("Time elapsed preparation is: {:?}", start.elapsed());
 
     let start_overhead = Instant::now();
@@ -703,7 +703,7 @@ fn reverse_order_input(policy: String, path_data: String, path_result: String, w
     );
 }
 
-fn in_order_input(policy: String, path_data: String, _path_result: String, workers: usize) {
+fn in_order_input(policy: String, path_data: String, path_result: String, workers: usize) {
     let start = Instant::now();
     let mut result = parse_csv_file_to_vec(path_data.clone(), path_data);
 
@@ -781,7 +781,7 @@ fn in_order_input(policy: String, path_data: String, _path_result: String, worke
 
     let start_post = Instant::now();
     // Vector holding a tuple (timepoint, vector with data for each timestamp)
-    let _actual_res: Vec<_> = recv
+    let actual_res: Vec<_> = recv
         .extract()
         .iter()
         .cloned()
