@@ -1,3 +1,5 @@
+#![allow(dead_code)]
+
 use abomonation::Abomonation;
 use nom::print;
 use std::cmp::{max, min};
