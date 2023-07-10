@@ -1,8 +1,10 @@
-use std::hash::Hash;
-use std::collections::HashSet;
+#![allow(dead_code)]
 
-use parser::formula_syntax_tree::*;
+use std::collections::HashSet;
+use std::hash::Hash;
+
 use parser::formula_syntax_tree::Formula::*;
+use parser::formula_syntax_tree::*;
 
 use dependency_graph_generator::dependency_graph::DependencyGraph;
 
@@ -20,33 +22,38 @@ fn populate_dependency_graph(f: &Formula, graph: &mut DependencyGraph) {
         Exists(_, subf) => {
             populate_dependency_graph(&*subf, graph);
             subformulas = vec![*subf];
-        },
+        }
         Conj(lhs, rhs) => {
             populate_dependency_graph(&*lhs, graph);
             subformulas.push(*lhs);
             match *rhs {
-                Equals(_, _) | NotEquals(_, _ ) => (),
+                Equals(_, _) | NotEquals(_, _) => (),
                 _ => {
                     populate_dependency_graph(&*rhs, graph);
                     subformulas.push(*rhs);
                 }
             }
-        },
-        Since(lhs, rhs, _) | Until(lhs, rhs, _)=> {
+        }
+        Disj(lhs, rhs) => {
             populate_dependency_graph(&*lhs, graph);
             populate_dependency_graph(&*rhs, graph);
             subformulas = vec![*lhs, *rhs];
-        },
+        }
+        Since(lhs, rhs, _) | Until(lhs, rhs, _) => {
+            populate_dependency_graph(&*lhs, graph);
+            populate_dependency_graph(&*rhs, graph);
+            subformulas = vec![*lhs, *rhs];
+        }
         AntiConj(lhs, rhs) => {
             populate_dependency_graph(&*lhs, graph);
             populate_dependency_graph(&*rhs, graph);
             subformulas = vec![*lhs, *rhs];
-        },
+        }
         Not(_) | FormulaError(_) => {
             // We do not want to put any dependencies for these operators.
             return;
-        },
-        _ => ()
+        }
+        _ => (),
     }
 
     graph.insert(f.clone(), subformulas);
@@ -73,12 +80,16 @@ mod tests {
         println!("Testing formula: {}\n", f.to_string());
 
         println!("Expected:");
-        expected.clone().iter()
+        expected
+            .clone()
+            .iter()
             .enumerate()
             .for_each(|(i, elem)| println!("  {}. {}", i, elem.to_string()));
 
         println!("Actual:");
-        actual.clone().iter()
+        actual
+            .clone()
+            .iter()
             .enumerate()
             .for_each(|(i, elem)| println!("  {}. {}", i, elem.to_string()));
     }
@@ -106,7 +117,7 @@ mod tests {
     fn fact_basic() {
         let formula = TEST_FORMULA!();
 
-        let mut expected = vec![formula.clone()];
+        let expected = vec![formula.clone()];
 
         test(formula, expected);
     }
@@ -117,7 +128,7 @@ mod tests {
         let rhs = TEST_FORMULA!(x => 2);
         let formula = build_conj(lhs.clone(), rhs.clone());
 
-        let mut expected = vec![rhs, lhs, formula.clone()];
+        let expected = vec![rhs, lhs, formula.clone()];
 
         test(formula, expected);
     }
@@ -126,7 +137,7 @@ mod tests {
     fn exists_basic() {
         let formula = build_exists("x", TEST_FORMULA!());
 
-        let mut expected = vec![formula.clone(), TEST_FORMULA!()];
+        let expected = vec![formula.clone(), TEST_FORMULA!()];
 
         test(formula, expected);
     }
@@ -173,7 +184,11 @@ mod tests {
     fn since_dependencies() {
         let lhs = TEST_FORMULA!(x => 1);
         let rhs = TEST_FORMULA!(x => 2);
-        let f = build_since(lhs.clone(), rhs.clone(), TimeInterval::new(TS::new(0), TS::new(10)));
+        let f = build_since(
+            lhs.clone(),
+            rhs.clone(),
+            TimeInterval::new(TS::new(0), TS::new(10)),
+        );
 
         let expected = vec![lhs, rhs];
 
@@ -184,7 +199,11 @@ mod tests {
     fn until_dependencies() {
         let lhs = TEST_FORMULA!(x => 1);
         let rhs = TEST_FORMULA!(x => 2);
-        let f = build_until(lhs.clone(), rhs.clone(), TimeInterval::new(TS::new(0), TS::new(10)));
+        let f = build_until(
+            lhs.clone(),
+            rhs.clone(),
+            TimeInterval::new(TS::new(0), TS::new(10)),
+        );
 
         let expected = vec![lhs, rhs];
 
@@ -200,11 +219,14 @@ mod tests {
 
         let tmp = build_conj(lhs_j.clone(), rhs_j.clone());
 
-        let f = build_until(tmp.clone(), rhs_s.clone(), TimeInterval::new(TS::new(0), TS::new(10)));
+        let f = build_until(
+            tmp.clone(),
+            rhs_s.clone(),
+            TimeInterval::new(TS::new(0), TS::new(10)),
+        );
 
         let expected = vec![tmp, rhs_s];
 
         test_dependency(f, expected);
-
     }
 }

@@ -1,9 +1,10 @@
 use std::fmt;
 
-use timeunits::*;
 use constants::CONJ_NEG_ERROR;
 use parser::formula_syntax_tree::Formula::*;
-use abomonation::Abomonation;
+use std::collections::BTreeSet;
+
+use timeunits::*;
 
 #[derive(Hash, Eq, Clone, Debug, PartialEq, Ord, PartialOrd, Abomonation)]
 pub enum Formula {
@@ -15,51 +16,63 @@ pub enum Formula {
     Equals(String, Box<Arg>),
     NotEquals(String, Box<Arg>),
     Conj(Box<Formula>, Box<Formula>),
+    Disj(Box<Formula>, Box<Formula>),
     AntiConj(Box<Formula>, Box<Formula>),
     Exists(String, Box<Formula>),
     Since(Box<Formula>, Box<Formula>, TimeInterval),
     Until(Box<Formula>, Box<Formula>, TimeInterval),
-    FormulaError(String)
+    FormulaError(String),
 }
 
 #[derive(Hash, Eq, Clone, Debug, PartialEq, Ord, PartialOrd, Abomonation)]
 pub enum Arg {
     Int(i32),
     Str(String),
-    Var(String)
+    Var(String),
+}
+
+pub fn is_var(f: &Arg) -> bool {
+    match f.clone() {
+        Arg::Var(_) => true,
+        _ => false,
+    }
 }
 
 impl fmt::Display for Arg {
     fn fmt(&self, f: &mut fmt::Formatter) -> fmt::Result {
-        write!(f, "{}", match self {
-            Arg::Int(i) => i.to_string(),
-            Arg::Str(s) => format!("'{}'", s.to_string()).to_string(),
-            Arg::Var(v) => format!("{}", v).to_string()
-        })
+        write!(
+            f,
+            "{}",
+            match self {
+                Arg::Int(i) => i.to_string(),
+                Arg::Str(s) => format!("'{}'", s.to_string()).to_string(),
+                Arg::Var(v) => format!("{}", v).to_string(),
+            }
+        )
     }
 }
 
 impl fmt::Display for Formula {
     fn fmt(&self, f: &mut fmt::Formatter) -> fmt::Result {
         let mut str = String::new();
-    
+
         match self.clone() {
             Not(f) => {
                 str.push('~');
                 str.push_str(&(*f).to_string())
-            },
-            Fact(name, args) => { 
+            }
+            Fact(name, args) => {
                 str.push_str(&name);
-                
+
                 let mut tmp = String::new();
-                for i in 0..(args.len()-1) {
+                for i in 0..(args.len() - 1) {
                     tmp.push_str(&args[i].to_string());
                     tmp.push(',');
                 }
-                tmp.push_str(&args[args.len()-1].to_string());
-                
+                tmp.push_str(&args[args.len() - 1].to_string());
+
                 str.push_str(&bracket_string(tmp));
-            },
+            }
             Since(lhs, rhs, time) => {
                 let mut tmp = String::new();
                 tmp.push_str(&(*lhs).to_string());
@@ -71,7 +84,7 @@ impl fmt::Display for Formula {
                 tmp.push_str(&*time.end.to_string());
                 tmp.push_str(&"]");
                 str.push_str(&bracket_string(tmp))
-            },
+            }
             Until(lhs, rhs, time) => {
                 let mut tmp = String::new();
                 tmp.push_str(&(*lhs).to_string());
@@ -83,55 +96,90 @@ impl fmt::Display for Formula {
                 tmp.push_str(&*time.end.to_string());
                 tmp.push_str(&"]");
                 str.push_str(&bracket_string(tmp))
-            },
+            }
             Equals(var, val) => {
-                str.push_str(&format!("{} == {}", var.to_string(),
-                                                  val.to_string()));
-            },
+                str.push_str(&format!("{} == {}", var.to_string(), val.to_string()));
+            }
             NotEquals(var, val) => {
-                str.push_str(&format!("{} != {}", var.to_string(),
-                                                  val.to_string()));
-            },
+                str.push_str(&format!("{} != {}", var.to_string(), val.to_string()));
+            }
             Conj(f1, f2) => {
                 let mut tmp = String::new();
                 tmp.push_str(&(*f1).to_string());
                 tmp.push_str(&"&&");
                 tmp.push_str(&(f2).to_string());
                 str.push_str(&bracket_string(tmp));
-            },
+            }
+            Disj(f1, f2) => {
+                let mut tmp = String::new();
+                tmp.push_str(&(*f1).to_string());
+                tmp.push_str(&"||");
+                tmp.push_str(&(f2).to_string());
+                str.push_str(&bracket_string(tmp));
+            }
             AntiConj(f1, f2) => {
                 str.push_str(&Conj(Box::new(*f1), Box::new(Not(Box::new(*f2)))).to_string());
-            },
+            }
             Exists(v, f) => {
                 str.push('E');
                 str.push_str(&v);
                 str.push('.');
                 str.push_str(&(*f).to_string());
-            },
+            }
             True => {
                 str.push_str("true");
-            },
+            }
             False => {
                 str.push_str("false");
-            },
+            }
             Eos => {
                 str.push_str("<eos>");
-            },
+            }
             FormulaError(message) => println!("{}", message),
         }
-        
+
         write!(f, "{}", str)
     }
 }
 
 fn bracket_string(s: String) -> String {
     let mut str = String::new();
-    
+
     str.push('(');
     str.push_str(&s);
     str.push(')');
-    
+
     str
+}
+
+pub fn free_variables(f: Formula) -> BTreeSet<Arg> {
+    match f.clone() {
+        Not(f) => free_variables(*f),
+        Fact(_name, args) => args.into_iter().filter(|x| is_var(x)).collect(),
+        Since(lhs, rhs, _time) | Until(lhs, rhs, _time) => {
+            let mut l = free_variables(*lhs);
+            let mut r = free_variables(*rhs);
+            l.append(&mut r);
+            return l;
+        }
+        Conj(lhs, rhs) | Disj(lhs, rhs) | AntiConj(lhs, rhs) => {
+            let mut l = free_variables(*lhs);
+            let mut r = free_variables(*rhs);
+            l.append(&mut r);
+            return l;
+        }
+        Equals(_var, val) | NotEquals(_var, val) => {
+            let mut l = BTreeSet::new();
+            l.insert(*val);
+            return l;
+        }
+        Exists(v, f) => {
+            let mut l = free_variables(*f);
+            l.remove(&Arg::Var(v));
+            return l;
+        }
+        _ => BTreeSet::new(),
+    }
 }
 
 // ====================== FORMULA BUILDERS ========================
@@ -156,13 +204,12 @@ pub fn build_fact(name: &str, vs: Vec<&str>) -> Formula {
     let mut vec = Vec::new();
     for v in vs {
         vec.push(if let Ok(i) = v.clone().parse::<i32>() {
-                Arg::Int(i)
-            } else if v.contains("'") {
-                Arg::Str(v[1..v.len()-1].to_string())
-            } else {
-                Arg::Var(v.to_string())
-            }
-        );
+            Arg::Int(i)
+        } else if v.contains("'") {
+            Arg::Str(v[1..v.len() - 1].to_string())
+        } else {
+            Arg::Var(v.to_string())
+        });
     }
     Fact(name.into(), vec)
 }
@@ -178,14 +225,16 @@ pub fn build_fact_int(name: &str, vs: Vec<i32>) -> Formula {
 pub fn build_not(f: Formula) -> Formula {
     if !cfg!(feature = "simplify_formulas") {
         match f.clone() {
-            Not(subf) => {return *subf;},
+            Not(subf) => {
+                return *subf;
+            }
             Equals(var, val) => {
                 return build_not_equals(&var, *val);
-            },
+            }
             NotEquals(var, val) => {
                 return build_equals(&var, *val);
-            },
-            _ => ()
+            }
+            _ => (),
         }
     }
 
@@ -202,19 +251,18 @@ pub fn build_not_equals(var: &str, val: Arg) -> Formula {
 
 pub fn build_conj(lhs: Formula, rhs: Formula) -> Formula {
     match (lhs.clone(), rhs.clone()) {
-        (Not(_), Not(_)) => FormulaError(
-            format!("{}: {}", CONJ_NEG_ERROR, lhs.to_string())),
-        (Not(lhs), rhs) | (rhs, Not(lhs))=> build_anticonj(rhs, *lhs),
-        _ => Conj(Box::new(lhs), Box::new(rhs))
+        (Not(_), Not(_)) => FormulaError(format!("{}: {}", CONJ_NEG_ERROR, lhs.to_string())),
+        (Not(lhs), rhs) | (rhs, Not(lhs)) => build_anticonj(rhs, *lhs),
+        _ => Conj(Box::new(lhs), Box::new(rhs)),
     }
 }
 
-pub fn build_anticonj(lhs:Formula, rhs: Formula) -> Formula {
+pub fn build_anticonj(lhs: Formula, rhs: Formula) -> Formula {
     AntiConj(Box::new(lhs), Box::new(rhs))
 }
 
 pub fn build_disj(lhs: Formula, rhs: Formula) -> Formula {
-    build_not(build_conj(build_not(lhs), build_not(rhs)))
+    Disj(Box::new(lhs), Box::new(rhs))
 }
 
 pub fn build_implication(lhs: Formula, rhs: Formula) -> Formula {
@@ -222,7 +270,10 @@ pub fn build_implication(lhs: Formula, rhs: Formula) -> Formula {
 }
 
 pub fn build_iff(lhs: Formula, rhs: Formula) -> Formula {
-    build_conj(build_implication(lhs.clone(), rhs.clone()), build_implication(rhs, lhs))
+    build_conj(
+        build_implication(lhs.clone(), rhs.clone()),
+        build_implication(rhs, lhs),
+    )
 }
 
 pub fn build_exists(var: &str, expr: Formula) -> Formula {
@@ -249,7 +300,6 @@ pub fn build_historically(rhs: Formula, interval: TimeInterval) -> Formula {
     build_not(build_once(build_not(rhs), interval))
 }
 
-
 pub fn build_eventually(rhs: Formula, interval: TimeInterval) -> Formula {
     Until(Box::new(True), Box::new(rhs), interval)
 }
@@ -257,4 +307,37 @@ pub fn build_eventually(rhs: Formula, interval: TimeInterval) -> Formula {
 pub fn build_always(rhs: Formula, interval: TimeInterval) -> Formula {
     //build_not(Until(Box::new(True), Box::new(build_not(rhs)), interval))
     build_not(build_eventually(build_not(rhs), interval))
+}
+
+// ====================== TESTS ========================
+
+#[test]
+fn free_variables_1() {
+    let f1 = build_fact("insert", vec!["user", "data"]);
+    let f2 = TEST_FORMULA!(x => 2);
+
+    let f = build_conj(f1.clone(), f2.clone());
+
+    println!("f: {}", f);
+
+    assert_eq!(
+        free_variables(f),
+        BTreeSet::from([
+            Arg::Var(String::from("user")),
+            Arg::Var(String::from("data"))
+        ])
+    );
+}
+
+#[test]
+fn free_variables_2() {
+    let f1 = build_fact("insert", vec!["x", "data"]);
+    let f = build_exists("x".into(), f1.clone());
+
+    println!("f: {}", f);
+
+    assert_eq!(
+        free_variables(f),
+        BTreeSet::from([Arg::Var(String::from("data"))])
+    );
 }

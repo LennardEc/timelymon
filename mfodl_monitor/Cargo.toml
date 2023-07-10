@@ -32,10 +32,6 @@ name = "fuzzer"
 path = "src/bin/fuzzer.rs"
 
 [[bin]]
-name = "csvadapter"
-path = "src/dataflow_constructor/csvadapter.rs"
-
-[[bin]]
 name = "verify"
 path = "src/bin/verify.rs"
 

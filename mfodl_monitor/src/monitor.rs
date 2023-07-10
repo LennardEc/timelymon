@@ -2,7 +2,6 @@ use std::fs::File;
 use std::io::BufRead;
 use std::io::BufReader;
 
-use constants::NUM_WORKERS;
 use dataflow_constructor::dataflow_constructor::{create_dataflow, Record};
 use dependency_graph_generator::dependency_graph_generator::build_dependency_graph;
 use parser::parser::parse_formula;
@@ -11,8 +10,6 @@ use timely;
 use timely::dataflow::operators::Input;
 use timely::dataflow::operators::Inspect;
 use timely::dataflow::operators::Probe;
-use timely::Configuration;
-use parser::formula_syntax_tree::Arg;
 
 pub fn monitor_start(policy: String, filepath: String) {
     let syntax_tree = parse_formula(&policy);
@@ -23,8 +20,7 @@ pub fn monitor_start(policy: String, filepath: String) {
         let (mut input, probe) = worker.dataflow::<usize, _, _>(|scope| {
             let (input, data_stream) = scope.new_input::<(usize, String)>();
 
-            let (_attrs, output) =
-                create_dataflow(dependency_graph.clone(), data_stream);
+            let (_attrs, output) = create_dataflow(dependency_graph.clone(), data_stream);
 
             let mut prev_tp = -1;
             output.inspect_time(move |time, tuple| {
@@ -72,10 +68,9 @@ fn print_result(input: Record, tp: usize, prev_tp: &mut i32) {
                 print!("  {}  ", t.to_string());
             }
             println!();
-        },
+        }
         _ => {}
     }
-    
 }
 
 fn extract_data(line: Result<String, ::std::io::Error>) -> (usize, usize, String) {

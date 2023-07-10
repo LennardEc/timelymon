@@ -7,37 +7,30 @@ use std::fs::File;
 use std::io::Write;
 use std::iter::{FromIterator, zip};
 use std::ops::Bound::{Excluded, Included};
-use std::ops::Range;
-use std::time::Instant;
+
 use std::{fmt, vec};
 use std::thread;
 //use rustyline::CompletionType::List;
 use timely::dataflow::channels::pact::Exchange;
-use timely::dataflow::channels::pact::ParallelizationContract;
-use timely::dataflow::channels::pact::Pipeline;
-use timely::dataflow::channels::pushers::Tee;
-use timely::dataflow::channels::Content;
-use timely::dataflow::operators::generic::builder_rc::OperatorBuilder;
+
 use timely::dataflow::operators::generic::FrontierNotificator;
-use timely::dataflow::operators::generic::FrontieredInputHandle;
-use timely::dataflow::operators::generic::Notificator;
-use timely::dataflow::operators::generic::OutputHandle;
+
 use timely::dataflow::operators::Capability;
-use timely::dataflow::operators::{CapabilityRef, Exchange as op, Operator};
+use timely::dataflow::operators::{Exchange as op, Operator};
 use timely::dataflow::operators::{Filter as timely, Map};
 use timely::dataflow::{Scope, Stream};
-use timely::progress::frontier::MutableAntichain;
+
 use timely::progress::nested::product::Product;
 use timely::progress::timestamp::RootTimestamp;
-use timely::PartialOrder;
 
 use constants::calculate_hash;
 use dataflow_constructor::dataflow_constructor::FlowValues::{Data, MetaData};
 use dataflow_constructor::dataflow_constructor::Record;
 use dataflow_constructor::satisfaction_ds::{Intervals, NaiveSatisfactionDs, SatisfactionDs};
-use parser::formula_syntax_tree::{build_false, Arg};
-use timeunits::{TimeInterval, TS};
-use TP;
+use parser::formula_syntax_tree::Arg;
+use timeunits::TimeInterval;
+
+use crate::parser::formula_syntax_tree::is_var;
 
 pub struct Profiling {
     pub(crate) op_name: String,
@@ -131,10 +124,18 @@ pub trait Operators<G: Scope<Timestamp = Product<RootTimestamp, usize>>> {
     ) -> (Vec<String>, Stream<G, (usize, Record)>);
 
     fn exhaust(&self, visitor: &mut usize) -> (Vec<String>, Stream<G, (usize, Record)>);
+
+    fn equality(
+        &self,
+        visitor: &mut usize,
+        attrs: &Vec<String>,
+        target: &String,
+        new_attr: &String,
+    ) -> (Vec<String>, Stream<G, (usize, Record)>);
 }
 
 impl<G: Scope<Timestamp = Product<RootTimestamp, usize>>> Operators<G>
-for Stream<G, (usize, Record)>
+    for Stream<G, (usize, Record)>
 {
     fn join(&self, visitor: &mut usize, rhs_stream: &Stream<G, (usize, Record)>, lhs_attrs: &Vec<String>, rhs_attrs: &Vec<String>, ) -> (Vec<String>, Stream<G, (usize, Record)>) {
         *visitor = visitor.clone() + 1;
@@ -297,8 +298,8 @@ for Stream<G, (usize, Record)>
                 while let Some(cap) = notificator.next() {
                     let timepoint = tp(*cap.0);
 
-                    let lhs = lhs_stash.remove(&timepoint).unwrap_or(HashSet::new());
-                    let rhs = rhs_stash.remove(&timepoint).unwrap_or(HashSet::new());
+                    let lhs = lhs_stash.remove(&timepoint).unwrap_or_default();
+                    let rhs = rhs_stash.remove(&timepoint).unwrap_or_default();
 
                     let ts = tp_to_ts.entry(timepoint).or_default();
 
@@ -358,7 +359,7 @@ for Stream<G, (usize, Record)>
             Pipeline,
             Pipeline,
             "Since",
-            move |cap, info| {
+            move |_cap, _info| {
                 let mut notificator = FrontierNotificator::new();
 
                 move |lhs_input, rhs_input, output| {
@@ -488,7 +489,6 @@ for Stream<G, (usize, Record)>
         let mut end_of_stream_tp_lhs = 0;
         let mut end_of_stream_rhs = false;
         let mut end_of_stream_tp_rhs = 0;
-
 
         let output_stream = self.binary_frontier(
             &rhs_stream,
@@ -653,10 +653,21 @@ for Stream<G, (usize, Record)>
     fn neg_filter(&self, visitor: &mut usize, attrs: Vec<String>, var: String, val: Arg, ) -> (Vec<String>, Stream<G, (usize, Record)>) {
         *visitor = visitor.clone() + 1;
 
-        let indices = get_var_indices(&attrs, var);
+        let indices = match val.clone() {
+            Arg::Var(var2) => {
+                let mut indices1 = get_var_indices(&attrs, var);
+                let mut indices2 = get_var_indices(&attrs, var2);
+                indices1.append(&mut indices2);
+                indices1
+            }
+            _ => get_var_indices(&attrs, var),
+        };
 
-        let output = timely::filter(self, move |(ts, rec)| match rec {
-            Data(_, tuple) => !var_equals_val(tuple, &val, &indices),
+        let output = timely::filter(self, move |(_ts, rec)| match rec {
+            Data(_, tuple) => match val.clone() {
+                Arg::Var(_) => !var_equals_var(tuple, &indices),
+                _ => !var_equals_val(tuple, &val, &indices),
+            },
             _ => true,
         });
 
@@ -691,9 +702,9 @@ for Stream<G, (usize, Record)>
                     Data(_, rec) => {
                         let k1 = split_keys_ref(rec, &key_indices);
                         let hash = calculate_hash(&k1);
-                        (hash.. (hash+1))
+                        hash..hash + 1
                     }
-                    _ => (0..peers),
+                    _ => 0..peers,
                 };
                 range.map(move |i| (i, (ts, data.clone())))
             })
@@ -714,6 +725,43 @@ for Stream<G, (usize, Record)>
                 _ => false,
             }),
         )
+    }
+
+    fn equality(
+        &self,
+        visitor: &mut usize,
+        attrs: &Vec<String>,
+        target: &String,
+        new_attr: &String,
+    ) -> (Vec<String>, Stream<G, (usize, Record)>) {
+        *visitor = visitor.clone() + 1;
+
+        let mut target_index = 0;
+        for (ind, fv) in attrs.into_iter().enumerate() {
+            if fv == target {
+                target_index = ind;
+            }
+        }
+        // add the new index at the end and find the index from where to copy
+        //let (indices, eq_attrs) = get_wanted_indices(&attrs, unwanted_vars);
+
+        //attrs.push(new_attr);
+        let mut new_attrs = attrs.clone();
+        new_attrs.push(new_attr.clone());
+
+        let stream = self.map(move |(ts, rec)| {
+            match rec {
+                Data(t, mut tuple) => {
+                    //let mut tup = tuple.clone();
+                    tuple.push(tuple[target_index].clone());
+                    (ts, Data(t, tuple))
+                }
+                // forward metadata unchanged
+                _ => (ts, rec),
+            }
+        });
+
+        (new_attrs, stream)
     }
 }
 
@@ -750,7 +798,7 @@ fn anti_join_difference(
     time_interval: TimeInterval, current_tp: usize) -> Vec<(usize, usize, Vec<Arg>)> {
     let start_is_zero = match time_interval.get_start() {
         None => false,
-        Some(x) => (x == 0),
+        Some(x) => x == 0,
     };
     return if start_is_zero {
         let ts = *time_table.get(&current_tp).unwrap_or(&0);
@@ -960,11 +1008,12 @@ pub(crate) fn process_alpha(
 }
 
 fn is_relevant(current_tp: usize, bound: usize, mode: bool) -> bool {
-    return if mode { // since case
+    return if mode {
+        // since case
         current_tp >= bound
     } else {
         current_tp <= bound
-    }
+    };
 }
 
 pub(crate) fn get_wanted_indices(
@@ -1023,7 +1072,7 @@ pub fn get_common_variables(lhs: Vec<String>, rhs: Vec<String>) -> (Vec<String>,
     lhs.clone()
         .into_iter()
         .enumerate()
-        .for_each(|(i, var_name)| {
+        .for_each(|(_i, var_name)| {
             rhs.clone()
                 .into_iter()
                 .enumerate()
@@ -1284,6 +1333,16 @@ pub(crate) fn get_var_indices(attrs: &Vec<String>, var: String) -> Vec<usize> {
     indices
 }
 
+pub(crate) fn var_equals_var(tuple: &Vec<Arg>, indices: &Vec<usize>) -> bool {
+    let mut vars = BTreeSet::new();
+    indices.iter().for_each(|i| {
+        if let Some(value) = tuple.get(*i) {
+            vars.insert(value);
+        }
+    });
+    vars.len() <= 1
+}
+
 pub(crate) fn var_equals_val(tuple: &Vec<Arg>, val: &Arg, indices: &Vec<usize>) -> bool {
     let mut all_equal = true;
     indices.iter().for_each(|i| {
@@ -1311,4 +1370,3 @@ pub(crate) fn print_rec(rec: Vec<Arg>) {
     }
     println!("]");
 }
-
