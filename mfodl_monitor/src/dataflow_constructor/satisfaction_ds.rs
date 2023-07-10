@@ -6,7 +6,7 @@
 //   2.1 test new performance
 // 3. use new data structure
 //   3.1 compare performance
-
+#![allow(dead_code)]
 
 use std::borrow::BorrowMut;
 use std::collections::HashMap;
