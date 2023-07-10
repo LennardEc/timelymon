@@ -1,4 +1,4 @@
-#[allow(dead_code)]
+#![allow(dead_code)]
 #[cfg(test)]
 mod test {
     use rand::{Rng, StdRng};
