@@ -3,7 +3,7 @@
 use abomonation::Abomonation;
 use nom::print;
 use std::cmp::{max, min};
-use std::collections::{BTreeMap, HashMap, HashSet};
+use std::collections::{BTreeMap, BTreeSet, HashMap, HashSet};
 use std::fmt::{Debug, Formatter};
 use std::fs::File;
 use std::io::Write;
@@ -13,7 +13,7 @@ use std::ops::Bound::{Excluded, Included};
 use std::{fmt, vec};
 use std::thread;
 //use rustyline::CompletionType::List;
-use timely::dataflow::channels::pact::Exchange;
+use timely::dataflow::channels::pact::{Exchange, Pipeline};
 
 use timely::dataflow::operators::generic::FrontierNotificator;
 

@@ -11,7 +11,6 @@ mod test {
     use dataflow_constructor::operators::{find_common_bound_variables1, restore_original_order, find_common_bound_variables, get_common_variables, Operators, split_keys, split_keys_values, process_alpha, process_beta, compute_alpha_satisfactions, mem_since, mem_until, get_wanted_indices};
     use dataflow_constructor::satisfaction_ds::{Intervals, NaiveSatisfactionDs, SatisfactionDs};
     use dataflow_constructor::satisfaction_ds::Intervals::{Interval, Literal};
-    use dataflow_constructor::satisfaction_ds::{Intervals, NaiveSatisfactionDs, SatisfactionDs};
     use parser::formula_syntax_tree::Arg;
     use timely;
     use timely::dataflow::operators::capture::extract::Extract;
