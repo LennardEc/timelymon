@@ -6,8 +6,11 @@ extern crate structopt;
 extern crate timely;
 
 use std::collections::BTreeMap;
-use std::println;
+use std::fs::File;
+use std::io::Write;
+use std::{println, result, writeln};
 
+use mfodl_monitor::dataflow_constructor::dataflow_constructor::FlowValues::{Data, MetaData};
 use mfodl_monitor::parser::formula_syntax_tree::Arg;
 use mfodl_monitor::{build_dependency_graph, create_dataflow, parse_formula};
 use std::path::PathBuf;
@@ -49,10 +52,35 @@ fn main() {
     let policy = args.policy;
     let path_data = args.file;
     let num_workers = args.workers;
+    let output_file = args.output_file;
 
     println!("{} {:?}", policy.clone(), path_data.clone());
 
-    execute(policy.clone(), path_data.clone(), num_workers);
+    let res = execute(policy.clone(), path_data.clone(), num_workers);
+
+    if let Some(file_name) = output_file {
+        match File::create(file_name) {
+            Ok(mut file) => {
+                res.iter().for_each(|(tp, flow)| {
+                    writeln!(file, "{}: ", tp);
+                    flow.iter().for_each(|d| {
+                        let ver = d.1.clone();
+                        match ver {
+                            Data(_, vals) => {
+                                vals.iter().for_each(|val| {
+                                    write!(file, "{} ", val);
+                                });
+                                writeln!(file, "");
+                            }
+                            MetaData(_, _) => (),
+                        }
+                    });
+                    writeln!(file, "");
+                });
+            }
+            Err(e) => println!("Error {:?}", e),
+        }
+    }
 }
 
 fn execute(
