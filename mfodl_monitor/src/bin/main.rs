@@ -1,0 +1,219 @@
+#![allow(dead_code)]
+
+extern crate mfodl_monitor;
+extern crate rand;
+extern crate structopt;
+extern crate timely;
+
+use std::collections::BTreeMap;
+use std::println;
+
+use mfodl_monitor::parser::formula_syntax_tree::Arg;
+use mfodl_monitor::{build_dependency_graph, create_dataflow, parse_formula};
+use std::path::PathBuf;
+use std::time::Instant;
+use structopt::StructOpt;
+use timely::dataflow::operators::capture::Extract;
+use timely::dataflow::operators::capture::{Capture, EventWriter};
+use timely::dataflow::operators::{Probe, UnorderedInput};
+use timely::progress::nested::product::Product;
+
+use mfodl_monitor::parser::csv_parser::parse_csv_file_to_vec;
+
+// const MODE_VALS: &[&str] = &["order", "out_of_order"];
+
+#[derive(Debug, StructOpt)]
+#[structopt(
+    name = "Timelymon",
+    about = "Timelymon is a First-Order Monitoring tool which transparently supports parallel workers."
+)]
+pub struct ProgArgs {
+    /// Policy string. Example: "((Once [0, 7] A(x,y)) && B(y,z)) && (~Eventually [0, 7] C(z, x))"
+    policy: String,
+
+    /// Data set file. Example: data/100K5md25sd_out_of_order.csv
+    file: PathBuf,
+
+    //Number of workers
+    #[structopt(short, long, default_value = "1")]
+    workers: usize,
+
+    /// Save output to file
+    #[structopt(short, long)]
+    output_file: Option<String>,
+}
+
+fn main() {
+    let args = ProgArgs::from_args();
+
+    let policy = args.policy;
+    let path_data = args.file;
+    let num_workers = args.workers;
+
+    println!("{} {:?}", policy.clone(), path_data.clone());
+
+    execute(policy.clone(), path_data.clone(), num_workers);
+}
+
+fn execute(
+    policy: String,
+    path_data: PathBuf,
+    workers: usize,
+) -> Vec<(
+    usize,
+    Vec<(
+        usize,
+        mfodl_monitor::dataflow_constructor::dataflow_constructor::FlowValues,
+    )>,
+)> {
+    let start = Instant::now();
+
+    let result = parse_csv_file_to_vec(path_data.clone());
+
+    let mut times = Vec::new();
+    let mut datas = Vec::new();
+
+    result.iter().for_each(|((tp, ts), tuples)| {
+        times.push((*tp, *ts));
+        datas.push(tuples.clone());
+    });
+
+    //let mut expected = parse_verimon_results(path_result);
+    println!("Time elapsed preparation is: {:?}", start.elapsed());
+
+    let _start_overhead = Instant::now();
+    let (send, recv) = ::std::sync::mpsc::channel();
+    let send = ::std::sync::Arc::new(::std::sync::Mutex::new(send));
+
+    let input_data: Vec<Vec<String>> = datas
+        .into_iter()
+        .map(|data| data.into_iter().collect())
+        .collect();
+
+    let graph = build_dependency_graph(&parse_formula(&policy));
+    let time_execute = Instant::now();
+    timely::execute(timely::Configuration::Process(workers), move |worker| {
+        let send = send.lock().unwrap().clone();
+        let (mut input, cap, _probe) = worker.dataflow::<usize, _, _>(|scope| {
+            let ((input, input_cap), stream) = scope.new_unordered_input::<(usize, String)>();
+
+            let (_attrs, output) = create_dataflow(graph.clone(), stream);
+
+            let probe = output.probe();
+            output.capture_into(send);
+
+            (input, input_cap, probe)
+        });
+
+        // eprintln!("Time elapsed for overhead: {:?}", start_overhead.elapsed());
+        let _start_computation = Instant::now();
+
+        // Send data and step the workers
+        if worker.index() == 0 {
+            for round in 0usize..times.len() {
+                let next_epoch = times[round].0;
+                let new_prod = Product::new(cap.outer, next_epoch);
+
+                let data = input_data.get(round).unwrap_or(&Vec::new()).clone();
+
+                let mut send_data = Vec::new();
+                for d in data {
+                    send_data.push((times[round].1, d));
+                }
+
+                input
+                    .session(cap.delayed(&new_prod))
+                    .give_iterator(send_data.into_iter());
+                worker.step();
+            }
+            let new_prod = Product::new(cap.outer, times.len());
+            input
+                .session(cap.delayed(&new_prod))
+                .give((10000000, "<eos>".parse().unwrap()));
+            worker.step();
+        }
+
+        // eprintln!(
+        //     "Time elapsed for computation: {:?}",
+        //     start_computation.elapsed()
+        // );
+    })
+    .unwrap();
+    println!("Time execute block: {:?}", time_execute.elapsed());
+
+    // Vector holding a tuple (timepoint, vector with data for each timestamp)
+    let res: Vec<_> = recv
+        .extract()
+        .iter()
+        .cloned()
+        .map(|(time, tuples)| (time.inner, tuples))
+        .collect();
+
+    return res;
+}
+
+fn verify_results(
+    actual: BTreeMap<(usize, usize), Vec<Vec<Arg>>>,
+    expected: BTreeMap<(usize, usize), Vec<Vec<Arg>>>,
+) -> bool {
+    if actual.len() != expected.len() {
+        println!(
+            "Unequal length actual {} != expected {}",
+            actual.len(),
+            expected.len()
+        );
+        return false;
+    }
+
+    for (key, values) in actual {
+        if let Some(exp_values) = expected.get(&key) {
+            if values.len() != exp_values.len() {
+                println!(
+                    "Unequal number of records at Keys: ({}, {})   actual {} != expected {}",
+                    key.0.clone(),
+                    key.1.clone(),
+                    values.len(),
+                    exp_values.len()
+                );
+                return false;
+            }
+
+            //values.sort();
+            //exp_values.sort();
+
+            for i in 0..values.len() {
+                let act_val = values[i].clone();
+                let exp_val = exp_values[i].clone();
+
+                if act_val != exp_val {
+                    println!(
+                        "Value miss match at Keys: ({}, {}) and index {}",
+                        key.0.clone(),
+                        key.1.clone(),
+                        i
+                    );
+                    return false;
+                }
+            }
+        } else {
+            println!("Miss matching Keys: ({}, {})", key.0.clone(), key.1.clone());
+            return false;
+        }
+    }
+    println!("Results Verified succesfully");
+    true
+}
+
+fn print_operator_result(res: BTreeMap<(usize, usize), Vec<Vec<Arg>>>) {
+    res.iter().for_each(|((time, ts), tuples)| {
+        println!("Tp {}: ", time);
+        for tuple in tuples {
+            print!("    ");
+            print!("TS {}:", ts);
+            for v_ in tuple {
+                print!(" {}  ", v_)
+            }
+            println!();
+        }
+    });
+}

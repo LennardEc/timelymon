@@ -8,6 +8,7 @@ use std::collections::{BTreeMap, HashMap};
 
 use mfodl_monitor::{build_dependency_graph, create_dataflow, parse_formula};
 use rand::{Rng, StdRng};
+use std::path::PathBuf;
 use std::time::Instant;
 use timely::dataflow::operators::capture::Extract;
 use timely::dataflow::operators::{Capture, Probe, UnorderedInput};
@@ -86,28 +87,41 @@ fn main() {
     println!("Benchmark:");
     let policy = "((Once [0, 7] A(x,y)) && B(y,z)) && (~Eventually [0, 7] C(z, x))".to_string();
 
-    let functions = vec![("in_order".to_string(), in_order_input as fn(String, String, String, usize))]; /*,
-                         ("reverse".to_string(), reverse_order_input as fn(String, String, String, usize)),
-                         ("out_order".to_string(), out_order_input as fn(String, String, String, usize)),
-                         ("out_order_tuple".to_string(), out_order_tuple_input as fn(String, String, String, usize))];*/
+    let functions = vec![(
+        "in_order".to_string(),
+        in_order_input as fn(String, String, String, usize),
+    )]; /*,
+        ("reverse".to_string(), reverse_order_input as fn(String, String, String, usize)),
+        ("out_order".to_string(), out_order_input as fn(String, String, String, usize)),
+        ("out_order_tuple".to_string(), out_order_tuple_input as fn(String, String, String, usize))];*/
 
-    let data_specs = vec!["250K250TS".to_string()];//, "20K".to_string(), "100K".to_string()];
+    let data_specs = vec!["250K250TS".to_string()]; //, "20K".to_string(), "100K".to_string()];
     let num_workers = vec![8];
     let num_runs = 1;
 
-    let mut res_fun : HashMap<String, Vec<String>> = HashMap::new();
-    let mut res_hash : HashMap<String, Vec<String>> = HashMap::new();
+    let mut res_fun: HashMap<String, Vec<String>> = HashMap::new();
+    let mut res_hash: HashMap<String, Vec<String>> = HashMap::new();
     for (name, func) in functions {
         for path in data_specs.clone() {
-            let path_data =  format!("./data/{}.csv", path);
+            let path_data = format!("./data/{}.csv", path);
             let path_result = format!("./data/triangle_result_{}", path);
 
             for nm_workers in num_workers.clone() {
-                println!("Dataset {} with {} workers and {} runs", path.clone(), nm_workers.clone(), num_runs.clone());
+                println!(
+                    "Dataset {} with {} workers and {} runs",
+                    path.clone(),
+                    nm_workers.clone(),
+                    num_runs.clone()
+                );
                 let mut time_per_run = Vec::new();
                 for _ in 0..num_runs {
                     let full_time = Instant::now();
-                    func(policy.clone(), path_data.clone(), path_result.clone(), nm_workers.clone());
+                    func(
+                        policy.clone(),
+                        path_data.clone(),
+                        path_result.clone(),
+                        nm_workers.clone(),
+                    );
                     time_per_run.push(full_time.elapsed().as_micros());
                 }
                 let mut tmp_time = 0;
@@ -116,11 +130,25 @@ fn main() {
                 }
                 tmp_time /= num_runs;
 
-                let key = format!("Dataset {} with {} workers and {} runs", path.clone(), nm_workers.clone(), num_runs.clone());
-                let value = format!("    Avg. Time in micros: {}   Function [{}]  ", tmp_time.clone(), name.clone());
+                let key = format!(
+                    "Dataset {} with {} workers and {} runs",
+                    path.clone(),
+                    nm_workers.clone(),
+                    num_runs.clone()
+                );
+                let value = format!(
+                    "    Avg. Time in micros: {}   Function [{}]  ",
+                    tmp_time.clone(),
+                    name.clone()
+                );
                 res_hash.entry(key.clone()).or_default().push(value);
 
-                let key = format!("Dataset {}, Function {}, Runs {}", path.clone(), name.clone(), num_runs.clone());
+                let key = format!(
+                    "Dataset {}, Function {}, Runs {}",
+                    path.clone(),
+                    name.clone(),
+                    num_runs.clone()
+                );
                 //let value = format!("    micros: {}   worker {}", tmp_time.clone(), nm_workers.clone());
                 let value = format!("{}", tmp_time.clone());
                 res_fun.entry(key.clone()).or_default().push(value);
@@ -144,9 +172,6 @@ fn main() {
         }
         println!("]");
     }
-
-
-
 
     /*println!("Case Study:");
     let policy = "Eventually [0,10] insert(user1, db2, p, data)".to_string();
@@ -336,8 +361,7 @@ fn main() {
     }*/
 }
 
-
-fn delay_input(policy: String, path_data: String, path_result : String, workers: usize) {
+fn delay_input(policy: String, path_data: String, path_result: String, workers: usize) {
     let start = Instant::now();
     let (tps, result) = parse_delay_csv_file_to_vec(path_data);
     println!("Size res: {}", result.len());
@@ -415,13 +439,9 @@ fn delay_input(policy: String, path_data: String, path_result : String, workers:
     actual_res.iter().for_each(|(tp, data)| {
         let mut tmp_vec = Vec::new();
         let mut ts = data[0].0;
-        data.iter().for_each(|(_, rec)| {
-            match rec {
-                Data(_, rec) => {
-                    tmp_vec.push(rec.clone())
-                }
-                MetaData(_, _) => {}
-            }
+        data.iter().for_each(|(_, rec)| match rec {
+            Data(_, rec) => tmp_vec.push(rec.clone()),
+            MetaData(_, _) => {}
         });
 
         btree_res.insert((tp.clone(), ts), tmp_vec);
@@ -439,7 +459,7 @@ fn delay_input(policy: String, path_data: String, path_result : String, workers:
 
 fn out_order_tuple_input(policy: String, path_data: String, path_result: String, workers: usize) {
     let start = Instant::now();
-    let result = parse_csv_file_to_vec(path_data.clone(), path_data);
+    let result = parse_csv_file_to_vec(PathBuf::from(path_data));
 
     let mut res_hash = HashMap::new();
     result.iter().for_each(|((tp, ts), tuples)| {
@@ -548,7 +568,7 @@ fn out_order_tuple_input(policy: String, path_data: String, path_result: String,
 
 fn out_order_input(policy: String, path_data: String, path_result: String, workers: usize) {
     let start = Instant::now();
-    let result = parse_csv_file_to_vec(path_data.clone(), path_data);
+    let result = parse_csv_file_to_vec(PathBuf::from(path_data));
 
     let mut res_hash = HashMap::new();
     result.iter().for_each(|((tp, ts), tuples)| {
@@ -658,7 +678,7 @@ fn out_order_input(policy: String, path_data: String, path_result: String, worke
 
 fn reverse_order_input(policy: String, path_data: String, path_result: String, workers: usize) {
     let start = Instant::now();
-    let result = parse_csv_file_to_vec(path_data.clone(), path_data);
+    let result = parse_csv_file_to_vec(PathBuf::from(path_data));
 
     let mut times = Vec::new();
     let mut datas = Vec::new();
@@ -767,7 +787,7 @@ fn reverse_order_input(policy: String, path_data: String, path_result: String, w
 
 fn in_order_input(policy: String, path_data: String, path_result: String, workers: usize) {
     let start = Instant::now();
-    let mut result = parse_csv_file_to_vec(path_data.clone(), path_data);
+    let result = parse_csv_file_to_vec(PathBuf::from(path_data));
 
     println!("Length result: {}", result.len());
 
@@ -854,20 +874,16 @@ fn in_order_input(policy: String, path_data: String, path_result: String, worker
     actual_res.iter().for_each(|(tp, data)| {
         let mut tmp_vec = Vec::new();
         let mut ts = data[0].0;
-        data.iter().for_each(|(_, rec)| {
-            match rec {
-                Data(_, rec) => {
-                    tmp_vec.push(rec.clone())
-                }
-                MetaData(_, _) => {}
-            }
+        data.iter().for_each(|(_, rec)| match rec {
+            Data(_, rec) => tmp_vec.push(rec.clone()),
+            MetaData(_, _) => {}
         });
 
         btree_res.insert((tp.clone(), ts), tmp_vec);
     });
 
     //print_operator_result(btree_res.clone());
-   // println!("Result set size {}", btree_res.len());
+    // println!("Result set size {}", btree_res.len());
     let verdict = verify_results(btree_res, expected.clone());
     assert!(verdict);
     println!("-------------------- finsihed -------------------");
