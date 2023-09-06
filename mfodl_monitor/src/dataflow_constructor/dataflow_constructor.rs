@@ -517,6 +517,7 @@ fn split_vars_from_vals(
 mod tests {
     use super::*;
     use std::collections::BTreeMap;
+    use std::path::PathBuf;
     use std::time::Instant;
     use timely;
     use timely::dataflow::operators::capture::extract::Extract;
@@ -1251,8 +1252,7 @@ mod tests {
         let start = Instant::now();
         let policy = "((Once [0, 7] A(x,y)) && B(y,z)) && (~Eventually [0, 7] C(z, x))".to_string();
         let result = parse_csv_file_to_vec(
-            "./data/Benchmark_10K".to_string(),
-            "Benchmark_10K".to_string(),
+            PathBuf::from("./data/Benchmark_10K".to_string())
         );
 
         let mut times = Vec::new();
