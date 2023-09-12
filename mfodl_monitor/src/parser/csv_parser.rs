@@ -7,6 +7,14 @@ use std::path::PathBuf;
 use parser::formula_syntax_tree::{build_fact_args, Arg, Formula};
 use std::fs::File;
 
+pub fn parse_line_to_triple(line: String) -> Option<(Formula, usize, usize)> {
+    let result = parse_command(&line);
+    match result {
+        Done(_a, tri) => Some(tri),
+        _ => None,
+    }
+}
+
 pub fn parse_csv_file_to_vec(path: PathBuf) -> BTreeMap<(usize, usize), Vec<String>> {
     let mut result: BTreeMap<(usize, usize), Vec<String>> = BTreeMap::new();
     if let Ok(f) = File::open(path.clone()) {
@@ -24,22 +32,6 @@ pub fn parse_csv_file_to_vec(path: PathBuf) -> BTreeMap<(usize, usize), Vec<Stri
             }
         }
     }
-    /*let string = format!("C:/Users/Admin/CLionProjects/MasterThesisGitLab/mfodl_monitor/data/verimon_data_{}", name.to_string());
-    let write_f = File::create(string);
-    if let Ok(mut w_f) = write_f {
-        result.iter().for_each(|((_tp, ts), tuples)| {
-            let new_line = format!("@{}\n", ts.clone());
-            if let Ok(_b) = w_f.write(new_line.as_bytes()) {
-                for tup in tuples.clone() {
-                    let x = format!("{}\n", tup.clone());
-                    w_f.write(x.as_bytes()).unwrap();
-                }
-            } else {
-                println!("Could not write line: ");
-            }
-        });
-    }
-    */
     result
 }
 

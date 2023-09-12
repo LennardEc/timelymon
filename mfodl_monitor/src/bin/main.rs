@@ -5,8 +5,11 @@ extern crate rand;
 extern crate structopt;
 extern crate timely;
 
+// use nom::IResult::*;
+// use nom::{alphanumeric, digit, IResult};
 use std::collections::BTreeMap;
 use std::fs::File;
+use std::io;
 use std::io::Write;
 use std::{println, result, writeln};
 
@@ -21,7 +24,7 @@ use timely::dataflow::operators::capture::{Capture, EventWriter};
 use timely::dataflow::operators::{Probe, UnorderedInput};
 use timely::progress::nested::product::Product;
 
-use mfodl_monitor::parser::csv_parser::parse_csv_file_to_vec;
+use mfodl_monitor::parser::csv_parser::{parse_csv_file_to_vec, parse_line_to_triple};
 
 // const MODE_VALS: &[&str] = &["order", "out_of_order"];
 
@@ -34,8 +37,8 @@ pub struct ProgArgs {
     /// Policy string. Example: "((Once [0, 7] A(x,y)) && B(y,z)) && (~Eventually [0, 7] C(z, x))"
     policy: String,
 
-    /// Data set file. Example: data/100K5md25sd_out_of_order.csv
-    file: PathBuf,
+    /// Data set file. Example: data/50K50TS.csv. If not set Timelymon will expect a data stream from stdin
+    file: Option<PathBuf>,
 
     //Number of workers
     #[structopt(short, long, default_value = "1")]
@@ -50,13 +53,16 @@ fn main() {
     let args = ProgArgs::from_args();
 
     let policy = args.policy;
-    let path_data = args.file;
+    let some_path_data = args.file;
     let num_workers = args.workers;
     let output_file = args.output_file;
 
-    println!("{} {:?}", policy.clone(), path_data.clone());
-
-    let res = execute(policy.clone(), path_data.clone(), num_workers);
+    // println!("{} {:?}", policy.clone(), path_data.clone());
+    let res = if let Some(path_data) = some_path_data {
+        execute_from_file(policy.clone(), path_data.clone(), num_workers)
+    } else {
+        execute_from_stdin(policy.clone(), num_workers)
+    };
 
     if let Some(file_name) = output_file {
         match File::create(file_name) {
@@ -66,13 +72,13 @@ fn main() {
                     flow.iter().for_each(|d| {
                         let ver = d.1.clone();
                         match ver {
-                            Data(_, vals) => {
+                            Data(true, vals) => {
                                 vals.iter().for_each(|val| {
                                     write!(file, "{} ", val);
                                 });
                                 writeln!(file, "");
                             }
-                            MetaData(_, _) => (),
+                            _ => (),
                         }
                     });
                     writeln!(file, "");
@@ -82,8 +88,84 @@ fn main() {
         }
     }
 }
+fn execute_from_stdin(
+    policy: String,
+    workers: usize,
+) -> Vec<(
+    usize,
+    Vec<(
+        usize,
+        mfodl_monitor::dataflow_constructor::dataflow_constructor::FlowValues,
+    )>,
+)> {
+    let (send, recv) = ::std::sync::mpsc::channel();
+    let send = ::std::sync::Arc::new(::std::sync::Mutex::new(send));
 
-fn execute(
+    let graph = build_dependency_graph(&parse_formula(&policy));
+    timely::execute(timely::Configuration::Process(workers), move |worker| {
+        let mut threshold = 0;
+        let send = send.lock().unwrap().clone();
+        let (mut input, cap, _probe) = worker.dataflow::<usize, _, _>(|scope| {
+            let ((input, input_cap), stream) = scope.new_unordered_input::<(usize, String)>();
+
+            let (_attrs, output) = create_dataflow(graph.clone(), stream);
+
+            let probe = output.probe();
+            output.capture_into(send);
+
+            (input, input_cap, probe)
+        });
+
+        if worker.index() == 0 {
+            let lines = io::stdin().lines();
+
+            for line in lines {
+                let l = line.unwrap();
+                // println!("Line: {}", l);
+                let result = parse_line_to_triple(l);
+                match result {
+                    Some((valuation, tp, ts)) => {
+                        threshold = threshold + 1;
+                        let new_prod = Product::new(cap.outer, tp);
+                        input
+                            .session(cap.delayed(&new_prod))
+                            .give((ts, valuation.to_string()));
+                    }
+                    None => {}
+                }
+
+                if threshold == 1000 {
+                    // worker.step();
+                }
+            }
+
+            let new_prod = Product::new(cap.outer, 1000);
+            input
+                .session(cap.delayed(&new_prod))
+                .give((10000000, "<eos>".parse().unwrap()));
+
+            // worker.step();
+        }
+
+        // eprintln!(
+        //     "Time elapsed for computation: {:?}",
+        //     start_computation.elapsed()
+        // );
+    })
+    .unwrap();
+
+    // Vector holding a tuple (timepoint, vector with data for each timestamp)
+    let res: Vec<_> = recv
+        .extract()
+        .iter()
+        .cloned()
+        .map(|(time, tuples)| (time.inner, tuples))
+        .collect();
+
+    return res;
+}
+
+fn execute_from_file(
     policy: String,
     path_data: PathBuf,
     workers: usize,
