@@ -136,9 +136,7 @@ fn execute_from_stdin(
                     ParserReturn::Watermark(wm) => {
                         let t = if wm < 0 { 0 } else { wm as usize };
                         cap = cap.delayed(&RootTimestamp::new(t));
-                        while probe.less_than(&RootTimestamp::new(t)) {
-                            worker.step();
-                        }
+                        worker.step();
                     }
                     ParserReturn::Error(_) => {}
                 }
