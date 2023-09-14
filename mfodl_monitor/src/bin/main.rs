@@ -23,8 +23,11 @@ use timely::dataflow::operators::capture::Extract;
 use timely::dataflow::operators::capture::{Capture, EventWriter};
 use timely::dataflow::operators::{Probe, UnorderedInput};
 use timely::progress::nested::product::Product;
+use timely::progress::timestamp::RootTimestamp;
 
-use mfodl_monitor::parser::csv_parser::{parse_csv_file_to_vec, parse_line_to_triple};
+use mfodl_monitor::parser::csv_parser::{
+    parse_csv_file_to_vec, parse_line_to_triple, parser_extended_wrapper, ParserReturn,
+};
 
 // const MODE_VALS: &[&str] = &["order", "out_of_order"];
 
@@ -105,7 +108,7 @@ fn execute_from_stdin(
     timely::execute(timely::Configuration::Process(workers), move |worker| {
         let mut threshold = 0;
         let send = send.lock().unwrap().clone();
-        let (mut input, cap, _probe) = worker.dataflow::<usize, _, _>(|scope| {
+        let (mut input, mut cap, probe) = worker.dataflow::<usize, _, _>(|scope| {
             let ((input, input_cap), stream) = scope.new_unordered_input::<(usize, String)>();
 
             let (_attrs, output) = create_dataflow(graph.clone(), stream);
@@ -121,21 +124,27 @@ fn execute_from_stdin(
 
             for line in lines {
                 let l = line.unwrap();
-                // println!("Line: {}", l);
-                let result = parse_line_to_triple(l);
+                let result = parser_extended_wrapper(l);
                 match result {
-                    Some((valuation, tp, ts)) => {
+                    ParserReturn::Data(tp, ts, valuation) => {
                         threshold = threshold + 1;
-                        let new_prod = Product::new(cap.outer, tp);
+
                         input
-                            .session(cap.delayed(&new_prod))
+                            .session(cap.delayed(&RootTimestamp::new(tp)))
                             .give((ts, valuation.to_string()));
                     }
-                    None => {}
+                    ParserReturn::Watermark(wm) => {
+                        let t = if wm < 0 { 0 } else { wm as usize };
+                        cap = cap.delayed(&RootTimestamp::new(t));
+                        while probe.less_than(&RootTimestamp::new(t)) {
+                            worker.step();
+                        }
+                    }
+                    ParserReturn::Error(_) => {}
                 }
 
                 if threshold == 1000 {
-                    // worker.step();
+                    worker.step();
                 }
             }
 
@@ -188,7 +197,6 @@ fn execute_from_file(
         datas.push(tuples.clone());
     });
 
-    //let mut expected = parse_verimon_results(path_result);
     println!("Time elapsed preparation is: {:?}", start.elapsed());
 
     let _start_overhead = Instant::now();
@@ -204,7 +212,7 @@ fn execute_from_file(
     let time_execute = Instant::now();
     timely::execute(timely::Configuration::Process(workers), move |worker| {
         let send = send.lock().unwrap().clone();
-        let (mut input, cap, _probe) = worker.dataflow::<usize, _, _>(|scope| {
+        let (mut input, cap, probe) = worker.dataflow::<usize, _, _>(|scope| {
             let ((input, input_cap), stream) = scope.new_unordered_input::<(usize, String)>();
 
             let (_attrs, output) = create_dataflow(graph.clone(), stream);
