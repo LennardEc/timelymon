@@ -6,7 +6,6 @@ use std::path::PathBuf;
 
 use parser::formula_syntax_tree::{build_fact_args, Arg, Formula};
 use std::fs::File;
-use clap::Parser;
 use parser::csv_parser::ParserReturn::Watermark;
 
 pub fn parse_line_to_triple(line: String) -> Option<(Formula, usize, usize)> {
