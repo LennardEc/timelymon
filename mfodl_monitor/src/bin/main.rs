@@ -26,7 +26,7 @@ use timely::progress::nested::product::Product;
 use timely::progress::timestamp::RootTimestamp;
 
 use mfodl_monitor::parser::csv_parser::{
-    parse_csv_file_to_vec, parse_line_to_triple, parser_extended_wrapper, ParserReturn,
+    parse_csv_file_to_vec, parse_line_to_triple, parser_extended_wrapper, ParserReturn, Segment, parse_file_to_segments
 };
 
 // const MODE_VALS: &[&str] = &["order", "out_of_order"];
