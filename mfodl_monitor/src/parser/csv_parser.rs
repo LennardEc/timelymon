@@ -7,6 +7,49 @@ use std::path::PathBuf;
 use parser::formula_syntax_tree::{build_fact_args, Arg, Formula};
 use std::fs::File;
 use parser::csv_parser::ParserReturn::Watermark;
+use parser::csv_parser::Segment::{Epoch, Seg};
+
+pub enum Segment {
+    Epoch(i64),
+    Seg(usize, Vec<(usize, String)>)
+}
+
+//TODO use indicies to reduce copying/memory footprint
+pub fn parse_file_to_segments(path: PathBuf) -> Vec<Segment> {
+    let mut result : Vec<Segment> = Vec::with_capacity(1000);
+    let mut current_is_set = false;
+    let mut current = 0;
+
+    if let Ok(f) = File::open(path.clone()) {
+        let mut current_segment = Vec::with_capacity(1000);
+        for line in BufReader::new(&f).lines() {
+            match parser_extended_wrapper(line.unwrap()) {
+                ParserReturn::Data(tp, ts, val) => {
+                    if current_is_set {
+                        if tp == current {
+                            current_segment.push((ts, val.to_string()))
+                        } else {
+                            result.push(Seg(current, current_segment.clone()));
+                            current_segment.clear();
+                            current = tp;
+                            current_segment.push((ts, val.to_string()))
+                        }
+                    } else {
+                        current = tp;
+                        current_is_set = true;
+                    }
+                }
+                Watermark(wm) => {
+                    result.push(Seg(current, current_segment.clone()));
+                    result.push(Epoch(wm));
+                    current_segment.clear();
+                }
+                _ => {}
+            }
+        }
+    }
+    result
+}
 
 pub fn parse_line_to_triple(line: String) -> Option<(Formula, usize, usize)> {
     let result = parse_command(&line);
