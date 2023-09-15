@@ -204,6 +204,7 @@ fn execute_from_file(
         // Send data and step the workers
         if worker.index() == 0 {
             let segments = parse_file_to_segments(path_data.clone());
+            let seg_length = segments.len();
             for segs in segments {
                 match segs {
                     Segment::Epoch(wm) => {
@@ -224,7 +225,7 @@ fn execute_from_file(
                 }
             }
 
-            let new_prod = Product::new(cap.outer, segments.len());
+            let new_prod = Product::new(cap.outer, seg_length);
             input
                 .session(cap.delayed(&new_prod))
                 .give((10000000, "<eos>".parse().unwrap()));
