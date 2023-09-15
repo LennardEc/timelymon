@@ -5,29 +5,25 @@ extern crate rand;
 extern crate structopt;
 extern crate timely;
 
-// use nom::IResult::*;
-// use nom::{alphanumeric, digit, IResult};
 use std::collections::BTreeMap;
 use std::fs::File;
 use std::io;
-use std::io::Write;
-use std::{println, result, writeln};
+use std::io::{BufRead, Write};
+use std::{println, writeln};
 
-use mfodl_monitor::dataflow_constructor::dataflow_constructor::FlowValues::{Data, MetaData};
+use mfodl_monitor::dataflow_constructor::dataflow_constructor::FlowValues::{Data};
 use mfodl_monitor::parser::formula_syntax_tree::Arg;
 use mfodl_monitor::{build_dependency_graph, create_dataflow, parse_formula};
 use std::path::PathBuf;
-use std::time::Instant;
+
 use structopt::StructOpt;
 use timely::dataflow::operators::capture::Extract;
-use timely::dataflow::operators::capture::{Capture, EventWriter};
+use timely::dataflow::operators::capture::{Capture};
 use timely::dataflow::operators::{Probe, UnorderedInput};
 use timely::progress::nested::product::Product;
 use timely::progress::timestamp::RootTimestamp;
 
-use mfodl_monitor::parser::csv_parser::{
-    parse_csv_file_to_vec, parse_line_to_triple, parser_extended_wrapper, ParserReturn, Segment, parse_file_to_segments
-};
+use mfodl_monitor::parser::csv_parser::{parse_file_to_segments, parser_extended_wrapper, ParserReturn, Segment};
 
 // const MODE_VALS: &[&str] = &["order", "out_of_order"];
 
@@ -120,44 +116,56 @@ fn execute_from_stdin(
         });
 
         if worker.index() == 0 {
-            let lines = io::stdin().lines();
+            let mut current = 0;
+            let mut current_is_set = false;
 
-            for line in lines {
-                let l = line.unwrap();
-                let result = parser_extended_wrapper(l);
-                match result {
-                    ParserReturn::Data(tp, ts, valuation) => {
-                        threshold = threshold + 1;
+            let mut current_segment = Vec::with_capacity(1000);
+            for line in io::stdin().lines() {
+                match parser_extended_wrapper(line.unwrap()) {
+                    ParserReturn::Data(tp, ts, val) => {
+                        if current_is_set {
+                            if tp == current {
+                                current_segment.push((ts, val.to_string()))
+                            } else {
+                                threshold = threshold + current_segment.len();
+                                input
+                                    .session(cap.delayed(&RootTimestamp::new(current)))
+                                    .give_iterator(current_segment.clone().into_iter());
 
-                        input
-                            .session(cap.delayed(&RootTimestamp::new(tp)))
-                            .give((ts, valuation.to_string()));
+                                current_segment.clear();
+                                current = tp;
+                                current_segment.push((ts, val.to_string()))
+                            }
+                        } else {
+                            current = tp;
+                            current_is_set = true;
+                        }
                     }
                     ParserReturn::Watermark(wm) => {
+                        threshold = threshold + current_segment.len();
+                        input
+                            .session(cap.delayed(&RootTimestamp::new(current)))
+                            .give_iterator(current_segment.clone().into_iter());
+
                         let t = if wm < 0 { 0 } else { wm as usize };
                         cap = cap.delayed(&RootTimestamp::new(t));
                         worker.step();
+                        current_segment.clear();
                     }
-                    ParserReturn::Error(_) => {}
+                    _ => {}
                 }
 
-                if threshold == 1000 {
+                if threshold >= 1000 {
                     worker.step();
+                    threshold = 0;
                 }
             }
 
-            let new_prod = Product::new(cap.outer, 1000);
+            let new_prod = Product::new(cap.outer, current+111);
             input
                 .session(cap.delayed(&new_prod))
                 .give((10000000, "<eos>".parse().unwrap()));
-
-            // worker.step();
         }
-
-        // eprintln!(
-        //     "Time elapsed for computation: {:?}",
-        //     start_computation.elapsed()
-        // );
     })
     .unwrap();
 
@@ -222,6 +230,7 @@ fn execute_from_file(
 
                 if threshold >= 1000 {
                     worker.step();
+                    threshold = 0;
                 }
             }
 
