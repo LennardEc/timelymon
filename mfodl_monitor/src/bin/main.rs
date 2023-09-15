@@ -139,6 +139,7 @@ fn execute_from_stdin(
                         } else {
                             current = tp;
                             current_is_set = true;
+                            current_segment.push((ts, val.to_string()))
                         }
                     }
                     ParserReturn::Watermark(wm) => {
