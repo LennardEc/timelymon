@@ -37,6 +37,7 @@ pub fn parse_file_to_segments(path: PathBuf) -> Vec<Segment> {
                     } else {
                         current = tp;
                         current_is_set = true;
+                        current_segment.push((ts, val.to_string()))
                     }
                 }
                 Watermark(wm) => {
