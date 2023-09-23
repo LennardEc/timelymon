@@ -6,6 +6,70 @@ use std::path::PathBuf;
 
 use parser::formula_syntax_tree::{build_fact_args, Arg, Formula};
 use std::fs::File;
+use parser::csv_parser::ParserReturn::Watermark;
+use parser::csv_parser::Segment::{Epoch, Seg};
+
+pub enum Segment {
+    Epoch(i64),
+    Seg(usize, Vec<(usize, String)>)
+}
+
+//TODO use indicies to reduce copying/memory footprint
+pub fn parse_file_to_segments(path: PathBuf) -> Vec<Segment> {
+    let mut result : Vec<Segment> = Vec::with_capacity(1000);
+    let mut current_is_set = false;
+    let mut current = 0;
+
+    if let Ok(f) = File::open(path.clone()) {
+        let mut current_segment = Vec::with_capacity(1000);
+        for line in BufReader::new(&f).lines() {
+            match parser_extended_wrapper(line.unwrap()) {
+                ParserReturn::Data(tp, ts, val) => {
+                    if current_is_set {
+                        if tp == current {
+                            current_segment.push((ts, val.to_string()))
+                        } else {
+                            result.push(Seg(current, current_segment.clone()));
+                            current_segment.clear();
+                            current = tp;
+                            current_segment.push((ts, val.to_string()))
+                        }
+                    } else {
+                        current = tp;
+                        current_is_set = true;
+                        current_segment.push((ts, val.to_string()))
+                    }
+                }
+                Watermark(wm) => {
+                    result.push(Seg(current, current_segment.clone()));
+                    result.push(Epoch(wm));
+                    current_segment.clear();
+                }
+                _ => {}
+            }
+        }
+    }
+    result
+}
+
+pub fn parse_line_to_triple(line: String) -> Option<(Formula, usize, usize)> {
+    let result = parse_command(&line);
+    match result {
+        Done(_a, tri) => Some(tri),
+        _ => None,
+    }
+}
+
+pub fn parser_extended_wrapper(line: String) -> ParserReturn {
+    let mut res = ParserReturn::Error("".to_string());
+
+    match parser_extended(&line) {
+        Done(_, p) => {res = p}
+        _ => {}
+    }
+
+    return res;
+}
 
 pub fn parse_csv_file_to_vec(path: PathBuf) -> BTreeMap<(usize, usize), Vec<String>> {
     let mut result: BTreeMap<(usize, usize), Vec<String>> = BTreeMap::new();
@@ -24,22 +88,6 @@ pub fn parse_csv_file_to_vec(path: PathBuf) -> BTreeMap<(usize, usize), Vec<Stri
             }
         }
     }
-    /*let string = format!("C:/Users/Admin/CLionProjects/MasterThesisGitLab/mfodl_monitor/data/verimon_data_{}", name.to_string());
-    let write_f = File::create(string);
-    if let Ok(mut w_f) = write_f {
-        result.iter().for_each(|((_tp, ts), tuples)| {
-            let new_line = format!("@{}\n", ts.clone());
-            if let Ok(_b) = w_f.write(new_line.as_bytes()) {
-                for tup in tuples.clone() {
-                    let x = format!("{}\n", tup.clone());
-                    w_f.write(x.as_bytes()).unwrap();
-                }
-            } else {
-                println!("Could not write line: ");
-            }
-        });
-    }
-    */
     result
 }
 
@@ -167,6 +215,8 @@ fn tuples(input: &str) -> IResult<&str, Vec<Vec<Arg>>> {
     ))
 );*/
 
+// TODO new parser with all 3 formats
+
 named!(tuple<&str, Vec<Arg>>,
     ws!(do_parse!(
         tag!("(") >>
@@ -219,6 +269,69 @@ named!(parse_command<&str, (Formula, usize, usize)>,
     ))
 );
 
+
+#[derive(PartialEq, Debug)]
+pub enum ParserReturn {
+    Data(usize, usize, Formula),
+    Watermark(i64),
+    Error(String)
+}
+
+named!(parser_extended<&str, ParserReturn>,
+    ws!(alt!(
+        parse_command_extended | parse_watermark_extended | error_extended
+    ))
+);
+
+
+fn error_extended(input: &str) -> IResult<&str, ParserReturn> {
+    let err = format!("Unable to parse: {}", input);
+    return Done("", ParserReturn::Error(err));
+}
+
+
+named!(parse_watermark_extended<&str, ParserReturn>,
+    ws!(do_parse!(
+        opt!(take_until!("W")) >>
+        opt!(take_until!("w")) >>
+        tag_no_case!("watermark") >>
+        sign : opt!(tag!("-")) >>
+        watermark : digit >>
+        opt!(tag!("<")) >>
+        (Watermark(transform_number(sign, watermark)))
+    ))
+);
+
+named!(parse_delay_command_extended<&str, ParserReturn>,
+    ws!(do_parse!(
+        digit >> tag!("'") >> command: take_until!(",") >>
+        char!(',') >> tag!("tp") >> char!('=') >> tp: digit >>
+        char!(',') >> tag!("ts") >> char!('=') >> ts: digit >>
+        char!(',') >> alphanumeric >> char!('=') >> args: separated_list_complete!(attr_name, arg) >>
+        (ParserReturn::Data(tp.parse::<usize>().unwrap(), ts.parse::<usize>().unwrap(), build_fact_args(command, args)))
+    ))
+);
+
+named!(parse_command_extended<&str, ParserReturn>,
+    ws!(do_parse!(
+        opt!(digit) >> opt!(tag!("'")) >> command: take_until!(",") >> char!(',') >> tag!("tp") >>
+        char!('=') >> tp: digit >> char!(',') >> tag!("ts") >>
+        char!('=') >> ts: digit >> char!(',') >> alphanumeric >>
+        char!('=') >> args: separated_list_complete!(attr_name, arg) >>
+        (ParserReturn::Data(tp.parse::<usize>().unwrap(), ts.parse::<usize>().unwrap(), build_fact_args(command, args)))
+    ))
+);
+
+fn transform_number(opt: Option<&str>, num: &str) -> i64 {
+    let mut n = num.parse::<i64>().unwrap();
+    match opt {
+        None => {}
+        Some(t) => {n = n * -1}
+    }
+
+    return n.clone();
+}
+
 named!(attr_name<&str, &str>,
     ws!(do_parse!(
         tag!(",") >>
@@ -264,10 +377,32 @@ named!(number<&str, Arg>,
 
 #[cfg(test)]
 mod tests {
-
-    use parser::csv_parser::{parse_result, tuple, tuples};
-
+    use nom::IResult;
+    use parser::csv_parser::{parse_result, tuple, tuples, parse_watermark_extended, parser_extended, ParserReturn};
+    use parser::csv_parser::ParserReturn::{Data, Watermark};
     use parser::formula_syntax_tree::*;
+    use parser::formula_syntax_tree::Formula::*;
+
+    #[test]
+    fn test_parser_ext() {
+        let t = parser_extended("A, tp=7, ts=7, x0=111613425, x1=2").unwrap();
+        assert_eq!(Data(7,7, Fact("A".to_string(), vec![Arg::Int(111613425), Arg::Int(2)])), t.1);
+        let t1 = parser_extended("11'B, tp=11, ts=11, x0=789708455, x1=1").unwrap();
+        assert_eq!(Data(11,11, Fact("B".to_string(), vec![Arg::Int(789708455), Arg::Int(1)])), t1.1);
+        let mut t2 = parser_extended("12'>WATERMARK 6<").unwrap();
+        assert_eq!(Watermark(6), t2.1);
+        t2 = parser_extended("12'>WATERMARK -6<").unwrap();
+        assert_eq!(Watermark(-6), t2.1);
+        t2 = parser_extended(">WATERMARK -6<").unwrap();
+        assert_eq!(Watermark(-6), t2.1);
+        t2 = parser_extended(">WATERMARk -6<").unwrap();
+        assert_eq!(Watermark(-6), t2.1);
+        let t3 = parser_extended("gsfdg343fsdfsdf").unwrap();
+        println!("Remainder: {}      ParserReturn: {}", t3.0.len(), match t3.1 {
+            ParserReturn::Error(e) => {e},
+            _ => {"".to_string()}
+        });
+    }
 
     #[test]
     fn tuple_test() {
@@ -313,5 +448,23 @@ mod tests {
             ],
             tmp.2
         );
+    }
+
+    #[test]
+    fn water() {
+        let mut tmp = parse_watermark_extended("12'>WATERMARK 6<").unwrap();
+        assert_eq!(tmp.1, Watermark(6));
+
+        tmp = parse_watermark_extended("12'>WATERMARK -1<").unwrap();
+        assert_eq!(tmp.1, Watermark(-1));
+
+        let mut tmp1 = parse_watermark_extended(">WATERMARK 12<").unwrap();
+        assert_eq!(tmp1.1, Watermark(12));
+
+        tmp1 = parse_watermark_extended(">WATErMARK 100<").unwrap();
+        assert_eq!(tmp1.1, Watermark(100));
+
+        tmp1 = parse_watermark_extended("dasdfafagfsfdsad>WATErMARK 100<").unwrap();
+        assert_eq!(tmp1.1, Watermark(100));
     }
 }
