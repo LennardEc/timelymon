@@ -5,7 +5,8 @@ f = sys.argv[1]
 def parse_tp(line):
   line.strip()
   lines = line.split(",")
-  return int(lines[1][6:])
+  tp = lines[1].split("=")
+  return int(tp[1])
 
 def write_file(data, name):
   with open(name + file_name, "w") as f:
