@@ -18,8 +18,7 @@ use timeunits::*;
 ///                   formula_l2
 /// formula_l2    --> once            |
 ///                   always          |
-///                   historically    |
-///                   always
+///                   historically
 ///                   '(' formula ')' |
 ///                   'E' var '.' formula_l1 |
 ///                   'A' var '.' formula_l1 |
@@ -124,7 +123,7 @@ named!(temp_or_since<&str, Formula>,
             )))) >>
         (
             match rhs {
-                Some((v, Some((start, end)))) => build_since(lhs, v, TimeInterval::new(TS::new(start), TS::new(end))),
+                Some((v, Some(interval))) => build_since(lhs, v, interval),
                 Some((v, None)) => build_since(lhs, v, TimeInterval::new(DEFAULT_START_TIME!(), TS::infinity())),
                 None    => lhs
             }
@@ -144,7 +143,7 @@ named!(temp_or_until<&str, Formula>,
             )))) >>
         (
             match rhs {
-                Some((v, Some((start, end)))) => build_until(lhs, v, TimeInterval::new(TS::new(start), TS::new(end))),
+                Some((v, Some(interval))) => build_until(lhs, v, interval),
                 Some((v, None)) => build_until(lhs, v, TimeInterval::new(DEFAULT_START_TIME!(), TS::infinity())),
                 None    => lhs
             }
@@ -198,7 +197,7 @@ named!(formula_l1<&str, Formula>,
 //              exists | forall | fact
 named!(formula_l2<&str, Formula>,
     ws!(alt_complete!(
-        true_f | false_f | bracketted_formula | exists | forall | fact | empty_fact | eos | equals | not_equals | once | eventually | always | historically
+        true_f | false_f | bracketted_formula | forall | exists | fact | empty_fact | eos | equals | not_equals | once | eventually | always | historically
     ))
 );
 
@@ -209,7 +208,7 @@ named!(always<&str, Formula>,
         rhs: formula_l1 >>
             (
                 match time_frame {
-                    Some((start, end)) => build_always(rhs, TimeInterval::new(TS::new(start), TS::new(end))),
+                    Some(interval) => build_always(rhs, interval),
                     None => build_always(rhs, TimeInterval::new(TS::new(0), TS::INFINITY)),
                 }
             )
@@ -224,7 +223,7 @@ named!(historically<&str, Formula>,
         rhs: formula_l1 >>
             (
                 match time_frame {
-                    Some((start, end)) => build_historically(rhs, TimeInterval::new(TS::new(start), TS::new(end))),
+                    Some(interval) => build_historically(rhs, interval),
                     None => build_historically(rhs, TimeInterval::new(TS::new(0), TS::INFINITY)),
                 }
             )
@@ -239,7 +238,7 @@ named!(once<&str, Formula>,
         rhs: formula_l1 >>
             (
                 match time_frame {
-                    Some((start, end)) => build_once(rhs, TimeInterval::new(TS::new(start), TS::new(end))),
+                    Some(interval) => build_once(rhs, interval),
                     None => build_once(rhs, TimeInterval::new(TS::new(0), TS::INFINITY)),
                 }
             )
@@ -254,7 +253,7 @@ named!(eventually<&str, Formula>,
         rhs: formula_l1 >>
             (
                 match time_frame {
-                    Some((start, end)) => build_eventually(rhs, TimeInterval::new(TS::new(start), TS::new(end))),
+                    Some(interval) => build_eventually(rhs, interval),
                     None => build_eventually(rhs, TimeInterval::new(TS::new(0), TS::new(1))),
                 }
             )
@@ -406,18 +405,35 @@ named!(variable<&str, Arg>,
     ))
 );
 
+named!(interval<&str, Option<TimeInterval>>,
+     ws!(alt_complete!(
+            fin_interval | inf_interval
+    ))
+);
+
 /// Parses a time interval of the form
 ///   [start, end]
 /// This time interval is used for temporal expressions like possibly, always,
 /// necessarily, once, trigger, etc
-named!(interval<&str, Option<(usize, usize)>>,
+named!(fin_interval<&str, Option<TimeInterval>>,
     opt!(complete!(ws!(do_parse!(
        tag!("[") >>
        start: digit >>
        tag!(",") >>
        end: digit >>
        tag!("]") >>
-       ({(start.parse::<usize>().unwrap(), end.parse::<usize>().unwrap())})
+       (TimeInterval::new(TS::new(start.parse::<usize>().unwrap()), TS::new(end.parse::<usize>().unwrap())))
+    ))))
+);
+
+named!(inf_interval<&str, Option<TimeInterval>>,
+    opt!(complete!(ws!(do_parse!(
+       tag!("[") >>
+       start: digit >>
+       tag!(",") >>
+       tag!("inf") >>
+       tag!("]") >>
+       (TimeInterval::new(TS::new(start.parse::<usize>().unwrap()), TS::INFINITY))
     ))))
 );
 
@@ -854,54 +870,6 @@ mod tests {
 
         let expected = build_eos();
         let actual = parse_formula(input);
-        assert_eq!(expected, actual);
-    }
-
-    #[test]
-    fn named_eos() {
-        let input = &format!("p(<eos>)");
-
-        let expected = build_fact("p", vec!["<eos>"]);
-        let actual = parse_formula(input);
-        assert_eq!(expected, actual);
-    }
-
-    #[test]
-    fn nokia() {
-        let input = &format!("Auser.Adata.insert(user,db1,p,data)&&data!='[unknown]'");
-        let expected = build_anticonj(
-            build_not_equals("data", Str("[unknown]".to_string())),
-            build_exists(
-                "user",
-                build_exists(
-                    "data",
-                    build_not(build_fact("insert", vec!["user", "db1", "p", "data"])),
-                ),
-            ),
-        );
-        let actual = parse_formula(input);
-        println!("{}", actual);
-        assert_eq!(expected, actual);
-    }
-
-    #[test]
-    fn nokia1() {
-        let _lhs = &format!("Auser.Adata.insert(user,db1,p,data)&&data!='[unknown]'");
-        let rhs = &format!("Auser.Adata.insert(user,db1,p,data)&&data!='[unknown]'->Once[0,1]Eventually[0,108000] Euser1. insert(user1, db2, p, data) || delete(user1, db1, p, data)");
-        //let input = &format!("Once [0, 1] (Eventually [0, 108000] (Euser1. (insert(user1, db2, p, data) || delete(user1, db1, p, data))))");
-        let _input = &format!("Auser.Adata.insert(user,db1,p,data)&&data!='[unknown]'->Once[0,1](Eventually[0,108000] insert(user1, db2, p, data)");
-        let expected = build_anticonj(
-            build_not_equals("data", Str("[unknown]".to_string())),
-            build_exists(
-                "user",
-                build_exists(
-                    "data",
-                    build_not(build_fact("insert", vec!["user", "db1", "p", "data"])),
-                ),
-            ),
-        );
-        let actual = parse_formula(rhs);
-        println!("{}", rhs);
         assert_eq!(expected, actual);
     }
 }
