@@ -1,17 +1,15 @@
 #![allow(dead_code)]
 
-use abomonation::Abomonation;
-use nom::print;
-use std::cmp::{max, min};
+
+
+use std::cmp::{max};
 use std::collections::{BTreeMap, BTreeSet, HashMap, HashSet};
-use std::fmt::{Debug, Formatter};
-use std::fs::File;
-use std::io::Write;
-use std::iter::{FromIterator, zip};
+use std::fmt::{Formatter};
+
 use std::ops::Bound::{Excluded, Included};
 
 use std::{fmt, vec};
-use std::thread;
+
 //use rustyline::CompletionType::List;
 use timely::dataflow::channels::pact::{Exchange, Pipeline};
 
@@ -497,7 +495,7 @@ impl<G: Scope<Timestamp = Product<RootTimestamp, usize>>> Operators<G>
             Pipeline,
             Pipeline,
             "Until",
-            |capability, info| {
+            |_capability, _info| {
                 let mut notificator = FrontierNotificator::new();
 
                 move |lhs_input, rhs_input, output| {
@@ -644,7 +642,7 @@ impl<G: Scope<Timestamp = Product<RootTimestamp, usize>>> Operators<G>
     fn filter(&self, visitor: &mut usize, attrs: Vec<String>, var: String, val: Arg, ) -> (Vec<String>, Stream<G, (usize, Record)>) {
         *visitor = visitor.clone() + 1;
         let indices = get_var_indices(&attrs, var);
-        let output = timely::filter(self, move |(ts, rec)| match rec {
+        let output = timely::filter(self, move |(_ts, rec)| match rec {
             Data(_, tuple) => var_equals_val(tuple, &val, &indices),
             _ => true,
         });
@@ -811,7 +809,7 @@ fn anti_join_difference(
 }*/
 
 pub(crate) fn compute_alpha_satisfactions(
-    mut alpha_ds: &mut NaiveSatisfactionDs,
+    alpha_ds: &mut NaiveSatisfactionDs,
     time_table: &HashMap<usize, usize>,
     time_interval: TimeInterval,
     beta_or_alpha : bool
@@ -969,7 +967,7 @@ pub(crate) fn process_beta(
     let mut satisfied = Vec::with_capacity(1 + res);
 
     // check if interval includes bound
-    if match interval.get_start() { None => false, Some(x) => (x == 0)} {
+    if match interval.get_start() { None => false, Some(x) => x == 0} {
         let ts = *tp_to_ts.get(&tp).unwrap_or(&0);
         satisfied.push((tp, ts ,tuple));
     };
@@ -1003,7 +1001,7 @@ pub(crate) fn process_alpha(
         alphas.entry(tuple.clone()).or_default().insert(tp);
     }
 
-    let mut alpha_ds = alphas.entry(tuple).or_default();
+    let alpha_ds = alphas.entry(tuple).or_default();
     let mut res = Vec::with_capacity(alpha_ds.subscriber.len());
     res.append(&mut compute_alpha_satisfactions(alpha_ds, &tp_to_ts, interval, false));
     return res;

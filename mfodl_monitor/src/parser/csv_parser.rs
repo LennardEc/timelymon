@@ -326,7 +326,7 @@ fn transform_number(opt: Option<&str>, num: &str) -> i64 {
     let mut n = num.parse::<i64>().unwrap();
     match opt {
         None => {}
-        Some(t) => {n = n * -1}
+        Some(_t) => {n = n * -1}
     }
 
     return n.clone();
@@ -377,7 +377,7 @@ named!(number<&str, Arg>,
 
 #[cfg(test)]
 mod tests {
-    use nom::IResult;
+    
     use parser::csv_parser::{parse_result, tuple, tuples, parse_watermark_extended, parser_extended, ParserReturn};
     use parser::csv_parser::ParserReturn::{Data, Watermark};
     use parser::formula_syntax_tree::*;

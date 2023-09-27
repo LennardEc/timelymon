@@ -8,8 +8,8 @@ mod test {
     use {std, TS};
 
     use dataflow_constructor::dataflow_constructor::Record;
-    use dataflow_constructor::operators::{find_common_bound_variables1, restore_original_order, find_common_bound_variables, get_common_variables, Operators, split_keys, split_keys_values, process_alpha, process_beta, compute_alpha_satisfactions, mem_since, mem_until, get_wanted_indices};
-    use dataflow_constructor::satisfaction_ds::{Intervals, NaiveSatisfactionDs, SatisfactionDs};
+    use dataflow_constructor::operators::{restore_original_order, find_common_bound_variables, get_common_variables, Operators, split_keys, split_keys_values, mem_since, mem_until, get_wanted_indices};
+    use dataflow_constructor::satisfaction_ds::{Intervals, SatisfactionDs};
     use dataflow_constructor::satisfaction_ds::Intervals::{Interval, Literal};
     use parser::formula_syntax_tree::Arg;
     use timely;
@@ -1502,7 +1502,7 @@ mod test {
     #[test]
     fn mem_since_test() {
         // tp == ts
-        let tp_to_ts: HashMap<usize, usize> =
+        let _tp_to_ts: HashMap<usize, usize> =
             HashMap::from([(0, 0), (1, 1), (2, 2), (3, 3), (4, 4), (5, 5)]);
         // 2 [0,1]; 0 + 0 <= 1 left holds; 1 <= 0 + 1 right holds
         assert!(mem_since(
@@ -1552,7 +1552,7 @@ mod test {
 
     #[test]
     fn mem_since_test_inf_at_0() {
-        let mut tp_to_ts : HashMap<usize, usize> = HashMap::from([(0, 2), (1, 4), (2, 6), (3, 8), (4, 10), (5, 12)]);
+        let _tp_to_ts : HashMap<usize, usize> = HashMap::from([(0, 2), (1, 4), (2, 6), (3, 8), (4, 10), (5, 12)]);
         assert!(mem_since(2, 2, TimeInterval::new(TS::FINITE(0), TS::INFINITY)));
         assert!(mem_since(2, 4, TimeInterval::new(TS::FINITE(0), TS::INFINITY)));
         assert!(mem_since(2, 6, TimeInterval::new(TS::FINITE(0), TS::INFINITY)));
@@ -1591,7 +1591,7 @@ mod test {
 
     #[test]
     fn mem_since_test_inf_at_x() {
-        let mut tp_to_ts : HashMap<usize, usize> = HashMap::from([(0, 2), (1, 4), (2, 6), (3, 8), (4, 10), (5, 12)]);
+        let _tp_to_ts : HashMap<usize, usize> = HashMap::from([(0, 2), (1, 4), (2, 6), (3, 8), (4, 10), (5, 12)]);
         assert!(!mem_since(4, 2, TimeInterval::new(TS::FINITE(0), TS::INFINITY)));
         assert!(mem_since(4, 4, TimeInterval::new(TS::FINITE(0), TS::INFINITY)));
         assert!(mem_since(4, 6, TimeInterval::new(TS::FINITE(0), TS::INFINITY)));
@@ -1622,7 +1622,7 @@ mod test {
 
     #[test]
     fn mem_since_test_eq_ts() {
-        let mut tp_to_ts : HashMap<usize, usize> = HashMap::from([(0, 2), (1, 4), (2, 4), (3, 8), (4, 10), (5, 10)]);
+        let _tp_to_ts : HashMap<usize, usize> = HashMap::from([(0, 2), (1, 4), (2, 4), (3, 8), (4, 10), (5, 10)]);
         assert!(mem_since(2, 4, TimeInterval::new(TS::FINITE(0), TS::INFINITY)));
         assert!(mem_since(2, 4, TimeInterval::new(TS::FINITE(1), TS::INFINITY)));
         assert!(mem_since(2, 4, TimeInterval::new(TS::FINITE(0), TS::INFINITY)));
@@ -1650,7 +1650,7 @@ mod test {
     #[test]
     fn mem_since_until() {
         // tp == ts
-        let tp_to_ts: HashMap<usize, usize> =
+        let _tp_to_ts: HashMap<usize, usize> =
             HashMap::from([(0, 0), (1, 1), (2, 2), (3, 3), (4, 4), (5, 5)]);
         assert!(mem_until(
             4,
@@ -1713,7 +1713,7 @@ mod test {
 
     #[test]
     fn mem_until_test_eq_ts() {
-        let mut tp_to_ts : HashMap<usize, usize> = HashMap::from([(0, 2), (1, 4), (2, 4), (3, 8), (4, 10), (5, 10)]);
+        let _tp_to_ts : HashMap<usize, usize> = HashMap::from([(0, 2), (1, 4), (2, 4), (3, 8), (4, 10), (5, 10)]);
         assert!(mem_until(10, 10, TimeInterval::new(TS::FINITE(0), TS::FINITE(8))));
         assert!(mem_until(10, 10, TimeInterval::new(TS::FINITE(0), TS::FINITE(8))));
         assert!(mem_until(10, 8, TimeInterval::new(TS::FINITE(0), TS::FINITE(8))));
@@ -1745,7 +1745,7 @@ mod test {
 
     #[test]
     fn mem_until_test_eq_ts_2() {
-        let mut tp_to_ts : HashMap<usize, usize> = HashMap::from([(0, 2), (1, 4), (2, 4), (3, 8), (4, 10), (5, 10)]);
+        let _tp_to_ts : HashMap<usize, usize> = HashMap::from([(0, 2), (1, 4), (2, 4), (3, 8), (4, 10), (5, 10)]);
         assert!(!mem_until(10, 10, TimeInterval::new(TS::FINITE(4), TS::FINITE(6))));
         assert!(!mem_until(10, 10, TimeInterval::new(TS::FINITE(4), TS::FINITE(6))));
         assert!(!mem_until(10, 8, TimeInterval::new(TS::FINITE(4), TS::FINITE(6))));
@@ -3462,7 +3462,7 @@ mod test {
         timely::execute(timely::Configuration::Process(1), move |worker| {
             let send = send.lock().unwrap().clone();
 
-            let (mut input, probe) = worker.dataflow::<usize, _, _>(|scope| {
+            let (mut input, _probe) = worker.dataflow::<usize, _, _>(|scope| {
                 let (input, stream) = scope.new_input::<(usize, Record)>();
 
                 let (attr, output) = stream.equality(&mut 0, &attrs, &target, &new_attr);
