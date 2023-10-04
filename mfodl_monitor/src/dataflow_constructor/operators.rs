@@ -1150,11 +1150,15 @@ pub fn find_common_bound_variables1(
 
     for key in lhs_key_indices.clone() {
         keys.push(fst[key].clone());
-        non_keys_lhs.swap_remove(key);
+        if key < non_keys_lhs.len() {
+            non_keys_lhs.swap_remove(key);
+        }
     }
 
     for key in rhs_key_indices.clone() {
-        non_keys_rhs.swap_remove(key);
+        if key < non_keys_lhs.len() {
+            non_keys_rhs.swap_remove(key);
+        }
     }
 
     let mut tmp_order = non_keys_lhs.clone();
