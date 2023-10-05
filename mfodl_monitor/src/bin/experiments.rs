@@ -22,68 +22,6 @@ use mfodl_monitor::parser::csv_parser::{
 use mfodl_monitor::parser::formula_syntax_tree::Arg;
 
 fn main() {
-    /*println!("Benchmark:");
-    let policy = "((Once [0, 7] A(x,y)) && B(y,z)) && (~Eventually [0, 7] C(z, x))".to_string();
-
-    let functions = vec![("in_order".to_string(), in_order_input as fn(String, String, String, usize)),
-                         ("reverse".to_string(), reverse_order_input as fn(String, String, String, usize)),
-                         ("out_order".to_string(), out_order_input as fn(String, String, String, usize)),
-                         ("out_order_tuple".to_string(), out_order_tuple_input as fn(String, String, String, usize))];
-
-    let data_specs = vec!["10K".to_string(), "20K".to_string(), "100K".to_string()];
-    let num_workers = vec![8];
-    let num_runs = 5;
-
-    let mut res_fun : HashMap<String, Vec<String>> = HashMap::new();
-    let mut res_hash : HashMap<String, Vec<String>> = HashMap::new();
-    for (name, func) in functions {
-        for path in data_specs.clone() {
-            let path_data =  format!("./data/Benchmark_{}", path);
-            let path_result = format!("./data/VerimonResults_{}", path);
-
-            for nm_workers in num_workers.clone() {
-                println!("Dataset {} with {} workers and {} runs", path.clone(), nm_workers.clone(), num_runs.clone());
-                let mut time_per_run = Vec::new();
-                for _ in 0..num_runs {
-                    let full_time = Instant::now();
-                    func(policy.clone(), path_data.clone(), path_result.clone(), nm_workers.clone());
-                    time_per_run.push(full_time.elapsed().as_micros());
-                }
-                let mut tmp_time = 0;
-                for t in time_per_run {
-                    tmp_time += t;
-                }
-                tmp_time /= num_runs;
-
-                let key = format!("Dataset {} with {} workers and {} runs", path.clone(), nm_workers.clone(), num_runs.clone());
-                let value = format!("    Avg. Time in micros: {}   Function [{}]  ", tmp_time.clone(), name.clone());
-                res_hash.entry(key.clone()).or_default().push(value);
-
-                let key = format!("Dataset {}, Function {}, Runs {}", path.clone(), name.clone(), num_runs.clone());
-                //let value = format!("    micros: {}   worker {}", tmp_time.clone(), nm_workers.clone());
-                let value = format!("{}", tmp_time.clone());
-                res_fun.entry(key.clone()).or_default().push(value);
-            }
-        }
-    }
-
-    println!("------------------In order---------------------:");
-    for (key, val) in res_hash.clone() {
-        println!("{}", key);
-        for v in val {
-            println!("{}", v);
-        }
-    }
-    println!();
-    for (key, val) in res_fun.clone() {
-        println!("#{}", key);
-        print!("[");
-        for v in val {
-            print!(" {}, ", v);
-        }
-        println!("]");
-    }*/
-
     println!("Benchmark:");
     let policy = "((Once [0, 7] A(x,y)) && B(y,z)) && (~Eventually [0, 7] C(z, x))".to_string();
 
@@ -172,193 +110,6 @@ fn main() {
         }
         println!("]");
     }
-
-    /*println!("Case Study:");
-    let policy = "Eventually [0,10] insert(user1, db2, p, data)".to_string();
-    let path_data =  format!("./data/ldcc10M.csv");
-    let full_time = Instant::now();
-    in_order_input(policy.clone(), path_data.clone(), "".to_string(), 8);
-    println!("Elapsed full time: {}", full_time.elapsed().as_micros());*/
-    /*println!("Benchmark:");
-    let policy = "((Once [0, 7] A(x,y)) && B(y,z)) && (~Eventually [0, 7] C(z, x))".to_string();
-    //let policy = "Eventually [0, 7] C(z, x)".to_string();
-
-    let functions = vec![("delay_input".to_string(), delay_input as fn(String, String, String, usize))];/*
-                        ("in_order".to_string(), in_order_input as fn(String, String, String, usize)),
-                         ("reverse".to_string(), reverse_order_input as fn(String, String, String, usize)),
-                         ("out_order".to_string(), out_order_input as fn(String, String, String, usize))
-                         //,("out_order_tuple".to_string(), out_order_tuple_input as fn(String, String, String, usize))];*/
-
-    //let data_specs = vec!["5M".to_string(), "10K".to_string(), "20K".to_string(), ];
-    //let data_specs = vec!["50K50TS".to_string(), "50K1000TS".to_string(), "100K100TS".to_string(),
-    //                     "100K1000TS".to_string(), "250K250TS".to_string(), "250K1000TS".to_string()];
-
-    //let data_specs = vec!["50K50TS".to_string(), "100K100TS".to_string(), "50K1000TS".to_string()]; //, "250K250TS".to_string()];
-    //let data_specs = vec!["50K1000TS".to_string(), "100K1000TS".to_string(), "250K1000TS".to_string()];
-    let data_specs = vec!["50K2md5".to_string(), "50K2md15".to_string(), "50K2md25".to_string(), "50K5md5".to_string(), "50K5md15".to_string(), "50K5md25".to_string(),
-                          "100K2md5".to_string(), "100K2md15".to_string(), "100K2md25".to_string(), "100K5md5".to_string(), "100K5md15".to_string(), "100K5md25".to_string(),
-                          "250K2md5".to_string(), "250K2md15".to_string(), "250K2md25".to_string(), "250K5md5".to_string(), "250K5md15".to_string(), "250K5md25".to_string()
-    ];
-    let num_workers = vec![8];
-    let num_runs = 5;
-
-    let mut res_fun : HashMap<String, Vec<String>> = HashMap::new();
-    let mut res_hash : HashMap<String, Vec<String>> = HashMap::new();
-    for (name, func) in functions {
-        for path in data_specs.clone() {
-            //let path_data =  format!("./data/Benchmark_{}", path);
-            let path_data =  format!("./data/{}sd_out_of_order.csv", path);
-            //let path_result = format!("./data/VerimonResults_{}B", path);
-            let path_result = format!("./data/VerimonResults_{}B", path);
-            //let path_result = format!("./data/Even_Res_{}", path);
-            for nm_workers in num_workers.clone() {
-                println!("Dataset {} with {} workers and {} runs", path.clone(), nm_workers.clone(), num_runs.clone());
-                let mut time_per_run = Vec::new();
-                for _ in 0..num_runs {
-                    let full_time = Instant::now();
-                    func(policy.clone(), path_data.clone(), path_result.clone(), nm_workers.clone());
-                    time_per_run.push(full_time.elapsed().as_micros());
-                }
-                let mut tmp_time = 0;
-                for t in time_per_run {
-                    tmp_time += t;
-                }
-                tmp_time /= num_runs;
-
-                let key = format!("Dataset {} with {} workers and {} runs", path.clone(), nm_workers.clone(), num_runs.clone());
-                let value = format!("    Avg. Time in micros: {}   Function [{}]  ", tmp_time.clone(), name.clone());
-                res_hash.entry(key.clone()).or_default().push(value);
-
-                let key = format!("Dataset {}, Function {}, Runs {}", path.clone(), name.clone(), num_runs.clone());
-                //let value = format!("    micros: {}   worker {}", tmp_time.clone(), nm_workers.clone());
-                let value = format!("{}", tmp_time.clone());
-                res_fun.entry(key.clone()).or_default().push(value);
-            }
-        }
-    }*/
-
-    /*for (key, val) in res_hash.clone() {
-        println!("{}", key);
-        for v in val {
-            println!("{}", v);
-        }
-    }
-    println!();
-    for (key, val) in res_fun.clone() {
-        println!("{}", key);
-        for v in val {
-            println!("{}", v);
-        }
-    }*/
-
-    /*println!("Benchmark2:");
-    let policy = "((Once [0, 7] A(x,y)) && B(x,z)) && (~Eventually [0, 7] C(z, x))".to_string();
-    //let policy = "Eventually [0, 7] C(z, x)".to_string();
-    let functions = vec![("in_order".to_string(), in_order_input as fn(String, String, String, usize)),
-                                ("reverse".to_string(), reverse_order_input as fn(String, String, String, usize)),
-                                ("out_order".to_string(), out_order_input as fn(String, String, String, usize)), ];
-    //("out_order_tuple".to_string(), out_order_tuple_input as fn(String, String, String, usize))
-
-    //let data_specs = vec!["5M".to_string(), "10K".to_string(), "20K".to_string(), ];
-    //let data_specs = vec!["50K50TS".to_string(), "50K1000TS".to_string(), "100K100TS".to_string(),
-    //                     "100K1000TS".to_string(), "250K250TS".to_string(), "250K1000TS".to_string()];
-
-    let data_specs = vec!["50K50TS".to_string(), "100K100TS".to_string(), "250K250TS".to_string()];
-    let num_workers = vec![8]; //, 8];
-    let num_runs = 5;
-
-    let mut res_fun1: HashMap<String, Vec<String>> = HashMap::new();
-    let mut res_hash1: HashMap<String, Vec<String>> = HashMap::new();
-    for (name, func) in functions {
-        for path in data_specs.clone() {
-            //let path_data =  format!("./data/Benchmark_{}", path);
-            let path_data = format!("./data/{}.csv", path);
-            //let path_result = format!("./data/VerimonResults_{}B", path);
-            let path_result = format!("./data/VerimonResults_{}B", path);
-            //let path_result = format!("./data/Even_Res_{}", path);
-            for nm_workers in num_workers.clone() {
-                println!(
-                    "Dataset {} with {} workers and {} runs",
-                    path.clone(),
-                    nm_workers.clone(),
-                    num_runs.clone()
-                );
-                let mut time_per_run = Vec::new();
-                for _ in 0..num_runs {
-                    let full_time = Instant::now();
-                    func(
-                        policy.clone(),
-                        path_data.clone(),
-                        path_result.clone(),
-                        nm_workers,
-                    );
-                    time_per_run.push(full_time.elapsed().as_micros());
-                }
-                let mut tmp_time = 0;
-                for t in time_per_run {
-                    tmp_time += t;
-                }
-                tmp_time /= num_runs;
-
-                let key = format!(
-                    "Dataset {} with {} workers and {} runs",
-                    path.clone(),
-                    nm_workers.clone(),
-                    num_runs.clone()
-                );
-                let value = format!(
-                    "    Avg. Time in micros: {}   Function [{}]  ",
-                    tmp_time.clone(),
-                    name.clone()
-                );
-                res_hash1.entry(key.clone()).or_default().push(value);
-
-                let key = format!(
-                    "Dataset {}, Function {}, Runs {}",
-                    path.clone(),
-                    name.clone(),
-                    num_runs.clone()
-                );
-                //let value = format!("    micros: {}   worker {}", tmp_time.clone(), nm_workers.clone());
-                let value = format!("{}", tmp_time.clone());
-                res_fun1.entry(key.clone()).or_default().push(value);
-            }
-        }
-    }
-
-    /*println!("------------------Delay---------------------:");
-    for (key, val) in res_hash.clone() {
-        println!("{}", key);
-        for v in val {
-            println!("{}", v);
-        }
-    }
-    println!();
-    for (key, val) in res_fun.clone() {
-        println!("#{}", key);
-        print!("[");
-        for v in val {
-            print!(" {}, ", v);
-        }
-        println!("]");
-    }*/
-
-    println!("------------------In order---------------------:");
-    for (key, val) in res_hash1.clone() {
-        println!("{}", key);
-        for v in val {
-            println!("{}", v);
-        }
-    }
-    println!();
-    for (key, val) in res_fun1.clone() {
-        println!("#{}", key);
-        print!("[");
-        for v in val {
-            print!(" {}, ", v);
-        }
-        println!("]");
-    }*/
 }
 
 fn delay_input(policy: String, path_data: String, path_result: String, workers: usize) {
@@ -380,7 +131,7 @@ fn delay_input(policy: String, path_data: String, path_result: String, workers: 
         let (mut input, cap, _probe) = worker.dataflow::<usize, _, _>(|scope| {
             let ((input, input_cap), stream) = scope.new_unordered_input::<(usize, String)>();
 
-            let (_attrs, output) = create_dataflow(graph.clone(), stream);
+            let (_attrs, output) = create_dataflow(graph.clone(), stream, 0, false);
 
             let probe = output.probe();
             output.capture_into(send);
@@ -490,7 +241,7 @@ fn out_order_tuple_input(policy: String, path_data: String, path_result: String,
         let (mut input, cap, _probe) = worker.dataflow::<usize, _, _>(|scope| {
             let ((input, input_cap), stream) = scope.new_unordered_input::<(usize, String)>();
 
-            let (_attrs, output) = create_dataflow(graph.clone(), stream);
+            let (_attrs, output) = create_dataflow(graph.clone(), stream, 0, false);
 
             let probe = output.probe();
             output.capture_into(send);
@@ -602,7 +353,7 @@ fn out_order_input(policy: String, path_data: String, path_result: String, worke
         let (mut input, cap, _probe) = worker.dataflow::<usize, _, _>(|scope| {
             let ((input, input_cap), stream) = scope.new_unordered_input::<(usize, String)>();
 
-            let (_attrs, output) = create_dataflow(graph.clone(), stream);
+            let (_attrs, output) = create_dataflow(graph.clone(), stream, 0, false);
 
             let probe = output.probe();
             output.capture_into(send);
@@ -711,7 +462,7 @@ fn reverse_order_input(policy: String, path_data: String, path_result: String, w
         let (mut input, cap, _probe) = worker.dataflow::<usize, _, _>(|scope| {
             let ((input, input_cap), stream) = scope.new_unordered_input::<(usize, String)>();
 
-            let (_attrs, output) = create_dataflow(graph.clone(), stream);
+            let (_attrs, output) = create_dataflow(graph.clone(), stream, 0, false);
 
             let probe = output.probe();
             output.capture_into(send);
@@ -818,7 +569,7 @@ fn in_order_input(policy: String, path_data: String, path_result: String, worker
         let (mut input, cap, _probe) = worker.dataflow::<usize, _, _>(|scope| {
             let ((input, input_cap), stream) = scope.new_unordered_input::<(usize, String)>();
 
-            let (_attrs, output) = create_dataflow(graph.clone(), stream);
+            let (_attrs, output) = create_dataflow(graph.clone(), stream, 0, false);
 
             let probe = output.probe();
             output.capture_into(send);
