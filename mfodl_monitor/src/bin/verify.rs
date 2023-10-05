@@ -1,4 +1,3 @@
-#![allow(unused_must_use)]
 #![allow(dead_code)]
 
 extern crate mfodl_monitor;
@@ -75,7 +74,7 @@ fn main() {
     let num_workers = 6;
     let data_specs = vec![50, 100, 250];
     // Star result is ordered (a,b,c,d) but timely returns (b,c,a,d)
-    for formula_name in vec!["Triangle", "Star", "Negated_Triangle", "Linear"] {
+    for formula_name in vec!["Negated_Triangle", "Triangle", "Star", "Linear", ] {
         let formula =  load_formula(format!("./data/{}/{}_Formula.txt", formula_name, formula_name));
         println!("{}", formula);
 
@@ -180,7 +179,7 @@ fn delay_input(policy: String, path_data: String, path_result: String, fv: Vec<u
         .map(|(time, tuples)| (time.inner, tuples))
         .collect();
 
-    //print_operator_result(btree_res.clone());
+
     let verdict = verify_results(build_btree(actual_res, fv), expected.clone());
     assert!(verdict);
     println!("-------------------- finsihed -------------------");
