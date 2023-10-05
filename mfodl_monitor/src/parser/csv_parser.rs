@@ -64,7 +64,7 @@ pub fn parser_extended_wrapper(line: String) -> ParserReturn {
     let mut res = ParserReturn::Error("".to_string());
 
     match parser_extended(&line) {
-        Done(_, p) => {res = p}
+        Done(_, p) => {;res = p}
         _ => {}
     }
 
@@ -329,10 +329,10 @@ named!(parse_delay_command_extended<&str, ParserReturn>,
 
 named!(parse_command_extended<&str, ParserReturn>,
     ws!(do_parse!(
-        opt!(digit) >> opt!(tag!("'")) >> command: take_until!(",") >> char!(',') >> tag!("tp") >>
-        char!('=') >> tp: digit >> char!(',') >> tag!("ts") >>
-        char!('=') >> ts: digit >> char!(',') >> alphanumeric >>
-        char!('=') >> args: separated_list_complete!(attr_name, arg) >>
+        opt!(digit) >> opt!(tag!("'")) >> command: take_until!(",") >>
+        char!(',') >> tag!("tp") >> char!('=') >> tp: digit >>
+        char!(',') >> tag!("ts") >> char!('=') >> ts: digit >>
+        char!(',') >> alphanumeric >> char!('=') >> args: separated_list_complete!(attr_name, arg) >>
         (ParserReturn::Data(tp.parse::<usize>().unwrap(), ts.parse::<usize>().unwrap(), build_fact_args(command, args)))
     ))
 );
@@ -369,19 +369,38 @@ named!(unknown<&str, Arg>,
     ))
 );
 
-named!(string<&str, Arg>,
+named!(single_qoutes<&str, Arg>,
     ws!(do_parse!(
-        s: alt_complete!(
-            ws!(do_parse!(
-                char!('"') >>
-                s: take_until!("\"")>>
-                (s)
-            ))
-            | alphanumeric
-            ) >>
+        tag!("'") >>
+        s : take_until!("'") >>
+        tag!("'") >>
         (Arg::Str(s.to_string()))
     ))
 );
+
+named!(double_qoutes<&str, Arg>,
+    ws!(do_parse!(
+        tag!("\"") >>
+        s : take_until!("\"") >>
+        tag!("\"") >>
+        (Arg::Str(s.to_string()))
+    ))
+);
+
+named!(no_qoutes<&str, Arg>,
+    ws!(do_parse!(
+        s: alphanumeric >>
+        (Arg::Str(s.to_string()))
+    ))
+);
+
+named!(string<&str, Arg>,
+    ws!(alt!(
+        single_qoutes | double_qoutes | no_qoutes
+    ))
+);
+
+
 
 named!(number<&str, Arg>,
     ws!(do_parse!(
