@@ -2,8 +2,8 @@ import os
 import random
 
 # change paths
-path_to_mfodl = "/Users/krq770/Desktop"
-path_to_data = "/Users/krq770/Desktop/data/"
+path_to_mfodl = "/Users/krq770/CLionProjects/timelymon/mfodl_monitor"
+path_to_data = "/Users/krq770/CLionProjects/timelymon/mfodl_monitor/data/"
 path_to_monpoly = "/Users/krq770/Desktop/Experiments_Stream_Monitor/monpoly"
 
 
@@ -60,12 +60,13 @@ if not os.path.isdir("data"):
 	os.system("mkdir Linear")
 	os.system("mkdir Star")
 	os.system("mkdir Triangle")
+	os.system("mkdir Negated_Triangle")
 os.chdir(path_to_data)
 print("-----------Folder structure created")
 
 
 print("-----------Create MonPoly Settings:")
-options = [("Triangle", "((ONCE[0,7] A(a,b)) AND B(b,c)) AND (NOT EVENTUALLY[0,7] C(c,a))"), ("Linear", "((ONCE[0,7] A(a,b)) AND B(b,c)) AND EVENTUALLY[0,7] C(c,d)"), ("Star", "((ONCE[0,7] A(a,b)) AND B(a,c)) AND EVENTUALLY[0,7] C(a,d)")]
+options = [("Triangle", "((ONCE[0,7] A(a,b)) AND B(b,c)) AND (EVENTUALLY[0,7] C(c,a))"), ("Negated_Triangle", "((ONCE[0,7] A(a,b)) AND B(b,c)) AND (NOT EVENTUALLY[0,7] C(c,a))"), ("Linear", "((ONCE[0,7] A(a,b)) AND B(b,c)) AND EVENTUALLY[0,7] C(c,d)"), ("Star", "((ONCE[0,7] A(a,b)) AND B(a,c)) AND EVENTUALLY[0,7] C(a,d)")]
 os.chdir(path_to_monpoly)
 #write sig file
 if not os.path.exists("Benchmark.sig"):
@@ -87,8 +88,12 @@ print("-----------MonPoly Settings created")
 
 # create base sets
 print("-----------Create Base data sets:")
-for (formula, directory) in [("T", "Triangle"), ("L", "Linear"), ("S", "Star")]:
+for (formula, directory, form) in [("T", "Triangle", "((Once[0,7] A(a,b)) && B(b,c)) && (Eventually[0,7] C(c,a))"), ("T", "Negated_Triangle", "((Once[0,7] A(a,b)) && B(b,c)) && (~ Eventually[0,7] C(c,a))"), ("L", "Linear", "((Once[0,7] A(a,b)) && B(b,c)) && Eventually[0,7] C(c,d)"), ("S", "Star", "((Once[0,7] A(a,b)) && B(a,c)) && Eventually[0,7] C(a,d)")]:
 	os.chdir(path_to_data + directory)
+
+	with open(directory + "_Formula.txt", "w") as f:
+		f.write(form)
+		f.close()
 
 	docker = "docker run -iv " + path_to_data + directory
 	dir_= ":/work infsec/benchmark generator -" + formula
@@ -140,7 +145,7 @@ print("-----------Base data sets created")
 # create delayed data
 print("-----------Create dalyed data:")
 counter = 0
-for (formula, directory) in [("T", "Triangle"), ("L", "Linear"), ("S", "Star")]:
+for (formula, directory) in [("T", "Triangle"), ("T", "Negated_Triangle"), ("L", "Linear"), ("S", "Star")]:
 	os.chdir(path_to_data + directory)
 	docker = "docker run -iv " + path_to_data + directory
 	dir_ = ":/work infsec/benchmark generator -" + formula
@@ -158,7 +163,7 @@ for (formula, directory) in [("T", "Triangle"), ("L", "Linear"), ("S", "Star")]:
 					#print(base_com + md_sd)
 					os.system(base_com + md_sd)
 				counter += 1
-				print("Dataset " + str(counter) + " of 54")
+				print("Dataset " + str(counter) + " of 72")
 print("-----------Delayed data created")
 
 print("Script finished")
