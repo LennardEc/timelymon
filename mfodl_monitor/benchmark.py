@@ -55,7 +55,7 @@ for (name, formula) in [("Negated_Triangle", "((Once[0,7] A(a,b)) && B(b,c)) && 
 
 
 # monpoly/verimon
-options = [("Negated_Triangle", "((ONCE[0,7] A(a,b)) AND B(b,c)) AND (EVENTUALLY[0,7] C(c,a))"), ("Negated_Triangle", "((ONCE[0,7] A(a,b)) AND B(b,c)) AND (NOT EVENTUALLY[0,7] C(c,a))"), ("Linear", "((ONCE[0,7] A(a,b)) AND B(b,c)) AND EVENTUALLY[0,7] C(c,d)"), ("Star", "((ONCE[0,7] A(a,b)) AND B(a,c)) AND EVENTUALLY[0,7] C(a,d)")]
+options = [("Negated_Triangle", "((ONCE[0,7] A(a,b)) AND B(b,c)) AND (NOT EVENTUALLY[0,7] C(c,a))"), ("Negated_Triangle", "((ONCE[0,7] A(a,b)) AND B(b,c)) AND (NOT EVENTUALLY[0,7] C(c,a))"), ("Linear", "((ONCE[0,7] A(a,b)) AND B(b,c)) AND EVENTUALLY[0,7] C(c,d)"), ("Star", "((ONCE[0,7] A(a,b)) AND B(a,c)) AND EVENTUALLY[0,7] C(a,d)")]
 os.chdir(path_to_monpoly)
 #write sig file
 if not os.path.exists("Benchmark.sig"):
@@ -160,3 +160,13 @@ print(build_subfigure("Triangle", 250))
 print(build_subfigure("Star", 50))
 print(build_subfigure("Star", 100))
 print(build_subfigure("Star", 250))
+
+
+
+
+
+
+
+
+
+
