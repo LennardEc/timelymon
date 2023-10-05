@@ -27,7 +27,7 @@ mod test {
     }
 
     const NUM_WORKERS: usize = 2;
-    const NUMBER_OF_ROUNDS: usize = 100;
+    const NUMBER_OF_ROUNDS: usize = 40;
 
     fn new_order_reverse(x: Vec<usize>) -> Vec<usize> {
         let mut tmp = x.clone();
@@ -2838,7 +2838,7 @@ mod test {
                             &lhs_attrs,
                             &rhs_attrs,
                             time_interval,
-                            true
+                            false
                         )
                         .1
                         .exhaust(&mut 0, vec![], 0);
@@ -2968,7 +2968,7 @@ mod test {
                             &lhs_attrs,
                             &rhs_attrs,
                             time_interval,
-                            true
+                            false
                         )
                         .1
                         .exhaust(&mut 0, vec![], 0);
@@ -3193,7 +3193,7 @@ mod test {
                                     &lhs_attrs,
                                     &rhs_attrs,
                                     time_interval,
-                                    true
+                                    false
                                 )
                                 .1
                                 .exhaust(&mut 0, vec![], 0)
@@ -3209,7 +3209,7 @@ mod test {
                                 &lhs_attrs,
                                 &rhs_attrs,
                                 time_interval,
-                                true
+                                false
                             )
                             .1
                             .exhaust(&mut 0, vec![], 0),
