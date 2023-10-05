@@ -64,7 +64,7 @@ pub fn parser_extended_wrapper(line: String) -> ParserReturn {
     let mut res = ParserReturn::Error("".to_string());
 
     match parser_extended(&line) {
-        Done(_, p) => {;res = p}
+        Done(_, p) => {res = p}
         _ => {}
     }
 
