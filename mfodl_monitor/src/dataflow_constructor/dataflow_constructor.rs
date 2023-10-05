@@ -56,6 +56,8 @@ struct DataflowConstructor<'a, A: Allocate> {
 pub fn create_dataflow<'a, A: Allocate>(
     graph: DependencyGraph,
     data_stream: DataStream<'a, A>,
+    out: i32,
+    dedup: bool
 ) -> (Vec<String>, MonitorStream<'a, A>) {
     // eprintln!("Initializing dataflow...");
 
@@ -81,7 +83,7 @@ pub fn create_dataflow<'a, A: Allocate>(
                 return true;
             }
 
-            dataflow_constructor.create_stream(&mut visitor, &f);
+            dataflow_constructor.create_stream(&mut visitor, &f, dedup);
 
             let dependants = graph.get_formula_dependants(&f);
             dependants.into_iter().for_each(|dependant| {
@@ -100,10 +102,11 @@ pub fn create_dataflow<'a, A: Allocate>(
     }
 
     let policy = graph.get_policy_formula();
+    //print!("{}", policy);
     if dataflow_constructor.stream_exists(&policy) {
         let (tmp_str, tmp_stream) = dataflow_constructor.get_stream(&policy);
         // add exhaust operator to filter all metadata before pushing data to output
-        return (tmp_str.clone(), tmp_stream.exhaust(&mut 0).1.clone());
+        return (tmp_str.clone(), tmp_stream.exhaust(&mut 0, tmp_str, out).1.clone());
     }
 
     panic!("Error - output stream missing");
@@ -290,7 +293,7 @@ impl<'a, A: Allocate> DataflowConstructor<'a, A> {
         (vec![], output)
     }
 
-    fn create_stream(&mut self, visitor: &mut usize, f: &Formula) {
+    fn create_stream(&mut self, visitor: &mut usize, f: &Formula, dedup: bool,) {
         if self.stream_exists(f) {
             return;
         }
@@ -307,7 +310,7 @@ impl<'a, A: Allocate> DataflowConstructor<'a, A> {
             }
             _ => {
                 let plan = generate_evaluation_plan(f);
-                self.create_stream_from_evaluation_plan(visitor, plan);
+                self.create_stream_from_evaluation_plan(visitor, plan, dedup);
             }
         };
     }
@@ -316,6 +319,7 @@ impl<'a, A: Allocate> DataflowConstructor<'a, A> {
         &mut self,
         visitor: &mut usize,
         plan: Expr,
+        dedup: bool,
     ) -> (Vec<String>, MonitorStream<'a, A>) {
         if self.stream_map.contains_key(&plan) {
             return self.stream_map.get(&plan).unwrap().clone();
@@ -338,62 +342,64 @@ impl<'a, A: Allocate> DataflowConstructor<'a, A> {
                 }
             }
             Join(e1, e2) => {
-                let (attrs1, lhs) = self.create_stream_from_evaluation_plan(visitor, *e1);
-                let (attrs2, rhs) = self.create_stream_from_evaluation_plan(visitor, *e2);
+                let (attrs1, lhs) = self.create_stream_from_evaluation_plan(visitor, *e1, dedup);
+                let (attrs2, rhs) = self.create_stream_from_evaluation_plan(visitor, *e2, dedup);
 
                 lhs.join(visitor, &rhs, &attrs1, &attrs2)
             }
             Expr::Since(e1, e2, interval) => {
-                let (attrs1, lhs) = self.create_stream_from_evaluation_plan(visitor, *e1);
-                let (attrs2, rhs) = self.create_stream_from_evaluation_plan(visitor, *e2);
+                let (attrs1, lhs) = self.create_stream_from_evaluation_plan(visitor, *e1, dedup);
+                let (attrs2, rhs) = self.create_stream_from_evaluation_plan(visitor, *e2, dedup);
                 lhs.distribute(&mut 0, true, &attrs1, &attrs2).1.since(
                     visitor,
                     &rhs.distribute(&mut 0, false, &attrs1, &attrs2).1,
                     &attrs1,
                     &attrs2,
                     interval,
+                    dedup
                 )
             }
             Expr::Until(e1, e2, interval) => {
-                let (attrs1, lhs) = self.create_stream_from_evaluation_plan(visitor, *e1);
-                let (attrs2, rhs) = self.create_stream_from_evaluation_plan(visitor, *e2);
+                let (attrs1, lhs) = self.create_stream_from_evaluation_plan(visitor, *e1, dedup);
+                let (attrs2, rhs) = self.create_stream_from_evaluation_plan(visitor, *e2, dedup);
                 lhs.distribute(&mut 0, true, &attrs1, &attrs2).1.until(
                     visitor,
                     &rhs.distribute(&mut 0, false, &attrs1, &attrs2).1,
                     &attrs1,
                     &attrs2,
                     interval,
+                    dedup
                 )
             }
             UnionJoin(e1, e2) => {
-                let (attrs1, lhs) = self.create_stream_from_evaluation_plan(visitor, *e1);
-                let (attrs2, rhs) = self.create_stream_from_evaluation_plan(visitor, *e2);
+                let (attrs1, lhs) = self.create_stream_from_evaluation_plan(visitor, *e1, dedup);
+                let (attrs2, rhs) = self.create_stream_from_evaluation_plan(visitor, *e2, dedup);
 
                 lhs.union(visitor, &rhs, &attrs1, &attrs2)
             }
             Antijoin(e1, e2) => {
-                let (attrs1, lhs) = self.create_stream_from_evaluation_plan(visitor, *e1);
-                let (attrs2, rhs) = self.create_stream_from_evaluation_plan(visitor, *e2);
+                let (attrs1, lhs) = self.create_stream_from_evaluation_plan(visitor, *e1, dedup);
+                let (attrs2, rhs) = self.create_stream_from_evaluation_plan(visitor, *e2, dedup);
 
                 lhs.anti_join(visitor, &rhs, &attrs1, &attrs2)
             }
             Project(var, expr) => {
-                let (attrs, stream) = self.create_stream_from_evaluation_plan(visitor, *expr);
+                let (attrs, stream) = self.create_stream_from_evaluation_plan(visitor, *expr, dedup);
 
                 stream.projection(visitor, &attrs, &vec![var])
             }
             Extend(var1, var2, expr) => {
-                let (attrs, stream) = self.create_stream_from_evaluation_plan(visitor, *expr);
+                let (attrs, stream) = self.create_stream_from_evaluation_plan(visitor, *expr, dedup);
 
                 stream.equality(visitor, &attrs, &var1, &var2)
             }
             Filter(var, val, expr) => {
-                let (attrs, stream) = self.create_stream_from_evaluation_plan(visitor, *expr);
+                let (attrs, stream) = self.create_stream_from_evaluation_plan(visitor, *expr, dedup);
 
                 stream.filter(visitor, attrs.clone(), var, val)
             }
             NegFilter(var, val, expr) => {
-                let (attrs, stream) = self.create_stream_from_evaluation_plan(visitor, *expr);
+                let (attrs, stream) = self.create_stream_from_evaluation_plan(visitor, *expr, dedup);
 
                 stream.neg_filter(visitor, attrs.clone(), var, val)
             }
@@ -584,7 +590,7 @@ mod tests {
             let (mut input, probe) = worker.dataflow::<usize, _, _>(|scope| {
                 let (input, stream) = scope.new_input::<(usize, String)>();
 
-                let (_attrs, output) = create_dataflow(graph.clone(), stream);
+                let (_attrs, output) = create_dataflow(graph.clone(), stream, 0, false);
 
                 let probe = output.probe();
                 output.capture_into(send);
@@ -735,7 +741,7 @@ mod tests {
             let (mut input, cap, _probe) = worker.dataflow::<usize, _, _>(|scope| {
                 let ((input, input_cap), stream) = scope.new_unordered_input::<(usize, String)>();
 
-                let (_attrs, output) = create_dataflow(graph.clone(), stream);
+                let (_attrs, output) = create_dataflow(graph.clone(), stream, 0, false);
 
                 let probe = output.probe();
                 output.capture_into(send);
@@ -976,7 +982,7 @@ mod tests {
 
     #[test]
     fn once_test() {
-        let data = vec![vec!["q(3, 5)"], vec!["q(5, 7)"], vec!["q(8, 8)", "<eos>"]];
+        let data = vec![vec!["q(3, 5)"], vec!["q(5, 7)"], vec!["q(8, 8)"]];
 
         let times = vec![(0, 0), (1, 1), (2, 2), (3, 3)];
 
@@ -984,20 +990,8 @@ mod tests {
 
         let expected = vec![
             (0, vec![(0, Data(true, vec![Arg::Int(3), Arg::Int(5)]))]),
-            (
-                1,
-                vec![
-                    (1, Data(true, vec![Arg::Int(3), Arg::Int(5)])),
-                    (1, Data(true, vec![Arg::Int(5), Arg::Int(7)])),
-                ],
-            ),
-            (
-                2,
-                vec![
-                    (2, Data(true, vec![Arg::Int(5), Arg::Int(7)])),
-                    (2, Data(true, vec![Arg::Int(8), Arg::Int(8)])),
-                ],
-            ),
+            (1, vec![(1, Data(true, vec![Arg::Int(3), Arg::Int(5)])), (1, Data(true, vec![Arg::Int(5), Arg::Int(7)])), ],),
+            (2, vec![(2, Data(true, vec![Arg::Int(5), Arg::Int(7)])), (2, Data(true, vec![Arg::Int(8), Arg::Int(8)])), ],),
         ];
 
         test_dataflow(policy, data.clone(), times.clone(), expected);
@@ -1018,7 +1012,7 @@ mod tests {
 
         test_dataflow(policy, data, times, expected);
 
-        let data = vec![vec!["q(3, 5)"], vec!["q(5, 7)"], vec!["q(8, 8)", "<eos>"]];
+        let data = vec![vec!["q(3, 5)"], vec!["q(5, 7)"], vec!["q(8, 8)"]];
 
         let times = vec![(0, 0), (1, 1), (2, 2), (3, 3)];
 
@@ -1292,7 +1286,7 @@ mod tests {
             let (mut input, cap, _probe) = worker.dataflow::<usize, _, _>(|scope| {
                 let ((input, input_cap), stream) = scope.new_unordered_input::<(usize, String)>();
 
-                let (_attrs, output) = create_dataflow(graph.clone(), stream);
+                let (_attrs, output) = create_dataflow(graph.clone(), stream, 0, false);
 
                 let probe = output.probe();
                 output.capture_into(send);
