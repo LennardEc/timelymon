@@ -41,6 +41,10 @@ path = "src/bin/fuzzer.rs"
 name = "verify"
 path = "src/bin/verify.rs"
 
+[[bin]]
+name = "test"
+path = "src/bin/res_test.rs"
+
 [features]
 simplify_formulas = []
 optimise_evaluation = []
