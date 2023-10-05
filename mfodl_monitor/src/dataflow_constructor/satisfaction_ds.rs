@@ -1,6 +1,7 @@
 #![allow(dead_code)]
 
 use std::borrow::BorrowMut;
+use std::collections::HashMap;
 
 use std::fmt;
 use std::fmt::Formatter;
