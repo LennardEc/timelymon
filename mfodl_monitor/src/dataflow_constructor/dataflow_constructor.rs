@@ -1,38 +1,34 @@
-#![allow(unused_imports)]
-#![allow(dead_code)]
-
 use std::collections::{HashMap, HashSet};
-use std::time::Instant;
+
 use timely::dataflow::channels::pact::{Exchange, Pipeline};
-use timely::dataflow::operators::feedback::ConnectLoop;
+
 use timely::dataflow::operators::generic::source;
 use timely::dataflow::operators::Delay;
 use timely::dataflow::operators::Operator;
-use timely::dataflow::operators::{FrontierNotificator, ToStream};
-use timely::dataflow::operators::{Inspect, LoopVariable};
+use timely::dataflow::operators::FrontierNotificator;
+
 use timely::dataflow::scopes::Child;
 use timely::dataflow::scopes::Root;
-use timely::dataflow::scopes::ScopeParent;
+
 use timely::dataflow::Stream;
 use timely::progress::timestamp::RootTimestamp;
 use timely::Allocate;
-use timely_communication::allocator::Generic;
-use {parse_formula, std};
+
+use parse_formula;
 
 use constants::calculate_hash;
 use dataflow_constructor::dataflow_constructor::FlowValues::{Data, MetaData};
-use dataflow_constructor::operators::Profiling;
+
 use dependency_graph_generator::dependency_graph::DependencyGraph;
-use dependency_graph_generator::dependency_graph_generator::build_dependency_graph;
+
 use evaluation_plan_generator::evaluation_plan_generator::Expr::*;
 use evaluation_plan_generator::evaluation_plan_generator::*;
-use parser::csv_parser::*;
+
 use parser::formula_syntax_tree::Arg::*;
 use parser::formula_syntax_tree::Formula::*;
 use parser::formula_syntax_tree::*;
-use parser::parser::*;
-use timeunits::TP::{CURR, PREV};
-use timeunits::{TP, TS};
+
+use timeunits::TP::PREV;
 
 use dataflow_constructor::operators::Operators;
 
@@ -447,22 +443,22 @@ impl<'a, A: Allocate> DataflowConstructor<'a, A> {
     }
 }
 
-fn contains_circular_dependency(f: &Formula, plan: &Expr) -> bool {
-    match plan {
-        Assign(_, subf) => *subf.clone() == f.clone(),
-        Project(_, expr) | Extend(_, _, expr) | Filter(_, _, expr) | NegFilter(_, _, expr) => {
-            contains_circular_dependency(f, expr)
-        }
-        UnionJoin(lhs, rhs)
-        | Join(lhs, rhs)
-        | Antijoin(lhs, rhs)
-        | Expr::Since(lhs, rhs, _)
-        | Expr::Until(lhs, rhs, _) => {
-            contains_circular_dependency(f, &*lhs) || contains_circular_dependency(f, &*rhs)
-        }
-        EMPTY | FULL | Error(_) => false,
-    }
-}
+// fn contains_circular_dependency(f: &Formula, plan: &Expr) -> bool {
+//     match plan {
+//         Assign(_, subf) => *subf.clone() == f.clone(),
+//         Project(_, expr) | Extend(_, _, expr) | Filter(_, _, expr) | NegFilter(_, _, expr) => {
+//             contains_circular_dependency(f, expr)
+//         }
+//         UnionJoin(lhs, rhs)
+//         | Join(lhs, rhs)
+//         | Antijoin(lhs, rhs)
+//         | Expr::Since(lhs, rhs, _)
+//         | Expr::Until(lhs, rhs, _) => {
+//             contains_circular_dependency(f, &*lhs) || contains_circular_dependency(f, &*rhs)
+//         }
+//         EMPTY | FULL | Error(_) => false,
+//     }
+// }
 
 fn split_fact(f: &Formula) -> (String, (Vec<usize>, Vec<String>), (Vec<usize>, Vec<Arg>)) {
     let mut name = String::new();
@@ -583,7 +579,7 @@ mod tests {
             .map(|data| data.into_iter().map(|d| d.to_string()).collect())
             .collect();
 
-        let graph = build_dependency_graph(&parse_formula(&policy));
+        let graph = dependency_graph_generator::dependency_graph_generator::build_dependency_graph(&parse_formula(&policy));
         timely::execute(timely::Configuration::Process(NUM_WORKERS), move |worker| {
             let send = send.lock().unwrap().clone();
 

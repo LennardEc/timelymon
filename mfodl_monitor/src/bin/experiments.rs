@@ -366,7 +366,7 @@ fn delay_input(policy: String, path_data: String, path_result: String, workers: 
     let (tps, result) = parse_delay_csv_file_to_vec(path_data);
     println!("Size res: {}", result.len());
 
-    let mut expected = parse_verimon_results(path_result);
+    let expected = parse_verimon_results(path_result);
     println!("Time elapsed preparation is: {:?}", start.elapsed());
 
     let start_overhead = Instant::now();
@@ -438,7 +438,7 @@ fn delay_input(policy: String, path_data: String, path_result: String, workers: 
     let mut btree_res = BTreeMap::new();
     actual_res.iter().for_each(|(tp, data)| {
         let mut tmp_vec = Vec::new();
-        let mut ts = data[0].0;
+        let ts = data[0].0;
         data.iter().for_each(|(_, rec)| match rec {
             Data(_, rec) => tmp_vec.push(rec.clone()),
             MetaData(_, _) => {}
@@ -799,7 +799,7 @@ fn in_order_input(policy: String, path_data: String, path_result: String, worker
         datas.push(tuples.clone());
     });
 
-    let mut expected = parse_verimon_results(path_result);
+    let expected = parse_verimon_results(path_result);
     println!("Time elapsed preparation is: {:?}", start.elapsed());
 
     let start_overhead = Instant::now();
@@ -873,7 +873,7 @@ fn in_order_input(policy: String, path_data: String, path_result: String, worker
     let mut btree_res = BTreeMap::new();
     actual_res.iter().for_each(|(tp, data)| {
         let mut tmp_vec = Vec::new();
-        let mut ts = data[0].0;
+        let ts = data[0].0;
         data.iter().for_each(|(_, rec)| match rec {
             Data(_, rec) => tmp_vec.push(rec.clone()),
             MetaData(_, _) => {}

@@ -1,7 +1,7 @@
 #![allow(dead_code)]
 
 use std::borrow::BorrowMut;
-use std::collections::HashMap;
+
 use std::fmt;
 use std::fmt::Formatter;
 use dataflow_constructor::satisfaction_ds::Intervals::{Interval, Literal};
@@ -585,13 +585,13 @@ fn print_vec(vec1: Vec<Intervals>) {
 
 #[cfg(test)]
 mod test_ds {
-    use std::cmp::Ordering;
+    
     use std::collections::HashMap;
     use std::vec;
 
     extern crate itertools;
     use dataflow_constructor::satisfaction_ds::test_ds::itertools::Itertools;
-    use dataflow_constructor::satisfaction_ds::{compare, find_index_neg, Intervals, NaiveSatisfactionDs, SatisfactionDs, Subscriber};
+    use dataflow_constructor::satisfaction_ds::{Intervals, NaiveSatisfactionDs, SatisfactionDs};
     use dataflow_constructor::satisfaction_ds::Intervals::{Interval, Literal};
     use parser::formula_syntax_tree::Arg;
 
@@ -984,7 +984,7 @@ mod test_ds {
         let example1 = unzip_output(vec![vec![1, 3], vec![0,0], vec![4,4], vec![], vec![5,5]]);
         assert_eq!(correct, example1);
 
-        let example2 = unzip_output(vec![vec![0, 5]]);
+        let _example2 = unzip_output(vec![vec![0, 5]]);
         assert_eq!(correct, example1);
     }
 
@@ -1012,7 +1012,7 @@ mod test_ds {
 
     fn order_output(res : Vec<(Vec<Arg>, Vec<usize>, usize)>) -> HashMap<Vec<Arg>, Vec<usize>> {
         let mut hash : HashMap<Vec<Arg>, Vec<Vec<usize>>> = HashMap::new();
-        for (valuation, vec, bound) in res {
+        for (valuation, vec, _bound) in res {
             hash.entry(valuation).or_default().push(vec);
         }
 

@@ -100,20 +100,32 @@ fn main() {
         match File::create(file_name) {
             Ok(mut file) => {
                 res.iter().for_each(|(tp, flow)| {
-                    writeln!(file, "{}: ", tp);
+                    match writeln!(file, "{}: ", tp) {
+                        Err(err) => println!("Error writing: {}", err),
+                        _ => (),
+                    }
                     flow.iter().for_each(|d| {
                         let ver = d.1.clone();
                         match ver {
                             Data(true, vals) => {
                                 vals.iter().for_each(|val| {
-                                    write!(file, "{} ", val);
+                                    match write!(file, "{} ", val) {
+                                        Err(err) => println!("Error writing: {}", err),
+                                        _ => (),
+                                    };
                                 });
-                                writeln!(file, "");
+                                match writeln!(file, "") {
+                                    Err(err) => println!("Error writing: {}", err),
+                                    _ => (),
+                                };
                             }
                             _ => (),
                         }
                     });
-                    writeln!(file, "");
+                    match writeln!(file, "") {
+                        Err(err) => println!("Error writing: {}", err),
+                        _ => (),
+                    };
                 });
             }
             Err(e) => println!("Error {:?}", e),
@@ -141,7 +153,7 @@ fn execute_from_stdin(
     timely::execute(timely::Configuration::Process(workers), move |worker| {
         let mut threshold = 0;
         let send = send.lock().unwrap().clone();
-        let (mut input, mut cap, probe) = worker.dataflow::<usize, _, _>(|scope| {
+        let (mut input, mut cap, _probe) = worker.dataflow::<usize, _, _>(|scope| {
             let ((input, input_cap), stream) = scope.new_unordered_input::<(usize, String)>();
 
             let (_attrs, output) = create_dataflow(graph.clone(), stream, out, dedup);
@@ -243,7 +255,7 @@ fn execute_from_file(
         let mut threshold = 0;
         //let mut counter = 0;
         let send = send.lock().unwrap().clone();
-        let (mut input, mut cap, probe) = worker.dataflow::<usize, _, _>(|scope| {
+        let (mut input, mut cap, _probe) = worker.dataflow::<usize, _, _>(|scope| {
             let ((input, input_cap), stream) = scope.new_unordered_input::<(usize, String)>();
 
             let (_attrs, output) = create_dataflow(graph.clone(), stream, out, dedup);
