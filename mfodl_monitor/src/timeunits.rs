@@ -36,6 +36,26 @@ impl TimeInterval {
             },
         }
     }
+
+    pub fn get_raw_start(self) -> usize {
+        match self {
+            TimeInterval { start, end: _ } => match start {
+                FINITE(x) => x,
+                INFINITY => 0,
+                _ => 0,
+            },
+        }
+    }
+
+    pub fn get_raw_end(self) -> usize {
+        match self {
+            TimeInterval { start: _, end } => match end {
+                FINITE(x) => x,
+                INFINITY => 0,
+                _ => 0,
+            },
+        }
+    }
 }
 
 impl Add<usize> for TimeInterval {
