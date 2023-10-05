@@ -35,7 +35,7 @@ res_monpoly = {}
 os.chdir(path_to_mfodl)
 # todo call build_data_script
 
-for (name, formula) in [("Triangle", "((Once[0,7] A(a,b)) && B(b,c)) && (~ Eventually[0,7] C(c,a))"), ("Linear", "((Once[0,7] A(a,b)) && B(b,c)) && Eventually[0,7] C(c,d)"), ("Star", "((Once[0,7] A(a,b)) && B(a,c)) && Eventually[0,7] C(a,d)")]:
+for (name, formula) in [("Negated_Triangle", "((Once[0,7] A(a,b)) && B(b,c)) && (~ Eventually[0,7] C(c,a))"), ("Triangle", "((Once[0,7] A(a,b)) && B(b,c)) && (Eventually[0,7] C(c,a))"), ("Linear", "((Once[0,7] A(a,b)) && B(b,c)) && Eventually[0,7] C(c,d)"), ("Star", "((Once[0,7] A(a,b)) && B(a,c)) && Eventually[0,7] C(a,d)")]:
 	for (key, data) in data_timely.items():
 		print(key)
 		time_per_file = []
@@ -45,7 +45,7 @@ for (name, formula) in [("Triangle", "((Once[0,7] A(a,b)) && B(b,c)) && (~ Event
 				times = []
 				for i in range(0, runs):
 					start = time.time()
-					os.system("./target/release/timelymon " + "\"" + formula + "\"" + " data/" + name + "/" + d + " -w" + str(nm))
+					os.system("./target/release/timelymon " + "\"" + formula + "\"" + " data/" + name + "/" + d + " -m 2 -w " + str(nm))
 					res = time.time() - start
 					print(res)
 					times.append(res)
@@ -55,7 +55,7 @@ for (name, formula) in [("Triangle", "((Once[0,7] A(a,b)) && B(b,c)) && (~ Event
 
 
 # monpoly/verimon
-options = [("Triangle", "((ONCE[0,7] A(a,b)) AND B(b,c)) AND (NOT EVENTUALLY[0,7] C(c,a))"), ("Linear", "((ONCE[0,7] A(a,b)) AND B(b,c)) AND EVENTUALLY[0,7] C(c,d)"), ("Star", "((ONCE[0,7] A(a,b)) AND B(a,c)) AND EVENTUALLY[0,7] C(a,d)")]
+options = [("Negated_Triangle", "((ONCE[0,7] A(a,b)) AND B(b,c)) AND (EVENTUALLY[0,7] C(c,a))"), ("Negated_Triangle", "((ONCE[0,7] A(a,b)) AND B(b,c)) AND (NOT EVENTUALLY[0,7] C(c,a))"), ("Linear", "((ONCE[0,7] A(a,b)) AND B(b,c)) AND EVENTUALLY[0,7] C(c,d)"), ("Star", "((ONCE[0,7] A(a,b)) AND B(a,c)) AND EVENTUALLY[0,7] C(a,d)")]
 os.chdir(path_to_monpoly)
 #write sig file
 if not os.path.exists("Benchmark.sig"):
@@ -129,12 +129,12 @@ def build_subfigure(formula, tps):
 	subfigure = "\\begin{subfigure}[t]{.5\\textwidth}\n \\centering \n \\begin{tikzpicture}[scale = \\plotscale] \n \\begin{axis}[xlabel = Number of Workers, ylabel = Time in Seconds, y post scale=0.70]\n"
 	for (setting, colormark) in zip(settings, colormarks):
 		vals = extract_data(setting, formula, tps)
-		subfigure += "\\addplot [domain=]" + str(numbers_worker[0]) + ":" + str(numbers_worker[len(numbers_worker)-1]) + ", color=" + colormark[i] + "] coordinates {" + convert_list_to_coordinates(vals) + "};\n"
+		subfigure += "\\addplot [domain=" + str(numbers_worker[0]) + ":" + str(numbers_worker[len(numbers_worker)-1]) + ", color=" + colormark + "] coordinates {" + convert_list_to_coordinates(vals) + "};\n"
 	subfigure += "\\end{axis} \n \\end{tikzpicture} \n \\caption{" + formula + "; " + str(tps) + " time-points} \n \\label{fig:" + formula + str(tps) + "} \n \\end{subfigure}%"
 	
 	os.chdir(path_to_mfodl)
-	os.system("mkdir result_subfigure")
-	os.chdir("result_subfigure")
+	os.system("mkdir result_subfigure_1")
+	os.chdir("result_subfigure_1")
 
 	with open(formula + "" + str(tps) + ".txt", "w") as f:
 		f.write(subfigure)
@@ -144,6 +144,10 @@ def build_subfigure(formula, tps):
 
 print_result("timelymon")
 
+
+print(build_subfigure("Negated_Triangle", 50))
+print(build_subfigure("Negated_Triangle", 100))
+print(build_subfigure("Negated_Triangle", 250))
 
 print(build_subfigure("Linear", 50))
 print(build_subfigure("Linear", 100))
