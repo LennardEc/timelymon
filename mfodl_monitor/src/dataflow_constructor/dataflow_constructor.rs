@@ -521,13 +521,15 @@ mod tests {
     use std::collections::BTreeMap;
     use std::path::PathBuf;
     use std::time::Instant;
-    use timely;
+    use ::{dependency_graph_generator, timely};
     use timely::dataflow::operators::capture::extract::Extract;
     use timely::dataflow::operators::Capture;
     use timely::dataflow::operators::Input;
     use timely::dataflow::operators::{Probe, UnorderedInput};
 
     use timely::progress::nested::product::Product;
+    use build_dependency_graph;
+    use parser::csv_parser::{parse_csv_file_to_vec, parse_verimon_results};
 
     use parser::formula_syntax_tree::Arg;
 
