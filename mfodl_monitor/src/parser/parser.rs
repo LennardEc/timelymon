@@ -872,4 +872,27 @@ mod tests {
         let actual = parse_formula(input);
         assert_eq!(expected, actual);
     }
+
+    #[test]
+    fn nokia() {
+        let input = "((Once [0,108000] Eu.Ev.insert(u,\'db2\',v,data))) || Eventually[0,108000] (Eu.Ev.insert(u,\'db2\',v,data))".to_string();
+        let lhs = "Once [0,108000] (Eu.Ev.insert(u,\'db2\',v,data))".to_string();
+        let rhs = "Eventually[0,108000] (Eu.Ev.insert(u,\'db2\',v,data))".to_string();
+
+        let lhs_expected = build_once(build_exists("u", build_exists("v", build_fact("insert", vec!["u", "'db2'", "v", "data"]))), TimeInterval::new(TS::new(0), TS::new(108000)));
+        let rhs_expected = build_eventually(build_exists("u", build_exists("v", build_fact("insert", vec!["u", "'db2'", "v", "data"]))), TimeInterval::new(TS::new(0), TS::new(108000)));
+
+        let lhs_actual = parse_formula(&lhs);
+        assert_eq!(lhs_actual, lhs_expected);
+
+        let rhs_actual = parse_formula(&rhs);
+        assert_eq!(rhs_actual, rhs_expected);
+
+        let formula_expected = build_disj(lhs_expected, rhs_expected);
+        let formula_actual = parse_formula(&input);
+        assert_eq!(formula_expected, formula_actual);
+
+
+
+    }
 }

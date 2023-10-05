@@ -1,20 +1,12 @@
-// TODO
-// 1. build subscriber mechanism
-//   1.1 without clean_up
-//   1.2 introduce clean_up
-// 2. simplify SatisfactionDS
-//   2.1 test new performance
-// 3. use new data structure
-//   3.1 compare performance
 #![allow(dead_code)]
 
 use std::borrow::BorrowMut;
 
 use std::fmt;
 use std::fmt::Formatter;
-
 use dataflow_constructor::satisfaction_ds::Intervals::{Interval, Literal};
 use parser::formula_syntax_tree::Arg;
+use timeunits::TimeInterval;
 
 pub trait SatsCollection {
     fn empty(since_or_until : bool) -> Self;
@@ -31,10 +23,10 @@ pub trait SatisfactionDs {
     fn add_subscriber(self: &mut Self, record: Vec<Arg>, bound: usize);
     fn insert(self: &mut Self, time_point : usize);
     fn slide_bound(&mut self, new_bound: usize);
-    fn single_output(self: &mut Self) -> Vec<(Vec<Arg>, Vec<usize>, usize)>;
+    fn single_output(self: &mut Self, tuple: Vec<Arg>, tp: usize) -> Vec<(Vec<Arg>, Vec<usize>, usize)>;
     fn output(self: &mut Self) -> Vec<(Vec<Arg>, Vec<usize>, usize)>;
     fn clean_up(self: &mut Self, time_point: usize);
-    fn safe_remove_subscriber(self: &mut Self, gap_tp: usize);
+    fn safe_remove_subscriber(self: &mut Self, tp_to_ts: &mut HashMap<usize, usize>, interval: TimeInterval, gap_tp: usize);
 }
 
 #[derive(Hash, Eq, Clone, Debug, PartialEq, PartialOrd, Ord, Abomonation, Copy)]
@@ -60,14 +52,13 @@ impl fmt::Display for Intervals {
 pub struct Subscriber {
     pub(crate) bound: u64,
     pub(crate) returned_satisfactions: u64,
-    pub(crate) record: Vec<Arg>,
 }
 
 #[derive(Default)]
 pub struct NaiveSatisfactionDs {
     pub(crate) satisfactions: Vec<Intervals>,
     pub(crate) since_or_until: bool,
-    pub(crate) subscriber: Vec<Subscriber>,
+    pub(crate) subscriber: HashMap<Vec<Arg>, Vec<(usize, usize)>>,
 }
 
 
@@ -136,8 +127,8 @@ fn find_index_subs(tmp : &Vec<Subscriber>, k: usize) -> Option<usize> {
 
 impl SatisfactionDs for NaiveSatisfactionDs {
     fn empty(mode : bool) -> Self{
-        let x: Vec<Subscriber> = Vec::with_capacity(1000);
-        let sats : Vec<Intervals> = Vec::with_capacity(25); // arbitrary value
+        let x: HashMap<Vec<Arg>, Vec<(usize, usize)>> = HashMap::with_capacity(8);
+        let sats : Vec<Intervals> = Vec::with_capacity(8); // arbitrary value
 
         NaiveSatisfactionDs {
             subscriber: x,
@@ -159,7 +150,8 @@ impl SatisfactionDs for NaiveSatisfactionDs {
         //if let Some(index) =  find_index_subs(&self.subscriber, bound) {
         //    self.subscriber.insert(index, Subscriber{ record, bound: bound as u64, returned_satisfactions: bound as u64 })
         //}
-        self.subscriber.push( Subscriber{ record, bound: bound as u64, returned_satisfactions: bound as u64 })
+        self.subscriber.entry(record).or_insert_with(|| Vec::new()).push((bound, bound));
+        //self.subscriber.push( Subscriber{ record, bound: bound as u64, returned_satisfactions: bound as u64 })
     }
 
     // should remain functional
@@ -289,23 +281,26 @@ impl SatisfactionDs for NaiveSatisfactionDs {
         }
     }
 
-    fn single_output(&mut self) -> Vec<(Vec<Arg>, Vec<usize>, usize)> {
+    fn single_output(&mut self, tuple: Vec<Arg>, tp: usize) -> Vec<(Vec<Arg>, Vec<usize>, usize)> {
         if self.satisfactions.is_empty() { return vec![] };
         let length = self.satisfactions.len();
-        let length_sub = self.subscriber.len()-1;
         let func = if self.since_or_until {output_since} else {output_until};
-        let mut res = vec![];
-        res.reserve(1);
+        let mut res = Vec::with_capacity(1);
 
-        let sub = self.subscriber[length_sub].borrow_mut();
+        let subs = self.subscriber.entry(tuple.clone()).or_default();
+        let mut sub = subs[subs.len()-1];
         if length == 1 {
             let elem = self.satisfactions[0].clone();
-            res.push((sub.record.clone(), func(elem, sub), sub.bound as usize))
+            let (result_range, new_returned_sats) = func(elem, sub.0 as u64, sub.1 as u64);
+            sub.1 = new_returned_sats as usize;
+            res.push((tuple.clone(), result_range, sub.0))
         }else {
-            let b = if self.since_or_until {sub.bound as usize + 1} else {if sub.bound > 1 { sub.bound as usize - 1 } else { 0 }};
+            let b = if self.since_or_until {sub.0 + 1} else {if sub.0 > 1 { sub.0 - 1 } else { 0 }};
             if let Some(ind) = find_index_neg(&self.satisfactions, b) {
                 if ind != length {
-                    res.push((sub.record.clone(), func(self.satisfactions[ind].clone(), sub), sub.bound as usize))
+                    let (result_range, new_returned_sats) = func(self.satisfactions[ind].clone(), sub.0 as u64, sub.1 as u64);
+                    sub.1 = new_returned_sats as usize;
+                    res.push((tuple.clone(), result_range, sub.0))
                 }
             }
         }
@@ -316,25 +311,36 @@ impl SatisfactionDs for NaiveSatisfactionDs {
     fn output(&mut self) -> Vec<(Vec<Arg>, Vec<usize>, usize)> {
         if self.satisfactions.is_empty() { return vec![] };
         let length = self.satisfactions.len();
-        let mut res = Vec::with_capacity(self.subscriber.len());
+        let mut hash_map_length = 0;
+        self.subscriber.iter().for_each(|(_, x)|
+            hash_map_length += x.len()
+        );
+        let mut res = Vec::with_capacity(hash_map_length);
         let func = if self.since_or_until {output_since} else {output_until};
 
         if length == 1 {
             let elem = self.satisfactions[0].clone();
-            for sub in self.subscriber.iter_mut() {
-                    res.push((sub.record.clone(), func(elem, sub), sub.bound as usize));
+            for (sub_rec, subs) in self.subscriber.iter_mut() {
+                for sub in subs {
+                    let (result_range, new_returned_sats) = func(elem, sub.0 as u64, sub.1 as u64);
+                    sub.1 = new_returned_sats as usize;
+                    res.push((sub_rec.clone(), result_range, sub.0));
+                }
             }
         }else {
-            for sub in self.subscriber.iter_mut() {
-                let b = if self.since_or_until {sub.bound as usize + 1} else {if sub.bound > 1 { sub.bound as usize - 1 } else { 0 }};
-                if let Some(ind) = find_index_neg(&self.satisfactions, b) {
-                    if ind != length {
-                        res.push((sub.record.clone(), func(self.satisfactions[ind].clone(), sub), sub.bound as usize));
+            for (sub_rec, subs) in self.subscriber.iter_mut() {
+                for sub in subs {
+                    let b = if self.since_or_until {sub.0 + 1} else {if sub.0 > 1 { sub.0 - 1 } else { 0 }};
+                    if let Some(ind) = find_index_neg(&self.satisfactions, b) {
+                        if ind != length {
+                            let (result_range, new_returned_sats) = func(self.satisfactions[ind].clone(), sub.0 as u64, sub.1 as u64);
+                            sub.1 = new_returned_sats as usize;
+                            res.push((sub_rec.clone(), result_range, sub.0));
+                        }
                     }
                 }
             }
         }
-
         return res
     }
 
@@ -347,14 +353,32 @@ impl SatisfactionDs for NaiveSatisfactionDs {
         self.satisfactions = tmp_ds.satisfactions;
     }
 
-    fn safe_remove_subscriber(self: &mut Self, gap_tp: usize) {
+    fn safe_remove_subscriber(self: &mut Self, tp_to_ts: &mut HashMap<usize, usize>, interval: TimeInterval, gap_tp: usize) {
         let mode = self.since_or_until;
-        self.subscriber.retain(|sub| { !safe_to_remove_sub(mode, sub.bound as usize, sub.returned_satisfactions as usize, gap_tp) });
+        for (_, subs) in self.subscriber.iter_mut() {
+            subs.retain(|sub| {
+                let current_ts = *tp_to_ts.entry(gap_tp).or_default();
+                let bound_ts = *tp_to_ts.entry(sub.0).or_default();
+
+                let res = if mode {
+                    match interval.get_end() {
+                        None => false,
+                        Some(b) => (bound_ts as i64) < (current_ts as i64) - (b as i64)
+                    }
+                } else {
+                    bound_ts < current_ts
+                };
+
+                !res
+            });
+        }
     }
 }
 
+
 fn safe_to_remove_sub(mode : bool, bound : usize, returned_satisfactions : usize, gap_tp : usize) -> bool {
     // the passed value gap_tp is a gap or cut off, given that all values until the cut off are outputted the subscriber served it's purpose and can be discarded
+    //println!("curr_tp {}       bound {}      diff {}", gap_tp, bound, (gap_tp - bound) as i64);
     if mode {
         // gap is to right of the bound
         let is_relevant = gap_tp >= bound as usize;
@@ -378,10 +402,7 @@ fn safe_to_remove_sub(mode : bool, bound : usize, returned_satisfactions : usize
 }
 
 
-fn output_until(tail :Intervals, sub : &mut Subscriber) -> Vec<usize> {
-    let bound = sub.bound;
-    let returned_satisfactions= sub.returned_satisfactions;
-
+fn output_until(tail :Intervals,  bound: u64, returned_satisfactions: u64) -> (Vec<usize>, u64){
     // check if the first element is connected to the lower bound in other words consecutive
     let last_elem_connect = match tail {
         Literal(a) => if a == bound as u64 {true} else {a+1 == bound as u64 },
@@ -398,17 +419,13 @@ fn output_until(tail :Intervals, sub : &mut Subscriber) -> Vec<usize> {
     // if the last element is connected and the new longest sequence is smaller than the smallest returned satisfaction
     return if last_elem_connect && (longest_seq < returned_satisfactions as u64) {
         let lower_elem = if returned_satisfactions >= 1 {returned_satisfactions - 1} else {0};
-        sub.returned_satisfactions = longest_seq;
-        vec![longest_seq as usize, lower_elem as usize]
+        (vec![longest_seq as usize, lower_elem as usize], longest_seq)
     } else {
-        vec![]
+        (vec![], returned_satisfactions)
     };
 }
 
-fn output_since(head :Intervals, sub : &mut Subscriber) -> Vec<usize> {
-    let bound = sub.bound;
-    let returned_satisfactions= sub.returned_satisfactions;
-
+fn output_since(head :Intervals, bound: u64, returned_satisfactions: u64) -> (Vec<usize>, u64) {
     let first_elem_connect = match head {
         // new case a-1 can be negative!
         Literal(a) => if a == bound as u64 {true} else { if a >= 1 {a-1 == bound as u64 } else {false}},
@@ -425,10 +442,9 @@ fn output_since(head :Intervals, sub : &mut Subscriber) -> Vec<usize> {
     // if the first element is connected and the new longest sequence is bigger than the highest returned satisfaction
     return if first_elem_connect && (longest_seq > returned_satisfactions as u64) {
         let lower_elem = returned_satisfactions + 1;
-        sub.returned_satisfactions = longest_seq;
-        vec![lower_elem as usize, longest_seq as usize]
+        (vec![lower_elem as usize, longest_seq as usize], longest_seq)
     } else {
-        vec![]
+        (vec![], returned_satisfactions)
     };
 }
 
@@ -519,32 +535,32 @@ fn slide_upper_bound(ds: &mut NaiveSatisfactionDs, new_bound: usize) {
                 // if new bound is the last element of the interval change too
                 Interval(a, b) =>
                 // adapt interval if new bound in between
-                {
-                    if (a < new_bound as u64) && ((new_bound as u64) < b) {
-                        // a == new b
-                        if a == (new_bound - 1) as u64 {
+                    {
+                        if (a < new_bound as u64) && ((new_bound as u64) < b) {
+                            // a == new b
+                            if a == (new_bound - 1) as u64 {
+                                Literal(a)
+                            } else {
+                                Interval(a, (new_bound - 1) as u64)
+                            }
+                        }
+                        // new bound is one bigger than the leftmost element, convert Interval to literal
+                        else if (new_bound as u64) - 1 == a {
                             Literal(a)
-                        } else {
-                            Interval(a, (new_bound - 1) as u64)
+                        }
+                        // new bound is equal to b
+                        else if (new_bound as u64) == b {
+                            if a == (new_bound - 1) as u64 {
+                                Literal(a)
+                            } else {
+                                Interval(a, (b - 1) as u64)
+                            }
+                        }
+                        // unscattered interval
+                        else {
+                            Interval(a, b)
                         }
                     }
-                    // new bound is one bigger than the leftmost element, convert Interval to literal
-                    else if (new_bound as u64) - 1 == a {
-                        Literal(a)
-                    }
-                    // new bound is equal to b
-                    else if (new_bound as u64) == b {
-                        if a == (new_bound - 1) as u64 {
-                            Literal(a)
-                        } else {
-                            Interval(a, (b - 1) as u64)
-                        }
-                    }
-                    // unscattered interval
-                    else {
-                        Interval(a, b)
-                    }
-                }
             };
 
             ds.satisfactions[new_ind] = new_first;

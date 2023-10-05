@@ -73,20 +73,23 @@ pub fn parser_extended_wrapper(line: String) -> ParserReturn {
 
 pub fn parse_csv_file_to_vec(path: PathBuf) -> BTreeMap<(usize, usize), Vec<String>> {
     let mut result: BTreeMap<(usize, usize), Vec<String>> = BTreeMap::new();
-    if let Ok(f) = File::open(path.clone()) {
-        let file = BufReader::new(&f);
-        for line in file.lines() {
-            let l = line.unwrap();
-            match parse_command(&l) {
-                Done(_a, (f, tp, ts)) => {
-                    result
-                        .entry((tp.clone(), ts.clone()))
-                        .or_default()
-                        .push(f.to_string());
+    match File::open(path.clone()) {
+        Ok(f) => {
+            let file = BufReader::new(&f);
+            for line in file.lines() {
+                let l = line.unwrap();
+                match parse_command(&l) {
+                    Done(_a, (f, tp, ts)) => {
+                        result
+                            .entry((tp.clone(), ts.clone()))
+                            .or_default()
+                            .push(f.to_string());
+                    }
+                    _ => {}
                 }
-                _ => {}
             }
         }
+        Err(e) => {println!("Error: {}", e)}
     }
     result
 }
@@ -135,15 +138,6 @@ pub fn parse_delay_csv_file_to_vec(path: String) -> (usize, Vec<(usize, Vec<(usi
     let ind = result.len() - 1;
     tmp_res.push((result[ind].1, result[ind].2.clone()));
     agg_res.push((result[ind].0, tmp_res.clone()));
-
-    let mut vals = 0;
-    for (_, vec) in agg_res.clone() {
-        vals += vec.len();
-    }
-
-    println!("Number of timepoint: {}", tps.len());
-    println!("Agg. results length: {}", agg_res.len());
-    println!("Number of elements : {}", vals);
 
     (tps.len(), agg_res)
 }
@@ -204,7 +198,15 @@ fn tuples(input: &str) -> IResult<&str, Vec<Vec<Arg>>> {
     return Done(str, res);
 }
 
-/*named!(tuple<&str, Vec<Arg>>,
+// TODO new parser with all more than 3 or 4 formats
+
+named!(tuple<&str, Vec<Arg>>,
+    ws!(alt_complete!(
+         tuple3 | tuple2 |tuple4
+    ))
+);
+
+named!(tuple2<&str, Vec<Arg>>,
     ws!(do_parse!(
         tag!("(") >>
         t0: arg >>
@@ -213,11 +215,9 @@ fn tuples(input: &str) -> IResult<&str, Vec<Vec<Arg>>> {
         tag!(")") >>
         (vec![t0, t1])
     ))
-);*/
+);
 
-// TODO new parser with all 3 formats
-
-named!(tuple<&str, Vec<Arg>>,
+named!(tuple3<&str, Vec<Arg>>,
     ws!(do_parse!(
         tag!("(") >>
         t0: arg >>
@@ -227,6 +227,21 @@ named!(tuple<&str, Vec<Arg>>,
         t2: arg >>
         tag!(")") >>
         (vec![t0, t1, t2])
+    ))
+);
+
+named!(tuple4<&str, Vec<Arg>>,
+    ws!(do_parse!(
+        tag!("(") >>
+        t0: arg >>
+        tag!(",") >>
+        t1: arg >>
+        tag!(",") >>
+        t2: arg >>
+        tag!(",") >>
+        t3: arg >>
+        tag!(")") >>
+        (vec![t0, t1, t2, t3])
     ))
 );
 

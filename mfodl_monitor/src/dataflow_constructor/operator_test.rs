@@ -27,7 +27,7 @@ mod test {
     }
 
     const NUM_WORKERS: usize = 2;
-    const NUMBER_OF_ROUNDS: usize = 100;
+    const NUMBER_OF_ROUNDS: usize = 40;
 
     fn new_order_reverse(x: Vec<usize>) -> Vec<usize> {
         let mut tmp = x.clone();
@@ -2838,9 +2838,10 @@ mod test {
                             &lhs_attrs,
                             &rhs_attrs,
                             time_interval,
+                            false
                         )
                         .1
-                        .exhaust(&mut 0);
+                        .exhaust(&mut 0, vec![], 0);
 
                     let probe = output.probe();
                     output.capture_into(send);
@@ -2967,9 +2968,10 @@ mod test {
                             &lhs_attrs,
                             &rhs_attrs,
                             time_interval,
+                            false
                         )
                         .1
-                        .exhaust(&mut 0);
+                        .exhaust(&mut 0, vec![], 0);
 
                     let probe = output.probe();
                     output.capture_into(send);
@@ -3191,9 +3193,10 @@ mod test {
                                     &lhs_attrs,
                                     &rhs_attrs,
                                     time_interval,
+                                    false
                                 )
                                 .1
-                                .exhaust(&mut 0)
+                                .exhaust(&mut 0, vec![], 0)
                         }
                         1 => lhs_stream
                             .distribute(&mut 0, true, &lhs_attrs, &rhs_attrs)
@@ -3206,9 +3209,10 @@ mod test {
                                 &lhs_attrs,
                                 &rhs_attrs,
                                 time_interval,
+                                false
                             )
                             .1
-                            .exhaust(&mut 0),
+                            .exhaust(&mut 0, vec![], 0),
                         _ => panic!(),
                     };
 

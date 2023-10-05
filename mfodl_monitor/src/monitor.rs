@@ -20,7 +20,7 @@ pub fn monitor_start(policy: String, filepath: String) {
         let (mut input, probe) = worker.dataflow::<usize, _, _>(|scope| {
             let (input, data_stream) = scope.new_input::<(usize, String)>();
 
-            let (_attrs, output) = create_dataflow(dependency_graph.clone(), data_stream);
+            let (_attrs, output) = create_dataflow(dependency_graph.clone(), data_stream, 0, true);
 
             let mut prev_tp = -1;
             output.inspect_time(move |time, tuple| {
