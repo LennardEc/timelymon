@@ -8,13 +8,14 @@ extern crate timely;
 use std::collections::BTreeMap;
 use std::fs::File;
 use std::io;
-use std::io::{BufRead, Write};
+use std::io::{BufRead, BufReader, Write};
 use std::{println, writeln};
 
 use mfodl_monitor::dataflow_constructor::dataflow_constructor::FlowValues::{Data};
 use mfodl_monitor::parser::formula_syntax_tree::Arg;
 use mfodl_monitor::{build_dependency_graph, create_dataflow, parse_formula};
 use std::path::PathBuf;
+use std::time::Instant;
 
 use structopt::StructOpt;
 use timely::dataflow::operators::capture::Extract;
@@ -39,13 +40,25 @@ pub struct ProgArgs {
     /// Data set file. Example: data/50K50TS.csv. If not set Timelymon will expect a data stream from stdin
     file: Option<PathBuf>,
 
-    //Number of workers
+    ///Number of workers
     #[structopt(short, long, default_value = "1")]
     workers: usize,
 
     /// Save output to file
     #[structopt(short, long)]
     output_file: Option<String>,
+
+    /// write to file (0), print to stdin (1) or disregard input (2)
+    #[structopt(short, long, default_value = "0")]
+    mode_out_put: usize,
+
+    /// Step size of workers
+    #[structopt(short, long, default_value = "1000")]
+    step: usize,
+
+    // Duplication: default deduplication (0), or allows for duplicates (1)
+    #[structopt(short, long)]
+    deduplication: bool,
 }
 
 fn main() {
@@ -55,12 +68,32 @@ fn main() {
     let some_path_data = args.file;
     let num_workers = args.workers;
     let output_file = args.output_file;
+    let out_put_options = args.mode_out_put;
+    let step = args.step;
+    let dedup = args.deduplication;
+
+    let out_put_mode = match out_put_options {
+            0 => 0,
+            1 => 1,
+            _ => 2,
+    };
+
+    // Check if policy is a file
+    let new_policy = if let Ok(f) = File::open(policy.clone()) {
+        let mut res = "".to_string();
+        for line in BufReader::new(&f).lines() {
+            res = res + &*line.unwrap()
+        }
+        res.to_string()
+    }else {
+        policy
+    };
 
     // println!("{} {:?}", policy.clone(), path_data.clone());
     let res = if let Some(path_data) = some_path_data {
-        execute_from_file(policy.clone(), path_data.clone(), num_workers)
+        execute_from_file(new_policy.clone(), path_data.clone(), num_workers, step, out_put_mode, dedup)
     } else {
-        execute_from_stdin(policy.clone(), num_workers)
+        execute_from_stdin(new_policy.clone(), num_workers, step, out_put_mode, dedup)
     };
 
     if let Some(file_name) = output_file {
@@ -87,9 +120,13 @@ fn main() {
         }
     }
 }
+
 fn execute_from_stdin(
     policy: String,
     workers: usize,
+    step: usize,
+    out: i32,
+    dedup: bool,
 ) -> Vec<(
     usize,
     Vec<(
@@ -107,7 +144,7 @@ fn execute_from_stdin(
         let (mut input, mut cap, probe) = worker.dataflow::<usize, _, _>(|scope| {
             let ((input, input_cap), stream) = scope.new_unordered_input::<(usize, String)>();
 
-            let (_attrs, output) = create_dataflow(graph.clone(), stream);
+            let (_attrs, output) = create_dataflow(graph.clone(), stream, out, dedup);
 
             let probe = output.probe();
             output.capture_into(send);
@@ -119,7 +156,7 @@ fn execute_from_stdin(
             let mut current = 0;
             let mut current_is_set = false;
 
-            let mut current_segment = Vec::with_capacity(1000);
+            let mut current_segment = Vec::with_capacity(step);
             for line in io::stdin().lines() {
                 match parser_extended_wrapper(line.unwrap()) {
                     ParserReturn::Data(tp, ts, val) => {
@@ -156,7 +193,7 @@ fn execute_from_stdin(
                     _ => {}
                 }
 
-                if threshold >= 1000 {
+                if threshold >= step {
                     worker.step();
                     threshold = 0;
                 }
@@ -170,21 +207,27 @@ fn execute_from_stdin(
     })
     .unwrap();
 
-    // Vector holding a tuple (timepoint, vector with data for each timestamp)
-    let res: Vec<_> = recv
-        .extract()
-        .iter()
-        .cloned()
-        .map(|(time, tuples)| (time.inner, tuples))
-        .collect();
+    if out == 0 {
+        // Vector holding a tuple (timepoint, vector with data for each timestamp)
+        let res: Vec<_> = recv
+            .extract()
+            .iter()
+            .cloned()
+            .map(|(time, tuples)| (time.inner, tuples))
+            .collect();
+        return res;
+    }
 
-    return res;
+    return vec![];
 }
 
 fn execute_from_file(
     policy: String,
     path_data: PathBuf,
     workers: usize,
+    step: usize,
+    out: i32,
+    dedup: bool,
 ) -> Vec<(
     usize,
     Vec<(
@@ -198,11 +241,12 @@ fn execute_from_file(
     let graph = build_dependency_graph(&parse_formula(&policy));
     timely::execute(timely::Configuration::Process(workers), move |worker| {
         let mut threshold = 0;
+        //let mut counter = 0;
         let send = send.lock().unwrap().clone();
         let (mut input, mut cap, probe) = worker.dataflow::<usize, _, _>(|scope| {
             let ((input, input_cap), stream) = scope.new_unordered_input::<(usize, String)>();
 
-            let (_attrs, output) = create_dataflow(graph.clone(), stream);
+            let (_attrs, output) = create_dataflow(graph.clone(), stream, out, dedup);
 
             let probe = output.probe();
             output.capture_into(send);
@@ -212,7 +256,10 @@ fn execute_from_file(
 
         // Send data and step the workers
         if worker.index() == 0 {
+            //println!("Start parsing");
+            //let now = Instant::now();
             let segments = parse_file_to_segments(path_data.clone());
+            //println!("finished parsing {}", now.elapsed().as_secs());
             let seg_length = segments.len();
             for segs in segments {
                 match segs {
@@ -226,10 +273,11 @@ fn execute_from_file(
                         input
                             .session(cap.delayed(&RootTimestamp::new(tp)))
                             .give_iterator(val.into_iter());
+                        worker.step();
                     }
                 }
 
-                if threshold >= 1000 {
+                if threshold >= step {
                     worker.step();
                     threshold = 0;
                 }
@@ -244,15 +292,18 @@ fn execute_from_file(
     })
     .unwrap();
 
-    // Vector holding a tuple (timepoint, vector with data for each timestamp)
-    let res: Vec<_> = recv
-        .extract()
-        .iter()
-        .cloned()
-        .map(|(time, tuples)| (time.inner, tuples))
-        .collect();
+    if out == 0 {
+        // Vector holding a tuple (timepoint, vector with data for each timestamp)
+        let res: Vec<_> = recv
+            .extract()
+            .iter()
+            .cloned()
+            .map(|(time, tuples)| (time.inner, tuples))
+            .collect();
+        return res;
+    }
 
-    return res;
+    return vec![];
 }
 
 fn verify_results(
