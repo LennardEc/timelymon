@@ -1411,7 +1411,7 @@ pub fn find_common_bound_variables1(
     }
 
     for key in rhs_key_indices.clone() {
-        if key < non_keys_lhs.len() {
+        if key < non_keys_rhs.len() {
             non_keys_rhs.swap_remove(key);
         }
     }
