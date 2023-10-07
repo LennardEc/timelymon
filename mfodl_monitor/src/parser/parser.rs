@@ -123,8 +123,8 @@ named!(temp_or_since<&str, Formula>,
             )))) >>
         (
             match rhs {
-                Some((v, Some(interval))) => build_since(lhs, v, interval),
-                Some((v, None)) => build_since(lhs, v, TimeInterval::new(DEFAULT_START_TIME!(), TS::infinity())),
+                Some((v, interval)) => build_since(lhs, v, interval),
+                Some((v, interval)) => build_since(lhs, v, interval),
                 None    => lhs
             }
         )
@@ -143,8 +143,8 @@ named!(temp_or_until<&str, Formula>,
             )))) >>
         (
             match rhs {
-                Some((v, Some(interval))) => build_until(lhs, v, interval),
-                Some((v, None)) => build_until(lhs, v, TimeInterval::new(DEFAULT_START_TIME!(), TS::infinity())),
+                Some((v, interval)) => build_until(lhs, v, interval),
+                Some((v, interval)) => build_until(lhs, v, interval),
                 None    => lhs
             }
         )
@@ -207,10 +207,7 @@ named!(always<&str, Formula>,
         time_frame: interval >>
         rhs: formula_l1 >>
             (
-                match time_frame {
-                    Some(interval) => build_always(rhs, interval),
-                    None => build_always(rhs, TimeInterval::new(TS::new(0), TS::INFINITY)),
-                }
+                build_always(rhs, time_frame)
             )
         )
     )
@@ -222,10 +219,7 @@ named!(historically<&str, Formula>,
         time_frame: interval >>
         rhs: formula_l1 >>
             (
-                match time_frame {
-                    Some(interval) => build_historically(rhs, interval),
-                    None => build_historically(rhs, TimeInterval::new(TS::new(0), TS::INFINITY)),
-                }
+                build_historically(rhs, time_frame)
             )
         )
     )
@@ -237,10 +231,7 @@ named!(once<&str, Formula>,
         time_frame: interval >>
         rhs: formula_l1 >>
             (
-                match time_frame {
-                    Some(interval) => build_once(rhs, interval),
-                    None => build_once(rhs, TimeInterval::new(TS::new(0), TS::INFINITY)),
-                }
+                build_once(rhs, time_frame)
             )
         )
     )
@@ -252,10 +243,7 @@ named!(eventually<&str, Formula>,
         time_frame: interval >>
         rhs: formula_l1 >>
             (
-                match time_frame {
-                    Some(interval) => build_eventually(rhs, interval),
-                    None => build_eventually(rhs, TimeInterval::new(TS::new(0), TS::new(1))),
-                }
+                build_eventually(rhs, time_frame)
             )
         )
     )
@@ -405,9 +393,9 @@ named!(variable<&str, Arg>,
     ))
 );
 
-named!(interval<&str, Option<TimeInterval>>,
+named!(interval<&str, TimeInterval>,
      ws!(alt_complete!(
-            fin_interval | inf_interval
+            inf_interval | fin_interval
     ))
 );
 
@@ -415,37 +403,72 @@ named!(interval<&str, Option<TimeInterval>>,
 ///   [start, end]
 /// This time interval is used for temporal expressions like possibly, always,
 /// necessarily, once, trigger, etc
-named!(fin_interval<&str, Option<TimeInterval>>,
-    opt!(complete!(ws!(do_parse!(
+named!(fin_interval<&str, TimeInterval>,
+    ws!(do_parse!(
        tag!("[") >>
        start: digit >>
        tag!(",") >>
        end: digit >>
        tag!("]") >>
        (TimeInterval::new(TS::new(start.parse::<usize>().unwrap()), TS::new(end.parse::<usize>().unwrap())))
-    ))))
+    ))
 );
 
-named!(inf_interval<&str, Option<TimeInterval>>,
-    opt!(complete!(ws!(do_parse!(
+named!(inf_interval<&str, TimeInterval>,
+    ws!(do_parse!(
        tag!("[") >>
        start: digit >>
-       tag!(",") >>
-       tag!("inf") >>
-       tag!("]") >>
+       tag!(",inf]") >>
+       //tag!("inf") >>
+       //tag!("]") >>
        (TimeInterval::new(TS::new(start.parse::<usize>().unwrap()), TS::INFINITY))
-    ))))
+    ))
 );
 
 #[cfg(test)]
 mod tests {
+    use std::os::unix::raw::off_t;
     use constants::TEST_FACT;
     use parse_formula;
     use parser::formula_syntax_tree::Arg::{Int, Str, Var};
     use parser::formula_syntax_tree::Formula::*;
     use parser::formula_syntax_tree::*;
+    use parser::parser::{fin_interval, inf_interval, interval};
 
     use timeunits::{TimeInterval, TS};
+
+    #[test]
+    fn inf_interval_test() {
+        let x = "[0,inf]";
+        let (_, output) = inf_interval(x).unwrap();
+        println!("[{},{}]", output.start, output.get_raw_end());
+
+        let x1 = "[1000,inf]";
+        let (_, output) = inf_interval(x1).unwrap();
+        println!("[{},{}]", output.start, output.get_raw_end());
+    }
+
+    #[test]
+    fn fin_interval_test() {
+        let x = "[0,1]";
+        let (_, output) = fin_interval(x).unwrap();
+        println!("[{},{}]", output.start, output.end);
+
+        let x1 = "[1000,2000]";
+        let (_, output) = fin_interval(x1).unwrap();
+        println!("[{},{}]", output.start, output.end);
+    }
+
+    #[test]
+    fn interval_test() {
+        let x = "[0,inf]";
+        let (_, output) = interval(x).unwrap();
+        println!("[{},{}]", output.start, output.get_raw_end());
+
+        let x1 = "[1000,2000]";
+        let (_, output) = interval(x1).unwrap();
+        println!("[{},{}]", output.start, output.end);
+    }
 
     #[test]
     fn implication_basic() {
@@ -475,7 +498,7 @@ mod tests {
 
     #[test]
     fn since_basic() {
-        let input = &format!("{s}<S>{s}", s = TEST_FACT);
+        let input = &format!("{s}<S>[0,inf]{s}", s = TEST_FACT);
         let output = parse_formula(input);
         let expected_output = build_since(
             TEST_FORMULA!(),
@@ -487,7 +510,7 @@ mod tests {
 
     #[test]
     fn until_basic() {
-        let input = &format!("({s}&&{s})<U>{s}", s = TEST_FACT);
+        let input = &format!("({s}&&{s})<U>[0,inf]{s}", s = TEST_FACT);
         let output = parse_formula(input);
         let expected_output = build_until(
             build_conj(TEST_FORMULA!(), TEST_FORMULA!()),
@@ -850,6 +873,23 @@ mod tests {
         let expected = build_conj(
             build_fact("p", vec![variable]),
             build_equals(variable, Arg::Int(5)),
+        );
+        let actual = parse_formula(input);
+        assert_eq!(expected, actual);
+    }
+
+    #[test]
+    fn test_filter() {
+        let x1 = "x1";
+        let x2 = "x2";
+        let input = &format!("(P({}) && P({})) && {}=={}", x1, x2, x1, x2);
+
+        let expected = build_conj(
+            build_conj(
+                build_fact("P", vec![x1]),
+                build_fact("P", vec![x2])
+        ),
+            build_equals(x1, Arg::Var(x2.to_string())),
         );
         let actual = parse_formula(input);
         assert_eq!(expected, actual);
