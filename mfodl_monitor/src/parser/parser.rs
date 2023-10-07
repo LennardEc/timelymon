@@ -124,7 +124,6 @@ named!(temp_or_since<&str, Formula>,
         (
             match rhs {
                 Some((v, interval)) => build_since(lhs, v, interval),
-                Some((v, interval)) => build_since(lhs, v, interval),
                 None    => lhs
             }
         )
@@ -143,7 +142,6 @@ named!(temp_or_until<&str, Formula>,
             )))) >>
         (
             match rhs {
-                Some((v, interval)) => build_until(lhs, v, interval),
                 Some((v, interval)) => build_until(lhs, v, interval),
                 None    => lhs
             }
