@@ -430,7 +430,7 @@ fn output_since(head :Intervals, bound: u64, returned_satisfactions: u64) -> (Ve
     let first_elem_connect = match head {
         // new case a-1 can be negative!
         Literal(a) => if a == bound as u64 {true} else { if a >= 1 {a-1 == bound as u64 } else {false}},
-        Interval(a, b) => if a == bound as u64 {true} else { if a >= 1 {a-1 == bound as u64 } else {(a < bound as u64) && (bound <= b as u64)}},
+        Interval(a, b) => if a <= bound as u64 {true} else { if a >= 1 {a-1 == bound as u64 } else {(a < bound as u64) && (bound <= b as u64)}},
     };
 
     // get the former largest element
