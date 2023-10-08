@@ -272,13 +272,14 @@ fn execute_from_file(
             //let now = Instant::now();
             let segments = parse_file_to_segments(path_data.clone());
             //println!("finished parsing {}", now.elapsed().as_secs());
-            let seg_length = segments.len();
+            let mut max_wm = 0;
             for segs in segments {
                 match segs {
                     Segment::Epoch(wm) => {
                         let t = if wm < 0 { 0 } else { wm as usize };
                         cap = cap.delayed(&RootTimestamp::new(t));
                         worker.step();
+                        max_wm = t
                     }
                     Segment::Seg(tp, val) => {
                         threshold = threshold + val.len();
@@ -295,10 +296,10 @@ fn execute_from_file(
                 }
             }
 
-            let new_prod = Product::new(cap.outer, seg_length);
+            let new_prod = Product::new(cap.outer, max_wm);
             input
                 .session(cap.delayed(&new_prod))
-                .give((10000000, "<eos>".parse().unwrap()));
+                .give((usize::MAX, "<eos>".parse().unwrap()));
             worker.step();
         }
     })
