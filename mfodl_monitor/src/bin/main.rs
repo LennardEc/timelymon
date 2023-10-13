@@ -15,7 +15,6 @@ use mfodl_monitor::dataflow_constructor::dataflow_constructor::FlowValues::{Data
 use mfodl_monitor::parser::formula_syntax_tree::Arg;
 use mfodl_monitor::{build_dependency_graph, create_dataflow, parse_formula};
 use std::path::PathBuf;
-use std::time::Instant;
 
 use structopt::StructOpt;
 use timely::dataflow::operators::capture::Extract;
