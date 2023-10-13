@@ -28,13 +28,15 @@ use parser::formula_syntax_tree::Arg::*;
 use parser::formula_syntax_tree::Formula::*;
 use parser::formula_syntax_tree::*;
 
+use itertools::Itertools;
+
 use timeunits::TP::PREV;
 
 use dataflow_constructor::operators::Operators;
 
 #[derive(Abomonation, Clone, Debug, PartialEq, Eq, PartialOrd, Ord)]
 pub enum FlowValues {
-    Data(bool, Vec<Arg>),
+    Data(bool, Vec<Constant>),
     // meta data is bool, bool; first indicates if it is a timestamp (true) or end of stream (false),
     // second bool is either true for True stream or false for False false stream
     MetaData(bool, bool),
@@ -55,7 +57,6 @@ pub fn create_dataflow<'a, A: Allocate>(
     out: i32,
     dedup: bool
 ) -> (Vec<String>, MonitorStream<'a, A>) {
-    // eprintln!("Initializing dataflow...");
 
     let mut dataflow_constructor = DataflowConstructor {
         data_stream,
@@ -108,6 +109,7 @@ pub fn create_dataflow<'a, A: Allocate>(
     panic!("Error - output stream missing");
 }
 
+
 impl<'a, A: Allocate> DataflowConstructor<'a, A> {
     fn create_base_stream(
         &mut self,
@@ -116,12 +118,99 @@ impl<'a, A: Allocate> DataflowConstructor<'a, A> {
     ) -> (Vec<String>, MonitorStream<'a, A>) {
         *visitor = visitor.clone() + 1;
         let (f_name, (var_indices, f_vars), (val_indices, f_vals)) = split_fact(f);
-
+        let mut tp_to_ts: HashMap<usize, usize> = HashMap::new();
         let exchange = Exchange::new(move |event: &(usize, String)| calculate_hash(&event.1));
 
+        let dedup_length = f_vars.clone().iter().unique().collect::<Vec<_>>().len();
+        let multiple_vars = dedup_length != f_vars.len();
+
+        let mut f_vars_args: Vec<Arg> = Vec::with_capacity(f_vars.len());
+        for x in f_vars.clone() {
+            f_vars_args.push(Var(x))
+        }
+
         let output =
-            self.data_stream
-                .unary_frontier(exchange, "Base Stream", move |_cap, _info| {
+            if multiple_vars {
+                self.data_stream.unary_frontier(exchange, "Base Stream", move |_cap, _info| {
+                    let mut notifier = FrontierNotificator::new();
+                    let mut stash: HashMap<(usize, usize), HashSet<String>> = HashMap::new();
+                    move |input, output| {
+                        while let Some((time, data)) = input.next() {
+                            if data.len() == 0 {
+                                return;
+                            }
+
+                            let tp = time.inner;
+
+                            let name_copy = f_name.clone();
+                            let var_indices_copy = var_indices.clone();
+                            let val_indices_copy = val_indices.clone();
+                            let vals_copy = f_vals.clone();
+                            let f_vars_args_copy = f_vars_args.clone();
+
+                            data.iter().for_each(|(ts, d)| {
+                                let f = parse_formula(&d);
+                                tp_to_ts.entry(tp).or_insert_with(|| *ts);
+                                match f.clone() {
+                                    Fact(_, vec) => {
+                                        if vec.is_empty() {
+                                            output.session(&time).give((ts.clone(), MetaData(true, true)));
+                                        } else {
+                                            let (name, vars, vals) = split_vars_from_vals(&f, &var_indices_copy, &val_indices_copy);
+                                            if name == name_copy && vals == vals_copy {
+                                                if let Some(0) = match_vars(f_vars_args_copy.clone(), vars.clone()) {
+                                                    let mut new_vars: Vec<Constant> = Vec::with_capacity(vars.len());
+                                                    /*for i in 0..f_vars_args_copy.len() {
+                                                        let v = f_vars_args_copy[i].clone();
+                                                        if let Some(res) = mapping.get(&v) {
+                                                            match res {
+                                                                Cst(x) => {
+                                                                    new_vars.push(x.clone())
+                                                                }
+                                                                _ => {}
+                                                            }
+                                                        }
+                                                    }*/
+                                                    for x in vars {
+                                                        match x {
+                                                            Cst(c) => {new_vars.push(c)}
+                                                            Var(_) => {}
+                                                        }
+                                                    }
+
+                                                    if stash.contains_key(&(tp, *ts)) {
+                                                        if !stash.entry((tp, *ts)).or_default().contains(d) {
+                                                            stash.entry((tp, *ts)).or_default().insert(d.clone());
+                                                            output.session(&time).give((*ts, Data(true, new_vars)));
+                                                        }
+                                                    } else {
+                                                        let mut tmp = HashSet::with_capacity(8);
+                                                        tmp.insert(d.clone());
+                                                        stash.insert((tp, *ts), tmp);
+                                                        output.session(&time).give((*ts, Data(true, new_vars)));
+                                                    }
+                                                }
+                                            }
+                                        }
+                                    }
+                                    Eos => {
+                                        output
+                                            .session(&time)
+                                            .give((ts.clone(), MetaData(false, false)));
+                                    }
+                                    _ => {}
+                                };
+                            })
+                        }
+
+                        notifier.for_each(&[input.frontier()], |time, _inf| {
+                            let ts = tp_to_ts.entry(time.inner).or_default();
+                            stash.remove(&(time.inner, ts.clone()));
+                        });
+                    }
+                })
+            } else {
+                self.data_stream.unary_frontier(exchange, "Base Stream", move |_cap, _info| {
                     let mut notifier = FrontierNotificator::new();
                     let mut stash: HashMap<(usize, usize), HashSet<String>> = HashMap::new();
                     move |input, output| {
@@ -139,42 +228,38 @@ impl<'a, A: Allocate> DataflowConstructor<'a, A> {
 
                             data.iter().for_each(|(ts, d)| {
                                 let f = parse_formula(&d);
+                                tp_to_ts.entry(tp).or_insert_with(|| *ts);
                                 match f.clone() {
                                     Fact(_, vec) => {
                                         if vec.is_empty() {
-                                            output
-                                                .session(&time)
-                                                .give((ts.clone(), MetaData(true, true)));
+                                            output.session(&time).give((ts.clone(), MetaData(true, true)));
                                         } else {
-                                            let (name, vars, vals) = split_vars_from_vals(
-                                                &f,
-                                                &var_indices_copy,
-                                                &val_indices_copy,
-                                            );
+                                            let (name, vars, vals) = split_vars_from_vals(&f, &var_indices_copy, &val_indices_copy);
                                             if name == name_copy && vals == vals_copy {
-                                                //output.session(&time).give((*ts, Data(true, vars.clone())));
                                                 if stash.contains_key(&(tp, *ts)) {
-                                                    if !stash
-                                                        .entry((tp, *ts))
-                                                        .or_default()
-                                                        .contains(d)
-                                                    {
-                                                        stash
-                                                            .entry((tp, *ts))
-                                                            .or_default()
-                                                            .insert(d.clone());
-                                                        output
-                                                            .session(&time)
-                                                            .give((*ts, Data(true, vars.clone())));
+                                                    if !stash.entry((tp, *ts)).or_default().contains(d) {
+                                                        stash.entry((tp, *ts)).or_default().insert(d.clone());
+                                                        let mut tmp = Vec::with_capacity(vec.len());
+                                                        for v in vars {
+                                                            match v {
+                                                                Cst(x) => {tmp.push(x)}
+                                                                Var(_) => {}
+                                                            }
+                                                        }
+                                                        output.session(&time).give((*ts, Data(true, tmp)));
                                                     }
                                                 } else {
-                                                    let mut tmp = HashSet::new();
+                                                    let mut tmp = HashSet::with_capacity(8);
                                                     tmp.insert(d.clone());
                                                     stash.insert((tp, *ts), tmp);
-
-                                                    output
-                                                        .session(&time)
-                                                        .give((*ts, Data(true, vars.clone())));
+                                                    let mut tmp = Vec::with_capacity(vec.len());
+                                                    for v in vec {
+                                                        match v {
+                                                            Cst(x) => {tmp.push(x)}
+                                                            Var(_) => {}
+                                                        }
+                                                    }
+                                                    output.session(&time).give((*ts, Data(true, tmp)));
                                                 }
                                             }
                                         }
@@ -190,11 +275,13 @@ impl<'a, A: Allocate> DataflowConstructor<'a, A> {
                         }
 
                         notifier.for_each(&[input.frontier()], |time, _inf| {
-                            // todo not able to deal with tp != ts cases for now
-                            stash.remove(&(time.inner, time.inner));
+                            let ts = tp_to_ts.entry(time.inner).or_default();
+                            stash.remove(&(time.inner, ts.clone()));
                         });
                     }
-                });
+                })
+            };
+
 
         let plan = generate_evaluation_plan(f);
         self.stream_map
@@ -473,9 +560,11 @@ fn split_fact(f: &Formula) -> (String, (Vec<usize>, Vec<String>), (Vec<usize>, V
             args.into_iter()
                 .enumerate()
                 .for_each(|(index, arg)| match arg.clone() {
-                    Int(_) | Str(_) => {
-                        vals_indices.push(index);
-                        vals.push(arg)
+                    Cst(i) => match i {
+                        Constant::Int(_) | Constant::Str(_) => {
+                            vals_indices.push(index);
+                            vals.push(arg)
+                        }
                     }
                     Var(v) => {
                         vars_indices.push(index);
@@ -515,25 +604,359 @@ fn split_vars_from_vals(
     (name, vars, vals)
 }
 
+
+// match [] [] = Some (|x| none)
+// match (Cst c # ts) (d # ds) = if c=d then match ts ds else None
+// match (Var x # ts) (d # ds) = case match ts ds of None =>
+//          None
+//          | Some G => case G x of
+//                      None => x := Some d
+//                      | Some v => if v=d then Some G else None
+
+fn match_vars(ts : Vec<Arg>, ds : Vec<Arg>) -> Option<usize> {
+    let mut tmp : HashMap<Arg, Arg> = HashMap::with_capacity(ds.len());
+    return match_vars_internal_iter(ts, ds, &mut tmp)
+}
+
+fn match_vars_internal_iter(ts : Vec<Arg>, ds : Vec<Arg>, mapping : &mut HashMap<Arg, Arg>) -> Option<usize>{
+    for i in 0..ds.len() {
+        let t = ts[i].clone();
+        let d = ds[i].clone();
+
+        match t {
+            Var(xt) => {
+                match mapping.get(&Var(xt.clone())) {
+                    None => { mapping.insert(Var(xt), d); }
+                    Some(v) => {
+                        if v.clone() != d {
+                            return None;
+                        }
+                    }
+                }
+            }
+            _ => {return None;}
+        }
+    }
+
+    return Some(0)
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
     use std::collections::BTreeMap;
     use std::path::PathBuf;
     use std::time::Instant;
-    use ::{dependency_graph_generator, timely};
+    use ::{timely};
     use timely::dataflow::operators::capture::extract::Extract;
     use timely::dataflow::operators::Capture;
     use timely::dataflow::operators::Input;
     use timely::dataflow::operators::{Probe, UnorderedInput};
 
     use timely::progress::nested::product::Product;
-    use build_dependency_graph;
+    use ::{build_dependency_graph, TS};
     use parser::csv_parser::{parse_csv_file_to_vec, parse_verimon_results};
 
-    use parser::formula_syntax_tree::Arg;
+    use parser::formula_syntax_tree::Constant::{Int, Str};
+    use timeunits::TimeInterval;
 
-    const NUM_WORKERS: usize = 6;
+    const NUM_WORKERS: usize = 2;
+
+    #[test]
+    fn base_stream_test() {
+        let data = vec![
+            vec!["p(4, 3)"],
+            vec!["p(6, 5)"],
+            vec!["p(8, 7)"],
+            vec!["p(5, 3)"],
+        ];
+
+        let times = vec![(0, 0), (1, 1), (2, 2), (3, 3), (4,4)];
+
+        let policy = "p(x, x)".to_string();
+
+        println!("{}", parse_formula(&policy));
+
+        let expected = vec![];
+
+        test_dataflow(policy, data.clone(), times.clone(), expected);
+    }
+
+    #[test]
+    fn base_stream_test1() {
+        let data = vec![
+            vec!["p(4, 4)"],
+            vec!["p(6, 5)"],
+            vec!["p(8, 7)"],
+            vec!["p(5, 5)"],
+        ];
+
+        let times = vec![(0, 0), (1, 1), (2, 2), (3, 3), (4,4)];
+
+        let policy = "p(x, x)".to_string();
+
+        println!("{}", parse_formula(&policy));
+
+        let expected = vec![
+            (0, vec![(0, Data(true, vec![(Int(4)), (Int(4))]))]),
+            (3, vec![(3, Data(true, vec![(Int(5)), (Int(5))]))]),
+        ];
+
+        test_dataflow(policy, data.clone(), times.clone(), expected);
+    }
+
+    #[test]
+    fn base_stream_test2() {
+        let data = vec![
+            vec!["p(4, 5, 4)"],
+            vec!["p(6, 5, 6)"],
+            vec!["p(7, 5, 8)"],
+            vec!["p(5, 5, 4)"],
+        ];
+
+        let times = vec![(0, 0), (1, 1), (2, 2), (3, 3), (4,4)];
+
+        let policy = "p(x, 5, x)".to_string();
+
+        println!("{}", parse_formula(&policy));
+
+        let expected = vec![
+            (0, vec![(0, Data(true, vec![(Int(4)), (Int(4))]))]),
+            (1, vec![(1, Data(true, vec![(Int(6)), Int(6)]))]),
+        ];
+
+        test_dataflow(policy, data.clone(), times.clone(), expected);
+    }
+
+    #[test]
+    fn filter_test_value() {
+        let data = vec![
+            vec!["p(4, 3)"],
+            vec!["p(6, 5)"],
+            vec!["p(8, 7)"],
+            vec!["p(5, 3)"],
+        ];
+
+        let times = vec![(0, 0), (1, 1), (2, 2), (3, 3), (4,4)];
+
+        let policy = "p(y, x) && x == 3".to_string();
+
+        println!("{}", parse_formula(&policy));
+
+        let expected = vec![
+            (0, vec![(0, Data(true, vec![(Int(4)), (Int(3))]))]),
+            (3, vec![(3, Data(true, vec![(Int(5)), (Int(3))]))]),
+        ];
+
+        test_dataflow(policy, data.clone(), times.clone(), expected);
+
+        let policy = "p(y, x) && x != 3".to_string();
+
+        println!("{}", parse_formula(&policy));
+
+        let expected = vec![
+            (1, vec![(1, Data(true, vec![(Int(6)), (Int(5))]))]),
+            (2, vec![(2, Data(true, vec![(Int(8)), (Int(7))]))]),
+        ];
+
+        test_dataflow(policy, data, times, expected);
+    }
+
+    #[test]
+    fn filter_test_value_1() {
+        let data = vec![
+            vec!["p(4, 5)"],
+            vec!["p(6, 4)"],
+            vec!["p(8, 7)"],
+            vec!["p(5, 6)"],
+        ];
+
+        let times = vec![(0, 0), (1, 1), (2, 2), (3, 3), (4,4)];
+
+        let policy = "p(y, x) && x == 3".to_string();
+
+        println!("{}", parse_formula(&policy));
+
+        let expected = vec![];
+
+        test_dataflow(policy, data.clone(), times.clone(), expected);
+
+        let policy = "p(y, x) && x != 3".to_string();
+
+        println!("{}", parse_formula(&policy));
+
+        let expected = vec![
+            (0, vec![(0, Data(true, vec![(Int(4)), (Int(5))]))]),
+            (1, vec![(1, Data(true, vec![(Int(6)), (Int(4))]))]),
+            (2, vec![(2, Data(true, vec![(Int(8)), (Int(7))]))]),
+            (3, vec![(3, Data(true, vec![(Int(5)), (Int(6))]))]),
+        ];
+
+        test_dataflow(policy, data.clone(), times.clone(), expected);
+    }
+
+    #[test]
+    fn filter_test_value_2() {
+        let data = vec![
+            vec!["p(4, 4)"],
+            vec!["p(3, 3)"],
+            vec!["p(8, 8)"],
+            vec!["p(6, 6)"],
+        ];
+
+        let times = vec![(0, 0), (1, 1), (2, 2), (3, 3), (4,4)];
+
+        let policy = "p(x, x) && x == 3".to_string();
+
+        println!("{}", parse_formula(&policy));
+
+        let expected = vec![
+            (1, vec![(1, Data(true, vec![(Int(3)), (Int(3))]))]),
+        ];
+
+        test_dataflow(policy, data.clone(), times.clone(), expected);
+
+        let policy = "p(x, x) && x != 3".to_string();
+
+        println!("{}", parse_formula(&policy));
+
+        let expected = vec![
+            (0, vec![(0, Data(true, vec![(Int(4)), (Int(4))]))]),
+            (2, vec![(2, Data(true, vec![(Int(8)), (Int(8))]))]),
+            (3, vec![(3, Data(true, vec![(Int(6)), (Int(6))]))]),
+        ];
+
+        test_dataflow(policy, data, times, expected);
+    }
+
+    #[test]
+    fn filter_test_variable() {
+        let data = vec![
+            vec!["p(4, 3)"],
+            vec!["p(6, 5)"],
+            vec!["p(8, 7)"],
+            vec!["p(5, 3)"],
+        ];
+
+        let times = vec![(0, 0), (1, 1), (2, 2), (3, 3), (4,4)];
+
+        let policy = "p(x, y) && x == y".to_string();
+
+        println!("{}", parse_formula(&policy));
+
+        let expected = vec![];
+
+        test_dataflow(policy, data.clone(), times.clone(), expected);
+
+        let policy = "p(x, y) && x != y".to_string();
+
+        println!("{}", parse_formula(&policy));
+
+        let expected = vec![
+            (0, vec![(0, Data(true, vec![(Int(4)), (Int(3))]))]),
+            (1, vec![(1, Data(true, vec![(Int(6)), (Int(5))]))]),
+            (2, vec![(2, Data(true, vec![(Int(8)), (Int(7))]))]),
+            (3, vec![(3, Data(true, vec![(Int(5)), (Int(3))]))]),
+        ];
+
+        test_dataflow(policy, data, times, expected);
+    }
+
+    #[test]
+    fn filter_test_variable_1() {
+        let data = vec![
+            vec!["p(4, 5, 4)"],
+            vec!["p(6, 4, 6)"],
+            vec!["p(8, 7, 9)"],
+            vec!["p(5, 6, 8)"],
+        ];
+
+        let times = vec![(0, 0), (1, 1), (2, 2), (3, 3), (4,4)];
+
+        let policy = "p(x, y, z) && x == z".to_string();
+
+        println!("{}", parse_formula(&policy));
+
+        let expected = vec![
+            (0, vec![(0, Data(true, vec![Int(4), Int(5), Int(4)]))]),
+            (1, vec![(1, Data(true, vec![Int(6), Int(4), Int(6)]))]),
+        ];
+
+        test_dataflow(policy, data.clone(), times.clone(), expected);
+
+        let policy = "p(x, y, z) && x != z".to_string();
+
+        println!("{}", parse_formula(&policy));
+
+        let expected = vec![
+            (2, vec![(2, Data(true, vec![Int(8), Int(7), Int(9)]))]),
+            (3, vec![(3, Data(true, vec![Int(5), Int(6), Int(8)]))]),
+        ];
+
+        test_dataflow(policy, data.clone(), times.clone(), expected);
+    }
+
+    #[test]
+    fn filter_test_variable_2() {
+        let data = vec![
+            vec!["p(4, 4)"],
+            vec!["p(3, 3)"],
+            vec!["p(8, 8)"],
+            vec!["p(6, 6)"],
+        ];
+
+        let times = vec![(0, 0), (1, 1), (2, 2), (3, 3), (4,4)];
+
+        let policy = "p(x, x) && x == x".to_string();
+
+        println!("{}", parse_formula(&policy));
+
+        let expected = vec![
+            (0, vec![(0, Data(true, vec![Int(4), Int(4)]))]),
+            (1, vec![(1, Data(true, vec![Int(3), Int(3)]))]),
+            (2, vec![(2, Data(true, vec![Int(8), Int(8)]))]),
+            (3, vec![(3, Data(true, vec![Int(6), Int(6)]))]),
+        ];
+
+        test_dataflow(policy, data.clone(), times.clone(), expected);
+
+        let policy = "p(x, x) && x != x".to_string();
+
+        println!("{}", parse_formula(&policy));
+
+        let expected = vec![];
+
+        test_dataflow(policy, data, times, expected);
+    }
+
+    #[test]
+    fn match_vars_test() {
+        //working example with constant and variable
+        let ts = vec![Var("x".to_string())];
+        let tuple = vec![Cst(Int(12))];
+        assert_eq!(Some(0), match_vars(ts, tuple));
+
+        // two variables that match
+        let ts = vec![Var("x".to_string()), Var("x".to_string())];
+        let tuple = vec![Cst(Int(12)), Cst(Int(12))];
+        assert_eq!(Some(0), match_vars(ts, tuple));
+
+        // two unmatching variables
+        let ts = vec![Var("x".to_string()), Var("x".to_string())];
+        let tuple = vec![Cst(Int(12)), Cst(Int(11))];
+        assert_eq!(None, match_vars(ts, tuple));
+
+        // two vaiables that match
+        let ts = vec![Var("x".to_string()), Var("x".to_string())];
+        let tuple = vec![Cst(Str("xx".to_string())), Cst(Str("xx".to_string()))];
+        assert_eq!(Some(0), match_vars(ts, tuple));
+
+
+        let ts = vec![Var("y".to_string()), Var("x".to_string()), Var("x".to_string()), Var("y".to_string())];
+        let tuple = vec![Cst(Str("ypsilon".to_string())), Cst(Int(12)), Cst(Int(12)), Cst(Str("ypsilon".to_string()))];
+        assert_eq!(Some(0), match_vars(ts, tuple));
+    }
+
 
     #[test]
     fn split_vars_from_vals_test() {
@@ -545,7 +968,7 @@ mod tests {
 
         assert_eq!("p".to_string(), n);
         assert_eq!(vec![Var("x".to_string()), Var("y".to_string())], vars);
-        assert_eq!(vec![Int(2), Int(4)], vals);
+        assert_eq!(vec![Cst(Int(2)), Cst(Int(4))], vals);
     }
 
     #[test]
@@ -553,7 +976,7 @@ mod tests {
         let f = build_fact("p", vec!["x", "2", "y", "4"]);
         let name = "p".to_string();
         let expected_vars = vec!["x".to_string(), "y".to_string()];
-        let expected_vals = vec![Int(2), Int(4)];
+        let expected_vals = vec![Cst(Int(2)), Cst(Int(4))];
         let expected_var_indices = vec![0, 2];
         let expected_val_indices = vec![1, 3];
 
@@ -572,8 +995,8 @@ mod tests {
         times: Vec<(usize, usize)>,
         mut expected: Vec<(usize, Vec<(usize, Record)>)>,
     ) {
-        let (send, recv) = ::std::sync::mpsc::channel();
-        let send = ::std::sync::Arc::new(::std::sync::Mutex::new(send));
+        let (send, recv) = std::sync::mpsc::channel();
+        let send = std::sync::Arc::new(std::sync::Mutex::new(send));
 
         let input_data: Vec<Vec<String>> = datas
             .clone()
@@ -581,7 +1004,7 @@ mod tests {
             .map(|data| data.into_iter().map(|d| d.to_string()).collect())
             .collect();
 
-        let graph = dependency_graph_generator::dependency_graph_generator::build_dependency_graph(&parse_formula(&policy));
+        let graph = build_dependency_graph(&parse_formula(&policy));
         timely::execute(timely::Configuration::Process(NUM_WORKERS), move |worker| {
             let send = send.lock().unwrap().clone();
 
@@ -723,8 +1146,8 @@ mod tests {
         times: Vec<(usize, usize)>,
         mut expected: Vec<(usize, Vec<(usize, Record)>)>,
     ) {
-        let (send, recv) = ::std::sync::mpsc::channel();
-        let send = ::std::sync::Arc::new(::std::sync::Mutex::new(send));
+        let (send, recv) = std::sync::mpsc::channel();
+        let send = std::sync::Arc::new(std::sync::Mutex::new(send));
 
         let input_data: Vec<Vec<String>> = datas
             .clone()
@@ -807,9 +1230,9 @@ mod tests {
         let policy = "p(x)".to_string();
 
         let expected = vec![
-            (0, vec![(0, Data(true, vec![Arg::Int(4)]))]),
-            (1, vec![(1, Data(true, vec![Arg::Int(5)]))]),
-            (2, vec![(2, Data(true, vec![Arg::Int(6)]))]),
+            (0, vec![(0, Data(true, vec![(Int(4))]))]),
+            (1, vec![(1, Data(true, vec![(Int(5))]))]),
+            (2, vec![(2, Data(true, vec![(Int(6))]))]),
         ];
 
         test_dataflow(policy, data, times, expected);
@@ -824,9 +1247,9 @@ mod tests {
         let policy = "p(x, y)".to_string();
 
         let expected = vec![
-            (0, vec![(0, Data(true, vec![Arg::Int(3), Arg::Int(4)]))]),
-            (1, vec![(1, Data(true, vec![Arg::Int(5), Arg::Int(6)]))]),
-            (2, vec![(2, Data(true, vec![Arg::Int(7), Arg::Int(8)]))]),
+            (0, vec![(0, Data(true, vec![(Int(3)), (Int(4))]))]),
+            (1, vec![(1, Data(true, vec![(Int(5)), (Int(6))]))]),
+            (2, vec![(2, Data(true, vec![(Int(7)), (Int(8))]))]),
         ];
 
         test_dataflow(policy, data, times, expected);
@@ -849,21 +1272,21 @@ mod tests {
                 0,
                 vec![(
                     0,
-                    Data(true, vec![Arg::Int(3), Arg::Str("foo".to_string())]),
+                    Data(true, vec![(Int(3)), (Str("foo".to_string()))]),
                 )],
             ),
             (
                 1,
                 vec![(
                     1,
-                    Data(true, vec![Arg::Int(5), Arg::Str("bar".to_string())]),
+                    Data(true, vec![(Int(5)), (Str("bar".to_string()))]),
                 )],
             ),
             (
                 2,
                 vec![(
                     2,
-                    Data(true, vec![Arg::Int(7), Arg::Str("blah".to_string())]),
+                    Data(true, vec![(Int(7)), (Str("blah".to_string()))]),
                 )],
             ),
         ];
@@ -884,8 +1307,8 @@ mod tests {
         let policy = "p(x)&&q(x)".to_string();
 
         let expected = vec![
-            (0, vec![(0, Data(true, vec![Arg::Int(3)]))]),
-            (1, vec![(1, Data(true, vec![Arg::Int(5)]))]),
+            (0, vec![(0, Data(true, vec![(Int(3))]))]),
+            (1, vec![(1, Data(true, vec![(Int(5))]))]),
         ];
 
         test_dataflow(policy, data, times, expected);
@@ -906,11 +1329,11 @@ mod tests {
         let expected = vec![
             (
                 0,
-                vec![(0, Data(true, vec![Arg::Int(3), Arg::Int(5), Arg::Int(4)]))],
+                vec![(0, Data(true, vec![(Int(3)), (Int(5)), (Int(4))]))],
             ),
             (
                 1,
-                vec![(1, Data(true, vec![Arg::Int(5), Arg::Int(7), Arg::Int(6)]))],
+                vec![(1, Data(true, vec![(Int(5)), (Int(7)), (Int(6))]))],
             ),
         ];
 
@@ -929,7 +1352,7 @@ mod tests {
 
         let policy = "p(x)&&~q(x)".to_string();
 
-        let expected = vec![(2, vec![(2, Data(true, vec![Arg::Int(7)]))])];
+        let expected = vec![(2, vec![(2, Data(true, vec![(Int(7))]))])];
 
         test_dataflow(policy, data, times, expected);
     }
@@ -948,8 +1371,8 @@ mod tests {
         //let policy = "p(x, y)&&q(x, z)".to_string();
 
         let expected = vec![
-            (0, vec![(0, Data(true, vec![Arg::Int(4), Arg::Int(5)]))]),
-            (1, vec![(1, Data(true, vec![Arg::Int(6), Arg::Int(7)]))]),
+            (0, vec![(0, Data(true, vec![(Int(4)), (Int(5))]))]),
+            (1, vec![(1, Data(true, vec![(Int(6)), (Int(7))]))]),
         ];
 
         test_dataflow(policy, data, times, expected);
@@ -971,8 +1394,8 @@ mod tests {
         println!("{}", parse_formula(&policy));
 
         let expected = vec![
-            (0, vec![(0, Data(true, vec![Arg::Int(4), Arg::Int(5)]))]),
-            (1, vec![(1, Data(true, vec![Arg::Int(6), Arg::Int(7)]))]),
+            (0, vec![(0, Data(true, vec![(Int(4)), (Int(5))]))]),
+            (1, vec![(1, Data(true, vec![(Int(6)), (Int(7))]))]),
         ];
 
         test_dataflow(policy, data, times, expected);
@@ -987,9 +1410,9 @@ mod tests {
         let policy = "true <S> [0, 1] q(x,y)".to_string();
 
         let expected = vec![
-            (0, vec![(0, Data(true, vec![Arg::Int(3), Arg::Int(5)]))]),
-            (1, vec![(1, Data(true, vec![Arg::Int(3), Arg::Int(5)])), (1, Data(true, vec![Arg::Int(5), Arg::Int(7)])), ],),
-            (2, vec![(2, Data(true, vec![Arg::Int(5), Arg::Int(7)])), (2, Data(true, vec![Arg::Int(8), Arg::Int(8)])), ],),
+            (0, vec![(0, Data(true, vec![(Int(3)), (Int(5))]))]),
+            (1, vec![(1, Data(true, vec![(Int(3)), (Int(5))])), (1, Data(true, vec![(Int(5)), (Int(7))])), ],),
+            (2, vec![(2, Data(true, vec![(Int(5)), (Int(7))])), (2, Data(true, vec![(Int(8)), (Int(8))])), ],),
         ];
 
         test_dataflow(policy, data.clone(), times.clone(), expected);
@@ -998,12 +1421,12 @@ mod tests {
 
         let times = vec![(0, 10), (1, 20), (2, 30), (3, 40)];
         let expected = vec![
-            (1, vec![(20, Data(true, vec![Arg::Int(3), Arg::Int(5)]))]),
+            (1, vec![(20, Data(true, vec![(Int(3)), (Int(5))]))]),
             (
                 2,
                 vec![
-                    (30, Data(true, vec![Arg::Int(3), Arg::Int(5)])),
-                    (30, Data(true, vec![Arg::Int(5), Arg::Int(7)])),
+                    (30, Data(true, vec![(Int(3)), (Int(5))])),
+                    (30, Data(true, vec![(Int(5)), (Int(7))])),
                 ],
             ),
         ];
@@ -1017,19 +1440,19 @@ mod tests {
         let policy = "Once [0, 1] q(x,y)".to_string();
 
         let expected = vec![
-            (0, vec![(0, Data(true, vec![Arg::Int(3), Arg::Int(5)]))]),
+            (0, vec![(0, Data(true, vec![Int(3), Int(5)]))]),
             (
                 1,
                 vec![
-                    (1, Data(true, vec![Arg::Int(3), Arg::Int(5)])),
-                    (1, Data(true, vec![Arg::Int(5), Arg::Int(7)])),
+                    (1, Data(true, vec![Int(3), Int(5)])),
+                    (1, Data(true, vec![Int(5), Int(7)])),
                 ],
             ),
             (
                 2,
                 vec![
-                    (2, Data(true, vec![Arg::Int(5), Arg::Int(7)])),
-                    (2, Data(true, vec![Arg::Int(8), Arg::Int(8)])),
+                    (2, Data(true, vec![Int(5), Int(7)])),
+                    (2, Data(true, vec![Int(8), Int(8)])),
                 ],
             ),
         ];
@@ -1040,12 +1463,12 @@ mod tests {
 
         let times = vec![(0, 10), (1, 20), (2, 30), (3, 40)];
         let expected = vec![
-            (1, vec![(20, Data(true, vec![Arg::Int(3), Arg::Int(5)]))]),
+            (1, vec![(20, Data(true, vec![Int(3), Int(5)]))]),
             (
                 2,
                 vec![
-                    (30, Data(true, vec![Arg::Int(3), Arg::Int(5)])),
-                    (30, Data(true, vec![Arg::Int(5), Arg::Int(7)])),
+                    (30, Data(true, vec![Int(3), Int(5)])),
+                    (30, Data(true, vec![Int(5), Int(7)])),
                 ],
             ),
         ];
@@ -1066,18 +1489,18 @@ mod tests {
             (
                 0,
                 vec![
-                    (0, Data(true, vec![Arg::Int(3), Arg::Int(5)])),
-                    (0, Data(true, vec![Arg::Int(5), Arg::Int(7)])),
+                    (0, Data(true, vec![Int(3), Int(5)])),
+                    (0, Data(true, vec![Int(5), Int(7)])),
                 ],
             ),
             (
                 1,
                 vec![
-                    (1, Data(true, vec![Arg::Int(5), Arg::Int(7)])),
-                    (1, Data(true, vec![Arg::Int(8), Arg::Int(8)])),
+                    (1, Data(true, vec![Int(5), Int(7)])),
+                    (1, Data(true, vec![Int(8), Int(8)])),
                 ],
             ),
-            (2, vec![(2, Data(true, vec![Arg::Int(8), Arg::Int(8)]))]),
+            (2, vec![(2, Data(true, vec![Int(8), Int(8)]))]),
         ];
 
         test_dataflow_unordered(policy, data.clone(), times.clone(), expected);
@@ -1089,11 +1512,11 @@ mod tests {
             (
                 0,
                 vec![
-                    (10, Data(true, vec![Arg::Int(5), Arg::Int(7)])),
-                    (10, Data(true, vec![Arg::Int(8), Arg::Int(8)])),
+                    (10, Data(true, vec![Int(5), Int(7)])),
+                    (10, Data(true, vec![Int(8), Int(8)])),
                 ],
             ),
-            (1, vec![(20, Data(true, vec![Arg::Int(8), Arg::Int(8)]))]),
+            (1, vec![(20, Data(true, vec![Int(8), Int(8)]))]),
         ];
 
         test_dataflow_unordered(policy, data, times, expected);
@@ -1116,15 +1539,15 @@ mod tests {
         let expected = vec![
             (
                 0,
-                vec![(0, Data(true, vec![Arg::Int(1), Arg::Int(1), Arg::Int(2)]))],
+                vec![(0, Data(true, vec![Int(1), Int(1), Int(2)]))],
             ),
             (
                 1,
-                vec![(1, Data(true, vec![Arg::Int(1), Arg::Int(2), Arg::Int(1)]))],
+                vec![(1, Data(true, vec![Int(1), Int(2), Int(1)]))],
             ),
             (
                 2,
-                vec![(2, Data(true, vec![Arg::Int(2), Arg::Int(2), Arg::Int(2)]))],
+                vec![(2, Data(true, vec![Int(2), Int(2), Int(2)]))],
             ),
         ];
 
@@ -1135,21 +1558,21 @@ mod tests {
         let expected = vec![
             (
                 0,
-                vec![(0, Data(true, vec![Arg::Int(1), Arg::Int(1), Arg::Int(2)]))],
+                vec![(0, Data(true, vec![Int(1), Int(1), Int(2)]))],
             ),
             (
                 1,
                 vec![
-                    (1, Data(true, vec![Arg::Int(1), Arg::Int(1), Arg::Int(2)])),
-                    (1, Data(true, vec![Arg::Int(1), Arg::Int(2), Arg::Int(1)])),
+                    (1, Data(true, vec![Int(1), Int(1), Int(2)])),
+                    (1, Data(true, vec![Int(1), Int(2), Int(1)])),
                 ],
             ),
             (
                 2,
                 vec![
-                    (2, Data(true, vec![Arg::Int(1), Arg::Int(1), Arg::Int(2)])),
-                    (2, Data(true, vec![Arg::Int(1), Arg::Int(2), Arg::Int(1)])),
-                    (2, Data(true, vec![Arg::Int(2), Arg::Int(2), Arg::Int(2)])),
+                    (2, Data(true, vec![Int(1), Int(1), Int(2)])),
+                    (2, Data(true, vec![Int(1), Int(2), Int(1)])),
+                    (2, Data(true, vec![Int(2), Int(2), Int(2)])),
                 ],
             ),
         ];
@@ -1159,9 +1582,9 @@ mod tests {
         // eventually
         let policy = "Eventually [0, 7] C(z, x)".to_string();
         let expected = vec![
-            (0, vec![(0, Data(true, vec![Arg::Int(1), Arg::Int(1)]))]),
-            (1, vec![(1, Data(true, vec![Arg::Int(1), Arg::Int(1)]))]),
-            (2, vec![(2, Data(true, vec![Arg::Int(1), Arg::Int(1)]))]),
+            (0, vec![(0, Data(true, vec![Int(1), Int(1)]))]),
+            (1, vec![(1, Data(true, vec![Int(1), Int(1)]))]),
+            (2, vec![(2, Data(true, vec![Int(1), Int(1)]))]),
         ];
 
         test_dataflow_unordered(policy, data.clone(), times.clone(), expected);
@@ -1177,17 +1600,17 @@ mod tests {
         let expected = vec![
             (
                 0,
-                vec![(0, Data(true, vec![Arg::Int(1), Arg::Int(1), Arg::Int(2)]))],
+                vec![(0, Data(true, vec![Int(1), Int(1), Int(2)]))],
             ),
             (
                 1,
-                vec![(1, Data(true, vec![Arg::Int(1), Arg::Int(1), Arg::Int(2)]))],
+                vec![(1, Data(true, vec![Int(1), Int(1), Int(2)]))],
             ),
             (
                 2,
                 vec![
-                    (2, Data(true, vec![Arg::Int(1), Arg::Int(1), Arg::Int(2)])),
-                    (2, Data(true, vec![Arg::Int(2), Arg::Int(2), Arg::Int(2)])),
+                    (2, Data(true, vec![Int(1), Int(1), Int(2)])),
+                    (2, Data(true, vec![Int(2), Int(2), Int(2)])),
                 ],
             ),
         ];
@@ -1200,17 +1623,17 @@ mod tests {
         let expected = vec![
             (
                 0,
-                vec![(0, Data(true, vec![Arg::Int(1), Arg::Int(1), Arg::Int(2)]))],
+                vec![(0, Data(true, vec![Int(1), Int(1), Int(2)]))],
             ),
             (
                 1,
-                vec![(1, Data(true, vec![Arg::Int(1), Arg::Int(1), Arg::Int(2)]))],
+                vec![(1, Data(true, vec![Int(1), Int(1), Int(2)]))],
             ),
             (
                 2,
                 vec![
-                    (2, Data(true, vec![Arg::Int(1), Arg::Int(1), Arg::Int(2)])),
-                    (2, Data(true, vec![Arg::Int(2), Arg::Int(2), Arg::Int(2)])),
+                    (2, Data(true, vec![Int(1), Int(1), Int(2)])),
+                    (2, Data(true, vec![Int(2), Int(2), Int(2)])),
                 ],
             ),
         ];
@@ -1230,13 +1653,31 @@ mod tests {
             print!(" {} ", x);
         }
 
-        println!("");
+        println!();
 
         v.sort_by(|a, b| a.to_lowercase().cmp(&b.to_lowercase()));
 
         for x in v.clone() {
             print!(" {} ", x);
         }
+    }
+
+    #[test]
+    fn testfsfsd() {
+        let x = "edit(user,0) && Once[1,3] (edit(user,0) && Once[1,3] edit(user,0))".to_string();
+        let graph = parse_formula(&x); //generate_evaluation_plan(&parse_formula(&x));
+        let exp = build_conj(build_fact("edit", vec!["user", "0"]),
+                build_once(build_conj(
+                    build_fact("edit", vec!["user", "0"]),
+                    build_once(
+                        build_fact("edit", vec!["user", "0"]),
+                        TimeInterval::new(TS::FINITE(1), TS::FINITE(3)))
+                ), TimeInterval::new(TS::FINITE(1), TS::FINITE(3))
+            )
+        );
+        assert_eq!(graph, exp);
+        println!("{}", graph)
+
     }
 
     #[test]
@@ -1265,11 +1706,11 @@ mod tests {
         policy: String,
         datas: Vec<Vec<String>>,
         times: Vec<(usize, usize)>,
-        expected: &mut BTreeMap<(usize, usize), Vec<Vec<Arg>>>,
+        expected: &mut BTreeMap<(usize, usize), Vec<Vec<Constant>>>,
     ) {
         let start_overhead = Instant::now();
-        let (send, recv) = ::std::sync::mpsc::channel();
-        let send = ::std::sync::Arc::new(::std::sync::Mutex::new(send));
+        let (send, recv) = std::sync::mpsc::channel();
+        let send = std::sync::Arc::new(std::sync::Mutex::new(send));
 
         let input_data: Vec<Vec<String>> = datas
             .clone()
@@ -1354,8 +1795,8 @@ mod tests {
     }
 
     fn verify_results(
-        actual: BTreeMap<(usize, usize), Vec<Vec<Arg>>>,
-        expected: BTreeMap<(usize, usize), Vec<Vec<Arg>>>,
+        actual: BTreeMap<(usize, usize), Vec<Vec<Constant>>>,
+        expected: BTreeMap<(usize, usize), Vec<Vec<Constant>>>,
     ) -> bool {
         if actual.len() != expected.len() {
             println!("Unequal length");
