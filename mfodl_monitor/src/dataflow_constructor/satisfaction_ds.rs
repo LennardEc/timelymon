@@ -1,8 +1,6 @@
 #![allow(dead_code)]
 
-use std::borrow::BorrowMut;
 use std::collections::HashMap;
-
 use std::fmt;
 use std::fmt::Formatter;
 use dataflow_constructor::satisfaction_ds::Intervals::{Interval, Literal};
@@ -559,7 +557,7 @@ fn slide_upper_bound(ds: &mut NaiveSatisfactionDs, new_bound: usize) {
                             if a == (new_bound - 1) as u64 {
                                 Literal(a)
                             } else {
-                                Interval(a, (b - 1))
+                                Interval(a, b - 1)
                             }
                         }
                         // unscattered interval
