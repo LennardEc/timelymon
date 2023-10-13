@@ -32,7 +32,7 @@ macro_rules! END_TIME {
 
 macro_rules! TEST_FORMULA {
     () => {
-        Fact("p".into(), vec![Arg::Str("foo".into())])
+        Fact("p".into(), vec![Cst(Str("foo".into()))])
     };
     (x => $e:expr) => {
         build_fact_int("x", vec![$e])
