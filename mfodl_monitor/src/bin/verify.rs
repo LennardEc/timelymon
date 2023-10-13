@@ -42,7 +42,7 @@ fn build_btree(actual_res: Vec<(usize, Vec<(usize, Record)>)>, fv: Vec<usize>) -
     if fv.is_empty() {
         actual_res.iter().for_each(|(tp, data)| {
             let mut tmp_vec = Vec::new();
-            let mut ts = data[0].0;
+            let ts = data[0].0;
             data.iter().for_each(|(_, rec)| match rec {
                 Data(_, rec) => tmp_vec.push(rec.clone()),
                 MetaData(_, _) => {}
@@ -53,7 +53,7 @@ fn build_btree(actual_res: Vec<(usize, Vec<(usize, Record)>)>, fv: Vec<usize>) -
     } else {
         actual_res.iter().for_each(|(tp, data)| {
             let mut tmp_vec = Vec::new();
-            let mut ts = data[0].0;
+            let ts = data[0].0;
             data.iter().for_each(|(_, rec)| match rec.clone() {
                 Data(_, mut r) => {
                     let tmp = r.remove(fv[0]);
@@ -123,7 +123,7 @@ fn main() {
 
 fn delay_input(policy: String, path_data: String, path_result: String, fv: Vec<usize>, workers: usize) {
     let (tps, result) = parse_delay_csv_file_to_vec(path_data);
-    let mut expected = parse_verimon_results(path_result);
+    let expected = parse_verimon_results(path_result);
 
     let (send, recv) = std::sync::mpsc::channel();
     let send = std::sync::Arc::new(::std::sync::Mutex::new(send));
@@ -430,7 +430,7 @@ fn in_order_input(policy: String, path_data: String, path_result: String, fv: Ve
         datas.push(tuples.clone());
     });
 
-    let mut expected = parse_verimon_results(path_result);
+    let expected = parse_verimon_results(path_result);
     let (send, recv) = ::std::sync::mpsc::channel();
     let send = ::std::sync::Arc::new(::std::sync::Mutex::new(send));
 
@@ -508,7 +508,7 @@ fn verify_results(
     }
 
     for (key, mut values) in actual {
-        if let Some(mut exp_values) = expected.get_mut(&key) {
+        if let Some(exp_values) = expected.get_mut(&key) {
             if values.len() != exp_values.len() {
                 println!(
                     "Unequal number of records at Keys: ({}, {})   actual {} != expected {}",
