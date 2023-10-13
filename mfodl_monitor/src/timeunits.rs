@@ -20,9 +20,9 @@ impl TimeInterval {
     pub fn get_start(self) -> Option<usize> {
         match self {
             TimeInterval { start, end: _ } => match start {
-                FINITE(x) => Option::Some(x),
-                INFINITY => Option::None,
-                _ => Option::None,
+                FINITE(x) => Some(x),
+                INFINITY => None,
+                _ => None,
             },
         }
     }
@@ -30,9 +30,9 @@ impl TimeInterval {
     pub fn get_end(self) -> Option<usize> {
         match self {
             TimeInterval { start: _, end } => match end {
-                FINITE(x) => Option::Some(x),
-                INFINITY => Option::None,
-                _ => Option::None,
+                FINITE(x) => Some(x),
+                INFINITY => None,
+                _ => None,
             },
         }
     }
@@ -114,18 +114,18 @@ pub enum TS {
 
 impl TS {
     pub fn new(ts: usize) -> TS {
-        TS::FINITE(ts as usize)
+        FINITE(ts)
     }
 
     pub fn infinity() -> TS {
-        TS::INFINITY
+        INFINITY
     }
 
     // 1 - used as a flag in evaluation plan generation to specify in a mapping
     //     of TS -> Expr, that this expression should be used when the time
     //     point is 0
     pub fn flag(i: usize) -> TS {
-        TS::FLAG(i)
+        FLAG(i)
     }
 }
 
@@ -148,9 +148,9 @@ impl Add for TS {
 
     fn add(self, other: TS) -> TS {
         match (self, other) {
-            (FINITE(ts1), FINITE(ts2)) => TS::FINITE(ts1 + ts2),
-            (TS::INFINITY, _) => TS::INFINITY,
-            (_, TS::INFINITY) => TS::INFINITY,
+            (FINITE(ts1), FINITE(ts2)) => FINITE(ts1 + ts2),
+            (INFINITY, _) => INFINITY,
+            (_, INFINITY) => INFINITY,
             (FLAG(n), _) | (_, FLAG(n)) => FLAG(n),
         }
     }
