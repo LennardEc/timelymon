@@ -6,6 +6,7 @@ use nom::{alpha, alphanumeric, digit};
 
 use parser::formula_syntax_tree::*;
 use timeunits::*;
+use parser::parser::Constant::{Str, Int};
 
 /// formula       --> iff
 /// iff           --> implication '<->' implication
@@ -369,7 +370,7 @@ named!(string<&str, Arg>,
     ws!(do_parse!(
         tag!("'") >>
         s: take_until_and_consume!("'")>>
-        (Arg::Str(s.to_string()))
+        (Arg::Cst(Str(s.to_string())))
     ))
 );
 
@@ -378,7 +379,7 @@ named!(string<&str, Arg>,
 named!(number<&str, Arg>,
     ws!(do_parse!(
         n: digit >>
-        (Arg::Int(n.parse::<i32>().unwrap()))
+        (Arg::Cst(Int(n.parse::<i32>().unwrap())))
     ))
 );
 
@@ -425,12 +426,12 @@ named!(inf_interval<&str, TimeInterval>,
 
 #[cfg(test)]
 mod tests {
-    use std::os::unix::raw::off_t;
     use constants::TEST_FACT;
     use parse_formula;
-    use parser::formula_syntax_tree::Arg::{Int, Str, Var};
+    use parser::formula_syntax_tree::Arg::{Cst, Var};
     use parser::formula_syntax_tree::Formula::*;
     use parser::formula_syntax_tree::*;
+    use parser::formula_syntax_tree::Constant::{Int, Str};
     use parser::parser::{fin_interval, inf_interval, interval};
 
     use timeunits::{TimeInterval, TS};
@@ -597,11 +598,11 @@ mod tests {
         let expected_output = build_fact_args(
             "p",
             vec![
-                Str("foo".into()),
-                Int(1),
-                Str("bar".into()),
-                Str("foobar".into()),
-                Int(2),
+                Cst(Str("foo".into())),
+                Cst(Int(1)),
+                Cst(Str("bar".into())),
+                Cst(Str("foobar".into())),
+                Cst(Int(2)),
                 Var("x".into()),
             ],
         );
@@ -829,7 +830,7 @@ mod tests {
 
         let expected = build_conj(
             build_fact("p", vec![variable.clone()]),
-            build_equals(variable, Arg::Int(5)),
+            build_equals(variable, Cst(Int(5))),
         );
         let actual = parse_formula(input);
         assert_eq!(expected, actual);
@@ -843,7 +844,7 @@ mod tests {
 
         let expected = build_conj(
             build_fact("p", vec![variable1.clone(), variable2.clone()]),
-            build_equals(variable1, Arg::Var(variable2.to_string())),
+            build_equals(variable1, Var(variable2.to_string())),
         );
         let actual = parse_formula(input);
         assert_eq!(expected, actual);
@@ -857,7 +858,7 @@ mod tests {
 
         let expected = build_conj(
             build_fact("p", vec![variable1.clone(), variable2.clone()]),
-            build_not_equals(variable1, Arg::Var(variable2.to_string())),
+            build_not_equals(variable1, Var(variable2.to_string())),
         );
         let actual = parse_formula(input);
         assert_eq!(expected, actual);
@@ -870,7 +871,7 @@ mod tests {
 
         let expected = build_conj(
             build_fact("p", vec![variable]),
-            build_equals(variable, Arg::Int(5)),
+            build_equals(variable, Cst(Int(5))),
         );
         let actual = parse_formula(input);
         assert_eq!(expected, actual);
@@ -887,7 +888,7 @@ mod tests {
                 build_fact("P", vec![x1]),
                 build_fact("P", vec![x2])
         ),
-            build_equals(x1, Arg::Var(x2.to_string())),
+            build_equals(x1, Var(x2.to_string())),
         );
         let actual = parse_formula(input);
         assert_eq!(expected, actual);
@@ -929,8 +930,5 @@ mod tests {
         let formula_expected = build_disj(lhs_expected, rhs_expected);
         let formula_actual = parse_formula(&input);
         assert_eq!(formula_expected, formula_actual);
-
-
-
     }
 }
