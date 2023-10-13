@@ -6,7 +6,7 @@ use std::collections::HashMap;
 use std::fmt;
 use std::fmt::Formatter;
 use dataflow_constructor::satisfaction_ds::Intervals::{Interval, Literal};
-use parser::formula_syntax_tree::Arg;
+use parser::formula_syntax_tree::{Constant};
 use timeunits::TimeInterval;
 
 pub trait SatsCollection {
@@ -21,11 +21,11 @@ pub trait SatsCollection {
 pub trait SatisfactionDs {
     fn empty(since_or_until : bool) -> Self;
     fn clone(self: &mut Self) -> Self;
-    fn add_subscriber(self: &mut Self, record: Vec<Arg>, bound: usize);
+    fn add_subscriber(self: &mut Self, record: Vec<Constant>, bound: usize);
     fn insert(self: &mut Self, time_point : usize);
     fn slide_bound(&mut self, new_bound: usize);
-    fn single_output(self: &mut Self, tuple: Vec<Arg>, tp: usize) -> Vec<(Vec<Arg>, Vec<usize>, usize)>;
-    fn output(self: &mut Self) -> Vec<(Vec<Arg>, Vec<usize>, usize)>;
+    fn single_output(self: &mut Self, tuple: Vec<Constant>) -> Vec<(Vec<Constant>, Vec<usize>, usize)>;
+    fn output(self: &mut Self) -> Vec<(Vec<Constant>, Vec<usize>, usize)>;
     fn clean_up(self: &mut Self, time_point: usize);
     fn safe_remove_subscriber(self: &mut Self, tp_to_ts: &mut HashMap<usize, usize>, interval: TimeInterval, gap_tp: usize);
 }
@@ -59,7 +59,7 @@ pub struct Subscriber {
 pub struct NaiveSatisfactionDs {
     pub(crate) satisfactions: Vec<Intervals>,
     pub(crate) since_or_until: bool,
-    pub(crate) subscriber: HashMap<Vec<Arg>, Vec<(usize, usize)>>,
+    pub(crate) subscriber: HashMap<Vec<Constant>, Vec<(usize, usize)>>,
 }
 
 
@@ -77,10 +77,10 @@ fn compare_subscriber(subs : &Subscriber, time_point : usize) -> i8 {
 
 
 fn find_index_neg(tmp : &Vec<Intervals>, k: usize) -> Option<usize> {
-    let mut start = 0 as i64;
+    let mut start = 0i64;
     let mut end = (tmp.len() - 1) as i64;
     // Traverse the search space
-    while start <= end as i64 {
+    while start <= end {
         let mid = (start + end) / 2;
         // If k is found
         if mid < 0 {
@@ -101,10 +101,10 @@ fn find_index_neg(tmp : &Vec<Intervals>, k: usize) -> Option<usize> {
 }
 
 fn find_index_subs(tmp : &Vec<Subscriber>, k: usize) -> Option<usize> {
-    let mut start = 0 as i64;
+    let mut start = 0i64;
     let mut end = tmp.len() as i64 - 1;
     // Traverse the search space
-    while start <= end as i64 {
+    while start <= end {
         let mid = (start + end) / 2;
         // If k is found
         if mid < 0 {
@@ -128,7 +128,7 @@ fn find_index_subs(tmp : &Vec<Subscriber>, k: usize) -> Option<usize> {
 
 impl SatisfactionDs for NaiveSatisfactionDs {
     fn empty(mode : bool) -> Self{
-        let x: HashMap<Vec<Arg>, Vec<(usize, usize)>> = HashMap::with_capacity(8);
+        let x: HashMap<Vec<Constant>, Vec<(usize, usize)>> = HashMap::with_capacity(8);
         let sats : Vec<Intervals> = Vec::with_capacity(8); // arbitrary value
 
         NaiveSatisfactionDs {
@@ -146,7 +146,7 @@ impl SatisfactionDs for NaiveSatisfactionDs {
         }
     }
 
-    fn add_subscriber(self: &mut Self, record: Vec<Arg>, bound: usize) {
+    fn add_subscriber(self: &mut Self, record: Vec<Constant>, bound: usize) {
         // add in order
         //if let Some(index) =  find_index_subs(&self.subscriber, bound) {
         //    self.subscriber.insert(index, Subscriber{ record, bound: bound as u64, returned_satisfactions: bound as u64 })
@@ -282,7 +282,7 @@ impl SatisfactionDs for NaiveSatisfactionDs {
         }
     }
 
-    fn single_output(&mut self, tuple: Vec<Arg>, tp: usize) -> Vec<(Vec<Arg>, Vec<usize>, usize)> {
+    fn single_output(&mut self, tuple: Vec<Constant>) -> Vec<(Vec<Constant>, Vec<usize>, usize)> {
         if self.satisfactions.is_empty() { return vec![] };
         let length = self.satisfactions.len();
         let func = if self.since_or_until {output_since} else {output_until};
@@ -309,7 +309,7 @@ impl SatisfactionDs for NaiveSatisfactionDs {
         return res;
     }
 
-    fn output(&mut self) -> Vec<(Vec<Arg>, Vec<usize>, usize)> {
+    fn output(&mut self) -> Vec<(Vec<Constant>, Vec<usize>, usize)> {
         if self.satisfactions.is_empty() { return vec![] };
         let length = self.satisfactions.len();
         let mut hash_map_length = 0;
@@ -318,6 +318,8 @@ impl SatisfactionDs for NaiveSatisfactionDs {
         );
         let mut res = Vec::with_capacity(hash_map_length);
         let func = if self.since_or_until {output_since} else {output_until};
+
+        //println!("Number of subs {}", hash_map_length);
 
         if length == 1 {
             let elem = self.satisfactions[0].clone();
@@ -382,7 +384,7 @@ fn safe_to_remove_sub(mode : bool, bound : usize, returned_satisfactions : usize
     //println!("curr_tp {}       bound {}      diff {}", gap_tp, bound, (gap_tp - bound) as i64);
     if mode {
         // gap is to right of the bound
-        let is_relevant = gap_tp >= bound as usize;
+        let is_relevant = gap_tp >= bound;
         // produced output until gap
         let is_connected = if gap_tp > 0 {returned_satisfactions == (gap_tp - 1)} else {false};
 
@@ -391,7 +393,7 @@ fn safe_to_remove_sub(mode : bool, bound : usize, returned_satisfactions : usize
         }
     }else {
         // gap is to left of the bound
-        let is_relevant = gap_tp <= bound as usize;
+        let is_relevant = gap_tp <= bound;
         // produced output until gap
         let is_connected = returned_satisfactions <= (gap_tp + 1);
 
@@ -406,8 +408,8 @@ fn safe_to_remove_sub(mode : bool, bound : usize, returned_satisfactions : usize
 fn output_until(tail :Intervals,  bound: u64, returned_satisfactions: u64) -> (Vec<usize>, u64){
     // check if the first element is connected to the lower bound in other words consecutive
     let last_elem_connect = match tail {
-        Literal(a) => if a == bound as u64 {true} else {a+1 == bound as u64 },
-        Interval(_, b) => if b >= bound as u64 {true} else {b+1 >= bound as u64 },
+        Literal(a) => if a == bound {true} else {a+1 == bound },
+        Interval(_, b) => if b >= bound  {true} else {b+1 >= bound},
     };
 
     // get the former smallest element
@@ -418,7 +420,7 @@ fn output_until(tail :Intervals,  bound: u64, returned_satisfactions: u64) -> (V
 
     // return an empty vector if there is no connection between upper bound and minimum
     // if the last element is connected and the new longest sequence is smaller than the smallest returned satisfaction
-    return if last_elem_connect && (longest_seq < returned_satisfactions as u64) {
+    return if last_elem_connect && (longest_seq < returned_satisfactions) {
         let lower_elem = if returned_satisfactions >= 1 {returned_satisfactions - 1} else {0};
         (vec![longest_seq as usize, lower_elem as usize], longest_seq)
     } else {
@@ -429,9 +431,11 @@ fn output_until(tail :Intervals,  bound: u64, returned_satisfactions: u64) -> (V
 fn output_since(head :Intervals, bound: u64, returned_satisfactions: u64) -> (Vec<usize>, u64) {
     let first_elem_connect = match head {
         // new case a-1 can be negative!
-        Literal(a) => if a == bound as u64 {true} else { if a >= 1 {a-1 == bound as u64 } else {false}},
-        Interval(a, b) => if a <= bound as u64 {true} else { if a >= 1 {a-1 == bound as u64 } else {(a < bound as u64) && (bound <= b as u64)}},
+        Literal(a) => if a == bound {true} else { if a >= 1 {a-1 == bound } else {false}},
+        Interval(a, b) => if a <= bound {true} else { if a >= 1 {a-1 == bound } else {(a < bound) && (bound <= b)}},
     };
+
+    //println!("------------ First elem connect {} {:?}   ({},{})", first_elem_connect, head, bound, returned_satisfactions);
 
     // get the former largest element
     let longest_seq = match head {
@@ -441,8 +445,9 @@ fn output_since(head :Intervals, bound: u64, returned_satisfactions: u64) -> (Ve
 
     // return an empty vector if there is no connection between lower bound and minimum
     // if the first element is connected and the new longest sequence is bigger than the highest returned satisfaction
-    return if first_elem_connect && (longest_seq > returned_satisfactions as u64) {
+    return if first_elem_connect && (longest_seq > returned_satisfactions) {
         let lower_elem = returned_satisfactions + 1;
+        //println!("Output");
         (vec![lower_elem as usize, longest_seq as usize], longest_seq)
     } else {
         (vec![], returned_satisfactions)
@@ -554,7 +559,7 @@ fn slide_upper_bound(ds: &mut NaiveSatisfactionDs, new_bound: usize) {
                             if a == (new_bound - 1) as u64 {
                                 Literal(a)
                             } else {
-                                Interval(a, (b - 1) as u64)
+                                Interval(a, (b - 1))
                             }
                         }
                         // unscattered interval
@@ -594,7 +599,8 @@ mod test_ds {
     use dataflow_constructor::satisfaction_ds::test_ds::itertools::Itertools;
     use dataflow_constructor::satisfaction_ds::{Intervals, NaiveSatisfactionDs, SatisfactionDs};
     use dataflow_constructor::satisfaction_ds::Intervals::{Interval, Literal};
-    use parser::formula_syntax_tree::Arg;
+    use parser::formula_syntax_tree::{Constant};
+    use parser::formula_syntax_tree::Constant::Int;
 
     fn interval_eq(int1: Intervals, int2: Intervals) -> bool {
         let res = match int1 {
@@ -644,19 +650,19 @@ mod test_ds {
         assert!(!interval_eq(Literal(3), Literal(2)));
 
         // (2,3) != 2
-        assert!(!interval_eq(Intervals::Interval(2, 3), Literal(2)));
+        assert!(!interval_eq(Interval(2, 3), Literal(2)));
         // 3 != (2,4)
-        assert!(!interval_eq(Literal(3), Intervals::Interval(2, 4)));
+        assert!(!interval_eq(Literal(3), Interval(2, 4)));
 
         // (2,5) == (2,5)
         assert!(interval_eq(
-            Intervals::Interval(2, 5),
-            Intervals::Interval(2, 5)
+            Interval(2, 5),
+            Interval(2, 5)
         ));
         // (1,2) != (2,3)
         assert!(!interval_eq(
-            Intervals::Interval(1, 2),
-            Intervals::Interval(2, 3)
+            Interval(1, 2),
+            Interval(2, 3)
         ));
     }
 
@@ -675,24 +681,24 @@ mod test_ds {
 
         // [(2,3), 5] == [(2,3), 5]
         assert!(interval_vec_eq(
-            vec![Intervals::Interval(2, 3), Literal(5)],
-            vec![Intervals::Interval(2, 3), Literal(5)]
+            vec![Interval(2, 3), Literal(5)],
+            vec![Interval(2, 3), Literal(5)]
         ));
         // [2, (4,12)] != [(4,12), 2]
         assert!(!interval_vec_eq(
-            vec![Literal(2), Intervals::Interval(4, 12)],
-            vec![Intervals::Interval(4, 12), Literal(2)]
+            vec![Literal(2), Interval(4, 12)],
+            vec![Interval(4, 12), Literal(2)]
         ));
 
         // [(2,3), (2,3), (2,3), (2,3), (2,3)] == [(2,3), (2,3), (2,3), (2,3), (2,3)]
         assert!(interval_vec_eq(
-            vec![Intervals::Interval(2, 3); 5],
-            vec![Intervals::Interval(2, 3); 5]
+            vec![Interval(2, 3); 5],
+            vec![Interval(2, 3); 5]
         ));
         // [(2,3), (2,3)] == [(2,3), (2,3), (2,3), (2,3), (2,3)]
         assert!(!interval_vec_eq(
-            vec![Intervals::Interval(2, 2); 2],
-            vec![Intervals::Interval(2, 2); 5]
+            vec![Interval(2, 2); 2],
+            vec![Interval(2, 2); 5]
         ));
     }
 
@@ -915,8 +921,8 @@ mod test_ds {
             let mut ds = NaiveSatisfactionDs::empty(true);
             let mut ds1 = NaiveSatisfactionDs::empty(false);
 
-            ds.add_subscriber(vec![Arg::Int(1)], 0);
-            ds1.add_subscriber(vec![Arg::Int(2)], 5);
+            ds.add_subscriber(vec![Int(1)], 0);
+            ds1.add_subscriber(vec![Int(2)], 5);
 
             let mut ds_out = vec![];
             let mut ds1_out = vec![];
@@ -929,8 +935,8 @@ mod test_ds {
                 ds1_out.append(&mut ds1.output());
             }
 
-            assert_eq!(vec![1,2,3,4,5], order_output(ds_out).entry(vec![Arg::Int(1)]).or_default().clone());
-            assert_eq!(vec![0,1,2,3,4], order_output(ds1_out).entry(vec![Arg::Int(2)]).or_default().clone());
+            assert_eq!(vec![1,2,3,4,5], order_output(ds_out).entry(vec![Int(1)]).or_default().clone());
+            assert_eq!(vec![0,1,2,3,4], order_output(ds1_out).entry(vec![Int(2)]).or_default().clone());
         }
     }
 
@@ -943,10 +949,10 @@ mod test_ds {
             let mut ds1_3 = NaiveSatisfactionDs::empty(false);
             let mut ds1_4 = NaiveSatisfactionDs::empty(false);
 
-            ds_1.add_subscriber(vec![Arg::Int(1)], 0);
-            ds_2.add_subscriber(vec![Arg::Int(2)], 2);
-            ds1_3.add_subscriber(vec![Arg::Int(3)], 5);
-            ds1_4.add_subscriber(vec![Arg::Int(4)], 3);
+            ds_1.add_subscriber(vec![Int(1)], 0);
+            ds_2.add_subscriber(vec![Int(2)], 2);
+            ds1_3.add_subscriber(vec![Int(3)], 5);
+            ds1_4.add_subscriber(vec![Int(4)], 3);
 
             let mut ds_1_out = vec![];
             let mut ds_2_out = vec![];
@@ -971,10 +977,10 @@ mod test_ds {
             let mut res_until = order_output(ds1_3_out);
             let mut res_until_1 = order_output(ds1_4_out);
 
-            assert_eq!(vec![1,2,3,4,5], res_since.entry(vec![Arg::Int(1)]).or_default().clone());
-            assert_eq!(vec![3,4,5], res_since_1.entry(vec![Arg::Int(2)]).or_default().clone());
-            assert_eq!(vec![0,1,2,3,4], res_until.entry(vec![Arg::Int(3)]).or_default().clone());
-            assert_eq!(vec![0,1,2], res_until_1.entry(vec![Arg::Int(4)]).or_default().clone());
+            assert_eq!(vec![1,2,3,4,5], res_since.entry(vec![(Int(1))]).or_default().clone());
+            assert_eq!(vec![3,4,5], res_since_1.entry(vec![(Int(2))]).or_default().clone());
+            assert_eq!(vec![0,1,2,3,4], res_until.entry(vec![(Int(3))]).or_default().clone());
+            assert_eq!(vec![0,1,2], res_until_1.entry(vec![(Int(4))]).or_default().clone());
         }
     }
 
@@ -993,31 +999,31 @@ mod test_ds {
     fn order_output_test() {
         let correct = vec![0,1,2,3,4,5];
         let input = vec![
-            (vec![Arg::Int(1)], vec![1,3], 0),
-            (vec![Arg::Int(2)], vec![0, 5], 0),
-            (vec![Arg::Int(1)], vec![0,0], 0),
-            (vec![Arg::Int(2)], vec![], 0),
-            (vec![Arg::Int(1)], vec![4,4], 0),
-            (vec![Arg::Int(3)], vec![0,3], 0),
-            (vec![Arg::Int(1)], vec![5,5], 0),
-            (vec![Arg::Int(3)], vec![4,5], 0),
+            (vec![Int(1)], vec![1,3], 0),
+            (vec![Int(2)], vec![0, 5], 0),
+            (vec![Int(1)], vec![0,0], 0),
+            (vec![Int(2)], vec![], 0),
+            (vec![Int(1)], vec![4,4], 0),
+            (vec![Int(3)], vec![0,3], 0),
+            (vec![Int(1)], vec![5,5], 0),
+            (vec![Int(3)], vec![4,5], 0),
         ];
 
         let mut res = order_output(input);
 
-        assert_eq!(correct, res.entry(vec![Arg::Int(1)]).or_default().clone());
-        assert_eq!(correct, res.entry(vec![Arg::Int(2)]).or_default().clone());
-        assert_eq!(correct, res.entry(vec![Arg::Int(3)]).or_default().clone());
+        assert_eq!(correct, res.entry(vec![(Int(1))]).or_default().clone());
+        assert_eq!(correct, res.entry(vec![(Int(2))]).or_default().clone());
+        assert_eq!(correct, res.entry(vec![(Int(3))]).or_default().clone());
     }
 
 
-    fn order_output(res : Vec<(Vec<Arg>, Vec<usize>, usize)>) -> HashMap<Vec<Arg>, Vec<usize>> {
-        let mut hash : HashMap<Vec<Arg>, Vec<Vec<usize>>> = HashMap::new();
+    fn order_output(res : Vec<(Vec<Constant>, Vec<usize>, usize)>) -> HashMap<Vec<Constant>, Vec<usize>> {
+        let mut hash : HashMap<Vec<Constant>, Vec<Vec<usize>>> = HashMap::new();
         for (valuation, vec, _bound) in res {
             hash.entry(valuation).or_default().push(vec);
         }
 
-        let mut res_hash : HashMap<Vec<Arg>, Vec<usize>> = HashMap::new();
+        let mut res_hash : HashMap<Vec<Constant>, Vec<usize>> = HashMap::new();
         for (k, vec) in hash {
             res_hash.insert(k, unzip_output(vec));
         }
