@@ -2,13 +2,10 @@
 
 use std::cmp::{max};
 use std::collections::{BTreeMap, BTreeSet, HashMap, HashSet};
-use std::fmt::{Debug, Formatter};
-use std::io::Write;
+use std::fmt::{Formatter};
 use std::ops::Bound::{Excluded, Included};
 
 use std::{fmt, vec};
-use std::hash::{Hash};
-use itertools::Itertools;
 use timely::dataflow::channels::pact::{Exchange, Pipeline};
 
 use timely::dataflow::operators::generic::FrontierNotificator;
@@ -630,7 +627,7 @@ impl<G: Scope<Timestamp = Product<RootTimestamp, usize>>> Operators<G>
                 Pipeline,
                 Pipeline,
                 "Until",
-                |capability, info| {
+                |_capability, _info| {
                     let mut notificator = FrontierNotificator::new();
 
                     move |lhs_input, rhs_input, output| {
@@ -792,7 +789,7 @@ impl<G: Scope<Timestamp = Product<RootTimestamp, usize>>> Operators<G>
                 Pipeline,
                 Pipeline,
                 "Until",
-                |capability, info| {
+                |_capability, _info| {
                     let mut notificator = FrontierNotificator::new();
                     let mut out = 0;
                     let mut curr = 0;
@@ -1043,13 +1040,13 @@ impl<G: Scope<Timestamp = Product<RootTimestamp, usize>>> Operators<G>
         *visitor = visitor.clone() + 1;
         let out_stream = match out {
             0 => {//write to file
-                timely::filter(self, move |(tps, rec)| match rec {
+                timely::filter(self, move |(_tps, rec)| match rec {
                     Data(true, _) => true,
                     _ => false
                 })
             },
             1 => {//print to stdin
-                self.unary(Pipeline, "Stdout print", move |_,_| move |input, output| {
+                self.unary(Pipeline, "Stdout print", move |_,_| move |input, _output| {
                     input.for_each(|time, data| {
                         data.drain(..).for_each(|(ts, rec)|
                             match rec {
@@ -1064,7 +1061,7 @@ impl<G: Scope<Timestamp = Product<RootTimestamp, usize>>> Operators<G>
             },
             _ => {
                 //disregard output
-                timely::filter(self, move |(tps, rec)| match rec {
+                timely::filter(self, move |(_tps, rec)| match rec {
                     _ => false
                 })
             }
@@ -1378,7 +1375,7 @@ pub(crate) fn process_alpha(
 
     let alpha_ds = alphas.entry(tuple).or_default();
     let mut subs_length = 0;
-    alpha_ds.subscriber.iter().for_each(|(k,v)| subs_length += v.len());
+    alpha_ds.subscriber.iter().for_each(|(_k,v)| subs_length += v.len());
     let mut res = Vec::with_capacity(subs_length);
     res.append(&mut compute_alpha_satisfactions(alpha_ds, &tp_to_ts, interval, false, vec![]));
     return res;
