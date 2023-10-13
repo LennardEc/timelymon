@@ -5,6 +5,7 @@ use std::hash::Hash;
 
 use parser::formula_syntax_tree::Formula::*;
 use parser::formula_syntax_tree::*;
+use parser::formula_syntax_tree::Arg::Cst;
 
 use dependency_graph_generator::dependency_graph::DependencyGraph;
 
