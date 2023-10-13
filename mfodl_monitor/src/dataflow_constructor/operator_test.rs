@@ -9,7 +9,7 @@ mod test {
 
     use dataflow_constructor::dataflow_constructor::Record;
     use dataflow_constructor::operators::{restore_original_order, find_common_bound_variables, get_common_variables, Operators, split_keys, split_keys_values, mem_since, mem_until, get_wanted_indices};
-    use dataflow_constructor::satisfaction_ds::{Intervals, SatisfactionDs};
+    use dataflow_constructor::satisfaction_ds::{Intervals};
     use dataflow_constructor::satisfaction_ds::Intervals::{Interval, Literal};
     use parser::formula_syntax_tree::{Arg, Constant};
     use timely;
@@ -3776,7 +3776,7 @@ mod test {
                 for (ts, tup) in tuples.iter() {
                     let mut tmp_vec = vec![];
                     for t in tup {
-                        tmp_vec.push((Int(*t)))
+                        tmp_vec.push(Int(*t))
                     }
                     tmp_vec_in.push((*ts, Record::Data(true, tmp_vec)));
                 }
@@ -3961,7 +3961,7 @@ mod test {
                 for (ts, tup) in tuples.iter() {
                     let mut tmp_vec = vec![];
                     for t in tup {
-                        tmp_vec.push((Int(*t)))
+                        tmp_vec.push(Int(*t))
                     }
 
                     tmp_vec_in.push((*ts, Record::Data(true, tmp_vec)));
@@ -4070,7 +4070,7 @@ mod test {
                 for (ts, tup) in tuples.iter() {
                     let mut tmp_vec = vec![];
                     for t in tup {
-                        tmp_vec.push((Int(*t)))
+                        tmp_vec.push(Int(*t))
                     }
 
                     tmp_vec_in.push((*ts, Record::Data(true, tmp_vec)));
@@ -4179,7 +4179,7 @@ mod test {
                 for (ts, tup) in tuples.iter() {
                     let mut tmp_vec = vec![];
                     for t in tup {
-                        tmp_vec.push((Str(t.clone())))
+                        tmp_vec.push(Str(t.clone()))
                     }
 
                     tmp_vec_in.push((*ts, Record::Data(true, tmp_vec)));
@@ -4262,7 +4262,7 @@ mod test {
                 for (ts, tup) in tuples.iter() {
                     let mut tmp_vec = vec![];
                     for t in tup {
-                        tmp_vec.push((Int(*t)))
+                        tmp_vec.push(Int(*t))
                     }
 
                     tmp_vec_in.push((*ts, Record::Data(true, tmp_vec)));
