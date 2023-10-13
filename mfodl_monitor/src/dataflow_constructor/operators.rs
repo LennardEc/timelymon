@@ -7,6 +7,7 @@ use std::io::Write;
 use std::ops::Bound::{Excluded, Included};
 
 use std::{fmt, vec};
+use std::hash::{Hash};
 use itertools::Itertools;
 use timely::dataflow::channels::pact::{Exchange, Pipeline};
 
@@ -24,7 +25,7 @@ use constants::calculate_hash;
 use dataflow_constructor::dataflow_constructor::FlowValues::{Data, MetaData};
 use dataflow_constructor::dataflow_constructor::Record;
 use dataflow_constructor::satisfaction_ds::{Intervals, NaiveSatisfactionDs, SatisfactionDs};
-use parser::formula_syntax_tree::Arg;
+use parser::formula_syntax_tree::{Arg, Constant};
 use timeunits::TimeInterval;
 
 
@@ -157,7 +158,9 @@ impl<G: Scope<Timestamp = Product<RootTimestamp, usize>>> Operators<G>
                     data.drain(..).for_each(|(ts, rec)| {
                         match rec {
                             Data(_, tuple) => {
+                                //println!("------------LHS Input {}  @{} ({})", ind.clone(), time.inner.clone(), tuple[0].clone());
                                 let (key, non_key) = split_keys(tuple, &lhs_key_indices);
+
                                 save_keyed_tuple(&key, &non_key, *time, &mut lhs_stash);
                                 tp_to_ts.entry(time_point).or_insert_with(|| ts);
                                 join_with_other(key, non_key, *time, &rhs_stash, true).into_iter().for_each(|t| {
@@ -175,7 +178,9 @@ impl<G: Scope<Timestamp = Product<RootTimestamp, usize>>> Operators<G>
                     data.drain(..).for_each(|(ts, rec)| {
                         match rec {
                             Data(_, tuple) => {
+                                //println!("------------RHS Input {}  @{} ({})", ind.clone(), time.inner.clone(), tuple[0].clone());
                                 let (key, non_key) = split_keys(tuple, &rhs_key_indices);
+
                                 save_keyed_tuple(&key, &non_key, *time, &mut rhs_stash);
                                 tp_to_ts.entry(time_point).or_insert_with(|| ts);
                                 join_with_other(key, non_key, *time, &lhs_stash, false).into_iter().for_each(|t| {
@@ -358,7 +363,7 @@ impl<G: Scope<Timestamp = Product<RootTimestamp, usize>>> Operators<G>
 
         // data structures
         // alpha_tuple -> SatisfactionDs
-        let mut alphas: HashMap<Vec<Arg>, NaiveSatisfactionDs> = HashMap::with_capacity(8);
+        let mut alphas: HashMap<Vec<Constant>, NaiveSatisfactionDs> = HashMap::with_capacity(8);
         // tp -> ts mapping
         let mut time_table: HashMap<usize, usize> = HashMap::with_capacity(8);
         // saving all capabilities and the time point
@@ -366,8 +371,8 @@ impl<G: Scope<Timestamp = Product<RootTimestamp, usize>>> Operators<G>
         // Result: save time together with data, in each iteration iterate of each non empty entrance and send data
         let mut results: HashMap<usize, Vec<(usize, Record)>> = HashMap::with_capacity(8);
 
-        let mut unique_beta : HashMap<usize, HashSet<Vec<Arg>>> = HashMap::with_capacity(8);
-        let mut unique_res : HashMap<usize, HashSet<Vec<Arg>>> = HashMap::with_capacity(8);
+        let mut unique_beta : HashMap<usize, HashSet<Vec<Constant>>> = HashMap::with_capacity(8);
+        let mut unique_res : HashMap<usize, HashSet<Vec<Constant>>> = HashMap::with_capacity(8);
 
         // the if clause removes duplicates, the else clause doesn't
         let output_stream = if !deduplication {
@@ -406,6 +411,7 @@ impl<G: Scope<Timestamp = Product<RootTimestamp, usize>>> Operators<G>
                                         }
 
                                         if is_true {
+                                            //println!("Lhs at {}", tp);
                                             process_alpha(tp, ts, &mut time_table, vec![], &mut alphas, interval, true).iter().for_each( |(tp_tmp, ts_tmp, sat)| {
                                                 let has_tp = unique_res.contains_key(&tp_tmp);
                                                 let is_in_set = if has_tp {unique_res.entry(*tp_tmp).or_default().contains(sat)} else {false};
@@ -435,6 +441,7 @@ impl<G: Scope<Timestamp = Product<RootTimestamp, usize>>> Operators<G>
                             data.drain(..).for_each(|(ts, rec)| {
                                 match rec {
                                     Data(_, tuple) => {
+                                        //println!("rhs at {}: {:?}", tp, tuple.clone());
                                         process_beta(tp, ts, &mut time_table,  tuple, rhs_index_location.clone(), &mut alphas, interval, true, &mut unique_beta).iter().for_each(|(tp_tmp, ts_tmp, sat)| {
                                             let has_tp = unique_res.contains_key(&tp_tmp);
                                             let is_in_set = if has_tp {unique_res.entry(*tp_tmp).or_default().contains(sat)} else {false};
@@ -468,7 +475,16 @@ impl<G: Scope<Timestamp = Product<RootTimestamp, usize>>> Operators<G>
 
                         notificator.for_each(&[lhs_input.frontier(), rhs_input.frontier()], |time, _| {
                             let tp = time.inner;
-                            alphas.iter_mut().for_each(|(_, ds)| { ds.safe_remove_subscriber(&mut time_table, interval, tp); });
+                            //println!("State @{} length alphas {}", tp, alphas.len());
+                            alphas.iter_mut().for_each(|(_, ds)| {
+                                /*println!("Sats {:?}", ds.satisfactions.clone());
+                                ds.subscriber.iter().for_each(|(k,v)| {
+                                    print!("key {:?}: {:?}\n", k, v);
+                                });
+                                println!();*/
+
+                                ds.safe_remove_subscriber(&mut time_table, interval, tp);
+                            });
                             //println!("TP {}", tp);
                             capas.remove(&tp);
                             unique_res.remove(&tp).unwrap_or_default();
@@ -586,12 +602,11 @@ impl<G: Scope<Timestamp = Product<RootTimestamp, usize>>> Operators<G>
     fn until(&self, visitor: &mut usize, rhs_stream: &Stream<G, (usize, Record)>, lhs_attrs: &Vec<String>, rhs_attrs: &Vec<String>, interval: TimeInterval, deduplication: bool,) -> (Vec<String>, Stream<G, (usize, Record)>) {
         *visitor = visitor.clone() + 1;
         let (_, rhs_index_location) = get_common_variables(lhs_attrs.clone(), rhs_attrs.clone());
-
         let worker_index = self.scope().index().clone();
 
         // data structures
         // alpha_tuple -> SatisfactionDs
-        let mut alphas: HashMap<Vec<Arg>, NaiveSatisfactionDs> = HashMap::with_capacity(8);
+        let mut alphas: HashMap<Vec<Constant>, NaiveSatisfactionDs> = HashMap::with_capacity(8);
         // tp -> ts mapping
         let mut time_table: HashMap<usize, usize> = HashMap::with_capacity(8);
         // saving all capabilities keys for faster access
@@ -601,8 +616,8 @@ impl<G: Scope<Timestamp = Product<RootTimestamp, usize>>> Operators<G>
         // Result: safe time together with data, in each iteration iterate of each non empty entrance and send data
         let mut results: HashMap<usize, Vec<(usize, Record)>> = HashMap::with_capacity(8);
 
-        let mut unique_beta : HashMap<usize, HashSet<Vec<Arg>>> = HashMap::with_capacity(8);
-        let mut unique_res : HashMap<usize, HashSet<Vec<Arg>>> = HashMap::new();
+        let mut unique_beta : HashMap<usize, HashSet<Vec<Constant>>> = HashMap::with_capacity(8);
+        let mut unique_res : HashMap<usize, HashSet<Vec<Constant>>> = HashMap::new();
 
         let mut end_of_stream_lhs = false;
         let mut end_of_stream_tp_lhs = 0;
@@ -721,7 +736,19 @@ impl<G: Scope<Timestamp = Product<RootTimestamp, usize>>> Operators<G>
                             |time, _| {
 
                                 let current_tp = time.inner;
-                                alphas.iter_mut().for_each(|(_, ds)| { ds.safe_remove_subscriber(&mut time_table, interval, current_tp); });
+
+                                //println!("State @{} length alphas {}", current_tp, alphas.len());
+                                alphas.iter_mut().for_each(|(_, ds)| {
+                                    /*println!("Sats {:?}", ds.satisfactions.clone());
+                                    ds.subscriber.iter().for_each(|(k,v)| {
+                                        print!("key {:?}: {:?}\n", k, v);
+                                    });
+                                    println!();*/
+
+                                    ds.safe_remove_subscriber(&mut time_table, interval, current_tp);
+                                });
+
+                                //alphas.iter_mut().for_each(|(_, ds)| { ds.safe_remove_subscriber(&mut time_table, interval, current_tp); });
 
                                 let current_ts = *time_table.entry(current_tp).or_default();
                                 let b = match interval.get_end() {
@@ -732,7 +759,7 @@ impl<G: Scope<Timestamp = Product<RootTimestamp, usize>>> Operators<G>
                                 if !(b > current_ts) {
                                     let cut_off = current_ts - b;
                                     let mut to_remove = Vec::new();
-                                    for (_, key_tp) in sorted_capas.range((Included(0 as usize), Excluded(cut_off))) {
+                                    for (_, key_tp) in sorted_capas.range((Included(0usize), Excluded(cut_off))) {
                                         if let Some(_) = capas.get(&key_tp) {
                                             to_remove.push(*key_tp);
                                         }
@@ -871,7 +898,7 @@ impl<G: Scope<Timestamp = Product<RootTimestamp, usize>>> Operators<G>
                                 if !(b > current_ts) {
                                     let cut_off = current_ts - b;
                                     let mut to_remove = Vec::new();
-                                    for (_, key_tp) in sorted_capas.range((Included(0 as usize), Excluded(cut_off))) {
+                                    for (_, key_tp) in sorted_capas.range((Included(0usize), Excluded(cut_off))) {
                                         if let Some(_) = capas.get(&key_tp) {
                                             to_remove.push(*key_tp);
                                         }
@@ -904,11 +931,23 @@ impl<G: Scope<Timestamp = Product<RootTimestamp, usize>>> Operators<G>
 
     fn filter(&self, visitor: &mut usize, attrs: Vec<String>, var: String, val: Arg, ) -> (Vec<String>, Stream<G, (usize, Record)>) {
         *visitor = visitor.clone() + 1;
-        let indices = get_var_indices(&attrs, var);
-        let output = timely::filter(self, move |(_ts, rec)| match rec {
-            Data(_, tuple) => var_equals_val(tuple, &val, &indices),
-            _ => true,
-        });
+
+        let lhs_indices = get_var_indices(&attrs, var);
+        let output = match val {
+            Arg::Cst(x) => {
+                timely::filter(self, move |(_ts, rec)| match rec {
+                    Data(_, tuple) => variable_eq_value(tuple, x.clone(), &lhs_indices),
+                    _ => true,
+                })
+            }
+            Arg::Var(x) => {
+                let rhs_indices = get_var_indices(&attrs, x);
+                timely::filter(self, move |(_ts, rec)| match rec {
+                    Data(_, tuple) => variable_eq_variable(tuple, &rhs_indices, &lhs_indices),
+                    _ => true,
+                })
+            }
+        };
 
         (attrs, output)
     }
@@ -916,7 +955,7 @@ impl<G: Scope<Timestamp = Product<RootTimestamp, usize>>> Operators<G>
     fn neg_filter(&self, visitor: &mut usize, attrs: Vec<String>, var: String, val: Arg, ) -> (Vec<String>, Stream<G, (usize, Record)>) {
         *visitor = visitor.clone() + 1;
 
-        let indices = match val.clone() {
+        /*let indices = match val.clone() {
             Arg::Var(var2) => {
                 let mut indices1 = get_var_indices(&attrs, var);
                 let mut indices2 = get_var_indices(&attrs, var2);
@@ -932,7 +971,24 @@ impl<G: Scope<Timestamp = Product<RootTimestamp, usize>>> Operators<G>
                 _ => !var_equals_val(tuple, &val, &indices),
             },
             _ => true,
-        });
+        });*/
+
+        let lhs_indices = get_var_indices(&attrs, var);
+        let output = match val {
+            Arg::Cst(x) => {
+                timely::filter(self, move |(_ts, rec)| match rec {
+                    Data(_, tuple) => !variable_eq_value(tuple, x.clone(), &lhs_indices),
+                    _ => true,
+                })
+            }
+            Arg::Var(x) => {
+                let rhs_indices = get_var_indices(&attrs, x);
+                timely::filter(self, move |(_ts, rec)| match rec {
+                    Data(_, tuple) => !variable_eq_variable(tuple, &rhs_indices, &lhs_indices),
+                    _ => true,
+                })
+            }
+        };
 
         (attrs, output)
     }
@@ -983,7 +1039,7 @@ impl<G: Scope<Timestamp = Product<RootTimestamp, usize>>> Operators<G>
     }
 
     // remove all negative information and metadata before outputting
-    fn exhaust(&self, visitor: &mut usize, free_variables : Vec<String>, out: i32) -> (Vec<String>, Stream<G, (usize, Record)>) {
+    fn exhaust(&self, visitor: &mut usize, _free_variables : Vec<String>, out: i32) -> (Vec<String>, Stream<G, (usize, Record)>) {
         *visitor = visitor.clone() + 1;
         let out_stream = match out {
             0 => {//write to file
@@ -1020,13 +1076,7 @@ impl<G: Scope<Timestamp = Product<RootTimestamp, usize>>> Operators<G>
         )
     }
 
-    fn equality(
-        &self,
-        visitor: &mut usize,
-        attrs: &Vec<String>,
-        target: &String,
-        new_attr: &String,
-    ) -> (Vec<String>, Stream<G, (usize, Record)>) {
+    fn equality(&self, visitor: &mut usize, attrs: &Vec<String>, target: &String, new_attr: &String, ) -> (Vec<String>, Stream<G, (usize, Record)>) {
         *visitor = visitor.clone() + 1;
 
         let mut target_index = 0;
@@ -1058,7 +1108,81 @@ impl<G: Scope<Timestamp = Product<RootTimestamp, usize>>> Operators<G>
     }
 }
 
-fn format_record(rec: Vec<Arg>) -> String {
+fn variable_eq_variable(tuple: &Vec<Constant>, val: &Vec<usize>, indices: &Vec<usize>) -> bool {
+    // There is only one value in val
+    if let Some(rhs) = tuple.get(val[0]) {
+        for i in indices {
+            if let Some(lhs) = tuple.get(*i) {
+                if rhs != lhs {
+                    return false
+                }
+            }
+        }
+        return true
+    }
+    return false
+}
+
+fn variable_eq_value(tuple: &Vec<Constant>, var: Constant, indices: &Vec<usize>) -> bool {
+    for i in indices {
+        if let Some(v) = tuple.get(*i) {
+            if var != *v {
+                return false
+            }
+        }
+    }
+
+    return true
+}
+
+pub(crate) fn var_equals_var(tuple: &Vec<Constant>, indices: &Vec<usize>) -> bool {
+    let mut vars = BTreeSet::new();
+    indices.iter().for_each(|i| {
+        if let Some(value) = tuple.get(*i) {
+            vars.insert(value);
+        }
+    });
+    vars.len() <= 1
+}
+
+pub(crate) fn var_equals_val(tuple: &Vec<Constant>, val: &Arg, indices: &Vec<usize>) -> bool {
+    let mut all_equal = true;
+    indices.iter().for_each(|i| {
+        if let Some(value) = tuple.get(*i) {
+            //todo fails for a /\ x = y
+            match val {
+                Arg::Cst(c) => {
+                    match c {
+                        Constant::Int(vi) => {
+                            match value {
+                                Constant::Int(vv) => {
+                                    if vv != vi {
+                                        all_equal = false;
+                                    }
+                                }
+                                _ => {}
+                            }
+                        }
+                        Constant::Str(vs) => {
+                            match value {
+                                Constant::Str(vv) => {
+                                    if vs != vv {
+                                        all_equal = false;
+                                    }
+                                }
+                                _ => {}
+                            }
+                        }
+                    }
+                }
+                _ => {}
+            }
+        }
+    });
+    all_equal
+}
+
+fn format_record(rec: Vec<Constant>) -> String {
     let mut res = "(".to_string();
     for arg in rec {
         res += &*format!("{},", arg).to_string()
@@ -1071,13 +1195,8 @@ fn format_record(rec: Vec<Arg>) -> String {
 
 
 
-fn anti_join_difference(
-    lhs: HashSet<Vec<Arg>>,
-    rhs: HashSet<Vec<Arg>>,
-    lhs_keys: Vec<usize>,
-    rhs_keys: Vec<usize>,
-) -> Vec<Vec<Arg>> {
-    let mut res: Vec<Vec<Arg>> = Vec::with_capacity(max(lhs.len(), rhs.len()));
+fn anti_join_difference(lhs: HashSet<Vec<Constant>>, rhs: HashSet<Vec<Constant>>, lhs_keys: Vec<usize>, rhs_keys: Vec<usize>, ) -> Vec<Vec<Constant>> {
+    let mut res: Vec<Vec<Constant>> = Vec::with_capacity(max(lhs.len(), rhs.len()));
 
     let mut rhs_hash_keys = HashSet::with_capacity(rhs.len());
     rhs.iter().for_each(|rh| {
@@ -1098,19 +1217,14 @@ fn anti_join_difference(
     return res;
 }
 
-pub(crate) fn compute_alpha_satisfactions(
-    alpha_ds: &mut NaiveSatisfactionDs,
-    time_table: &HashMap<usize, usize>,
-    time_interval: TimeInterval,
-    beta_or_alpha : bool,
-    record: Vec<Arg>,
-    tp: usize,
-) -> Vec<(usize, usize, Vec<Arg>)> {
+pub(crate) fn compute_alpha_satisfactions(alpha_ds: &mut NaiveSatisfactionDs, time_table: &HashMap<usize, usize>, time_interval: TimeInterval, beta_or_alpha : bool, record: Vec<Constant>, ) -> Vec<(usize, usize, Vec<Constant>)> {
     let out = if beta_or_alpha {
-        alpha_ds.single_output(record, tp)
+        alpha_ds.single_output(record)
     } else {
         alpha_ds.output()
     };
+
+    //println!("In sats length of out {}", out.len());
 
     let fun = if alpha_ds.since_or_until {mem_since} else {mem_until};
     let mut new_res = Vec::with_capacity(out.len());
@@ -1118,9 +1232,11 @@ pub(crate) fn compute_alpha_satisfactions(
     out.iter().for_each(|(valuation, vals, bound)| {
         if vals.len() > 0 {
             let beta_ts = *time_table.get(&bound).unwrap_or(&0);
+            //println!("bound {}   ({},{})   valuation ({},{})", bound, vals[0], vals[1], valuation[0].clone(), valuation[1].clone());
             for i in vals[0]..vals[1] + 1 {
                 let alpha_ts = *time_table.get(&i).unwrap_or(&0);
                 if fun(beta_ts, alpha_ts, time_interval) {
+                    //println!("OUT bound {}   ({},{})   valuation ({},{})", bound, vals[0], vals[1], valuation[0].clone(), valuation[1].clone());
                     let ts = *time_table.get(&i).unwrap_or(&0);
                     new_res.push((i, ts, valuation.clone()));
                 }
@@ -1195,10 +1311,12 @@ pub(crate) fn mem_since(
 // for since and until
 pub(crate) fn process_beta(
     tp: usize, ts: usize, tp_to_ts: &mut HashMap<usize, usize>,
-    tuple: Vec<Arg>, rhs_index_location: Vec<usize>, alphas: &mut HashMap<Vec<Arg>, NaiveSatisfactionDs>,
-    interval: TimeInterval, mode: bool, unique_beta: &mut HashMap<usize, HashSet<Vec<Arg>>>) -> Vec<(usize, usize, Vec<Arg>)> {
+    tuple: Vec<Constant>, rhs_index_location: Vec<usize>, alphas: &mut HashMap<Vec<Constant>, NaiveSatisfactionDs>,
+    interval: TimeInterval, mode: bool, unique_beta: &mut HashMap<usize, HashSet<Vec<Constant>>>) -> Vec<(usize, usize, Vec<Constant>)> {
     tp_to_ts.entry(tp).or_insert_with(|| ts);
+    //println!("Index locs {:?}", rhs_index_location.clone());
     let key_assignments = split_keys_values(tuple.clone(), rhs_index_location);
+    //println!("Key assignement {:?}", key_assignments);
 
     // prevent duplication
     if unique_beta.contains_key(&tp) && unique_beta.entry(tp).or_default().contains(&tuple) {
@@ -1226,9 +1344,9 @@ pub(crate) fn process_beta(
         let ts = *tp_to_ts.get(&tp).unwrap_or(&0);
         satisfied.push((tp, ts ,tuple.clone()));
     };
-
+    //println!("Before alpha sats from beta");
     let mut sat1 = Vec::with_capacity(alphas_ds.subscriber.len());
-    sat1.append(&mut compute_alpha_satisfactions(alphas_ds, &tp_to_ts, interval, true, tuple, tp));
+    sat1.append(&mut compute_alpha_satisfactions(alphas_ds, &tp_to_ts, interval, true, tuple));
     satisfied.append(&mut sat1);
 
     return satisfied;
@@ -1239,26 +1357,30 @@ pub(crate) fn process_alpha(
     tp: usize,
     ts: usize,
     tp_to_ts: &mut HashMap<usize, usize>,
-    tuple: Vec<Arg>,
-    alphas: &mut HashMap<Vec<Arg>, NaiveSatisfactionDs>,
+    tuple: Vec<Constant>,
+    alphas: &mut HashMap<Vec<Constant>, NaiveSatisfactionDs>,
     interval: TimeInterval,
     mode : bool,
-) -> Vec<(usize, usize, Vec<Arg>)> {
+) -> Vec<(usize, usize, Vec<Constant>)> {
     // insert alpha tuple in data structure either by create a new entry or updating an existing one
     // also update all betas subscribed to the index entry or create an entry
     tp_to_ts.entry(tp).or_insert_with(|| ts);
     // insert alpha tuple in data structure either by create a new entry or updating an existing one
     if !alphas.contains_key(&tuple) {
+        //println!("alphas length {}", alphas.len());
         let mut ds = NaiveSatisfactionDs::empty(mode);
         ds.insert(tp);
         alphas.insert(tuple.clone(), ds);
     } else {
+        //println!("-------------------------- added ---------------");
         alphas.entry(tuple.clone()).or_default().insert(tp);
     }
 
     let alpha_ds = alphas.entry(tuple).or_default();
-    let mut res = Vec::with_capacity(alpha_ds.subscriber.len());
-    res.append(&mut compute_alpha_satisfactions(alpha_ds, &tp_to_ts, interval, false, vec![], 0));
+    let mut subs_length = 0;
+    alpha_ds.subscriber.iter().for_each(|(k,v)| subs_length += v.len());
+    let mut res = Vec::with_capacity(subs_length);
+    res.append(&mut compute_alpha_satisfactions(alpha_ds, &tp_to_ts, interval, false, vec![]));
     return res;
 }
 
@@ -1289,7 +1411,7 @@ pub(crate) fn get_wanted_indices(
     (indices, attrs)
 }
 
-pub(crate) fn get_wanted_values(tuple: Vec<Arg>, indices: &Vec<usize>) -> Vec<Arg> {
+pub(crate) fn get_wanted_values(tuple: Vec<Constant>, indices: &Vec<usize>) -> Vec<Constant> {
     let mut wanted_values = Vec::with_capacity(indices.len());
 
     indices.iter().for_each(|&i| {
@@ -1428,7 +1550,7 @@ fn transfer_non_key_attrs_to(attrs: &mut Vec<String>, vec: Vec<String>, key_indi
     attrs.append(&mut non_keys);
 }
 
-pub fn split_keys_values(vec: Vec<Arg>, key_indices: Vec<usize>) -> Vec<Arg> {
+pub fn split_keys_values(vec: Vec<Constant>, key_indices: Vec<usize>) -> Vec<Constant> {
     let mut keys = Vec::with_capacity(key_indices.len());
     key_indices.iter().for_each(|i| {
         if let Some(elem) = vec.get(*i) {
@@ -1470,10 +1592,10 @@ pub fn split_keys_ref<T: Clone>(vec: &Vec<T>, key_indices: &Vec<usize>) -> Vec<T
 }
 
 pub(crate) fn save_keyed_tuple(
-    key: &Vec<Arg>,
-    non_key: &Vec<Arg>,
+    key: &Vec<Constant>,
+    non_key: &Vec<Constant>,
     time: Product<RootTimestamp, usize>,
-    stash: &mut HashMap<usize, HashMap<Vec<Arg>, Vec<Vec<Arg>>>>,
+    stash: &mut HashMap<usize, HashMap<Vec<Constant>, Vec<Vec<Constant>>>>,
 ) {
     stash
         .entry(tp(time))
@@ -1484,9 +1606,9 @@ pub(crate) fn save_keyed_tuple(
 }
 
 pub(crate) fn save_tuple(
-    tuple: Vec<Arg>,
+    tuple: Vec<Constant>,
     time: Product<RootTimestamp, usize>,
-    stash: &mut HashMap<usize, HashSet<Vec<Arg>>>,
+    stash: &mut HashMap<usize, HashSet<Vec<Constant>>>,
 ) {
     stash
         .entry(tp(time))
@@ -1495,15 +1617,16 @@ pub(crate) fn save_tuple(
 }
 
 fn join_with_other(
-    key: Vec<Arg>,
-    non_key: Vec<Arg>,
+    key: Vec<Constant>,
+    non_key: Vec<Constant>,
     time: Product<RootTimestamp, usize>,
-    stash: &HashMap<usize, HashMap<Vec<Arg>, Vec<Vec<Arg>>>>,
+    stash: &HashMap<usize, HashMap<Vec<Constant>, Vec<Vec<Constant>>>>,
     is_lhs: bool,
-) -> Vec<Vec<Arg>> {
-    let mut joined_tuples = Vec::with_capacity(8);
+) -> Vec<Vec<Constant>> {
+    let mut joined_tuples = Vec::new();
     if let Some(ohs_timed_data) = stash.get(&tp(time)) {
         if let Some(ohs_non_keys) = ohs_timed_data.get(&key) {
+
             ohs_non_keys.into_iter().for_each(|ohs_non_key| {
                 let joined_tuple = join_matching_tuples(&key, &non_key, &ohs_non_key, is_lhs);
                 joined_tuples.push(joined_tuple)
@@ -1517,7 +1640,7 @@ pub(crate) fn tp(time: Product<RootTimestamp, usize>) -> usize {
     time.inner.clone()
 }
 
-pub(crate) fn reorder_attributes(tuple: Vec<Arg>, indices: &Vec<usize>) -> Vec<Arg> {
+pub(crate) fn reorder_attributes(tuple: Vec<Constant>, indices: &Vec<usize>) -> Vec<Constant> {
     let mut keys = Vec::with_capacity(indices.len());
     indices.iter().for_each(|i| {
         if let Some(elem) = tuple.get(*i) {
@@ -1583,7 +1706,7 @@ pub(crate) fn restore_original_order(
     for x in new_names.clone() {
         print!(" {} ", x);
     }
-    println!("");
+    println!();
 
     return vec_new_tup;
 }
@@ -1596,28 +1719,6 @@ pub(crate) fn get_var_indices(attrs: &Vec<String>, var: String) -> Vec<usize> {
         }
     });
     indices
-}
-
-pub(crate) fn var_equals_var(tuple: &Vec<Arg>, indices: &Vec<usize>) -> bool {
-    let mut vars = BTreeSet::new();
-    indices.iter().for_each(|i| {
-        if let Some(value) = tuple.get(*i) {
-            vars.insert(value);
-        }
-    });
-    vars.len() <= 1
-}
-
-pub(crate) fn var_equals_val(tuple: &Vec<Arg>, val: &Arg, indices: &Vec<usize>) -> bool {
-    let mut all_equal = true;
-    indices.iter().for_each(|i| {
-        if let Some(value) = tuple.get(*i) {
-            if value != val {
-                all_equal = false;
-            }
-        }
-    });
-    all_equal
 }
 
 pub(crate) fn print_vec(vec1: Vec<Intervals>) {
