@@ -249,6 +249,8 @@ mod tests {
     use super::*;
     use parser::formula_syntax_tree;
     use timeunits::TS;
+    use parser::formula_syntax_tree::Arg::Cst;
+    use parser::formula_syntax_tree::Constant::{Int, Str};
 
     fn test_bool_formula(f: Formula, expected: Expr) {
         let actual = generate_evaluation_plan(&f);
@@ -260,7 +262,7 @@ mod tests {
     fn fact_plan() {
         let f = TEST_FORMULA!();
 
-        let expected = build_assignment(TP::CURR, f.clone());
+        let expected = build_assignment(CURR, f.clone());
 
         test_bool_formula(f, expected);
     }
@@ -273,8 +275,8 @@ mod tests {
         let f = build_conj(lhs.clone(), rhs.clone());
 
         let expected = build_join(
-            build_assignment(TP::CURR, lhs),
-            build_assignment(TP::CURR, rhs),
+            build_assignment(CURR, lhs),
+            build_assignment(CURR, rhs),
         );
 
         test_bool_formula(f, expected)
@@ -284,14 +286,14 @@ mod tests {
     fn conj_plan_var_equals_int() {
         let variable = "x";
         let lhs = build_fact("p", vec![variable.clone()]);
-        let rhs = build_equals(variable, Arg::Int(5));
+        let rhs = build_equals(variable, Cst(Int(5)));
 
         let f = build_conj(lhs.clone(), rhs.clone());
 
         let expected = build_filter(
             variable.to_string(),
-            Arg::Int(5),
-            build_assignment(TP::CURR, lhs),
+            Cst(Int(5)),
+            build_assignment(CURR, lhs),
         );
 
         test_bool_formula(f, expected)
@@ -309,7 +311,7 @@ mod tests {
         let expected = build_filter(
             variable1.to_string(),
             Arg::Var(variable2.to_string()),
-            build_assignment(TP::CURR, lhs),
+            build_assignment(CURR, lhs),
         );
 
         test_bool_formula(f, expected)
@@ -323,8 +325,8 @@ mod tests {
         let f = build_disj(lhs.clone(), rhs.clone());
 
         let expected = build_union(
-            build_assignment(TP::CURR, lhs),
-            build_assignment(TP::CURR, rhs),
+            build_assignment(CURR, lhs),
+            build_assignment(CURR, rhs),
         );
 
         test_bool_formula(f, expected)
@@ -335,7 +337,7 @@ mod tests {
         let subf = TEST_FORMULA!();
         let f = build_exists("x".into(), subf.clone());
 
-        let expected = build_neg_projection("x".into(), build_assignment(TP::CURR, subf));
+        let expected = build_neg_projection("x".into(), build_assignment(CURR, subf));
 
         test_bool_formula(f, expected)
     }
@@ -348,8 +350,8 @@ mod tests {
         let f = build_conj(lhs.clone(), build_not(rhs.clone()));
 
         let expected = build_antijoin(
-            build_assignment(TP::CURR, lhs),
-            build_assignment(TP::CURR, rhs),
+            build_assignment(CURR, lhs),
+            build_assignment(CURR, rhs),
         );
 
         test_bool_formula(f, expected);
@@ -367,8 +369,8 @@ mod tests {
         );
 
         let expected = build_since(
-            build_assignment(TP::CURR, lhs),
-            build_assignment(TP::CURR, rhs),
+            build_assignment(CURR, lhs),
+            build_assignment(CURR, rhs),
             TimeInterval::new(TS::new(1), TS::new(5)),
         );
 
@@ -387,8 +389,8 @@ mod tests {
         );
 
         let expected = build_until(
-            build_assignment(TP::CURR, lhs),
-            build_assignment(TP::CURR, rhs),
+            build_assignment(CURR, lhs),
+            build_assignment(CURR, rhs),
             TimeInterval::new(TS::new(1), TS::new(5)),
         );
 
