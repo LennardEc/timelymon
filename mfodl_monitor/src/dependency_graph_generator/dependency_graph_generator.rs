@@ -75,6 +75,7 @@ mod tests {
     use std::string::ToString;
     use timeunits::TimeInterval;
     use TS;
+    use parser::formula_syntax_tree::Constant::Str;
 
     fn print_test_results<F: ToString>(f: &F, expected: &Vec<F>, actual: &Vec<F>) {
         println!("Testing formula: {}\n", f.to_string());
