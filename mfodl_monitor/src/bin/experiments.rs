@@ -19,7 +19,7 @@ use mfodl_monitor::dataflow_constructor::dataflow_constructor::FlowValues::{Data
 use mfodl_monitor::parser::csv_parser::{
     parse_csv_file_to_vec, parse_delay_csv_file_to_vec, parse_verimon_results,
 };
-use mfodl_monitor::parser::formula_syntax_tree::Arg;
+use mfodl_monitor::parser::formula_syntax_tree::{Arg, Constant};
 
 fn main() {
     println!("Benchmark:");
@@ -122,7 +122,7 @@ fn delay_input(policy: String, path_data: String, path_result: String, workers: 
 
     let start_overhead = Instant::now();
     let (send, recv) = std::sync::mpsc::channel();
-    let send = std::sync::Arc::new(::std::sync::Mutex::new(send));
+    let send = std::sync::Arc::new(std::sync::Mutex::new(send));
 
     let graph = build_dependency_graph(&parse_formula(&policy));
     let time_execute = Instant::now();
@@ -232,7 +232,7 @@ fn out_order_tuple_input(policy: String, path_data: String, path_result: String,
 
     let start_overhead = Instant::now();
     let (send, recv) = std::sync::mpsc::channel();
-    let send = std::sync::Arc::new(::std::sync::Mutex::new(send));
+    let send = std::sync::Arc::new(std::sync::Mutex::new(send));
 
     let graph = build_dependency_graph(&parse_formula(&policy));
     let time_execute = Instant::now();
@@ -338,8 +338,8 @@ fn out_order_input(policy: String, path_data: String, path_result: String, worke
     println!("Time elapsed preparation is: {:?}", start.elapsed());
 
     let start_overhead = Instant::now();
-    let (send, recv) = ::std::sync::mpsc::channel();
-    let send = ::std::sync::Arc::new(::std::sync::Mutex::new(send));
+    let (send, recv) = std::sync::mpsc::channel();
+    let send = std::sync::Arc::new(std::sync::Mutex::new(send));
 
     let input_data: Vec<Vec<String>> = datas
         .into_iter()
@@ -446,8 +446,8 @@ fn reverse_order_input(policy: String, path_data: String, path_result: String, w
     println!("Time elapsed preparation is: {:?}", start.elapsed());
 
     let start_overhead = Instant::now();
-    let (send, recv) = ::std::sync::mpsc::channel();
-    let send = ::std::sync::Arc::new(::std::sync::Mutex::new(send));
+    let (send, recv) = std::sync::mpsc::channel();
+    let send = std::sync::Arc::new(std::sync::Mutex::new(send));
 
     let input_data: Vec<Vec<String>> = datas
         .clone()
@@ -554,8 +554,8 @@ fn in_order_input(policy: String, path_data: String, path_result: String, worker
     println!("Time elapsed preparation is: {:?}", start.elapsed());
 
     let start_overhead = Instant::now();
-    let (send, recv) = ::std::sync::mpsc::channel();
-    let send = ::std::sync::Arc::new(::std::sync::Mutex::new(send));
+    let (send, recv) = std::sync::mpsc::channel();
+    let send = std::sync::Arc::new(std::sync::Mutex::new(send));
 
     let input_data: Vec<Vec<String>> = datas
         .into_iter()
@@ -645,8 +645,8 @@ fn in_order_input(policy: String, path_data: String, path_result: String, worker
 }
 
 fn verify_results(
-    actual: BTreeMap<(usize, usize), Vec<Vec<Arg>>>,
-    expected: BTreeMap<(usize, usize), Vec<Vec<Arg>>>,
+    actual: BTreeMap<(usize, usize), Vec<Vec<Constant>>>,
+    expected: BTreeMap<(usize, usize), Vec<Vec<Constant>>>,
 ) -> bool {
     if actual.len() != expected.len() {
         println!(

@@ -11,7 +11,6 @@ use std::io::{BufRead, BufReader};
 use mfodl_monitor::{build_dependency_graph, create_dataflow, parse_formula};
 use rand::{Rng, StdRng};
 use std::path::PathBuf;
-use std::time::Instant;
 use timely::dataflow::operators::capture::Extract;
 use timely::dataflow::operators::{Capture, Probe, UnorderedInput};
 use timely::progress::nested::product::Product;
@@ -22,7 +21,7 @@ use mfodl_monitor::dataflow_constructor::dataflow_constructor::Record;
 use mfodl_monitor::parser::csv_parser::{
     parse_csv_file_to_vec, parse_delay_csv_file_to_vec, parse_verimon_results,
 };
-use mfodl_monitor::parser::formula_syntax_tree::{Arg};
+use mfodl_monitor::parser::formula_syntax_tree::{Arg, Constant};
 
 fn load_formula(file_name : String) -> String {
     let mut result = "".to_string();
@@ -38,12 +37,12 @@ fn load_formula(file_name : String) -> String {
     result
 }
 
-fn build_btree(actual_res: Vec<(usize, Vec<(usize, Record)>)>, fv: Vec<usize>) -> BTreeMap<(usize, usize), Vec<Vec<Arg>>> {
+fn build_btree(actual_res: Vec<(usize, Vec<(usize, Record)>)>, fv: Vec<usize>) -> BTreeMap<(usize, usize), Vec<Vec<Constant>>> {
     let mut btree_res = BTreeMap::new();
     if fv.is_empty() {
         actual_res.iter().for_each(|(tp, data)| {
             let mut tmp_vec = Vec::new();
-            let mut ts = data[0].0;
+            let ts = data[0].0;
             data.iter().for_each(|(_, rec)| match rec {
                 Data(_, rec) => tmp_vec.push(rec.clone()),
                 MetaData(_, _) => {}
@@ -54,7 +53,7 @@ fn build_btree(actual_res: Vec<(usize, Vec<(usize, Record)>)>, fv: Vec<usize>) -
     } else {
         actual_res.iter().for_each(|(tp, data)| {
             let mut tmp_vec = Vec::new();
-            let mut ts = data[0].0;
+            let ts = data[0].0;
             data.iter().for_each(|(_, rec)| match rec.clone() {
                 Data(_, mut r) => {
                     let tmp = r.remove(fv[0]);
@@ -74,7 +73,7 @@ fn main() {
     let num_workers = 6;
     let data_specs = vec![50, 100, 250];
     // Star result is ordered (a,b,c,d) but timely returns (b,c,a,d)
-    for formula_name in vec!["Negated_Triangle", "Triangle", "Star", "Linear", ] {
+    for formula_name in vec!["Triangle", "Negated_Triangle", "Star", "Linear", ] {
         let formula =  load_formula(format!("./data/{}/{}_Formula.txt", formula_name, formula_name));
         println!("{}", formula);
 
@@ -124,7 +123,7 @@ fn main() {
 
 fn delay_input(policy: String, path_data: String, path_result: String, fv: Vec<usize>, workers: usize) {
     let (tps, result) = parse_delay_csv_file_to_vec(path_data);
-    let mut expected = parse_verimon_results(path_result);
+    let expected = parse_verimon_results(path_result);
 
     let (send, recv) = std::sync::mpsc::channel();
     let send = std::sync::Arc::new(::std::sync::Mutex::new(send));
@@ -431,7 +430,7 @@ fn in_order_input(policy: String, path_data: String, path_result: String, fv: Ve
         datas.push(tuples.clone());
     });
 
-    let mut expected = parse_verimon_results(path_result);
+    let expected = parse_verimon_results(path_result);
     let (send, recv) = ::std::sync::mpsc::channel();
     let send = ::std::sync::Arc::new(::std::sync::Mutex::new(send));
 
@@ -496,8 +495,8 @@ fn in_order_input(policy: String, path_data: String, path_result: String, fv: Ve
 }
 
 fn verify_results(
-    actual: BTreeMap<(usize, usize), Vec<Vec<Arg>>>,
-    mut expected: BTreeMap<(usize, usize), Vec<Vec<Arg>>>,
+    actual: BTreeMap<(usize, usize), Vec<Vec<Constant>>>,
+    mut expected: BTreeMap<(usize, usize), Vec<Vec<Constant>>>,
 ) -> bool {
     if actual.len() != expected.len() {
         println!(
@@ -509,7 +508,7 @@ fn verify_results(
     }
 
     for (key, mut values) in actual {
-        if let Some(mut exp_values) = expected.get_mut(&key) {
+        if let Some(exp_values) = expected.get_mut(&key) {
             if values.len() != exp_values.len() {
                 println!(
                     "Unequal number of records at Keys: ({}, {})   actual {} != expected {}",

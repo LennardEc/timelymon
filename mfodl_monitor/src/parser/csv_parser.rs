@@ -4,10 +4,13 @@ use std::collections::{BTreeMap, HashSet};
 use std::io::{BufRead, BufReader};
 use std::path::PathBuf;
 
-use parser::formula_syntax_tree::{build_fact_args, Arg, Formula};
+use parser::formula_syntax_tree::{Formula, Constant, build_fact_const};
 use std::fs::File;
 use parser::csv_parser::ParserReturn::Watermark;
 use parser::csv_parser::Segment::{Epoch, Seg};
+
+use parser::formula_syntax_tree::Constant::Str;
+use parser::formula_syntax_tree::Constant::Int;
 
 pub enum Segment {
     Epoch(i64),
@@ -142,8 +145,8 @@ pub fn parse_delay_csv_file_to_vec(path: String) -> (usize, Vec<(usize, Vec<(usi
     (tps.len(), agg_res)
 }
 
-pub fn parse_verimon_results(path: String) -> BTreeMap<(usize, usize), Vec<Vec<Arg>>> {
-    let mut result: BTreeMap<(usize, usize), Vec<Vec<Arg>>> = BTreeMap::new();
+pub fn parse_verimon_results(path: String) -> BTreeMap<(usize, usize), Vec<Vec<Constant>>> {
+    let mut result: BTreeMap<(usize, usize), Vec<Vec<Constant>>> = BTreeMap::new();
     if let Ok(f) = File::open(path) {
         let file = BufReader::new(&f);
         for line in file.lines() {
@@ -167,7 +170,7 @@ pub fn parse_verimon_results(path: String) -> BTreeMap<(usize, usize), Vec<Vec<A
 }
 
 // todo parse signature
-named!(parse_result<&str, (usize, usize, Vec<Vec<Arg>>)>,
+named!(parse_result<&str, (usize, usize, Vec<Vec<Constant>>)>,
     ws!(do_parse!(
         //tag!("@1 (time point 1): ") >>
         tag!("@") >>
@@ -181,8 +184,8 @@ named!(parse_result<&str, (usize, usize, Vec<Vec<Arg>>)>,
     ))
 );
 
-fn tuples(input: &str) -> IResult<&str, Vec<Vec<Arg>>> {
-    let mut res = Vec::new();
+fn tuples(input: &str) -> IResult<&str, Vec<Vec<Constant>>> {
+    let mut res = Vec::with_capacity(2);
     let mut str = input;
     // repeat calling tuple
     loop {
@@ -200,13 +203,13 @@ fn tuples(input: &str) -> IResult<&str, Vec<Vec<Arg>>> {
 
 // TODO new parser with all more than 3 or 4 formats
 
-named!(tuple<&str, Vec<Arg>>,
+named!(tuple<&str, Vec<Constant>>,
     ws!(alt_complete!(
          tuple3 | tuple2 |tuple4
     ))
 );
 
-named!(tuple2<&str, Vec<Arg>>,
+named!(tuple2<&str, Vec<Constant>>,
     ws!(do_parse!(
         tag!("(") >>
         t0: arg >>
@@ -217,7 +220,7 @@ named!(tuple2<&str, Vec<Arg>>,
     ))
 );
 
-named!(tuple3<&str, Vec<Arg>>,
+named!(tuple3<&str, Vec<Constant>>,
     ws!(do_parse!(
         tag!("(") >>
         t0: arg >>
@@ -230,7 +233,7 @@ named!(tuple3<&str, Vec<Arg>>,
     ))
 );
 
-named!(tuple4<&str, Vec<Arg>>,
+named!(tuple4<&str, Vec<Constant>>,
     ws!(do_parse!(
         tag!("(") >>
         t0: arg >>
@@ -261,7 +264,7 @@ named!(parse_delay_command<&str, (Formula, usize, usize)>,
         alphanumeric >>
         char!('=') >>
         args: separated_list_complete!(attr_name, arg) >>
-        (build_fact_args(command, args), tp.parse::<usize>().unwrap(), ts.parse::<usize>().unwrap())
+        (build_fact_const(command, args), tp.parse::<usize>().unwrap(), ts.parse::<usize>().unwrap())
     ))
 );
 
@@ -280,7 +283,7 @@ named!(parse_command<&str, (Formula, usize, usize)>,
         alphanumeric >>
         char!('=') >>
         args: separated_list_complete!(attr_name, arg) >>
-        (build_fact_args(command, args), tp.parse::<usize>().unwrap(), ts.parse::<usize>().unwrap())
+        (build_fact_const(command, args), tp.parse::<usize>().unwrap(), ts.parse::<usize>().unwrap())
     ))
 );
 
@@ -323,7 +326,7 @@ named!(parse_delay_command_extended<&str, ParserReturn>,
         char!(',') >> tag!("tp") >> char!('=') >> tp: digit >>
         char!(',') >> tag!("ts") >> char!('=') >> ts: digit >>
         char!(',') >> alphanumeric >> char!('=') >> args: separated_list_complete!(attr_name, arg) >>
-        (ParserReturn::Data(tp.parse::<usize>().unwrap(), ts.parse::<usize>().unwrap(), build_fact_args(command, args)))
+        (ParserReturn::Data(tp.parse::<usize>().unwrap(), ts.parse::<usize>().unwrap(), build_fact_const(command, args)))
     ))
 );
 
@@ -333,7 +336,7 @@ named!(parse_command_extended<&str, ParserReturn>,
         char!(',') >> tag!("tp") >> char!('=') >> tp: digit >>
         char!(',') >> tag!("ts") >> char!('=') >> ts: digit >>
         char!(',') >> alphanumeric >> char!('=') >> args: separated_list_complete!(attr_name, arg) >>
-        (ParserReturn::Data(tp.parse::<usize>().unwrap(), ts.parse::<usize>().unwrap(), build_fact_args(command, args)))
+        (ParserReturn::Data(tp.parse::<usize>().unwrap(), ts.parse::<usize>().unwrap(), build_fact_const(command, args)))
     ))
 );
 
@@ -356,45 +359,45 @@ named!(attr_name<&str, &str>,
     ))
 );
 
-named!(arg<&str, Arg>,
+named!(arg<&str, Constant>,
     ws!(alt!(
         number | string | unknown
     ))
 );
 
-named!(unknown<&str, Arg>,
+named!(unknown<&str, Constant>,
     ws!(do_parse!(
         tag!("[unknown]") >>
-        (Arg::Str("[unknown]".to_string()))
+        (Str("[unknown]".to_string()))
     ))
 );
 
-named!(single_qoutes<&str, Arg>,
+named!(single_qoutes<&str, Constant>,
     ws!(do_parse!(
         tag!("'") >>
         s : take_until!("'") >>
         tag!("'") >>
-        (Arg::Str(s.to_string()))
+        (Str(s.to_string()))
     ))
 );
 
-named!(double_qoutes<&str, Arg>,
+named!(double_qoutes<&str, Constant>,
     ws!(do_parse!(
         tag!("\"") >>
         s : take_until!("\"") >>
         tag!("\"") >>
-        (Arg::Str(s.to_string()))
+        (Str(s.to_string()))
     ))
 );
 
-named!(no_qoutes<&str, Arg>,
+named!(no_qoutes<&str, Constant>,
     ws!(do_parse!(
         s: alphanumeric >>
-        (Arg::Str(s.to_string()))
+        (Str(s.to_string()))
     ))
 );
 
-named!(string<&str, Arg>,
+named!(string<&str, Constant>,
     ws!(alt!(
         single_qoutes | double_qoutes | no_qoutes
     ))
@@ -402,10 +405,10 @@ named!(string<&str, Arg>,
 
 
 
-named!(number<&str, Arg>,
+named!(number<&str, Constant>,
     ws!(do_parse!(
         n: digit >>
-        (Arg::Int(n.parse::<i32>().unwrap()))
+        (Int(n.parse::<i32>().unwrap()))
     ))
 );
 
@@ -414,15 +417,15 @@ mod tests {
     
     use parser::csv_parser::{parse_result, tuple, tuples, parse_watermark_extended, parser_extended, ParserReturn};
     use parser::csv_parser::ParserReturn::{Data, Watermark};
-    use parser::formula_syntax_tree::*;
+    use parser::formula_syntax_tree::Constant::Int;
     use parser::formula_syntax_tree::Formula::*;
 
     #[test]
     fn test_parser_ext() {
         let t = parser_extended("A, tp=7, ts=7, x0=111613425, x1=2").unwrap();
-        assert_eq!(Data(7,7, Fact("A".to_string(), vec![Arg::Int(111613425), Arg::Int(2)])), t.1);
+        assert_eq!(Data(7,7, CstFact("A".to_string(), vec![(Int(111613425)), (Int(2))])), t.1);
         let t1 = parser_extended("11'B, tp=11, ts=11, x0=789708455, x1=1").unwrap();
-        assert_eq!(Data(11,11, Fact("B".to_string(), vec![Arg::Int(789708455), Arg::Int(1)])), t1.1);
+        assert_eq!(Data(11,11, CstFact("B".to_string(), vec![(Int(789708455)), (Int(1))])), t1.1);
         let mut t2 = parser_extended("12'>WATERMARK 6<").unwrap();
         assert_eq!(Watermark(6), t2.1);
         t2 = parser_extended("12'>WATERMARK -6<").unwrap();
@@ -441,10 +444,10 @@ mod tests {
     #[test]
     fn tuple_test() {
         let tmp = tuple("(1,2,3)").unwrap().1;
-        assert_eq!(vec![Arg::Int(1), Arg::Int(2), Arg::Int(3)], tmp);
+        assert_eq!(vec![Int(1), (Int(2)), (Int(3))], tmp);
 
         let tmp = tuple("(10,20,30)").unwrap().1;
-        assert_eq!(vec![Arg::Int(10), Arg::Int(20), Arg::Int(30)], tmp);
+        assert_eq!(vec![(Int(10)), (Int(20)), (Int(30))], tmp);
     }
 
     #[test]
@@ -452,8 +455,8 @@ mod tests {
         let tmp = tuples("(1,2,3) (10,20,30)").unwrap().1;
         assert_eq!(
             vec![
-                vec![Arg::Int(1), Arg::Int(2), Arg::Int(3)],
-                vec![Arg::Int(10), Arg::Int(20), Arg::Int(30)]
+                vec![(Int(1)), (Int(2)), (Int(3))],
+                vec![(Int(10)), (Int(20)), (Int(30))]
             ],
             tmp
         );
@@ -461,8 +464,8 @@ mod tests {
         let tmp = tuples("(4,626199108,3) (8,177376714,1)").unwrap().1;
         assert_eq!(
             vec![
-                vec![Arg::Int(4), Arg::Int(626199108), Arg::Int(3)],
-                vec![Arg::Int(8), Arg::Int(177376714), Arg::Int(1)]
+                vec![(Int(4)), (Int(626199108)), (Int(3))],
+                vec![(Int(8)), (Int(177376714)), (Int(1))]
             ],
             tmp
         );
@@ -477,8 +480,8 @@ mod tests {
         assert_eq!(tmp.1, 1);
         assert_eq!(
             vec![
-                vec![Arg::Int(4), Arg::Int(626199108), Arg::Int(3)],
-                vec![Arg::Int(8), Arg::Int(177376714), Arg::Int(1)]
+                vec![(Int(4)), (Int(626199108)), (Int(3))],
+                vec![(Int(8)), (Int(177376714)), (Int(1))]
             ],
             tmp.2
         );

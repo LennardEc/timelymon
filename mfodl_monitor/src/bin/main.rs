@@ -15,7 +15,6 @@ use mfodl_monitor::dataflow_constructor::dataflow_constructor::FlowValues::{Data
 use mfodl_monitor::parser::formula_syntax_tree::Arg;
 use mfodl_monitor::{build_dependency_graph, create_dataflow, parse_formula};
 use std::path::PathBuf;
-use std::time::Instant;
 
 use structopt::StructOpt;
 use timely::dataflow::operators::capture::Extract;
@@ -146,8 +145,8 @@ fn execute_from_stdin(
         mfodl_monitor::dataflow_constructor::dataflow_constructor::FlowValues,
     )>,
 )> {
-    let (send, recv) = ::std::sync::mpsc::channel();
-    let send = ::std::sync::Arc::new(::std::sync::Mutex::new(send));
+    let (send, recv) = std::sync::mpsc::channel();
+    let send = std::sync::Arc::new(std::sync::Mutex::new(send));
 
     let graph = build_dependency_graph(&parse_formula(&policy));
     timely::execute(timely::Configuration::Process(workers), move |worker| {
@@ -211,16 +210,18 @@ fn execute_from_stdin(
                 }
             }
 
+
+
             let new_prod = Product::new(cap.outer, current+111);
             input
                 .session(cap.delayed(&new_prod))
                 .give((10000000, "<eos>".parse().unwrap()));
+            println!("EOS send");
         }
     })
     .unwrap();
 
     if out == 0 {
-        // Vector holding a tuple (timepoint, vector with data for each timestamp)
         let res: Vec<_> = recv
             .extract()
             .iter()
@@ -247,13 +248,12 @@ fn execute_from_file(
         mfodl_monitor::dataflow_constructor::dataflow_constructor::FlowValues,
     )>,
 )> {
-    let (send, recv) = ::std::sync::mpsc::channel();
-    let send = ::std::sync::Arc::new(::std::sync::Mutex::new(send));
+    let (send, recv) = std::sync::mpsc::channel();
+    let send = std::sync::Arc::new(std::sync::Mutex::new(send));
 
     let graph = build_dependency_graph(&parse_formula(&policy));
     timely::execute(timely::Configuration::Process(workers), move |worker| {
         let mut threshold = 0;
-        //let mut counter = 0;
         let send = send.lock().unwrap().clone();
         let (mut input, mut cap, _probe) = worker.dataflow::<usize, _, _>(|scope| {
             let ((input, input_cap), stream) = scope.new_unordered_input::<(usize, String)>();

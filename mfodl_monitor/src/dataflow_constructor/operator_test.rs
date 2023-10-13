@@ -9,15 +9,16 @@ mod test {
 
     use dataflow_constructor::dataflow_constructor::Record;
     use dataflow_constructor::operators::{restore_original_order, find_common_bound_variables, get_common_variables, Operators, split_keys, split_keys_values, mem_since, mem_until, get_wanted_indices};
-    use dataflow_constructor::satisfaction_ds::{Intervals, SatisfactionDs};
+    use dataflow_constructor::satisfaction_ds::{Intervals};
     use dataflow_constructor::satisfaction_ds::Intervals::{Interval, Literal};
-    use parser::formula_syntax_tree::Arg;
+    use parser::formula_syntax_tree::{Arg, Constant};
     use timely;
     use timely::dataflow::operators::capture::extract::Extract;
     use timely::dataflow::operators::Capture;
     use timely::dataflow::operators::Input;
     use timely::dataflow::operators::{Probe, UnorderedInput};
     use timely::progress::nested::product::Product;
+    use parser::formula_syntax_tree::Constant::{Int, Str};
     use timeunits::TimeInterval;
 
     #[derive(Abomonation, Clone, Debug, PartialEq, Eq, PartialOrd, Ord)]
@@ -27,7 +28,7 @@ mod test {
     }
 
     const NUM_WORKERS: usize = 2;
-    const NUMBER_OF_ROUNDS: usize = 40;
+    const NUMBER_OF_ROUNDS: usize = 100;
 
     fn new_order_reverse(x: Vec<usize>) -> Vec<usize> {
         let mut tmp = x.clone();
@@ -865,38 +866,6 @@ mod test {
             );
         }
     }
-
-    /*
-    Data set: {
-    @0
-    Q(1,10)
-    Q(3,10)
-    Q(4,10)
-
-    @1
-    P(1)
-    P(3)
-
-    @2
-    P(1)
-    P(2)
-    P(3)
-    Q(2,100)
-
-    @3
-    P(1)
-    P(2)
-    Q(5,5)
-
-    @4
-    P(1)
-    P(2)
-    Q(6,6)
-
-    @5
-    P(1)
-    Q(7,7)
-    }*/
 
     #[test]
     fn reorder_since() {
@@ -2077,6 +2046,46 @@ mod test {
         ));
     }
 
+
+    #[test]
+    fn mem_since_0_diff_interval() {
+        let _tp_to_ts : HashMap<usize, usize> = HashMap::from([(0, 0), (1, 1), (2, 2), (3, 3), (4, 4), (5, 5)]);
+        assert!(mem_since(0, 0, TimeInterval::new(TS::FINITE(0), TS::FINITE(0))));
+        assert!(!mem_since(0, 1, TimeInterval::new(TS::FINITE(0), TS::FINITE(0))));
+        assert!(mem_since(1, 1, TimeInterval::new(TS::FINITE(0), TS::FINITE(0))));
+        assert!(!mem_since(2, 3, TimeInterval::new(TS::FINITE(0), TS::FINITE(0))));
+        assert!(!mem_since(4, 5, TimeInterval::new(TS::FINITE(0), TS::FINITE(0))));
+        assert!(mem_since(5, 5, TimeInterval::new(TS::FINITE(0), TS::FINITE(0))));
+
+
+        assert!(mem_since(1, 2, TimeInterval::new(TS::FINITE(1), TS::FINITE(1))));
+        assert!(!mem_since(2, 2, TimeInterval::new(TS::FINITE(1), TS::FINITE(1))));
+        assert!(!mem_since(1, 3, TimeInterval::new(TS::FINITE(1), TS::FINITE(1))));
+        assert!(mem_since(5, 6, TimeInterval::new(TS::FINITE(1), TS::FINITE(1))));
+        assert!(!mem_since(6, 6, TimeInterval::new(TS::FINITE(1), TS::FINITE(1))));
+    }
+
+
+    #[test]
+    fn mem_until_0_diff_interval() {
+        assert!(mem_until(10, 10, TimeInterval::new(TS::FINITE(0), TS::FINITE(0))));
+        assert!(!mem_until(10, 9, TimeInterval::new(TS::FINITE(0), TS::FINITE(0))));
+        assert!(mem_until(9, 9, TimeInterval::new(TS::FINITE(0), TS::FINITE(0))));
+        assert!(!mem_until(9, 8, TimeInterval::new(TS::FINITE(0), TS::FINITE(0))));
+        assert!(mem_until(5, 5, TimeInterval::new(TS::FINITE(0), TS::FINITE(0))));
+        assert!(!mem_until(5, 4, TimeInterval::new(TS::FINITE(0), TS::FINITE(0))));
+
+        assert!(!mem_until(10, 10, TimeInterval::new(TS::FINITE(1), TS::FINITE(1))));
+        assert!(mem_until(10, 9, TimeInterval::new(TS::FINITE(1), TS::FINITE(1))));
+        assert!(!mem_until(9, 9, TimeInterval::new(TS::FINITE(1), TS::FINITE(1))));
+        assert!(mem_until(9, 8, TimeInterval::new(TS::FINITE(1), TS::FINITE(1))));
+        assert!(!mem_until(4, 4, TimeInterval::new(TS::FINITE(1), TS::FINITE(1))));
+        assert!(mem_until(4, 3, TimeInterval::new(TS::FINITE(1), TS::FINITE(1))));
+    }
+
+
+
+
     #[test]
     fn mem_since_test_inf_at_0() {
         let _tp_to_ts : HashMap<usize, usize> = HashMap::from([(0, 2), (1, 4), (2, 6), (3, 8), (4, 10), (5, 12)]);
@@ -2327,15 +2336,15 @@ mod test {
     fn split_keys_values_test() {
         let vs1 = vec!["a".into(), "b".into()];
         let _data1 = vec![
-            Arg::Str("a".parse().unwrap()),
-            Arg::Str("b".parse().unwrap()),
+            Arg::Cst(Str("a".parse().unwrap())),
+            Arg::Cst(Str("b".parse().unwrap())),
         ];
         let vs2 = vec!["c".into(), "b".into(), "w".into(), "a".into()];
         let data2 = vec![
-            Arg::Str("c".parse().unwrap()),
-            Arg::Str("b".parse().unwrap()),
-            Arg::Str("w".parse().unwrap()),
-            Arg::Str("a".parse().unwrap()),
+            (Str("c".parse().unwrap())),
+            (Str("b".parse().unwrap())),
+            (Str("w".parse().unwrap())),
+            (Str("a".parse().unwrap())),
         ];
 
         let (_actual, order) = get_common_variables(vs1, vs2);
@@ -2344,23 +2353,23 @@ mod test {
 
         assert_eq!(
             vec![
-                Arg::Str("a".parse().unwrap()),
-                Arg::Str("b".parse().unwrap())
+                (Str("a".parse().unwrap())),
+                (Str("b".parse().unwrap()))
             ],
             split_key_res
         );
 
         let vs1 = vec!["w".into(), "c".into()];
         let _data1 = vec![
-            Arg::Str("a".parse().unwrap()),
-            Arg::Str("b".parse().unwrap()),
+            (Str("a".parse().unwrap())),
+            (Str("b".parse().unwrap())),
         ];
         let vs2 = vec!["c".into(), "b".into(), "w".into(), "a".into()];
         let data2 = vec![
-            Arg::Str("c".parse().unwrap()),
-            Arg::Str("b".parse().unwrap()),
-            Arg::Str("w".parse().unwrap()),
-            Arg::Str("a".parse().unwrap()),
+            (Str("c".parse().unwrap())),
+            (Str("b".parse().unwrap())),
+            (Str("w".parse().unwrap())),
+            (Str("a".parse().unwrap())),
         ];
 
         let (_actual, order) = get_common_variables(vs1, vs2);
@@ -2369,8 +2378,8 @@ mod test {
 
         assert_eq!(
             vec![
-                Arg::Str("w".parse().unwrap()),
-                Arg::Str("c".parse().unwrap())
+                (Str("w".parse().unwrap())),
+                (Str("c".parse().unwrap()))
             ],
             split_key_res
         );
@@ -2380,25 +2389,25 @@ mod test {
     fn index_data_structure_test() {
         let alpha_1_keys = vec!["a".into(), "b".into(), "c".into()];
         let alpha_2_keys = vec!["t".into(), "d".into()];
-        let alpha1 = vec![Arg::Int(1), Arg::Str("b".into()), Arg::Int(2)];
-        let alpha2 = vec![Arg::Str("test1".into()), Arg::Str("test".into())];
+        let alpha1 = vec![(Int(1)), (Str("b".into())), (Int(2))];
+        let alpha2 = vec![(Str("test1".into())), (Str("test".into()))];
 
         let beta_1_keys = vec!["b".into(), "c".into(), "w".into(), "t".into(), "a".into()];
         let beta_2_keys = vec!["d".into(), "t".into()];
         let beta1 = vec![
-            Arg::Str("b".into()),
-            Arg::Int(2),
-            Arg::Str("w".into()),
-            Arg::Str("t".into()),
-            Arg::Int(1),
+            (Str("b".into())),
+            (Int(2)),
+            (Str("w".into())),
+            (Str("t".into())),
+            (Int(1)),
         ];
-        let beta2 = vec![Arg::Str("test".into()), Arg::Str("test1".into())];
+        let beta2 = vec![(Str("test".into())), (Str("test1".into()))];
 
         let (_common_1, order_1) = get_common_variables(alpha_1_keys.clone(), beta_1_keys.clone());
         let (_common_2, order_2) = get_common_variables(alpha_2_keys.clone(), beta_2_keys.clone());
 
         // check that beta and alpha hash to the same entry
-        let mut index1: HashMap<Vec<Arg>, i32> = HashMap::new();
+        let mut index1: HashMap<Vec<Constant>, i32> = HashMap::new();
         // case 1 alpha then beta
         index1.insert(alpha1.clone(), 10);
         let key1 = split_keys_values(beta1, order_1);
@@ -2406,7 +2415,7 @@ mod test {
         assert_eq!(*index1.entry(key1.clone()).or_default(), 10);
 
         // check that beta and alpha hash to the same entry
-        let mut index2: HashMap<Vec<Arg>, i32> = HashMap::new();
+        let mut index2: HashMap<Vec<Constant>, i32> = HashMap::new();
         // case 2 beta then alpha
         let key2 = split_keys_values(beta2, order_2);
         index2.insert(key2.clone(), 100);
@@ -2475,6 +2484,112 @@ mod test {
         let rhs_attrs = vec!["x".into(), "y".into()];
 
         test_join(
+            0,
+            data_lhs.clone(),
+            data_rhs.clone(),
+            lhs_attrs.clone(),
+            rhs_attrs.clone(),
+            times.clone(),
+            expected.clone(),
+        );
+    }
+    #[test]
+    fn join_test1() {
+        let data_lhs = vec![
+            vec![(0, vec!["0".to_string()]), (0, vec!["1".to_string()]), (0, vec!["2".to_string()])],
+            vec![(1, vec!["3".to_string()]), (1, vec!["4".to_string()]), (1, vec!["5".to_string()])],
+            vec![(2, vec!["6".to_string()]), (2, vec!["7".to_string()]), (2, vec!["8".to_string()])],
+        ];
+
+        let data_rhs = vec![
+            vec![
+                (0, vec!["0".to_string(), "10".to_string()]),
+                (0, vec!["1".to_string(), "100".to_string()]),
+                (0, vec!["4".to_string(), "10".to_string()]),
+                (0, vec!["2".to_string(), "10".to_string()]),
+            ],
+            vec![(1, vec!["1".to_string(), "11".to_string()]), (1, vec!["7".to_string(), "11".to_string()]), (1, vec!["5".to_string(), "11".to_string()])],
+            vec![(2, vec!["0".to_string(), "12".to_string()]), (2, vec!["7".to_string(), "12".to_string()]), (2, vec!["4".to_string(), "12".to_string()])],
+        ];
+
+        let expected = vec![
+            (
+                0,
+                vec![(0, vec!["0".to_string(), "10".to_string()]), (0, vec!["1".to_string(), "100".to_string()]), (0, vec!["2".to_string(), "10".to_string()])],
+            ),
+            (1, vec![(1, vec!["5".to_string(), "11".to_string()])]),
+            (2, vec![(2, vec!["7".to_string(), "12".to_string()])]),
+        ];
+
+        let times = vec![(1), (2), (3)];
+
+        let lhs_attrs = vec!["x".into()];
+        let rhs_attrs = vec!["x".into(), "y".into()];
+
+        test_join1(
+            0,
+            data_lhs.clone(),
+            data_rhs.clone(),
+            lhs_attrs.clone(),
+            rhs_attrs.clone(),
+            times.clone(),
+            expected.clone(),
+        );
+    }
+
+    #[test]
+    fn sub_test() {
+        let bot = "Ol";
+        let key = vec![Arg::Cst(Str(bot.to_string()))];
+        let key1 = vec![Arg::Cst(Str(bot.clone().to_string()))];
+        //let key1 = vec![Arg::Str(format!("Oly{}01", "ion"))];
+
+        let mut tmp = HashMap::new();
+        tmp.insert(key, true);
+
+        if let Some(t) = tmp.get(&key1) {
+            assert!(t);
+        }
+        else {
+            assert!(false);
+        }
+
+    }
+
+    #[test]
+    fn join_test2() {
+        let data_lhs = vec![
+            vec![(0, vec!["Olyion01".to_string()]), (0, vec!["ABC ^%$%^$%&".to_string()]), (0, vec!["Aethelflæd".to_string()])],
+            vec![(1, vec!["3".to_string()]), (1, vec!["4".to_string()]), (1, vec!["5".to_string()])],
+            vec![(2, vec!["6".to_string()]), (2, vec!["Plaça de Maig".to_string()]), (2, vec!["8".to_string()])],
+        ];
+
+        let data_rhs = vec![
+            vec![
+                (0, vec![format!("Olyion01")]),
+                (0, vec!["ABC ^%$%^$%&".to_string()]),
+                (0, vec!["4".to_string()]),
+                (0, vec!["Aethelflæd".to_string()]),
+            ],
+            vec![(1, vec!["1".to_string()]), (1, vec!["7".to_string()]), (1, vec!["5".to_string()])],
+            vec![(2, vec!["0".to_string()]), (2, vec!["Plaça de Maig".to_string()]), (2, vec!["4".to_string()])],
+        ];
+
+        let expected = vec![
+            (
+                0,
+                vec![(0, vec!["Olyion01".to_string()]), (0, vec!["ABC ^%$%^$%&".to_string()]), (0, vec!["Aethelflæd".to_string()])],
+            ),
+            (1, vec![(1, vec!["5".to_string()])]),
+            (2, vec![(2, vec!["Plaça de Maig".to_string()])]),
+        ];
+
+        let times = vec![(1), (2), (3)];
+
+        let lhs_attrs = vec!["x".into()];
+        let rhs_attrs = vec!["x".into()];
+
+        test_join1(
             0,
             data_lhs.clone(),
             data_rhs.clone(),
@@ -2628,10 +2743,6 @@ mod test {
         );
 
         unwanted_attrs = vec!["x".into()];
-
-        /*expected = vec![(0, vec![vec![100], vec![101], vec![102]]),
-        (1, vec![vec![113], vec![114], vec![115]]),
-        (2, vec![vec![126], vec![127], vec![128]])];*/
 
         expected = vec![
             (0, vec![(0, vec![100]), (0, vec![101]), (0, vec![102])]),
@@ -3344,7 +3455,7 @@ mod test {
         new_order_rhs: Vec<usize>,
         time_interval: TimeInterval,
     ) {
-        let (send, recv) = ::std::sync::mpsc::channel();
+        let (send, recv) = std::sync::mpsc::channel();
         let send = std::sync::Arc::new(std::sync::Mutex::new(send));
         timely::execute(timely::Configuration::Process(NUM_WORKERS), move |worker| {
             let send = send.lock().unwrap().clone();
@@ -3392,7 +3503,7 @@ mod test {
                                 StreamData::D(ts, data) => {
                                     let event = Record::Data(
                                         true,
-                                        data.iter().cloned().map(|arg| Arg::Int(arg)).collect(),
+                                        data.iter().cloned().map(|arg| Int(arg)).collect(),
                                     );
                                     lhs_input.session(tmp_cap.clone()).give((ts.clone(), event));
                                 }
@@ -3416,7 +3527,7 @@ mod test {
                                 StreamData::D(ts, data) => {
                                     let event = Record::Data(
                                         true,
-                                        data.iter().cloned().map(|arg| Arg::Int(arg)).collect(),
+                                        data.iter().cloned().map(|arg| Int(arg)).collect(),
                                     );
                                     rhs_input.session(tmp_cap.clone()).give((ts.clone(), event));
                                 }
@@ -3449,7 +3560,7 @@ mod test {
                 for (ts, tup) in tuples.iter() {
                     let mut tmp_vec = vec![];
                     for t in tup {
-                        tmp_vec.push(Arg::Int(*t))
+                        tmp_vec.push(Int(*t))
                     }
 
                     tmp_vec_in.push((*ts, Record::Data(true, tmp_vec)));
@@ -3474,7 +3585,7 @@ mod test {
         new_order_rhs: Vec<usize>,
         time_interval: TimeInterval,
     ) {
-        let (send, recv) = ::std::sync::mpsc::channel();
+        let (send, recv) = std::sync::mpsc::channel();
         let send = std::sync::Arc::new(std::sync::Mutex::new(send));
         timely::execute(timely::Configuration::Process(NUM_WORKERS), move |worker| {
             let send = send.lock().unwrap().clone();
@@ -3522,7 +3633,7 @@ mod test {
                                 StreamData::D(ts, data) => {
                                     let event = Record::Data(
                                         true,
-                                        data.iter().cloned().map(|arg| Arg::Int(arg)).collect(),
+                                        data.iter().cloned().map(|arg| (Int(arg))).collect(),
                                     );
                                     lhs_input.session(tmp_cap.clone()).give((ts.clone(), event));
                                 }
@@ -3546,7 +3657,7 @@ mod test {
                                 StreamData::D(ts, data) => {
                                     let event = Record::Data(
                                         true,
-                                        data.iter().cloned().map(|arg| Arg::Int(arg)).collect(),
+                                        data.iter().cloned().map(|arg| (Int(arg))).collect(),
                                     );
                                     rhs_input.session(tmp_cap.clone()).give((ts.clone(), event));
                                 }
@@ -3592,7 +3703,7 @@ mod test {
                 for (ts, tup) in tuples.iter() {
                     let mut tmp_vec = vec![];
                     for t in tup {
-                        tmp_vec.push(Arg::Int(*t))
+                        tmp_vec.push(Int(*t))
                     }
 
                     tmp_vec_in.push((*ts, Record::Data(true, tmp_vec)));
@@ -3613,7 +3724,7 @@ mod test {
         times: Vec<(usize, usize)>,
         expected: Vec<(usize, Vec<(usize, Vec<i32>)>)>,
     ) {
-        let (send, recv) = ::std::sync::mpsc::channel();
+        let (send, recv) = std::sync::mpsc::channel();
         let send = std::sync::Arc::new(std::sync::Mutex::new(send));
 
         timely::execute(timely::Configuration::Process(NUM_WORKERS), move |worker| {
@@ -3636,7 +3747,7 @@ mod test {
                         let (ts, tup) = tuple.clone();
                         let event = Record::Data(
                             true,
-                            tup.iter().cloned().map(|arg| Arg::Int(arg)).collect(),
+                            tup.iter().cloned().map(|arg| (Int(arg))).collect(),
                         );
                         input.send((ts, event));
                     });
@@ -3665,7 +3776,7 @@ mod test {
                 for (ts, tup) in tuples.iter() {
                     let mut tmp_vec = vec![];
                     for t in tup {
-                        tmp_vec.push(Arg::Int(*t))
+                        tmp_vec.push(Int(*t))
                     }
                     tmp_vec_in.push((*ts, Record::Data(true, tmp_vec)));
                 }
@@ -3696,7 +3807,7 @@ mod test {
         new_order: fn(Vec<usize>) -> Vec<usize>,
         time_interval: TimeInterval,
     ) {
-        let (send, recv) = ::std::sync::mpsc::channel();
+        let (send, recv) = std::sync::mpsc::channel();
         let send = std::sync::Arc::new(std::sync::Mutex::new(send));
         timely::execute(timely::Configuration::Process(NUM_WORKERS), move |worker| {
             let send = send.lock().unwrap().clone();
@@ -3778,7 +3889,7 @@ mod test {
                                 StreamData::D(ts, data) => {
                                     let event = Record::Data(
                                         true,
-                                        data.iter().cloned().map(|arg| Arg::Int(arg)).collect(),
+                                        data.iter().cloned().map(|arg| (Int(arg))).collect(),
                                     );
                                     lhs_input.session(tmp_cap.clone()).give((ts.clone(), event));
                                 }
@@ -3802,7 +3913,7 @@ mod test {
                                 StreamData::D(ts, data) => {
                                     let event = Record::Data(
                                         true,
-                                        data.iter().cloned().map(|arg| Arg::Int(arg)).collect(),
+                                        data.iter().cloned().map(|arg| (Int(arg))).collect(),
                                     );
                                     rhs_input.session(tmp_cap.clone()).give((ts.clone(), event));
                                 }
@@ -3850,7 +3961,7 @@ mod test {
                 for (ts, tup) in tuples.iter() {
                     let mut tmp_vec = vec![];
                     for t in tup {
-                        tmp_vec.push(Arg::Int(*t))
+                        tmp_vec.push(Int(*t))
                     }
 
                     tmp_vec_in.push((*ts, Record::Data(true, tmp_vec)));
@@ -3880,7 +3991,7 @@ mod test {
         times: Vec<usize>,
         expected: Vec<(usize, Vec<(usize, Vec<i32>)>)>,
     ) {
-        let (send, recv) = ::std::sync::mpsc::channel();
+        let (send, recv) = std::sync::mpsc::channel();
         let send = std::sync::Arc::new(std::sync::Mutex::new(send));
         timely::execute(timely::Configuration::Process(NUM_WORKERS), move |worker| {
             let send = send.lock().unwrap().clone();
@@ -3908,7 +4019,7 @@ mod test {
                         data_lhs.get(round).unwrap().iter().for_each(|(t, data)| {
                             let event = Record::Data(
                                 true,
-                                data.iter().cloned().map(|arg| Arg::Int(arg)).collect(),
+                                data.iter().cloned().map(|arg| (Int(arg))).collect(),
                             );
                             lhs_input.send((t.clone(), event));
                         });
@@ -3918,7 +4029,7 @@ mod test {
                         data_rhs.get(round).unwrap().iter().for_each(|(t, data)| {
                             let event = Record::Data(
                                 true,
-                                data.iter().cloned().map(|arg| Arg::Int(arg)).collect(),
+                                data.iter().cloned().map(|arg| (Int(arg))).collect(),
                             );
                             rhs_input.send((t.clone(), event));
                         });
@@ -3959,7 +4070,116 @@ mod test {
                 for (ts, tup) in tuples.iter() {
                     let mut tmp_vec = vec![];
                     for t in tup {
-                        tmp_vec.push(Arg::Int(*t))
+                        tmp_vec.push(Int(*t))
+                    }
+
+                    tmp_vec_in.push((*ts, Record::Data(true, tmp_vec)));
+                }
+                (timepoint, tmp_vec_in)
+            })
+            .collect();
+
+        sort_operator_result(&mut actual_res);
+        sort_operator_result(&mut expected_res);
+
+        // Printing results:
+        println!("\nExpected:");
+        print_operator_result(&expected_res);
+        println!("\nActual:");
+        print_operator_result(&actual_res);
+
+        assert_eq!(expected_res, actual_res);
+    }
+
+    fn test_join1(
+        join_var: i32,
+        data_lhs: Vec<Vec<(usize, Vec<String>)>>,
+        data_rhs: Vec<Vec<(usize, Vec<String>)>>,
+        lhs_attrs: Vec<String>,
+        rhs_attrs: Vec<String>,
+        times: Vec<usize>,
+        expected: Vec<(usize, Vec<(usize, Vec<String>)>)>,
+    ) {
+        let (send, recv) = std::sync::mpsc::channel();
+        let send = std::sync::Arc::new(std::sync::Mutex::new(send));
+        timely::execute(timely::Configuration::Process(NUM_WORKERS), move |worker| {
+            let send = send.lock().unwrap().clone();
+
+            let (mut lhs_input, mut rhs_input, probe) = worker.dataflow::<usize, _, _>(|scope| {
+                let (lhs_input, lhs_stream) = scope.new_input::<(usize, Record)>();
+                let (rhs_input, rhs_stream) = scope.new_input::<(usize, Record)>();
+
+                let (_attr, output) = match join_var {
+                    0 => lhs_stream.join(&mut 0, &rhs_stream, &lhs_attrs, &rhs_attrs),
+                    1 => lhs_stream.union(&mut 0, &rhs_stream, &lhs_attrs, &rhs_attrs),
+                    2 => lhs_stream.anti_join(&mut 0, &rhs_stream, &lhs_attrs, &rhs_attrs),
+                    _ => panic!(),
+                };
+
+                let probe = output.probe();
+                output.capture_into(send);
+                (lhs_input, rhs_input, probe)
+            });
+
+            let max_length = max(data_rhs.len(), data_lhs.len());
+            for round in 0usize..max_length {
+                if worker.index() == 0 {
+                    if round < data_lhs.len() {
+                        data_lhs.get(round).unwrap().iter().for_each(|(t, data)| {
+                            let event = Record::Data(
+                                true,
+                                data.iter().cloned().map(|arg| (Str(arg))).collect(),
+                            );
+                            lhs_input.send((t.clone(), event));
+                        });
+                    }
+
+                    if round < data_rhs.len() {
+                        data_rhs.get(round).unwrap().iter().for_each(|(t, data)| {
+                            let event = Record::Data(
+                                true,
+                                data.iter().cloned().map(|arg| (Str(arg))).collect(),
+                            );
+                            rhs_input.send((t.clone(), event));
+                        });
+                    }
+                }
+
+                let new_time = times[round];
+                if round < data_rhs.len() {
+                    lhs_input.advance_to(new_time);
+                }
+
+                if round < data_rhs.len() {
+                    rhs_input.advance_to(new_time);
+                }
+
+                if data_rhs.len() <= data_lhs.len() {
+                    worker.step_while(|| probe.less_than(rhs_input.time()));
+                } else {
+                    worker.step_while(|| probe.less_than(lhs_input.time()));
+                }
+            }
+        })
+            .unwrap();
+
+        let mut actual_res: Vec<_> = recv
+            .extract()
+            .iter()
+            .cloned()
+            .map(|(time, tuples)| (time.inner, tuples))
+            .collect();
+
+        //Vector of (timepoint, Vector of (timestamp, data))
+        let mut expected_res = expected
+            .into_iter()
+            .map(|(timepoint, tuples)| {
+                // process tuples
+                let mut tmp_vec_in = vec![];
+                for (ts, tup) in tuples.iter() {
+                    let mut tmp_vec = vec![];
+                    for t in tup {
+                        tmp_vec.push(Str(t.clone()))
                     }
 
                     tmp_vec_in.push((*ts, Record::Data(true, tmp_vec)));
@@ -3988,7 +4208,7 @@ mod test {
         times : Vec<(usize, usize)>,
         expected: Vec<(usize, Vec<(usize, Vec<i32>)>)>,
     ) {
-        let (send, recv) = ::std::sync::mpsc::channel();
+        let (send, recv) = std::sync::mpsc::channel();
         let send = std::sync::Arc::new(std::sync::Mutex::new(send));
         timely::execute(timely::Configuration::Process(1), move |worker| {
             let send = send.lock().unwrap().clone();
@@ -4014,7 +4234,7 @@ mod test {
                     data.get(round).unwrap().iter().for_each(|(t, data)| {
                         let event = Record::Data(
                                 true,
-                                data.iter().cloned().map(|arg| Arg::Int(arg)).collect(),
+                                data.iter().cloned().map(|arg| (Int(arg))).collect(),
                         );
                         input.send((t.clone(), event));
                     });
@@ -4042,7 +4262,7 @@ mod test {
                 for (ts, tup) in tuples.iter() {
                     let mut tmp_vec = vec![];
                     for t in tup {
-                        tmp_vec.push(Arg::Int(*t))
+                        tmp_vec.push(Int(*t))
                     }
 
                     tmp_vec_in.push((*ts, Record::Data(true, tmp_vec)));
@@ -4077,7 +4297,7 @@ mod test {
         for r in rec.clone() {
             print!("{}  ", r);
         }
-        println!("")
+        println!()
     }
 
     fn record_eq(rec1: Vec<Arg>, rec2: Vec<Arg>) -> bool {
@@ -4182,7 +4402,7 @@ mod test {
     #[test]
     fn restore_original_order_test() {
         // b a c
-        let tup = vec![Arg::Int(2), Arg::Int(1), Arg::Int(1)];
+        let tup = vec![Arg::Cst(Int(2)), Arg::Cst(Int(1)), Arg::Cst(Int(1))];
         let lhs_attrs = vec!["a".to_string(), "b".to_string()];
         let rhs_attrs = vec!["b".to_string(), "c".to_string()];
 
@@ -4200,6 +4420,6 @@ mod test {
             new_order.clone(),
         );
 
-        assert_eq!(new_tup, vec![Arg::Int(1), Arg::Int(2), Arg::Int(1)])
+        assert_eq!(new_tup, vec![Arg::Cst(Int(1)), Arg::Cst(Int(2)), Arg::Cst(Int(1))])
     }
 }

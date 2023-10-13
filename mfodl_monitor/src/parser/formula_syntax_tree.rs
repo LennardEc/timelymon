@@ -3,6 +3,7 @@ use std::fmt;
 use constants::CONJ_NEG_ERROR;
 use parser::formula_syntax_tree::Formula::*;
 use std::collections::BTreeSet;
+use parser::formula_syntax_tree::Constant::{Int, Str};
 
 use timeunits::*;
 
@@ -11,6 +12,7 @@ pub enum Formula {
     True,
     False,
     Eos,
+    CstFact(String, Vec<Constant>),
     Fact(String, Vec<Arg>),
     Not(Box<Formula>),
     Equals(String, Box<Arg>),
@@ -25,9 +27,14 @@ pub enum Formula {
 }
 
 #[derive(Hash, Eq, Clone, Debug, PartialEq, Ord, PartialOrd, Abomonation)]
-pub enum Arg {
+pub enum Constant {
     Int(i32),
     Str(String),
+}
+
+#[derive(Hash, Eq, Clone, Debug, PartialEq, Ord, PartialOrd, Abomonation)]
+pub enum Arg {
+    Cst(Constant),
     Var(String),
 }
 
@@ -38,14 +45,29 @@ pub fn is_var(f: &Arg) -> bool {
     }
 }
 
+impl fmt::Display for Constant {
+    fn fmt(&self, f: &mut fmt::Formatter) -> fmt::Result {
+        write!(
+            f,
+            "{}",
+            match self {
+                Int(i) => i.to_string(),
+                Str(s) => format!("'{}'", s.to_string()).to_string(),
+            }
+        )
+    }
+}
+
 impl fmt::Display for Arg {
     fn fmt(&self, f: &mut fmt::Formatter) -> fmt::Result {
         write!(
             f,
             "{}",
             match self {
-                Arg::Int(i) => i.to_string(),
-                Arg::Str(s) => format!("'{}'", s.to_string()).to_string(),
+                Arg::Cst(i) => match i {
+                    Int(i) => i.to_string(),
+                    Str(s) => format!("'{}'", s.to_string()).to_string(),
+                },
                 Arg::Var(v) => format!("{}", v).to_string(),
             }
         )
@@ -60,6 +82,18 @@ impl fmt::Display for Formula {
             Not(f) => {
                 str.push('~');
                 str.push_str(&(*f).to_string())
+            }
+            CstFact(name,args) => {
+                str.push_str(&name);
+
+                let mut tmp = String::new();
+                for i in 0..(args.len() - 1) {
+                    tmp.push_str(&args[i].to_string());
+                    tmp.push(',');
+                }
+                tmp.push_str(&args[args.len() - 1].to_string());
+
+                str.push_str(&bracket_string(tmp));
             }
             Fact(name, args) => {
                 str.push_str(&name);
@@ -200,13 +234,17 @@ pub fn build_fact_args(name: &str, args: Vec<Arg>) -> Formula {
     Fact(name.to_string(), args)
 }
 
+pub fn build_fact_const(name: &str, args: Vec<Constant>) -> Formula {
+    CstFact(name.to_string(), args)
+}
+
 pub fn build_fact(name: &str, vs: Vec<&str>) -> Formula {
     let mut vec = Vec::new();
     for v in vs {
         vec.push(if let Ok(i) = v.clone().parse::<i32>() {
-            Arg::Int(i)
+            Arg::Cst(Int(i))
         } else if v.contains("'") {
-            Arg::Str(v[1..v.len() - 1].to_string())
+            Arg::Cst(Str(v[1..v.len() - 1].to_string()))
         } else {
             Arg::Var(v.to_string())
         });
@@ -217,7 +255,7 @@ pub fn build_fact(name: &str, vs: Vec<&str>) -> Formula {
 pub fn build_fact_int(name: &str, vs: Vec<i32>) -> Formula {
     let mut vec = vec![];
     for v in vs {
-        vec.push(Arg::Int(v));
+        vec.push(Arg::Cst(Int(v)));
     }
     Fact(name.into(), vec)
 }
