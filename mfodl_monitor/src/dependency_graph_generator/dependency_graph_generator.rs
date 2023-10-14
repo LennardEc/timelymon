@@ -72,7 +72,7 @@ fn union<T: Eq + Hash>(lhs: &mut HashSet<T>, rhs: HashSet<T>) {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use constants::get_diff;
+    use constants::{get_diff, test_formula};
     use std::string::ToString;
     use timeunits::TimeInterval;
     use TS;
@@ -117,7 +117,7 @@ mod tests {
 
     #[test]
     fn fact_basic() {
-        let formula = TEST_FORMULA!();
+        let formula = test_formula(None);
 
         let expected = vec![formula.clone()];
 
@@ -126,8 +126,8 @@ mod tests {
 
     #[test]
     fn and_basic() {
-        let lhs = TEST_FORMULA!(x => 1);
-        let rhs = TEST_FORMULA!(x => 2);
+        let lhs = test_formula(Some(vec![1]));
+        let rhs = test_formula(Some(vec![2]));
         let formula = build_conj(lhs.clone(), rhs.clone());
 
         let expected = vec![rhs, lhs, formula.clone()];
@@ -137,16 +137,16 @@ mod tests {
 
     #[test]
     fn exists_basic() {
-        let formula = build_exists("x", TEST_FORMULA!());
+        let formula = build_exists("x", test_formula(None));
 
-        let expected = vec![formula.clone(), TEST_FORMULA!()];
+        let expected = vec![formula.clone(), test_formula(None)];
 
         test(formula, expected);
     }
 
     #[test]
     fn fact_dependencies() {
-        let f = TEST_FORMULA!();
+        let f = test_formula(None);
 
         let expected = vec![];
 
@@ -155,8 +155,8 @@ mod tests {
 
     #[test]
     fn conj_dependencies() {
-        let lhs = TEST_FORMULA!(x => 1);
-        let rhs = TEST_FORMULA!(x => 2);
+        let lhs = test_formula(Some(vec![1]));
+        let rhs = test_formula(Some(vec![2]));
         let f = build_conj(lhs.clone(), rhs.clone());
 
         let expected = vec![lhs, rhs];
@@ -166,7 +166,7 @@ mod tests {
 
     #[test]
     fn not_dependencies() {
-        let f = build_not(TEST_FORMULA!());
+        let f = build_not(test_formula(None));
 
         let expected = vec![];
 
@@ -175,17 +175,17 @@ mod tests {
 
     #[test]
     fn exists_dependencies() {
-        let f = build_exists("x", TEST_FORMULA!());
+        let f = build_exists("x", test_formula(None));
 
-        let expected = vec![TEST_FORMULA!()];
+        let expected = vec![test_formula(None)];
 
         test_dependency(f, expected);
     }
 
     #[test]
     fn since_dependencies() {
-        let lhs = TEST_FORMULA!(x => 1);
-        let rhs = TEST_FORMULA!(x => 2);
+        let lhs = test_formula(Some(vec![1]));
+        let rhs = test_formula(Some(vec![2]));
         let f = build_since(
             lhs.clone(),
             rhs.clone(),
@@ -199,8 +199,8 @@ mod tests {
 
     #[test]
     fn until_dependencies() {
-        let lhs = TEST_FORMULA!(x => 1);
-        let rhs = TEST_FORMULA!(x => 2);
+        let lhs = test_formula(Some(vec![1]));
+        let rhs = test_formula(Some(vec![2]));
         let f = build_until(
             lhs.clone(),
             rhs.clone(),
@@ -214,10 +214,10 @@ mod tests {
 
     #[test]
     fn more_complex() {
-        let lhs_j = TEST_FORMULA!(x => 1);
-        let rhs_j = TEST_FORMULA!(x => 2);
+        let lhs_j = test_formula(Some(vec![1]));
+        let rhs_j = test_formula(Some(vec![2]));
 
-        let rhs_s = TEST_FORMULA!(x => 2);
+        let rhs_s = test_formula(Some(vec![1]));
 
         let tmp = build_conj(lhs_j.clone(), rhs_j.clone());
 

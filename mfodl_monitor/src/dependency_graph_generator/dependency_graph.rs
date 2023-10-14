@@ -221,13 +221,13 @@ impl fmt::Display for DependencyGraph {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use constants::get_diff;
+    use constants::{get_diff, test_formula};
     use parser::formula_syntax_tree::*;
 
     #[test]
     fn insertion_updates_dependants() {
-        let lhs = TEST_FORMULA!(x => 4);
-        let rhs = TEST_FORMULA!(x => 5);
+        let lhs = test_formula(Some(vec![4]));
+        let rhs = test_formula(Some(vec![5]));
 
         let f = build_conj(lhs.clone(), rhs.clone());
 
@@ -248,8 +248,8 @@ mod tests {
 
     #[test]
     fn base_formulas() {
-        let fst = TEST_FORMULA!(x => 1);
-        let snd = TEST_FORMULA!(x => 2);
+        let fst = test_formula(Some(vec![1]));
+        let snd = test_formula(Some(vec![2]));
         let trd = build_conj(fst.clone(), snd.clone());
 
         let mut graph = DependencyGraph::new(trd.clone());
@@ -265,8 +265,8 @@ mod tests {
 
     #[test]
     fn get_formula_dependencies_test() {
-        let fst = TEST_FORMULA!(x => 1);
-        let snd = TEST_FORMULA!(x => 2);
+        let fst = test_formula(Some(vec![1]));
+        let snd = test_formula(Some(vec![2]));
         let trd = build_conj(fst.clone(), snd.clone());
 
         let mut graph = DependencyGraph::new(trd.clone());

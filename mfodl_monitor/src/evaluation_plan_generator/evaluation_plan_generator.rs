@@ -246,6 +246,7 @@ fn build_neg_filter(var: String, val: Arg, expr: Expr) -> Expr {
 
 #[cfg(test)]
 mod tests {
+    use constants::test_formula;
     use super::*;
     use parser::formula_syntax_tree;
     use timeunits::TS;
@@ -260,7 +261,7 @@ mod tests {
 
     #[test]
     fn fact_plan() {
-        let f = TEST_FORMULA!();
+        let f = test_formula(None);
 
         let expected = build_assignment(CURR, f.clone());
 
@@ -269,8 +270,8 @@ mod tests {
 
     #[test]
     fn conj_plan() {
-        let lhs = TEST_FORMULA!(x => 1);
-        let rhs = TEST_FORMULA!(x => 2);
+        let lhs = test_formula(Some(vec![1]));
+        let rhs = test_formula(Some(vec![2]));
 
         let f = build_conj(lhs.clone(), rhs.clone());
 
@@ -319,8 +320,8 @@ mod tests {
 
     #[test]
     fn disj_plan() {
-        let lhs = TEST_FORMULA!(x => 1);
-        let rhs = TEST_FORMULA!(x => 2);
+        let lhs = test_formula(Some(vec![1]));
+        let rhs = test_formula(Some(vec![2]));
 
         let f = build_disj(lhs.clone(), rhs.clone());
 
@@ -334,7 +335,7 @@ mod tests {
 
     #[test]
     fn exists_plan() {
-        let subf = TEST_FORMULA!();
+        let subf = test_formula(None);
         let f = build_exists("x".into(), subf.clone());
 
         let expected = build_neg_projection("x".into(), build_assignment(CURR, subf));
@@ -344,8 +345,8 @@ mod tests {
 
     #[test]
     fn conj_neg_plan() {
-        let lhs = TEST_FORMULA!(x => 1);
-        let rhs = TEST_FORMULA!(x => 2);
+        let lhs = test_formula(Some(vec![1]));
+        let rhs = test_formula(Some(vec![2]));
 
         let f = build_conj(lhs.clone(), build_not(rhs.clone()));
 
@@ -359,8 +360,8 @@ mod tests {
 
     #[test]
     fn since_plan() {
-        let lhs = TEST_FORMULA!(x => 1);
-        let rhs = TEST_FORMULA!(x => 2);
+        let lhs = test_formula(Some(vec![1]));
+        let rhs = test_formula(Some(vec![2]));
 
         let f = formula_syntax_tree::build_since(
             lhs.clone(),
@@ -379,8 +380,8 @@ mod tests {
 
     #[test]
     fn until_plan() {
-        let lhs = TEST_FORMULA!(x => 1);
-        let rhs = TEST_FORMULA!(x => 2);
+        let lhs = test_formula(Some(vec![1]));
+        let rhs = test_formula(Some(vec![2]));
 
         let f = formula_syntax_tree::build_until(
             lhs.clone(),

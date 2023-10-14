@@ -5,38 +5,33 @@ use std::collections::hash_map::DefaultHasher;
 use std::collections::HashSet;
 use std::hash::{Hash, Hasher};
 use std::iter::FromIterator;
+use Formula::Fact;
+use ::{Formula, TS};
+use parser::formula_syntax_tree::Arg::Cst;
+use parser::formula_syntax_tree::build_fact_int;
+use parser::formula_syntax_tree::Constant::Str;
 
-macro_rules! DEFAULT_START_TIME {
-    () => {
-        TS::new(0)
-    };
+pub fn default_start_time() -> TS {
+    TS::new(0)
 }
 
-macro_rules! DEFAULT_END_TIME {
-    () => {
-        TS::infinity()
-    };
+pub fn default_end_time() -> TS {
+    TS::INFINITY
 }
 
-macro_rules! START_TIME {
-    () => {
-        TS::new(0)
-    };
+pub fn start_time() -> TS {
+    TS::new(0)
 }
 
-macro_rules! END_TIME {
-    () => {
-        TS::new(1)
-    };
+pub fn end_time() -> TS {
+    TS::new(1)
 }
 
-macro_rules! TEST_FORMULA {
-    () => {
-        Fact("p".into(), vec![Cst(Str("foo".into()))])
-    };
-    (x => $e:expr) => {
-        build_fact_int("x", vec![$e])
-    };
+pub fn test_formula(input : Option<Vec<i32>>) -> Formula {
+    match input {
+        None => Fact("p".into(), vec![Cst(Str("foo".into()))]),
+        Some(x) => build_fact_int("x", x)
+    }
 }
 
 macro_rules! key_exchange {

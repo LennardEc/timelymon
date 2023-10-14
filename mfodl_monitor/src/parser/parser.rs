@@ -426,7 +426,7 @@ named!(inf_interval<&str, TimeInterval>,
 
 #[cfg(test)]
 mod tests {
-    use constants::TEST_FACT;
+    use constants::{default_start_time, TEST_FACT, test_formula};
     use parse_formula;
     use parser::formula_syntax_tree::Arg::{Cst, Var};
     use parser::formula_syntax_tree::Formula::*;
@@ -475,7 +475,7 @@ mod tests {
         let not_input = &format!("{s}", s = TEST_FACT);
         let output = parse_formula(input);
         let not_output = parse_formula(not_input);
-        let expected_output = build_implication(TEST_FORMULA!(), TEST_FORMULA!());
+        let expected_output = build_implication(test_formula(None), test_formula(None));
         assert_eq!(expected_output, output);
         assert_ne!(expected_output, not_output)
     }
@@ -484,7 +484,7 @@ mod tests {
     fn iff_basic() {
         let input = &format!("{s}<->{s}", s = TEST_FACT);
         let output = parse_formula(input);
-        let expected_output = build_iff(TEST_FORMULA!(), TEST_FORMULA!());
+        let expected_output = build_iff(test_formula(None), test_formula(None));
         assert_eq!(expected_output, output);
     }
 
@@ -500,9 +500,9 @@ mod tests {
         let input = &format!("{s}<S>[0,inf]{s}", s = TEST_FACT);
         let output = parse_formula(input);
         let expected_output = build_since(
-            TEST_FORMULA!(),
-            TEST_FORMULA!(),
-            TimeInterval::new(DEFAULT_START_TIME!(), TS::infinity()),
+            test_formula(None),
+            test_formula(None),
+            TimeInterval::new(default_start_time(), TS::infinity()),
         );
         assert_eq!(expected_output, output);
     }
@@ -512,9 +512,9 @@ mod tests {
         let input = &format!("({s}&&{s})<U>[0,inf]{s}", s = TEST_FACT);
         let output = parse_formula(input);
         let expected_output = build_until(
-            build_conj(TEST_FORMULA!(), TEST_FORMULA!()),
-            TEST_FORMULA!(),
-            TimeInterval::new(DEFAULT_START_TIME!(), TS::infinity()),
+            build_conj(test_formula(None), test_formula(None)),
+            test_formula(None),
+            TimeInterval::new(default_start_time(), TS::infinity()),
         );
         print!("{}\n", output);
         print!("{}", expected_output);
@@ -526,7 +526,7 @@ mod tests {
         let input = &format!("Once [0,1] {s}", s = TEST_FACT);
         let output = parse_formula(input);
         let expected_output =
-            build_once(TEST_FORMULA!(), TimeInterval::new(TS::new(0), TS::new(1)));
+            build_once(test_formula(None), TimeInterval::new(TS::new(0), TS::new(1)));
         assert_eq!(expected_output, output);
     }
 
@@ -535,7 +535,7 @@ mod tests {
         let input = &format!("Eventually [0,1] {s}", s = TEST_FACT);
         let output = parse_formula(input);
         let expected_output =
-            build_eventually(TEST_FORMULA!(), TimeInterval::new(TS::new(0), TS::new(1)));
+            build_eventually(test_formula(None), TimeInterval::new(TS::new(0), TS::new(1)));
         assert_eq!(expected_output, output);
     }
 
@@ -545,7 +545,7 @@ mod tests {
         let output = parse_formula(input);
         //let expected_output = build_historically( TEST_FORMULA!(), TimeInterval::new(TS::new(0), TS::new(1)));
         let expected_output = build_not(build_once(
-            build_not(TEST_FORMULA!()),
+            build_not(test_formula(None)),
             TimeInterval::new(TS::new(0), TS::new(1)),
         ));
         assert_eq!(expected_output, output);
@@ -557,7 +557,7 @@ mod tests {
         let output = parse_formula(input);
         //let expected_output = build_historically( TEST_FORMULA!(), TimeInterval::new(TS::new(0), TS::new(1)));
         let expected_output = build_not(build_eventually(
-            build_not(TEST_FORMULA!()),
+            build_not(test_formula(None)),
             TimeInterval::new(TS::new(0), TS::new(1)),
         ));
         assert_eq!(expected_output, output);
@@ -581,7 +581,7 @@ mod tests {
     #[test]
     fn fact_basic_string() {
         let output = parse_formula(TEST_FACT);
-        let expected_output = TEST_FORMULA!();
+        let expected_output = test_formula(None);
         assert_eq!(expected_output, output);
     }
 
@@ -613,7 +613,7 @@ mod tests {
     #[test]
     fn and_basic() {
         let output = parse_formula(&format!("{s}&&{s}", s = TEST_FACT));
-        let expected_output = build_conj(TEST_FORMULA!(), TEST_FORMULA!());
+        let expected_output = build_conj(test_formula(None), test_formula(None));
         assert_eq!(expected_output, output);
     }
 
@@ -622,8 +622,8 @@ mod tests {
         let input = &format!("{s}&&{s}&&{s}", s = TEST_FACT);
         let output = parse_formula(input);
         let expected_output = build_conj(
-            TEST_FORMULA!(),
-            build_conj(TEST_FORMULA!(), TEST_FORMULA!()),
+            test_formula(None),
+            build_conj(test_formula(None), test_formula(None)),
         );
 
         assert_eq!(expected_output, output);
@@ -633,7 +633,7 @@ mod tests {
     fn disjunction_simple() {
         let input = &format!("{s}||{s}", s = TEST_FACT);
         let output = parse_formula(input);
-        let expected_output = build_disj(TEST_FORMULA!(), TEST_FORMULA!());
+        let expected_output = build_disj(test_formula(None), test_formula(None));
 
         assert_eq!(expected_output, output);
     }
@@ -643,8 +643,8 @@ mod tests {
         let input = &format!("{s}||{s}&&{s}||{s}", s = TEST_FACT);
         let output = parse_formula(input);
         let expected_output = build_conj(
-            build_disj(TEST_FORMULA!(), TEST_FORMULA!()),
-            build_disj(TEST_FORMULA!(), TEST_FORMULA!()),
+            build_disj(test_formula(None), test_formula(None)),
+            build_disj(test_formula(None), test_formula(None)),
         );
 
         assert_eq!(expected_output, output);
@@ -654,7 +654,7 @@ mod tests {
     fn disjunction_exists() {
         let input = &format!("Ex.{s}||{s}", s = TEST_FACT);
         let output = parse_formula(input);
-        let expected_output = build_disj(build_exists("x", TEST_FORMULA!()), TEST_FORMULA!());
+        let expected_output = build_disj(build_exists("x", test_formula(None)), test_formula(None));
 
         assert_eq!(expected_output, output);
     }
@@ -664,7 +664,7 @@ mod tests {
         let input = &format!("~{}", TEST_FACT);
 
         let output = parse_formula(input);
-        let expected_output = build_not(TEST_FORMULA!());
+        let expected_output = build_not(test_formula(None));
         assert_eq!(expected_output, output);
     }
 
@@ -673,7 +673,7 @@ mod tests {
         let input = &format!("~~{}", TEST_FACT);
 
         let output = parse_formula(input);
-        let expected_output = build_not(build_not(TEST_FORMULA!()));
+        let expected_output = build_not(build_not(test_formula(None)));
 
         assert_eq!(expected_output, output);
     }
@@ -683,7 +683,7 @@ mod tests {
         let input = &format!("~{s} && {s}", s = TEST_FACT);
 
         let output = parse_formula(input);
-        let expected_output = build_conj(build_not(TEST_FORMULA!()), TEST_FORMULA!());
+        let expected_output = build_conj(build_not(test_formula(None)), test_formula(None));
 
         assert_eq!(expected_output, output);
     }
@@ -693,7 +693,7 @@ mod tests {
         let input = &format!("{s} && ~{s}", s = TEST_FACT);
 
         let output = parse_formula(input);
-        let expected_output = build_conj(TEST_FORMULA!(), build_not(TEST_FORMULA!()));
+        let expected_output = build_conj(test_formula(None), build_not(test_formula(None)));
         assert_eq!(expected_output, output);
     }
 
@@ -702,7 +702,7 @@ mod tests {
         let input = &format!("~{s} && ~{s}", s = TEST_FACT);
 
         let output = parse_formula(input);
-        let expected_output = build_conj(build_not(TEST_FORMULA!()), build_not(TEST_FORMULA!()));
+        let expected_output = build_conj(build_not(test_formula(None)), build_not(test_formula(None)));
 
         assert_eq!(expected_output, output);
     }
@@ -713,8 +713,8 @@ mod tests {
 
         let output = parse_formula(input);
         let expected_output = build_conj(
-            build_not(TEST_FORMULA!()),
-            build_conj(TEST_FORMULA!(), build_not(TEST_FORMULA!())),
+            build_not(test_formula(None)),
+            build_conj(test_formula(None), build_not(test_formula(None))),
         );
         assert_eq!(expected_output, output);
     }
@@ -724,7 +724,7 @@ mod tests {
         let input = &format!("Ex.{}", TEST_FACT);
 
         let output = parse_formula(input);
-        let expected_output = build_exists("x", TEST_FORMULA!());
+        let expected_output = build_exists("x", test_formula(None));
 
         assert_eq!(expected_output, output);
     }
@@ -734,7 +734,7 @@ mod tests {
         let input = &format!("Ex.~{}", TEST_FACT);
 
         let output = parse_formula(input);
-        let expected_output = build_exists("x", build_not(TEST_FORMULA!()));
+        let expected_output = build_exists("x", build_not(test_formula(None)));
 
         assert_eq!(expected_output, output);
     }
@@ -744,7 +744,7 @@ mod tests {
         let input = &format!("Ex.{s}&&{s}", s = TEST_FACT);
 
         let output = parse_formula(input);
-        let expected_output = build_conj(build_exists("x", TEST_FORMULA!()), TEST_FORMULA!());
+        let expected_output = build_conj(build_exists("x", test_formula(None)), test_formula(None));
         assert_eq!(expected_output, output);
     }
 
@@ -753,7 +753,7 @@ mod tests {
         let input = &format!("Ex.({s}&&{s})", s = TEST_FACT);
 
         let output = parse_formula(input);
-        let expected_output = build_exists("x", build_conj(TEST_FORMULA!(), TEST_FORMULA!()));
+        let expected_output = build_exists("x", build_conj(test_formula(None), test_formula(None)));
         assert_eq!(expected_output, output);
     }
 
@@ -763,8 +763,8 @@ mod tests {
 
         let output = parse_formula(input);
         let expected_output = build_conj(
-            build_exists("x", build_not(TEST_FORMULA!())),
-            build_not(TEST_FORMULA!()),
+            build_exists("x", build_not(test_formula(None))),
+            build_not(test_formula(None)),
         );
         assert_eq!(expected_output, output);
     }
@@ -774,7 +774,7 @@ mod tests {
         let input = &format!("{s}&&Ex.{s}", s = TEST_FACT);
 
         let output = parse_formula(input);
-        let expected_output = build_conj(TEST_FORMULA!(), build_exists("x", TEST_FORMULA!()));
+        let expected_output = build_conj(test_formula(None), build_exists("x", test_formula(None)));
         assert_eq!(expected_output, output);
     }
 
@@ -784,8 +784,8 @@ mod tests {
 
         let output = parse_formula(input);
         let expected_output = build_conj(
-            TEST_FORMULA!(),
-            build_not(build_exists("x", TEST_FORMULA!())),
+            test_formula(None),
+            build_not(build_exists("x", test_formula(None))),
         );
 
         assert_eq!(expected_output, output);
@@ -796,7 +796,7 @@ mod tests {
         let input = &format!("Ax.{}", TEST_FACT);
 
         let output = parse_formula(input);
-        let expected_output = build_forall("x", TEST_FORMULA!());
+        let expected_output = build_forall("x", test_formula(None));
 
         assert_eq!(expected_output, output);
     }
@@ -807,14 +807,14 @@ mod tests {
 
         let output = parse_formula(input);
         let expected_output = build_conj(
-            build_not(build_conj(TEST_FORMULA!(), TEST_FORMULA!())),
+            build_not(build_conj(test_formula(None), test_formula(None))),
             build_exists(
                 "x",
                 build_conj(
-                    TEST_FORMULA!(),
+                    test_formula(None),
                     build_conj(
-                        build_not(TEST_FORMULA!()),
-                        build_exists("y", TEST_FORMULA!()),
+                        build_not(test_formula(None)),
+                        build_exists("y", test_formula(None)),
                     ),
                 ),
             ),
