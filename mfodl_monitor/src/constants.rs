@@ -40,7 +40,7 @@ macro_rules! key_exchange_non_temporal {
     ($indices:expr) => {{
         let is = $indices.clone();
         Exchange::new(move |(_, event): &(usize, Record)| match event {
-            Record::Data(_, rec) => calculate_hash(&split_keys(rec.clone(), &is).0),
+            Record::Data(_, rec) => calculate_hash(&split_keys_ref(rec, &is)),
             _ => 0,
         })
     }};
