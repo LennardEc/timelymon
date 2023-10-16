@@ -130,7 +130,6 @@ impl<'a, A: Allocate> DataflowConstructor<'a, A> {
 
         let output =
             if !simple_mode {
-                println!("Complex");
                 self.data_stream.unary_frontier(exchange, "Base Stream", move |_cap, _info| {
                     let mut notifier = FrontierNotificator::new();
                     let mut stash: HashMap<(usize, usize), HashSet<String>> = HashMap::new();
