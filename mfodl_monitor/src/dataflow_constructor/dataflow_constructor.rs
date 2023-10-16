@@ -1,4 +1,6 @@
 use std::collections::{HashMap, HashSet};
+use std::hash::Hash;
+use clap::arg;
 
 use timely::dataflow::channels::pact::{Exchange, Pipeline};
 
@@ -117,20 +119,18 @@ impl<'a, A: Allocate> DataflowConstructor<'a, A> {
         f: &Formula,
     ) -> (Vec<String>, MonitorStream<'a, A>) {
         *visitor = visitor.clone() + 1;
-        let (f_name, (var_indices, f_vars), (val_indices, f_vals)) = split_fact(f);
+        let (f_name, args) = new_split_fact(f);
         let mut tp_to_ts: HashMap<usize, usize> = HashMap::new();
         let exchange = Exchange::new(move |event: &(usize, String)| calculate_hash(&event.1));
 
-        let dedup_length = f_vars.clone().iter().unique().collect::<Vec<_>>().len();
-        let multiple_vars = dedup_length != f_vars.len();
+        let simple_mode = is_simple_mode(args.clone());
+        let f_vars = fv(args.clone());
 
-        let mut f_vars_args: Vec<Arg> = Vec::with_capacity(f_vars.len());
-        for x in f_vars.clone() {
-            f_vars_args.push(Var(x))
-        }
+        let mut f_vars_args: Vec<Arg> = args.clone();
 
         let output =
-            if multiple_vars {
+            if !simple_mode {
+                println!("Complex");
                 self.data_stream.unary_frontier(exchange, "Base Stream", move |_cap, _info| {
                     let mut notifier = FrontierNotificator::new();
                     let mut stash: HashMap<(usize, usize), HashSet<String>> = HashMap::new();
@@ -143,38 +143,39 @@ impl<'a, A: Allocate> DataflowConstructor<'a, A> {
                             let tp = time.inner;
 
                             let name_copy = f_name.clone();
-                            let var_indices_copy = var_indices.clone();
-                            let val_indices_copy = val_indices.clone();
-                            let vals_copy = f_vals.clone();
                             let f_vars_args_copy = f_vars_args.clone();
 
                             data.iter().for_each(|(ts, d)| {
                                 let f = parse_formula(&d);
                                 tp_to_ts.entry(tp).or_insert_with(|| *ts);
                                 match f.clone() {
-                                    Fact(_, vec) => {
+                                    Fact(name, vec) => {
                                         if vec.is_empty() {
                                             output.session(&time).give((ts.clone(), MetaData(true, true)));
                                         } else {
-                                            let (name, vars, vals) = split_vars_from_vals(&f, &var_indices_copy, &val_indices_copy);
-                                            if name == name_copy && vals == vals_copy {
-                                                if let Some(0) = match_vars(f_vars_args_copy.clone(), vars.clone()) {
-                                                    let mut new_vars: Vec<Constant> = Vec::with_capacity(vars.len());
-                                                    /*for i in 0..f_vars_args_copy.len() {
-                                                        let v = f_vars_args_copy[i].clone();
-                                                        if let Some(res) = mapping.get(&v) {
-                                                            match res {
-                                                                Cst(x) => {
-                                                                    new_vars.push(x.clone())
-                                                                }
-                                                                _ => {}
+                                            //let (name, vars, vals) = split_vars_from_vals(&f, &var_indices_copy, &val_indices_copy);
+                                            if name == name_copy {
+                                                if let Some(mapping) = match_vars(f_vars_args_copy.clone(), vec.clone()) {
+                                                    let mut duplicates : HashSet<Arg> = HashSet::new();
+                                                    let mut new_vars: Vec<Constant> = Vec::with_capacity(vec.len());
+                                                    for arg in &f_vars_args_copy {
+                                                        match arg {
+                                                            Cst(_) => {
+                                                                //ignore
                                                             }
-                                                        }
-                                                    }*/
-                                                    for x in vars {
-                                                        match x {
-                                                            Cst(c) => {new_vars.push(c)}
-                                                            Var(_) => {}
+                                                            Var(v) => {
+                                                                if let Some(res) = mapping.get(arg) {
+                                                                    match res {
+                                                                        Cst(x) => {
+                                                                            if !duplicates.contains(arg) {
+                                                                                new_vars.push(x.clone());
+                                                                                duplicates.insert(arg.clone());
+                                                                            }
+                                                                        }
+                                                                        _ => {}
+                                                                    }
+                                                                }
+                                                            }
                                                         }
                                                     }
 
@@ -220,27 +221,22 @@ impl<'a, A: Allocate> DataflowConstructor<'a, A> {
                             }
 
                             let tp = time.inner;
-
                             let name_copy = f_name.clone();
-                            let var_indices_copy = var_indices.clone();
-                            let val_indices_copy = val_indices.clone();
-                            let vals_copy = f_vals.clone();
 
                             data.iter().for_each(|(ts, d)| {
                                 let f = parse_formula(&d);
                                 tp_to_ts.entry(tp).or_insert_with(|| *ts);
                                 match f.clone() {
-                                    Fact(_, vec) => {
+                                    Fact(name, vec) => {
                                         if vec.is_empty() {
                                             output.session(&time).give((ts.clone(), MetaData(true, true)));
                                         } else {
-                                            let (name, vars, vals) = split_vars_from_vals(&f, &var_indices_copy, &val_indices_copy);
-                                            if name == name_copy && vals == vals_copy {
+                                            if name == name_copy {
                                                 if stash.contains_key(&(tp, *ts)) {
                                                     if !stash.entry((tp, *ts)).or_default().contains(d) {
                                                         stash.entry((tp, *ts)).or_default().insert(d.clone());
                                                         let mut tmp = Vec::with_capacity(vec.len());
-                                                        for v in vars {
+                                                        for v in vec {
                                                             match v {
                                                                 Cst(x) => {tmp.push(x)}
                                                                 Var(_) => {}
@@ -547,6 +543,58 @@ impl<'a, A: Allocate> DataflowConstructor<'a, A> {
 //     }
 // }
 
+fn fv(args : Vec<Arg>) -> Vec<String> {
+    let mut free_vars = Vec::with_capacity(args.len());
+    for arg in args {
+        match arg {
+            Cst(_) => {}
+            Var(x) => {
+                free_vars.push(x)
+            }
+        }
+    }
+
+    return free_vars.clone()
+}
+
+
+//True for Predicate without constants and without duplicates
+fn is_simple_mode(args : Vec<Arg>) -> bool {
+    let mut duplicates = HashSet::with_capacity(args.len());
+    let mut no_duplicate = true;
+    let mut no_constant = true;
+
+    for arg in args {
+        match arg {
+            Cst(_) => {no_constant = false}
+            Var(x) => {
+                if duplicates.contains(&x) {
+                    no_duplicate = false;
+                } else {
+                    duplicates.insert(x);
+                }
+            }
+        }
+    }
+
+    return no_duplicate && no_constant
+}
+
+fn new_split_fact(f: &Formula) -> (String, Vec<Arg>) {
+    let mut name = String::new();
+    let mut args = Vec::new();
+
+    match f.clone() {
+        Fact(n, v) => {
+            name = n;
+            args = v;
+        }
+        _ => (),
+    }
+
+    (name, args)
+}
+
 fn split_fact(f: &Formula) -> (String, (Vec<usize>, Vec<String>), (Vec<usize>, Vec<Arg>)) {
     let mut name = String::new();
     let mut vars_indices = vec![];
@@ -613,12 +661,15 @@ fn split_vars_from_vals(
 //                      None => x := Some d
 //                      | Some v => if v=d then Some G else None
 
-fn match_vars(ts : Vec<Arg>, ds : Vec<Arg>) -> Option<usize> {
+fn match_vars(ts : Vec<Arg>, ds : Vec<Arg>) -> Option<HashMap<Arg, Arg>> {
     let mut tmp : HashMap<Arg, Arg> = HashMap::with_capacity(ds.len());
-    return match_vars_internal_iter(ts, ds, &mut tmp)
+    return match match_vars_internal_iter(ts, ds, &mut tmp) {
+        None => None,
+        Some(res) => Some(res.clone())
+    }
 }
 
-fn match_vars_internal_iter(ts : Vec<Arg>, ds : Vec<Arg>, mapping : &mut HashMap<Arg, Arg>) -> Option<usize>{
+fn match_vars_internal_iter(ts : Vec<Arg>, ds : Vec<Arg>, mapping : &mut HashMap<Arg, Arg>) -> Option<&mut HashMap<Arg, Arg>>{
     for i in 0..ds.len() {
         let t = ts[i].clone();
         let d = ds[i].clone();
@@ -634,11 +685,15 @@ fn match_vars_internal_iter(ts : Vec<Arg>, ds : Vec<Arg>, mapping : &mut HashMap
                     }
                 }
             }
-            _ => {return None;}
+            Cst(_) => {
+                if t.clone() != d {
+                    return None;
+                }
+            }
         }
     }
 
-    return Some(0)
+    return Some(mapping)
 }
 
 #[cfg(test)]
@@ -698,8 +753,8 @@ mod tests {
         println!("{}", parse_formula(&policy));
 
         let expected = vec![
-            (0, vec![(0, Data(true, vec![(Int(4)), (Int(4))]))]),
-            (3, vec![(3, Data(true, vec![(Int(5)), (Int(5))]))]),
+            (0, vec![(0, Data(true, vec![Int(4)]))]),
+            (3, vec![(3, Data(true, vec![Int(5)]))]),
         ];
 
         test_dataflow(policy, data.clone(), times.clone(), expected);
@@ -721,8 +776,8 @@ mod tests {
         println!("{}", parse_formula(&policy));
 
         let expected = vec![
-            (0, vec![(0, Data(true, vec![(Int(4)), (Int(4))]))]),
-            (1, vec![(1, Data(true, vec![(Int(6)), Int(6)]))]),
+            (0, vec![(0, Data(true, vec![Int(4)]))]),
+            (1, vec![(1, Data(true, vec![Int(6)]))]),
         ];
 
         test_dataflow(policy, data.clone(), times.clone(), expected);
@@ -811,7 +866,7 @@ mod tests {
         println!("{}", parse_formula(&policy));
 
         let expected = vec![
-            (1, vec![(1, Data(true, vec![(Int(3)), (Int(3))]))]),
+            (1, vec![(1, Data(true, vec![Int(3)]))]),
         ];
 
         test_dataflow(policy, data.clone(), times.clone(), expected);
@@ -821,9 +876,9 @@ mod tests {
         println!("{}", parse_formula(&policy));
 
         let expected = vec![
-            (0, vec![(0, Data(true, vec![(Int(4)), (Int(4))]))]),
-            (2, vec![(2, Data(true, vec![(Int(8)), (Int(8))]))]),
-            (3, vec![(3, Data(true, vec![(Int(6)), (Int(6))]))]),
+            (0, vec![(0, Data(true, vec![Int(4)]))]),
+            (2, vec![(2, Data(true, vec![Int(8)]))]),
+            (3, vec![(3, Data(true, vec![Int(6)]))]),
         ];
 
         test_dataflow(policy, data, times, expected);
@@ -912,10 +967,10 @@ mod tests {
         println!("{}", parse_formula(&policy));
 
         let expected = vec![
-            (0, vec![(0, Data(true, vec![Int(4), Int(4)]))]),
-            (1, vec![(1, Data(true, vec![Int(3), Int(3)]))]),
-            (2, vec![(2, Data(true, vec![Int(8), Int(8)]))]),
-            (3, vec![(3, Data(true, vec![Int(6), Int(6)]))]),
+            (0, vec![(0, Data(true, vec![Int(4)]))]),
+            (1, vec![(1, Data(true, vec![Int(3)]))]),
+            (2, vec![(2, Data(true, vec![Int(8)]))]),
+            (3, vec![(3, Data(true, vec![Int(6)]))]),
         ];
 
         test_dataflow(policy, data.clone(), times.clone(), expected);
@@ -934,12 +989,12 @@ mod tests {
         //working example with constant and variable
         let ts = vec![Var("x".to_string())];
         let tuple = vec![Cst(Int(12))];
-        assert_eq!(Some(0), match_vars(ts, tuple));
+        assert_eq!(Some(HashMap::from([(Var("x".to_string()), Cst(Int(12)))])), match_vars(ts, tuple));
 
         // two variables that match
         let ts = vec![Var("x".to_string()), Var("x".to_string())];
         let tuple = vec![Cst(Int(12)), Cst(Int(12))];
-        assert_eq!(Some(0), match_vars(ts, tuple));
+        assert_eq!(Some(HashMap::from([(Var("x".to_string()), Cst(Int(12)))])), match_vars(ts, tuple));
 
         // two unmatching variables
         let ts = vec![Var("x".to_string()), Var("x".to_string())];
@@ -949,12 +1004,12 @@ mod tests {
         // two vaiables that match
         let ts = vec![Var("x".to_string()), Var("x".to_string())];
         let tuple = vec![Cst(Str("xx".to_string())), Cst(Str("xx".to_string()))];
-        assert_eq!(Some(0), match_vars(ts, tuple));
+        assert_eq!(Some(HashMap::from([(Var("x".to_string()), Cst(Str("xx".to_string())))])), match_vars(ts, tuple));
 
 
         let ts = vec![Var("y".to_string()), Var("x".to_string()), Var("x".to_string()), Var("y".to_string())];
         let tuple = vec![Cst(Str("ypsilon".to_string())), Cst(Int(12)), Cst(Int(12)), Cst(Str("ypsilon".to_string()))];
-        assert_eq!(Some(0), match_vars(ts, tuple));
+        assert_eq!(Some(HashMap::from([(Var("y".to_string()), Cst(Str("ypsilon".to_string()))), (Var("x".to_string()), Cst(Int(12)))])), match_vars(ts, tuple));
     }
 
 

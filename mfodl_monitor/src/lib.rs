@@ -9,6 +9,7 @@ extern crate abomonation;
 extern crate abomonation_derive;
 extern crate rand;
 extern crate itertools;
+extern crate clap;
 
 #[macro_use]
 mod constants;
