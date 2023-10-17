@@ -4,7 +4,7 @@ use std::cmp::max;
 use std::collections::{BTreeSet, HashMap, HashSet, BTreeMap};
 // use std::fmt::{Formatter};
 
-use timely::dataflow::channels::pact::{Pipeline};
+use timely::dataflow::channels::pact::Pipeline;
 use std::ops::Bound::{Excluded, Included};
 use timely::dataflow::channels::pact::Exchange as EExchange;
 
@@ -12,12 +12,7 @@ use timely::dataflow::operators::{Operator, Map, Capability, FrontierNotificator
 
 use timely::dataflow::{Scope, Stream};
 
-// use timely::progress::nested::product::Product;
-// use timely::progress::timestamp::();
-
 use constants::calculate_hash;
-// use dataflow_constructor::dataflow_constructor::{Data, MetaData};
-// use dataflow_constructor::dataflow_constructor::Record;
 use dataflow_constructor::types::{FlowValues::Data as Data, FlowValues::MetaData as MetaData, Record as Record};
 
 use dataflow_constructor::satisfaction_ds::{Intervals, NaiveSatisfactionDs, SatisfactionDs};
