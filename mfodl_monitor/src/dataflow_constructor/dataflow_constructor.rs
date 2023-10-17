@@ -7,8 +7,6 @@ use timely::dataflow::operators::Delay;
 use timely::dataflow::operators::Operator;
 use timely::dataflow::operators::FrontierNotificator;
 
-use timely::dataflow::scopes::Child;
-
 use timely::dataflow::{Stream, Scope};
 
 use parse_formula;
@@ -25,26 +23,24 @@ use parser::formula_syntax_tree::Arg::*;
 use parser::formula_syntax_tree::Formula::*;
 use parser::formula_syntax_tree::*;
 
-use itertools::Itertools;
-
 use timeunits::TP::PREV;
 
 use dataflow_constructor::operators::Operators;
 
-type MonitorStream<'a> = Stream<Child<'a, (), usize>, (usize, Record)>;
-type DataStream<'a> = Stream<Child<'a, (), usize>, (usize, String)>;
+type MonitorStream<G> = Stream<G, (usize, Record)>;
+type DataStream<G> = Stream<G, (usize, String)>;
 
-struct DataflowConstructor<'a> {
-    data_stream: Stream<Child<'a, Scope, usize>, (usize, String)>,
-    stream_map: HashMap<Expr, (Vec<String>, MonitorStream<'a>)>,
+struct DataflowConstructor<G: Scope<Timestamp = usize>> {
+    data_stream: Stream<G, (usize, String)>,
+    stream_map: HashMap<Expr, (Vec<String>, MonitorStream<G>)>,
 }
 
-pub fn create_dataflow<'a>(
+pub fn create_dataflow<G: Scope<Timestamp = usize>>(
     graph: DependencyGraph,
-    data_stream: DataStream<'a>,
+    data_stream: DataStream<G>,
     out: i32,
     dedup: bool
-) -> (Vec<String>, MonitorStream<'a>) {
+) -> (Vec<String>, MonitorStream<G>) {
 
     let mut dataflow_constructor = DataflowConstructor {
         data_stream,
@@ -98,12 +94,12 @@ pub fn create_dataflow<'a>(
 }
 
 
-impl<'a> DataflowConstructor<'a> {
+impl<'a, G: Scope<Timestamp = usize>> DataflowConstructor<G> {
     fn create_base_stream(
         &mut self,
         visitor: &mut usize,
         f: &Formula,
-    ) -> (Vec<String>, MonitorStream<'a>) {
+    ) -> (Vec<String>, MonitorStream<G>) {
         *visitor = visitor.clone() + 1;
         let (f_name, args) = new_split_fact(f);
         let mut tp_to_ts: HashMap<usize, usize> = HashMap::new();
@@ -112,7 +108,7 @@ impl<'a> DataflowConstructor<'a> {
         let simple_mode = is_simple_mode(args.clone());
         let f_vars = fv(args.clone());
 
-        let mut f_vars_args: Vec<Arg> = args.clone();
+        let f_vars_args: Vec<Arg> = args.clone();
 
         let output =
             if !simple_mode {
@@ -125,7 +121,7 @@ impl<'a> DataflowConstructor<'a> {
                                 return;
                             }
 
-                            let tp = time.inner;
+                            let tp = time.time().clone();
 
                             let name_copy = f_name.clone();
                             let f_vars_args_copy = f_vars_args.clone();
@@ -148,7 +144,7 @@ impl<'a> DataflowConstructor<'a> {
                                                             Cst(_) => {
                                                                 //ignore
                                                             }
-                                                            Var(v) => {
+                                                            Var(_v) => {
                                                                 if let Some(res) = mapping.get(arg) {
                                                                     match res {
                                                                         Cst(x) => {
@@ -190,8 +186,8 @@ impl<'a> DataflowConstructor<'a> {
                         }
 
                         notifier.for_each(&[input.frontier()], |time, _inf| {
-                            let ts = tp_to_ts.entry(time.inner).or_default();
-                            stash.remove(&(time.inner, ts.clone()));
+                            let ts = tp_to_ts.entry(*time.time()).or_default();
+                            stash.remove(&(*time.time(), ts.clone()));
                         });
                     }
                 })
@@ -205,7 +201,7 @@ impl<'a> DataflowConstructor<'a> {
                                 return;
                             }
 
-                            let tp = time.inner;
+                            let tp = time.time().clone();
                             let name_copy = f_name.clone();
 
                             data.iter().for_each(|(ts, d)| {
@@ -256,8 +252,8 @@ impl<'a> DataflowConstructor<'a> {
                         }
 
                         notifier.for_each(&[input.frontier()], |time, _inf| {
-                            let ts = tp_to_ts.entry(time.inner).or_default();
-                            stash.remove(&(time.inner, ts.clone()));
+                            let ts = tp_to_ts.entry(*time.time()).or_default();
+                            stash.remove(&(*time.time(), ts.clone()));
                         });
                     }
                 })
@@ -275,7 +271,7 @@ impl<'a> DataflowConstructor<'a> {
         &mut self,
         visitor: &mut usize,
         f: &Formula,
-    ) -> (Vec<String>, MonitorStream<'a>) {
+    ) -> (Vec<String>, MonitorStream<G>) {
         *visitor = visitor.clone() + 1;
         let (_, (_, f_vars), (_, _)) = split_fact(f);
         let mut stash: HashSet<usize> = HashSet::new();
@@ -294,7 +290,7 @@ impl<'a> DataflowConstructor<'a> {
                                 .session(&time)
                                 .give((ts.clone(), MetaData(false, false))),
                             _ => {
-                                let tp = time.inner.clone();
+                                let tp = time.time().clone();
                                 if !stash.contains(&tp) {
                                     output
                                         .session(&time)
@@ -318,7 +314,7 @@ impl<'a> DataflowConstructor<'a> {
         &mut self,
         visitor: &mut usize,
         f: &Formula,
-    ) -> (Vec<String>, MonitorStream<'a>) {
+    ) -> (Vec<String>, MonitorStream<G>) {
         *visitor = visitor.clone() + 1;
         let (_, (_, f_vars), (_, _)) = split_fact(f);
         let mut stash: HashSet<usize> = HashSet::new();
@@ -337,7 +333,7 @@ impl<'a> DataflowConstructor<'a> {
                                 .session(&time)
                                 .give((ts.clone(), MetaData(false, false))),
                             _ => {
-                                let tp = time.inner.clone();
+                                let tp = time.time().clone();
                                 if !stash.contains(&tp) {
                                     output
                                         .session(&time)
@@ -384,13 +380,13 @@ impl<'a> DataflowConstructor<'a> {
         visitor: &mut usize,
         plan: Expr,
         dedup: bool,
-    ) -> (Vec<String>, MonitorStream<'a>) {
+    ) -> (Vec<String>, MonitorStream<G>) {
         if self.stream_map.contains_key(&plan) {
             return self.stream_map.get(&plan).unwrap().clone();
         }
         let out = match plan.clone() {
             EMPTY => {
-                let empty_stream = source(&self.data_stream.scope(), "Empty stream", |_| |_| {});
+                let empty_stream = source(&self.data_stream.scope(), "Empty stream", |_,_| |_| {});
                 (Vec::new(), empty_stream)
             }
             Assign(tp, f) => {
@@ -399,7 +395,7 @@ impl<'a> DataflowConstructor<'a> {
                     *visitor = visitor.clone() + 1;
                     (
                         attrs,
-                        stream.delay(|_d, tp| tp.time().clone() + 1),
+                        stream.delay(|_d, tp| tp.clone() + 1),
                     )
                 } else {
                     (attrs, stream)
@@ -499,7 +495,7 @@ impl<'a> DataflowConstructor<'a> {
         self.stream_map.contains_key(&plan)
     }
 
-    fn get_stream(&self, f: &Formula) -> (Vec<String>, MonitorStream<'a>) {
+    fn get_stream(&self, f: &Formula) -> (Vec<String>, MonitorStream<G>) {
         if !self.stream_exists(f) {
             panic!(
                 "Attempting to use an uninitialised stream for {}",
@@ -1044,7 +1040,7 @@ mod tests {
             .collect();
 
         let graph = build_dependency_graph(&parse_formula(&policy));
-        timely::execute(timely::Config::Process(NUM_WORKERS), move |worker| {
+        timely::execute(timely::Config::process(NUM_WORKERS), move |worker| {
             let send = send.lock().unwrap().clone();
 
             let (mut input, probe) = worker.dataflow::<usize, _, _>(|scope| {
@@ -1089,7 +1085,7 @@ mod tests {
             .extract()
             .iter()
             .cloned()
-            .map(|(time, tuples)| (time.inner, tuples))
+            .map(|(time, tuples)| (time, tuples))
             .collect();
 
         //sort_operator_result(&mut actual_res);
@@ -1195,7 +1191,7 @@ mod tests {
             .collect();
 
         let graph = build_dependency_graph(&parse_formula(&policy));
-        timely::execute(timely::Config::Process(NUM_WORKERS), move |worker| {
+        timely::execute(timely::Config::process(NUM_WORKERS), move |worker| {
             let send = send.lock().unwrap().clone();
 
             let (mut input, cap, _probe) = worker.dataflow::<usize, _, _>(|scope| {
@@ -1245,7 +1241,7 @@ mod tests {
             .extract()
             .iter()
             .cloned()
-            .map(|(time, tuples)| (time.inner, tuples))
+            .map(|(time, tuples)| (time, tuples))
             .collect();
 
         //sort_operator_result(&mut actual_res);
@@ -1759,7 +1755,7 @@ mod tests {
 
         let graph = build_dependency_graph(&parse_formula(&policy));
         let time_execute = Instant::now();
-        timely::execute(timely::Config::Process(4), move |worker| {
+        timely::execute(timely::Config::process(4), move |worker| {
             let send = send.lock().unwrap().clone();
             let (mut input, cap, _probe) = worker.dataflow::<usize, _, _>(|scope| {
                 let ((input, input_cap), stream) = scope.new_unordered_input::<(usize, String)>();
@@ -1809,7 +1805,7 @@ mod tests {
             .extract()
             .iter()
             .cloned()
-            .map(|(time, tuples)| (time.inner, tuples))
+            .map(|(time, tuples)| (time, tuples))
             .collect();
 
         let mut btree_res = BTreeMap::new();

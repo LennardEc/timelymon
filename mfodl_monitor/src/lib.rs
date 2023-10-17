@@ -27,4 +27,4 @@ pub use parser::formula_syntax_tree::Formula;
 pub use parser::parser::parse_formula;
 pub use timeunits::{TP, TS};
 
-// pub fn main() {}
+pub fn main() {}
