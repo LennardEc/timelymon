@@ -44,7 +44,7 @@ pub fn test_formula(input : Option<Vec<i32>>) -> Formula {
 macro_rules! key_exchange_non_temporal {
     ($indices:expr) => {{
         let is = $indices.clone();
-        EExchange::new(move |(_, event): &(usize, Record)| match event {
+        Exchange::new(move |(_, event): &(usize, Record)| match event {
             Data(_, rec) => calculate_hash(&split_keys_ref(rec, &is)),
             _ => 0,
         })
