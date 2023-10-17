@@ -3456,7 +3456,7 @@ mod test {
     ) {
         let (send, recv) = std::sync::mpsc::channel();
         let send = std::sync::Arc::new(std::sync::Mutex::new(send));
-        timely::execute(timely::Configuration::Process(NUM_WORKERS), move |worker| {
+        timely::execute(timely::Config::process(NUM_WORKERS), move |worker| {
             let send = send.lock().unwrap().clone();
 
             let ((mut lhs_input, cap_lhs), (mut rhs_input, cap_rhs), _probe) = worker
@@ -3586,7 +3586,7 @@ mod test {
     ) {
         let (send, recv) = std::sync::mpsc::channel();
         let send = std::sync::Arc::new(std::sync::Mutex::new(send));
-        timely::execute(timely::Configuration::Process(NUM_WORKERS), move |worker| {
+        timely::execute(timely::Config::process(NUM_WORKERS), move |worker| {
             let send = send.lock().unwrap().clone();
 
             let ((mut lhs_input, cap_lhs), (mut rhs_input, cap_rhs), _probe) = worker
@@ -3726,7 +3726,7 @@ mod test {
         let (send, recv) = std::sync::mpsc::channel();
         let send = std::sync::Arc::new(std::sync::Mutex::new(send));
 
-        timely::execute(timely::Configuration::Process(NUM_WORKERS), move |worker| {
+        timely::execute(timely::Config::process(NUM_WORKERS), move |worker| {
             let send = send.lock().unwrap().clone();
 
             let (mut input, probe) = worker.dataflow::<usize, _, _>(|scope| {
@@ -3808,7 +3808,7 @@ mod test {
     ) {
         let (send, recv) = std::sync::mpsc::channel();
         let send = std::sync::Arc::new(std::sync::Mutex::new(send));
-        timely::execute(timely::Configuration::Process(NUM_WORKERS), move |worker| {
+        timely::execute(timely::Config::Process(NUM_WORKERS), move |worker| {
             let send = send.lock().unwrap().clone();
 
             let ((mut lhs_input, cap_lhs), (mut rhs_input, cap_rhs), _probe) = worker
@@ -3992,7 +3992,7 @@ mod test {
     ) {
         let (send, recv) = std::sync::mpsc::channel();
         let send = std::sync::Arc::new(std::sync::Mutex::new(send));
-        timely::execute(timely::Configuration::Process(NUM_WORKERS), move |worker| {
+        timely::execute(timely::Config::Process(NUM_WORKERS), move |worker| {
             let send = send.lock().unwrap().clone();
 
             let (mut lhs_input, mut rhs_input, probe) = worker.dataflow::<usize, _, _>(|scope| {
@@ -4101,7 +4101,7 @@ mod test {
     ) {
         let (send, recv) = std::sync::mpsc::channel();
         let send = std::sync::Arc::new(std::sync::Mutex::new(send));
-        timely::execute(timely::Configuration::Process(NUM_WORKERS), move |worker| {
+        timely::execute(timely::Config::Process(NUM_WORKERS), move |worker| {
             let send = send.lock().unwrap().clone();
 
             let (mut lhs_input, mut rhs_input, probe) = worker.dataflow::<usize, _, _>(|scope| {
@@ -4209,7 +4209,7 @@ mod test {
     ) {
         let (send, recv) = std::sync::mpsc::channel();
         let send = std::sync::Arc::new(std::sync::Mutex::new(send));
-        timely::execute(timely::Configuration::Process(1), move |worker| {
+        timely::execute(timely::Config::Process(1), move |worker| {
             let send = send.lock().unwrap().clone();
 
             let (mut input, _probe) = worker.dataflow::<usize, _, _>(|scope| {
