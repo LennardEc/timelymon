@@ -1,26 +1,62 @@
-# MFODL parser
+# TimelyMon
 
-## MFODL
-
+## Background
+### Mfotl
 As introduced in the [paper](https://people.inf.ethz.ch/ioannisl/mfodl.pdf).
+### Timely Dataflow
+Add paper
+### Streaming Monitor
+Add paper 
+
 
 ## How to use
 
-The MFODL parser can be used in one of two ways:
+### Build from Git
+* Clone repository
+* Naviagte to the ```mfodl_monitor``` folder
+* Select the ```Cargo.toml``` file
+* Run ```cargo build -r```
 
-### Command line interpreter
-This is a convenient way to parse queries interactively and see the results they produce. To run it, use the following command:
+### Build from archive
+* Unzip the archive
+* Naviagte to the ```mfodl_monitor``` folder
+* Select the ```Cargo.toml``` file
+* Run ```cargo build -r```
 
+### Run the monitor
+The monitor can be accessed in different ways including:
 ```bash
-just cli
+./release/target/timelymon
 ```
-
-Or if you don't use just, then use:
-
+Or:
 ```
-cargo run --bin cli
+cargo run --bin timelymon
 ```
+### Options and Flags
+* Policy to enforce  
+```"(Once[0,10]A(a,b) && B(b,c) && Eventually[0,10]C(c,d))"```
+* Path to data set  
+```data/Linear/50K50TS.csv```
+* (optional) Number of Worker [default 1]  
+```-w 6```
+* (optional) Output mode [default 0]  
+```-m 1```
+  * 0: write to file (result will be sorted)
+  * 1: print to stdout (potentially out-of-order)
+  * 2: result is discarded
+* (optional) Provided Output file  
+```-o linear_out.txt```
+* (optional) Number of tuples to ingest before doing a work Step [default 1000]  
+```-s 10000```
+* (optional) Deduplication for specified operators [default false]  
+```-d```
 
+### Offline and Online Monitoring
+The monitor can be used for offline monitoring (working on already complete data sets) and online
+monitoring (data is continuously streamed). For offline monitoring the data set is provided as a flag to the monitor,
+and for online monitoring the data source is piped into the monitor. 
+
+## Formula
 Type in the query you want to parse. This will produce one of two results:
  * The formula syntax tree, if the query was well-formed,
  * FormulaError, if not.
@@ -291,13 +327,6 @@ Temporal(Multi(Concat(Eval(Fact("p", ["4"])), Stub)), 0, 1)
 Temporal(Concat(Concat(Eval(Fact("p", ["4"])), Stub), Stub), 0, 1)
 ```
 
-#### shortcut
-
-```bash
-> <(regex)p(4)|[0, 1]
-Temporal(Concat(Eval(Fact("p", ["4"])), Stub), 0, 1)
-```
-
 ### Operator precedence
 From higher to lower precedence, the operators go like this:
 
@@ -305,18 +334,10 @@ From higher to lower precedence, the operators go like this:
 
 and > not = exists > temporal = fact
 
-* Regexes  
-
-union > concat > multi > eval > stub 
-
 By default, binary operators like ```&&```, ```+``` and ```.``` are right-associative, which means that ```p(4)&&p(4)&&p(4)``` will be parsed as ```p(4)&&(p(4)&&p(4))```.
-
-
-
 Parentheses take precedence over all other rules.
 
 ### Formal grammar
-
 The grammar that the parser uses is as follows:
 
 formula     := iff  
@@ -324,39 +345,17 @@ iff         := implication '<->' implication
 implication := conj {'->' conj}  
 conj        := disj {'&&' conj}  
 disj        := possibly {'||' disj}  
-possibly    := necessarily {<?> regex}  
-necessarily := since {<?> regex}  
-since       := trigger {'\<S>' trigger}  
-trigger     := formula_l1 {'\<T>' formula_l1}  
-formula_l1  := '~' formula_l1 | 'E' var '.' formula_l1 | 'A' var '.' formula_l1 | formula_l2  
-formula_l2  := temporal | p(arg+) | '(' formula ')' | prev | once | always  
-prev        := '<prev> formula_l2'  
-once        := '<1> formula_l2'  
-always      := '<8> formula_l2'  
-temporal    := '<' regex '|[' start_time ',' end_time ']'  
-   
-regex    := regex_l1 {'+' regex}  
-regex_l1 := regex_l2 {'.' regex_l1}  
-regex_l2 := regex_l3 '*' | regex_l3  
-regex_l3 := eval | '(' regex ')' | '@' | formula  
-eval     := formula '?'  
+since       := until {'<S.>' until}  
+until       := formula_l1 {'<U.>' formula_l1}  
+formula_l1  := '~' formula_l1 | formula_l2  
+formula_l2  := once | always | historically |  
+eventually | p(arg+) | '(' formula ')' |   
+'E' var '.' formula_l1 | 'A' var '.' formula_l1
 
 ## Testing
-
 ### Static test cases
-
-There are 80 test cases that cover a big portion of the functionality of the parser. However, they are static and might not be exhaustive. This is why I created the fuzzer.
-
-### Fuzzer
-
-The fuzzer generates random test cases and checks the correctness of the parser. It can be configured in several parameters:
- * Number of tests generated
- * Depth of the syntax tree that is generated
- * Maximum of the random numbers that are generated 
-
-These parameters can be configured inside the source file - ```./src/bin/fuzzer.rs```.
-You can see what it does by running:
-
-```
-just fuzz
-```
+The project contains around 150 unit test that can be run with ``` cargo test -r ```. 
+### End-to-End
+The project is shipped with a rudimentary end-to-end testing suit,
+that executes 4 different formulas each on 3 data set sizes with 10 different settings. The expected result for comparison are produced by VeriMon.
+Run with ```./release/target/verify``` or ```cargo run --bin verify```
