@@ -7,15 +7,14 @@ mod test {
     use std::vec;
     use {std, TS};
 
-    use dataflow_constructor::operators::{restore_original_order, find_common_bound_variables, get_common_variables, split_keys, split_keys_values, mem_since, mem_until, get_wanted_indices};
+    use dataflow_constructor::operators::*;
+
     use dataflow_constructor::satisfaction_ds::Intervals;
     use dataflow_constructor::satisfaction_ds::Intervals::{Interval, Literal};
     use parser::formula_syntax_tree::{Arg, Constant};
     use timely;
     use timely::dataflow::operators::capture::extract::Extract;
-    use timely::dataflow::operators::Capture;
-    use timely::dataflow::operators::Input;
-    use timely::dataflow::operators::{Probe, UnorderedInput};
+    use timely::dataflow::operators::UnorderedInput;
     use parser::formula_syntax_tree::Constant::{Int, Str};
     use timeunits::TimeInterval;
     use dataflow_constructor::types::{FlowValues::Data as Data, FlowValues::MetaData as MetaData, Record as Record};

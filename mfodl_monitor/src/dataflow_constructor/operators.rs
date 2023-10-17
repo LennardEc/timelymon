@@ -20,11 +20,10 @@ use parser::formula_syntax_tree::{Arg, Constant};
 use ::timely::order::Product;
 use timeunits::TimeInterval;
 
-
 // We need to use Record instead of D, because we need to be able to access the
 // individual data elements and perform .get operations on the vector. I need
 // to know that it is a vector in order to use its functions.
-pub trait Operators<G: Scope<Timestamp = Product<(), usize>>> {
+pub trait Operators<G> where G: Scope<Timestamp = Product<(), usize>> {
     fn join(
         &self,
         visitor: &mut usize,
