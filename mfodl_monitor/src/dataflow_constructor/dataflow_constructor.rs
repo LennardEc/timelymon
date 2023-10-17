@@ -10,16 +10,14 @@ use timely::dataflow::operators::Operator;
 use timely::dataflow::operators::FrontierNotificator;
 
 use timely::dataflow::scopes::Child;
-use timely::dataflow::scopes::Root;
 
 use timely::dataflow::Stream;
-use timely::progress::timestamp::RootTimestamp;
-use timely::Allocate;
+use timely_communication::Allocate;
 
 use parse_formula;
 
 use constants::calculate_hash;
-use dataflow_constructor::dataflow_constructor::FlowValues::{Data, MetaData};
+use dataflow_constructor::types::{FlowValues::Data as Data, FlowValues::MetaData as MetaData, Record as Record};
 
 use dependency_graph_generator::dependency_graph::DependencyGraph;
 
@@ -404,7 +402,7 @@ impl<'a, A: Allocate> DataflowConstructor<'a, A> {
                     *visitor = visitor.clone() + 1;
                     (
                         attrs,
-                        stream.delay(|_d, tp| RootTimestamp::new(tp.inner.clone() + 1)),
+                        stream.delay(|_d, tp| tp.time().clone() + 1),
                     )
                 } else {
                     (attrs, stream)
@@ -698,7 +696,6 @@ mod tests {
     use timely::dataflow::operators::Input;
     use timely::dataflow::operators::{Probe, UnorderedInput};
 
-    use timely::progress::nested::product::Product;
     use ::{build_dependency_graph, TS};
     use parser::csv_parser::{parse_csv_file_to_vec, parse_verimon_results};
 
@@ -1050,7 +1047,7 @@ mod tests {
             .collect();
 
         let graph = build_dependency_graph(&parse_formula(&policy));
-        timely::execute(timely::Configuration::Process(NUM_WORKERS), move |worker| {
+        timely::execute(timely::Config::Process(NUM_WORKERS), move |worker| {
             let send = send.lock().unwrap().clone();
 
             let (mut input, probe) = worker.dataflow::<usize, _, _>(|scope| {
@@ -1201,7 +1198,7 @@ mod tests {
             .collect();
 
         let graph = build_dependency_graph(&parse_formula(&policy));
-        timely::execute(timely::Configuration::Process(NUM_WORKERS), move |worker| {
+        timely::execute(timely::Config::Process(NUM_WORKERS), move |worker| {
             let send = send.lock().unwrap().clone();
 
             let (mut input, cap, _probe) = worker.dataflow::<usize, _, _>(|scope| {
@@ -1765,7 +1762,7 @@ mod tests {
 
         let graph = build_dependency_graph(&parse_formula(&policy));
         let time_execute = Instant::now();
-        timely::execute(timely::Configuration::Process(4), move |worker| {
+        timely::execute(timely::Config::Process(4), move |worker| {
             let send = send.lock().unwrap().clone();
             let (mut input, cap, _probe) = worker.dataflow::<usize, _, _>(|scope| {
                 let ((input, input_cap), stream) = scope.new_unordered_input::<(usize, String)>();
