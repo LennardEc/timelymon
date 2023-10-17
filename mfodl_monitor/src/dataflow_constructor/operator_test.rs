@@ -7,7 +7,7 @@ mod test {
     use std::vec;
     use {std, TS};
 
-    use dataflow_constructor::dataflow_constructor::Record;
+    use dataflow_constructor::types;
     use dataflow_constructor::operators::{restore_original_order, find_common_bound_variables, get_common_variables, Operators, split_keys, split_keys_values, mem_since, mem_until, get_wanted_indices};
     use dataflow_constructor::satisfaction_ds::{Intervals};
     use dataflow_constructor::satisfaction_ds::Intervals::{Interval, Literal};
@@ -17,7 +17,6 @@ mod test {
     use timely::dataflow::operators::Capture;
     use timely::dataflow::operators::Input;
     use timely::dataflow::operators::{Probe, UnorderedInput};
-    use timely::progress::nested::product::Product;
     use parser::formula_syntax_tree::Constant::{Int, Str};
     use timeunits::TimeInterval;
 
@@ -1729,7 +1728,7 @@ mod test {
 
         @5
         Q(1,10)
-        }
+    }
 
         alpha: P(x:int)
         beta:  Q(x:int, y:int)
@@ -1823,7 +1822,7 @@ mod test {
 
         @5
         Q(1,10)
-        }
+    }
 
         alpha: P(x:int)
         beta:  Q(x:int, y:int)
@@ -1917,7 +1916,7 @@ mod test {
 
         @5
         Q(1,10)
-        }
+    }
 
         alpha: P(x:int)
         beta:  Q(x:int, y:int)
@@ -3542,7 +3541,7 @@ mod test {
                 worker.step();
             }
         })
-        .unwrap();
+            .unwrap();
 
         let mut actual_res: Vec<_> = recv
             .extract()
@@ -3685,7 +3684,7 @@ mod test {
                 .give((max_length, Record::MetaData(false, false)));
             worker.step();
         })
-        .unwrap();
+            .unwrap();
 
         let mut actual_res: Vec<_> = recv
             .extract()
@@ -3759,7 +3758,7 @@ mod test {
                 worker.step_while(|| probe.less_than(input.time()));
             }
         })
-        .unwrap();
+            .unwrap();
 
         let mut actual_res: Vec<_> = recv
             .extract()
@@ -3943,7 +3942,7 @@ mod test {
                     .give((max_length, Record::MetaData(false, false)));
             }
         })
-        .unwrap();
+            .unwrap();
 
         let mut actual_res: Vec<_> = recv
             .extract()
@@ -4052,7 +4051,7 @@ mod test {
                 }
             }
         })
-        .unwrap();
+            .unwrap();
 
         let mut actual_res: Vec<_> = recv
             .extract()
@@ -4233,8 +4232,8 @@ mod test {
                 if worker.index() == 0 {
                     data.get(round).unwrap().iter().for_each(|(t, data)| {
                         let event = Record::Data(
-                                true,
-                                data.iter().cloned().map(|arg| (Int(arg))).collect(),
+                            true,
+                            data.iter().cloned().map(|arg| (Int(arg))).collect(),
                         );
                         input.send((t.clone(), event));
                     });

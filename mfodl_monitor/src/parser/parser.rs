@@ -429,7 +429,7 @@ mod tests {
     use constants::{default_start_time, TEST_FACT, test_formula};
     use parse_formula;
     use parser::formula_syntax_tree::Arg::{Cst, Var};
-    use parser::formula_syntax_tree::Formula::*;
+    
     use parser::formula_syntax_tree::*;
     use parser::formula_syntax_tree::Constant::{Int, Str};
     use parser::parser::{fin_interval, inf_interval, interval};

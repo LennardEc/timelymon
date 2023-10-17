@@ -5,13 +5,17 @@ use std::collections::hash_map::DefaultHasher;
 use std::collections::HashSet;
 use std::hash::{Hash, Hasher};
 use std::iter::FromIterator;
-use timely::dataflow::channels::pact::Exchange;
+// use timely::dataflow::channels::pact::Exchange;
 use Formula::Fact;
 use ::{Formula, TS};
-use dataflow_constructor::dataflow_constructor::Record;
+// use dataflow_constructor::types::Record as Record;
+// use dataflow_constructor::types::FlowValues as klowValues;
 use parser::formula_syntax_tree::Arg::Cst;
-use parser::formula_syntax_tree::{build_fact_int, Constant};
+use parser::formula_syntax_tree::build_fact_int;
 use parser::formula_syntax_tree::Constant::Str;
+/*
+use dataflow_constructor::types::{FlowValues::Data as Data, FlowValues::MetaData as MetaData};
+*/
 
 pub fn default_start_time() -> TS {
     TS::new(0)
@@ -40,7 +44,7 @@ macro_rules! key_exchange_non_temporal {
     ($indices:expr) => {{
         let is = $indices.clone();
         Exchange::new(move |(_, event): &(usize, Record)| match event {
-            Record::Data(_, rec) => calculate_hash(&split_keys_ref(rec, &is)),
+            Data(_, rec) => calculate_hash(&split_keys_ref(rec, &is)),
             _ => 0,
         })
     }};

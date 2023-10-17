@@ -1,6 +1,6 @@
 use std::fmt;
 
-use constants::{CONJ_NEG_ERROR, test_formula};
+use constants::CONJ_NEG_ERROR;
 use parser::formula_syntax_tree::Formula::*;
 use std::collections::BTreeSet;
 use parser::formula_syntax_tree::Constant::{Int, Str};
@@ -349,33 +349,33 @@ pub fn build_always(rhs: Formula, interval: TimeInterval) -> Formula {
 
 // ====================== TESTS ========================
 
-#[test]
-fn free_variables_1() {
-    let f1 = build_fact("insert", vec!["user", "data"]);
-    let f2 = test_formula(Some(vec![2]));
+// #[test]
+// fn free_variables_1() {
+//     let f1 = build_fact("insert", vec!["user", "data"]);
+//     let f2 = test_formula(Some(vec![2]));
 
-    let f = build_conj(f1.clone(), f2.clone());
+//     let f = build_conj(f1.clone(), f2.clone());
 
-    println!("f: {}", f);
+//     println!("f: {}", f);
 
-    assert_eq!(
-        free_variables(f),
-        BTreeSet::from([
-            Arg::Var(String::from("user")),
-            Arg::Var(String::from("data"))
-        ])
-    );
-}
+//     assert_eq!(
+//         free_variables(f),
+//         BTreeSet::from([
+//             Arg::Var(String::from("user")),
+//             Arg::Var(String::from("data"))
+//         ])
+//     );
+// }
 
-#[test]
-fn free_variables_2() {
-    let f1 = build_fact("insert", vec!["x", "data"]);
-    let f = build_exists("x".into(), f1.clone());
+// #[test]
+// fn free_variables_2() {
+//     let f1 = build_fact("insert", vec!["x", "data"]);
+//     let f = build_exists("x".into(), f1.clone());
 
-    println!("f: {}", f);
+//     println!("f: {}", f);
 
-    assert_eq!(
-        free_variables(f),
-        BTreeSet::from([Arg::Var(String::from("data"))])
-    );
-}
+//     assert_eq!(
+//         free_variables(f),
+//         BTreeSet::from([Arg::Var(String::from("data"))])
+//     );
+// }

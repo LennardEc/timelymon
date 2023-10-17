@@ -36,15 +36,6 @@ use timeunits::TP::PREV;
 
 use dataflow_constructor::operators::Operators;
 
-#[derive(Abomonation, Clone, Debug, PartialEq, Eq, PartialOrd, Ord)]
-pub enum FlowValues {
-    Data(bool, Vec<Constant>),
-    // meta data is bool, bool; first indicates if it is a timestamp (true) or end of stream (false),
-    // second bool is either true for True stream or false for False false stream
-    MetaData(bool, bool),
-}
-
-pub type Record = FlowValues;
 type MonitorStream<'a, A> = Stream<Child<'a, Root<A>, usize>, (usize, Record)>;
 type DataStream<'a, A> = Stream<Child<'a, Root<A>, usize>, (usize, String)>;
 
