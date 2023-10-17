@@ -14,11 +14,11 @@ mod test {
     use parser::formula_syntax_tree::{Arg, Constant};
     use timely;
     use timely::dataflow::operators::capture::extract::Extract;
-    use timely::dataflow::operators::UnorderedInput;
+    use timely::dataflow::operators::{UnorderedInput, Probe, Capture, Input};
     use parser::formula_syntax_tree::Constant::{Int, Str};
     use timeunits::TimeInterval;
-    use dataflow_constructor::types::{FlowValues::Data as Data, FlowValues::MetaData as MetaData, Record as Record};
-    use ::timely::order::Product;
+    use dataflow_constructor::types::{Record as Record};
+    
 
     #[derive(Abomonation, Clone, Debug, PartialEq, Eq, PartialOrd, Ord)]
     pub enum StreamData {
@@ -3494,7 +3494,7 @@ mod test {
                         let new_index = new_order_lhs[round];
                         let org_tp = times[new_index];
 
-                        let prod = Product::new(cap_lhs.outer.clone(), org_tp);
+                        let prod = org_tp.clone();
                         let tmp_cap = cap_lhs.delayed(&prod);
 
                         data_lhs.get(new_index).unwrap().iter().for_each(|data| {
@@ -3518,7 +3518,7 @@ mod test {
                         let new_index = new_order_rhs[round];
                         let org_tp = times[new_index];
 
-                        let prod = Product::new(cap_rhs.outer.clone(), org_tp);
+                        let prod = org_tp.clone();
                         let tmp_cap = cap_rhs.delayed(&prod);
 
                         data_rhs.get(new_index).unwrap().iter().for_each(|data| {
@@ -3547,7 +3547,7 @@ mod test {
             .extract()
             .iter()
             .cloned()
-            .map(|(time, tuples)| (time.inner, tuples))
+            .map(|(time, tuples)| (time, tuples))
             .collect();
 
         //Vector of (timepoint, Vector of (timestamp, data))
@@ -3624,7 +3624,7 @@ mod test {
                         let new_index = new_order_lhs[round];
                         let org_tp = times[new_index];
 
-                        let prod = Product::new(cap_lhs.outer.clone(), org_tp);
+                        let prod = org_tp.clone();
                         let tmp_cap = cap_lhs.delayed(&prod);
 
                         data_lhs.get(new_index).unwrap().iter().for_each(|data| {
@@ -3648,7 +3648,7 @@ mod test {
                         let new_index = new_order_rhs[round];
                         let org_tp = times[new_index];
 
-                        let prod = Product::new(cap_rhs.outer.clone(), org_tp);
+                        let prod = org_tp.clone();
                         let tmp_cap = cap_rhs.delayed(&prod);
 
                         data_rhs.get(new_index).unwrap().iter().for_each(|data| {
@@ -3671,13 +3671,13 @@ mod test {
                 worker.step();
             }
 
-            let prod = Product::new(cap_lhs.outer.clone(), max_length);
+            let prod = max_length.clone();
             let tmp_cap = cap_lhs.delayed(&prod);
             lhs_input
                 .session(tmp_cap)
                 .give((max_length, Record::MetaData(false, false)));
 
-            let prod = Product::new(cap_rhs.outer.clone(), max_length);
+            let prod = max_length.clone();
             let tmp_cap1 = cap_rhs.delayed(&prod);
             rhs_input
                 .session(tmp_cap1)
@@ -3690,7 +3690,7 @@ mod test {
             .extract()
             .iter()
             .cloned()
-            .map(|(time, tuples)| (time.inner, tuples))
+            .map(|(time, tuples)| (time, tuples))
             .collect();
 
         //Vector of (timepoint, Vector of (timestamp, data))
@@ -3764,7 +3764,7 @@ mod test {
             .extract()
             .iter()
             .cloned()
-            .map(|(time, tuples)| (time.inner, tuples))
+            .map(|(time, tuples)| (time, tuples))
             .collect();
 
         let mut expected_res = expected
@@ -3808,7 +3808,7 @@ mod test {
     ) {
         let (send, recv) = std::sync::mpsc::channel();
         let send = std::sync::Arc::new(std::sync::Mutex::new(send));
-        timely::execute(timely::Config::Process(NUM_WORKERS), move |worker| {
+        timely::execute(timely::Config::process(NUM_WORKERS), move |worker| {
             let send = send.lock().unwrap().clone();
 
             let ((mut lhs_input, cap_lhs), (mut rhs_input, cap_rhs), _probe) = worker
@@ -3880,7 +3880,7 @@ mod test {
                         let new_index = new_order_lhs[round];
                         let org_tp = times[new_index];
 
-                        let prod = Product::new(cap_lhs.outer.clone(), org_tp);
+                        let prod = org_tp.clone();
                         let tmp_cap = cap_lhs.delayed(&prod);
 
                         data_lhs.get(new_index).unwrap().iter().for_each(|data| {
@@ -3904,7 +3904,7 @@ mod test {
                         let new_index = new_order_rhs[round];
                         let org_tp = times[new_index];
 
-                        let prod = Product::new(cap_rhs.outer.clone(), org_tp);
+                        let prod = org_tp.clone();
                         let tmp_cap = cap_rhs.delayed(&prod);
 
                         data_rhs.get(new_index).unwrap().iter().for_each(|data| {
@@ -3929,13 +3929,13 @@ mod test {
 
             // if until send end-of-stream
             if join_var == 1 {
-                let prod = Product::new(cap_lhs.outer.clone(), max_length);
+                let prod = max_length.clone();
                 let tmp_cap = cap_lhs.delayed(&prod);
                 lhs_input
                     .session(tmp_cap)
                     .give((max_length, Record::MetaData(false, false)));
 
-                let prod = Product::new(cap_rhs.outer.clone(), max_length);
+                let prod = max_length.clone();
                 let tmp_cap1 = cap_rhs.delayed(&prod);
                 rhs_input
                     .session(tmp_cap1)
@@ -3948,7 +3948,7 @@ mod test {
             .extract()
             .iter()
             .cloned()
-            .map(|(time, tuples)| (time.inner, tuples))
+            .map(|(time, tuples)| (time, tuples))
             .collect();
 
         //Vector of (timepoint, Vector of (timestamp, data))
@@ -3992,7 +3992,7 @@ mod test {
     ) {
         let (send, recv) = std::sync::mpsc::channel();
         let send = std::sync::Arc::new(std::sync::Mutex::new(send));
-        timely::execute(timely::Config::Process(NUM_WORKERS), move |worker| {
+        timely::execute(timely::Config::process(NUM_WORKERS), move |worker| {
             let send = send.lock().unwrap().clone();
 
             let (mut lhs_input, mut rhs_input, probe) = worker.dataflow::<usize, _, _>(|scope| {
@@ -4057,7 +4057,7 @@ mod test {
             .extract()
             .iter()
             .cloned()
-            .map(|(time, tuples)| (time.inner, tuples))
+            .map(|(time, tuples)| (time, tuples))
             .collect();
 
         //Vector of (timepoint, Vector of (timestamp, data))
@@ -4101,7 +4101,7 @@ mod test {
     ) {
         let (send, recv) = std::sync::mpsc::channel();
         let send = std::sync::Arc::new(std::sync::Mutex::new(send));
-        timely::execute(timely::Config::Process(NUM_WORKERS), move |worker| {
+        timely::execute(timely::Config::process(NUM_WORKERS), move |worker| {
             let send = send.lock().unwrap().clone();
 
             let (mut lhs_input, mut rhs_input, probe) = worker.dataflow::<usize, _, _>(|scope| {
@@ -4166,7 +4166,7 @@ mod test {
             .extract()
             .iter()
             .cloned()
-            .map(|(time, tuples)| (time.inner, tuples))
+            .map(|(time, tuples)| (time, tuples))
             .collect();
 
         //Vector of (timepoint, Vector of (timestamp, data))
@@ -4209,7 +4209,7 @@ mod test {
     ) {
         let (send, recv) = std::sync::mpsc::channel();
         let send = std::sync::Arc::new(std::sync::Mutex::new(send));
-        timely::execute(timely::Config::Process(1), move |worker| {
+        timely::execute(timely::Config::process(1), move |worker| {
             let send = send.lock().unwrap().clone();
 
             let (mut input, _probe) = worker.dataflow::<usize, _, _>(|scope| {
@@ -4249,7 +4249,7 @@ mod test {
             .extract()
             .iter()
             .cloned()
-            .map(|(time, tuples)| (time.inner, tuples))
+            .map(|(time, tuples)| (time, tuples))
             .collect();
 
         //Vector of (timepoint, Vector of (timestamp, data))

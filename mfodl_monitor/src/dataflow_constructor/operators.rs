@@ -23,7 +23,7 @@ use timeunits::TimeInterval;
 // We need to use Record instead of D, because we need to be able to access the
 // individual data elements and perform .get operations on the vector. I need
 // to know that it is a vector in order to use its functions.
-pub trait Operators<G> where G: Scope {
+pub trait Operators<G: Scope<Timestamp = usize>> {
     fn join(
         &self,
         visitor: &mut usize,
@@ -110,7 +110,7 @@ pub trait Operators<G> where G: Scope {
     ) -> (Vec<String>, Stream<G, (usize, Record)>);
 }
 
-impl<G: Scope> Operators<G>
+impl<G: Scope<Timestamp = usize>> Operators<G>
     for Stream<G, (usize, Record)>
 {
     fn join(&self, visitor: &mut usize, rhs_stream: &Stream<G, (usize, Record)>, lhs_attrs: &Vec<String>, rhs_attrs: &Vec<String>, ) -> (Vec<String>, Stream<G, (usize, Record)>) {
@@ -142,7 +142,7 @@ impl<G: Scope> Operators<G>
                                 //println!("------------LHS Input {}  @{} ({})", ind.clone(), time.inner.clone(), tuple[0].clone());
                                 let (key, non_key) = split_keys(tuple, &lhs_key_indices);
 
-                                save_keyed_tuple(&key, &non_key, time, &mut lhs_stash);
+                                save_keyed_tuple(&key, &non_key, *time, &mut lhs_stash);
                                 tp_to_ts.entry(time_point).or_insert_with(|| ts);
                                 join_with_other(key, non_key, *time, &rhs_stash, true).into_iter().for_each(|t| {
                                     output.session(&time).give((ts, Data(true, t)))
@@ -178,7 +178,7 @@ impl<G: Scope> Operators<G>
                 });
 
                 while let Some(cap) = notificator.next() {
-                    let timepoint = tp(*cap.0);
+                    let timepoint = *cap.0;
                     lhs_stash.remove(&timepoint).unwrap_or_default();
                     rhs_stash.remove(&timepoint).unwrap_or_default();
                     tp_to_ts.remove(&timepoint).unwrap_or_default();
@@ -208,7 +208,7 @@ impl<G: Scope> Operators<G>
                         match rec {
                             Data(_, tuple) => {
                                 let ordered_tuple = reorder_attributes(tuple, &lhs_key_indices);
-                                let entry = acc_data.entry(time.inner).or_insert_with(||HashSet::with_capacity(8));
+                                let entry = acc_data.entry(time.time().clone()).or_insert_with(||HashSet::with_capacity(8));
                                 // Output data only if it is new.
                                 if !entry.contains(&ordered_tuple) {
                                     output.session(&time).give((ts, Data(true, ordered_tuple.clone())));
@@ -227,7 +227,7 @@ impl<G: Scope> Operators<G>
                         match rec {
                             Data(_, tuple) => {
                                 let ordered_tuple = reorder_attributes(tuple, &rhs_key_indices);
-                                let entry = acc_data.entry(time.inner).or_insert_with(||HashSet::with_capacity(8));
+                                let entry = acc_data.entry(time.time().clone()).or_insert_with(||HashSet::with_capacity(8));
                                 // Output data only if it is new.
                                 if !entry.contains(&ordered_tuple) {
                                     output.session(&time).give((ts, Data(true, ordered_tuple.clone())));
@@ -242,7 +242,7 @@ impl<G: Scope> Operators<G>
                 });
 
                 while let Some(cap) = notificator.next() {
-                    let timepoint = tp(*cap.0);
+                    let timepoint = *cap.0;
                     acc_data.remove(&timepoint).unwrap_or_default();
                 }
             },
@@ -275,7 +275,7 @@ impl<G: Scope> Operators<G>
             None,
             move |lhs_input, rhs_input, output, notificator| {
                 lhs_input.for_each(|time, data| {
-                    let time_point = time.inner.clone();
+                    let time_point = time.time().clone();
                     data.swap(&mut vector1);
                     for (ts, rec) in vector1.drain(..) {
                         match rec {
@@ -291,7 +291,7 @@ impl<G: Scope> Operators<G>
                 });
 
                 rhs_input.for_each(|time, data| {
-                    let time_point = time.inner.clone();
+                    let time_point = time.time().clone();
                     data.swap(&mut vector2);
                     for (ts, rec) in vector2.drain(..) {
                         match rec {
@@ -306,12 +306,12 @@ impl<G: Scope> Operators<G>
                 });
 
                 while let Some(cap) = notificator.next() {
-                    let timepoint = tp(*cap.0);
+                    let timepoint = cap.0.clone();
 
                     let lhs = lhs_stash.remove(&timepoint).unwrap_or_default();
                     let rhs = rhs_stash.remove(&timepoint).unwrap_or_default();
 
-                    let ts = tp_to_ts.entry(timepoint).or_default();
+                    let ts = tp_to_ts.entry(*timepoint.time()).or_default();
 
                     if !lhs.is_empty() && !rhs.is_empty(){
                         for x in anti_join_difference(lhs, rhs, lhs_key_indices.clone(), rhs_key_indices.clone()) {
@@ -359,7 +359,7 @@ impl<G: Scope> Operators<G>
         // tp -> ts mapping
         let mut time_table: HashMap<usize, usize> = HashMap::with_capacity(8);
         // saving all capabilities and the time point
-        let mut capas: HashMap<usize, Capability<Product<(), usize>>> = HashMap::with_capacity(8);
+        let mut capas: HashMap<usize, Capability<usize>> = HashMap::with_capacity(8);
         // Result: save time together with data, in each iteration iterate of each non empty entrance and send data
         let mut results: HashMap<usize, Vec<(usize, Record)>> = HashMap::with_capacity(8);
 
@@ -380,15 +380,14 @@ impl<G: Scope> Operators<G>
 
                     move |lhs_input, rhs_input, output| {
                         lhs_input.for_each(|time, data| {
-                            let tp = time.inner;
-                            let tp_prod = &Product::new(time.outer, tp);
-                            notificator.notify_at(time.delayed(tp_prod));
+                            let tp = time.time();
+                            notificator.notify_at(time.delayed(tp));
 
                             data.swap(&mut vector1);
                             for (ts, rec) in vector1.drain(..) {
                                 match rec {
                                     Data(_, tuple) => {
-                                        process_alpha(tp, ts, &mut time_table,  tuple, &mut alphas, interval, true).iter().for_each( |(tp_tmp, ts_tmp, sat)| {
+                                        process_alpha(*tp, ts, &mut time_table,  tuple, &mut alphas, interval, true).iter().for_each( |(tp_tmp, ts_tmp, sat)| {
                                             let has_tp = unique_res.contains_key(&tp_tmp);
                                             let is_in_set = if has_tp {unique_res.entry(*tp_tmp).or_default().contains(sat)} else {false};
                                             if !is_in_set {
@@ -402,12 +401,12 @@ impl<G: Scope> Operators<G>
                                     // empty ts
                                     MetaData(flag, is_true) => {
                                         if flag {
-                                            time_table.entry(tp).or_insert_with(|| ts);
+                                            time_table.entry(*tp).or_insert_with(|| ts);
                                         }
 
                                         if is_true {
                                             //println!("Lhs at {}", tp);
-                                            process_alpha(tp, ts, &mut time_table, vec![], &mut alphas, interval, true).iter().for_each( |(tp_tmp, ts_tmp, sat)| {
+                                            process_alpha(*tp, ts, &mut time_table, vec![], &mut alphas, interval, true).iter().for_each( |(tp_tmp, ts_tmp, sat)| {
                                                 let has_tp = unique_res.contains_key(&tp_tmp);
                                                 let is_in_set = if has_tp {unique_res.entry(*tp_tmp).or_default().contains(sat)} else {false};
                                                 if !is_in_set {
@@ -425,20 +424,19 @@ impl<G: Scope> Operators<G>
                                     }
                                 }
                             };
-                            capas.entry(tp).or_insert_with(|| time.retain());
+                            capas.entry(*tp).or_insert_with(|| time.retain());
                         });
 
                         rhs_input.for_each(|time, data| {
-                            let tp = time.inner;
-                            let tp_prod = &Product::new(time.outer, tp);
-                            notificator.notify_at(time.delayed(tp_prod));
+                            let tp = time.time();
+                            notificator.notify_at(time.delayed(tp));
 
                             data.swap(&mut vector2);
                             for (ts, rec) in vector2.drain(..) {
                                 match rec {
                                     Data(_, tuple) => {
                                         //println!("rhs at {}: {:?}", tp, tuple.clone());
-                                        process_beta(tp, ts, &mut time_table,  tuple, rhs_index_location.clone(), &mut alphas, interval, true, &mut unique_beta).iter().for_each(|(tp_tmp, ts_tmp, sat)| {
+                                        process_beta(*tp, ts, &mut time_table,  tuple, rhs_index_location.clone(), &mut alphas, interval, true, &mut unique_beta).iter().for_each(|(tp_tmp, ts_tmp, sat)| {
                                             let has_tp = unique_res.contains_key(&tp_tmp);
                                             let is_in_set = if has_tp {unique_res.entry(*tp_tmp).or_default().contains(sat)} else {false};
                                             if !is_in_set {
@@ -451,7 +449,7 @@ impl<G: Scope> Operators<G>
                                     }
                                     MetaData(flag, is) => {
                                         if flag { // empty ts
-                                            time_table.entry(tp).or_insert_with(|| ts);
+                                            time_table.entry(*tp).or_insert_with(|| ts);
                                         }
                                         if worker_index == 0 {
                                             output.session(&time).give((ts, MetaData(flag, is)))
@@ -459,7 +457,7 @@ impl<G: Scope> Operators<G>
                                     }
                                 }
                             };
-                            capas.entry(tp).or_insert_with(|| time.retain());
+                            capas.entry(*tp).or_insert_with(|| time.retain());
                         });
 
                         // send result at respective time point
@@ -470,7 +468,7 @@ impl<G: Scope> Operators<G>
                         });
 
                         notificator.for_each(&[lhs_input.frontier(), rhs_input.frontier()], |time, _| {
-                            let tp = time.inner;
+                            let tp = time.time();
                             //println!("State @{} length alphas {}", tp, alphas.len());
                             alphas.iter_mut().for_each(|(_, ds)| {
                                 /*println!("Sats {:?}", ds.satisfactions.clone());
@@ -479,7 +477,7 @@ impl<G: Scope> Operators<G>
                                 });
                                 println!();*/
 
-                                ds.safe_remove_subscriber(&mut time_table, interval, tp);
+                                ds.safe_remove_subscriber(&mut time_table, interval, *tp);
                             });
                             //println!("TP {}", tp);
                             capas.remove(&tp);
@@ -506,15 +504,14 @@ impl<G: Scope> Operators<G>
 
                     move |lhs_input, rhs_input, output| {
                         lhs_input.for_each(|time, data| {
-                            let tp = time.inner;
-                            let tp_prod = &Product::new(time.outer, tp);
-                            notificator.notify_at(time.delayed(tp_prod));
+                            let tp = time.time();
+                            notificator.notify_at(time.delayed(tp));
 
                             data.swap(&mut vector1);
                             for (ts, rec) in vector1.drain(..) {
                                 match rec {
                                     Data(_, tuple) => {
-                                        process_alpha(tp, ts, &mut time_table,  tuple, &mut alphas, interval, true).iter().for_each( |(tp_tmp, ts_tmp, sat)| {
+                                        process_alpha(*tp, ts, &mut time_table,  tuple, &mut alphas, interval, true).iter().for_each( |(tp_tmp, ts_tmp, sat)| {
                                             results.entry(*tp_tmp)
                                                 .or_insert(Vec::new())
                                                 .push((*ts_tmp, Data(true, sat.clone())));
@@ -523,12 +520,12 @@ impl<G: Scope> Operators<G>
                                     // empty ts
                                     MetaData(flag, is_true) => {
                                         if flag {
-                                            time_table.entry(tp).or_insert_with(|| ts);
+                                            time_table.entry(*tp).or_insert_with(|| ts);
                                         }
 
                                         if is_true {
                                             //println!("TRUE @ {}", time.inner);
-                                            process_alpha(tp, ts, &mut time_table, vec![], &mut alphas, interval, true).iter().for_each( |(tp_tmp, ts_tmp, sat)| {
+                                            process_alpha(*tp, ts, &mut time_table, vec![], &mut alphas, interval, true).iter().for_each( |(tp_tmp, ts_tmp, sat)| {
                                                 results.entry(*tp_tmp)
                                                     .or_insert(Vec::new())
                                                     .push((*ts_tmp, Data(true, sat.clone())));
@@ -541,19 +538,18 @@ impl<G: Scope> Operators<G>
                                     }
                                 }
                             };
-                            capas.entry(tp).or_insert_with(|| time.retain());
+                            capas.entry(*tp).or_insert_with(|| time.retain());
                         });
 
                         rhs_input.for_each(|time, data| {
-                            let tp = time.inner;
-                            let tp_prod = &Product::new(time.outer, tp);
-                            notificator.notify_at(time.delayed(tp_prod));
+                            let tp = time.time();
+                            notificator.notify_at(time.delayed(tp));
 
                             data.swap(&mut vector2);
                             for (ts, rec) in vector2.drain(..) {
                                 match rec {
                                     Data(_, tuple) => {
-                                        process_beta(tp, ts, &mut time_table,  tuple, rhs_index_location.clone(), &mut alphas, interval, true, &mut unique_beta).iter().for_each(|(tp_tmp, ts_tmp, sat)| {
+                                        process_beta(*tp, ts, &mut time_table,  tuple, rhs_index_location.clone(), &mut alphas, interval, true, &mut unique_beta).iter().for_each(|(tp_tmp, ts_tmp, sat)| {
                                             results.entry(*tp_tmp)
                                                 .or_insert(Vec::new())
                                                 .push((*ts_tmp, Data(true, sat.clone())));
@@ -561,7 +557,7 @@ impl<G: Scope> Operators<G>
                                     }
                                     MetaData(flag, is) => {
                                         if flag { // empty ts
-                                            time_table.entry(tp).or_insert_with(|| ts);
+                                            time_table.entry(*tp).or_insert_with(|| ts);
                                         }
                                         if worker_index == 0 {
                                             output.session(&time).give((ts, MetaData(flag, is)))
@@ -569,7 +565,7 @@ impl<G: Scope> Operators<G>
                                     }
                                 }
                             };
-                            capas.entry(tp).or_insert_with(|| time.retain());
+                            capas.entry(*tp).or_insert_with(|| time.retain());
                         });
 
                         // send result at respective time point
@@ -582,8 +578,8 @@ impl<G: Scope> Operators<G>
                         });
 
                         notificator.for_each(&[lhs_input.frontier(), rhs_input.frontier()], |time, _| {
-                            let tp = time.inner;
-                            alphas.iter_mut().for_each(|(_, ds)| { ds.safe_remove_subscriber(&mut time_table, interval, tp); });
+                            let tp = time.time();
+                            alphas.iter_mut().for_each(|(_, ds)| { ds.safe_remove_subscriber(&mut time_table, interval, *tp); });
 
                             //println!("SINCE     Worker {}   TP {} out {}   sum_out {}", worker_index, tp, curr, out);
                             curr = 0;
@@ -613,7 +609,7 @@ impl<G: Scope> Operators<G>
         // saving all capabilities keys for faster access
         let mut sorted_capas: BTreeMap<usize, usize> = BTreeMap::new();
         // saving all capabilities and the time point
-        let mut capas: HashMap<usize, Capability<Product<(), usize>>> = HashMap::with_capacity(8);
+        let mut capas: HashMap<usize, Capability<usize>> = HashMap::with_capacity(8);
         // Result: safe time together with data, in each iteration iterate of each non empty entrance and send data
         let mut results: HashMap<usize, Vec<(usize, Record)>> = HashMap::with_capacity(8);
 
@@ -638,9 +634,8 @@ impl<G: Scope> Operators<G>
 
                     move |lhs_input, rhs_input, output| {
                         lhs_input.for_each(|time, data| {
-                            let tp = time.inner;
-                            let tp_prod = &Product::new(time.outer, tp);
-                            notificator.notify_at(time.delayed(tp_prod));
+                            let tp = time.time().clone();
+                            notificator.notify_at(time.delayed(&tp));
 
                             data.swap(&mut vector1);
                             for (ts, rec) in vector1.drain(..) {
@@ -692,9 +687,8 @@ impl<G: Scope> Operators<G>
                         });
 
                         rhs_input.for_each(|time, data| {
-                            let tp = time.inner;
-                            let tp_prod = &Product::new(time.outer, tp);
-                            notificator.notify_at(time.delayed(tp_prod));
+                            let tp = time.time().clone();
+                            notificator.notify_at(time.delayed(&tp));
 
                             data.swap(&mut vector2);
                             for (ts, rec) in vector2.drain(..) {
@@ -741,7 +735,7 @@ impl<G: Scope> Operators<G>
                             &[lhs_input.frontier(), rhs_input.frontier()],
                             |time, _| {
 
-                                let current_tp = time.inner;
+                                let current_tp = time.time();
 
                                 //println!("State @{} length alphas {}", current_tp, alphas.len());
                                 alphas.iter_mut().for_each(|(_, ds)| {
@@ -751,12 +745,12 @@ impl<G: Scope> Operators<G>
                                     });
                                     println!();*/
 
-                                    ds.safe_remove_subscriber(&mut time_table, interval, current_tp);
+                                    ds.safe_remove_subscriber(&mut time_table, interval, *current_tp);
                                 });
 
                                 //alphas.iter_mut().for_each(|(_, ds)| { ds.safe_remove_subscriber(&mut time_table, interval, current_tp); });
 
-                                let current_ts = *time_table.entry(current_tp).or_default();
+                                let current_ts = *time_table.entry(*current_tp).or_default();
                                 let b = match interval.get_end() {
                                     None => 0,
                                     Some(b) => b,
@@ -782,8 +776,8 @@ impl<G: Scope> Operators<G>
 
                                 if end_of_stream_lhs
                                     && end_of_stream_rhs
-                                    && current_tp == end_of_stream_tp_lhs
-                                    && current_tp == end_of_stream_tp_rhs
+                                    && *current_tp == end_of_stream_tp_lhs
+                                    && *current_tp == end_of_stream_tp_rhs
                                 {
                                     capas.clear();
                                 }
@@ -807,9 +801,8 @@ impl<G: Scope> Operators<G>
 
                     move |lhs_input, rhs_input, output| {
                         lhs_input.for_each(|time, data| {
-                            let tp = time.inner;
-                            let tp_prod = &Product::new(time.outer, tp);
-                            notificator.notify_at(time.delayed(tp_prod));
+                            let tp = time.time().clone();
+                            notificator.notify_at(time.delayed(&tp));
 
                             data.swap(&mut vector1);
                             for (ts, rec) in vector1.drain(..) {
@@ -851,9 +844,8 @@ impl<G: Scope> Operators<G>
                         });
 
                         rhs_input.for_each(|time, data| {
-                            let tp = time.inner;
-                            let tp_prod = &Product::new(time.outer, tp);
-                            notificator.notify_at(time.delayed(tp_prod));
+                            let tp = time.time().clone();
+                            notificator.notify_at(time.delayed(&tp));
 
                             data.swap(&mut vector2);
                             for (ts, rec) in vector2.drain(..) {
@@ -897,11 +889,11 @@ impl<G: Scope> Operators<G>
                             &[lhs_input.frontier(), rhs_input.frontier()],
                             |time, _| {
 
-                                let current_tp = time.inner;
-                                alphas.iter_mut().for_each(|(_, ds)| { ds.safe_remove_subscriber(&mut time_table, interval, current_tp); });
+                                let current_tp = time.time();
+                                alphas.iter_mut().for_each(|(_, ds)| { ds.safe_remove_subscriber(&mut time_table, interval, *current_tp); });
                                 //println!("UNTIL    Worker {}   TP {} out {}    sum_out {}", worker_index, current_tp, curr, out);
                                 curr = 0;
-                                let current_ts = *time_table.entry(current_tp).or_default();
+                                let current_ts = *time_table.entry(*current_tp).or_default();
                                 let b = match interval.get_end() {
                                     None => 0,
                                     Some(b) => b,
@@ -926,8 +918,8 @@ impl<G: Scope> Operators<G>
 
                                 if end_of_stream_lhs
                                     && end_of_stream_rhs
-                                    && current_tp == end_of_stream_tp_lhs
-                                    && current_tp == end_of_stream_tp_rhs
+                                    && *current_tp == end_of_stream_tp_lhs
+                                    && *current_tp == end_of_stream_tp_rhs
                                 {
                                     capas.clear();
                                 }
@@ -1069,7 +1061,7 @@ impl<G: Scope> Operators<G>
                         for (ts, rec) in vector1.drain(..) {
                             match rec {
                                 Data(true, arg) => {
-                                    println!("@{} (time-point {}): {}", ts, time.inner, format_record(arg))
+                                    println!("@{} (time-point {}): {}", ts, time.time(), format_record(arg))
                                 }
                                 _ => {}
                             }
@@ -1605,11 +1597,11 @@ pub fn split_keys_ref<T: Clone>(vec: &Vec<T>, key_indices: &Vec<usize>) -> Vec<T
 pub(crate) fn save_keyed_tuple(
     key: &Vec<Constant>,
     non_key: &Vec<Constant>,
-    time: Product<(), usize>,
+    time: usize,
     stash: &mut HashMap<usize, HashMap<Vec<Constant>, Vec<Vec<Constant>>>>,
 ) {
     stash
-        .entry(tp(time))
+        .entry(time)
         .or_insert_with(|| HashMap::with_capacity(16))
         .entry(key.clone())
         .or_insert_with(|| Vec::with_capacity(8))
@@ -1618,11 +1610,11 @@ pub(crate) fn save_keyed_tuple(
 
 pub(crate) fn save_tuple(
     tuple: Vec<Constant>,
-    time: Product<(), usize>,
+    time: usize,
     stash: &mut HashMap<usize, HashSet<Vec<Constant>>>,
 ) {
     stash
-        .entry(tp(time))
+        .entry(time)
         .or_insert_with(||HashSet::with_capacity(8))
         .insert(tuple);
 }
@@ -1630,12 +1622,12 @@ pub(crate) fn save_tuple(
 fn join_with_other(
     key: Vec<Constant>,
     non_key: Vec<Constant>,
-    time: Product<(), usize>,
+    time: usize,
     stash: &HashMap<usize, HashMap<Vec<Constant>, Vec<Vec<Constant>>>>,
     is_lhs: bool,
 ) -> Vec<Vec<Constant>> {
     let mut joined_tuples = Vec::new();
-    if let Some(ohs_timed_data) = stash.get(&tp(time)) {
+    if let Some(ohs_timed_data) = stash.get(&time) {
         if let Some(ohs_non_keys) = ohs_timed_data.get(&key) {
 
             ohs_non_keys.into_iter().for_each(|ohs_non_key| {
