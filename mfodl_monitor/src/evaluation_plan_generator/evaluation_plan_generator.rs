@@ -251,7 +251,7 @@ mod tests {
     use parser::formula_syntax_tree;
     use timeunits::TS;
     use parser::formula_syntax_tree::Arg::Cst;
-    use parser::formula_syntax_tree::Constant::{Int, Str};
+    use parser::formula_syntax_tree::Constant::{Int};
 
     fn test_bool_formula(f: Formula, expected: Expr) {
         let actual = generate_evaluation_plan(&f);

@@ -5,7 +5,6 @@ use std::hash::Hash;
 
 use parser::formula_syntax_tree::Formula::*;
 use parser::formula_syntax_tree::*;
-use parser::formula_syntax_tree::Arg::Cst;
 
 use dependency_graph_generator::dependency_graph::DependencyGraph;
 
@@ -76,7 +75,6 @@ mod tests {
     use std::string::ToString;
     use timeunits::TimeInterval;
     use TS;
-    use parser::formula_syntax_tree::Constant::Str;
 
     fn print_test_results<F: ToString>(f: &F, expected: &Vec<F>, actual: &Vec<F>) {
         println!("Testing formula: {}\n", f.to_string());

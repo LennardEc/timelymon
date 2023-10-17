@@ -1,6 +1,4 @@
 use std::collections::{HashMap, HashSet};
-use std::hash::Hash;
-use clap::arg;
 
 use timely::dataflow::channels::pact::{Exchange, Pipeline};
 
@@ -11,8 +9,7 @@ use timely::dataflow::operators::FrontierNotificator;
 
 use timely::dataflow::scopes::Child;
 
-use timely::dataflow::Stream;
-use timely_communication::Allocate;
+use timely::dataflow::{Stream, Scope};
 
 use parse_formula;
 
@@ -34,20 +31,20 @@ use timeunits::TP::PREV;
 
 use dataflow_constructor::operators::Operators;
 
-type MonitorStream<'a, A> = Stream<Child<'a, Root<A>, usize>, (usize, Record)>;
-type DataStream<'a, A> = Stream<Child<'a, Root<A>, usize>, (usize, String)>;
+type MonitorStream<'a> = Stream<Child<'a, (), usize>, (usize, Record)>;
+type DataStream<'a> = Stream<Child<'a, (), usize>, (usize, String)>;
 
-struct DataflowConstructor<'a, A: Allocate> {
-    data_stream: Stream<Child<'a, Root<A>, usize>, (usize, String)>,
-    stream_map: HashMap<Expr, (Vec<String>, MonitorStream<'a, A>)>,
+struct DataflowConstructor<'a> {
+    data_stream: Stream<Child<'a, Scope, usize>, (usize, String)>,
+    stream_map: HashMap<Expr, (Vec<String>, MonitorStream<'a>)>,
 }
 
-pub fn create_dataflow<'a, A: Allocate>(
+pub fn create_dataflow<'a>(
     graph: DependencyGraph,
-    data_stream: DataStream<'a, A>,
+    data_stream: DataStream<'a>,
     out: i32,
     dedup: bool
-) -> (Vec<String>, MonitorStream<'a, A>) {
+) -> (Vec<String>, MonitorStream<'a>) {
 
     let mut dataflow_constructor = DataflowConstructor {
         data_stream,
@@ -101,12 +98,12 @@ pub fn create_dataflow<'a, A: Allocate>(
 }
 
 
-impl<'a, A: Allocate> DataflowConstructor<'a, A> {
+impl<'a> DataflowConstructor<'a> {
     fn create_base_stream(
         &mut self,
         visitor: &mut usize,
         f: &Formula,
-    ) -> (Vec<String>, MonitorStream<'a, A>) {
+    ) -> (Vec<String>, MonitorStream<'a>) {
         *visitor = visitor.clone() + 1;
         let (f_name, args) = new_split_fact(f);
         let mut tp_to_ts: HashMap<usize, usize> = HashMap::new();
@@ -278,7 +275,7 @@ impl<'a, A: Allocate> DataflowConstructor<'a, A> {
         &mut self,
         visitor: &mut usize,
         f: &Formula,
-    ) -> (Vec<String>, MonitorStream<'a, A>) {
+    ) -> (Vec<String>, MonitorStream<'a>) {
         *visitor = visitor.clone() + 1;
         let (_, (_, f_vars), (_, _)) = split_fact(f);
         let mut stash: HashSet<usize> = HashSet::new();
@@ -321,7 +318,7 @@ impl<'a, A: Allocate> DataflowConstructor<'a, A> {
         &mut self,
         visitor: &mut usize,
         f: &Formula,
-    ) -> (Vec<String>, MonitorStream<'a, A>) {
+    ) -> (Vec<String>, MonitorStream<'a>) {
         *visitor = visitor.clone() + 1;
         let (_, (_, f_vars), (_, _)) = split_fact(f);
         let mut stash: HashSet<usize> = HashSet::new();
@@ -387,7 +384,7 @@ impl<'a, A: Allocate> DataflowConstructor<'a, A> {
         visitor: &mut usize,
         plan: Expr,
         dedup: bool,
-    ) -> (Vec<String>, MonitorStream<'a, A>) {
+    ) -> (Vec<String>, MonitorStream<'a>) {
         if self.stream_map.contains_key(&plan) {
             return self.stream_map.get(&plan).unwrap().clone();
         }
@@ -502,7 +499,7 @@ impl<'a, A: Allocate> DataflowConstructor<'a, A> {
         self.stream_map.contains_key(&plan)
     }
 
-    fn get_stream(&self, f: &Formula) -> (Vec<String>, MonitorStream<'a, A>) {
+    fn get_stream(&self, f: &Formula) -> (Vec<String>, MonitorStream<'a>) {
         if !self.stream_exists(f) {
             panic!(
                 "Attempting to use an uninitialised stream for {}",
@@ -1219,7 +1216,7 @@ mod tests {
             // Send data and step the workers
             for round in 0usize..times.len() {
                 let next_epoch = times[round].0;
-                let new_prod = Product::new(cap.outer.clone(), next_epoch);
+                let new_prod = next_epoch.clone();
 
                 if worker.index() == 0 {
                     let data = input_data.get(round).unwrap_or(&Vec::new()).clone();
@@ -1236,7 +1233,7 @@ mod tests {
                 //worker.step_while(|| probe.less_than(input.time()));
                 worker.step();
             }
-            let new_prod = Product::new(cap.outer.clone(), times.len());
+            let new_prod = times.len();
             input
                 .session(cap.delayed(&new_prod))
                 .give((1000, "<eos>".parse().unwrap()));
@@ -1781,7 +1778,7 @@ mod tests {
             if worker.index() == 0 {
                 for round in 0usize..times.len() {
                     let next_epoch = times[round].0;
-                    let new_prod = Product::new(cap.outer.clone(), next_epoch);
+                    let new_prod = next_epoch;
 
                     let data = input_data.get(round).unwrap_or(&Vec::new()).clone();
                     for d in data {
@@ -1792,7 +1789,7 @@ mod tests {
 
                     worker.step();
                 }
-                let new_prod = Product::new(cap.outer.clone(), times.len());
+                let new_prod = times.len();
                 input
                     .session(cap.delayed(&new_prod))
                     .give((10000, "<eos>".parse().unwrap()));
