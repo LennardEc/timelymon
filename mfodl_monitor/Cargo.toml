@@ -21,29 +21,29 @@ structopt = "0.3.5"
 name = "mfodl_monitor"
 path = "src/lib.rs"
 
-# [[bin]]
-# name = "test2"
-# path = "src/bin/test2.rs"
+[[bin]]
+name = "test2"
+path = "src/bin/test2.rs"
 
-# [[bin]]
-# name = "experiments"
-# path = "src/bin/experiments.rs"
+[[bin]]
+name = "experiments"
+path = "src/bin/experiments.rs"
 
-# [[bin]]
-# name = "timelymon"
-# path = "src/bin/main.rs"
+[[bin]]
+name = "timelymon"
+path = "src/bin/main.rs"
 
-# [[bin]]
-# name = "cli"
-# path = "src/bin/cli.rs"
+[[bin]]
+name = "cli"
+path = "src/bin/cli.rs"
 
-# [[bin]]
-# name = "fuzzer"
-# path = "src/bin/fuzzer.rs"
+[[bin]]
+name = "fuzzer"
+path = "src/bin/fuzzer.rs"
 
-# [[bin]]
-# name = "verify"
-# path = "src/bin/verify.rs"
+[[bin]]
+name = "verify"
+path = "src/bin/verify.rs"
 
 [features]
 simplify_formulas = []
