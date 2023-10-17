@@ -13,6 +13,7 @@ use ::{Formula, TS};
 use parser::formula_syntax_tree::Arg::Cst;
 use parser::formula_syntax_tree::build_fact_int;
 use parser::formula_syntax_tree::Constant::Str;
+
 /*
 use dataflow_constructor::types::{FlowValues::Data as Data, FlowValues::MetaData as MetaData};
 */
@@ -43,7 +44,7 @@ pub fn test_formula(input : Option<Vec<i32>>) -> Formula {
 macro_rules! key_exchange_non_temporal {
     ($indices:expr) => {{
         let is = $indices.clone();
-        Exchange::new(move |(_, event): &(usize, Record)| match event {
+        EExchange::new(move |(_, event): &(usize, Record)| match event {
             Data(_, rec) => calculate_hash(&split_keys_ref(rec, &is)),
             _ => 0,
         })
