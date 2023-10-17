@@ -23,7 +23,7 @@ use timeunits::TimeInterval;
 // We need to use Record instead of D, because we need to be able to access the
 // individual data elements and perform .get operations on the vector. I need
 // to know that it is a vector in order to use its functions.
-pub trait Operators<G> where G: Scope<Timestamp = Product<(), usize>> {
+pub trait Operators<G> where G: Scope {
     fn join(
         &self,
         visitor: &mut usize,
@@ -110,7 +110,7 @@ pub trait Operators<G> where G: Scope<Timestamp = Product<(), usize>> {
     ) -> (Vec<String>, Stream<G, (usize, Record)>);
 }
 
-impl<G: Scope<Timestamp = Product<(), usize>>> Operators<G>
+impl<G: Scope> Operators<G>
     for Stream<G, (usize, Record)>
 {
     fn join(&self, visitor: &mut usize, rhs_stream: &Stream<G, (usize, Record)>, lhs_attrs: &Vec<String>, rhs_attrs: &Vec<String>, ) -> (Vec<String>, Stream<G, (usize, Record)>) {
@@ -133,7 +133,7 @@ impl<G: Scope<Timestamp = Product<(), usize>>> Operators<G>
         let output_stream = self.binary_notify(&rhs_stream, lhs_pact, rhs_pact, "Join", None,
             move |lhs_input, rhs_input, output, notificator| {
                 lhs_input.for_each(|time, data| {
-                    let time_point = time.inner.clone();
+                    let time_point = time.time().clone();
 
                     data.swap(&mut vector1);
                     for (ts, rec) in vector1.drain(..) {
@@ -142,7 +142,7 @@ impl<G: Scope<Timestamp = Product<(), usize>>> Operators<G>
                                 //println!("------------LHS Input {}  @{} ({})", ind.clone(), time.inner.clone(), tuple[0].clone());
                                 let (key, non_key) = split_keys(tuple, &lhs_key_indices);
 
-                                save_keyed_tuple(&key, &non_key, *time, &mut lhs_stash);
+                                save_keyed_tuple(&key, &non_key, time, &mut lhs_stash);
                                 tp_to_ts.entry(time_point).or_insert_with(|| ts);
                                 join_with_other(key, non_key, *time, &rhs_stash, true).into_iter().for_each(|t| {
                                     output.session(&time).give((ts, Data(true, t)))
@@ -155,7 +155,7 @@ impl<G: Scope<Timestamp = Product<(), usize>>> Operators<G>
                 });
 
                 rhs_input.for_each(|time, data| {
-                    let time_point = time.inner.clone();
+                    let time_point = time.time().clone();
 
                     data.swap(&mut vector2);
                     for (ts, rec) in vector2.drain(..) {
