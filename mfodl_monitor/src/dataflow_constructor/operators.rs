@@ -6,14 +6,14 @@ use std::collections::{BTreeSet, HashMap, HashSet, BTreeMap};
 
 use timely::dataflow::channels::pact::Pipeline;
 use std::ops::Bound::{Excluded, Included};
-use timely::dataflow::channels::pact::Exchange as EExchange;
+use timely::dataflow::channels::pact::Exchange as PactExchange;
 
 use timely::dataflow::operators::{Operator, Map, Capability, FrontierNotificator, Filter, Exchange};
 
 use timely::dataflow::{Scope, Stream};
 
 use constants::calculate_hash;
-use dataflow_constructor::types::{FlowValues::Data as Data, FlowValues::MetaData as MetaData, Record as Record};
+use dataflow_constructor::types::{FlowValues, FlowValues::Data as Data, FlowValues::MetaData as MetaData, Record as Record};
 
 use dataflow_constructor::satisfaction_ds::{Intervals, NaiveSatisfactionDs, SatisfactionDs};
 use parser::formula_syntax_tree::{Arg, Constant};
@@ -107,6 +107,20 @@ pub trait Operators<G: Scope<Timestamp = usize>> {
         attrs: &Vec<String>,
         target: &String,
         new_attr: &String,
+    ) -> (Vec<String>, Stream<G, (usize, Record)>);
+
+    fn next(
+        &self,
+        visitor: &mut usize,
+        attrs: &Vec<String>,
+        interval : TimeInterval
+    ) -> (Vec<String>, Stream<G, (usize, Record)>);
+
+    fn prev(
+        &self,
+        visitor: &mut usize,
+        attrs: &Vec<String>,
+        interval : TimeInterval
     ) -> (Vec<String>, Stream<G, (usize, Record)>);
 }
 
@@ -469,21 +483,12 @@ impl<G: Scope<Timestamp = usize>> Operators<G>
 
                         notificator.for_each(&[lhs_input.frontier(), rhs_input.frontier()], |time, _| {
                             let tp = time.time();
-                            //println!("State @{} length alphas {}", tp, alphas.len());
                             alphas.iter_mut().for_each(|(_, ds)| {
-                                /*println!("Sats {:?}", ds.satisfactions.clone());
-                                ds.subscriber.iter().for_each(|(k,v)| {
-                                    print!("key {:?}: {:?}\n", k, v);
-                                });
-                                println!();*/
-
                                 ds.safe_remove_subscriber(&mut time_table, interval, *tp);
                             });
-                            //println!("TP {}", tp);
                             capas.remove(&tp);
                             unique_res.remove(&tp).unwrap_or_default();
                             unique_beta.remove(&tp).unwrap_or_default();
-                            //time_table.remove(&tp).unwrap_or_default();
                         });
                     }
                 },
@@ -580,13 +585,8 @@ impl<G: Scope<Timestamp = usize>> Operators<G>
                         notificator.for_each(&[lhs_input.frontier(), rhs_input.frontier()], |time, _| {
                             let tp = time.time();
                             alphas.iter_mut().for_each(|(_, ds)| { ds.safe_remove_subscriber(&mut time_table, interval, *tp); });
-
-                            //println!("SINCE     Worker {}   TP {} out {}   sum_out {}", worker_index, tp, curr, out);
-                            curr = 0;
                             capas.remove(&tp);
                             unique_beta.remove(&tp).unwrap_or_default();
-
-                            //time_table.remove(&tp).unwrap_or_default();
                         });
                     }
                 },
@@ -739,12 +739,6 @@ impl<G: Scope<Timestamp = usize>> Operators<G>
 
                                 //println!("State @{} length alphas {}", current_tp, alphas.len());
                                 alphas.iter_mut().for_each(|(_, ds)| {
-                                    /*println!("Sats {:?}", ds.satisfactions.clone());
-                                    ds.subscriber.iter().for_each(|(k,v)| {
-                                        print!("key {:?}: {:?}\n", k, v);
-                                    });
-                                    println!();*/
-
                                     ds.safe_remove_subscriber(&mut time_table, interval, *current_tp);
                                 });
 
@@ -794,8 +788,6 @@ impl<G: Scope<Timestamp = usize>> Operators<G>
                 "Until",
                 |_capability, _info| {
                     let mut notificator = FrontierNotificator::new();
-                    let mut out = 0;
-                    let mut curr = 0;
                     let mut vector1 = Vec::new();
                     let mut vector2 = Vec::new();
 
@@ -878,8 +870,6 @@ impl<G: Scope<Timestamp = usize>> Operators<G>
 
                         results.iter_mut().for_each( |(tp_tmp, data)| {
                             if let Some(time) = capas.get(&tp_tmp) {
-                                out = out + data.len();
-                                curr += data.len();
                                 output.session(time).give_iterator(data.drain(..));
                             }
                         });
@@ -892,7 +882,6 @@ impl<G: Scope<Timestamp = usize>> Operators<G>
                                 let current_tp = time.time();
                                 alphas.iter_mut().for_each(|(_, ds)| { ds.safe_remove_subscriber(&mut time_table, interval, *current_tp); });
                                 //println!("UNTIL    Worker {}   TP {} out {}    sum_out {}", worker_index, current_tp, curr, out);
-                                curr = 0;
                                 let current_ts = *time_table.entry(*current_tp).or_default();
                                 let b = match interval.get_end() {
                                     None => 0,
@@ -958,24 +947,6 @@ impl<G: Scope<Timestamp = usize>> Operators<G>
 
     fn neg_filter(&self, visitor: &mut usize, attrs: Vec<String>, var: String, val: Arg, ) -> (Vec<String>, Stream<G, (usize, Record)>) {
         *visitor = visitor.clone() + 1;
-
-        /*let indices = match val.clone() {
-            Arg::Var(var2) => {
-                let mut indices1 = get_var_indices(&attrs, var);
-                let mut indices2 = get_var_indices(&attrs, var2);
-                indices1.append(&mut indices2);
-                indices1
-            }
-            _ => get_var_indices(&attrs, var),
-        };
-
-        let output = timely::filter(self, move |(_ts, rec)| match rec {
-            Data(_, tuple) => match val.clone() {
-                Arg::Var(_) => !var_equals_var(tuple, &indices),
-                _ => !var_equals_val(tuple, &val, &indices),
-            },
-            _ => true,
-        });*/
 
         let lhs_indices = get_var_indices(&attrs, var);
         let output = match val {
@@ -1112,6 +1083,227 @@ impl<G: Scope<Timestamp = usize>> Operators<G>
 
         (new_attrs, stream)
     }
+
+    fn next(&self, visitor: &mut usize, attrs: &Vec<String>, interval : TimeInterval) -> (Vec<String>, Stream<G, (usize, Record)>) {
+        *visitor = visitor.clone() + 1;
+
+        let mut tp_to_ts : HashMap<usize, usize> = HashMap::new();
+        let mut sorted_capas : BTreeMap<usize, usize> = BTreeMap::new();
+        let mut capas : HashMap<usize, Capability<usize>> = HashMap::with_capacity(8);
+        let mut stash : HashMap<usize, Vec<Vec<Constant>>> = HashMap::new();
+
+        let mut end_of_stream = false;
+        let mut end_of_stream_tp = 0;
+        let worker_index = self.scope().index().clone();
+
+        // for [ts',P(x,y)] send P(x,y) at previous ts'' if in interval
+        let output = self.unary_frontier(Pipeline, "next", |_,_| {
+            let mut notificator = FrontierNotificator::new();
+            let mut vector1 = Vec::new();
+            move |input, output| {
+                input.for_each(|time, data| {
+                    let tp = time.time().clone();
+                    notificator.notify_at(time.delayed(&tp));
+
+                    data.swap(&mut vector1);
+                    for (ts, rec) in vector1.drain(..) {
+                        match rec {
+                            Data(_, tuple) => {
+                                // if tp exists do nothing
+                                // for novel tp add to mapping and query stash for next tp
+                                for res in next_predecessor(tp, ts, &mut stash, &mut tp_to_ts, interval) {
+                                    output.session(&time).give(res);
+                                }
+                                // if tp-1 exists
+                                //      get ts check if in interval if in interval send at tp-1 else do nothing
+                                // else
+                                //      stash input until tp-1 is received or frontier advances
+                                for res in next_successor(tuple, tp, ts, &mut stash, &mut tp_to_ts, interval) {
+                                    if let Some(time1) = capas.get(&(tp-1)) {
+                                        output.session(time1).give(res);
+                                    }
+                                }
+                            }
+                            MetaData(flag, is) => {
+                                if flag {
+                                    for res in next_predecessor(tp, ts, &mut stash, &mut tp_to_ts, interval) {
+                                        output.session(&time).give(res);
+                                    }
+                                } else {
+                                    end_of_stream = true;
+                                    end_of_stream_tp = tp;
+                                }
+
+                                if worker_index == 0 {
+                                    output.session(&time).give((ts, MetaData(flag, is)))
+                                }
+                            }
+                        }
+                    };
+                    capas.entry(tp).or_insert_with(|| time.retain());
+                    sorted_capas.insert(*tp_to_ts.entry(tp).or_default(), tp);
+                });
+
+                notificator.for_each(&[input.frontier()], |time, _| {
+                    let current_tp = time.time();
+                    let current_ts = *tp_to_ts.entry(*current_tp).or_default();
+                    let b = match interval.get_end() {
+                        None => 0,
+                        Some(b) => b,
+                    };
+
+                    if !(b > current_ts) {
+                        let cut_off = current_ts - b;
+                        let mut to_remove = Vec::new();
+                        for (_, key_tp) in sorted_capas.range((Included(0usize), Excluded(cut_off))) {
+                            if let Some(_) = capas.get(&key_tp) {
+                                to_remove.push(*key_tp);
+                            }
+                        }
+
+                        for t in to_remove {
+                            capas.remove(&t);
+                            sorted_capas.remove(&t).unwrap_or_default();
+                            stash.remove(&t).unwrap_or_default();
+                        }
+                    }
+
+                    if end_of_stream && *current_tp == end_of_stream_tp {
+                        capas.clear();
+                    }
+                });
+            }
+        });
+
+        (attrs.clone(), output)
+    }
+
+    fn prev(&self, visitor: &mut usize, attrs: &Vec<String>, interval : TimeInterval) -> (Vec<String>, Stream<G, (usize, Record)>) {
+        *visitor = visitor.clone() + 1;
+
+        let mut tp_to_ts : HashMap<usize, usize> = HashMap::new();
+        let mut capas : HashMap<usize, Capability<usize>> = HashMap::with_capacity(8);
+        let mut stash : HashMap<usize, Vec<Vec<Constant>>> = HashMap::new();
+        let worker_index = self.scope().index().clone();
+
+        // for [ts',P(x,y)] send P(x,y) at previous ts'' if in interval
+        let output = self.unary_frontier(Pipeline, "next", |_,_| {
+            let mut notificator = FrontierNotificator::new();
+            let mut vector1 = Vec::new();
+            move |input, output| {
+                input.for_each(|time, data| {
+                    let tp = time.time().clone();
+                    notificator.notify_at(time.delayed(&tp));
+
+                    data.swap(&mut vector1);
+                    for (ts, rec) in vector1.drain(..) {
+                        match rec {
+                            Data(_, tuple) => {
+                                // if tp exists do nothing
+                                // for novel tp add to mapping and query stash for next tp
+                                for res in prev_successor(tp, ts, &mut stash, &mut tp_to_ts, interval) {
+                                    output.session(&time).give(res);
+                                }
+
+                                // if tp-1 exists
+                                //      get ts check if in interval if in interval send at tp-1 else do nothing
+                                // else
+                                //      stash input until tp-1 is received or frontier advances
+                                for res in prev_predecessor(tuple, tp, ts, &mut stash, &mut tp_to_ts, interval) {
+                                    if let Some(time1) = capas.get(&(tp+1)) {
+                                        output.session(time1).give(res);
+                                    }
+                                }
+                            }
+                            MetaData(flag, is) => {
+                                if flag {
+                                    for res in prev_successor(tp, ts, &mut stash, &mut tp_to_ts, interval) {
+                                        output.session(&time).give(res);
+                                    }
+                                }
+
+                                if worker_index == 0 {
+                                    output.session(&time).give((ts, MetaData(flag, is)))
+                                }
+                            }
+                        }
+                    };
+                    capas.entry(tp).or_insert_with(|| time.retain());
+                });
+
+                notificator.for_each(&[input.frontier()], |time, _| {
+                    capas.remove(&time.time());
+                    stash.remove(&time.time());
+                });
+            }
+        });
+
+        (attrs.clone(), output)
+    }
+}
+
+fn prev_successor(tp : usize, ts : usize, stash: &mut HashMap<usize, Vec<Vec<Constant>>>, tp_to_ts: &mut HashMap<usize, usize>, time_interval: TimeInterval) -> Vec<(usize, Record)> {
+    let mut result : Vec<(usize, FlowValues)> = Vec::new();
+    if tp > 0 {
+        if !tp_to_ts.contains_key(&tp) {
+            tp_to_ts.entry(tp).or_insert_with(|| ts);
+            if let Some(stashed_tuples) = stash.get(&(tp-1)) {
+                let beta_ts = *tp_to_ts.entry((tp-1)).or_default();
+                for tup in stashed_tuples.clone().drain(..) {
+                    if mem_since(beta_ts, ts, time_interval) {
+                        result.push((ts, Data(true, tup)))
+                    }
+                }
+            }
+        }
+    }
+    result
+}
+
+fn prev_predecessor(tuple : Vec<Constant>, tp : usize, ts : usize, stash: &mut HashMap<usize, Vec<Vec<Constant>>>, tp_to_ts: &mut HashMap<usize, usize>, time_interval: TimeInterval) -> Vec<(usize, Record)> {
+    let mut result : Vec<(usize, FlowValues)> = Vec::new();
+    if tp_to_ts.contains_key(&(tp+1)) {
+        let alpha_ts = *tp_to_ts.entry(tp+1).or_default();
+        if mem_since(ts, alpha_ts, time_interval) {
+            result.push((alpha_ts, Data(true, tuple)))
+        }
+    } else {
+        stash.entry(tp).or_insert_with(|| Vec::new()).push(tuple);
+    }
+    result
+}
+
+
+
+fn next_predecessor(tp : usize, ts : usize, stash: &mut HashMap<usize, Vec<Vec<Constant>>>, tp_to_ts: &mut HashMap<usize, usize>, time_interval: TimeInterval) -> Vec<(usize, Record)> {
+    let mut result : Vec<(usize, FlowValues)> = Vec::new();
+    if !tp_to_ts.contains_key(&tp) {
+        tp_to_ts.entry(tp).or_insert_with(|| ts);
+        if let Some(stashed_tuples) = stash.get(&(tp+1)) {
+            let beta_ts = *tp_to_ts.entry((tp+1)).or_default();
+            for tup in stashed_tuples.clone().drain(..) {
+                if mem_until(beta_ts, ts, time_interval) {
+                    result.push(((ts, Data(true, tup))));
+                }
+            }
+        }
+    }
+    result
+}
+
+fn next_successor(tuple: Vec<Constant>, tp : usize, ts : usize, stash: &mut HashMap<usize, Vec<Vec<Constant>>>, tp_to_ts: &mut HashMap<usize, usize>, time_interval: TimeInterval) -> Vec<(usize, Record)> {
+    let mut result : Vec<(usize, FlowValues)> = Vec::new();
+    if tp > 0 {
+        if tp_to_ts.contains_key(&(tp-1)) {
+            let alpha_ts = *tp_to_ts.entry(tp-1).or_default();
+            if mem_until(ts, alpha_ts, time_interval) {
+                result.push(((alpha_ts, Data(true, tuple))));
+            }
+        } else {
+            stash.entry(tp).or_insert_with(|| Vec::new()).push(tuple);
+        }
+    }
+    result
 }
 
 fn variable_eq_variable(tuple: &Vec<Constant>, val: &Vec<usize>, indices: &Vec<usize>) -> bool {
