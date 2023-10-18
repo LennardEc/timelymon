@@ -23,7 +23,7 @@ Add paper
 ### Run the monitor
 The monitor can be accessed in different ways including:
 ```bash
-./release/target/timelymon
+./target/release/timelymon
 ```
 Or:
 ```
@@ -202,4 +202,4 @@ The project contains around 150 unit test that can be run with ``` cargo test -r
 ### End-to-End
 The project is shipped with a rudimentary end-to-end testing suit,
 that executes 4 different formulas each on 3 data set sizes with 10 different settings. The expected result for comparison are produced by VeriMon.
-Run with ```./release/target/verify``` or ```cargo run --bin verify```
+Run with ```./target/release/verify``` or ```cargo run --bin verify```
