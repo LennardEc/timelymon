@@ -6,7 +6,7 @@ use std::collections::{BTreeSet, HashMap, HashSet, BTreeMap};
 
 use timely::dataflow::channels::pact::Pipeline;
 use std::ops::Bound::{Excluded, Included};
-use timely::dataflow::channels::pact::Exchange as EExchange;
+use timely::dataflow::channels::pact::Exchange as PactExchange;
 
 use timely::dataflow::operators::{Operator, Map, Capability, FrontierNotificator, Filter, Exchange};
 
