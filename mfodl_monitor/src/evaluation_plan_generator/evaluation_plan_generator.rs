@@ -1,4 +1,5 @@
 use std::fmt;
+use rand::distributions::Exp;
 
 use parser::formula_syntax_tree::Formula::*;
 use parser::formula_syntax_tree::*;
@@ -18,6 +19,8 @@ pub enum Expr {
     // Since and Until
     Since(Box<Expr>, Box<Expr>, TimeInterval),
     Until(Box<Expr>, Box<Expr>, TimeInterval),
+    Once(Box<Expr>, TimeInterval),
+    Eventually(Box<Expr>, TimeInterval),
     // This is a table with all columns from the subexpression, but the column
     // specified by the string is omitted.
     Project(String, Box<Expr>),
@@ -51,6 +54,12 @@ impl fmt::Display for Expr {
             }
             Join(lhs, rhs) => {
                 s.push_str(&format!("Join({}, {})", lhs, rhs));
+            }
+            Expr::Once(lhs, _) => {
+                s.push_str(&format!("Once({})", lhs));
+            }
+            Expr::Eventually(lhs, _) => {
+                s.push_str(&format!("Until({})", lhs));
             }
             Expr::Since(lhs, rhs, _) => {
                 s.push_str(&format!("Since({}, {})", lhs, rhs));
@@ -143,10 +152,17 @@ fn generate_boolean_evaluation_plan(f: Formula) -> Expr {
 
             build_antijoin(lhs_expr, rhs_expr)
         }
+        Formula::Once(lhs, interval) => {
+            let lhs_expr = build_assignment(CURR, *lhs);
+            build_once(lhs_expr, interval)
+        }
+        Formula::Eventually(lhs, interval) => {
+            let lhs_expr = build_assignment(CURR, *lhs);
+            build_eventually(lhs_expr, interval)
+        }
         Formula::Since(lhs, rhs, interval) => {
             let lhs_expr = build_assignment(CURR, *lhs);
             let rhs_expr = build_assignment(CURR, *rhs);
-
             build_since(lhs_expr, rhs_expr, interval)
         }
         Formula::Until(lhs, rhs, interval) => {
@@ -218,6 +234,14 @@ fn build_since(lhs: Expr, rhs: Expr, interval: TimeInterval) -> Expr {
 
 fn build_until(lhs: Expr, rhs: Expr, interval: TimeInterval) -> Expr {
     Expr::Until(Box::new(lhs), Box::new(rhs), interval)
+}
+
+fn build_once(lhr: Expr, interval : TimeInterval) -> Expr {
+    Expr::Once(Box::new(lhr), interval)
+}
+
+fn build_eventually(lhr: Expr, interval : TimeInterval) -> Expr {
+    Expr::Eventually(Box::new(lhr), interval)
 }
 
 fn build_assignment(i: TP, f: Formula) -> Expr {

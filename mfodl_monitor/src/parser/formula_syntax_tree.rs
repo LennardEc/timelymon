@@ -23,6 +23,8 @@ pub enum Formula {
     Exists(String, Box<Formula>),
     Since(Box<Formula>, Box<Formula>, TimeInterval),
     Until(Box<Formula>, Box<Formula>, TimeInterval),
+    Once(Box<Formula>, TimeInterval),
+    Eventually(Box<Formula>, TimeInterval),
     FormulaError(String),
 }
 
@@ -107,6 +109,28 @@ impl fmt::Display for Formula {
 
                 str.push_str(&bracket_string(tmp));
             }
+            Once(lhs, time) => {
+                let mut tmp = String::new();
+                tmp.push_str(&"<O>");
+                tmp.push_str(&"[");
+                tmp.push_str(&*time.start.to_string());
+                tmp.push_str(&", ");
+                tmp.push_str(&*time.end.to_string());
+                tmp.push_str(&"]");
+                tmp.push_str(&(*lhs).to_string());
+                str.push_str(&bracket_string(tmp))
+            }
+            Eventually(lhs, time) => {
+                let mut tmp = String::new();
+                tmp.push_str(&"<E>");
+                tmp.push_str(&"[");
+                tmp.push_str(&*time.start.to_string());
+                tmp.push_str(&", ");
+                tmp.push_str(&*time.end.to_string());
+                tmp.push_str(&"]");
+                tmp.push_str(&(*lhs).to_string());
+                str.push_str(&bracket_string(tmp))
+            }
             Since(lhs, rhs, time) => {
                 let mut tmp = String::new();
                 tmp.push_str(&(*lhs).to_string());
@@ -170,6 +194,7 @@ impl fmt::Display for Formula {
                 str.push_str("<eos>");
             }
             FormulaError(message) => println!("{}", message),
+            _ => {}
         }
 
         write!(f, "{}", str)
@@ -190,6 +215,10 @@ pub fn free_variables(f: Formula) -> BTreeSet<Arg> {
     match f.clone() {
         Not(f) => free_variables(*f),
         Fact(_name, args) => args.into_iter().filter(|x| is_var(x)).collect(),
+        Once(lhs, _time) | Eventually(lhs, _time) => {
+            let mut l = free_variables(*lhs);
+            return l;
+        }
         Since(lhs, rhs, _time) | Until(lhs, rhs, _time) => {
             let mut l = free_variables(*lhs);
             let mut r = free_variables(*rhs);
@@ -331,7 +360,7 @@ pub fn build_until(lhs: Formula, rhs: Formula, interval: TimeInterval) -> Formul
 }
 
 pub fn build_once(rhs: Formula, interval: TimeInterval) -> Formula {
-    Since(Box::new(True), Box::new(rhs), interval)
+    Once(Box::new(rhs), interval)
 }
 
 pub fn build_historically(rhs: Formula, interval: TimeInterval) -> Formula {
@@ -339,7 +368,7 @@ pub fn build_historically(rhs: Formula, interval: TimeInterval) -> Formula {
 }
 
 pub fn build_eventually(rhs: Formula, interval: TimeInterval) -> Formula {
-    Until(Box::new(True), Box::new(rhs), interval)
+    Eventually(Box::new(rhs), interval)
 }
 
 pub fn build_always(rhs: Formula, interval: TimeInterval) -> Formula {
