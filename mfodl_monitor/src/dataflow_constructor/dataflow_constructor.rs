@@ -294,7 +294,8 @@ impl<'a, G: Scope<Timestamp = usize>> DataflowConstructor<G> {
                                 if !stash.contains(&tp) {
                                     output
                                         .session(&time)
-                                        .give((ts.clone(), MetaData(true, true)));
+                                        // todo change to data Data(true, [])
+                                        .give((ts.clone(), Data(true, vec![])));
                                     stash.insert(tp.clone());
                                 }
                             }
@@ -317,7 +318,6 @@ impl<'a, G: Scope<Timestamp = usize>> DataflowConstructor<G> {
     ) -> (Vec<String>, MonitorStream<G>) {
         *visitor = visitor.clone() + 1;
         let (_, (_, f_vars), (_, _)) = split_fact(f);
-        let mut stash: HashSet<usize> = HashSet::new();
 
         let output = self
             .data_stream
@@ -333,13 +333,6 @@ impl<'a, G: Scope<Timestamp = usize>> DataflowConstructor<G> {
                                 .session(&time)
                                 .give((ts.clone(), MetaData(false, false))),
                             _ => {
-                                let tp = time.time().clone();
-                                if !stash.contains(&tp) {
-                                    output
-                                        .session(&time)
-                                        .give((ts.clone(), MetaData(true, false)));
-                                    stash.insert(tp.clone());
-                                }
                             }
                         };
                     }

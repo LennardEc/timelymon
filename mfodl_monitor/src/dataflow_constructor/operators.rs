@@ -297,6 +297,7 @@ impl<G: Scope<Timestamp = usize>> Operators<G>
                                 tp_to_ts.entry(time_point).or_insert_with(|| ts);
                                 save_tuple(tuple, *time, &mut lhs_stash);
                             }
+                            // (FALSE AND NOT P)
                             _ => output.session(&time).give((ts, rec)),
                         }
                     };
@@ -313,6 +314,7 @@ impl<G: Scope<Timestamp = usize>> Operators<G>
                                 tp_to_ts.entry(time_point).or_insert_with(|| ts);
                                 save_tuple(tuple, *time, &mut rhs_stash);
                             }
+                            // out put false for example (P AND NOT TRUE)
                             _ => output.session(&time).give((ts, rec)),
                         }
                     };
@@ -969,6 +971,7 @@ impl<G: Scope<Timestamp = usize>> Operators<G>
     }
 
     // // has to be used before temporal operators to ensure that each worker receives all necessary metadata
+    // todo true is now Data(ts, [])
     fn distribute(&self, visitor: &mut usize, side: bool, lhs_attrs: &Vec<String>, rhs_attrs: &Vec<String>) -> (Vec<String>, Stream<G, (usize, Record)>) {
         *visitor = visitor.clone() + 1;
         let peers = self.scope().peers() as u64;
@@ -1151,7 +1154,7 @@ impl<G: Scope<Timestamp = usize>> Operators<G>
                         None => 0,
                         Some(b) => b,
                     };
-
+                    // todo ftp-1 is relevant
                     if !(b > current_ts) {
                         let cut_off = current_ts - b;
                         let mut to_remove = Vec::new();
@@ -1223,6 +1226,7 @@ impl<G: Scope<Timestamp = usize>> Operators<G>
                                 }
 
                                 if worker_index == 0 {
+                                    // true increase by 1 for next send -1 if the interval is satisfied
                                     output.session(&time).give((ts, MetaData(flag, is)))
                                 }
                             }
@@ -1281,7 +1285,9 @@ fn next_predecessor(tp : usize, ts : usize, stash: &mut HashMap<usize, Vec<Vec<C
         tp_to_ts.entry(tp).or_insert_with(|| ts);
         if let Some(stashed_tuples) = stash.get(&(tp+1)) {
             let beta_ts = *tp_to_ts.entry((tp+1)).or_default();
+            // todo real drain
             for tup in stashed_tuples.clone().drain(..) {
+                // todo rename current and previous ts or next
                 if mem_until(beta_ts, ts, time_interval) {
                     result.push(((ts, Data(true, tup))));
                 }
