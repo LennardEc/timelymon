@@ -19,7 +19,7 @@ use parser::parser::Constant::{Str, Int};
 ///                   formula_l2
 /// formula_l2    --> once            |
 ///                   always          |
-///                   historically
+///                   historically    |
 ///                   '(' formula ')' |
 ///                   'E' var '.' formula_l1 |
 ///                   'A' var '.' formula_l1 |
@@ -418,8 +418,6 @@ named!(inf_interval<&str, TimeInterval>,
        tag!("[") >>
        start: digit >>
        tag!(",inf]") >>
-       //tag!("inf") >>
-       //tag!("]") >>
        (TimeInterval::new(TS::new(start.parse::<usize>().unwrap()), TS::INFINITY))
     ))
 );

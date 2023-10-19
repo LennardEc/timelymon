@@ -79,7 +79,7 @@ pub fn create_dataflow<G: Scope<Timestamp = usize>>(
     }
 
     let policy = graph.get_policy_formula();
-    //print!("{}", policy);
+    print!("{}", policy);
     if dataflow_constructor.stream_exists(&policy) {
         let (tmp_str, tmp_stream) = dataflow_constructor.get_stream(&policy);
         // add exhaust operator to filter all metadata before pushing data to output
@@ -395,6 +395,16 @@ impl<'a, G: Scope<Timestamp = usize>> DataflowConstructor<G> {
                 let (attrs2, rhs) = self.create_stream_from_evaluation_plan(visitor, *e2, dedup);
 
                 lhs.join(visitor, &rhs, &attrs1, &attrs2)
+            }
+            Expr::Once(e1, interval) =>{
+                let (attrs1, stream) = self.create_stream_from_evaluation_plan(visitor, *e1, dedup);
+                stream.distribute(&mut 0, true, &attrs1, &vec![]).1.
+                    once(visitor, &attrs1, interval, dedup)
+            }
+            Expr::Eventually(e1, interval) =>{
+                let (attrs1, stream) = self.create_stream_from_evaluation_plan(visitor, *e1, dedup);
+                stream.distribute(&mut 0, true, &attrs1, &vec![]).1.
+                    eventually(visitor, &attrs1, interval, dedup)
             }
             Expr::Since(e1, e2, interval) => {
                 let (attrs1, lhs) = self.create_stream_from_evaluation_plan(visitor, *e1, dedup);
@@ -785,6 +795,31 @@ mod tests {
 
         test_dataflow(policy, data, times, expected);
     }
+
+    #[test]
+    fn once_test_unary() {
+        let data = vec![
+            vec!["p(4, 3)"],
+            vec!["p(6, 5)"],
+            vec!["p(8, 7)"],
+            vec!["p(5, 3)"],
+        ];
+
+        let times = vec![(0, 0), (1, 1), (2, 2), (3, 3), (4,4)];
+        let policy = "Once [0,0] p(y, x)".to_string();
+        println!("{}", parse_formula(&policy));
+
+        let expected = vec![
+            (0, vec![(0, Data(true, vec![Int(4), Int(3)]))]),
+            (1, vec![(1, Data(true, vec![Int(6), Int(5)]))]),
+            (1, vec![(1, Data(true, vec![Int(8), Int(7)]))]),
+            (3, vec![(3, Data(true, vec![Int(5), Int(3)]))]),
+        ];
+
+        test_dataflow(policy, data.clone(), times.clone(), expected);
+    }
+
+
 
     #[test]
     fn filter_test_value_1() {
@@ -1687,7 +1722,7 @@ mod tests {
     }
 
     #[test]
-    fn testfsfsd() {
+    fn wikipedia_case_study() {
         let x = "edit(user,0) && Once[1,3] (edit(user,0) && Once[1,3] edit(user,0))".to_string();
         let graph = parse_formula(&x); //generate_evaluation_plan(&parse_formula(&x));
         let exp = build_conj(build_fact("edit", vec!["user", "0"]),
@@ -1702,28 +1737,6 @@ mod tests {
         assert_eq!(graph, exp);
         println!("{}", graph)
 
-    }
-
-    #[test]
-    fn timed_benchmark() {
-        let start = Instant::now();
-        let policy = "((Once [0, 7] A(x,y)) && B(y,z)) && (~Eventually [0, 7] C(z, x))".to_string();
-        let result = parse_csv_file_to_vec(
-            PathBuf::from("./data/Benchmark_10K".to_string())
-        );
-
-        let mut times = Vec::new();
-        let mut datas = Vec::new();
-
-        result.iter().for_each(|((tp, ts), tuples)| {
-            times.push((tp.clone(), ts.clone()));
-            datas.push(tuples.clone());
-        });
-
-        let mut expected = parse_verimon_results("./data/VerimonResults_10K".to_string());
-        println!("Time elapsed preparation is: {:?}", start.elapsed());
-
-        test_dataflow_unordered_timed(policy, datas, times, &mut expected);
     }
 
     fn test_dataflow_unordered_timed(

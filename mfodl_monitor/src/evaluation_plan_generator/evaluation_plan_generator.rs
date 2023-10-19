@@ -236,12 +236,12 @@ fn build_until(lhs: Expr, rhs: Expr, interval: TimeInterval) -> Expr {
     Expr::Until(Box::new(lhs), Box::new(rhs), interval)
 }
 
-fn build_once(lhr: Expr, interval : TimeInterval) -> Expr {
-    Expr::Once(Box::new(lhr), interval)
+fn build_once(lhs: Expr, interval : TimeInterval) -> Expr {
+    Expr::Once(Box::new(lhs), interval)
 }
 
-fn build_eventually(lhr: Expr, interval : TimeInterval) -> Expr {
-    Expr::Eventually(Box::new(lhr), interval)
+fn build_eventually(lhs: Expr, interval : TimeInterval) -> Expr {
+    Expr::Eventually(Box::new(lhs), interval)
 }
 
 fn build_assignment(i: TP, f: Formula) -> Expr {
@@ -421,4 +421,39 @@ mod tests {
 
         test_bool_formula(f, expected);
     }
+
+    #[test]
+    fn once_plan() {
+        let rhs = test_formula(Some(vec![2]));
+
+        let f = formula_syntax_tree::build_once(
+            rhs.clone(),
+            TimeInterval::new(TS::new(1), TS::new(5)),
+        );
+
+        let expected = build_once(
+            build_assignment(CURR, rhs),
+            TimeInterval::new(TS::new(1), TS::new(5)),
+        );
+
+        test_bool_formula(f, expected);
+    }
+
+    #[test]
+    fn eventually_plan() {
+        let rhs = test_formula(Some(vec![2]));
+
+        let f = formula_syntax_tree::build_eventually(
+            rhs.clone(),
+            TimeInterval::new(TS::new(1), TS::new(5)),
+        );
+
+        let expected = build_eventually(
+            build_assignment(CURR, rhs),
+            TimeInterval::new(TS::new(1), TS::new(5)),
+        );
+
+        test_bool_formula(f, expected);
+    }
+
 }
