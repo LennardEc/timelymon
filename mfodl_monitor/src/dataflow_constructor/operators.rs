@@ -432,6 +432,10 @@ impl<G: Scope<Timestamp = usize>> Operators<G>
                                     }
                                     // empty ts
                                     MetaData(flag, is_true) => {
+                                        if flag {
+                                            time_table.entry(*tp).or_insert_with(|| ts);
+                                        }
+
                                         if worker_index == 0 {
                                             output.session(&time).give((ts, MetaData(flag, is_true)))
                                         }
@@ -461,6 +465,10 @@ impl<G: Scope<Timestamp = usize>> Operators<G>
                                         });
                                     }
                                     MetaData(flag, is) => {
+                                        if flag {
+                                            time_table.entry(*tp).or_insert_with(|| ts);
+                                        }
+
                                         if worker_index == 0 {
                                             output.session(&time).give((ts, MetaData(flag, is)))
                                         }
@@ -516,6 +524,10 @@ impl<G: Scope<Timestamp = usize>> Operators<G>
                                         });
                                     }
                                     MetaData(flag, is_true) => {
+                                        if flag {
+                                            time_table.entry(*tp).or_insert_with(|| ts);
+                                        }
+
                                         if worker_index == 0 {
                                             output.session(&time).give((ts, MetaData(flag, is_true)))
                                         }
@@ -540,6 +552,10 @@ impl<G: Scope<Timestamp = usize>> Operators<G>
                                         });
                                     }
                                     MetaData(flag, is) => {
+                                        if flag {
+                                            time_table.entry(*tp).or_insert_with(|| ts);
+                                        }
+
                                         if worker_index == 0 {
                                             output.session(&time).give((ts, MetaData(flag, is)))
                                         }
@@ -628,8 +644,12 @@ impl<G: Scope<Timestamp = usize>> Operators<G>
                                     }
                                     // empty ts
                                     MetaData(flag, is_true) => {
-                                        end_of_stream_lhs = true;
-                                        end_of_stream_tp_lhs = tp;
+                                        if flag {
+                                            time_table.entry(tp).or_insert_with(|| ts);
+                                        } else {
+                                            end_of_stream_lhs = true;
+                                            end_of_stream_tp_lhs = tp;
+                                        }
 
                                         if worker_index == 0 {
                                             output.session(&time).give((ts, MetaData(flag, is_true)))
@@ -663,8 +683,12 @@ impl<G: Scope<Timestamp = usize>> Operators<G>
                                         });
                                     }
                                     MetaData(flag, is) => {
-                                        end_of_stream_rhs = true;
-                                        end_of_stream_tp_rhs = tp;
+                                        if flag {
+                                            time_table.entry(tp).or_insert_with(|| ts);
+                                        } else {
+                                            end_of_stream_rhs = true;
+                                            end_of_stream_tp_rhs = tp;
+                                        }
 
                                         if worker_index == 0 {
                                             output.session(&time).give((ts, MetaData(flag, is)))
@@ -752,8 +776,12 @@ impl<G: Scope<Timestamp = usize>> Operators<G>
                                         });
                                     }
                                     MetaData(flag, is_true) => {
-                                        end_of_stream_lhs = true;
-                                        end_of_stream_tp_lhs = tp;
+                                        if flag {
+                                            time_table.entry(tp).or_insert_with(|| ts);
+                                        } else {
+                                            end_of_stream_lhs = true;
+                                            end_of_stream_tp_lhs = tp;
+                                        }
 
                                         if worker_index == 0 {
                                             output.session(&time).give((ts, MetaData(flag, is_true)))
@@ -782,8 +810,12 @@ impl<G: Scope<Timestamp = usize>> Operators<G>
                                         });
                                     }
                                     MetaData(flag, is) => {
-                                        end_of_stream_rhs = true;
-                                        end_of_stream_tp_rhs = tp;
+                                        if flag {
+                                            time_table.entry(tp).or_insert_with(|| ts);
+                                        } else {
+                                            end_of_stream_rhs = true;
+                                            end_of_stream_tp_rhs = tp;
+                                        }
 
                                         if worker_index == 0 {
                                             output.session(&time).give((ts, MetaData(flag, is)))
@@ -1048,8 +1080,14 @@ impl<G: Scope<Timestamp = usize>> Operators<G>
                                 }
                             }
                             MetaData(flag, is) => {
-                                end_of_stream = true;
-                                end_of_stream_tp = tp;
+                                if flag {
+                                    for res in next_predecessor(tp, ts, &mut stash, &mut tp_to_ts, interval) {
+                                        output.session(&time).give(res);
+                                    }
+                                } else {
+                                    end_of_stream = true;
+                                    end_of_stream_tp = tp;
+                                }
 
                                 if worker_index == 0 {
                                     output.session(&time).give((ts, MetaData(flag, is)))
@@ -1104,7 +1142,7 @@ impl<G: Scope<Timestamp = usize>> Operators<G>
         let worker_index = self.scope().index().clone();
 
         // for [ts',P(x,y)] send P(x,y) at previous ts'' if in interval
-        let output = self.unary_frontier(Pipeline, "next", |_,_| {
+        let output = self.unary_frontier(Pipeline, "prev", |_,_| {
             let mut notificator = FrontierNotificator::new();
             let mut vector1 = Vec::new();
             move |input, output| {
@@ -1133,6 +1171,12 @@ impl<G: Scope<Timestamp = usize>> Operators<G>
                                 }
                             }
                             MetaData(flag, is) => {
+                                if flag {
+                                    for res in prev_successor(tp, ts, &mut stash, &mut tp_to_ts, interval) {
+                                        output.session(&time).give(res);
+                                    }
+                                }
+
                                 if worker_index == 0 {
                                     // true increase by 1 for next send -1 if the interval is satisfied
                                     output.session(&time).give((ts, MetaData(flag, is)))
@@ -1157,12 +1201,12 @@ impl<G: Scope<Timestamp = usize>> Operators<G>
         // update visitor
         *visitor = visitor.clone() + 1;
         // get the common subset and the location of the key variables in the rhs
-        let (_, rhs_index_location) = get_common_variables(lhs_attrs.clone(), rhs_attrs.clone());
+        //let (_, rhs_index_location) = get_common_variables(lhs_attrs.clone(), rhs_attrs.clone());
         let worker_index = self.scope().index().clone();
 
         // data structures
         // alpha_tuple -> SatisfactionDs
-        let mut alphas: HashMap<Vec<Constant>, NaiveSatisfactionDs> = HashMap::with_capacity(8);
+        let mut alphas: NaiveSatisfactionDs = NaiveSatisfactionDs::empty(true);
         // tp -> ts mapping
         let mut time_table: HashMap<usize, usize> = HashMap::with_capacity(8);
         // saving all capabilities and the time point
@@ -1187,7 +1231,7 @@ impl<G: Scope<Timestamp = usize>> Operators<G>
                     for (ts, rec) in vector1.drain(..) {
                         match rec {
                             Data(_, tuple) => {
-                                process_beta(*tp, ts, &mut time_table,  tuple, rhs_index_location.clone(), &mut alphas, interval, true, &mut unique_beta).iter().for_each(|(tp_tmp, ts_tmp, sat)| {
+                                /*process_beta(*tp, ts, &mut time_table,  tuple, vec![].clone(), &mut alphas, interval, true, &mut unique_beta).iter().for_each(|(tp_tmp, ts_tmp, sat)| {
                                     let has_tp = unique_res.contains_key(&tp_tmp);
                                     let is_in_set = if has_tp {unique_res.entry(*tp_tmp).or_default().contains(sat)} else {false};
                                     if !is_in_set {
@@ -1196,7 +1240,7 @@ impl<G: Scope<Timestamp = usize>> Operators<G>
                                             .push((*ts_tmp, Data(true, sat.clone())));
                                         unique_res.entry(*tp_tmp).or_default().insert(sat.clone());
                                     }
-                                });
+                                });*/
                             }
                             MetaData(flag, is) => {
                                 if worker_index == 0 {
@@ -1217,9 +1261,7 @@ impl<G: Scope<Timestamp = usize>> Operators<G>
 
                 notificator.for_each(&[input.frontier()], |time, _| {
                     let tp = time.time();
-                    alphas.iter_mut().for_each(|(_, ds)| {
-                        ds.safe_remove_subscriber(&mut time_table, interval, *tp);
-                    });
+                    alphas.safe_remove_subscriber(&mut time_table, interval, *tp);
                     capas.remove(&tp);
                     unique_res.remove(&tp).unwrap_or_default();
                     unique_beta.remove(&tp).unwrap_or_default();
@@ -1255,10 +1297,6 @@ fn prev_successor(tp : usize, current : usize, stash: &mut HashMap<usize, Vec<Ve
 
 //todo True and false for Next Prev
 fn prev_predecessor(tuple : Vec<Constant>, tp : usize, current : usize, stash: &mut HashMap<usize, Vec<Vec<Constant>>>, tp_to_ts: &mut HashMap<usize, usize>, time_interval: TimeInterval) -> Vec<(usize, Record)> {
-    if tuple.is_empty() {
-        return vec![]
-    }
-
     let mut result : Vec<(usize, FlowValues)> = Vec::new();
     if tp_to_ts.contains_key(&(tp+1)) {
         let previous = *tp_to_ts.entry(tp+1).or_default();
@@ -1290,10 +1328,6 @@ fn next_predecessor(tp : usize, current : usize, stash: &mut HashMap<usize, Vec<
 }
 
 fn next_successor(tuple: Vec<Constant>, tp : usize, current : usize, stash: &mut HashMap<usize, Vec<Vec<Constant>>>, tp_to_ts: &mut HashMap<usize, usize>, time_interval: TimeInterval) -> Vec<(usize, Record)> {
-    if tuple.is_empty() {
-        return vec![]
-    }
-
     let mut result : Vec<(usize, FlowValues)> = Vec::new();
     if tp > 0 {
         if tp_to_ts.contains_key(&(tp-1)) {
@@ -1349,7 +1383,6 @@ pub(crate) fn var_equals_val(tuple: &Vec<Constant>, val: &Arg, indices: &Vec<usi
     let mut all_equal = true;
     indices.iter().for_each(|i| {
         if let Some(value) = tuple.get(*i) {
-            //todo fails for a /\ x = y
             match val {
                 Arg::Cst(c) => {
                     match c {
@@ -1511,12 +1544,7 @@ pub(crate) fn process_beta(
     tuple: Vec<Constant>, rhs_index_location: Vec<usize>, alphas: &mut HashMap<Vec<Constant>, NaiveSatisfactionDs>,
     interval: TimeInterval, mode: bool, unique_beta: &mut HashMap<usize, HashSet<Vec<Constant>>>) -> Vec<(usize, usize, Vec<Constant>)> {
     tp_to_ts.entry(tp).or_insert_with(|| ts);
-    if tuple.is_empty() {
-        return vec![];
-    }
-    //println!("Index locs {:?}", rhs_index_location.clone());
     let key_assignments = split_keys_values(tuple.clone(), rhs_index_location);
-    //println!("Key assignement {:?}", key_assignments);
 
     // prevent duplication
     if unique_beta.contains_key(&tp) && unique_beta.entry(tp).or_default().contains(&tuple) {
@@ -1544,7 +1572,7 @@ pub(crate) fn process_beta(
         let ts = *tp_to_ts.get(&tp).unwrap_or(&0);
         satisfied.push((tp, ts ,tuple.clone()));
     };
-    //println!("Before alpha sats from beta");
+
     let mut sat1 = Vec::with_capacity(alphas_ds.subscriber.len());
     sat1.append(&mut compute_alpha_satisfactions(alphas_ds, &tp_to_ts, interval, true, tuple));
     satisfied.append(&mut sat1);
