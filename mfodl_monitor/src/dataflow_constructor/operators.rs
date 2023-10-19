@@ -1101,14 +1101,8 @@ impl<G: Scope<Timestamp = usize>> Operators<G>
 
                 notificator.for_each(&[input.frontier()], |time, _| {
                     let current_tp = time.time();
-                    let current_ts = *tp_to_ts.entry(*current_tp).or_default();
-                    let b = match interval.get_end() {
-                        None => 0,
-                        Some(b) => b,
-                    };
-                    // todo ftp-1 is relevant
-                    if !(b > current_ts) {
-                        let cut_off = current_ts - b;
+                    if *current_tp > 0 {
+                        let cut_off = current_tp-1;
                         let mut to_remove = Vec::new();
                         for (_, key_tp) in sorted_capas.range((Included(0usize), Excluded(cut_off))) {
                             if let Some(_) = capas.get(&key_tp) {
