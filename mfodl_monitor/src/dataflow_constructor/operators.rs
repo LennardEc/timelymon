@@ -876,7 +876,6 @@ impl<G: Scope<Timestamp = usize>> Operators<G>
     }
 
     // // has to be used before temporal operators to ensure that each worker receives all necessary metadata
-    // todo true is now Data(ts, [])
     fn distribute(&self, visitor: &mut usize, side: bool, lhs_attrs: &Vec<String>, rhs_attrs: &Vec<String>) -> (Vec<String>, Stream<G, (usize, Record)>) {
         *visitor = visitor.clone() + 1;
         let peers = self.scope().peers() as u64;
@@ -1033,14 +1032,8 @@ impl<G: Scope<Timestamp = usize>> Operators<G>
                                 }
                             }
                             MetaData(flag, is) => {
-                                if flag {
-                                    for res in next_predecessor(tp, ts, &mut stash, &mut tp_to_ts, interval) {
-                                        output.session(&time).give(res);
-                                    }
-                                } else {
-                                    end_of_stream = true;
-                                    end_of_stream_tp = tp;
-                                }
+                                end_of_stream = true;
+                                end_of_stream_tp = tp;
 
                                 if worker_index == 0 {
                                     output.session(&time).give((ts, MetaData(flag, is)))
@@ -1124,12 +1117,6 @@ impl<G: Scope<Timestamp = usize>> Operators<G>
                                 }
                             }
                             MetaData(flag, is) => {
-                                if flag {
-                                    for res in prev_successor(tp, ts, &mut stash, &mut tp_to_ts, interval) {
-                                        output.session(&time).give(res);
-                                    }
-                                }
-
                                 if worker_index == 0 {
                                     // true increase by 1 for next send -1 if the interval is satisfied
                                     output.session(&time).give((ts, MetaData(flag, is)))
@@ -1151,16 +1138,16 @@ impl<G: Scope<Timestamp = usize>> Operators<G>
     }
 }
 
-fn prev_successor(tp : usize, ts : usize, stash: &mut HashMap<usize, Vec<Vec<Constant>>>, tp_to_ts: &mut HashMap<usize, usize>, time_interval: TimeInterval) -> Vec<(usize, Record)> {
+fn prev_successor(tp : usize, current : usize, stash: &mut HashMap<usize, Vec<Vec<Constant>>>, tp_to_ts: &mut HashMap<usize, usize>, time_interval: TimeInterval) -> Vec<(usize, Record)> {
     let mut result : Vec<(usize, FlowValues)> = Vec::new();
     if tp > 0 {
         if !tp_to_ts.contains_key(&tp) {
-            tp_to_ts.entry(tp).or_insert_with(|| ts);
+            tp_to_ts.entry(tp).or_insert_with(|| current);
             if let Some(stashed_tuples) = stash.get(&(tp-1)) {
-                let beta_ts = *tp_to_ts.entry((tp-1)).or_default();
+                let previous = *tp_to_ts.entry(tp-1).or_default();
                 for tup in stashed_tuples.clone().drain(..) {
-                    if mem_since(beta_ts, ts, time_interval) {
-                        result.push((ts, Data(true, tup)))
+                    if mem_since(previous, current, time_interval) {
+                        result.push((current, Data(true, tup)))
                     }
                 }
             }
@@ -1169,16 +1156,16 @@ fn prev_successor(tp : usize, ts : usize, stash: &mut HashMap<usize, Vec<Vec<Con
     result
 }
 
-fn prev_predecessor(tuple : Vec<Constant>, tp : usize, ts : usize, stash: &mut HashMap<usize, Vec<Vec<Constant>>>, tp_to_ts: &mut HashMap<usize, usize>, time_interval: TimeInterval) -> Vec<(usize, Record)> {
+fn prev_predecessor(tuple : Vec<Constant>, tp : usize, current : usize, stash: &mut HashMap<usize, Vec<Vec<Constant>>>, tp_to_ts: &mut HashMap<usize, usize>, time_interval: TimeInterval) -> Vec<(usize, Record)> {
     if tuple.is_empty() {
         return vec![]
     }
 
     let mut result : Vec<(usize, FlowValues)> = Vec::new();
     if tp_to_ts.contains_key(&(tp+1)) {
-        let alpha_ts = *tp_to_ts.entry(tp+1).or_default();
-        if mem_since(ts, alpha_ts, time_interval) {
-            result.push((alpha_ts, Data(true, tuple)))
+        let previous = *tp_to_ts.entry(tp+1).or_default();
+        if mem_since(current, previous, time_interval) {
+            result.push((previous, Data(true, tuple)))
         }
     } else {
         stash.entry(tp).or_insert_with(|| Vec::new()).push(tuple);
@@ -1188,17 +1175,15 @@ fn prev_predecessor(tuple : Vec<Constant>, tp : usize, ts : usize, stash: &mut H
 
 
 
-fn next_predecessor(tp : usize, ts : usize, stash: &mut HashMap<usize, Vec<Vec<Constant>>>, tp_to_ts: &mut HashMap<usize, usize>, time_interval: TimeInterval) -> Vec<(usize, Record)> {
+fn next_predecessor(tp : usize, current : usize, stash: &mut HashMap<usize, Vec<Vec<Constant>>>, tp_to_ts: &mut HashMap<usize, usize>, time_interval: TimeInterval) -> Vec<(usize, Record)> {
     let mut result : Vec<(usize, FlowValues)> = Vec::new();
     if !tp_to_ts.contains_key(&tp) {
-        tp_to_ts.entry(tp).or_insert_with(|| ts);
-        if let Some(stashed_tuples) = stash.get(&(tp+1)) {
-            let beta_ts = *tp_to_ts.entry((tp+1)).or_default();
-            // todo real drain
-            for tup in stashed_tuples.clone().drain(..) {
-                // todo rename current and previous ts or next
-                if mem_until(beta_ts, ts, time_interval) {
-                    result.push((ts, Data(true, tup)));
+        tp_to_ts.entry(tp).or_insert_with(|| current);
+        if let Some(stashed_tuples) = stash.get_mut(&(tp+1)) {
+            let next = *tp_to_ts.entry(tp+1).or_default();
+            for tup in stashed_tuples.drain(..) {
+                if mem_until(next, current, time_interval) {
+                    result.push((current, Data(true, tup)));
                 }
             }
         }
@@ -1206,7 +1191,7 @@ fn next_predecessor(tp : usize, ts : usize, stash: &mut HashMap<usize, Vec<Vec<C
     result
 }
 
-fn next_successor(tuple: Vec<Constant>, tp : usize, ts : usize, stash: &mut HashMap<usize, Vec<Vec<Constant>>>, tp_to_ts: &mut HashMap<usize, usize>, time_interval: TimeInterval) -> Vec<(usize, Record)> {
+fn next_successor(tuple: Vec<Constant>, tp : usize, current : usize, stash: &mut HashMap<usize, Vec<Vec<Constant>>>, tp_to_ts: &mut HashMap<usize, usize>, time_interval: TimeInterval) -> Vec<(usize, Record)> {
     if tuple.is_empty() {
         return vec![]
     }
@@ -1214,9 +1199,9 @@ fn next_successor(tuple: Vec<Constant>, tp : usize, ts : usize, stash: &mut Hash
     let mut result : Vec<(usize, FlowValues)> = Vec::new();
     if tp > 0 {
         if tp_to_ts.contains_key(&(tp-1)) {
-            let alpha_ts = *tp_to_ts.entry(tp-1).or_default();
-            if mem_until(ts, alpha_ts, time_interval) {
-                result.push((alpha_ts, Data(true, tuple)));
+            let previous = *tp_to_ts.entry(tp-1).or_default();
+            if mem_until(current, previous, time_interval) {
+                result.push((previous, Data(true, tuple)));
             }
         } else {
             stash.entry(tp).or_insert_with(|| Vec::new()).push(tuple);
