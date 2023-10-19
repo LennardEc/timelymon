@@ -1212,56 +1212,146 @@ impl<G: Scope<Timestamp = usize>> Operators<G>
         let mut unique_res : HashMap<usize, HashSet<Vec<Constant>>> = HashMap::with_capacity(8);
 
         // the if clause removes duplicates, the else clause doesn't
-        let output_stream = self.unary_frontier(Pipeline, "Once", move |_cap, _info| {
-            let mut notificator = FrontierNotificator::new();
-            let mut vector1 = Vec::new();
+        let output_stream =
+            if !deduplication {
+                self.unary_frontier(Pipeline, "Once", move |_cap, _info| {
+                    let mut notificator = FrontierNotificator::new();
+                    let mut vector1 = Vec::new();
 
-            move |input, output| {
-                input.for_each(|time, data| {
-                    let tp = time.time();
-                    notificator.notify_at(time.delayed(tp));
+                    move |input, output| {
+                        input.for_each(|time, data| {
+                            let tp = time.time();
+                            notificator.notify_at(time.delayed(tp));
 
-                    data.swap(&mut vector1);
-                    for (ts, rec) in vector1.drain(..) {
-                        match rec {
-                            Data(_, tuple) => {
-                                /*process_beta(*tp, ts, &mut time_table,  tuple, vec![].clone(), &mut alphas, interval, true, &mut unique_beta).iter().for_each(|(tp_tmp, ts_tmp, sat)| {
-                                    let has_tp = unique_res.contains_key(&tp_tmp);
-                                    let is_in_set = if has_tp {unique_res.entry(*tp_tmp).or_default().contains(sat)} else {false};
-                                    if !is_in_set {
-                                        results.entry(*tp_tmp)
-                                            .or_insert(Vec::new())
-                                            .push((*ts_tmp, Data(true, sat.clone())));
-                                        unique_res.entry(*tp_tmp).or_default().insert(sat.clone());
+                            data.swap(&mut vector1);
+                            for (ts, rec) in vector1.drain(..) {
+                                match rec {
+                                    Data(_, tuple) => {
+                                        time_table.entry(*tp).or_insert_with(|| ts);
+                                        process_alpha_simple(*tp, &mut time_table, &mut alphas, interval).iter().for_each(|(tp_tmp, ts_tmp, sat)| {
+                                            let has_tp = unique_res.contains_key(&tp_tmp);
+                                            let is_in_set = if has_tp {unique_res.entry(*tp_tmp).or_default().contains(sat)} else {false};
+                                            if !is_in_set {
+                                                results.entry(*tp_tmp)
+                                                    .or_insert(Vec::new())
+                                                    .push((*ts_tmp, Data(true, sat.clone())));
+                                                unique_res.entry(*tp_tmp).or_default().insert(sat.clone());
+                                            }
+                                        });
+                                        process_beta_simple(*tp,  &mut time_table,  tuple, &mut alphas, interval, &mut unique_beta).iter().for_each(|(tp_tmp, ts_tmp, sat)| {
+                                            let has_tp = unique_res.contains_key(&tp_tmp);
+                                            let is_in_set = if has_tp {unique_res.entry(*tp_tmp).or_default().contains(sat)} else {false};
+                                            if !is_in_set {
+                                                results.entry(*tp_tmp)
+                                                    .or_insert(Vec::new())
+                                                    .push((*ts_tmp, Data(true, sat.clone())));
+                                                unique_res.entry(*tp_tmp).or_default().insert(sat.clone());
+                                            }
+                                        });
                                     }
-                                });*/
-                            }
-                            MetaData(flag, is) => {
-                                if worker_index == 0 {
-                                    output.session(&time).give((ts, MetaData(flag, is)))
+                                    MetaData(flag, is) => {
+                                        if flag {
+                                            time_table.entry(*tp).or_insert_with(|| ts);
+                                            process_alpha_simple(*tp, &mut time_table, &mut alphas, interval).iter().for_each(|(tp_tmp, ts_tmp, sat)| {
+                                                let has_tp = unique_res.contains_key(&tp_tmp);
+                                                let is_in_set = if has_tp {unique_res.entry(*tp_tmp).or_default().contains(sat)} else {false};
+                                                if !is_in_set {
+                                                    results.entry(*tp_tmp)
+                                                        .or_insert(Vec::new())
+                                                        .push((*ts_tmp, Data(true, sat.clone())));
+                                                    unique_res.entry(*tp_tmp).or_default().insert(sat.clone());
+                                                }
+                                            });
+                                        }
+
+                                        if worker_index == 0 {
+                                            output.session(&time).give((ts, MetaData(flag, is)))
+                                        }
+                                    }
                                 }
+                            };
+                            capas.entry(*tp).or_insert_with(|| time.retain());
+                        });
+
+                        // send result at respective time point
+                        results.iter_mut().for_each(|(tp_tmp, data)| {
+                            if let Some(time) = capas.get(&tp_tmp) {
+                                output.session(time).give_iterator(data.drain(..));
                             }
-                        }
-                    };
-                    capas.entry(*tp).or_insert_with(|| time.retain());
-                });
+                        });
 
-                // send result at respective time point
-                results.iter_mut().for_each(|(tp_tmp, data)| {
-                    if let Some(time) = capas.get(&tp_tmp) {
-                        output.session(time).give_iterator(data.drain(..));
+                        notificator.for_each(&[input.frontier()], |time, _| {
+                            let tp = time.time();
+                            alphas.safe_remove_subscriber(&mut time_table, interval, *tp);
+                            capas.remove(&tp);
+                            unique_res.remove(&tp).unwrap_or_default();
+                            unique_beta.remove(&tp).unwrap_or_default();
+                        });
                     }
-                });
+                })
+            } else {
+                self.unary_frontier(Pipeline, "Once", move |_cap, _info| {
+                    let mut notificator = FrontierNotificator::new();
+                    let mut vector1 = Vec::new();
 
-                notificator.for_each(&[input.frontier()], |time, _| {
-                    let tp = time.time();
-                    alphas.safe_remove_subscriber(&mut time_table, interval, *tp);
-                    capas.remove(&tp);
-                    unique_res.remove(&tp).unwrap_or_default();
-                    unique_beta.remove(&tp).unwrap_or_default();
-                });
-            }
-        });
+                    move |input, output| {
+                        input.for_each(|time, data| {
+                            let tp = time.time();
+                            notificator.notify_at(time.delayed(tp));
+
+                            data.swap(&mut vector1);
+                            for (ts, rec) in vector1.drain(..) {
+                                match rec {
+                                    Data(_, tuple) => {
+                                        time_table.entry(*tp).or_insert_with(|| ts);
+                                        process_alpha_simple(*tp, &mut time_table, &mut alphas, interval).iter().for_each(|(tp_tmp, ts_tmp, sat)| {
+                                            results.entry(*tp_tmp)
+                                                .or_insert(Vec::new())
+                                                .push((*ts_tmp, Data(true, sat.clone())));
+                                        });
+                                        process_beta_simple(*tp, &mut time_table, tuple, &mut alphas, interval, &mut unique_beta).iter().for_each(|(tp_tmp, ts_tmp, sat)| {
+                                            results.entry(*tp_tmp)
+                                                    .or_insert(Vec::new())
+                                                    .push((*ts_tmp, Data(true, sat.clone())));
+                                        });
+                                    }
+                                    MetaData(flag, is) => {
+                                        if flag {
+                                            time_table.entry(*tp).or_insert_with(|| ts);
+                                            process_alpha_simple(*tp, &mut time_table, &mut alphas, interval).iter().for_each(|(tp_tmp, ts_tmp, sat)| {
+                                                results.entry(*tp_tmp)
+                                                    .or_insert(Vec::new())
+                                                    .push((*ts_tmp, Data(true, sat.clone())));
+                                            });
+                                        }
+
+                                        if worker_index == 0 {
+                                            output.session(&time).give((ts, MetaData(flag, is)))
+                                        }
+                                    }
+                                }
+                            };
+                            capas.entry(*tp).or_insert_with(|| time.retain());
+                        });
+
+                        // send result at respective time point
+                        results.iter_mut().for_each(|(tp_tmp, data)| {
+                            if let Some(time) = capas.get(&tp_tmp) {
+                                output.session(time).give_iterator(data.drain(..));
+                            }
+                        });
+
+                        notificator.for_each(&[input.frontier()], |time, _| {
+                            let tp = time.time();
+                            alphas.safe_remove_subscriber(&mut time_table, interval, *tp);
+                            capas.remove(&tp);
+                            unique_res.remove(&tp).unwrap_or_default();
+                            unique_beta.remove(&tp).unwrap_or_default();
+                        });
+                    }
+                })
+            };
+
 
         (attrs.clone(), output_stream)
     }
@@ -1289,7 +1379,6 @@ fn prev_successor(tp : usize, current : usize, stash: &mut HashMap<usize, Vec<Ve
     result
 }
 
-//todo True and false for Next Prev
 fn prev_predecessor(tuple : Vec<Constant>, tp : usize, current : usize, stash: &mut HashMap<usize, Vec<Vec<Constant>>>, tp_to_ts: &mut HashMap<usize, usize>, time_interval: TimeInterval) -> Vec<(usize, Record)> {
     let mut result : Vec<(usize, FlowValues)> = Vec::new();
     if tp_to_ts.contains_key(&(tp+1)) {
@@ -1302,8 +1391,6 @@ fn prev_predecessor(tuple : Vec<Constant>, tp : usize, current : usize, stash: &
     }
     result
 }
-
-
 
 fn next_predecessor(tp : usize, current : usize, stash: &mut HashMap<usize, Vec<Vec<Constant>>>, tp_to_ts: &mut HashMap<usize, usize>, time_interval: TimeInterval) -> Vec<(usize, Record)> {
     let mut result : Vec<(usize, FlowValues)> = Vec::new();
@@ -1448,19 +1535,15 @@ pub(crate) fn compute_alpha_satisfactions(alpha_ds: &mut NaiveSatisfactionDs, ti
         alpha_ds.output()
     };
 
-    //println!("In sats length of out {}", out.len());
-
     let fun = if alpha_ds.since_or_until {mem_since} else {mem_until};
     let mut new_res = Vec::with_capacity(out.len());
 
     out.iter().for_each(|(valuation, vals, bound)| {
         if vals.len() > 0 {
             let beta_ts = *time_table.get(&bound).unwrap_or(&0);
-            //println!("bound {}   ({},{})   valuation ({},{})", bound, vals[0], vals[1], valuation[0].clone(), valuation[1].clone());
             for i in vals[0]..vals[1] + 1 {
                 let alpha_ts = *time_table.get(&i).unwrap_or(&0);
                 if fun(beta_ts, alpha_ts, time_interval) {
-                    //println!("OUT bound {}   ({},{})   valuation ({},{})", bound, vals[0], vals[1], valuation[0].clone(), valuation[1].clone());
                     let ts = *time_table.get(&i).unwrap_or(&0);
                     new_res.push((i, ts, valuation.clone()));
                 }
@@ -1574,6 +1657,30 @@ pub(crate) fn process_beta(
     return satisfied;
 }
 
+pub(crate) fn process_beta_simple(
+    tp: usize, tp_to_ts: &mut HashMap<usize, usize>, tuple: Vec<Constant>, alphas: &mut NaiveSatisfactionDs, interval: TimeInterval,  unique_beta: &mut HashMap<usize, HashSet<Vec<Constant>>>) -> Vec<(usize, usize, Vec<Constant>)> {
+    // prevent duplication
+    if unique_beta.contains_key(&tp) && unique_beta.entry(tp).or_default().contains(&tuple) {
+        return vec![]
+    }
+    // get alpha
+    alphas.add_subscriber(tuple.clone(), tp);
+    // add new beta
+    unique_beta.entry(tp).or_default().insert(tuple.clone());
+    // check output
+    let res = alphas.subscriber.len();
+    let mut satisfied = Vec::with_capacity(1 + res);
+    // check if interval includes bound
+    if match interval.get_start() { None => false, Some(x) => x == 0} {
+        let ts = *tp_to_ts.get(&tp).unwrap_or(&0);
+        satisfied.push((tp, ts ,tuple.clone()));
+    };
+    let mut sat1 = Vec::with_capacity(alphas.subscriber.len());
+    sat1.append(&mut compute_alpha_satisfactions(alphas, &tp_to_ts, interval, true, tuple));
+    satisfied.append(&mut sat1);
+    return satisfied;
+}
+
 // for since and until
 pub(crate) fn process_alpha(
     tp: usize,
@@ -1589,12 +1696,10 @@ pub(crate) fn process_alpha(
     tp_to_ts.entry(tp).or_insert_with(|| ts);
     // insert alpha tuple in data structure either by create a new entry or updating an existing one
     if !alphas.contains_key(&tuple) {
-        //println!("alphas length {}", alphas.len());
         let mut ds = NaiveSatisfactionDs::empty(mode);
         ds.insert(tp);
         alphas.insert(tuple.clone(), ds);
     } else {
-        //println!("-------------------------- added ---------------");
         alphas.entry(tuple.clone()).or_default().insert(tp);
     }
 
@@ -1603,6 +1708,20 @@ pub(crate) fn process_alpha(
     alpha_ds.subscriber.iter().for_each(|(_k,v)| subs_length += v.len());
     let mut res = Vec::with_capacity(subs_length);
     res.append(&mut compute_alpha_satisfactions(alpha_ds, &tp_to_ts, interval, false, vec![]));
+    return res;
+}
+
+pub(crate) fn process_alpha_simple(tp: usize, tp_to_ts: &mut HashMap<usize, usize>, alphas: &mut NaiveSatisfactionDs, interval: TimeInterval) -> Vec<(usize, usize, Vec<Constant>)> {
+    // insert alpha tuple in data structure either by create a new entry or updating an existing one
+    // also update all betas subscribed to the index entry or create an entry
+    if let Some(_) = tp_to_ts.get(&tp) {
+        alphas.insert(tp);
+    }
+
+    let mut subs_length = 0;
+    alphas.subscriber.iter().for_each(|(_k,v)| subs_length += v.len());
+    let mut res = Vec::with_capacity(subs_length);
+    res.append(&mut compute_alpha_satisfactions(alphas, &tp_to_ts, interval, false, vec![]));
     return res;
 }
 
