@@ -52,10 +52,6 @@ pub fn create_dataflow<G: Scope<Timestamp = usize>>(
     let mut new_todo = Vec::new();
     let mut visitor = 0;
 
-    // eprintln!(
-    //     "Starting to build {} base dataflow operators...",
-    //     todo.len()
-    // );
     while todo.len() != 0 {
         todo.retain(|f| {
             let dependencies = graph.get_formula_dependencies(&f);

@@ -122,6 +122,22 @@ pub trait Operators<G: Scope<Timestamp = usize>> {
         attrs: &Vec<String>,
         interval : TimeInterval
     ) -> (Vec<String>, Stream<G, (usize, Record)>);
+
+    fn once(
+        &self,
+        visitor: &mut usize,
+        attrs: &Vec<String>,
+        interval: TimeInterval,
+        deduplication: bool,
+    ) -> (Vec<String>, Stream<G, (usize, Record)>);
+
+    fn eventually(
+        &self,
+        visitor: &mut usize,
+        attrs: &Vec<String>,
+        interval: TimeInterval,
+        deduplication: bool,
+    ) -> (Vec<String>, Stream<G, (usize, Record)>);
 }
 
 impl<G: Scope<Timestamp = usize>> Operators<G>
@@ -1135,6 +1151,87 @@ impl<G: Scope<Timestamp = usize>> Operators<G>
         });
 
         (attrs.clone(), output)
+    }
+
+    fn once(&self, visitor: &mut usize, attrs: &Vec<String>, interval: TimeInterval, deduplication: bool) -> (Vec<String>, Stream<G, (usize, Record)>) {
+        // update visitor
+        *visitor = visitor.clone() + 1;
+        // get the common subset and the location of the key variables in the rhs
+        let (_, rhs_index_location) = get_common_variables(lhs_attrs.clone(), rhs_attrs.clone());
+        let worker_index = self.scope().index().clone();
+
+        // data structures
+        // alpha_tuple -> SatisfactionDs
+        let mut alphas: HashMap<Vec<Constant>, NaiveSatisfactionDs> = HashMap::with_capacity(8);
+        // tp -> ts mapping
+        let mut time_table: HashMap<usize, usize> = HashMap::with_capacity(8);
+        // saving all capabilities and the time point
+        let mut capas: HashMap<usize, Capability<usize>> = HashMap::with_capacity(8);
+        // Result: save time together with data, in each iteration iterate of each non empty entrance and send data
+        let mut results: HashMap<usize, Vec<(usize, Record)>> = HashMap::with_capacity(8);
+
+        let mut unique_beta : HashMap<usize, HashSet<Vec<Constant>>> = HashMap::with_capacity(8);
+        let mut unique_res : HashMap<usize, HashSet<Vec<Constant>>> = HashMap::with_capacity(8);
+
+        // the if clause removes duplicates, the else clause doesn't
+        let output_stream = self.unary_frontier(Pipeline, "Once", move |_cap, _info| {
+            let mut notificator = FrontierNotificator::new();
+            let mut vector1 = Vec::new();
+
+            move |input, output| {
+                input.for_each(|time, data| {
+                    let tp = time.time();
+                    notificator.notify_at(time.delayed(tp));
+
+                    data.swap(&mut vector1);
+                    for (ts, rec) in vector1.drain(..) {
+                        match rec {
+                            Data(_, tuple) => {
+                                process_beta(*tp, ts, &mut time_table,  tuple, rhs_index_location.clone(), &mut alphas, interval, true, &mut unique_beta).iter().for_each(|(tp_tmp, ts_tmp, sat)| {
+                                    let has_tp = unique_res.contains_key(&tp_tmp);
+                                    let is_in_set = if has_tp {unique_res.entry(*tp_tmp).or_default().contains(sat)} else {false};
+                                    if !is_in_set {
+                                        results.entry(*tp_tmp)
+                                            .or_insert(Vec::new())
+                                            .push((*ts_tmp, Data(true, sat.clone())));
+                                        unique_res.entry(*tp_tmp).or_default().insert(sat.clone());
+                                    }
+                                });
+                            }
+                            MetaData(flag, is) => {
+                                if worker_index == 0 {
+                                    output.session(&time).give((ts, MetaData(flag, is)))
+                                }
+                            }
+                        }
+                    };
+                    capas.entry(*tp).or_insert_with(|| time.retain());
+                });
+
+                // send result at respective time point
+                results.iter_mut().for_each(|(tp_tmp, data)| {
+                    if let Some(time) = capas.get(&tp_tmp) {
+                        output.session(time).give_iterator(data.drain(..));
+                    }
+                });
+
+                notificator.for_each(&[input.frontier()], |time, _| {
+                    let tp = time.time();
+                    alphas.iter_mut().for_each(|(_, ds)| {
+                        ds.safe_remove_subscriber(&mut time_table, interval, *tp);
+                    });
+                    capas.remove(&tp);
+                    unique_res.remove(&tp).unwrap_or_default();
+                    unique_beta.remove(&tp).unwrap_or_default();
+                });
+            }
+        });
+
+        (attrs.clone(), output_stream)
+    }
+
+    fn eventually(&self, visitor: &mut usize, attrs: &Vec<String>, interval: TimeInterval, deduplication: bool) -> (Vec<String>, Stream<G, (usize, Record)>) {
+        todo!()
     }
 }
 
