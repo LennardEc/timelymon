@@ -416,24 +416,6 @@ impl<G: Scope<Timestamp = usize>> Operators<G>
                                     }
                                     // empty ts
                                     MetaData(flag, is_true) => {
-                                        if flag {
-                                            time_table.entry(*tp).or_insert_with(|| ts);
-                                        }
-
-                                        if is_true {
-                                            //println!("Lhs at {}", tp);
-                                            process_alpha(*tp, ts, &mut time_table, vec![], &mut alphas, interval, true).iter().for_each( |(tp_tmp, ts_tmp, sat)| {
-                                                let has_tp = unique_res.contains_key(&tp_tmp);
-                                                let is_in_set = if has_tp {unique_res.entry(*tp_tmp).or_default().contains(sat)} else {false};
-                                                if !is_in_set {
-                                                    results.entry(*tp_tmp)
-                                                        .or_insert(Vec::new())
-                                                        .push((*ts_tmp, Data(true, sat.clone())));
-                                                    unique_res.entry(*tp_tmp).or_default().insert(sat.clone());
-                                                }
-                                            });
-                                        }
-
                                         if worker_index == 0 {
                                             output.session(&time).give((ts, MetaData(flag, is_true)))
                                         }
@@ -451,7 +433,6 @@ impl<G: Scope<Timestamp = usize>> Operators<G>
                             for (ts, rec) in vector2.drain(..) {
                                 match rec {
                                     Data(_, tuple) => {
-                                        //println!("rhs at {}: {:?}", tp, tuple.clone());
                                         process_beta(*tp, ts, &mut time_table,  tuple, rhs_index_location.clone(), &mut alphas, interval, true, &mut unique_beta).iter().for_each(|(tp_tmp, ts_tmp, sat)| {
                                             let has_tp = unique_res.contains_key(&tp_tmp);
                                             let is_in_set = if has_tp {unique_res.entry(*tp_tmp).or_default().contains(sat)} else {false};
@@ -464,9 +445,6 @@ impl<G: Scope<Timestamp = usize>> Operators<G>
                                         });
                                     }
                                     MetaData(flag, is) => {
-                                        if flag { // empty ts
-                                            time_table.entry(*tp).or_insert_with(|| ts);
-                                        }
                                         if worker_index == 0 {
                                             output.session(&time).give((ts, MetaData(flag, is)))
                                         }
@@ -496,7 +474,6 @@ impl<G: Scope<Timestamp = usize>> Operators<G>
                 },
             )
         } else {
-            //println!("without dedup");
             self.binary_frontier(
                 &rhs_stream,
                 Pipeline,
@@ -504,8 +481,6 @@ impl<G: Scope<Timestamp = usize>> Operators<G>
                 "Since",
                 move |_cap, _info| {
                     let mut notificator = FrontierNotificator::new();
-                    let mut out = 0;
-                    let mut curr = 0;
                     let mut vector1 = Vec::new();
                     let mut vector2 = Vec::new();
 
@@ -524,21 +499,7 @@ impl<G: Scope<Timestamp = usize>> Operators<G>
                                                 .push((*ts_tmp, Data(true, sat.clone())));
                                         });
                                     }
-                                    // empty ts
                                     MetaData(flag, is_true) => {
-                                        if flag {
-                                            time_table.entry(*tp).or_insert_with(|| ts);
-                                        }
-
-                                        if is_true {
-                                            //println!("TRUE @ {}", time.inner);
-                                            process_alpha(*tp, ts, &mut time_table, vec![], &mut alphas, interval, true).iter().for_each( |(tp_tmp, ts_tmp, sat)| {
-                                                results.entry(*tp_tmp)
-                                                    .or_insert(Vec::new())
-                                                    .push((*ts_tmp, Data(true, sat.clone())));
-                                            });
-                                        }
-
                                         if worker_index == 0 {
                                             output.session(&time).give((ts, MetaData(flag, is_true)))
                                         }
@@ -563,9 +524,6 @@ impl<G: Scope<Timestamp = usize>> Operators<G>
                                         });
                                     }
                                     MetaData(flag, is) => {
-                                        if flag { // empty ts
-                                            time_table.entry(*tp).or_insert_with(|| ts);
-                                        }
                                         if worker_index == 0 {
                                             output.session(&time).give((ts, MetaData(flag, is)))
                                         }
@@ -578,8 +536,6 @@ impl<G: Scope<Timestamp = usize>> Operators<G>
                         // send result at respective time point
                         results.iter_mut().for_each(|(tp_tmp, data)| {
                             if let Some(time) = capas.get(&tp_tmp) {
-                                out = out + data.len();
-                                curr += data.len();
                                 output.session(time).give_iterator(data.drain(..));
                             }
                         });
@@ -656,25 +612,8 @@ impl<G: Scope<Timestamp = usize>> Operators<G>
                                     }
                                     // empty ts
                                     MetaData(flag, is_true) => {
-                                        if flag {
-                                            time_table.entry(tp).or_insert_with(|| ts);
-                                        } else {
-                                            end_of_stream_lhs = true;
-                                            end_of_stream_tp_lhs = tp;
-                                        }
-
-                                        if is_true {
-                                            process_alpha(tp, ts, &mut time_table, vec![], &mut alphas, interval, false).iter().for_each( |(tp_tmp, ts_tmp, sat)| {
-                                                let has_tp = unique_res.contains_key(&tp_tmp);
-                                                let is_in_set = if has_tp {unique_res.entry(*tp_tmp).or_default().contains(sat)} else {false};
-                                                if !is_in_set {
-                                                    results.entry(*tp_tmp)
-                                                        .or_insert(Vec::new())
-                                                        .push((*ts_tmp, Data(true, sat.clone())));
-                                                    unique_res.entry(*tp_tmp).or_default().insert(sat.clone());
-                                                }
-                                            });
-                                        }
+                                        end_of_stream_lhs = true;
+                                        end_of_stream_tp_lhs = tp;
 
                                         if worker_index == 0 {
                                             output.session(&time).give((ts, MetaData(flag, is_true)))
@@ -708,12 +647,8 @@ impl<G: Scope<Timestamp = usize>> Operators<G>
                                         });
                                     }
                                     MetaData(flag, is) => {
-                                        if flag {
-                                            time_table.entry(tp).or_insert_with(|| ts);
-                                        }else {
-                                            end_of_stream_rhs = true;
-                                            end_of_stream_tp_rhs = tp;
-                                        }
+                                        end_of_stream_rhs = true;
+                                        end_of_stream_tp_rhs = tp;
 
                                         if worker_index == 0 {
                                             output.session(&time).give((ts, MetaData(flag, is)))
@@ -733,18 +668,11 @@ impl<G: Scope<Timestamp = usize>> Operators<G>
                         });
 
                         // manage releasing of time points
-                        notificator.for_each(
-                            &[lhs_input.frontier(), rhs_input.frontier()],
-                            |time, _| {
-
+                        notificator.for_each(&[lhs_input.frontier(), rhs_input.frontier()], |time, _| {
                                 let current_tp = time.time();
-
-                                //println!("State @{} length alphas {}", current_tp, alphas.len());
                                 alphas.iter_mut().for_each(|(_, ds)| {
                                     ds.safe_remove_subscriber(&mut time_table, interval, *current_tp);
                                 });
-
-                                //alphas.iter_mut().for_each(|(_, ds)| { ds.safe_remove_subscriber(&mut time_table, interval, current_tp); });
 
                                 let current_ts = *time_table.entry(*current_tp).or_default();
                                 let b = match interval.get_end() {
@@ -766,7 +694,6 @@ impl<G: Scope<Timestamp = usize>> Operators<G>
                                         sorted_capas.remove(&t).unwrap_or_default();
                                         unique_res.remove(&t).unwrap_or_default();
                                         unique_beta.remove(&t).unwrap_or_default();
-                                        //time_table.remove(&t).unwrap_or_default();
                                     }
                                 }
 
@@ -808,22 +735,9 @@ impl<G: Scope<Timestamp = usize>> Operators<G>
                                                 .push((*ts_tmp, Data(true, sat.clone())));
                                         });
                                     }
-                                    // empty ts
                                     MetaData(flag, is_true) => {
-                                        if flag {
-                                            time_table.entry(tp).or_insert_with(|| ts);
-                                        } else {
-                                            end_of_stream_lhs = true;
-                                            end_of_stream_tp_lhs = tp;
-                                        }
-
-                                        if is_true {
-                                            process_alpha(tp, ts, &mut time_table, vec![], &mut alphas, interval, false).iter().for_each( |(tp_tmp, ts_tmp, sat)| {
-                                                results.entry(*tp_tmp)
-                                                    .or_insert(Vec::new())
-                                                    .push((*ts_tmp, Data(true, sat.clone())));
-                                            });
-                                        }
+                                        end_of_stream_lhs = true;
+                                        end_of_stream_tp_lhs = tp;
 
                                         if worker_index == 0 {
                                             output.session(&time).give((ts, MetaData(flag, is_true)))
@@ -852,12 +766,8 @@ impl<G: Scope<Timestamp = usize>> Operators<G>
                                         });
                                     }
                                     MetaData(flag, is) => {
-                                        if flag {
-                                            time_table.entry(tp).or_insert_with(|| ts);
-                                        }else {
-                                            end_of_stream_rhs = true;
-                                            end_of_stream_tp_rhs = tp;
-                                        }
+                                        end_of_stream_rhs = true;
+                                        end_of_stream_tp_rhs = tp;
 
                                         if worker_index == 0 {
                                             output.session(&time).give((ts, MetaData(flag, is)))
@@ -877,13 +787,9 @@ impl<G: Scope<Timestamp = usize>> Operators<G>
                         });
 
                         // manage releasing of time points
-                        notificator.for_each(
-                            &[lhs_input.frontier(), rhs_input.frontier()],
-                            |time, _| {
-
+                        notificator.for_each(&[lhs_input.frontier(), rhs_input.frontier()], |time, _| {
                                 let current_tp = time.time();
                                 alphas.iter_mut().for_each(|(_, ds)| { ds.safe_remove_subscriber(&mut time_table, interval, *current_tp); });
-                                //println!("UNTIL    Worker {}   TP {} out {}    sum_out {}", worker_index, current_tp, curr, out);
                                 let current_ts = *time_table.entry(*current_tp).or_default();
                                 let b = match interval.get_end() {
                                     None => 0,
@@ -903,7 +809,6 @@ impl<G: Scope<Timestamp = usize>> Operators<G>
                                         capas.remove(&t);
                                         sorted_capas.remove(&t).unwrap_or_default();
                                         unique_beta.remove(&t).unwrap_or_default();
-                                        //time_table.remove(&t);
                                     }
                                 }
 
@@ -1265,6 +1170,10 @@ fn prev_successor(tp : usize, ts : usize, stash: &mut HashMap<usize, Vec<Vec<Con
 }
 
 fn prev_predecessor(tuple : Vec<Constant>, tp : usize, ts : usize, stash: &mut HashMap<usize, Vec<Vec<Constant>>>, tp_to_ts: &mut HashMap<usize, usize>, time_interval: TimeInterval) -> Vec<(usize, Record)> {
+    if tuple.is_empty() {
+        return vec![]
+    }
+
     let mut result : Vec<(usize, FlowValues)> = Vec::new();
     if tp_to_ts.contains_key(&(tp+1)) {
         let alpha_ts = *tp_to_ts.entry(tp+1).or_default();
@@ -1289,7 +1198,7 @@ fn next_predecessor(tp : usize, ts : usize, stash: &mut HashMap<usize, Vec<Vec<C
             for tup in stashed_tuples.clone().drain(..) {
                 // todo rename current and previous ts or next
                 if mem_until(beta_ts, ts, time_interval) {
-                    result.push(((ts, Data(true, tup))));
+                    result.push((ts, Data(true, tup)));
                 }
             }
         }
@@ -1298,12 +1207,16 @@ fn next_predecessor(tp : usize, ts : usize, stash: &mut HashMap<usize, Vec<Vec<C
 }
 
 fn next_successor(tuple: Vec<Constant>, tp : usize, ts : usize, stash: &mut HashMap<usize, Vec<Vec<Constant>>>, tp_to_ts: &mut HashMap<usize, usize>, time_interval: TimeInterval) -> Vec<(usize, Record)> {
+    if tuple.is_empty() {
+        return vec![]
+    }
+
     let mut result : Vec<(usize, FlowValues)> = Vec::new();
     if tp > 0 {
         if tp_to_ts.contains_key(&(tp-1)) {
             let alpha_ts = *tp_to_ts.entry(tp-1).or_default();
             if mem_until(ts, alpha_ts, time_interval) {
-                result.push(((alpha_ts, Data(true, tuple))));
+                result.push((alpha_ts, Data(true, tuple)));
             }
         } else {
             stash.entry(tp).or_insert_with(|| Vec::new()).push(tuple);
@@ -1515,6 +1428,9 @@ pub(crate) fn process_beta(
     tuple: Vec<Constant>, rhs_index_location: Vec<usize>, alphas: &mut HashMap<Vec<Constant>, NaiveSatisfactionDs>,
     interval: TimeInterval, mode: bool, unique_beta: &mut HashMap<usize, HashSet<Vec<Constant>>>) -> Vec<(usize, usize, Vec<Constant>)> {
     tp_to_ts.entry(tp).or_insert_with(|| ts);
+    if tuple.is_empty() {
+        return vec![];
+    }
     //println!("Index locs {:?}", rhs_index_location.clone());
     let key_assignments = split_keys_values(tuple.clone(), rhs_index_location);
     //println!("Key assignement {:?}", key_assignments);

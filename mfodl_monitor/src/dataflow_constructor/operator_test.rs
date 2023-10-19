@@ -46,12 +46,12 @@ mod test {
     #[test]
     fn one_one_interval_once() {
         let data_lhs = vec![
-            vec![StreamData::M(0, true)],
-            vec![StreamData::M(1, true)],
-            vec![StreamData::M(2, true)],
-            vec![StreamData::M(3, true)],
-            vec![StreamData::M(4, true)],
-            vec![StreamData::M(5, true)]
+            vec![StreamData::D(0, vec![])],
+            vec![StreamData::D(1, vec![])],
+            vec![StreamData::D(2, vec![])],
+            vec![StreamData::D(3, vec![])],
+            vec![StreamData::D(4, vec![])],
+            vec![StreamData::D(5, vec![])]
         ];
 
         // betas
@@ -61,7 +61,7 @@ mod test {
                 StreamData::D(0, vec![3, 10]),
                 StreamData::D(0, vec![4, 10]),
             ],
-            vec![StreamData::M(1, true)],
+            vec![StreamData::D(1, vec![])],
             vec![StreamData::D(2, vec![2, 100])],
             vec![StreamData::D(3, vec![5, 5])],
             vec![StreamData::D(4, vec![6, 6])],
@@ -177,9 +177,9 @@ mod test {
     #[test]
     fn next_test() {
         let data_lhs = vec![
-            vec![StreamData::M(0,true)],
+            vec![StreamData::D(0,vec![])],
             vec![StreamData::D(10, vec![1,2])],
-            vec![StreamData::M(20, true)],
+            vec![StreamData::D(20, vec![])],
             vec![StreamData::D(30, vec![2,3])],
             vec![StreamData::D(40, vec![2,3])]
         ];
@@ -277,9 +277,9 @@ mod test {
         }
 
         let data_lhs = vec![
-            vec![StreamData::M(0,true)],
+            vec![StreamData::D(0,vec![])],
             vec![StreamData::D(1, vec![1,2])],
-            vec![StreamData::M(2, true)],
+            vec![StreamData::D(2, vec![])],
             vec![StreamData::D(3, vec![2,3])],
             vec![StreamData::D(4, vec![2,3])]
         ];
@@ -320,9 +320,9 @@ mod test {
     #[test]
     fn prev_test() {
         let data_lhs = vec![
-            vec![StreamData::M(0,true)],
+            vec![StreamData::D(0,vec![])],
             vec![StreamData::D(10, vec![1,2])],
-            vec![StreamData::M(20, true)],
+            vec![StreamData::D(20, vec![])],
             vec![StreamData::D(30, vec![2,3])],
             vec![StreamData::D(40, vec![2,3])]
         ];
@@ -418,9 +418,9 @@ mod test {
         }
 
         let data_lhs = vec![
-            vec![StreamData::M(0,true)],
+            vec![StreamData::D(0,vec![])],
             vec![StreamData::D(1, vec![1,2])],
-            vec![StreamData::M(2, true)],
+            vec![StreamData::D(2, vec![])],
             vec![StreamData::D(3, vec![2,3])],
             vec![StreamData::D(4, vec![2,3])]
         ];
@@ -460,12 +460,12 @@ mod test {
     #[test]
     fn one_one_interval_once_different_ts_tp() {
         let data_lhs = vec![
-            vec![StreamData::M(10, true)],
-            vec![StreamData::M(11, true)],
-            vec![StreamData::M(12, true)],
-            vec![StreamData::M(13, true)],
-            vec![StreamData::M(14, true)],
-            vec![StreamData::M(15, true)]
+            vec![StreamData::D(10, vec![])],
+            vec![StreamData::D(11, vec![])],
+            vec![StreamData::D(12, vec![])],
+            vec![StreamData::D(13, vec![])],
+            vec![StreamData::D(14, vec![])],
+            vec![StreamData::D(15, vec![])]
         ];
 
         // betas
@@ -475,7 +475,7 @@ mod test {
                 StreamData::D(10, vec![3, 10]),
                 StreamData::D(10, vec![4, 10]),
             ],
-            vec![StreamData::M(11, true)],
+            vec![StreamData::D(11, vec![])],
             vec![StreamData::D(12, vec![2, 100])],
             vec![StreamData::D(13, vec![5, 5])],
             vec![StreamData::D(14, vec![6, 6])],
@@ -591,12 +591,12 @@ mod test {
     #[test]
     fn one_one_interval_eventually() {
         let data_lhs = vec![
-            vec![StreamData::M(0, true)],
-            vec![StreamData::M(1, true)],
-            vec![StreamData::M(2, true)],
-            vec![StreamData::M(3, true)],
-            vec![StreamData::M(4, true)],
-            vec![StreamData::M(5, true)],
+            vec![StreamData::D(0, vec![])],
+            vec![StreamData::D(1, vec![])],
+            vec![StreamData::D(2, vec![])],
+            vec![StreamData::D(3, vec![])],
+            vec![StreamData::D(4, vec![])],
+            vec![StreamData::D(5, vec![])]
         ];
 
         // betas
@@ -606,7 +606,7 @@ mod test {
                 StreamData::D(0, vec![3, 10]),
                 StreamData::D(0, vec![4, 10]),
             ],
-            vec![StreamData::M(1, true)],
+            vec![StreamData::D(1, vec![])],
             vec![StreamData::D(2, vec![2, 100])],
             vec![StreamData::D(3, vec![5, 5])],
             vec![StreamData::D(4, vec![6, 6])],
@@ -723,12 +723,12 @@ mod test {
     #[test]
     fn one_one_interval_eventually_different_ts_tp() {
         let data_lhs = vec![
-            vec![StreamData::M(10, true)],
-            vec![StreamData::M(11, true)],
-            vec![StreamData::M(12, true)],
-            vec![StreamData::M(13, true)],
-            vec![StreamData::M(14, true)],
-            vec![StreamData::M(15, true)],
+            vec![StreamData::D(10, vec![])],
+            vec![StreamData::D(11, vec![])],
+            vec![StreamData::D(12, vec![])],
+            vec![StreamData::D(13, vec![])],
+            vec![StreamData::D(14, vec![])],
+            vec![StreamData::D(15, vec![])]
         ];
 
         // betas
@@ -738,7 +738,7 @@ mod test {
                 StreamData::D(10, vec![3, 10]),
                 StreamData::D(10, vec![4, 10]),
             ],
-            vec![StreamData::M(11, true)],
+            vec![StreamData::D(11, vec![])],
             vec![StreamData::D(12, vec![2, 100])],
             vec![StreamData::D(13, vec![5, 5])],
             vec![StreamData::D(14, vec![6, 6])],
@@ -858,12 +858,12 @@ mod test {
     fn reorder_once_since() {
         //alphas
         let data_lhs = vec![
-            vec![StreamData::M(0, true)],
-            vec![StreamData::M(1, true)],
-            vec![StreamData::M(2, true)],
-            vec![StreamData::M(3, true)],
-            vec![StreamData::M(4, true)],
-            vec![StreamData::M(5, true)],
+            vec![StreamData::D(0, vec![])],
+            vec![StreamData::D(1, vec![])],
+            vec![StreamData::D(2, vec![])],
+            vec![StreamData::D(3, vec![])],
+            vec![StreamData::D(4, vec![])],
+            vec![StreamData::D(5, vec![])],
         ];
 
         // betas
@@ -2034,11 +2034,11 @@ mod test {
 
         // betas
         let data_rhs = vec![
-            vec![StreamData::M(0, true)],
-            vec![StreamData::M(1, true)],
-            vec![StreamData::M(2, true)],
-            vec![StreamData::M(3, true)],
-            vec![StreamData::M(4, true)],
+            vec![StreamData::D(0, vec![])],
+            vec![StreamData::D(1, vec![])],
+            vec![StreamData::D(2, vec![])],
+            vec![StreamData::D(3, vec![])],
+            vec![StreamData::D(4, vec![])],
             vec![StreamData::D(5, vec![1, 10])],
         ];
 
@@ -2128,11 +2128,11 @@ mod test {
 
         // betas
         let data_rhs = vec![
-            vec![StreamData::M(0, true)],
-            vec![StreamData::M(1, true)],
-            vec![StreamData::M(2, true)],
+            vec![StreamData::D(0, vec![])],
+            vec![StreamData::D(1, vec![])],
+            vec![StreamData::D(2, vec![])],
             vec![StreamData::D(3, vec![1, 20])],
-            vec![StreamData::M(4, true)],
+            vec![StreamData::D(4, vec![])],
             vec![StreamData::D(5, vec![1, 10])],
         ];
 
@@ -2230,16 +2230,16 @@ mod test {
             vec![StreamData::D(2, vec![1])],
             vec![StreamData::D(3, vec![1])],
             vec![StreamData::D(4, vec![1])],
-            vec![StreamData::M(5, true)],
+            vec![StreamData::D(5, vec![])],
         ];
 
         // betas
         let data_rhs = vec![
-            vec![StreamData::M(0, true)],
-            vec![StreamData::M(1, true)],
-            vec![StreamData::M(2, true)],
+            vec![StreamData::D(0, vec![])],
+            vec![StreamData::D(1, vec![])],
+            vec![StreamData::D(2, vec![])],
             vec![StreamData::D(3, vec![1, 20])],
-            vec![StreamData::M(4, true)],
+            vec![StreamData::D(4, vec![])],
             vec![StreamData::D(5, vec![1, 10])],
         ];
 
@@ -3248,11 +3248,11 @@ mod test {
         ];
 
         let data_rhs = vec![
-            vec![StreamData::M(0, true)],
-            vec![StreamData::M(1, true)],
-            vec![StreamData::M(2, true)],
-            vec![StreamData::M(3, true)],
-            vec![StreamData::M(4, true)],
+            vec![StreamData::D(0, vec![])],
+            vec![StreamData::D(1, vec![])],
+            vec![StreamData::D(2, vec![])],
+            vec![StreamData::D(3, vec![])],
+            vec![StreamData::D(4, vec![])],
             vec![StreamData::D(5, vec![1, 1])],
         ];
 
@@ -3317,11 +3317,11 @@ mod test {
         ];
 
         let data_rhs = vec![
-            vec![StreamData::M(0, true)],
-            vec![StreamData::M(1, true)],
+            vec![StreamData::D(0, vec![])],
+            vec![StreamData::D(1, vec![])],
             vec![StreamData::D(2, vec![1, 2])],
-            vec![StreamData::M(3, true)],
-            vec![StreamData::M(4, true)],
+            vec![StreamData::D(3, vec![])],
+            vec![StreamData::D(4, vec![])],
             vec![StreamData::D(5, vec![1, 1])],
         ];
 
@@ -3379,11 +3379,11 @@ mod test {
         ];
 
         let data_rhs = vec![
-            vec![StreamData::M(0, true)],
-            vec![StreamData::M(1, true)],
+            vec![StreamData::D(0, vec![])],
+            vec![StreamData::D(1, vec![])],
             vec![StreamData::D(2, vec![1, 2])],
-            vec![StreamData::M(3, true)],
-            vec![StreamData::M(4, true)],
+            vec![StreamData::D(3, vec![])],
+            vec![StreamData::D(4, vec![])],
             vec![StreamData::D(5, vec![1, 1])],
         ];
 
@@ -3440,11 +3440,11 @@ mod test {
         ];
 
         let data_rhs = vec![
-            vec![StreamData::M(2, true)],
-            vec![StreamData::M(4, true)],
-            vec![StreamData::M(6, true)],
-            vec![StreamData::M(8, true)],
-            vec![StreamData::M(10, true)],
+            vec![StreamData::D(2, vec![])],
+            vec![StreamData::D(4, vec![])],
+            vec![StreamData::D(6, vec![])],
+            vec![StreamData::D(8, vec![])],
+            vec![StreamData::D(10, vec![])],
             vec![StreamData::D(12, vec![1, 1])],
         ];
 
@@ -3509,11 +3509,11 @@ mod test {
         ];
 
         let data_rhs = vec![
-            vec![StreamData::M(2, true)],
-            vec![StreamData::M(4, true)],
-            vec![StreamData::M(6, true)],
-            vec![StreamData::M(8, true)],
-            vec![StreamData::M(10, true)],
+            vec![StreamData::D(2, vec![])],
+            vec![StreamData::D(4, vec![])],
+            vec![StreamData::D(6, vec![])],
+            vec![StreamData::D(8, vec![])],
+            vec![StreamData::D(10, vec![])],
             vec![StreamData::D(12, vec![1, 1])],
         ];
 
@@ -3576,11 +3576,11 @@ mod test {
         ];
 
         let data_rhs = vec![
-            vec![StreamData::M(2, true)],
-            vec![StreamData::M(4, true)],
-            vec![StreamData::M(6, true)],
-            vec![StreamData::M(8, true)],
-            vec![StreamData::M(10, true)],
+            vec![StreamData::D(2, vec![])],
+            vec![StreamData::D(4, vec![])],
+            vec![StreamData::D(6, vec![])],
+            vec![StreamData::D(8, vec![])],
+            vec![StreamData::D(10, vec![])],
             vec![StreamData::D(12, vec![1, 1])],
         ];
 
