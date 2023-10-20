@@ -47,7 +47,6 @@ pub fn create_dataflow<G: Scope<Timestamp = usize>>(
     };
 
     let mut todo = graph.get_base_formulas();
-    println!("Sub formulas {:?}", todo);
     todo.sort();
     let mut new_todo = Vec::new();
     let mut visitor = 0;
@@ -79,8 +78,6 @@ pub fn create_dataflow<G: Scope<Timestamp = usize>>(
     }
 
     let policy = graph.get_policy_formula();
-    println!("Graph formula {}", policy);
-    println!("Dependancy Graph {}", graph);
     if dataflow_constructor.stream_exists(&policy) {
         let (tmp_str, tmp_stream) = dataflow_constructor.get_stream(&policy);
         // add exhaust operator to filter all metadata before pushing data to output
@@ -100,6 +97,7 @@ impl<'a, G: Scope<Timestamp = usize>> DataflowConstructor<G> {
         *visitor = visitor.clone() + 1;
         let (f_name, args) = new_split_fact(f);
         let mut tp_to_ts: HashMap<usize, usize> = HashMap::new();
+        let mut complete_time : HashSet<usize> = HashSet::new();
         let exchange = Exchange::new(move |event: &(usize, String)| calculate_hash(&event.1));
 
         let simple_mode = is_simple_mode(args.clone());
@@ -123,6 +121,7 @@ impl<'a, G: Scope<Timestamp = usize>> DataflowConstructor<G> {
                             let name_copy = f_name.clone();
                             let f_vars_args_copy = f_vars_args.clone();
 
+                            let mut current_ts = data[0].clone().0;
                             data.iter().for_each(|(ts, d)| {
                                 let f = parse_formula(&d);
                                 tp_to_ts.entry(tp).or_insert_with(|| *ts);
@@ -130,8 +129,8 @@ impl<'a, G: Scope<Timestamp = usize>> DataflowConstructor<G> {
                                     Fact(name, vec) => {
                                         if vec.is_empty() {
                                             output.session(&time).give((ts.clone(), MetaData(true, true)));
+                                            complete_time.insert(tp);
                                         } else {
-                                            //let (name, vars, vals) = split_vars_from_vals(&f, &var_indices_copy, &val_indices_copy);
                                             if name == name_copy {
                                                 if let Some(mapping) = match_vars(f_vars_args_copy.clone(), vec.clone()) {
                                                     let mut duplicates : HashSet<Arg> = HashSet::new();
@@ -161,12 +160,14 @@ impl<'a, G: Scope<Timestamp = usize>> DataflowConstructor<G> {
                                                         if !stash.entry((tp, *ts)).or_default().contains(d) {
                                                             stash.entry((tp, *ts)).or_default().insert(d.clone());
                                                             output.session(&time).give((*ts, Data(true, new_vars)));
+                                                            complete_time.insert(tp);
                                                         }
                                                     } else {
                                                         let mut tmp = HashSet::with_capacity(8);
                                                         tmp.insert(d.clone());
                                                         stash.insert((tp, *ts), tmp);
                                                         output.session(&time).give((*ts, Data(true, new_vars)));
+                                                        complete_time.insert(tp);
                                                     }
                                                 }
                                             }
@@ -179,12 +180,17 @@ impl<'a, G: Scope<Timestamp = usize>> DataflowConstructor<G> {
                                     }
                                     _ => {}
                                 };
-                            })
+                            });
+                            if let None = complete_time.get(&tp) {
+                                output.session(&time).give((current_ts, MetaData(true, true)));
+                            }
+                            // if no data send at tp,ts send meta data
                         }
 
                         notifier.for_each(&[input.frontier()], |time, _inf| {
                             let ts = tp_to_ts.entry(*time.time()).or_default();
                             stash.remove(&(*time.time(), ts.clone()));
+                            complete_time.remove(time.time());
                         });
                     }
                 })
@@ -201,6 +207,7 @@ impl<'a, G: Scope<Timestamp = usize>> DataflowConstructor<G> {
                             let tp = time.time().clone();
                             let name_copy = f_name.clone();
 
+                            let mut current_ts = data[0].clone().0;
                             data.iter().for_each(|(ts, d)| {
                                 let f = parse_formula(&d);
                                 tp_to_ts.entry(tp).or_insert_with(|| *ts);
@@ -208,6 +215,7 @@ impl<'a, G: Scope<Timestamp = usize>> DataflowConstructor<G> {
                                     Fact(name, vec) => {
                                         if vec.is_empty() {
                                             output.session(&time).give((ts.clone(), MetaData(true, true)));
+                                            complete_time.insert(tp);
                                         } else {
                                             if name == name_copy {
                                                 if stash.contains_key(&(tp, *ts)) {
@@ -221,6 +229,7 @@ impl<'a, G: Scope<Timestamp = usize>> DataflowConstructor<G> {
                                                             }
                                                         }
                                                         output.session(&time).give((*ts, Data(true, tmp)));
+                                                        complete_time.insert(tp);
                                                     }
                                                 } else {
                                                     let mut tmp = HashSet::with_capacity(8);
@@ -234,6 +243,7 @@ impl<'a, G: Scope<Timestamp = usize>> DataflowConstructor<G> {
                                                         }
                                                     }
                                                     output.session(&time).give((*ts, Data(true, tmp)));
+                                                    complete_time.insert(tp);
                                                 }
                                             }
                                         }
@@ -245,12 +255,16 @@ impl<'a, G: Scope<Timestamp = usize>> DataflowConstructor<G> {
                                     }
                                     _ => {}
                                 };
-                            })
+                            });
+                            if let None = complete_time.get(&tp) {
+                                output.session(&time).give((current_ts, MetaData(true, true)));
+                            }
                         }
 
                         notifier.for_each(&[input.frontier()], |time, _inf| {
                             let ts = tp_to_ts.entry(*time.time()).or_default();
                             stash.remove(&(*time.time(), ts.clone()));
+                            complete_time.remove(time.time());
                         });
                     }
                 })
@@ -347,7 +361,6 @@ impl<'a, G: Scope<Timestamp = usize>> DataflowConstructor<G> {
         if self.stream_exists(f) {
             return;
         }
-        println!("In create stream");
 
         match f.clone() {
             Fact(_, _) => {
@@ -391,19 +404,16 @@ impl<'a, G: Scope<Timestamp = usize>> DataflowConstructor<G> {
                 lhs.join(visitor, &rhs, &attrs1, &attrs2)
             }
             Expr::Next(e1, interval) =>{
-                println!("called:");
                 let (attrs1, stream) = self.create_stream_from_evaluation_plan(visitor, *e1, dedup);
                 stream.distribute(&mut 0, true, &attrs1, &vec![]).1.
                     next(visitor, &attrs1, interval)
             }
             Expr::Prev(e1, interval) =>{
-                println!("called:");
                 let (attrs1, stream) = self.create_stream_from_evaluation_plan(visitor, *e1, dedup);
                 stream.distribute(&mut 0, true, &attrs1, &vec![]).1.
                     prev(visitor, &attrs1, interval)
             }
             Expr::Once(e1, interval) =>{
-                println!("called:");
                 let (attrs1, stream) = self.create_stream_from_evaluation_plan(visitor, *e1, dedup);
                 stream.distribute(&mut 0, true, &attrs1, &vec![]).1.
                     once(visitor, &attrs1, interval, dedup)
@@ -695,12 +705,11 @@ mod tests {
     use timely::dataflow::operators::{Probe, UnorderedInput};
 
     use ::{build_dependency_graph, TS};
-    use parser::csv_parser::{parse_csv_file_to_vec, parse_verimon_results};
 
     use parser::formula_syntax_tree::Constant::{Int, Str};
     use timeunits::TimeInterval;
 
-    const NUM_WORKERS: usize = 1;
+    const NUM_WORKERS: usize = 2;
 
     #[test]
     fn base_stream_test() {
@@ -817,7 +826,7 @@ mod tests {
         let expected = vec![
             (0, vec![(0, Data(true, vec![Int(4), Int(3)]))]),
             (1, vec![(1, Data(true, vec![Int(6), Int(5)]))]),
-            (1, vec![(1, Data(true, vec![Int(8), Int(7)]))]),
+            (2, vec![(2, Data(true, vec![Int(8), Int(7)]))]),
             (3, vec![(3, Data(true, vec![Int(5), Int(3)]))]),
         ];
 
@@ -1227,7 +1236,6 @@ mod tests {
 
             let (mut input, cap, _probe) = worker.dataflow::<usize, _, _>(|scope| {
                 let ((input, input_cap), stream) = scope.new_unordered_input::<(usize, String)>();
-
                 let (_attrs, output) = create_dataflow(graph.clone(), stream, 0, false);
 
                 let probe = output.probe();
@@ -1237,10 +1245,6 @@ mod tests {
             });
 
             let _next_epoch = times[0].0;
-            //input.advance_to(next_epoch);
-
-            //worker.step_while(|| probe.less_than(input.time()));
-            // Send data and step the workers
             for round in 0usize..times.len() {
                 let next_epoch = times[round].0;
                 let new_prod = next_epoch.clone();
@@ -1254,10 +1258,6 @@ mod tests {
                             .give((times[round].1, d));
                     }
                 }
-
-                //input.advance_to(next_epoch);
-
-                //worker.step_while(|| probe.less_than(input.time()));
                 worker.step();
             }
             let new_prod = times.len();
@@ -1274,9 +1274,6 @@ mod tests {
             .cloned()
             .map(|(time, tuples)| (time, tuples))
             .collect();
-
-        //sort_operator_result(&mut actual_res);
-        //sort_operator_result(&mut expected);
 
         // Printing results:
         println!("\nExpected:");
@@ -1682,29 +1679,27 @@ mod tests {
         ];
 
         test_dataflow_unordered(policy, data1.clone(), times.clone(), expected);
+    }
 
-        // (ONCE[0, 7] (A(x,y) AND B(y,z))) AND NOT EVENTUALLY [0, 7] C(z,x)
-        //let policy = "Once [0, 7] (A(x,y) && B(y,z)) && (~(Eventually [0, 7] C(z, x)))".to_string();
-        let policy = "(Once [0, 7] (A(x,y) && B(y,z))) && (~Eventually [0, 7] C(z, x))".to_string();
+    #[test]
+    fn benchmark_full() {
+        let times = vec![(0, 0), (1, 1), (2, 2)];
+
+        let data = vec![
+            vec!["A(1, 1)", "B(1, 2)"],
+            vec!["A(1, 2)", "B(2, 1)"],
+            vec!["B(2, 2)", "A(2, 2)", "C(1,1)"],
+        ];
+        let policy = "(Once[0, 7] (A(x,y) && B(y,z))) && ~(Eventually [0, 7] C(z, x))".to_string();
         let expected = vec![
-            (
-                0,
-                vec![(0, Data(true, vec![Int(1), Int(1), Int(2)]))],
-            ),
-            (
-                1,
-                vec![(1, Data(true, vec![Int(1), Int(1), Int(2)]))],
-            ),
-            (
-                2,
-                vec![
-                    (2, Data(true, vec![Int(1), Int(1), Int(2)])),
-                    (2, Data(true, vec![Int(2), Int(2), Int(2)])),
-                ],
-            ),
+            (0, vec![(0, Data(true, vec![Int(1), Int(1), Int(2)]))]),
+            (1, vec![(1, Data(true, vec![Int(1), Int(1), Int(2)]))]),
+            (2, vec![
+                (2, Data(true, vec![Int(1), Int(1), Int(2)])),
+                (2, Data(true, vec![Int(2), Int(2), Int(2)])),
+            ],),
         ];
 
-        println!("{}", parse_formula(&policy));
         test_dataflow_unordered(policy, data.clone(), times.clone(), expected);
     }
 

@@ -938,6 +938,37 @@ mod test {
     }
 
     #[test]
+    fn eventually_unary_test() {
+        let data_rhs = vec![
+            vec![StreamData::M(0, true)],
+            vec![StreamData::M(1, true)],
+            vec![StreamData::D(2, vec![1, 1])]
+        ];
+
+        let expected = vec![
+            (0, vec![(0, vec![1, 1])]),
+            (1, vec![(1, vec![1, 1])]),
+            (2, vec![(2, vec![1, 1])])
+        ];
+
+        let times = vec![(0), (1), (2)];
+        let rhs_attrs: Vec<String> = vec!["x".into(), "y".into()];
+
+        let time_interval = TimeInterval::new(TS::new(0), TS::new(7));
+        for _x in 0..NUMBER_OF_ROUNDS {
+            test_unary_once_eventually(
+                1,
+                data_rhs.clone(),
+                rhs_attrs.clone(),
+                times.clone(),
+                expected.clone(),
+                new_order_shuffle,
+                time_interval.clone(),
+            );
+        }
+    }
+
+    #[test]
     fn one_one_interval_eventually_unary() {
         // betas
         let data_rhs = vec![
