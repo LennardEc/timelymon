@@ -242,6 +242,10 @@ pub fn free_variables(f: Formula) -> BTreeSet<Arg> {
     match f.clone() {
         Not(f) => free_variables(*f),
         Fact(_name, args) => args.into_iter().filter(|x| is_var(x)).collect(),
+        Next(lhs, _time) | Prev(lhs, _time) => {
+            let mut l = free_variables(*lhs);
+            return l;
+        }
         Once(lhs, _time) | Eventually(lhs, _time) => {
             let mut l = free_variables(*lhs);
             return l;
@@ -390,16 +394,15 @@ pub fn build_once(rhs: Formula, interval: TimeInterval) -> Formula {
     Once(Box::new(rhs), interval)
 }
 
-pub fn build_historically(rhs: Formula, interval: TimeInterval) -> Formula {
-    build_not(build_once(build_not(rhs), interval))
-}
-
 pub fn build_eventually(rhs: Formula, interval: TimeInterval) -> Formula {
     Eventually(Box::new(rhs), interval)
 }
 
+pub fn build_historically(rhs: Formula, interval: TimeInterval) -> Formula {
+    build_not(build_once(build_not(rhs), interval))
+}
+
 pub fn build_always(rhs: Formula, interval: TimeInterval) -> Formula {
-    //build_not(Until(Box::new(True), Box::new(build_not(rhs)), interval))
     build_not(build_eventually(build_not(rhs), interval))
 }
 

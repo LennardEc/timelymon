@@ -180,7 +180,6 @@ fn generate_boolean_evaluation_plan(f: Formula) -> Expr {
             let subf_expr = build_assignment(*subf);
             build_neg_projection(var, subf_expr)
         }
-
         _ => Error(format!(
             "Unrecognised formula for boolean evaluation plan
                             generation: {:?}",

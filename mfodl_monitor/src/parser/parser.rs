@@ -198,13 +198,13 @@ named!(formula_l1<&str, Formula>,
 //              exists | forall | fact
 named!(formula_l2<&str, Formula>,
     ws!(alt_complete!(
-        true_f | false_f | bracketted_formula | prev | next | forall | exists | fact | empty_fact | eos | equals | not_equals | once | eventually | always | historically
+        true_f | false_f | once | eventually | bracketted_formula | prev | next | forall | exists | fact | empty_fact | eos | equals | not_equals | always | historically
     ))
 );
 
 named!(prev<&str, Formula>,
     ws!(do_parse!(
-        tag!("prev") >>
+        tag!("Prev") >>
         time_frame: interval >>
         f: formula_l2 >>
         (build_prev(f, time_frame))
@@ -213,7 +213,7 @@ named!(prev<&str, Formula>,
 
 named!(next<&str, Formula>,
     ws!(do_parse!(
-        tag!("next") >>
+        tag!("Next") >>
         time_frame: interval >>
         f: formula_l2 >>
         (build_next(f, time_frame))
@@ -238,9 +238,7 @@ named!(historically<&str, Formula>,
         tag!("Historically") >>
         time_frame: interval >>
         rhs: formula_l1 >>
-            (
-                build_historically(rhs, time_frame)
-            )
+        (build_historically(rhs, time_frame))
         )
     )
 );
@@ -250,9 +248,7 @@ named!(once<&str, Formula>,
         tag!("Once") >>
         time_frame: interval >>
         rhs: formula_l2 >>
-            (
-                build_once(rhs, time_frame)
-            )
+        (build_once(rhs, time_frame))
         )
     )
 );
@@ -262,9 +258,7 @@ named!(eventually<&str, Formula>,
         tag!("Eventually") >>
         time_frame: interval >>
         rhs: formula_l2 >>
-            (
-                build_eventually(rhs, time_frame)
-            )
+            (build_eventually(rhs, time_frame))
         )
     )
 );
@@ -274,8 +268,7 @@ named!(eventually<&str, Formula>,
 named!(fact<&str, Formula>,
     ws!(do_parse!(
         name: take_while!(|c| {
-            let forbidden_fact_name_chars = ['(', ')', '<', '|', '[', ']', '@',
-                                             '.', '+', '?', '='];
+            let forbidden_fact_name_chars = ['(', ')', '<', '|', '[', ']', '@','.', '+', '?', '='];
             !forbidden_fact_name_chars.contains(&c)
         }) >>
         args: delimited!(
@@ -292,11 +285,9 @@ named!(fact<&str, Formula>,
 named!(empty_fact<&str, Formula>,
     ws!(do_parse!(
         name: take_while!(|c| {
-            let forbidden_fact_name_chars = ['(', ')', '<', '|', '[', ']', '@',
-                                             '.', '+', '?', '='];
+            let forbidden_fact_name_chars = ['(', ')', '<', '|', '[', ']', '@','.', '+', '?', '='];
             !forbidden_fact_name_chars.contains(&c)
-        }) >>
-        args: tag!("()") >>
+        }) >> args: tag!("()") >>
         (build_fact_args(name, vec![]))
     ))
 );
@@ -439,8 +430,6 @@ named!(inf_interval<&str, TimeInterval>,
        tag!("[") >>
        start: digit >>
        tag!(",inf]") >>
-       //tag!("inf") >>
-       //tag!("]") >>
        (TimeInterval::new(TS::new(start.parse::<usize>().unwrap()), TS::INFINITY))
     ))
 );
@@ -548,6 +537,39 @@ mod tests {
         let output = parse_formula(input);
         let expected_output =
             build_once(test_formula(None), TimeInterval::new(TS::new(0), TS::new(1)));
+        assert_eq!(expected_output, output);
+    }
+
+    #[test]
+    fn variable_patterns() {
+        let input = &format!("(Once [0,1] A(x,y) && B(y,z)) && ~Eventually [0,1] C(z,x)");
+        let output = parse_formula(input);
+        let expected_output =
+        build_anticonj(
+            build_conj(
+                build_once(build_fact("A", vec!["x", "y"]), TimeInterval::new(TS::new(0), TS::new(1))),
+                build_fact("B", vec!["y", "z"])
+            ),
+            build_eventually(build_fact("C", vec!["z", "x"]), TimeInterval::new(TS::new(0), TS::new(1)))
+        );
+        assert_eq!(expected_output, output);
+    }
+
+    #[test]
+    fn next() {
+        let input = &format!("Next [0,1] {s}", s = TEST_FACT);
+        let output = parse_formula(input);
+        let expected_output =
+            build_next(test_formula(None), TimeInterval::new(TS::new(0), TS::new(1)));
+        assert_eq!(expected_output, output);
+    }
+
+    #[test]
+    fn prev() {
+        let input = &format!("Prev [0,1] {s}", s = TEST_FACT);
+        let output = parse_formula(input);
+        let expected_output =
+            build_prev(test_formula(None), TimeInterval::new(TS::new(0), TS::new(1)));
         assert_eq!(expected_output, output);
     }
 
