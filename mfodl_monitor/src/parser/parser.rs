@@ -20,6 +20,8 @@ use parser::parser::Constant::{Str, Int};
 /// formula_l2    --> once            |
 ///                   always          |
 ///                   historically    |
+///                   prev            |
+///                   next            |
 ///                   '(' formula ')' |
 ///                   'E' var '.' formula_l1 |
 ///                   'A' var '.' formula_l1 |
@@ -196,9 +198,28 @@ named!(formula_l1<&str, Formula>,
 //              exists | forall | fact
 named!(formula_l2<&str, Formula>,
     ws!(alt_complete!(
-        true_f | false_f | bracketted_formula | forall | exists | fact | empty_fact | eos | once | eventually | equals | not_equals | always | historically
+        true_f | false_f | bracketted_formula | prev | next | forall | exists | fact | empty_fact | eos | equals | not_equals | once | eventually | always | historically
     ))
 );
+
+named!(prev<&str, Formula>,
+    ws!(do_parse!(
+        tag!("prev") >>
+        time_frame: interval >>
+        f: formula_l2 >>
+        (build_prev(f, time_frame))
+    ))
+);
+
+named!(next<&str, Formula>,
+    ws!(do_parse!(
+        tag!("next") >>
+        time_frame: interval >>
+        f: formula_l2 >>
+        (build_next(f, time_frame))
+    ))
+);
+
 
 named!(always<&str, Formula>,
     ws!(do_parse!(
@@ -228,7 +249,7 @@ named!(once<&str, Formula>,
     ws!(do_parse!(
         tag!("Once") >>
         time_frame: interval >>
-        rhs: formula_l1 >>
+        rhs: formula_l2 >>
             (
                 build_once(rhs, time_frame)
             )
@@ -240,7 +261,7 @@ named!(eventually<&str, Formula>,
     ws!(do_parse!(
         tag!("Eventually") >>
         time_frame: interval >>
-        rhs: formula_l1 >>
+        rhs: formula_l2 >>
             (
                 build_eventually(rhs, time_frame)
             )
@@ -418,6 +439,8 @@ named!(inf_interval<&str, TimeInterval>,
        tag!("[") >>
        start: digit >>
        tag!(",inf]") >>
+       //tag!("inf") >>
+       //tag!("]") >>
        (TimeInterval::new(TS::new(start.parse::<usize>().unwrap()), TS::INFINITY))
     ))
 );

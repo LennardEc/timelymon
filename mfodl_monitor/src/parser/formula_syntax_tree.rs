@@ -27,6 +27,9 @@ pub enum Formula {
     Once(Box<Formula>, TimeInterval),
     Eventually(Box<Formula>, TimeInterval),
 
+    Next(Box<Formula>, TimeInterval),
+    Prev(Box<Formula>, TimeInterval),
+
     FormulaError(String),
 }
 
@@ -194,6 +197,28 @@ impl fmt::Display for Formula {
             }
             Eos => {
                 str.push_str("<eos>");
+            }
+            Next(lhs, time) => {
+                let mut tmp = String::new();
+                tmp.push_str(&"next");
+                tmp.push_str(&"[");
+                tmp.push_str(&*time.start.to_string());
+                tmp.push_str(&", ");
+                tmp.push_str(&*time.end.to_string());
+                tmp.push_str(&"]");
+                tmp.push_str(&(*lhs).to_string());
+                str.push_str(&bracket_string(tmp))
+            }
+            Prev(lhs, time) => {
+                let mut tmp = String::new();
+                tmp.push_str(&"prev");
+                tmp.push_str(&"[");
+                tmp.push_str(&*time.start.to_string());
+                tmp.push_str(&", ");
+                tmp.push_str(&*time.end.to_string());
+                tmp.push_str(&"]");
+                tmp.push_str(&(*lhs).to_string());
+                str.push_str(&bracket_string(tmp))
             }
             FormulaError(message) => println!("{}", message),
             _ => {}
@@ -376,4 +401,12 @@ pub fn build_eventually(rhs: Formula, interval: TimeInterval) -> Formula {
 pub fn build_always(rhs: Formula, interval: TimeInterval) -> Formula {
     //build_not(Until(Box::new(True), Box::new(build_not(rhs)), interval))
     build_not(build_eventually(build_not(rhs), interval))
+}
+
+pub fn build_next(rhs: Formula, interval: TimeInterval) -> Formula {
+    Next(Box::new(rhs), interval)
+}
+
+pub fn build_prev(rhs: Formula, interval: TimeInterval) -> Formula {
+    Prev(Box::new(rhs), interval)
 }

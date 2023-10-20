@@ -19,6 +19,9 @@ pub enum Expr {
     Until(Box<Expr>, Box<Expr>, TimeInterval),
     Once(Box<Expr>, TimeInterval),
     Eventually(Box<Expr>, TimeInterval),
+
+    Next(Box<Expr>, TimeInterval),
+    Prev(Box<Expr>, TimeInterval),
     // This is a table with all columns from the subexpression, but the column
     // specified by the string is omitted.
     Project(String, Box<Expr>),
@@ -50,6 +53,12 @@ impl fmt::Display for Expr {
             }
             Join(lhs, rhs) => {
                 s.push_str(&format!("Join({}, {})", lhs, rhs));
+            }
+            Expr::Next(lhs, _) => {
+                s.push_str(&format!("Next({})", lhs));
+            }
+            Expr::Prev(lhs, _) => {
+                s.push_str(&format!("Prev({})", lhs));
             }
             Expr::Once(lhs, _) => {
                 s.push_str(&format!("Once({})", lhs));

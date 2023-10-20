@@ -390,6 +390,18 @@ impl<'a, G: Scope<Timestamp = usize>> DataflowConstructor<G> {
 
                 lhs.join(visitor, &rhs, &attrs1, &attrs2)
             }
+            Expr::Next(e1, interval) =>{
+                println!("called:");
+                let (attrs1, stream) = self.create_stream_from_evaluation_plan(visitor, *e1, dedup);
+                stream.distribute(&mut 0, true, &attrs1, &vec![]).1.
+                    next(visitor, &attrs1, interval)
+            }
+            Expr::Prev(e1, interval) =>{
+                println!("called:");
+                let (attrs1, stream) = self.create_stream_from_evaluation_plan(visitor, *e1, dedup);
+                stream.distribute(&mut 0, true, &attrs1, &vec![]).1.
+                    prev(visitor, &attrs1, interval)
+            }
             Expr::Once(e1, interval) =>{
                 println!("called:");
                 let (attrs1, stream) = self.create_stream_from_evaluation_plan(visitor, *e1, dedup);
@@ -675,7 +687,6 @@ fn match_vars_internal_iter(ts : Vec<Arg>, ds : Vec<Arg>, mapping : &mut HashMap
 mod tests {
     use super::*;
     use std::collections::BTreeMap;
-    use std::path::PathBuf;
     use std::time::Instant;
     use ::{timely};
     use timely::dataflow::operators::capture::extract::Extract;
@@ -801,8 +812,7 @@ mod tests {
         ];
 
         let times = vec![(0, 0), (1, 1), (2, 2), (3, 3), (4,4)];
-        let policy = "Once [0,0] p(y, x)".to_string();
-        //println!("{}", parse_formula(&policy));
+        let policy = "Once [0,0] p(y,x)".to_string();
 
         let expected = vec![
             (0, vec![(0, Data(true, vec![Int(4), Int(3)]))]),
