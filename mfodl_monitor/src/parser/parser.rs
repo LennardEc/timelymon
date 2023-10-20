@@ -196,7 +196,7 @@ named!(formula_l1<&str, Formula>,
 //              exists | forall | fact
 named!(formula_l2<&str, Formula>,
     ws!(alt_complete!(
-        true_f | false_f | bracketted_formula | forall | exists | fact | empty_fact | eos | equals | not_equals | once | eventually | always | historically
+        true_f | false_f | bracketted_formula | forall | exists | fact | empty_fact | eos | once | eventually | equals | not_equals | always | historically
     ))
 );
 

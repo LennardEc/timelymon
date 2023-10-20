@@ -36,18 +36,18 @@ struct DataflowConstructor<G: Scope<Timestamp = usize>> {
 }
 
 pub fn create_dataflow<G: Scope<Timestamp = usize>>(
-    graph: DependencyGraph,
+    graph : DependencyGraph,
     data_stream: DataStream<G>,
     out: i32,
     dedup: bool
 ) -> (Vec<String>, MonitorStream<G>) {
-
     let mut dataflow_constructor = DataflowConstructor {
         data_stream,
         stream_map: HashMap::new(),
     };
 
     let mut todo = graph.get_base_formulas();
+    println!("Sub formulas {:?}", todo);
     todo.sort();
     let mut new_todo = Vec::new();
     let mut visitor = 0;
@@ -79,11 +79,12 @@ pub fn create_dataflow<G: Scope<Timestamp = usize>>(
     }
 
     let policy = graph.get_policy_formula();
-    print!("{}", policy);
+    println!("Graph formula {}", policy);
+    println!("Dependancy Graph {}", graph);
     if dataflow_constructor.stream_exists(&policy) {
         let (tmp_str, tmp_stream) = dataflow_constructor.get_stream(&policy);
         // add exhaust operator to filter all metadata before pushing data to output
-        return (tmp_str.clone(), tmp_stream.exhaust(&mut 0, tmp_str, out).1.clone());
+        return (tmp_str.clone(), tmp_stream.exhaust(&mut 0, tmp_str, out).1);
     }
 
     panic!("Error - output stream missing");
@@ -260,7 +261,7 @@ impl<'a, G: Scope<Timestamp = usize>> DataflowConstructor<G> {
         self.stream_map
             .insert(plan, (f_vars.clone(), output.clone()));
 
-        (vec![], output)
+        (f_vars, output)
     }
 
     fn create_true_stream(
@@ -346,6 +347,7 @@ impl<'a, G: Scope<Timestamp = usize>> DataflowConstructor<G> {
         if self.stream_exists(f) {
             return;
         }
+        println!("In create stream");
 
         match f.clone() {
             Fact(_, _) => {
@@ -378,17 +380,9 @@ impl<'a, G: Scope<Timestamp = usize>> DataflowConstructor<G> {
                 let empty_stream = source(&self.data_stream.scope(), "Empty stream", |_,_| |_| {});
                 (Vec::new(), empty_stream)
             }
-            Assign(tp, f) => {
+            Assign(f) => {
                 let (attrs, stream) = self.get_stream(&*f);
-                if let PREV = tp {
-                    *visitor = visitor.clone() + 1;
-                    (
-                        attrs,
-                        stream.delay(|_d, tp| tp.clone() + 1),
-                    )
-                } else {
-                    (attrs, stream)
-                }
+                (attrs, stream)
             }
             Join(e1, e2) => {
                 let (attrs1, lhs) = self.create_stream_from_evaluation_plan(visitor, *e1, dedup);
@@ -397,6 +391,7 @@ impl<'a, G: Scope<Timestamp = usize>> DataflowConstructor<G> {
                 lhs.join(visitor, &rhs, &attrs1, &attrs2)
             }
             Expr::Once(e1, interval) =>{
+                println!("called:");
                 let (attrs1, stream) = self.create_stream_from_evaluation_plan(visitor, *e1, dedup);
                 stream.distribute(&mut 0, true, &attrs1, &vec![]).1.
                     once(visitor, &attrs1, interval, dedup)
@@ -694,7 +689,7 @@ mod tests {
     use parser::formula_syntax_tree::Constant::{Int, Str};
     use timeunits::TimeInterval;
 
-    const NUM_WORKERS: usize = 2;
+    const NUM_WORKERS: usize = 1;
 
     #[test]
     fn base_stream_test() {
@@ -807,7 +802,7 @@ mod tests {
 
         let times = vec![(0, 0), (1, 1), (2, 2), (3, 3), (4,4)];
         let policy = "Once [0,0] p(y, x)".to_string();
-        println!("{}", parse_formula(&policy));
+        //println!("{}", parse_formula(&policy));
 
         let expected = vec![
             (0, vec![(0, Data(true, vec![Int(4), Int(3)]))]),
@@ -1064,6 +1059,8 @@ mod tests {
             .collect();
 
         let graph = build_dependency_graph(&parse_formula(&policy));
+        println!("Formula {}", &parse_formula(&policy));
+        println!("Graph {}", graph);
         timely::execute(timely::Config::process(NUM_WORKERS), move |worker| {
             let send = send.lock().unwrap().clone();
 
