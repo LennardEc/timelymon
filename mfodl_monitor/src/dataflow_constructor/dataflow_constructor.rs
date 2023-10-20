@@ -1620,7 +1620,7 @@ mod tests {
         test_dataflow_unordered(policy, data.clone(), times.clone(), expected);
 
         // once and join
-        let policy = "Once [0, 7] (A(a,b) && B(b,c)) ".to_string();
+        let policy = "Once [0, 7] (A(a,b) && B(b,c))".to_string();
         let expected = vec![
             (
                 0,

@@ -460,4 +460,22 @@ mod tests {
         test_bool_formula(f, expected);
     }
 
+    #[test]
+    fn once_formula_test() {
+        let lhs = build_fact("A", vec!["a", "b"]);
+        let rhs = build_fact("B", vec!["b", "c"]);
+        let con = build_conj(lhs.clone(), rhs.clone());
+        let f = formula_syntax_tree::build_once(
+                build_conj(
+                    lhs.clone(), rhs.clone()
+                ), TimeInterval::new(TS::new(0), TS::new(7))
+        );
+
+        let expected = build_once(
+            build_assignment(con),
+            TimeInterval::new(TS::new(0), TS::new(7)),
+        );
+
+        test_bool_formula(f, expected);
+    }
 }
