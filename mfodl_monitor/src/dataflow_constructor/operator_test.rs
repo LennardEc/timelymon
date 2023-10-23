@@ -4709,12 +4709,11 @@ mod test {
 
             let ((mut lhs_input, cap_lhs), (mut rhs_input, cap_rhs), _probe) = worker
                 .dataflow::<usize, _, _>(|scope| {
-                    let (lhs_input, lhs_stream) = scope.new_unordered_input::<(usize, Record)>();
-                    let (rhs_input, rhs_stream) = scope.new_unordered_input::<(usize, Record)>();
+                    let (lhs_input, lhs_stream) = scope.new_unordered_input::<Record>();
+                    let (rhs_input, rhs_stream) = scope.new_unordered_input::<Record>();
 
                     let (_attr, output) = match join_var {
                         0 => {
-                            //lhs_stream.since(&mut 0, &rhs_stream, &lhs_attrs, &rhs_attrs, time_interval)
                             lhs_stream
                                 .distribute(&mut 0, true, &lhs_attrs, &rhs_attrs)
                                 .1
@@ -4786,11 +4785,11 @@ mod test {
                                         true,
                                         data.iter().cloned().map(|arg| (Int(arg))).collect(),
                                     );
-                                    lhs_input.session(tmp_cap.clone()).give((ts.clone(), event));
+                                    lhs_input.session(tmp_cap.clone()).give(event);
                                 }
                                 StreamData::M(ts, bool) => {
                                     let event = Record::MetaData(bool.clone(), bool);
-                                    lhs_input.session(tmp_cap.clone()).give((ts.clone(), event));
+                                    lhs_input.session(tmp_cap.clone()).give(event);
                                 }
                             };
                         });
@@ -4810,11 +4809,11 @@ mod test {
                                         true,
                                         data.iter().cloned().map(|arg| (Int(arg))).collect(),
                                     );
-                                    rhs_input.session(tmp_cap.clone()).give((ts.clone(), event));
+                                    rhs_input.session(tmp_cap.clone()).give(event);
                                 }
                                 StreamData::M(ts, bool) => {
                                     let event = Record::MetaData(bool.clone(), bool);
-                                    rhs_input.session(tmp_cap.clone()).give((ts.clone(), event));
+                                    rhs_input.session(tmp_cap.clone()).give(event);
                                 }
                             };
                         });
@@ -4829,13 +4828,13 @@ mod test {
                 let tmp_cap = cap_lhs.delayed(&prod);
                 lhs_input
                     .session(tmp_cap)
-                    .give((max_length, Record::MetaData(false, false)));
+                    .give(Record::MetaData(false, false));
 
                 let prod = max_length.clone();
                 let tmp_cap1 = cap_rhs.delayed(&prod);
                 rhs_input
                     .session(tmp_cap1)
-                    .give((max_length, Record::MetaData(false, false)));
+                    .give(Record::MetaData(false, false));
             }
         })
             .unwrap();
@@ -4892,8 +4891,8 @@ mod test {
             let send = send.lock().unwrap().clone();
 
             let (mut lhs_input, mut rhs_input, probe) = worker.dataflow::<usize, _, _>(|scope| {
-                let (lhs_input, lhs_stream) = scope.new_input::<(usize, Record)>();
-                let (rhs_input, rhs_stream) = scope.new_input::<(usize, Record)>();
+                let (lhs_input, lhs_stream) = scope.new_input::<Record>();
+                let (rhs_input, rhs_stream) = scope.new_input::<Record>();
 
                 let (_attr, output) = match join_var {
                     0 => lhs_stream.join(&mut 0, &rhs_stream, &lhs_attrs, &rhs_attrs),
@@ -4916,7 +4915,7 @@ mod test {
                                 true,
                                 data.iter().cloned().map(|arg| (Int(arg))).collect(),
                             );
-                            lhs_input.send((t.clone(), event));
+                            lhs_input.send(event);
                         });
                     }
 
@@ -4926,7 +4925,7 @@ mod test {
                                 true,
                                 data.iter().cloned().map(|arg| (Int(arg))).collect(),
                             );
-                            rhs_input.send((t.clone(), event));
+                            rhs_input.send(event);
                         });
                     }
                 }
@@ -4946,8 +4945,7 @@ mod test {
                     worker.step_while(|| probe.less_than(lhs_input.time()));
                 }
             }
-        })
-            .unwrap();
+        }).unwrap();
 
         let mut actual_res: Vec<_> = recv
             .extract()
@@ -4962,13 +4960,13 @@ mod test {
             .map(|(timepoint, tuples)| {
                 // process tuples
                 let mut tmp_vec_in = vec![];
-                for (ts, tup) in tuples.iter() {
+                for (_ts, tup) in tuples.iter() {
                     let mut tmp_vec = vec![];
                     for t in tup {
                         tmp_vec.push(Int(*t))
                     }
 
-                    tmp_vec_in.push((*ts, Record::Data(true, tmp_vec)));
+                    tmp_vec_in.push(Record::Data(true, tmp_vec));
                 }
                 (timepoint, tmp_vec_in)
             })
@@ -5001,8 +4999,8 @@ mod test {
             let send = send.lock().unwrap().clone();
 
             let (mut lhs_input, mut rhs_input, probe) = worker.dataflow::<usize, _, _>(|scope| {
-                let (lhs_input, lhs_stream) = scope.new_input::<(usize, Record)>();
-                let (rhs_input, rhs_stream) = scope.new_input::<(usize, Record)>();
+                let (lhs_input, lhs_stream) = scope.new_input::<Record>();
+                let (rhs_input, rhs_stream) = scope.new_input::<Record>();
 
                 let (_attr, output) = match join_var {
                     0 => lhs_stream.join(&mut 0, &rhs_stream, &lhs_attrs, &rhs_attrs),
@@ -5025,7 +5023,7 @@ mod test {
                                 true,
                                 data.iter().cloned().map(|arg| (Str(arg))).collect(),
                             );
-                            lhs_input.send((t.clone(), event));
+                            lhs_input.send(event);
                         });
                     }
 
@@ -5035,7 +5033,7 @@ mod test {
                                 true,
                                 data.iter().cloned().map(|arg| (Str(arg))).collect(),
                             );
-                            rhs_input.send((t.clone(), event));
+                            rhs_input.send(event);
                         });
                     }
                 }
@@ -5109,7 +5107,7 @@ mod test {
             let send = send.lock().unwrap().clone();
 
             let (mut input, _probe) = worker.dataflow::<usize, _, _>(|scope| {
-                let (input, stream) = scope.new_input::<(usize, Record)>();
+                let (input, stream) = scope.new_input::<Record>();
 
                 let (attr, output) = stream.equality(&mut 0, &attrs, &target, &new_attr);
 
@@ -5126,12 +5124,12 @@ mod test {
             //let max_length = max(data_rhs.len(), data_lhs.len());
             for (round, tp) in times.clone() {
                 if worker.index() == 0 {
-                    data.get(round).unwrap().iter().for_each(|(t, data)| {
+                    data.get(round).unwrap().iter().for_each(|(_, data)| {
                         let event = Record::Data(
                             true,
                             data.iter().cloned().map(|arg| (Int(arg))).collect(),
                         );
-                        input.send((t.clone(), event));
+                        input.send(event);
                     });
                 }
 
@@ -5194,8 +5192,7 @@ mod test {
 
             let ((mut lhs_input, cap_lhs), _probe) = worker
                 .dataflow::<usize, _, _>(|scope| {
-                    let (lhs_input, lhs_stream) = scope.new_unordered_input::<(usize, Record)>();
-                    //let (rhs_input, rhs_stream) = scope.new_unordered_input::<(usize, Record)>();
+                    let (lhs_input, lhs_stream) = scope.new_unordered_input::<Record>();
 
                     let (_attr, output) = match join_var {
                         0 => {
@@ -5239,16 +5236,16 @@ mod test {
 
                         data_lhs.get(new_index).unwrap().iter().for_each(|data| {
                             match data.clone() {
-                                StreamData::D(ts, data) => {
+                                StreamData::D(_ts, data) => {
                                     let event = Record::Data(
                                         true,
                                         data.iter().cloned().map(|arg| (Int(arg))).collect(),
                                     );
-                                    lhs_input.session(tmp_cap.clone()).give((ts.clone(), event));
+                                    lhs_input.session(tmp_cap.clone()).give(event);
                                 }
-                                StreamData::M(ts, bool) => {
+                                StreamData::M(_ts, bool) => {
                                     let event = Record::MetaData(bool.clone(), bool);
-                                    lhs_input.session(tmp_cap.clone()).give((ts.clone(), event));
+                                    lhs_input.session(tmp_cap.clone()).give(event);
                                 }
                             };
                         });
@@ -5260,7 +5257,7 @@ mod test {
             let tmp_cap = cap_lhs.delayed(&max_length.clone());
             lhs_input
                 .session(tmp_cap)
-                .give((max_length, Record::MetaData(false, false)));
+                .give(Record::MetaData(false, false));
 
         }).unwrap();
 
@@ -5277,13 +5274,13 @@ mod test {
             .map(|(timepoint, tuples)| {
                 // process tuples
                 let mut tmp_vec_in = vec![];
-                for (ts, tup) in tuples.iter() {
+                for (_ts, tup) in tuples.iter() {
                     let mut tmp_vec = vec![];
                     for t in tup {
                         tmp_vec.push(Int(*t))
                     }
 
-                    tmp_vec_in.push((*ts, Record::Data(true, tmp_vec)));
+                    tmp_vec_in.push(Record::Data(true, tmp_vec));
                 }
                 (timepoint, tmp_vec_in)
             })
@@ -5317,8 +5314,7 @@ mod test {
 
             let ((mut lhs_input, cap_lhs), _probe) = worker
                 .dataflow::<usize, _, _>(|scope| {
-                    let (lhs_input, lhs_stream) = scope.new_unordered_input::<(usize, Record)>();
-                    //let (rhs_input, rhs_stream) = scope.new_unordered_input::<(usize, Record)>();
+                    let (lhs_input, lhs_stream) = scope.new_unordered_input::<Record>();
 
                     let (_attr, output) = match join_var {
                         0 => {
@@ -5362,16 +5358,16 @@ mod test {
 
                         data_lhs.get(new_index).unwrap().iter().for_each(|data| {
                             match data.clone() {
-                                StreamData::D(ts, data) => {
+                                StreamData::D(_ts, data) => {
                                     let event = Record::Data(
                                         true,
                                         data.iter().cloned().map(|arg| (Int(arg))).collect(),
                                     );
-                                    lhs_input.session(tmp_cap.clone()).give((ts.clone(), event));
+                                    lhs_input.session(tmp_cap.clone()).give(event);
                                 }
-                                StreamData::M(ts, bool) => {
+                                StreamData::M(_ts, bool) => {
                                     let event = Record::MetaData(bool.clone(), bool);
-                                    lhs_input.session(tmp_cap.clone()).give((ts.clone(), event));
+                                    lhs_input.session(tmp_cap.clone()).give(event);
                                 }
                             };
                         });
@@ -5383,7 +5379,7 @@ mod test {
             let tmp_cap = cap_lhs.delayed(&max_length.clone());
             lhs_input
                 .session(tmp_cap)
-                .give((max_length, Record::MetaData(false, false)));
+                .give(Record::MetaData(false, false));
 
         }).unwrap();
 
@@ -5400,13 +5396,13 @@ mod test {
             .map(|(timepoint, tuples)| {
                 // process tuples
                 let mut tmp_vec_in = vec![];
-                for (ts, tup) in tuples.iter() {
+                for (_ts, tup) in tuples.iter() {
                     let mut tmp_vec = vec![];
                     for t in tup {
                         tmp_vec.push(Int(*t))
                     }
 
-                    tmp_vec_in.push((*ts, Record::Data(true, tmp_vec)));
+                    tmp_vec_in.push(Record::Data(true, tmp_vec));
                 }
                 (timepoint, tmp_vec_in)
             })
