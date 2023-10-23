@@ -23,8 +23,6 @@ use parser::formula_syntax_tree::Arg::*;
 use parser::formula_syntax_tree::Formula::*;
 use parser::formula_syntax_tree::*;
 
-use timeunits::TP::PREV;
-
 use dataflow_constructor::operators::Operators;
 
 type MonitorStream<G> = Stream<G, (usize, Record)>;
