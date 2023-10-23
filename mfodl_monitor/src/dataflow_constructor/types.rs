@@ -8,6 +8,7 @@ pub enum FlowValues {
     // meta data is bool, bool; first indicates if it is a timestamp (true) or end of stream (false),
     // second bool is either true for True stream or false for False false stream
     MetaData(bool, bool),
+    // Output(ts, data)
 }
 
 pub type Record = FlowValues;
