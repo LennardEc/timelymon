@@ -25,13 +25,12 @@ use parser::formula_syntax_tree::*;
 
 use dataflow_constructor::operators::Operators;
 
-type MonitorStream<G> = Stream<G, (usize, Record)>;
-type DataStream<G> = Stream<G, (usize, String)>;
-
+type MonitorStream<G> = Stream<G, Record>;
+type DataStream<G> = Stream<G, String>;
 type TimeStream<G> = Stream<G, usize>;
 
 struct DataflowConstructor<G: Scope<Timestamp = usize>> {
-    data_stream: Stream<G, (usize, String)>,
+    data_stream: Stream<G, String>,
     stream_map: HashMap<Expr, (Vec<String>, MonitorStream<G>)>,
     time_stream: Stream<G, usize>
 }
@@ -95,8 +94,7 @@ impl<'a, G: Scope<Timestamp = usize>> DataflowConstructor<G> {
     fn create_base_stream(&mut self, visitor: &mut usize, f: &Formula, ) -> (Vec<String>, MonitorStream<G>) {
         *visitor = visitor.clone() + 1;
         let (f_name, args) = new_split_fact(f);
-        let mut tp_to_ts: HashMap<usize, usize> = HashMap::new();
-        let exchange = Exchange::new(move |event: &(usize, String)| calculate_hash(&event.1));
+        let exchange = Exchange::new(move |event| calculate_hash(event));
 
         let simple_mode = is_simple_mode(args.clone());
         let f_vars = fv(args.clone());
@@ -107,7 +105,7 @@ impl<'a, G: Scope<Timestamp = usize>> DataflowConstructor<G> {
             if !simple_mode {
                 self.data_stream.unary_frontier(exchange, "Base Stream", move |_cap, _info| {
                     let mut notifier = FrontierNotificator::new();
-                    let mut stash: HashMap<(usize, usize), HashSet<String>> = HashMap::new();
+                    let mut stash: HashMap<usize, HashSet<String>> = HashMap::new();
                     move |input, output| {
                         while let Some((time, data)) = input.next() {
                             if data.len() == 0 {
@@ -119,14 +117,12 @@ impl<'a, G: Scope<Timestamp = usize>> DataflowConstructor<G> {
                             let name_copy = f_name.clone();
                             let f_vars_args_copy = f_vars_args.clone();
 
-                            let mut current_ts = data[0].clone().0;
-                            data.iter().for_each(|(ts, d)| {
+                            data.iter().for_each(|d| {
                                 let f = parse_formula(&d);
-                                tp_to_ts.entry(tp).or_insert_with(|| *ts);
                                 match f.clone() {
                                     Fact(name, vec) => {
                                         if vec.is_empty() {
-                                            output.session(&time).give((ts.clone(), MetaData(true, true)));
+                                            output.session(&time).give(MetaData(true, true));
                                         } else {
                                             if name == name_copy {
                                                 if let Some(mapping) = match_vars(f_vars_args_copy.clone(), vec.clone()) {
@@ -153,16 +149,16 @@ impl<'a, G: Scope<Timestamp = usize>> DataflowConstructor<G> {
                                                         }
                                                     }
 
-                                                    if stash.contains_key(&(tp, *ts)) {
-                                                        if !stash.entry((tp, *ts)).or_default().contains(d) {
-                                                            stash.entry((tp, *ts)).or_default().insert(d.clone());
-                                                            output.session(&time).give((*ts, Data(true, new_vars)));
+                                                    if stash.contains_key(&tp) {
+                                                        if !stash.entry(tp).or_default().contains(d) {
+                                                            stash.entry(tp).or_default().insert(d.clone());
+                                                            output.session(&time).give(Data(true, new_vars));
                                                         }
                                                     } else {
                                                         let mut tmp = HashSet::with_capacity(8);
                                                         tmp.insert(d.clone());
-                                                        stash.insert((tp, *ts), tmp);
-                                                        output.session(&time).give((*ts, Data(true, new_vars)));
+                                                        stash.insert(tp, tmp);
+                                                        output.session(&time).give(Data(true, new_vars));
                                                     }
                                                 }
                                             }
@@ -171,7 +167,7 @@ impl<'a, G: Scope<Timestamp = usize>> DataflowConstructor<G> {
                                     Eos => {
                                         output
                                             .session(&time)
-                                            .give((ts.clone(), MetaData(false, false)));
+                                            .give(MetaData(false, false));
                                     }
                                     _ => {}
                                 };
@@ -179,15 +175,14 @@ impl<'a, G: Scope<Timestamp = usize>> DataflowConstructor<G> {
                         }
 
                         notifier.for_each(&[input.frontier()], |time, _inf| {
-                            let ts = tp_to_ts.entry(*time.time()).or_default();
-                            stash.remove(&(*time.time(), ts.clone()));
+                            stash.remove(&time);
                         });
                     }
                 })
             } else {
                 self.data_stream.unary_frontier(exchange, "Base Stream", move |_cap, _info| {
                     let mut notifier = FrontierNotificator::new();
-                    let mut stash: HashMap<(usize, usize), HashSet<String>> = HashMap::new();
+                    let mut stash: HashMap<usize, HashSet<String>> = HashMap::new();
                     move |input, output| {
                         while let Some((time, data)) = input.next() {
                             if data.len() == 0 {
@@ -197,19 +192,17 @@ impl<'a, G: Scope<Timestamp = usize>> DataflowConstructor<G> {
                             let tp = time.time().clone();
                             let name_copy = f_name.clone();
 
-                            let mut current_ts = data[0].clone().0;
-                            data.iter().for_each(|(ts, d)| {
+                            data.iter().for_each(|d| {
                                 let f = parse_formula(&d);
-                                tp_to_ts.entry(tp).or_insert_with(|| *ts);
                                 match f.clone() {
                                     Fact(name, vec) => {
                                         if vec.is_empty() {
-                                            output.session(&time).give((ts.clone(), MetaData(true, true)));
+                                            output.session(&time).give(MetaData(true, true));
                                         } else {
                                             if name == name_copy {
-                                                if stash.contains_key(&(tp, *ts)) {
-                                                    if !stash.entry((tp, *ts)).or_default().contains(d) {
-                                                        stash.entry((tp, *ts)).or_default().insert(d.clone());
+                                                if stash.contains_key(&tp) {
+                                                    if !stash.entry(tp).or_default().contains(d) {
+                                                        stash.entry(tp).or_default().insert(d.clone());
                                                         let mut tmp = Vec::with_capacity(vec.len());
                                                         for v in vec {
                                                             match v {
@@ -217,12 +210,12 @@ impl<'a, G: Scope<Timestamp = usize>> DataflowConstructor<G> {
                                                                 Var(_) => {}
                                                             }
                                                         }
-                                                        output.session(&time).give((*ts, Data(true, tmp)));
+                                                        output.session(&time).give(Data(true, tmp));
                                                     }
                                                 } else {
                                                     let mut tmp = HashSet::with_capacity(8);
                                                     tmp.insert(d.clone());
-                                                    stash.insert((tp, *ts), tmp);
+                                                    stash.insert(tp, tmp);
                                                     let mut tmp = Vec::with_capacity(vec.len());
                                                     for v in vec {
                                                         match v {
@@ -230,7 +223,7 @@ impl<'a, G: Scope<Timestamp = usize>> DataflowConstructor<G> {
                                                             Var(_) => {}
                                                         }
                                                     }
-                                                    output.session(&time).give((*ts, Data(true, tmp)));
+                                                    output.session(&time).give(Data(true, tmp));
                                                 }
                                             }
                                         }
@@ -238,7 +231,7 @@ impl<'a, G: Scope<Timestamp = usize>> DataflowConstructor<G> {
                                     Eos => {
                                         output
                                             .session(&time)
-                                            .give((ts.clone(), MetaData(false, false)));
+                                            .give(MetaData(false, false));
                                     }
                                     _ => {}
                                 };
@@ -246,8 +239,7 @@ impl<'a, G: Scope<Timestamp = usize>> DataflowConstructor<G> {
                         }
 
                         notifier.for_each(&[input.frontier()], |time, _inf| {
-                            let ts = tp_to_ts.entry(*time.time()).or_default();
-                            stash.remove(&(*time.time(), ts.clone()));
+                            stash.remove(&time);
                         });
                     }
                 })
@@ -274,18 +266,14 @@ impl<'a, G: Scope<Timestamp = usize>> DataflowConstructor<G> {
                         if data.len() == 0 {
                             return;
                         }
-                        let (ts, str) = data[0].clone();
-                        match parse_formula(&str) {
+                        match parse_formula(&data[0]) {
                             Eos => output
                                 .session(&time)
-                                .give((ts.clone(), MetaData(false, false))),
+                                .give(MetaData(false, false)),
                             _ => {
                                 let tp = time.time().clone();
                                 if !stash.contains(&tp) {
-                                    output
-                                        .session(&time)
-                                        // todo change to data Data(true, [])
-                                        .give((ts.clone(), Data(true, vec![])));
+                                    output.session(&time).give(Data(true, vec![]));
                                     stash.insert(tp.clone());
                                 }
                             }
@@ -313,11 +301,9 @@ impl<'a, G: Scope<Timestamp = usize>> DataflowConstructor<G> {
                         if data.len() == 0 {
                             return;
                         }
-                        let (ts, str) = data[0].clone();
-                        match parse_formula(&str) {
-                            Eos => output
-                                .session(&time)
-                                .give((ts.clone(), MetaData(false, false))),
+
+                        match parse_formula(&data[0]) {
+                            Eos => output.session(&time).give(MetaData(false, false)),
                             _ => {
                             }
                         };
@@ -370,7 +356,6 @@ impl<'a, G: Scope<Timestamp = usize>> DataflowConstructor<G> {
             Join(e1, e2) => {
                 let (attrs1, lhs) = self.create_stream_from_evaluation_plan(visitor, *e1, dedup);
                 let (attrs2, rhs) = self.create_stream_from_evaluation_plan(visitor, *e2, dedup);
-
                 lhs.join(visitor, &rhs, &attrs1, &attrs2)
             }
             Expr::Next(e1, interval) =>{

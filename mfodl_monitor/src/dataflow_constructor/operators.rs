@@ -2,13 +2,12 @@
 
 use std::cmp::max;
 use std::collections::{BTreeSet, HashMap, HashSet, BTreeMap};
-// use std::fmt::{Formatter};
 
 use timely::dataflow::channels::pact::{ParallelizationContract, Pipeline};
 use std::ops::Bound::{Excluded, Included};
 use timely::dataflow::channels::pact::Exchange as PactExchange;
 
-use timely::dataflow::operators::{Operator, Map, Capability, FrontierNotificator, Filter, Exchange, Notificator};
+use timely::dataflow::operators::{Operator, Map, Capability, FrontierNotificator, Filter, Exchange};
 
 use timely::dataflow::{Scope, Stream};
 
@@ -30,53 +29,53 @@ pub trait Operators<G: Scope<Timestamp = usize>> {
     fn join(
         &self,
         visitor: &mut usize,
-        rhs_stream: &Stream<G, (usize, Record)>,
+        rhs_stream: &Stream<G, Record>,
         lhs_attrs: &Vec<String>,
         rhs_attrs: &Vec<String>,
-    ) -> (Vec<String>, Stream<G, (usize, Record)>);
+    ) -> (Vec<String>, Stream<G, Record>);
 
     fn union(
         &self,
         visitor: &mut usize,
-        rhs_stream: &Stream<G, (usize, Record)>,
+        rhs_stream: &Stream<G, Record>,
         lhs_attrs: &Vec<String>,
         rhs_attrs: &Vec<String>,
-    ) -> (Vec<String>, Stream<G, (usize, Record)>);
+    ) -> (Vec<String>, Stream<G, Record>);
 
     fn anti_join(
         &self,
         visitor: &mut usize,
-        rhs_stream: &Stream<G, (usize, Record)>,
+        rhs_stream: &Stream<G, Record>,
         lhs_attrs: &Vec<String>,
         rhs_attrs: &Vec<String>,
-    ) -> (Vec<String>, Stream<G, (usize, Record)>);
+    ) -> (Vec<String>, Stream<G, Record>);
 
     fn projection(
         &self,
         visitor: &mut usize,
         attrs: &Vec<String>,
         wanted_attrs: &Vec<String>,
-    ) -> (Vec<String>, Stream<G, (usize, Record)>);
+    ) -> (Vec<String>, Stream<G, Record>);
 
     fn since(
         &self,
         visitor: &mut usize,
-        rhs_stream: &Stream<G, (usize, Record)>,
+        rhs_stream: &Stream<G, Record>,
         lhs_attrs: &Vec<String>,
         rhs_attrs: &Vec<String>,
         interval: TimeInterval,
         deduplication: bool,
-    ) -> (Vec<String>, Stream<G, (usize, Record)>);
+    ) -> (Vec<String>, Stream<G, Record>);
 
     fn until(
         &self,
         visitor: &mut usize,
-        rhs_stream: &Stream<G, (usize, Record)>,
+        rhs_stream: &Stream<G, Record>,
         lhs_attrs: &Vec<String>,
         rhs_attrs: &Vec<String>,
         interval: TimeInterval,
         deduplication: bool,
-    ) -> (Vec<String>, Stream<G, (usize, Record)>);
+    ) -> (Vec<String>, Stream<G, Record>);
 
     fn filter(
         &self,
@@ -84,7 +83,7 @@ pub trait Operators<G: Scope<Timestamp = usize>> {
         attrs: Vec<String>,
         var: String,
         val: Arg,
-    ) -> (Vec<String>, Stream<G, (usize, Record)>);
+    ) -> (Vec<String>, Stream<G, Record>);
 
     fn neg_filter(
         &self,
@@ -92,7 +91,7 @@ pub trait Operators<G: Scope<Timestamp = usize>> {
         attrs: Vec<String>,
         var: String,
         val: Arg,
-    ) -> (Vec<String>, Stream<G, (usize, Record)>);
+    ) -> (Vec<String>, Stream<G, Record>);
 
     fn distribute(
         &self,
@@ -100,9 +99,9 @@ pub trait Operators<G: Scope<Timestamp = usize>> {
         side: bool,
         lhs_attrs: &Vec<String>,
         rhs_attrs: &Vec<String>,
-    ) -> (Vec<String>, Stream<G, (usize, Record)>);
+    ) -> (Vec<String>, Stream<G, Record>);
 
-    fn exhaust(&self, visitor: &mut usize, fv: Vec<String>, out: i32) -> (Vec<String>, Stream<G, (usize, Record)>);
+    fn exhaust(&self, visitor: &mut usize, fv: Vec<String>, out: i32) -> (Vec<String>, Stream<G, Record>);
 
     fn equality(
         &self,
@@ -110,21 +109,21 @@ pub trait Operators<G: Scope<Timestamp = usize>> {
         attrs: &Vec<String>,
         target: &String,
         new_attr: &String,
-    ) -> (Vec<String>, Stream<G, (usize, Record)>);
+    ) -> (Vec<String>, Stream<G, Record>);
 
     fn next(
         &self,
         visitor: &mut usize,
         attrs: &Vec<String>,
         interval : TimeInterval
-    ) -> (Vec<String>, Stream<G, (usize, Record)>);
+    ) -> (Vec<String>, Stream<G, Record>);
 
     fn prev(
         &self,
         visitor: &mut usize,
         attrs: &Vec<String>,
         interval : TimeInterval
-    ) -> (Vec<String>, Stream<G, (usize, Record)>);
+    ) -> (Vec<String>, Stream<G, Record>);
 
     fn once(
         &self,
@@ -132,7 +131,7 @@ pub trait Operators<G: Scope<Timestamp = usize>> {
         attrs: &Vec<String>,
         interval: TimeInterval,
         deduplication: bool,
-    ) -> (Vec<String>, Stream<G, (usize, Record)>);
+    ) -> (Vec<String>, Stream<G, Record>);
 
     fn eventually(
         &self,
@@ -140,13 +139,13 @@ pub trait Operators<G: Scope<Timestamp = usize>> {
         attrs: &Vec<String>,
         interval: TimeInterval,
         deduplication: bool,
-    ) -> (Vec<String>, Stream<G, (usize, Record)>);
+    ) -> (Vec<String>, Stream<G, Record>);
 }
 
 impl<G: Scope<Timestamp = usize>> Operators<G>
-    for Stream<G, (usize, Record)>
+    for Stream<G, Record>
 {
-    fn join(&self, visitor: &mut usize, rhs_stream: &Stream<G, (usize, Record)>, lhs_attrs: &Vec<String>, rhs_attrs: &Vec<String>, ) -> (Vec<String>, Stream<G, (usize, Record)>) {
+    fn join(&self, visitor: &mut usize, rhs_stream: &Stream<G, Record>, lhs_attrs: &Vec<String>, rhs_attrs: &Vec<String>, ) -> (Vec<String>, Stream<G, Record>) {
         *visitor = visitor.clone() + 1;
         // keys to join on
         let (new_attrs, lhs_key_indices, rhs_key_indices) =
@@ -155,7 +154,6 @@ impl<G: Scope<Timestamp = usize>> Operators<G>
         // data structures
         let mut lhs_stash = HashMap::new();
         let mut rhs_stash = HashMap::new();
-        let mut tp_to_ts = HashMap::new();
         let mut vector1 = Vec::new();
         let mut vector2 = Vec::new();
 
@@ -166,55 +164,42 @@ impl<G: Scope<Timestamp = usize>> Operators<G>
         let output_stream = self.binary_notify(&rhs_stream, lhs_pact, rhs_pact, "Join", None,
             move |lhs_input, rhs_input, output, notificator| {
                 lhs_input.for_each(|time, data| {
-                    let time_point = time.time().clone();
-
                     data.swap(&mut vector1);
-                    for (ts, rec) in vector1.drain(..) {
+                    for rec in vector1.drain(..) {
                         match rec {
                             Data(_, tuple) => {
-                                //println!("------------LHS Input {}  @{} ({})", ind.clone(), time.inner.clone(), tuple[0].clone());
                                 let (key, non_key) = split_keys(tuple, &lhs_key_indices);
-
                                 save_keyed_tuple(&key, &non_key, *time, &mut lhs_stash);
-                                tp_to_ts.entry(time_point).or_insert_with(|| ts);
                                 join_with_other(key, non_key, *time, &rhs_stash, true).into_iter().for_each(|t| {
-                                    output.session(&time).give((ts, Data(true, t)))
+                                    output.session(&time).give(Data(true, t))
                                 });
                             }
-                            _ => output.session(&time).give((ts, rec)),
+                            _ => output.session(&time).give(rec),
                         }
                     };
                     notificator.notify_at(time.delayed(&time.time()));
                 });
 
                 rhs_input.for_each(|time, data| {
-                    let time_point = time.time().clone();
-
                     data.swap(&mut vector2);
-                    for (ts, rec) in vector2.drain(..) {
+                    for rec in vector2.drain(..) {
                         match rec {
                             Data(_, tuple) => {
-                                //println!("------------RHS Input {}  @{} ({})", ind.clone(), time.inner.clone(), tuple[0].clone());
                                 let (key, non_key) = split_keys(tuple, &rhs_key_indices);
-
                                 save_keyed_tuple(&key, &non_key, *time, &mut rhs_stash);
-                                tp_to_ts.entry(time_point).or_insert_with(|| ts);
                                 join_with_other(key, non_key, *time, &lhs_stash, false).into_iter().for_each(|t| {
-                                    output.session(&time).give((ts, Data(true, t)))
+                                    output.session(&time).give(Data(true, t))
                                 });
                             }
-                            _ => output.session(&time).give((ts, rec)),
+                            _ => output.session(&time).give(rec),
                         }
                     };
-
                     notificator.notify_at(time.delayed(&time.time()));
                 });
 
-                while let Some(cap) = notificator.next() {
-                    let timepoint = *cap.0;
-                    lhs_stash.remove(&timepoint).unwrap_or_default();
-                    rhs_stash.remove(&timepoint).unwrap_or_default();
-                    tp_to_ts.remove(&timepoint).unwrap_or_default();
+                while let Some((_, tp)) = notificator.next() {
+                    lhs_stash.remove(&(tp as usize)).unwrap_or_default();
+                    rhs_stash.remove(&(tp as usize)).unwrap_or_default();
                 }
             },
         );
@@ -222,7 +207,7 @@ impl<G: Scope<Timestamp = usize>> Operators<G>
         (new_attrs, output_stream)
     }
 
-    fn union(&self, visitor: &mut usize, rhs_stream: &Stream<G, (usize, Record)>, lhs_attrs: &Vec<String>, rhs_attrs: &Vec<String>, ) -> (Vec<String>, Stream<G, (usize, Record)>) {
+    fn union(&self, visitor: &mut usize, rhs_stream: &Stream<G, Record>, lhs_attrs: &Vec<String>, rhs_attrs: &Vec<String>, ) -> (Vec<String>, Stream<G, Record>) {
         *visitor = visitor.clone() + 1;
         let (new_attr_order, lhs_key_indices, rhs_key_indices) =
             find_common_bound_variables(lhs_attrs.clone(), rhs_attrs.clone());
@@ -237,18 +222,17 @@ impl<G: Scope<Timestamp = usize>> Operators<G>
             move |lhs_input, rhs_input, output, notificator| {
                 lhs_input.for_each(|time, data| {
                     data.swap(&mut vector1);
-                    for (ts, rec) in vector1.drain(..) {
+                    for rec in vector1.drain(..) {
                         match rec {
                             Data(_, tuple) => {
                                 let ordered_tuple = reorder_attributes(tuple, &lhs_key_indices);
                                 let entry = acc_data.entry(time.time().clone()).or_insert_with(||HashSet::with_capacity(8));
-                                // Output data only if it is new.
                                 if !entry.contains(&ordered_tuple) {
-                                    output.session(&time).give((ts, Data(true, ordered_tuple.clone())));
+                                    output.session(&time).give(Data(true, ordered_tuple.clone()));
                                     entry.insert(ordered_tuple);
                                 }
                             }
-                            _ => output.session(&time).give((ts, rec)),
+                            _ => output.session(&time).give(rec),
                         }
                     };
                     notificator.notify_at(time.delayed(&time.time()));
@@ -256,27 +240,24 @@ impl<G: Scope<Timestamp = usize>> Operators<G>
 
                 rhs_input.for_each(|time, data| {
                     data.swap(&mut vector2);
-                    for (ts, rec) in vector2.drain(..) {
+                    for rec in vector2.drain(..) {
                         match rec {
                             Data(_, tuple) => {
                                 let ordered_tuple = reorder_attributes(tuple, &rhs_key_indices);
                                 let entry = acc_data.entry(time.time().clone()).or_insert_with(||HashSet::with_capacity(8));
-                                // Output data only if it is new.
                                 if !entry.contains(&ordered_tuple) {
-                                    output.session(&time).give((ts, Data(true, ordered_tuple.clone())));
+                                    output.session(&time).give(Data(true, ordered_tuple.clone()));
                                     entry.insert(ordered_tuple);
                                 }
                             }
-                            _ => output.session(&time).give((ts, rec)),
+                            _ => output.session(&time).give(rec),
                         }
                     };
-
                     notificator.notify_at(time.delayed(&time.time()));
                 });
 
-                while let Some(cap) = notificator.next() {
-                    let timepoint = *cap.0;
-                    acc_data.remove(&timepoint).unwrap_or_default();
+                while let Some((_, tp)) = notificator.next() {
+                    acc_data.remove(&(tp as usize)).unwrap_or_default();
                 }
             },
         );
@@ -284,7 +265,7 @@ impl<G: Scope<Timestamp = usize>> Operators<G>
         (new_attr_order.clone(), output_stream)
     }
 
-    fn anti_join(&self, visitor: &mut usize, rhs_stream: &Stream<G, (usize, Record)>, lhs_attrs: &Vec<String>, rhs_attrs: &Vec<String>, ) -> (Vec<String>, Stream<G, (usize, Record)>) {
+    fn anti_join(&self, visitor: &mut usize, rhs_stream: &Stream<G, Record>, lhs_attrs: &Vec<String>, rhs_attrs: &Vec<String>, ) -> (Vec<String>, Stream<G, Record>) {
         *visitor = visitor.clone() + 1;
 
         let (new_var_order, lhs_key_indices, rhs_key_indices) =
@@ -295,7 +276,7 @@ impl<G: Scope<Timestamp = usize>> Operators<G>
 
         let mut lhs_stash = HashMap::new();
         let mut rhs_stash = HashMap::new();
-        let mut tp_to_ts = HashMap::new();
+
         let mut vector1 = Vec::new();
         let mut vector2 = Vec::new();
 
@@ -308,57 +289,46 @@ impl<G: Scope<Timestamp = usize>> Operators<G>
             None,
             move |lhs_input, rhs_input, output, notificator| {
                 lhs_input.for_each(|time, data| {
-                    let time_point = time.time().clone();
                     data.swap(&mut vector1);
-                    for (ts, rec) in vector1.drain(..) {
+                    for rec in vector1.drain(..) {
                         match rec {
                             Data(_, tuple) => {
-                                tp_to_ts.entry(time_point).or_insert_with(|| ts);
                                 save_tuple(tuple, *time, &mut lhs_stash);
                             }
                             // (FALSE AND NOT P)
-                            _ => output.session(&time).give((ts, rec)),
+                            _ => output.session(&time).give(rec),
                         }
                     };
-
                     notificator.notify_at(time.delayed(&time.time()));
                 });
 
                 rhs_input.for_each(|time, data| {
-                    let time_point = time.time().clone();
                     data.swap(&mut vector2);
-                    for (ts, rec) in vector2.drain(..) {
+                    for rec in vector2.drain(..) {
                         match rec {
                             Data(_, tuple) => {
-                                tp_to_ts.entry(time_point).or_insert_with(|| ts);
                                 save_tuple(tuple, *time, &mut rhs_stash);
                             }
                             // out put false for example (P AND NOT TRUE)
-                            _ => output.session(&time).give((ts, rec)),
+                            _ => output.session(&time).give(rec),
                         }
                     };
                     notificator.notify_at(time.delayed(&time.time()));
                 });
 
-                while let Some(cap) = notificator.next() {
-                    let timepoint = cap.0.clone();
-
-                    let lhs = lhs_stash.remove(&timepoint).unwrap_or_default();
-                    let rhs = rhs_stash.remove(&timepoint).unwrap_or_default();
-
-                    let ts = tp_to_ts.entry(*timepoint.time()).or_default();
+                while let Some((cap, tp)) = notificator.next() {
+                    let lhs = lhs_stash.remove(&(tp as usize)).unwrap_or_default();
+                    let rhs = rhs_stash.remove(&(tp as usize)).unwrap_or_default();
 
                     if !lhs.is_empty() && !rhs.is_empty(){
                         for x in anti_join_difference(lhs, rhs, lhs_key_indices.clone(), rhs_key_indices.clone()) {
-                            output.session(&cap.0).give((ts.clone(), Data(true, x)))
+                            output.session(&cap).give(Data(true, x))
                         }
                     } else if rhs.is_empty() {
                         for x in lhs {
-                            output.session(&cap.0).give((ts.clone(), Data(true, x)))
+                            output.session(&cap).give(Data(true, x))
                         }
                     }
-
-                    tp_to_ts.remove(&timepoint).unwrap_or_default();
                 }
             },
         );
@@ -366,22 +336,177 @@ impl<G: Scope<Timestamp = usize>> Operators<G>
         (new_var_order.clone(), output_stream)
     }
 
-    fn projection(&self, visitor: &mut usize, attrs: &Vec<String>, unwanted_vars: &Vec<String>, ) -> (Vec<String>, Stream<G, (usize, Record)>) {
+    fn projection(&self, visitor: &mut usize, attrs: &Vec<String>, unwanted_vars: &Vec<String>, ) -> (Vec<String>, Stream<G, Record>) {
         *visitor = visitor.clone() + 1;
         let (indices, new_attrs) = get_wanted_indices(&attrs, &unwanted_vars);
-
-        let stream = self.map(move |(ts, rec)| {
+        let stream = self.map(move |rec| {
             match rec {
-                Data(t, tuple) => (ts, Data(t, get_wanted_values(tuple, &indices))),
+                Data(t, tuple) => Data(t, get_wanted_values(tuple, &indices)),
                 // forward metadata unchanged
-                _ => (ts, rec),
+                _ => rec,
+            }
+        });
+        (new_attrs, stream)
+    }
+
+    fn filter(&self, visitor: &mut usize, attrs: Vec<String>, var: String, val: Arg, ) -> (Vec<String>, Stream<G, Record>) {
+        *visitor = visitor.clone() + 1;
+
+        let lhs_indices = get_var_indices(&attrs, var);
+        let output = match val {
+            Arg::Cst(x) => {
+                Filter::filter(self, move |rec| -> bool {match rec {
+                    Data(_, tuple) => variable_eq_value(tuple, x.clone(), &lhs_indices),
+                    _ => true,
+                }})
+            }
+            Arg::Var(x) => {
+                let rhs_indices = get_var_indices(&attrs, x);
+                Filter::filter(self, move |rec| match rec {
+                    Data(_, tuple) => variable_eq_variable(tuple, &rhs_indices, &lhs_indices),
+                    _ => true,
+                })
+            }
+        };
+
+        (attrs, output)
+    }
+
+    fn neg_filter(&self, visitor: &mut usize, attrs: Vec<String>, var: String, val: Arg, ) -> (Vec<String>, Stream<G, Record>) {
+        *visitor = visitor.clone() + 1;
+
+        let lhs_indices = get_var_indices(&attrs, var);
+        let output = match val {
+            Arg::Cst(x) => {
+                Filter::filter(self, move |rec| match rec {
+                    Data(_, tuple) => !variable_eq_value(tuple, x.clone(), &lhs_indices),
+                    _ => true,
+                })
+            }
+            Arg::Var(x) => {
+                let rhs_indices = get_var_indices(&attrs, x);
+                Filter::filter(self, move |rec| match rec {
+                    Data(_, tuple) => !variable_eq_variable(tuple, &rhs_indices, &lhs_indices),
+                    _ => true,
+                })
+            }
+        };
+
+        (attrs, output)
+    }
+
+    // // has to be used before temporal operators to ensure that each worker receives all necessary metadata
+    fn distribute(&self, visitor: &mut usize, side: bool, lhs_attrs: &Vec<String>, rhs_attrs: &Vec<String>) -> (Vec<String>, Stream<G, Record>) {
+        *visitor = visitor.clone() + 1;
+        let peers = self.scope().peers() as u64;
+        let (_, lhs_key_indices, rhs_key_indices) =
+            find_common_bound_variables(lhs_attrs.clone(), rhs_attrs.clone());
+
+        let key_indices = if side {
+            lhs_key_indices
+        } else {
+            // Indicates if the operator is Once or Eventually
+            if rhs_key_indices.is_empty() {
+                let mut tmp = Vec::with_capacity(rhs_attrs.len());
+                for i in 0..rhs_attrs.len() {
+                    tmp.push(i);
+                }
+                tmp
+            } else {
+                rhs_key_indices
+            }
+        };
+
+        let output = self
+            .flat_map(move |data| {
+                let range = match &data {
+                    Data(_, rec) => {
+                        if !rec.is_empty() {
+                            let k1 = split_keys_ref(rec, &key_indices);
+                            let hash = calculate_hash(&k1);
+                            hash..hash + 1
+                        }else {
+                            0..peers
+                        }
+                    }
+                    _ => 0..peers,
+                };
+                range.map(move |i| (i, data.clone()))
+            })
+            .exchange(|ix| ix.0)
+            .map(|i| i.1);
+
+        let attrs = if side { lhs_attrs } else { rhs_attrs };
+        (attrs.clone(), output)
+    }
+
+    // todo add time table and map ts to output before outputting
+    fn exhaust(&self, visitor: &mut usize, _free_variables : Vec<String>, out: i32) -> (Vec<String>, Stream<G, Record>) {
+        *visitor = visitor.clone() + 1;
+        let mut vector1 = Vec::new();
+
+        let out_stream = match out {
+            0 => {//write to file
+                Filter::filter(self, move |rec| match rec {
+                    Data(true, _) => true,
+                    _ => false
+                })
+            },
+            1 => {//print to stdin
+                self.unary(Pipeline, "Stdout print", move |_,_| move |input, _output| {
+                    input.for_each(|time, data| {
+                        data.swap(&mut vector1);
+                        for rec in vector1.drain(..) {
+                            match rec {
+                                Data(true, arg) => {
+                                    println!("@todo (time-point {}): {}", time.time(), format_record(arg))
+                                }
+                                _ => {}
+                            }
+                        }});
+                })
+            },
+            _ => {
+                //disregard output
+                Filter::filter(self, move |_| false)
+            }
+        };
+
+        (vec![], out_stream)
+    }
+
+    fn equality(&self, visitor: &mut usize, attrs: &Vec<String>, target: &String, new_attr: &String, ) -> (Vec<String>, Stream<G, Record>) {
+        *visitor = visitor.clone() + 1;
+
+        let mut target_index = 0;
+        for (ind, fv) in attrs.into_iter().enumerate() {
+            if fv == target {
+                target_index = ind;
+            }
+        }
+        // add the new index at the end and find the index from where to copy
+        //let (indices, eq_attrs) = get_wanted_indices(&attrs, unwanted_vars);
+
+        //attrs.push(new_attr);
+        let mut new_attrs = attrs.clone();
+        new_attrs.push(new_attr.clone());
+
+        let stream = self.map(move |rec| {
+            match rec {
+                Data(t, mut tuple) => {
+                    //let mut tup = tuple.clone();
+                    tuple.push(tuple[target_index].clone());
+                    Data(t, tuple)
+                }
+                // forward metadata unchanged
+                _ => rec,
             }
         });
 
         (new_attrs, stream)
     }
 
-    fn since(&self, visitor: &mut usize, rhs_stream: &Stream<G, (usize, Record)>, lhs_attrs: &Vec<String>, rhs_attrs: &Vec<String>, interval: TimeInterval, deduplication: bool,) -> (Vec<String>, Stream<G, (usize, Record)>) {
+    fn since(&self, visitor: &mut usize, rhs_stream: &Stream<G, Record>, lhs_attrs: &Vec<String>, rhs_attrs: &Vec<String>, interval: TimeInterval, deduplication: bool,) -> (Vec<String>, Stream<G, Record>) {
         // update visitor
         *visitor = visitor.clone() + 1;
         // get the common subset and the location of the key variables in the rhs
@@ -589,7 +714,7 @@ impl<G: Scope<Timestamp = usize>> Operators<G>
         (rhs_attrs.clone(), output_stream)
     }
 
-    fn until(&self, visitor: &mut usize, rhs_stream: &Stream<G, (usize, Record)>, lhs_attrs: &Vec<String>, rhs_attrs: &Vec<String>, interval: TimeInterval, deduplication: bool,) -> (Vec<String>, Stream<G, (usize, Record)>) {
+    fn until(&self, visitor: &mut usize, rhs_stream: &Stream<G, Record>, lhs_attrs: &Vec<String>, rhs_attrs: &Vec<String>, interval: TimeInterval, deduplication: bool,) -> (Vec<String>, Stream<G, Record>) {
         *visitor = visitor.clone() + 1;
         let (_, rhs_index_location) = get_common_variables(lhs_attrs.clone(), rhs_attrs.clone());
         let worker_index = self.scope().index().clone();
@@ -712,42 +837,42 @@ impl<G: Scope<Timestamp = usize>> Operators<G>
 
                         // manage releasing of time points
                         notificator.for_each(&[lhs_input.frontier(), rhs_input.frontier()], |time, _| {
-                                let current_tp = time.time();
-                                alphas.iter_mut().for_each(|(_, ds)| {
-                                    ds.safe_remove_subscriber(&mut time_table, interval, *current_tp);
-                                });
+                            let current_tp = time.time();
+                            alphas.iter_mut().for_each(|(_, ds)| {
+                                ds.safe_remove_subscriber(&mut time_table, interval, *current_tp);
+                            });
 
-                                let current_ts = *time_table.entry(*current_tp).or_default();
-                                let b = match interval.get_end() {
-                                    None => 0,
-                                    Some(b) => b,
-                                };
+                            let current_ts = *time_table.entry(*current_tp).or_default();
+                            let b = match interval.get_end() {
+                                None => 0,
+                                Some(b) => b,
+                            };
 
-                                if !(b > current_ts) {
-                                    let cut_off = current_ts - b;
-                                    let mut to_remove = Vec::new();
-                                    for (_, key_tp) in sorted_capas.range((Included(0usize), Excluded(cut_off))) {
-                                        if let Some(_) = capas.get(&key_tp) {
-                                            to_remove.push(*key_tp);
-                                        }
-                                    }
-
-                                    for t in to_remove {
-                                        capas.remove(&t);
-                                        sorted_capas.remove(&t).unwrap_or_default();
-                                        unique_res.remove(&t).unwrap_or_default();
-                                        unique_beta.remove(&t).unwrap_or_default();
+                            if !(b > current_ts) {
+                                let cut_off = current_ts - b;
+                                let mut to_remove = Vec::new();
+                                for (_, key_tp) in sorted_capas.range((Included(0usize), Excluded(cut_off))) {
+                                    if let Some(_) = capas.get(&key_tp) {
+                                        to_remove.push(*key_tp);
                                     }
                                 }
 
-                                if end_of_stream_lhs
-                                    && end_of_stream_rhs
-                                    && *current_tp == end_of_stream_tp_lhs
-                                    && *current_tp == end_of_stream_tp_rhs
-                                {
-                                    capas.clear();
+                                for t in to_remove {
+                                    capas.remove(&t);
+                                    sorted_capas.remove(&t).unwrap_or_default();
+                                    unique_res.remove(&t).unwrap_or_default();
+                                    unique_beta.remove(&t).unwrap_or_default();
                                 }
-                            },
+                            }
+
+                            if end_of_stream_lhs
+                                && end_of_stream_rhs
+                                && *current_tp == end_of_stream_tp_lhs
+                                && *current_tp == end_of_stream_tp_rhs
+                            {
+                                capas.clear();
+                            }
+                        },
                         );
                     }
                 },
@@ -839,38 +964,38 @@ impl<G: Scope<Timestamp = usize>> Operators<G>
 
                         // manage releasing of time points
                         notificator.for_each(&[lhs_input.frontier(), rhs_input.frontier()], |time, _| {
-                                let current_tp = time.time();
-                                alphas.iter_mut().for_each(|(_, ds)| { ds.safe_remove_subscriber(&mut time_table, interval, *current_tp); });
-                                let current_ts = *time_table.entry(*current_tp).or_default();
-                                let b = match interval.get_end() {
-                                    None => 0,
-                                    Some(b) => b,
-                                };
+                            let current_tp = time.time();
+                            alphas.iter_mut().for_each(|(_, ds)| { ds.safe_remove_subscriber(&mut time_table, interval, *current_tp); });
+                            let current_ts = *time_table.entry(*current_tp).or_default();
+                            let b = match interval.get_end() {
+                                None => 0,
+                                Some(b) => b,
+                            };
 
-                                if !(b > current_ts) {
-                                    let cut_off = current_ts - b;
-                                    let mut to_remove = Vec::new();
-                                    for (_, key_tp) in sorted_capas.range((Included(0usize), Excluded(cut_off))) {
-                                        if let Some(_) = capas.get(&key_tp) {
-                                            to_remove.push(*key_tp);
-                                        }
-                                    }
-
-                                    for t in to_remove {
-                                        capas.remove(&t);
-                                        sorted_capas.remove(&t).unwrap_or_default();
-                                        unique_beta.remove(&t).unwrap_or_default();
+                            if !(b > current_ts) {
+                                let cut_off = current_ts - b;
+                                let mut to_remove = Vec::new();
+                                for (_, key_tp) in sorted_capas.range((Included(0usize), Excluded(cut_off))) {
+                                    if let Some(_) = capas.get(&key_tp) {
+                                        to_remove.push(*key_tp);
                                     }
                                 }
 
-                                if end_of_stream_lhs
-                                    && end_of_stream_rhs
-                                    && *current_tp == end_of_stream_tp_lhs
-                                    && *current_tp == end_of_stream_tp_rhs
-                                {
-                                    capas.clear();
+                                for t in to_remove {
+                                    capas.remove(&t);
+                                    sorted_capas.remove(&t).unwrap_or_default();
+                                    unique_beta.remove(&t).unwrap_or_default();
                                 }
-                            },
+                            }
+
+                            if end_of_stream_lhs
+                                && end_of_stream_rhs
+                                && *current_tp == end_of_stream_tp_lhs
+                                && *current_tp == end_of_stream_tp_rhs
+                            {
+                                capas.clear();
+                            }
+                        },
                         );
                     }
                 },
@@ -880,169 +1005,7 @@ impl<G: Scope<Timestamp = usize>> Operators<G>
         (rhs_attrs.clone(), output_stream)
     }
 
-    fn filter(&self, visitor: &mut usize, attrs: Vec<String>, var: String, val: Arg, ) -> (Vec<String>, Stream<G, (usize, Record)>) {
-        *visitor = visitor.clone() + 1;
-
-        let lhs_indices = get_var_indices(&attrs, var);
-        let output = match val {
-            Arg::Cst(x) => {
-                Filter::filter(self, move |(_ts, rec)| -> bool {match rec {
-                    Data(_, tuple) => variable_eq_value(tuple, x.clone(), &lhs_indices),
-                    _ => true,
-                }})
-            }
-            Arg::Var(x) => {
-                let rhs_indices = get_var_indices(&attrs, x);
-                Filter::filter(self, move |(_ts, rec)| match rec {
-                    Data(_, tuple) => variable_eq_variable(tuple, &rhs_indices, &lhs_indices),
-                    _ => true,
-                })
-            }
-        };
-
-        (attrs, output)
-    }
-
-    fn neg_filter(&self, visitor: &mut usize, attrs: Vec<String>, var: String, val: Arg, ) -> (Vec<String>, Stream<G, (usize, Record)>) {
-        *visitor = visitor.clone() + 1;
-
-        let lhs_indices = get_var_indices(&attrs, var);
-        let output = match val {
-            Arg::Cst(x) => {
-                Filter::filter(self, move |(_ts, rec)| match rec {
-                    Data(_, tuple) => !variable_eq_value(tuple, x.clone(), &lhs_indices),
-                    _ => true,
-                })
-            }
-            Arg::Var(x) => {
-                let rhs_indices = get_var_indices(&attrs, x);
-                Filter::filter(self, move |(_ts, rec)| match rec {
-                    Data(_, tuple) => !variable_eq_variable(tuple, &rhs_indices, &lhs_indices),
-                    _ => true,
-                })
-            }
-        };
-
-        (attrs, output)
-    }
-
-    // // has to be used before temporal operators to ensure that each worker receives all necessary metadata
-    fn distribute(&self, visitor: &mut usize, side: bool, lhs_attrs: &Vec<String>, rhs_attrs: &Vec<String>) -> (Vec<String>, Stream<G, (usize, Record)>) {
-        *visitor = visitor.clone() + 1;
-        let peers = self.scope().peers() as u64;
-        let (_, lhs_key_indices, rhs_key_indices) =
-            find_common_bound_variables(lhs_attrs.clone(), rhs_attrs.clone());
-
-        let key_indices = if side {
-            lhs_key_indices
-        } else {
-            // Indicates if the operator is Once or Eventually
-            if rhs_key_indices.is_empty() {
-                let mut tmp = Vec::with_capacity(rhs_attrs.len());
-                for i in 0..rhs_attrs.len() {
-                    tmp.push(i);
-                }
-                tmp
-            } else {
-                rhs_key_indices
-            }
-        };
-
-        let output = self
-            .flat_map(move |(ts, data)| {
-                let range = match &data {
-                    Data(_, rec) => {
-                        if !rec.is_empty() {
-                            let k1 = split_keys_ref(rec, &key_indices);
-                            let hash = calculate_hash(&k1);
-                            hash..hash + 1
-                        }else {
-                            0..peers
-                        }
-                    }
-                    _ => 0..peers,
-                };
-                range.map(move |i| (i, (ts, data.clone())))
-            })
-            .exchange(|ix| ix.0)
-            .map(|i| i.1);
-
-        let attrs = if side { lhs_attrs } else { rhs_attrs };
-        (attrs.clone(), output)
-    }
-
-    // // remove all negative information and metadata before outputting
-    fn exhaust(&self, visitor: &mut usize, _free_variables : Vec<String>, out: i32) -> (Vec<String>, Stream<G, (usize, Record)>) {
-        *visitor = visitor.clone() + 1;
-        let mut vector1 = Vec::new();
-
-        let out_stream = match out {
-            0 => {//write to file
-                Filter::filter(self, move |(_tps, rec)| match rec {
-                    Data(true, _) => true,
-                    _ => false
-                })
-            },
-            1 => {//print to stdin
-                self.unary(Pipeline, "Stdout print", move |_,_| move |input, _output| {
-                    input.for_each(|time, data| {
-                        data.swap(&mut vector1);
-                        for (ts, rec) in vector1.drain(..) {
-                            match rec {
-                                Data(true, arg) => {
-                                    println!("@{} (time-point {}): {}", ts, time.time(), format_record(arg))
-                                }
-                                _ => {}
-                            }
-                        }});
-                })
-            },
-            _ => {
-                //disregard output
-                Filter::filter(self, move |(_tps, rec)| match rec {
-                    _ => false
-                })
-            }
-        };
-
-        (
-            vec![],
-            out_stream
-        )
-    }
-
-    fn equality(&self, visitor: &mut usize, attrs: &Vec<String>, target: &String, new_attr: &String, ) -> (Vec<String>, Stream<G, (usize, Record)>) {
-        *visitor = visitor.clone() + 1;
-
-        let mut target_index = 0;
-        for (ind, fv) in attrs.into_iter().enumerate() {
-            if fv == target {
-                target_index = ind;
-            }
-        }
-        // add the new index at the end and find the index from where to copy
-        //let (indices, eq_attrs) = get_wanted_indices(&attrs, unwanted_vars);
-
-        //attrs.push(new_attr);
-        let mut new_attrs = attrs.clone();
-        new_attrs.push(new_attr.clone());
-
-        let stream = self.map(move |(ts, rec)| {
-            match rec {
-                Data(t, mut tuple) => {
-                    //let mut tup = tuple.clone();
-                    tuple.push(tuple[target_index].clone());
-                    (ts, Data(t, tuple))
-                }
-                // forward metadata unchanged
-                _ => (ts, rec),
-            }
-        });
-
-        (new_attrs, stream)
-    }
-
-    fn next(&self, visitor: &mut usize, attrs: &Vec<String>, interval : TimeInterval) -> (Vec<String>, Stream<G, (usize, Record)>) {
+    fn next(&self, visitor: &mut usize, attrs: &Vec<String>, interval : TimeInterval) -> (Vec<String>, Stream<G, Record>) {
         *visitor = visitor.clone() + 1;
 
         let mut tp_to_ts : HashMap<usize, usize> = HashMap::new();
@@ -1119,7 +1082,7 @@ impl<G: Scope<Timestamp = usize>> Operators<G>
         (attrs.clone(), output)
     }
 
-    fn prev(&self, visitor: &mut usize, attrs: &Vec<String>, interval : TimeInterval) -> (Vec<String>, Stream<G, (usize, Record)>) {
+    fn prev(&self, visitor: &mut usize, attrs: &Vec<String>, interval : TimeInterval) -> (Vec<String>, Stream<G, Record>) {
         *visitor = visitor.clone() + 1;
 
         let mut tp_to_ts : HashMap<usize, usize> = HashMap::new();
@@ -1183,7 +1146,7 @@ impl<G: Scope<Timestamp = usize>> Operators<G>
         (attrs.clone(), output)
     }
 
-    fn once(&self, visitor: &mut usize, attrs: &Vec<String>, interval: TimeInterval, deduplication: bool) -> (Vec<String>, Stream<G, (usize, Record)>) {
+    fn once(&self, visitor: &mut usize, attrs: &Vec<String>, interval: TimeInterval, deduplication: bool) -> (Vec<String>, Stream<G, Record>) {
         // update visitor
         *visitor = visitor.clone() + 1;
         // get the common subset and the location of the key variables in the rhs
@@ -1363,7 +1326,7 @@ impl<G: Scope<Timestamp = usize>> Operators<G>
         (attrs.clone(), output_stream)
     }
 
-    fn eventually(&self, visitor: &mut usize, attrs: &Vec<String>, interval: TimeInterval, deduplication: bool) -> (Vec<String>, Stream<G, (usize, Record)>) {
+    fn eventually(&self, visitor: &mut usize, attrs: &Vec<String>, interval: TimeInterval, deduplication: bool) -> (Vec<String>, Stream<G, Record>) {
         *visitor = visitor.clone() + 1;
         let worker_index = self.scope().index().clone();
 
@@ -1608,19 +1571,21 @@ impl<G: Scope<Timestamp = usize>> Operators<G>
     }
 }
 
-fn ternary<G, B, L, P1, P2, P3>(
+fn ternary_frontier<B, L, G, P1, P2, P3>(
     lhs_stream : Stream<G, Record>, rhs_stream : Stream<G, Record>, time_stream: Stream<G, usize>,
     lhs_pact : P1, rhs_pact : P2, time_pact: P3, constructor: B) -> Stream<G, Record>
 where
-    B: FnOnce(Capability<G::Timestamp>, OperatorInfo) -> L,
-    L: FnMut(&mut FrontieredInputHandle<G::Timestamp, Record, P1::Puller>,
+    G: Scope<Timestamp = usize>,
+    B: FnOnce(Capability<usize>, OperatorInfo) -> L,
+    L: FnMut(&mut FrontieredInputHandle<G::Timestamp, usize, P3::Puller>,
+        &mut FrontieredInputHandle<G::Timestamp, Record, P1::Puller>,
         &mut FrontieredInputHandle<G::Timestamp, Record, P2::Puller>,
-        &mut FrontieredInputHandle<G::Timestamp, usize, P3::Puller>,
         &mut OutputHandle<G::Timestamp, Record, Tee<G::Timestamp, Record>>)+'static,
-    P1: ParallelizationContract<G::Timestamp, Record>,
-    P2: ParallelizationContract<G::Timestamp, Record>,
-    P2: ParallelizationContract<G::Timestamp, usize> {
-    let mut builder = OperatorBuilder::new("Ternary".to_owned(), lhs_stream.clone());
+    P1: ParallelizationContract<usize, Record>,
+    P2: ParallelizationContract<usize, Record>,
+    P3: ParallelizationContract<usize, usize> {
+    let scope = time_stream.scope();
+    let mut builder = OperatorBuilder::new("Ternary".to_owned(), scope.clone());
     let operator_info = builder.operator_info();
 
     let mut time_input = builder.new_input(&time_stream, time_pact);
@@ -1639,7 +1604,6 @@ where
             logic(&mut time_handle, &mut lhs_handle, &mut rhs_handle, &mut output_handle);
         }
     });
-
     output_stream
 }
 
