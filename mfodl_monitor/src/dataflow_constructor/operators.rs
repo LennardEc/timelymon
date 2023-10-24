@@ -529,6 +529,9 @@ impl<G: Scope<Timestamp = usize>> Operators<G>
         // Result: save time together with data, in each iteration iterate of each non empty entrance and send data
         let mut results: HashMap<usize, Vec<Record>> = HashMap::with_capacity(8);
 
+        let mut alpha_queue : HashMap<usize, Vec<Vec<Constant>>> = HashMap::with_capacity(8);
+        let mut beta_queue : HashMap<usize, Vec<Vec<Constant>>> = HashMap::with_capacity(8);
+
         let mut unique_beta : HashMap<usize, HashSet<Vec<Constant>>> = HashMap::with_capacity(8);
         let mut unique_res : HashMap<usize, HashSet<Vec<Constant>>> = HashMap::with_capacity(8);
 
@@ -547,6 +550,41 @@ impl<G: Scope<Timestamp = usize>> Operators<G>
                     for ts in time_vec.drain(..) {
                         time_table.entry(tp).or_insert_with(||ts);
                     }
+
+                    let ts = match time_table.get(&tp) {
+                        None => {0}
+                        Some(c) => {c.clone()}
+                    };
+                    if let Some(val) = alpha_queue.get_mut(&tp) {
+                        for tuple in val.drain(..) {
+                            process_alpha(tp, ts, &mut time_table, tuple, &mut alphas, interval, true).iter().for_each( |(tp_tmp, sat)| {
+                                let has_tp = unique_res.contains_key(&tp_tmp);
+                                let is_in_set = if has_tp {unique_res.entry(*tp_tmp).or_default().contains(sat)} else {false};
+                                if !is_in_set {
+                                    results.entry(*tp_tmp)
+                                        .or_insert(Vec::new())
+                                        .push(Data(true, sat.clone()));
+                                    unique_res.entry(*tp_tmp).or_default().insert(sat.clone());
+                                }
+                            });
+                        }
+                    }
+
+                    if let Some(val) = beta_queue.get_mut(&tp) {
+                        for tuple in val.drain(..) {
+                            process_beta(tp, ts, &mut time_table, tuple, rhs_index_location.clone(), &mut alphas, interval, true, &mut unique_beta).iter().for_each(|(tp_tmp, sat)| {
+                                let has_tp = unique_res.contains_key(&tp_tmp);
+                                let is_in_set = if has_tp { unique_res.entry(*tp_tmp).or_default().contains(sat) } else { false };
+                                if !is_in_set {
+                                    results.entry(*tp_tmp)
+                                        .or_insert(Vec::new())
+                                        .push(Data(true, sat.clone()));
+                                    unique_res.entry(*tp_tmp).or_default().insert(sat.clone());
+                                }
+                            });
+                        }
+                    }
+
                     capas.entry(tp).or_insert_with(|| time.retain());
                 });
 
@@ -569,6 +607,8 @@ impl<G: Scope<Timestamp = usize>> Operators<G>
                                             unique_res.entry(*tp_tmp).or_default().insert(sat.clone());
                                         }
                                     });
+                                } else {
+                                    alpha_queue.entry(tp).or_insert_with(|| Vec::new()).push(tuple);
                                 }
                             }
                             // empty ts
@@ -601,6 +641,8 @@ impl<G: Scope<Timestamp = usize>> Operators<G>
                                             unique_res.entry(*tp_tmp).or_default().insert(sat.clone());
                                         }
                                     });
+                                } else {
+                                    beta_queue.entry(tp).or_insert_with(|| Vec::new()).push(tuple);
                                 }
                             }
                             MetaData(flag, is) => {
@@ -626,8 +668,11 @@ impl<G: Scope<Timestamp = usize>> Operators<G>
                         ds.safe_remove_subscriber(&mut time_table, interval, tp);
                     });
                     capas.remove(&tp);
+
                     unique_res.remove(&tp).unwrap_or_default();
                     unique_beta.remove(&tp).unwrap_or_default();
+                    beta_queue.remove(&tp).unwrap_or_default();
+                    alpha_queue.remove(&tp).unwrap_or_default();
                 });
             }
         });
@@ -655,6 +700,9 @@ impl<G: Scope<Timestamp = usize>> Operators<G>
         let mut unique_beta : HashMap<usize, HashSet<Vec<Constant>>> = HashMap::with_capacity(8);
         let mut unique_res : HashMap<usize, HashSet<Vec<Constant>>> = HashMap::new();
 
+        let mut alpha_queue : HashMap<usize, Vec<Vec<Constant>>> = HashMap::with_capacity(8);
+        let mut beta_queue : HashMap<usize, Vec<Vec<Constant>>> = HashMap::with_capacity(8);
+
         let mut end_of_stream_lhs = false;
         let mut end_of_stream_tp_lhs = 0;
         let mut end_of_stream_rhs = false;
@@ -673,9 +721,46 @@ impl<G: Scope<Timestamp = usize>> Operators<G>
 
                     data.swap(&mut time_vec);
                     for ts in time_vec.drain(..) {
-                        time_table.entry(tp).or_insert_with(||ts);
+                        time_table.entry(tp).or_insert_with(|| ts);
                     }
+
+                    let ts = match time_table.get(&tp) {
+                        None => {0}
+                        Some(c) => {c.clone()}
+                    };
+                    if let Some(val) = beta_queue.get_mut(&tp) {
+                        for tuple in val.drain(..) {
+                            process_beta(tp, ts, &mut time_table, tuple, rhs_index_location.clone(), &mut alphas, interval, false, &mut unique_beta).iter().for_each(|(tp_tmp, sat)| {
+                                let has_tp = unique_res.contains_key(&tp_tmp);
+                                let is_in_set = if has_tp { unique_res.entry(*tp_tmp).or_default().contains(sat) } else { false };
+                                if !is_in_set {
+                                    results.entry(*tp_tmp)
+                                        .or_insert(Vec::new())
+                                        .push(Data(true, sat.clone()));
+                                    unique_res.entry(*tp_tmp).or_default().insert(sat.clone());
+                                }
+                            });
+                        }
+                    }
+
+                    if let Some(val) = alpha_queue.get_mut(&tp) {
+                        for tuple in val.drain(..) {
+                            process_alpha(tp, ts, &mut time_table, tuple, &mut alphas, interval, false).iter().for_each(|(tp_tmp, sat)| {
+                                let has_tp = unique_res.contains_key(&tp_tmp);
+                                let is_in_set = if has_tp { unique_res.entry(*tp_tmp).or_default().contains(sat) } else { false };
+                                if !is_in_set {
+                                    results.entry(*tp_tmp)
+                                        .or_insert(Vec::new())
+                                        .push(Data(true, sat.clone()));
+                                    unique_res.entry(*tp_tmp).or_default().insert(sat.clone());
+                                }
+                            });
+                        }
+                    }
+
                     capas.entry(tp).or_insert_with(|| time.retain());
+
+                    sorted_capas.insert(ts, tp);
                 });
 
                 lhs_input.for_each(|time, data| {
@@ -697,6 +782,8 @@ impl<G: Scope<Timestamp = usize>> Operators<G>
                                             unique_res.entry(*tp_tmp).or_default().insert(sat.clone());
                                         }
                                     });
+                                } else {
+                                    alpha_queue.entry(tp).or_insert_with(|| Vec::new()).push(tuple);
                                 }
                             }
                             // empty ts
@@ -713,7 +800,6 @@ impl<G: Scope<Timestamp = usize>> Operators<G>
                         }
                     };
                     capas.entry(tp).or_insert_with(|| time.retain());
-                    sorted_capas.insert(*time_table.entry(tp).or_default(), tp);
                 });
 
                 rhs_input.for_each(|time, data| {
@@ -735,6 +821,8 @@ impl<G: Scope<Timestamp = usize>> Operators<G>
                                             unique_res.entry(*tp_tmp).or_default().insert(sat.clone());
                                         }
                                     });
+                                } else {
+                                    beta_queue.entry(tp).or_insert_with(|| Vec::new()).push(tuple);
                                 }
                             }
                             MetaData(flag, is) => {
@@ -751,7 +839,6 @@ impl<G: Scope<Timestamp = usize>> Operators<G>
                     };
 
                     capas.entry(tp).or_insert_with(|| time.retain());
-                    sorted_capas.insert(*time_table.entry(tp).or_default(), tp);
                 });
 
                 results.iter_mut().for_each( |(tp_tmp, data)| {
@@ -787,6 +874,8 @@ impl<G: Scope<Timestamp = usize>> Operators<G>
                             sorted_capas.remove(&t).unwrap_or_default();
                             unique_res.remove(&t).unwrap_or_default();
                             unique_beta.remove(&t).unwrap_or_default();
+                            beta_queue.remove(&t).unwrap_or_default();
+                            alpha_queue.remove(&t).unwrap_or_default();
                         }
                     }
 
@@ -1440,7 +1529,6 @@ pub(crate) fn compute_alpha_satisfactions(alpha_ds: &mut NaiveSatisfactionDs, ti
             for i in vals[0]..vals[1] + 1 {
                 let alpha_ts = *time_table.get(&i).unwrap_or(&0);
                 if fun(beta_ts, alpha_ts, time_interval) {
-                    let ts = *time_table.get(&i).unwrap_or(&0);
                     new_res.push((i, valuation.clone()));
                 }
             }
@@ -1516,7 +1604,6 @@ pub(crate) fn process_beta(
     tp: usize, ts: usize, tp_to_ts: &mut HashMap<usize, usize>,
     tuple: Vec<Constant>, rhs_index_location: Vec<usize>, alphas: &mut HashMap<Vec<Constant>, NaiveSatisfactionDs>,
     interval: TimeInterval, mode: bool, unique_beta: &mut HashMap<usize, HashSet<Vec<Constant>>>) -> Vec<(usize, Vec<Constant>)> {
-    tp_to_ts.entry(tp).or_insert_with(|| ts);
     let key_assignments = split_keys_values(tuple.clone(), rhs_index_location);
 
     // prevent duplication
@@ -1542,7 +1629,6 @@ pub(crate) fn process_beta(
 
     // check if interval includes bound
     if match interval.get_start() { None => false, Some(x) => x == 0} {
-        let ts = *tp_to_ts.get(&tp).unwrap_or(&0);
         satisfied.push((tp, tuple.clone()));
     };
 
@@ -1589,7 +1675,6 @@ pub(crate) fn process_alpha(
 ) -> Vec<(usize, Vec<Constant>)> {
     // insert alpha tuple in data structure either by create a new entry or updating an existing one
     // also update all betas subscribed to the index entry or create an entry
-    tp_to_ts.entry(tp).or_insert_with(|| ts);
     // insert alpha tuple in data structure either by create a new entry or updating an existing one
     if !alphas.contains_key(&tuple) {
         let mut ds = NaiveSatisfactionDs::empty(mode);

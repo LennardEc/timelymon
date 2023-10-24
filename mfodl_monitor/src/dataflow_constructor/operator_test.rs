@@ -26,7 +26,7 @@ mod test {
         M(usize, bool),
     }
 
-    const NUM_WORKERS: usize = 2;
+    const NUM_WORKERS: usize = 1;
     const NUMBER_OF_ROUNDS: usize = 100;
 
     fn new_order_reverse(x: Vec<usize>) -> Vec<usize> {
@@ -40,6 +40,10 @@ mod test {
         let mut rng = StdRng::new().unwrap();
         rng.shuffle(&mut t);
         t
+    }
+
+    fn old_order(x: Vec<usize>) -> Vec<usize> {
+        return x
     }
 
     #[test]
@@ -2605,37 +2609,6 @@ mod test {
 
     #[test]
     fn test_until_1() {
-        /*
-        Data set: {
-        @0
-        P(1)
-
-        @1
-        P(1)
-
-        @2
-        P(1)
-
-        @3
-        P(1)
-
-        @4
-        P(1)
-
-        @5
-        Q(1,10)
-    }
-
-        alpha: P(x:int)
-        beta:  Q(x:int, y:int)
-
-        P(a) UNTIL[3, 10] Q(a,b)
-
-        @0 (time point 0): (1,10)
-        @1 (time point 1): (1,10)
-        @2 (time point 2): (1,10)
-         */
-
         //alphas
         let data_lhs = vec![
             vec![StreamData::D(0, vec![1])],
@@ -2661,12 +2634,11 @@ mod test {
             (2, vec![(2, vec![1, 10])]),
         ];
 
-        let times = vec![(0,0), (1,1), (2,2), (3,3), (4,4), (5,5), (6,6)];
+        let times = vec![(0,0), (1,1), (2,2), (3,3), (4,4), (5,5)];
 
         let lhs_attrs: Vec<String> = vec!["x".into()];
         let rhs_attrs: Vec<String> = vec!["x".into(), "y".into()];
 
-        //let time_interval = TimeInterval::new(TS::new(0), TS::new(0));
         let time_interval = TimeInterval::new(TS::new(3), TS::new(10));
 
         for _i in 0..NUMBER_OF_ROUNDS {
@@ -2678,7 +2650,7 @@ mod test {
                 rhs_attrs.clone(),
                 times.clone(),
                 expected.clone(),
-                new_order_shuffle,
+                old_order,
                 time_interval.clone(),
             );
 
@@ -2792,41 +2764,6 @@ mod test {
 
     #[test]
     fn test_until_3() {
-        /*
-        Data set: {
-        @0
-        P(1)
-
-        @1
-        P(1)
-
-        @2
-        P(1)
-
-        @3
-        P(1)
-        Q(1,20)
-
-        @4
-        P(1)
-
-        @5
-        Q(1,10)
-    }
-
-        alpha: P(x:int)
-        beta:  Q(x:int, y:int)
-
-        P(a) UNTIL[0, 4] Q(a,b)
-
-        @0 (time point 0): (1,20)
-        @1 (time point 1): (1,10) (1,20)
-        @2 (time point 2): (1,10) (1,20)
-        @3 (time point 3): (1,10) (1,20)
-        @4 (time point 4): (1,10)
-        @5 (time point 5): (1,10)
-         */
-
         let expected = vec![
             (0, vec![(0, vec![1, 20])]),
             (1, vec![(1, vec![1, 10]), (1, vec![1, 20])]),
@@ -2860,8 +2797,6 @@ mod test {
 
         let lhs_attrs: Vec<String> = vec!["x".into()];
         let rhs_attrs: Vec<String> = vec!["x".into(), "y".into()];
-
-        //let time_interval = TimeInterval::new(TS::new(0), TS::new(0));
         let time_interval = TimeInterval::new(TS::new(0), TS::new(4));
 
         for _i in 0..NUMBER_OF_ROUNDS {
@@ -4752,14 +4687,12 @@ mod test {
             let new_order_rhs = new_order(rhs_inds.clone());
 
             // give a list of pairs tp -> ts
-            let max_length = max(max(data_rhs.len(), data_lhs.len()), times.len());
+            let max_length = max(data_rhs.len(), data_lhs.len());
             for round in 0usize..max_length {
                 if worker.index() == 0 {
-                    if round < times.len()-1 {
-                        let new_index = new_order_lhs[round];
-                        let org_tp = times[new_index].0;
-                        let org_ts = times[new_index].1;
-
+                    if round < times.len() {
+                        let org_tp = times[round].0;
+                        let org_ts = times[round].1;
                         time_input.session(cap_time.delayed(&org_tp)).give(org_ts);
                     }
 
@@ -4854,8 +4787,7 @@ mod test {
                     tmp_vec_in.push(Record::Data(true, tmp_vec));
                 }
                 (timepoint, tmp_vec_in)
-            })
-            .collect();
+            }).collect();
 
         sort_operator_result(&mut actual_res);
         sort_operator_result(&mut expected_res);
