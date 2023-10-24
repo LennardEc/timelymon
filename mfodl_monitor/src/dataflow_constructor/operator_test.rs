@@ -183,7 +183,7 @@ mod test {
             (5, vec![(5, vec![6,6])])
         ];
 
-        let times = vec![(0), (1), (2), (3), (4), (5)];
+        let times = vec![(0,0), (1,1), (2,2), (3,3), (4,4), (5,5)];
 
         let lhs_attrs: Vec<String> = vec![];
         let rhs_attrs: Vec<String> = vec!["x".into(), "y".into()];
@@ -298,7 +298,7 @@ mod test {
             (3, vec![(30, vec![2, 3])])
         ];
 
-        let times = vec![(0), (1), (2), (3), (4), (5)];
+        let times = vec![(0,0), (1,10), (2,20), (3,30), (4,40), (5,50)];
 
         let lhs_attrs: Vec<String> = vec!["x".into(), "y".into()];
         let time_interval = TimeInterval::new(TS::new(0), TS::new(10));
@@ -330,7 +330,7 @@ mod test {
             (3, vec![(30, vec![2, 3])])
         ];
 
-        let times = vec![(0), (1), (2), (3), (4), (5)];
+        let times = vec![(0,0), (1,10), (2,20), (3,30), (4,40), (5,50)];
 
         let lhs_attrs: Vec<String> = vec!["x".into(), "y".into()];
         let time_interval = TimeInterval::new(TS::new(10), TS::new(10));
@@ -358,7 +358,7 @@ mod test {
 
         let expected = vec![];
 
-        let times = vec![(0), (1), (2), (3), (4), (5)];
+        let times = vec![(0,0), (1,10), (2,20), (3,30), (4,40), (5,50)];
 
         let lhs_attrs: Vec<String> = vec!["x".into(), "y".into()];
         let time_interval = TimeInterval::new(TS::new(0), TS::new(0));
@@ -398,7 +398,7 @@ mod test {
             (3, vec![(3, vec![2, 3])])
         ];
 
-        let times = vec![(0), (1), (2), (3), (4), (5)];
+        let times = vec![(0,0), (1,1), (2,2), (3,3), (4,4), (5,5)];
 
         let lhs_attrs: Vec<String> = vec!["x".into(), "y".into()];
         let time_interval = TimeInterval::new(TS::new(0), TS::new(40));
@@ -440,7 +440,7 @@ mod test {
             (4, vec![(40, vec![2, 3])])
         ];
 
-        let times = vec![(0), (1), (2), (3), (4), (5)];
+        let times = vec![(0,0), (1,10), (2,20), (3,30), (4,40), (5,50)];
 
         let lhs_attrs: Vec<String> = vec!["x".into(), "y".into()];
         let time_interval = TimeInterval::new(TS::new(0), TS::new(10));
@@ -471,7 +471,7 @@ mod test {
             (4, vec![(40, vec![2, 3])])
         ];
 
-        let times = vec![(0), (1), (2), (3), (4), (5)];
+        let times = vec![(0,0), (1,10), (2,20), (3,30), (4,40), (5,50)];
 
         let lhs_attrs: Vec<String> = vec!["x".into(), "y".into()];
         let time_interval = TimeInterval::new(TS::new(10), TS::new(10));
@@ -499,7 +499,7 @@ mod test {
 
         let expected = vec![];
 
-        let times = vec![(0), (1), (2), (3), (4), (5)];
+        let times = vec![(0,0), (1,10), (2,20), (3,30), (4,40), (5,50)];
 
         let lhs_attrs: Vec<String> = vec!["x".into(), "y".into()];
         let time_interval = TimeInterval::new(TS::new(0), TS::new(0));
@@ -538,7 +538,7 @@ mod test {
             (4, vec![(4, vec![2, 3])])
         ];
 
-        let times = vec![(0), (1), (2), (3), (4), (5)];
+        let times = vec![(0,0), (1,1), (2,2), (3,3), (4,4), (5,5)];
 
         let lhs_attrs: Vec<String> = vec!["x".into(), "y".into()];
         let time_interval = TimeInterval::new(TS::new(0), TS::new(40));
@@ -706,7 +706,7 @@ mod test {
             (5, vec![(15, vec![6,6])])
         ];
 
-        let times = vec![(0), (1), (2), (3), (4), (5)];
+        let times = vec![(0,10), (1,11), (2,12), (3,13), (4,14), (5,15)];
 
         let lhs_attrs: Vec<String> = vec![];
         let rhs_attrs: Vec<String> = vec!["x".into(), "y".into()];
@@ -837,7 +837,7 @@ mod test {
             (4, vec![(4, vec![7, 7])])
         ];
 
-        let times = vec![(0), (1), (2), (3), (4), (5)];
+        let times = vec![(0,0), (1,1), (2,2), (3,3), (4,4), (5,5)];
 
         let lhs_attrs: Vec<String> = vec![];
         let rhs_attrs: Vec<String> = vec!["x".into(), "y".into()];
@@ -1109,7 +1109,7 @@ mod test {
             (4, vec![(14, vec![7, 7])])
         ];
 
-        let times = vec![(0), (1), (2), (3), (4), (5)];
+        let times = vec![(0,10), (1,11), (2,12), (3,13), (4,14), (5,15)];
 
         let lhs_attrs: Vec<String> = vec![];
         let rhs_attrs: Vec<String> = vec!["x".into(), "y".into()];
@@ -1523,7 +1523,7 @@ mod test {
             ),
         ];
 
-        let times = vec![(0), (1), (2), (3), (4), (5)];
+        let times = vec![(0,0), (1,1), (2,2), (3,3), (4,4), (5,5)];
 
         let lhs_attrs: Vec<String> = vec![];
         let rhs_attrs: Vec<String> = vec!["x".into(), "y".into()];
@@ -1729,7 +1729,7 @@ mod test {
             ),
         ];
 
-        let times = vec![(0), (1), (2), (3), (4), (5)];
+        let times = vec![(0,0), (1,1), (2,2), (3,3), (4,4), (5,5)];
 
         let lhs_attrs: Vec<String> = vec!["x".into()];
         let rhs_attrs: Vec<String> = vec!["x".into(), "y".into()];
@@ -1840,7 +1840,7 @@ mod test {
             (5, vec![(5, vec![1, 10]), (5, vec![7, 7])]),
         ];
 
-        let times = vec![(0), (1), (2), (3), (4), (5)];
+        let times = vec![(0,0), (1,1), (2,2), (3,3), (4,4), (5,5)];
 
         let lhs_attrs: Vec<String> = vec!["x".into()];
         let rhs_attrs: Vec<String> = vec!["x".into(), "y".into()];
@@ -1990,7 +1990,7 @@ mod test {
             vec![StreamData::D(5, vec![7, 7])],
         ];
 
-        let times = vec![(0), (1), (2), (3), (4), (5)];
+        let times = vec![(0,0), (1,1), (2,2), (3,3), (4,4), (5,5)];
 
         let lhs_attrs: Vec<String> = vec!["x".into()];
         let rhs_attrs: Vec<String> = vec!["x".into(), "y".into()];
@@ -2148,7 +2148,7 @@ mod test {
             vec![StreamData::D(5, vec![7, 7])],
         ];
 
-        let times = vec![(0), (1), (2), (3), (4), (5)];
+        let times = vec![(0,0), (1,1), (2,2), (3,3), (4,4), (5,5)];
 
         let lhs_attrs: Vec<String> = vec!["x".into()];
         let rhs_attrs: Vec<String> = vec!["x".into(), "y".into()];
@@ -2319,7 +2319,7 @@ mod test {
             vec![StreamData::M(7, true)],
         ];
 
-        let times = vec![(0), (1), (2), (3), (4), (5), (6), (7)];
+        let times = vec![(0,0), (1,1), (2,2), (3,3), (4,4), (5,5), (6,6), (7,7)];
 
         let lhs_attrs: Vec<String> = vec!["x".into()];
         let rhs_attrs: Vec<String> = vec!["x".into(), "y".into()];
@@ -2402,7 +2402,7 @@ mod test {
             vec![StreamData::D(2, vec![2, 10])],
         ];
 
-        let times = vec![(0), (1), (2), (3)];
+        let times = vec![(0,0), (1,1), (2,2), (3,3)];
 
         let lhs_attrs: Vec<String> = vec!["x".into()];
         let rhs_attrs: Vec<String> = vec!["x".into(), "y".into()];
@@ -2496,7 +2496,7 @@ mod test {
             vec![StreamData::M(5, true)],
         ];
 
-        let times = vec![(0), (1), (2), (3), (4), (5)];
+        let times = vec![(0,0), (1,1), (2,2), (3,3), (4,4), (5,5)];
 
         let lhs_attrs: Vec<String> = vec!["x".into()];
         let rhs_attrs: Vec<String> = vec!["x".into(), "y".into()];
@@ -2570,7 +2570,7 @@ mod test {
             vec![StreamData::M(5, true)],
         ];
 
-        let times = vec![(0), (1), (2), (3), (4), (5)];
+        let times = vec![(0,0), (1,1), (2,2), (3,3), (4,4), (5,5)];
 
         let lhs_attrs: Vec<String> = vec!["x".into()];
         let rhs_attrs: Vec<String> = vec!["x".into(), "y".into()];
@@ -2661,7 +2661,7 @@ mod test {
             (2, vec![(2, vec![1, 10])]),
         ];
 
-        let times = vec![(0), (1), (2), (3), (4), (5), (6)];
+        let times = vec![(0,0), (1,1), (2,2), (3,3), (4,4), (5,5), (6,6)];
 
         let lhs_attrs: Vec<String> = vec!["x".into()];
         let rhs_attrs: Vec<String> = vec!["x".into(), "y".into()];
@@ -2755,7 +2755,7 @@ mod test {
             (2, vec![(2, vec![1, 10])]),
         ];
 
-        let times = vec![(0), (1), (2), (3), (4), (5)];
+        let times = vec![(0,0), (1,1), (2,2), (3,3), (4,4), (5,5)];
 
         let lhs_attrs: Vec<String> = vec!["x".into()];
         let rhs_attrs: Vec<String> = vec!["x".into(), "y".into()];
@@ -2856,7 +2856,7 @@ mod test {
             vec![StreamData::D(5, vec![1, 10])]
         ];
 
-        let times = vec![(0), (1), (2), (3), (4), (5)];
+        let times = vec![(0,0), (1,1), (2,2), (3,3), (4,4), (5,5)];
 
         let lhs_attrs: Vec<String> = vec!["x".into()];
         let rhs_attrs: Vec<String> = vec!["x".into(), "y".into()];
@@ -3624,9 +3624,9 @@ mod test {
         let mut unwanted_attrs = vec!["y".into()];
 
         let mut expected = vec![
-            (0, vec![(0, vec![0]), (0, vec![1]), (0, vec![2])]),
-            (1, vec![(1, vec![3]), (1, vec![4]), (1, vec![5])]),
-            (2, vec![(2, vec![6]), (2, vec![7]), (2, vec![8])]),
+            (0, vec![vec![0], vec![1], vec![2]]),
+            (1, vec![vec![3], vec![4], vec![5]]),
+            (2, vec![vec![6], vec![7], vec![8]]),
         ];
 
         test_projection(
@@ -3640,9 +3640,9 @@ mod test {
         unwanted_attrs = vec!["x".into()];
 
         expected = vec![
-            (0, vec![(0, vec![100]), (0, vec![101]), (0, vec![102])]),
-            (1, vec![(1, vec![113]), (1, vec![114]), (1, vec![115])]),
-            (2, vec![(2, vec![126]), (2, vec![127]), (2, vec![128])]),
+            (0, vec![vec![100], vec![101], vec![102]]),
+            (1, vec![vec![113], vec![114], vec![115]]),
+            (2, vec![vec![126], vec![127], vec![128]]),
         ];
 
         test_projection(
@@ -3870,15 +3870,15 @@ mod test {
         ];
 
         let data_expected = vec![
-            (0, vec![(0, vec![1, 1])]),
-            (1, vec![(1, vec![1, 1])]),
-            (2, vec![(2, vec![1, 1])]),
-            (3, vec![(3, vec![1, 1])]),
-            (4, vec![(4, vec![1, 1])]),
-            (5, vec![(5, vec![1, 1])]),
+            (0, vec![vec![1, 1]]),
+            (1, vec![vec![1, 1]]),
+            (2, vec![vec![1, 1]]),
+            (3, vec![vec![1, 1]]),
+            (4, vec![vec![1, 1]]),
+            (5, vec![vec![1, 1]]),
         ];
 
-        let times = vec![(0), (1), (2), (3), (4), (5)];
+        let times = vec![(0,0), (1,1), (2,2), (3,3), (4,4), (5,5)];
 
         let lhs_attrs: Vec<String> = vec!["x".into()];
         let rhs_attrs: Vec<String> = vec!["x".into(), "y".into()];
@@ -3939,15 +3939,15 @@ mod test {
         ];
 
         let data_expected = vec![
-            (0, vec![(0, vec![1, 1]), (0, vec![1, 2])]),
-            (1, vec![(1, vec![1, 1]), (1, vec![1, 2])]),
-            (2, vec![(2, vec![1, 1]), (2, vec![1, 2])]),
-            (3, vec![(3, vec![1, 1])]),
-            (4, vec![(4, vec![1, 1])]),
-            (5, vec![(5, vec![1, 1])]),
+            (0, vec![vec![1, 1], vec![1, 2]]),
+            (1, vec![vec![1, 1], vec![1, 2]]),
+            (2, vec![vec![1, 1], vec![1, 2]]),
+            (3, vec![vec![1, 1]]),
+            (4, vec![vec![1, 1]]),
+            (5, vec![vec![1, 1]]),
         ];
 
-        let times = vec![(0), (1), (2), (3), (4), (5)];
+        let times = vec![(0,0), (1,1), (2,2), (3,3), (4,4), (5,5)];
 
         let lhs_attrs: Vec<String> = vec!["x".into()];
         let rhs_attrs: Vec<String> = vec!["x".into(), "y".into()];
@@ -4001,15 +4001,15 @@ mod test {
         ];
 
         let data_expected = vec![
-            (0, vec![(0, vec![1, 1]), (0, vec![1, 2])]),
-            (1, vec![(1, vec![1, 1]), (1, vec![1, 2])]),
-            (2, vec![(2, vec![1, 1]), (2, vec![1, 2])]),
-            (3, vec![(3, vec![1, 1])]),
-            (4, vec![(4, vec![1, 1])]),
-            (5, vec![(5, vec![1, 1])]),
+            (0, vec![vec![1, 1], vec![1, 2]]),
+            (1, vec![vec![1, 1], vec![1, 2]]),
+            (2, vec![vec![1, 1], vec![1, 2]]),
+            (3, vec![vec![1, 1]]),
+            (4, vec![vec![1, 1]]),
+            (5, vec![vec![1, 1]]),
         ];
 
-        let times = vec![(0), (1), (2), (3), (4), (5)];
+        let times = vec![(0,0), (1,1), (2,2), (3,3), (4,4), (5,5)];
 
         let lhs_attrs: Vec<String> = vec!["x".into()];
         let rhs_attrs: Vec<String> = vec!["x".into(), "y".into()];
@@ -4062,15 +4062,15 @@ mod test {
         ];
 
         let data_expected = vec![
-            (0, vec![(2, vec![1, 1])]),
-            (1, vec![(4, vec![1, 1])]),
-            (2, vec![(6, vec![1, 1])]),
-            (3, vec![(8, vec![1, 1])]),
-            (4, vec![(10, vec![1, 1])]),
-            (5, vec![(12, vec![1, 1])]),
+            (0, vec![vec![1, 1]]),
+            (1, vec![vec![1, 1]]),
+            (2, vec![vec![1, 1]]),
+            (3, vec![vec![1, 1]]),
+            (4, vec![vec![1, 1]]),
+            (5, vec![vec![1, 1]]),
         ];
 
-        let times = vec![(0), (1), (2), (3), (4), (5)];
+        let times = vec![(0,2), (1,4), (2,6), (3,8), (4,10), (5,12)];
 
         let lhs_attrs: Vec<String> = vec!["x".into()];
         let rhs_attrs: Vec<String> = vec!["x".into(), "y".into()];
@@ -4131,13 +4131,13 @@ mod test {
         ];
 
         let data_expected = vec![
-            (2, vec![(6, vec![1, 1])]),
-            (3, vec![(8, vec![1, 1])]),
-            (4, vec![(10, vec![1, 1])]),
-            (5, vec![(12, vec![1, 1])]),
+            (2, vec![vec![1, 1]]),
+            (3, vec![vec![1, 1]]),
+            (4, vec![vec![1, 1]]),
+            (5, vec![vec![1, 1]]),
         ];
 
-        let times = vec![(0), (1), (2), (3), (4), (5)];
+        let times = vec![(0,2), (1,4), (2,6), (3,8), (4,10), (5,12)];
 
         let lhs_attrs: Vec<String> = vec!["x".into()];
         let rhs_attrs: Vec<String> = vec!["x".into(), "y".into()];
@@ -4198,14 +4198,14 @@ mod test {
         ];
 
         let data_expected = vec![
-            (1, vec![(4, vec![1, 1])]),
-            (2, vec![(6, vec![1, 1])]),
-            (3, vec![(8, vec![1, 1])]),
-            (4, vec![(10, vec![1, 1])]),
-            (5, vec![(12, vec![1, 1])]),
+            (1, vec![vec![1, 1]]),
+            (2, vec![vec![1, 1]]),
+            (3, vec![vec![1, 1]]),
+            (4, vec![vec![1, 1]]),
+            (5, vec![vec![1, 1]]),
         ];
 
-        let times = vec![(0), (1), (2), (3), (4), (5)];
+        let times = vec![(0,2), (1,4), (2,6), (3,8), (4,10), (5,12)];
 
         let lhs_attrs: Vec<String> = vec!["x".into()];
         let rhs_attrs: Vec<String> = vec!["x".into(), "y".into()];
@@ -4467,8 +4467,8 @@ mod test {
         data_rhs: Vec<Vec<StreamData>>,
         lhs_attrs: Vec<String>,
         rhs_attrs: Vec<String>,
-        times: Vec<usize>,
-        expected: Vec<(usize, Vec<(usize, Vec<i32>)>)>,
+        times: Vec<(usize, usize)>,
+        expected: Vec<(usize, Vec<Vec<i32>>)>,
         new_order_lhs: Vec<usize>,
         new_order_rhs: Vec<usize>,
         time_interval: TimeInterval,
@@ -4478,30 +4478,39 @@ mod test {
         timely::execute(timely::Config::process(NUM_WORKERS), move |worker| {
             let send = send.lock().unwrap().clone();
 
-            let ((mut lhs_input, cap_lhs), (mut rhs_input, cap_rhs), _probe) = worker
+            let ((mut lhs_input, cap_lhs), (mut rhs_input, cap_rhs), (mut time_input, cap_time), _probe) = worker
                 .dataflow::<usize, _, _>(|scope| {
-                    let (lhs_input, lhs_stream) = scope.new_unordered_input::<(usize, Record)>();
-                    let (rhs_input, rhs_stream) = scope.new_unordered_input::<(usize, Record)>();
+                    let (time_input, time_stream) = scope.new_unordered_input::<usize>();
+                    let (lhs_input, lhs_stream) = scope.new_unordered_input::<Record>();
+                    let (rhs_input, rhs_stream) = scope.new_unordered_input::<Record>();
 
                     let (_attr, output) = lhs_stream
                         .distribute(&mut 0, true, &lhs_attrs, &rhs_attrs).1
-                        .until(&mut 0, &rhs_stream.distribute(&mut 0, false, &lhs_attrs, &rhs_attrs).1,
-                            &lhs_attrs, &rhs_attrs, time_interval, false).1
+                        .until(&mut 0, rhs_stream.distribute(&mut 0, false, &lhs_attrs, &rhs_attrs).1,
+                            time_stream, &lhs_attrs, &rhs_attrs, time_interval, false).1
                         .exhaust(&mut 0, vec![], 0);
 
                     let probe = output.probe();
                     output.capture_into(send);
-                    (lhs_input, rhs_input, probe)
+                    (lhs_input, rhs_input, time_input, probe)
                 });
 
             // give a list of pairs tp -> ts
-            let max_length = max(data_rhs.len(), data_lhs.len());
+            let max_length = max(max(data_rhs.len(), data_lhs.len()), times.len());
             for round in 0usize..max_length {
                 if worker.index() == 0 {
+                    if round < times.len() {
+                        let new_index = new_order_lhs[round];
+                        let org_tp = times[new_index].0;
+                        let org_ts = times[new_index].1;
+
+                        time_input.session(cap_time.delayed(&org_tp)).give(org_ts);
+                    }
+
                     if round < data_lhs.len() {
                         // let get new index and original time point
                         let new_index = new_order_lhs[round];
-                        let org_tp = times[new_index];
+                        let org_tp = times[new_index].0;
 
                         let prod = org_tp.clone();
                         let tmp_cap = cap_lhs.delayed(&prod);
@@ -4513,11 +4522,11 @@ mod test {
                                         true,
                                         data.iter().cloned().map(|arg| (Int(arg))).collect(),
                                     );
-                                    lhs_input.session(tmp_cap.clone()).give((ts.clone(), event));
+                                    lhs_input.session(tmp_cap.clone()).give(event);
                                 }
                                 StreamData::M(ts, bool) => {
                                     let event = Record::MetaData(bool.clone(), bool);
-                                    lhs_input.session(tmp_cap.clone()).give((ts.clone(), event));
+                                    lhs_input.session(tmp_cap.clone()).give(event);
                                 }
                             };
                         });
@@ -4525,7 +4534,7 @@ mod test {
 
                     if round < data_rhs.len() {
                         let new_index = new_order_rhs[round];
-                        let org_tp = times[new_index];
+                        let org_tp = times[new_index].0;
 
                         let prod = org_tp.clone();
                         let tmp_cap = cap_rhs.delayed(&prod);
@@ -4537,11 +4546,11 @@ mod test {
                                         true,
                                         data.iter().cloned().map(|arg| (Int(arg))).collect(),
                                     );
-                                    rhs_input.session(tmp_cap.clone()).give((ts.clone(), event));
+                                    rhs_input.session(tmp_cap.clone()).give(event);
                                 }
                                 StreamData::M(ts, bool) => {
                                     let event = Record::MetaData(bool.clone(), bool);
-                                    rhs_input.session(tmp_cap.clone()).give((ts.clone(), event));
+                                    rhs_input.session(tmp_cap.clone()).give(event);
                                 }
                             };
                         });
@@ -4554,16 +4563,15 @@ mod test {
             let tmp_cap = cap_lhs.delayed(&prod);
             lhs_input
                 .session(tmp_cap)
-                .give((max_length, Record::MetaData(false, false)));
+                .give(Record::MetaData(false, false));
 
             let prod = max_length.clone();
             let tmp_cap1 = cap_rhs.delayed(&prod);
             rhs_input
                 .session(tmp_cap1)
-                .give((max_length, Record::MetaData(false, false)));
+                .give(Record::MetaData(false, false));
             worker.step();
-        })
-            .unwrap();
+        }).unwrap();
 
         let mut actual_res: Vec<_> = recv
             .extract()
@@ -4578,13 +4586,13 @@ mod test {
             .map(|(timepoint, tuples)| {
                 // process tuples
                 let mut tmp_vec_in = vec![];
-                for (ts, tup) in tuples.iter() {
+                for tup in tuples.iter() {
                     let mut tmp_vec = vec![];
                     for t in tup {
                         tmp_vec.push(Int(*t))
                     }
 
-                    tmp_vec_in.push((*ts, Record::Data(true, tmp_vec)));
+                    tmp_vec_in.push(Record::Data(true, tmp_vec));
                 }
                 (timepoint, tmp_vec_in)
             })
@@ -4600,7 +4608,7 @@ mod test {
         attrs: Vec<String>,
         unwanted_attrs: Vec<String>,
         times: Vec<(usize, usize)>,
-        expected: Vec<(usize, Vec<(usize, Vec<i32>)>)>,
+        expected: Vec<(usize, Vec<Vec<i32>>)>,
     ) {
         let (send, recv) = std::sync::mpsc::channel();
         let send = std::sync::Arc::new(std::sync::Mutex::new(send));
@@ -4609,8 +4617,7 @@ mod test {
             let send = send.lock().unwrap().clone();
 
             let (mut input, probe) = worker.dataflow::<usize, _, _>(|scope| {
-                let (input, stream) = scope.new_input::<(usize, Record)>();
-
+                let (input, stream) = scope.new_input::<Record>();
                 let (_attrs, output) = stream.projection(&mut 0, &attrs, &unwanted_attrs);
 
                 let probe = output.probe();
@@ -4622,12 +4629,12 @@ mod test {
             for round in 0usize..data.len() {
                 if worker.index() == 0 {
                     data.get(round).unwrap().iter().for_each(|tuple| {
-                        let (ts, tup) = tuple.clone();
+                        let (_ts, tup) = tuple.clone();
                         let event = Record::Data(
                             true,
                             tup.iter().cloned().map(|arg| (Int(arg))).collect(),
                         );
-                        input.send((ts, event));
+                        input.send(event);
                     });
                 }
 
@@ -4651,16 +4658,15 @@ mod test {
             .map(|(timepoint, tuples)| {
                 // process tuples
                 let mut tmp_vec_in = vec![];
-                for (ts, tup) in tuples.iter() {
+                for tup in tuples.iter() {
                     let mut tmp_vec = vec![];
                     for t in tup {
                         tmp_vec.push(Int(*t))
                     }
-                    tmp_vec_in.push((*ts, Record::Data(true, tmp_vec)));
+                    tmp_vec_in.push(Record::Data(true, tmp_vec));
                 }
                 (timepoint, tmp_vec_in)
-            })
-            .collect();
+            }).collect();
 
         sort_operator_result(&mut actual_res);
         sort_operator_result(&mut expected_res);
@@ -4680,7 +4686,7 @@ mod test {
         data_rhs: Vec<Vec<StreamData>>,
         lhs_attrs: Vec<String>,
         rhs_attrs: Vec<String>,
-        times: Vec<usize>,
+        times: Vec<(usize, usize)>,
         expected: Vec<(usize, Vec<(usize, Vec<i32>)>)>,
         new_order: fn(Vec<usize>) -> Vec<usize>,
         time_interval: TimeInterval,
@@ -4690,8 +4696,9 @@ mod test {
         timely::execute(timely::Config::process(NUM_WORKERS), move |worker| {
             let send = send.lock().unwrap().clone();
 
-            let ((mut lhs_input, cap_lhs), (mut rhs_input, cap_rhs), _probe) = worker
+            let ((mut lhs_input, cap_lhs), (mut rhs_input, cap_rhs), (mut time_input, cap_time), _probe) = worker
                 .dataflow::<usize, _, _>(|scope| {
+                    let (time_input, time_stream) = scope.new_unordered_input::<usize>();
                     let (lhs_input, lhs_stream) = scope.new_unordered_input::<Record>();
                     let (rhs_input, rhs_stream) = scope.new_unordered_input::<Record>();
 
@@ -4702,9 +4709,8 @@ mod test {
                                 .1
                                 .since(
                                     &mut 0,
-                                    &rhs_stream
-                                        .distribute(&mut 0, false, &lhs_attrs, &rhs_attrs)
-                                        .1,
+                                    rhs_stream.distribute(&mut 0, false, &lhs_attrs, &rhs_attrs).1,
+                                    time_stream,
                                     &lhs_attrs,
                                     &rhs_attrs,
                                     time_interval,
@@ -4714,26 +4720,22 @@ mod test {
                                 .exhaust(&mut 0, vec![], 0)
                         }
                         1 => lhs_stream
-                            .distribute(&mut 0, true, &lhs_attrs, &rhs_attrs)
-                            .1
-                            .until(
+                            .distribute(&mut 0, true, &lhs_attrs, &rhs_attrs).1.until(
                                 &mut 0,
-                                &rhs_stream
-                                    .distribute(&mut 0, false, &lhs_attrs, &rhs_attrs)
-                                    .1,
+                                rhs_stream.distribute(&mut 0, false, &lhs_attrs, &rhs_attrs).1,
+                                time_stream,
                                 &lhs_attrs,
                                 &rhs_attrs,
                                 time_interval,
                                 false
-                            )
-                            .1
+                            ).1
                             .exhaust(&mut 0, vec![], 0),
                         _ => panic!(),
                     };
 
                     let probe = output.probe();
                     output.capture_into(send);
-                    (lhs_input, rhs_input, probe)
+                    (lhs_input, rhs_input, time_input, probe)
                 });
 
             // New order
@@ -4750,13 +4752,21 @@ mod test {
             let new_order_rhs = new_order(rhs_inds.clone());
 
             // give a list of pairs tp -> ts
-            let max_length = max(data_rhs.len(), data_lhs.len());
+            let max_length = max(max(data_rhs.len(), data_lhs.len()), times.len());
             for round in 0usize..max_length {
                 if worker.index() == 0 {
+                    if round < times.len()-1 {
+                        let new_index = new_order_lhs[round];
+                        let org_tp = times[new_index].0;
+                        let org_ts = times[new_index].1;
+
+                        time_input.session(cap_time.delayed(&org_tp)).give(org_ts);
+                    }
+
                     if round < data_lhs.len() {
                         // let get new index and original time point
                         let new_index = new_order_lhs[round];
-                        let org_tp = times[new_index];
+                        let org_tp = times[new_index].0;
 
                         let prod = org_tp.clone();
                         let tmp_cap = cap_lhs.delayed(&prod);
@@ -4780,7 +4790,7 @@ mod test {
 
                     if round < data_rhs.len() {
                         let new_index = new_order_rhs[round];
-                        let org_tp = times[new_index];
+                        let org_tp = times[new_index].0;
 
                         let prod = org_tp.clone();
                         let tmp_cap = cap_rhs.delayed(&prod);
@@ -4835,13 +4845,13 @@ mod test {
             .map(|(timepoint, tuples)| {
                 // process tuples
                 let mut tmp_vec_in = vec![];
-                for (ts, tup) in tuples.iter() {
+                for (_ts, tup) in tuples.iter() {
                     let mut tmp_vec = vec![];
                     for t in tup {
                         tmp_vec.push(Int(*t))
                     }
 
-                    tmp_vec_in.push((*ts, Record::Data(true, tmp_vec)));
+                    tmp_vec_in.push(Record::Data(true, tmp_vec));
                 }
                 (timepoint, tmp_vec_in)
             })
@@ -5052,13 +5062,13 @@ mod test {
             .map(|(timepoint, tuples)| {
                 // process tuples
                 let mut tmp_vec_in = vec![];
-                for (ts, tup) in tuples.iter() {
+                for (_ts, tup) in tuples.iter() {
                     let mut tmp_vec = vec![];
                     for t in tup {
                         tmp_vec.push(Str(t.clone()))
                     }
 
-                    tmp_vec_in.push((*ts, Record::Data(true, tmp_vec)));
+                    tmp_vec_in.push(Record::Data(true, tmp_vec));
                 }
                 (timepoint, tmp_vec_in)
             })
@@ -5135,13 +5145,13 @@ mod test {
             .map(|(timepoint, tuples)| {
                 // process tuples
                 let mut tmp_vec_in = vec![];
-                for (ts, tup) in tuples.iter() {
+                for (_ts, tup) in tuples.iter() {
                     let mut tmp_vec = vec![];
                     for t in tup {
                         tmp_vec.push(Int(*t))
                     }
 
-                    tmp_vec_in.push((*ts, Record::Data(true, tmp_vec)));
+                    tmp_vec_in.push(Record::Data(true, tmp_vec));
                 }
                 (timepoint, tmp_vec_in)
             })
@@ -5163,7 +5173,7 @@ mod test {
         join_var: i32,
         data_lhs: Vec<Vec<StreamData>>,
         lhs_attrs: Vec<String>,
-        times: Vec<usize>,
+        times: Vec<(usize, usize)>,
         expected: Vec<(usize, Vec<(usize, Vec<i32>)>)>,
         new_order: fn(Vec<usize>) -> Vec<usize>,
         time_interval: TimeInterval,
@@ -5175,19 +5185,20 @@ mod test {
 
             let ((mut lhs_input, cap_lhs), _probe) = worker
                 .dataflow::<usize, _, _>(|scope| {
+                    let (time_input, time_stream) = scope.new_unordered_input::<usize>();
                     let (lhs_input, lhs_stream) = scope.new_unordered_input::<Record>();
 
                     let (_attr, output) = match join_var {
                         0 => {
                             lhs_stream
                                 .distribute(&mut 0, true, &lhs_attrs, &vec![]).1
-                                .next(&mut 0, &lhs_attrs, time_interval).1
+                                .next(&mut 0, &time_stream, &lhs_attrs, time_interval).1
                                 .exhaust(&mut 0, vec![], 0)
                         }
                         1 => {
                             lhs_stream
                                 .distribute(&mut 0, true, &lhs_attrs, &vec![]).1
-                                .prev(&mut 0, &lhs_attrs, time_interval).1
+                                .prev(&mut 0, &time_stream, &lhs_attrs, time_interval).1
                                 .exhaust(&mut 0, vec![], 0)
                         }
                         _ => panic!(),
@@ -5212,7 +5223,7 @@ mod test {
                     if round < data_lhs.len() {
                         // let get new index and original time point
                         let new_index = new_order_lhs[round];
-                        let org_tp = times[new_index];
+                        let org_tp = times[new_index].0;
 
                         let prod = org_tp.clone();
                         let tmp_cap = cap_lhs.delayed(&prod);
@@ -5297,19 +5308,20 @@ mod test {
 
             let ((mut lhs_input, cap_lhs), _probe) = worker
                 .dataflow::<usize, _, _>(|scope| {
+                    let (time_input, time_stream) = scope.new_unordered_input::<usize>();
                     let (lhs_input, lhs_stream) = scope.new_unordered_input::<Record>();
 
                     let (_attr, output) = match join_var {
                         0 => {
                             lhs_stream
                                 .distribute(&mut 0, true, &lhs_attrs, &vec![]).1
-                                .once(&mut 0, &lhs_attrs, time_interval, false).1
+                                .once(&mut 0, &time_stream, &lhs_attrs, time_interval, false).1
                                 .exhaust(&mut 0, vec![], 0)
                         }
                         1 => {
                             lhs_stream
                                 .distribute(&mut 0, true, &lhs_attrs, &vec![]).1
-                                .eventually(&mut 0, &lhs_attrs, time_interval, false).1
+                                .eventually(&mut 0, &time_stream, &lhs_attrs, time_interval, false).1
                                 .exhaust(&mut 0, vec![], 0)
                         }
                         _ => panic!(),

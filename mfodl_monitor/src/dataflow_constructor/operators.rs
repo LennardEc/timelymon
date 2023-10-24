@@ -544,7 +544,7 @@ impl<G: Scope<Timestamp = usize>> Operators<G>
                     notificator.notify_at(time.delayed(&tp));
 
                     data.swap(&mut time_vec);
-                    for ts in time_vec {
+                    for ts in time_vec.drain(..) {
                         time_table.entry(tp).or_insert_with(||ts);
                     }
                     capas.entry(tp).or_insert_with(|| time.retain());
@@ -672,7 +672,7 @@ impl<G: Scope<Timestamp = usize>> Operators<G>
                     notificator.notify_at(time.delayed(&tp));
 
                     data.swap(&mut time_vec);
-                    for ts in time_vec {
+                    for ts in time_vec.drain(..) {
                         time_table.entry(tp).or_insert_with(||ts);
                     }
                     capas.entry(tp).or_insert_with(|| time.retain());
@@ -821,7 +821,7 @@ impl<G: Scope<Timestamp = usize>> Operators<G>
                     notificator.notify_at(time.delayed(&tp));
 
                     data.swap(&mut time_vec);
-                    for ts in time_vec {
+                    for ts in time_vec.drain(..) {
                         for res in next_predecessor(tp, ts, &mut stash, &mut tp_to_ts, interval) {
                             output.session(&time).give(res);
                         }
@@ -837,17 +837,21 @@ impl<G: Scope<Timestamp = usize>> Operators<G>
                     for rec in data_vec.drain(..) {
                         match rec {
                             Data(_, tuple) => {
-                                if let Some(ts) = tp_to_ts.get(&tp) {
+                                if tp_to_ts.contains_key(&tp) {
                                     // if tp exists do nothing
+                                    let ts = match tp_to_ts.get(&tp) {
+                                        None => {0}
+                                        Some(x) => {x.clone()}
+                                    };
                                     // for novel tp add to mapping and query stash for next tp
-                                    for res in next_predecessor(tp, *ts, &mut stash, &mut tp_to_ts, interval) {
+                                    for res in next_predecessor(tp, ts, &mut stash, &mut tp_to_ts, interval) {
                                         output.session(&time).give(res);
                                     }
                                     // if tp-1 exists
                                     //      get ts check if in interval if in interval send at tp-1 else do nothing
                                     // else
                                     //      stash input until tp-1 is received or frontier advances
-                                    for res in next_successor(tuple, tp, *ts, &mut stash, &mut tp_to_ts, interval) {
+                                    for res in next_successor(tuple, tp, ts, &mut stash, &mut tp_to_ts, interval) {
                                         if let Some(time1) = capas.get(&(tp-1)) {
                                             output.session(time1).give(res);
                                         }
@@ -908,7 +912,7 @@ impl<G: Scope<Timestamp = usize>> Operators<G>
                     notificator.notify_at(time.delayed(&tp));
 
                     data.swap(&mut time_vec);
-                    for ts in time_vec {
+                    for ts in time_vec.drain(..) {
                         for res in prev_successor(tp, ts, &mut stash, &mut tp_to_ts, interval) {
                             output.session(&time).give(res);
                         }
@@ -924,17 +928,21 @@ impl<G: Scope<Timestamp = usize>> Operators<G>
                     for rec in data_vec.drain(..) {
                         match rec {
                             Data(_, tuple) => {
-                                if let Some(ts) = tp_to_ts.get(&tp) {
+                                if tp_to_ts.contains_key(&tp) {
                                     // if tp exists do nothing
+                                    let ts = match tp_to_ts.get(&tp) {
+                                        None => {0}
+                                        Some(x) => {x.clone()}
+                                    };
                                     // for novel tp add to mapping and query stash for next tp
-                                    for res in prev_successor(tp, *ts, &mut stash, &mut tp_to_ts, interval) {
+                                    for res in prev_successor(tp, ts, &mut stash, &mut tp_to_ts, interval) {
                                         output.session(&time).give(res);
                                     }
                                     // if tp-1 exists
                                     //      get ts check if in interval if in interval send at tp-1 else do nothing
                                     // else
                                     //      stash input until tp-1 is received or frontier advances
-                                    for res in prev_predecessor(tuple, tp, *ts, &mut stash, &mut tp_to_ts, interval) {
+                                    for res in prev_predecessor(tuple, tp, ts, &mut stash, &mut tp_to_ts, interval) {
                                         if let Some(time1) = capas.get(&(tp + 1)) {
                                             output.session(time1).give(res);
                                         }
