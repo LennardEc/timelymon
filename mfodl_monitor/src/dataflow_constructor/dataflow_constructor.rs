@@ -3,7 +3,7 @@ use std::collections::{HashMap, HashSet};
 use timely::dataflow::channels::pact::{Exchange, Pipeline};
 
 use timely::dataflow::operators::generic::source;
-use timely::dataflow::operators::Operator;
+use timely::dataflow::operators::{Broadcast, Operator};
 use timely::dataflow::operators::FrontierNotificator;
 
 use timely::dataflow::{Stream, Scope};
@@ -382,16 +382,17 @@ impl<'a, G: Scope<Timestamp = usize>> DataflowConstructor<G> {
                 let (attrs2, rhs) = self.create_stream_from_evaluation_plan(visitor, *e2, dedup);
                 lhs.distribute(&mut 0, true, &attrs1, &attrs2).1.since(visitor,
                     rhs.distribute(&mut 0, false, &attrs1, &attrs2).1,
-                    self.time_stream.clone(), &attrs1, &attrs2, interval, dedup
+                    self.time_stream.broadcast().clone(), &attrs1, &attrs2, interval, dedup
                 )
             }
             Expr::Until(e1, e2, interval) => {
                 let (attrs1, lhs) = self.create_stream_from_evaluation_plan(visitor, *e1, dedup);
                 let (attrs2, rhs) = self.create_stream_from_evaluation_plan(visitor, *e2, dedup);
+                // todo time distribute
                 lhs.distribute(&mut 0, true, &attrs1, &attrs2).1.until(
                     visitor,
                     rhs.distribute(&mut 0, false, &attrs1, &attrs2).1,
-                    self.time_stream.clone(), &attrs1, &attrs2, interval, dedup
+                    self.time_stream.broadcast().clone(), &attrs1, &attrs2, interval, dedup
                 )
             }
             UnionJoin(e1, e2) => {
