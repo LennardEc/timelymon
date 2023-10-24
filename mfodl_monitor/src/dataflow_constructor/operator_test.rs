@@ -3509,7 +3509,7 @@ mod test {
             vec![(2, vec![2]), (2, vec![5]), (2, vec![8])],
         ];
 
-        let times = vec![(1), (2), (3)];
+        let times = vec![(1), (2), (3), (4)];
 
         let lhs_attrs = vec!["x".into()];
         let rhs_attrs = vec!["x".into()];

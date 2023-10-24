@@ -360,22 +360,22 @@ impl<'a, G: Scope<Timestamp = usize>> DataflowConstructor<G> {
             Expr::Next(e1, interval) =>{
                 let (attrs1, stream) = self.create_stream_from_evaluation_plan(visitor, *e1, dedup);
                 stream.distribute(&mut 0, true, &attrs1, &vec![]).1.
-                    next(visitor, &self.time_stream, &attrs1, interval)
+                    next(visitor, &self.time_stream.broadcast(), &attrs1, interval)
             }
             Expr::Prev(e1, interval) =>{
                 let (attrs1, stream) = self.create_stream_from_evaluation_plan(visitor, *e1, dedup);
                 stream.distribute(&mut 0, true, &attrs1, &vec![]).1.
-                    prev(visitor, &self.time_stream,&attrs1, interval)
+                    prev(visitor, &self.time_stream.broadcast(),&attrs1, interval)
             }
             Expr::Once(e1, interval) =>{
                 let (attrs1, stream) = self.create_stream_from_evaluation_plan(visitor, *e1, dedup);
                 stream.distribute(&mut 0, true, &attrs1, &vec![]).1.
-                    once(visitor, &self.time_stream,&attrs1, interval, dedup)
+                    once(visitor, &self.time_stream.broadcast(),&attrs1, interval, dedup)
             }
             Expr::Eventually(e1, interval) =>{
                 let (attrs1, stream) = self.create_stream_from_evaluation_plan(visitor, *e1, dedup);
                 stream.distribute(&mut 0, true, &attrs1, &vec![]).1.
-                    eventually(visitor, &self.time_stream,&attrs1, interval, dedup)
+                    eventually(visitor, &self.time_stream.broadcast(),&attrs1, interval, dedup)
             }
             Expr::Since(e1, e2, interval) => {
                 let (attrs1, lhs) = self.create_stream_from_evaluation_plan(visitor, *e1, dedup);
@@ -1452,6 +1452,7 @@ mod tests {
         test_dataflow_unordered(policy, data.clone(), times.clone(), expected);
 
         // once and join
+        println!("--------------------- Once and Join");
         let policy = "Once [0, 7] (A(a,b) && B(b,c))".to_string();
         let expected = vec![
             (0, vec![Data(true, vec![Int(1), Int(1), Int(2)])], ),
