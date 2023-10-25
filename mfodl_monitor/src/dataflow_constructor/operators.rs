@@ -845,6 +845,7 @@ impl<G: Scope<Timestamp = usize>> Operators<G>
 
                     data.swap(&mut time_vec);
                     for ts in time_vec.drain(..) {
+                        tp_to_ts.entry(tp).or_insert_with(|| ts);
                         for res in next_predecessor(tp, ts, &mut stash, &mut tp_to_ts, interval) {
                             output.session(&time).give(res);
                         }
@@ -1336,7 +1337,6 @@ fn prev_predecessor(tuple : Vec<Constant>, tp : usize, current : usize, stash: &
 fn next_predecessor(tp : usize, current : usize, stash: &mut HashMap<usize, Vec<Vec<Constant>>>, tp_to_ts: &mut HashMap<usize, usize>, time_interval: TimeInterval) -> Vec<Record> {
     let mut result : Vec<Record> = Vec::new();
     if !tp_to_ts.contains_key(&tp) {
-        tp_to_ts.entry(tp).or_insert_with(|| current);
         if let Some(stashed_tuples) = stash.get_mut(&(tp+1)) {
             let next = *tp_to_ts.entry(tp+1).or_default();
             for tup in stashed_tuples.drain(..) {

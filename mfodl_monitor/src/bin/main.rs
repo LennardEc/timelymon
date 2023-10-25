@@ -102,7 +102,7 @@ fn main() {
                         _ => (),
                     }
                     flow.iter().for_each(|d| {
-                        let ver = d.1.clone();
+                        let ver = d.clone();
                         match ver {
                             Data(true, vals) => {
                                 vals.iter().for_each(|val| {
@@ -135,14 +135,7 @@ fn execute_from_stdin(
     workers: usize,
     step: usize,
     out: i32,
-    dedup: bool,
-) -> Vec<(
-    usize,
-    Vec<(
-        usize,
-        mfodl_monitor::dataflow_constructor::types::FlowValues,
-    )>,
-)> {
+    dedup: bool, ) -> Vec<(usize, Vec<(mfodl_monitor::dataflow_constructor::types::FlowValues)>)> {
     let (send, recv) = std::sync::mpsc::channel();
     let send = std::sync::Arc::new(std::sync::Mutex::new(send));
 
@@ -150,15 +143,16 @@ fn execute_from_stdin(
     timely::execute(timely::Config::process(workers), move |worker| {
         let mut threshold = 0;
         let send = send.lock().unwrap().clone();
-        let (mut input, mut cap, _probe) = worker.dataflow::<usize, _, _>(|scope| {
-            let ((input, input_cap), stream) = scope.new_unordered_input::<(usize, String)>();
+        let (mut input, mut cap, mut time_input, mut time_cap,_probe) = worker.dataflow::<usize, _, _>(|scope| {
+            let ((time_input, time_cap), time_stream) = scope.new_unordered_input::<usize>();
+            let ((input, input_cap), stream) = scope.new_unordered_input::<String>();
 
-            let (_attrs, output) = create_dataflow(graph.clone(), stream, out, dedup);
+            let (_attrs, output) = create_dataflow(graph.clone(), stream, time_stream, out, dedup);
 
             let probe = output.probe();
             output.capture_into(send);
 
-            (input, input_cap, probe)
+            (input, input_cap, time_input, time_cap, probe)
         });
 
         if worker.index() == 0 {
@@ -171,8 +165,9 @@ fn execute_from_stdin(
                     ParserReturn::Data(tp, ts, val) => {
                         if current_is_set {
                             if tp == current {
-                                current_segment.push((ts, val.to_string()))
+                                current_segment.push(val.to_string())
                             } else {
+                                time_input.session(time_cap.delayed(&current)).give(ts);
                                 threshold = threshold + current_segment.len();
                                 input
                                     .session(cap.delayed(&current))
@@ -180,12 +175,13 @@ fn execute_from_stdin(
 
                                 current_segment.clear();
                                 current = tp;
-                                current_segment.push((ts, val.to_string()))
+                                current_segment.push(val.to_string())
                             }
                         } else {
                             current = tp;
                             current_is_set = true;
-                            current_segment.push((ts, val.to_string()))
+                            time_input.session(time_cap.delayed(&current)).give(ts);
+                            current_segment.push(val.to_string())
                         }
                     }
                     ParserReturn::Watermark(wm) => {
@@ -196,6 +192,7 @@ fn execute_from_stdin(
 
                         let t = if wm < 0 { 0 } else { wm as usize };
                         cap = cap.delayed(&t);
+                        time_cap = time_cap.delayed(&t);
                         worker.step();
                         current_segment.clear();
                     }
@@ -208,12 +205,10 @@ fn execute_from_stdin(
                 }
             }
 
-
-
-            let new_prod = current+111;
+            let new_prod = current+1;
             input
                 .session(cap.delayed(&new_prod))
-                .give((10000000, "<eos>".parse().unwrap()));
+                .give("<eos>".parse().unwrap());
             println!("EOS send");
         }
     })
@@ -238,14 +233,7 @@ fn execute_from_file(
     workers: usize,
     step: usize,
     out: i32,
-    dedup: bool,
-) -> Vec<(
-    usize,
-    Vec<(
-        usize,
-        mfodl_monitor::dataflow_constructor::types::FlowValues,
-    )>,
-)> {
+    dedup: bool, ) -> Vec<(usize, Vec<(mfodl_monitor::dataflow_constructor::types::FlowValues)>)> {
     let (send, recv) = std::sync::mpsc::channel();
     let send = std::sync::Arc::new(std::sync::Mutex::new(send));
 
@@ -253,33 +241,34 @@ fn execute_from_file(
     timely::execute(timely::Config::process(workers), move |worker| {
         let mut threshold = 0;
         let send = send.lock().unwrap().clone();
-        let (mut input, mut cap, _probe) = worker.dataflow::<usize, _, _>(|scope| {
-            let ((input, input_cap), stream) = scope.new_unordered_input::<(usize, String)>();
+        let (mut input, mut cap, mut time_input, mut time_cap,_probe) = worker.dataflow::<usize, _, _>(|scope| {
+            let ((time_input, time_cap), time_stream) = scope.new_unordered_input::<usize>();
+            let ((input, input_cap), stream) = scope.new_unordered_input::<String>();
 
-            let (_attrs, output) = create_dataflow(graph.clone(), stream, out, dedup);
+            let (_attrs, output) = create_dataflow(graph.clone(), stream, time_stream, out, dedup);
 
             let probe = output.probe();
             output.capture_into(send);
 
-            (input, input_cap, probe)
+            (input, input_cap, time_input, time_cap, probe)
         });
 
         // Send data and step the workers
         if worker.index() == 0 {
-            //println!("Start parsing");
-            //let now = Instant::now();
             let segments = parse_file_to_segments(path_data.clone());
-            //println!("finished parsing {}", now.elapsed().as_secs());
             let mut max_wm = 0;
             for segs in segments {
                 match segs {
                     Segment::Epoch(wm) => {
                         let t = if wm < 0 { 0 } else { wm as usize };
+                        time_cap = time_cap.delayed(&t);
                         cap = cap.delayed(&t);
                         worker.step();
                         max_wm = t
                     }
                     Segment::Seg(tp, val) => {
+                        let ts = val[0].0;
+                        time_input.session(time_cap.delayed(&tp)).give(ts);
                         threshold = threshold + val.len();
                         input
                             .session(cap.delayed(&tp))
@@ -294,10 +283,8 @@ fn execute_from_file(
                 }
             }
 
-            let new_prod = max_wm;
-            input
-                .session(cap.delayed(&new_prod))
-                .give((usize::MAX, "<eos>".parse().unwrap()));
+            let new_prod = max_wm + 1;
+            input.session(cap.delayed(&new_prod)).give("<eos>".parse().unwrap());
             worker.step();
         }
     })
