@@ -37,24 +37,22 @@ fn load_formula(file_name : String) -> String {
     result
 }
 
-fn build_btree(actual_res: Vec<(usize, Vec<(usize, Record)>)>, fv: Vec<usize>) -> BTreeMap<(usize, usize), Vec<Vec<Constant>>> {
+fn build_btree(actual_res: Vec<(usize, Vec<Record>)>, fv: Vec<usize>) -> BTreeMap<usize, Vec<Vec<Constant>>> {
     let mut btree_res = BTreeMap::new();
     if fv.is_empty() {
         actual_res.iter().for_each(|(tp, data)| {
             let mut tmp_vec = Vec::new();
-            let ts = data[0].0;
-            data.iter().for_each(|(_, rec)| match rec {
+            data.iter().for_each(|rec| match rec {
                 Data(_, rec) => tmp_vec.push(rec.clone()),
                 MetaData(_, _) => {}
             });
 
-            btree_res.insert((tp.clone(), ts), tmp_vec);
+            btree_res.insert(tp.clone(), tmp_vec);
         });
     } else {
         actual_res.iter().for_each(|(tp, data)| {
             let mut tmp_vec = Vec::new();
-            let ts = data[0].0;
-            data.iter().for_each(|(_, rec)| match rec.clone() {
+            data.iter().for_each(|rec| match rec.clone() {
                 Data(_, mut r) => {
                     let tmp = r.remove(fv[0]);
                     r.insert(0, tmp);
@@ -63,7 +61,7 @@ fn build_btree(actual_res: Vec<(usize, Vec<(usize, Record)>)>, fv: Vec<usize>) -
                 _ => {}
             });
 
-            btree_res.insert((tp.clone(), ts), tmp_vec);
+            btree_res.insert(tp.clone(), tmp_vec);
         });
     }
     btree_res
@@ -131,15 +129,16 @@ fn delay_input(policy: String, path_data: String, path_result: String, fv: Vec<u
     let graph = build_dependency_graph(&parse_formula(&policy));
     timely::execute(timely::Config::process(workers), move |worker| {
         let send = send.lock().unwrap().clone();
-        let (mut input, cap, _probe) = worker.dataflow::<usize, _, _>(|scope| {
-            let ((input, input_cap), stream) = scope.new_unordered_input::<(usize, String)>();
+        let (mut input, mut cap, mut time_input, mut time_cap,_probe) = worker.dataflow::<usize, _, _>(|scope| {
+            let ((time_input, time_cap), time_stream) = scope.new_unordered_input::<usize>();
+            let ((input, input_cap), stream) = scope.new_unordered_input::<String>();
 
-            let (_attrs, output) = create_dataflow(graph.clone(), stream, 0, false);
+            let (_attrs, output) = create_dataflow(graph.clone(), stream, time_stream, 0, false);
 
             let probe = output.probe();
             output.capture_into(send);
 
-            (input, input_cap, probe)
+            (input, input_cap, time_input, time_cap, probe)
         });
 
         if worker.index() == 0 {
@@ -149,13 +148,16 @@ fn delay_input(policy: String, path_data: String, path_result: String, fv: Vec<u
             }
 
             let mut c = 0;
-            for (tmp_tp, tmp_data) in result.clone() {
+            let mut flag = result[0].0;
+            for (tmp_tp, tmp_ts, tmp_data) in result.clone() {
+                if flag != tmp_tp {
+                    time_input.session(time_cap.delayed(&tmp_tp)).give(tmp_ts);
+                    flag = tmp_tp;
+                }
+
                 let new_prod = prods.entry(tmp_tp).or_default();
-                //println!("length tmp_data {}", tmp_data.len());
                 c += tmp_data.len();
-                input
-                    .session(cap.delayed(new_prod))
-                    .give_iterator(tmp_data.into_iter());
+                input.session(cap.delayed(new_prod)).give_iterator(tmp_data.into_iter());
                 if c > 500 {
                     worker.step();
                     c = 0;
@@ -163,9 +165,7 @@ fn delay_input(policy: String, path_data: String, path_result: String, fv: Vec<u
             }
             worker.step();
             let new_prod = result.len();
-            input
-                .session(cap.delayed(&new_prod))
-                .give((10000, "<eos>".parse().unwrap()));
+            input.session(cap.delayed(&new_prod)).give("<eos>".parse().unwrap());
             worker.step();
         }
     }).unwrap();
@@ -210,15 +210,16 @@ fn out_order_tuple_input(policy: String, path_data: String, path_result: String,
     let graph = build_dependency_graph(&parse_formula(&policy));
     timely::execute(timely::Config::process(workers), move |worker| {
         let send = send.lock().unwrap().clone();
-        let (mut input, cap, _probe) = worker.dataflow::<usize, _, _>(|scope| {
-            let ((input, input_cap), stream) = scope.new_unordered_input::<(usize, String)>();
+        let (mut input, mut cap, mut time_input, mut time_cap,_probe) = worker.dataflow::<usize, _, _>(|scope| {
+            let ((time_input, time_cap), time_stream) = scope.new_unordered_input::<usize>();
+            let ((input, input_cap), stream) = scope.new_unordered_input::<String>();
 
-            let (_attrs, output) = create_dataflow(graph.clone(), stream, 0, false);
+            let (_attrs, output) = create_dataflow(graph.clone(), stream, time_stream, 0, false);
 
             let probe = output.probe();
             output.capture_into(send);
 
-            (input, input_cap, probe)
+            (input, input_cap, time_input, time_cap, probe)
         });
 
         if worker.index() == 0 {
@@ -226,12 +227,20 @@ fn out_order_tuple_input(policy: String, path_data: String, path_result: String,
             for i in 0..result.len() {
                 prods.insert(i, i);
             }
+
+
             let mut c = 0;
+            let mut flag = timed_data[0].0;
             for (tmp_tp, tmp_ts, tmp_data) in timed_data.clone() {
+                if flag != tmp_tp {
+                    time_input.session(time_cap.delayed(&tmp_tp)).give(tmp_ts);
+                    flag = tmp_tp;
+                }
+
                 let new_prod = prods.entry(tmp_tp).or_default();
                 input
                     .session(cap.delayed(new_prod))
-                    .give((tmp_ts, tmp_data));
+                    .give(tmp_data);
 
                 if c % 500 == 0 {
                     worker.step();
@@ -243,7 +252,7 @@ fn out_order_tuple_input(policy: String, path_data: String, path_result: String,
             let new_prod = result.len();
             input
                 .session(cap.delayed(&new_prod))
-                .give((10000, "<eos>".parse().unwrap()));
+                .give("<eos>".parse().unwrap());
             worker.step();
         }
     })
@@ -292,27 +301,28 @@ fn out_order_input(policy: String, path_data: String, path_result: String, fv: V
     let graph = build_dependency_graph(&parse_formula(&policy));
     timely::execute(timely::Config::process(workers), move |worker| {
         let send = send.lock().unwrap().clone();
-        let (mut input, cap, _probe) = worker.dataflow::<usize, _, _>(|scope| {
-            let ((input, input_cap), stream) = scope.new_unordered_input::<(usize, String)>();
+        let (mut input, mut cap, mut time_input, mut time_cap,_probe) = worker.dataflow::<usize, _, _>(|scope| {
+            let ((time_input, time_cap), time_stream) = scope.new_unordered_input::<usize>();
+            let ((input, input_cap), stream) = scope.new_unordered_input::<String>();
 
-            let (_attrs, output) = create_dataflow(graph.clone(), stream, 0, false);
+            let (_attrs, output) = create_dataflow(graph.clone(), stream, time_stream, 0, false);
 
             let probe = output.probe();
             output.capture_into(send);
 
-            (input, input_cap, probe)
+            (input, input_cap, time_input, time_cap, probe)
         });
 
         if worker.index() == 0 {
             for round in 0usize..times.len() {
                 let next_epoch = times[round].0;
                 let new_prod = next_epoch;
+                time_input.session(time_cap.delayed(&next_epoch)).give(times[round].1);
 
                 let data = input_data.get(round).unwrap_or(&Vec::new()).clone();
-
                 let mut send_data = Vec::new();
                 for d in data {
-                    send_data.push((times[round].1, d));
+                    send_data.push(d);
                 }
 
                 input
@@ -323,7 +333,7 @@ fn out_order_input(policy: String, path_data: String, path_result: String, fv: V
             let new_prod = times.len();
             input
                 .session(cap.delayed(&new_prod))
-                .give((10000, "<eos>".parse().unwrap()));
+                .give("<eos>".parse().unwrap());
             worker.step();
         }
     })
@@ -368,15 +378,16 @@ fn reverse_order_input(policy: String, path_data: String, path_result: String, f
     let graph = build_dependency_graph(&parse_formula(&policy));
     timely::execute(timely::Config::process(workers), move |worker| {
         let send = send.lock().unwrap().clone();
-        let (mut input, cap, _probe) = worker.dataflow::<usize, _, _>(|scope| {
-            let ((input, input_cap), stream) = scope.new_unordered_input::<(usize, String)>();
+        let (mut input, mut cap, mut time_input, mut time_cap,_probe) = worker.dataflow::<usize, _, _>(|scope| {
+            let ((time_input, time_cap), time_stream) = scope.new_unordered_input::<usize>();
+            let ((input, input_cap), stream) = scope.new_unordered_input::<String>();
 
-            let (_attrs, output) = create_dataflow(graph.clone(), stream, 0, false);
+            let (_attrs, output) = create_dataflow(graph.clone(), stream, time_stream, 0, false);
 
             let probe = output.probe();
             output.capture_into(send);
 
-            (input, input_cap, probe)
+            (input, input_cap, time_input, time_cap, probe)
         });
 
         if worker.index() == 0 {
@@ -384,11 +395,12 @@ fn reverse_order_input(policy: String, path_data: String, path_result: String, f
                 let next_epoch = times[round].0;
                 let new_prod = next_epoch;
 
-                let data = input_data.get(round).unwrap_or(&Vec::new()).clone();
+                time_input.session(time_cap.delayed(&next_epoch)).give(times[round].1);
 
+                let data = input_data.get(round).unwrap_or(&Vec::new()).clone();
                 let mut send_data = Vec::new();
                 for d in data {
-                    send_data.push((times[round].1, d));
+                    send_data.push(d);
                 }
 
                 input
@@ -399,7 +411,7 @@ fn reverse_order_input(policy: String, path_data: String, path_result: String, f
             let new_prod = times.len();
             input
                 .session(cap.delayed(&new_prod))
-                .give((10000, "<eos>".parse().unwrap()));
+                .give("<eos>".parse().unwrap());
             worker.step();
         }
 
@@ -442,15 +454,16 @@ fn in_order_input(policy: String, path_data: String, path_result: String, fv: Ve
     let graph = build_dependency_graph(&parse_formula(&policy));
     timely::execute(timely::Config::process(workers), move |worker| {
         let send = send.lock().unwrap().clone();
-        let (mut input, cap, _probe) = worker.dataflow::<usize, _, _>(|scope| {
-            let ((input, input_cap), stream) = scope.new_unordered_input::<(usize, String)>();
+        let (mut input, mut cap, mut time_input, mut time_cap,_probe) = worker.dataflow::<usize, _, _>(|scope| {
+            let ((time_input, time_cap), time_stream) = scope.new_unordered_input::<usize>();
+            let ((input, input_cap), stream) = scope.new_unordered_input::<String>();
 
-            let (_attrs, output) = create_dataflow(graph.clone(), stream, 0, false);
+            let (_attrs, output) = create_dataflow(graph.clone(), stream, time_stream, 0, false);
 
             let probe = output.probe();
             output.capture_into(send);
 
-            (input, input_cap, probe)
+            (input, input_cap, time_input, time_cap, probe)
         });
 
         // Send data and step the workers
@@ -458,12 +471,12 @@ fn in_order_input(policy: String, path_data: String, path_result: String, fv: Ve
             for round in 0usize..times.len() {
                 let next_epoch = times[round].0;
                 let new_prod = next_epoch;
+                time_input.session(time_cap.delayed(&next_epoch)).give(times[round].1);
 
                 let data = input_data.get(round).unwrap_or(&Vec::new()).clone();
-
                 let mut send_data = Vec::new();
                 for d in data {
-                    send_data.push((times[round].1, d));
+                    send_data.push(d);
                 }
 
                 input
@@ -474,7 +487,7 @@ fn in_order_input(policy: String, path_data: String, path_result: String, fv: Ve
             let new_prod = times.len();
             input
                 .session(cap.delayed(&new_prod))
-                .give((10000000, "<eos>".parse().unwrap()));
+                .give("<eos>".parse().unwrap());
             worker.step();
         }
     })
@@ -495,8 +508,8 @@ fn in_order_input(policy: String, path_data: String, path_result: String, fv: Ve
 }
 
 fn verify_results(
-    actual: BTreeMap<(usize, usize), Vec<Vec<Constant>>>,
-    mut expected: BTreeMap<(usize, usize), Vec<Vec<Constant>>>,
+    actual: BTreeMap<usize, Vec<Vec<Constant>>>,
+    mut expected: BTreeMap<usize, Vec<Vec<Constant>>>,
 ) -> bool {
     if actual.len() != expected.len() {
         println!(
@@ -511,9 +524,8 @@ fn verify_results(
         if let Some(exp_values) = expected.get_mut(&key) {
             if values.len() != exp_values.len() {
                 println!(
-                    "Unequal number of records at Keys: ({}, {})   actual {} != expected {}",
-                    key.0.clone(),
-                    key.1.clone(),
+                    "Unequal number of records at Keys: ({})   actual {} != expected {}",
+                    key,
                     values.len(),
                     exp_values.len()
                 );
@@ -529,16 +541,15 @@ fn verify_results(
 
                 if act_val != exp_val {
                     println!(
-                        "Value miss match at Keys: ({}, {}) and index {}",
-                        key.0.clone(),
-                        key.1.clone(),
+                        "Value miss match at Keys: ({}) and index {}",
+                        key,
                         i
                     );
                     return false;
                 }
             }
         } else {
-            println!("Miss matching Keys: ({}, {})", key.0.clone(), key.1.clone());
+            println!("Miss matching Keys: ({})", key);
             return false;
         }
     }
@@ -546,12 +557,11 @@ fn verify_results(
     true
 }
 
-fn print_operator_result(res: BTreeMap<(usize, usize), Vec<Vec<Arg>>>) {
-    res.iter().for_each(|((time, ts), tuples)| {
+fn print_operator_result(res: BTreeMap<usize, Vec<Vec<Arg>>>) {
+    res.iter().for_each(|(time,  tuples)| {
         println!("Tp {}: ", time);
         for tuple in tuples {
             print!("    ");
-            print!("TS {}:", ts);
             for v_ in tuple {
                 print!(" {}  ", v_)
             }
