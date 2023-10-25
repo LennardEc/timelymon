@@ -388,7 +388,6 @@ impl<'a, G: Scope<Timestamp = usize>> DataflowConstructor<G> {
             Expr::Until(e1, e2, interval) => {
                 let (attrs1, lhs) = self.create_stream_from_evaluation_plan(visitor, *e1, dedup);
                 let (attrs2, rhs) = self.create_stream_from_evaluation_plan(visitor, *e2, dedup);
-                // todo time distribute
                 lhs.distribute(&mut 0, true, &attrs1, &attrs2).1.until(
                     visitor,
                     rhs.distribute(&mut 0, false, &attrs1, &attrs2).1,
@@ -1553,7 +1552,6 @@ mod tests {
         times: Vec<(usize, usize)>,
         expected: &mut BTreeMap<usize, Vec<Vec<Constant>>>,
     ) {
-        let start_overhead = Instant::now();
         let (send, recv) = std::sync::mpsc::channel();
         let send = std::sync::Arc::new(std::sync::Mutex::new(send));
 
@@ -1593,8 +1591,6 @@ mod tests {
 
         }).unwrap();
 
-        let start_post = Instant::now();
-        // Vector holding a tuple (timepoint, vector with data for each timestamp)
         let actual_res: Vec<_> = recv
             .extract()
             .iter()

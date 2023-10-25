@@ -850,33 +850,37 @@ impl<G: Scope<Timestamp = usize>> Operators<G>
                             output.session(&time).give(res);
                         }
                     }
+
+                    for (tmp_tp, res) in next_empty_stash(&mut stash, &mut tp_to_ts, interval) {
+                        if let Some(time1) = capas.get(&tmp_tp) {
+                            output.session(time1).give(res);
+                        }
+                    }
+
                     capas.entry(tp).or_insert_with(|| time.retain());
                 });
 
                 data_input.for_each(|time, data| {
                     let tp = time.time().clone();
                     notificator.notify_at(time.delayed(&tp));
-
                     data.swap(&mut data_vec);
                     for rec in data_vec.drain(..) {
                         match rec {
                             Data(_, tuple) => {
                                 if tp_to_ts.contains_key(&tp) {
-                                    // if tp exists do nothing
-                                    let ts = match tp_to_ts.get(&tp) {
-                                        None => {0}
-                                        Some(x) => {x.clone()}
-                                    };
-                                    // for novel tp add to mapping and query stash for next tp
-                                    for res in next_predecessor(tp, ts, &mut stash, &mut tp_to_ts, interval) {
-                                        output.session(&time).give(res);
-                                    }
+                                    let ts = *tp_to_ts.entry(tp).or_default();
                                     // if tp-1 exists
                                     //      get ts check if in interval if in interval send at tp-1 else do nothing
                                     // else
                                     //      stash input until tp-1 is received or frontier advances
                                     for res in next_successor(tuple, tp, ts, &mut stash, &mut tp_to_ts, interval) {
                                         if let Some(time1) = capas.get(&(tp-1)) {
+                                            output.session(time1).give(res);
+                                        }
+                                    }
+
+                                    for (tmp_tp, res) in next_empty_stash(&mut stash, &mut tp_to_ts, interval) {
+                                        if let Some(time1) = capas.get(&tmp_tp) {
                                             output.session(time1).give(res);
                                         }
                                     }
@@ -904,7 +908,7 @@ impl<G: Scope<Timestamp = usize>> Operators<G>
                         let cut_off = current_tp-1;
                         if let Some(_) = capas.get(&cut_off) {
                             capas.remove(&cut_off);
-                            stash.remove(&cut_off).unwrap_or_default();
+                            stash.remove(&cut_off);
                         }
                     }
 
@@ -942,6 +946,18 @@ impl<G: Scope<Timestamp = usize>> Operators<G>
                             output.session(&time).give(res);
                         }
                     }
+
+                    println!("@{}", tp);
+                    tp_to_ts.iter().for_each(|(k,v)| {
+                        println!("{}  {}", k, v);
+                    });
+
+                    for (tmp_tp, res) in prev_empty_stash(&mut stash, &mut tp_to_ts, interval) {
+                        if let Some(time1) = capas.get(&tmp_tp) {
+                            output.session(time1).give(res);
+                        }
+                    }
+
                     capas.entry(tp).or_insert_with(|| time.retain());
                 });
 
@@ -954,15 +970,7 @@ impl<G: Scope<Timestamp = usize>> Operators<G>
                         match rec {
                             Data(_, tuple) => {
                                 if tp_to_ts.contains_key(&tp) {
-                                    // if tp exists do nothing
-                                    let ts = match tp_to_ts.get(&tp) {
-                                        None => {0}
-                                        Some(x) => {x.clone()}
-                                    };
-                                    // for novel tp add to mapping and query stash for next tp
-                                    for res in prev_successor(tp, ts, &mut stash, &mut tp_to_ts, interval) {
-                                        output.session(&time).give(res);
-                                    }
+                                    let ts = *tp_to_ts.entry(tp).or_default();
                                     // if tp-1 exists
                                     //      get ts check if in interval if in interval send at tp-1 else do nothing
                                     // else
@@ -972,6 +980,14 @@ impl<G: Scope<Timestamp = usize>> Operators<G>
                                             output.session(time1).give(res);
                                         }
                                     }
+
+                                    for (tmp_tp, res) in prev_empty_stash(&mut stash, &mut tp_to_ts, interval) {
+                                        if let Some(time1) = capas.get(&tmp_tp) {
+                                            output.session(time1).give(res);
+                                        }
+                                    }
+                                } else {
+                                    stash.entry(tp).or_insert_with(|| Vec::new()).push(tuple);
                                 }
                             }
                             MetaData(flag, is) => {
@@ -986,6 +1002,10 @@ impl<G: Scope<Timestamp = usize>> Operators<G>
                 });
 
                 notificator.for_each(&[time_input.frontier(), data_input.frontier()], |time, _| {
+                    for (k,v) in stash.iter() {
+                        println!("@{}   {} {:?}", time.time(), k, v);
+                    }
+
                     capas.remove(&time.time());
                     stash.remove(&time.time());
                 });
@@ -1308,9 +1328,9 @@ fn prev_successor(tp : usize, current : usize, stash: &mut HashMap<usize, Vec<Ve
     if tp > 0 {
         if !tp_to_ts.contains_key(&tp) {
             tp_to_ts.entry(tp).or_insert_with(|| current);
-            if let Some(stashed_tuples) = stash.get(&(tp-1)) {
+            if let Some(stashed_tuples) = stash.get_mut(&(tp-1)) {
                 let previous = *tp_to_ts.entry(tp-1).or_default();
-                for tup in stashed_tuples.clone().drain(..) {
+                for tup in stashed_tuples.drain(..) {
                     if mem_since(previous, current, time_interval) {
                         result.push(Data(true, tup))
                     }
@@ -1318,6 +1338,30 @@ fn prev_successor(tp : usize, current : usize, stash: &mut HashMap<usize, Vec<Ve
             }
         }
     }
+    result
+}
+
+fn prev_empty_stash(stash: &mut HashMap<usize, Vec<Vec<Constant>>>, tp_to_ts: &mut HashMap<usize, usize>, time_interval: TimeInterval) -> Vec<(usize, Record)> {
+    let mut result = Vec::new();
+    stash.iter_mut().for_each(|(k_tp, v_tuple)| {
+        let positive = *k_tp > 0;
+        let exists = tp_to_ts.contains_key(k_tp);
+        let prev_exists = if positive {tp_to_ts.contains_key(&(k_tp+1))} else { false };
+
+        v_tuple.retain(|tup| {
+            if exists && prev_exists {
+                let current= *tp_to_ts.entry(*k_tp).or_default();
+                let previous = *tp_to_ts.entry(k_tp+1).or_default();
+                if mem_since(current, previous, time_interval) {
+                    result.push((*k_tp+1, Data(true, tup.clone())));
+                }
+                false
+            }else {
+                true
+            }
+        });
+    });
+
     result
 }
 
@@ -1336,16 +1380,38 @@ fn prev_predecessor(tuple : Vec<Constant>, tp : usize, current : usize, stash: &
 
 fn next_predecessor(tp : usize, current : usize, stash: &mut HashMap<usize, Vec<Vec<Constant>>>, tp_to_ts: &mut HashMap<usize, usize>, time_interval: TimeInterval) -> Vec<Record> {
     let mut result : Vec<Record> = Vec::new();
-    if !tp_to_ts.contains_key(&tp) {
-        if let Some(stashed_tuples) = stash.get_mut(&(tp+1)) {
-            let next = *tp_to_ts.entry(tp+1).or_default();
-            for tup in stashed_tuples.drain(..) {
-                if mem_until(next, current, time_interval) {
-                    result.push(Data(true, tup));
-                }
+    if let Some(stashed_tuples) = stash.get_mut(&(tp+1)) {
+        let next = *tp_to_ts.get(&(tp+1)).unwrap_or(&0);
+        for tup in stashed_tuples.drain(..) {
+            if mem_until(next, current, time_interval) {
+                result.push(Data(true, tup));
             }
         }
     }
+    result
+}
+
+fn next_empty_stash(stash: &mut HashMap<usize, Vec<Vec<Constant>>>, tp_to_ts: &mut HashMap<usize, usize>, time_interval: TimeInterval) -> Vec<(usize, Record)> {
+    let mut result = Vec::new();
+    stash.iter_mut().for_each(|(k_tp, v_tuple)| {
+        let positive = *k_tp > 0;
+        let exists = tp_to_ts.contains_key(k_tp);
+        let prev_exists = if positive {tp_to_ts.contains_key(&(k_tp-1))} else { false };
+
+        v_tuple.retain(|tup| {
+            if exists && prev_exists {
+                let current= *tp_to_ts.get(k_tp).unwrap_or(&0);
+                let previous = *tp_to_ts.get(&(k_tp-1)).unwrap_or(&0);
+                if mem_until(current, previous, time_interval) {
+                    result.push((k_tp-1, Data(true, tup.clone())));
+                }
+                false
+            }else {
+               true
+            }
+        });
+    });
+
     result
 }
 
@@ -1353,7 +1419,7 @@ fn next_successor(tuple: Vec<Constant>, tp : usize, current : usize, stash: &mut
     let mut result : Vec<Record> = Vec::new();
     if tp > 0 {
         if tp_to_ts.contains_key(&(tp-1)) {
-            let previous = *tp_to_ts.entry(tp-1).or_default();
+            let previous = *tp_to_ts.get(&(tp-1)).unwrap_or(&0);
             if mem_until(current, previous, time_interval) {
                 result.push(Data(true, tuple));
             }
@@ -1775,10 +1841,7 @@ pub fn find_common_bound_variables(
     (new_var_name_order, lhs_key_indices, rhs_key_indices)
 }
 
-pub fn find_common_bound_variables1(
-    fst: Vec<String>,
-    snd: Vec<String>,
-) -> (Vec<String>, Vec<usize>, Vec<usize>) {
+pub fn find_common_bound_variables1(fst: Vec<String>, snd: Vec<String>) -> (Vec<String>, Vec<usize>, Vec<usize>) {
     let mut lhs_key_indices = Vec::new();
     let mut rhs_key_indices = Vec::new();
 
@@ -1798,21 +1861,22 @@ pub fn find_common_bound_variables1(
                 })
         });
 
-    // join variables on key  a b, b c -> a b c and sort
-    let mut non_keys_lhs = fst.clone();
     let mut keys = Vec::new();
-    let mut non_keys_rhs = snd.clone();
+    let mut non_keys_rhs = vec![];
 
-    for key in lhs_key_indices.clone() {
-        keys.push(fst[key].clone());
-        if key < non_keys_lhs.len() {
-            non_keys_lhs.swap_remove(key);
+    let mut non_keys_lhs: Vec<String> = vec![];
+    for (i, &ref key) in fst.clone().iter().enumerate() {
+        if !lhs_key_indices.contains(&i) {
+            non_keys_lhs.push(key.clone())
+        }
+        else {
+            keys.push(key.clone())
         }
     }
 
-    for key in rhs_key_indices.clone() {
-        if key < non_keys_rhs.len() {
-            non_keys_rhs.swap_remove(key);
+    for (i, &ref key) in snd.clone().iter().enumerate() {
+        if !rhs_key_indices.contains(&i) {
+            non_keys_rhs.push(key.clone())
         }
     }
 
@@ -1822,6 +1886,7 @@ pub fn find_common_bound_variables1(
 
     (tmp_order, lhs_key_indices, rhs_key_indices)
 }
+
 
 fn transfer_non_key_attrs_to(attrs: &mut Vec<String>, vec: Vec<String>, key_indices: &Vec<usize>) {
     let (_keys, mut non_keys) = split_keys(vec, key_indices);

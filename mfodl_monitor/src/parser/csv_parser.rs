@@ -140,7 +140,7 @@ pub fn parse_delay_csv_file_to_vec(path: String) -> (usize, Vec<(usize, usize, V
     }
 
     let ind = result.len() - 1;
-    tmp_res.push((result[ind].2.clone()));
+    tmp_res.push(result[ind].2.clone());
     agg_res.push((result[ind].0, result[ind].1, tmp_res.clone()));
 
     (tps.len(), agg_res)

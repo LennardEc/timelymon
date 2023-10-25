@@ -266,8 +266,7 @@ fn execute_from_file(
                         worker.step();
                         max_wm = t
                     }
-                    Segment::Seg(tp, val) => {
-                        let ts = val[0].0;
+                    Segment::Seg(tp, ts, val) => {
                         time_input.session(time_cap.delayed(&tp)).give(ts);
                         threshold = threshold + val.len();
                         input
@@ -305,8 +304,8 @@ fn execute_from_file(
 }
 
 fn verify_results(
-    actual: BTreeMap<(usize, usize), Vec<Vec<Arg>>>,
-    expected: BTreeMap<(usize, usize), Vec<Vec<Arg>>>,
+    actual: BTreeMap<usize, Vec<Vec<Arg>>>,
+    expected: BTreeMap<usize, Vec<Vec<Arg>>>,
 ) -> bool {
     if actual.len() != expected.len() {
         println!(
@@ -321,17 +320,13 @@ fn verify_results(
         if let Some(exp_values) = expected.get(&key) {
             if values.len() != exp_values.len() {
                 println!(
-                    "Unequal number of records at Keys: ({}, {})   actual {} != expected {}",
-                    key.0.clone(),
-                    key.1.clone(),
+                    "Unequal number of records at Keys: ({})   actual {} != expected {}",
+                    key,
                     values.len(),
                     exp_values.len()
                 );
                 return false;
             }
-
-            //values.sort();
-            //exp_values.sort();
 
             for i in 0..values.len() {
                 let act_val = values[i].clone();
@@ -339,16 +334,15 @@ fn verify_results(
 
                 if act_val != exp_val {
                     println!(
-                        "Value miss match at Keys: ({}, {}) and index {}",
-                        key.0.clone(),
-                        key.1.clone(),
+                        "Value miss match at Keys: ({}) and index {}",
+                        key,
                         i
                     );
                     return false;
                 }
             }
         } else {
-            println!("Miss matching Keys: ({}, {})", key.0.clone(), key.1.clone());
+            println!("Miss matching Keys: ({})", key);
             return false;
         }
     }
@@ -356,12 +350,11 @@ fn verify_results(
     true
 }
 
-fn print_operator_result(res: BTreeMap<(usize, usize), Vec<Vec<Arg>>>) {
-    res.iter().for_each(|((time, ts), tuples)| {
+fn print_operator_result(res: BTreeMap<usize, Vec<Vec<Arg>>>) {
+    res.iter().for_each(|(time, tuples)| {
         println!("Tp {}: ", time);
         for tuple in tuples {
             print!("    ");
-            print!("TS {}:", ts);
             for v_ in tuple {
                 print!(" {}  ", v_)
             }
