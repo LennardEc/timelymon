@@ -854,6 +854,8 @@ impl<G: Scope<Timestamp = usize>> Operators<G>
                     for (tmp_tp, res) in next_empty_stash(&mut stash, &mut tp_to_ts, interval) {
                         if let Some(time1) = capas.get(&tmp_tp) {
                             output.session(time1).give(res);
+                        } else if tmp_tp == tp {
+                            output.session(&time).give(res);
                         }
                     }
 
@@ -882,6 +884,8 @@ impl<G: Scope<Timestamp = usize>> Operators<G>
                                     for (tmp_tp, res) in next_empty_stash(&mut stash, &mut tp_to_ts, interval) {
                                         if let Some(time1) = capas.get(&tmp_tp) {
                                             output.session(time1).give(res);
+                                        } else if tmp_tp == tp {
+                                            output.session(&time).give(res);
                                         }
                                     }
                                 } else {
@@ -904,6 +908,7 @@ impl<G: Scope<Timestamp = usize>> Operators<G>
 
                 notificator.for_each(&[time_input.frontier(), data_input.frontier()], |time, _| {
                     let current_tp = time.time();
+
                     if *current_tp > 0 {
                         let cut_off = current_tp-1;
                         if let Some(_) = capas.get(&cut_off) {
@@ -942,19 +947,17 @@ impl<G: Scope<Timestamp = usize>> Operators<G>
 
                     data.swap(&mut time_vec);
                     for ts in time_vec.drain(..) {
+                        tp_to_ts.entry(tp).or_insert_with(|| ts);
                         for res in prev_successor(tp, ts, &mut stash, &mut tp_to_ts, interval) {
                             output.session(&time).give(res);
                         }
                     }
 
-                    println!("@{}", tp);
-                    tp_to_ts.iter().for_each(|(k,v)| {
-                        println!("{}  {}", k, v);
-                    });
-
                     for (tmp_tp, res) in prev_empty_stash(&mut stash, &mut tp_to_ts, interval) {
                         if let Some(time1) = capas.get(&tmp_tp) {
                             output.session(time1).give(res);
+                        } else if tmp_tp == tp {
+                            output.session(&time).give(res);
                         }
                     }
 
@@ -984,6 +987,8 @@ impl<G: Scope<Timestamp = usize>> Operators<G>
                                     for (tmp_tp, res) in prev_empty_stash(&mut stash, &mut tp_to_ts, interval) {
                                         if let Some(time1) = capas.get(&tmp_tp) {
                                             output.session(time1).give(res);
+                                        } else if tmp_tp == tp {
+                                            output.session(&time).give(res);
                                         }
                                     }
                                 } else {
@@ -1002,10 +1007,6 @@ impl<G: Scope<Timestamp = usize>> Operators<G>
                 });
 
                 notificator.for_each(&[time_input.frontier(), data_input.frontier()], |time, _| {
-                    for (k,v) in stash.iter() {
-                        println!("@{}   {} {:?}", time.time(), k, v);
-                    }
-
                     capas.remove(&time.time());
                     stash.remove(&time.time());
                 });
@@ -1324,12 +1325,12 @@ where
 }
 
 fn prev_successor(tp : usize, current : usize, stash: &mut HashMap<usize, Vec<Vec<Constant>>>, tp_to_ts: &mut HashMap<usize, usize>, time_interval: TimeInterval) -> Vec<Record> {
+    println!("succ");
     let mut result : Vec<Record> = Vec::new();
     if tp > 0 {
         if !tp_to_ts.contains_key(&tp) {
-            tp_to_ts.entry(tp).or_insert_with(|| current);
             if let Some(stashed_tuples) = stash.get_mut(&(tp-1)) {
-                let previous = *tp_to_ts.entry(tp-1).or_default();
+                let previous = *tp_to_ts.get(&(tp-1)).unwrap_or(&0);
                 for tup in stashed_tuples.drain(..) {
                     if mem_since(previous, current, time_interval) {
                         result.push(Data(true, tup))
@@ -1342,21 +1343,21 @@ fn prev_successor(tp : usize, current : usize, stash: &mut HashMap<usize, Vec<Ve
 }
 
 fn prev_empty_stash(stash: &mut HashMap<usize, Vec<Vec<Constant>>>, tp_to_ts: &mut HashMap<usize, usize>, time_interval: TimeInterval) -> Vec<(usize, Record)> {
+    println!("stash");
     let mut result = Vec::new();
     stash.iter_mut().for_each(|(k_tp, v_tuple)| {
-        let positive = *k_tp > 0;
         let exists = tp_to_ts.contains_key(k_tp);
-        let prev_exists = if positive {tp_to_ts.contains_key(&(k_tp+1))} else { false };
+        let next_exists = tp_to_ts.contains_key(&(k_tp+1));
 
         v_tuple.retain(|tup| {
-            if exists && prev_exists {
-                let current= *tp_to_ts.entry(*k_tp).or_default();
-                let previous = *tp_to_ts.entry(k_tp+1).or_default();
-                if mem_since(current, previous, time_interval) {
+            if exists && next_exists {
+                let current= *tp_to_ts.get(k_tp).unwrap_or(&0);
+                let next = *tp_to_ts.get(&(k_tp+1)).unwrap_or(&0);
+                if mem_since(current, next, time_interval) {
                     result.push((*k_tp+1, Data(true, tup.clone())));
                 }
                 false
-            }else {
+            } else {
                 true
             }
         });
@@ -1366,10 +1367,11 @@ fn prev_empty_stash(stash: &mut HashMap<usize, Vec<Vec<Constant>>>, tp_to_ts: &m
 }
 
 fn prev_predecessor(tuple : Vec<Constant>, tp : usize, current : usize, stash: &mut HashMap<usize, Vec<Vec<Constant>>>, tp_to_ts: &mut HashMap<usize, usize>, time_interval: TimeInterval) -> Vec<Record> {
+    println!("pred");
     let mut result : Vec<Record> = Vec::new();
     if tp_to_ts.contains_key(&(tp+1)) {
-        let previous = *tp_to_ts.entry(tp+1).or_default();
-        if mem_since(current, previous, time_interval) {
+        let next = *tp_to_ts.get(&(tp+1)).unwrap_or(&0);
+        if mem_since(current, next, time_interval) {
             result.push(Data(true, tuple))
         }
     } else {
@@ -1380,11 +1382,12 @@ fn prev_predecessor(tuple : Vec<Constant>, tp : usize, current : usize, stash: &
 
 fn next_predecessor(tp : usize, current : usize, stash: &mut HashMap<usize, Vec<Vec<Constant>>>, tp_to_ts: &mut HashMap<usize, usize>, time_interval: TimeInterval) -> Vec<Record> {
     let mut result : Vec<Record> = Vec::new();
-    if let Some(stashed_tuples) = stash.get_mut(&(tp+1)) {
-        let next = *tp_to_ts.get(&(tp+1)).unwrap_or(&0);
-        for tup in stashed_tuples.drain(..) {
-            if mem_until(next, current, time_interval) {
-                result.push(Data(true, tup));
+    if let Some(next) = tp_to_ts.get(&(tp+1)) {
+        if let Some(stashed_tuples) = stash.get_mut(&(tp+1)) {
+            for tup in stashed_tuples.drain(..) {
+                if mem_until(*next, current, time_interval) {
+                    result.push(Data(true, tup));
+                }
             }
         }
     }
