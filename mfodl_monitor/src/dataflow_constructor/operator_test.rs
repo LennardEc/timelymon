@@ -9,8 +9,8 @@ mod test {
 
     use dataflow_constructor::operators::*;
 
-    use dataflow_constructor::satisfaction_ds::Intervals;
-    use dataflow_constructor::satisfaction_ds::Intervals::{Interval, Literal};
+    use dataflow_constructor::partial_sequence::Intervals;
+    use dataflow_constructor::partial_sequence::Intervals::{Interval, Literal};
     use parser::formula_syntax_tree::{Arg, Constant};
     use timely;
     use timely::dataflow::operators::capture::extract::Extract;

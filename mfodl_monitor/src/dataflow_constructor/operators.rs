@@ -14,7 +14,7 @@ use timely::dataflow::{Scope, Stream};
 use constants::calculate_hash;
 use dataflow_constructor::types::{FlowValues::Data as Data, FlowValues::MetaData as MetaData, Record as Record};
 
-use dataflow_constructor::satisfaction_ds::{Intervals, NaiveSatisfactionDs, SatisfactionDs};
+use dataflow_constructor::partial_sequence::{Intervals, PartialSequence, SatisfactionDs};
 use parser::formula_syntax_tree::{Arg, Constant};
 use ::timely::order::Product;
 use timely::dataflow::channels::pushers::Tee;
@@ -525,7 +525,7 @@ impl<G: Scope<Timestamp = usize>> Operators<G>
 
         // data structures
         // alpha_tuple -> SatisfactionDs
-        let mut alphas: HashMap<Vec<Constant>, NaiveSatisfactionDs> = HashMap::with_capacity(8);
+        let mut alphas: HashMap<Vec<Constant>, PartialSequence> = HashMap::with_capacity(8);
         // tp -> ts mapping
         let mut time_table: HashMap<usize, usize> = HashMap::with_capacity(8);
         // saving all capabilities and the time point
@@ -657,7 +657,7 @@ impl<G: Scope<Timestamp = usize>> Operators<G>
 
         // data structures
         // alpha_tuple -> SatisfactionDs
-        let mut alphas: HashMap<Vec<Constant>, NaiveSatisfactionDs> = HashMap::with_capacity(8);
+        let mut alphas: HashMap<Vec<Constant>, PartialSequence> = HashMap::with_capacity(8);
         // tp -> ts mapping
         let mut time_table: HashMap<usize, usize> = HashMap::with_capacity(8);
         // saving all capabilities keys for faster access
@@ -1030,7 +1030,7 @@ impl<G: Scope<Timestamp = usize>> Operators<G>
         // saving all capabilities and the time point
         let mut capas: HashMap<usize, Capability<usize>> = HashMap::with_capacity(8);
         // Result: save time together with data, in each iteration iterate of each non empty entrance and send data
-        let mut results: HashMap<usize, Vec<Record>> = HashMap::with_capacity(8);
+        let mut results: Vec<(Vec<Constant>, (usize, usize))> = Vec::with_capacity(8);
 
         // beta tp, beta ts, upper bound, lower bound, produced output
         // tuple -> Vec<(beta_tp : usize, beta_ts : Option<usize>, upper_bound : usize, lower_bound : usize, produced_ouput : Vec<usize>)>
@@ -1086,7 +1086,16 @@ impl<G: Scope<Timestamp = usize>> Operators<G>
                             Data(_, tuple) => {
                                 if !(unique_beta.contains_key(&tp) && unique_beta.entry(tp).or_default().contains(&tuple)) {
                                     unique_beta.entry(tp).or_default().insert(tuple.clone());
-                                    out(initialize_beta(tp, &mut betas, &mut tp_to_ts, &mut ts_to_tp, tuple, interval, lowest_tp_ts, highest_tp_ts), &mut results, &mut unique_res);
+                                    if !tp_to_ts.contains_key(&tp) {
+                                        let tmp_beta = (tp, false, 0usize, 0usize, 0usize, vec![]);
+                                        betas.entry(tuple).or_insert_with(|| vec![tmp_beta]).push(tmp_beta);
+                                    } else {
+                                        if interval.is_infinte() { // if upper bound is infinite output until the highest received tp so far
+                                            once_infinite(tuple, tp, highest_tp_ts, lowest_tp_ts, interval, &mut tp_to_ts, &mut ts_to_tp, &mut betas);
+                                        } else {
+                                            once_finite(tuple, tp, highest_tp_ts, lowest_tp_ts, interval, &mut tp_to_ts, &mut ts_to_tp, &mut betas);
+                                        }
+                                    }
 
                                 }
                             }
@@ -1127,7 +1136,7 @@ impl<G: Scope<Timestamp = usize>> Operators<G>
 
         // data structures
         // alpha_tuple -> SatisfactionDs
-        let mut alphas: NaiveSatisfactionDs = NaiveSatisfactionDs::empty(false);
+        let mut alphas: PartialSequence = PartialSequence::empty(false);
         // tp -> ts mapping
         let mut time_table: HashMap<usize, usize> = HashMap::with_capacity(8);
         // saving all capabilities keys for faster access
@@ -1264,6 +1273,29 @@ impl<G: Scope<Timestamp = usize>> Operators<G>
     }
 }
 
+fn unary_deduplicated_output(vals : Vec<(usize, Vec<Constant>)>, results : &mut HashMap<usize, Vec<Record>>, unique_res : &mut HashMap<usize, HashSet<Vec<Constant>>>) {
+    // todo
+    for (tp_tmp, sat) in vals {
+        let has_tp = unique_res.contains_key(&tp_tmp);
+        let is_in_set = if has_tp { unique_res.entry(tp_tmp).or_default().contains(&sat) } else { false };
+        if !is_in_set {
+            results.entry(tp_tmp)
+                .or_insert(Vec::new())
+                .push(Data(true, sat.clone()));
+            unique_res.entry(tp_tmp).or_default().insert(sat.clone());
+        }
+    }
+}
+
+fn unary_not_deduplicated_output(vals : Vec<(usize, Vec<Constant>)>, results : &mut HashMap<usize, Vec<Record>>, _unique_res : &mut HashMap<usize, HashSet<Vec<Constant>>>) {
+    // todo
+    for (tp_tmp, sat) in vals {
+        results.entry(tp_tmp)
+            .or_insert(Vec::new())
+            .push(Data(true, sat.clone()));
+    }
+}
+
 // A time-stamp can be associated with multiple time-points, for such a consecutive segment only the min or max matters
 fn update_ts_to_tp(tp : usize, ts : usize, ts_to_tp : &mut HashMap<usize, (usize, usize)>) {
     let (mut tp_min, mut tp_max) = ts_to_tp.get_mut(&ts).unwrap_or(&mut (0,0));
@@ -1272,88 +1304,124 @@ fn update_ts_to_tp(tp : usize, ts : usize, ts_to_tp : &mut HashMap<usize, (usize
 }
 
 // Initialize, beta and produce the maximal possible output for finite intervals, and the maximal reasonable output for infinite cases
-pub(crate) fn initialize_beta(tp: usize, betas: &mut HashMap<Vec<Constant>, Vec<(usize, bool, usize, usize, usize, Vec<usize>)>>,
-                              tp_to_ts: &mut HashMap<usize, usize>, ts_to_tp : &mut HashMap<usize, (usize, usize)>, tuple: Vec<Constant>, interval: TimeInterval,
-                              lowest_tp : usize, highest_tp : usize) -> Vec<(usize, (usize, usize))> {
-    let mut satisfied = Vec::with_capacity(1);
-
-    // initialize beta
-    if tp_to_ts.contains_key(&tp) {
-        let beta_ts = *tp_to_ts.get(&tp).unwrap_or(&0);
-        let is_zero = interval.get_raw_start() == 0;
-        let infinite = interval.is_infinte();
-        let lower_bound = beta_ts + interval.get_raw_start();
-        let upper_bound = if infinite {0} else {beta_ts + interval.get_raw_end()};
-
-        // split in functions and call from lhs input, infinite and finite
-
-        // hierarchy infinite -> zero intervals -> cases
-        if !infinite {
-            let lower_exists = ts_to_tp.contains_key(&lower_bound);
-            let upper_exists = ts_to_tp.contains_key(&upper_bound);
-
-            // two points
-            if lower_exists && upper_exists {
-                // output and not safe beta, since all possible tps, are outputted
-                let lower_bound_tp = if is_zero {tp} else {ts_to_tp.get(&lower_bound).unwrap_or_default().0};
-                let upper_bound_tp = ts_to_tp.get(&lower_bound).unwrap_or_default().1;
-
-                // output interval lower_bound_tp..upper_bound_tp
-                satisfied.push((tuple, (lower_bound_tp, upper_bound_tp)));
-            } else if lower_exists || upper_exists { // one point
-                if lower_exists {
-                    let lower_bound_tp = if is_zero {tp} else {ts_to_tp.get(&lower_bound).unwrap_or_default().0};
-                    // if highest tp is in interval set as upper bound
-                    let upper_bound_tp = if ts_to_tp.get(&highest_tp).unwrap_or_default().1 <= upper_bound {
-                        highest_tp
-                    } else {
-                        if is_zero {tp} else {ts_to_tp.get(&lower_bound).unwrap_or_default().1}
-                    };
-
-                    // tuple -> Vec<(beta_tp : usize, beta_ts : Option<usize>, upper_bound : usize, lower_bound : usize, produced_ouput : Vec<usize>)>
-
-                    let tmp_beta = (tp, );
-
-                    satisfied.push((tuple, (lower_bound_tp, upper_bound_tp)));
-                } else {
-                    let lower_bound_tp = if ts_to_tp.get(&lowest_tp).unwrap_or_default().0 >= lower_bound {
-                        lowest_tp
-                    } else {
-                        ts_to_tp.get(&upper_bound).unwrap_or_default().0
-                    };
-
-                    let upper_bound_tp = ts_to_tp.get(&upper_bound).unwrap_or_default().1;
-                    satisfied.push((tuple, (lower_bound_tp, upper_bound_tp)));
-                }
-            } else { //empty
-
-            }
-        } else { // if upper bound is infinite output until the highest received tp so far
-            let lower_exists = ts_to_tp.contains_key(&lower_bound);
-
-            if lower_exists {
-                let lower_bound_tp = if is_zero {tp} else {ts_to_tp.get(&lower_bound).unwrap_or_default().0};
-                let upper_bound_tp = highest_tp;
-
-                satisfied.push((tuple, (lower_bound_tp, upper_bound_tp)));
-            } else { //empty
-                if ts_to_tp.get(&lowest_tp).unwrap_or_default().0 >= lower_bound {
-                    let lower_bound_tp = lowest_tp;
-                    let upper_bound_tp = highest_tp;
-                    satisfied.push((tuple, (lower_bound_tp, upper_bound_tp)));
-                }
-            }
-        }
-    } else { // ts is missing simply store
+/*pub(crate) fn initialize_beta(tp: usize, betas: &mut HashMap<Vec<Constant>, Vec<(usize, bool, usize, usize, usize, Vec<usize>)>>,
+                              tp_to_ts: &mut HashMap<usize, usize>, ts_to_tp: &mut HashMap<usize, (usize, usize)>, tuple: Vec<Constant>, interval: TimeInterval,
+                              lowest_tp : usize, highest_tp : usize) -> Vec<(Vec<Constant>, (usize, usize))> {
+    // stash if ts is missing
+    if !tp_to_ts.contains_key(&tp) {
         let tmp_beta = (tp, false, 0usize, 0usize, 0usize, vec![]);
         betas.entry(tuple).or_insert_with(|| vec![tmp_beta]).push(tmp_beta);
+        return vec![];
     }
 
-    return satisfied;
+    // hierarchy infinite -> zero intervals -> cases
+    return if interval.is_infinte() { // if upper bound is infinite output until the highest received tp so far
+        once_infinite(tuple, tp, highest_tp, lowest_tp, interval, tp_to_ts, ts_to_tp, betas)
+    } else {
+        once_finite(tuple, tp, highest_tp, lowest_tp, interval, tp_to_ts, ts_to_tp, betas)
+    };
+}*/
+
+fn connects_lower(lower_bound_tp: usize, lower_bound_ts : usize,  tp_to_ts : &mut HashMap<usize, usize>) -> bool {
+    if lower_bound_tp > 0 {
+        if let Some(ts) = tp_to_ts.get(&(lower_bound_tp-1)) {
+            lower_bound_ts > *ts
+        } else {
+            false
+        }
+    } else {
+        true
+    }
 }
 
+fn connects_upper(upper_bound_tp: usize, upper_bound_ts : usize,  tp_to_ts : &mut HashMap<usize, usize>) -> bool {
+    if let Some(ts) = tp_to_ts.get(&(upper_bound_tp+1)) {
+        upper_bound_ts < *ts
+    } else {
+        false
+    }
+}
 
-pub(crate) fn compute_satisfactions(alpha_ds: &mut NaiveSatisfactionDs, time_table: &HashMap<usize, usize>, time_interval: TimeInterval, beta_or_alpha : bool, record: Vec<Constant>, ) -> Vec<(usize, Vec<Constant>)> {
+fn once_finite(tuple: Vec<Constant>, tp: usize, highest_tp: usize, lowest_tp : usize, interval: TimeInterval, tp_to_ts : &mut HashMap<usize, usize>, ts_to_tp : &mut HashMap<usize, (usize, usize)>, betas: &mut HashMap<Vec<Constant>, Vec<(usize, bool, usize, usize, usize, Vec<usize>)>>) -> Vec<(Vec<Constant>, (usize, usize))> {
+    let beta_ts = *tp_to_ts.get(&tp).unwrap_or(&0);
+    let is_zero = interval.get_raw_start() == 0;
+    let lower_bound = beta_ts + interval.get_raw_start();
+    let upper_bound = beta_ts + interval.get_raw_end();
+
+    let mut satisfied = Vec::with_capacity(1);
+    let lower_exists = ts_to_tp.contains_key(&lower_bound);
+    let upper_exists = ts_to_tp.contains_key(&upper_bound);
+
+    // two points
+    if lower_exists && upper_exists {
+        // output and not safe beta, since all possible tps, are outputted
+        let lower_bound_tp = if is_zero {tp} else {ts_to_tp.get(&lower_bound).unwrap_or_default().0};
+        let upper_bound_tp = ts_to_tp.get(&lower_bound).unwrap_or_default().1;
+
+        // output interval lower_bound_tp..upper_bound_tp
+        satisfied.push((tuple, (lower_bound_tp, upper_bound_tp)));
+    } else if lower_exists || upper_exists { // one point
+        if lower_exists {
+            let lower_bound_tp = if is_zero {tp} else {ts_to_tp.get(&lower_bound).unwrap_or_default().0};
+            // if highest tp is in interval set as upper bound
+            let upper_bound_tp = if ts_to_tp.get(&highest_tp).unwrap_or_default().1 <= upper_bound {
+                highest_tp
+            } else {
+                if is_zero {tp} else {ts_to_tp.get(&lower_bound).unwrap_or_default().1}
+            };
+
+            // tuple -> Vec<(beta_tp : usize, beta_ts : Option<usize>, upper_bound : usize, lower_bound : usize, produced_ouput : Vec<usize>)>
+            let tmp_beta = (tp, true, beta_ts, lower_bound, upper_bound, vec![lower_bound_tp, upper_bound_tp]);
+            betas.entry(tuple.clone()).or_insert_with(|| vec![tmp_beta]).push(tmp_beta);
+
+            satisfied.push((tuple, (lower_bound_tp, upper_bound_tp)));
+        } else {
+            let lower_bound_tp = if ts_to_tp.get(&lowest_tp).unwrap_or_default().0 >= lower_bound {
+                lowest_tp
+            } else {
+                ts_to_tp.get(&upper_bound).unwrap_or_default().0
+            };
+            let upper_bound_tp = ts_to_tp.get(&upper_bound).unwrap_or_default().1;
+
+            let tmp_beta = (tp, true, beta_ts, lower_bound, upper_bound, vec![lower_bound_tp, upper_bound_tp]);
+            betas.entry(tuple.clone()).or_insert_with(|| vec![tmp_beta]).push(tmp_beta);
+
+            satisfied.push((tuple, (lower_bound_tp, upper_bound_tp)));
+        }
+    } else { //empty
+        let tmp_beta = (tp, true, beta_ts, lower_bound, upper_bound, vec![]);
+        betas.entry(tuple.clone()).or_insert_with(|| vec![tmp_beta]).push(tmp_beta);
+    }
+
+    return satisfied
+}
+
+fn once_infinite(tuple: Vec<Constant>, tp: usize, highest_tp: usize, lowest_tp : usize, interval: TimeInterval, tp_to_ts : &mut HashMap<usize, usize>,
+               ts_to_tp : &mut HashMap<usize, (usize, usize)>, betas: &mut HashMap<Vec<Constant>, Vec<(usize, bool, usize, usize, usize, Vec<usize>)>>) ->  Vec<(Vec<Constant>, (usize, usize))> {
+    let beta_ts = *tp_to_ts.get(&tp).unwrap_or(&0);
+    let is_zero = interval.get_raw_start() == 0;
+    let lower_bound = beta_ts + interval.get_raw_start();
+    let mut satisfied = Vec::with_capacity(1);
+    // two points
+    let lower_exists = ts_to_tp.contains_key(&lower_bound);
+
+    if lower_exists {
+        let lower_bound_tp = if is_zero {tp} else {ts_to_tp.get(&lower_bound).unwrap_or_default().0};
+        let upper_bound_tp = highest_tp;
+
+        satisfied.push((tuple, (lower_bound_tp, upper_bound_tp)));
+    } else { //empty
+        if ts_to_tp.get(&lowest_tp).unwrap_or_default().0 >= lower_bound {
+            let lower_bound_tp = lowest_tp;
+            let upper_bound_tp = highest_tp;
+            satisfied.push((tuple, (lower_bound_tp, upper_bound_tp)));
+        }
+    }
+
+    return satisfied
+}
+
+pub(crate) fn compute_satisfactions(alpha_ds: &mut PartialSequence, time_table: &HashMap<usize, usize>, time_interval: TimeInterval, beta_or_alpha : bool, record: Vec<Constant>, ) -> Vec<(usize, Vec<Constant>)> {
     let out = if beta_or_alpha {
         alpha_ds.single_output(record)
     } else {
@@ -1647,7 +1715,7 @@ fn anti_join_difference(lhs: HashSet<Vec<Constant>>, rhs: HashSet<Vec<Constant>>
     return res;
 }
 
-pub(crate) fn compute_alpha_satisfactions(alpha_ds: &mut NaiveSatisfactionDs, time_table: &HashMap<usize, usize>, time_interval: TimeInterval, beta_or_alpha : bool, record: Vec<Constant>, ) -> Vec<(usize, Vec<Constant>)> {
+pub(crate) fn compute_alpha_satisfactions(alpha_ds: &mut PartialSequence, time_table: &HashMap<usize, usize>, time_interval: TimeInterval, beta_or_alpha : bool, record: Vec<Constant>, ) -> Vec<(usize, Vec<Constant>)> {
     let out = if beta_or_alpha {
         alpha_ds.single_output(record)
     } else {
@@ -1735,7 +1803,7 @@ pub(crate) fn mem_since(
 // for since and until
 pub(crate) fn process_beta(
     tp: usize, tp_to_ts: &mut HashMap<usize, usize>,
-    tuple: Vec<Constant>, rhs_index_location: Vec<usize>, alphas: &mut HashMap<Vec<Constant>, NaiveSatisfactionDs>,
+    tuple: Vec<Constant>, rhs_index_location: Vec<usize>, alphas: &mut HashMap<Vec<Constant>, PartialSequence>,
     interval: TimeInterval, mode: bool, unique_beta: &mut HashMap<usize, HashSet<Vec<Constant>>>) -> Vec<(usize, Vec<Constant>)> {
     let key_assignments = split_keys_values(tuple.clone(), rhs_index_location);
 
@@ -1746,7 +1814,7 @@ pub(crate) fn process_beta(
 
     // get alpha
     if !alphas.contains_key(&key_assignments) {
-        alphas.insert(key_assignments.clone(), NaiveSatisfactionDs::empty(mode));
+        alphas.insert(key_assignments.clone(), PartialSequence::empty(mode));
     };
 
     // add subscriber
@@ -1778,7 +1846,7 @@ pub(crate) fn process_alpha(
     tp: usize,
     tp_to_ts: &mut HashMap<usize, usize>,
     tuple: Vec<Constant>,
-    alphas: &mut HashMap<Vec<Constant>, NaiveSatisfactionDs>,
+    alphas: &mut HashMap<Vec<Constant>, PartialSequence>,
     interval: TimeInterval,
     mode : bool,
 ) -> Vec<(usize, Vec<Constant>)> {
@@ -1786,7 +1854,7 @@ pub(crate) fn process_alpha(
     // also update all betas subscribed to the index entry or create an entry
     // insert alpha tuple in data structure either by create a new entry or updating an existing one
     if !alphas.contains_key(&tuple) {
-        let mut ds = NaiveSatisfactionDs::empty(mode);
+        let mut ds = PartialSequence::empty(mode);
         ds.insert(tp);
         alphas.insert(tuple.clone(), ds);
     } else {
