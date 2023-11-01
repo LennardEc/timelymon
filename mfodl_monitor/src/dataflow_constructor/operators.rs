@@ -1017,7 +1017,8 @@ impl<G: Scope<Timestamp = usize>> Operators<G>
     }
 
     fn once(&self, visitor: &mut usize, time_stream: &Stream<G, usize>, attrs: &Vec<String>, interval: TimeInterval, deduplication: bool) -> (Vec<String>, Stream<G, Record>) {
-        // update visitor
+        todo!()
+        /* update visitor
         *visitor = visitor.clone() + 1;
         // get the common subset and the location of the key variables in the rhs
         let worker_index = self.scope().index().clone();
@@ -1091,9 +1092,9 @@ impl<G: Scope<Timestamp = usize>> Operators<G>
                                         betas.entry(tuple).or_insert_with(|| vec![tmp_beta]).push(tmp_beta);
                                     } else {
                                         if interval.is_infinte() { // if upper bound is infinite output until the highest received tp so far
-                                            once_infinite(tuple, tp, highest_tp_ts, lowest_tp_ts, interval, &mut tp_to_ts, &mut ts_to_tp, &mut betas);
+                                            //once_infinite(tuple, tp, highest_tp_ts, lowest_tp_ts, interval, &mut tp_to_ts, &mut ts_to_tp, &mut betas);
                                         } else {
-                                            once_finite(tuple, tp, highest_tp_ts, lowest_tp_ts, interval, &mut tp_to_ts, &mut ts_to_tp, &mut betas);
+                                            //once_finite(tuple, tp, highest_tp_ts, lowest_tp_ts, interval, &mut tp_to_ts, &mut ts_to_tp, &mut betas);
                                         }
                                     }
 
@@ -1110,11 +1111,11 @@ impl<G: Scope<Timestamp = usize>> Operators<G>
                 });
 
                 // send result at respective time point
-                results.iter_mut().for_each(|(tp_tmp, data)| {
+                /*results.iter_mut().for_each(|(tp_tmp, data)| {
                     if let Some(time) = capas.get(&tp_tmp) {
                         output.session(time).give_iterator(data.drain(..));
                     }
-                });
+                });*/
 
                 notificator.for_each(&[time_input.frontier(), data_input.frontier()], |time, _| {
                     let tp = time.time();
@@ -1127,11 +1128,13 @@ impl<G: Scope<Timestamp = usize>> Operators<G>
 
 
 
-        (attrs.clone(), output_stream)
+        (attrs.clone(), output_stream)*/
     }
 
     fn eventually(&self, visitor: &mut usize, time_stream: &Stream<G, usize>, attrs: &Vec<String>, interval: TimeInterval, deduplication: bool) -> (Vec<String>, Stream<G, Record>) {
-        *visitor = visitor.clone() + 1;
+        todo!()
+
+        /*    *visitor = visitor.clone() + 1;
         let worker_index = self.scope().index().clone();
 
         // data structures
@@ -1153,9 +1156,7 @@ impl<G: Scope<Timestamp = usize>> Operators<G>
         let mut end_of_stream = false;
         let mut end_of_stream_tp = 0;
 
-        todo!()
-
-        /*let output_stream = self.unary_frontier(
+        let output_stream = self.unary_frontier(
                 Pipeline,
                 "Eventually",
                 |_capability, _info| {
@@ -1322,7 +1323,7 @@ fn update_ts_to_tp(tp : usize, ts : usize, ts_to_tp : &mut HashMap<usize, (usize
     };
 }*/
 
-fn connects_lower(lower_bound_tp: usize, lower_bound_ts : usize,  tp_to_ts : &mut HashMap<usize, usize>) -> bool {
+/*fn connects_lower(lower_bound_tp: usize, lower_bound_ts : usize,  tp_to_ts : &mut HashMap<usize, usize>) -> bool {
     if lower_bound_tp > 0 {
         if let Some(ts) = tp_to_ts.get(&(lower_bound_tp-1)) {
             lower_bound_ts > *ts
@@ -1419,7 +1420,7 @@ fn once_infinite(tuple: Vec<Constant>, tp: usize, highest_tp: usize, lowest_tp :
     }
 
     return satisfied
-}
+}*/
 
 pub(crate) fn compute_satisfactions(alpha_ds: &mut PartialSequence, time_table: &HashMap<usize, usize>, time_interval: TimeInterval, beta_or_alpha : bool, record: Vec<Constant>, ) -> Vec<(usize, Vec<Constant>)> {
     let out = if beta_or_alpha {

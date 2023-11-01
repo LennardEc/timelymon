@@ -3,4 +3,4 @@ pub mod operators;
 pub mod types;
 mod partial_sequence;
 mod operator_test;
-mod interval_sequence;
+mod observation_sequence;
