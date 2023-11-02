@@ -83,7 +83,7 @@ pub enum InfinityIntervals {
 pub trait TimeSeq {
     fn init() -> Self;
     fn insert(self: &mut Self, time_point : usize, time_stamp: usize);
-    fn contains(&mut self, time_point: usize) -> bool;
+    fn contains(&mut self, time_point: usize) -> Option<usize>;
     fn associated_interval_tp(&mut self, time_point : usize) -> InfinityIntervals;
     fn associated_interval_ts(&mut self, time_stamp : usize) -> InfinityIntervals;
 }
@@ -285,8 +285,21 @@ impl TimeSeq for ObservationSequence {
 
     }
 
-    fn contains(&mut self, time_point: usize) -> bool {
-        todo!()
+    // returns associated literal or none
+    fn contains(&mut self, time_point: usize) -> Option<usize> {
+        let index = binary_search(&self.observations, time_point);
+        return if let Some(ind) = index {
+            match self.observations[ind] {
+                (Literal(_tp), Literal(ts)) => {
+                    Some(ts)
+                }
+                _ => {
+                    None
+                }
+            }
+        } else {
+            None
+        }
     }
 
     fn associated_interval_tp(&mut self, time_point: usize) -> InfinityIntervals {
@@ -306,6 +319,51 @@ mod test_ds {
     extern crate itertools;
     use dataflow_constructor::observation_sequence::test_ds::itertools::Itertools;
 
+
+    #[test]
+    fn contains_test() {
+        let intervals = vec![
+            (Literal(0), Literal(0)),
+            (Literal(1), Literal(1)),
+            (Interval(2,99), Interval(1,100)),
+            (Literal(100), Literal(100)),
+            (Interval(101, 199), Interval(100, 200)),
+            (Literal(200), Literal(200)),
+            (InfInterval(201), InfInterval(200))
+        ];
+
+        let mut obs = ObservationSequence::init();
+        obs.observations = intervals;
+
+        assert_eq!(obs.contains(0), Some(0));
+        assert_eq!(obs.contains(1), Some(1));
+        assert_eq!(obs.contains(50), None);
+        assert_eq!(obs.contains(100), Some(100));
+        assert_eq!(obs.contains(150), None);
+        assert_eq!(obs.contains(200), Some(200));
+        assert_eq!(obs.contains(250), None);
+
+        let intervals1 = vec![
+            (Literal(0), Literal(10)),
+            (Literal(1), Literal(11)),
+            (Literal(2), Literal(11)),
+            (Literal(3), Literal(12)),
+            (Literal(4), Literal(24)),
+            (Literal(5), Literal(100)),
+            (InfInterval(6), InfInterval(100))
+        ];
+
+        obs.observations = intervals1;
+
+        assert_eq!(obs.contains(0), Some(10));
+        assert_eq!(obs.contains(1), Some(11));
+        assert_eq!(obs.contains(2), Some(11));
+        assert_eq!(obs.contains(3), Some(12));
+        assert_eq!(obs.contains(4), Some(24));
+        assert_eq!(obs.contains(5), Some(100));
+        assert_eq!(obs.contains(250), None);
+    }
+
     #[test]
     fn insert_property() {
         let correct = vec![
@@ -323,11 +381,8 @@ mod test_ds {
             let mut obs_seq = ObservationSequence::init();
             for (tp,ts) in perm {
                 obs_seq.insert(tp.clone(), ts.clone());
-                //println!("{} {}", tp, ts);
-                //println!("{:?}", obs_seq.observations);
             }
             assert_eq!(obs_seq.observations, correct);
-            //println!();
         }
     }
 
@@ -352,36 +407,52 @@ mod test_ds {
             let mut obs_seq = ObservationSequence::init();
             for (tp,ts) in perm {
                 obs_seq.insert(tp.clone(), ts.clone());
-                //println!("{} {}", tp, ts);
-                //println!("{:?}", obs_seq.observations);
             }
             assert_eq!(obs_seq.observations, correct);
-            //println!();
         }
     }
 
     #[test]
     fn insert_property2() {
         let correct = vec![
-            (Literal(0), Literal(0)),
-            (Literal(1), Literal(1)),
-            (Literal(2), Literal(2)),
-            (Literal(3), Literal(3)),
-            (Literal(4), Literal(4)),
-            (Literal(5), Literal(5)),
-            (InfInterval(6), InfInterval(5))
+            (Literal(0), Literal(10)),
+            (Literal(1), Literal(11)),
+            (Literal(2), Literal(11)),
+            (Literal(3), Literal(12)),
+            (Literal(4), Literal(24)),
+            (Literal(5), Literal(100)),
+            (InfInterval(6), InfInterval(100))
         ];
 
-        let items = vec![(0,0), (1,1), (2,2), (3,3), (4,4), (5,5)];
+        let items = vec![(0,10), (1,11), (2,11), (3,12), (4,24), (5,100)];
         for perm in items.iter().permutations(items.len()) {
             let mut obs_seq = ObservationSequence::init();
             for (tp,ts) in perm {
                 obs_seq.insert(tp.clone(), ts.clone());
-                println!("{} {}", tp, ts);
-                println!("{:?}", obs_seq.observations);
             }
             assert_eq!(obs_seq.observations, correct);
-            println!();
+        }
+    }
+
+    #[test]
+    fn insert_property4() {
+        let correct = vec![
+            (Literal(0), Literal(10)),
+            (Literal(1), Literal(10)),
+            (Interval(2,99), Interval(10,1000)),
+            (Literal(100), Literal(1000)),
+            (Interval(101, 199), Interval(1000, 2000)),
+            (Literal(200), Literal(2000)),
+            (InfInterval(201), InfInterval(2000))
+        ];
+
+        let items = vec![(0,10), (1,10), (100,1000), (200,2000)];
+        for perm in items.iter().permutations(items.len()) {
+            let mut obs_seq = ObservationSequence::init();
+            for (tp,ts) in perm {
+                obs_seq.insert(tp.clone(), ts.clone());
+            }
+            assert_eq!(obs_seq.observations, correct);
         }
     }
 
