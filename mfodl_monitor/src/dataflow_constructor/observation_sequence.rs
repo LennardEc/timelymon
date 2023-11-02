@@ -45,6 +45,31 @@ fn binary_search(tmp : &Vec<(InfinityIntervals, InfinityIntervals)>, k: usize) -
     return None;
 }
 
+fn binary_search_ts(tmp : &Vec<(InfinityIntervals, InfinityIntervals)>, k: usize) -> Option<usize> {
+    if tmp.is_empty() {
+        return None
+    }
+    let mut start = 0i64;
+    let mut end = (tmp.len() - 1) as i64;
+    // Traverse the search space
+    while start <= end {
+        let mid = (start + end) / 2;
+        // If k is found
+        if mid < 0 {
+            return None;
+        }
+        let comp = compare(&tmp[mid as usize].1, k);
+        if comp == 0 {
+            return Some(mid as usize);
+        } else if comp == 1 {
+            start = mid + 1;
+        } else {
+            end = mid - 1;
+        }
+    }
+    return None;
+}
+
 fn find_index(tmp : &Vec<(InfinityIntervals, InfinityIntervals)>, k: usize) -> Option<usize> {
     let mut start = 0i64;
     if tmp.is_empty() {
@@ -86,6 +111,8 @@ pub trait TimeSeq {
     fn contains(&mut self, time_point: usize) -> Option<usize>;
     fn associated_interval_tp(&mut self, time_point : usize) -> InfinityIntervals;
     fn associated_interval_ts(&mut self, time_stamp : usize) -> InfinityIntervals;
+
+    fn clean_up(&mut self, frontier_tp : usize);
 }
 
 pub struct ObservationSequence {
@@ -303,22 +330,75 @@ impl TimeSeq for ObservationSequence {
     }
 
     fn associated_interval_tp(&mut self, time_point: usize) -> InfinityIntervals {
-        todo!()
+        return if let Some(interval) = binary_search(&self.observations, time_point) {
+            let (_, ts_interval) = self.observations[interval];
+            ts_interval
+        } else {
+           InfInterval(0)
+        }
     }
 
     fn associated_interval_ts(&mut self, time_stamp: usize) -> InfinityIntervals {
         todo!()
     }
+
+    fn clean_up(&mut self, frontier_tp: usize) { todo!() }
 }
 
 
 #[cfg(test)]
 mod test_ds {
-    use dataflow_constructor::observation_sequence::{inside, compare, find_index, InfinityIntervals, binary_search, ObservationSequence, TimeSeq};
+    use dataflow_constructor::observation_sequence::{inside, compare, find_index, InfinityIntervals, binary_search, binary_search_ts, ObservationSequence, TimeSeq};
     use dataflow_constructor::observation_sequence::InfinityIntervals::{Interval, InfInterval, Literal};
     extern crate itertools;
     use dataflow_constructor::observation_sequence::test_ds::itertools::Itertools;
 
+
+    #[test]
+    fn associated_interval_tp_test() {
+        let intervals = vec![
+            (Literal(0), Literal(0)),
+            (Literal(1), Literal(1)),
+            (Interval(2,99), Interval(1,100)),
+            (Literal(100), Literal(100)),
+            (Interval(101, 199), Interval(100, 200)),
+            (Literal(200), Literal(200)),
+            (InfInterval(201), InfInterval(200))
+        ];
+
+        let mut obs = ObservationSequence::init();
+        obs.observations = intervals;
+
+        assert_eq!(obs.associated_interval_tp(0), Literal(0));
+        assert_eq!(obs.associated_interval_tp(1), Literal(1));
+        assert_eq!(obs.associated_interval_tp(50), Interval(1,100));
+        assert_eq!(obs.associated_interval_tp(100), Literal(100));
+        assert_eq!(obs.associated_interval_tp(150), Interval(100, 200));
+        assert_eq!(obs.associated_interval_tp(200), Literal(200));
+        assert_eq!(obs.associated_interval_tp(250), InfInterval(200));
+
+        let intervals1 = vec![
+            (Literal(0), Literal(10)),
+            (Literal(1), Literal(11)),
+            (Literal(2), Literal(11)),
+            (Literal(3), Literal(12)),
+            (Literal(4), Literal(24)),
+            (Literal(5), Literal(100)),
+            (InfInterval(6), InfInterval(100))
+        ];
+
+        obs.observations = intervals1;
+
+        assert_eq!(obs.associated_interval_tp(0), Literal(10));
+        assert_eq!(obs.associated_interval_tp(1), Literal(11));
+        assert_eq!(obs.associated_interval_tp(2), Literal(11));
+        assert_eq!(obs.associated_interval_tp(3), Literal(12));
+        assert_eq!(obs.associated_interval_tp(4), Literal(24));
+        assert_eq!(obs.associated_interval_tp(5), Literal(100));
+        assert_eq!(obs.associated_interval_tp(250), InfInterval(100));
+
+
+    }
 
     #[test]
     fn contains_test() {
@@ -518,6 +598,56 @@ mod test_ds {
         assert_eq!(binary_search(&mixed_interval, 100), Some(4));
         assert_eq!(binary_search(&mixed_interval, 100000), Some(4));
         assert_eq!(binary_search(&mixed_interval, 100000000), Some(4));
+    }
+
+    #[test]
+    fn test_binary_search_ts() {
+        let empty : Vec<(InfinityIntervals, InfinityIntervals)> = vec![];
+        let single_literal : Vec<(InfinityIntervals, InfinityIntervals)> = vec![(Literal(10), Literal(10))];
+        let single_interval : Vec<(InfinityIntervals, InfinityIntervals)> = vec![(Interval(10, 20), Interval(10, 20))];
+        let single_infinterval : Vec<(InfinityIntervals, InfinityIntervals)> = vec![(InfInterval(10), InfInterval(10))];
+
+        // lesser
+        assert_eq!(binary_search_ts(&empty, 0), None);
+        assert_eq!(binary_search_ts(&single_literal, 0), None);
+        assert_eq!(binary_search_ts(&single_interval, 0), None);
+        assert_eq!(binary_search_ts(&single_infinterval, 0), None);
+
+        // equal
+        assert_eq!(binary_search_ts(&single_literal, 10), Some(0));
+        assert_eq!(binary_search_ts(&single_interval, 10), Some(0));
+        assert_eq!(binary_search_ts(&single_interval, 15), Some(0));
+        assert_eq!(binary_search_ts(&single_infinterval, 10), Some(0));
+
+        // greater
+        assert_eq!(binary_search_ts(&single_literal, 100), None);
+        assert_eq!(binary_search_ts(&single_interval, 100), None);
+        assert_eq!(binary_search_ts(&single_interval, 150), None);
+
+        let mixed_interval = vec![
+            (Interval(0, 10), Interval(10, 100)),
+            (Literal(11), Literal(110)),
+            (Literal(12), Literal(120)),
+            (Interval(13, 99), Interval(130, 990)),
+            (InfInterval(100), InfInterval(1000))];
+
+        assert_eq!(binary_search_ts(&mixed_interval, 0), None);
+        assert_eq!(binary_search_ts(&mixed_interval, 5), None);
+
+        assert_eq!(binary_search_ts(&mixed_interval, 10), Some(0));
+        assert_eq!(binary_search_ts(&mixed_interval, 100), Some(0));
+        assert_eq!(binary_search_ts(&mixed_interval, 11), Some(0));
+        assert_eq!(binary_search_ts(&mixed_interval, 12), Some(0));
+
+        assert_eq!(binary_search_ts(&mixed_interval, 110), Some(1));
+        assert_eq!(binary_search_ts(&mixed_interval, 120), Some(2));
+
+        assert_eq!(binary_search_ts(&mixed_interval, 130), Some(3));
+        assert_eq!(binary_search_ts(&mixed_interval, 500), Some(3));
+        assert_eq!(binary_search_ts(&mixed_interval, 990), Some(3));
+
+        assert_eq!(binary_search_ts(&mixed_interval, 100000), Some(4));
+        assert_eq!(binary_search_ts(&mixed_interval, 100000000), Some(4));
     }
 
     #[test]
