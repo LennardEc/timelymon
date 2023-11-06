@@ -104,9 +104,8 @@ pub trait TimeSeq {
     fn insert(self: &mut Self, time_point : usize, time_stamp: usize);
     fn contains(&mut self, time_point: usize) -> Option<usize>;
     fn associated_interval_tp(&mut self, time_point : usize) -> InfinityIntervals;
-    fn associated_interval_ts(&mut self, time_stamp : usize) -> InfinityIntervals;
-
-    fn clean_up(&mut self, frontier_tp : usize);
+    fn associated_interval_ts(&mut self, lower_ts : usize, upper_ts : usize) -> InfinityIntervals;
+    fn clean_up(&mut self, frontier_tp : usize, frontier_ts : usize);
 }
 
 pub struct ObservationSequence {
@@ -284,23 +283,77 @@ impl TimeSeq for ObservationSequence {
     }
 
     //interval of ts
-    fn associated_interval_ts(&mut self, time_stamp: usize) -> InfinityIntervals {
+    fn associated_interval_ts(&mut self, lower_ts: usize, upper_ts: usize) -> InfinityIntervals {
         todo!()
     }
 
-    fn clean_up(&mut self, frontier_tp: usize) {
-        todo!()
+    fn clean_up(&mut self, frontier_tp: usize, frontier_ts : usize) {
+        if let Some(ind) = binary_search(&self.observations, frontier_tp, true) {
+            let cut_off = match self.observations[ind] {
+                Literal(_, _) => {
+                    // remove all
+                    ind as i64
+                }
+                Interval(_, b_tp, _, b_ts) => {
+                    if frontier_tp == b_tp {
+                        // remove all
+                        ind as i64
+                    } else {
+                        self.observations[ind] = Interval(frontier_tp, b_tp, frontier_ts, b_ts);
+                        (ind as i64-1)
+                    }
+                }
+                InfInterval(_, _) => {
+                    self.observations[ind] = InfInterval(frontier_tp, frontier_ts);
+                    (ind as i64-1)
+                }
+            };
+
+            let mut counter = 0;
+            self.observations.retain(|interval| {
+                let f = counter <= cut_off;
+                counter += 1;
+                !f
+            });
+        };
     }
 }
 
 
 #[cfg(test)]
 mod test_ds {
-    use dataflow_constructor::observation_sequence::{inside_tp, inside_ts, compare, find_index, InfinityIntervals, binary_search, ObservationSequence, TimeSeq};
+    use dataflow_constructor::observation_sequence::{inside_tp, compare, find_index, binary_search, ObservationSequence, TimeSeq};
     use dataflow_constructor::observation_sequence::InfinityIntervals::{Interval, InfInterval, Literal};
     extern crate itertools;
     use dataflow_constructor::observation_sequence::test_ds::itertools::Itertools;
 
+    #[test]
+    fn clean_up_test() {
+        let intervals = vec![InfInterval(200, 200)];
+        let mut obs = ObservationSequence::init();
+        obs.observations = intervals;
+
+        obs.clean_up(500, 500);
+        assert_eq!(obs.observations, vec![InfInterval(500, 500)]);
+
+        let intervals = vec![Literal(0, 0),
+            Literal(1, 1), Interval(2,99,1,100),
+            Literal(100, 100), Interval(101, 199,100, 200),
+            Literal(200, 200), InfInterval(201, 200)];
+        obs.observations = intervals;
+
+        obs.clean_up(100, 100);
+        assert_eq!(obs.observations, vec![(Interval(101, 199,100, 200)), (Literal(200, 200)), (InfInterval(201, 200))]);
+
+        let intervals = vec![Literal(0, 0),
+                             Literal(1, 1), Interval(2,99,1,100),
+                             Literal(100, 100), Interval(101, 199,100, 200),
+                             Literal(200, 200), InfInterval(201, 200)];
+        obs.observations = intervals;
+
+        obs.clean_up(150, 150);
+        assert_eq!(obs.observations, vec![(Interval(150, 199,150, 200)), (Literal(200, 200)), (InfInterval(201, 200))]);
+    }
 
     #[test]
     fn associated_interval_tp_test() {
