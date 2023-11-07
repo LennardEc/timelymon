@@ -35,12 +35,37 @@ fn inside_ts(interval : &InfinityIntervals, time_stamp : usize) -> bool {
     }
 }
 
+fn search_lowest(tmp : &Vec<InfinityIntervals>, k: usize, ts : usize) -> usize{
+    return if k > 0 {
+        let mut new_ind = k;
+        for i in (0..k).rev() {
+            //println!("{}", i);
+            if compare_ts(&tmp[i], ts) == 0 {
+                new_ind = new_ind-1;
+            }else { break }
+        }
+        new_ind
+    } else {
+        k
+    }
+}
+
+fn search_highest(tmp : &Vec<InfinityIntervals>, k: usize, ts : usize) -> usize{
+    let mut new_ind = k;
+    for i in k+1..tmp.len() {
+        if compare_ts(&tmp[i], ts) == 0 {
+            new_ind = new_ind+1;
+        }else { break }
+    }
+    new_ind
+}
+
 fn binary_search(tmp : &Vec<InfinityIntervals>, k: usize, tp : bool) -> Option<usize> {
     if tmp.is_empty() {
         return None
     }
 
-    let compare = if tp {compare} else { compare_ts };
+    let compare = if tp {compare} else { compare_ts};
 
     let mut start = 0i64;
     let mut end = (tmp.len() - 1) as i64;
@@ -64,11 +89,13 @@ fn binary_search(tmp : &Vec<InfinityIntervals>, k: usize, tp : bool) -> Option<u
     return None;
 }
 
-fn find_index(tmp : &Vec<InfinityIntervals>, k: usize) -> Option<usize> {
-    let mut start = 0i64;
+fn find_index(tmp : &Vec<InfinityIntervals>, k: usize, tp: bool) -> Option<usize> {
     if tmp.is_empty() {
         return None
     }
+    let compare = if tp {compare} else { compare_ts};
+
+    let mut start = 0i64;
     let mut end = (tmp.len() - 1) as i64;
     // Traverse the search space
     while start <= end {
@@ -221,7 +248,7 @@ impl TimeSeq for ObservationSequence {
 
         // search case
         //println!("Search Case");
-        let index = find_index(&self.observations, time_point).unwrap();
+        let index = find_index(&self.observations, time_point, true).unwrap();
         match self.observations[index] {
             Interval(a_tp, b_tp, a_ts, b_ts) =>
                 if time_point == a_tp {
@@ -256,7 +283,6 @@ impl TimeSeq for ObservationSequence {
         }
     }
 
-    // returns associated literal or none
     fn contains(&mut self, time_point: usize) -> Option<usize> {
         let index = binary_search(&self.observations, time_point, true);
         return if let Some(ind) = index {
@@ -284,7 +310,36 @@ impl TimeSeq for ObservationSequence {
 
     //interval of ts
     fn associated_interval_ts(&mut self, lower_ts: usize, upper_ts: usize) -> InfinityIntervals {
-        todo!()
+        // never none
+        let opt_ind_lower = find_index(&self.observations, lower_ts, false);
+        let opt_ind_upper = find_index(&self.observations, upper_ts, false);
+
+        let ind_lower = match opt_ind_lower { None => 0, Some(x) => x };
+        let ind_upper = match opt_ind_upper { None => if self.observations.len() > 0 {self.observations.len()-1} else {0}, Some(x) => x };
+
+        //println!("\nlower {}    upper {}", ind_lower, ind_upper);
+        let new_ind_lower = search_lowest(&self.observations, ind_lower, lower_ts);
+        let new_ind_upper = search_highest(&self.observations, ind_upper, upper_ts);
+        //println!("lower {}    upper {}", new_ind_lower, new_ind_upper);
+
+        //if new_ind_lower == new_ind_upper { return self.observations[new_ind_upper] }
+
+        let (lower_bound_tp, lower_bound_ts) = match self.observations[new_ind_lower] {
+            Literal(a, b) => (a, b),
+            Interval(a, _, b, _) => (a, b),
+            InfInterval(a, b) => (a, b)
+        };
+
+        //println!("{lower_bound_tp}  {lower_bound_ts}");
+
+        return match self.observations[new_ind_upper] {
+            Literal(upper_bound_tp, upper_bound_ts) =>
+                Interval(lower_bound_tp, upper_bound_tp, lower_bound_ts, upper_bound_ts),
+            Interval(_, upper_bound_tp, _, upper_bound_ts) =>
+                Interval(lower_bound_tp, upper_bound_tp, lower_bound_ts, upper_bound_ts),
+            InfInterval(_, _) =>
+                InfInterval(lower_bound_tp, lower_bound_ts)
+        };
     }
 
     fn clean_up(&mut self, frontier_tp: usize, frontier_ts : usize) {
@@ -326,6 +381,29 @@ mod test_ds {
     use dataflow_constructor::observation_sequence::InfinityIntervals::{Interval, InfInterval, Literal};
     extern crate itertools;
     use dataflow_constructor::observation_sequence::test_ds::itertools::Itertools;
+
+    #[test]
+    fn test_low_up() {
+        let intervals = vec![
+            Literal(0, 0),                                      // 0
+            Literal(1, 1),                                      // 1
+            Interval(2,99,1,100),                   // 2
+            Literal(100, 100),                                  // 3
+            Interval(101, 199,100, 200),            // 4
+            Literal(200, 200),                                  // 5
+            InfInterval(201, 200)];                             // 6
+        let mut obs = ObservationSequence::init();
+        obs.observations = intervals.clone();
+
+        assert_eq!(Interval(1, 199, 1, 200), obs.associated_interval_ts(1, 100));
+        assert_eq!(Interval(0, 0, 0, 0), obs.associated_interval_ts(0, 0));
+        assert_eq!(InfInterval(0, 0), obs.associated_interval_ts(0, 250));
+        assert_eq!(InfInterval(201, 200), obs.associated_interval_ts(251, 255));
+
+        assert_eq!(Interval(0, 199, 0, 200), obs.associated_interval_ts(0, 199));
+        assert_eq!(InfInterval(101, 100), obs.associated_interval_ts(199,200));
+        assert_eq!(InfInterval(101, 100), obs.associated_interval_ts(200,200));
+    }
 
     #[test]
     fn clean_up_test() {
@@ -659,21 +737,21 @@ mod test_ds {
         let single_infinterval = vec![(InfInterval(10,10))];
 
         // lesser
-        assert_eq!(find_index(&empty, 0), None);
-        assert_eq!(find_index(&single_literal, 0), Some(0));
-        assert_eq!(find_index(&single_interval, 0), Some(0));
-        assert_eq!(find_index(&single_infinterval, 0), Some(0));
+        assert_eq!(find_index(&empty, 0, true), None);
+        assert_eq!(find_index(&single_literal, 0, true), Some(0));
+        assert_eq!(find_index(&single_interval, 0, true), Some(0));
+        assert_eq!(find_index(&single_infinterval, 0,true), Some(0));
 
         // equal
-        assert_eq!(find_index(&single_literal, 10), Some(0));
-        assert_eq!(find_index(&single_interval, 10), Some(0));
-        assert_eq!(find_index(&single_interval, 15), Some(0));
-        assert_eq!(find_index(&single_infinterval, 10), Some(0));
+        assert_eq!(find_index(&single_literal, 10,true), Some(0));
+        assert_eq!(find_index(&single_interval, 10,true), Some(0));
+        assert_eq!(find_index(&single_interval, 15,true), Some(0));
+        assert_eq!(find_index(&single_infinterval, 10,true), Some(0));
 
         // greater
-        assert_eq!(find_index(&single_literal, 100), Some(1));
-        assert_eq!(find_index(&single_interval, 100), Some(1));
-        assert_eq!(find_index(&single_interval, 150), Some(1));
+        assert_eq!(find_index(&single_literal, 100,true), Some(1));
+        assert_eq!(find_index(&single_interval, 100,true), Some(1));
+        assert_eq!(find_index(&single_interval, 150,true), Some(1));
 
         let mixed_interval = vec![
             (Interval(0, 10,10, 100)),
@@ -682,20 +760,20 @@ mod test_ds {
             (Interval(13, 99,130, 990)),
             (InfInterval(100,1000))];
 
-        assert_eq!(find_index(&mixed_interval, 0), Some(0));
-        assert_eq!(find_index(&mixed_interval, 5), Some(0));
-        assert_eq!(find_index(&mixed_interval, 10), Some(0));
+        assert_eq!(find_index(&mixed_interval, 0,true), Some(0));
+        assert_eq!(find_index(&mixed_interval, 5,true), Some(0));
+        assert_eq!(find_index(&mixed_interval, 10,true), Some(0));
 
-        assert_eq!(find_index(&mixed_interval, 11), Some(1));
-        assert_eq!(find_index(&mixed_interval, 12), Some(2));
+        assert_eq!(find_index(&mixed_interval, 11,true), Some(1));
+        assert_eq!(find_index(&mixed_interval, 12,true), Some(2));
 
-        assert_eq!(find_index(&mixed_interval, 13), Some(3));
-        assert_eq!(find_index(&mixed_interval, 50), Some(3));
-        assert_eq!(find_index(&mixed_interval, 99), Some(3));
+        assert_eq!(find_index(&mixed_interval, 13,true), Some(3));
+        assert_eq!(find_index(&mixed_interval, 50,true), Some(3));
+        assert_eq!(find_index(&mixed_interval, 99,true), Some(3));
 
-        assert_eq!(find_index(&mixed_interval, 100), Some(4));
-        assert_eq!(find_index(&mixed_interval, 100000), Some(4));
-        assert_eq!(find_index(&mixed_interval, 100000000), Some(4));
+        assert_eq!(find_index(&mixed_interval, 100,true), Some(4));
+        assert_eq!(find_index(&mixed_interval, 100000,true), Some(4));
+        assert_eq!(find_index(&mixed_interval, 100000000,true), Some(4));
     }
 
     #[test]
