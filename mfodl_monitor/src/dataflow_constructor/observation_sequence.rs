@@ -35,29 +35,60 @@ fn inside_ts(interval : &InfinityIntervals, time_stamp : usize) -> bool {
     }
 }
 
-fn search_lowest(tmp : &Vec<InfinityIntervals>, k: usize, ts : usize) -> usize{
+fn search_lowest(tmp : &Vec<InfinityIntervals>, k: usize, ts : usize) -> Option<usize> {
+    let mut last_literal_set = false;
+    let mut last_literal = 0;
     return if k > 0 {
-        let mut new_ind = k;
-        for i in (0..k).rev() {
-            //println!("{}", i);
+        for i in (0..k+1).rev() {
             if compare_ts(&tmp[i], ts) == 0 {
-                new_ind = new_ind-1;
+                match tmp[i] {
+                    Literal(_, _) => {
+                        last_literal_set = true;
+                        last_literal = i;
+                    } _ => {}
+                }
             }else { break }
         }
-        new_ind
+        if last_literal_set {
+            Some(last_literal)
+        } else {
+            None
+        }
     } else {
-        k
+        match tmp[0] {
+            Literal(_, _) => {
+                if compare_ts(&tmp[0], ts) == 0 {
+                    Some(0)
+                }else {
+                    None
+                }
+            }
+            _ => None
+        }
     }
 }
 
-fn search_highest(tmp : &Vec<InfinityIntervals>, k: usize, ts : usize) -> usize{
-    let mut new_ind = k;
-    for i in k+1..tmp.len() {
-        if compare_ts(&tmp[i], ts) == 0 {
-            new_ind = new_ind+1;
+fn search_highest(tmp : &Vec<InfinityIntervals>, k: usize, ts : usize) -> Option<usize> {
+    let mut last_literal_set = false;
+    let mut last_literal = 0;
+
+    for i in k..tmp.len() {
+        let comp = compare_ts(&tmp[i], ts);
+        if comp == 0 || comp == 1 {
+            match tmp[i] {
+                Literal(_, _) => {
+                    last_literal_set = true;
+                    last_literal = i;
+                } _ => {}
+            }
         }else { break }
     }
-    new_ind
+
+    if last_literal_set {
+        Some(last_literal)
+    } else {
+        None
+    }
 }
 
 fn binary_search(tmp : &Vec<InfinityIntervals>, k: usize, tp : bool) -> Option<usize> {
@@ -131,7 +162,7 @@ pub trait TimeSeq {
     fn insert(self: &mut Self, time_point : usize, time_stamp: usize);
     fn contains(&mut self, time_point: usize) -> Option<usize>;
     fn associated_interval_tp(&mut self, time_point : usize) -> InfinityIntervals;
-    fn associated_interval_ts(&mut self, lower_ts : usize, upper_ts : usize) -> InfinityIntervals;
+    fn associated_interval_ts(&mut self, lower_ts : usize, upper_ts : usize) -> Option<InfinityIntervals>;
     fn clean_up(&mut self, frontier_tp : usize, frontier_ts : usize);
 }
 
@@ -308,29 +339,45 @@ impl TimeSeq for ObservationSequence {
         }
     }
 
-    //interval of ts
-    fn associated_interval_ts(&mut self, lower_ts: usize, upper_ts: usize) -> InfinityIntervals {
-        // never none
+    fn associated_interval_ts(&mut self, lower_ts: usize, upper_ts: usize) -> Option<InfinityIntervals> {
         let opt_ind_lower = find_index(&self.observations, lower_ts, false);
-        let opt_ind_upper = find_index(&self.observations, upper_ts, false);
+        //let opt_ind_upper = find_index(&self.observations, upper_ts, false);
 
         let ind_lower = match opt_ind_lower { None => 0, Some(x) => x };
-        let ind_upper = match opt_ind_upper { None => if self.observations.len() > 0 {self.observations.len()-1} else {0}, Some(x) => x };
+        //let ind_upper = match opt_ind_upper { None => if self.observations.len() > 0 {self.observations.len()-1} else {0}, Some(x) => x };
 
         //println!("\nlower {}    upper {}", ind_lower, ind_upper);
         let new_ind_lower = search_lowest(&self.observations, ind_lower, lower_ts);
-        let new_ind_upper = search_highest(&self.observations, ind_upper, upper_ts);
-        //println!("lower {}    upper {}", new_ind_lower, new_ind_upper);
+        let new_ind_upper = search_highest(&self.observations, ind_lower+1, upper_ts);
 
-        //if new_ind_lower == new_ind_upper { return self.observations[new_ind_upper] }
+        if new_ind_lower.is_some() && new_ind_upper.is_some() {
+            //println!("lower {}    upper {}", new_ind_lower.unwrap(), new_ind_upper.unwrap());
+            let (lower_bound_tp, lower_bound_ts) = match self.observations[new_ind_lower.unwrap()] {
+                Literal(a, b) => (a, b),
+                _ => {(0,0)} // never reached
+            };
+            let (upper_bound_tp, upper_bound_ts) = match self.observations[new_ind_upper.unwrap()] {
+                Literal(a, b) => (a, b),
+                _ => {(0,0)} // never reached
+            };
 
-        let (lower_bound_tp, lower_bound_ts) = match self.observations[new_ind_lower] {
+            Some(Interval(lower_bound_tp, upper_bound_tp, lower_bound_ts, upper_bound_ts))
+        } else if new_ind_lower.is_some() && new_ind_upper.is_none() {
+            //println!("lower {}    upper None", new_ind_lower.unwrap());
+            Some(self.observations[new_ind_lower.unwrap()])
+        } else if new_ind_lower.is_none() && new_ind_upper.is_some() {
+            //println!("lower None    upper {}", new_ind_upper.unwrap());
+            Some(self.observations[new_ind_upper.unwrap()])
+        } else {
+            //println!("Both none");
+            None
+        }
+
+        /*let (lower_bound_tp, lower_bound_ts) = match self.observations[new_ind_lower] {
             Literal(a, b) => (a, b),
             Interval(a, _, b, _) => (a, b),
             InfInterval(a, b) => (a, b)
         };
-
-        //println!("{lower_bound_tp}  {lower_bound_ts}");
 
         return match self.observations[new_ind_upper] {
             Literal(upper_bound_tp, upper_bound_ts) =>
@@ -339,7 +386,7 @@ impl TimeSeq for ObservationSequence {
                 Interval(lower_bound_tp, upper_bound_tp, lower_bound_ts, upper_bound_ts),
             InfInterval(_, _) =>
                 InfInterval(lower_bound_tp, lower_bound_ts)
-        };
+        };*/
     }
 
     fn clean_up(&mut self, frontier_tp: usize, frontier_ts : usize) {
@@ -395,14 +442,32 @@ mod test_ds {
         let mut obs = ObservationSequence::init();
         obs.observations = intervals.clone();
 
-        assert_eq!(Interval(1, 199, 1, 200), obs.associated_interval_ts(1, 100));
-        assert_eq!(Interval(0, 0, 0, 0), obs.associated_interval_ts(0, 0));
-        assert_eq!(InfInterval(0, 0), obs.associated_interval_ts(0, 250));
-        assert_eq!(InfInterval(201, 200), obs.associated_interval_ts(251, 255));
+        // TS 1 to 100 => TP 1 to 100
+        // TS 1 to 150 => TP 1 to 100
+        assert_eq!(Some(Interval(1, 100, 1, 100)), obs.associated_interval_ts(1, 100));
+        assert_eq!(Some(Interval(1, 100, 1, 100)), obs.associated_interval_ts(1, 150));
 
-        assert_eq!(Interval(0, 199, 0, 200), obs.associated_interval_ts(0, 199));
-        assert_eq!(InfInterval(101, 100), obs.associated_interval_ts(199,200));
-        assert_eq!(InfInterval(101, 100), obs.associated_interval_ts(200,200));
+        assert_eq!(Some(Literal(0, 0)), obs.associated_interval_ts(0, 0));
+        assert_eq!(Some(Literal(1, 1)), obs.associated_interval_ts(1, 1));
+        assert_eq!(Some(Literal(1, 1)), obs.associated_interval_ts(1, 2));
+        assert_eq!(Some(Literal(1, 1)), obs.associated_interval_ts(1, 99));
+
+        assert_eq!(Some(Literal(100, 100)), obs.associated_interval_ts(80, 100));
+        assert_eq!(Some(Literal(100, 100)), obs.associated_interval_ts(100, 100));
+        assert_eq!(Some(Literal(100, 100)), obs.associated_interval_ts(100, 102));
+
+        assert_eq!(Some(Interval(0, 200, 0, 200)), obs.associated_interval_ts(0, 250)); // 0 to 200
+        assert_eq!(Some(Interval(0, 100, 0, 100)), obs.associated_interval_ts(0, 199)); // 0 to 100
+        assert_eq!(Some(Interval(0, 100, 0, 100)), obs.associated_interval_ts(0, 101)); // 0 to 100
+        assert_eq!(Some(Interval(0, 1, 0, 1)), obs.associated_interval_ts(0, 3)); // 0 to 100
+
+        assert_eq!(Some(Literal(200, 200)), obs.associated_interval_ts(199,200)); // 200
+        assert_eq!(Some(Literal(200, 200)), obs.associated_interval_ts(200,200)); // 200
+        assert_eq!(Some(Literal(200, 200)), obs.associated_interval_ts(200, 201));
+
+        assert_eq!(None, obs.associated_interval_ts(251, 255)); // empty
+        assert_eq!(None, obs.associated_interval_ts(201, 201)); // empty
+        // fully contained in the query interval
     }
 
     #[test]
