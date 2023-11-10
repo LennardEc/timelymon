@@ -2,6 +2,7 @@
 
 use std::collections::HashSet;
 use dataflow_constructor::observation_sequence::InfinityIntervals::{InfInterval, Literal, Interval};
+use dataflow_constructor::observation_sequence::InfinityIntervalsReturn::Empty;
 
 fn compare(interval : &InfinityIntervals, time_point : usize) -> i8 {
     match interval {
@@ -156,13 +157,21 @@ pub enum InfinityIntervals {
     InfInterval(usize, usize)
 }
 
+#[derive(Hash, Eq, Clone, Debug, PartialEq, PartialOrd, Ord, Abomonation, Copy)]
+pub enum InfinityIntervalsReturn {
+    Literal(usize),
+    Interval(usize, usize),
+    //Inf Interval
+    Empty
+}
+
 
 pub trait TimeSeq {
     fn init() -> Self;
     fn insert(self: &mut Self, time_point : usize, time_stamp: usize);
     fn contains(&mut self, time_point: usize) -> Option<usize>;
-    fn associated_interval_tp(&mut self, time_point : usize) -> InfinityIntervals;
-    fn associated_interval_ts(&mut self, lower_ts : usize, upper_ts : usize) -> Option<InfinityIntervals>;
+    fn associated_interval_tp(&mut self, time_point : usize) -> InfinityIntervalsReturn;
+    fn associated_interval_ts(&mut self, lower_ts : usize, upper_ts : usize) -> InfinityIntervalsReturn;
     fn clean_up(&mut self, frontier_tp : usize, frontier_ts : usize);
 }
 
@@ -330,28 +339,26 @@ impl TimeSeq for ObservationSequence {
         }
     }
 
-    fn associated_interval_tp(&mut self, time_point: usize) -> InfinityIntervals {
+    fn associated_interval_tp(&mut self, time_point: usize) -> InfinityIntervalsReturn {
         return if let Some(interval) = binary_search(&self.observations, time_point, true) {
             let ts_interval = self.observations[interval];
-            ts_interval
+            match ts_interval {
+                Literal(_, b) => InfinityIntervalsReturn::Literal(b),
+                Interval(_, _, a, b) => InfinityIntervalsReturn::Interval(a,b),
+                InfInterval(_, _) => InfinityIntervalsReturn::Empty
+            }
         } else {
-           InfInterval(0, 0)
+           InfinityIntervalsReturn::Empty
         }
     }
 
-    fn associated_interval_ts(&mut self, lower_ts: usize, upper_ts: usize) -> Option<InfinityIntervals> {
+    fn associated_interval_ts(&mut self, lower_ts: usize, upper_ts: usize) -> InfinityIntervalsReturn {
         let opt_ind_lower = find_index(&self.observations, lower_ts, false);
-        //let opt_ind_upper = find_index(&self.observations, upper_ts, false);
-
         let ind_lower = match opt_ind_lower { None => 0, Some(x) => x };
-        //let ind_upper = match opt_ind_upper { None => if self.observations.len() > 0 {self.observations.len()-1} else {0}, Some(x) => x };
-
-        //println!("\nlower {}    upper {}", ind_lower, ind_upper);
         let new_ind_lower = search_lowest(&self.observations, ind_lower, lower_ts);
         let new_ind_upper = search_highest(&self.observations, ind_lower+1, upper_ts);
 
         if new_ind_lower.is_some() && new_ind_upper.is_some() {
-            //println!("lower {}    upper {}", new_ind_lower.unwrap(), new_ind_upper.unwrap());
             let (lower_bound_tp, lower_bound_ts) = match self.observations[new_ind_lower.unwrap()] {
                 Literal(a, b) => (a, b),
                 _ => {(0,0)} // never reached
@@ -361,32 +368,22 @@ impl TimeSeq for ObservationSequence {
                 _ => {(0,0)} // never reached
             };
 
-            Some(Interval(lower_bound_tp, upper_bound_tp, lower_bound_ts, upper_bound_ts))
+            InfinityIntervalsReturn::Interval(lower_bound_tp, upper_bound_tp)
         } else if new_ind_lower.is_some() && new_ind_upper.is_none() {
-            //println!("lower {}    upper None", new_ind_lower.unwrap());
-            Some(self.observations[new_ind_lower.unwrap()])
+            match self.observations[new_ind_lower.unwrap()] {
+                Literal(a, _) => InfinityIntervalsReturn::Literal(a),
+                Interval(a, b, _, _) => InfinityIntervalsReturn::Interval(a, b),
+                InfInterval(_, _) => Empty
+            }
         } else if new_ind_lower.is_none() && new_ind_upper.is_some() {
-            //println!("lower None    upper {}", new_ind_upper.unwrap());
-            Some(self.observations[new_ind_upper.unwrap()])
+            match self.observations[new_ind_upper.unwrap()] {
+                Literal(a, _) => InfinityIntervalsReturn::Literal(a),
+                Interval(a, b, _, _) => InfinityIntervalsReturn::Interval(a, b),
+                InfInterval(_, _) => Empty
+            }
         } else {
-            //println!("Both none");
-            None
+            Empty
         }
-
-        /*let (lower_bound_tp, lower_bound_ts) = match self.observations[new_ind_lower] {
-            Literal(a, b) => (a, b),
-            Interval(a, _, b, _) => (a, b),
-            InfInterval(a, b) => (a, b)
-        };
-
-        return match self.observations[new_ind_upper] {
-            Literal(upper_bound_tp, upper_bound_ts) =>
-                Interval(lower_bound_tp, upper_bound_tp, lower_bound_ts, upper_bound_ts),
-            Interval(_, upper_bound_tp, _, upper_bound_ts) =>
-                Interval(lower_bound_tp, upper_bound_tp, lower_bound_ts, upper_bound_ts),
-            InfInterval(_, _) =>
-                InfInterval(lower_bound_tp, lower_bound_ts)
-        };*/
     }
 
     fn clean_up(&mut self, frontier_tp: usize, frontier_ts : usize) {
@@ -424,8 +421,10 @@ impl TimeSeq for ObservationSequence {
 
 #[cfg(test)]
 mod test_ds {
-    use dataflow_constructor::observation_sequence::{inside_tp, compare, find_index, binary_search, ObservationSequence, TimeSeq};
+    use dataflow_constructor::observation_sequence::{inside_tp, compare, find_index, binary_search, ObservationSequence, TimeSeq, InfinityIntervalsReturn};
     use dataflow_constructor::observation_sequence::InfinityIntervals::{Interval, InfInterval, Literal};
+    use dataflow_constructor::observation_sequence::InfinityIntervalsReturn::Empty;
+
     extern crate itertools;
     use dataflow_constructor::observation_sequence::test_ds::itertools::Itertools;
 
@@ -444,29 +443,29 @@ mod test_ds {
 
         // TS 1 to 100 => TP 1 to 100
         // TS 1 to 150 => TP 1 to 100
-        assert_eq!(Some(Interval(1, 100, 1, 100)), obs.associated_interval_ts(1, 100));
-        assert_eq!(Some(Interval(1, 100, 1, 100)), obs.associated_interval_ts(1, 150));
+        assert_eq!(InfinityIntervalsReturn::Interval(1, 100), obs.associated_interval_ts(1, 100));
+        assert_eq!(InfinityIntervalsReturn::Interval(1, 100), obs.associated_interval_ts(1, 150));
 
-        assert_eq!(Some(Literal(0, 0)), obs.associated_interval_ts(0, 0));
-        assert_eq!(Some(Literal(1, 1)), obs.associated_interval_ts(1, 1));
-        assert_eq!(Some(Literal(1, 1)), obs.associated_interval_ts(1, 2));
-        assert_eq!(Some(Literal(1, 1)), obs.associated_interval_ts(1, 99));
+        assert_eq!(InfinityIntervalsReturn::Literal(0), obs.associated_interval_ts(0, 0));
+        assert_eq!(InfinityIntervalsReturn::Literal(1), obs.associated_interval_ts(1, 1));
+        assert_eq!(InfinityIntervalsReturn::Literal(1), obs.associated_interval_ts(1, 2));
+        assert_eq!(InfinityIntervalsReturn::Literal(1), obs.associated_interval_ts(1, 99));
 
-        assert_eq!(Some(Literal(100, 100)), obs.associated_interval_ts(80, 100));
-        assert_eq!(Some(Literal(100, 100)), obs.associated_interval_ts(100, 100));
-        assert_eq!(Some(Literal(100, 100)), obs.associated_interval_ts(100, 102));
+        assert_eq!(InfinityIntervalsReturn::Literal(100), obs.associated_interval_ts(80, 100));
+        assert_eq!(InfinityIntervalsReturn::Literal(100), obs.associated_interval_ts(100, 100));
+        assert_eq!(InfinityIntervalsReturn::Literal(100), obs.associated_interval_ts(100, 102));
 
-        assert_eq!(Some(Interval(0, 200, 0, 200)), obs.associated_interval_ts(0, 250)); // 0 to 200
-        assert_eq!(Some(Interval(0, 100, 0, 100)), obs.associated_interval_ts(0, 199)); // 0 to 100
-        assert_eq!(Some(Interval(0, 100, 0, 100)), obs.associated_interval_ts(0, 101)); // 0 to 100
-        assert_eq!(Some(Interval(0, 1, 0, 1)), obs.associated_interval_ts(0, 3)); // 0 to 100
+        assert_eq!(InfinityIntervalsReturn::Interval(0, 200), obs.associated_interval_ts(0, 250)); // 0 to 200
+        assert_eq!(InfinityIntervalsReturn::Interval(0, 100), obs.associated_interval_ts(0, 199)); // 0 to 100
+        assert_eq!(InfinityIntervalsReturn::Interval(0, 100), obs.associated_interval_ts(0, 101)); // 0 to 100
+        assert_eq!(InfinityIntervalsReturn::Interval(0, 1), obs.associated_interval_ts(0, 3)); // 0 to 100
 
-        assert_eq!(Some(Literal(200, 200)), obs.associated_interval_ts(199,200)); // 200
-        assert_eq!(Some(Literal(200, 200)), obs.associated_interval_ts(200,200)); // 200
-        assert_eq!(Some(Literal(200, 200)), obs.associated_interval_ts(200, 201));
+        assert_eq!(InfinityIntervalsReturn::Literal(200), obs.associated_interval_ts(199,200)); // 200
+        assert_eq!(InfinityIntervalsReturn::Literal(200), obs.associated_interval_ts(200,200)); // 200
+        assert_eq!(InfinityIntervalsReturn::Literal(200), obs.associated_interval_ts(200, 201));
 
-        assert_eq!(None, obs.associated_interval_ts(251, 255)); // empty
-        assert_eq!(None, obs.associated_interval_ts(201, 201)); // empty
+        assert_eq!(Empty, obs.associated_interval_ts(251, 255)); // empty
+        assert_eq!(Empty, obs.associated_interval_ts(201, 201)); // empty
         // fully contained in the query interval
     }
 
@@ -513,13 +512,13 @@ mod test_ds {
         let mut obs = ObservationSequence::init();
         obs.observations = intervals;
 
-        assert_eq!(obs.associated_interval_tp(0), Literal(0, 0));
-        assert_eq!(obs.associated_interval_tp(1), Literal(1, 1));
-        assert_eq!(obs.associated_interval_tp(50), Interval(2,99, 1, 100));
-        assert_eq!(obs.associated_interval_tp(100), Literal(100, 100));
-        assert_eq!(obs.associated_interval_tp(150), Interval(101, 199, 100, 200));
-        assert_eq!(obs.associated_interval_tp(200), Literal(200, 200));
-        assert_eq!(obs.associated_interval_tp(250), InfInterval(201, 200));
+        assert_eq!(obs.associated_interval_tp(0), InfinityIntervalsReturn::Literal(0));
+        assert_eq!(obs.associated_interval_tp(1), InfinityIntervalsReturn::Literal(1));
+        assert_eq!(obs.associated_interval_tp(50), InfinityIntervalsReturn::Interval(1, 100));
+        assert_eq!(obs.associated_interval_tp(100), InfinityIntervalsReturn::Literal(100));
+        assert_eq!(obs.associated_interval_tp(150), InfinityIntervalsReturn::Interval(100, 200));
+        assert_eq!(obs.associated_interval_tp(200), InfinityIntervalsReturn::Literal(200));
+        assert_eq!(obs.associated_interval_tp(250), Empty);
 
         let intervals1 = vec![
             (Literal(0, 10)),
@@ -533,15 +532,13 @@ mod test_ds {
 
         obs.observations = intervals1;
 
-        assert_eq!(obs.associated_interval_tp(0), Literal(0,10));
-        assert_eq!(obs.associated_interval_tp(1), Literal(1,11));
-        assert_eq!(obs.associated_interval_tp(2), Literal(2,11));
-        assert_eq!(obs.associated_interval_tp(3), Literal(3,12));
-        assert_eq!(obs.associated_interval_tp(4), Literal(4,24));
-        assert_eq!(obs.associated_interval_tp(5), Literal(5,100));
-        assert_eq!(obs.associated_interval_tp(250), InfInterval(6,100));
-
-
+        assert_eq!(obs.associated_interval_tp(0), InfinityIntervalsReturn::Literal(10));
+        assert_eq!(obs.associated_interval_tp(1), InfinityIntervalsReturn::Literal(11));
+        assert_eq!(obs.associated_interval_tp(2), InfinityIntervalsReturn::Literal(11));
+        assert_eq!(obs.associated_interval_tp(3), InfinityIntervalsReturn::Literal(12));
+        assert_eq!(obs.associated_interval_tp(4), InfinityIntervalsReturn::Literal(24));
+        assert_eq!(obs.associated_interval_tp(5), InfinityIntervalsReturn::Literal(100));
+        assert_eq!(obs.associated_interval_tp(250), Empty);
     }
 
     #[test]
