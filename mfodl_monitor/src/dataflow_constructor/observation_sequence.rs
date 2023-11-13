@@ -172,6 +172,8 @@ pub trait TimeSeq {
     fn contains(&mut self, time_point: usize) -> Option<usize>;
     fn associated_interval_tp(&mut self, time_point : usize) -> InfinityIntervalsReturn;
     fn associated_interval_ts(&mut self, lower_ts : usize, upper_ts : usize) -> InfinityIntervalsReturn;
+    fn start_of_sequence(&mut self, tp: usize) -> bool;
+    fn end_of_sequence(&mut self, tp: usize) -> bool;
     fn clean_up(&mut self, frontier_tp : usize, frontier_ts : usize);
 }
 
@@ -386,6 +388,53 @@ impl TimeSeq for ObservationSequence {
         }
     }
 
+    fn start_of_sequence(&mut self, tp: usize) -> bool {
+        if self.observations.is_empty() {
+            return false
+        }
+
+        return if tp == 0 {
+            true
+        } else {
+            let tp_ts = self.associated_interval_tp(tp);
+            let cutoff = self.associated_interval_tp(tp-1);
+
+            match cutoff {
+                InfinityIntervalsReturn::Literal(cut_off_ts) => {
+                    match tp_ts {
+                        InfinityIntervalsReturn::Literal(a) => {
+                            cut_off_ts < a
+                        }
+                        _ => false
+                    }
+                }
+                _ => false
+            }
+        };
+    }
+
+    fn end_of_sequence(&mut self, tp: usize) -> bool {
+        if self.observations.is_empty() {
+            return false
+        }
+
+        let tp_ts = self.associated_interval_tp(tp);
+        let cutoff = self.associated_interval_tp(tp+1);
+
+        match cutoff {
+            InfinityIntervalsReturn::Literal(cut_off_ts) => {
+                match tp_ts {
+                    InfinityIntervalsReturn::Literal(a) => {
+                        cut_off_ts > a
+                    }
+                    _ => false
+                }
+            }
+            _ => false
+        }
+
+    }
+
     fn clean_up(&mut self, frontier_tp: usize, frontier_ts : usize) {
         if let Some(ind) = binary_search(&self.observations, frontier_tp, true) {
             let cut_off = match self.observations[ind] {
@@ -429,7 +478,56 @@ mod test_ds {
     use dataflow_constructor::observation_sequence::test_ds::itertools::Itertools;
 
     #[test]
-    fn test_low_up() {
+    fn test_start_of_sequence() {
+        let intervals = vec![
+            Literal(0, 0),
+            Literal(1, 1),
+            Interval(2, 98,1,99),
+            Literal(99, 99),
+            Literal(100, 100),
+            Interval(101, 199,100, 200),
+            Literal(200, 200),
+            InfInterval(201, 200)];
+        let mut obs = ObservationSequence::init();
+        obs.observations = intervals.clone();
+
+        assert!(obs.start_of_sequence(0)); //true
+        assert!(obs.start_of_sequence(1)); //true
+
+        assert!(!obs.start_of_sequence(3)); //false
+        assert!(!obs.start_of_sequence(90));//false
+
+        assert!(obs.start_of_sequence(100)); //true
+        assert!(!obs.start_of_sequence(200)); //false
+    }
+
+    #[test]
+    fn test_end_of_sequence() {
+        let intervals = vec![
+            Literal(0, 0),
+            Literal(1, 1),
+            Interval(2, 98,1,99),
+            Literal(99, 99),
+            Literal(100, 100),
+            Interval(101, 199,100, 200),
+            Literal(200, 200),
+            InfInterval(201, 200)];
+        let mut obs = ObservationSequence::init();
+        obs.observations = intervals.clone();
+
+        assert!(obs.end_of_sequence(0)); //true
+        assert!(!obs.end_of_sequence(1)); //false
+
+        assert!(!obs.end_of_sequence(3)); //false
+        assert!(!obs.end_of_sequence(90));//false
+
+        assert!(obs.end_of_sequence(99)); //true
+        assert!(!obs.end_of_sequence(100)); //false
+        assert!(!obs.end_of_sequence(200)); //false
+    }
+
+    #[test]
+    fn test_associated_interval_ts() {
         let intervals = vec![
             Literal(0, 0),                                      // 0
             Literal(1, 1),                                      // 1
