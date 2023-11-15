@@ -1320,114 +1320,16 @@ fn process_unary_temporal(betas : &mut HashMap<Vec<Constant>, Vec<(usize, usize,
     return vec![]
 }
 
-
-// A time-stamp can be associated with multiple time-points, for such a consecutive segment only the min or max matters
-fn update_ts_to_tp(tp : usize, ts : usize, ts_to_tp : &mut HashMap<usize, (usize, usize)>) {
-    let (mut tp_min, mut tp_max) = ts_to_tp.get_mut(&ts).unwrap_or(&mut (0,0));
-    tp_min = min(tp_min, tp);
-    tp_max = max(tp_max, tp);
-}
-
-// Initialize, beta and produce the maximal possible output for finite intervals, and the maximal reasonable output for infinite cases
-/*pub(crate) fn initialize_beta(tp: usize, betas: &mut HashMap<Vec<Constant>, Vec<(usize, bool, usize, usize, usize, Vec<usize>)>>,
-                              tp_to_ts: &mut HashMap<usize, usize>, ts_to_tp: &mut HashMap<usize, (usize, usize)>, tuple: Vec<Constant>, interval: TimeInterval,
-                              lowest_tp : usize, highest_tp : usize) -> Vec<(Vec<Constant>, (usize, usize))> {
-    // stash if ts is missing
-    if !tp_to_ts.contains_key(&tp) {
-        let tmp_beta = (tp, false, 0usize, 0usize, 0usize, vec![]);
-        betas.entry(tuple).or_insert_with(|| vec![tmp_beta]).push(tmp_beta);
-        return vec![];
-    }
-
-    // hierarchy infinite -> zero intervals -> cases
-    return if interval.is_infinte() { // if upper bound is infinite output until the highest received tp so far
-        once_infinite(tuple, tp, highest_tp, lowest_tp, interval, tp_to_ts, ts_to_tp, betas)
-    } else {
-        once_finite(tuple, tp, highest_tp, lowest_tp, interval, tp_to_ts, ts_to_tp, betas)
-    };
-}*/
-
-/*fn connects_lower(lower_bound_tp: usize, lower_bound_ts : usize,  tp_to_ts : &mut HashMap<usize, usize>) -> bool {
-    if lower_bound_tp > 0 {
-        if let Some(ts) = tp_to_ts.get(&(lower_bound_tp-1)) {
-            lower_bound_ts > *ts
-        } else {
-            false
-        }
-    } else {
-        true
-    }
-}
-
-fn connects_upper(upper_bound_tp: usize, upper_bound_ts : usize,  tp_to_ts : &mut HashMap<usize, usize>) -> bool {
-    if let Some(ts) = tp_to_ts.get(&(upper_bound_tp+1)) {
-        upper_bound_ts < *ts
-    } else {
-        false
-    }
-}*/
-
-/*match obs_seq.associated_interval_tp(tp) {
-                                        InfinityIntervalsReturn::Literal(beta_ts) => {
-                                            let lower_bound_ts = beta_ts + interval.get_raw_start();
-                                            let upper_bound_ts = beta_ts + interval.get_raw_end();
-
-                                            match obs_seq.associated_interval_ts(lower_bound_ts, upper_bound_ts) {
-                                                InfinityIntervalsReturn::Literal(a) => {
-                                                    out(vec![a], tuple.clone(), &mut results, &mut unique_res);
-                                                    betas.entry(tuple).or_insert_with(|| Vec::new()).push((tp, a, a, true));
-                                                }
-                                                InfinityIntervalsReturn::Interval(a, b) => {
-                                                    let vals : Vec<usize> = (a..b).collect();
-                                                    out(vals, tuple.clone(), &mut results, &mut unique_res);
-                                                    betas.entry(tuple).or_insert_with(|| Vec::new()).push((tp, a, b, true));
-                                                }
-                                                InfinityIntervalsReturn::Empty => {
-                                                    betas.entry(tuple).or_insert_with(|| Vec::new()).push((tp, 0, 0, false));
-                                                }
-                                            }
-                                        }
-                                        // compute two intervals and get the ts of the overlapping interval and query for tps given the timepoints
-                                        InfinityIntervalsReturn::Interval(low_ts, up_ts) => {
-                                            //let fst_lower_bound_ts = low_ts + interval.get_raw_start();
-                                            let snd_lower_bound_ts = up_ts + interval.get_raw_start();
-                                            let fst_upper_bound_ts = low_ts + interval.get_raw_end();
-                                            //let snd_upper_bound_ts = up_ts + interval.get_raw_end();
-
-                                            // compute potential intersection
-                                            if fst_upper_bound_ts >= snd_lower_bound_ts {
-                                                match obs_seq.associated_interval_ts(snd_lower_bound_ts, fst_upper_bound_ts) {
-                                                    InfinityIntervalsReturn::Literal(a) => {
-                                                        out(vec![a], tuple.clone(), &mut results, &mut unique_res);
-                                                        betas.entry(tuple).or_insert_with(|| Vec::new()).push((tp, a, a, true));
-                                                    }
-                                                    InfinityIntervalsReturn::Interval(a, b) => {
-                                                        let vals : Vec<usize> = (a..b).collect();
-                                                        out(vals, tuple.clone(), &mut results, &mut unique_res);
-                                                        betas.entry(tuple).or_insert_with(|| Vec::new()).push((tp, a, b, true));
-                                                    }
-                                                    InfinityIntervalsReturn::Empty => {
-                                                        betas.entry(tuple).or_insert_with(|| Vec::new()).push((tp, 0, 0, false));
-                                                    }
-                                                }
-                                            }
-                                        }
-                                        _ => {
-                                            betas.entry(tuple).or_insert_with(|| Vec::new()).push((tp, 0, 0, false));
-                                        }
-                                    }
- */
-
 pub fn process_unary_finite(tuple: Vec<Constant>, tp: usize, interval: TimeInterval, betas: &mut HashMap<Vec<Constant>, Vec<(usize, usize, usize, bool)>>, obs_seq : &mut ObservationSequence) ->  Vec<usize> {
     return match obs_seq.associated_interval_tp(tp) {
         InfinityIntervalsReturn::Literal(beta_ts) => {
-            println!("Literal case");
+            //println!("Literal case");
             let lower_bound_ts = beta_ts + interval.get_raw_start();
             let upper_bound_ts = beta_ts + interval.get_raw_end();
 
             match obs_seq.associated_interval_ts(lower_bound_ts, upper_bound_ts) {
                 InfinityIntervalsReturn::Literal(b) => {
-                    println!("Literal @{}  {}\n", tp, b);
+                    //println!("Literal @{}  {}\n", tp, b);
                     if interval.get_raw_start() == 0 {
                         let vals : Vec<usize> = (tp..b+1).collect();
                         betas.entry(tuple).or_insert_with(|| Vec::new()).push((tp, tp, b, true));
@@ -1438,46 +1340,7 @@ pub fn process_unary_finite(tuple: Vec<Constant>, tp: usize, interval: TimeInter
                     }
                 }
                 InfinityIntervalsReturn::Interval(a, b) => {
-                    println!("Interval @{}  {} {}\n", tp, a, b);
-                    let vals : Vec<usize> = (a..b+1).collect();
-                    betas.entry(tuple).or_insert_with(|| Vec::new()).push((tp, a, b, true));
-                    vals
-                }
-                InfinityIntervalsReturn::Empty => {
-                    println!("Interval Empty @{}\n", tp);
-                    betas.entry(tuple).or_insert_with(|| Vec::new()).push((tp, 0, 0, false));
-                    vec![]
-                }
-            }
-        }
-        // compute two intervals and get the ts of the overlapping interval and query for tps given the timepoints
-        InfinityIntervalsReturn::Interval(low_ts, up_ts) => {
-            println!("Interval case {} {}", low_ts, up_ts);
-            let snd_lower_bound_ts = up_ts + interval.get_raw_start();
-            let fst_upper_bound_ts = low_ts + interval.get_raw_end();
-
-            // get both
-            // low = associated_interval_ts(snd_lower_bound_ts, snd_lower_bound_ts)
-            // high= associated_interval_ts(fst_upper_bound_ts, fst_upper_bound_ts)
-
-            // compute potential intersection
-            match obs_seq.associated_interval_ts(snd_lower_bound_ts, fst_upper_bound_ts) {
-                InfinityIntervalsReturn::Literal(b) => {
-                    //println!("{:?}", obs_seq.associated_interval_ts(snd_lower_bound_ts, snd_lower_bound_ts));
-                    // todo compute the index of snd_lower_bound_tp and construct a,b interval
-                    println!("Literal @{}  {} {} {}\n", tp, b, snd_lower_bound_ts, fst_upper_bound_ts);
-                    if interval.get_raw_start() == 0 {
-                        let vals : Vec<usize> = (tp..b+1).collect();
-                        betas.entry(tuple).or_insert_with(|| Vec::new()).push((tp, tp, b, true));
-                        vals
-                    } else {
-                        betas.entry(tuple).or_insert_with(|| Vec::new()).push((tp, b, b, true));
-                        vec![b]
-                    }
-
-                }
-                InfinityIntervalsReturn::Interval(a, b) => {
-                    println!("Interval @{}  {} {}\n", tp, a, b);
+                    //println!("Interval @{}  {} {}\n", tp, a, b);
                     if interval.get_raw_start() == 0 {
                         let vals : Vec<usize> = (tp..b+1).collect();
                         betas.entry(tuple).or_insert_with(|| Vec::new()).push((tp, tp, b, true));
@@ -1489,95 +1352,80 @@ pub fn process_unary_finite(tuple: Vec<Constant>, tp: usize, interval: TimeInter
                     }
                 }
                 InfinityIntervalsReturn::Empty => {
-                    println!("Interval Empty @{}\n", tp);
+                    //println!("Interval Empty @{}\n", tp);
                     betas.entry(tuple).or_insert_with(|| Vec::new()).push((tp, 0, 0, false));
                     vec![]
                 }
             }
+        }
+        // compute two intervals and get the ts of the overlapping interval and query for tps given the timepoints
+        InfinityIntervalsReturn::Interval(low_ts, up_ts) => {
+            //println!("Interval case {} {}", low_ts, up_ts);
+            let snd_lower_bound_ts = up_ts + interval.get_raw_start();
+            let fst_upper_bound_ts = low_ts + interval.get_raw_end();
 
+            // compute potential intersection
+            match obs_seq.associated_interval_ts(snd_lower_bound_ts, fst_upper_bound_ts) {
+                InfinityIntervalsReturn::Literal(b) => {
+                    //println!("Literal @{}  {} {} {}\n", tp, b, snd_lower_bound_ts, fst_upper_bound_ts);
+                    if interval.get_raw_start() == 0 {
+                        let vals : Vec<usize> = (tp..b+1).collect();
+                        betas.entry(tuple).or_insert_with(|| Vec::new()).push((tp, tp, b, true));
+                        vals
+                    } else {
+                        betas.entry(tuple).or_insert_with(|| Vec::new()).push((tp, b, b, true));
+                        vec![b]
+                    }
+                }
+                InfinityIntervalsReturn::Interval(a, b) => {
+                    //println!("Interval @{}  {} {}\n", tp, a, b);
+                    if interval.get_raw_start() == 0 {
+                        let vals : Vec<usize> = (tp..b+1).collect();
+                        betas.entry(tuple).or_insert_with(|| Vec::new()).push((tp, tp, b, true));
+                        vals
+                    } else {
+                        let vals : Vec<usize> = (a..b+1).collect();
+                        betas.entry(tuple).or_insert_with(|| Vec::new()).push((tp, a, b, true));
+                        vals
+                    }
+                }
+                InfinityIntervalsReturn::Empty => {
+                    //println!("Interval Empty @{}\n", tp);
+                    betas.entry(tuple).or_insert_with(|| Vec::new()).push((tp, 0, 0, false));
+                    vec![]
+                }
+            }
         }
         _ => {
-            println!("Match Empty @{}", tp);
+            //println!("Match Empty @{}", tp);
             betas.entry(tuple).or_insert_with(|| Vec::new()).push((tp, 0, 0, false));
             vec![]
         }
     }
 }
 
-/*match obs_seq.associated_interval_tp(tp) {
-                                        InfinityIntervalsReturn::Literal(beta_ts) => {
-                                            let lower_bound_ts = beta_ts + interval.get_raw_start();
-
-                                            match obs_seq.associated_interval_ts(lower_bound_ts, lower_bound_ts) {
-                                                InfinityIntervalsReturn::Literal(a) => {
-                                                    let vals : Vec<usize> = (a..highest_tp_ts).collect();
-                                                    out(vals, tuple.clone(), &mut results, &mut unique_res);
-                                                    betas.entry(tuple).or_insert_with(||Vec::new()).push((tp, a, highest_tp_ts, true));
-                                                }
-                                                InfinityIntervalsReturn::Interval(a, b) => {
-                                                    let vals: Vec<usize> = if highest_tp_ts > b {
-                                                        (a..highest_tp_ts).collect()
-                                                    } else {
-                                                        (a..b).collect()
-                                                    };
-                                                    out(vals, tuple.clone(), &mut results, &mut unique_res);
-                                                    betas.entry(tuple).or_insert_with(||Vec::new()).push((tp, a, if highest_tp_ts > b {highest_tp_ts} else {b}, true));
-                                                }
-                                                InfinityIntervalsReturn::Empty => {
-                                                    betas.entry(tuple).or_insert_with(|| Vec::new()).push((tp, 0, 0, false));
-                                                }
-                                            }
-                                        }
-                                        // compute two intervals and get the ts of the overlapping interval and query for tps given the timepoints
-                                        InfinityIntervalsReturn::Interval(low_ts, up_ts) => {
-                                            // let fst_lower_bound_ts = low_ts + interval.get_raw_start();
-                                            let snd_lower_bound_ts = up_ts + interval.get_raw_start();
-                                            //let fst_upper_bound_ts = low_ts + interval.get_raw_end();
-                                            //let snd_upper_bound_ts = up_ts + interval.get_raw_end();
-
-                                            // compute potential intersection
-
-                                            match obs_seq.associated_interval_ts(snd_lower_bound_ts, snd_lower_bound_ts) {
-                                                InfinityIntervalsReturn::Literal(a) => {
-                                                    let vals : Vec<usize> = (a..highest_tp_ts).collect();
-                                                    out(vals, tuple.clone(), &mut results, &mut unique_res);
-                                                    betas.entry(tuple).or_insert_with(|| Vec::new()).push((tp, a, highest_tp_ts, true));
-                                                }
-                                                InfinityIntervalsReturn::Interval(a, b) => {
-                                                    let vals: Vec<usize> = if highest_tp_ts > b {
-                                                        (a..highest_tp_ts).collect()
-                                                    } else {
-                                                        (a..b).collect()
-                                                    };
-                                                    out(vals, tuple.clone(), &mut results, &mut unique_res);
-                                                    betas.entry(tuple).or_insert_with(|| Vec::new()).push((tp, a, if highest_tp_ts > b {highest_tp_ts} else {b}, true));
-                                                }
-                                                InfinityIntervalsReturn::Empty => {
-                                                    betas.entry(tuple).or_insert_with(|| Vec::new()).push((tp, 0, 0, false));
-                                                }
-                                            }
-
-                                        }
-                                        _ => {
-                                            betas.entry(tuple).or_insert_with(|| Vec::new()).push((tp, 0, 0, false));
-                                        }
-                                    }*/
 pub fn process_unary_infinite(tuple: Vec<Constant>, tp: usize, highest_tp_ts: usize, interval: TimeInterval, betas: &mut HashMap<Vec<Constant>, Vec<(usize, usize, usize, bool)>>, obs_seq : &mut ObservationSequence) ->  Vec<usize> {
     return match obs_seq.associated_interval_tp(tp) {
         InfinityIntervalsReturn::Literal(beta_ts) => {
             let lower_bound_ts = beta_ts + interval.get_raw_start();
-
             match obs_seq.associated_interval_ts(lower_bound_ts, lower_bound_ts) {
                 InfinityIntervalsReturn::Literal(a) => {
-                    let vals : Vec<usize> = (a..highest_tp_ts+1).collect();
-                    betas.entry(tuple).or_insert_with(||Vec::new()).push((tp, a, highest_tp_ts, true));
-                    vals
+                    if interval.get_raw_start() == 0 {
+                        let vals : Vec<usize> = (tp..highest_tp_ts+1).collect();
+                        betas.entry(tuple).or_insert_with(||Vec::new()).push((tp, a, highest_tp_ts, true));
+                        vals
+                    } else {
+                        let vals : Vec<usize> = (a..highest_tp_ts+1).collect();
+                        betas.entry(tuple).or_insert_with(||Vec::new()).push((tp, a, highest_tp_ts, true));
+                        vals
+                    }
                 }
                 InfinityIntervalsReturn::Interval(a, b) => {
+                    let low = if interval.get_raw_start() == 0 {tp} else {a};
                     let vals: Vec<usize> = if highest_tp_ts > b {
-                        (a..highest_tp_ts+1).collect()
+                        (low..highest_tp_ts+1).collect()
                     } else {
-                        (a..b).collect()
+                        (low..b).collect()
                     };
                     betas.entry(tuple).or_insert_with(||Vec::new()).push((tp, a, if highest_tp_ts > b {highest_tp_ts} else {b}, true));
                     vals
@@ -1595,9 +1443,15 @@ pub fn process_unary_infinite(tuple: Vec<Constant>, tp: usize, highest_tp_ts: us
             // compute potential intersection
             match obs_seq.associated_interval_ts(snd_lower_bound_ts, snd_lower_bound_ts) {
                 InfinityIntervalsReturn::Literal(a) => {
-                    let vals : Vec<usize> = (a..highest_tp_ts+1).collect();
-                    betas.entry(tuple).or_insert_with(|| Vec::new()).push((tp, a, highest_tp_ts, true));
-                    vals
+                    if interval.get_raw_start() == 0 {
+                        let vals : Vec<usize> = (tp..highest_tp_ts+1).collect();
+                        betas.entry(tuple).or_insert_with(||Vec::new()).push((tp, a, highest_tp_ts, true));
+                        vals
+                    } else {
+                        let vals : Vec<usize> = (a..highest_tp_ts+1).collect();
+                        betas.entry(tuple).or_insert_with(||Vec::new()).push((tp, a, highest_tp_ts, true));
+                        vals
+                    }
                 }
                 InfinityIntervalsReturn::Interval(a, b) => {
                     let vals: Vec<usize> = if highest_tp_ts > b {

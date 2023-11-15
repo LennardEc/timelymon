@@ -199,6 +199,7 @@ pub trait TimeSeq {
     fn contains(&mut self, time_point: usize) -> Option<usize>;
     fn associated_interval_tp(&mut self, time_point : usize) -> InfinityIntervalsReturn;
     fn associated_interval_ts(&mut self, lower_ts : usize, upper_ts : usize) -> InfinityIntervalsReturn;
+    fn associated_element_ts(&mut self, ts: usize) -> InfinityIntervalsReturn;
     fn start_of_sequence(&mut self, tp: usize) -> bool;
     fn end_of_sequence(&mut self, tp: usize) -> bool;
     fn clean_up(&mut self, frontier_tp : usize, frontier_ts : usize);
@@ -382,14 +383,15 @@ impl TimeSeq for ObservationSequence {
     }
 
     fn associated_interval_ts(&mut self, lower_ts: usize, upper_ts: usize) -> InfinityIntervalsReturn {
-        println!("associated_interval_ts:");
+        //println!("associated_interval_ts:");
+        let len = self.observations.len();
+
         let opt_ind_lower = find_index(&self.observations, lower_ts, false);
         let opt_ind_upper = find_index(&self.observations, upper_ts, false);
         let ind_lower = match opt_ind_lower { None => 0, Some(x) => x };
-        let len = self.observations.len();
         let ind_upper = match opt_ind_upper {None => if len > 0 {self.observations.len()-1} else {0}, Some(x) => x};
-        println!("ind_lower {}", ind_lower);
-        println!("ind_upper {}", ind_upper);
+        //println!("ind_lower {}", ind_lower);
+        //println!("ind_upper {}", ind_upper);
         let new_ind_lower = search_lowest(&self.observations, ind_lower, lower_ts);
         let new_ind_upper = search_highest(&self.observations, ind_upper, upper_ts);
 
@@ -398,7 +400,7 @@ impl TimeSeq for ObservationSequence {
         }
 
         if new_ind_lower.is_some() && new_ind_upper.is_some() {
-            println!("Both index exist: {}  {}", new_ind_lower.unwrap(), new_ind_upper.unwrap());
+            //println!("Both index exist: {}  {}", new_ind_lower.unwrap(), new_ind_upper.unwrap());
             let (lower_bound_tp, lower_bound_ts) = match self.observations[new_ind_lower.unwrap()] {
                 Literal(a, b) => (a, b),
                 _ => {(0,0)} // never reached
@@ -414,15 +416,31 @@ impl TimeSeq for ObservationSequence {
                 InfinityIntervalsReturn::Literal(lower_bound_tp)
             }
         } else if new_ind_lower.is_some() && new_ind_upper.is_none() {
-            println!("Only lower: {}", new_ind_lower.unwrap());
+            //println!("Only lower: {}", new_ind_lower.unwrap());
             match self.observations[new_ind_lower.unwrap()] {
                 Literal(a, _) => InfinityIntervalsReturn::Literal(a),
                 Interval(a, b, _, _) => InfinityIntervalsReturn::Interval(a, b),
                 InfInterval(_, _) => Empty
             }
         } else if new_ind_lower.is_none() && new_ind_upper.is_some() {
-            println!("Only upper: {}", new_ind_upper.unwrap());
+            //println!("Only upper: {}", new_ind_upper.unwrap());
             match self.observations[new_ind_upper.unwrap()] {
+                Literal(a, _) => InfinityIntervalsReturn::Literal(a),
+                Interval(a, b, _, _) => InfinityIntervalsReturn::Interval(a, b),
+                InfInterval(_, _) => Empty
+            }
+        } else {
+            Empty
+        }
+    }
+
+    fn associated_element_ts(&mut self, ts: usize) -> InfinityIntervalsReturn {
+        let opt_ind = find_index(&self.observations, ts, false);
+        let ind = match opt_ind { None => 0, Some(x) => x };
+        let new_ind = search_lowest(&self.observations, ind, ts);
+
+        if new_ind.is_some() {
+            match self.observations[new_ind.unwrap()] {
                 Literal(a, _) => InfinityIntervalsReturn::Literal(a),
                 Interval(a, b, _, _) => InfinityIntervalsReturn::Interval(a, b),
                 InfInterval(_, _) => Empty
@@ -522,24 +540,45 @@ mod test_ds {
     use dataflow_constructor::observation_sequence::test_ds::itertools::Itertools;
 
     #[test]
-    fn test_associate() {
+    fn test_associated_element_ts() {
         let intervals = vec![
-            Literal(0, 0),
-            Interval(1, 2, 0, 3),
-            Literal(3, 3),
-            Literal(4, 4),
-            Literal(5, 5),
-            Interval(6, 7, 5, 8),
-            Literal(8, 8),
-            Literal(9, 9),
-            InfInterval(10, 9)
-        ];
-
+            Literal(0, 0),                                      // 0
+            Literal(1, 1),                                      // 1
+            Interval(2,99,1,100),                   // 2
+            Literal(100, 100),                                  // 3
+            Interval(101, 199,100, 200),            // 4
+            Literal(200, 200),                                  // 5
+            InfInterval(201, 200)];                             // 6
         let mut obs = ObservationSequence::init();
         obs.observations = intervals.clone();
 
-        println!("{:?}", obs.associated_interval_ts(1, 10));
+        // TS 1 to 100 => TP 1 to 100
+        // TS 1 to 150 => TP 1 to 100
+        assert_eq!(InfinityIntervalsReturn::Literal(0), obs.associated_element_ts(0));
+        assert_eq!(InfinityIntervalsReturn::Literal(1), obs.associated_element_ts(1));
 
+        assert_eq!(InfinityIntervalsReturn::Literal(100), obs.associated_element_ts(80));
+        assert_eq!(InfinityIntervalsReturn::Literal(100), obs.associated_element_ts(100));
+
+        assert_eq!(InfinityIntervalsReturn::Literal(200), obs.associated_element_ts(200));
+
+        assert_eq!(Empty, obs.associated_element_ts(251)); // empty
+        assert_eq!(Empty, obs.associated_element_ts(201)); // empty
+
+        let intervals = vec![
+            Literal(0, 0),                                      // 0
+            Literal(1, 1),
+            Literal(2, 1),                                       // 1
+            Literal(3, 1),
+            Interval(4,99,1,100),                   // 2
+            Literal(100, 100),                                  // 3
+            Interval(101, 199,100, 200),            // 4
+            Literal(200, 200),                                  // 5
+            InfInterval(201, 200)];                             // 6
+        let mut obs = ObservationSequence::init();
+        obs.observations = intervals.clone();
+
+        assert_eq!(InfinityIntervalsReturn::Interval(1,3), obs.associated_interval_ts(1,1));
     }
 
     #[test]
