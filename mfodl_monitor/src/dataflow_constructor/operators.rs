@@ -1428,9 +1428,14 @@ pub fn process_unary_finite(tuple: Vec<Constant>, tp: usize, interval: TimeInter
             match obs_seq.associated_interval_ts(lower_bound_ts, upper_bound_ts) {
                 InfinityIntervalsReturn::Literal(b) => {
                     println!("Literal @{}  {}\n", tp, b);
-                    let vals : Vec<usize> = (tp..b+1).collect();
-                    betas.entry(tuple).or_insert_with(|| Vec::new()).push((tp, tp, b, true));
-                    vals
+                    if interval.get_raw_start() == 0 {
+                        let vals : Vec<usize> = (tp..b+1).collect();
+                        betas.entry(tuple).or_insert_with(|| Vec::new()).push((tp, tp, b, true));
+                        vals
+                    } else {
+                        betas.entry(tuple).or_insert_with(|| Vec::new()).push((tp, b, b, true));
+                        vec![b]
+                    }
                 }
                 InfinityIntervalsReturn::Interval(a, b) => {
                     println!("Interval @{}  {} {}\n", tp, a, b);
@@ -1450,6 +1455,10 @@ pub fn process_unary_finite(tuple: Vec<Constant>, tp: usize, interval: TimeInter
             println!("Interval case {} {}", low_ts, up_ts);
             let snd_lower_bound_ts = up_ts + interval.get_raw_start();
             let fst_upper_bound_ts = low_ts + interval.get_raw_end();
+
+            // get both
+            // low = associated_interval_ts(snd_lower_bound_ts, snd_lower_bound_ts)
+            // high= associated_interval_ts(fst_upper_bound_ts, fst_upper_bound_ts)
 
             // compute potential intersection
             match obs_seq.associated_interval_ts(snd_lower_bound_ts, fst_upper_bound_ts) {

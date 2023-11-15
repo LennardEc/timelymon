@@ -162,7 +162,7 @@ mod test {
     }
 
     #[test]
-    fn test_process_infinte2() {
+    fn test_process_finte2() {
         let tuple = vec![Int(1)];
         let interval = TimeInterval::new(TS::new(1), TS::new(10));
         let mut betas: HashMap<Vec<Constant>, Vec<(usize, usize, usize, bool)>> = HashMap::new();
@@ -184,18 +184,18 @@ mod test {
             }
         }
 
-        assert_eq!(res, vec![vec![1,2,3,4,5,6,7,8,9],
-                             vec![4,5,6,7,8,9],
-                             vec![4,5,6,7,8,9],
-                             vec![4,5,6,7,8,9],
-                             vec![5,6,7,8,9],
-                             vec![6,7,8,9],
-                             vec![7,8,9],
-                             vec![8,9],
-                             vec![9],
+        assert_eq!(res, vec![vec![3,4,5,6,7,8,9], //0
+                             vec![4,5,6,7,8,9],   //1
+                             vec![4,5,6,7,8,9],   //2
+                             vec![4,5,6,7,8,9],   //3
+                             vec![5,6,7,8,9],     //4
+                             vec![8,9],           //5
+                             vec![9],             //6
+                             vec![9],             //7
+                             vec![9],             //8
                              ]);
         if let Some(v) = betas.get(&tuple) {
-            assert_eq!(v.clone(), vec![(0,0,9,true),(1,1,9,true),(2,2,9,true),(3,3,9,true),(4,4,9,true),(5,5,9,true),(6,6,9,true),(7,7,9,true),(8,8,9,true),(9,9,9,true)]);
+            assert_eq!(v.clone(), vec![(0,3,9,true),(1,4,9,true),(2,4,9,true),(3,4,9,true),(4,5,9,true),(5,8,9,true),(6,9,9,true),(7,9,9,true),(8,9,9,true),(9,0,0,false)]);
         } else {
             assert!(false);
         }
