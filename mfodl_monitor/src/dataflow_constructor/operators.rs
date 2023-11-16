@@ -2,6 +2,7 @@
 
 use std::cmp::{max, min};
 use std::collections::{BTreeSet, HashMap, HashSet, BTreeMap};
+use std::ffi::c_ushort;
 
 use timely::dataflow::channels::pact::{ParallelizationContract, Pipeline};
 use std::ops::Bound::{Excluded, Included};
@@ -17,10 +18,12 @@ use dataflow_constructor::types::{FlowValues::Data as Data, FlowValues::MetaData
 use dataflow_constructor::partial_sequence::{Intervals, PartialSequence, SatisfactionDs};
 use parser::formula_syntax_tree::{Arg, Constant};
 use ::timely::order::Product;
+use itertools::Itertools;
 use timely::dataflow::channels::pushers::Tee;
 use timely::dataflow::operators::generic::{FrontieredInputHandle, OperatorInfo, OutputHandle};
 use timely::dataflow::operators::generic::builder_rc::OperatorBuilder;
 use dataflow_constructor::observation_sequence::{InfinityIntervals, InfinityIntervalsReturn, ObservationSequence, TimeSeq};
+use dataflow_constructor::observation_sequence::InfinityIntervalsReturn::Literal;
 use timeunits::TimeInterval;
 
 
@@ -1066,9 +1069,6 @@ impl<G: Scope<Timestamp = usize>> Operators<G> for Stream<G, Record> {
         // beta tp, beta ts, upper bound, lower bound, produced
         // tuple -> Vec<(beta_tp : usize, lower_bound_output : usize, upper_bound_output : usize)>
         let mut betas : HashMap<Vec<Constant>, Vec<(usize, usize, usize, bool)>> = HashMap::with_capacity(8);
-
-        // process_unary_temporal(betas : &mut HashMap<Vec<Constant>, Vec<(usize, usize, usize)>>, obs_seq : &mut ObservationSequence) -> Vec<(Vec<Constant>, Vec<usize>)>
-
         let mut unique_beta : HashMap<usize, HashSet<Vec<Constant>>> = HashMap::with_capacity(8);
         let mut unique_res : HashMap<usize, HashSet<Vec<Constant>>> = HashMap::with_capacity(8);
 
@@ -1103,8 +1103,19 @@ impl<G: Scope<Timestamp = usize>> Operators<G> for Stream<G, Record> {
                         }
                     }
 
-                    // todo "process alpha" iterate beta_stash and produce potential output
-                    //process_unary_temporal()
+                    if interval.is_infinte() {
+
+                    } else {
+                        for (rec, range) in process_once_alpha_finite(&mut betas, &mut obs_seq, interval) {
+                            if !range.is_empty() {
+                                let mut vals = Vec::with_capacity(range.len());
+                                for x in range {
+                                    vals.push(x);
+                                }
+                                out(vals, rec, &mut results, &mut unique_res);
+                            }
+                        }
+                    }
 
                     capas.entry(tp).or_insert_with(|| time.retain());
                 });
@@ -1121,13 +1132,13 @@ impl<G: Scope<Timestamp = usize>> Operators<G> for Stream<G, Record> {
                                 // beta part, subscribe beta
                                 if interval.is_infinte() {
                                     // infinite interval
-                                    let vals = process_unary_infinite(tuple.clone(), tp, highest_tp_ts, interval, &mut betas, &mut obs_seq);
+                                    let vals = process_once_beta_infinite(tuple.clone(), tp, highest_tp_ts, interval, &mut betas, &mut obs_seq);
                                     if !vals.is_empty() {
                                         out(vals, tuple, &mut results, &mut unique_res);
                                     }
                                 } else {
                                     // finite interval
-                                    let vals = process_unary_finite(tuple.clone(), tp, interval, &mut betas, &mut obs_seq);
+                                    let vals = process_once_beta_finite(tuple.clone(), tp, interval, &mut betas, &mut obs_seq);
                                     if !vals.is_empty() {
                                         out(vals, tuple, &mut results, &mut unique_res);
                                     }
@@ -1306,21 +1317,174 @@ impl<G: Scope<Timestamp = usize>> Operators<G> for Stream<G, Record> {
     }
 }
 
-fn process_unary_temporal(betas : &mut HashMap<Vec<Constant>, Vec<(usize, usize, usize, bool)>>, obs_seq : &mut ObservationSequence, tp: usize, mode: bool) -> Vec<(Vec<Constant>, Vec<usize>)> {
-    let mem = if mode {mem_since} else {mem_until};
+fn process_interval(val : &mut (usize,usize,usize,bool), lower: usize, upper: usize) -> Vec<usize> {
+    return if val.3 {
+        let left_interval = if val.1 > lower {
+            let x = (lower..val.1);
+            val.1 = lower;
+            x
+        } else {(0..0)};
+
+        let right_interval = if val.2 < upper {
+            let x = (val.2+1..upper+1);
+            val.2 = upper;
+            x
+        } else {(0..0)};
+
+        left_interval.chain(right_interval).collect::<Vec<usize>>()
+    } else {
+        val.1 = lower;
+        val.2 = upper;
+        val.3 = true;
+        (lower..upper+1).collect::<Vec<usize>>()
+    }
+}
+
+fn process_literal(val : &mut (usize,usize,usize,bool), tp: usize) -> Vec<usize> {
+    return if val.3 {
+        // check relevancy
+        if tp < val.2 && val.1 < tp {
+            return vec![]
+        }
+
+        let left_interval = if val.1 > tp {
+            let x = (tp..val.1);
+            val.1 = tp;
+            x
+        } else if val.2 < tp {
+            let x = (val.2+1..tp+1);
+            val.2 = tp;
+            x
+        } else {(0..0)};
+
+        left_interval.collect::<Vec<usize>>()
+    } else {
+        val.1 = tp;
+        val.2 = tp;
+        val.3 = true;
+        vec![tp]
+    }
+}
+
+pub fn process_once_alpha_finite(betas : &mut HashMap<Vec<Constant>, Vec<(usize, usize, usize, bool)>>, obs_seq : &mut ObservationSequence, interval: TimeInterval) -> HashMap<Vec<Constant>, HashSet<usize>> {
+    //let mut res = Vec::new();
+    let mut res : HashMap<Vec<Constant>, HashSet<usize>> = HashMap::with_capacity(8);
 
     for (rec, values) in betas.iter_mut() {
         for val in values.iter_mut() {
-            if mode {val.0 >= tp} else {val.0 <= tp}; {
+            let beta_tp = val.0;
+            match obs_seq.associated_interval_tp(beta_tp) {
+                Literal(beta_ts) => {
+                    //println!("Literal case");
+                    let lower_bound_ts = beta_ts + interval.get_raw_start();
+                    let upper_bound_ts = beta_ts + interval.get_raw_end();
 
+                    match obs_seq.associated_interval_ts(lower_bound_ts, upper_bound_ts) {
+                        Literal(b) => {
+                            if interval.get_raw_start() == 0 {
+                                //println!("  Literal case {} {}", beta_tp, b);
+                                let x = process_interval(val, beta_tp, b);
+                                if !x.is_empty() {
+                                    for n in x {
+                                        res.entry(rec.clone()).or_insert_with(|| HashSet::new()).insert(n);
+                                    }
+                                    //res.push((rec.clone(), x));
+                                }
+                            } else {
+                                let x = process_literal(val, b);
+                                if !x.is_empty() {
+                                    for n in x {
+                                        res.entry(rec.clone()).or_insert_with(|| HashSet::new()).insert(n);
+                                    }
+                                    //res.push((rec.clone(), x));
+                                }
+                            }
+                        }
+                        InfinityIntervalsReturn::Interval(a, b) => {
+                            //println!("Interval @{}  {} {}\n", tp, a, b);
+                            let low = if interval.get_raw_start() == 0 { beta_tp } else {a};
+                            let x = process_interval(val, low, b);
+                            if !x.is_empty() {
+                                for n in x {
+                                    res.entry(rec.clone()).or_insert_with(|| HashSet::new()).insert(n);
+                                }
+                                //res.push((rec.clone(), x));
+                            }
+                            /*if interval.get_raw_start() == 0 {
+                                let x = process_interval(val, beta_tp, b);
+                                if !x.is_empty() {
+                                    res.entry(rec.clone()).or_insert_with(|| HashSet::new()).insert(x);
+                                    //res.push((rec.clone(), x));
+                                }
+                            } else {
+                                let x = process_interval(val, a, b);
+                                if !x.is_empty() {
+                                    res.entry(rec.clone()).or_insert_with(|| HashSet::new()).insert(x);
+                                    //res.push((rec.clone(), x));
+                                }
+                            }*/
+                        }
+                        _ => {}
+                    }
+                }
+                InfinityIntervalsReturn::Interval(low_ts, up_ts) => {
+                    //println!("Interval case");
+                    let snd_lower_bound_ts = up_ts + interval.get_raw_start();
+                    let fst_upper_bound_ts = low_ts + interval.get_raw_end();
+
+                    match obs_seq.associated_interval_ts(snd_lower_bound_ts, fst_upper_bound_ts) {
+                        Literal(b) => {
+                            if interval.get_raw_start() == 0 {
+                                //println!("  Literal case {} {}", beta_tp, b);
+                                let x = process_interval(val, beta_tp, b);
+                                if !x.is_empty() {
+                                    for n in x {
+                                        res.entry(rec.clone()).or_insert_with(|| HashSet::new()).insert(n);
+                                    }
+                                    //res.push((rec.clone(), x));
+                                }
+                            } else {
+                                let x = process_literal(val, b);
+                                if !x.is_empty() {
+                                    for n in x {
+                                        res.entry(rec.clone()).or_insert_with(|| HashSet::new()).insert(n);
+                                    }
+                                    //res.push((rec.clone(), x));
+                                }
+                            }
+                        }
+                        InfinityIntervalsReturn::Interval(a, b) => {
+                            //println!("Interval @{}  {} {}\n", tp, a, b);
+                            let low = if interval.get_raw_start() == 0 { beta_tp } else {a};
+                            let x = process_interval(val, low, b);
+                            if !x.is_empty() {
+                                for n in x {
+                                    res.entry(rec.clone()).or_insert_with(|| HashSet::new()).insert(n);
+                                }
+                                //res.push((rec.clone(), x));
+                            }
+                        }
+                        _ => {}
+                    }
+                }
+                _ => {}
             }
+        }
+    }
+    res
+}
+
+fn process_once_temporal_infinite(betas : &mut HashMap<Vec<Constant>, Vec<(usize, usize, usize, bool)>>, obs_seq : &mut ObservationSequence, interval: TimeInterval, highest_tp: usize) -> Vec<(Vec<Constant>, Vec<usize>)> {
+    for (rec, values) in betas.iter_mut() {
+        for val in values.iter_mut() {
+
         }
     }
 
     return vec![]
 }
 
-pub fn process_unary_finite(tuple: Vec<Constant>, tp: usize, interval: TimeInterval, betas: &mut HashMap<Vec<Constant>, Vec<(usize, usize, usize, bool)>>, obs_seq : &mut ObservationSequence) ->  Vec<usize> {
+pub fn process_once_beta_finite(tuple: Vec<Constant>, tp: usize, interval: TimeInterval, betas: &mut HashMap<Vec<Constant>, Vec<(usize, usize, usize, bool)>>, obs_seq : &mut ObservationSequence) ->  Vec<usize> {
     return match obs_seq.associated_interval_tp(tp) {
         InfinityIntervalsReturn::Literal(beta_ts) => {
             //println!("Literal case");
@@ -1328,7 +1492,7 @@ pub fn process_unary_finite(tuple: Vec<Constant>, tp: usize, interval: TimeInter
             let upper_bound_ts = beta_ts + interval.get_raw_end();
 
             match obs_seq.associated_interval_ts(lower_bound_ts, upper_bound_ts) {
-                InfinityIntervalsReturn::Literal(b) => {
+                Literal(b) => {
                     //println!("Literal @{}  {}\n", tp, b);
                     if interval.get_raw_start() == 0 {
                         let vals : Vec<usize> = (tp..b+1).collect();
@@ -1398,13 +1562,18 @@ pub fn process_unary_finite(tuple: Vec<Constant>, tp: usize, interval: TimeInter
         }
         _ => {
             //println!("Match Empty @{}", tp);
-            betas.entry(tuple).or_insert_with(|| Vec::new()).push((tp, 0, 0, false));
-            vec![]
+            if interval.get_raw_start() == 0 {
+                betas.entry(tuple).or_insert_with(|| Vec::new()).push((tp, tp, tp, true));
+                vec![tp]
+            } else {
+                betas.entry(tuple).or_insert_with(|| Vec::new()).push((tp, 0, 0, false));
+                vec![]
+            }
         }
     }
 }
 
-pub fn process_unary_infinite(tuple: Vec<Constant>, tp: usize, highest_tp_ts: usize, interval: TimeInterval, betas: &mut HashMap<Vec<Constant>, Vec<(usize, usize, usize, bool)>>, obs_seq : &mut ObservationSequence) ->  Vec<usize> {
+pub fn process_once_beta_infinite(tuple: Vec<Constant>, tp: usize, highest_tp_ts: usize, interval: TimeInterval, betas: &mut HashMap<Vec<Constant>, Vec<(usize, usize, usize, bool)>>, obs_seq : &mut ObservationSequence) ->  Vec<usize> {
     return match obs_seq.associated_interval_tp(tp) {
         InfinityIntervalsReturn::Literal(beta_ts) => {
             let lower_bound_ts = beta_ts + interval.get_raw_start();
@@ -1469,8 +1638,13 @@ pub fn process_unary_infinite(tuple: Vec<Constant>, tp: usize, highest_tp_ts: us
             }
         }
         _ => {
-            betas.entry(tuple).or_insert_with(|| Vec::new()).push((tp, 0, 0, false));
-            vec![]
+            if interval.get_raw_start() == 0 {
+                betas.entry(tuple).or_insert_with(|| Vec::new()).push((tp, tp, tp, true));
+                vec![tp]
+            } else {
+                betas.entry(tuple).or_insert_with(|| Vec::new()).push((tp, 0, 0, false));
+                vec![]
+            }
         }
     };
 }

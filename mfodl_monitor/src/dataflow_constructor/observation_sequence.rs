@@ -44,7 +44,7 @@ fn search_lowest(tmp : &Vec<InfinityIntervals>, k: usize, ts : usize) -> Option<
         // k+2+1: 2 because for index k we want to search from index k+1 but the loop condition is "<", add 1 to match len (highest_index+1)
         let range = if k+3 < tmp.len() {(0..k+2).rev()} else {(0..k+1).rev()};
         for i in range {
-            println!("elem {:?}  ts {} == {}",&tmp[i],ts, compare_ts(&tmp[i], ts) == 0);
+            //println!("elem {:?}  ts {} == {}",&tmp[i],ts, compare_ts(&tmp[i], ts) == 0);
             let comp = compare_ts(&tmp[i], ts);
             if comp == 0 || comp == -1 {
                 match tmp[i] {
@@ -82,7 +82,7 @@ fn search_highest(tmp : &Vec<InfinityIntervals>, k: usize, ts : usize) -> Option
     if tmp.len() == k+1 {
         for i in (0..k+1).rev() {
             let comp = compare_ts(&tmp[i], ts);
-            println!("elem {:?}  ts {} == {}",&tmp[i],ts, compare_ts(&tmp[i], ts) == 0);
+            //println!("elem {:?}  ts {} == {}",&tmp[i],ts, compare_ts(&tmp[i], ts) == 0);
             if comp == 0 || comp == 1 {
                 match tmp[i] {
                     Literal(_, _) => {
@@ -100,7 +100,7 @@ fn search_highest(tmp : &Vec<InfinityIntervals>, k: usize, ts : usize) -> Option
         let range = if k > 0 { k-1..tmp.len() } else { k..tmp.len() };
         for i in range {
             let comp = compare_ts(&tmp[i], ts);
-            println!("elem {:?}  ts {} == {}",&tmp[i],ts, compare_ts(&tmp[i], ts) == 0 || compare_ts(&tmp[i], ts) == 1);
+            //println!("elem {:?}  ts {} == {}",&tmp[i],ts, compare_ts(&tmp[i], ts) == 0 || compare_ts(&tmp[i], ts) == 1);
             if comp == 0 || comp == 1 {
                 match tmp[i] {
                     Literal(_, _) => {
