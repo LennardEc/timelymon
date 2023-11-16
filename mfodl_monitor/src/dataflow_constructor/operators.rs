@@ -1088,6 +1088,7 @@ impl<G: Scope<Timestamp = usize>> Operators<G> for Stream<G, Record> {
                 time_input.for_each(|time, data| {
                     let tp = time.time().clone();
                     notificator.notify_at(time.delayed(&tp));
+                    println!("Time stream @{}", tp);
 
                     data.swap(&mut time_vec);
                     for ts in time_vec.drain(..) {
@@ -1104,12 +1105,22 @@ impl<G: Scope<Timestamp = usize>> Operators<G> for Stream<G, Record> {
                     }
 
                     if interval.is_infinte() {
-
+                        for (rec, range) in process_once_alpha_infinite(&mut betas, &mut obs_seq, interval, highest_tp_ts) {
+                            if !range.is_empty() {
+                                let mut vals = Vec::with_capacity(range.len());
+                                for x in range {
+                                    println!(" {} ", x);
+                                    vals.push(x);
+                                }
+                                out(vals, rec, &mut results, &mut unique_res);
+                            }
+                        }
                     } else {
                         for (rec, range) in process_once_alpha_finite(&mut betas, &mut obs_seq, interval) {
                             if !range.is_empty() {
                                 let mut vals = Vec::with_capacity(range.len());
                                 for x in range {
+                                    println!(" {} ", x);
                                     vals.push(x);
                                 }
                                 out(vals, rec, &mut results, &mut unique_res);
@@ -1123,6 +1134,7 @@ impl<G: Scope<Timestamp = usize>> Operators<G> for Stream<G, Record> {
                 data_input.for_each(|time, data| {
                     let tp = time.time().clone();
                     notificator.notify_at(time.delayed(&tp));
+                    println!("Data stream @{}", tp);
 
                     data.swap(&mut data_vec);
                     for rec in data_vec.drain(..) {
