@@ -967,7 +967,6 @@ impl<G: Scope<Timestamp = usize>> Operators<G> for Stream<G, Record> {
         *visitor = visitor.clone() + 1;
 
         let mut tp_to_ts : HashMap<usize, usize> = HashMap::new();
-        let mut capas : HashMap<usize, Capability<usize>> = HashMap::with_capacity(8);
         let mut stash : HashMap<usize, Vec<Vec<Constant>>> = HashMap::new();
         let worker_index = self.scope().index().clone();
 
@@ -990,14 +989,12 @@ impl<G: Scope<Timestamp = usize>> Operators<G> for Stream<G, Record> {
                     }
 
                     for (tmp_tp, res) in prev_empty_stash(&mut stash, &mut tp_to_ts, interval) {
-                        if let Some(time1) = capas.get(&tmp_tp) {
-                            output.session(time1).give(res);
-                        } else if tmp_tp == tp {
+                        if tmp_tp > tp {
+                            output.session(&time.delayed(&(tp+1))).give(res);
+                        } else {
                             output.session(&time).give(res);
                         }
                     }
-
-                    capas.entry(tp).or_insert_with(|| time.retain());
                 });
 
                 data_input.for_each(|time, data| {
@@ -1015,15 +1012,13 @@ impl<G: Scope<Timestamp = usize>> Operators<G> for Stream<G, Record> {
                                     // else
                                     //      stash input until tp-1 is received or frontier advances
                                     for res in prev_predecessor(tuple, tp, ts, &mut stash, &mut tp_to_ts, interval) {
-                                        if let Some(time1) = capas.get(&(tp + 1)) {
-                                            output.session(time1).give(res);
-                                        }
+                                        output.session(&time.delayed(&(tp+1))).give(res);
                                     }
 
                                     for (tmp_tp, res) in prev_empty_stash(&mut stash, &mut tp_to_ts, interval) {
-                                        if let Some(time1) = capas.get(&tmp_tp) {
-                                            output.session(time1).give(res);
-                                        } else if tmp_tp == tp {
+                                        if tmp_tp > tp {
+                                            output.session(&time.delayed(&(tp+1))).give(res);
+                                        } else {
                                             output.session(&time).give(res);
                                         }
                                     }
@@ -1039,11 +1034,9 @@ impl<G: Scope<Timestamp = usize>> Operators<G> for Stream<G, Record> {
                             }
                         }
                     };
-                    capas.entry(tp).or_insert_with(|| time.retain());
                 });
 
                 notificator.for_each(&[time_input.frontier(), data_input.frontier()], |time, _| {
-                    capas.remove(&time.time());
                     stash.remove(&time.time());
                 });
             }

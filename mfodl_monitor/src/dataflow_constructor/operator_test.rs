@@ -27,7 +27,7 @@ mod test {
         M(usize, bool),
     }
 
-    const NUM_WORKERS: usize = 1;
+    const NUM_WORKERS: usize = 2;
     const NUMBER_OF_ROUNDS: usize = 100;
 
     fn new_order_reverse(x: Vec<usize>) -> Vec<usize> {
