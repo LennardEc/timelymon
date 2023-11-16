@@ -1,18 +1,145 @@
 #![allow(dead_code)]
 #[cfg(test)]
 mod test {
-    use std::collections::{HashMap, HashSet};
+    use std::collections::{HashMap};
     use std::vec;
     use {std, TS};
 
     use dataflow_constructor::operators::*;
-    use parser::formula_syntax_tree::{Arg, Constant};
+    use parser::formula_syntax_tree::{Constant};
     use timely;
-    use timely::dataflow::operators::capture::extract::Extract;
-    use timely::dataflow::operators::{UnorderedInput, Probe, Capture, Input, Broadcast};
     use dataflow_constructor::observation_sequence::{ObservationSequence, TimeSeq};
     use parser::formula_syntax_tree::Constant::{Int};
     use timeunits::TimeInterval;
+
+
+    #[test]
+    fn test_process_once_alpha_infinite1() {
+        let tup = vec![Int(1)];
+        let tup1 = vec![Int(2)];
+        let interval = TimeInterval::new(TS::new(1), TS::INFINITY);
+        let mut betas: HashMap<Vec<Constant>, Vec<(usize, usize, usize, bool)>> = HashMap::new();
+        let mut obs_seq = ObservationSequence::init();
+
+        // best case, all gaps are filled
+        let mut res = Vec::new();
+        let mut res1 = Vec::new();
+        let mut alpha_res = Vec::new();
+        for i in 0..5 {
+            let x = process_once_beta_infinite(tup.clone(), i, i,interval, &mut betas, &mut obs_seq);
+            if !x.is_empty() {
+                res.push(x);
+            }
+
+            let x1 = process_once_beta_infinite(tup1.clone(), i, i,interval, &mut betas, &mut obs_seq);
+            if !x1.is_empty() {
+                res1.push(x1);
+            }
+
+            let alpha = process_once_alpha_infinite(&mut betas, &mut obs_seq, interval, i);
+            if !alpha.is_empty() {
+                alpha_res.push(alpha);
+            }
+        }
+
+        obs_seq.insert(10, 10);
+        println!("{:?}", obs_seq.observations);
+        let alpha = process_once_alpha_infinite(&mut betas, &mut obs_seq, interval, 10);
+        if !alpha.is_empty() {
+            alpha_res.push(alpha);
+        }
+
+        if let Some(v) = betas.get(&tup) {
+            assert_eq!(v.clone(), vec![(0, 0, 0, false), (1, 0, 0, false), (2, 0, 0, false), (3, 0, 0, false), (4, 0, 0, false)]);
+        } else { assert!(false); }
+        if let Some(v) = betas.get(&tup1) {
+            assert_eq!(v.clone(), vec![(0, 0, 0, false), (1, 0, 0, false), (2, 0, 0, false), (3, 0, 0, false), (4, 0, 0, false)]);
+        } else { assert!(false); }
+    }
+
+    #[test]
+    fn test_process_once_alpha_infinite2() {
+        let tup = vec![Int(1)];
+        let tup1 = vec![Int(2)];
+        let interval = TimeInterval::new(TS::new(1), TS::INFINITY);
+        let mut betas: HashMap<Vec<Constant>, Vec<(usize, usize, usize, bool)>> = HashMap::new();
+        let mut obs_seq = ObservationSequence::init();
+
+        // best case, all gaps are filled
+        let mut res = Vec::new();
+        let mut res1 = Vec::new();
+        let mut alpha_res = Vec::new();
+        for i in 0..5 {
+            obs_seq.insert(i, i);
+
+            let x = process_once_beta_infinite(tup.clone(), i, i, interval, &mut betas, &mut obs_seq);
+            if !x.is_empty() {
+                res.push(x);
+            }
+
+            let x1 = process_once_beta_infinite(tup1.clone(), i, i, interval, &mut betas, &mut obs_seq);
+            if !x1.is_empty() {
+                res1.push(x1);
+            }
+
+            let alpha = process_once_alpha_infinite(&mut betas, &mut obs_seq, interval, i);
+            if !alpha.is_empty() {
+                alpha_res.push(alpha);
+            }
+        }
+
+        obs_seq.insert(5,5);
+        let alpha = process_once_alpha_infinite(&mut betas, &mut obs_seq, interval, 5);
+        if !alpha.is_empty() {
+            alpha_res.push(alpha);
+        }
+
+        if let Some(v) = betas.get(&tup) {
+            assert_eq!(v.clone(), vec![(0, 1, 5, true), (1, 2, 5, true), (2, 3, 5, true), (3, 4, 5, true), (4,5,5,true)]);
+        } else { assert!(false); }
+        if let Some(v) = betas.get(&tup1) {
+            assert_eq!(v.clone(), vec![(0, 1, 5, true), (1, 2, 5, true), (2, 3, 5, true), (3, 4, 5, true), (4,5,5,true)]);
+        } else { assert!(false); }
+
+        let mut final_res_tup = Vec::new();
+        let mut final_res_tup1 = Vec::new();
+        alpha_res.iter().for_each(|x| {
+            for (k, v) in x {
+                if k.clone() == tup {
+                    for val in v {
+                        final_res_tup.push(*val);
+                    }
+                } else {
+                    for val in v {
+                        final_res_tup1.push(*val);
+                    }
+                }
+            }
+        });
+
+        for re in res {
+            for r in re {
+                if !final_res_tup.contains(&r) {
+                    final_res_tup.push(r);
+                }
+            }
+        }
+
+        for re in res1 {
+            for r in re {
+                if !final_res_tup1.contains(&r) {
+                    final_res_tup1.push(r);
+                }
+            }
+        }
+
+        final_res_tup.sort();
+        final_res_tup1.sort();
+
+        let exp : Vec<usize> = vec![1,2,3,4,5];
+        assert_eq!(final_res_tup, exp);
+        assert_eq!(final_res_tup1, exp);
+    }
 
     #[test]
     fn test_process_once_alpha_finite_one() {
@@ -417,11 +544,9 @@ mod test {
                 res.push(x);
             }
         }
-        let exp: Vec<Vec<usize>> = vec![];
-        assert_eq!(res, exp);
+        assert_eq!(res, vec![vec![0], vec![1], vec![2], vec![3], vec![4], vec![5], vec![6], vec![7], vec![8], vec![9]]);
         if let Some(v) = betas.get(&tuple) {
-            //Consider (usize, Option<(usize, usize)>)
-            assert_eq!(v.clone(), vec![(0, 0, 0, false), (1, 0, 0, false), (2, 0, 0, false), (3, 0, 0, false), (4, 0, 0, false), (5, 0, 0, false), (6, 0, 0, false), (7, 0, 0, false), (8, 0, 0, false), (9, 0, 0, false)]);
+            assert_eq!(v.clone(), vec![(0, 0, 0, true), (1, 1, 1, true), (2, 2, 2, true), (3, 3, 3, true), (4, 4, 4, true), (5, 5, 5, true), (6, 6, 6, true), (7, 7, 7, true), (8, 8, 8, true), (9, 9, 9, true)]);
         } else {
             assert!(false);
         }
@@ -451,9 +576,9 @@ mod test {
 
         println!("OBS seq: {:?}", obs_seq.observations);
 
-        assert_eq!(res, vec![vec![0, 1, 2, 3, 4], vec![1, 2, 3, 4], vec![2, 3, 4], vec![3, 4], vec![4]]);
+        assert_eq!(res, vec![vec![0, 1, 2, 3, 4], vec![1, 2, 3, 4], vec![2, 3, 4], vec![3, 4], vec![4], vec![5], vec![6], vec![7], vec![8], vec![9]]);
         if let Some(v) = betas.get(&tuple) {
-            assert_eq!(v.clone(), vec![(0, 0, 4, true), (1, 1, 4, true), (2, 2, 4, true), (3, 3, 4, true), (4, 4, 4, true), (5, 0, 0, false), (6, 0, 0, false), (7, 0, 0, false), (8, 0, 0, false), (9, 0, 0, false)]);
+            assert_eq!(v.clone(), vec![(0, 0, 4, true), (1, 1, 4, true), (2, 2, 4, true), (3, 3, 4, true), (4, 4, 4, true), (5, 5, 5, true), (6, 6, 6, true), (7, 7, 7, true), (8, 8, 8, true), (9, 9, 9, true)]);
         } else {
             assert!(false);
         }
