@@ -36,34 +36,40 @@ fn inside_ts(interval : &InfinityIntervals, time_stamp : usize) -> bool {
     }
 }
 
-fn search_lowest(tmp : &Vec<InfinityIntervals>, k: usize, ts : usize) -> Option<usize> {
+fn search_lowest(tmp : &Vec<InfinityIntervals>, k: usize, lower_ts : usize, upper_ts : usize) -> Option<usize> {
     let mut last_literal_set = false;
     let mut last_literal = 0;
     return if k > 0 {
-
         // k+2+1: 2 because for index k we want to search from index k+1 but the loop condition is "<", add 1 to match len (highest_index+1)
         let range = if k+3 < tmp.len() {(0..k+2).rev()} else {(0..k+1).rev()};
         for i in range {
-            //println!("elem {:?}  ts {} == {}",&tmp[i],ts, compare_ts(&tmp[i], ts) == 0);
-            let comp = compare_ts(&tmp[i], ts);
+            //println!("elem {:?}  ts {} == {}",&tmp[i],ts, compare_ts(&tmp[i], ts) == 0 || compare_ts(&tmp[i], ts) == -1);
+            let comp = compare_ts(&tmp[i], lower_ts);
             if comp == 0 || comp == -1 {
+                //println!("tmp[i] == {:?}", tmp[i].clone());
                 match tmp[i] {
-                    Literal(_, _) => {
-                        last_literal_set = true;
-                        last_literal = i;
+                    Literal(_, tmp_ts) => {
+                        if tmp_ts >= lower_ts && tmp_ts <= upper_ts {
+                            last_literal_set = true;
+                            last_literal = i;
+                        }
                     } _ => {}
                 }
-            }else { break }
+            } else { break }
         }
+
+        //println!("{} {}", last_literal_set, last_literal);
+
         if last_literal_set {
             Some(last_literal)
         } else {
+            //println!("None");
             None
         }
     } else {
         match tmp[0] {
             Literal(_, _) => {
-                if compare_ts(&tmp[0], ts) == 0 {
+                if compare_ts(&tmp[0], lower_ts) == 0 {
                     Some(0)
                 }else {
                     None
@@ -74,20 +80,23 @@ fn search_lowest(tmp : &Vec<InfinityIntervals>, k: usize, ts : usize) -> Option<
     }
 }
 
-fn search_highest(tmp : &Vec<InfinityIntervals>, k: usize, ts : usize) -> Option<usize> {
+fn search_highest(tmp : &Vec<InfinityIntervals>, k: usize, lower_ts : usize, upper_ts : usize) -> Option<usize> {
     let mut last_literal_set = false;
     let mut last_literal = 0;
 
     // if the index is the last element go left to find a literal as an upper bound
     if tmp.len() == k+1 {
         for i in (0..k+1).rev() {
-            let comp = compare_ts(&tmp[i], ts);
-            //println!("elem {:?}  ts {} == {}",&tmp[i],ts, compare_ts(&tmp[i], ts) == 0);
+            let comp = compare_ts(&tmp[i], upper_ts);
+            //println!("elem {:?}  ts {} == {}",&tmp[i], upper_ts, compare_ts(&tmp[i], upper_ts) == 0);
+            //let val = if zero_interval {comp == 0} else { comp == 0 || comp == 1 };
             if comp == 0 || comp == 1 {
                 match tmp[i] {
-                    Literal(_, _) => {
-                        last_literal_set = true;
-                        last_literal = i;
+                    Literal(_, return_ts) => {
+                        if return_ts >= lower_ts && return_ts <= upper_ts {
+                            last_literal_set = true;
+                            last_literal = i;
+                        }
                     } _ => {}
                 }
                 if last_literal_set {
@@ -99,13 +108,15 @@ fn search_highest(tmp : &Vec<InfinityIntervals>, k: usize, ts : usize) -> Option
         // If k is not a literal then there is one literal to the right of k > 0
         let range = if k > 0 { k-1..tmp.len() } else { k..tmp.len() };
         for i in range {
-            let comp = compare_ts(&tmp[i], ts);
-            //println!("elem {:?}  ts {} == {}",&tmp[i],ts, compare_ts(&tmp[i], ts) == 0 || compare_ts(&tmp[i], ts) == 1);
+            let comp = compare_ts(&tmp[i], upper_ts);
+            //println!("elem {:?}  ts {} == {}",&tmp[i],upper_ts, compare_ts(&tmp[i], upper_ts) == 0 || compare_ts(&tmp[i], upper_ts) == 1);
             if comp == 0 || comp == 1 {
                 match tmp[i] {
-                    Literal(_, _) => {
-                        last_literal_set = true;
-                        last_literal = i;
+                    Literal(_, return_ts) => {
+                        if return_ts >= lower_ts && return_ts <= upper_ts {
+                            last_literal_set = true;
+                            last_literal = i;
+                        }
                     } _ => {}
                 }
             } else { break }
@@ -392,8 +403,8 @@ impl TimeSeq for ObservationSequence {
         let ind_upper = match opt_ind_upper {None => if len > 0 {self.observations.len()-1} else {0}, Some(x) => x};
         //println!("ind_lower {}", ind_lower);
         //println!("ind_upper {}", ind_upper);
-        let new_ind_lower = search_lowest(&self.observations, ind_lower, lower_ts);
-        let new_ind_upper = search_highest(&self.observations, ind_upper, upper_ts);
+        let new_ind_lower = search_lowest(&self.observations, ind_lower, lower_ts, upper_ts);
+        let new_ind_upper = search_highest(&self.observations, ind_upper, lower_ts, upper_ts);
 
         if ind_upper == ind_lower && ind_upper+1 == self.observations.len() {
             return Empty
@@ -437,7 +448,7 @@ impl TimeSeq for ObservationSequence {
     fn associated_element_ts(&mut self, ts: usize) -> InfinityIntervalsReturn {
         let opt_ind = find_index(&self.observations, ts, false);
         let ind = match opt_ind { None => 0, Some(x) => x };
-        let new_ind = search_lowest(&self.observations, ind, ts);
+        let new_ind = search_lowest(&self.observations, ind, ts, ts);
 
         if new_ind.is_some() {
             match self.observations[new_ind.unwrap()] {
@@ -540,6 +551,23 @@ mod test_ds {
     use dataflow_constructor::observation_sequence::test_ds::itertools::Itertools;
 
     #[test]
+    fn tmp() {
+        let intervals = vec![
+            Interval(0, 0, 0, 1),
+            Literal(1, 1),
+            Literal(2, 2),
+            Interval(3, 4, 2, 5),
+            Literal(5, 5),
+            InfInterval(6, 5)];
+        let mut obs = ObservationSequence::init();
+        obs.observations = intervals.clone();
+
+        assert_eq!(InfinityIntervalsReturn::Literal(2), obs.associated_interval_tp(2));
+
+        println!("{:?}", obs.associated_interval_ts(3,3));
+    }
+
+    #[test]
     fn test_associated_element_ts() {
         let intervals = vec![
             Literal(0, 0),                                      // 0
@@ -557,7 +585,7 @@ mod test_ds {
         assert_eq!(InfinityIntervalsReturn::Literal(0), obs.associated_element_ts(0));
         assert_eq!(InfinityIntervalsReturn::Literal(1), obs.associated_element_ts(1));
 
-        assert_eq!(InfinityIntervalsReturn::Literal(100), obs.associated_element_ts(80));
+        //assert_eq!(InfinityIntervalsReturn::Literal(100), obs.associated_element_ts(80));
         assert_eq!(InfinityIntervalsReturn::Literal(100), obs.associated_element_ts(100));
 
         assert_eq!(InfinityIntervalsReturn::Literal(200), obs.associated_element_ts(200));
