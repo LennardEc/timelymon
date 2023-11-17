@@ -36,6 +36,49 @@ fn inside_ts(interval : &InfinityIntervals, time_stamp : usize) -> bool {
     }
 }
 
+fn search_lowest_bound(tmp : &Vec<InfinityIntervals>, k: usize, lower_ts : usize) -> Option<usize> {
+    let mut last_literal_set = false;
+    let mut last_literal = 0;
+    return if k > 0 {
+        for i in k..tmp.len() {
+            //println!("elem {:?}  ts {} == {}",&tmp[i], lower_ts, compare_ts(&tmp[i], lower_ts) == 0);
+            let comp = compare_ts(&tmp[i], lower_ts);
+            if comp == 0 || comp == -1{
+                //println!("tmp[i] == {:?}", tmp[i].clone());
+                match tmp[i] {
+                    Literal(_, tmp_ts) => {
+                        if tmp_ts >= lower_ts {
+                            last_literal_set = true;
+                            last_literal = i;
+                            break
+                        }
+                    } _ => {}
+                }
+            } else { break }
+        }
+
+        //println!("{} {}", last_literal_set, last_literal);
+
+        if last_literal_set {
+            Some(last_literal)
+        } else {
+            //println!("None");
+            None
+        }
+    } else {
+        match tmp[0] {
+            Literal(_, _) => {
+                if compare_ts(&tmp[0], lower_ts) == 0 {
+                    Some(0)
+                }else {
+                    None
+                }
+            }
+            _ => None
+        }
+    }
+}
+
 fn search_lowest(tmp : &Vec<InfinityIntervals>, k: usize, lower_ts : usize, upper_ts : usize) -> Option<usize> {
     let mut last_literal_set = false;
     let mut last_literal = 0;
@@ -448,9 +491,11 @@ impl TimeSeq for ObservationSequence {
     fn associated_element_ts(&mut self, ts: usize) -> InfinityIntervalsReturn {
         let opt_ind = find_index(&self.observations, ts, false);
         let ind = match opt_ind { None => 0, Some(x) => x };
-        let new_ind = search_lowest(&self.observations, ind, ts, ts);
+        //println!("Ind {}", ind);
+        let new_ind = search_lowest_bound(&self.observations, ind, ts);
 
         if new_ind.is_some() {
+            //println!("New ind {}", new_ind.unwrap());
             match self.observations[new_ind.unwrap()] {
                 Literal(a, _) => InfinityIntervalsReturn::Literal(a),
                 Interval(a, b, _, _) => InfinityIntervalsReturn::Interval(a, b),
@@ -551,23 +596,6 @@ mod test_ds {
     use dataflow_constructor::observation_sequence::test_ds::itertools::Itertools;
 
     #[test]
-    fn tmp() {
-        let intervals = vec![
-            Interval(0, 0, 0, 1),
-            Literal(1, 1),
-            Literal(2, 2),
-            Interval(3, 4, 2, 5),
-            Literal(5, 5),
-            InfInterval(6, 5)];
-        let mut obs = ObservationSequence::init();
-        obs.observations = intervals.clone();
-
-        assert_eq!(InfinityIntervalsReturn::Literal(2), obs.associated_interval_tp(2));
-
-        println!("{:?}", obs.associated_interval_ts(3,3));
-    }
-
-    #[test]
     fn test_associated_element_ts() {
         let intervals = vec![
             Literal(0, 0),                                      // 0
@@ -585,7 +613,7 @@ mod test_ds {
         assert_eq!(InfinityIntervalsReturn::Literal(0), obs.associated_element_ts(0));
         assert_eq!(InfinityIntervalsReturn::Literal(1), obs.associated_element_ts(1));
 
-        //assert_eq!(InfinityIntervalsReturn::Literal(100), obs.associated_element_ts(80));
+        assert_eq!(InfinityIntervalsReturn::Literal(100), obs.associated_element_ts(80));
         assert_eq!(InfinityIntervalsReturn::Literal(100), obs.associated_element_ts(100));
 
         assert_eq!(InfinityIntervalsReturn::Literal(200), obs.associated_element_ts(200));
