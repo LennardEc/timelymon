@@ -1072,7 +1072,6 @@ impl<G: Scope<Timestamp = usize>> Operators<G> for Stream<G, Record> {
 
         let out = if !deduplication {stream_deduplicated_output} else {stream_not_deduplicated_output};
 
-        // the if clause removes duplicates, the else clause doesn't
         let output_stream = self.binary_frontier(time_stream, Pipeline, Pipeline, "Once", move |_cap, _info| {
             let mut notificator = FrontierNotificator::new();
             let mut data_vec = Vec::new();
@@ -1181,7 +1180,7 @@ impl<G: Scope<Timestamp = usize>> Operators<G> for Stream<G, Record> {
     }
 
     fn eventually(&self, visitor: &mut usize, time_stream: &Stream<G, usize>, attrs: &Vec<String>, interval: TimeInterval, deduplication: bool) -> (Vec<String>, Stream<G, Record>) {
-        // todo()
+        todo!()
         /*visitor = visitor.clone() + 1;
         // get the common subset and the location of the key variables in the rhs
         let worker_index = self.scope().index().clone();
@@ -2097,11 +2096,16 @@ pub(crate) fn mem_until(
         Some(x) => b = x,
     }
 
-    return if !is_right_infinite && !is_left_infinite {
-        alpha_ts + a <= beta_ts && alpha_ts + b >= beta_ts
-    } else {
-        false
-    };
+    if !is_right_infinite && !is_left_infinite {
+        return alpha_ts + a <= beta_ts && alpha_ts + b >= beta_ts;
+    }
+
+    if is_right_infinite {
+        // [a, inf) interval
+        return alpha_ts + a <= beta_ts
+    }
+
+    return false
 }
 
 pub(crate) fn mem_since(
