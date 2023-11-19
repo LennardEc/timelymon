@@ -1,6 +1,7 @@
 #![allow(dead_code)]
 
 use std::collections::HashSet;
+use nom::print;
 use dataflow_constructor::observation_sequence::InfinityIntervals::{InfInterval, Literal, Interval};
 use dataflow_constructor::observation_sequence::InfinityIntervalsReturn::Empty;
 
@@ -242,7 +243,6 @@ pub enum InfinityIntervals {
 pub enum InfinityIntervalsReturn {
     Literal(usize),
     Interval(usize, usize),
-    //Inf Interval
     Empty
 }
 
@@ -429,7 +429,7 @@ impl TimeSeq for ObservationSequence {
             match ts_interval {
                 Literal(_, b) => InfinityIntervalsReturn::Literal(b),
                 Interval(_, _, a, b) => InfinityIntervalsReturn::Interval(a,b),
-                InfInterval(_, _) => InfinityIntervalsReturn::Empty
+                InfInterval(_, b) => InfinityIntervalsReturn::Empty
             }
         } else {
            InfinityIntervalsReturn::Empty

@@ -15,7 +15,7 @@ mod test {
     use timely;
     use timely::dataflow::operators::capture::extract::Extract;
     use timely::dataflow::operators::{UnorderedInput, Probe, Capture, Input, Broadcast};
-    use dataflow_constructor::observation_sequence::{ObservationSequence, TimeSeq};
+    use dataflow_constructor::observation_sequence::TimeSeq;
     use parser::formula_syntax_tree::Constant::{Int, Str};
     use timeunits::TimeInterval;
     use dataflow_constructor::types::{Record as Record};
@@ -2952,10 +2952,7 @@ mod test {
          */
 
         let expected = vec![
-            (
-                1,
-                vec![(1, vec![1, 1]), (1, vec![1, 100]), (1, vec![2, 100])],
-            ),
+            (1, vec![(1, vec![1, 1]), (1, vec![1, 100]), (1, vec![2, 100])], ),
             (2, vec![(2, vec![1, 1]), (2, vec![1, 100])]),
             (3, vec![(3, vec![1, 1]), (3, vec![1, 100])]),
         ];
