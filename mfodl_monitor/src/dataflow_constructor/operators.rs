@@ -1060,6 +1060,7 @@ impl<G: Scope<Timestamp = usize>> Operators<G> for Stream<G, Record> {
 
         // beta tp, beta ts, upper bound, lower bound, produced
         // tuple -> Vec<(beta_tp : usize, lower_bound_output : usize, upper_bound_output : usize)>
+        //let mut betas : HashMap<usize, HashMap<Vec<Constant>, Vec<(usize, usize, usize, bool)>>> = HashMap::with_capacity(8);
         let mut betas : HashMap<Vec<Constant>, Vec<(usize, usize, usize, bool)>> = HashMap::with_capacity(8);
         let mut unique_beta : HashMap<usize, HashSet<Vec<Constant>>> = HashMap::with_capacity(8);
         let mut unique_res : HashMap<usize, HashSet<Vec<Constant>>> = HashMap::with_capacity(8);
@@ -1188,8 +1189,7 @@ impl<G: Scope<Timestamp = usize>> Operators<G> for Stream<G, Record> {
     }
 
     fn eventually(&self, visitor: &mut usize, time_stream: &Stream<G, usize>, attrs: &Vec<String>, interval: TimeInterval, deduplication: bool) -> (Vec<String>, Stream<G, Record>) {
-        todo!()
-        /*visitor = visitor.clone() + 1;
+        *visitor = visitor.clone() + 1;
         // get the common subset and the location of the key variables in the rhs
         let worker_index = self.scope().index().clone();
         // data structures
@@ -1210,6 +1210,9 @@ impl<G: Scope<Timestamp = usize>> Operators<G> for Stream<G, Record> {
         let mut received = false;
         let mut lowest_tp_ts = 0;
         let mut highest_tp_ts = 0;
+
+        let mut eos_flag = false;
+        let mut eos_tp = 0;
 
         let out = if !deduplication {stream_deduplicated_output} else {stream_not_deduplicated_output};
 
@@ -1239,17 +1242,9 @@ impl<G: Scope<Timestamp = usize>> Operators<G> for Stream<G, Record> {
                     }
 
                     if interval.is_infinte() {
-                        for (rec, range) in process_once_alpha_infinite(&mut betas, &mut obs_seq, interval, highest_tp_ts) {
-                            if !range.is_empty() {
-                                let mut vals = Vec::with_capacity(range.len());
-                                for x in range {
-                                    vals.push(x);
-                                }
-                                out(vals, rec, &mut results, &mut unique_res);
-                            }
-                        }
+
                     } else {
-                        for (rec, range) in process_once_alpha_finite(&mut betas, &mut obs_seq, interval) {
+                        for (rec, range) in process_eventually_alpha_finite(&mut betas, &mut obs_seq, interval) {
                             if !range.is_empty() {
                                 let mut vals = Vec::with_capacity(range.len());
                                 for x in range {
@@ -1274,19 +1269,20 @@ impl<G: Scope<Timestamp = usize>> Operators<G> for Stream<G, Record> {
                                 // beta part, subscribe beta
                                 if interval.is_infinte() {
                                     // infinite interval
-                                    let vals = process_once_beta_infinite(tuple.clone(), tp, highest_tp_ts, interval, &mut betas, &mut obs_seq);
-                                    if !vals.is_empty() {
-                                        out(vals, tuple, &mut results, &mut unique_res);
-                                    }
+
                                 } else {
                                     // finite interval
-                                    let vals = process_once_beta_finite(tuple.clone(), tp, interval, &mut betas, &mut obs_seq);
+                                    let vals = process_eventually_beta_finite(tuple.clone(), tp, interval, &mut betas, &mut obs_seq);
                                     if !vals.is_empty() {
                                         out(vals, tuple, &mut results, &mut unique_res);
                                     }
                                 }
                             }
                             MetaData(flag, is) => {
+                                if !flag {
+                                    eos_flag = true;
+                                    eos_tp = tp;
+                                }
                                 if worker_index == 0 {
                                     output.session(&time).give(MetaData(flag, is));
                                 }
@@ -1308,7 +1304,7 @@ impl<G: Scope<Timestamp = usize>> Operators<G> for Stream<G, Record> {
                 notificator.for_each(&[time_input.frontier(), data_input.frontier()], |time, _| {
                     let current_tp = time.time();
 
-                    let current_ts = *time_table.entry(*current_tp).or_default();
+                    /*let current_ts = *time_table.entry(*current_tp).or_default();
                     let b = match interval.get_end() {
                         None => 0,
                         Some(b) => b,
@@ -1330,16 +1326,16 @@ impl<G: Scope<Timestamp = usize>> Operators<G> for Stream<G, Record> {
                             unique_beta.remove(&t).unwrap_or_default();
                             alpha_tp.remove(&t);
                         }
-                    }
+                    }*/
 
-                    if end_of_stream && *current_tp == end_of_stream_tp {
+                    if eos_flag && *current_tp == eos_tp {
                         capas.clear();
                     }
                 });
             }
         });
 
-        (attrs.clone(), output_stream)*/
+        (attrs.clone(), output_stream)
     }
 }
 
@@ -1365,7 +1361,6 @@ fn process_interval(val : &mut (usize,usize,usize,bool), lower: usize, upper: us
         (lower..upper+1).collect::<Vec<usize>>()
     }
 }
-
 fn process_literal(val : &mut (usize,usize,usize,bool), tp: usize) -> Vec<usize> {
     return if val.3 {
         // check relevancy
@@ -1395,22 +1390,22 @@ fn process_literal(val : &mut (usize,usize,usize,bool), tp: usize) -> Vec<usize>
 //merge "data" functions
 
 pub fn process_eventually_alpha_finite(betas : &mut HashMap<Vec<Constant>, Vec<(usize, usize, usize, bool)>>, obs_seq : &mut ObservationSequence, interval: TimeInterval) -> HashMap<Vec<Constant>, HashSet<usize>> {
-    println!("Process Alpha Eventually finite");
+    //println!("Process Alpha Eventually finite");
     let mut res : HashMap<Vec<Constant>, HashSet<usize>> = HashMap::with_capacity(8);
     for (rec, values) in betas.iter_mut() {
         for val in values.iter_mut() {
             let beta_tp = val.0;
             match obs_seq.associated_interval_tp(beta_tp) {
                 Literal(beta_ts) => {
-                    println!("          Literal case");
+                    //println!("          Literal case");
                     let lower_bound_ts = if beta_ts >= interval.get_raw_end() {beta_ts - interval.get_raw_end()} else {0};
                     let upper_bound_ts = if beta_ts >= interval.get_raw_start() {beta_ts - interval.get_raw_start()} else {0};
-                    println!("              low {} upper {}", lower_bound_ts, upper_bound_ts);
+                    //println!("              low {} upper {}", lower_bound_ts, upper_bound_ts);
 
                     match obs_seq.associated_interval_ts(lower_bound_ts, upper_bound_ts) {
                         Literal(b) => {
                             if interval.get_raw_start() == 0 {
-                                println!("              Literal case @{} {}", beta_tp, b);
+                                //println!("              Literal case @{} {}", beta_tp, b);
                                 let x = process_interval(val, b, beta_tp);
                                 if !x.is_empty() {
                                     for n in x {
@@ -1439,16 +1434,16 @@ pub fn process_eventually_alpha_finite(betas : &mut HashMap<Vec<Constant>, Vec<(
                     }
                 }
                 InfinityIntervalsReturn::Interval(low_ts, up_ts) => {
-                    println!("          Interval case {} {}", low_ts, up_ts);
+                    //println!("          Interval case {} {}", low_ts, up_ts);
                     let lower = if up_ts >= interval.get_raw_end() {up_ts - interval.get_raw_end()} else {0};
-                    println!("          up_ts {} - b{} == {}", up_ts, interval.get_raw_end(), (up_ts as i64 - interval.get_raw_end() as i64));
+                    //println!("          up_ts {} - b{} == {}", up_ts, interval.get_raw_end(), (up_ts as i64 - interval.get_raw_end() as i64));
                     let higher = if low_ts >= interval.get_raw_start() {low_ts - interval.get_raw_start()} else {0};
-                    println!("          low_ts {} - a{} == {}", low_ts, interval.get_raw_start(), (low_ts as i64 - interval.get_raw_start() as i64));
-                    println!("          @{} [{},{}]", beta_tp, lower, higher);
+                    //println!("          low_ts {} - a{} == {}", low_ts, interval.get_raw_start(), (low_ts as i64 - interval.get_raw_start() as i64));
+                    //println!("          @{} [{},{}]", beta_tp, lower, higher);
 
                     match obs_seq.associated_interval_ts(lower, higher) {
                         Literal(b) => {
-                            println!("              Literal case @{} {}", beta_tp, b);
+                            //println!("              Literal case @{} {}", beta_tp, b);
                             if interval.get_raw_start() == 0 {
                                 let x = process_interval(val, b, beta_tp);
                                 if !x.is_empty() {
@@ -1466,7 +1461,7 @@ pub fn process_eventually_alpha_finite(betas : &mut HashMap<Vec<Constant>, Vec<(
                             }
                         }
                         InfinityIntervalsReturn::Interval(a, b) => {
-                            println!("              Interval @{}  {} {}\n", beta_tp, a, b);
+                            //println!("              Interval @{}  {} {}\n", beta_tp, a, b);
                             let up = if interval.get_raw_start() == 0 { beta_tp } else {b};
                             let x = process_interval(val, a, up);
                             if !x.is_empty() {
@@ -1485,18 +1480,18 @@ pub fn process_eventually_alpha_finite(betas : &mut HashMap<Vec<Constant>, Vec<(
     res
 }
 pub fn process_eventually_beta_finite(tuple: Vec<Constant>, tp: usize, interval: TimeInterval, betas: &mut HashMap<Vec<Constant>, Vec<(usize, usize, usize, bool)>>, obs_seq : &mut ObservationSequence) ->  Vec<usize> {
-    println!("      Process Beta Eventually Finite");
+    //println!("      Process Beta Eventually Finite");
     return match obs_seq.associated_interval_tp(tp) {
         Literal(beta_ts) => {
-            println!("          Literal case");
+            //println!("          Literal case");
             let lower_bound_ts = if beta_ts >= interval.get_raw_end() {beta_ts - interval.get_raw_end()} else {0};
             let upper_bound_ts = if beta_ts >= interval.get_raw_start() {beta_ts - interval.get_raw_start()} else {0};
 
-            println!("          @{} [{},{}]", tp, lower_bound_ts, upper_bound_ts);
+            //println!("          @{} [{},{}]", tp, lower_bound_ts, upper_bound_ts);
 
             match obs_seq.associated_interval_ts(lower_bound_ts, upper_bound_ts) {
                 Literal(b) => {
-                    println!("              Literal @{}  b{}\n", tp, b);
+                    //println!("              Literal @{}  b{}\n", tp, b);
                     if interval.get_raw_start() == 0 {
                         let vals : Vec<usize> = (b..tp+1).collect();
                         betas.entry(tuple).or_insert_with(|| Vec::new()).push((tp, b, tp, true));
@@ -1507,13 +1502,13 @@ pub fn process_eventually_beta_finite(tuple: Vec<Constant>, tp: usize, interval:
                             vec![]
                         } else {
                             betas.entry(tuple).or_insert_with(|| Vec::new()).push((tp, b, b, true));
-                            println!("{:?}", vec![b]);
+                            //println!("{:?}", vec![b]);
                             vec![b]
                         }
                     }
                 }
                 InfinityIntervalsReturn::Interval(a, b) => {
-                    println!("              Interval @{}  a{} b{}\n", tp, a, b);
+                    //println!("              Interval @{}  a{} b{}\n", tp, a, b);
                     if interval.get_raw_start() == 0 {
                         let vals : Vec<usize> = (a..tp+1).collect();
                         betas.entry(tuple).or_insert_with(|| Vec::new()).push((tp, a, tp, true));
@@ -1521,12 +1516,12 @@ pub fn process_eventually_beta_finite(tuple: Vec<Constant>, tp: usize, interval:
                     } else {
                         let vals : Vec<usize> = (a..b+1).collect();
                         betas.entry(tuple).or_insert_with(|| Vec::new()).push((tp, a, b, true));
-                        println!("{:?}", vals);
+                        //println!("{:?}", vals);
                         vals
                     }
                 }
                 InfinityIntervalsReturn::Empty => {
-                    println!("              Interval Empty @{}\n", tp);
+                    //println!("              Interval Empty @{}\n", tp);
                     if interval.get_raw_start() == 0 {
                         betas.entry(tuple).or_insert_with(|| Vec::new()).push((tp, tp, tp, true));
                         vec![tp]
@@ -1539,27 +1534,27 @@ pub fn process_eventually_beta_finite(tuple: Vec<Constant>, tp: usize, interval:
         }
         // compute two intervals and get the ts of the overlapping interval and query for tps given the timepoints
         InfinityIntervalsReturn::Interval(low_ts, up_ts) => {
-            println!("          Interval case {} {}", low_ts, up_ts);
+            //println!("          Interval case {} {}", low_ts, up_ts);
             let lower = if up_ts >= interval.get_raw_end() {up_ts - interval.get_raw_end()} else {0};
-            println!("          up_ts {} - b{} == {}", up_ts, interval.get_raw_end(), (up_ts as i64 - interval.get_raw_end() as i64));
+            //println!("          up_ts {} - b{} == {}", up_ts, interval.get_raw_end(), (up_ts as i64 - interval.get_raw_end() as i64));
             let higher = if low_ts >= interval.get_raw_start() {low_ts - interval.get_raw_start()} else {0};
-            println!("          low_ts {} - a{} == {}", low_ts, interval.get_raw_start(), (low_ts as i64 - interval.get_raw_start() as i64));
+            //println!("          low_ts {} - a{} == {}", low_ts, interval.get_raw_start(), (low_ts as i64 - interval.get_raw_start() as i64));
 
             match obs_seq.associated_interval_ts(lower, higher) {
                 Literal(b) => {
-                    println!("              Literal @{}  {} a{} b{}\n", tp, b, lower, higher);
+                    //println!("              Literal @{}  {} a{} b{}\n", tp, b, lower, higher);
                     if interval.get_raw_start() == 0 {
                         let vals : Vec<usize> = (b..tp+1).collect();
                         betas.entry(tuple).or_insert_with(|| Vec::new()).push((tp, b, tp, true));
                         vals
                     } else {
                         betas.entry(tuple).or_insert_with(|| Vec::new()).push((tp, b, b, true));
-                        println!("{:?}", vec![b]);
+                        //println!("{:?}", vec![b]);
                         vec![b]
                     }
                 }
                 InfinityIntervalsReturn::Interval(a, b) => {
-                    println!("              Interval @{}  a{} b{}\n", tp, a, b);
+                    //println!("              Interval @{}  a{} b{}\n", tp, a, b);
                     if interval.get_raw_start() == 0 {
                         let vals : Vec<usize> = (a..tp+1).collect();
                         betas.entry(tuple).or_insert_with(|| Vec::new()).push((tp, a, tp, true));
@@ -1568,12 +1563,12 @@ pub fn process_eventually_beta_finite(tuple: Vec<Constant>, tp: usize, interval:
                     } else {
                         let vals : Vec<usize> = (a..b+1).collect();
                         betas.entry(tuple).or_insert_with(|| Vec::new()).push((tp, a, b, true));
-                        println!("{:?}", vals);
+                        //println!("{:?}", vals);
                         vals
                     }
                 }
                 InfinityIntervalsReturn::Empty => {
-                    println!("              Interval Empty @{}\n", tp);
+                    //println!("              Interval Empty @{}\n", tp);
                     if interval.get_raw_start() == 0 {
                         betas.entry(tuple).or_insert_with(|| Vec::new()).push((tp, tp, tp, true));
                         vec![tp]
@@ -1585,7 +1580,7 @@ pub fn process_eventually_beta_finite(tuple: Vec<Constant>, tp: usize, interval:
             }
         }
         _ => {
-            println!("              Match Empty @{}", tp);
+            //println!("              Match Empty @{}", tp);
             if interval.get_raw_start() == 0 {
                 betas.entry(tuple).or_insert_with(|| Vec::new()).push((tp, tp, tp, true));
                 vec![tp]
@@ -1596,6 +1591,121 @@ pub fn process_eventually_beta_finite(tuple: Vec<Constant>, tp: usize, interval:
         }
     }
 }
+
+pub fn process_eventually_beta_infinite(tuple: Vec<Constant>, tp: usize, interval: TimeInterval, betas: &mut HashMap<Vec<Constant>, Vec<(usize, usize, usize, bool)>>, obs_seq : &mut ObservationSequence) ->  Vec<usize> {
+    println!("      Process Beta Eventually infinite");
+    return match obs_seq.associated_interval_tp(tp) {
+        Literal(beta_ts) => {
+            println!("          Literal case");
+            let upper_bound_ts = if beta_ts >= interval.get_raw_start() {beta_ts - interval.get_raw_start()} else {0};
+            println!("          @{} [{}]", tp, upper_bound_ts);
+            // todo() for 0 inf is no-op but will not be in the final version
+            match obs_seq.associated_interval_ts(upper_bound_ts, upper_bound_ts) {
+                Literal(b) => {
+                    println!("              Literal @{}  b{}\n", tp, b);
+                    if interval.get_raw_start() == 0 {
+                        let vals : Vec<usize> = (0..tp+1).collect();
+                        betas.entry(tuple).or_insert_with(|| Vec::new()).push((tp, 0, tp, true));
+                        vals
+                    } else {
+                        if tp == 0 {
+                            // can never produce output
+                            vec![]
+                        } else {
+                            let vals : Vec<usize> = (0..b+1).collect();
+                            betas.entry(tuple).or_insert_with(|| Vec::new()).push((tp, 0, b, true));
+                            //println!("{:?}", vec![b]);
+                            vals
+                        }
+                    }
+                }
+                InfinityIntervalsReturn::Interval(a, b) => {
+                    println!("              Interval @{}  a{} b{}\n", tp, a, b);
+                    if interval.get_raw_start() == 0 {
+                        let vals : Vec<usize> = (0..tp+1).collect();
+                        betas.entry(tuple).or_insert_with(|| Vec::new()).push((tp, 0, tp, true));
+                        vals
+                    } else {
+                        let vals : Vec<usize> = (0..b+1).collect();
+                        betas.entry(tuple).or_insert_with(|| Vec::new()).push((tp, 0, b, true));
+                        //println!("{:?}", vals);
+                        vals
+                    }
+                }
+                InfinityIntervalsReturn::Empty => {
+                    println!("              Interval Empty @{}\n", tp);
+                    if interval.get_raw_start() == 0 {
+                        betas.entry(tuple).or_insert_with(|| Vec::new()).push((tp, 0, tp, true));
+                        vec![tp]
+                    } else {
+                        betas.entry(tuple).or_insert_with(|| Vec::new()).push((tp, 0, 0, false));
+                        vec![]
+                    }
+                }
+            }
+        }
+        // compute two intervals and get the ts of the overlapping interval and query for tps given the timepoints
+        InfinityIntervalsReturn::Interval(low_ts, up_ts) => {
+            println!("          Interval case {} {}", low_ts, up_ts);
+            //let lower = if up_ts >= interval.get_raw_end() {up_ts - interval.get_raw_end()} else {0};
+            //println!("          up_ts {} - b{} == {}", up_ts, interval.get_raw_end(), (up_ts as i64 - interval.get_raw_end() as i64));
+            let higher = if low_ts >= interval.get_raw_start() {low_ts - interval.get_raw_start()} else {0};
+            //println!("          low_ts {} - a{} == {}", low_ts, interval.get_raw_start(), (low_ts as i64 - interval.get_raw_start() as i64));
+
+            match obs_seq.associated_element_ts(higher) {
+                Literal(b) => {
+                    println!("              Literal @{}  {} a{}\n", tp, b, higher);
+                    if interval.get_raw_start() == 0 {
+                        let vals : Vec<usize> = (0..tp+1).collect();
+                        betas.entry(tuple).or_insert_with(|| Vec::new()).push((tp, 0, tp, true));
+                        vals
+                    } else {
+                        betas.entry(tuple).or_insert_with(|| Vec::new()).push((tp, 0, b, true));
+                        //println!("{:?}", vec![b]);
+                        vec![b]
+                    }
+                }
+                InfinityIntervalsReturn::Interval(a, b) => {
+                    println!("              Interval @{}  a{} b{}\n", tp, a, b);
+                    if interval.get_raw_start() == 0 {
+                        let vals : Vec<usize> = (0..tp+1).collect();
+                        betas.entry(tuple).or_insert_with(|| Vec::new()).push((tp, 0, tp, true));
+                        //println!("{:?}", vals);
+                        vals
+                    } else {
+                        let vals : Vec<usize> = (0..b+1).collect();
+                        betas.entry(tuple).or_insert_with(|| Vec::new()).push((tp, 0, b, true));
+                        //println!("{:?}", vals);
+                        vals
+                    }
+                }
+                InfinityIntervalsReturn::Empty => {
+                    println!("              Interval Empty @{}\n", tp);
+                    if interval.get_raw_start() == 0 {
+                        let vals : Vec<usize> = (0..tp+1).collect();
+                        betas.entry(tuple).or_insert_with(|| Vec::new()).push((tp, 0, tp, true));
+                        vals
+                    } else {
+                        betas.entry(tuple).or_insert_with(|| Vec::new()).push((tp, 0, 0, false));
+                        vec![]
+                    }
+                }
+            }
+        }
+        _ => {
+            println!("              Match Empty @{}", tp);
+            if interval.get_raw_start() == 0 {
+                let vals : Vec<usize> = (0..tp+1).collect();
+                betas.entry(tuple).or_insert_with(|| Vec::new()).push((tp, 0, tp, true));
+                vals
+            } else {
+                betas.entry(tuple).or_insert_with(|| Vec::new()).push((tp, 0, 0, false));
+                vec![]
+            }
+        }
+    }
+}
+
 
 // todo alpha as timestamps beta -> data
 pub fn process_zero_infinite_alpha_eventually() {}
@@ -1893,10 +2003,16 @@ pub fn process_once_beta_infinite(tuple: Vec<Constant>, tp: usize, highest_tp_ts
                     betas.entry(tuple).or_insert_with(||Vec::new()).push((tp, a, if highest_tp_ts > b {highest_tp_ts} else {b}, true));
                     vals
                 }
-                _ => {
+                InfinityIntervalsReturn::Empty => {
                     //println!("  Empty");
-                    betas.entry(tuple).or_insert_with(|| Vec::new()).push((tp, 0, 0, false));
-                    vec![]
+                    if interval.get_raw_start() == 0 {
+                        let vals : Vec<usize> = (tp..highest_tp_ts+1).collect();
+                        betas.entry(tuple).or_insert_with(|| Vec::new()).push((tp, tp, highest_tp_ts, true));
+                        vals
+                    } else {
+                        betas.entry(tuple).or_insert_with(|| Vec::new()).push((tp, 0, 0, false));
+                        vec![]
+                    }
                 }
             }
         }

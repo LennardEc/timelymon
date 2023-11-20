@@ -747,8 +747,6 @@ mod test {
 
 
 
-
-
     #[test]
     fn test_process_eventually_finite() {
         let tuple = vec![Int(1)];
@@ -1160,5 +1158,139 @@ mod test {
         let exp : Vec<usize> = vec![0,1,2,3,4];
         assert_eq!(final_res_tup, exp);
         assert_eq!(final_res_tup1, exp);
+    }
+
+
+
+
+
+    #[test]
+    fn test_process_beta_infinite() {
+        let tup = vec![Int(1)];
+        let interval = TimeInterval::new(TS::new(0), TS::INFINITY);
+        let mut betas: HashMap<Vec<Constant>, Vec<(usize, usize, usize, bool)>> = HashMap::new();
+        let mut obs_seq = ObservationSequence::init();
+
+        // best case, all gaps are filled
+        let mut res = Vec::new();
+        for i in 0..5 {
+            obs_seq.insert(i, i);
+            let x = process_eventually_beta_infinite(tup.clone(), i, interval, &mut betas, &mut obs_seq);
+            if !x.is_empty() {
+                res.push(x);
+            }
+        }
+        assert_eq!(res, vec![vec![0], vec![0,1], vec![0,1,2], vec![0,1,2,3], vec![0,1,2,3,4]]);
+        if let Some(v) = betas.get(&tup) {
+            assert_eq!(v.clone(), vec![(0, 0, 0, true), (1, 0, 1, true), (2, 0, 2, true), (3, 0, 3, true), (4, 0, 4, true)]);
+        } else { assert!(false); }
+
+        let mut final_res_tup = Vec::new();
+        for re in res {
+            for r in re {
+                if !final_res_tup.contains(&r) {
+                    final_res_tup.push(r);
+                }
+            }
+        }
+
+        final_res_tup.sort();
+        let exp : Vec<usize> = vec![0,1,2,3,4];
+        assert_eq!(final_res_tup, exp);
+    }
+
+    #[test]
+    fn test_process_beta_infinite1() {
+        let tup = vec![Int(1)];
+        let interval = TimeInterval::new(TS::new(1), TS::INFINITY);
+        let mut betas: HashMap<Vec<Constant>, Vec<(usize, usize, usize, bool)>> = HashMap::new();
+        let mut obs_seq = ObservationSequence::init();
+
+        // best case, all gaps are filled
+        let mut res = Vec::new();
+        for i in 0..5 {
+            obs_seq.insert(i, i);
+            let x = process_eventually_beta_infinite(tup.clone(), i, interval, &mut betas, &mut obs_seq);
+            if !x.is_empty() {
+                res.push(x);
+            }
+        }
+        assert_eq!(res, vec![vec![0], vec![0,1], vec![0,1,2], vec![0,1,2,3]]);
+        if let Some(v) = betas.get(&tup) {
+            assert_eq!(v.clone(), vec![(1, 0, 0, true), (2, 0, 1, true), (3, 0, 2, true), (4, 0, 3, true)]);
+        } else { assert!(false); }
+
+        let mut final_res_tup = Vec::new();
+        for re in res {
+            for r in re {
+                if !final_res_tup.contains(&r) {
+                    final_res_tup.push(r);
+                }
+            }
+        }
+
+        final_res_tup.sort();
+        let exp : Vec<usize> = vec![0,1,2,3];
+        assert_eq!(final_res_tup, exp);
+    }
+
+    #[test]
+    fn test_process_beta_infinite2() {
+        let tup = vec![Int(1)];
+        let interval = TimeInterval::new(TS::new(1), TS::INFINITY);
+        let mut betas: HashMap<Vec<Constant>, Vec<(usize, usize, usize, bool)>> = HashMap::new();
+        let mut obs_seq = ObservationSequence::init();
+
+        // best case, all gaps are filled
+        let mut res = Vec::new();
+        for i in 0..5 {
+            if i != 1 && i != 3 {
+                obs_seq.insert(i, i);
+            }
+
+            let x = process_eventually_beta_infinite(tup.clone(), i, interval, &mut betas, &mut obs_seq);
+            if !x.is_empty() {
+                res.push(x);
+            }
+        }
+        println!("{:?}", obs_seq.observations);
+        println!("{:?}", res);
+        if let Some(v) = betas.get(&tup) {
+            assert_eq!(v.clone(), vec![(1, 0, 0, false), (2, 0, 0, false), (3, 0, 0, false), (4, 0, 0, false)]);
+        } else { assert!(false); }
+    }
+
+    #[test]
+    fn test_process_beta_infinite3() {
+        let tup = vec![Int(1)];
+        let interval = TimeInterval::new(TS::new(0), TS::INFINITY);
+        let mut betas: HashMap<Vec<Constant>, Vec<(usize, usize, usize, bool)>> = HashMap::new();
+        let mut obs_seq = ObservationSequence::init();
+
+        // best case, all gaps are filled
+        let mut res = Vec::new();
+        for i in 0..5 {
+            let x = process_eventually_beta_infinite(tup.clone(), i, interval, &mut betas, &mut obs_seq);
+            if !x.is_empty() {
+                res.push(x);
+            }
+        }
+        assert_eq!(res, vec![vec![0], vec![0,1], vec![0,1,2], vec![0,1,2,3], vec![0,1,2,3,4]]);
+        if let Some(v) = betas.get(&tup) {
+            assert_eq!(v.clone(), vec![(0, 0, 0, true), (1, 0, 1, true), (2, 0, 2, true), (3, 0, 3, true), (4, 0, 4, true)]);
+        } else { assert!(false); }
+
+        let mut final_res_tup = Vec::new();
+        for re in res {
+            for r in re {
+                if !final_res_tup.contains(&r) {
+                    final_res_tup.push(r);
+                }
+            }
+        }
+
+        final_res_tup.sort();
+        let exp : Vec<usize> = vec![0,1,2,3,4];
+        assert_eq!(final_res_tup, exp);
     }
 }
