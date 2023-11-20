@@ -1055,8 +1055,6 @@ impl<G: Scope<Timestamp = usize>> Operators<G> for Stream<G, Record> {
         let mut obs_seq = ObservationSequence::init();
         // tp -> ts mapping
         let mut tp_to_ts: HashMap<usize, usize> = HashMap::with_capacity(8);
-        // saving all capabilities and the time point
-        let mut capas: HashMap<usize, Capability<usize>> = HashMap::with_capacity(8);
         // Result: save time together with data, in each iteration iterate of each non empty entrance and send data
         let mut results: HashMap<usize, Vec<Record>> = HashMap::with_capacity(8);
 
@@ -1067,15 +1065,18 @@ impl<G: Scope<Timestamp = usize>> Operators<G> for Stream<G, Record> {
         let mut unique_res : HashMap<usize, HashSet<Vec<Constant>>> = HashMap::with_capacity(8);
 
         let mut received = false;
-        let mut lowest_tp_ts = 0;
         let mut highest_tp_ts = 0;
+
+        let mut eos_tp = 0;
+        let mut eos_flag = false;
 
         let out = if !deduplication {stream_deduplicated_output} else {stream_not_deduplicated_output};
 
-        let output_stream = self.binary_frontier(time_stream, Pipeline, Pipeline, "Once", move |_cap, _info| {
+        let output_stream = self.binary_frontier(time_stream, Pipeline, Pipeline, "Once", move |capability, _info| {
             let mut notificator = FrontierNotificator::new();
             let mut data_vec = Vec::new();
             let mut time_vec = Vec::new();
+            let mut cap = Some(capability);
 
             move |data_input, time_input, output| {
                 time_input.for_each(|time, data| {
@@ -1088,14 +1089,14 @@ impl<G: Scope<Timestamp = usize>> Operators<G> for Stream<G, Record> {
                         tp_to_ts.entry(tp).or_insert_with(|| ts);
                         obs_seq.insert(tp, ts);
                         if !received {
-                            lowest_tp_ts = tp;
                             highest_tp_ts = tp;
                             received = true;
                         } else {
-                            lowest_tp_ts = min(lowest_tp_ts, tp);
                             highest_tp_ts = max(highest_tp_ts, tp);
                         }
                     }
+
+                    //todo given new tp/ts compute relevant interval
 
                     if interval.is_infinte() {
                         for (rec, range) in process_once_alpha_infinite(&mut betas, &mut obs_seq, interval, highest_tp_ts) {
@@ -1118,7 +1119,6 @@ impl<G: Scope<Timestamp = usize>> Operators<G> for Stream<G, Record> {
                             }
                         }
                     }
-                    capas.entry(tp).or_insert_with(|| time.retain());
                 });
 
                 data_input.for_each(|time, data| {
@@ -1146,32 +1146,40 @@ impl<G: Scope<Timestamp = usize>> Operators<G> for Stream<G, Record> {
                                 }
                             }
                             MetaData(flag, is) => {
+                                if !flag {
+                                    eos_flag = true;
+                                    eos_tp = tp;
+                                }
                                 if worker_index == 0 {
                                     output.session(&time).give(MetaData(flag, is));
                                 }
                             }
                         }
                     };
-                    capas.entry(tp).or_insert_with(|| time.retain());
                 });
 
                 // send result at respective time point
                 results.iter_mut().for_each(|(tp_tmp, data)| {
-                    if *tp_tmp >= lowest_tp_ts {
-                        if let Some(time) = capas.get(&lowest_tp_ts) {
-                            output.session(&time.delayed(tp_tmp)).give_iterator(data.drain(..));
-                        }
+                    if let Some(cap) = cap.as_mut() {
+                        output.session(&cap.delayed(tp_tmp)).give_iterator(data.drain(..));
                     }
                 });
 
                 notificator.for_each(&[time_input.frontier(), data_input.frontier()], |time, _| {
                     let tp = time.time().clone();
-                    capas.remove(&tp);
-                    lowest_tp_ts = tp+1;
+
+                    if let Some(cap) = cap.as_mut() {
+                        cap.downgrade(&(tp+1));
+                    }
+
                     results.remove(&tp);
                     obs_seq.clean_up(tp, *tp_to_ts.entry(tp).or_default());
                     unique_res.remove(&tp).unwrap_or_default();
                     unique_beta.remove(&tp).unwrap_or_default();
+
+                    if eos_flag && eos_tp == tp {
+                        cap = None;
+                    }
                 });
             }
         });
@@ -1384,6 +1392,8 @@ fn process_literal(val : &mut (usize,usize,usize,bool), tp: usize) -> Vec<usize>
     }
 }
 
+//merge "data" functions
+
 pub fn process_eventually_alpha_finite(betas : &mut HashMap<Vec<Constant>, Vec<(usize, usize, usize, bool)>>, obs_seq : &mut ObservationSequence, interval: TimeInterval) -> HashMap<Vec<Constant>, HashSet<usize>> {
     println!("Process Alpha Eventually finite");
     let mut res : HashMap<Vec<Constant>, HashSet<usize>> = HashMap::with_capacity(8);
@@ -1500,7 +1510,6 @@ pub fn process_eventually_beta_finite(tuple: Vec<Constant>, tp: usize, interval:
                             println!("{:?}", vec![b]);
                             vec![b]
                         }
-
                     }
                 }
                 InfinityIntervalsReturn::Interval(a, b) => {
@@ -1535,13 +1544,6 @@ pub fn process_eventually_beta_finite(tuple: Vec<Constant>, tp: usize, interval:
             println!("          up_ts {} - b{} == {}", up_ts, interval.get_raw_end(), (up_ts as i64 - interval.get_raw_end() as i64));
             let higher = if low_ts >= interval.get_raw_start() {low_ts - interval.get_raw_start()} else {0};
             println!("          low_ts {} - a{} == {}", low_ts, interval.get_raw_start(), (low_ts as i64 - interval.get_raw_start() as i64));
-
-            //let snd_lower_bound_ts = if interval.get_raw_end() >= up_ts {interval.get_raw_end() - up_ts} else {0};
-            //let fst_upper_bound_ts = if interval.get_raw_start() >= low_ts {interval.get_raw_start() - low_ts} else {0};
-
-            //let snd_lower_bound_ts = if interval.get_raw_start() >= up_ts {interval.get_raw_start() - up_ts} else { 0 };
-            //let fst_upper_bound_ts = if interval.get_raw_end() >= low_ts {interval.get_raw_end() - low_ts} else {0};
-            println!("          @{} [{},{}]", tp, lower, higher);
 
             match obs_seq.associated_interval_ts(lower, higher) {
                 Literal(b) => {
@@ -1595,13 +1597,14 @@ pub fn process_eventually_beta_finite(tuple: Vec<Constant>, tp: usize, interval:
     }
 }
 
-
+// todo alpha as timestamps beta -> data
 pub fn process_zero_infinite_alpha_eventually() {}
 pub fn process_zero_infinite_beta_eventually() {}
 
 pub fn process_zero_infinite_alpha_once() {}
 pub fn process_zero_infinite_beta_once() {}
 
+// optimise beta
 pub fn process_once_alpha_finite(betas : &mut HashMap<Vec<Constant>, Vec<(usize, usize, usize, bool)>>, obs_seq : &mut ObservationSequence, interval: TimeInterval) -> HashMap<Vec<Constant>, HashSet<usize>> {
     //println!("Process Alpha finite");
     let mut res : HashMap<Vec<Constant>, HashSet<usize>> = HashMap::with_capacity(8);
