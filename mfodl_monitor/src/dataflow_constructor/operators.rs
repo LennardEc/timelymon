@@ -1652,7 +1652,7 @@ pub fn process_eventually_beta_infinite(tuple: Vec<Constant>, tp: usize, interva
             let higher = if low_ts >= interval.get_raw_start() {low_ts - interval.get_raw_start()} else {0};
             //println!("          low_ts {} - a{} == {}", low_ts, interval.get_raw_start(), (low_ts as i64 - interval.get_raw_start() as i64));
 
-            match obs_seq.associated_element_ts(higher) {
+            match obs_seq.associated_lower_bound_ts(higher) {
                 Literal(b) => {
                     println!("              Literal @{}  {} a{}\n", tp, b, higher);
                     if interval.get_raw_start() == 0 {
@@ -1704,6 +1704,107 @@ pub fn process_eventually_beta_infinite(tuple: Vec<Constant>, tp: usize, interva
             }
         }
     }
+}
+pub fn process_eventually_alpha_infinite(betas : &mut HashMap<Vec<Constant>, Vec<(usize, usize, usize, bool)>>, obs_seq : &mut ObservationSequence, interval: TimeInterval) -> HashMap<Vec<Constant>, HashSet<usize>> {
+    println!("Process Alpha Eventually infinite");
+    let mut res : HashMap<Vec<Constant>, HashSet<usize>> = HashMap::with_capacity(8);
+    for (rec, values) in betas.iter_mut() {
+        for val in values.iter_mut() {
+            let beta_tp = val.0;
+            match obs_seq.associated_interval_tp(beta_tp) {
+                Literal(beta_ts) => {
+                    println!("          Literal case @{}", beta_tp);
+                    //let lower_bound_ts = if beta_ts >= interval.get_raw_end() {beta_ts - interval.get_raw_end()} else {0};
+                    let upper_bound_ts = if beta_ts >= interval.get_raw_start() { beta_ts - interval.get_raw_start() } else { 0 };
+                    let out_of_bounds = interval.get_raw_start() > beta_ts;
+                    println!("              low {}      {} {} = {}", upper_bound_ts, beta_ts, interval.get_raw_start(), out_of_bounds);
+
+                    if !out_of_bounds {
+                        match obs_seq.associated_interval_ts(upper_bound_ts, upper_bound_ts) {
+                            Literal(b) => {
+                                println!("              Literal case @{} {}", beta_tp, b);
+
+                                if interval.get_raw_start() == 0 {
+                                    let x = process_interval(val, 0, beta_tp);
+                                    if !x.is_empty() {
+                                        for n in x {
+                                            res.entry(rec.clone()).or_insert_with(|| HashSet::new()).insert(n);
+                                        }
+                                    }
+                                } else {
+                                    if b != 0 {
+                                        let x = process_interval(val,0, b);
+                                        if !x.is_empty() {
+                                            for n in x {
+                                                res.entry(rec.clone()).or_insert_with(|| HashSet::new()).insert(n);
+                                            }
+                                        }
+                                    }
+                                }
+                            }
+                            InfinityIntervalsReturn::Interval(a, b) => {
+                                let up = if interval.get_raw_start() == 0 { beta_tp } else { b };
+                                let x = process_interval(val, 0, up);
+                                if !x.is_empty() {
+                                    for n in x {
+                                        res.entry(rec.clone()).or_insert_with(|| HashSet::new()).insert(n);
+                                    }
+                                }
+                            }
+                            _ => {}
+                        }
+                    }
+                }
+                InfinityIntervalsReturn::Interval(low_ts, up_ts) => {
+                    println!("          Interval case @{}  {} {}", beta_tp, low_ts, up_ts);
+                    //let lower = if up_ts >= interval.get_raw_end() {up_ts - interval.get_raw_end()} else {0};
+                    //println!("          up_ts {} - b{} == {}", up_ts, interval.get_raw_end(), (up_ts as i64 - interval.get_raw_end() as i64));
+                    let higher = if low_ts >= interval.get_raw_start() { low_ts - interval.get_raw_start() } else { 0 };
+                    let out_of_bounds = interval.get_raw_start() > low_ts;
+                    //println!("          low_ts {} - a{} == {}", low_ts, interval.get_raw_start(), (low_ts as i64 - interval.get_raw_start() as i64));
+                    //println!("          @{} [{},{}]", beta_tp, lower, higher);
+
+                    println!("           {} {} = {}", low_ts, interval.get_raw_start(), out_of_bounds);
+
+                    if !out_of_bounds {
+                        match obs_seq.associated_interval_ts(higher, higher) {
+                            Literal(b) => {
+                                println!("              Literal case @{} {}", beta_tp, b);
+                                if interval.get_raw_start() == 0 {
+                                    let x = process_interval(val, 0, beta_tp);
+                                    if !x.is_empty() {
+                                        for n in x {
+                                            res.entry(rec.clone()).or_insert_with(|| HashSet::new()).insert(n);
+                                        }
+                                    }
+                                } else {
+                                    let x = process_literal(val, b);
+                                    if !x.is_empty() {
+                                        for n in x {
+                                            res.entry(rec.clone()).or_insert_with(|| HashSet::new()).insert(n);
+                                        }
+                                    }
+                                }
+                            }
+                            InfinityIntervalsReturn::Interval(a, b) => {
+                                println!("              Interval @{}  {} {}\n", beta_tp, a, b);
+                                let up = if interval.get_raw_start() == 0 { beta_tp } else { b };
+                                let x = process_interval(val, 0, up);
+                                if !x.is_empty() {
+                                    for n in x {
+                                        res.entry(rec.clone()).or_insert_with(|| HashSet::new()).insert(n);
+                                    }
+                                }
+                            }
+                            _ => {}
+                        }
+                    }
+                }
+                _ => {}
+            }
+        }
+    }
+    res
 }
 
 
@@ -1911,7 +2012,7 @@ pub fn process_once_alpha_infinite(betas : &mut HashMap<Vec<Constant>, Vec<(usiz
                 Literal(beta_ts) => {
                     //println!("Literal case");
                     let lower_bound_ts = beta_ts + interval.get_raw_start();
-                    match obs_seq.associated_element_ts(lower_bound_ts) {
+                    match obs_seq.associated_lower_bound_ts(lower_bound_ts) {
                         Literal(a) => {
                             //println!("  Literal");
                             let low = if interval.get_raw_start() == 0 { beta_tp } else {a};
@@ -1941,7 +2042,7 @@ pub fn process_once_alpha_infinite(betas : &mut HashMap<Vec<Constant>, Vec<(usiz
                     //println!("Literal case");
                     let snd_lower_bound_ts = up_ts + interval.get_raw_start();
                     // compute potential intersection
-                    match obs_seq.associated_element_ts(snd_lower_bound_ts) {
+                    match obs_seq.associated_lower_bound_ts(snd_lower_bound_ts) {
                         Literal(a) => {
                             //println!("  Literal");
                             let low = if interval.get_raw_start() == 0 { beta_tp } else {a};
@@ -1979,7 +2080,7 @@ pub fn process_once_beta_infinite(tuple: Vec<Constant>, tp: usize, highest_tp_ts
             //println!("Literal Case");
             let lower_bound_ts = beta_ts + interval.get_raw_start();
             //println!("Lower bound {}", lower_bound_ts);
-            match obs_seq.associated_element_ts(lower_bound_ts) {
+            match obs_seq.associated_lower_bound_ts(lower_bound_ts) {
                 Literal(a) => {
                     //println!("  Literal tp@{}  a{}", tp, a);
                     if interval.get_raw_start() == 0 {
@@ -2021,7 +2122,7 @@ pub fn process_once_beta_infinite(tuple: Vec<Constant>, tp: usize, highest_tp_ts
             //println!("Interval Case");
             let snd_lower_bound_ts = up_ts + interval.get_raw_start();
             // compute potential intersection
-            match obs_seq.associated_element_ts(snd_lower_bound_ts) {
+            match obs_seq.associated_lower_bound_ts(snd_lower_bound_ts) {
                 Literal(a) => {
                     //println!("  Literal tp@{}  a{}", tp, a);
                     if interval.get_raw_start() == 0 {

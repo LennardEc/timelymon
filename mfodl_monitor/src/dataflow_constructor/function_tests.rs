@@ -1293,4 +1293,220 @@ mod test {
         let exp : Vec<usize> = vec![0,1,2,3,4];
         assert_eq!(final_res_tup, exp);
     }
+
+
+
+    #[test]
+    fn test_process_eventually_alpha_infinite() {
+        let tup = vec![Int(1)];
+        let tup1 = vec![Int(2)];
+        let interval = TimeInterval::new(TS::new(0), TS::INFINITY);
+        let mut betas: HashMap<Vec<Constant>, Vec<(usize, usize, usize, bool)>> = HashMap::new();
+        let mut obs_seq = ObservationSequence::init();
+
+        // best case, all gaps are filled
+        let mut res = Vec::new();
+        let mut res1 = Vec::new();
+        let mut alpha_res = Vec::new();
+        for i in 0..5 {
+            let x = process_eventually_beta_infinite(tup.clone(), i, interval, &mut betas, &mut obs_seq);
+            if !x.is_empty() {
+                res.push(x);
+            }
+
+            let x1 = process_eventually_beta_infinite(tup1.clone(), i, interval, &mut betas, &mut obs_seq);
+            if !x1.is_empty() {
+                res1.push(x1);
+            }
+
+            let alpha = process_eventually_alpha_infinite(&mut betas, &mut obs_seq, interval);
+            if !alpha.is_empty() {
+                alpha_res.push(alpha);
+            }
+        }
+
+        obs_seq.insert(0, 0);
+        obs_seq.insert(4,4);
+        let alpha = process_eventually_alpha_infinite(&mut betas, &mut obs_seq, interval);
+        if !alpha.is_empty() {
+            alpha_res.push(alpha);
+        }
+
+        assert_eq!(res, vec![vec![0], vec![0,1], vec![0,1,2], vec![0,1,2,3], vec![0,1,2,3,4]]);
+        assert_eq!(res1, vec![vec![0], vec![0,1], vec![0,1,2], vec![0,1,2,3], vec![0,1,2,3,4]]);
+        if let Some(v) = betas.get(&tup) {
+            assert_eq!(v.clone(), vec![(0, 0, 0, true), (1, 0, 1, true), (2, 0, 2, true), (3, 0, 3, true), (4, 0, 4, true)]);
+        } else { assert!(false); }
+        if let Some(v) = betas.get(&tup1) {
+            assert_eq!(v.clone(), vec![(0, 0, 0, true), (1, 0, 1, true), (2, 0, 2, true), (3, 0, 3, true), (4, 0, 4, true)]);
+        } else { assert!(false); }
+
+        let mut final_res_tup = Vec::new();
+        let mut final_res_tup1 = Vec::new();
+        alpha_res.iter().for_each(|x| {
+            for (k, v) in x {
+                //println!("Key {:?}  Value {:?}", k, v);
+                if k.clone() == tup {
+                    for val in v {
+                        final_res_tup.push(*val);
+                    }
+                } else {
+                    for val in v {
+                        final_res_tup1.push(*val);
+                    }
+                }
+            }
+        });
+
+        for re in res {
+            for r in re {
+                if !final_res_tup.contains(&r) {
+                    final_res_tup.push(r);
+                }
+            }
+        }
+
+        for re in res1 {
+            for r in re {
+                if !final_res_tup1.contains(&r) {
+                    final_res_tup1.push(r);
+                }
+            }
+        }
+
+        final_res_tup.sort();
+        final_res_tup1.sort();
+
+        let exp : Vec<usize> = vec![0,1,2,3,4];
+        assert_eq!(final_res_tup, exp);
+        assert_eq!(final_res_tup1, exp);
+    }
+
+    #[test]
+    fn test_process_eventually_alpha_infinite1() {
+        let tup = vec![Int(1)];
+        let tup1 = vec![Int(2)];
+        let interval = TimeInterval::new(TS::new(1), TS::INFINITY);
+        let mut betas: HashMap<Vec<Constant>, Vec<(usize, usize, usize, bool)>> = HashMap::new();
+        let mut obs_seq = ObservationSequence::init();
+
+        // best case, all gaps are filled
+        let mut res = Vec::new();
+        let mut res1 = Vec::new();
+        let mut alpha_res = Vec::new();
+        for i in 0..5 {
+            let x = process_eventually_beta_infinite(tup.clone(), i, interval, &mut betas, &mut obs_seq);
+            if !x.is_empty() {
+                res.push(x);
+            }
+
+            let x1 = process_eventually_beta_infinite(tup1.clone(), i, interval, &mut betas, &mut obs_seq);
+            if !x1.is_empty() {
+                res1.push(x1);
+            }
+
+            /*let alpha = process_eventually_alpha_infinite(&mut betas, &mut obs_seq, interval);
+            if !alpha.is_empty() {
+                alpha_res.push(alpha);
+            }*/
+        }
+
+        println!("{:?}", obs_seq.observations);
+
+        assert!(res.is_empty());
+        assert!(res1.is_empty());
+
+        if let Some(v) = betas.get(&tup) {
+            assert_eq!(v.clone(), vec![(0, 0, 0, false), (1, 0, 0, false), (2, 0, 0, false), (3, 0, 0, false), (4, 0, 0, false)]);
+        } else { assert!(false); }
+        if let Some(v) = betas.get(&tup1) {
+            assert_eq!(v.clone(), vec![(0, 0, 0, false), (1, 0, 0, false), (2, 0, 0, false), (3, 0, 0, false), (4, 0, 0, false)]);
+        } else { assert!(false); }
+
+        obs_seq.insert(0, 0);
+        obs_seq.insert(3,3);
+        obs_seq.insert(4,4);
+        let alpha = process_eventually_alpha_infinite(&mut betas, &mut obs_seq, interval);
+        if !alpha.is_empty() {
+            alpha_res.push(alpha);
+        }
+
+        //assert_eq!(alpha_res, vec![vec![0,1,2,3]]);
+        if let Some(v) = betas.get(&tup) {
+            assert_eq!(v.clone(), vec![(0, 0, 0, false), (1, 0, 0, false), (2, 0, 0, false), (3, 0, 0, false), (4, 0, 3, true)]);
+        } else { assert!(false); }
+        if let Some(v) = betas.get(&tup1) {
+            assert_eq!(v.clone(), vec![(0, 0, 0, false), (1, 0, 0, false), (2, 0, 0, false), (3, 0, 0, false), (4, 0, 3, true)]);
+        } else { assert!(false); }
+
+        obs_seq.insert(1,1);
+        let alpha = process_eventually_alpha_infinite(&mut betas, &mut obs_seq, interval);
+        if !alpha.is_empty() {
+            alpha_res.push(alpha);
+        }
+
+        println!("{:?}", obs_seq.observations);
+
+        if let Some(v) = betas.get(&tup) {
+            assert_eq!(v.clone(), vec![(0, 0, 0, false), (1, 0, 0, true), (2, 0, 0, false), (3, 0, 0, false), (4, 0, 3, true)]);
+        } else { assert!(false); }
+        if let Some(v) = betas.get(&tup1) {
+            assert_eq!(v.clone(), vec![(0, 0, 0, false), (1, 0, 0, true), (2, 0, 0, false), (3, 0, 0, false), (4, 0, 3, true)]);
+        } else { assert!(false); }
+
+        obs_seq.insert(2,2);
+        let alpha = process_eventually_alpha_infinite(&mut betas, &mut obs_seq, interval);
+        if !alpha.is_empty() {
+            alpha_res.push(alpha);
+        }
+
+        //assert_eq!(alpha_res, vec![vec![0,1,2,3], vec![0], vec![0,1], vec![0,1,2]]);
+
+        if let Some(v) = betas.get(&tup) {
+            assert_eq!(v.clone(), vec![(0, 0, 0, false), (1, 0, 0, true), (2, 0, 1, true), (3, 0, 2, true), (4, 0, 3, true)]);
+        } else { assert!(false); }
+        if let Some(v) = betas.get(&tup1) {
+            assert_eq!(v.clone(), vec![(0, 0, 0, false), (1, 0, 0, true), (2, 0, 1, true), (3, 0, 2, true), (4, 0, 3, true)]);
+        } else { assert!(false); }
+
+        let mut final_res_tup = Vec::new();
+        let mut final_res_tup1 = Vec::new();
+        alpha_res.iter().for_each(|x| {
+            for (k, v) in x {
+                //println!("Key {:?}  Value {:?}", k, v);
+                if k.clone() == tup {
+                    for val in v {
+                        final_res_tup.push(*val);
+                    }
+                } else {
+                    for val in v {
+                        final_res_tup1.push(*val);
+                    }
+                }
+            }
+        });
+
+        for re in res {
+            for r in re {
+                if !final_res_tup.contains(&r) {
+                    final_res_tup.push(r);
+                }
+            }
+        }
+
+        for re in res1 {
+            for r in re {
+                if !final_res_tup1.contains(&r) {
+                    final_res_tup1.push(r);
+                }
+            }
+        }
+
+        final_res_tup.sort();
+        final_res_tup1.sort();
+
+        let exp : Vec<usize> = vec![0,1,2,3];
+        assert_eq!(final_res_tup, exp);
+        assert_eq!(final_res_tup1, exp);
+    }
 }
