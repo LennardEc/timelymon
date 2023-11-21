@@ -1404,17 +1404,12 @@ mod test {
             if !x1.is_empty() {
                 res1.push(x1);
             }
-
-            /*let alpha = process_eventually_alpha_infinite(&mut betas, &mut obs_seq, interval);
-            if !alpha.is_empty() {
-                alpha_res.push(alpha);
-            }*/
         }
-
-        println!("{:?}", obs_seq.observations);
 
         assert!(res.is_empty());
         assert!(res1.is_empty());
+
+        println!("Insert 0,3,4    {:?}", obs_seq.observations);
 
         if let Some(v) = betas.get(&tup) {
             assert_eq!(v.clone(), vec![(0, 0, 0, false), (1, 0, 0, false), (2, 0, 0, false), (3, 0, 0, false), (4, 0, 0, false)]);
@@ -1431,13 +1426,17 @@ mod test {
             alpha_res.push(alpha);
         }
 
+        println!("Inserted 0,3,4    {:?}", obs_seq.observations);
+
         //assert_eq!(alpha_res, vec![vec![0,1,2,3]]);
         if let Some(v) = betas.get(&tup) {
-            assert_eq!(v.clone(), vec![(0, 0, 0, false), (1, 0, 0, false), (2, 0, 0, false), (3, 0, 0, false), (4, 0, 3, true)]);
+            assert_eq!(v.clone(), vec![(0, 0, 0, false), (1, 0, 0, false), (2, 0, 0, false), (3, 0, 0, true), (4, 0, 3, true)]);
         } else { assert!(false); }
         if let Some(v) = betas.get(&tup1) {
-            assert_eq!(v.clone(), vec![(0, 0, 0, false), (1, 0, 0, false), (2, 0, 0, false), (3, 0, 0, false), (4, 0, 3, true)]);
+            assert_eq!(v.clone(), vec![(0, 0, 0, false), (1, 0, 0, false), (2, 0, 0, false), (3, 0, 0, true), (4, 0, 3, true)]);
         } else { assert!(false); }
+
+        println!("\nInserted       {:?}", obs_seq.observations);
 
         obs_seq.insert(1,1);
         let alpha = process_eventually_alpha_infinite(&mut betas, &mut obs_seq, interval);
@@ -1445,13 +1444,13 @@ mod test {
             alpha_res.push(alpha);
         }
 
-        println!("{:?}", obs_seq.observations);
+        println!("Inserted 1       {:?}", obs_seq.observations);
 
         if let Some(v) = betas.get(&tup) {
-            assert_eq!(v.clone(), vec![(0, 0, 0, false), (1, 0, 0, true), (2, 0, 0, false), (3, 0, 0, false), (4, 0, 3, true)]);
+            assert_eq!(v.clone(), vec![(0, 0, 0, false), (1, 0, 0, true), (2, 0, 0, true), (3, 0, 1, true), (4, 0, 3, true)]);
         } else { assert!(false); }
         if let Some(v) = betas.get(&tup1) {
-            assert_eq!(v.clone(), vec![(0, 0, 0, false), (1, 0, 0, true), (2, 0, 0, false), (3, 0, 0, false), (4, 0, 3, true)]);
+            assert_eq!(v.clone(), vec![(0, 0, 0, false), (1, 0, 0, true), (2, 0, 0, true), (3, 0, 1, true), (4, 0, 3, true)]);
         } else { assert!(false); }
 
         obs_seq.insert(2,2);
@@ -1460,6 +1459,7 @@ mod test {
             alpha_res.push(alpha);
         }
 
+        println!("Insert 2       {:?}", obs_seq.observations);
         //assert_eq!(alpha_res, vec![vec![0,1,2,3], vec![0], vec![0,1], vec![0,1,2]]);
 
         if let Some(v) = betas.get(&tup) {
@@ -1505,7 +1505,7 @@ mod test {
         final_res_tup.sort();
         final_res_tup1.sort();
 
-        let exp : Vec<usize> = vec![0,1,2,3];
+        let exp : Vec<usize> = vec![0,0,1,1,1,2,2,3];
         assert_eq!(final_res_tup, exp);
         assert_eq!(final_res_tup1, exp);
     }

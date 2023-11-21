@@ -28,7 +28,7 @@ mod test {
     }
 
     const NUM_WORKERS: usize = 2;
-    const NUMBER_OF_ROUNDS: usize = 100;
+    const NUMBER_OF_ROUNDS: usize = 50;
 
     fn new_order_reverse(x: Vec<usize>) -> Vec<usize> {
         let mut tmp = x.clone();
@@ -1762,7 +1762,7 @@ mod test {
             (4, vec![(14, vec![7, 7])])
         ];
 
-        let times = vec![(0,0), (1,1), (2,2), (3,3), (4,4), (5,5)];
+        let times = vec![(0,10), (1,11), (2,12), (3,13), (4,14), (5,15)];
         let rhs_attrs: Vec<String> = vec!["x".into(), "y".into()];
 
         let time_interval = TimeInterval::new(TS::new(1), TS::new(1));

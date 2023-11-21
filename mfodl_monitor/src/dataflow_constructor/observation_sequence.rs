@@ -738,14 +738,6 @@ mod test_ds {
         let mut obs = ObservationSequence::init();
         obs.observations = intervals.clone();
 
-        /*obs.associated_upper_bound_ts(0);
-        obs.associated_upper_bound_ts(1);
-        obs.associated_upper_bound_ts(2);
-        obs.associated_upper_bound_ts(3);
-        obs.associated_upper_bound_ts(4);
-        obs.associated_upper_bound_ts(10);
-        obs.associated_upper_bound_ts(1000);*/
-
         assert_eq!(InfinityIntervalsReturn::Literal(0), obs.associated_upper_bound_ts(0));
         assert_eq!(InfinityIntervalsReturn::Literal(1), obs.associated_upper_bound_ts(1));
         assert_eq!(InfinityIntervalsReturn::Literal(1), obs.associated_upper_bound_ts(2));
@@ -806,6 +798,18 @@ mod test_ds {
         assert_eq!(InfinityIntervalsReturn::Literal(100), obs.associated_upper_bound_ts(150));
         assert_eq!(InfinityIntervalsReturn::Literal(200), obs.associated_upper_bound_ts(200));
         assert_eq!(InfinityIntervalsReturn::Literal(200), obs.associated_upper_bound_ts(1000));
+
+        let intervals = vec![
+            Literal(0, 0),
+            Interval(1, 2, 0, 3),
+            Literal(3, 3),
+            Literal(4, 4),
+            InfInterval(5, 4)];
+
+        let mut obs = ObservationSequence::init();
+        obs.observations = intervals.clone();
+
+        assert_eq!(InfinityIntervalsReturn::Literal(0), obs.associated_upper_bound_ts(2));
     }
 
     #[test]
