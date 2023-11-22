@@ -830,9 +830,7 @@ mod test {
             }
         }
 
-        assert_eq!(res, vec![vec![0],                  //1
-                             vec![0],                  //2
-                             vec![0],                  //3
+        assert_eq!(res, vec![vec![0],                  //3
                              vec![0,1,2,3],            //4
                              vec![0,1,2,3,4],          //5
                              vec![0,1,2,3,4],        //6
@@ -841,7 +839,7 @@ mod test {
                              vec![0,1,2,3,4,5,6,7,8],  //9
         ]);
         if let Some(v) = betas.get(&tuple) {
-            assert_eq!(v.clone(), vec![(1, 0, 0, true), (2, 0, 0, true), (3, 0, 0, true), (4, 0, 3, true), (5, 0, 4, true), (6, 0, 4, true), (7, 0, 4, true), (8, 0, 5, true), (9, 0, 8, true)]);
+            assert_eq!(v.clone(), vec![(0,0,0,false),(1, 0, 0, false), (2, 0, 0, false), (3, 0, 0, true), (4, 0, 3, true), (5, 0, 4, true), (6, 0, 4, true), (7, 0, 4, true), (8, 0, 5, true), (9, 0, 8, true)]);
         } else {
             assert!(false);
         }
@@ -902,7 +900,7 @@ mod test {
         ]);
 
         if let Some(v) = betas.get(&tuple) {
-            assert_eq!(v.clone(), vec![(1, 0, 0, true), (2, 0, 1, true), (3, 0, 2, true), (4, 0, 3, true), (5, 0, 4, true), (6, 0, 5, true), (7, 0, 6, true), (8, 0, 7, true), (9, 0, 8, true)]);
+            assert_eq!(v.clone(), vec![(0,0,0, false), (1, 0, 0, true), (2, 0, 1, true), (3, 0, 2, true), (4, 0, 3, true), (5, 0, 4, true), (6, 0, 5, true), (7, 0, 6, true), (8, 0, 7, true), (9, 0, 8, true)]);
         } else {
             assert!(false);
         }
@@ -1217,7 +1215,7 @@ mod test {
         }
         assert_eq!(res, vec![vec![0], vec![0,1], vec![0,1,2], vec![0,1,2,3]]);
         if let Some(v) = betas.get(&tup) {
-            assert_eq!(v.clone(), vec![(1, 0, 0, true), (2, 0, 1, true), (3, 0, 2, true), (4, 0, 3, true)]);
+            assert_eq!(v.clone(), vec![(0,0,0,false), (1, 0, 0, true), (2, 0, 1, true), (3, 0, 2, true), (4, 0, 3, true)]);
         } else { assert!(false); }
 
         let mut final_res_tup = Vec::new();
@@ -1256,7 +1254,7 @@ mod test {
         println!("{:?}", obs_seq.observations);
         println!("{:?}", res);
         if let Some(v) = betas.get(&tup) {
-            assert_eq!(v.clone(), vec![(1, 0, 0, false), (2, 0, 0, false), (3, 0, 0, false), (4, 0, 0, false)]);
+            assert_eq!(v.clone(), vec![(0,0,0, false), (1, 0, 0, false), (2, 0, 0, false), (3, 0, 0, false), (4, 0, 0, false)]);
         } else { assert!(false); }
     }
 
