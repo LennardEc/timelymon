@@ -296,6 +296,7 @@ pub trait TimeSeq {
     fn associated_interval_ts(&mut self, lower_ts : usize, upper_ts : usize) -> InfinityIntervalsReturn;
     fn associated_lower_bound_ts(&mut self, ts: usize) -> InfinityIntervalsReturn;
     fn associated_upper_bound_ts(&mut self, ts: usize) -> InfinityIntervalsReturn;
+    fn lowest_ts(&mut self) -> Option<usize>;
     fn start_of_sequence(&mut self, tp: usize) -> bool;
     fn end_of_sequence(&mut self, tp: usize) -> bool;
     fn clean_up(&mut self, frontier_tp : usize, frontier_ts : usize);
@@ -303,7 +304,8 @@ pub trait TimeSeq {
 
 pub struct ObservationSequence {
     pub(crate) observations: Vec<InfinityIntervals>,
-    received_tps: HashSet<usize>
+    received_tps: HashSet<usize>,
+    zero_ts : Option<usize>
 }
 
 impl TimeSeq for ObservationSequence {
@@ -312,7 +314,8 @@ impl TimeSeq for ObservationSequence {
         obs.push(InfInterval(0,0));
         ObservationSequence {
             observations: obs,
-            received_tps: HashSet::new()
+            received_tps: HashSet::new(),
+            zero_ts: None
         }
     }
 
@@ -321,6 +324,10 @@ impl TimeSeq for ObservationSequence {
             return
         } else {
            self.received_tps.insert(time_point);
+        }
+
+        if time_point == 0 {
+            self.zero_ts = Some(time_stamp);
         }
 
         // initial interval
@@ -635,6 +642,10 @@ impl TimeSeq for ObservationSequence {
                 }
             }
         }
+    }
+
+    fn lowest_ts(&mut self) -> Option<usize> {
+        self.zero_ts
     }
 
     fn start_of_sequence(&mut self, tp: usize) -> bool {

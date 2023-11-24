@@ -2,12 +2,9 @@
 
 use std::cmp::{max, min};
 use std::collections::{BTreeSet, HashMap, HashSet, BTreeMap};
-use std::ffi::c_ushort;
 
 use timely::dataflow::channels::pact::{ParallelizationContract, Pipeline};
 use std::ops::Bound::{Excluded, Included};
-use std::ops::Deref;
-use std::ptr::null;
 use timely::dataflow::channels::pact::Exchange as PactExchange;
 
 use timely::dataflow::operators::{Operator, Map, Capability, FrontierNotificator, Filter, Exchange};
@@ -19,12 +16,11 @@ use dataflow_constructor::types::{FlowValues::Data as Data, FlowValues::MetaData
 
 use dataflow_constructor::partial_sequence::{Intervals, PartialSequence, SatisfactionDs};
 use parser::formula_syntax_tree::{Arg, Constant};
-use ::timely::order::Product;
 use itertools::Itertools;
 use timely::dataflow::channels::pushers::Tee;
 use timely::dataflow::operators::generic::{FrontieredInputHandle, OperatorInfo, OutputHandle};
 use timely::dataflow::operators::generic::builder_rc::OperatorBuilder;
-use dataflow_constructor::observation_sequence::{InfinityIntervals, InfinityIntervalsReturn, ObservationSequence, TimeSeq};
+use dataflow_constructor::observation_sequence::{InfinityIntervalsReturn, ObservationSequence, TimeSeq};
 use dataflow_constructor::observation_sequence::InfinityIntervalsReturn::Literal;
 use timeunits::TimeInterval;
 
@@ -1218,7 +1214,7 @@ impl<G: Scope<Timestamp = usize>> Operators<G> for Stream<G, Record> {
 
         let mut received = false;
         let mut lowest_tp_ts = 0;
-        let mut highest_tp_ts = 0;
+        //let mut highest_tp_ts = 0;
 
         let mut eos_flag = false;
         let mut eos_tp = 0;
@@ -1243,13 +1239,13 @@ impl<G: Scope<Timestamp = usize>> Operators<G> for Stream<G, Record> {
                         obs_seq.insert(tp, ts);
                         if !received {
                             lowest_tp_ts = tp;
-                            highest_tp_ts = tp;
+                            //highest_tp_ts = tp;
                             received = true;
 
                             ts_to_tp.entry(ts).or_insert_with(|| (tp, tp));
                         } else {
                             lowest_tp_ts = min(lowest_tp_ts, tp);
-                            highest_tp_ts = max(highest_tp_ts, tp);
+                            //highest_tp_ts = max(highest_tp_ts, tp);
 
                             if ts_to_tp.contains_key(&ts) {
                                 if let Some((mut low, mut up)) = ts_to_tp.get_mut(&ts) {
@@ -1358,7 +1354,6 @@ impl<G: Scope<Timestamp = usize>> Operators<G> for Stream<G, Record> {
                                 to_remove = range;
                             }
 
-
                             for t in to_remove {
                                 if let Some(cap) = cap.as_mut() {
                                     cap.downgrade(&(t+1));
@@ -1372,9 +1367,9 @@ impl<G: Scope<Timestamp = usize>> Operators<G> for Stream<G, Record> {
                             }
                         }
                     }
-
+                    //panic!("@{}", current_tp);
                     if eos_flag && current_tp == eos_tp {
-                        //capas.clear();
+                        //panic!("@{}", current_tp);
                         cap = None;
                     }
                 });
@@ -1446,10 +1441,20 @@ pub fn process_eventually_alpha_finite(betas : &mut HashMap<Vec<Constant>, Vec<(
                     //println!("          Literal case {:?}", rec);
                     let lower_bound_ts = if beta_ts >= interval.get_raw_end() {beta_ts - interval.get_raw_end()} else {0};
                     let upper_bound_ts = if beta_ts >= interval.get_raw_start() {beta_ts - interval.get_raw_start()} else {0};
-                    let out_of_bounds = interval.get_raw_start() > beta_ts;
+                    let out_of_bounds_negative = interval.get_raw_start() > beta_ts;
+                    let lowest_ts_satisfied = match obs_seq.lowest_ts() {
+                        None => {false}
+                        Some(low_ts) => {
+                            if !out_of_bounds_negative {
+                                beta_ts - interval.get_raw_start() >= low_ts
+                            } else {
+                                false
+                            }
+                        }
+                    };
                     //println!("              low {} upper {}", lower_bound_ts, upper_bound_ts);
 
-                    if !out_of_bounds {
+                    if !out_of_bounds_negative && lowest_ts_satisfied {
                         match obs_seq.associated_interval_ts(lower_bound_ts, upper_bound_ts) {
                             Literal(b) => {
                                 //println!("              Literal case @{} {}", beta_tp, b);
@@ -1492,11 +1497,21 @@ pub fn process_eventually_alpha_finite(betas : &mut HashMap<Vec<Constant>, Vec<(
                     let lower = if up_ts >= interval.get_raw_end() {up_ts - interval.get_raw_end()} else {0};
                     //println!("          up_ts {} - b{} == {}", up_ts, interval.get_raw_end(), (up_ts as i64 - interval.get_raw_end() as i64));
                     let higher = if low_ts >= interval.get_raw_start() {low_ts - interval.get_raw_start()} else {0};
-                    let out_of_bounds = interval.get_raw_start() > low_ts;
+                    let out_of_bounds_negative = interval.get_raw_start() > low_ts;
+                    let lowest_ts_unsatisfied = match obs_seq.lowest_ts() {
+                        None => {false}
+                        Some(ts_low) => {
+                            if !out_of_bounds_negative {
+                                low_ts - interval.get_raw_start() >= ts_low
+                            } else {
+                                false
+                            }
+                        }
+                    };
                     //println!("          low_ts {} - a{} == {}", low_ts, interval.get_raw_start(), (low_ts as i64 - interval.get_raw_start() as i64));
                     //println!("          @{} [{},{}]", beta_tp, lower, higher);
 
-                    if !out_of_bounds {
+                    if !out_of_bounds_negative && lowest_ts_unsatisfied{
                         match obs_seq.associated_interval_ts(lower, higher) {
                             Literal(b) => {
                                 //println!("              Literal case @{} {}", beta_tp, b);
@@ -1546,10 +1561,21 @@ pub fn process_eventually_beta_finite(tuple: Vec<Constant>, tp: usize, interval:
             //println!("          Literal case");
             let lower_bound_ts = if beta_ts >= interval.get_raw_end() {beta_ts - interval.get_raw_end()} else {0};
             let upper_bound_ts = if beta_ts >= interval.get_raw_start() {beta_ts - interval.get_raw_start()} else {0};
-            let out_of_bounds = interval.get_raw_start() > beta_ts;
+            let out_of_bounds_negative = interval.get_raw_start() > beta_ts;
+            let lowest_ts_satisfied = match obs_seq.lowest_ts() {
+                None => {false}
+                Some(low_ts) => {
+                    if !out_of_bounds_negative {
+                        beta_ts - interval.get_raw_start() >= low_ts
+                    } else {
+                        false
+                    }
+                }
+            };
+
             //println!("          @{} [{},{}]", tp, lower_bound_ts, upper_bound_ts);
 
-            if !out_of_bounds {
+            if !out_of_bounds_negative && lowest_ts_satisfied {
                 match obs_seq.associated_interval_ts(lower_bound_ts, upper_bound_ts) {
                     Literal(b) => {
                         //println!("              Literal @{}  b{}\n", tp, b);
@@ -1582,7 +1608,7 @@ pub fn process_eventually_beta_finite(tuple: Vec<Constant>, tp: usize, interval:
                         }
                     }
                     InfinityIntervalsReturn::Empty => {
-                        //println!("              Interval Empty @{}\n", tp);
+                        //println!("              Literal Empty @{}\n", tp);
                         if interval.get_raw_start() == 0 {
                             betas.entry(tuple).or_insert_with(|| Vec::new()).push((tp, tp, tp, true));
                             vec![tp]
@@ -1603,10 +1629,20 @@ pub fn process_eventually_beta_finite(tuple: Vec<Constant>, tp: usize, interval:
             let lower = if up_ts >= interval.get_raw_end() {up_ts - interval.get_raw_end()} else {0};
             //println!("          up_ts {} - b{} == {}", up_ts, interval.get_raw_end(), (up_ts as i64 - interval.get_raw_end() as i64));
             let higher = if low_ts >= interval.get_raw_start() {low_ts - interval.get_raw_start()} else {0};
-            let out_of_bounds = interval.get_raw_start() > low_ts;
+            let out_of_bounds_negative = interval.get_raw_start() > low_ts;
+            let lowest_ts_satisfied = match obs_seq.lowest_ts() {
+                None => {false}
+                Some(ts_low) => {
+                    if !out_of_bounds_negative {
+                        low_ts - interval.get_raw_start() >= ts_low
+                    } else {
+                        false
+                    }
+                }
+            };
             //println!("          low_ts {} - a{} == {}", low_ts, interval.get_raw_start(), (low_ts as i64 - interval.get_raw_start() as i64));
 
-            if !out_of_bounds {
+            if !out_of_bounds_negative && lowest_ts_satisfied {
                 match obs_seq.associated_interval_ts(lower, higher) {
                     Literal(b) => {
                         //println!("              Literal @{}  {} a{} b{}\n", tp, b, lower, higher);
@@ -1649,8 +1685,6 @@ pub fn process_eventually_beta_finite(tuple: Vec<Constant>, tp: usize, interval:
                 betas.entry(tuple).or_insert_with(|| Vec::new()).push((tp, 0, 0, false));
                 vec![]
             }
-
-
         }
         _ => {
             //println!("              Match Empty @{}", tp);
