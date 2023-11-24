@@ -57,7 +57,7 @@ impl TimeInterval {
         }
     }
 
-    pub fn is_infinte(self) -> bool {
+    pub fn is_infinite(self) -> bool {
         match self {
             TimeInterval { start: _, end } => match end {
                 FINITE(x) => false,
