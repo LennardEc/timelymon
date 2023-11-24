@@ -5012,6 +5012,19 @@ mod test {
                 }
                 worker.step();
             }
+
+            let prod = max_length.clone();
+            let tmp_cap = cap_lhs.delayed(&prod);
+            lhs_input
+                .session(tmp_cap)
+                .give(Record::MetaData(false, false));
+
+            let prod = max_length.clone();
+            let tmp_cap1 = cap_rhs.delayed(&prod);
+            rhs_input
+                .session(tmp_cap1)
+                .give(Record::MetaData(false, false));
+            worker.step();
         }).unwrap();
 
         let mut actual_res: Vec<_> = recv
@@ -5395,7 +5408,6 @@ mod test {
             }
 
             // if until send end-of-stream
-            if join_var == 1 {
                 let prod = max_length.clone();
                 let tmp_cap = cap_lhs.delayed(&prod);
                 lhs_input
@@ -5407,7 +5419,7 @@ mod test {
                 rhs_input
                     .session(tmp_cap1)
                     .give(Record::MetaData(false, false));
-            }
+
         })
             .unwrap();
 
@@ -6074,10 +6086,7 @@ mod test {
             }
 
             let tmp_cap = cap_lhs.delayed(&max_length.clone());
-            lhs_input
-                .session(tmp_cap)
-                .give(Record::MetaData(false, false));
-
+            lhs_input.session(tmp_cap).give(Record::MetaData(false, false));
         }).unwrap();
 
         let mut actual_res: Vec<_> = recv
