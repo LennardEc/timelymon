@@ -901,23 +901,23 @@ impl<G: Scope<Timestamp = usize>> Operators<G> for Stream<G, Record> {
 
     fn next(&self, visitor: &mut usize, time_stream: &Stream<G, usize>, attrs: &Vec<String>, interval : TimeInterval) -> (Vec<String>, Stream<G, Record>) {
         *visitor = visitor.clone() + 1;
+        let worker_index = self.scope().index().clone();
 
-        let mut tp_to_ts : HashMap<usize, usize> = HashMap::new();
-        let mut capas : HashMap<usize, Capability<usize>> = HashMap::with_capacity(8);
+        let mut tp_to_ts : HashMap<usize, usize> = HashMap::with_capacity(8);
         let mut stash : HashMap<usize, Vec<Vec<Constant>>> = HashMap::new();
 
         let mut end_of_stream = false;
         let mut end_of_stream_tp = 0;
-        let worker_index = self.scope().index().clone();
 
-        let output = self.binary_frontier(time_stream, Pipeline, Pipeline, "Next", |_,_| {
-            let mut notificator = FrontierNotificator::new();
+        let output = self.binary_frontier(time_stream, Pipeline, Pipeline, "Next", |capability,_| {
+            let mut times : Vec<usize> = Vec::with_capacity(8);
             let mut time_vec = Vec::new();
             let mut data_vec = Vec::new();
+            let mut cap = Some(capability);
+
             move |data_input, time_input, output| {
                 time_input.for_each(|time, data| {
                     let tp = time.time().clone();
-                    notificator.notify_at(time.delayed(&tp));
 
                     data.swap(&mut time_vec);
                     for ts in time_vec.drain(..) {
@@ -928,40 +928,32 @@ impl<G: Scope<Timestamp = usize>> Operators<G> for Stream<G, Record> {
                     }
 
                     for (tmp_tp, res) in next_empty_stash(&mut stash, &mut tp_to_ts, interval) {
-                        if let Some(time1) = capas.get(&tmp_tp) {
-                            output.session(time1).give(res);
-                        } else if tmp_tp == tp {
-                            output.session(&time).give(res);
+                        if let Some(time) = cap.as_mut() {
+                            output.session(&time.delayed(&tmp_tp)).give(res);
                         }
                     }
 
-                    capas.entry(tp).or_insert_with(|| time.retain());
+                    times.push(tp);
                 });
 
                 data_input.for_each(|time, data| {
                     let tp = time.time().clone();
-                    notificator.notify_at(time.delayed(&tp));
+                    //notificator.notify_at(time.delayed(&tp));
                     data.swap(&mut data_vec);
                     for rec in data_vec.drain(..) {
                         match rec {
                             Data(_, tuple) => {
                                 if tp_to_ts.contains_key(&tp) {
                                     let ts = *tp_to_ts.entry(tp).or_default();
-                                    // if tp-1 exists
-                                    //      get ts check if in interval if in interval send at tp-1 else do nothing
-                                    // else
-                                    //      stash input until tp-1 is received or frontier advances
                                     for res in next_successor(tuple, tp, ts, &mut stash, &mut tp_to_ts, interval) {
-                                        if let Some(time1) = capas.get(&(tp-1)) {
-                                            output.session(time1).give(res);
+                                        if let Some(time) = cap.as_mut() {
+                                            output.session(&time.delayed(&(tp-1))).give(res);
                                         }
                                     }
 
                                     for (tmp_tp, res) in next_empty_stash(&mut stash, &mut tp_to_ts, interval) {
-                                        if let Some(time1) = capas.get(&tmp_tp) {
-                                            output.session(time1).give(res);
-                                        } else if tmp_tp == tp {
-                                            output.session(&time).give(res);
+                                        if let Some(time) = cap.as_mut() {
+                                            output.session(&time.delayed(&tmp_tp)).give(res);
                                         }
                                     }
                                 } else {
@@ -979,23 +971,29 @@ impl<G: Scope<Timestamp = usize>> Operators<G> for Stream<G, Record> {
                             }
                         }
                     };
-                    capas.entry(tp).or_insert_with(|| time.retain());
                 });
 
-                notificator.for_each(&[time_input.frontier(), data_input.frontier()], |time, _| {
-                    let current_tp = time.time();
-
-                    if *current_tp > 0 {
-                        let cut_off = current_tp-1;
-                        if let Some(_) = capas.get(&cut_off) {
-                            capas.remove(&cut_off);
-                            stash.remove(&cut_off);
+                let frontiers = &[time_input.frontier(), data_input.frontier()];
+                let mut remove_times : HashSet<usize> = HashSet::new();
+                times.iter().for_each(|time| {
+                    if frontiers.iter().all(|f| !f.less_equal(&time)) {
+                        let current_tp = time.clone();
+                        if !interval.is_infinite() && current_tp > 0 {
+                            let cut_off = current_tp - 1;
+                            if let Some(cap) = cap.as_mut() {
+                                if cap.time().clone() < cut_off {
+                                    cap.downgrade(&cut_off);
+                                }
+                            }
+                        }
+                        if end_of_stream && current_tp+1 == end_of_stream_tp {
+                            cap = None;
                         }
                     }
+                });
 
-                    if end_of_stream && *current_tp == end_of_stream_tp {
-                        capas.clear();
-                    }
+                times.retain(|time| {
+                    !remove_times.contains(time)
                 });
             }
         });
@@ -1044,10 +1042,6 @@ impl<G: Scope<Timestamp = usize>> Operators<G> for Stream<G, Record> {
                             Data(_, tuple) => {
                                 if tp_to_ts.contains_key(&tp) {
                                     let ts = *tp_to_ts.entry(tp).or_default();
-                                    // if tp-1 exists
-                                    //      get ts check if in interval if in interval send at tp-1 else do nothing
-                                    // else
-                                    //      stash input until tp-1 is received or frontier advances
                                     for res in prev_predecessor(tuple, tp, ts, &mut stash, &mut tp_to_ts, interval) {
                                         output.session(&time.delayed(&(tp + 1))).give(res);
                                     }
