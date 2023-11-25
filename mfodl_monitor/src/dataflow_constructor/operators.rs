@@ -562,8 +562,6 @@ impl<G: Scope<Timestamp = usize>> Operators<G> for Stream<G, Record> {
         let mut alphas: HashMap<Vec<Constant>, PartialSequence> = HashMap::with_capacity(8);
         // tp -> ts mapping
         let mut time_table: HashMap<usize, usize> = HashMap::with_capacity(8);
-        // saving all capabilities and the time point
-        //let mut capas: HashMap<usize, Capability<usize>> = HashMap::with_capacity(8);
         // Result: save time together with data, in each iteration iterate of each non empty entrance and send data
         let mut results: HashMap<usize, Vec<Record>> = HashMap::with_capacity(8);
 
@@ -573,17 +571,15 @@ impl<G: Scope<Timestamp = usize>> Operators<G> for Stream<G, Record> {
         let mut unique_beta : HashMap<usize, HashSet<Vec<Constant>>> = HashMap::with_capacity(8);
         let mut unique_res : HashMap<usize, HashSet<Vec<Constant>>> = HashMap::with_capacity(8);
 
+        let mut times : Vec<usize> = Vec::with_capacity(8);
+
         let mut rhs_eos_tp = 0;
         let mut rhs_eos_flag = false;
 
         let mut lhs_eos_tp = 0;
         let mut lhs_eos_flag = false;
 
-        let mut lowest_set = false;
-        let mut lowest_tp = 0;
-
         let output_stream = ternary_frontier(self, rhs_stream, time_stream, Pipeline, Pipeline, Pipeline, move |capability, _| {
-            let mut notificator = FrontierNotificator::new();
             let mut time_vec = Vec::new();
             let mut lhs_vec = Vec::new();
             let mut rhs_vec = Vec::new();
@@ -592,16 +588,9 @@ impl<G: Scope<Timestamp = usize>> Operators<G> for Stream<G, Record> {
             move |time_input, lhs_input,  rhs_input, output| {
                 time_input.for_each(|time, data| {
                     let tp = time.time().clone();
-                    notificator.notify_at(time.delayed(&tp));
 
                     data.swap(&mut time_vec);
                     for ts in time_vec.drain(..) {
-                        if !lowest_set {
-                            lowest_set = true;
-                            lowest_tp = tp;
-                        } else {
-                            lowest_tp = min(lowest_tp, tp);
-                        }
                         time_table.entry(tp).or_insert_with(||ts);
                     }
 
@@ -616,12 +605,12 @@ impl<G: Scope<Timestamp = usize>> Operators<G> for Stream<G, Record> {
                             out(process_beta(tp, &mut time_table, tuple, rhs_index_location.clone(), &mut alphas, interval, true, &mut unique_beta), &mut results, &mut unique_res);
                         }
                     }
-                    //capas.entry(tp).or_insert_with(|| time.retain());
+
+                    times.push(tp);
                 });
 
                 lhs_input.for_each(|time, data| {
                     let tp = time.time().clone();
-                    notificator.notify_at(time.delayed(&tp));
 
                     data.swap(&mut lhs_vec);
                     for rec in lhs_vec.drain(..) {
@@ -645,13 +634,11 @@ impl<G: Scope<Timestamp = usize>> Operators<G> for Stream<G, Record> {
                             }
                         }
                     };
-                    //capas.entry(tp).or_insert_with(|| time.retain());
                 });
 
 
                 rhs_input.for_each(|time, data| {
                     let tp = time.time().clone();
-                    notificator.notify_at(time.delayed(&tp));
 
                     data.swap(&mut rhs_vec);
                     for rec in rhs_vec.drain(..) {
@@ -674,7 +661,6 @@ impl<G: Scope<Timestamp = usize>> Operators<G> for Stream<G, Record> {
                             }
                         }
                     };
-                    //capas.entry(tp).or_insert_with(|| time.retain());
                 });
 
                 // send result at respective time point
@@ -682,23 +668,12 @@ impl<G: Scope<Timestamp = usize>> Operators<G> for Stream<G, Record> {
                     if let Some(cap) = cap.as_mut() {
                         output.session(&cap.delayed(tp_tmp)).give_iterator(data.drain(..));
                     }
-                    /*if let Some(time) = capas.get(&tp_tmp) {
-                        output.session(&time.delayed(tp_tmp)).give_iterator(data.drain(..));
-                    }*/
                 });
 
-                // println!("------------ step -----------");
-
                 let frontiers = &[time_input.frontier(), lhs_input.frontier(), rhs_input.frontier()];
-                for _x in frontiers.iter() {
-                    if frontiers.iter().all(|f| !f.less_equal(&lowest_tp)) {
-                        let tp = lowest_tp;
-
-                        //lowest_tp = lowest_tp + 1;
-
-                        println!("@{}", tp);
-                        println!("{} && {}   {}  {}", lhs_eos_flag, rhs_eos_flag, lhs_eos_tp, rhs_eos_tp);
-                        let tp = lowest_tp;
+                times.retain(|time| {
+                    if frontiers.iter().all(|f| !f.less_equal(&time)) {
+                        let tp = time.clone();
                         alphas.iter_mut().for_each(|(_, ds)| {
                             ds.safe_remove_subscriber(&mut time_table, interval, tp);
                         });
@@ -707,8 +682,6 @@ impl<G: Scope<Timestamp = usize>> Operators<G> for Stream<G, Record> {
                             cap.downgrade(&(tp+1));
                         }
 
-                        lowest_tp = lowest_tp + 1;
-
                         results.remove(&tp);
                         unique_res.remove(&tp).unwrap_or_default();
                         unique_beta.remove(&tp).unwrap_or_default();
@@ -716,37 +689,13 @@ impl<G: Scope<Timestamp = usize>> Operators<G> for Stream<G, Record> {
                         alpha_queue.remove(&tp).unwrap_or_default();
 
                         if rhs_eos_flag && lhs_eos_flag && lhs_eos_tp == tp+1 && rhs_eos_tp == tp+1 {
-                            println!("entered");
                             cap = None;
                         }
-
-                        if tp >= 3 {
-                            panic!()
-                        }
+                        false
+                    } else {
+                        true
                     }
-                }
-
-
-                /*notificator.for_each(&[time_input.frontier(), lhs_input.frontier(), rhs_input.frontier()], |time, _| {
-                    let tp = time.time().clone();
-                    alphas.iter_mut().for_each(|(_, ds)| {
-                        ds.safe_remove_subscriber(&mut time_table, interval, tp);
-                    });
-
-                    if let Some(cap) = cap.as_mut() {
-                        cap.downgrade(&(tp+1));
-                    }
-
-                    results.remove(&tp);
-                    unique_res.remove(&tp).unwrap_or_default();
-                    unique_beta.remove(&tp).unwrap_or_default();
-                    beta_queue.remove(&tp).unwrap_or_default();
-                    alpha_queue.remove(&tp).unwrap_or_default();
-
-                    if rhs_eos_flag && lhs_eos_flag && lhs_eos_tp == tp && rhs_eos_tp == tp {
-                        cap = None;
-                    }
-                });*/
+                });
             }
         });
 
@@ -765,10 +714,7 @@ impl<G: Scope<Timestamp = usize>> Operators<G> for Stream<G, Record> {
         let mut alphas: HashMap<Vec<Constant>, PartialSequence> = HashMap::with_capacity(8);
         // tp -> ts mapping
         let mut time_table: HashMap<usize, usize> = HashMap::with_capacity(8);
-        // saving all capabilities keys for faster access
-        let mut sorted_capas: BTreeMap<usize, usize> = BTreeMap::new();
-        // saving all capabilities and the time point
-        let mut capas: HashMap<usize, Capability<usize>> = HashMap::with_capacity(8);
+        let mut ts_to_tp: HashMap<usize, (usize, usize)> = HashMap::with_capacity(8);
         // Result: safe time together with data, in each iteration iterate of each non empty entrance and send data
         let mut results: HashMap<usize, Vec<Record>> = HashMap::with_capacity(8);
 
@@ -778,31 +724,48 @@ impl<G: Scope<Timestamp = usize>> Operators<G> for Stream<G, Record> {
         let mut alpha_queue : HashMap<usize, Vec<Vec<Constant>>> = HashMap::with_capacity(8);
         let mut beta_queue : HashMap<usize, Vec<Vec<Constant>>> = HashMap::with_capacity(8);
 
+        let mut received = false;
+        let mut lowest_tp_ts = 0;
+
         let mut end_of_stream_lhs = false;
         let mut end_of_stream_tp_lhs = 0;
         let mut end_of_stream_rhs = false;
         let mut end_of_stream_tp_rhs = 0;
 
-        let output_stream = ternary_frontier(self, rhs_stream, time_stream, Pipeline, Pipeline, Pipeline,move |_,_| {
-            let mut notificator : FrontierNotificator<usize> = FrontierNotificator::new();
+        let output_stream = ternary_frontier(self, rhs_stream, time_stream, Pipeline, Pipeline, Pipeline,move |capability,_| {
+            //let mut notificator : FrontierNotificator<usize> = FrontierNotificator::new();
+            let mut times : Vec<usize> = Vec::with_capacity(8);
             let mut time_vec = Vec::new();
             let mut lhs_vec = Vec::new();
             let mut rhs_vec = Vec::new();
+            let mut cap = Some(capability);
 
             move |time_input, lhs_input,  rhs_input, output| {
                 time_input.for_each(|time, data| {
                     let tp = time.time().clone();
-                    notificator.notify_at(time.delayed(&tp));
 
                     data.swap(&mut time_vec);
                     for ts in time_vec.drain(..) {
                         time_table.entry(tp).or_insert_with(|| ts);
+                        if !received {
+                            lowest_tp_ts = tp;
+                            received = true;
+
+                            ts_to_tp.entry(ts).or_insert_with(|| (tp, tp));
+                        } else {
+                            lowest_tp_ts = min(lowest_tp_ts, tp);
+
+                            if ts_to_tp.contains_key(&ts) {
+                                if let Some((mut low, mut up)) = ts_to_tp.get_mut(&ts) {
+                                    low = min(low, tp);
+                                    up = max(up, tp);
+                                }
+                            } else {
+                                ts_to_tp.entry(ts).or_insert_with(||(tp,tp));
+                            }
+                        }
                     }
 
-                    let ts = match time_table.get(&tp) {
-                        None => {0}
-                        Some(c) => {c.clone()}
-                    };
                     if let Some(val) = beta_queue.get_mut(&tp) {
                         for tuple in val.drain(..) {
                             out(process_beta(tp, &mut time_table, tuple, rhs_index_location.clone(), &mut alphas, interval, false, &mut unique_beta), &mut results, &mut unique_res);
@@ -815,14 +778,11 @@ impl<G: Scope<Timestamp = usize>> Operators<G> for Stream<G, Record> {
                         }
                     }
 
-                    capas.entry(tp).or_insert_with(|| time.retain());
-
-                    sorted_capas.insert(ts, tp);
+                    times.push(tp);
                 });
 
                 lhs_input.for_each(|time, data| {
                     let tp = time.time().clone();
-                    notificator.notify_at(time.delayed(&tp));
 
                     data.swap(&mut lhs_vec);
                     for rec in lhs_vec.drain(..) {
@@ -847,12 +807,10 @@ impl<G: Scope<Timestamp = usize>> Operators<G> for Stream<G, Record> {
                             }
                         }
                     };
-                    capas.entry(tp).or_insert_with(|| time.retain());
                 });
 
                 rhs_input.for_each(|time, data| {
                     let tp = time.time().clone();
-                    notificator.notify_at(time.delayed(&tp));
 
                     data.swap(&mut rhs_vec);
                     for rec in rhs_vec.drain(..) {
@@ -876,52 +834,64 @@ impl<G: Scope<Timestamp = usize>> Operators<G> for Stream<G, Record> {
                             }
                         }
                     };
-
-                    capas.entry(tp).or_insert_with(|| time.retain());
                 });
 
                 results.iter_mut().for_each( |(tp_tmp, data)| {
-                    if let Some(time) = capas.get(&tp_tmp) {
-                        output.session(time).give_iterator(data.drain(..));
+                    if let Some(cap) = cap.as_mut() {
+                        output.session(&cap.delayed(tp_tmp)).give_iterator(data.drain(..));
                     }
                 });
 
-                // manage releasing of time points
-                notificator.for_each(&[time_input.frontier(), lhs_input.frontier(), rhs_input.frontier()], |time, _| {
-                    let current_tp = time.time();
-                    alphas.iter_mut().for_each(|(_, ds)| {
-                        ds.safe_remove_subscriber(&mut time_table, interval, *current_tp);
-                    });
+                let frontiers = &[time_input.frontier(), lhs_input.frontier(), rhs_input.frontier()];
+                let mut remove_times : HashSet<usize> = HashSet::new();
+                times.iter().for_each(|time| {
+                    if frontiers.iter().all(|f| !f.less_equal(&time)) {
+                        let current_tp = time.clone();
+                        let has_ts = time_table.contains_key(&current_tp);
 
-                    let current_ts = *time_table.entry(*current_tp).or_default();
-                    let b = match interval.get_end() {
-                        None => 0,
-                        Some(b) => b,
-                    };
+                        alphas.iter_mut().for_each(|(_, ds)| {
+                            ds.safe_remove_subscriber(&mut time_table, interval, current_tp);
+                        });
 
-                    if !(b > current_ts) {
-                        let cut_off = current_ts - b;
-                        let mut to_remove = Vec::new();
-                        for (_, key_tp) in sorted_capas.range((Included(0usize), Excluded(cut_off))) {
-                            if let Some(_) = capas.get(&key_tp) {
-                                to_remove.push(*key_tp);
+                        // never release capability if infinite
+                        if !interval.is_infinite() && has_ts {
+                            let b = interval.get_raw_end();
+                            // get the ts of the frontier tp
+                            let current_ts = *time_table.entry(current_tp).or_default();
+
+                            if !(b > current_ts) {
+                                let cut_off = current_ts - b;
+                                let mut to_remove = Vec::new();
+
+                                if let Some((_low, up)) = ts_to_tp.get_mut(&cut_off) {
+                                    let range : Vec<usize> = (lowest_tp_ts..(*up+1)).collect();
+                                    to_remove = range;
+                                }
+
+                                for t in to_remove {
+                                    remove_times.insert(t);
+                                    if let Some(cap) = cap.as_mut() {
+                                        cap.downgrade(&(t+1));
+                                        lowest_tp_ts = t+1;
+                                    }
+
+                                    results.remove(&t);
+                                    unique_res.remove(&t).unwrap_or_default();
+                                    unique_beta.remove(&t).unwrap_or_default();
+                                    beta_queue.remove(&t).unwrap_or_default();
+                                    alpha_queue.remove(&t).unwrap_or_default();
+                                }
+                            }
+
+                            if end_of_stream_lhs && end_of_stream_rhs && end_of_stream_tp_lhs == end_of_stream_tp_rhs && end_of_stream_tp_rhs == time+1 {
+                                cap = None
                             }
                         }
-
-                        for t in to_remove {
-                            capas.remove(&t);
-                            results.remove(&t);
-                            sorted_capas.remove(&t).unwrap_or_default();
-                            unique_res.remove(&t).unwrap_or_default();
-                            unique_beta.remove(&t).unwrap_or_default();
-                            beta_queue.remove(&t).unwrap_or_default();
-                            alpha_queue.remove(&t).unwrap_or_default();
-                        }
                     }
+                });
 
-                    if end_of_stream_lhs && end_of_stream_rhs && *current_tp == end_of_stream_tp_lhs && *current_tp == end_of_stream_tp_rhs {
-                        capas.clear();
-                    }
+                times.retain(|time| {
+                    !remove_times.contains(time)
                 });
             }
         });
