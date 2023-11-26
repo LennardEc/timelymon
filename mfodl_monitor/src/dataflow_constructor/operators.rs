@@ -1,10 +1,9 @@
 #![allow(dead_code)]
 
 use std::cmp::{max, min};
-use std::collections::{BTreeSet, HashMap, HashSet, BTreeMap};
+use std::collections::{BTreeSet, HashMap, HashSet};
 
 use timely::dataflow::channels::pact::{ParallelizationContract, Pipeline};
-use std::ops::Bound::{Excluded, Included};
 use timely::dataflow::channels::pact::Exchange as PactExchange;
 
 use timely::dataflow::operators::{Operator, Map, Capability, FrontierNotificator, Filter, Exchange};
@@ -183,6 +182,13 @@ pub trait Operators<G: Scope<Timestamp = usize>> {
         time_stream: &Stream<G, usize>,
         attrs: &Vec<String>,
         interval: TimeInterval,
+        deduplication: bool,
+    ) -> (Vec<String>, Stream<G, Record>);
+    
+    fn zero_inf_eventually(
+        &self,
+        visitor: &mut usize,
+        attrs: &Vec<String>,
         deduplication: bool,
     ) -> (Vec<String>, Stream<G, Record>);
 }
@@ -1082,7 +1088,7 @@ impl<G: Scope<Timestamp = usize>> Operators<G> for Stream<G, Record> {
 
         // beta tp, beta ts, upper bound, lower bound, produced
         // tuple -> Vec<(beta_tp : usize, lower_bound_output : usize, upper_bound_output : usize)>
-        //let mut betas : HashMap<usize, HashMap<Vec<Constant>, Vec<(usize, usize, usize, bool)>>> = HashMap::with_capacity(8);
+        let mut new_beta : HashMap<usize, HashMap<Vec<Constant>, (usize, usize, usize, bool)>> = HashMap::with_capacity(8);
         let mut betas : HashMap<Vec<Constant>, Vec<(usize, usize, usize, bool)>> = HashMap::with_capacity(8);
         let mut unique_beta : HashMap<usize, HashSet<Vec<Constant>>> = HashMap::with_capacity(8);
         let mut unique_res : HashMap<usize, HashSet<Vec<Constant>>> = HashMap::with_capacity(8);
@@ -1097,6 +1103,7 @@ impl<G: Scope<Timestamp = usize>> Operators<G> for Stream<G, Record> {
 
         let output_stream = self.binary_frontier(time_stream, Pipeline, Pipeline, "Once", move |capability, _info| {
             let mut notificator = FrontierNotificator::new();
+            let mut times : Vec<usize> = Vec::with_capacity(8);
             let mut data_vec = Vec::new();
             let mut time_vec = Vec::new();
             let mut cap = Some(capability);
@@ -1105,7 +1112,6 @@ impl<G: Scope<Timestamp = usize>> Operators<G> for Stream<G, Record> {
                 time_input.for_each(|time, data| {
                     let tp = time.time().clone();
                     notificator.notify_at(time.delayed(&tp));
-                    //println!("Time stream @{}", tp);
 
                     data.swap(&mut time_vec);
                     for ts in time_vec.drain(..) {
@@ -1117,6 +1123,29 @@ impl<G: Scope<Timestamp = usize>> Operators<G> for Stream<G, Record> {
                         } else {
                             highest_tp_ts = max(highest_tp_ts, tp);
                         }
+
+                        /*let a = interval.get_raw_start();
+                        let lower = if a > ts {
+                            None
+                        } else {
+                            Some(ts - a)
+                        };
+                        if interval.is_infinite() {
+                            if lower.is_some() {
+                                let x = obs_seq.associated_upper_bound_ts(lower.unwrap());
+                            }
+                        } else {
+                            let b = interval.get_raw_end();
+                            let upper = if b > ts {
+                                None
+                            } else {
+                                Some(ts - a)
+                            };
+
+                            if lower.is_some() && upper.is_some() {
+                                let x = obs_seq.associated_interval_ts(lower.unwrap(), upper.unwrap());
+                            }
+                        }*/
                     }
 
                     if interval.is_infinite() {
@@ -1140,12 +1169,13 @@ impl<G: Scope<Timestamp = usize>> Operators<G> for Stream<G, Record> {
                             }
                         }
                     }
+                    //times.push(tp);
+                    //times.sort();
                 });
 
                 data_input.for_each(|time, data| {
                     let tp = time.time().clone();
                     notificator.notify_at(time.delayed(&tp));
-
                     data.swap(&mut data_vec);
                     for rec in data_vec.drain(..) {
                         match rec {
@@ -1194,6 +1224,29 @@ impl<G: Scope<Timestamp = usize>> Operators<G> for Stream<G, Record> {
                     }
                 });
 
+                /*let frontiers = &[time_input.frontier(), data_input.frontier()];
+                times.retain(|time| {
+                    if frontiers.iter().all(|f| !f.less_equal(&time)) {
+                        let tp = time.clone();
+
+                        if let Some(cap) = cap.as_mut() {
+                            cap.downgrade(&(tp+1));
+                        }
+
+                        results.remove(&tp);
+                        obs_seq.clean_up(tp, *tp_to_ts.entry(tp).or_default());
+                        unique_res.remove(&tp).unwrap_or_default();
+                        unique_beta.remove(&tp).unwrap_or_default();
+
+                        if eos_flag && eos_tp == tp+1 {
+                            cap = None;
+                        }
+                        false
+                    } else {
+                        true
+                    }
+                });*/
+
                 notificator.for_each(&[time_input.frontier(), data_input.frontier()], |time, _| {
                     let tp = time.time().clone();
 
@@ -1210,6 +1263,7 @@ impl<G: Scope<Timestamp = usize>> Operators<G> for Stream<G, Record> {
                         cap = None;
                     }
                 });
+
             }
         });
 
@@ -1243,7 +1297,7 @@ impl<G: Scope<Timestamp = usize>> Operators<G> for Stream<G, Record> {
 
         let out = if !deduplication {stream_deduplicated_output} else {stream_not_deduplicated_output};
 
-        let output_stream = self.binary_frontier(time_stream, Pipeline, Pipeline, "Once", move |capability, _info| {
+        let output_stream = self.binary_frontier(time_stream, Pipeline, Pipeline, "Eventually", move |capability, _info| {
             let mut notificator = FrontierNotificator::new();
             let mut data_vec = Vec::new();
             let mut time_vec = Vec::new();
@@ -1399,6 +1453,59 @@ impl<G: Scope<Timestamp = usize>> Operators<G> for Stream<G, Record> {
         });
 
         (attrs.clone(), output_stream)
+    }
+
+    fn zero_inf_eventually(&self, visitor: &mut usize, attrs: &Vec<String>, deduplication: bool) -> (Vec<String>, Stream<G, Record>) {
+        *visitor = visitor.clone() + 1;
+        // get the common subset and the location of the key variables in the rhs
+        let worker_index = self.scope().index().clone();
+
+        let indices : Vec<usize> = (0..attrs.len()).collect();
+        let pact = key_exchange_non_temporal!(indices);
+
+        let mut results: HashMap<usize, Vec<Record>> = HashMap::with_capacity(8);
+        let mut unique_res : HashMap<usize, HashSet<Vec<Constant>>> = HashMap::with_capacity(8);
+        let out = if !deduplication {stream_deduplicated_output} else {stream_not_deduplicated_output};
+        
+        let output = self.unary_frontier(pact, "Zero_inf_eventually", |capability, _| {
+            let mut data_vec = Vec::new();
+            let mut cap = Some(capability);
+
+            move |input, output| {
+                input.for_each(|time, data| {
+                    let tp = time.time().clone();
+                    data.swap(&mut data_vec);
+                    for rec in data_vec.drain(..) {
+                        match rec {
+                            Data(_, tuple) => {
+                                let vals : Vec<usize> = (0..tp+1).collect();
+                                out(vals, tuple, &mut results, &mut unique_res);
+
+                                results.iter_mut().for_each(|(tp_tmp, data)| {
+                                    if let Some(cap) = cap.as_mut() {
+                                        output.session(&cap.delayed(tp_tmp)).give_iterator(data.drain(..));
+                                    }
+                                });
+
+                                results.retain(|v, data| {
+                                   !data.is_empty()
+                                });
+                            }
+                            MetaData(flag, is) => {
+                                if !flag {
+                                    cap = None;
+                                }
+                                if worker_index == 0 {
+                                    output.session(&time).give(MetaData(flag, is));
+                                }
+                            }
+                        }
+                    }
+                });
+            }   
+        });
+
+        (attrs.clone(), output)
     }
 }
 
