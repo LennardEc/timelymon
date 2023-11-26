@@ -1467,7 +1467,7 @@ impl<G: Scope<Timestamp = usize>> Operators<G> for Stream<G, Record> {
         let mut unique_res : HashMap<usize, HashSet<Vec<Constant>>> = HashMap::with_capacity(8);
         let out = if !deduplication {stream_deduplicated_output} else {stream_not_deduplicated_output};
         
-        let output = self.unary_frontier(pact, "Zero_inf_eventually", |capability, _| {
+        let output = self.unary(pact, "Zero_inf_eventually", |capability, _| {
             let mut data_vec = Vec::new();
             let mut cap = Some(capability);
 
