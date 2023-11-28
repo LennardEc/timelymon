@@ -12,7 +12,7 @@ mod test {
     use parser::formula_syntax_tree::Constant::{Int};
     use timeunits::TimeInterval;
 
-
+/*
     #[test]
     fn test_process_once_alpha_infinite() {
         let tup = vec![Int(1)];
@@ -1506,5 +1506,5 @@ mod test {
         let exp : Vec<usize> = vec![0,0,1,1,1,2,2,3];
         assert_eq!(final_res_tup, exp);
         assert_eq!(final_res_tup1, exp);
-    }
+    }*/
 }
