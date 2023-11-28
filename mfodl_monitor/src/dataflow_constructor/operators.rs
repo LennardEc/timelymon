@@ -1113,6 +1113,9 @@ impl<G: Scope<Timestamp = usize>> Operators<G> for Stream<G, Record> {
                     let tp = time.time().clone();
                     notificator.notify_at(time.delayed(&tp));
 
+                    let mut relevant_tp : HashSet<usize> = HashSet::with_capacity(4);
+                    // the betas at the tp also need to know about the new ts/tp
+                    //relevant_tp.insert(tp);
                     data.swap(&mut time_vec);
                     for ts in time_vec.drain(..) {
                         tp_to_ts.entry(tp).or_insert_with(|| ts);
@@ -1124,29 +1127,52 @@ impl<G: Scope<Timestamp = usize>> Operators<G> for Stream<G, Record> {
                             highest_tp_ts = max(highest_tp_ts, tp);
                         }
 
-                        /*let a = interval.get_raw_start();
-                        let lower = if a > ts {
-                            None
-                        } else {
-                            Some(ts - a)
-                        };
+                        let a = interval.get_raw_start();
+                        let lower = if a > ts { None } else { Some(ts - a) };
                         if interval.is_infinite() {
                             if lower.is_some() {
-                                let x = obs_seq.associated_upper_bound_ts(lower.unwrap());
+                                match obs_seq.associated_upper_bound_ts(lower.unwrap()) {
+                                    Literal(a) => { relevant_tp.insert(a); }
+                                    InfinityIntervalsReturn::Interval(a, b) => {
+                                        for i in a..b+1 { relevant_tp.insert(i); }
+                                    }
+                                    _ => { }
+                                };
                             }
                         } else {
                             let b = interval.get_raw_end();
-                            let upper = if b > ts {
-                                None
-                            } else {
-                                Some(ts - a)
-                            };
+                            let upper = if b > ts { None } else { Some(ts - b) };
 
                             if lower.is_some() && upper.is_some() {
-                                let x = obs_seq.associated_interval_ts(lower.unwrap(), upper.unwrap());
+                                println!("   Search space {}   {}", upper.unwrap(), lower.unwrap());
+                                match obs_seq.associated_interval_ts(upper.unwrap(), lower.unwrap()) {
+                                    Literal(a) => { relevant_tp.insert(a); }
+                                    InfinityIntervalsReturn::Interval(a, b) => {
+                                        for i in a..b+1 { relevant_tp.insert(i); }
+                                    }
+                                    _ => { }
+                                };
+                            } else if lower.is_some() {
+                                println!("   Search space {}", lower.unwrap());
+                                match obs_seq.associated_upper_bound_ts(lower.unwrap()) {
+                                    Literal(a) => {
+                                        for i in 0..a+1 {
+                                            relevant_tp.insert(i);
+                                        }
+                                    }
+                                    InfinityIntervalsReturn::Interval(a, b) => {
+                                        for i in a..b+1 { relevant_tp.insert(i); }
+                                    }
+                                    _ => { }
+                                };
                             }
-                        }*/
+                        }
                     }
+
+                    if !relevant_tp.is_empty() {
+                        println!("@{} {:?}", tp, relevant_tp);
+                    }
+
 
                     if interval.is_infinite() {
                         for (rec, range) in process_once_alpha_infinite(&mut betas, &mut obs_seq, interval, highest_tp_ts) {
@@ -1169,6 +1195,7 @@ impl<G: Scope<Timestamp = usize>> Operators<G> for Stream<G, Record> {
                             }
                         }
                     }
+
                     //times.push(tp);
                     //times.sort();
                 });
@@ -1360,7 +1387,6 @@ impl<G: Scope<Timestamp = usize>> Operators<G> for Stream<G, Record> {
                 data_input.for_each(|time, data| {
                     let tp = time.time().clone();
                     notificator.notify_at(time.delayed(&tp));
-
                     data.swap(&mut data_vec);
                     for rec in data_vec.drain(..) {
                         match rec {
@@ -2066,6 +2092,7 @@ pub fn process_once_alpha_finite(betas : &mut HashMap<Vec<Constant>, Vec<(usize,
                             } else {
                                 let x = process_literal(val, b);
                                 if !x.is_empty() {
+                                    println!("        @{beta_tp} {:?}  {:?}", rec.clone(), x.clone());
                                     for n in x {
                                         res.entry(rec.clone()).or_insert_with(|| HashSet::new()).insert(n);
                                     }
@@ -2076,6 +2103,7 @@ pub fn process_once_alpha_finite(betas : &mut HashMap<Vec<Constant>, Vec<(usize,
                             let low = if interval.get_raw_start() == 0 { beta_tp } else {a};
                             let x = process_interval(val, low, b);
                             if !x.is_empty() {
+                                println!("        @{beta_tp} {:?}  {:?}", rec.clone(), x.clone());
                                 for n in x {
                                     res.entry(rec.clone()).or_insert_with(|| HashSet::new()).insert(n);
                                 }
@@ -2103,6 +2131,7 @@ pub fn process_once_alpha_finite(betas : &mut HashMap<Vec<Constant>, Vec<(usize,
                                 /*println!("              process Literal");*/
                                 let x = process_literal(val, b);
                                 if !x.is_empty() {
+                                    println!("        @{beta_tp} {:?}  {:?}", rec.clone(), x.clone());
                                     for n in x {
                                         res.entry(rec.clone()).or_insert_with(|| HashSet::new()).insert(n);
                                     }
@@ -2114,6 +2143,7 @@ pub fn process_once_alpha_finite(betas : &mut HashMap<Vec<Constant>, Vec<(usize,
                             let low = if interval.get_raw_start() == 0 { beta_tp } else {a};
                             let x = process_interval(val, low, b);
                             if !x.is_empty() {
+                                println!("        @{beta_tp} {:?}  {:?}", rec.clone(), x.clone());
                                 for n in x {
                                     res.entry(rec.clone()).or_insert_with(|| HashSet::new()).insert(n);
                                 }
