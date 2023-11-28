@@ -1175,9 +1175,9 @@ impl<G: Scope<Timestamp = usize>> Operators<G> for Stream<G, Record> {
                         }
                     }
 
-                    if !relevant_tp.is_empty() {
+                    /*if !relevant_tp.is_empty() {
                         println!("@{} {:?}", tp, relevant_tp);
-                    }
+                    }*/
 
 
                     if interval.is_infinite() {
@@ -1291,6 +1291,23 @@ impl<G: Scope<Timestamp = usize>> Operators<G> for Stream<G, Record> {
 
                     if let Some(cap) = cap.as_mut() {
                         cap.downgrade(&(tp+1));
+                    }
+
+                    // no clean up if infinite
+                    if !interval.is_infinite() {
+                        if let Some(frontier_ts) = tp_to_ts.get(&tp) {
+                            // compute highest tp
+                            let highest_ts = frontier_ts + interval.get_raw_end();
+                            new_beta.retain(|k, v| {
+                                if let Some(beta_ts) = tp_to_ts.get(k) {
+                                    let beta_high = beta_ts + interval.get_raw_end();
+                                    //println!("removed {}", highest_ts > beta_high);
+                                    !(highest_ts > beta_high)
+                                } else {
+                                    true
+                                }
+                            });
+                        }
                     }
 
                     results.remove(&tp);
@@ -2130,7 +2147,7 @@ pub fn process_once_alpha_finite(betas : &mut HashMap<usize, HashMap<Vec<Constan
                                 } else {
                                     let x = process_literal(val, b);
                                     if !x.is_empty() {
-                                        println!("        @{beta_tp} {:?}  {:?}", rec.clone(), x.clone());
+                                        //println!("        @{beta_tp} {:?}  {:?}", rec.clone(), x.clone());
                                         for n in x {
                                             res.entry(rec.clone()).or_insert_with(|| HashSet::new()).insert(n);
                                         }
@@ -2141,7 +2158,7 @@ pub fn process_once_alpha_finite(betas : &mut HashMap<usize, HashMap<Vec<Constan
                                 let low = if interval.get_raw_start() == 0 { beta_tp } else { a };
                                 let x = process_interval(val, low, b);
                                 if !x.is_empty() {
-                                    println!("        @{beta_tp} {:?}  {:?}", rec.clone(), x.clone());
+                                    //println!("        @{beta_tp} {:?}  {:?}", rec.clone(), x.clone());
                                     for n in x {
                                         res.entry(rec.clone()).or_insert_with(|| HashSet::new()).insert(n);
                                     }
@@ -2169,7 +2186,7 @@ pub fn process_once_alpha_finite(betas : &mut HashMap<usize, HashMap<Vec<Constan
                                     /*println!("              process Literal");*/
                                     let x = process_literal(val, b);
                                     if !x.is_empty() {
-                                        println!("        @{beta_tp} {:?}  {:?}", rec.clone(), x.clone());
+                                        //println!("        @{beta_tp} {:?}  {:?}", rec.clone(), x.clone());
                                         for n in x {
                                             res.entry(rec.clone()).or_insert_with(|| HashSet::new()).insert(n);
                                         }
@@ -2181,7 +2198,7 @@ pub fn process_once_alpha_finite(betas : &mut HashMap<usize, HashMap<Vec<Constan
                                 let low = if interval.get_raw_start() == 0 { beta_tp } else { a };
                                 let x = process_interval(val, low, b);
                                 if !x.is_empty() {
-                                    println!("        @{beta_tp} {:?}  {:?}", rec.clone(), x.clone());
+                                    //println!("        @{beta_tp} {:?}  {:?}", rec.clone(), x.clone());
                                     for n in x {
                                         res.entry(rec.clone()).or_insert_with(|| HashSet::new()).insert(n);
                                     }
