@@ -1173,9 +1173,9 @@ impl<G: Scope<Timestamp = usize>> Operators<G> for Stream<G, Record> {
                         }
                     }
 
-                    if !relevant_tp.is_empty() {
+                    /*if !relevant_tp.is_empty() {
                         println!("@{} {:?}", tp, relevant_tp);
-                    }
+                    }*/
 
 
                     if interval.is_infinite() {
