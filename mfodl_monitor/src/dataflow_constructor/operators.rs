@@ -562,7 +562,6 @@ impl<G: Scope<Timestamp = usize>> Operators<G> for Stream<G, Record> {
         let worker_index = self.scope().index().clone();
 
         let out = if !deduplication {deduplicated_output} else {not_deduplicated_output};
-
         // data structures
         // alpha_tuple -> SatisfactionDs
         let mut alphas: HashMap<Vec<Constant>, PartialSequence> = HashMap::with_capacity(8);
@@ -579,17 +578,10 @@ impl<G: Scope<Timestamp = usize>> Operators<G> for Stream<G, Record> {
 
         let mut times : Vec<usize> = Vec::with_capacity(8);
 
-        let mut rhs_eos_tp = 0;
-        let mut rhs_eos_flag = false;
-
-        let mut lhs_eos_tp = 0;
-        let mut lhs_eos_flag = false;
-
-        let output_stream = ternary_frontier(self, rhs_stream, time_stream, Pipeline, Pipeline, Pipeline, move |capability, _| {
+        let output_stream = ternary_frontier(self, rhs_stream, time_stream, Pipeline, Pipeline, Pipeline, move |_, _| {
             let mut time_vec = Vec::new();
             let mut lhs_vec = Vec::new();
             let mut rhs_vec = Vec::new();
-            let mut cap = Some(capability);
 
             move |time_input, lhs_input,  rhs_input, output| {
                 time_input.for_each(|time, data| {
@@ -613,6 +605,11 @@ impl<G: Scope<Timestamp = usize>> Operators<G> for Stream<G, Record> {
                     }
 
                     times.push(tp);
+                    results.iter_mut().for_each(|(tp_tmp, data)| {
+                        if tp_tmp >= time.time() {
+                            output.session(&time.delayed(tp_tmp)).give_iterator(data.drain(..));
+                        }
+                    });
                 });
 
                 lhs_input.for_each(|time, data| {
@@ -630,16 +627,18 @@ impl<G: Scope<Timestamp = usize>> Operators<G> for Stream<G, Record> {
                             }
                             // empty ts
                             MetaData(flag, is_true) => {
-                                if !flag {
-                                    lhs_eos_flag = true;
-                                    lhs_eos_tp = tp;
-                                }
                                 if worker_index == 0 {
                                     output.session(&time).give(MetaData(flag, is_true));
                                 }
                             }
                         }
                     };
+
+                    results.iter_mut().for_each(|(tp_tmp, data)| {
+                        if tp_tmp >= time.time() {
+                            output.session(&time.delayed(tp_tmp)).give_iterator(data.drain(..));
+                        }
+                    });
                 });
 
 
@@ -657,23 +656,18 @@ impl<G: Scope<Timestamp = usize>> Operators<G> for Stream<G, Record> {
                                 }
                             }
                             MetaData(flag, is) => {
-                                if !flag {
-                                    rhs_eos_flag = true;
-                                    rhs_eos_tp = tp;
-                                }
                                 if worker_index == 0 {
                                     output.session(&time).give(MetaData(flag, is))
                                 }
                             }
                         }
                     };
-                });
 
-                // send result at respective time point
-                results.iter_mut().for_each(|(tp_tmp, data)| {
-                    if let Some(cap) = cap.as_mut() {
-                        output.session(&cap.delayed(tp_tmp)).give_iterator(data.drain(..));
-                    }
+                    results.iter_mut().for_each(|(tp_tmp, data)| {
+                        if tp_tmp >= time.time() {
+                            output.session(&time.delayed(tp_tmp)).give_iterator(data.drain(..));
+                        }
+                    });
                 });
 
                 let frontiers = &[time_input.frontier(), lhs_input.frontier(), rhs_input.frontier()];
@@ -684,19 +678,11 @@ impl<G: Scope<Timestamp = usize>> Operators<G> for Stream<G, Record> {
                             ds.safe_remove_subscriber(&mut time_table, interval, tp);
                         });
 
-                        if let Some(cap) = cap.as_mut() {
-                            cap.downgrade(&(tp+1));
-                        }
-
                         results.remove(&tp);
                         unique_res.remove(&tp).unwrap_or_default();
                         unique_beta.remove(&tp).unwrap_or_default();
                         beta_queue.remove(&tp).unwrap_or_default();
                         alpha_queue.remove(&tp).unwrap_or_default();
-
-                        if rhs_eos_flag && lhs_eos_flag && lhs_eos_tp == tp+1 && rhs_eos_tp == tp+1 {
-                            cap = None;
-                        }
                         false
                     } else {
                         true
