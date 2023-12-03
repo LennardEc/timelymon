@@ -126,7 +126,7 @@ fn delay_input(policy: String, path_data: String, path_result: String, workers: 
     let time_execute = Instant::now();
     timely::execute(timely::Config::process(workers), move |worker| {
         let send = send.lock().unwrap().clone();
-        let (mut input, mut cap, mut time_input, mut time_cap,_probe) = worker.dataflow::<usize, _, _>(|scope| {
+        let (mut input, cap, mut time_input, time_cap,_probe) = worker.dataflow::<usize, _, _>(|scope| {
             let ((time_input, time_cap), time_stream) = scope.new_unordered_input::<usize>();
             let ((input, input_cap), stream) = scope.new_unordered_input::<String>();
 
@@ -238,7 +238,7 @@ fn out_order_tuple_input(policy: String, path_data: String, path_result: String,
     let time_execute = Instant::now();
     timely::execute(timely::Config::process(workers), move |worker| {
         let send = send.lock().unwrap().clone();
-        let (mut input, mut cap, mut time_input, mut time_cap,_probe) = worker.dataflow::<usize, _, _>(|scope| {
+        let (mut input, cap, mut time_input, time_cap,_probe) = worker.dataflow::<usize, _, _>(|scope| {
             let ((time_input, time_cap), time_stream) = scope.new_unordered_input::<usize>();
             let ((input, input_cap), stream) = scope.new_unordered_input::<String>();
 
@@ -358,7 +358,7 @@ fn out_order_input(policy: String, path_data: String, path_result: String, worke
     let time_execute = Instant::now();
     timely::execute(timely::Config::process(workers), move |worker| {
         let send = send.lock().unwrap().clone();
-        let (mut input, mut cap, mut time_input, mut time_cap,_probe) = worker.dataflow::<usize, _, _>(|scope| {
+        let (mut input, cap, mut time_input, time_cap,_probe) = worker.dataflow::<usize, _, _>(|scope| {
             let ((time_input, time_cap), time_stream) = scope.new_unordered_input::<usize>();
             let ((input, input_cap), stream) = scope.new_unordered_input::<String>();
 
@@ -467,7 +467,7 @@ fn reverse_order_input(policy: String, path_data: String, path_result: String, w
     let time_execute = Instant::now();
     timely::execute(timely::Config::process(workers), move |worker| {
         let send = send.lock().unwrap().clone();
-        let (mut input, mut cap, mut time_input, mut time_cap,_probe) = worker.dataflow::<usize, _, _>(|scope| {
+        let (mut input, cap, mut time_input, time_cap,_probe) = worker.dataflow::<usize, _, _>(|scope| {
             let ((time_input, time_cap), time_stream) = scope.new_unordered_input::<usize>();
             let ((input, input_cap), stream) = scope.new_unordered_input::<String>();
 
@@ -576,7 +576,7 @@ fn in_order_input(policy: String, path_data: String, path_result: String, worker
     let time_execute = Instant::now();
     timely::execute(timely::Config::process(workers), move |worker| {
         let send = send.lock().unwrap().clone();
-        let (mut input, mut cap, mut time_input, mut time_cap,_probe) = worker.dataflow::<usize, _, _>(|scope| {
+        let (mut input, cap, mut time_input, time_cap,_probe) = worker.dataflow::<usize, _, _>(|scope| {
             let ((time_input, time_cap), time_stream) = scope.new_unordered_input::<usize>();
             let ((input, input_cap), stream) = scope.new_unordered_input::<String>();
 

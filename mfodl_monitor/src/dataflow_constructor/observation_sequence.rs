@@ -2,8 +2,6 @@
 
 use std::cmp::min;
 use std::collections::HashSet;
-use std::ops::Range;
-use nom::print;
 use dataflow_constructor::observation_sequence::InfinityIntervals::{InfInterval, Literal, Interval};
 use dataflow_constructor::observation_sequence::InfinityIntervalsReturn::Empty;
 
@@ -142,7 +140,7 @@ fn search_lowest(tmp : &Vec<InfinityIntervals>, k: usize, lower_ts : usize, uppe
                 Literal(_, _) => {
                     if compare_ts(&tmp[0], lower_ts) == 0 { Some(0) }else { None }
                 }
-                // if not infinterval than interval is bounded by literal to the right; such that upper bound is the same as the literal
+                // if not inf interval than interval is bounded by literal to the right; such that upper bound is the same as the literal
                 Interval(_, _, _, b) => {
                     if b == lower_ts { Some(1) } else { None }
                 } _ => None
@@ -479,7 +477,7 @@ impl TimeSeq for ObservationSequence {
         let index = binary_search(&self.observations, time_point, true);
         return if let Some(ind) = index {
             match self.observations[ind] {
-                (Literal(_tp, ts)) => {
+                Literal(_tp, ts) => {
                     Some(ts)
                 }
                 _ => {
@@ -497,10 +495,10 @@ impl TimeSeq for ObservationSequence {
             match ts_interval {
                 Literal(_, b) => InfinityIntervalsReturn::Literal(b),
                 Interval(_, _, a, b) => InfinityIntervalsReturn::Interval(a,b),
-                InfInterval(_, b) => InfinityIntervalsReturn::Empty
+                InfInterval(_, _) => Empty
             }
         } else {
-           InfinityIntervalsReturn::Empty
+           Empty
         }
     }
 
@@ -524,11 +522,11 @@ impl TimeSeq for ObservationSequence {
         if new_ind_lower.is_some() && new_ind_upper.is_some() {
             //println!("{:?}", self.observations);
             //println!("Both index exist: {}  {}", new_ind_lower.unwrap(), new_ind_upper.unwrap());
-            let (lower_bound_tp, lower_bound_ts) = match self.observations[new_ind_lower.unwrap()] {
+            let (lower_bound_tp, _lower_bound_ts) = match self.observations[new_ind_lower.unwrap()] {
                 Literal(a, b) => (a, b),
                 _ => {(0,0)} // never reached
             };
-            let (upper_bound_tp, upper_bound_ts) = match self.observations[new_ind_upper.unwrap()] {
+            let (upper_bound_tp, _upper_bound_ts) = match self.observations[new_ind_upper.unwrap()] {
                 Literal(a, b) => (a, b),
                 _ => {(0,0)} // never reached
             };
@@ -577,11 +575,11 @@ impl TimeSeq for ObservationSequence {
         if new_ind_lower.is_some() && new_ind_upper.is_some() {
             //println!("{:?}", self.observations);
             //println!("Both index exist: {}  {}", new_ind_lower.unwrap(), new_ind_upper.unwrap());
-            let (lower_bound_tp, lower_bound_ts) = match self.observations[new_ind_lower.unwrap()] {
+            let (lower_bound_tp, _lower_bound_ts) = match self.observations[new_ind_lower.unwrap()] {
                 Literal(a, b) => (a, b),
                 _ => {(0,0)} // never reached
             };
-            let (upper_bound_tp, upper_bound_ts) = match self.observations[new_ind_upper.unwrap()] {
+            let (upper_bound_tp, _upper_bound_ts) = match self.observations[new_ind_upper.unwrap()] {
                 Literal(a, b) => (a, b),
                 _ => {(0,0)} // never reached
             };
@@ -783,17 +781,17 @@ impl TimeSeq for ObservationSequence {
                         ind as i64
                     } else {
                         self.observations[ind] = Interval(frontier_tp, b_tp, frontier_ts, b_ts);
-                        (ind as i64-1)
+                        ind as i64-1
                     }
                 }
                 InfInterval(_, _) => {
                     self.observations[ind] = InfInterval(frontier_tp, frontier_ts);
-                    (ind as i64-1)
+                    ind as i64-1
                 }
             };
 
             let mut counter = 0;
-            self.observations.retain(|interval| {
+            self.observations.retain(|_interval| {
                 let f = counter <= cut_off;
                 counter += 1;
                 !f

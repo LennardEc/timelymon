@@ -221,7 +221,6 @@ impl fmt::Display for Formula {
                 str.push_str(&bracket_string(tmp))
             }
             FormulaError(message) => println!("{}", message),
-            _ => {}
         }
 
         write!(f, "{}", str)
@@ -243,11 +242,11 @@ pub fn free_variables(f: Formula) -> BTreeSet<Arg> {
         Not(f) => free_variables(*f),
         Fact(_name, args) => args.into_iter().filter(|x| is_var(x)).collect(),
         Next(lhs, _time) | Prev(lhs, _time) => {
-            let mut l = free_variables(*lhs);
+            let l = free_variables(*lhs);
             return l;
         }
         Once(lhs, _time) | Eventually(lhs, _time) => {
-            let mut l = free_variables(*lhs);
+            let l = free_variables(*lhs);
             return l;
         }
         Since(lhs, rhs, _time) | Until(lhs, rhs, _time) => {

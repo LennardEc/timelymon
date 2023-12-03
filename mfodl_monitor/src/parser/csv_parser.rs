@@ -153,7 +153,7 @@ pub fn parse_verimon_results(path: String) -> BTreeMap<usize, Vec<Vec<Constant>>
         for line in file.lines() {
             let l = line.unwrap();
             match parse_result(&l) {
-                Done(_a, (tp, ts, mut vec)) => {
+                Done(_a, (tp, _ts, mut vec)) => {
                     //println!("tp {} and ts {} length {}", tp.clone(), ts.clone(), vec.len());
                     result
                         .entry(tp.clone())

@@ -135,7 +135,7 @@ fn execute_from_stdin(
     workers: usize,
     step: usize,
     out: i32,
-    dedup: bool, ) -> Vec<(usize, Vec<(mfodl_monitor::dataflow_constructor::types::FlowValues)>)> {
+    dedup: bool, ) -> Vec<(usize, Vec<mfodl_monitor::dataflow_constructor::types::FlowValues>)> {
     let (send, recv) = std::sync::mpsc::channel();
     let send = std::sync::Arc::new(std::sync::Mutex::new(send));
 
@@ -233,7 +233,7 @@ fn execute_from_file(
     workers: usize,
     step: usize,
     out: i32,
-    dedup: bool, ) -> Vec<(usize, Vec<(mfodl_monitor::dataflow_constructor::types::FlowValues)>)> {
+    dedup: bool, ) -> Vec<(usize, Vec<mfodl_monitor::dataflow_constructor::types::FlowValues>)> {
     let (send, recv) = std::sync::mpsc::channel();
     let send = std::sync::Arc::new(std::sync::Mutex::new(send));
 
