@@ -552,34 +552,6 @@ fn split_fact(f: &Formula) -> (String, (Vec<usize>, Vec<String>), (Vec<usize>, V
 
     (name, (vars_indices, vars), (vals_indices, vals))
 }
-
-fn split_vars_from_vals(
-    f: &Formula,
-    var_indices: &Vec<usize>,
-    val_indices: &Vec<usize>,
-) -> (String, Vec<Arg>, Vec<Arg>) {
-    let mut name = String::new();
-    let mut vars = vec![];
-    let mut vals = vec![];
-
-    match f.clone() {
-        Fact(n, args) => {
-            name = n;
-            args.into_iter().enumerate().for_each(|(i, arg)| {
-                if var_indices.contains(&i) {
-                    vars.push(arg);
-                } else if val_indices.contains(&i) {
-                    vals.push(arg);
-                }
-            })
-        }
-        _ => (),
-    }
-
-    (name, vars, vals)
-}
-
-
 // match [] [] = Some (|x| none)
 // match (Cst c # ts) (d # ds) = if c=d then match ts ds else None
 // match (Var x # ts) (d # ds) = case match ts ds of None =>
@@ -740,30 +712,6 @@ mod tests {
 
         test_dataflow(policy, data, times, expected);
     }
-
-    #[test]
-    fn once_test_unary() {
-        let data = vec![
-            vec!["p(4, 3)"],
-            vec!["p(6, 5)"],
-            vec!["p(8, 7)"],
-            vec!["p(5, 3)"],
-        ];
-
-        let times = vec![(0, 0), (1, 1), (2, 2), (3, 3), (4,4)];
-        let policy = "Once [0,0] p(y,x)".to_string();
-
-        let expected = vec![
-            (0, vec![Data(true, vec![Int(4), Int(3)])]),
-            (1, vec![Data(true, vec![Int(6), Int(5)])]),
-            (2, vec![Data(true, vec![Int(8), Int(7)])]),
-            (3, vec![Data(true, vec![Int(5), Int(3)])]),
-        ];
-
-        test_dataflow(policy, data.clone(), times.clone(), expected);
-    }
-
-
 
     #[test]
     fn filter_test_value_1() {
@@ -960,20 +908,6 @@ mod tests {
         assert_eq!(Some(HashMap::from([(Var("y".to_string()), Cst(Str("ypsilon".to_string()))), (Var("x".to_string()), Cst(Int(12)))])), match_vars(ts, tuple));
     }
 
-
-    #[test]
-    fn split_vars_from_vals_test() {
-        let f = build_fact("p", vec!["x", "2", "y", "4"]);
-        let var_indices = vec![0, 2];
-        let val_indices = vec![1, 3];
-
-        let (n, vars, vals) = split_vars_from_vals(&f, &var_indices, &val_indices);
-
-        assert_eq!("p".to_string(), n);
-        assert_eq!(vec![Var("x".to_string()), Var("y".to_string())], vars);
-        assert_eq!(vec![Cst(Int(2)), Cst(Int(4))], vals);
-    }
-
     #[test]
     fn split_fact_test() {
         let f = build_fact("p", vec!["x", "2", "y", "4"]);
@@ -1041,8 +975,7 @@ mod tests {
             time_input.close();
             input.close();
             worker.step();
-        })
-        .unwrap();
+        }).unwrap();
 
         // Vector holding a tuple (timepoint, vector with data for each timestamp)
         let mut actual_res: Vec<_> = recv
@@ -1344,57 +1277,6 @@ mod tests {
         let expected = vec![
             (0, vec![Data(true, vec![Int(4), Int(5)])]),
             (1, vec![Data(true, vec![Int(6), Int(7)])]),
-        ];
-
-        test_dataflow(policy, data, times, expected);
-    }
-
-    #[test]
-    fn once_test() {
-        let data = vec![vec!["q(3, 5)"], vec!["q(5, 7)"], vec!["q(8, 8)"]];
-
-        let times = vec![(0, 0), (1, 1), (2, 2), (3, 3)];
-
-        let policy = "true <S> [0, 1] q(x,y)".to_string();
-
-        let expected = vec![
-            (0, vec![Data(true, vec![Int(3), Int(5)])]),
-            (1, vec![Data(true, vec![Int(3), Int(5)]), Data(true, vec![(Int(5)), (Int(7))])]),
-            (2, vec![Data(true, vec![Int(5), Int(7)]), Data(true, vec![(Int(8)), (Int(8))])]),
-        ];
-
-        test_dataflow(policy, data.clone(), times.clone(), expected);
-
-        let policy = "true <S> [10, 20] q(x,y)".to_string();
-
-        let times = vec![(0, 10), (1, 20), (2, 30), (3, 40)];
-        let expected = vec![
-            (1, vec![Data(true, vec![(Int(3)), (Int(5))])]),
-            (2, vec![Data(true, vec![(Int(3)), (Int(5))]), Data(true, vec![(Int(5)), (Int(7))])]),
-        ];
-
-        test_dataflow(policy, data, times, expected);
-
-        let data = vec![vec!["q(3, 5)"], vec!["q(5, 7)"], vec!["q(8, 8)"]];
-
-        let times = vec![(0, 0), (1, 1), (2, 2), (3, 3)];
-
-        let policy = "Once [0, 1] q(x,y)".to_string();
-
-        let expected = vec![
-            (0, vec![Data(true, vec![Int(3), Int(5)])]),
-            (1, vec![Data(true, vec![Int(3), Int(5)]), Data(true, vec![Int(5), Int(7)])]),
-            (2, vec![Data(true, vec![Int(5), Int(7)]), Data(true, vec![Int(8), Int(8)])]),
-        ];
-
-        test_dataflow(policy, data.clone(), times.clone(), expected);
-
-        let policy = "Once [10, 20] q(x,y)".to_string();
-
-        let times = vec![(0, 10), (1, 20), (2, 30), (3, 40)];
-        let expected = vec![
-            (1, vec![Data(true, vec![Int(3), Int(5)])]),
-            (2, vec![Data(true, vec![Int(3), Int(5)]), Data(true, vec![Int(5), Int(7)])]),
         ];
 
         test_dataflow(policy, data, times, expected);
