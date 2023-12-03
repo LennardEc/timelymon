@@ -364,8 +364,13 @@ impl<'a, G: Scope<Timestamp = usize>> DataflowConstructor<G> {
             }
             Expr::Prev(e1, interval) =>{
                 let (attrs1, stream) = self.create_stream_from_evaluation_plan(visitor, *e1, dedup);
-                stream.distribute(&mut 0, true, &attrs1, &vec![]).1.
-                    prev(visitor, &self.time_stream.broadcast(),&attrs1, interval)
+                if interval.get_start() == Some(0) && interval.is_infinite() {
+                    stream.distribute(&mut 0, true, &attrs1, &vec![]).1.
+                        prev_zero_inf(visitor, &self.time_stream.broadcast(),&attrs1)
+                } else {
+                    stream.distribute(&mut 0, true, &attrs1, &vec![]).1.
+                        prev(visitor, &self.time_stream.broadcast(),&attrs1, interval)
+                }
             }
             Expr::Once(e1, interval) =>{
                 let (attrs1, stream) = self.create_stream_from_evaluation_plan(visitor, *e1, dedup);
@@ -374,8 +379,13 @@ impl<'a, G: Scope<Timestamp = usize>> DataflowConstructor<G> {
             }
             Expr::Eventually(e1, interval) =>{
                 let (attrs1, stream) = self.create_stream_from_evaluation_plan(visitor, *e1, dedup);
-                stream.distribute(&mut 0, true, &attrs1, &vec![]).1.
-                    eventually(visitor, &self.time_stream.broadcast(),&attrs1, interval, dedup)
+                if interval.get_start() == Some(0) && interval.is_infinite() {
+                    stream.distribute(&mut 0, true, &attrs1, &vec![]).1.
+                        eventually_zero_inf(visitor, &attrs1,dedup)
+                } else {
+                    stream.distribute(&mut 0, true, &attrs1, &vec![]).1.
+                        eventually(visitor, &self.time_stream.broadcast(),&attrs1, interval, dedup)
+                }
             }
             Expr::Since(e1, e2, interval) => {
                 let (attrs1, lhs) = self.create_stream_from_evaluation_plan(visitor, *e1, dedup);
@@ -1427,6 +1437,7 @@ mod tests {
         assert_eq!(graph, exp);
         println!("{}", graph)
     }
+
 
     fn test_dataflow_unordered_timed(
         policy: String,

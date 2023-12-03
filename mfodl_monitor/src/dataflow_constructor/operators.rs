@@ -16,13 +16,100 @@ use dataflow_constructor::types::{FlowValues::Data as Data, FlowValues::MetaData
 
 use dataflow_constructor::partial_sequence::{Intervals, PartialSequence, SatisfactionDs};
 use parser::formula_syntax_tree::{Arg, Constant};
-//use itertools::Itertools;
+use itertools::Itertools;
 use timely::dataflow::channels::pushers::Tee;
 use timely::dataflow::operators::generic::{FrontieredInputHandle, OperatorInfo, OutputHandle};
 use timely::dataflow::operators::generic::builder_rc::OperatorBuilder;
+use timely::progress::{Antichain, Timestamp};
 use dataflow_constructor::observation_sequence::{InfinityIntervalsReturn, ObservationSequence, TimeSeq};
 use dataflow_constructor::observation_sequence::InfinityIntervalsReturn::Literal;
 use timeunits::TimeInterval;
+
+pub trait OperatorsWithSummary<G, D1> where G: Scope, D1: timely::Data {
+    fn binary_frontier_sum<D2, D3, B, L, P1, P2>(&self, other: &Stream<G, D2>, pact1: P1, pact2: P2, name: &str, summary_time: <G::Timestamp as Timestamp>::Summary, summary_data: <G::Timestamp as Timestamp>::Summary, constructor: B) -> Stream<G, D3>
+        where
+            D2: timely::Data,
+            D3: timely::Data,
+            B: FnOnce(Capability<G::Timestamp>, OperatorInfo) -> L,
+            L: FnMut(&mut FrontieredInputHandle<G::Timestamp, D1, P1::Puller>,
+                &mut FrontieredInputHandle<G::Timestamp, D2, P2::Puller>,
+                &mut OutputHandle<G::Timestamp, D3, Tee<G::Timestamp, D3>>)+'static,
+            P1: ParallelizationContract<G::Timestamp, D1>,
+            P2: ParallelizationContract<G::Timestamp, D2>;
+
+    fn unary_frontier_sum<D2, B, L, P>(&self, pact: P, name: &str, summary: <G::Timestamp as Timestamp>::Summary, constructor: B) -> Stream<G, D2>
+        where
+            D2: timely::Data, // Data,
+            B: FnOnce(Capability<G::Timestamp>, OperatorInfo) -> L,
+            L: FnMut(&mut FrontieredInputHandle<G::Timestamp, D1, P::Puller>,
+                &mut OutputHandle<G::Timestamp, D2, Tee<G::Timestamp, D2>>)+'static,
+            P: ParallelizationContract<G::Timestamp, D1>;
+
+}
+impl<G: Scope, D1: timely::Data> OperatorsWithSummary<G, D1> for Stream<G, D1> {
+    fn binary_frontier_sum<D2, D3, B, L, P1, P2>(&self, other: &Stream<G, D2>, pact1: P1, pact2: P2, name: &str, summary_time: <G::Timestamp as Timestamp>::Summary, summary_data: <G::Timestamp as Timestamp>::Summary, constructor: B) -> Stream<G, D3>
+        where
+            D2: timely::Data,
+            D3: timely::Data,
+            B: FnOnce(Capability<G::Timestamp>, OperatorInfo) -> L,
+            L: FnMut(&mut FrontieredInputHandle<G::Timestamp, D1, P1::Puller>,
+                &mut FrontieredInputHandle<G::Timestamp, D2, P2::Puller>,
+                &mut OutputHandle<G::Timestamp, D3, Tee<G::Timestamp, D3>>)+'static,
+            P1: ParallelizationContract<G::Timestamp, D1>,
+            P2: ParallelizationContract<G::Timestamp, D2> {
+
+        let mut builder = OperatorBuilder::new(name.to_owned(), self.scope());
+        let operator_info = builder.operator_info();
+
+        let (mut output, stream) = builder.new_output();
+        let mut input1 = builder.new_input_connection(self, pact1, vec![Antichain::from_elem(summary_data.clone())]);
+        let mut input2 = builder.new_input_connection(other, pact2, vec![Antichain::from_elem(summary_time.clone())]);
+
+        builder.build(move |mut capabilities| {
+            // capabilities should be a single-element vector.
+            let capability = capabilities.pop().unwrap();
+            let mut logic = constructor(capability, operator_info);
+            move |frontiers| {
+                let mut input1_handle = FrontieredInputHandle::new(&mut input1, &frontiers[0]);
+                let mut input2_handle = FrontieredInputHandle::new(&mut input2, &frontiers[1]);
+                let mut output_handle = output.activate();
+                logic(&mut input1_handle, &mut input2_handle, &mut output_handle);
+            }
+        });
+
+
+        stream
+    }
+
+    fn unary_frontier_sum<D2, B, L, P>(&self, pact: P, name: &str, summary: <G::Timestamp as Timestamp>::Summary, constructor: B) -> Stream<G, D2>
+        where
+            D2: timely::Data,
+            B: FnOnce(Capability<G::Timestamp>, OperatorInfo) -> L,
+            L: FnMut(&mut FrontieredInputHandle<G::Timestamp, D1, P::Puller>,
+                &mut OutputHandle<G::Timestamp, D2, Tee<G::Timestamp, D2>>)+'static,
+            P: ParallelizationContract<G::Timestamp, D1> {
+
+        let mut builder = OperatorBuilder::new(name.to_owned(), self.scope());
+        let operator_info = builder.operator_info();
+
+        let (mut output, stream) = builder.new_output();
+        let mut input = builder.new_input_connection(self, pact, vec![Antichain::from_elem(summary.clone())]);
+
+        builder.build(move |mut capabilities| {
+            let capability = capabilities.pop().unwrap();
+            let mut logic = constructor(capability, operator_info);
+            move |frontiers| {
+                let mut input_handle = FrontieredInputHandle::new(&mut input, &frontiers[0]);
+                let mut output_handle = output.activate();
+                logic(&mut input_handle, &mut output_handle);
+            }
+        });
+
+        stream
+    }
+
+}
+
 
 
 fn ternary_frontier<B, L, G, P1, P2, P3>(
@@ -168,6 +255,14 @@ pub trait Operators<G: Scope<Timestamp = usize>> {
         interval : TimeInterval
     ) -> (Vec<String>, Stream<G, Record>);
 
+    fn prev_zero_inf(
+        &self,
+        visitor: &mut usize,
+        time_stream: &Stream<G, usize>,
+        attrs: &Vec<String>,
+    ) -> (Vec<String>, Stream<G, Record>);
+
+
     fn once(
         &self,
         visitor: &mut usize,
@@ -186,7 +281,7 @@ pub trait Operators<G: Scope<Timestamp = usize>> {
         deduplication: bool,
     ) -> (Vec<String>, Stream<G, Record>);
 
-    fn zero_inf_eventually(
+    fn eventually_zero_inf(
         &self,
         visitor: &mut usize,
         attrs: &Vec<String>,
@@ -1062,6 +1157,59 @@ impl<G: Scope<Timestamp = usize>> Operators<G> for Stream<G, Record> {
         (attrs.clone(), output)
     }
 
+    fn prev_zero_inf(&self, visitor: &mut usize, time_stream: &Stream<G, usize>, attrs: &Vec<String>) -> (Vec<String>, Stream<G, Record>) {
+        *visitor = visitor.clone() + 1;
+
+        let worker_index = self.scope().index().clone();
+        let mut max_tp = 0;
+        let mut stash = Vec::new();
+
+        let output = self.binary_frontier_sum(time_stream, Pipeline, Pipeline, "Prev", 0, 1, |_,_| {
+            let mut data_vec = Vec::new();
+
+            move |data_input, time_input, output| {
+                time_input.for_each(|time, _| {
+                    let tp = time.time().clone();
+                    if tp > max_tp {
+                        for tuple in stash.drain(..) {
+                            output.session(&time.delayed(&(max_tp+1))).give(Data(true, tuple))
+                        }
+                        max_tp = tp;
+                    }
+
+                });
+
+                data_input.for_each(|time, data| {
+                    let tp = time.time().clone();
+                    data.swap(&mut data_vec);
+                    for rec in data_vec.drain(..) {
+                        match rec {
+                            Data(_, tuple) => {
+                                if tp < max_tp {
+                                    output.session(&time.delayed(&(tp+1))).give(Data(true, tuple))
+                                } else if tp == max_tp {
+                                    stash.push(tuple)
+                                } else {
+                                    for tuple in stash.drain(..) {
+                                        output.session(&time.delayed(&(tp+1))).give(Data(true, tuple))
+                                    }
+                                    max_tp = tp;
+                                }
+                            }
+                            MetaData(flag, is) => {
+                                if worker_index == 0 {
+                                    output.session(&time).give(MetaData(flag, is))
+                                }
+                            }
+                        }
+                    }
+                });
+            }
+        });
+        (attrs.clone(), output)
+    }
+
+
     fn once(&self, visitor: &mut usize, time_stream: &Stream<G, usize>, attrs: &Vec<String>, interval: TimeInterval, deduplication: bool) -> (Vec<String>, Stream<G, Record>) {
         *visitor = visitor.clone() + 1;
         // get the common subset and the location of the key variables in the rhs
@@ -1089,7 +1237,7 @@ impl<G: Scope<Timestamp = usize>> Operators<G> for Stream<G, Record> {
 
         let output_stream = self.binary_frontier(time_stream, Pipeline, Pipeline, "Once", move |capability, _info| {
             let mut notificator = FrontierNotificator::new();
-            //let mut times : Vec<usize> = Vec::with_capacity(8);
+            let mut times : Vec<usize> = Vec::with_capacity(8);
             let mut data_vec = Vec::new();
             let mut time_vec = Vec::new();
             let mut cap = Some(capability);
@@ -1243,6 +1391,22 @@ impl<G: Scope<Timestamp = usize>> Operators<G> for Stream<G, Record> {
                             cap.downgrade(&(tp+1));
                         }
 
+                        // no clean up if infinite
+                        if !interval.is_infinite() {
+                            if let Some(frontier_ts) = tp_to_ts.get(&tp) {
+                                // compute highest tp
+                                let highest_ts = frontier_ts + interval.get_raw_end();
+                                new_beta.retain(|k, _v| {
+                                    if let Some(beta_ts) = tp_to_ts.get(k) {
+                                        let beta_high = beta_ts + interval.get_raw_end();
+                                        !(highest_ts > beta_high)
+                                    } else {
+                                        true
+                                    }
+                                });
+                            }
+                        }
+
                         results.remove(&tp);
                         obs_seq.clean_up(tp, *tp_to_ts.entry(tp).or_default());
                         unique_res.remove(&tp).unwrap_or_default();
@@ -1289,7 +1453,6 @@ impl<G: Scope<Timestamp = usize>> Operators<G> for Stream<G, Record> {
                         cap = None;
                     }
                 });
-
             }
         });
 
@@ -1505,7 +1668,7 @@ impl<G: Scope<Timestamp = usize>> Operators<G> for Stream<G, Record> {
         (attrs.clone(), output_stream)
     }
 
-    fn zero_inf_eventually(&self, visitor: &mut usize, attrs: &Vec<String>, deduplication: bool) -> (Vec<String>, Stream<G, Record>) {
+    fn eventually_zero_inf(&self, visitor: &mut usize, attrs: &Vec<String>, deduplication: bool) -> (Vec<String>, Stream<G, Record>) {
         *visitor = visitor.clone() + 1;
         // get the common subset and the location of the key variables in the rhs
         let worker_index = self.scope().index().clone();
