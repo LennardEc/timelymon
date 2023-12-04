@@ -247,6 +247,12 @@ pub trait Operators<G: Scope<Timestamp = usize>> {
         interval : TimeInterval
     ) -> (Vec<String>, Stream<G, Record>);
 
+    fn next_zero_inf(
+        &self,
+        visitor: &mut usize,
+        attrs: &Vec<String>
+    ) -> (Vec<String>, Stream<G, Record>);
+
     fn prev(
         &self,
         visitor: &mut usize,
@@ -993,7 +999,6 @@ impl<G: Scope<Timestamp = usize>> Operators<G> for Stream<G, Record> {
 
         let mut tp_to_ts : HashMap<usize, usize> = HashMap::with_capacity(8);
         let mut stash : HashMap<usize, Vec<Vec<Constant>>> = HashMap::new();
-
         let mut end_of_stream = false;
         let mut end_of_stream_tp = 0;
 
@@ -1006,7 +1011,6 @@ impl<G: Scope<Timestamp = usize>> Operators<G> for Stream<G, Record> {
             move |data_input, time_input, output| {
                 time_input.for_each(|time, data| {
                     let tp = time.time().clone();
-
                     data.swap(&mut time_vec);
                     for ts in time_vec.drain(..) {
                         tp_to_ts.entry(tp).or_insert_with(|| ts);
@@ -1086,6 +1090,37 @@ impl<G: Scope<Timestamp = usize>> Operators<G> for Stream<G, Record> {
             }
         });
 
+        (attrs.clone(), output)
+    }
+
+    fn next_zero_inf(&self, visitor: &mut usize, attrs: &Vec<String>) -> (Vec<String>, Stream<G, Record>) {
+        *visitor = visitor.clone() + 1;
+        let worker_index = self.scope().index().clone();
+        let key_exchange = key_exchange_non_temporal!(attrs);
+
+        let output = self.unary(key_exchange, "Prev", |capability,_| {
+            let mut data_vec = Vec::new();
+            move |data_input, output| {
+                data_input.for_each(|time, data| {
+                    let tp = time.time().clone();
+                    data.swap(&mut data_vec);
+                    for rec in data_vec.drain(..) {
+                        match rec {
+                            Data(_, tuple) => {
+                                if tp > 0 {
+                                    output.session(&capability.delayed(&(tp-1))).give(Data(true, tuple))
+                                }
+                            }
+                            MetaData(flag, is) => {
+                                if worker_index == 0 {
+                                    output.session(&time).give(MetaData(flag, is))
+                                }
+                            }
+                        }
+                    }
+                });
+            }
+        });
         (attrs.clone(), output)
     }
 
@@ -1667,7 +1702,6 @@ impl<G: Scope<Timestamp = usize>> Operators<G> for Stream<G, Record> {
 
         (attrs.clone(), output_stream)
     }
-
     fn eventually_zero_inf(&self, visitor: &mut usize, attrs: &Vec<String>, deduplication: bool) -> (Vec<String>, Stream<G, Record>) {
         *visitor = visitor.clone() + 1;
         // get the common subset and the location of the key variables in the rhs
