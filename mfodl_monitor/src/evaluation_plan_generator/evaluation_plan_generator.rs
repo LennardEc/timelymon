@@ -157,6 +157,14 @@ fn generate_boolean_evaluation_plan(f: Formula) -> Expr {
 
             build_antijoin(lhs_expr, rhs_expr)
         }
+        Formula::Prev(lhs, interval) => {
+            let lhs_expr = build_assignment(*lhs);
+            build_prev(lhs_expr, interval)
+        }
+        Formula::Next(lhs, interval) => {
+            let lhs_expr = build_assignment(*lhs);
+            build_next(lhs_expr, interval)
+        }
         Formula::Once(lhs, interval) => {
             let lhs_expr = build_assignment(*lhs);
             build_once(lhs_expr, interval)
@@ -234,6 +242,14 @@ fn build_antijoin(lhs: Expr, rhs: Expr) -> Expr {
 
 fn build_since(lhs: Expr, rhs: Expr, interval: TimeInterval) -> Expr {
     Expr::Since(Box::new(lhs), Box::new(rhs), interval)
+}
+
+fn build_next(lhs: Expr, interval: TimeInterval) -> Expr {
+    Expr::Next(Box::new(lhs), interval)
+}
+
+fn build_prev(lhs: Expr, interval: TimeInterval) -> Expr {
+    Expr::Prev(Box::new(lhs), interval)
 }
 
 fn build_until(lhs: Expr, rhs: Expr, interval: TimeInterval) -> Expr {
@@ -425,6 +441,70 @@ mod tests {
 
         test_bool_formula(f, expected);
     }
+
+    #[test]
+    fn prev_zero_inf() {
+        let rhs = test_formula(Some(vec![2]));
+
+        let f = formula_syntax_tree::build_prev(
+            rhs.clone(),
+            TimeInterval::new(TS::new(1), TS::INFINITY),
+        );
+
+        let expected = build_prev(
+            build_assignment(rhs),
+            TimeInterval::new(TS::new(1), TS::INFINITY),
+        );
+
+        test_bool_formula(f, expected);
+    }
+
+    #[test]
+    fn prev_one_seven() {
+        let rhs = test_formula(Some(vec![2]));
+
+        let f = formula_syntax_tree::build_prev(
+            rhs.clone(),
+            TimeInterval::new(TS::new(1), TS::new(7)),
+        );
+
+        let expected = build_prev(
+            build_assignment(rhs),
+            TimeInterval::new(TS::new(1), TS::new(7)),
+        );
+
+        test_bool_formula(f, expected);
+    }
+
+
+    #[test]
+    fn next_zero_inf() {
+        let rhs = test_formula(Some(vec![2]));
+        let f = formula_syntax_tree::build_next(
+            rhs.clone(),
+            TimeInterval::new(TS::new(1), TS::INFINITY),
+        );
+        let expected = build_next(
+            build_assignment(rhs),
+            TimeInterval::new(TS::new(1), TS::INFINITY),
+        );
+        test_bool_formula(f, expected);
+    }
+
+    #[test]
+    fn next_one_seven() {
+        let rhs = test_formula(Some(vec![2]));
+        let f = formula_syntax_tree::build_next(
+            rhs.clone(),
+            TimeInterval::new(TS::new(1), TS::new(7)),
+        );
+        let expected = build_next(
+            build_assignment(rhs),
+            TimeInterval::new(TS::new(1), TS::new(7)),
+        );
+        test_bool_formula(f, expected);
+    }
+
 
     #[test]
     fn once_plan() {

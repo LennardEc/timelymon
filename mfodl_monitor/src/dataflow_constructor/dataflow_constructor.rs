@@ -359,8 +359,13 @@ impl<'a, G: Scope<Timestamp = usize>> DataflowConstructor<G> {
             }
             Expr::Next(e1, interval) =>{
                 let (attrs1, stream) = self.create_stream_from_evaluation_plan(visitor, *e1, dedup);
-                stream.distribute(&mut 0, true, &attrs1, &vec![]).1.
-                    next(visitor, &self.time_stream.broadcast(), &attrs1, interval)
+                if interval.get_start() == Some(0) && interval.is_infinite() {
+                    stream.distribute(&mut 0, true, &attrs1, &vec![]).1.
+                        next_zero_inf(visitor, &attrs1)
+                } else {
+                    stream.distribute(&mut 0, true, &attrs1, &vec![]).1.
+                        next(visitor, &self.time_stream.broadcast(), &attrs1, interval)
+                }
             }
             Expr::Prev(e1, interval) =>{
                 let (attrs1, stream) = self.create_stream_from_evaluation_plan(visitor, *e1, dedup);
@@ -722,6 +727,129 @@ mod tests {
 
         test_dataflow(policy, data, times, expected);
     }
+
+    #[test]
+    fn prev_test_our() {
+        let data = vec![
+            vec!["a(2)", "b(2)"],
+            vec!["a(4)"],
+            vec!["a(3)", "b(4)"]
+        ];
+
+        let times = vec![(0,9), (1,10), (2,11)];
+        let policy = "Prev [1,1] (a(x) && b(x))".to_string();
+        let expected = vec![
+            (1,
+             vec![
+                 Data(true, vec![Int(2)]),
+             ]
+            ),
+        ];
+        test_dataflow_unordered(policy, data, times, expected);
+    }
+    #[test]
+    fn prev_test_our2() {
+        let data = vec![
+            vec!["a(2)", "b(2)"],
+            vec!["a(4)"],
+            vec!["a(3)", "b(4)"]
+        ];
+
+        let times = vec![(0,0), (1,1), (2,2), (3,3)];
+        let policy = "Prev [0,inf] a(x) && b(x)".to_string();
+        let expected = vec![
+            (2,
+             vec![
+                 Data(true, vec![Int(4)]),
+             ]
+            ),
+        ];
+        test_dataflow_unordered(policy, data, times, expected);
+    }
+
+    #[test]
+    fn prev_test_our_3() {
+        let data = vec![
+            vec!["a(2)", "b(2)"],
+            vec!["a(4)"],
+            vec!["a(3)", "b(4)"],
+            vec!["a(5)", "b(5)"],
+            vec!["a(1)", "b(7)"]
+        ];
+
+        let times = vec![(0,9), (1,10), (2,11), (3,12), (4,13)];
+        let policy = "Prev [1,1] (a(x) && b(x))".to_string();
+        let expected = vec![
+            (1,
+             vec![
+                 Data(true, vec![Int(2)]),
+             ]
+            ),
+            (4,
+             vec![
+                 Data(true, vec![Int(5)]),
+             ]
+            ),
+        ];
+        test_dataflow_unordered(policy, data, times, expected);
+    }
+
+    #[test]
+    fn prev_test_our4() {
+        let data = vec![
+            vec!["a(2)", "b(2)"],
+            vec!["a(4)"],
+            vec!["a(3)", "b(4)"]
+        ];
+
+        let times = vec![(0,0), (1,1), (2,2)];
+        let policy = "Prev [0,inf] a(x)".to_string();
+        let expected = vec![
+            (1,
+             vec![
+                 Data(true, vec![Int(2)]),
+             ]
+            ),
+            (2,
+             vec![
+                 Data(true, vec![Int(4)]),
+             ]
+            ),
+        ];
+        test_dataflow_unordered(policy, data, times, expected);
+    }
+
+    #[test]
+    fn prev_no_interval_multiple() {
+        let data = vec![
+            vec!["b(2)"],
+            vec!["b(5)"],
+            vec!["a(2)"],
+        ];
+
+        let times = vec![
+            (0,0),
+            (1,1),
+            (2,2),
+        ];
+        let policy = "Prev [0,inf] b(x)".to_string();
+
+        let expected = vec![
+            (1,
+             vec![
+                 Data(true, vec![Int(2)]),
+             ]
+            ),
+            (2,
+             vec![
+                 Data(true, vec![Int(5)]),
+             ]
+            ),
+        ];
+        test_dataflow_unordered(policy, data, times, expected);
+    }
+
+
 
     #[test]
     fn filter_test_value_1() {

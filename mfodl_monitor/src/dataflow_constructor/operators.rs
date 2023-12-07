@@ -107,7 +107,6 @@ impl<G: Scope, D1: timely::Data> OperatorsWithSummary<G, D1> for Stream<G, D1> {
 
         stream
     }
-
 }
 
 
@@ -1096,9 +1095,10 @@ impl<G: Scope<Timestamp = usize>> Operators<G> for Stream<G, Record> {
     fn next_zero_inf(&self, visitor: &mut usize, attrs: &Vec<String>) -> (Vec<String>, Stream<G, Record>) {
         *visitor = visitor.clone() + 1;
         let worker_index = self.scope().index().clone();
-        let key_exchange = key_exchange_non_temporal!(attrs);
+        let indices : Vec<usize> = (0..attrs.len()).collect();
+        let key_exchange = key_exchange_non_temporal!(indices);
 
-        let output = self.unary(key_exchange, "Prev", |capability,_| {
+        let output = self.unary(key_exchange, "Next_zero_infinity", |capability,_| {
             let mut data_vec = Vec::new();
             move |data_input, output| {
                 data_input.for_each(|time, data| {
@@ -1243,7 +1243,6 @@ impl<G: Scope<Timestamp = usize>> Operators<G> for Stream<G, Record> {
         });
         (attrs.clone(), output)
     }
-
 
     fn once(&self, visitor: &mut usize, time_stream: &Stream<G, usize>, attrs: &Vec<String>, interval: TimeInterval, deduplication: bool) -> (Vec<String>, Stream<G, Record>) {
         *visitor = visitor.clone() + 1;
@@ -1727,13 +1726,11 @@ impl<G: Scope<Timestamp = usize>> Operators<G> for Stream<G, Record> {
                             Data(_, tuple) => {
                                 let vals : Vec<usize> = (0..tp+1).collect();
                                 out(vals, tuple, &mut results, &mut unique_res);
-
                                 results.iter_mut().for_each(|(tp_tmp, data)| {
                                     if let Some(cap) = cap.as_mut() {
                                         output.session(&cap.delayed(tp_tmp)).give_iterator(data.drain(..));
                                     }
                                 });
-
                                 results.retain(|_v, data| {
                                     !data.is_empty()
                                 });
@@ -1751,7 +1748,6 @@ impl<G: Scope<Timestamp = usize>> Operators<G> for Stream<G, Record> {
                 });
             }
         });
-
         (attrs.clone(), output)
     }
 }

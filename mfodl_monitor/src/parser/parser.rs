@@ -908,6 +908,19 @@ mod tests {
     }
 
     #[test]
+    fn prev_inf() {
+        let variable1 = "x";
+        let input = &format!("Prev [0,inf] p({variable1})");
+
+        let expected = build_prev(
+            build_fact("p", vec![variable1.clone()]),
+            TimeInterval::new(TS::FINITE(0), TS::INFINITY)
+        );
+        let actual = parse_formula(input);
+        assert_eq!(expected, actual);
+    }
+
+    #[test]
     fn equals_conj() {
         let variable = "x";
         let input = &format!("p({v}) && {v} == 5", v = variable);
