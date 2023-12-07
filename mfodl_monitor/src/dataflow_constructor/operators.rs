@@ -1095,11 +1095,14 @@ impl<G: Scope<Timestamp = usize>> Operators<G> for Stream<G, Record> {
     fn next_zero_inf(&self, visitor: &mut usize, attrs: &Vec<String>) -> (Vec<String>, Stream<G, Record>) {
         *visitor = visitor.clone() + 1;
         let worker_index = self.scope().index().clone();
-        let indices : Vec<usize> = (0..attrs.len()).collect();
-        let key_exchange = key_exchange_non_temporal!(indices);
 
-        let output = self.unary(key_exchange, "Next_zero_infinity", |capability,_| {
+        let mut end_of_stream = false;
+        let mut end_of_stream_tp = 0;
+
+        let output = self.unary_frontier(Pipeline, "Next_zero_infinity", |capability,_| {
             let mut data_vec = Vec::new();
+            let mut times = Vec::with_capacity(8);
+            let mut cap = Some(capability);
             move |data_input, output| {
                 data_input.for_each(|time, data| {
                     let tp = time.time().clone();
@@ -1108,17 +1111,45 @@ impl<G: Scope<Timestamp = usize>> Operators<G> for Stream<G, Record> {
                         match rec {
                             Data(_, tuple) => {
                                 if tp > 0 {
-                                    output.session(&capability.delayed(&(tp-1))).give(Data(true, tuple))
+                                    if let Some(caps) = cap.as_mut() {
+                                        output.session(&caps.delayed(&(tp - 1))).give(Data(true, tuple))
+                                    }
                                 }
                             }
                             MetaData(flag, is) => {
+                                if !flag {
+                                    end_of_stream = true;
+                                    end_of_stream_tp = tp;
+                                }
                                 if worker_index == 0 {
                                     output.session(&time).give(MetaData(flag, is))
                                 }
                             }
                         }
                     }
+                    times.push(tp);
                 });
+
+                times.retain(|tp| {
+                    if [data_input.frontier()].iter().all(|f| !f.less_equal(tp)) {
+                        let current_tp = tp.clone();
+                        if current_tp > 0 {
+                            let cut_off = current_tp - 1;
+                            if let Some(cap) = cap.as_mut() {
+                                if cap.time().clone() < cut_off {
+                                    cap.downgrade(&cut_off);
+                                }
+                            }
+                        }
+                        false
+                    } else {
+                        true
+                    }
+                });
+
+                if [data_input.frontier()].iter().all(|f| !f.less_equal(&end_of_stream_tp)) {
+                    cap = None;
+                }
             }
         });
         (attrs.clone(), output)
@@ -1713,7 +1744,10 @@ impl<G: Scope<Timestamp = usize>> Operators<G> for Stream<G, Record> {
         let mut unique_res : HashMap<usize, HashSet<Vec<Constant>>> = HashMap::with_capacity(8);
         let out = if !deduplication {stream_deduplicated_output} else {stream_not_deduplicated_output};
 
-        let output = self.unary(pact, "Zero_inf_eventually", |capability, _| {
+        let mut end_of_stream = false;
+        let mut end_of_stream_tp = 0;
+
+        let output = self.unary_frontier(pact, "Zero_inf_eventually", |capability, _| {
             let mut data_vec = Vec::new();
             let mut cap = Some(capability);
 
@@ -1737,7 +1771,8 @@ impl<G: Scope<Timestamp = usize>> Operators<G> for Stream<G, Record> {
                             }
                             MetaData(flag, is) => {
                                 if !flag {
-                                    cap = None;
+                                    end_of_stream = true;
+                                    end_of_stream_tp = tp;
                                 }
                                 if worker_index == 0 {
                                     output.session(&time).give(MetaData(flag, is));
@@ -1746,6 +1781,10 @@ impl<G: Scope<Timestamp = usize>> Operators<G> for Stream<G, Record> {
                         }
                     }
                 });
+
+                if [input.frontier()].iter().all(|f| !f.less_equal(&end_of_stream_tp)) {
+                    cap = None;
+                }
             }
         });
         (attrs.clone(), output)
