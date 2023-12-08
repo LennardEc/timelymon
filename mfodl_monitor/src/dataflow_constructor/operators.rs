@@ -260,13 +260,18 @@ pub trait Operators<G: Scope<Timestamp = usize>> {
         interval : TimeInterval
     ) -> (Vec<String>, Stream<G, Record>);
 
-    fn prev_zero_inf(
+    /*fn prev_zero_inf(
         &self,
         visitor: &mut usize,
         time_stream: &Stream<G, usize>,
         attrs: &Vec<String>,
-    ) -> (Vec<String>, Stream<G, Record>);
+    ) -> (Vec<String>, Stream<G, Record>);*/
 
+    fn prev_zero_inf(
+        &self,
+        visitor: &mut usize,
+        attrs: &Vec<String>,
+    ) -> (Vec<String>, Stream<G, Record>);
 
     fn once(
         &self,
@@ -1023,13 +1028,11 @@ impl<G: Scope<Timestamp = usize>> Operators<G> for Stream<G, Record> {
                             output.session(&time.delayed(&tmp_tp)).give(res);
                         }
                     }
-
                     times.push(tp);
                 });
 
                 data_input.for_each(|time, data| {
                     let tp = time.time().clone();
-                    //notificator.notify_at(time.delayed(&tp));
                     data.swap(&mut data_vec);
                     for rec in data_vec.drain(..) {
                         match rec {
@@ -1162,14 +1165,12 @@ impl<G: Scope<Timestamp = usize>> Operators<G> for Stream<G, Record> {
         let mut stash : HashMap<usize, Vec<Vec<Constant>>> = HashMap::new();
         let worker_index = self.scope().index().clone();
 
-        // for [ts',P(x,y)] send P(x,y) at previous ts'' if in interval
         let output = self.binary_frontier(time_stream, Pipeline, Pipeline, "Prev", |_,_| {
             let mut time_vec = Vec::new();
             let mut data_vec = Vec::new();
             move |data_input, time_input, output| {
                 time_input.for_each(|time, data| {
                     let tp = time.time().clone();
-
                     data.swap(&mut time_vec);
                     for ts in time_vec.drain(..) {
                         tp_to_ts.entry(tp).or_insert_with(|| ts);
@@ -1189,7 +1190,6 @@ impl<G: Scope<Timestamp = usize>> Operators<G> for Stream<G, Record> {
 
                 data_input.for_each(|time, data| {
                     let tp = time.time().clone();
-
                     data.swap(&mut data_vec);
                     for rec in data_vec.drain(..) {
                         match rec {
@@ -1223,7 +1223,119 @@ impl<G: Scope<Timestamp = usize>> Operators<G> for Stream<G, Record> {
         (attrs.clone(), output)
     }
 
-    fn prev_zero_inf(&self, visitor: &mut usize, time_stream: &Stream<G, usize>, attrs: &Vec<String>) -> (Vec<String>, Stream<G, Record>) {
+    fn prev_zero_inf(&self, visitor: &mut usize, attrs: &Vec<String>) -> (Vec<String>, Stream<G, Record>) {
+        *visitor = visitor.clone() + 1;
+
+        let worker_index = self.scope().index().clone();
+        let mut max_tp = 0;
+        let mut stash = HashMap::new();
+
+        let mut end_of_stream = false;
+        let mut end_of_stream_tp = 0;
+
+        let output = self.unary_frontier(Pipeline, "Prev_zero_inf", |capability,_| {
+            let mut data_vec = Vec::new();
+            let mut times : Vec<usize> = Vec::with_capacity(8);
+            let mut cap = Some(capability);
+            move |input, output| {
+                input.for_each(|time, data| {
+                    let tp = time.time().clone();
+                    data.swap(&mut data_vec);
+                    for rec in data_vec.drain(..) {
+                        match rec {
+                            Data(_, tuple) => {
+                                //println!("before @{}  max_tp {}   index {}", tp, max_tp, worker_index);
+                                if tp < max_tp {
+                                    //println!("  Send at @{} {:?}", tp+1, tuple);
+                                    if let Some(capas) = cap.as_mut() {
+                                        output.session(&capas.delayed(&(tp+1))).give(Data(true, tuple));
+                                    }
+                                } else {
+                                    //println!("  Stash at @{tp} {:?}  index {}", tuple, worker_index);
+                                    stash.entry(tp).or_insert_with(|| Vec::new()).push(tuple);
+                                }
+
+                                stash.retain(|k, v| {
+                                    if *k < max_tp {
+                                        for tup in v.drain(..) {
+                                            //println!("   Send from Stash {} {:?} index {}", k+1, tup, worker_index);
+                                            if let Some(capas) = cap.as_mut() {
+                                                output.session(&capas.delayed(&(k+1))).give(Data(true, tup));
+                                            }
+                                            //output.session(&time.delayed(&(k+1))).give(Data(true, tup));
+                                        }
+                                        false
+                                    } else {
+                                        true
+                                    }
+                                });
+
+
+                                max_tp = max(max_tp, tp);
+                                //println!("after @{}  max_tp {}", tp, max_tp);
+                                //max_tp = max(max_tp, tp);
+                                times.push(tp);
+                                times.sort();
+                            }
+                            MetaData(flag, is) => {
+                                if !flag {
+                                    end_of_stream = true;
+                                    end_of_stream_tp = tp; // end_of_stream_tp - 1 is max_tp
+                                    //println!("highest tp {}", end_of_stream_tp);
+
+                                    /*for (k,v) in stash.clone() {
+                                        println!("{k}   {:?}", v);
+                                    }*/
+
+                                    let final_max_tp = if end_of_stream_tp > 0 {end_of_stream_tp-1} else { 0 };
+
+                                    // clear stash with the knowledge of the highest possible max tp
+                                    stash.retain(|k, v| {
+                                        //println!("{k} < {final_max_tp}");
+                                        if *k < final_max_tp {
+                                            for tup in v.drain(..) {
+                                                //println!("   Send from Meta Stash {} {:?}   {}", k+1, tup, worker_index);
+                                                if let Some(capas) = cap.as_mut() {
+                                                    output.session(&capas.delayed(&(k+1))).give(Data(true, tup));
+                                                }
+                                                //output.session(&time.delayed(&(k+1))).give(Data(true, tup));
+                                            }
+                                            false
+                                        } else {
+                                            true
+                                        }
+                                    });
+                                }
+                                if worker_index == 0 {
+                                    output.session(&time).give(MetaData(flag, is))
+                                }
+                            }
+                        }
+                    }
+                });
+
+                times.retain(|tp| {
+                    if [input.frontier()].iter().all(|f| !f.less_equal(tp)) {
+                        if let Some(cap) = cap.as_mut() {
+                            //println!("frontier tp {}    current cap {}", tp, cap.time().clone());
+                            cap.downgrade(&(tp+1));
+                        }
+                        false
+                    } else {
+                        true
+                    }
+                });
+
+                if [input.frontier()].iter().all(|f| !f.less_equal(&end_of_stream_tp)) {
+                    cap = None;
+                    //panic!()
+                }
+            }
+        });
+        (attrs.clone(), output)
+    }
+
+    /*fn prev_zero_inf(&self, visitor: &mut usize, time_stream: &Stream<G, usize>, attrs: &Vec<String>) -> (Vec<String>, Stream<G, Record>) {
         *visitor = visitor.clone() + 1;
 
         let worker_index = self.scope().index().clone();
@@ -1232,7 +1344,6 @@ impl<G: Scope<Timestamp = usize>> Operators<G> for Stream<G, Record> {
 
         let output = self.binary_frontier_sum(time_stream, Pipeline, Pipeline, "Prev", 0, 1, |_,_| {
             let mut data_vec = Vec::new();
-
             move |data_input, time_input, output| {
                 time_input.for_each(|time, _| {
                     let tp = time.time().clone();
@@ -1242,7 +1353,6 @@ impl<G: Scope<Timestamp = usize>> Operators<G> for Stream<G, Record> {
                         }
                         max_tp = tp;
                     }
-
                 });
 
                 data_input.for_each(|time, data| {
@@ -1273,7 +1383,7 @@ impl<G: Scope<Timestamp = usize>> Operators<G> for Stream<G, Record> {
             }
         });
         (attrs.clone(), output)
-    }
+    }*/
 
     fn once(&self, visitor: &mut usize, time_stream: &Stream<G, usize>, attrs: &Vec<String>, interval: TimeInterval, deduplication: bool) -> (Vec<String>, Stream<G, Record>) {
         *visitor = visitor.clone() + 1;
