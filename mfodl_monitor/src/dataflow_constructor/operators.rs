@@ -1244,25 +1244,20 @@ impl<G: Scope<Timestamp = usize>> Operators<G> for Stream<G, Record> {
                     for rec in data_vec.drain(..) {
                         match rec {
                             Data(_, tuple) => {
-                                //println!("before @{}  max_tp {}   index {}", tp, max_tp, worker_index);
                                 if tp < max_tp {
-                                    //println!("  Send at @{} {:?}", tp+1, tuple);
                                     if let Some(capas) = cap.as_mut() {
                                         output.session(&capas.delayed(&(tp+1))).give(Data(true, tuple));
                                     }
                                 } else {
-                                    //println!("  Stash at @{tp} {:?}  index {}", tuple, worker_index);
                                     stash.entry(tp).or_insert_with(|| Vec::new()).push(tuple);
                                 }
 
                                 stash.retain(|k, v| {
                                     if *k < max_tp {
                                         for tup in v.drain(..) {
-                                            //println!("   Send from Stash {} {:?} index {}", k+1, tup, worker_index);
                                             if let Some(capas) = cap.as_mut() {
                                                 output.session(&capas.delayed(&(k+1))).give(Data(true, tup));
                                             }
-                                            //output.session(&time.delayed(&(k+1))).give(Data(true, tup));
                                         }
                                         false
                                     } else {
@@ -1272,33 +1267,23 @@ impl<G: Scope<Timestamp = usize>> Operators<G> for Stream<G, Record> {
 
 
                                 max_tp = max(max_tp, tp);
-                                //println!("after @{}  max_tp {}", tp, max_tp);
-                                //max_tp = max(max_tp, tp);
                                 times.push(tp);
                                 times.sort();
                             }
                             MetaData(flag, is) => {
                                 if !flag {
                                     end_of_stream = true;
-                                    end_of_stream_tp = tp; // end_of_stream_tp - 1 is max_tp
-                                    //println!("highest tp {}", end_of_stream_tp);
-
-                                    /*for (k,v) in stash.clone() {
-                                        println!("{k}   {:?}", v);
-                                    }*/
-
+                                    end_of_stream_tp = tp;
+                                    // end_of_stream_tp - 1 is max_tp
                                     let final_max_tp = if end_of_stream_tp > 0 {end_of_stream_tp-1} else { 0 };
 
                                     // clear stash with the knowledge of the highest possible max tp
                                     stash.retain(|k, v| {
-                                        //println!("{k} < {final_max_tp}");
                                         if *k < final_max_tp {
                                             for tup in v.drain(..) {
-                                                //println!("   Send from Meta Stash {} {:?}   {}", k+1, tup, worker_index);
                                                 if let Some(capas) = cap.as_mut() {
                                                     output.session(&capas.delayed(&(k+1))).give(Data(true, tup));
                                                 }
-                                                //output.session(&time.delayed(&(k+1))).give(Data(true, tup));
                                             }
                                             false
                                         } else {
@@ -1317,7 +1302,6 @@ impl<G: Scope<Timestamp = usize>> Operators<G> for Stream<G, Record> {
                 times.retain(|tp| {
                     if [input.frontier()].iter().all(|f| !f.less_equal(tp)) {
                         if let Some(cap) = cap.as_mut() {
-                            //println!("frontier tp {}    current cap {}", tp, cap.time().clone());
                             cap.downgrade(&(tp+1));
                         }
                         false
@@ -1328,7 +1312,6 @@ impl<G: Scope<Timestamp = usize>> Operators<G> for Stream<G, Record> {
 
                 if [input.frontier()].iter().all(|f| !f.less_equal(&end_of_stream_tp)) {
                     cap = None;
-                    //panic!()
                 }
             }
         });
