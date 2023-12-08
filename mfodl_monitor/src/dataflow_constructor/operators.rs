@@ -1866,12 +1866,12 @@ impl<G: Scope<Timestamp = usize>> Operators<G> for Stream<G, Record> {
                                 let range = if unique_res.contains_key(&tuple) {
                                     let curr_last = unique_res.entry(tuple.clone()).or_default().clone();
                                     if tp >= curr_last {
-                                        unique_res.insert(tuple.clone(), (tp + 1));
-                                        (curr_last..tp+1)
+                                        unique_res.insert(tuple.clone(), tp + 1);
+                                        curr_last..tp+1
                                     } else { 0..0 }
                                 } else {
                                     unique_res.insert(tuple.clone(), tp+1);
-                                    (0..tp+1)
+                                    0..tp+1
                                 };
 
                                 if let Some(cap) = cap.as_mut() {
