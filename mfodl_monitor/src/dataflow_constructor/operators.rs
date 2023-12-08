@@ -1251,7 +1251,6 @@ impl<G: Scope<Timestamp = usize>> Operators<G> for Stream<G, Record> {
                                 } else {
                                     stash.entry(tp).or_insert_with(|| Vec::new()).push(tuple);
                                 }
-
                                 stash.retain(|k, v| {
                                     if *k < max_tp {
                                         for tup in v.drain(..) {
@@ -1264,8 +1263,6 @@ impl<G: Scope<Timestamp = usize>> Operators<G> for Stream<G, Record> {
                                         true
                                     }
                                 });
-
-
                                 max_tp = max(max_tp, tp);
                                 times.push(tp);
                                 times.sort();
@@ -1276,7 +1273,6 @@ impl<G: Scope<Timestamp = usize>> Operators<G> for Stream<G, Record> {
                                     end_of_stream_tp = tp;
                                     // end_of_stream_tp - 1 is max_tp
                                     let final_max_tp = if end_of_stream_tp > 0 {end_of_stream_tp-1} else { 0 };
-
                                     // clear stash with the knowledge of the highest possible max tp
                                     stash.retain(|k, v| {
                                         if *k < final_max_tp {
@@ -1317,56 +1313,6 @@ impl<G: Scope<Timestamp = usize>> Operators<G> for Stream<G, Record> {
         });
         (attrs.clone(), output)
     }
-
-    /*fn prev_zero_inf(&self, visitor: &mut usize, time_stream: &Stream<G, usize>, attrs: &Vec<String>) -> (Vec<String>, Stream<G, Record>) {
-        *visitor = visitor.clone() + 1;
-
-        let worker_index = self.scope().index().clone();
-        let mut max_tp = 0;
-        let mut stash = Vec::new();
-
-        let output = self.binary_frontier_sum(time_stream, Pipeline, Pipeline, "Prev", 0, 1, |_,_| {
-            let mut data_vec = Vec::new();
-            move |data_input, time_input, output| {
-                time_input.for_each(|time, _| {
-                    let tp = time.time().clone();
-                    if tp > max_tp {
-                        for tuple in stash.drain(..) {
-                            output.session(&time.delayed(&(max_tp+1))).give(Data(true, tuple))
-                        }
-                        max_tp = tp;
-                    }
-                });
-
-                data_input.for_each(|time, data| {
-                    let tp = time.time().clone();
-                    data.swap(&mut data_vec);
-                    for rec in data_vec.drain(..) {
-                        match rec {
-                            Data(_, tuple) => {
-                                if tp < max_tp {
-                                    output.session(&time.delayed(&(tp+1))).give(Data(true, tuple))
-                                } else if tp == max_tp {
-                                    stash.push(tuple)
-                                } else {
-                                    for tuple in stash.drain(..) {
-                                        output.session(&time.delayed(&(tp+1))).give(Data(true, tuple))
-                                    }
-                                    max_tp = tp;
-                                }
-                            }
-                            MetaData(flag, is) => {
-                                if worker_index == 0 {
-                                    output.session(&time).give(MetaData(flag, is))
-                                }
-                            }
-                        }
-                    }
-                });
-            }
-        });
-        (attrs.clone(), output)
-    }*/
 
     fn once(&self, visitor: &mut usize, time_stream: &Stream<G, usize>, attrs: &Vec<String>, interval: TimeInterval, deduplication: bool) -> (Vec<String>, Stream<G, Record>) {
         *visitor = visitor.clone() + 1;
@@ -1825,6 +1771,7 @@ impl<G: Scope<Timestamp = usize>> Operators<G> for Stream<G, Record> {
 
         (attrs.clone(), output_stream)
     }
+
     fn eventually_zero_inf(&self, visitor: &mut usize, attrs: &Vec<String>, deduplication: bool) -> (Vec<String>, Stream<G, Record>) {
         *visitor = visitor.clone() + 1;
         // get the common subset and the location of the key variables in the rhs
