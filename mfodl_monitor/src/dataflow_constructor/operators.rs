@@ -1411,7 +1411,6 @@ impl<G: Scope<Timestamp = usize>> Operators<G> for Stream<G, Record> {
                         }
                     }
 
-
                     if interval.is_infinite() {
                         for (rec, range) in process_once_time_infinite(&mut new_beta, &mut obs_seq, interval, highest_tp_ts, relevant_tp) {
                             if !range.is_empty() {
@@ -1433,6 +1432,9 @@ impl<G: Scope<Timestamp = usize>> Operators<G> for Stream<G, Record> {
                             }
                         }
                     }
+
+                    times.push(tp);
+                    times.sort();
                 });
 
                 data_input.for_each(|time, data| {
