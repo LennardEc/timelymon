@@ -3,6 +3,7 @@
 
 use std::cmp::{max, min};
 use std::collections::{BTreeSet, HashMap, HashSet};
+use std::ops::Range;
 
 use timely::dataflow::channels::pact::{ParallelizationContract, Pipeline};
 use timely::dataflow::channels::pact::Exchange as PactExchange;
@@ -17,6 +18,7 @@ use dataflow_constructor::types::{FlowValues::Data as Data, FlowValues::MetaData
 use dataflow_constructor::partial_sequence::{Intervals, PartialSequence, SatisfactionDs};
 use parser::formula_syntax_tree::{Arg, Constant};
 use itertools::Itertools;
+use structopt::clap::value_t_or_exit;
 use timely::dataflow::channels::pushers::Tee;
 use timely::dataflow::operators::generic::{FrontieredInputHandle, OperatorInfo, OutputHandle};
 use timely::dataflow::operators::generic::builder_rc::OperatorBuilder;
@@ -282,6 +284,13 @@ pub trait Operators<G: Scope<Timestamp = usize>> {
         deduplication: bool,
     ) -> (Vec<String>, Stream<G, Record>);
 
+    fn once_zero_inf(
+        &self,
+        visitor: &mut usize,
+        attrs: &Vec<String>,
+        deduplication: bool,
+    ) -> (Vec<String>, Stream<G, Record>);
+
     fn eventually(
         &self,
         visitor: &mut usize,
@@ -294,8 +303,7 @@ pub trait Operators<G: Scope<Timestamp = usize>> {
     fn eventually_zero_inf(
         &self,
         visitor: &mut usize,
-        attrs: &Vec<String>,
-        deduplication: bool,
+        attrs: &Vec<String>
     ) -> (Vec<String>, Stream<G, Record>);
 }
 
@@ -1565,6 +1573,67 @@ impl<G: Scope<Timestamp = usize>> Operators<G> for Stream<G, Record> {
         (attrs.clone(), output_stream)
     }
 
+    fn once_zero_inf(&self, visitor: &mut usize, attrs: &Vec<String>, deduplication: bool) -> (Vec<String>, Stream<G, Record>) {
+        *visitor = visitor.clone() + 1;
+        // get the common subset and the location of the key variables in the rhs
+        let worker_index = self.scope().index().clone();
+
+        let indices : Vec<usize> = (0..attrs.len()).collect();
+        let pact = key_exchange_non_temporal!(indices);
+
+        let mut results: HashMap<usize, Vec<Record>> = HashMap::with_capacity(8);
+        let mut unique_res : HashMap<usize, HashSet<Vec<Constant>>> = HashMap::with_capacity(8);
+
+        let mut new_unique_res : HashMap<Vec<Constant>, (usize, usize)> = HashMap::with_capacity(8);
+
+        let out = if !deduplication {stream_deduplicated_output} else {stream_not_deduplicated_output};
+
+        let mut end_of_stream = false;
+        let mut end_of_stream_tp = 0;
+
+        let output = self.unary_frontier(pact, "Once_zero_inf", |capability, _| {
+            let mut data_vec = Vec::new();
+            let mut cap = Some(capability);
+
+            move |input, output| {
+                input.for_each(|time, data| {
+                    let tp = time.time().clone();
+                    data.swap(&mut data_vec);
+                    for rec in data_vec.drain(..) {
+                        match rec {
+                            Data(_, tuple) => {
+                                let vals : Vec<usize> = (0..tp+1).collect();
+                                out(vals, tuple, &mut results, &mut unique_res);
+                                results.iter_mut().for_each(|(tp_tmp, data)| {
+                                    if let Some(cap) = cap.as_mut() {
+                                        output.session(&cap.delayed(tp_tmp)).give_iterator(data.drain(..));
+                                    }
+                                });
+                                results.retain(|_v, data| {
+                                    !data.is_empty()
+                                });
+                            }
+                            MetaData(flag, is) => {
+                                if !flag {
+                                    end_of_stream = true;
+                                    end_of_stream_tp = tp;
+                                }
+                                if worker_index == 0 {
+                                    output.session(&time).give(MetaData(flag, is));
+                                }
+                            }
+                        }
+                    }
+                });
+
+                if [input.frontier()].iter().all(|f| !f.less_equal(&end_of_stream_tp)) {
+                    cap = None;
+                }
+            }
+        });
+        (attrs.clone(), output)
+    }
+
     fn eventually(&self, visitor: &mut usize, time_stream: &Stream<G, usize>, attrs: &Vec<String>, interval: TimeInterval, deduplication: bool) -> (Vec<String>, Stream<G, Record>) {
         *visitor = visitor.clone() + 1;
         // get the common subset and the location of the key variables in the rhs
@@ -1774,22 +1843,16 @@ impl<G: Scope<Timestamp = usize>> Operators<G> for Stream<G, Record> {
         (attrs.clone(), output_stream)
     }
 
-    fn eventually_zero_inf(&self, visitor: &mut usize, attrs: &Vec<String>, deduplication: bool) -> (Vec<String>, Stream<G, Record>) {
+    fn eventually_zero_inf(&self, visitor: &mut usize, attrs: &Vec<String>) -> (Vec<String>, Stream<G, Record>) {
         *visitor = visitor.clone() + 1;
         // get the common subset and the location of the key variables in the rhs
         let worker_index = self.scope().index().clone();
-
-        let indices : Vec<usize> = (0..attrs.len()).collect();
-        let pact = key_exchange_non_temporal!(indices);
-
-        let mut results: HashMap<usize, Vec<Record>> = HashMap::with_capacity(8);
-        let mut unique_res : HashMap<usize, HashSet<Vec<Constant>>> = HashMap::with_capacity(8);
-        let out = if !deduplication {stream_deduplicated_output} else {stream_not_deduplicated_output};
+        let mut unique_res : HashMap<Vec<Constant>, usize> = HashMap::with_capacity(8);
 
         let mut end_of_stream = false;
         let mut end_of_stream_tp = 0;
 
-        let output = self.unary_frontier(pact, "Zero_inf_eventually", |capability, _| {
+        let output = self.unary_frontier(Pipeline, "Eventually_zero_inf", |capability, _| {
             let mut data_vec = Vec::new();
             let mut cap = Some(capability);
 
@@ -1800,16 +1863,22 @@ impl<G: Scope<Timestamp = usize>> Operators<G> for Stream<G, Record> {
                     for rec in data_vec.drain(..) {
                         match rec {
                             Data(_, tuple) => {
-                                let vals : Vec<usize> = (0..tp+1).collect();
-                                out(vals, tuple, &mut results, &mut unique_res);
-                                results.iter_mut().for_each(|(tp_tmp, data)| {
-                                    if let Some(cap) = cap.as_mut() {
-                                        output.session(&cap.delayed(tp_tmp)).give_iterator(data.drain(..));
+                                let range = if unique_res.contains_key(&tuple) {
+                                    let curr_last = unique_res.entry(tuple.clone()).or_default().clone();
+                                    if tp >= curr_last {
+                                        unique_res.insert(tuple.clone(), (tp + 1));
+                                        (curr_last..tp+1)
+                                    } else { 0..0 }
+                                } else {
+                                    unique_res.insert(tuple.clone(), tp+1);
+                                    (0..tp+1)
+                                };
+
+                                if let Some(cap) = cap.as_mut() {
+                                    for v in range {
+                                        output.session(&cap.delayed(&v)).give(Data(true, tuple.clone()));
                                     }
-                                });
-                                results.retain(|_v, data| {
-                                    !data.is_empty()
-                                });
+                                }
                             }
                             MetaData(flag, is) => {
                                 if !flag {

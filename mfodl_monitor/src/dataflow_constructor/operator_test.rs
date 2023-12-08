@@ -2614,6 +2614,76 @@ mod test {
                 rhs.clone(),
             );
         }
+
+        let data_rhs = vec![
+            vec![StreamData::M(10, true)],
+            vec![StreamData::D(11, vec![7, 7])],
+            vec![StreamData::M(12, true)],
+            vec![StreamData::D(13, vec![7, 7])],
+            vec![StreamData::M(14, true)],
+            vec![StreamData::D(15, vec![7, 7])],
+        ];
+
+        let expected = vec![
+            (0, vec![(10, vec![7,7])]),
+            (1, vec![(11, vec![7,7])]),
+            (2, vec![(12, vec![7,7])]),
+            (3, vec![(13, vec![7,7])]),
+            (4, vec![(14, vec![7,7])]),
+            (5, vec![(15, vec![7, 7])])
+        ];
+
+        let times = vec![(0,10), (1,11), (2,12), (3,13), (4,14), (5,15)];
+        let rhs_attrs: Vec<String> = vec!["x".into(), "y".into()];
+
+        let vecs = &[0, 1, 2, 3, 4, 5];
+        let permuts1 = permutations(vecs);
+
+        let lhs_attrs: Vec<String> = vec!["x".into(), "y".into()];
+        for rhs in permuts1.clone() {
+            test_unary_once_eventually_special(
+                data_rhs.clone(),
+                lhs_attrs.clone(),
+                times.clone(),
+                expected.clone(),
+                rhs.clone(),
+            );
+        }
+
+        let data_rhs = vec![
+            vec![StreamData::D(10, vec![7, 7])],
+            vec![StreamData::D(11, vec![7, 7])],
+            vec![StreamData::D(12, vec![7, 7])],
+            vec![StreamData::D(13, vec![7, 7])],
+            vec![StreamData::D(14, vec![7, 7])],
+            vec![StreamData::D(15, vec![7, 7])],
+        ];
+
+        let expected = vec![
+            (0, vec![(10, vec![7,7])]),
+            (1, vec![(11, vec![7,7])]),
+            (2, vec![(12, vec![7,7])]),
+            (3, vec![(13, vec![7,7])]),
+            (4, vec![(14, vec![7,7])]),
+            (5, vec![(15, vec![7, 7])])
+        ];
+
+        let times = vec![(0,10), (1,11), (2,12), (3,13), (4,14), (5,15)];
+        let rhs_attrs: Vec<String> = vec!["x".into(), "y".into()];
+
+        let vecs = &[0, 1, 2, 3, 4, 5];
+        let permuts1 = permutations(vecs);
+
+        let lhs_attrs: Vec<String> = vec!["x".into(), "y".into()];
+        for rhs in permuts1.clone() {
+            test_unary_once_eventually_special(
+                data_rhs.clone(),
+                lhs_attrs.clone(),
+                times.clone(),
+                expected.clone(),
+                rhs.clone(),
+            );
+        }
     }
 
     // since tests ---------------------------------------------------------------------------------
@@ -6850,7 +6920,7 @@ mod test {
                     let (lhs_input, lhs_stream) = scope.new_unordered_input::<Record>();
                     let (_attr, output) = lhs_stream
                                 .distribute(&mut 0, true, &lhs_attrs, &vec![]).1
-                                .eventually_zero_inf(&mut 0, &lhs_attrs, false).1
+                                .eventually_zero_inf(&mut 0, &lhs_attrs).1
                                 .exhaust(&mut 0, vec![], 0);
                     let probe = output.probe();
                     output.capture_into(send);
