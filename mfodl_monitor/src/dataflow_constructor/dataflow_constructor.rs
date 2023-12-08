@@ -387,7 +387,7 @@ impl<'a, G: Scope<Timestamp = usize>> DataflowConstructor<G> {
                 let (attrs1, stream) = self.create_stream_from_evaluation_plan(visitor, *e1, dedup);
                 if interval.get_start() == Some(0) && interval.is_infinite() {
                     stream.distribute(&mut 0, true, &attrs1, &vec![]).1.
-                        eventually_zero_inf(visitor, &attrs1,dedup)
+                        eventually_zero_inf(visitor, &attrs1)
                 } else {
                     stream.distribute(&mut 0, true, &attrs1, &vec![]).1.
                         eventually(visitor, &self.time_stream.broadcast(),&attrs1, interval, dedup)
