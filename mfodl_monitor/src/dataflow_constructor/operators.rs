@@ -1570,15 +1570,16 @@ impl<G: Scope<Timestamp = usize>> Operators<G> for Stream<G, Record> {
         *visitor = visitor.clone() + 1;
         // get the common subset and the location of the key variables in the rhs
         let worker_index = self.scope().index().clone();
-        let mut betas : HashMap<Vec<Constant>, usize> = HashMap::new();
+        let mut betas : HashMap<Vec<Constant>, (usize, usize)> = HashMap::new();
 
         let mut end_of_stream = false;
         let mut end_of_stream_tp = 0;
 
         let mut max_tp = 0;
 
-        let output = self.unary_frontier(Pipeline, "Once_zero_inf", |_, _| {
+        let output = self.unary_frontier(Pipeline, "Once_zero_inf", |capability, _| {
             let mut data_vec = Vec::new();
+            let mut cap = Some(capability);
 
             move |input, output| {
                 input.for_each(|time, data| {
@@ -1589,27 +1590,37 @@ impl<G: Scope<Timestamp = usize>> Operators<G> for Stream<G, Record> {
                             Data(_, tuple) => {
                                 if tp > max_tp {
                                     // produce new output for all existing alphas
-                                    let mut keys = Vec::with_capacity(betas.len());
-                                    for key in betas.keys() {
-                                        keys.push(Data(true, key.clone()))
+                                    let mut update = Vec::new();
+                                    for (key, (low, high)) in betas.iter_mut() {
+                                        if high.clone() < tp {
+                                            update.push((key.clone(), (*low, tp)));
+                                            if let Some(capas) = cap.as_mut() {
+                                                for v in *high+1..tp+1 {
+                                                    output.session(&capas.delayed(&v)).give(Data(true, key.clone()));
+                                                }
+                                            }
+                                        }
                                     }
-                                    output.session(&time).give_iterator(keys.into_iter());
+
+                                    for (key, tup) in update {
+                                        betas.insert(key, tup);
+                                    }
                                 }
 
                                 max_tp = max(max_tp, tp);
 
                                 if betas.contains_key(&tuple) {
                                     // potentially produce new output for a existing beta
-                                    let current_tp = *betas.entry(tuple.clone()).or_default();
+                                    let (current_tp, highest_tp) = *betas.entry(tuple.clone()).or_default();
                                     if tp < current_tp {
-                                        betas.insert(tuple.clone(), tp);
+                                        betas.insert(tuple.clone(), (tp, highest_tp));
                                         for v in tp..current_tp {
                                             output.session(&time.delayed(&v)).give(Data(true,tuple.clone()));
                                         }
                                     }
                                 } else {
                                     // add new beta
-                                    betas.insert(tuple.clone(), tp);
+                                    betas.insert(tuple.clone(), (tp, max_tp));
                                     for v in tp..max_tp+1 {
                                         output.session(&time.delayed(&v)).give(Data(true, tuple.clone()));
                                     }
@@ -1634,6 +1645,10 @@ impl<G: Scope<Timestamp = usize>> Operators<G> for Stream<G, Record> {
                         }
                     }
                 });
+
+                if [input.frontier()].iter().all(|f| !f.less_equal(&end_of_stream_tp)) {
+                    cap = None;
+                }
             }
         });
         (attrs.clone(), output)
