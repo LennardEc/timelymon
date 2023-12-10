@@ -2725,6 +2725,41 @@ mod test {
             );
         }
 
+        let data_rhs = vec![
+            vec![StreamData::D(10, vec![1, 10]), StreamData::D(10, vec![3, 10]), StreamData::D(10, vec![4, 10]), ],
+            vec![StreamData::M(11, true)],
+            vec![StreamData::D(12, vec![2, 100])],
+            vec![StreamData::D(13, vec![5, 5])],
+            vec![StreamData::D(14, vec![6, 6])],
+            vec![StreamData::M(15, true)],
+        ];
+
+        let expected = vec![
+            (0, vec![(10, vec![1,10]), (10, vec![3,10]), (10, vec![4,10])]),
+            (1, vec![(11, vec![1,10]), (11, vec![3,10]), (11, vec![4,10])]),
+            (2, vec![(12, vec![2,100]), (12, vec![1,10]), (12, vec![3,10]), (12, vec![4,10])]),
+            (3, vec![(13, vec![5,5]), (13, vec![2,100]), (13, vec![1,10]), (13, vec![3,10]), (13, vec![4,10])]),
+            (4, vec![(14, vec![6,6]), (14, vec![5,5]), (14, vec![2,100]), (14, vec![1,10]), (14, vec![3,10]), (14, vec![4,10])]),
+            (5, vec![(15, vec![6,6]), (15, vec![5,5]), (15, vec![2,100]), (15, vec![1,10]), (15, vec![3,10]), (15, vec![4,10])]),
+        ];
+
+        let times = vec![(0,10), (1,11), (2,12), (3,13), (4,14), (5,15)];
+        let rhs_attrs: Vec<String> = vec!["x".into(), "y".into()];
+
+        let vecs = &[0, 1, 2, 3, 4, 5];
+        let permuts = permutations(vecs);
+
+        let lhs_attrs: Vec<String> = vec!["x".into(), "y".into()];
+        for rhs in permuts.clone() {
+            test_unary_once_special(
+                data_rhs.clone(),
+                lhs_attrs.clone(),
+                times.clone(),
+                expected.clone(),
+                rhs.clone(),
+            );
+        }
+
         /*let data_rhs = vec![
             vec![StreamData::M(10, true)],
             vec![StreamData::M(11, true)],

@@ -1637,6 +1637,24 @@ impl<G: Scope<Timestamp = usize>> Operators<G> for Stream<G, Record> {
                                         keys.push(Data(true, key.clone()))
                                     }
                                     output.session(&time).give_iterator(keys.into_iter());*/
+                                } else {
+                                    let mut update = Vec::new();
+                                    for (key, (low, high)) in betas.iter_mut() {
+                                        if high.clone() < tp {
+                                            update.push((key.clone(), (*low, tp)));
+                                            if let Some(capas) = cap.as_mut() {
+                                                for v in *high+1..tp+1 {
+                                                    output.session(&capas.delayed(&v)).give(Data(true, key.clone()));
+                                                }
+                                            }
+                                        }
+                                    }
+
+                                    for (key, tup) in update {
+                                        betas.insert(key, tup);
+                                    }
+
+                                    max_tp = max(max_tp, tp);
                                 }
                                 if worker_index == 0 {
                                     output.session(&time).give(MetaData(flag, is));
