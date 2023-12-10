@@ -3,7 +3,6 @@
 
 use std::cmp::{max, min};
 use std::collections::{BTreeSet, HashMap, HashSet};
-use std::ops::Range;
 
 use timely::dataflow::channels::pact::{ParallelizationContract, Pipeline};
 use timely::dataflow::channels::pact::Exchange as PactExchange;
@@ -18,7 +17,6 @@ use dataflow_constructor::types::{FlowValues::Data as Data, FlowValues::MetaData
 use dataflow_constructor::partial_sequence::{Intervals, PartialSequence, SatisfactionDs};
 use parser::formula_syntax_tree::{Arg, Constant};
 use itertools::Itertools;
-use structopt::clap::value_t_or_exit;
 use timely::dataflow::channels::pushers::Tee;
 use timely::dataflow::operators::generic::{FrontieredInputHandle, OperatorInfo, OutputHandle};
 use timely::dataflow::operators::generic::builder_rc::OperatorBuilder;
@@ -111,8 +109,6 @@ impl<G: Scope, D1: timely::Data> OperatorsWithSummary<G, D1> for Stream<G, D1> {
     }
 }
 
-
-
 fn ternary_frontier<B, L, G, P1, P2, P3>(
     lhs_stream : Stream<G, Record>, rhs_stream : Stream<G, Record>, time_stream: Stream<G, usize>,
     lhs_pact : P1, rhs_pact : P2, time_pact: P3, constructor: B) -> Stream<G, Record>
@@ -148,6 +144,104 @@ fn ternary_frontier<B, L, G, P1, P2, P3>(
     });
     output_stream
 }
+
+pub trait SupportOperators<G: Scope<Timestamp = usize>> {
+    fn distribute(
+        &self,
+        visitor: &mut usize,
+        side: bool,
+        lhs_attrs: &Vec<String>,
+        rhs_attrs: &Vec<String>,
+    ) -> (Vec<String>, Stream<G, Record>);
+
+    fn exhaust(&self, visitor: &mut usize, fv: Vec<String>, out: i32) -> (Vec<String>, Stream<G, Record>);
+}
+
+impl<G: Scope<Timestamp = usize>> SupportOperators<G> for Stream<G, Record> {
+    // // has to be used before temporal operators to ensure that each worker receives all necessary metadata
+    fn distribute(&self, visitor: &mut usize, side: bool, lhs_attrs: &Vec<String>, rhs_attrs: &Vec<String>) -> (Vec<String>, Stream<G, Record>) {
+        *visitor = visitor.clone() + 1;
+        let peers = self.scope().peers() as u64;
+        let (_, lhs_key_indices, rhs_key_indices) =
+            find_common_bound_variables(lhs_attrs.clone(), rhs_attrs.clone());
+
+        let key_indices = if side {
+            lhs_key_indices
+        } else {
+            // Indicates if the operator is Once or Eventually
+            if rhs_key_indices.is_empty() {
+                let mut tmp = Vec::with_capacity(rhs_attrs.len());
+                for i in 0..rhs_attrs.len() {
+                    tmp.push(i);
+                }
+                tmp
+            } else {
+                rhs_key_indices
+            }
+        };
+
+        let output = self
+            .flat_map(move |data| {
+                let range = match &data {
+                    Data(_, rec) => {
+                        if !rec.is_empty() {
+                            let k1 = split_keys_ref(rec, &key_indices);
+                            let hash = calculate_hash(&k1);
+                            hash..hash + 1
+                        }else {
+                            0..peers
+                        }
+                    }
+                    _ => 0..peers,
+                };
+                range.map(move |i| (i, data.clone()))
+            })
+            .exchange(|ix| ix.0)
+            .map(|i| i.1);
+
+        let attrs = if side { lhs_attrs } else { rhs_attrs };
+        (attrs.clone(), output)
+    }
+
+    // todo add time table and map ts to output before outputting more expressive options
+    fn exhaust(&self, visitor: &mut usize, _free_variables : Vec<String>, out: i32) -> (Vec<String>, Stream<G, Record>) {
+        *visitor = visitor.clone() + 1;
+        let mut vector1 = Vec::new();
+
+        let out_stream = match out {
+            0 => {//write to file
+                Filter::filter(self, move |rec| match rec {
+                    Data(true, _) => true,
+                    _ => false
+                })
+            },
+            1 => {//print to stdin
+                self.unary(Pipeline, "Stdout print", move |_,_| move |input, _output| {
+                    input.for_each(|time, data| {
+                        data.swap(&mut vector1);
+                        for rec in vector1.drain(..) {
+                            match rec {
+                                Data(true, arg) => {
+                                    println!("@todo (time-point {}): {}", time.time(), format_record(arg))
+                                }
+                                _ => {}
+                            }
+                        }});
+                })
+            },
+            _ => {
+                //disregard output
+                Filter::filter(self, move |_| false)
+            }
+        };
+
+        (vec![], out_stream)
+    }
+}
+
+
+
+
 
 // We need to use Record instead of D, because we need to be able to access the
 // individual data elements and perform .get operations on the vector. I need
@@ -222,16 +316,6 @@ pub trait Operators<G: Scope<Timestamp = usize>> {
         val: Arg,
     ) -> (Vec<String>, Stream<G, Record>);
 
-    fn distribute(
-        &self,
-        visitor: &mut usize,
-        side: bool,
-        lhs_attrs: &Vec<String>,
-        rhs_attrs: &Vec<String>,
-    ) -> (Vec<String>, Stream<G, Record>);
-
-    fn exhaust(&self, visitor: &mut usize, fv: Vec<String>, out: i32) -> (Vec<String>, Stream<G, Record>);
-
     fn equality(
         &self,
         visitor: &mut usize,
@@ -261,13 +345,6 @@ pub trait Operators<G: Scope<Timestamp = usize>> {
         attrs: &Vec<String>,
         interval : TimeInterval
     ) -> (Vec<String>, Stream<G, Record>);
-
-    /*fn prev_zero_inf(
-        &self,
-        visitor: &mut usize,
-        time_stream: &Stream<G, usize>,
-        attrs: &Vec<String>,
-    ) -> (Vec<String>, Stream<G, Record>);*/
 
     fn prev_zero_inf(
         &self,
@@ -895,86 +972,6 @@ impl<G: Scope<Timestamp = usize>> Operators<G> for Stream<G, Record> {
         };
 
         (attrs, output)
-    }
-
-    // // has to be used before temporal operators to ensure that each worker receives all necessary metadata
-    fn distribute(&self, visitor: &mut usize, side: bool, lhs_attrs: &Vec<String>, rhs_attrs: &Vec<String>) -> (Vec<String>, Stream<G, Record>) {
-        *visitor = visitor.clone() + 1;
-        let peers = self.scope().peers() as u64;
-        let (_, lhs_key_indices, rhs_key_indices) =
-            find_common_bound_variables(lhs_attrs.clone(), rhs_attrs.clone());
-
-        let key_indices = if side {
-            lhs_key_indices
-        } else {
-            // Indicates if the operator is Once or Eventually
-            if rhs_key_indices.is_empty() {
-                let mut tmp = Vec::with_capacity(rhs_attrs.len());
-                for i in 0..rhs_attrs.len() {
-                    tmp.push(i);
-                }
-                tmp
-            } else {
-                rhs_key_indices
-            }
-        };
-
-        let output = self
-            .flat_map(move |data| {
-                let range = match &data {
-                    Data(_, rec) => {
-                        if !rec.is_empty() {
-                            let k1 = split_keys_ref(rec, &key_indices);
-                            let hash = calculate_hash(&k1);
-                            hash..hash + 1
-                        }else {
-                            0..peers
-                        }
-                    }
-                    _ => 0..peers,
-                };
-                range.map(move |i| (i, data.clone()))
-            })
-            .exchange(|ix| ix.0)
-            .map(|i| i.1);
-
-        let attrs = if side { lhs_attrs } else { rhs_attrs };
-        (attrs.clone(), output)
-    }
-
-    // todo add time table and map ts to output before outputting more expressive options
-    fn exhaust(&self, visitor: &mut usize, _free_variables : Vec<String>, out: i32) -> (Vec<String>, Stream<G, Record>) {
-        *visitor = visitor.clone() + 1;
-        let mut vector1 = Vec::new();
-
-        let out_stream = match out {
-            0 => {//write to file
-                Filter::filter(self, move |rec| match rec {
-                    Data(true, _) => true,
-                    _ => false
-                })
-            },
-            1 => {//print to stdin
-                self.unary(Pipeline, "Stdout print", move |_,_| move |input, _output| {
-                    input.for_each(|time, data| {
-                        data.swap(&mut vector1);
-                        for rec in vector1.drain(..) {
-                            match rec {
-                                Data(true, arg) => {
-                                    println!("@todo (time-point {}): {}", time.time(), format_record(arg))
-                                }
-                                _ => {}
-                            }
-                        }});
-                })
-            },
-            _ => {
-                //disregard output
-                Filter::filter(self, move |_| false)
-            }
-        };
-
-        (vec![], out_stream)
     }
 
     fn equality(&self, visitor: &mut usize, attrs: &Vec<String>, target: &String, new_attr: &String, ) -> (Vec<String>, Stream<G, Record>) {

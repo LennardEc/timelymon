@@ -22,7 +22,7 @@ use parser::formula_syntax_tree::Arg::*;
 use parser::formula_syntax_tree::Formula::*;
 use parser::formula_syntax_tree::*;
 
-use dataflow_constructor::operators::Operators;
+use dataflow_constructor::operators::{Operators, SupportOperators};
 
 type MonitorStream<G> = Stream<G, Record>;
 type DataStream<G> = Stream<G, String>;
