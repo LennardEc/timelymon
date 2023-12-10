@@ -240,9 +240,6 @@ impl<G: Scope<Timestamp = usize>> SupportOperators<G> for Stream<G, Record> {
 }
 
 
-
-
-
 // We need to use Record instead of D, because we need to be able to access the
 // individual data elements and perform .get operations on the vector. I need
 // to know that it is a vector in order to use its functions.
@@ -364,8 +361,7 @@ pub trait Operators<G: Scope<Timestamp = usize>> {
     fn once_zero_inf(
         &self,
         visitor: &mut usize,
-        attrs: &Vec<String>,
-        deduplication: bool,
+        attrs: &Vec<String>
     ) -> (Vec<String>, Stream<G, Record>);
 
     fn eventually(
@@ -1570,27 +1566,19 @@ impl<G: Scope<Timestamp = usize>> Operators<G> for Stream<G, Record> {
         (attrs.clone(), output_stream)
     }
 
-    fn once_zero_inf(&self, visitor: &mut usize, attrs: &Vec<String>, deduplication: bool) -> (Vec<String>, Stream<G, Record>) {
+    fn once_zero_inf(&self, visitor: &mut usize, attrs: &Vec<String>) -> (Vec<String>, Stream<G, Record>) {
         *visitor = visitor.clone() + 1;
         // get the common subset and the location of the key variables in the rhs
         let worker_index = self.scope().index().clone();
-
-        let indices : Vec<usize> = (0..attrs.len()).collect();
-        let pact = key_exchange_non_temporal!(indices);
-
-        let mut results: HashMap<usize, Vec<Record>> = HashMap::with_capacity(8);
-        let mut unique_res : HashMap<usize, HashSet<Vec<Constant>>> = HashMap::with_capacity(8);
-
-        let mut new_unique_res : HashMap<Vec<Constant>, (usize, usize)> = HashMap::with_capacity(8);
-
-        let out = if !deduplication {stream_deduplicated_output} else {stream_not_deduplicated_output};
+        let mut betas : HashMap<Vec<Constant>, usize> = HashMap::new();
 
         let mut end_of_stream = false;
         let mut end_of_stream_tp = 0;
 
-        let output = self.unary_frontier(pact, "Once_zero_inf", |capability, _| {
+        let mut max_tp = 0;
+
+        let output = self.unary_frontier(Pipeline, "Once_zero_inf", |_, _| {
             let mut data_vec = Vec::new();
-            let mut cap = Some(capability);
 
             move |input, output| {
                 input.for_each(|time, data| {
@@ -1599,21 +1587,45 @@ impl<G: Scope<Timestamp = usize>> Operators<G> for Stream<G, Record> {
                     for rec in data_vec.drain(..) {
                         match rec {
                             Data(_, tuple) => {
-                                let vals : Vec<usize> = (0..tp+1).collect();
-                                out(vals, tuple, &mut results, &mut unique_res);
-                                results.iter_mut().for_each(|(tp_tmp, data)| {
-                                    if let Some(cap) = cap.as_mut() {
-                                        output.session(&cap.delayed(tp_tmp)).give_iterator(data.drain(..));
+                                if tp > max_tp {
+                                    // produce new output for all existing alphas
+                                    let mut keys = Vec::with_capacity(betas.len());
+                                    for key in betas.keys() {
+                                        keys.push(Data(true, key.clone()))
                                     }
-                                });
-                                results.retain(|_v, data| {
-                                    !data.is_empty()
-                                });
+                                    output.session(&time).give_iterator(keys.into_iter());
+                                }
+
+                                max_tp = max(max_tp, tp);
+
+                                if betas.contains_key(&tuple) {
+                                    // potentially produce new output for a existing beta
+                                    let current_tp = *betas.entry(tuple.clone()).or_default();
+                                    if tp < current_tp {
+                                        betas.insert(tuple.clone(), tp);
+                                        for v in tp..current_tp {
+                                            output.session(&time.delayed(&v)).give(Data(true,tuple.clone()));
+                                        }
+                                    }
+                                } else {
+                                    // add new beta
+                                    betas.insert(tuple.clone(), tp);
+                                    for v in tp..max_tp+1 {
+                                        output.session(&time.delayed(&v)).give(Data(true, tuple.clone()));
+                                    }
+                                }
                             }
                             MetaData(flag, is) => {
                                 if !flag {
                                     end_of_stream = true;
                                     end_of_stream_tp = tp;
+
+                                    // given final max_tp (eos_tp-1) produce last output
+                                    /*let mut keys = Vec::with_capacity(betas.len());
+                                    for key in betas.keys() {
+                                        keys.push(Data(true, key.clone()))
+                                    }
+                                    output.session(&time).give_iterator(keys.into_iter());*/
                                 }
                                 if worker_index == 0 {
                                     output.session(&time).give(MetaData(flag, is));
@@ -1622,10 +1634,6 @@ impl<G: Scope<Timestamp = usize>> Operators<G> for Stream<G, Record> {
                         }
                     }
                 });
-
-                if [input.frontier()].iter().all(|f| !f.less_equal(&end_of_stream_tp)) {
-                    cap = None;
-                }
             }
         });
         (attrs.clone(), output)
