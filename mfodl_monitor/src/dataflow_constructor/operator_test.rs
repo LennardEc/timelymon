@@ -2760,113 +2760,33 @@ mod test {
             );
         }
 
-        /*let data_rhs = vec![
-            vec![StreamData::M(10, true)],
+        let data_rhs = vec![
+            vec![StreamData::D(10, vec![1, 10])],
             vec![StreamData::M(11, true)],
-            vec![StreamData::M(12, true)],
-            vec![StreamData::M(13, true)],
-            vec![StreamData::M(14, true)],
-            vec![StreamData::D(15, vec![7, 7])],
-        ];
-
-        let expected = vec![
-            (0, vec![(10, vec![7,7])]),
-            (1, vec![(11, vec![7,7])]),
-            (2, vec![(12, vec![7,7])]),
-            (3, vec![(13, vec![7,7])]),
-            (4, vec![(14, vec![7,7])]),
-            (5, vec![(15, vec![7, 7])])
-        ];
-
-        let times = vec![(0,10), (1,11), (2,12), (3,13), (4,14), (5,15)];
-        let rhs_attrs: Vec<String> = vec!["x".into(), "y".into()];
-
-        let vecs = &[0, 1, 2, 3, 4, 5];
-        let permuts1 = permutations(vecs);
-
-        let lhs_attrs: Vec<String> = vec!["x".into(), "y".into()];
-        for rhs in permuts1.clone() {
-            test_unary_eventually_special(
-                data_rhs.clone(),
-                lhs_attrs.clone(),
-                times.clone(),
-                expected.clone(),
-                rhs.clone(),
-            );
-        }
-
-        let data_rhs = vec![
-            vec![StreamData::M(10, true)],
-            vec![StreamData::D(11, vec![7, 7])],
-        ];
-
-        let expected = vec![
-            (0, vec![(10, vec![7,7])]),
-            (1, vec![(11, vec![7,7])]),
-        ];
-
-        let times = vec![(0,10), (1,11)];
-        let rhs_attrs: Vec<String> = vec!["x".into(), "y".into()];
-
-        let vecs = &[0, 1];
-        let permuts1 = permutations(vecs);
-
-        let lhs_attrs: Vec<String> = vec!["x".into(), "y".into()];
-        for rhs in permuts1.clone() {
-            test_unary_eventually_special(
-                data_rhs.clone(),
-                lhs_attrs.clone(),
-                times.clone(),
-                expected.clone(),
-                rhs.clone(),
-            );
-        }
-
-        let data_rhs = vec![
-            vec![StreamData::D(10, vec![7, 7])],
-        ];
-
-        let expected = vec![
-            (0, vec![(10, vec![7,7])])
-        ];
-
-        let times = vec![(0,10)];
-        let rhs_attrs: Vec<String> = vec!["x".into(), "y".into()];
-
-        let vecs = &[0];
-        let permuts1 = permutations(vecs);
-
-        let lhs_attrs: Vec<String> = vec!["x".into(), "y".into()];
-        for rhs in permuts1.clone() {
-            test_unary_eventually_special(
-                data_rhs.clone(),
-                lhs_attrs.clone(),
-                times.clone(),
-                expected.clone(),
-                rhs.clone(),
-            );
-        }
-
-        let data_rhs = vec![
-            vec![StreamData::M(10, true)],
-            vec![StreamData::M(11, true)],
-            vec![StreamData::M(12, true)],
-            vec![StreamData::M(13, true)],
-            vec![StreamData::M(14, true)],
+            vec![StreamData::D(12, vec![1, 10])],
+            vec![StreamData::D(13, vec![1, 10])],
+            vec![StreamData::D(14, vec![1, 10])],
             vec![StreamData::M(15, true)],
         ];
 
-        let expected = vec![];
+        let expected = vec![
+            (0, vec![(10, vec![1,10])]),
+            (1, vec![(11, vec![1,10])]),
+            (2, vec![(12, vec![1,10])]),
+            (3, vec![(13, vec![1,10])]),
+            (4, vec![(14, vec![1,10])]),
+            (5, vec![(15, vec![1,10])]),
+        ];
 
         let times = vec![(0,10), (1,11), (2,12), (3,13), (4,14), (5,15)];
         let rhs_attrs: Vec<String> = vec!["x".into(), "y".into()];
 
         let vecs = &[0, 1, 2, 3, 4, 5];
-        let permuts1 = permutations(vecs);
+        let permuts = permutations(vecs);
 
         let lhs_attrs: Vec<String> = vec!["x".into(), "y".into()];
-        for rhs in permuts1.clone() {
-            test_unary_eventually_special(
+        for rhs in permuts.clone() {
+            test_unary_once_special(
                 data_rhs.clone(),
                 lhs_attrs.clone(),
                 times.clone(),
@@ -2874,76 +2794,6 @@ mod test {
                 rhs.clone(),
             );
         }
-
-        let data_rhs = vec![
-            vec![StreamData::M(10, true)],
-            vec![StreamData::D(11, vec![7, 7])],
-            vec![StreamData::M(12, true)],
-            vec![StreamData::D(13, vec![7, 7])],
-            vec![StreamData::M(14, true)],
-            vec![StreamData::D(15, vec![7, 7])],
-        ];
-
-        let expected = vec![
-            (0, vec![(10, vec![7,7])]),
-            (1, vec![(11, vec![7,7])]),
-            (2, vec![(12, vec![7,7])]),
-            (3, vec![(13, vec![7,7])]),
-            (4, vec![(14, vec![7,7])]),
-            (5, vec![(15, vec![7, 7])])
-        ];
-
-        let times = vec![(0,10), (1,11), (2,12), (3,13), (4,14), (5,15)];
-        let rhs_attrs: Vec<String> = vec!["x".into(), "y".into()];
-
-        let vecs = &[0, 1, 2, 3, 4, 5];
-        let permuts1 = permutations(vecs);
-
-        let lhs_attrs: Vec<String> = vec!["x".into(), "y".into()];
-        for rhs in permuts1.clone() {
-            test_unary_eventually_special(
-                data_rhs.clone(),
-                lhs_attrs.clone(),
-                times.clone(),
-                expected.clone(),
-                rhs.clone(),
-            );
-        }
-
-        let data_rhs = vec![
-            vec![StreamData::D(10, vec![7, 7])],
-            vec![StreamData::D(11, vec![7, 7])],
-            vec![StreamData::D(12, vec![7, 7])],
-            vec![StreamData::D(13, vec![7, 7])],
-            vec![StreamData::D(14, vec![7, 7])],
-            vec![StreamData::D(15, vec![7, 7])],
-        ];
-
-        let expected = vec![
-            (0, vec![(10, vec![7,7])]),
-            (1, vec![(11, vec![7,7])]),
-            (2, vec![(12, vec![7,7])]),
-            (3, vec![(13, vec![7,7])]),
-            (4, vec![(14, vec![7,7])]),
-            (5, vec![(15, vec![7, 7])])
-        ];
-
-        let times = vec![(0,10), (1,11), (2,12), (3,13), (4,14), (5,15)];
-        let rhs_attrs: Vec<String> = vec!["x".into(), "y".into()];
-
-        let vecs = &[0, 1, 2, 3, 4, 5];
-        let permuts1 = permutations(vecs);
-
-        let lhs_attrs: Vec<String> = vec!["x".into(), "y".into()];
-        for rhs in permuts1.clone() {
-            test_unary_eventually_special(
-                data_rhs.clone(),
-                lhs_attrs.clone(),
-                times.clone(),
-                expected.clone(),
-                rhs.clone(),
-            );
-        }*/
     }
 
     // since tests ---------------------------------------------------------------------------------
@@ -7457,7 +7307,7 @@ mod test {
         new_order: Vec<usize>) {
         let (send, recv) = std::sync::mpsc::channel();
         let send = std::sync::Arc::new(std::sync::Mutex::new(send));
-        timely::execute(timely::Config::process(NUM_WORKERS), move |worker| {
+timely::execute(timely::Config::process(NUM_WORKERS), move |worker| {
             let send = send.lock().unwrap().clone();
             let ((mut lhs_input, cap_lhs), (mut time_input, time_cap), _probe) = worker
                 .dataflow::<usize, _, _>(|scope| {

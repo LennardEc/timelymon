@@ -1580,6 +1580,7 @@ impl<G: Scope<Timestamp = usize>> Operators<G> for Stream<G, Record> {
         let output = self.unary_frontier(Pipeline, "Once_zero_inf", |capability, _| {
             let mut data_vec = Vec::new();
             let mut cap = Some(capability);
+            let mut times = Vec::with_capacity(8);
 
             move |input, output| {
                 input.for_each(|time, data| {
@@ -1630,13 +1631,6 @@ impl<G: Scope<Timestamp = usize>> Operators<G> for Stream<G, Record> {
                                 if !flag {
                                     end_of_stream = true;
                                     end_of_stream_tp = tp;
-
-                                    // given final max_tp (eos_tp-1) produce last output
-                                    /*let mut keys = Vec::with_capacity(betas.len());
-                                    for key in betas.keys() {
-                                        keys.push(Data(true, key.clone()))
-                                    }
-                                    output.session(&time).give_iterator(keys.into_iter());*/
                                 } else {
                                     let mut update = Vec::new();
                                     for (key, (low, high)) in betas.iter_mut() {
@@ -1661,6 +1655,23 @@ impl<G: Scope<Timestamp = usize>> Operators<G> for Stream<G, Record> {
                                 }
                             }
                         }
+                    }
+
+                    times.push(tp);
+                    times.sort();
+                });
+
+                let frontiers = &[input.frontier()];
+                times.retain(|time| {
+                    if frontiers.iter().all(|f| !f.less_equal(&time)) {
+                        let tp = time.clone();
+                        if let Some(cap) = cap.as_mut() {
+                            cap.downgrade(&(tp+1));
+
+                        }
+                        false
+                    } else {
+                        true
                     }
                 });
 
