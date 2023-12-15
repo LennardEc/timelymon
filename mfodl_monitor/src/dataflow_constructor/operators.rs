@@ -2213,6 +2213,7 @@ impl<G: Scope<Timestamp = usize>> Operators<G> for Stream<G, Record> {
                     for rec in rhs_vec.drain(..) {
                         match rec {
                             Data(_, tuple) => {
+                                println!("@{tp}   {:?}", tuple);
                                 // add betas
                                 let key_assignments = split_keys_values(tuple.clone(), rhs_index_location.clone());
                                 let tp_exists = unique_beta.contains_key(&tp);
@@ -2254,6 +2255,14 @@ impl<G: Scope<Timestamp = usize>> Operators<G> for Stream<G, Record> {
 
                 notificator.for_each(&[time_input.frontier(), lhs_input.frontier(), rhs_input.frontier()],|time, _| {
                     let tp = time.time().clone();
+                    println!("Frontier -------------- @{tp}");
+
+                    for (k, (_, map)) in alphas.iter_mut() {
+                        println!("Key: {:?}", k);
+                        for (k1, v1) in map {
+                            println!("   Values: {k1}   {:?}", v1);
+                        }
+                    }
 
                     //produce output
                     if !(rhs_eos && lhs_eos && rhs_eos_tp == lhs_eos_tp && lhs_eos_tp == tp) {
@@ -2261,12 +2270,14 @@ impl<G: Scope<Timestamp = usize>> Operators<G> for Stream<G, Record> {
                         out(anti_temporal_until(tp, &mut alphas, &mut time_table, interval), &mut results, &mut unique_res);
 
                         // send results
-                        results.iter_mut().for_each(|(tp_tmp, data)| {
-                            output.session(&time.delayed(tp_tmp)).give_iterator(data.drain(..));
-                        });
+                        if let Some(capas) = cap.as_mut() {
+                            results.iter_mut().for_each(|(tp_tmp, data)| {
+                                output.session(&capas.delayed(tp_tmp)).give_iterator(data.drain(..));
+                            });
+                        }
                     }
 
-                    if !interval.is_infinite(){
+                    /*if !interval.is_infinite(){
                         let b = interval.get_raw_end();
                         // get the ts of the frontier tp
                         let current_ts = *time_table.entry(tp).or_default();
@@ -2291,7 +2302,7 @@ impl<G: Scope<Timestamp = usize>> Operators<G> for Stream<G, Record> {
                                 unique_beta.remove(&t).unwrap_or_default();
                             }
                         }
-                    }
+                    }*/
 
                     if rhs_eos && lhs_eos && rhs_eos_tp == lhs_eos_tp && lhs_eos_tp == tp {
                         cap = None
@@ -2319,14 +2330,14 @@ pub(crate) fn anti_temporal_until(frontier_tp : usize, alphas : &mut HashMap<Vec
             if *sub > frontier_tp {
                 values.retain(|tup| {
                     // need to consider that frontier tp is above bound
-                    //println!("Sub {:?}  !contains {:?}  bound {}  frontier tp {}", sub, !contains(alpha_ds.satisfactions.clone(), frontier_tp), bound, frontier_tp);
+                    println!("Sub {:?}  !contains {:?}  bound {}  frontier tp/ts {}/{}", sub, !contains(alpha_ds.satisfactions.clone(), frontier_tp), *sub, frontier_tp, frontier_ts);
                     if !contains(alpha_ds.satisfactions.clone(), frontier_tp) {
                         let beta_ts = *tp_to_ts.entry(sub.clone()).or_default();
-                        let outdated = if !interval.is_infinite() { false } else { frontier_ts + interval.get_raw_end() < beta_ts};
+                        let outdated = if interval.is_infinite() { false } else { frontier_ts + interval.get_raw_end() < beta_ts};
                         if outdated {
                             false
                         } else {
-                            //println!("beta ts {}   frontier ts {} ",beta_ts, frontier_ts);
+                            println!("beta ts {}   frontier ts {} ",beta_ts, frontier_ts);
                             if mem_until(beta_ts, frontier_ts, interval) {
                                 res.push((frontier_tp, tup.clone()));
                             }

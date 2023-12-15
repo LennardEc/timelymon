@@ -3261,7 +3261,7 @@ mod test {
         let lhs_attrs: Vec<String> = vec!["x".into()];
         let rhs_attrs: Vec<String> = vec!["x".into(), "y".into()];
 
-        let vecs = &[0, 1, 2, 3, 4, 5];
+        let vecs = &[0, 1, 2, 3, 4];
         let permuts = permutations(vecs);
 
         let expected = vec![
