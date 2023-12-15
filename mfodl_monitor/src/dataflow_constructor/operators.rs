@@ -2105,9 +2105,9 @@ impl<G: Scope<Timestamp = usize>> Operators<G> for Stream<G, Record> {
                             output.session(&time.delayed(tp_tmp)).give_iterator(data.drain(..));
                         });
 
-                        results.retain(|_, v| {
-                            !v.is_empty()
-                        })
+                        results.remove(&tp);
+                        unique_beta.remove(&tp);
+                        unique_res.remove(&tp);
                     }
                 });
             }
@@ -2129,6 +2129,7 @@ impl<G: Scope<Timestamp = usize>> Operators<G> for Stream<G, Record> {
         let mut alphas: HashMap<Vec<Constant>, (PartialSequence, HashMap<usize, Vec<Vec<Constant>>>)> = HashMap::with_capacity(8);
         // tp -> ts mapping
         let mut time_table: HashMap<usize, usize> = HashMap::with_capacity(8);
+        let mut ts_to_tp: HashMap<usize, (usize, usize)> = HashMap::with_capacity(8);
         // Result: save time together with data, in each iteration iterate of each non empty entrance and send data
         let mut results: HashMap<usize, Vec<Record>> = HashMap::with_capacity(8);
         let mode = true;
@@ -2138,11 +2139,14 @@ impl<G: Scope<Timestamp = usize>> Operators<G> for Stream<G, Record> {
 
         let mut rhs_eos_tp = 0;
         let mut rhs_eos = true;
-
         let mut lhs_eos_tp = 0;
         let mut lhs_eos = true;
 
-        let output_stream = ternary_frontier(self, rhs_stream, time_stream, Pipeline, Pipeline, Pipeline, move |_, _| {
+        let mut received = false;
+        let mut lowest_tp_ts = 0;
+
+        let output_stream = ternary_frontier(self, rhs_stream, time_stream, Pipeline, Pipeline, Pipeline, move |capability, _| {
+            let mut cap = Some(capability);
             let mut time_vec = Vec::new();
             let mut lhs_vec = Vec::new();
             let mut rhs_vec = Vec::new();
@@ -2154,7 +2158,22 @@ impl<G: Scope<Timestamp = usize>> Operators<G> for Stream<G, Record> {
                     notificator.notify_at(time.delayed(&tp));
                     data.swap(&mut time_vec);
                     for ts in time_vec.drain(..) {
-                        time_table.entry(tp).or_insert_with(||ts);
+                        time_table.entry(tp).or_insert_with(|| ts);
+                        if !received {
+                            lowest_tp_ts = tp;
+                            received = true;
+                            ts_to_tp.entry(ts).or_insert_with(|| (tp, tp));
+                        } else {
+                            lowest_tp_ts = min(lowest_tp_ts, tp);
+                            if ts_to_tp.contains_key(&ts) {
+                                if let Some((mut low, mut up)) = ts_to_tp.get_mut(&ts) {
+                                    low = min(low, tp);
+                                    up = max(up, tp);
+                                }
+                            } else {
+                                ts_to_tp.entry(ts).or_insert_with(||(tp,tp));
+                            }
+                        }
                     }
                 });
 
@@ -2187,7 +2206,6 @@ impl<G: Scope<Timestamp = usize>> Operators<G> for Stream<G, Record> {
                     };
                 });
 
-
                 rhs_input.for_each(|time, data| {
                     let tp = time.time().clone();
                     notificator.notify_at(time.delayed(&tp));
@@ -2197,10 +2215,8 @@ impl<G: Scope<Timestamp = usize>> Operators<G> for Stream<G, Record> {
                             Data(_, tuple) => {
                                 // add betas
                                 let key_assignments = split_keys_values(tuple.clone(), rhs_index_location.clone());
-
                                 let tp_exists = unique_beta.contains_key(&tp);
                                 let beta_exists = unique_beta.entry(tp).or_default().contains(&tuple);
-
                                 if !(tp_exists && beta_exists) {
                                     // get alpha
                                     if !alphas.contains_key(&key_assignments) {
@@ -2239,6 +2255,7 @@ impl<G: Scope<Timestamp = usize>> Operators<G> for Stream<G, Record> {
                 notificator.for_each(&[time_input.frontier(), lhs_input.frontier(), rhs_input.frontier()],|time, _| {
                     let tp = time.time().clone();
 
+                    //produce output
                     if !(rhs_eos && lhs_eos && rhs_eos_tp == lhs_eos_tp && lhs_eos_tp == tp) {
                         // given the alphas and betas, eliminate betas and or output values
                         out(anti_temporal_until(tp, &mut alphas, &mut time_table, interval), &mut results, &mut unique_res);
@@ -2247,10 +2264,37 @@ impl<G: Scope<Timestamp = usize>> Operators<G> for Stream<G, Record> {
                         results.iter_mut().for_each(|(tp_tmp, data)| {
                             output.session(&time.delayed(tp_tmp)).give_iterator(data.drain(..));
                         });
+                    }
 
-                        results.retain(|_, v| {
-                            !v.is_empty()
-                        })
+                    if !interval.is_infinite(){
+                        let b = interval.get_raw_end();
+                        // get the ts of the frontier tp
+                        let current_ts = *time_table.entry(tp).or_default();
+
+                        if !(b > current_ts) {
+                            let cut_off = current_ts - b;
+                            let mut to_remove = Vec::new();
+
+                            if let Some((_low, up)) = ts_to_tp.get_mut(&cut_off) {
+                                let range : Vec<usize> = (lowest_tp_ts..(*up+1)).collect();
+                                to_remove = range;
+                            }
+
+                            for t in to_remove {
+                                if let Some(cap) = cap.as_mut() {
+                                    cap.downgrade(&(t+1));
+                                    lowest_tp_ts = t+1;
+                                }
+
+                                results.remove(&t);
+                                unique_res.remove(&t).unwrap_or_default();
+                                unique_beta.remove(&t).unwrap_or_default();
+                            }
+                        }
+                    }
+
+                    if rhs_eos && lhs_eos && rhs_eos_tp == lhs_eos_tp && lhs_eos_tp == tp {
+                        cap = None
                     }
                 });
             }
@@ -2272,17 +2316,22 @@ pub(crate) fn anti_temporal_until(frontier_tp : usize, alphas : &mut HashMap<Vec
     for key in keys {
         let (alpha_ds, tmp) = alphas.entry(key).or_default();
         for (sub, values) in tmp.iter_mut() {
-            if *sub < frontier_tp {
+            if *sub > frontier_tp {
                 values.retain(|tup| {
                     // need to consider that frontier tp is above bound
                     //println!("Sub {:?}  !contains {:?}  bound {}  frontier tp {}", sub, !contains(alpha_ds.satisfactions.clone(), frontier_tp), bound, frontier_tp);
                     if !contains(alpha_ds.satisfactions.clone(), frontier_tp) {
                         let beta_ts = *tp_to_ts.entry(sub.clone()).or_default();
-                        //println!("beta ts {}   frontier ts {} ",beta_ts, frontier_ts);
-                        if mem_since(beta_ts, frontier_ts, interval) {
-                            res.push((frontier_tp, tup.clone()));
+                        let outdated = if !interval.is_infinite() { false } else { frontier_ts + interval.get_raw_end() < beta_ts};
+                        if outdated {
+                            false
+                        } else {
+                            //println!("beta ts {}   frontier ts {} ",beta_ts, frontier_ts);
+                            if mem_until(beta_ts, frontier_ts, interval) {
+                                res.push((frontier_tp, tup.clone()));
+                            }
+                            true
                         }
-                        true
                     } else {
                         false
                     }
@@ -2314,10 +2363,15 @@ pub(crate) fn anti_temporal_since(frontier_tp : usize, alphas : &mut HashMap<Vec
                     if !contains(alpha_ds.satisfactions.clone(), frontier_tp) {
                         let beta_ts = *tp_to_ts.entry(sub.clone()).or_default();
                         //println!("beta ts {}   frontier ts {} ",beta_ts, frontier_ts);
-                        if mem_since(beta_ts, frontier_ts, interval) {
-                            res.push((frontier_tp, tup.clone()));
+                        let outdated = if !interval.is_infinite() { false } else { beta_ts + interval.get_raw_end() > frontier_ts };
+                        if outdated {
+                            false
+                        } else {
+                            if mem_since(beta_ts, frontier_ts, interval) {
+                                res.push((frontier_tp, tup.clone()));
+                            }
+                            true
                         }
-                        true
                     } else {
                         false
                     }
