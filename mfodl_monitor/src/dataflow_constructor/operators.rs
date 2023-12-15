@@ -14,7 +14,7 @@ use timely::dataflow::{Scope, Stream};
 use constants::calculate_hash;
 use dataflow_constructor::types::{FlowValues::Data as Data, FlowValues::MetaData as MetaData, Record as Record};
 
-use dataflow_constructor::partial_sequence::{Intervals, PartialSequence, SatisfactionDs};
+use dataflow_constructor::partial_sequence::{contains, Intervals, PartialSequence, SatisfactionDs};
 use parser::formula_syntax_tree::{Arg, Constant};
 use itertools::Itertools;
 use timely::dataflow::channels::pushers::Tee;
@@ -23,6 +23,7 @@ use timely::dataflow::operators::generic::builder_rc::OperatorBuilder;
 use timely::progress::{Antichain, Timestamp};
 use dataflow_constructor::observation_sequence::{InfinityIntervalsReturn, ObservationSequence, TimeSeq};
 use dataflow_constructor::observation_sequence::InfinityIntervalsReturn::Literal;
+use parser::formula_syntax_tree::Constant::Int;
 use timeunits::TimeInterval;
 
 pub trait OperatorsWithSummary<G, D1> where G: Scope, D1: timely::Data {
@@ -377,6 +378,28 @@ pub trait Operators<G: Scope<Timestamp = usize>> {
         &self,
         visitor: &mut usize,
         attrs: &Vec<String>
+    ) -> (Vec<String>, Stream<G, Record>);
+
+    fn neg_since(
+        self,
+        visitor: &mut usize,
+        rhs_stream: Stream<G, Record>,
+        time_stream: Stream<G, usize>,
+        lhs_attrs: &Vec<String>,
+        rhs_attrs: &Vec<String>,
+        interval: TimeInterval,
+        deduplication: bool,
+    ) -> (Vec<String>, Stream<G, Record>);
+
+    fn neg_until(
+        self,
+        visitor: &mut usize,
+        rhs_stream: Stream<G, Record>,
+        time_stream: Stream<G, usize>,
+        lhs_attrs: &Vec<String>,
+        rhs_attrs: &Vec<String>,
+        interval: TimeInterval,
+        deduplication: bool,
     ) -> (Vec<String>, Stream<G, Record>);
 }
 
@@ -1949,6 +1972,362 @@ impl<G: Scope<Timestamp = usize>> Operators<G> for Stream<G, Record> {
         });
         (attrs.clone(), output)
     }
+
+    fn neg_since(self, visitor: &mut usize, rhs_stream: Stream<G, Record>, time_stream: Stream<G, usize>, lhs_attrs: &Vec<String>, rhs_attrs: &Vec<String>, interval: TimeInterval, deduplication: bool) -> (Vec<String>, Stream<G, Record>) {
+        // update visitor
+        *visitor = visitor.clone() + 1;
+        // get the common subset and the location of the key variables in the rhs
+        let (_, rhs_index_location) = get_common_variables(lhs_attrs.clone(), rhs_attrs.clone());
+        let worker_index = self.scope().index().clone();
+
+        let out = if !deduplication {deduplicated_output} else {not_deduplicated_output};
+        // data structures
+        // alpha_tuple -> SatisfactionDs
+        let mut alphas: HashMap<Vec<Constant>, (PartialSequence, HashMap<usize, Vec<Vec<Constant>>>)> = HashMap::with_capacity(8);
+        // tp -> ts mapping
+        let mut time_table: HashMap<usize, usize> = HashMap::with_capacity(8);
+        // Result: save time together with data, in each iteration iterate of each non empty entrance and send data
+        let mut results: HashMap<usize, Vec<Record>> = HashMap::with_capacity(8);
+        let mode = true;
+
+        let mut unique_beta : HashMap<usize, HashSet<Vec<Constant>>> = HashMap::with_capacity(8);
+        let mut unique_res : HashMap<usize, HashSet<Vec<Constant>>> = HashMap::with_capacity(8);
+
+        let mut rhs_eos_tp = 0;
+        let mut rhs_eos = true;
+
+        let mut lhs_eos_tp = 0;
+        let mut lhs_eos = true;
+
+        let output_stream = ternary_frontier(self, rhs_stream, time_stream, Pipeline, Pipeline, Pipeline, move |_, _| {
+            let mut time_vec = Vec::new();
+            let mut lhs_vec = Vec::new();
+            let mut rhs_vec = Vec::new();
+            let mut notificator = FrontierNotificator::new();
+
+            move |time_input, lhs_input,  rhs_input, output| {
+                time_input.for_each(|time, data| {
+                    let tp = time.time().clone();
+                    notificator.notify_at(time.delayed(&tp));
+                    data.swap(&mut time_vec);
+                    for ts in time_vec.drain(..) {
+                        time_table.entry(tp).or_insert_with(||ts);
+                    }
+                });
+
+                lhs_input.for_each(|time, data| {
+                    let tp = time.time().clone();
+                    notificator.notify_at(time.delayed(&tp));
+                    data.swap(&mut lhs_vec);
+                    for rec in lhs_vec.drain(..) {
+                        match rec {
+                            Data(_, tuple) => {
+                                if !alphas.contains_key(&tuple) {
+                                    let mut ds = PartialSequence::empty(mode);
+                                    ds.insert(tp);
+                                    alphas.insert(tuple.clone(), (ds, HashMap::new()));
+                                } else {
+                                    alphas.entry(tuple.clone()).or_default().0.insert(tp);
+                                }
+                            }
+                            // empty ts
+                            MetaData(flag, is_true) => {
+                                if !flag {
+                                    lhs_eos_tp = tp;
+                                    lhs_eos = true;
+                                }
+                                if worker_index == 0 {
+                                    output.session(&time).give(MetaData(flag, is_true));
+                                }
+                            }
+                        }
+                    };
+                });
+
+
+                rhs_input.for_each(|time, data| {
+                    let tp = time.time().clone();
+                    notificator.notify_at(time.delayed(&tp));
+                    data.swap(&mut rhs_vec);
+                    for rec in rhs_vec.drain(..) {
+                        match rec {
+                            Data(_, tuple) => {
+                                // add betas
+                                let key_assignments = split_keys_values(tuple.clone(), rhs_index_location.clone());
+
+                                let tp_exists = unique_beta.contains_key(&tp);
+                                let beta_exists = unique_beta.entry(tp).or_default().contains(&tuple);
+
+                                if !(tp_exists && beta_exists) {
+                                        // get alpha
+                                        if !alphas.contains_key(&key_assignments) {
+                                            let mut tmp = HashMap::with_capacity(2);
+                                            tmp.insert(tp, vec![tuple.clone()]);
+                                            alphas.insert(key_assignments.clone(), (PartialSequence::empty(mode), tmp));
+                                        } else {
+                                            // add subscriber
+                                            let (_, map) = alphas.entry(key_assignments).or_default();
+                                            map.entry(tp).or_default().push(tuple.clone());
+                                        }
+
+                                        if interval.get_raw_start() == 0 {
+                                            //println!("Send at RHS: @{tp}  {:?}", tuple);
+                                            output.session(&time).give(Data(true, tuple.clone()));
+                                            unique_res.entry(tp).or_default().insert(tuple.clone());
+                                        }
+
+                                        // add new beta
+                                        unique_beta.entry(tp).or_default().insert(tuple);
+                                }
+                            }
+                            MetaData(flag, is) => {
+                                if !flag {
+                                    rhs_eos_tp = tp;
+                                    rhs_eos = true;
+                                }
+                                if worker_index == 0 {
+                                    output.session(&time).give(MetaData(flag, is))
+                                }
+                            }
+                        }
+                    };
+                });
+
+                notificator.for_each(&[time_input.frontier(), lhs_input.frontier(), rhs_input.frontier()],|time, _| {
+                    let tp = time.time().clone();
+
+                    if !(rhs_eos && lhs_eos && rhs_eos_tp == lhs_eos_tp && lhs_eos_tp == tp) {
+                        // given the alphas and betas, eliminate betas and or output values
+                        out(anti_temporal_since(tp, &mut alphas, &mut time_table, interval), &mut results, &mut unique_res);
+
+                        // send results
+                        results.iter_mut().for_each(|(tp_tmp, data)| {
+                            output.session(&time.delayed(tp_tmp)).give_iterator(data.drain(..));
+                        });
+
+                        results.retain(|_, v| {
+                            !v.is_empty()
+                        })
+                    }
+                });
+            }
+        });
+
+        (rhs_attrs.clone(), output_stream)
+    }
+
+    fn neg_until(self, visitor: &mut usize, rhs_stream: Stream<G, Record>, time_stream: Stream<G, usize>, lhs_attrs: &Vec<String>, rhs_attrs: &Vec<String>, interval: TimeInterval, deduplication: bool) -> (Vec<String>, Stream<G, Record>) {
+        // update visitor
+        *visitor = visitor.clone() + 1;
+        // get the common subset and the location of the key variables in the rhs
+        let (_, rhs_index_location) = get_common_variables(lhs_attrs.clone(), rhs_attrs.clone());
+        let worker_index = self.scope().index().clone();
+
+        let out = if !deduplication {deduplicated_output} else {not_deduplicated_output};
+        // data structures
+        // alpha_tuple -> SatisfactionDs
+        let mut alphas: HashMap<Vec<Constant>, (PartialSequence, HashMap<usize, Vec<Vec<Constant>>>)> = HashMap::with_capacity(8);
+        // tp -> ts mapping
+        let mut time_table: HashMap<usize, usize> = HashMap::with_capacity(8);
+        // Result: save time together with data, in each iteration iterate of each non empty entrance and send data
+        let mut results: HashMap<usize, Vec<Record>> = HashMap::with_capacity(8);
+        let mode = true;
+
+        let mut unique_beta : HashMap<usize, HashSet<Vec<Constant>>> = HashMap::with_capacity(8);
+        let mut unique_res : HashMap<usize, HashSet<Vec<Constant>>> = HashMap::with_capacity(8);
+
+        let mut rhs_eos_tp = 0;
+        let mut rhs_eos = true;
+
+        let mut lhs_eos_tp = 0;
+        let mut lhs_eos = true;
+
+        let output_stream = ternary_frontier(self, rhs_stream, time_stream, Pipeline, Pipeline, Pipeline, move |_, _| {
+            let mut time_vec = Vec::new();
+            let mut lhs_vec = Vec::new();
+            let mut rhs_vec = Vec::new();
+            let mut notificator = FrontierNotificator::new();
+
+            move |time_input, lhs_input,  rhs_input, output| {
+                time_input.for_each(|time, data| {
+                    let tp = time.time().clone();
+                    notificator.notify_at(time.delayed(&tp));
+                    data.swap(&mut time_vec);
+                    for ts in time_vec.drain(..) {
+                        time_table.entry(tp).or_insert_with(||ts);
+                    }
+                });
+
+                lhs_input.for_each(|time, data| {
+                    let tp = time.time().clone();
+                    notificator.notify_at(time.delayed(&tp));
+                    data.swap(&mut lhs_vec);
+                    for rec in lhs_vec.drain(..) {
+                        match rec {
+                            Data(_, tuple) => {
+                                if !alphas.contains_key(&tuple) {
+                                    let mut ds = PartialSequence::empty(mode);
+                                    ds.insert(tp);
+                                    alphas.insert(tuple.clone(), (ds, HashMap::new()));
+                                } else {
+                                    alphas.entry(tuple.clone()).or_default().0.insert(tp);
+                                }
+                            }
+                            // empty ts
+                            MetaData(flag, is_true) => {
+                                if !flag {
+                                    lhs_eos_tp = tp;
+                                    lhs_eos = true;
+                                }
+                                if worker_index == 0 {
+                                    output.session(&time).give(MetaData(flag, is_true));
+                                }
+                            }
+                        }
+                    };
+                });
+
+
+                rhs_input.for_each(|time, data| {
+                    let tp = time.time().clone();
+                    notificator.notify_at(time.delayed(&tp));
+                    data.swap(&mut rhs_vec);
+                    for rec in rhs_vec.drain(..) {
+                        match rec {
+                            Data(_, tuple) => {
+                                // add betas
+                                let key_assignments = split_keys_values(tuple.clone(), rhs_index_location.clone());
+
+                                let tp_exists = unique_beta.contains_key(&tp);
+                                let beta_exists = unique_beta.entry(tp).or_default().contains(&tuple);
+
+                                if !(tp_exists && beta_exists) {
+                                    // get alpha
+                                    if !alphas.contains_key(&key_assignments) {
+                                        let mut tmp = HashMap::with_capacity(2);
+                                        tmp.insert(tp, vec![tuple.clone()]);
+                                        alphas.insert(key_assignments.clone(), (PartialSequence::empty(mode), tmp));
+                                    } else {
+                                        // add subscriber
+                                        let (_, map) = alphas.entry(key_assignments).or_default();
+                                        map.entry(tp).or_default().push(tuple.clone());
+                                    }
+
+                                    if interval.get_raw_start() == 0 {
+                                        //println!("Send at RHS: @{tp}  {:?}", tuple);
+                                        output.session(&time).give(Data(true, tuple.clone()));
+                                        unique_res.entry(tp).or_default().insert(tuple.clone());
+                                    }
+
+                                    // add new beta
+                                    unique_beta.entry(tp).or_default().insert(tuple);
+                                }
+                            }
+                            MetaData(flag, is) => {
+                                if !flag {
+                                    rhs_eos_tp = tp;
+                                    rhs_eos = true;
+                                }
+                                if worker_index == 0 {
+                                    output.session(&time).give(MetaData(flag, is))
+                                }
+                            }
+                        }
+                    };
+                });
+
+                notificator.for_each(&[time_input.frontier(), lhs_input.frontier(), rhs_input.frontier()],|time, _| {
+                    let tp = time.time().clone();
+
+                    if !(rhs_eos && lhs_eos && rhs_eos_tp == lhs_eos_tp && lhs_eos_tp == tp) {
+                        // given the alphas and betas, eliminate betas and or output values
+                        out(anti_temporal_until(tp, &mut alphas, &mut time_table, interval), &mut results, &mut unique_res);
+
+                        // send results
+                        results.iter_mut().for_each(|(tp_tmp, data)| {
+                            output.session(&time.delayed(tp_tmp)).give_iterator(data.drain(..));
+                        });
+
+                        results.retain(|_, v| {
+                            !v.is_empty()
+                        })
+                    }
+                });
+            }
+        });
+
+        (rhs_attrs.clone(), output_stream)
+    }
+}
+
+pub(crate) fn anti_temporal_until(frontier_tp : usize, alphas : &mut HashMap<Vec<Constant>, (PartialSequence, HashMap<usize, Vec<Vec<Constant>>>)>, tp_to_ts : &mut HashMap<usize, usize>, interval : TimeInterval) -> Vec<(usize, Vec<Constant>)> {
+    let mut res = Vec::new();
+    let frontier_ts = *tp_to_ts.entry(frontier_tp).or_default();
+
+    let mut keys = Vec::with_capacity(alphas.len());
+    for key in alphas.keys() {
+        keys.push(key.clone());
+    }
+
+    for key in keys {
+        let (alpha_ds, tmp) = alphas.entry(key).or_default();
+        for (sub, values) in tmp.iter_mut() {
+            if *sub < frontier_tp {
+                values.retain(|tup| {
+                    // need to consider that frontier tp is above bound
+                    //println!("Sub {:?}  !contains {:?}  bound {}  frontier tp {}", sub, !contains(alpha_ds.satisfactions.clone(), frontier_tp), bound, frontier_tp);
+                    if !contains(alpha_ds.satisfactions.clone(), frontier_tp) {
+                        let beta_ts = *tp_to_ts.entry(sub.clone()).or_default();
+                        //println!("beta ts {}   frontier ts {} ",beta_ts, frontier_ts);
+                        if mem_since(beta_ts, frontier_ts, interval) {
+                            res.push((frontier_tp, tup.clone()));
+                        }
+                        true
+                    } else {
+                        false
+                    }
+                });
+            }
+        }
+        tmp.retain(|_,v| {!v.is_empty()});
+    }
+
+    return res
+}
+
+pub(crate) fn anti_temporal_since(frontier_tp : usize, alphas : &mut HashMap<Vec<Constant>, (PartialSequence, HashMap<usize, Vec<Vec<Constant>>>)>, tp_to_ts : &mut HashMap<usize, usize>, interval : TimeInterval) -> Vec<(usize, Vec<Constant>)> {
+    let mut res = Vec::new();
+    let frontier_ts = *tp_to_ts.entry(frontier_tp).or_default();
+
+    let mut keys = Vec::with_capacity(alphas.len());
+    for key in alphas.keys() {
+        keys.push(key.clone());
+    }
+
+    for key in keys {
+        let (alpha_ds, tmp) = alphas.entry(key).or_default();
+        for (sub, values) in tmp.iter_mut() {
+            if *sub < frontier_tp {
+                values.retain(|tup| {
+                    // need to consider that frontier tp is above bound
+                    //println!("Sub {:?}  !contains {:?}  bound {}  frontier tp {}", sub, !contains(alpha_ds.satisfactions.clone(), frontier_tp), bound, frontier_tp);
+                    if !contains(alpha_ds.satisfactions.clone(), frontier_tp) {
+                        let beta_ts = *tp_to_ts.entry(sub.clone()).or_default();
+                        //println!("beta ts {}   frontier ts {} ",beta_ts, frontier_ts);
+                        if mem_since(beta_ts, frontier_ts, interval) {
+                            res.push((frontier_tp, tup.clone()));
+                        }
+                        true
+                    } else {
+                        false
+                    }
+                });
+            }
+        }
+        tmp.retain(|_,v| {!v.is_empty()});
+    }
+
+    return res
 }
 
 fn process_interval(val : &mut (usize,usize,usize,bool), lower: usize, upper: usize) -> Vec<usize> {
