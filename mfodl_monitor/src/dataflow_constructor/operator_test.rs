@@ -3099,6 +3099,63 @@ mod test {
     }
 
     // negative until tests
+    #[test]
+    fn test_neg_until_property_test() {
+        //alphas
+        let data_lhs = vec![
+            vec![StreamData::M(0, true)
+            ],
+            vec![StreamData::D(1, vec![1]),
+                 StreamData::D(1, vec![3])
+            ],
+            vec![StreamData::D(2, vec![1]),
+                 StreamData::D(2, vec![2]),
+                 StreamData::D(2, vec![3]),
+            ],
+            vec![StreamData::D(3, vec![1]),
+                 StreamData::D(3, vec![2])
+            ],
+            vec![StreamData::D(4, vec![1]),
+                 StreamData::D(4, vec![2])
+            ]
+        ];
+
+        // betas
+        let data_rhs = vec![
+            vec![
+                StreamData::D(0, vec![1, 10]),
+                StreamData::D(0, vec![3, 10]),
+                StreamData::D(0, vec![4, 10]),
+            ],
+            vec![StreamData::M(1, true)],
+            vec![StreamData::D(2, vec![2, 100])],
+            vec![StreamData::D(3, vec![5, 5])],
+            vec![StreamData::D(4, vec![6, 6])]
+        ];
+
+        let expected = vec![
+            (0, vec![(0, vec![6, 6])]),
+        ];
+
+        let times = vec![(0,0), (1,1), (2,2), (3,3), (4,4)];
+
+        let lhs_attrs: Vec<String> = vec!["x".into()];
+        let rhs_attrs: Vec<String> = vec!["x".into(), "y".into()];
+
+        let time_interval = TimeInterval::new(TS::new(4), TS::new(5));
+
+        let vecs = &[0, 1, 2, 3, 4];
+        let permuts = permutations(vecs);
+
+        for rhs in permuts.clone() {
+            for lhs in permuts.clone() {
+                test_negative_temporal_property(false,data_lhs.clone(), data_rhs.clone(), lhs_attrs.clone(), rhs_attrs.clone(), times.clone(), expected.clone(), rhs.clone(), lhs.clone(), time_interval);
+            }
+        }
+    }
+
+
+
 
     #[test]
     fn test_neg_until_property() {
@@ -3137,12 +3194,8 @@ mod test {
         ];
 
         let expected = vec![
-            (0, vec![(0, vec![1, 10]), (0, vec![2, 100]), (0, vec![3, 10]), (0, vec![4, 10]), (0, vec![5, 5]), (0, vec![6, 6]), (0, vec![7, 7])]),
-            (1, vec![(1, vec![1, 100]), (1, vec![5, 5]), (1, vec![6, 6]), (1, vec![7, 7])]),
-            (2, vec![(2, vec![2, 100]), (2, vec![5, 5]), (2, vec![6, 6]), (2, vec![7, 7])]),
-            (3, vec![(3, vec![5, 5]), (3, vec![6, 6]), (3, vec![7, 7])]),
-            (4, vec![(4, vec![6, 6]), (4, vec![7, 7])]),
-            (5, vec![(5, vec![7, 7])]),
+            (0, vec![(0, vec![6, 6]), (0, vec![7, 7])]),
+            (1, vec![(1, vec![7, 7])]),
         ];
 
         let times = vec![(0,0), (1,1), (2,2), (3,3), (4,4), (5,5)];
@@ -3150,7 +3203,7 @@ mod test {
         let lhs_attrs: Vec<String> = vec!["x".into()];
         let rhs_attrs: Vec<String> = vec!["x".into(), "y".into()];
 
-        let time_interval = TimeInterval::new(TS::new(0), TS::INFINITY);
+        let time_interval = TimeInterval::new(TS::new(4), TS::new(5));
 
         let vecs = &[0, 1, 2, 3, 4, 5];
         let permuts = permutations(vecs);

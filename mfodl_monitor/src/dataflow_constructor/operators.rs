@@ -2132,7 +2132,7 @@ impl<G: Scope<Timestamp = usize>> Operators<G> for Stream<G, Record> {
         let mut ts_to_tp: HashMap<usize, (usize, usize)> = HashMap::with_capacity(8);
         // Result: save time together with data, in each iteration iterate of each non empty entrance and send data
         let mut results: HashMap<usize, Vec<Record>> = HashMap::with_capacity(8);
-        let mode = true;
+        let mode = false;
 
         let mut unique_beta : HashMap<usize, HashSet<Vec<Constant>>> = HashMap::with_capacity(8);
         let mut unique_res : HashMap<usize, HashSet<Vec<Constant>>> = HashMap::with_capacity(8);
@@ -2213,7 +2213,7 @@ impl<G: Scope<Timestamp = usize>> Operators<G> for Stream<G, Record> {
                     for rec in rhs_vec.drain(..) {
                         match rec {
                             Data(_, tuple) => {
-                                println!("@{tp}   {:?}", tuple);
+                                //println!("BETA @{tp}   {:?}", tuple);
                                 // add betas
                                 let key_assignments = split_keys_values(tuple.clone(), rhs_index_location.clone());
                                 let tp_exists = unique_beta.contains_key(&tp);
@@ -2255,19 +2255,19 @@ impl<G: Scope<Timestamp = usize>> Operators<G> for Stream<G, Record> {
 
                 notificator.for_each(&[time_input.frontier(), lhs_input.frontier(), rhs_input.frontier()],|time, _| {
                     let tp = time.time().clone();
-                    println!("Frontier -------------- @{tp}");
+                    //println!("Frontier -------------- @{tp}");
 
-                    for (k, (_, map)) in alphas.iter_mut() {
-                        println!("Key: {:?}", k);
+                    /*for (k, (_, map)) in alphas.iter_mut() {
+                        println!("    Key: {:?}", k);
                         for (k1, v1) in map {
-                            println!("   Values: {k1}   {:?}", v1);
+                            println!("           Values: {k1}   {:?}", v1);
                         }
-                    }
+                    }*/
 
                     //produce output
                     if !(rhs_eos && lhs_eos && rhs_eos_tp == lhs_eos_tp && lhs_eos_tp == tp) {
                         // given the alphas and betas, eliminate betas and or output values
-                        out(anti_temporal_until(tp, &mut alphas, &mut time_table, interval), &mut results, &mut unique_res);
+                        out(anti_temporal_until(tp, &mut alphas, &mut time_table, interval, lowest_tp_ts), &mut results, &mut unique_res);
 
                         // send results
                         if let Some(capas) = cap.as_mut() {
@@ -2315,10 +2315,8 @@ impl<G: Scope<Timestamp = usize>> Operators<G> for Stream<G, Record> {
     }
 }
 
-pub(crate) fn anti_temporal_until(frontier_tp : usize, alphas : &mut HashMap<Vec<Constant>, (PartialSequence, HashMap<usize, Vec<Vec<Constant>>>)>, tp_to_ts : &mut HashMap<usize, usize>, interval : TimeInterval) -> Vec<(usize, Vec<Constant>)> {
+pub(crate) fn anti_temporal_until(frontier_tp : usize, alphas : &mut HashMap<Vec<Constant>, (PartialSequence, HashMap<usize, Vec<Vec<Constant>>>)>, tp_to_ts : &mut HashMap<usize, usize>, interval : TimeInterval, lowest_tp : usize) -> Vec<(usize, Vec<Constant>)> {
     let mut res = Vec::new();
-    let frontier_ts = *tp_to_ts.entry(frontier_tp).or_default();
-
     let mut keys = Vec::with_capacity(alphas.len());
     for key in alphas.keys() {
         keys.push(key.clone());
@@ -2330,7 +2328,37 @@ pub(crate) fn anti_temporal_until(frontier_tp : usize, alphas : &mut HashMap<Vec
             if *sub > frontier_tp {
                 values.retain(|tup| {
                     // need to consider that frontier tp is above bound
-                    println!("Sub {:?}  !contains {:?}  bound {}  frontier tp/ts {}/{}", sub, !contains(alpha_ds.satisfactions.clone(), frontier_tp), *sub, frontier_tp, frontier_ts);
+                    let beta_ts = *tp_to_ts.entry(sub.clone()).or_default();
+
+                    if tup.clone() == vec![Int(6), Int(6)] {
+                        let g: Vec<usize> = (lowest_tp..*sub).rev().collect();
+                        if g == vec![3, 2, 1, 0] {
+                            println!(" TPS:  {:?}", g);
+                        }
+                    }
+
+
+
+                    for tps in (lowest_tp..*sub).rev() {
+                        //println!("  BETA {:?} tps {}", tup.clone(), tps);
+                        if !contains( alpha_ds.satisfactions.clone(), tps) {
+                            let frontier_ts = *tp_to_ts.entry(tps).or_default();
+                            if if interval.is_infinite() { false } else {frontier_ts + interval.get_raw_end() < beta_ts} {
+                                //println!("  frontier ts {}  interval end {}  < beta_ts {}   == {}", frontier_ts, interval.get_raw_end(), beta_ts, (frontier_ts + interval.get_raw_end() < beta_ts));
+                                break
+                            }
+
+                            //println!("beta ts {}   frontier ts {} ", beta_ts, frontier_ts);
+                            if mem_until(beta_ts, frontier_ts, interval) {
+                                res.push((tps, tup.clone()));
+                            }
+                        } else {
+                            break
+                        }
+                    }
+                    false
+
+                    /*println!("Key {:?}    Sub {:?}  !contains {:?}  bound {}  frontier tp/ts {}/{}", tup, sub, !contains(alpha_ds.satisfactions.clone(), frontier_tp), *sub, frontier_tp, frontier_ts);
                     if !contains(alpha_ds.satisfactions.clone(), frontier_tp) {
                         let beta_ts = *tp_to_ts.entry(sub.clone()).or_default();
                         let outdated = if interval.is_infinite() { false } else { frontier_ts + interval.get_raw_end() < beta_ts};
@@ -2345,7 +2373,7 @@ pub(crate) fn anti_temporal_until(frontier_tp : usize, alphas : &mut HashMap<Vec
                         }
                     } else {
                         false
-                    }
+                    }*/
                 });
             }
         }
