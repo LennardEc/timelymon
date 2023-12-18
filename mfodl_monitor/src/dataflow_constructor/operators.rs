@@ -3,6 +3,8 @@
 
 use std::cmp::{max, min};
 use std::collections::{BTreeSet, HashMap, HashSet};
+use std::io;
+use std::io::{stdout, Write};
 
 use timely::dataflow::channels::pact::{ParallelizationContract, Pipeline};
 use timely::dataflow::channels::pact::Exchange as PactExchange;
@@ -147,13 +149,7 @@ fn ternary_frontier<B, L, G, P1, P2, P3>(
 }
 
 pub trait SupportOperators<G: Scope<Timestamp = usize>> {
-    fn distribute(
-        &self,
-        visitor: &mut usize,
-        side: bool,
-        lhs_attrs: &Vec<String>,
-        rhs_attrs: &Vec<String>,
-    ) -> (Vec<String>, Stream<G, Record>);
+    fn distribute(&self, visitor: &mut usize, side: bool, lhs_attrs: &Vec<String>, rhs_attrs: &Vec<String>) -> (Vec<String>, Stream<G, Record>);
 
     fn exhaust(&self, visitor: &mut usize, fv: Vec<String>, out: i32) -> (Vec<String>, Stream<G, Record>);
 }
@@ -223,7 +219,13 @@ impl<G: Scope<Timestamp = usize>> SupportOperators<G> for Stream<G, Record> {
                         for rec in vector1.drain(..) {
                             match rec {
                                 Data(true, arg) => {
-                                    println!("@todo (time-point {}): {}", time.time(), format_record(arg))
+                                    println!("@todo (time-point {}): {}", time.time(), format_record(arg));
+                                    let x= stdout().flush();
+                                    let mut data = vec![];
+                                    data.extend_from_slice("Hello\n".as_bytes());
+
+                                    // Print all bytes to stdout.
+                                    io::stdout().write_all(&data).expect("Invalid write");
                                 }
                                 _ => {}
                             }
@@ -430,6 +432,7 @@ impl<G: Scope<Timestamp = usize>> Operators<G> for Stream<G, Record> {
                                                                    let (key, non_key) = split_keys(tuple, &lhs_key_indices);
                                                                    save_keyed_tuple(&key, &non_key, *time, &mut lhs_stash);
                                                                    join_with_other(key, non_key, *time, &rhs_stash, true).into_iter().for_each(|t| {
+                                                                       println!("  SEND @{} {:?}", time.time(), t.clone());
                                                                        output.session(&time).give(Data(true, t))
                                                                    });
                                                                }
@@ -447,6 +450,7 @@ impl<G: Scope<Timestamp = usize>> Operators<G> for Stream<G, Record> {
                                                                    let (key, non_key) = split_keys(tuple, &rhs_key_indices);
                                                                    save_keyed_tuple(&key, &non_key, *time, &mut rhs_stash);
                                                                    join_with_other(key, non_key, *time, &lhs_stash, false).into_iter().for_each(|t| {
+                                                                       println!("  SEND @{} {:?}", time.time(), t.clone());
                                                                        output.session(&time).give(Data(true, t))
                                                                    });
                                                                }
@@ -2145,6 +2149,8 @@ impl<G: Scope<Timestamp = usize>> Operators<G> for Stream<G, Record> {
         let mut received = false;
         let mut lowest_tp_ts = 0;
 
+        println!("\n");
+
         let output_stream = ternary_frontier(self, rhs_stream, time_stream, Pipeline, Pipeline, Pipeline, move |capability, _| {
             let mut cap = Some(capability);
             let mut time_vec = Vec::new();
@@ -2159,6 +2165,7 @@ impl<G: Scope<Timestamp = usize>> Operators<G> for Stream<G, Record> {
                     data.swap(&mut time_vec);
                     for ts in time_vec.drain(..) {
                         time_table.entry(tp).or_insert_with(|| ts);
+
                         if !received {
                             lowest_tp_ts = tp;
                             received = true;
@@ -2254,28 +2261,19 @@ impl<G: Scope<Timestamp = usize>> Operators<G> for Stream<G, Record> {
                 });
 
                 notificator.for_each(&[time_input.frontier(), lhs_input.frontier(), rhs_input.frontier()],|time, _| {
-                    let tp = time.time().clone();
-                    //println!("Frontier -------------- @{tp}");
-
-                    /*for (k, (_, map)) in alphas.iter_mut() {
-                        println!("    Key: {:?}", k);
-                        for (k1, v1) in map {
-                            println!("           Values: {k1}   {:?}", v1);
-                        }
-                    }*/
+                    let frontier_tp = time.time().clone();
 
                     //produce output
-                    if !(rhs_eos && lhs_eos && rhs_eos_tp == lhs_eos_tp && lhs_eos_tp == tp) {
-                        // given the alphas and betas, eliminate betas and or output values
-                        out(anti_temporal_until(tp, &mut alphas, &mut time_table, interval, lowest_tp_ts), &mut results, &mut unique_res);
+                    // given the alphas and betas, eliminate betas and or output values
+                    out(anti_temporal_until(frontier_tp, &mut alphas, &mut time_table, interval, lowest_tp_ts), &mut results, &mut unique_res);
 
-                        // send results
-                        if let Some(capas) = cap.as_mut() {
-                            results.iter_mut().for_each(|(tp_tmp, data)| {
-                                output.session(&capas.delayed(tp_tmp)).give_iterator(data.drain(..));
-                            });
-                        }
+                    // send results
+                    if let Some(capas) = cap.as_mut() {
+                        results.iter_mut().for_each(|(tp_tmp, data)| {
+                            output.session(&capas.delayed(tp_tmp)).give_iterator(data.drain(..));
+                        });
                     }
+
 
                     /*if !interval.is_infinite(){
                         let b = interval.get_raw_end();
@@ -2304,7 +2302,7 @@ impl<G: Scope<Timestamp = usize>> Operators<G> for Stream<G, Record> {
                         }
                     }*/
 
-                    if rhs_eos && lhs_eos && rhs_eos_tp == lhs_eos_tp && lhs_eos_tp == tp {
+                    if rhs_eos && lhs_eos && rhs_eos_tp == lhs_eos_tp && lhs_eos_tp == frontier_tp {
                         cap = None
                     }
                 });
@@ -2318,38 +2316,45 @@ impl<G: Scope<Timestamp = usize>> Operators<G> for Stream<G, Record> {
 pub(crate) fn anti_temporal_until(frontier_tp : usize, alphas : &mut HashMap<Vec<Constant>, (PartialSequence, HashMap<usize, Vec<Vec<Constant>>>)>, tp_to_ts : &mut HashMap<usize, usize>, interval : TimeInterval, lowest_tp : usize) -> Vec<(usize, Vec<Constant>)> {
     let mut res = Vec::new();
     let mut keys = Vec::with_capacity(alphas.len());
-    for key in alphas.keys() {
-        keys.push(key.clone());
-    }
+    for key in alphas.keys() { keys.push(key.clone()); }
 
     for key in keys {
         let (alpha_ds, tmp) = alphas.entry(key).or_default();
         for (sub, values) in tmp.iter_mut() {
-            if *sub > frontier_tp {
+            if *sub > frontier_tp && tp_to_ts.contains_key(sub) {
                 values.retain(|tup| {
                     // need to consider that frontier tp is above bound
-                    let beta_ts = *tp_to_ts.entry(sub.clone()).or_default();
-
-                    if tup.clone() == vec![Int(6), Int(6)] {
-                        let g: Vec<usize> = (lowest_tp..*sub).rev().collect();
-                        if g == vec![3, 2, 1, 0] {
-                            println!(" TPS:  {:?}", g);
+                    //let beta_ts = *tp_to_ts.entry(sub.clone()).or_default();
+                    let beta_ts = if let Some(x) = tp_to_ts.get(&sub) {
+                        *x
+                    } else {
+                        println!("beta ts for {:?} {sub} miss with frontier tp {frontier_tp}", tup.clone());
+                        for (k,v) in tp_to_ts.clone() {
+                            println!("    {k} -> {v}");
                         }
-                    }
-
-
+                        0
+                    };
 
                     for tps in (lowest_tp..*sub).rev() {
-                        //println!("  BETA {:?} tps {}", tup.clone(), tps);
                         if !contains( alpha_ds.satisfactions.clone(), tps) {
-                            let frontier_ts = *tp_to_ts.entry(tps).or_default();
+                            //let frontier_ts = *tp_to_ts.entry(tps).or_default();
+                            let frontier_ts = if let Some(x) = tp_to_ts.get(&tps) {
+                                *x
+                            } else {
+                                println!("frontier for {tps} is missing");
+                                0
+                            };
+
+                            println!(" {:?}  b {}   f {}  {:?}", tup.clone(), beta_ts, frontier_ts, mem_until(beta_ts, frontier_ts, interval));
+
                             if if interval.is_infinite() { false } else {frontier_ts + interval.get_raw_end() < beta_ts} {
                                 //println!("  frontier ts {}  interval end {}  < beta_ts {}   == {}", frontier_ts, interval.get_raw_end(), beta_ts, (frontier_ts + interval.get_raw_end() < beta_ts));
                                 break
                             }
 
-                            //println!("beta ts {}   frontier ts {} ", beta_ts, frontier_ts);
+
                             if mem_until(beta_ts, frontier_ts, interval) {
+                                //println!("    Send");
                                 res.push((tps, tup.clone()));
                             }
                         } else {
@@ -2357,23 +2362,6 @@ pub(crate) fn anti_temporal_until(frontier_tp : usize, alphas : &mut HashMap<Vec
                         }
                     }
                     false
-
-                    /*println!("Key {:?}    Sub {:?}  !contains {:?}  bound {}  frontier tp/ts {}/{}", tup, sub, !contains(alpha_ds.satisfactions.clone(), frontier_tp), *sub, frontier_tp, frontier_ts);
-                    if !contains(alpha_ds.satisfactions.clone(), frontier_tp) {
-                        let beta_ts = *tp_to_ts.entry(sub.clone()).or_default();
-                        let outdated = if interval.is_infinite() { false } else { frontier_ts + interval.get_raw_end() < beta_ts};
-                        if outdated {
-                            false
-                        } else {
-                            println!("beta ts {}   frontier ts {} ",beta_ts, frontier_ts);
-                            if mem_until(beta_ts, frontier_ts, interval) {
-                                res.push((frontier_tp, tup.clone()));
-                            }
-                            true
-                        }
-                    } else {
-                        false
-                    }*/
                 });
             }
         }

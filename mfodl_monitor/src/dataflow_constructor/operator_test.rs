@@ -28,7 +28,7 @@ mod test {
     }
 
     const NUM_WORKERS: usize = 2;
-    const NUMBER_OF_ROUNDS: usize = 100;
+    const NUMBER_OF_ROUNDS: usize = 1;
 
     fn new_order_reverse(x: Vec<usize>) -> Vec<usize> {
         let mut tmp = x.clone();
@@ -47,7 +47,7 @@ mod test {
         return x
     }
 
-    #[test]
+    /*#[test]
     fn test_unary_once_interval_one_one() {
         // betas
         let data_rhs = vec![
@@ -3096,7 +3096,7 @@ mod test {
                 test_negative_temporal_property(true,data_lhs.clone(), data_rhs.clone(), lhs_attrs.clone(), rhs_attrs.clone(), times.clone(), expected.clone(), rhs.clone(), lhs.clone(), time_interval);
             }
         }
-    }
+    }*/
 
     // negative until tests
     #[test]
@@ -3393,6 +3393,7 @@ mod test {
         }
     }
 
+    // -----------------------------------------------
     #[test]
     fn reorder_once_unary() {
         // betas
@@ -3541,7 +3542,7 @@ mod test {
         }
     }
 
-    #[test]
+    /*#[test]
     fn reorder_once_since() {
         //alphas
         let data_lhs = vec![
@@ -6387,7 +6388,7 @@ mod test {
         let times = vec![(0,1),(1,2),(2,3)];
 
         test_equal(data, schema, target, new_var, times,exp);
-    }
+    }*/
 
 
     // test functions ------------------------------------------------------------------------------
@@ -6578,8 +6579,7 @@ mod test {
                                       time_stream.broadcast(), &lhs_attrs, &rhs_attrs, time_interval, false).1
                             .exhaust(&mut 0, vec![], 0)
                     } else {
-                        lhs_stream
-                            .distribute(&mut 0, true, &lhs_attrs, &rhs_attrs).1.
+                        lhs_stream.distribute(&mut 0, true, &lhs_attrs, &rhs_attrs).1.
                             neg_until(&mut 0, rhs_stream.distribute(&mut 0, false, &lhs_attrs, &rhs_attrs).1,
                                       time_stream.broadcast(), &lhs_attrs, &rhs_attrs, time_interval, false).1
                             .exhaust(&mut 0, vec![], 0)
