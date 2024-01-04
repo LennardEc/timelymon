@@ -175,7 +175,8 @@ fn execute_from_stdin(
 
                                 current_segment.clear();
                                 current = tp;
-                                current_segment.push(val.to_string())
+                                current_segment.push(val.to_string());
+                                worker.step();
                             }
                         } else {
                             current = tp;
@@ -189,14 +190,16 @@ fn execute_from_stdin(
                         input
                             .session(cap.delayed(&current))
                             .give_iterator(current_segment.clone().into_iter());
-
                         let t = if wm < 0 { 0 } else { wm as usize };
                         cap = cap.delayed(&t);
                         time_cap = time_cap.delayed(&t);
                         worker.step();
                         current_segment.clear();
                     }
-                    _ => {}
+
+                    ParserReturn::Error(s) => {
+                        println!("Parser Error: {}", s);
+                    }
                 }
 
                 if threshold >= step {

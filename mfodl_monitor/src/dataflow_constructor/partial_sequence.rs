@@ -45,7 +45,7 @@ pub struct Subscriber {
     pub(crate) returned_satisfactions: u64,
 }
 
-#[derive(Default)]
+#[derive(Default, Clone)]
 pub struct PartialSequence {
     pub(crate) satisfactions: Vec<Intervals>,
     pub(crate) since_or_until: bool,

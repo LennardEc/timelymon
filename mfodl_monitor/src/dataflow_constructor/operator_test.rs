@@ -47,7 +47,7 @@ mod test {
         return x
     }
 
-    /*#[test]
+    #[test]
     fn test_unary_once_interval_one_one() {
         // betas
         let data_rhs = vec![
@@ -3096,7 +3096,7 @@ mod test {
                 test_negative_temporal_property(true,data_lhs.clone(), data_rhs.clone(), lhs_attrs.clone(), rhs_attrs.clone(), times.clone(), expected.clone(), rhs.clone(), lhs.clone(), time_interval);
             }
         }
-    }*/
+    }
 
     // negative until tests
     #[test]
@@ -3153,9 +3153,6 @@ mod test {
             }
         }
     }
-
-
-
 
     #[test]
     fn test_neg_until_property() {
@@ -3542,7 +3539,7 @@ mod test {
         }
     }
 
-    /*#[test]
+    #[test]
     fn reorder_once_since() {
         //alphas
         let data_lhs = vec![
@@ -6388,7 +6385,7 @@ mod test {
         let times = vec![(0,1),(1,2),(2,3)];
 
         test_equal(data, schema, target, new_var, times,exp);
-    }*/
+    }
 
 
     // test functions ------------------------------------------------------------------------------
@@ -6562,6 +6559,9 @@ mod test {
         new_order_rhs: Vec<usize>,
         time_interval: TimeInterval,
     ) {
+        let lhs = new_order_lhs.clone();
+        let rhs = new_order_rhs.clone();
+
         let (send, recv) = std::sync::mpsc::channel();
         let send = std::sync::Arc::new(std::sync::Mutex::new(send));
         timely::execute(timely::Config::process(NUM_WORKERS), move |worker| {
@@ -6613,6 +6613,7 @@ mod test {
                                         true,
                                         data.iter().cloned().map(|arg| Int(arg)).collect(),
                                     );
+                                    println!("  Input {org_tp} {:?}", data);
                                     lhs_input.session(tmp_cap.clone()).give(event);
                                 }
                                 StreamData::M(_ts, bool) => {
@@ -6690,6 +6691,11 @@ mod test {
 
         sort_operator_result(&mut actual_res);
         sort_operator_result(&mut expected_res);
+
+        if expected_res != actual_res {
+            println!("lhs: {:?}", lhs);
+            println!("rhs: {:?}", rhs);
+        }
         assert_eq!(expected_res, actual_res);
     }
 
