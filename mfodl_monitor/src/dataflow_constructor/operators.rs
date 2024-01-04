@@ -2262,29 +2262,6 @@ impl<G: Scope<Timestamp = usize>> Operators<G> for Stream<G, Record> {
 
                 notificator.for_each(&[time_input.frontier(), lhs_input.frontier(), rhs_input.frontier()],|time, _| {
                     let frontier_tp = time.time().clone();
-
-                    /*if worker_index == 1 {
-                        println!("Probe frontiers @{frontier_tp}");
-                        let mut tm : Vec<usize> = Vec::new();
-                        for i in 0..7 {
-                            if [time_input.frontier(), lhs_input.frontier(), rhs_input.frontier()]
-                                .iter().all(|f| !f.less_equal(&i)) {
-                                tm.push(i);
-                            }
-                        }
-                        println!("  {:?}", tm);
-                        //println!("{:?}\n{:?}\n{:?}", time_input.frontier(), lhs_input.frontier(), rhs_input.frontier());
-
-                        if alpha_control.contains(&3) {
-                            println!("Contains 3");
-                        }else { println!("no 3") }
-
-                        if let Some(tmp) = alphas.get(&vec![Int(1)]) {
-                            println!("Sats before entering fun @{frontier_tp} Worker {worker_index} {:?}", tmp.0.satisfactions.clone());
-                        }
-                    }*/
-
-                    //produce output
                     // given the alphas and betas, eliminate betas and or output values
                     out(anti_temporal_until(frontier_tp, &mut alphas, &mut time_table, interval,lowest_tp_ts), &mut results, &mut unique_res);
 
@@ -2294,7 +2271,6 @@ impl<G: Scope<Timestamp = usize>> Operators<G> for Stream<G, Record> {
                             output.session(&capas.delayed(tp_tmp)).give_iterator(data.drain(..));
                         });
                     }
-
 
                     if !interval.is_infinite(){
                         let b = interval.get_raw_end();
