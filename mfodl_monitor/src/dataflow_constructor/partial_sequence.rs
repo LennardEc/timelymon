@@ -3,18 +3,9 @@
 use std::collections::HashMap;
 use std::fmt;
 use std::fmt::Formatter;
-use dataflow_constructor::satisfaction_ds::Intervals::{Interval, Literal};
+use dataflow_constructor::partial_sequence::Intervals::{Interval, Literal};
 use parser::formula_syntax_tree::{Constant};
 use timeunits::TimeInterval;
-
-pub trait SatsCollection {
-    fn empty(since_or_until : bool) -> Self;
-    fn insert(self: &mut Self, time_point : usize);
-    fn clean_up(self: &mut Self, time_point: usize);
-    fn safe_to_remove(self: &mut Self, frontier: usize) -> bool;
-    fn has_gap(self: &mut Self, gap_tp: usize) -> (bool, usize);
-    fn has_gap_at(self: &mut Self, gap_tp: usize) -> bool;
-}
 
 pub trait SatisfactionDs {
     fn empty(since_or_until : bool) -> Self;
@@ -26,6 +17,7 @@ pub trait SatisfactionDs {
     fn output(self: &mut Self) -> Vec<(Vec<Constant>, Vec<usize>, usize)>;
     fn clean_up(self: &mut Self, time_point: usize);
     fn safe_remove_subscriber(self: &mut Self, tp_to_ts: &mut HashMap<usize, usize>, interval: TimeInterval, gap_tp: usize);
+    fn contains(self: &mut Self, tp: usize) -> bool;
 }
 
 #[derive(Hash, Eq, Clone, Debug, PartialEq, PartialOrd, Ord, Abomonation, Copy)]
@@ -53,8 +45,8 @@ pub struct Subscriber {
     pub(crate) returned_satisfactions: u64,
 }
 
-#[derive(Default)]
-pub struct NaiveSatisfactionDs {
+#[derive(Default, Clone)]
+pub struct PartialSequence {
     pub(crate) satisfactions: Vec<Intervals>,
     pub(crate) since_or_until: bool,
     pub(crate) subscriber: HashMap<Vec<Constant>, Vec<(usize, usize)>>,
@@ -62,19 +54,19 @@ pub struct NaiveSatisfactionDs {
 
 
 
-fn compare(interval : &Intervals, time_point : usize) -> i8 {
+pub fn compare(interval : &Intervals, time_point : usize) -> i8 {
     match interval {
         Interval(a, b) => if time_point < *a as usize { -1 } else if time_point > *b as usize { 1 } else { 0 },
         Literal(a) => if time_point < *a as usize { -1 } else if time_point > *a as usize { 1 } else { 0 },
     }
 }
 
-fn compare_subscriber(subs : &Subscriber, time_point : usize) -> i8 {
+pub fn compare_subscriber(subs : &Subscriber, time_point : usize) -> i8 {
     if time_point < subs.bound as usize {-1} else if time_point > subs.bound as usize { 1 } else {0}
 }
 
 
-fn find_index_neg(tmp : &Vec<Intervals>, k: usize) -> Option<usize> {
+pub fn find_index_neg(tmp : &Vec<Intervals>, k: usize) -> Option<usize> {
     let mut start = 0i64;
     let mut end = (tmp.len() - 1) as i64;
     // Traverse the search space
@@ -98,7 +90,7 @@ fn find_index_neg(tmp : &Vec<Intervals>, k: usize) -> Option<usize> {
     return Some((end + 1) as usize);
 }
 
-fn find_index_subs(tmp : &Vec<Subscriber>, k: usize) -> Option<usize> {
+pub fn find_index_subs(tmp : &Vec<Subscriber>, k: usize) -> Option<usize> {
     let mut start = 0i64;
     let mut end = tmp.len() as i64 - 1;
     // Traverse the search space
@@ -124,12 +116,12 @@ fn find_index_subs(tmp : &Vec<Subscriber>, k: usize) -> Option<usize> {
 
 
 
-impl SatisfactionDs for NaiveSatisfactionDs {
+impl SatisfactionDs for PartialSequence {
     fn empty(mode : bool) -> Self{
         let x: HashMap<Vec<Constant>, Vec<(usize, usize)>> = HashMap::with_capacity(8);
         let sats : Vec<Intervals> = Vec::with_capacity(8); // arbitrary value
 
-        NaiveSatisfactionDs {
+        PartialSequence {
             subscriber: x,
             satisfactions: sats,
             since_or_until: mode
@@ -137,7 +129,7 @@ impl SatisfactionDs for NaiveSatisfactionDs {
     }
 
     fn clone(self: &mut Self) -> Self {
-        NaiveSatisfactionDs{
+        PartialSequence {
             subscriber: self.subscriber.clone(),
             satisfactions: self.satisfactions.clone(),
             since_or_until: self.since_or_until.clone()
@@ -145,12 +137,7 @@ impl SatisfactionDs for NaiveSatisfactionDs {
     }
 
     fn add_subscriber(self: &mut Self, record: Vec<Constant>, bound: usize) {
-        // add in order
-        //if let Some(index) =  find_index_subs(&self.subscriber, bound) {
-        //    self.subscriber.insert(index, Subscriber{ record, bound: bound as u64, returned_satisfactions: bound as u64 })
-        //}
         self.subscriber.entry(record).or_insert_with(|| Vec::new()).push((bound, bound));
-        //self.subscriber.push( Subscriber{ record, bound: bound as u64, returned_satisfactions: bound as u64 })
     }
 
     // should remain functional
@@ -348,7 +335,7 @@ impl SatisfactionDs for NaiveSatisfactionDs {
     fn clean_up(self: &mut Self, time_point: usize) {
         // function called only called on SatisfactionsDs used to store all alpha satisfactions
         // remove everything to the left of including time_point like sliding (but always left)
-        let mut tmp_ds = NaiveSatisfactionDs::empty(true);
+        let mut tmp_ds = PartialSequence::empty(true);
         tmp_ds.satisfactions = self.satisfactions.clone();
         tmp_ds.slide_bound(time_point);
         self.satisfactions = tmp_ds.satisfactions;
@@ -374,10 +361,39 @@ impl SatisfactionDs for NaiveSatisfactionDs {
             });
         }
     }
+
+    fn contains(self: &mut Self, tp: usize) -> bool {
+        if let Some(index) = find_index_neg(&self.satisfactions, tp) {
+            if index == self.satisfactions.len() {
+                false
+            } else {
+                match self.satisfactions[index] {
+                    Literal(a) => {tp == a as usize }
+                    Interval(a, b) => {tp >= a as usize && tp <= b as usize}
+                }
+            }
+        } else { false }
+    }
+}
+
+pub(crate) fn contains(satisfactions: Vec<Intervals>, tp : usize) -> bool{
+    if satisfactions.is_empty() {
+        return false
+    }
+    if let Some(index) = find_index_neg(&satisfactions, tp) {
+        if index == satisfactions.len() {
+            false
+        } else {
+            match satisfactions[index] {
+                Literal(a) => {tp == a as usize }
+                Interval(a, b) => {tp >= a as usize && tp <= b as usize}
+            }
+        }
+    } else { false }
 }
 
 
-fn safe_to_remove_sub(mode : bool, bound : usize, returned_satisfactions : usize, gap_tp : usize) -> bool {
+pub(crate) fn safe_to_remove_sub(mode : bool, bound : usize, returned_satisfactions : usize, gap_tp : usize) -> bool {
     // the passed value gap_tp is a gap or cut off, given that all values until the cut off are outputted the subscriber served it's purpose and can be discarded
     //println!("curr_tp {}       bound {}      diff {}", gap_tp, bound, (gap_tp - bound) as i64);
     if mode {
@@ -403,7 +419,7 @@ fn safe_to_remove_sub(mode : bool, bound : usize, returned_satisfactions : usize
 }
 
 
-fn output_until(tail :Intervals,  bound: u64, returned_satisfactions: u64) -> (Vec<usize>, u64){
+pub(crate) fn output_until(tail :Intervals,  bound: u64, returned_satisfactions: u64) -> (Vec<usize>, u64){
     // check if the first element is connected to the lower bound in other words consecutive
     let last_elem_connect = match tail {
         Literal(a) => if a == bound {true} else {a+1 == bound },
@@ -426,7 +442,7 @@ fn output_until(tail :Intervals,  bound: u64, returned_satisfactions: u64) -> (V
     };
 }
 
-fn output_since(head :Intervals, bound: u64, returned_satisfactions: u64) -> (Vec<usize>, u64) {
+pub(crate) fn output_since(head :Intervals, bound: u64, returned_satisfactions: u64) -> (Vec<usize>, u64) {
     let first_elem_connect = match head {
         // new case a-1 can be negative!
         Literal(a) => if a == bound {true} else { if a >= 1 {a-1 == bound } else {false}},
@@ -452,7 +468,7 @@ fn output_since(head :Intervals, bound: u64, returned_satisfactions: u64) -> (Ve
     };
 }
 
-fn slide_lower_bound(ds: &mut NaiveSatisfactionDs, new_bound: usize) {
+pub(crate) fn slide_lower_bound(ds: &mut PartialSequence, new_bound: usize) {
     // slide lower bound to the right
     if ds.satisfactions.is_empty() {
         return;
@@ -502,7 +518,7 @@ fn slide_lower_bound(ds: &mut NaiveSatisfactionDs, new_bound: usize) {
     }
 }
 
-fn slide_upper_bound(ds: &mut NaiveSatisfactionDs, new_bound: usize) {
+pub(crate) fn slide_upper_bound(ds: &mut PartialSequence, new_bound: usize) {
     // slide upper bound to the left
     if ds.satisfactions.is_empty() {
         return;
@@ -594,9 +610,9 @@ mod test_ds {
     use std::vec;
 
     extern crate itertools;
-    use dataflow_constructor::satisfaction_ds::test_ds::itertools::Itertools;
-    use dataflow_constructor::satisfaction_ds::{Intervals, NaiveSatisfactionDs, SatisfactionDs};
-    use dataflow_constructor::satisfaction_ds::Intervals::{Interval, Literal};
+    use dataflow_constructor::partial_sequence::test_ds::itertools::Itertools;
+    use dataflow_constructor::partial_sequence::{Intervals, PartialSequence, SatisfactionDs};
+    use dataflow_constructor::partial_sequence::Intervals::{Interval, Literal};
     use parser::formula_syntax_tree::{Constant};
     use parser::formula_syntax_tree::Constant::Int;
 
@@ -706,8 +722,8 @@ mod test_ds {
 
         let items = [0,1,2,3,4,5];
         for perm in items.iter().permutations(items.len()) {
-            let mut ds = NaiveSatisfactionDs::empty(true);
-            let mut ds1 = NaiveSatisfactionDs::empty(false);
+            let mut ds = PartialSequence::empty(true);
+            let mut ds1 = PartialSequence::empty(false);
             for i in perm {
                 ds.insert(i.clone());
                 ds1.insert(i.clone())
@@ -723,8 +739,8 @@ mod test_ds {
 
         let items = [0,1,2,4,5,6];
         for perm in items.iter().permutations(items.len()) {
-            let mut ds = NaiveSatisfactionDs::empty(true);
-            let mut ds1 = NaiveSatisfactionDs::empty(false);
+            let mut ds = PartialSequence::empty(true);
+            let mut ds1 = PartialSequence::empty(false);
             for i in perm {
                 ds.insert(i.clone());
                 ds1.insert(i.clone())
@@ -740,8 +756,8 @@ mod test_ds {
 
         let items = [0,2,4,5,6,10];
         for perm in items.iter().permutations(items.len()) {
-            let mut ds = NaiveSatisfactionDs::empty(true);
-            let mut ds1 = NaiveSatisfactionDs::empty(false);
+            let mut ds = PartialSequence::empty(true);
+            let mut ds1 = PartialSequence::empty(false);
             for i in perm {
                 ds.insert(i.clone());
                 ds1.insert(i.clone())
@@ -757,8 +773,8 @@ mod test_ds {
 
         let items = [0,1,2,3,4,5,6,7];
         for perm in items.iter().permutations(items.len()) {
-            let mut ds = NaiveSatisfactionDs::empty(true);
-            let mut ds1 = NaiveSatisfactionDs::empty(false);
+            let mut ds = PartialSequence::empty(true);
+            let mut ds1 = PartialSequence::empty(false);
             for i in perm {
                 ds.insert(i.clone());
                 ds1.insert(i.clone())
@@ -774,8 +790,8 @@ mod test_ds {
 
         let items = [0,1,2,4,5,6,8,9];
         for perm in items.iter().permutations(items.len()) {
-            let mut ds = NaiveSatisfactionDs::empty(true);
-            let mut ds1 = NaiveSatisfactionDs::empty(false);
+            let mut ds = PartialSequence::empty(true);
+            let mut ds1 = PartialSequence::empty(false);
             for i in perm {
                 ds.insert(i.clone());
                 ds1.insert(i.clone())
@@ -791,8 +807,8 @@ mod test_ds {
 
         let items = [0,2,4,5,6,10, 11, 12];
         for perm in items.iter().permutations(items.len()) {
-            let mut ds = NaiveSatisfactionDs::empty(true);
-            let mut ds1 = NaiveSatisfactionDs::empty(false);
+            let mut ds = PartialSequence::empty(true);
+            let mut ds1 = PartialSequence::empty(false);
             for i in perm {
                 ds.insert(i.clone());
                 ds1.insert(i.clone())
@@ -809,8 +825,8 @@ mod test_ds {
 
         let items = [0,1,2,3,4,5,6,7,8,9];
         for perm in items.iter().permutations(items.len()) {
-            let mut ds = NaiveSatisfactionDs::empty(true);
-            let mut ds1 = NaiveSatisfactionDs::empty(false);
+            let mut ds = PartialSequence::empty(true);
+            let mut ds1 = PartialSequence::empty(false);
             for i in perm {
                 ds.insert(i.clone());
                 ds1.insert(i.clone())
@@ -826,8 +842,8 @@ mod test_ds {
 
         let items = [0,1,2,4,5,6,8,9,100,101];
         for perm in items.iter().permutations(items.len()) {
-            let mut ds = NaiveSatisfactionDs::empty(true);
-            let mut ds1 = NaiveSatisfactionDs::empty(false);
+            let mut ds = PartialSequence::empty(true);
+            let mut ds1 = PartialSequence::empty(false);
             for i in perm {
                 ds.insert(i.clone());
                 ds1.insert(i.clone())
@@ -843,8 +859,8 @@ mod test_ds {
 
         let items = [0,2,4,5,6,10,11,12,14,16];
         for perm in items.iter().permutations(items.len()) {
-            let mut ds = NaiveSatisfactionDs::empty(true);
-            let mut ds1 = NaiveSatisfactionDs::empty(false);
+            let mut ds = PartialSequence::empty(true);
+            let mut ds1 = PartialSequence::empty(false);
             for i in perm {
                 ds.insert(i.clone());
                 ds1.insert(i.clone())
@@ -854,70 +870,13 @@ mod test_ds {
         }
     }
 
-    // subsciber test currently not ordered
-    /*#[test]
-    fn add_subs_property_6() {
-        let rec = vec![Arg::Int(1)];
-        let input = vec![(rec.clone(), 0), (rec.clone(), 1), (rec.clone(), 2), (rec.clone(), 3), (rec.clone(), 4), (rec.clone(), 5)];
-
-        let correct = vec![
-            Subscriber{ bound: 0, returned_satisfactions: 0, record: vec![Arg::Int(1)],},
-            Subscriber{ bound: 1, returned_satisfactions: 1, record: vec![Arg::Int(1)],},
-            Subscriber{ bound: 2, returned_satisfactions: 2, record: vec![Arg::Int(1)],},
-            Subscriber{ bound: 3, returned_satisfactions: 3, record: vec![Arg::Int(1)],},
-            Subscriber{ bound: 4, returned_satisfactions: 4, record: vec![Arg::Int(1)],},
-            Subscriber{ bound: 5, returned_satisfactions: 5, record: vec![Arg::Int(1)],},
-        ];
-
-        for perm in input.iter().permutations(input.len()) {
-            let mut ds = NaiveSatisfactionDs::empty(true);
-            let mut ds1 = NaiveSatisfactionDs::empty(false);
-            for (tmp_rec, i) in perm {
-                ds.add_subscriber(tmp_rec.clone(), i.clone());
-                ds1.add_subscriber(tmp_rec.clone(), i.clone());
-            }
-            assert_eq!(ds.subscriber, correct);
-            assert_eq!(ds1.subscriber, correct);
-        }
-
-    }
-
-    #[test]
-    fn add_subs_property_8() {
-        let rec = vec![Arg::Int(1)];
-        let input = vec![(rec.clone(), 0), (rec.clone(), 1), (rec.clone(), 2), (rec.clone(), 3), (rec.clone(), 4), (rec.clone(), 5), (rec.clone(), 5), (rec.clone(), 100)];
-
-        let correct = vec![
-            Subscriber{ bound: 0, returned_satisfactions: 0, record: vec![Arg::Int(1)],},
-            Subscriber{ bound: 1, returned_satisfactions: 1, record: vec![Arg::Int(1)],},
-            Subscriber{ bound: 2, returned_satisfactions: 2, record: vec![Arg::Int(1)],},
-            Subscriber{ bound: 3, returned_satisfactions: 3, record: vec![Arg::Int(1)],},
-            Subscriber{ bound: 4, returned_satisfactions: 4, record: vec![Arg::Int(1)],},
-            Subscriber{ bound: 5, returned_satisfactions: 5, record: vec![Arg::Int(1)],},
-            Subscriber{ bound: 5, returned_satisfactions: 5, record: vec![Arg::Int(1)],},
-            Subscriber{ bound: 100, returned_satisfactions: 100, record: vec![Arg::Int(1)],},
-        ];
-
-        for perm in input.iter().permutations(input.len()) {
-            let mut ds = NaiveSatisfactionDs::empty(true);
-            let mut ds1 = NaiveSatisfactionDs::empty(false);
-            for (tmp_rec, i) in perm {
-                ds.add_subscriber(tmp_rec.clone(), i.clone());
-                ds1.add_subscriber(tmp_rec.clone(), i.clone());
-            }
-            assert_eq!(ds.subscriber, correct);
-            assert_eq!(ds1.subscriber, correct);
-        }
-    }*/
-
-
     // output test
     #[test]
     fn output_property_test_1_sub() {
         let items = [0,1,2,3,4,5];
         for perm in items.iter().permutations(items.len()) {
-            let mut ds = NaiveSatisfactionDs::empty(true);
-            let mut ds1 = NaiveSatisfactionDs::empty(false);
+            let mut ds = PartialSequence::empty(true);
+            let mut ds1 = PartialSequence::empty(false);
 
             ds.add_subscriber(vec![Int(1)], 0);
             ds1.add_subscriber(vec![Int(2)], 5);
@@ -942,10 +901,10 @@ mod test_ds {
     fn output_property_test_2_sub() {
         let items = [0,1,2,3,4,5];
         for perm in items.iter().permutations(items.len()) {
-            let mut ds_1 = NaiveSatisfactionDs::empty(true);
-            let mut ds_2 = NaiveSatisfactionDs::empty(true);
-            let mut ds1_3 = NaiveSatisfactionDs::empty(false);
-            let mut ds1_4 = NaiveSatisfactionDs::empty(false);
+            let mut ds_1 = PartialSequence::empty(true);
+            let mut ds_2 = PartialSequence::empty(true);
+            let mut ds1_3 = PartialSequence::empty(false);
+            let mut ds1_4 = PartialSequence::empty(false);
 
             ds_1.add_subscriber(vec![Int(1)], 0);
             ds_2.add_subscriber(vec![Int(2)], 2);
@@ -1047,11 +1006,32 @@ mod test_ds {
         return new_res
     }
 
+    #[test]
+    fn contains_test() {
+        let data = vec![Interval(1, 7), Literal(9), Interval(15, 56), Literal(58), Interval(60, 78)];
+        let mut ds = PartialSequence::empty(true);
+        ds.satisfactions = data.clone();
+
+        assert!(ds.contains(1));
+        assert!(ds.contains(5));
+        assert!(!ds.contains(8));
+        assert!(ds.contains(9));
+
+        assert!(ds.contains(30));
+        assert!(!ds.contains(57));
+        assert!(ds.contains(58));
+
+        assert!(ds.contains(65));
+        assert!(ds.contains(78));
+
+        assert!(!ds.contains(100));
+    }
+
 
     #[test]
     fn slide_test_since() {
         let data = vec![Interval(1,7), Literal(9), Interval(15, 56), Literal(58), Interval(60,78)];
-        let mut ds = NaiveSatisfactionDs::empty(true);
+        let mut ds = PartialSequence::empty(true);
         ds.satisfactions = data.clone();
 
         // remove elements that fall out of the interval
@@ -1077,14 +1057,14 @@ mod test_ds {
 
         //let mut ds1 = NaiveSatisfactionDs { lower_bound: 0, satisfactions: vec![], returned_satisfactions : 0 };
 
-        let mut ds1 = NaiveSatisfactionDs::empty(true);
+        let mut ds1 = PartialSequence::empty(true);
         ds1.satisfactions = data.clone();
         ds1.slide_bound(78);
         assert_eq!(ds1.satisfactions, vec![]);
 
         // keep all elements
         let data1 = vec![Interval(4,7), Literal(9), Interval(15, 56), Literal(58), Interval(60,78)];
-        let mut ds2 = NaiveSatisfactionDs::empty(true);
+        let mut ds2 = PartialSequence::empty(true);
         ds2.satisfactions = data1.clone();
         ds2.slide_bound(2);
         assert_eq!(
@@ -1098,7 +1078,7 @@ mod test_ds {
             ]
         );
 
-        let mut ds2 = NaiveSatisfactionDs::empty(true);
+        let mut ds2 = PartialSequence::empty(true);
         ds2.satisfactions = data1.clone();
         ds2.slide_bound(0);
         assert_eq!(
@@ -1113,13 +1093,13 @@ mod test_ds {
         );
 
         let data2 = vec![Literal(0), Literal(3)];
-        let mut ds3 = NaiveSatisfactionDs::empty(true);
+        let mut ds3 = PartialSequence::empty(true);
         ds3.satisfactions = data2.clone();
         ds3.slide_bound(2);
         assert_eq!(ds3.satisfactions, vec![Literal(3)]);
 
         let data3 = vec![Literal(0), Literal(2)];
-        let mut ds4 = NaiveSatisfactionDs::empty(true);
+        let mut ds4 = PartialSequence::empty(true);
         ds4.satisfactions = data3.clone();
         ds4.slide_bound(1);
         assert_eq!(ds4.satisfactions, vec![Literal(2)]);
@@ -1128,7 +1108,7 @@ mod test_ds {
     #[test]
     fn slide_test_until() {
         let data = vec![Interval(1,7), Literal(9), Interval(15, 56), Literal(58), Interval(60,78)];
-        let mut ds = NaiveSatisfactionDs::empty(false);
+        let mut ds = PartialSequence::empty(false);
         ds.satisfactions = data.clone();
 
         // remove elements that fall out of the interval
@@ -1161,7 +1141,7 @@ mod test_ds {
             vec![Interval(1, 7), Literal(9), Literal(15)]
         );
 
-        let mut ds1 = NaiveSatisfactionDs::empty(false);
+        let mut ds1 = PartialSequence::empty(false);
         ds1.satisfactions = data.clone();
         ds1.slide_bound(78);
         assert_eq!(
@@ -1177,12 +1157,12 @@ mod test_ds {
 
         // keep all elements
         let data1 = vec![Interval(4,7), Literal(9), Interval(15, 56), Literal(58), Interval(60,78)];
-        let mut ds2 = NaiveSatisfactionDs::empty(false);
+        let mut ds2 = PartialSequence::empty(false);
         ds2.satisfactions = data1.clone();
         ds2.slide_bound(10);
         assert_eq!(ds2.satisfactions, vec![Interval(4, 7), Literal(9)]);
 
-        let mut ds2 = NaiveSatisfactionDs::empty(false);
+        let mut ds2 = PartialSequence::empty(false);
         ds2.satisfactions = data1.clone();
         ds2.slide_bound(7);
         assert_eq!(ds2.satisfactions, vec![Interval(4, 6)]);
@@ -1192,9 +1172,9 @@ mod test_ds {
     fn clean_up_test() {
         // given a time point of an advanced frontier or gap remove every satisfaction <= the given time point
         let data = vec![Interval(1,7), Literal(9), Interval(15, 56), Literal(58), Interval(60,78)];
-        let mut ds_since = NaiveSatisfactionDs::empty(true);
+        let mut ds_since = PartialSequence::empty(true);
         ds_since.satisfactions = data.clone();
-        let mut ds_until = NaiveSatisfactionDs::empty(false);
+        let mut ds_until = PartialSequence::empty(false);
         ds_until.satisfactions = data.clone();
         ds_until.slide_bound(58);
 

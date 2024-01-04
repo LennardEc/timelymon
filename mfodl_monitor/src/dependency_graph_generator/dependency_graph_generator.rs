@@ -39,6 +39,14 @@ fn populate_dependency_graph(f: &Formula, graph: &mut DependencyGraph) {
             populate_dependency_graph(&*rhs, graph);
             subformulas = vec![*lhs, *rhs];
         }
+        Once(lhs, _) | Eventually(lhs, _) => {
+            populate_dependency_graph(&*lhs, graph);
+            subformulas = vec![*lhs];
+        }
+        Next(lhs, _) | Prev(lhs, _) => {
+            populate_dependency_graph(&*lhs, graph);
+            subformulas = vec![*lhs];
+        }
         Since(lhs, rhs, _) | Until(lhs, rhs, _) => {
             populate_dependency_graph(&*lhs, graph);
             populate_dependency_graph(&*rhs, graph);

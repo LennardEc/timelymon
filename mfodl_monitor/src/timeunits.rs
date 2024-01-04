@@ -56,6 +56,16 @@ impl TimeInterval {
             },
         }
     }
+
+    pub fn is_infinite(self) -> bool {
+        match self {
+            TimeInterval { start: _, end } => match end {
+                FINITE(_) => false,
+                INFINITY => true,
+                _ => false,
+            }
+        }
+    }
 }
 
 impl Add<usize> for TimeInterval {

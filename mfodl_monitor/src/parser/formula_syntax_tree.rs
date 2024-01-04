@@ -21,8 +21,15 @@ pub enum Formula {
     Disj(Box<Formula>, Box<Formula>),
     AntiConj(Box<Formula>, Box<Formula>),
     Exists(String, Box<Formula>),
+
     Since(Box<Formula>, Box<Formula>, TimeInterval),
     Until(Box<Formula>, Box<Formula>, TimeInterval),
+    Once(Box<Formula>, TimeInterval),
+    Eventually(Box<Formula>, TimeInterval),
+
+    Next(Box<Formula>, TimeInterval),
+    Prev(Box<Formula>, TimeInterval),
+
     FormulaError(String),
 }
 
@@ -107,6 +114,28 @@ impl fmt::Display for Formula {
 
                 str.push_str(&bracket_string(tmp));
             }
+            Once(lhs, time) => {
+                let mut tmp = String::new();
+                tmp.push_str(&"<O>");
+                tmp.push_str(&"[");
+                tmp.push_str(&*time.start.to_string());
+                tmp.push_str(&", ");
+                tmp.push_str(&*time.end.to_string());
+                tmp.push_str(&"]");
+                tmp.push_str(&(*lhs).to_string());
+                str.push_str(&bracket_string(tmp))
+            }
+            Eventually(lhs, time) => {
+                let mut tmp = String::new();
+                tmp.push_str(&"<E>");
+                tmp.push_str(&"[");
+                tmp.push_str(&*time.start.to_string());
+                tmp.push_str(&", ");
+                tmp.push_str(&*time.end.to_string());
+                tmp.push_str(&"]");
+                tmp.push_str(&(*lhs).to_string());
+                str.push_str(&bracket_string(tmp))
+            }
             Since(lhs, rhs, time) => {
                 let mut tmp = String::new();
                 tmp.push_str(&(*lhs).to_string());
@@ -169,6 +198,28 @@ impl fmt::Display for Formula {
             Eos => {
                 str.push_str("<eos>");
             }
+            Next(lhs, time) => {
+                let mut tmp = String::new();
+                tmp.push_str(&"next");
+                tmp.push_str(&"[");
+                tmp.push_str(&*time.start.to_string());
+                tmp.push_str(&", ");
+                tmp.push_str(&*time.end.to_string());
+                tmp.push_str(&"]");
+                tmp.push_str(&(*lhs).to_string());
+                str.push_str(&bracket_string(tmp))
+            }
+            Prev(lhs, time) => {
+                let mut tmp = String::new();
+                tmp.push_str(&"prev");
+                tmp.push_str(&"[");
+                tmp.push_str(&*time.start.to_string());
+                tmp.push_str(&", ");
+                tmp.push_str(&*time.end.to_string());
+                tmp.push_str(&"]");
+                tmp.push_str(&(*lhs).to_string());
+                str.push_str(&bracket_string(tmp))
+            }
             FormulaError(message) => println!("{}", message),
         }
 
@@ -190,6 +241,14 @@ pub fn free_variables(f: Formula) -> BTreeSet<Arg> {
     match f.clone() {
         Not(f) => free_variables(*f),
         Fact(_name, args) => args.into_iter().filter(|x| is_var(x)).collect(),
+        Next(lhs, _time) | Prev(lhs, _time) => {
+            let l = free_variables(*lhs);
+            return l;
+        }
+        Once(lhs, _time) | Eventually(lhs, _time) => {
+            let l = free_variables(*lhs);
+            return l;
+        }
         Since(lhs, rhs, _time) | Until(lhs, rhs, _time) => {
             let mut l = free_variables(*lhs);
             let mut r = free_variables(*rhs);
@@ -331,51 +390,25 @@ pub fn build_until(lhs: Formula, rhs: Formula, interval: TimeInterval) -> Formul
 }
 
 pub fn build_once(rhs: Formula, interval: TimeInterval) -> Formula {
-    Since(Box::new(True), Box::new(rhs), interval)
+    Once(Box::new(rhs), interval)
+}
+
+pub fn build_eventually(rhs: Formula, interval: TimeInterval) -> Formula {
+    Eventually(Box::new(rhs), interval)
 }
 
 pub fn build_historically(rhs: Formula, interval: TimeInterval) -> Formula {
     build_not(build_once(build_not(rhs), interval))
 }
 
-pub fn build_eventually(rhs: Formula, interval: TimeInterval) -> Formula {
-    Until(Box::new(True), Box::new(rhs), interval)
-}
-
 pub fn build_always(rhs: Formula, interval: TimeInterval) -> Formula {
-    //build_not(Until(Box::new(True), Box::new(build_not(rhs)), interval))
     build_not(build_eventually(build_not(rhs), interval))
 }
 
-// ====================== TESTS ========================
+pub fn build_next(rhs: Formula, interval: TimeInterval) -> Formula {
+    Next(Box::new(rhs), interval)
+}
 
-// #[test]
-// fn free_variables_1() {
-//     let f1 = build_fact("insert", vec!["user", "data"]);
-//     let f2 = test_formula(Some(vec![2]));
-
-//     let f = build_conj(f1.clone(), f2.clone());
-
-//     println!("f: {}", f);
-
-//     assert_eq!(
-//         free_variables(f),
-//         BTreeSet::from([
-//             Arg::Var(String::from("user")),
-//             Arg::Var(String::from("data"))
-//         ])
-//     );
-// }
-
-// #[test]
-// fn free_variables_2() {
-//     let f1 = build_fact("insert", vec!["x", "data"]);
-//     let f = build_exists("x".into(), f1.clone());
-
-//     println!("f: {}", f);
-
-//     assert_eq!(
-//         free_variables(f),
-//         BTreeSet::from([Arg::Var(String::from("data"))])
-//     );
-// }
+pub fn build_prev(rhs: Formula, interval: TimeInterval) -> Formula {
+    Prev(Box::new(rhs), interval)
+}

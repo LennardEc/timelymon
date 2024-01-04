@@ -13,7 +13,7 @@ data_timely = {
 "in_order": ["50K50TS.csv", "100K100TS.csv",	"250K250TS.csv"],	
 "reverse": ["reverse_50K50TS.csv", "reverse_100K100TS.csv", "reverse_250K250TS.csv"],		
 "reorder_epoch": ["reorder_epoch_50K50TS.csv", "reorder_epoch_100K100TS.csv", "reorder_epoch_250K250TS.csv"],
-"reorder_tuple": ["reorder_tuple_50K50TS.csv", "reorder_tuple_100K100TS.csv",	"reorder_tuple_250K250TS.csv"],	
+"reorder_tuple": ["reorder_tuple_50K50TS.csv", "reorder_tuple_100K100TS.csv",	"reorder_tuple_250K250TS.csv"],
 
 "2md5sd": ["50K2md5sd_out_of_order.csv", "100K2md5sd_out_of_order.csv", "250K2md5sd_out_of_order.csv"],
 "2md15sd": ["50K2md15sd_out_of_order.csv", "100K2md15sd_out_of_order.csv", "250K2md15sd_out_of_order.csv"],

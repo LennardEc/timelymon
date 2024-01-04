@@ -14,14 +14,15 @@ use parser::formula_syntax_tree::Constant::Int;
 
 pub enum Segment {
     Epoch(i64),
-    Seg(usize, Vec<(usize, String)>)
+    Seg(usize, usize, Vec<String>)
 }
 
 //TODO use indicies to reduce copying/memory footprint
 pub fn parse_file_to_segments(path: PathBuf) -> Vec<Segment> {
     let mut result : Vec<Segment> = Vec::with_capacity(1000);
     let mut current_is_set = false;
-    let mut current = 0;
+    let mut current_tp = 0;
+    let mut current_ts = 0;
 
     if let Ok(f) = File::open(path.clone()) {
         let mut current_segment = Vec::with_capacity(1000);
@@ -29,22 +30,24 @@ pub fn parse_file_to_segments(path: PathBuf) -> Vec<Segment> {
             match parser_extended_wrapper(line.unwrap()) {
                 ParserReturn::Data(tp, ts, val) => {
                     if current_is_set {
-                        if tp == current {
-                            current_segment.push((ts, val.to_string()))
+                        if tp == current_tp {
+                            current_segment.push(val.to_string())
                         } else {
-                            result.push(Seg(current, current_segment.clone()));
+                            result.push(Seg(current_tp, current_ts, current_segment.clone()));
                             current_segment.clear();
-                            current = tp;
-                            current_segment.push((ts, val.to_string()))
+                            current_tp = tp;
+                            current_ts = ts;
+                            current_segment.push( val.to_string())
                         }
                     } else {
-                        current = tp;
+                        current_tp = tp;
+                        current_ts = ts;
                         current_is_set = true;
-                        current_segment.push((ts, val.to_string()))
+                        current_segment.push(val.to_string())
                     }
                 }
                 Watermark(wm) => {
-                    result.push(Seg(current, current_segment.clone()));
+                    result.push(Seg(current_tp, current_ts, current_segment.clone()));
                     result.push(Epoch(wm));
                     current_segment.clear();
                 }
@@ -97,7 +100,7 @@ pub fn parse_csv_file_to_vec(path: PathBuf) -> BTreeMap<(usize, usize), Vec<Stri
     result
 }
 
-pub fn parse_delay_csv_file_to_vec(path: String) -> (usize, Vec<(usize, Vec<(usize, String)>)>) {
+pub fn parse_delay_csv_file_to_vec(path: String) -> (usize, Vec<(usize, usize, Vec<String>)>) {
     let mut result: Vec<(usize, usize, String)> = Vec::new();
     let mut tps: HashSet<usize> = HashSet::new();
     if let Ok(f) = File::open(path.clone()) {
@@ -107,11 +110,9 @@ pub fn parse_delay_csv_file_to_vec(path: String) -> (usize, Vec<(usize, Vec<(usi
             match parse_delay_command(&l) {
                 Done(_a, (f, tp, ts)) => {
                     result.push((tp.clone(), ts.clone(), f.to_string()));
-                    //println!("TP: {}    TS: {}    Pred: {}", tp, ts, f.to_string());
                     tps.insert(tp);
                 }
                 _ => {
-                    //watermarks.push(c);
                 }
             }
         }
@@ -119,7 +120,7 @@ pub fn parse_delay_csv_file_to_vec(path: String) -> (usize, Vec<(usize, Vec<(usi
 
     // group as much as possible to use give iterator
     // aggregate all connected elements
-    let mut agg_res: Vec<(usize, Vec<(usize, String)>)> = Vec::new();
+    let mut agg_res: Vec<(usize, usize, Vec<String>)> = Vec::new();
     let mut tmp_res = Vec::new();
 
     for i in 0..(result.len() - 2) {
@@ -129,33 +130,33 @@ pub fn parse_delay_csv_file_to_vec(path: String) -> (usize, Vec<(usize, Vec<(usi
 
         if curr != next {
             // end of segment
-            tmp_res.push((ts, res));
-            agg_res.push((tp, tmp_res.clone()));
+            tmp_res.push(res);
+            agg_res.push((tp, ts, tmp_res.clone()));
             tmp_res.clear();
         } else {
             // inside segment
-            tmp_res.push((ts, res));
+            tmp_res.push(res);
         }
     }
 
     let ind = result.len() - 1;
-    tmp_res.push((result[ind].1, result[ind].2.clone()));
-    agg_res.push((result[ind].0, tmp_res.clone()));
+    tmp_res.push(result[ind].2.clone());
+    agg_res.push((result[ind].0, result[ind].1, tmp_res.clone()));
 
     (tps.len(), agg_res)
 }
 
-pub fn parse_verimon_results(path: String) -> BTreeMap<(usize, usize), Vec<Vec<Constant>>> {
-    let mut result: BTreeMap<(usize, usize), Vec<Vec<Constant>>> = BTreeMap::new();
+pub fn parse_verimon_results(path: String) -> BTreeMap<usize, Vec<Vec<Constant>>> {
+    let mut result: BTreeMap<usize, Vec<Vec<Constant>>> = BTreeMap::new();
     if let Ok(f) = File::open(path) {
         let file = BufReader::new(&f);
         for line in file.lines() {
             let l = line.unwrap();
             match parse_result(&l) {
-                Done(_a, (tp, ts, mut vec)) => {
+                Done(_a, (tp, _ts, mut vec)) => {
                     //println!("tp {} and ts {} length {}", tp.clone(), ts.clone(), vec.len());
                     result
-                        .entry((tp.clone(), ts.clone()))
+                        .entry(tp.clone())
                         .or_default()
                         .append(&mut vec);
                 }

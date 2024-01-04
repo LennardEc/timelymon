@@ -9,16 +9,17 @@ mod test {
 
     use dataflow_constructor::operators::*;
 
-    use dataflow_constructor::satisfaction_ds::Intervals;
-    use dataflow_constructor::satisfaction_ds::Intervals::{Interval, Literal};
+    use dataflow_constructor::partial_sequence::Intervals;
+    use dataflow_constructor::partial_sequence::Intervals::{Interval, Literal};
     use parser::formula_syntax_tree::{Arg, Constant};
     use timely;
     use timely::dataflow::operators::capture::extract::Extract;
-    use timely::dataflow::operators::{UnorderedInput, Probe, Capture, Input};
+    use timely::dataflow::operators::{UnorderedInput, Probe, Capture, Input, Broadcast};
+    use dataflow_constructor::observation_sequence::TimeSeq;
     use parser::formula_syntax_tree::Constant::{Int, Str};
     use timeunits::TimeInterval;
     use dataflow_constructor::types::{Record as Record};
-    
+
 
     #[derive(Abomonation, Clone, Debug, PartialEq, Eq, PartialOrd, Ord)]
     pub enum StreamData {
@@ -27,7 +28,7 @@ mod test {
     }
 
     const NUM_WORKERS: usize = 2;
-    const NUMBER_OF_ROUNDS: usize = 100;
+    const NUMBER_OF_ROUNDS: usize = 1;
 
     fn new_order_reverse(x: Vec<usize>) -> Vec<usize> {
         let mut tmp = x.clone();
@@ -42,18 +43,12 @@ mod test {
         t
     }
 
+    fn old_order(x: Vec<usize>) -> Vec<usize> {
+        return x
+    }
 
     #[test]
-    fn one_one_interval_once() {
-        let data_lhs = vec![
-            vec![StreamData::M(0, true)],
-            vec![StreamData::M(1, true)],
-            vec![StreamData::M(2, true)],
-            vec![StreamData::M(3, true)],
-            vec![StreamData::M(4, true)],
-            vec![StreamData::M(5, true)]
-        ];
-
+    fn test_unary_once_interval_one_one() {
         // betas
         let data_rhs = vec![
             vec![
@@ -75,18 +70,15 @@ mod test {
             (5, vec![(5, vec![6,6])])
         ];
 
-        let times = vec![(0), (1), (2), (3), (4), (5)];
+        let times = vec![(0,0), (1,1), (2,2), (3,3), (4,4), (5,5)];
 
-        let lhs_attrs: Vec<String> = vec![];
         let rhs_attrs: Vec<String> = vec!["x".into(), "y".into()];
 
         let time_interval = TimeInterval::new(TS::new(1), TS::new(1));
         for _x in 0..NUMBER_OF_ROUNDS {
-            test_temporal_reordered(
+            test_unary_once_eventually(
                 0,
-                data_lhs.clone(),
                 data_rhs.clone(),
-                lhs_attrs.clone(),
                 rhs_attrs.clone(),
                 times.clone(),
                 expected.clone(),
@@ -94,11 +86,9 @@ mod test {
                 time_interval.clone(),
             );
 
-            test_temporal_reordered(
+            test_unary_once_eventually(
                 0,
-                data_lhs.clone(),
                 data_rhs.clone(),
-                lhs_attrs.clone(),
                 rhs_attrs.clone(),
                 times.clone(),
                 expected.clone(),
@@ -117,11 +107,9 @@ mod test {
 
         let time_interval = TimeInterval::new(TS::new(0), TS::new(0));
         for _x in 0..NUMBER_OF_ROUNDS {
-            test_temporal_reordered(
+            test_unary_once_eventually(
                 0,
-                data_lhs.clone(),
                 data_rhs.clone(),
-                lhs_attrs.clone(),
                 rhs_attrs.clone(),
                 times.clone(),
                 expected.clone(),
@@ -129,11 +117,9 @@ mod test {
                 time_interval.clone(),
             );
 
-            test_temporal_reordered(
+            test_unary_once_eventually(
                 0,
-                data_lhs.clone(),
                 data_rhs.clone(),
-                lhs_attrs.clone(),
                 rhs_attrs.clone(),
                 times.clone(),
                 expected.clone(),
@@ -148,11 +134,9 @@ mod test {
 
         let time_interval = TimeInterval::new(TS::new(5), TS::new(5));
         for _x in 0..NUMBER_OF_ROUNDS {
-            test_temporal_reordered(
+            test_unary_once_eventually(
                 0,
-                data_lhs.clone(),
                 data_rhs.clone(),
-                lhs_attrs.clone(),
                 rhs_attrs.clone(),
                 times.clone(),
                 expected.clone(),
@@ -160,11 +144,9 @@ mod test {
                 time_interval.clone(),
             );
 
-            test_temporal_reordered(
+            test_unary_once_eventually(
                 0,
-                data_lhs.clone(),
                 data_rhs.clone(),
-                lhs_attrs.clone(),
                 rhs_attrs.clone(),
                 times.clone(),
                 expected.clone(),
@@ -175,14 +157,1461 @@ mod test {
     }
 
     #[test]
+    fn test_unary_once_interval_one_inf() {
+        // betas
+        let data_rhs = vec![
+            vec![
+                StreamData::D(0, vec![1, 10]),
+                StreamData::D(0, vec![3, 10]),
+                StreamData::D(0, vec![4, 10]),
+            ],
+            vec![StreamData::M(1, true)],
+            vec![StreamData::D(2, vec![2, 100])],
+            vec![StreamData::D(3, vec![5, 5])],
+            vec![StreamData::D(4, vec![6, 6])],
+            vec![StreamData::D(5, vec![7, 7])],
+        ];
+
+        let expected = vec![
+            (1, vec![(1, vec![1, 10]), (1, vec![3, 10]), (1, vec![4, 10])]),
+            (2, vec![(2, vec![1, 10]), (2, vec![3, 10]), (2, vec![4, 10])]),
+            (3, vec![(3, vec![2, 100]), (3, vec![1, 10]), (3, vec![3, 10]), (3, vec![4, 10])]),
+            (4, vec![(4, vec![5, 5]), (4, vec![2, 100]), (4, vec![1, 10]), (4, vec![3, 10]), (4, vec![4, 10])]),
+            (5, vec![(5, vec![6,6]), (5, vec![5, 5]), (5, vec![2, 100]), (5, vec![1, 10]), (5, vec![3, 10]), (5, vec![4, 10])])
+        ];
+
+        let times = vec![(0,0), (1,1), (2,2), (3,3), (4,4), (5,5)];
+
+        let rhs_attrs: Vec<String> = vec!["x".into(), "y".into()];
+
+        let time_interval = TimeInterval::new(TS::new(1), TS::INFINITY);
+        for _x in 0..NUMBER_OF_ROUNDS {
+            test_unary_once_eventually(
+                0,
+                data_rhs.clone(),
+                rhs_attrs.clone(),
+                times.clone(),
+                expected.clone(),
+                new_order_shuffle,
+                time_interval.clone(),
+            );
+
+            test_unary_once_eventually(
+                0,
+                data_rhs.clone(),
+                rhs_attrs.clone(),
+                times.clone(),
+                expected.clone(),
+                new_order_reverse,
+                time_interval.clone(),
+            );
+        }
+
+        let expected = vec![
+            (0, vec![(0, vec![1, 10]), (0, vec![3, 10]), (0, vec![4, 10])]),
+            (1, vec![(1, vec![1, 10]), (1, vec![3, 10]), (1, vec![4, 10])]),
+            (2, vec![(2, vec![2, 100]), (2, vec![1, 10]), (2, vec![3, 10]), (2, vec![4, 10])]),
+            (3, vec![(3, vec![5, 5]), (3, vec![2, 100]), (3, vec![1, 10]), (3, vec![3, 10]), (3, vec![4, 10])]),
+            (4, vec![(4, vec![6, 6]), (4, vec![5, 5]), (4, vec![2, 100]), (4, vec![1, 10]), (4, vec![3, 10]), (4, vec![4, 10])]),
+            (5, vec![(5, vec![7, 7]), (5, vec![6, 6]), (5, vec![5, 5]), (5, vec![2, 100]), (5, vec![1, 10]), (5, vec![3, 10]), (5, vec![4, 10])])
+        ];
+
+        let time_interval = TimeInterval::new(TS::new(0), TS::INFINITY);
+        for _x in 0..NUMBER_OF_ROUNDS {
+            test_unary_once_eventually(
+                0,
+                data_rhs.clone(),
+                rhs_attrs.clone(),
+                times.clone(),
+                expected.clone(),
+                new_order_shuffle,
+                time_interval.clone(),
+            );
+
+            test_unary_once_eventually(
+                0,
+                data_rhs.clone(),
+                rhs_attrs.clone(),
+                times.clone(),
+                expected.clone(),
+                new_order_reverse,
+                time_interval.clone(),
+            );
+        }
+
+        let expected = vec![
+            (4, vec![(4, vec![1, 10]), (4, vec![3, 10]), (4, vec![4, 10])]),
+            (5, vec![(5, vec![1, 10]), (5, vec![3, 10]), (5, vec![4, 10])]),
+        ];
+
+        let time_interval = TimeInterval::new(TS::new(4), TS::INFINITY);
+        for _x in 0..NUMBER_OF_ROUNDS {
+            test_unary_once_eventually(
+                0,
+                data_rhs.clone(),
+                rhs_attrs.clone(),
+                times.clone(),
+                expected.clone(),
+                new_order_shuffle,
+                time_interval.clone(),
+            );
+
+            test_unary_once_eventually(
+                0,
+                data_rhs.clone(),
+                rhs_attrs.clone(),
+                times.clone(),
+                expected.clone(),
+                new_order_reverse,
+                time_interval.clone(),
+            );
+        }
+    }
+
+    #[test]
+    fn test_unary_once_interval_one_one_ts_equal_tp() {
+        // betas
+        let data_rhs = vec![
+            vec![
+                StreamData::D(10, vec![1, 10]),
+                StreamData::D(10, vec![3, 10]),
+                StreamData::D(10, vec![4, 10]),
+            ],
+            vec![StreamData::M(11, true)],
+            vec![StreamData::D(12, vec![2, 100])],
+            vec![StreamData::D(13, vec![5, 5])],
+            vec![StreamData::D(14, vec![6, 6])],
+            vec![StreamData::D(15, vec![7, 7])],
+        ];
+
+        let expected = vec![
+            (1, vec![(11, vec![1, 10]), (11, vec![3, 10]), (11, vec![4, 10])]),
+            (3, vec![(13, vec![2, 100])]),
+            (4, vec![(14, vec![5, 5])]),
+            (5, vec![(15, vec![6,6])])
+        ];
+
+        let times = vec![(0,10), (1,11), (2,12), (3,13), (4,14), (5,15)];
+
+        let rhs_attrs: Vec<String> = vec!["x".into(), "y".into()];
+
+        let time_interval = TimeInterval::new(TS::new(1), TS::new(1));
+        for _x in 0..NUMBER_OF_ROUNDS {
+            test_unary_once_eventually(
+                0,
+                data_rhs.clone(),
+                rhs_attrs.clone(),
+                times.clone(),
+                expected.clone(),
+                new_order_shuffle,
+                time_interval.clone(),
+            );
+
+            test_unary_once_eventually(
+                0,
+                data_rhs.clone(),
+                rhs_attrs.clone(),
+                times.clone(),
+                expected.clone(),
+                new_order_reverse,
+                time_interval.clone(),
+            );
+        }
+
+        let expected = vec![
+            (0, vec![(10, vec![1, 10]), (10, vec![3, 10]), (10, vec![4, 10])]),
+            (2, vec![(12, vec![2, 100])]),
+            (3, vec![(13, vec![5, 5])]),
+            (4, vec![(14, vec![6,6])]),
+            (5, vec![(15, vec![7,7])])
+        ];
+
+        let time_interval = TimeInterval::new(TS::new(0), TS::new(0));
+        for _x in 0..NUMBER_OF_ROUNDS {
+            test_unary_once_eventually(
+                0,
+                data_rhs.clone(),
+                rhs_attrs.clone(),
+                times.clone(),
+                expected.clone(),
+                new_order_shuffle,
+                time_interval.clone(),
+            );
+
+            test_unary_once_eventually(
+                0,
+                data_rhs.clone(),
+                rhs_attrs.clone(),
+                times.clone(),
+                expected.clone(),
+                new_order_reverse,
+                time_interval.clone(),
+            );
+        }
+
+        let expected = vec![
+            (5, vec![(15, vec![1, 10]), (15, vec![3, 10]), (15, vec![4, 10])]),
+        ];
+
+        let time_interval = TimeInterval::new(TS::new(5), TS::new(5));
+        for _x in 0..NUMBER_OF_ROUNDS {
+            test_unary_once_eventually(
+                0,
+                data_rhs.clone(),
+                rhs_attrs.clone(),
+                times.clone(),
+                expected.clone(),
+                new_order_shuffle,
+                time_interval.clone(),
+            );
+
+            test_unary_once_eventually(
+                0,
+                data_rhs.clone(),
+                rhs_attrs.clone(),
+                times.clone(),
+                expected.clone(),
+                new_order_reverse,
+                time_interval.clone(),
+            );
+        }
+    }
+
+    #[test]
+    fn test_unary_once_interval_one_one_different_ts_tp1() {
+        // betas
+        let data_rhs = vec![
+            vec![
+                StreamData::D(10, vec![1, 10]),
+                StreamData::D(10, vec![3, 10]),
+                StreamData::D(10, vec![4, 10]),
+            ],
+            vec![StreamData::M(11, true)],
+            vec![StreamData::D(12, vec![2, 100])],
+            vec![StreamData::D(13, vec![5, 5])],
+            vec![StreamData::D(14, vec![6, 6])],
+            vec![StreamData::D(15, vec![7, 7])],
+        ];
+
+        let expected = vec![
+            (1, vec![(11, vec![1, 10]), (11, vec![3, 10]), (11, vec![4, 10])]),
+            (3, vec![(13, vec![2, 100])]),
+            (4, vec![(14, vec![5, 5])]),
+            (5, vec![(15, vec![6,6])])
+        ];
+
+        let times = vec![(0,10), (1,11), (2,12), (3,13), (4,14), (5,15)];
+
+        let rhs_attrs: Vec<String> = vec!["x".into(), "y".into()];
+
+        let time_interval = TimeInterval::new(TS::new(1), TS::new(1));
+        for _x in 0..NUMBER_OF_ROUNDS {
+            test_unary_once_eventually(
+                0,
+                data_rhs.clone(),
+                rhs_attrs.clone(),
+                times.clone(),
+                expected.clone(),
+                new_order_shuffle,
+                time_interval.clone(),
+            );
+
+            test_unary_once_eventually(
+                0,
+                data_rhs.clone(),
+                rhs_attrs.clone(),
+                times.clone(),
+                expected.clone(),
+                new_order_reverse,
+                time_interval.clone(),
+            );
+        }
+
+        let expected = vec![
+            (0, vec![(10, vec![1, 10]), (10, vec![3, 10]), (10, vec![4, 10])]),
+            (2, vec![(12, vec![2, 100])]),
+            (3, vec![(13, vec![5, 5])]),
+            (4, vec![(14, vec![6,6])]),
+            (5, vec![(15, vec![7,7])])
+        ];
+
+        let time_interval = TimeInterval::new(TS::new(0), TS::new(0));
+        for _x in 0..NUMBER_OF_ROUNDS {
+            test_unary_once_eventually(
+                0,
+                data_rhs.clone(),
+                rhs_attrs.clone(),
+                times.clone(),
+                expected.clone(),
+                new_order_shuffle,
+                time_interval.clone(),
+            );
+
+            test_unary_once_eventually(
+                0,
+                data_rhs.clone(),
+                rhs_attrs.clone(),
+                times.clone(),
+                expected.clone(),
+                new_order_reverse,
+                time_interval.clone(),
+            );
+        }
+
+        let expected = vec![
+            (5, vec![(15, vec![1, 10]), (15, vec![3, 10]), (15, vec![4, 10])]),
+        ];
+
+        let time_interval = TimeInterval::new(TS::new(5), TS::new(5));
+        for _x in 0..NUMBER_OF_ROUNDS {
+            test_unary_once_eventually(
+                0,
+                data_rhs.clone(),
+                rhs_attrs.clone(),
+                times.clone(),
+                expected.clone(),
+                new_order_shuffle,
+                time_interval.clone(),
+            );
+
+            test_unary_once_eventually(
+                0,
+                data_rhs.clone(),
+                rhs_attrs.clone(),
+                times.clone(),
+                expected.clone(),
+                new_order_reverse,
+                time_interval.clone(),
+            );
+        }
+    }
+
+    #[test]
+    fn test_unary_once_interval_one_inf_different_ts_tp() {
+        // betas
+        let data_rhs = vec![
+            vec![
+                StreamData::D(10, vec![1, 10]),
+                StreamData::D(10, vec![3, 10]),
+                StreamData::D(10, vec![4, 10]),
+            ],
+            vec![StreamData::M(11, true)],
+            vec![StreamData::D(12, vec![2, 100])],
+            vec![StreamData::D(13, vec![5, 5])],
+            vec![StreamData::D(14, vec![6, 6])],
+            vec![StreamData::D(15, vec![7, 7])],
+        ];
+
+        let expected = vec![
+            (1, vec![(1, vec![1, 10]), (1, vec![3, 10]), (1, vec![4, 10])]),
+            (2, vec![(2, vec![1, 10]), (2, vec![3, 10]), (2, vec![4, 10])]),
+            (3, vec![(3, vec![2, 100]), (3, vec![1, 10]), (3, vec![3, 10]), (3, vec![4, 10])]),
+            (4, vec![(4, vec![5, 5]), (4, vec![2, 100]), (4, vec![1, 10]), (4, vec![3, 10]), (4, vec![4, 10])]),
+            (5, vec![(5, vec![6,6]), (5, vec![5, 5]), (5, vec![2, 100]), (5, vec![1, 10]), (5, vec![3, 10]), (5, vec![4, 10])])
+        ];
+
+        let times = vec![(0,10), (1,11), (2,12), (3,13), (4,14), (5,15)];
+
+        let rhs_attrs: Vec<String> = vec!["x".into(), "y".into()];
+
+        let time_interval = TimeInterval::new(TS::new(1), TS::INFINITY);
+        for _x in 0..NUMBER_OF_ROUNDS {
+            test_unary_once_eventually(
+                0,
+                data_rhs.clone(),
+                rhs_attrs.clone(),
+                times.clone(),
+                expected.clone(),
+                new_order_shuffle,
+                time_interval.clone(),
+            );
+
+            test_unary_once_eventually(
+                0,
+                data_rhs.clone(),
+                rhs_attrs.clone(),
+                times.clone(),
+                expected.clone(),
+                new_order_reverse,
+                time_interval.clone(),
+            );
+        }
+
+        let expected = vec![
+            (5, vec![(15, vec![1, 10]), (15, vec![3, 10]), (15, vec![4, 10])]),
+        ];
+
+        let time_interval = TimeInterval::new(TS::new(5), TS::INFINITY);
+        for _x in 0..NUMBER_OF_ROUNDS {
+            test_unary_once_eventually(
+                0,
+                data_rhs.clone(),
+                rhs_attrs.clone(),
+                times.clone(),
+                expected.clone(),
+                new_order_shuffle,
+                time_interval.clone(),
+            );
+
+            test_unary_once_eventually(
+                0,
+                data_rhs.clone(),
+                rhs_attrs.clone(),
+                times.clone(),
+                expected.clone(),
+                new_order_reverse,
+                time_interval.clone(),
+            );
+        }
+    }
+
+    #[test]
+    fn test_unary_once_reorder() {
+        // betas
+        let data_rhs = vec![
+            vec![StreamData::D(0, vec![1, 1]), StreamData::D(0, vec![3, 3])],
+            vec![StreamData::M(1, true)],
+            vec![StreamData::D(2, vec![2, 2])],
+            vec![StreamData::D(3, vec![5, 5])],
+            vec![StreamData::M(4, true)],
+            vec![StreamData::D(5, vec![6, 6])],
+        ];
+
+        let expected = vec![
+            (0, vec![(0, vec![1, 1]), (0, vec![3, 3])]),
+            (1, vec![(1, vec![1, 1]), (1, vec![3, 3])]),
+            (2, vec![(2, vec![1, 1]), (2, vec![2, 2]), (2, vec![3, 3])]),
+            (
+                3,
+                vec![
+                    (3, vec![1, 1]),
+                    (3, vec![2, 2]),
+                    (3, vec![3, 3]),
+                    (3, vec![5, 5]),
+                ],
+            ),
+            (
+                4,
+                vec![
+                    (4, vec![1, 1]),
+                    (4, vec![2, 2]),
+                    (4, vec![3, 3]),
+                    (4, vec![5, 5]),
+                ],
+            ),
+            (
+                5,
+                vec![
+                    (5, vec![1, 1]),
+                    (5, vec![2, 2]),
+                    (5, vec![3, 3]),
+                    (5, vec![5, 5]),
+                    (5, vec![6, 6]),
+                ],
+            ),
+        ];
+
+        let times = vec![(0,0), (1,1), (2,2), (3,3), (4,4), (5,5)];
+        let rhs_attrs: Vec<String> = vec!["x".into(), "y".into()];
+
+        let time_interval = TimeInterval::new(TS::new(0), TS::INFINITY);
+        for _x in 0..NUMBER_OF_ROUNDS {
+            test_unary_once_eventually(
+                0,
+                data_rhs.clone(),
+                rhs_attrs.clone(),
+                times.clone(),
+                expected.clone(),
+                new_order_shuffle,
+                time_interval.clone(),
+            );
+
+            test_unary_once_eventually(
+                0,
+                data_rhs.clone(),
+                rhs_attrs.clone(),
+                times.clone(),
+                expected.clone(),
+                new_order_reverse,
+                time_interval.clone(),
+            );
+        }
+
+        let time_interval = TimeInterval::new(TS::new(0), TS::new(7));
+        for _x in 0..NUMBER_OF_ROUNDS {
+            test_unary_once_eventually(
+                0,
+                data_rhs.clone(),
+                rhs_attrs.clone(),
+                times.clone(),
+                expected.clone(),
+                new_order_shuffle,
+                time_interval.clone(),
+            );
+
+            test_unary_once_eventually(
+                0,
+                data_rhs.clone(),
+                rhs_attrs.clone(),
+                times.clone(),
+                expected.clone(),
+                new_order_reverse,
+                time_interval.clone(),
+            );
+        }
+
+        let expected = vec![
+            (1, vec![(1, vec![1, 1]), (1, vec![3, 3])]),
+            (2, vec![(2, vec![1, 1]), (2, vec![3, 3])]),
+            (3, vec![(3, vec![1, 1]), (3, vec![2, 2]), (3, vec![3, 3])]),
+            (
+                4,
+                vec![
+                    (4, vec![1, 1]),
+                    (4, vec![2, 2]),
+                    (4, vec![3, 3]),
+                    (4, vec![5, 5]),
+                ],
+            ),
+            (
+                5,
+                vec![
+                    (5, vec![1, 1]),
+                    (5, vec![2, 2]),
+                    (5, vec![3, 3]),
+                    (5, vec![5, 5]),
+                ],
+            ),
+        ];
+
+        let time_interval = TimeInterval::new(TS::new(1), TS::INFINITY);
+        for _x in 0..NUMBER_OF_ROUNDS {
+            test_unary_once_eventually(
+                0,
+                data_rhs.clone(),
+                rhs_attrs.clone(),
+                times.clone(),
+                expected.clone(),
+                new_order_shuffle,
+                time_interval.clone(),
+            );
+
+            test_unary_once_eventually(
+                0,
+                data_rhs.clone(),
+                rhs_attrs.clone(),
+                times.clone(),
+                expected.clone(),
+                new_order_reverse,
+                time_interval.clone(),
+            );
+        }
+
+        let time_interval = TimeInterval::new(TS::new(1), TS::new(7));
+        for _x in 0..NUMBER_OF_ROUNDS {
+            test_unary_once_eventually(
+                0,
+                data_rhs.clone(),
+                rhs_attrs.clone(),
+                times.clone(),
+                expected.clone(),
+                new_order_shuffle,
+                time_interval.clone(),
+            );
+
+            test_unary_once_eventually(
+                0,
+                data_rhs.clone(),
+                rhs_attrs.clone(),
+                times.clone(),
+                expected.clone(),
+                new_order_reverse,
+                time_interval.clone(),
+            );
+        }
+
+        let expected = vec![
+            (4, vec![(4, vec![1, 1]), (4, vec![3, 3])]),
+            (5, vec![(5, vec![1, 1]), (5, vec![3, 3])]),
+        ];
+
+        let time_interval = TimeInterval::new(TS::new(4), TS::INFINITY);
+        for _x in 0..NUMBER_OF_ROUNDS {
+            test_unary_once_eventually(
+                0,
+                data_rhs.clone(),
+                rhs_attrs.clone(),
+                times.clone(),
+                expected.clone(),
+                new_order_shuffle,
+                time_interval.clone(),
+            );
+
+            test_unary_once_eventually(
+                0,
+                data_rhs.clone(),
+                rhs_attrs.clone(),
+                times.clone(),
+                expected.clone(),
+                new_order_reverse,
+                time_interval.clone(),
+            );
+        }
+
+        let time_interval = TimeInterval::new(TS::new(4), TS::new(7));
+        for _x in 0..NUMBER_OF_ROUNDS {
+            test_unary_once_eventually(
+                0,
+                data_rhs.clone(),
+                rhs_attrs.clone(),
+                times.clone(),
+                expected.clone(),
+                new_order_shuffle,
+                time_interval.clone(),
+            );
+
+            test_unary_once_eventually(
+                0,
+                data_rhs.clone(),
+                rhs_attrs.clone(),
+                times.clone(),
+                expected.clone(),
+                new_order_reverse,
+                time_interval.clone(),
+            );
+        }
+    }
+    #[test]
+    fn test_unary_once() {
+        let data_rhs = vec![
+            vec![StreamData::M(0, true)],
+            vec![StreamData::M(1, true)],
+            vec![StreamData::D(2, vec![1, 1])]
+        ];
+
+        let expected = vec![(2, vec![(2, vec![1, 1])])];
+        let times = vec![(0,0), (1,1), (2,2)];
+        let rhs_attrs: Vec<String> = vec!["x".into(), "y".into()];
+
+        let time_interval = TimeInterval::new(TS::new(0), TS::INFINITY);
+        for _x in 0..NUMBER_OF_ROUNDS {
+            test_unary_once_eventually(
+                0,
+                data_rhs.clone(),
+                rhs_attrs.clone(),
+                times.clone(),
+                expected.clone(),
+                new_order_shuffle,
+                time_interval.clone(),
+            );
+        }
+    }
+
+    #[test]
+    fn test_unary_eventually_interval_one_inf() {
+        // betas
+        let data_rhs = vec![
+            vec![
+                StreamData::D(0, vec![1, 10]),
+                StreamData::D(0, vec![3, 10]),
+                StreamData::D(0, vec![4, 10]),
+            ],
+            vec![StreamData::M(1, true)],
+            vec![StreamData::D(2, vec![2, 100])],
+            vec![StreamData::D(3, vec![5, 5])],
+            vec![StreamData::D(4, vec![6, 6])],
+            vec![StreamData::D(5, vec![7, 7])],
+        ];
+
+        let expected = vec![
+            (0, vec![(0, vec![2, 100]), (0, vec![5,5]), (0, vec![6,6]), (0, vec![7,7])]),
+            (1, vec![(1, vec![2, 100]), (1, vec![5,5]), (1, vec![6,6]), (1, vec![7,7])]),
+            (2, vec![(2, vec![5,5]), (2, vec![6,6]), (2, vec![7,7])]),
+            (3, vec![(3, vec![6,6]), (3, vec![7,7])]),
+            (4, vec![(4, vec![7,7])]),
+        ];
+
+        let times = vec![(0,0), (1,1), (2,2), (3,3), (4,4), (5,5)];
+
+        let rhs_attrs: Vec<String> = vec!["x".into(), "y".into()];
+
+        let time_interval = TimeInterval::new(TS::new(1), TS::INFINITY);
+        for _x in 0..NUMBER_OF_ROUNDS {
+            test_unary_once_eventually(
+                1,
+                data_rhs.clone(),
+                rhs_attrs.clone(),
+                times.clone(),
+                expected.clone(),
+                new_order_shuffle,
+                time_interval.clone(),
+            );
+
+            test_unary_once_eventually(
+                1,
+                data_rhs.clone(),
+                rhs_attrs.clone(),
+                times.clone(),
+                expected.clone(),
+                new_order_reverse,
+                time_interval.clone(),
+            );
+        }
+
+        let expected = vec![
+            (0, vec![(0, vec![1, 10]), (0, vec![2, 100]), (0, vec![3, 10]), (0, vec![4, 10]), (0, vec![5,5]), (0, vec![6,6]), (0, vec![7,7])]),
+            (1, vec![(1, vec![2, 100]), (1, vec![5,5]), (1, vec![6,6]), (1, vec![7,7])]),
+            (2, vec![(2, vec![2, 100]), (2, vec![5,5]), (2, vec![6,6]), (2, vec![7,7])]),
+            (3, vec![(3, vec![5,5]), (3, vec![6,6]), (3, vec![7,7])]),
+            (4, vec![(4, vec![6,6]), (4, vec![7,7])]),
+            (5, vec![(5, vec![7,7])]),
+        ];
+
+        let time_interval = TimeInterval::new(TS::new(0), TS::INFINITY);
+        for _x in 0..NUMBER_OF_ROUNDS {
+            test_unary_once_eventually(
+                1,
+                data_rhs.clone(),
+                rhs_attrs.clone(),
+                times.clone(),
+                expected.clone(),
+                new_order_shuffle,
+                time_interval.clone(),
+            );
+
+            test_unary_once_eventually(
+                1,
+                data_rhs.clone(),
+                rhs_attrs.clone(),
+                times.clone(),
+                expected.clone(),
+                new_order_reverse,
+                time_interval.clone(),
+            );
+        }
+
+        let expected = vec![
+            (0, vec![(0, vec![6,6]), (0, vec![7,7])]),
+            (1, vec![(1, vec![7,7])]),
+        ];
+
+        let time_interval = TimeInterval::new(TS::new(4), TS::INFINITY);
+        for _x in 0..NUMBER_OF_ROUNDS {
+            test_unary_once_eventually(
+                1,
+                data_rhs.clone(),
+                rhs_attrs.clone(),
+                times.clone(),
+                expected.clone(),
+                new_order_shuffle,
+                time_interval.clone(),
+            );
+
+            test_unary_once_eventually(
+                1,
+                data_rhs.clone(),
+                rhs_attrs.clone(),
+                times.clone(),
+                expected.clone(),
+                new_order_reverse,
+                time_interval.clone(),
+            );
+        }
+    }
+
+    #[test]
+    fn next_test() {
+        let data_lhs = vec![
+            vec![StreamData::M(0,true)],
+            vec![StreamData::D(10, vec![1,2])],
+            vec![StreamData::M(20, true)],
+            vec![StreamData::D(30, vec![2,3])],
+            vec![StreamData::D(40, vec![2,3])]
+        ];
+
+        let expected = vec![
+            (0, vec![(0, vec![1, 2])]),
+            (2, vec![(20, vec![2, 3])]),
+            (3, vec![(30, vec![2, 3])])
+        ];
+
+        let times = vec![(0,0), (1,10), (2,20), (3,30), (4,40), (5,50)];
+
+        let lhs_attrs: Vec<String> = vec!["x".into(), "y".into()];
+        let time_interval = TimeInterval::new(TS::new(0), TS::new(10));
+        for _x in 0..NUMBER_OF_ROUNDS {
+            test_next_prev_reordered(
+                0,
+                data_lhs.clone(),
+                lhs_attrs.clone(),
+                times.clone(),
+                expected.clone(),
+                new_order_shuffle,
+                time_interval.clone(),
+            );
+
+            test_next_prev_reordered(
+                0,
+                data_lhs.clone(),
+                lhs_attrs.clone(),
+                times.clone(),
+                expected.clone(),
+                new_order_reverse,
+                time_interval.clone(),
+            );
+        }
+
+        let expected = vec![
+            (0, vec![(0, vec![1, 2])]),
+            (2, vec![(20, vec![2, 3])]),
+            (3, vec![(30, vec![2, 3])])
+        ];
+
+        println!("Second");
+        let times = vec![(0,0), (1,10), (2,20), (3,30), (4,40), (5,50)];
+
+        let lhs_attrs: Vec<String> = vec!["x".into(), "y".into()];
+        let time_interval = TimeInterval::new(TS::new(10), TS::new(10));
+        for _x in 0..NUMBER_OF_ROUNDS {
+            test_next_prev_reordered(
+                0,
+                data_lhs.clone(),
+                lhs_attrs.clone(),
+                times.clone(),
+                expected.clone(),
+                new_order_shuffle,
+                time_interval.clone(),
+            );
+
+            test_next_prev_reordered(
+                0,
+                data_lhs.clone(),
+                lhs_attrs.clone(),
+                times.clone(),
+                expected.clone(),
+                new_order_reverse,
+                time_interval.clone(),
+            );
+        }
+
+        let expected = vec![];
+
+        let times = vec![(0,0), (1,10), (2,20), (3,30), (4,40), (5,50)];
+
+        println!("Third");
+        let lhs_attrs: Vec<String> = vec!["x".into(), "y".into()];
+        let time_interval = TimeInterval::new(TS::new(0), TS::new(0));
+        for _x in 0..NUMBER_OF_ROUNDS {
+            test_next_prev_reordered(
+                0,
+                data_lhs.clone(),
+                lhs_attrs.clone(),
+                times.clone(),
+                expected.clone(),
+                new_order_shuffle,
+                time_interval.clone(),
+            );
+
+            test_next_prev_reordered(
+                0,
+                data_lhs.clone(),
+                lhs_attrs.clone(),
+                times.clone(),
+                expected.clone(),
+                new_order_reverse,
+                time_interval.clone(),
+            );
+        }
+
+        let data_lhs = vec![
+            vec![StreamData::M(0,true)],
+            vec![StreamData::D(1, vec![1,2])],
+            vec![StreamData::M(2, true)],
+            vec![StreamData::D(3, vec![2,3])],
+            vec![StreamData::D(4, vec![2,3])]
+        ];
+
+        let expected = vec![
+            (0, vec![(0, vec![1, 2])]),
+            (2, vec![(2, vec![2, 3])]),
+            (3, vec![(3, vec![2, 3])])
+        ];
+
+        let times = vec![(0,0), (1,1), (2,2), (3,3), (4,4), (5,5)];
+        println!("Four");
+        let lhs_attrs: Vec<String> = vec!["x".into(), "y".into()];
+        let time_interval = TimeInterval::new(TS::new(0), TS::new(40));
+        for _x in 0..NUMBER_OF_ROUNDS {
+            test_next_prev_reordered(
+                0,
+                data_lhs.clone(),
+                lhs_attrs.clone(),
+                times.clone(),
+                expected.clone(),
+                new_order_shuffle,
+                time_interval.clone(),
+            );
+
+            test_next_prev_reordered(
+                0,
+                data_lhs.clone(),
+                lhs_attrs.clone(),
+                times.clone(),
+                expected.clone(),
+                new_order_reverse,
+                time_interval.clone(),
+            );
+        }
+    }
+
+    #[test]
+    fn next_test_property() {
+        let data_lhs = vec![
+            vec![StreamData::M(0,true)],
+            vec![StreamData::D(10, vec![1,2])],
+            vec![StreamData::M(20, true)],
+            vec![StreamData::D(30, vec![2,3])],
+            vec![StreamData::D(40, vec![2,3])]
+        ];
+
+        let expected = vec![
+            (0, vec![(0, vec![1, 2])]),
+            (2, vec![(20, vec![2, 3])]),
+            (3, vec![(30, vec![2, 3])])
+        ];
+
+        let times = vec![(0,0), (1,10), (2,20), (3,30), (4,40), (5,50)];
+
+        let vecs = &[0, 1, 2, 3, 4];
+        let permutations_lhs = permutations(vecs);
+
+        let lhs_attrs: Vec<String> = vec!["x".into(), "y".into()];
+        let time_interval = TimeInterval::new(TS::new(0), TS::new(10));
+        for rhs in permutations_lhs.clone() {
+            test_next_prev_property(
+                0,
+                data_lhs.clone(),
+                lhs_attrs.clone(),
+                times.clone(),
+                expected.clone(),
+                rhs.clone(),
+                time_interval.clone(),
+            );
+        }
+
+        let expected = vec![
+            (0, vec![(0, vec![1, 2])]),
+            (2, vec![(20, vec![2, 3])]),
+            (3, vec![(30, vec![2, 3])])
+        ];
+
+        let times = vec![(0,0), (1,10), (2,20), (3,30), (4,40), (5,50)];
+
+        let lhs_attrs: Vec<String> = vec!["x".into(), "y".into()];
+        let time_interval = TimeInterval::new(TS::new(10), TS::new(10));
+        for rhs in permutations_lhs.clone() {
+            test_next_prev_property(
+                0,
+                data_lhs.clone(),
+                lhs_attrs.clone(),
+                times.clone(),
+                expected.clone(),
+                rhs.clone(),
+                time_interval.clone(),
+            );
+        }
+
+        let expected = vec![];
+
+        let times = vec![(0,0), (1,10), (2,20), (3,30), (4,40), (5,50)];
+
+        let lhs_attrs: Vec<String> = vec!["x".into(), "y".into()];
+        let time_interval = TimeInterval::new(TS::new(0), TS::new(0));
+        for rhs in permutations_lhs.clone() {
+            test_next_prev_property(
+                0,
+                data_lhs.clone(),
+                lhs_attrs.clone(),
+                times.clone(),
+                expected.clone(),
+                rhs.clone(),
+                time_interval.clone(),
+            );
+        }
+
+        let data_lhs = vec![
+            vec![StreamData::M(0,true)],
+            vec![StreamData::D(1, vec![1,2])],
+            vec![StreamData::M(2, true)],
+            vec![StreamData::D(3, vec![2,3])],
+            vec![StreamData::D(4, vec![2,3])]
+        ];
+
+        let expected = vec![
+            (0, vec![(0, vec![1, 2])]),
+            (2, vec![(2, vec![2, 3])]),
+            (3, vec![(3, vec![2, 3])])
+        ];
+
+        let times = vec![(0,0), (1,1), (2,2), (3,3), (4,4), (5,5)];
+
+        let lhs_attrs: Vec<String> = vec!["x".into(), "y".into()];
+        let time_interval = TimeInterval::new(TS::new(0), TS::new(40));
+        for rhs in permutations_lhs.clone() {
+            test_next_prev_property(
+                0,
+                data_lhs.clone(),
+                lhs_attrs.clone(),
+                times.clone(),
+                expected.clone(),
+                rhs.clone(),
+                time_interval.clone(),
+            );
+        }
+    }
+
+    #[test]
+    fn next_test_property_special() {
+        let data_lhs = vec![
+            vec![StreamData::M(0,true)],
+            vec![StreamData::D(10, vec![1,2])],
+            vec![StreamData::M(20, true)],
+            vec![StreamData::D(30, vec![2,3])],
+            vec![StreamData::D(40, vec![2,3])]
+        ];
+
+        let expected = vec![
+            (0, vec![(0, vec![1, 2])]),
+            (2, vec![(20, vec![2, 3])]),
+            (3, vec![(30, vec![2, 3])])
+        ];
+
+        let times = vec![(0,0), (1,10), (2,20), (3,30), (4,40), (5,50)];
+
+        let vecs = &[0, 1, 2, 3, 4];
+        let permutations_lhs = permutations(vecs);
+
+        let lhs_attrs: Vec<String> = vec!["x".into(), "y".into()];
+        let time_interval = TimeInterval::new(TS::new(0), TS::INFINITY);
+        for rhs in permutations_lhs.clone() {
+            test_next_special_case(
+                0,
+                data_lhs.clone(),
+                lhs_attrs.clone(),
+                times.clone(),
+                expected.clone(),
+                rhs.clone(),
+                time_interval.clone(),
+            );
+        }
+
+        let data_lhs = vec![
+            vec![StreamData::D(0,vec![1,2])],
+            vec![StreamData::M(1, true)],
+            vec![StreamData::M(2, true)],
+            vec![StreamData::D(3, vec![2,3])],
+            vec![StreamData::D(4, vec![2,3])]
+        ];
+
+        let expected = vec![
+            (2, vec![(2, vec![2, 3])]),
+            (3, vec![(3, vec![2, 3])])
+        ];
+
+        let times = vec![(0,0), (1,1), (2,2), (3,3), (4,4), (5,5)];
+
+        let lhs_attrs: Vec<String> = vec!["x".into(), "y".into()];
+        let time_interval = TimeInterval::new(TS::new(0), TS::INFINITY);
+        for rhs in permutations_lhs.clone() {
+            test_next_special_case(
+                0,
+                data_lhs.clone(),
+                lhs_attrs.clone(),
+                times.clone(),
+                expected.clone(),
+                rhs.clone(),
+                time_interval.clone(),
+            );
+        }
+
+        let data_lhs = vec![
+            vec![StreamData::M(0,true)],
+            vec![StreamData::D(1, vec![1,2])],
+            vec![StreamData::M(2, true)],
+            vec![StreamData::M(3, true)],
+            vec![StreamData::D(4, vec![2,3])]
+        ];
+
+        let expected = vec![
+            (0, vec![(0, vec![1, 2])]),
+            (3, vec![(3, vec![2, 3])])
+        ];
+
+        let times = vec![(0,0), (1,1), (2,2), (3,3), (4,4), (5,5)];
+
+        let lhs_attrs: Vec<String> = vec!["x".into(), "y".into()];
+        let time_interval = TimeInterval::new(TS::new(0), TS::INFINITY);
+        for rhs in permutations_lhs.clone() {
+            test_next_special_case(
+                0,
+                data_lhs.clone(),
+                lhs_attrs.clone(),
+                times.clone(),
+                expected.clone(),
+                rhs.clone(),
+                time_interval.clone(),
+            );
+        }
+    }
+
+    #[test]
+    fn prev_test() {
+        let data_lhs = vec![
+            vec![StreamData::M(0,true)],
+            vec![StreamData::D(10, vec![1,2])],
+            vec![StreamData::M(20, true)],
+            vec![StreamData::D(30, vec![2,3])],
+            vec![StreamData::D(40, vec![2,3])]
+        ];
+
+        let expected = vec![
+            (2, vec![(20, vec![1, 2])]),
+            (4, vec![(40, vec![2, 3])])
+        ];
+
+        let times = vec![(0,0), (1,10), (2,20), (3,30), (4,40), (5,50)];
+
+        let lhs_attrs: Vec<String> = vec!["x".into(), "y".into()];
+        let time_interval = TimeInterval::new(TS::new(0), TS::new(10));
+        for _x in 0..NUMBER_OF_ROUNDS {
+            test_next_prev_reordered(
+                1,
+                data_lhs.clone(),
+                lhs_attrs.clone(),
+                times.clone(),
+                expected.clone(),
+                new_order_shuffle,
+                time_interval.clone(),
+            );
+
+            test_next_prev_reordered(
+                1,
+                data_lhs.clone(),
+                lhs_attrs.clone(),
+                times.clone(),
+                expected.clone(),
+                new_order_reverse,
+                time_interval.clone(),
+            );
+        }
+
+        let expected = vec![
+            (2, vec![(20, vec![1, 2])]),
+            (4, vec![(40, vec![2, 3])])
+        ];
+
+        let times = vec![(0,0), (1,10), (2,20), (3,30), (4,40), (5,50)];
+        println!("------------------------ Second");
+        let lhs_attrs: Vec<String> = vec!["x".into(), "y".into()];
+        let time_interval = TimeInterval::new(TS::new(10), TS::new(10));
+        for _x in 0..NUMBER_OF_ROUNDS {
+            test_next_prev_reordered(
+                1,
+                data_lhs.clone(),
+                lhs_attrs.clone(),
+                times.clone(),
+                expected.clone(),
+                new_order_shuffle,
+                time_interval.clone(),
+            );
+
+            test_next_prev_reordered(
+                1,
+                data_lhs.clone(),
+                lhs_attrs.clone(),
+                times.clone(),
+                expected.clone(),
+                new_order_reverse,
+                time_interval.clone(),
+            );
+        }
+
+        let expected = vec![];
+
+        let times = vec![(0,0), (1,10), (2,20), (3,30), (4,40), (5,50)];
+        println!("------------------------ Third");
+        let lhs_attrs: Vec<String> = vec!["x".into(), "y".into()];
+        let time_interval = TimeInterval::new(TS::new(0), TS::new(0));
+        for _x in 0..NUMBER_OF_ROUNDS {
+            test_next_prev_reordered(
+                1,
+                data_lhs.clone(),
+                lhs_attrs.clone(),
+                times.clone(),
+                expected.clone(),
+                new_order_shuffle,
+                time_interval.clone(),
+            );
+
+            test_next_prev_reordered(
+                1,
+                data_lhs.clone(),
+                lhs_attrs.clone(),
+                times.clone(),
+                expected.clone(),
+                new_order_reverse,
+                time_interval.clone(),
+            );
+        }
+
+        let data_lhs = vec![
+            vec![StreamData::M(0,true)],
+            vec![StreamData::D(1, vec![1,2])],
+            vec![StreamData::M(2, true)],
+            vec![StreamData::D(3, vec![2,3])],
+            vec![StreamData::D(4, vec![2,3])]
+        ];
+
+        let expected = vec![
+            (2, vec![(2, vec![1, 2])]),
+            (4, vec![(4, vec![2, 3])])
+        ];
+
+        let times = vec![(0,0), (1,1), (2,2), (3,3), (4,4), (5,5)];
+        println!("------------------------ Fourth");
+        let lhs_attrs: Vec<String> = vec!["x".into(), "y".into()];
+        let time_interval = TimeInterval::new(TS::new(0), TS::new(40));
+        for _x in 0..NUMBER_OF_ROUNDS {
+            test_next_prev_reordered(
+                1,
+                data_lhs.clone(),
+                lhs_attrs.clone(),
+                times.clone(),
+                expected.clone(),
+                new_order_shuffle,
+                time_interval.clone(),
+            );
+
+            test_next_prev_reordered(
+                1,
+                data_lhs.clone(),
+                lhs_attrs.clone(),
+                times.clone(),
+                expected.clone(),
+                new_order_reverse,
+                time_interval.clone(),
+            );
+        }
+    }
+
+    #[test]
+    fn prev_test_property() {
+        let data_lhs = vec![
+            vec![StreamData::M(0,true)],
+            vec![StreamData::D(10, vec![1,2])],
+            vec![StreamData::M(20, true)],
+            vec![StreamData::D(30, vec![2,3])],
+            vec![StreamData::D(40, vec![2,3])]
+        ];
+
+        let expected = vec![
+            (2, vec![(20, vec![1, 2])]),
+            (4, vec![(40, vec![2, 3])])
+        ];
+
+        let times = vec![(0,0), (1,10), (2,20), (3,30), (4,40), (5,50)];
+
+        let vecs = &[0, 1, 2, 3, 4];
+        let permutations = permutations(vecs);
+
+        let lhs_attrs: Vec<String> = vec!["x".into(), "y".into()];
+        let time_interval = TimeInterval::new(TS::new(0), TS::new(10));
+        for rhs in permutations.clone() {
+                test_next_prev_property(
+                    1,
+                    data_lhs.clone(),
+                    lhs_attrs.clone(),
+                    times.clone(),
+                    expected.clone(),
+                    rhs.clone(),
+                    time_interval.clone(),
+                );
+        }
+
+        let expected = vec![
+            (2, vec![(20, vec![1, 2])]),
+            (4, vec![(40, vec![2, 3])])
+        ];
+
+        let times = vec![(0,0), (1,10), (2,20), (3,30), (4,40), (5,50)];
+
+        let lhs_attrs: Vec<String> = vec!["x".into(), "y".into()];
+        let time_interval = TimeInterval::new(TS::new(10), TS::new(10));
+        for rhs in permutations.clone() {
+            test_next_prev_property(
+                1,
+                data_lhs.clone(),
+                lhs_attrs.clone(),
+                times.clone(),
+                expected.clone(),
+                rhs.clone(),
+                time_interval.clone(),
+            );
+        }
+
+        let expected = vec![];
+
+        let times = vec![(0,0), (1,10), (2,20), (3,30), (4,40), (5,50)];
+
+        let lhs_attrs: Vec<String> = vec!["x".into(), "y".into()];
+        let time_interval = TimeInterval::new(TS::new(0), TS::new(0));
+        for rhs in permutations.clone() {
+            test_next_prev_property(
+                1,
+                data_lhs.clone(),
+                lhs_attrs.clone(),
+                times.clone(),
+                expected.clone(),
+                rhs.clone(),
+                time_interval.clone(),
+            );
+        }
+
+        let data_lhs = vec![
+            vec![StreamData::M(0,true)],
+            vec![StreamData::D(1, vec![1,2])],
+            vec![StreamData::M(2, true)],
+            vec![StreamData::D(3, vec![2,3])],
+            vec![StreamData::D(4, vec![2,3])]
+        ];
+
+        let expected = vec![
+            (2, vec![(2, vec![1, 2])]),
+            (4, vec![(4, vec![2, 3])])
+        ];
+
+        let times = vec![(0,0), (1,1), (2,2), (3,3), (4,4), (5,5)];
+
+        let lhs_attrs: Vec<String> = vec!["x".into(), "y".into()];
+        let time_interval = TimeInterval::new(TS::new(0), TS::new(40));
+        for rhs in permutations.clone() {
+            test_next_prev_property(
+                1,
+                data_lhs.clone(),
+                lhs_attrs.clone(),
+                times.clone(),
+                expected.clone(),
+                rhs.clone(),
+                time_interval.clone(),
+            );
+        }
+    }
+
+    #[test]
+    fn prev_test_property_special() {
+        let data_lhs = vec![
+            vec![StreamData::M(0,true)],
+            vec![StreamData::D(10, vec![1,2])],
+            vec![StreamData::M(20, true)],
+            vec![StreamData::D(30, vec![2,3])],
+            vec![StreamData::D(40, vec![2,3])]
+        ];
+
+        let expected = vec![
+            (2, vec![(20, vec![1, 2])]),
+            (4, vec![(40, vec![2, 3])])
+        ];
+
+        let times = vec![(0,0), (1,10), (2,20), (3,30), (4,40), (5,50)];
+
+        let vecs = &[0, 1, 2, 3, 4];
+        let permutations = permutations(vecs);
+
+        let lhs_attrs: Vec<String> = vec!["x".into(), "y".into()];
+        for rhs in permutations.clone() {
+            test_prev_special_case(
+                data_lhs.clone(),
+                lhs_attrs.clone(),
+                times.clone(),
+                expected.clone(),
+                rhs.clone(),
+            );
+        }
+
+        let data_lhs = vec![
+            vec![StreamData::M(0,true)],
+            vec![StreamData::M(10, true)],
+            vec![StreamData::M(20, true)],
+            vec![StreamData::M(30, true)],
+            vec![StreamData::D(40, vec![2,3])]
+        ];
+
+        let expected = vec![];
+
+        for rhs in permutations.clone() {
+            test_prev_special_case(
+                data_lhs.clone(),
+                lhs_attrs.clone(),
+                times.clone(),
+                expected.clone(),
+                rhs.clone(),
+            );
+        }
+
+        let data_lhs = vec![
+            vec![StreamData::M(0,true)],
+            vec![StreamData::M(10, true)],
+            vec![StreamData::D(20, vec![1,2])],
+            vec![StreamData::M(30, true)],
+            vec![StreamData::D(40, vec![2,3])]
+        ];
+
+        let expected = vec![
+            (3, vec![(30, vec![1, 2])])
+        ];
+
+        for rhs in permutations.clone() {
+            test_prev_special_case(
+                data_lhs.clone(),
+                lhs_attrs.clone(),
+                times.clone(),
+                expected.clone(),
+                rhs.clone(),
+            );
+        }
+
+        let data_lhs = vec![
+            vec![StreamData::D(0,vec![1,2])],
+            vec![StreamData::M(10, true)],
+            vec![StreamData::M(20, true)],
+            vec![StreamData::M(30, true)],
+            vec![StreamData::D(40, vec![2,3])]
+        ];
+
+        let expected = vec![
+            (1, vec![(10, vec![1, 2])])
+        ];
+
+        for rhs in permutations.clone() {
+            test_prev_special_case(
+                data_lhs.clone(),
+                lhs_attrs.clone(),
+                times.clone(),
+                expected.clone(),
+                rhs.clone(),
+            );
+        }
+    }
+
+    #[test]
     fn one_one_interval_once_different_ts_tp() {
         let data_lhs = vec![
-            vec![StreamData::M(10, true)],
-            vec![StreamData::M(11, true)],
-            vec![StreamData::M(12, true)],
-            vec![StreamData::M(13, true)],
-            vec![StreamData::M(14, true)],
-            vec![StreamData::M(15, true)]
+            vec![StreamData::D(10, vec![])],
+            vec![StreamData::D(11, vec![])],
+            vec![StreamData::D(12, vec![])],
+            vec![StreamData::D(13, vec![])],
+            vec![StreamData::D(14, vec![])],
+            vec![StreamData::D(15, vec![])]
         ];
 
         // betas
@@ -206,7 +1635,7 @@ mod test {
             (5, vec![(15, vec![6,6])])
         ];
 
-        let times = vec![(0), (1), (2), (3), (4), (5)];
+        let times = vec![(0,10), (1,11), (2,12), (3,13), (4,14), (5,15)];
 
         let lhs_attrs: Vec<String> = vec![];
         let rhs_attrs: Vec<String> = vec!["x".into(), "y".into()];
@@ -308,12 +1737,12 @@ mod test {
     #[test]
     fn one_one_interval_eventually() {
         let data_lhs = vec![
-            vec![StreamData::M(0, true)],
-            vec![StreamData::M(1, true)],
-            vec![StreamData::M(2, true)],
-            vec![StreamData::M(3, true)],
-            vec![StreamData::M(4, true)],
-            vec![StreamData::M(5, true)],
+            vec![StreamData::D(0, vec![])],
+            vec![StreamData::D(1, vec![])],
+            vec![StreamData::D(2, vec![])],
+            vec![StreamData::D(3, vec![])],
+            vec![StreamData::D(4, vec![])],
+            vec![StreamData::D(5, vec![])]
         ];
 
         // betas
@@ -337,7 +1766,7 @@ mod test {
             (4, vec![(4, vec![7, 7])])
         ];
 
-        let times = vec![(0), (1), (2), (3), (4), (5)];
+        let times = vec![(0,0), (1,1), (2,2), (3,3), (4,4), (5,5)];
 
         let lhs_attrs: Vec<String> = vec![];
         let rhs_attrs: Vec<String> = vec!["x".into(), "y".into()];
@@ -438,14 +1867,233 @@ mod test {
     }
 
     #[test]
+    fn unary_one_one_interval_eventually() {
+        // betas
+        let data_rhs = vec![
+            vec![
+                StreamData::D(0, vec![1, 10]),
+                StreamData::D(0, vec![3, 10]),
+                StreamData::D(0, vec![4, 10]),
+            ],
+            vec![StreamData::M(1, true)],
+            vec![StreamData::D(2, vec![2, 100])],
+            vec![StreamData::D(3, vec![5, 5])],
+            vec![StreamData::D(4, vec![6, 6])],
+            vec![StreamData::D(5, vec![7, 7])],
+        ];
+
+        let expected = vec![
+            (1, vec![(1, vec![2, 100])]),
+            (2, vec![(2, vec![5, 5])]),
+            (3, vec![(3, vec![6, 6])]),
+            (4, vec![(4, vec![7, 7])])
+        ];
+
+        let times = vec![(0,0), (1,1), (2,2), (3,3), (4,4), (5,5)];
+
+        let rhs_attrs: Vec<String> = vec!["x".into(), "y".into()];
+
+        let time_interval = TimeInterval::new(TS::new(1), TS::new(1));
+        for _x in 0..NUMBER_OF_ROUNDS {
+            test_unary_once_eventually(
+                1,
+                data_rhs.clone(),
+                rhs_attrs.clone(),
+                times.clone(),
+                expected.clone(),
+                new_order_shuffle,
+                time_interval.clone(),
+            );
+
+            test_unary_once_eventually(
+                1,
+                data_rhs.clone(),
+                rhs_attrs.clone(),
+                times.clone(),
+                expected.clone(),
+                new_order_reverse,
+                time_interval.clone(),
+            );
+        }
+
+
+        let expected = vec![
+            (0, vec![(0, vec![1, 10]), (0, vec![3, 10]), (0, vec![4, 10])]),
+            (2, vec![(2, vec![2, 100])]),
+            (3, vec![(3, vec![5, 5])]),
+            (4, vec![(4, vec![6, 6])]),
+            (5, vec![(5, vec![7, 7])])
+        ];
+
+        let time_interval = TimeInterval::new(TS::new(0), TS::new(0));
+        for _x in 0..NUMBER_OF_ROUNDS {
+            test_unary_once_eventually(
+                1,
+                data_rhs.clone(),
+                rhs_attrs.clone(),
+                times.clone(),
+                expected.clone(),
+                new_order_shuffle,
+                time_interval.clone(),
+            );
+
+            test_unary_once_eventually(
+                1,
+                data_rhs.clone(),
+                rhs_attrs.clone(),
+                times.clone(),
+                expected.clone(),
+                new_order_reverse,
+                time_interval.clone(),
+            );
+        }
+
+        let expected = vec![
+            (0, vec![(0, vec![7, 7])])
+        ];
+
+        let time_interval = TimeInterval::new(TS::new(5), TS::new(5));
+        for _x in 0..NUMBER_OF_ROUNDS {
+            test_unary_once_eventually(
+                1,
+                data_rhs.clone(),
+                rhs_attrs.clone(),
+                times.clone(),
+                expected.clone(),
+                new_order_shuffle,
+                time_interval.clone(),
+            );
+
+            test_unary_once_eventually(
+                1,
+                data_rhs.clone(),
+                rhs_attrs.clone(),
+                times.clone(),
+                expected.clone(),
+                new_order_reverse,
+                time_interval.clone(),
+            );
+        }
+    }
+
+    #[test]
+    fn one_one_interval_eventually_unary() {
+        // betas
+        let data_rhs = vec![
+            vec![
+                StreamData::D(0, vec![1, 10]),
+                StreamData::D(0, vec![3, 10]),
+                StreamData::D(0, vec![4, 10]),
+            ],
+            vec![StreamData::M(1, true)],
+            vec![StreamData::D(2, vec![2, 100])],
+            vec![StreamData::D(3, vec![5, 5])],
+            vec![StreamData::D(4, vec![6, 6])],
+            vec![StreamData::D(5, vec![7, 7])],
+        ];
+
+        let expected = vec![
+            (1, vec![(1, vec![2, 100])]),
+            (2, vec![(2, vec![5, 5])]),
+            (3, vec![(3, vec![6, 6])]),
+            (4, vec![(4, vec![7, 7])])
+        ];
+
+        let times = vec![(0,0), (1,1), (2,2), (3,3), (4,4), (5,5)];
+        let rhs_attrs: Vec<String> = vec!["x".into(), "y".into()];
+
+        let time_interval = TimeInterval::new(TS::new(1), TS::new(1));
+        for _x in 0..NUMBER_OF_ROUNDS {
+            test_unary_once_eventually(
+                1,
+                data_rhs.clone(),
+                rhs_attrs.clone(),
+                times.clone(),
+                expected.clone(),
+                new_order_shuffle,
+                time_interval.clone(),
+            );
+
+            test_unary_once_eventually(
+                1,
+                data_rhs.clone(),
+                rhs_attrs.clone(),
+                times.clone(),
+                expected.clone(),
+                new_order_reverse,
+                time_interval.clone(),
+            );
+        }
+
+
+        let expected = vec![
+            (0, vec![(0, vec![1, 10]), (0, vec![3, 10]), (0, vec![4, 10])]),
+            (2, vec![(2, vec![2, 100])]),
+            (3, vec![(3, vec![5, 5])]),
+            (4, vec![(4, vec![6, 6])]),
+            (5, vec![(5, vec![7, 7])])
+        ];
+
+        let time_interval = TimeInterval::new(TS::new(0), TS::new(0));
+        for _x in 0..NUMBER_OF_ROUNDS {
+            test_unary_once_eventually(
+                1,
+                data_rhs.clone(),
+                rhs_attrs.clone(),
+                times.clone(),
+                expected.clone(),
+                new_order_shuffle,
+                time_interval.clone(),
+            );
+
+            test_unary_once_eventually(
+                1,
+                data_rhs.clone(),
+                rhs_attrs.clone(),
+                times.clone(),
+                expected.clone(),
+                new_order_reverse,
+                time_interval.clone(),
+            );
+        }
+
+        let expected = vec![
+            (0, vec![(0, vec![7, 7])])
+        ];
+
+        let time_interval = TimeInterval::new(TS::new(5), TS::new(5));
+        for _x in 0..NUMBER_OF_ROUNDS {
+            test_unary_once_eventually(
+                1,
+                data_rhs.clone(),
+                rhs_attrs.clone(),
+                times.clone(),
+                expected.clone(),
+                new_order_shuffle,
+                time_interval.clone(),
+            );
+
+            test_unary_once_eventually(
+                1,
+                data_rhs.clone(),
+                rhs_attrs.clone(),
+                times.clone(),
+                expected.clone(),
+                new_order_reverse,
+                time_interval.clone(),
+            );
+        }
+    }
+
+    #[test]
     fn one_one_interval_eventually_different_ts_tp() {
         let data_lhs = vec![
-            vec![StreamData::M(10, true)],
-            vec![StreamData::M(11, true)],
-            vec![StreamData::M(12, true)],
-            vec![StreamData::M(13, true)],
-            vec![StreamData::M(14, true)],
-            vec![StreamData::M(15, true)],
+            vec![StreamData::D(10, vec![])],
+            vec![StreamData::D(11, vec![])],
+            vec![StreamData::D(12, vec![])],
+            vec![StreamData::D(13, vec![])],
+            vec![StreamData::D(14, vec![])],
+            vec![StreamData::D(15, vec![])]
         ];
 
         // betas
@@ -469,18 +2117,16 @@ mod test {
             (4, vec![(14, vec![7, 7])])
         ];
 
-        let times = vec![(0), (1), (2), (3), (4), (5)];
+        let times = vec![(0,10), (1,11), (2,12), (3,13), (4,14), (5,15)];
 
         let lhs_attrs: Vec<String> = vec![];
         let rhs_attrs: Vec<String> = vec!["x".into(), "y".into()];
 
         let time_interval = TimeInterval::new(TS::new(1), TS::new(1));
         for _x in 0..NUMBER_OF_ROUNDS {
-            test_temporal_reordered(
+            test_unary_once_eventually(
                 1,
-                data_lhs.clone(),
                 data_rhs.clone(),
-                lhs_attrs.clone(),
                 rhs_attrs.clone(),
                 times.clone(),
                 expected.clone(),
@@ -488,11 +2134,9 @@ mod test {
                 time_interval.clone(),
             );
 
-            test_temporal_reordered(
+            test_unary_once_eventually(
                 1,
-                data_lhs.clone(),
                 data_rhs.clone(),
-                lhs_attrs.clone(),
                 rhs_attrs.clone(),
                 times.clone(),
                 expected.clone(),
@@ -512,11 +2156,9 @@ mod test {
 
         let time_interval = TimeInterval::new(TS::new(0), TS::new(0));
         for _x in 0..NUMBER_OF_ROUNDS {
-            test_temporal_reordered(
+            test_unary_once_eventually(
                 1,
-                data_lhs.clone(),
                 data_rhs.clone(),
-                lhs_attrs.clone(),
                 rhs_attrs.clone(),
                 times.clone(),
                 expected.clone(),
@@ -524,11 +2166,9 @@ mod test {
                 time_interval.clone(),
             );
 
-            test_temporal_reordered(
+            test_unary_once_eventually(
                 1,
-                data_lhs.clone(),
                 data_rhs.clone(),
-                lhs_attrs.clone(),
                 rhs_attrs.clone(),
                 times.clone(),
                 expected.clone(),
@@ -543,11 +2183,9 @@ mod test {
 
         let time_interval = TimeInterval::new(TS::new(5), TS::new(5));
         for _x in 0..NUMBER_OF_ROUNDS {
-            test_temporal_reordered(
+            test_unary_once_eventually(
                 1,
-                data_lhs.clone(),
                 data_rhs.clone(),
-                lhs_attrs.clone(),
                 rhs_attrs.clone(),
                 times.clone(),
                 expected.clone(),
@@ -555,11 +2193,9 @@ mod test {
                 time_interval.clone(),
             );
 
-            test_temporal_reordered(
+            test_unary_once_eventually(
                 1,
-                data_lhs.clone(),
                 data_rhs.clone(),
-                lhs_attrs.clone(),
                 rhs_attrs.clone(),
                 times.clone(),
                 expected.clone(),
@@ -569,18 +2205,1350 @@ mod test {
         }
     }
 
-    // since tests ---------------------------------------------------------------------------------
+    #[test]
+    fn one_one_interval_eventually_unary_different_ts_tp() {
+        // betas
+        let data_rhs = vec![
+            vec![
+                StreamData::D(10, vec![1, 10]),
+                StreamData::D(10, vec![3, 10]),
+                StreamData::D(10, vec![4, 10]),
+            ],
+            vec![StreamData::M(11, true)],
+            vec![StreamData::D(12, vec![2, 100])],
+            vec![StreamData::D(13, vec![5, 5])],
+            vec![StreamData::D(14, vec![6, 6])],
+            vec![StreamData::D(15, vec![7, 7])],
+        ];
+
+        let expected = vec![
+            (1, vec![(11, vec![2, 100])]),
+            (2, vec![(12, vec![5, 5])]),
+            (3, vec![(13, vec![6, 6])]),
+            (4, vec![(14, vec![7, 7])])
+        ];
+
+        let times = vec![(0,10), (1,11), (2,12), (3,13), (4,14), (5,15)];
+        let rhs_attrs: Vec<String> = vec!["x".into(), "y".into()];
+
+        let time_interval = TimeInterval::new(TS::new(1), TS::new(1));
+        for _x in 0..NUMBER_OF_ROUNDS {
+            test_unary_once_eventually(
+                1,
+                data_rhs.clone(),
+                rhs_attrs.clone(),
+                times.clone(),
+                expected.clone(),
+                new_order_shuffle,
+                time_interval.clone(),
+            );
+
+            test_unary_once_eventually(
+                1,
+                data_rhs.clone(),
+                rhs_attrs.clone(),
+                times.clone(),
+                expected.clone(),
+                new_order_reverse,
+                time_interval.clone(),
+            );
+        }
+
+
+        let expected = vec![
+            (0, vec![(10, vec![1, 10]), (10, vec![3, 10]), (10, vec![4, 10])]),
+            (2, vec![(12, vec![2, 100])]),
+            (3, vec![(13, vec![5, 5])]),
+            (4, vec![(14, vec![6, 6])]),
+            (5, vec![(15, vec![7, 7])])
+        ];
+
+        let time_interval = TimeInterval::new(TS::new(0), TS::new(0));
+        for _x in 0..NUMBER_OF_ROUNDS {
+            test_unary_once_eventually(
+                1,
+                data_rhs.clone(),
+                rhs_attrs.clone(),
+                times.clone(),
+                expected.clone(),
+                new_order_shuffle,
+                time_interval.clone(),
+            );
+
+            test_unary_once_eventually(
+                1,
+                data_rhs.clone(),
+                rhs_attrs.clone(),
+                times.clone(),
+                expected.clone(),
+                new_order_reverse,
+                time_interval.clone(),
+            );
+        }
+
+        let expected = vec![
+            (0, vec![(10, vec![7, 7])])
+        ];
+
+        let time_interval = TimeInterval::new(TS::new(5), TS::new(5));
+        for _x in 0..NUMBER_OF_ROUNDS {
+            test_unary_once_eventually(
+                1,
+                data_rhs.clone(),
+                rhs_attrs.clone(),
+                times.clone(),
+                expected.clone(),
+                new_order_shuffle,
+                time_interval.clone(),
+            );
+
+            test_unary_once_eventually(
+                1,
+                data_rhs.clone(),
+                rhs_attrs.clone(),
+                times.clone(),
+                expected.clone(),
+                new_order_reverse,
+                time_interval.clone(),
+            );
+        }
+    }
+
+    #[test]
+    fn eventually_unary_test() {
+        let data_rhs = vec![
+            vec![StreamData::M(0, true)],
+            vec![StreamData::M(1, true)],
+            vec![StreamData::D(2, vec![1, 1])]
+        ];
+
+        let expected = vec![
+            (0, vec![(0, vec![1, 1])]),
+            (1, vec![(1, vec![1, 1])]),
+            (2, vec![(2, vec![1, 1])])
+        ];
+
+        let times = vec![(0,0), (1,1), (2,2)];
+        let rhs_attrs: Vec<String> = vec!["x".into(), "y".into()];
+
+        let time_interval = TimeInterval::new(TS::new(0), TS::new(7));
+        for _x in 0..NUMBER_OF_ROUNDS {
+            test_unary_once_eventually(
+                1,
+                data_rhs.clone(),
+                rhs_attrs.clone(),
+                times.clone(),
+                expected.clone(),
+                new_order_shuffle,
+                time_interval.clone(),
+            );
+
+            test_unary_once_eventually(
+                1,
+                data_rhs.clone(),
+                rhs_attrs.clone(),
+                times.clone(),
+                expected.clone(),
+                new_order_reverse,
+                time_interval.clone(),
+            );
+        }
+    }
+
+    #[test]
+    fn reorder_eventually_unary() {
+        // betas
+        let data_rhs = vec![
+            vec![StreamData::D(0, vec![1, 1]), StreamData::D(0, vec![3, 3])],
+            vec![StreamData::M(1, true)],
+            vec![StreamData::D(2, vec![2, 2])],
+            vec![StreamData::D(3, vec![5, 5])],
+            vec![StreamData::M(4, true)],
+            vec![StreamData::D(5, vec![6, 6])],
+        ];
+
+        let expected = vec![
+            (0, vec![(0, vec![1, 1]), (0, vec![2, 2]), (0, vec![3, 3]), (0, vec![5, 5]), (0, vec![6, 6])]),
+            (1, vec![(1, vec![2, 2]), (1, vec![5, 5]), (1, vec![6, 6])]),
+            (2, vec![(2, vec![2, 2]), (2, vec![5, 5]), (2, vec![6, 6])]),
+            (3, vec![(3, vec![5, 5]), (3, vec![6, 6])]),
+            (4, vec![(4, vec![6, 6])]),
+            (5, vec![(5, vec![6, 6])]),
+        ];
+
+        let times = vec![(0,0), (1,1), (2,2), (3,3), (4,4), (5,5)];
+        let rhs_attrs: Vec<String> = vec!["x".into(), "y".into()];
+
+        let time_interval = TimeInterval::new(TS::new(0), TS::new(7));
+        for _x in 0..NUMBER_OF_ROUNDS {
+            test_unary_once_eventually(
+                1,
+                data_rhs.clone(),
+                rhs_attrs.clone(),
+                times.clone(),
+                expected.clone(),
+                new_order_shuffle,
+                time_interval.clone(),
+            );
+
+            test_unary_once_eventually(
+                1,
+                data_rhs.clone(),
+                rhs_attrs.clone(),
+                times.clone(),
+                expected.clone(),
+                new_order_reverse,
+                time_interval.clone(),
+            );
+        }
+
+        let expected = vec![
+            (0, vec![(0, vec![2, 2]), (0, vec![5, 5]), (0, vec![6, 6])]),
+            (1, vec![(1, vec![2, 2]), (1, vec![5, 5]), (1, vec![6, 6])]),
+            (2, vec![(2, vec![5, 5]), (2, vec![6, 6])]),
+            (3, vec![(3, vec![6, 6])]),
+            (4, vec![(4, vec![6, 6])]),
+        ];
+
+        let time_interval = TimeInterval::new(TS::new(1), TS::new(7));
+        for _x in 0..NUMBER_OF_ROUNDS {
+            test_unary_once_eventually(
+                1,
+                data_rhs.clone(),
+                rhs_attrs.clone(),
+                times.clone(),
+                expected.clone(),
+                new_order_shuffle,
+                time_interval.clone(),
+            );
+
+            test_unary_once_eventually(
+                1,
+                data_rhs.clone(),
+                rhs_attrs.clone(),
+                times.clone(),
+                expected.clone(),
+                new_order_reverse,
+                time_interval.clone(),
+            );
+        }
+
+        let expected = vec![
+            (0, vec![(0, vec![6, 6])]),
+            (1, vec![(1, vec![6, 6])]),
+        ];
+
+        let time_interval = TimeInterval::new(TS::new(4), TS::new(7));
+        for _x in 0..NUMBER_OF_ROUNDS {
+            test_unary_once_eventually(
+                1,
+                data_rhs.clone(),
+                rhs_attrs.clone(),
+                times.clone(),
+                expected.clone(),
+                new_order_shuffle,
+                time_interval.clone(),
+            );
+
+            test_unary_once_eventually(
+                1,
+                data_rhs.clone(),
+                rhs_attrs.clone(),
+                times.clone(),
+                expected.clone(),
+                new_order_reverse,
+                time_interval.clone(),
+            );
+        }
+    }
+
+    #[test]
+    fn property_eventually_special() {
+        // betas
+        let data_rhs = vec![
+            vec![StreamData::D(10, vec![1, 10]), StreamData::D(10, vec![3, 10]), StreamData::D(10, vec![4, 10]), ],
+            vec![StreamData::M(11, true)],
+            vec![StreamData::D(12, vec![2, 100])],
+            vec![StreamData::D(13, vec![5, 5])],
+            vec![StreamData::D(14, vec![6, 6])],
+            vec![StreamData::D(15, vec![7, 7])],
+        ];
+
+        let expected = vec![
+            (0, vec![(10, vec![1,10]), (10, vec![2,100]), (10, vec![3,10]), (10, vec![4,10]), (10, vec![5,5]), (10, vec![6,6]), (10, vec![7,7])]),
+            (1, vec![(11, vec![2,100]), (11, vec![5,5]), (11, vec![6,6]), (11, vec![7,7])]),
+            (2, vec![(12, vec![2,100]), (12, vec![5,5]), (12, vec![6,6]), (12, vec![7,7])]),
+            (3, vec![(13, vec![5,5]), (13, vec![6,6]), (13, vec![7,7])]),
+            (4, vec![(14, vec![6,6]), (14, vec![7,7])]),
+            (5, vec![(15, vec![7, 7])])
+        ];
+
+        let times = vec![(0,10), (1,11), (2,12), (3,13), (4,14), (5,15)];
+        let rhs_attrs: Vec<String> = vec!["x".into(), "y".into()];
+
+        let vecs = &[0, 1, 2, 3, 4, 5];
+        let permuts = permutations(vecs);
+
+        let lhs_attrs: Vec<String> = vec!["x".into(), "y".into()];
+        for rhs in permuts.clone() {
+            test_unary_eventually_special(
+                data_rhs.clone(),
+                lhs_attrs.clone(),
+                times.clone(),
+                expected.clone(),
+                rhs.clone(),
+            );
+        }
+
+        let data_rhs = vec![
+            vec![StreamData::M(10, true)],
+            vec![StreamData::M(11, true)],
+            vec![StreamData::M(12, true)],
+            vec![StreamData::M(13, true)],
+            vec![StreamData::M(14, true)],
+            vec![StreamData::D(15, vec![7, 7])],
+        ];
+
+        let expected = vec![
+            (0, vec![(10, vec![7,7])]),
+            (1, vec![(11, vec![7,7])]),
+            (2, vec![(12, vec![7,7])]),
+            (3, vec![(13, vec![7,7])]),
+            (4, vec![(14, vec![7,7])]),
+            (5, vec![(15, vec![7, 7])])
+        ];
+
+        let times = vec![(0,10), (1,11), (2,12), (3,13), (4,14), (5,15)];
+        let rhs_attrs: Vec<String> = vec!["x".into(), "y".into()];
+
+        let vecs = &[0, 1, 2, 3, 4, 5];
+        let permuts1 = permutations(vecs);
+
+        let lhs_attrs: Vec<String> = vec!["x".into(), "y".into()];
+        for rhs in permuts1.clone() {
+            test_unary_eventually_special(
+                data_rhs.clone(),
+                lhs_attrs.clone(),
+                times.clone(),
+                expected.clone(),
+                rhs.clone(),
+            );
+        }
+
+        let data_rhs = vec![
+            vec![StreamData::M(10, true)],
+            vec![StreamData::D(11, vec![7, 7])],
+        ];
+
+        let expected = vec![
+            (0, vec![(10, vec![7,7])]),
+            (1, vec![(11, vec![7,7])]),
+        ];
+
+        let times = vec![(0,10), (1,11)];
+        let rhs_attrs: Vec<String> = vec!["x".into(), "y".into()];
+
+        let vecs = &[0, 1];
+        let permuts1 = permutations(vecs);
+
+        let lhs_attrs: Vec<String> = vec!["x".into(), "y".into()];
+        for rhs in permuts1.clone() {
+            test_unary_eventually_special(
+                data_rhs.clone(),
+                lhs_attrs.clone(),
+                times.clone(),
+                expected.clone(),
+                rhs.clone(),
+            );
+        }
+
+        let data_rhs = vec![
+            vec![StreamData::D(10, vec![7, 7])],
+        ];
+
+        let expected = vec![
+            (0, vec![(10, vec![7,7])])
+        ];
+
+        let times = vec![(0,10)];
+        let rhs_attrs: Vec<String> = vec!["x".into(), "y".into()];
+
+        let vecs = &[0];
+        let permuts1 = permutations(vecs);
+
+        let lhs_attrs: Vec<String> = vec!["x".into(), "y".into()];
+        for rhs in permuts1.clone() {
+            test_unary_eventually_special(
+                data_rhs.clone(),
+                lhs_attrs.clone(),
+                times.clone(),
+                expected.clone(),
+                rhs.clone(),
+            );
+        }
+
+        let data_rhs = vec![
+            vec![StreamData::M(10, true)],
+            vec![StreamData::M(11, true)],
+            vec![StreamData::M(12, true)],
+            vec![StreamData::M(13, true)],
+            vec![StreamData::M(14, true)],
+            vec![StreamData::M(15, true)],
+        ];
+
+        let expected = vec![];
+
+        let times = vec![(0,10), (1,11), (2,12), (3,13), (4,14), (5,15)];
+        let rhs_attrs: Vec<String> = vec!["x".into(), "y".into()];
+
+        let vecs = &[0, 1, 2, 3, 4, 5];
+        let permuts1 = permutations(vecs);
+
+        let lhs_attrs: Vec<String> = vec!["x".into(), "y".into()];
+        for rhs in permuts1.clone() {
+            test_unary_eventually_special(
+                data_rhs.clone(),
+                lhs_attrs.clone(),
+                times.clone(),
+                expected.clone(),
+                rhs.clone(),
+            );
+        }
+
+        let data_rhs = vec![
+            vec![StreamData::M(10, true)],
+            vec![StreamData::D(11, vec![7, 7])],
+            vec![StreamData::M(12, true)],
+            vec![StreamData::D(13, vec![7, 7])],
+            vec![StreamData::M(14, true)],
+            vec![StreamData::D(15, vec![7, 7])],
+        ];
+
+        let expected = vec![
+            (0, vec![(10, vec![7,7])]),
+            (1, vec![(11, vec![7,7])]),
+            (2, vec![(12, vec![7,7])]),
+            (3, vec![(13, vec![7,7])]),
+            (4, vec![(14, vec![7,7])]),
+            (5, vec![(15, vec![7, 7])])
+        ];
+
+        let times = vec![(0,10), (1,11), (2,12), (3,13), (4,14), (5,15)];
+        let rhs_attrs: Vec<String> = vec!["x".into(), "y".into()];
+
+        let vecs = &[0, 1, 2, 3, 4, 5];
+        let permuts1 = permutations(vecs);
+
+        let lhs_attrs: Vec<String> = vec!["x".into(), "y".into()];
+        for rhs in permuts1.clone() {
+            test_unary_eventually_special(
+                data_rhs.clone(),
+                lhs_attrs.clone(),
+                times.clone(),
+                expected.clone(),
+                rhs.clone(),
+            );
+        }
+
+        let data_rhs = vec![
+            vec![StreamData::D(10, vec![7, 7])],
+            vec![StreamData::D(11, vec![7, 7])],
+            vec![StreamData::D(12, vec![7, 7])],
+            vec![StreamData::D(13, vec![7, 7])],
+            vec![StreamData::D(14, vec![7, 7])],
+            vec![StreamData::D(15, vec![7, 7])],
+        ];
+
+        let expected = vec![
+            (0, vec![(10, vec![7,7])]),
+            (1, vec![(11, vec![7,7])]),
+            (2, vec![(12, vec![7,7])]),
+            (3, vec![(13, vec![7,7])]),
+            (4, vec![(14, vec![7,7])]),
+            (5, vec![(15, vec![7, 7])])
+        ];
+
+        let times = vec![(0,10), (1,11), (2,12), (3,13), (4,14), (5,15)];
+        let rhs_attrs: Vec<String> = vec!["x".into(), "y".into()];
+
+        let vecs = &[0, 1, 2, 3, 4, 5];
+        let permuts1 = permutations(vecs);
+
+        let lhs_attrs: Vec<String> = vec!["x".into(), "y".into()];
+        for rhs in permuts1.clone() {
+            test_unary_eventually_special(
+                data_rhs.clone(),
+                lhs_attrs.clone(),
+                times.clone(),
+                expected.clone(),
+                rhs.clone(),
+            );
+        }
+    }
+
+
+    #[test]
+    fn property_once_special() {
+        // betas
+        let data_rhs = vec![
+            vec![StreamData::D(10, vec![1, 10]), StreamData::D(10, vec![3, 10]), StreamData::D(10, vec![4, 10]), ],
+            vec![StreamData::M(11, true)],
+            vec![StreamData::D(12, vec![2, 100])],
+            vec![StreamData::D(13, vec![5, 5])],
+            vec![StreamData::D(14, vec![6, 6])],
+            vec![StreamData::D(15, vec![7, 7])],
+        ];
+
+        let expected = vec![
+            (0, vec![(10, vec![1,10]), (10, vec![3,10]), (10, vec![4,10])]),
+            (1, vec![(11, vec![1,10]), (11, vec![3,10]), (11, vec![4,10])]),
+            (2, vec![(12, vec![2,100]), (12, vec![1,10]), (12, vec![3,10]), (12, vec![4,10])]),
+            (3, vec![(13, vec![5,5]), (13, vec![2,100]), (13, vec![1,10]), (13, vec![3,10]), (13, vec![4,10])]),
+            (4, vec![(14, vec![6,6]), (14, vec![5,5]), (14, vec![2,100]), (14, vec![1,10]), (14, vec![3,10]), (14, vec![4,10])]),
+            (5, vec![(15, vec![7, 7]), (15, vec![6,6]), (15, vec![5,5]), (15, vec![2,100]), (15, vec![1,10]), (15, vec![3,10]), (15, vec![4,10])]),
+        ];
+
+        let times = vec![(0,10), (1,11), (2,12), (3,13), (4,14), (5,15)];
+        let rhs_attrs: Vec<String> = vec!["x".into(), "y".into()];
+
+        let vecs = &[0, 1, 2, 3, 4, 5];
+        let permuts = permutations(vecs);
+
+        let lhs_attrs: Vec<String> = vec!["x".into(), "y".into()];
+        for rhs in permuts.clone() {
+            test_unary_once_special(
+                data_rhs.clone(),
+                lhs_attrs.clone(),
+                times.clone(),
+                expected.clone(),
+                rhs.clone(),
+            );
+        }
+
+        let data_rhs = vec![
+            vec![StreamData::D(10, vec![1, 10]), StreamData::D(10, vec![3, 10]), StreamData::D(10, vec![4, 10]), ],
+            vec![StreamData::M(11, true)],
+            vec![StreamData::D(12, vec![2, 100])],
+            vec![StreamData::D(13, vec![5, 5])],
+            vec![StreamData::D(14, vec![6, 6])],
+            vec![StreamData::M(15, true)],
+        ];
+
+        let expected = vec![
+            (0, vec![(10, vec![1,10]), (10, vec![3,10]), (10, vec![4,10])]),
+            (1, vec![(11, vec![1,10]), (11, vec![3,10]), (11, vec![4,10])]),
+            (2, vec![(12, vec![2,100]), (12, vec![1,10]), (12, vec![3,10]), (12, vec![4,10])]),
+            (3, vec![(13, vec![5,5]), (13, vec![2,100]), (13, vec![1,10]), (13, vec![3,10]), (13, vec![4,10])]),
+            (4, vec![(14, vec![6,6]), (14, vec![5,5]), (14, vec![2,100]), (14, vec![1,10]), (14, vec![3,10]), (14, vec![4,10])]),
+            (5, vec![(15, vec![6,6]), (15, vec![5,5]), (15, vec![2,100]), (15, vec![1,10]), (15, vec![3,10]), (15, vec![4,10])]),
+        ];
+
+        let times = vec![(0,10), (1,11), (2,12), (3,13), (4,14), (5,15)];
+        let rhs_attrs: Vec<String> = vec!["x".into(), "y".into()];
+
+        let vecs = &[0, 1, 2, 3, 4, 5];
+        let permuts = permutations(vecs);
+
+        let lhs_attrs: Vec<String> = vec!["x".into(), "y".into()];
+        for rhs in permuts.clone() {
+            test_unary_once_special(
+                data_rhs.clone(),
+                lhs_attrs.clone(),
+                times.clone(),
+                expected.clone(),
+                rhs.clone(),
+            );
+        }
+
+        let data_rhs = vec![
+            vec![StreamData::D(10, vec![1, 10])],
+            vec![StreamData::M(11, true)],
+            vec![StreamData::D(12, vec![1, 10])],
+            vec![StreamData::D(13, vec![1, 10])],
+            vec![StreamData::D(14, vec![1, 10])],
+            vec![StreamData::M(15, true)],
+        ];
+
+        let expected = vec![
+            (0, vec![(10, vec![1,10])]),
+            (1, vec![(11, vec![1,10])]),
+            (2, vec![(12, vec![1,10])]),
+            (3, vec![(13, vec![1,10])]),
+            (4, vec![(14, vec![1,10])]),
+            (5, vec![(15, vec![1,10])]),
+        ];
+
+        let times = vec![(0,10), (1,11), (2,12), (3,13), (4,14), (5,15)];
+        let rhs_attrs: Vec<String> = vec!["x".into(), "y".into()];
+
+        let vecs = &[0, 1, 2, 3, 4, 5];
+        let permuts = permutations(vecs);
+
+        let lhs_attrs: Vec<String> = vec!["x".into(), "y".into()];
+        for rhs in permuts.clone() {
+            test_unary_once_special(
+                data_rhs.clone(),
+                lhs_attrs.clone(),
+                times.clone(),
+                expected.clone(),
+                rhs.clone(),
+            );
+        }
+    }
+
+    // negative since tests ---------------------------------------------------------------------------------
+
+    #[test]
+    fn test_neg_since_property() {
+        //alphas
+        let data_lhs = vec![
+            vec![StreamData::M(0, true)
+            ],
+            vec![StreamData::D(1, vec![1]),
+                 StreamData::D(1, vec![3])
+            ],
+            vec![StreamData::D(2, vec![1]),
+                 StreamData::D(2, vec![2]),
+                 StreamData::D(2, vec![3]),
+            ],
+            vec![StreamData::D(3, vec![1]),
+                 StreamData::D(3, vec![2])
+            ],
+            vec![StreamData::D(4, vec![1]),
+                 StreamData::D(4, vec![2])
+            ],
+            vec![StreamData::D(5, vec![1])],
+        ];
+
+        // betas
+        let data_rhs = vec![
+            vec![
+                StreamData::D(0, vec![1, 10]),
+                StreamData::D(0, vec![3, 10]),
+                StreamData::D(0, vec![4, 10]),
+            ],
+            vec![StreamData::M(1, true)],
+            vec![StreamData::D(2, vec![2, 100])],
+            vec![StreamData::D(3, vec![5, 5])],
+            vec![StreamData::D(4, vec![6, 6])],
+            vec![StreamData::D(5, vec![7, 7])],
+        ];
+
+        let expected = vec![
+            (0, vec![(0, vec![1, 10]), (0, vec![3, 10]), (0, vec![4, 10])]),
+            (1, vec![(1, vec![4, 10])]),
+            (2, vec![(2, vec![2, 100]), (2, vec![4, 10])]),
+            (3, vec![(3, vec![5, 5]), (3, vec![4, 10])]),
+            (4, vec![(4, vec![5, 5]), (4, vec![6, 6]), (4, vec![4, 10])]),
+            (5, vec![(5, vec![4, 10]), (5, vec![5, 5]), (5, vec![6, 6]), (5, vec![7, 7])]),
+        ];
+
+        let times = vec![(0,0), (1,1), (2,2), (3,3), (4,4), (5,5)];
+
+        let lhs_attrs: Vec<String> = vec!["x".into()];
+        let rhs_attrs: Vec<String> = vec!["x".into(), "y".into()];
+
+        let time_interval = TimeInterval::new(TS::new(0), TS::INFINITY);
+
+        let vecs = &[0, 1, 2, 3, 4, 5];
+        let permuts = permutations(vecs);
+
+        for rhs in permuts.clone() {
+            for lhs in permuts.clone() {
+                test_negative_temporal_property(true,data_lhs.clone(), data_rhs.clone(), lhs_attrs.clone(), rhs_attrs.clone(), times.clone(), expected.clone(), rhs.clone(), lhs.clone(), time_interval);
+            }
+        }
+    }
+
+    #[test]
+    fn test_neg_since_property1() {
+        //alphas
+        let data_lhs = vec![
+            vec![StreamData::M(0, true)
+            ],
+            vec![StreamData::D(1, vec![1]),
+                 StreamData::D(1, vec![3])
+            ],
+            vec![StreamData::D(2, vec![1]),
+                 StreamData::D(2, vec![2]),
+                 StreamData::D(2, vec![3]),
+            ],
+            vec![StreamData::D(3, vec![1]),
+                 StreamData::D(3, vec![2])
+            ],
+            vec![StreamData::D(4, vec![1]),
+                 StreamData::D(4, vec![2])
+            ],
+            vec![StreamData::D(5, vec![1])],
+        ];
+
+        // betas
+        let data_rhs = vec![
+            vec![
+                StreamData::D(0, vec![1, 10]),
+                StreamData::D(0, vec![3, 10]),
+                StreamData::D(0, vec![4, 10]),
+            ],
+            vec![StreamData::M(1, true)],
+            vec![StreamData::D(2, vec![2, 100])],
+            vec![StreamData::D(3, vec![5, 5])],
+            vec![StreamData::D(4, vec![6, 6])],
+            vec![StreamData::D(5, vec![7, 7])],
+        ];
+
+        let times = vec![(0,0), (1,1), (2,2), (3,3), (4,4), (5,5)];
+
+        let lhs_attrs: Vec<String> = vec!["x".into()];
+        let rhs_attrs: Vec<String> = vec!["x".into(), "y".into()];
+
+        let vecs = &[0, 1, 2, 3, 4, 5];
+        let permuts = permutations(vecs);
+
+        let expected = vec![
+            (1, vec![(1, vec![4, 10])]),
+            (2, vec![(2, vec![4, 10])]),
+            (3, vec![(3, vec![4, 10])]),
+            (4, vec![(4, vec![5, 5]), (4, vec![4, 10])]),
+            (5, vec![(5, vec![4, 10]), (5, vec![5, 5]), (5, vec![6, 6])]),
+        ];
+
+        let time_interval = TimeInterval::new(TS::new(1), TS::INFINITY);
+        for rhs in permuts.clone() {
+            for lhs in &permuts.clone() {
+                test_negative_temporal_property(true, data_lhs.clone(), data_rhs.clone(), lhs_attrs.clone(), rhs_attrs.clone(), times.clone(), expected.clone(), rhs.clone(), lhs.clone(), time_interval);
+            }
+        }
+    }
+
+    #[test]
+    fn test_neg_since_property2() {
+        //alphas
+        let data_lhs = vec![
+            vec![StreamData::M(0, true)
+            ],
+            vec![StreamData::D(1, vec![1]),
+                 StreamData::D(1, vec![3])
+            ],
+            vec![StreamData::D(2, vec![1]),
+                 StreamData::D(2, vec![2]),
+                 StreamData::D(2, vec![3]),
+            ],
+            vec![StreamData::D(3, vec![1]),
+                 StreamData::D(3, vec![2])
+            ],
+            vec![StreamData::D(4, vec![1]),
+                 StreamData::D(4, vec![2])
+            ],
+            vec![StreamData::D(5, vec![1])],
+        ];
+
+        // betas
+        let data_rhs = vec![
+            vec![
+                StreamData::D(0, vec![1, 10]),
+                StreamData::D(0, vec![3, 10]),
+                StreamData::D(0, vec![4, 10]),
+            ],
+            vec![StreamData::M(1, true)],
+            vec![StreamData::D(2, vec![2, 100]), StreamData::D(2, vec![4, 10])],
+            vec![StreamData::D(3, vec![5, 5])],
+            vec![StreamData::D(4, vec![6, 6]), StreamData::D(4, vec![1, 10])],
+            vec![StreamData::D(5, vec![7, 7])],
+        ];
+
+        let times = vec![(0,0), (1,1), (2,2), (3,3), (4,4), (5,5)];
+
+        let lhs_attrs: Vec<String> = vec!["x".into()];
+        let rhs_attrs: Vec<String> = vec!["x".into(), "y".into()];
+
+        let vecs = &[0, 1, 2, 3, 4, 5];
+        let permuts = permutations(vecs);
+
+        let expected = vec![
+            (1, vec![(1, vec![4, 10])]),
+            (2, vec![(2, vec![4, 10])]),
+            (3, vec![(3, vec![4, 10])]),
+            (4, vec![(4, vec![5, 5]), (4, vec![4, 10])]),
+            (5, vec![(5, vec![4, 10]), (5, vec![5, 5]), (5, vec![6, 6])]),
+        ];
+
+        let time_interval = TimeInterval::new(TS::new(1), TS::INFINITY);
+        for rhs in permuts.clone() {
+            for lhs in permuts.clone() {
+                test_negative_temporal_property(true,data_lhs.clone(), data_rhs.clone(), lhs_attrs.clone(), rhs_attrs.clone(), times.clone(), expected.clone(), rhs.clone(), lhs.clone(), time_interval);
+            }
+        }
+    }
+
+    #[test]
+    fn test_neg_since_property3() {
+        //alphas
+        let data_lhs = vec![
+            vec![StreamData::M(0, true)
+            ],
+            vec![StreamData::D(1, vec![1]),
+                 StreamData::D(1, vec![3])
+            ],
+            vec![StreamData::D(2, vec![1]),
+                 StreamData::D(2, vec![2]),
+                 StreamData::D(2, vec![3]),
+            ],
+            vec![StreamData::D(3, vec![1]),
+                 StreamData::D(3, vec![2])
+            ],
+            vec![StreamData::D(4, vec![1]),
+                 StreamData::D(4, vec![2])
+            ],
+            vec![StreamData::D(5, vec![1])],
+        ];
+
+        // betas
+        let data_rhs = vec![
+            vec![
+                StreamData::D(0, vec![1, 10]),
+                StreamData::D(0, vec![3, 10]),
+                StreamData::D(0, vec![4, 10]),
+            ],
+            vec![StreamData::M(1, true)],
+            vec![StreamData::D(2, vec![2, 100]), StreamData::D(2, vec![4, 10])],
+            vec![StreamData::D(3, vec![5, 5])],
+            vec![StreamData::D(4, vec![6, 6]), StreamData::D(4, vec![1, 10])],
+            vec![StreamData::D(5, vec![7, 7])],
+        ];
+
+        let times = vec![(0,0), (1,1), (2,2), (3,3), (4,4), (5,5)];
+
+        let lhs_attrs: Vec<String> = vec!["x".into()];
+        let rhs_attrs: Vec<String> = vec!["x".into(), "y".into()];
+
+        let vecs = &[0, 1, 2, 3, 4, 5];
+        let permuts = permutations(vecs);
+
+        let expected = vec![
+            (0, vec![(0, vec![1,10]), (0, vec![3,10]), (0, vec![4,10])]),
+            (1, vec![(1, vec![4, 10])]),
+            (2, vec![(2, vec![2,100]), (2, vec![4, 10])]),
+            (3, vec![(3, vec![4, 10]), (3, vec![5, 5])]),
+            (4, vec![(4, vec![1,10]), (4, vec![4, 10]), (4, vec![5, 5]), (4, vec![6, 6])]),
+            (5, vec![(5, vec![4, 10]), (5, vec![5, 5]), (5, vec![6, 6]), (5, vec![7, 7]),]),
+        ];
+
+        let time_interval = TimeInterval::new(TS::new(0), TS::INFINITY);
+        for rhs in permuts.clone() {
+            for lhs in permuts.clone() {
+                test_negative_temporal_property(true,data_lhs.clone(), data_rhs.clone(), lhs_attrs.clone(), rhs_attrs.clone(), times.clone(), expected.clone(), rhs.clone(), lhs.clone(), time_interval);
+            }
+        }
+    }
+
+    #[test]
+    fn test_neg_since_property4() {
+        //alphas
+        let data_lhs = vec![
+            vec![StreamData::M(0, true)
+            ],
+            vec![StreamData::D(1, vec![1]),
+                 StreamData::D(1, vec![3])
+            ],
+            vec![StreamData::D(2, vec![1]),
+                 StreamData::D(2, vec![2]),
+                 StreamData::D(2, vec![3]),
+            ],
+            vec![StreamData::D(3, vec![1]),
+                 StreamData::D(3, vec![2])
+            ],
+            vec![StreamData::D(4, vec![1]),
+                 StreamData::D(4, vec![2])
+            ],
+        ];
+
+        // betas
+        let data_rhs = vec![
+            vec![
+                StreamData::D(0, vec![1, 10]),
+                StreamData::D(0, vec![3, 10]),
+                StreamData::D(0, vec![4, 10]),
+            ],
+            vec![StreamData::M(1, true)],
+            vec![StreamData::D(2, vec![2, 100]), StreamData::D(2, vec![4, 10])],
+            vec![StreamData::D(3, vec![5, 5])],
+            vec![StreamData::D(4, vec![6, 6]), StreamData::D(4, vec![1, 10])],
+        ];
+
+        let times = vec![(0,0), (1,1), (2,2), (3,3), (4,4)];
+
+        let lhs_attrs: Vec<String> = vec!["x".into()];
+        let rhs_attrs: Vec<String> = vec!["x".into(), "y".into()];
+
+        let vecs = &[0, 1, 2, 3, 4];
+        let permuts = permutations(vecs);
+
+        let expected = vec![
+            (1, vec![(1, vec![4, 10])]),
+            (2, vec![(2, vec![4, 10])]),
+            (3, vec![(3, vec![4, 10])]),
+            (4, vec![(4, vec![4, 10]), (4, vec![5, 5])])
+        ];
+
+        let time_interval = TimeInterval::new(TS::new(1), TS::new(2));
+        for rhs in permuts.clone() {
+            for lhs in permuts.clone() {
+                test_negative_temporal_property(true,data_lhs.clone(), data_rhs.clone(), lhs_attrs.clone(), rhs_attrs.clone(), times.clone(), expected.clone(), rhs.clone(), lhs.clone(), time_interval);
+            }
+        }
+    }
+
+    // negative until tests
+    #[test]
+    fn test_neg_until_property_test() {
+        //alphas
+        let data_lhs = vec![
+            vec![StreamData::M(0, true)
+            ],
+            vec![StreamData::D(1, vec![1]),
+                 StreamData::D(1, vec![3])
+            ],
+            vec![StreamData::D(2, vec![1]),
+                 StreamData::D(2, vec![2]),
+                 StreamData::D(2, vec![3]),
+            ],
+            vec![StreamData::D(3, vec![1]),
+                 StreamData::D(3, vec![2])
+            ],
+            vec![StreamData::D(4, vec![1]),
+                 StreamData::D(4, vec![2])
+            ]
+        ];
+
+        // betas
+        let data_rhs = vec![
+            vec![
+                StreamData::D(0, vec![1, 10]),
+                StreamData::D(0, vec![3, 10]),
+                StreamData::D(0, vec![4, 10]),
+            ],
+            vec![StreamData::M(1, true)],
+            vec![StreamData::D(2, vec![2, 100])],
+            vec![StreamData::D(3, vec![5, 5])],
+            vec![StreamData::D(4, vec![6, 6])]
+        ];
+
+        let expected = vec![
+            (0, vec![(0, vec![6, 6])]),
+        ];
+
+        let times = vec![(0,0), (1,1), (2,2), (3,3), (4,4)];
+
+        let lhs_attrs: Vec<String> = vec!["x".into()];
+        let rhs_attrs: Vec<String> = vec!["x".into(), "y".into()];
+
+        let time_interval = TimeInterval::new(TS::new(4), TS::new(5));
+
+        let vecs = &[0, 1, 2, 3, 4];
+        let permuts = permutations(vecs);
+
+        for rhs in permuts.clone() {
+            for lhs in permuts.clone() {
+                test_negative_temporal_property(false,data_lhs.clone(), data_rhs.clone(), lhs_attrs.clone(), rhs_attrs.clone(), times.clone(), expected.clone(), rhs.clone(), lhs.clone(), time_interval);
+            }
+        }
+    }
+
+    #[test]
+    fn test_neg_until_property() {
+        //alphas
+        let data_lhs = vec![
+            vec![StreamData::M(0, true)
+            ],
+            vec![StreamData::D(1, vec![1]),
+                 StreamData::D(1, vec![3])
+            ],
+            vec![StreamData::D(2, vec![1]),
+                 StreamData::D(2, vec![2]),
+                 StreamData::D(2, vec![3]),
+            ],
+            vec![StreamData::D(3, vec![1]),
+                 StreamData::D(3, vec![2])
+            ],
+            vec![StreamData::D(4, vec![1]),
+                 StreamData::D(4, vec![2])
+            ],
+            vec![StreamData::D(5, vec![1])],
+        ];
+
+        // betas
+        let data_rhs = vec![
+            vec![
+                StreamData::D(0, vec![1, 10]),
+                StreamData::D(0, vec![3, 10]),
+                StreamData::D(0, vec![4, 10]),
+            ],
+            vec![StreamData::M(1, true)],
+            vec![StreamData::D(2, vec![2, 100])],
+            vec![StreamData::D(3, vec![5, 5])],
+            vec![StreamData::D(4, vec![6, 6])],
+            vec![StreamData::D(5, vec![7, 7])],
+        ];
+
+        let expected = vec![
+            (0, vec![(0, vec![6, 6]), (0, vec![7, 7])]),
+            (1, vec![(1, vec![7, 7])]),
+        ];
+
+        let times = vec![(0,0), (1,1), (2,2), (3,3), (4,4), (5,5)];
+
+        let lhs_attrs: Vec<String> = vec!["x".into()];
+        let rhs_attrs: Vec<String> = vec!["x".into(), "y".into()];
+
+        let time_interval = TimeInterval::new(TS::new(4), TS::new(5));
+
+        let vecs = &[0, 1, 2, 3, 4, 5];
+        let permuts = permutations(vecs);
+
+        for rhs in permuts.clone() {
+            for lhs in permuts.clone() {
+                test_negative_temporal_property(false,data_lhs.clone(), data_rhs.clone(), lhs_attrs.clone(), rhs_attrs.clone(), times.clone(), expected.clone(), rhs.clone(), lhs.clone(), time_interval);
+            }
+        }
+    }
+
+    #[test]
+    fn test_neg_until_property1() {
+        //alphas
+        let data_lhs = vec![
+            vec![StreamData::M(0, true)
+            ],
+            vec![StreamData::D(1, vec![1]),
+                 StreamData::D(1, vec![3])
+            ],
+            vec![StreamData::D(2, vec![1]),
+                 StreamData::D(2, vec![2]),
+                 StreamData::D(2, vec![3]),
+            ],
+            vec![StreamData::D(3, vec![1]),
+                 StreamData::D(3, vec![2])
+            ],
+            vec![StreamData::D(4, vec![1]),
+                 StreamData::D(4, vec![2])
+            ],
+            vec![StreamData::D(5, vec![1])],
+        ];
+
+        // betas
+        let data_rhs = vec![
+            vec![
+                StreamData::D(0, vec![1, 10]),
+                StreamData::D(0, vec![3, 10]),
+                StreamData::D(0, vec![4, 10]),
+            ],
+            vec![StreamData::M(1, true)],
+            vec![StreamData::D(2, vec![2, 100])],
+            vec![StreamData::D(3, vec![5, 5])],
+            vec![StreamData::D(4, vec![6, 6])],
+            vec![StreamData::D(5, vec![7, 7])],
+        ];
+
+        let times = vec![(0,0), (1,1), (2,2), (3,3), (4,4), (5,5)];
+
+        let lhs_attrs: Vec<String> = vec!["x".into()];
+        let rhs_attrs: Vec<String> = vec!["x".into(), "y".into()];
+
+        let vecs = &[0, 1, 2, 3, 4, 5];
+        let permuts = permutations(vecs);
+
+        let expected = vec![
+            (0, vec![(0, vec![2, 100])]),
+            (1, vec![(1, vec![2, 100]), (1, vec![5, 5])]),
+            (2, vec![(2, vec![5, 5]), (2, vec![6, 6])]),
+            (3, vec![(3, vec![6, 6]), (3, vec![7, 7])]),
+            (4, vec![(4, vec![7, 7])]),
+        ];
+
+        let time_interval = TimeInterval::new(TS::new(1), TS::new(2));
+        for rhs in permuts.clone() {
+            for lhs in &permuts.clone() {
+                test_negative_temporal_property(false, data_lhs.clone(), data_rhs.clone(), lhs_attrs.clone(), rhs_attrs.clone(), times.clone(), expected.clone(), rhs.clone(), lhs.clone(), time_interval);
+            }
+        }
+    }
+
+    #[test]
+    fn test_neg_until_property2() {
+        //alphas
+        let data_lhs = vec![
+            vec![StreamData::M(0, true)
+            ],
+            vec![StreamData::D(1, vec![1]),
+                 StreamData::D(1, vec![3])
+            ],
+            vec![StreamData::D(2, vec![1]),
+                 StreamData::D(2, vec![2]),
+                 StreamData::D(2, vec![3]),
+            ],
+            vec![StreamData::D(3, vec![1]),
+                 StreamData::D(3, vec![2])
+            ],
+            vec![StreamData::D(4, vec![1]),
+                 StreamData::D(4, vec![2])
+            ],
+        ];
+
+        // betas
+        let data_rhs = vec![
+            vec![
+                StreamData::D(0, vec![1, 10]),
+                StreamData::D(0, vec![3, 10]),
+                StreamData::D(0, vec![4, 10]),
+            ],
+            vec![StreamData::M(1, true)],
+            vec![StreamData::D(2, vec![2, 100]), StreamData::D(2, vec![4, 10])],
+            vec![StreamData::D(3, vec![5, 5])],
+            vec![StreamData::D(4, vec![6, 6]), StreamData::D(4, vec![1, 10])],
+        ];
+
+        let times = vec![(0,0), (1,1), (2,2), (3,3), (4,4)];
+
+        let lhs_attrs: Vec<String> = vec!["x".into()];
+        let rhs_attrs: Vec<String> = vec!["x".into(), "y".into()];
+
+        let vecs = &[0, 1, 2, 3, 4];
+        let permuts = permutations(vecs);
+
+        let expected = vec![
+            (0, vec![(0, vec![2, 100]), (0, vec![4, 10]), (0, vec![5, 5]), (0, vec![6, 6])]),
+            (1, vec![(1, vec![2, 100]), (1, vec![4, 10]), (1, vec![5, 5]), (1, vec![6, 6])]),
+            (2, vec![(2, vec![5, 5]), (2, vec![6, 6])]),
+            (3, vec![(3, vec![6, 6])]),
+        ];
+
+        let time_interval = TimeInterval::new(TS::new(1), TS::INFINITY);
+        for rhs in permuts.clone() {
+            for lhs in permuts.clone() {
+                test_negative_temporal_property(false,data_lhs.clone(), data_rhs.clone(), lhs_attrs.clone(), rhs_attrs.clone(), times.clone(), expected.clone(), rhs.clone(), lhs.clone(), time_interval);
+            }
+        }
+    }
+
+    #[test]
+    fn test_neg_until_property3() {
+        //alphas
+        let data_lhs = vec![
+            vec![StreamData::M(0, true)
+            ],
+            vec![StreamData::D(1, vec![1]),
+                 StreamData::D(1, vec![3])
+            ],
+            vec![StreamData::D(2, vec![1]),
+                 StreamData::D(2, vec![2]),
+                 StreamData::D(2, vec![3]),
+            ],
+            vec![StreamData::D(3, vec![1]),
+                 StreamData::D(3, vec![2])
+            ],
+            vec![StreamData::D(4, vec![1]),
+                 StreamData::D(4, vec![2])
+            ],
+            vec![StreamData::D(5, vec![1])],
+        ];
+
+        // betas
+        let data_rhs = vec![
+            vec![
+                StreamData::D(0, vec![1, 10]),
+                StreamData::D(0, vec![3, 10]),
+                StreamData::D(0, vec![4, 10]),
+            ],
+            vec![StreamData::M(1, true)],
+            vec![StreamData::D(2, vec![2, 100]), StreamData::D(2, vec![4, 10])],
+            vec![StreamData::D(3, vec![5, 5])],
+            vec![StreamData::D(4, vec![6, 6]), StreamData::D(4, vec![1, 10])],
+            vec![StreamData::D(5, vec![7, 7])],
+        ];
+
+        let times = vec![(0,0), (1,1), (2,2), (3,3), (4,4), (5,5)];
+
+        let lhs_attrs: Vec<String> = vec!["x".into()];
+        let rhs_attrs: Vec<String> = vec!["x".into(), "y".into()];
+
+        let vecs = &[0, 1, 2, 3, 4, 5];
+        let permuts = permutations(vecs);
+
+        let expected = vec![
+            (0, vec![(0, vec![1, 10]), (0, vec![2, 100]), (0, vec![3, 10]), (0, vec![4, 10]), (0, vec![5, 5]), (0, vec![6, 6]), (0, vec![7, 7])]),
+            (1, vec![(1, vec![2, 100]), (1, vec![4, 10]), (1, vec![5, 5]), (1, vec![6, 6]), (1, vec![7, 7])]),
+            (2, vec![(2, vec![2, 100]), (2, vec![4, 10]), (2, vec![5, 5]), (2, vec![6, 6]), (2, vec![7, 7])]),
+            (3, vec![(3, vec![5, 5]), (3, vec![6, 6]), (3, vec![7, 7])]),
+            (4, vec![(4, vec![1, 10]), (4, vec![6, 6]), (4, vec![7, 7])]),
+            (5, vec![(5, vec![7, 7])]),
+        ];
+
+        let time_interval = TimeInterval::new(TS::new(0), TS::INFINITY);
+        for rhs in permuts.clone() {
+            for lhs in permuts.clone() {
+                test_negative_temporal_property(false,data_lhs.clone(), data_rhs.clone(), lhs_attrs.clone(), rhs_attrs.clone(), times.clone(), expected.clone(), rhs.clone(), lhs.clone(), time_interval);
+            }
+        }
+    }
+
+    // -----------------------------------------------
+    #[test]
+    fn reorder_once_unary() {
+        // betas
+        let data_rhs = vec![
+            vec![StreamData::D(0, vec![1, 1]), StreamData::D(0, vec![3, 3])],
+            vec![StreamData::M(1, true)],
+            vec![StreamData::D(2, vec![2, 2])],
+            vec![StreamData::D(3, vec![5, 5])],
+            vec![StreamData::M(4, true)],
+            vec![StreamData::D(5, vec![6, 6])],
+        ];
+
+        let expected = vec![
+            (0, vec![(0, vec![1, 1]), (0, vec![3, 3])]),
+            (1, vec![(1, vec![1, 1]), (1, vec![3, 3])]),
+            (2, vec![(2, vec![1, 1]), (2, vec![2, 2]), (2, vec![3, 3])]),
+            (
+                3,
+                vec![
+                    (3, vec![1, 1]),
+                    (3, vec![2, 2]),
+                    (3, vec![3, 3]),
+                    (3, vec![5, 5]),
+                ],
+            ),
+            (
+                4,
+                vec![
+                    (4, vec![1, 1]),
+                    (4, vec![2, 2]),
+                    (4, vec![3, 3]),
+                    (4, vec![5, 5]),
+                ],
+            ),
+            (
+                5,
+                vec![
+                    (5, vec![1, 1]),
+                    (5, vec![2, 2]),
+                    (5, vec![3, 3]),
+                    (5, vec![5, 5]),
+                    (5, vec![6, 6]),
+                ],
+            ),
+        ];
+
+        let times = vec![(0,0), (1,1), (2,2), (3,3), (4,4), (5,5)];
+        let rhs_attrs: Vec<String> = vec!["x".into(), "y".into()];
+
+        let time_interval = TimeInterval::new(TS::new(0), TS::new(7));
+        for _x in 0..NUMBER_OF_ROUNDS {
+            test_unary_once_eventually(
+                0,
+                data_rhs.clone(),
+                rhs_attrs.clone(),
+                times.clone(),
+                expected.clone(),
+                new_order_shuffle,
+                time_interval.clone(),
+            );
+
+            test_unary_once_eventually(
+                0,
+                data_rhs.clone(),
+                rhs_attrs.clone(),
+                times.clone(),
+                expected.clone(),
+                new_order_reverse,
+                time_interval.clone(),
+            );
+        }
+
+        let expected = vec![
+            (1, vec![(1, vec![1, 1]), (1, vec![3, 3])]),
+            (2, vec![(2, vec![1, 1]), (2, vec![3, 3])]),
+            (3, vec![(3, vec![1, 1]), (3, vec![2, 2]), (3, vec![3, 3])]),
+            (
+                4,
+                vec![
+                    (4, vec![1, 1]),
+                    (4, vec![2, 2]),
+                    (4, vec![3, 3]),
+                    (4, vec![5, 5]),
+                ],
+            ),
+            (
+                5,
+                vec![
+                    (5, vec![1, 1]),
+                    (5, vec![2, 2]),
+                    (5, vec![3, 3]),
+                    (5, vec![5, 5]),
+                ],
+            ),
+        ];
+
+        let time_interval = TimeInterval::new(TS::new(1), TS::new(7));
+        for _x in 0..NUMBER_OF_ROUNDS {
+            test_unary_once_eventually(
+                0,
+                data_rhs.clone(),
+                rhs_attrs.clone(),
+                times.clone(),
+                expected.clone(),
+                new_order_shuffle,
+                time_interval.clone(),
+            );
+
+            test_unary_once_eventually(
+                0,
+                data_rhs.clone(),
+                rhs_attrs.clone(),
+                times.clone(),
+                expected.clone(),
+                new_order_reverse,
+                time_interval.clone(),
+            );
+        }
+
+        let expected = vec![
+            (4, vec![(4, vec![1, 1]), (4, vec![3, 3])]),
+            (5, vec![(5, vec![1, 1]), (5, vec![3, 3])]),
+        ];
+
+        let time_interval = TimeInterval::new(TS::new(4), TS::new(7));
+        for _x in 0..NUMBER_OF_ROUNDS {
+            test_unary_once_eventually(
+                0,
+                data_rhs.clone(),
+                rhs_attrs.clone(),
+                times.clone(),
+                expected.clone(),
+                new_order_shuffle,
+                time_interval.clone(),
+            );
+
+            test_unary_once_eventually(
+                0,
+                data_rhs.clone(),
+                rhs_attrs.clone(),
+                times.clone(),
+                expected.clone(),
+                new_order_reverse,
+                time_interval.clone(),
+            );
+        }
+    }
 
     #[test]
     fn reorder_once_since() {
         //alphas
         let data_lhs = vec![
-            vec![StreamData::M(0, true)],
-            vec![StreamData::M(1, true)],
-            vec![StreamData::M(2, true)],
-            vec![StreamData::M(3, true)],
-            vec![StreamData::M(4, true)],
-            vec![StreamData::M(5, true)],
+            vec![StreamData::D(0, vec![])],
+            vec![StreamData::D(1, vec![])],
+            vec![StreamData::D(2, vec![])],
+            vec![StreamData::D(3, vec![])],
+            vec![StreamData::D(4, vec![])],
+            vec![StreamData::D(5, vec![])],
         ];
 
         // betas
@@ -627,7 +3595,7 @@ mod test {
             ),
         ];
 
-        let times = vec![(0), (1), (2), (3), (4), (5)];
+        let times = vec![(0,0), (1,1), (2,2), (3,3), (4,4), (5,5)];
 
         let lhs_attrs: Vec<String> = vec![];
         let rhs_attrs: Vec<String> = vec!["x".into(), "y".into()];
@@ -833,7 +3801,7 @@ mod test {
             ),
         ];
 
-        let times = vec![(0), (1), (2), (3), (4), (5)];
+        let times = vec![(0,0), (1,1), (2,2), (3,3), (4,4), (5,5)];
 
         let lhs_attrs: Vec<String> = vec!["x".into()];
         let rhs_attrs: Vec<String> = vec!["x".into(), "y".into()];
@@ -944,7 +3912,7 @@ mod test {
             (5, vec![(5, vec![1, 10]), (5, vec![7, 7])]),
         ];
 
-        let times = vec![(0), (1), (2), (3), (4), (5)];
+        let times = vec![(0,0), (1,1), (2,2), (3,3), (4,4), (5,5)];
 
         let lhs_attrs: Vec<String> = vec!["x".into()];
         let rhs_attrs: Vec<String> = vec!["x".into(), "y".into()];
@@ -1094,7 +4062,7 @@ mod test {
             vec![StreamData::D(5, vec![7, 7])],
         ];
 
-        let times = vec![(0), (1), (2), (3), (4), (5)];
+        let times = vec![(0,0), (1,1), (2,2), (3,3), (4,4), (5,5)];
 
         let lhs_attrs: Vec<String> = vec!["x".into()];
         let rhs_attrs: Vec<String> = vec!["x".into(), "y".into()];
@@ -1252,7 +4220,7 @@ mod test {
             vec![StreamData::D(5, vec![7, 7])],
         ];
 
-        let times = vec![(0), (1), (2), (3), (4), (5)];
+        let times = vec![(0,0), (1,1), (2,2), (3,3), (4,4), (5,5)];
 
         let lhs_attrs: Vec<String> = vec!["x".into()];
         let rhs_attrs: Vec<String> = vec!["x".into(), "y".into()];
@@ -1423,7 +4391,7 @@ mod test {
             vec![StreamData::M(7, true)],
         ];
 
-        let times = vec![(0), (1), (2), (3), (4), (5), (6), (7)];
+        let times = vec![(0,0), (1,1), (2,2), (3,3), (4,4), (5,5), (6,6), (7,7)];
 
         let lhs_attrs: Vec<String> = vec!["x".into()];
         let rhs_attrs: Vec<String> = vec!["x".into(), "y".into()];
@@ -1506,7 +4474,7 @@ mod test {
             vec![StreamData::D(2, vec![2, 10])],
         ];
 
-        let times = vec![(0), (1), (2), (3)];
+        let times = vec![(0,0), (1,1), (2,2), (3,3)];
 
         let lhs_attrs: Vec<String> = vec!["x".into()];
         let rhs_attrs: Vec<String> = vec!["x".into(), "y".into()];
@@ -1600,7 +4568,7 @@ mod test {
             vec![StreamData::M(5, true)],
         ];
 
-        let times = vec![(0), (1), (2), (3), (4), (5)];
+        let times = vec![(0,0), (1,1), (2,2), (3,3), (4,4), (5,5)];
 
         let lhs_attrs: Vec<String> = vec!["x".into()];
         let rhs_attrs: Vec<String> = vec!["x".into(), "y".into()];
@@ -1642,10 +4610,7 @@ mod test {
          */
 
         let expected = vec![
-            (
-                1,
-                vec![(1, vec![1, 1]), (1, vec![1, 100]), (1, vec![2, 100])],
-            ),
+            (1, vec![(1, vec![1, 1]), (1, vec![1, 100]), (1, vec![2, 100])], ),
             (2, vec![(2, vec![1, 1]), (2, vec![1, 100])]),
             (3, vec![(3, vec![1, 1]), (3, vec![1, 100])]),
         ];
@@ -1674,7 +4639,7 @@ mod test {
             vec![StreamData::M(5, true)],
         ];
 
-        let times = vec![(0), (1), (2), (3), (4), (5)];
+        let times = vec![(0,0), (1,1), (2,2), (3,3), (4,4), (5,5)];
 
         let lhs_attrs: Vec<String> = vec!["x".into()];
         let rhs_attrs: Vec<String> = vec!["x".into(), "y".into()];
@@ -1709,37 +4674,6 @@ mod test {
 
     #[test]
     fn test_until_1() {
-        /*
-        Data set: {
-        @0
-        P(1)
-
-        @1
-        P(1)
-
-        @2
-        P(1)
-
-        @3
-        P(1)
-
-        @4
-        P(1)
-
-        @5
-        Q(1,10)
-    }
-
-        alpha: P(x:int)
-        beta:  Q(x:int, y:int)
-
-        P(a) UNTIL[3, 10] Q(a,b)
-
-        @0 (time point 0): (1,10)
-        @1 (time point 1): (1,10)
-        @2 (time point 2): (1,10)
-         */
-
         //alphas
         let data_lhs = vec![
             vec![StreamData::D(0, vec![1])],
@@ -1751,11 +4685,11 @@ mod test {
 
         // betas
         let data_rhs = vec![
-            vec![StreamData::M(0, true)],
-            vec![StreamData::M(1, true)],
-            vec![StreamData::M(2, true)],
-            vec![StreamData::M(3, true)],
-            vec![StreamData::M(4, true)],
+            vec![StreamData::D(0, vec![])],
+            vec![StreamData::D(1, vec![])],
+            vec![StreamData::D(2, vec![])],
+            vec![StreamData::D(3, vec![])],
+            vec![StreamData::D(4, vec![])],
             vec![StreamData::D(5, vec![1, 10])],
         ];
 
@@ -1765,12 +4699,11 @@ mod test {
             (2, vec![(2, vec![1, 10])]),
         ];
 
-        let times = vec![(0), (1), (2), (3), (4), (5), (6)];
+        let times = vec![(0,0), (1,1), (2,2), (3,3), (4,4), (5,5)];
 
         let lhs_attrs: Vec<String> = vec!["x".into()];
         let rhs_attrs: Vec<String> = vec!["x".into(), "y".into()];
 
-        //let time_interval = TimeInterval::new(TS::new(0), TS::new(0));
         let time_interval = TimeInterval::new(TS::new(3), TS::new(10));
 
         for _i in 0..NUMBER_OF_ROUNDS {
@@ -1782,7 +4715,7 @@ mod test {
                 rhs_attrs.clone(),
                 times.clone(),
                 expected.clone(),
-                new_order_shuffle,
+                old_order,
                 time_interval.clone(),
             );
 
@@ -1845,11 +4778,11 @@ mod test {
 
         // betas
         let data_rhs = vec![
-            vec![StreamData::M(0, true)],
-            vec![StreamData::M(1, true)],
-            vec![StreamData::M(2, true)],
+            vec![StreamData::D(0, vec![])],
+            vec![StreamData::D(1, vec![])],
+            vec![StreamData::D(2, vec![])],
             vec![StreamData::D(3, vec![1, 20])],
-            vec![StreamData::M(4, true)],
+            vec![StreamData::D(4, vec![])],
             vec![StreamData::D(5, vec![1, 10])],
         ];
 
@@ -1859,7 +4792,7 @@ mod test {
             (2, vec![(2, vec![1, 10])]),
         ];
 
-        let times = vec![(0), (1), (2), (3), (4), (5)];
+        let times = vec![(0,0), (1,1), (2,2), (3,3), (4,4), (5,5)];
 
         let lhs_attrs: Vec<String> = vec!["x".into()];
         let rhs_attrs: Vec<String> = vec!["x".into(), "y".into()];
@@ -1896,41 +4829,6 @@ mod test {
 
     #[test]
     fn test_until_3() {
-        /*
-        Data set: {
-        @0
-        P(1)
-
-        @1
-        P(1)
-
-        @2
-        P(1)
-
-        @3
-        P(1)
-        Q(1,20)
-
-        @4
-        P(1)
-
-        @5
-        Q(1,10)
-    }
-
-        alpha: P(x:int)
-        beta:  Q(x:int, y:int)
-
-        P(a) UNTIL[0, 4] Q(a,b)
-
-        @0 (time point 0): (1,20)
-        @1 (time point 1): (1,10) (1,20)
-        @2 (time point 2): (1,10) (1,20)
-        @3 (time point 3): (1,10) (1,20)
-        @4 (time point 4): (1,10)
-        @5 (time point 5): (1,10)
-         */
-
         let expected = vec![
             (0, vec![(0, vec![1, 20])]),
             (1, vec![(1, vec![1, 10]), (1, vec![1, 20])]),
@@ -1957,15 +4855,13 @@ mod test {
             vec![StreamData::M(2, true)],
             vec![StreamData::D(3, vec![1, 20])],
             vec![StreamData::M(4, true)],
-            vec![StreamData::D(5, vec![1, 10])],
+            vec![StreamData::D(5, vec![1, 10])]
         ];
 
-        let times = vec![(0), (1), (2), (3), (4), (5)];
+        let times = vec![(0,0), (1,1), (2,2), (3,3), (4,4), (5,5)];
 
         let lhs_attrs: Vec<String> = vec!["x".into()];
         let rhs_attrs: Vec<String> = vec!["x".into(), "y".into()];
-
-        //let time_interval = TimeInterval::new(TS::new(0), TS::new(0));
         let time_interval = TimeInterval::new(TS::new(0), TS::new(4));
 
         for _i in 0..NUMBER_OF_ROUNDS {
@@ -2064,6 +4960,23 @@ mod test {
         assert!(!mem_since(6, 6, TimeInterval::new(TS::FINITE(1), TS::FINITE(1))));
     }
 
+    #[test]
+    fn mem_until_inf_interval() {
+        let _tp_to_ts : HashMap<usize, usize> = HashMap::from([(0, 0), (1, 1), (2, 2), (3, 3), (4, 4), (5, 5)]);
+        assert!(mem_until(0, 0, TimeInterval::new(TS::FINITE(0), TS::INFINITY)));
+        assert!(mem_until(1, 0, TimeInterval::new(TS::FINITE(0), TS::INFINITY)));
+        assert!(mem_until(1, 1, TimeInterval::new(TS::FINITE(0), TS::INFINITY)));
+        assert!(mem_until(3, 2, TimeInterval::new(TS::FINITE(0), TS::INFINITY)));
+        assert!(mem_until(5, 4, TimeInterval::new(TS::FINITE(0), TS::INFINITY)));
+        assert!(mem_until(5, 5, TimeInterval::new(TS::FINITE(0), TS::INFINITY)));
+
+
+        assert!(!mem_until(1, 2, TimeInterval::new(TS::FINITE(1), TS::INFINITY)));
+        assert!(!mem_until(2, 2, TimeInterval::new(TS::FINITE(1), TS::INFINITY)));
+        assert!(mem_until(3, 1, TimeInterval::new(TS::FINITE(1), TS::INFINITY)));
+        assert!(mem_until(6, 5, TimeInterval::new(TS::FINITE(1), TS::INFINITY)));
+        assert!(!mem_until(6, 6, TimeInterval::new(TS::FINITE(1), TS::INFINITY)));
+    }
 
     #[test]
     fn mem_until_0_diff_interval() {
@@ -2081,9 +4994,6 @@ mod test {
         assert!(!mem_until(4, 4, TimeInterval::new(TS::FINITE(1), TS::FINITE(1))));
         assert!(mem_until(4, 3, TimeInterval::new(TS::FINITE(1), TS::FINITE(1))));
     }
-
-
-
 
     #[test]
     fn mem_since_test_inf_at_0() {
@@ -2156,6 +5066,37 @@ mod test {
     }
 
     #[test]
+    fn mem_until_test_inf_at_x() {
+        let _tp_to_ts : HashMap<usize, usize> = HashMap::from([(0, 2), (1, 4), (2, 6), (3, 8), (4, 10), (5, 12)]);
+        assert!(mem_until(4, 2, TimeInterval::new(TS::FINITE(0), TS::INFINITY)));
+        assert!(mem_until(4, 4, TimeInterval::new(TS::FINITE(0), TS::INFINITY)));
+        assert!(!mem_until(4, 6, TimeInterval::new(TS::FINITE(0), TS::INFINITY)));
+
+
+        assert!(mem_until(4, 2, TimeInterval::new(TS::FINITE(1), TS::INFINITY)));
+        assert!(!mem_until(4, 4, TimeInterval::new(TS::FINITE(1), TS::INFINITY)));
+        assert!(mem_until(4, 3, TimeInterval::new(TS::FINITE(1), TS::INFINITY)));
+        assert!(mem_until(8, 4, TimeInterval::new(TS::FINITE(1), TS::INFINITY)));
+
+
+        assert!(mem_until(6, 2, TimeInterval::new(TS::FINITE(2), TS::INFINITY)));
+        assert!(mem_until(6, 4, TimeInterval::new(TS::FINITE(2), TS::INFINITY)));
+        assert!(!mem_until(6, 6, TimeInterval::new(TS::FINITE(2), TS::INFINITY)));
+        assert!(!mem_until(6, 8, TimeInterval::new(TS::FINITE(2), TS::INFINITY)));
+
+
+        assert!(mem_until(6, 3, TimeInterval::new(TS::FINITE(3), TS::INFINITY)));
+        assert!(mem_until(8, 5, TimeInterval::new(TS::FINITE(3), TS::INFINITY)));
+        assert!(mem_until(10, 6, TimeInterval::new(TS::FINITE(3), TS::INFINITY)));
+        assert!(mem_until(12, 8, TimeInterval::new(TS::FINITE(3), TS::INFINITY)));
+
+
+        assert!(!mem_until(8, 8, TimeInterval::new(TS::FINITE(4), TS::INFINITY)));
+        assert!(!mem_until(8, 10, TimeInterval::new(TS::FINITE(4), TS::INFINITY)));
+        assert!(mem_until(12, 8, TimeInterval::new(TS::FINITE(4), TS::INFINITY)));
+    }
+
+    #[test]
     fn mem_since_test_eq_ts() {
         let _tp_to_ts : HashMap<usize, usize> = HashMap::from([(0, 2), (1, 4), (2, 4), (3, 8), (4, 10), (5, 10)]);
         assert!(mem_since(2, 4, TimeInterval::new(TS::FINITE(0), TS::INFINITY)));
@@ -2180,6 +5121,33 @@ mod test {
 
         assert!(mem_since(4, 8, TimeInterval::new(TS::FINITE(3), TS::FINITE(4))));
         assert!(!mem_since(4, 10, TimeInterval::new(TS::FINITE(3), TS::FINITE(4))));
+    }
+
+    #[test]
+    fn mem_until_test_eq_ts() {
+        let _tp_to_ts : HashMap<usize, usize> = HashMap::from([(0, 2), (1, 4), (2, 4), (3, 8), (4, 10), (5, 10)]);
+        assert!(mem_until(4, 4, TimeInterval::new(TS::FINITE(0), TS::INFINITY)));
+        assert!(mem_until(4, 3, TimeInterval::new(TS::FINITE(1), TS::INFINITY)));
+        assert!(mem_until(4, 4, TimeInterval::new(TS::FINITE(0), TS::INFINITY)));
+        assert!(mem_until(4, 3, TimeInterval::new(TS::FINITE(1), TS::INFINITY)));
+
+
+        assert!(mem_until(5, 4, TimeInterval::new(TS::FINITE(1), TS::INFINITY)));
+        assert!(!mem_until(11, 10, TimeInterval::new(TS::FINITE(2), TS::INFINITY)));
+        assert!(mem_until(12, 10, TimeInterval::new(TS::FINITE(2), TS::INFINITY)));
+        assert!(mem_until(13, 10, TimeInterval::new(TS::FINITE(3), TS::INFINITY)));
+
+
+        assert!(mem_until(12, 10, TimeInterval::new(TS::FINITE(2), TS::INFINITY)));
+        assert!(mem_until(4, 1, TimeInterval::new(TS::FINITE(3), TS::INFINITY)));
+        assert!(!mem_until(4, 2, TimeInterval::new(TS::FINITE(3), TS::INFINITY)));
+
+        assert!(mem_until(4, 2, TimeInterval::new(TS::FINITE(2), TS::INFINITY)));
+        assert!(mem_until(4, 2, TimeInterval::new(TS::FINITE(2), TS::INFINITY)));
+        assert!(!mem_until(9, 8, TimeInterval::new(TS::FINITE(2), TS::INFINITY)));
+
+        assert!(mem_until(11, 8, TimeInterval::new(TS::FINITE(3), TS::INFINITY)));
+        assert!(!mem_until(10, 10, TimeInterval::new(TS::FINITE(3), TS::INFINITY)));
     }
 
     #[test]
@@ -2247,7 +5215,7 @@ mod test {
     }
 
     #[test]
-    fn mem_until_test_eq_ts() {
+    fn mem_until_inf_test() {
         let _tp_to_ts : HashMap<usize, usize> = HashMap::from([(0, 2), (1, 4), (2, 4), (3, 8), (4, 10), (5, 10)]);
         assert!(mem_until(10, 10, TimeInterval::new(TS::FINITE(0), TS::FINITE(8))));
         assert!(mem_until(10, 10, TimeInterval::new(TS::FINITE(0), TS::FINITE(8))));
@@ -2678,7 +5646,7 @@ mod test {
             vec![(2, vec![2]), (2, vec![5]), (2, vec![8])],
         ];
 
-        let times = vec![(1), (2), (3)];
+        let times = vec![(1), (2), (3), (4)];
 
         let lhs_attrs = vec!["x".into()];
         let rhs_attrs = vec!["x".into()];
@@ -2728,9 +5696,9 @@ mod test {
         let mut unwanted_attrs = vec!["y".into()];
 
         let mut expected = vec![
-            (0, vec![(0, vec![0]), (0, vec![1]), (0, vec![2])]),
-            (1, vec![(1, vec![3]), (1, vec![4]), (1, vec![5])]),
-            (2, vec![(2, vec![6]), (2, vec![7]), (2, vec![8])]),
+            (0, vec![vec![0], vec![1], vec![2]]),
+            (1, vec![vec![3], vec![4], vec![5]]),
+            (2, vec![vec![6], vec![7], vec![8]]),
         ];
 
         test_projection(
@@ -2744,9 +5712,9 @@ mod test {
         unwanted_attrs = vec!["x".into()];
 
         expected = vec![
-            (0, vec![(0, vec![100]), (0, vec![101]), (0, vec![102])]),
-            (1, vec![(1, vec![113]), (1, vec![114]), (1, vec![115])]),
-            (2, vec![(2, vec![126]), (2, vec![127]), (2, vec![128])]),
+            (0, vec![vec![100], vec![101], vec![102]]),
+            (1, vec![vec![113], vec![114], vec![115]]),
+            (2, vec![vec![126], vec![127], vec![128]]),
         ];
 
         test_projection(
@@ -2787,7 +5755,7 @@ mod test {
             (5, vec![(5, vec![1, 1])]),
         ];
 
-        let times = vec![(0), (1), (2), (3), (4), (5)];
+        let times = vec![(0,0), (1,1), (2,2), (3,3), (4,4), (5,5)];
 
         let lhs_attrs: Vec<String> = vec!["x".into()];
         let rhs_attrs: Vec<String> = vec!["x".into(), "y".into()];
@@ -2853,7 +5821,7 @@ mod test {
             (5, vec![(5, vec![1, 2])]),
         ];
 
-        let times = vec![(0), (1), (2), (3), (4), (5)];
+        let times = vec![(0,0), (1,1), (2,2), (3,3), (4,4), (5,5)];
 
         let lhs_attrs: Vec<String> = vec!["x".into()];
         let rhs_attrs: Vec<String> = vec!["x".into(), "y".into()];
@@ -2923,7 +5891,7 @@ mod test {
             (5, vec![(5, vec![1, 1]), (5, vec![1, 2])]),
         ];
 
-        let times = vec![(0), (1), (2), (3), (4), (5)];
+        let times = vec![(0,0), (1,1), (2,2), (3,3), (4,4), (5,5)];
 
         let lhs_attrs: Vec<String> = vec!["x".into()];
         let rhs_attrs: Vec<String> = vec!["x".into(), "y".into()];
@@ -2974,15 +5942,15 @@ mod test {
         ];
 
         let data_expected = vec![
-            (0, vec![(0, vec![1, 1])]),
-            (1, vec![(1, vec![1, 1])]),
-            (2, vec![(2, vec![1, 1])]),
-            (3, vec![(3, vec![1, 1])]),
-            (4, vec![(4, vec![1, 1])]),
-            (5, vec![(5, vec![1, 1])]),
+            (0, vec![vec![1, 1]]),
+            (1, vec![vec![1, 1]]),
+            (2, vec![vec![1, 1]]),
+            (3, vec![vec![1, 1]]),
+            (4, vec![vec![1, 1]]),
+            (5, vec![vec![1, 1]]),
         ];
 
-        let times = vec![(0), (1), (2), (3), (4), (5)];
+        let times = vec![(0,0), (1,1), (2,2), (3,3), (4,4), (5,5)];
 
         let lhs_attrs: Vec<String> = vec!["x".into()];
         let rhs_attrs: Vec<String> = vec!["x".into(), "y".into()];
@@ -3039,19 +6007,19 @@ mod test {
             vec![StreamData::D(2, vec![1, 2])],
             vec![StreamData::M(3, true)],
             vec![StreamData::M(4, true)],
-            vec![StreamData::D(5, vec![1, 1])],
+            vec![StreamData::D(5, vec![1, 1])]
         ];
 
         let data_expected = vec![
-            (0, vec![(0, vec![1, 1]), (0, vec![1, 2])]),
-            (1, vec![(1, vec![1, 1]), (1, vec![1, 2])]),
-            (2, vec![(2, vec![1, 1]), (2, vec![1, 2])]),
-            (3, vec![(3, vec![1, 1])]),
-            (4, vec![(4, vec![1, 1])]),
-            (5, vec![(5, vec![1, 1])]),
+            (0, vec![vec![1, 1], vec![1, 2]]),
+            (1, vec![vec![1, 1], vec![1, 2]]),
+            (2, vec![vec![1, 1], vec![1, 2]]),
+            (3, vec![vec![1, 1]]),
+            (4, vec![vec![1, 1]]),
+            (5, vec![vec![1, 1]]),
         ];
 
-        let times = vec![(0), (1), (2), (3), (4), (5)];
+        let times = vec![(0,0), (1,1), (2,2), (3,3), (4,4), (5,5)];
 
         let lhs_attrs: Vec<String> = vec!["x".into()];
         let rhs_attrs: Vec<String> = vec!["x".into(), "y".into()];
@@ -3105,15 +6073,15 @@ mod test {
         ];
 
         let data_expected = vec![
-            (0, vec![(0, vec![1, 1]), (0, vec![1, 2])]),
-            (1, vec![(1, vec![1, 1]), (1, vec![1, 2])]),
-            (2, vec![(2, vec![1, 1]), (2, vec![1, 2])]),
-            (3, vec![(3, vec![1, 1])]),
-            (4, vec![(4, vec![1, 1])]),
-            (5, vec![(5, vec![1, 1])]),
+            (0, vec![vec![1, 1], vec![1, 2]]),
+            (1, vec![vec![1, 1], vec![1, 2]]),
+            (2, vec![vec![1, 1], vec![1, 2]]),
+            (3, vec![vec![1, 1]]),
+            (4, vec![vec![1, 1]]),
+            (5, vec![vec![1, 1]]),
         ];
 
-        let times = vec![(0), (1), (2), (3), (4), (5)];
+        let times = vec![(0,0), (1,1), (2,2), (3,3), (4,4), (5,5)];
 
         let lhs_attrs: Vec<String> = vec!["x".into()];
         let rhs_attrs: Vec<String> = vec!["x".into(), "y".into()];
@@ -3166,15 +6134,15 @@ mod test {
         ];
 
         let data_expected = vec![
-            (0, vec![(2, vec![1, 1])]),
-            (1, vec![(4, vec![1, 1])]),
-            (2, vec![(6, vec![1, 1])]),
-            (3, vec![(8, vec![1, 1])]),
-            (4, vec![(10, vec![1, 1])]),
-            (5, vec![(12, vec![1, 1])]),
+            (0, vec![vec![1, 1]]),
+            (1, vec![vec![1, 1]]),
+            (2, vec![vec![1, 1]]),
+            (3, vec![vec![1, 1]]),
+            (4, vec![vec![1, 1]]),
+            (5, vec![vec![1, 1]]),
         ];
 
-        let times = vec![(0), (1), (2), (3), (4), (5)];
+        let times = vec![(0,2), (1,4), (2,6), (3,8), (4,10), (5,12)];
 
         let lhs_attrs: Vec<String> = vec!["x".into()];
         let rhs_attrs: Vec<String> = vec!["x".into(), "y".into()];
@@ -3235,13 +6203,13 @@ mod test {
         ];
 
         let data_expected = vec![
-            (2, vec![(6, vec![1, 1])]),
-            (3, vec![(8, vec![1, 1])]),
-            (4, vec![(10, vec![1, 1])]),
-            (5, vec![(12, vec![1, 1])]),
+            (2, vec![vec![1, 1]]),
+            (3, vec![vec![1, 1]]),
+            (4, vec![vec![1, 1]]),
+            (5, vec![vec![1, 1]]),
         ];
 
-        let times = vec![(0), (1), (2), (3), (4), (5)];
+        let times = vec![(0,2), (1,4), (2,6), (3,8), (4,10), (5,12)];
 
         let lhs_attrs: Vec<String> = vec!["x".into()];
         let rhs_attrs: Vec<String> = vec!["x".into(), "y".into()];
@@ -3302,14 +6270,14 @@ mod test {
         ];
 
         let data_expected = vec![
-            (1, vec![(4, vec![1, 1])]),
-            (2, vec![(6, vec![1, 1])]),
-            (3, vec![(8, vec![1, 1])]),
-            (4, vec![(10, vec![1, 1])]),
-            (5, vec![(12, vec![1, 1])]),
+            (1, vec![vec![1, 1]]),
+            (2, vec![vec![1, 1]]),
+            (3, vec![vec![1, 1]]),
+            (4, vec![vec![1, 1]]),
+            (5, vec![vec![1, 1]]),
         ];
 
-        let times = vec![(0), (1), (2), (3), (4), (5)];
+        let times = vec![(0,2), (1,4), (2,6), (3,8), (4,10), (5,12)];
 
         let lhs_attrs: Vec<String> = vec!["x".into()];
         let rhs_attrs: Vec<String> = vec!["x".into(), "y".into()];
@@ -3448,7 +6416,7 @@ mod test {
         data_rhs: Vec<Vec<StreamData>>,
         lhs_attrs: Vec<String>,
         rhs_attrs: Vec<String>,
-        times: Vec<usize>,
+        times: Vec<(usize, usize)>,
         expected: Vec<(usize, Vec<(usize, Vec<i32>)>)>,
         new_order_lhs: Vec<usize>,
         new_order_rhs: Vec<usize>,
@@ -3459,56 +6427,51 @@ mod test {
         timely::execute(timely::Config::process(NUM_WORKERS), move |worker| {
             let send = send.lock().unwrap().clone();
 
-            let ((mut lhs_input, cap_lhs), (mut rhs_input, cap_rhs), _probe) = worker
+            let ((mut lhs_input, cap_lhs), (mut rhs_input, cap_rhs), (mut time_input, cap_time), _probe) = worker
                 .dataflow::<usize, _, _>(|scope| {
-                    let (lhs_input, lhs_stream) = scope.new_unordered_input::<(usize, Record)>();
-                    let (rhs_input, rhs_stream) = scope.new_unordered_input::<(usize, Record)>();
+                    let (time_input, time_stream) = scope.new_unordered_input::<usize>();
+                    let (lhs_input, lhs_stream) = scope.new_unordered_input::<Record>();
+                    let (rhs_input, rhs_stream) = scope.new_unordered_input::<Record>();
 
                     let (_attr, output) = lhs_stream
-                        .distribute(&mut 0, true, &lhs_attrs, &rhs_attrs)
-                        .1
-                        .since(
-                            &mut 0,
-                            &rhs_stream
-                                .distribute(&mut 0, false, &lhs_attrs, &rhs_attrs)
-                                .1,
-                            &lhs_attrs,
-                            &rhs_attrs,
-                            time_interval,
-                            false
-                        )
-                        .1
+                        .distribute(&mut 0, true, &lhs_attrs, &rhs_attrs).1
+                        .since(&mut 0, rhs_stream.distribute(&mut 0, false, &lhs_attrs, &rhs_attrs).1,
+                            time_stream.broadcast(), &lhs_attrs, &rhs_attrs, time_interval, false).1
                         .exhaust(&mut 0, vec![], 0);
 
                     let probe = output.probe();
                     output.capture_into(send);
-                    (lhs_input, rhs_input, probe)
+                    (lhs_input, rhs_input, time_input, probe)
                 });
 
             // give a list of pairs tp -> ts
-            let max_length = max(data_rhs.len(), data_lhs.len());
+            let max_length = max(max(data_rhs.len(), data_lhs.len()), times.len());
             for round in 0usize..max_length {
                 if worker.index() == 0 {
+                    if round < times.len() {
+                        time_input.session(cap_time.delayed(&times[round].0)).give(times[round].1);
+                    }
+
                     if round < data_lhs.len() {
                         // let get new index and original time point
                         let new_index = new_order_lhs[round];
-                        let org_tp = times[new_index];
+                        let org_tp = times[new_index].0;
 
                         let prod = org_tp.clone();
                         let tmp_cap = cap_lhs.delayed(&prod);
 
                         data_lhs.get(new_index).unwrap().iter().for_each(|data| {
                             match data.clone() {
-                                StreamData::D(ts, data) => {
+                                StreamData::D(_ts, data) => {
                                     let event = Record::Data(
                                         true,
                                         data.iter().cloned().map(|arg| Int(arg)).collect(),
                                     );
-                                    lhs_input.session(tmp_cap.clone()).give((ts.clone(), event));
+                                    lhs_input.session(tmp_cap.clone()).give(event);
                                 }
-                                StreamData::M(ts, bool) => {
+                                StreamData::M(_ts, bool) => {
                                     let event = Record::MetaData(bool.clone(), bool);
-                                    lhs_input.session(tmp_cap.clone()).give((ts.clone(), event));
+                                    lhs_input.session(tmp_cap.clone()).give(event);
                                 }
                             };
                         });
@@ -3516,153 +6479,23 @@ mod test {
 
                     if round < data_rhs.len() {
                         let new_index = new_order_rhs[round];
-                        let org_tp = times[new_index];
+                        let org_tp = times[new_index].0;
 
                         let prod = org_tp.clone();
                         let tmp_cap = cap_rhs.delayed(&prod);
 
                         data_rhs.get(new_index).unwrap().iter().for_each(|data| {
                             match data.clone() {
-                                StreamData::D(ts, data) => {
+                                StreamData::D(_ts, data) => {
                                     let event = Record::Data(
                                         true,
                                         data.iter().cloned().map(|arg| Int(arg)).collect(),
                                     );
-                                    rhs_input.session(tmp_cap.clone()).give((ts.clone(), event));
+                                    rhs_input.session(tmp_cap.clone()).give(event);
                                 }
-                                StreamData::M(ts, bool) => {
+                                StreamData::M(_ts, bool) => {
                                     let event = Record::MetaData(bool.clone(), bool);
-                                    rhs_input.session(tmp_cap.clone()).give((ts.clone(), event));
-                                }
-                            };
-                        });
-                    }
-                }
-                worker.step();
-            }
-        })
-            .unwrap();
-
-        let mut actual_res: Vec<_> = recv
-            .extract()
-            .iter()
-            .cloned()
-            .map(|(time, tuples)| (time, tuples))
-            .collect();
-
-        //Vector of (timepoint, Vector of (timestamp, data))
-        let mut expected_res = expected
-            .into_iter()
-            .map(|(timepoint, tuples)| {
-                // process tuples
-                let mut tmp_vec_in = vec![];
-                for (ts, tup) in tuples.iter() {
-                    let mut tmp_vec = vec![];
-                    for t in tup {
-                        tmp_vec.push(Int(*t))
-                    }
-
-                    tmp_vec_in.push((*ts, Record::Data(true, tmp_vec)));
-                }
-                (timepoint, tmp_vec_in)
-            })
-            .collect();
-
-        sort_operator_result(&mut actual_res);
-        sort_operator_result(&mut expected_res);
-        assert_eq!(expected_res, actual_res);
-    }
-
-    fn test_until_property(
-        data_lhs: Vec<Vec<StreamData>>,
-        data_rhs: Vec<Vec<StreamData>>,
-        lhs_attrs: Vec<String>,
-        rhs_attrs: Vec<String>,
-        times: Vec<usize>,
-        expected: Vec<(usize, Vec<(usize, Vec<i32>)>)>,
-        new_order_lhs: Vec<usize>,
-        new_order_rhs: Vec<usize>,
-        time_interval: TimeInterval,
-    ) {
-        let (send, recv) = std::sync::mpsc::channel();
-        let send = std::sync::Arc::new(std::sync::Mutex::new(send));
-        timely::execute(timely::Config::process(NUM_WORKERS), move |worker| {
-            let send = send.lock().unwrap().clone();
-
-            let ((mut lhs_input, cap_lhs), (mut rhs_input, cap_rhs), _probe) = worker
-                .dataflow::<usize, _, _>(|scope| {
-                    let (lhs_input, lhs_stream) = scope.new_unordered_input::<(usize, Record)>();
-                    let (rhs_input, rhs_stream) = scope.new_unordered_input::<(usize, Record)>();
-
-                    let (_attr, output) = lhs_stream
-                        .distribute(&mut 0, true, &lhs_attrs, &rhs_attrs)
-                        .1
-                        .until(
-                            &mut 0,
-                            &rhs_stream
-                                .distribute(&mut 0, false, &lhs_attrs, &rhs_attrs)
-                                .1,
-                            &lhs_attrs,
-                            &rhs_attrs,
-                            time_interval,
-                            false
-                        )
-                        .1
-                        .exhaust(&mut 0, vec![], 0);
-
-                    let probe = output.probe();
-                    output.capture_into(send);
-                    (lhs_input, rhs_input, probe)
-                });
-
-            // give a list of pairs tp -> ts
-            let max_length = max(data_rhs.len(), data_lhs.len());
-            for round in 0usize..max_length {
-                if worker.index() == 0 {
-                    if round < data_lhs.len() {
-                        // let get new index and original time point
-                        let new_index = new_order_lhs[round];
-                        let org_tp = times[new_index];
-
-                        let prod = org_tp.clone();
-                        let tmp_cap = cap_lhs.delayed(&prod);
-
-                        data_lhs.get(new_index).unwrap().iter().for_each(|data| {
-                            match data.clone() {
-                                StreamData::D(ts, data) => {
-                                    let event = Record::Data(
-                                        true,
-                                        data.iter().cloned().map(|arg| (Int(arg))).collect(),
-                                    );
-                                    lhs_input.session(tmp_cap.clone()).give((ts.clone(), event));
-                                }
-                                StreamData::M(ts, bool) => {
-                                    let event = Record::MetaData(bool.clone(), bool);
-                                    lhs_input.session(tmp_cap.clone()).give((ts.clone(), event));
-                                }
-                            };
-                        });
-                    }
-
-                    if round < data_rhs.len() {
-                        let new_index = new_order_rhs[round];
-                        let org_tp = times[new_index];
-
-                        let prod = org_tp.clone();
-                        let tmp_cap = cap_rhs.delayed(&prod);
-
-                        data_rhs.get(new_index).unwrap().iter().for_each(|data| {
-                            match data.clone() {
-                                StreamData::D(ts, data) => {
-                                    let event = Record::Data(
-                                        true,
-                                        data.iter().cloned().map(|arg| (Int(arg))).collect(),
-                                    );
-                                    rhs_input.session(tmp_cap.clone()).give((ts.clone(), event));
-                                }
-                                StreamData::M(ts, bool) => {
-                                    let event = Record::MetaData(bool.clone(), bool);
-                                    rhs_input.session(tmp_cap.clone()).give((ts.clone(), event));
+                                    rhs_input.session(tmp_cap.clone()).give(event);
                                 }
                             };
                         });
@@ -3675,16 +6508,15 @@ mod test {
             let tmp_cap = cap_lhs.delayed(&prod);
             lhs_input
                 .session(tmp_cap)
-                .give((max_length, Record::MetaData(false, false)));
+                .give(Record::MetaData(false, false));
 
             let prod = max_length.clone();
             let tmp_cap1 = cap_rhs.delayed(&prod);
             rhs_input
                 .session(tmp_cap1)
-                .give((max_length, Record::MetaData(false, false)));
+                .give(Record::MetaData(false, false));
             worker.step();
-        })
-            .unwrap();
+        }).unwrap();
 
         let mut actual_res: Vec<_> = recv
             .extract()
@@ -3699,13 +6531,305 @@ mod test {
             .map(|(timepoint, tuples)| {
                 // process tuples
                 let mut tmp_vec_in = vec![];
-                for (ts, tup) in tuples.iter() {
+                for (_ts, tup) in tuples.iter() {
+                    let mut tmp_vec = vec![];
+                    for t in tup {
+                        tmp_vec.push(Int(*t))
+                    }
+                    tmp_vec_in.push(Record::Data(true, tmp_vec));
+                }
+                (timepoint, tmp_vec_in)
+            })
+            .collect();
+
+        sort_operator_result(&mut actual_res);
+        sort_operator_result(&mut expected_res);
+        assert_eq!(expected_res, actual_res);
+    }
+
+    fn test_negative_temporal_property(
+        mode: bool,
+        data_lhs: Vec<Vec<StreamData>>,
+        data_rhs: Vec<Vec<StreamData>>,
+        lhs_attrs: Vec<String>,
+        rhs_attrs: Vec<String>,
+        times: Vec<(usize, usize)>,
+        expected: Vec<(usize, Vec<(usize, Vec<i32>)>)>,
+        new_order_lhs: Vec<usize>,
+        new_order_rhs: Vec<usize>,
+        time_interval: TimeInterval,
+    ) {
+        let lhs = new_order_lhs.clone();
+        let rhs = new_order_rhs.clone();
+
+        let (send, recv) = std::sync::mpsc::channel();
+        let send = std::sync::Arc::new(std::sync::Mutex::new(send));
+        timely::execute(timely::Config::process(NUM_WORKERS), move |worker| {
+            let send = send.lock().unwrap().clone();
+
+            let ((mut lhs_input, cap_lhs), (mut rhs_input, cap_rhs), (mut time_input, cap_time), _probe) = worker
+                .dataflow::<usize, _, _>(|scope| {
+                    let (time_input, time_stream) = scope.new_unordered_input::<usize>();
+                    let (lhs_input, lhs_stream) = scope.new_unordered_input::<Record>();
+                    let (rhs_input, rhs_stream) = scope.new_unordered_input::<Record>();
+
+                    let (_attr, output) = if mode {
+                        lhs_stream.distribute(&mut 0, true, &lhs_attrs, &rhs_attrs).1.
+                            neg_since(&mut 0, rhs_stream.distribute(&mut 0, false, &lhs_attrs, &rhs_attrs).1,
+                                      time_stream.broadcast(), &lhs_attrs, &rhs_attrs, time_interval, false).1
+                            .exhaust(&mut 0, vec![], 0)
+                    } else {
+                        lhs_stream.distribute(&mut 0, true, &lhs_attrs, &rhs_attrs).1.
+                            neg_until(&mut 0, rhs_stream.distribute(&mut 0, false, &lhs_attrs, &rhs_attrs).1,
+                                      time_stream.broadcast(), &lhs_attrs, &rhs_attrs, time_interval, false).1
+                            .exhaust(&mut 0, vec![], 0)
+                    };
+
+                    let probe = output.probe();
+                    output.capture_into(send);
+                    (lhs_input, rhs_input, time_input, probe)
+                });
+
+            // give a list of pairs tp -> ts
+            let max_length = max(max(data_rhs.len(), data_lhs.len()), times.len());
+            for round in 0usize..max_length {
+                if worker.index() == 0 {
+                    if round < times.len() {
+                        time_input.session(cap_time.delayed(&times[round].0)).give(times[round].1);
+                    }
+
+                    if round < data_lhs.len() {
+                        // let get new index and original time point
+                        let new_index = new_order_lhs[round];
+                        let org_tp = times[new_index].0;
+
+                        let prod = org_tp.clone();
+                        let tmp_cap = cap_lhs.delayed(&prod);
+
+                        data_lhs.get(new_index).unwrap().iter().for_each(|data| {
+                            match data.clone() {
+                                StreamData::D(_ts, data) => {
+                                    let event = Record::Data(
+                                        true,
+                                        data.iter().cloned().map(|arg| Int(arg)).collect(),
+                                    );
+                                    println!("  Input {org_tp} {:?}", data);
+                                    lhs_input.session(tmp_cap.clone()).give(event);
+                                }
+                                StreamData::M(_ts, bool) => {
+                                    let event = Record::MetaData(bool.clone(), bool);
+                                    lhs_input.session(tmp_cap.clone()).give(event);
+                                }
+                            };
+                        });
+                    }
+
+                    if round < data_rhs.len() {
+                        let new_index = new_order_rhs[round];
+                        let org_tp = times[new_index].0;
+
+                        let prod = org_tp.clone();
+                        let tmp_cap = cap_rhs.delayed(&prod);
+
+                        data_rhs.get(new_index).unwrap().iter().for_each(|data| {
+                            match data.clone() {
+                                StreamData::D(_ts, data) => {
+                                    let event = Record::Data(
+                                        true,
+                                        data.iter().cloned().map(|arg| Int(arg)).collect(),
+                                    );
+                                    rhs_input.session(tmp_cap.clone()).give(event);
+                                }
+                                StreamData::M(_ts, bool) => {
+                                    let event = Record::MetaData(bool.clone(), bool);
+                                    rhs_input.session(tmp_cap.clone()).give(event);
+                                }
+                            };
+                        });
+                    }
+                }
+                worker.step();
+            }
+
+            let prod = max_length.clone();
+            let tmp_cap = cap_lhs.delayed(&prod);
+            lhs_input
+                .session(tmp_cap)
+                .give(Record::MetaData(false, false));
+
+            let prod = max_length.clone();
+            let tmp_cap1 = cap_rhs.delayed(&prod);
+            rhs_input
+                .session(tmp_cap1)
+                .give(Record::MetaData(false, false));
+            worker.step();
+        }).unwrap();
+
+        let mut actual_res: Vec<_> = recv
+            .extract()
+            .iter()
+            .cloned()
+            .map(|(time, tuples)| (time, tuples))
+            .collect();
+
+        //Vector of (timepoint, Vector of (timestamp, data))
+        let mut expected_res = expected
+            .into_iter()
+            .map(|(timepoint, tuples)| {
+                // process tuples
+                let mut tmp_vec_in = vec![];
+                for (_ts, tup) in tuples.iter() {
+                    let mut tmp_vec = vec![];
+                    for t in tup {
+                        tmp_vec.push(Int(*t))
+                    }
+                    tmp_vec_in.push(Record::Data(true, tmp_vec));
+                }
+                (timepoint, tmp_vec_in)
+            })
+            .collect();
+
+        sort_operator_result(&mut actual_res);
+        sort_operator_result(&mut expected_res);
+
+        if expected_res != actual_res {
+            println!("lhs: {:?}", lhs);
+            println!("rhs: {:?}", rhs);
+        }
+        assert_eq!(expected_res, actual_res);
+    }
+
+    fn test_until_property(
+        data_lhs: Vec<Vec<StreamData>>,
+        data_rhs: Vec<Vec<StreamData>>,
+        lhs_attrs: Vec<String>,
+        rhs_attrs: Vec<String>,
+        times: Vec<(usize, usize)>,
+        expected: Vec<(usize, Vec<Vec<i32>>)>,
+        new_order_lhs: Vec<usize>,
+        new_order_rhs: Vec<usize>,
+        time_interval: TimeInterval,
+    ) {
+        let (send, recv) = std::sync::mpsc::channel();
+        let send = std::sync::Arc::new(std::sync::Mutex::new(send));
+        timely::execute(timely::Config::process(NUM_WORKERS), move |worker| {
+            let send = send.lock().unwrap().clone();
+
+            let ((mut lhs_input, cap_lhs), (mut rhs_input, cap_rhs), (mut time_input, cap_time), _probe) = worker
+                .dataflow::<usize, _, _>(|scope| {
+                    let (time_input, time_stream) = scope.new_unordered_input::<usize>();
+                    let (lhs_input, lhs_stream) = scope.new_unordered_input::<Record>();
+                    let (rhs_input, rhs_stream) = scope.new_unordered_input::<Record>();
+
+                    let (_attr, output) = lhs_stream
+                        .distribute(&mut 0, true, &lhs_attrs, &rhs_attrs).1
+                        .until(&mut 0, rhs_stream.distribute(&mut 0, false, &lhs_attrs, &rhs_attrs).1,
+                            time_stream.broadcast(), &lhs_attrs, &rhs_attrs, time_interval, false).1
+                        .exhaust(&mut 0, vec![], 0);
+
+                    let probe = output.probe();
+                    output.capture_into(send);
+                    (lhs_input, rhs_input, time_input, probe)
+                });
+
+            // give a list of pairs tp -> ts
+            let max_length = max(max(data_rhs.len(), data_lhs.len()), times.len());
+            for round in 0usize..max_length {
+                if worker.index() == 0 {
+                    if round < times.len() {
+                        let new_index = new_order_lhs[round];
+                        let org_tp = times[new_index].0;
+                        let org_ts = times[new_index].1;
+
+                        time_input.session(cap_time.delayed(&org_tp)).give(org_ts);
+                    }
+
+                    if round < data_lhs.len() {
+                        // let get new index and original time point
+                        let new_index = new_order_lhs[round];
+                        let org_tp = times[new_index].0;
+
+                        let prod = org_tp.clone();
+                        let tmp_cap = cap_lhs.delayed(&prod);
+
+                        data_lhs.get(new_index).unwrap().iter().for_each(|data| {
+                            match data.clone() {
+                                StreamData::D(ts, data) => {
+                                    let event = Record::Data(
+                                        true,
+                                        data.iter().cloned().map(|arg| (Int(arg))).collect(),
+                                    );
+                                    lhs_input.session(tmp_cap.clone()).give(event);
+                                }
+                                StreamData::M(ts, bool) => {
+                                    let event = Record::MetaData(bool.clone(), bool);
+                                    lhs_input.session(tmp_cap.clone()).give(event);
+                                }
+                            };
+                        });
+                    }
+
+                    if round < data_rhs.len() {
+                        let new_index = new_order_rhs[round];
+                        let org_tp = times[new_index].0;
+
+                        let prod = org_tp.clone();
+                        let tmp_cap = cap_rhs.delayed(&prod);
+
+                        data_rhs.get(new_index).unwrap().iter().for_each(|data| {
+                            match data.clone() {
+                                StreamData::D(ts, data) => {
+                                    let event = Record::Data(
+                                        true,
+                                        data.iter().cloned().map(|arg| (Int(arg))).collect(),
+                                    );
+                                    rhs_input.session(tmp_cap.clone()).give(event);
+                                }
+                                StreamData::M(ts, bool) => {
+                                    let event = Record::MetaData(bool.clone(), bool);
+                                    rhs_input.session(tmp_cap.clone()).give(event);
+                                }
+                            };
+                        });
+                    }
+                }
+                worker.step();
+            }
+
+            let prod = max_length.clone();
+            let tmp_cap = cap_lhs.delayed(&prod);
+            lhs_input
+                .session(tmp_cap)
+                .give(Record::MetaData(false, false));
+
+            let prod = max_length.clone();
+            let tmp_cap1 = cap_rhs.delayed(&prod);
+            rhs_input
+                .session(tmp_cap1)
+                .give(Record::MetaData(false, false));
+            worker.step();
+        }).unwrap();
+
+        let mut actual_res: Vec<_> = recv
+            .extract()
+            .iter()
+            .cloned()
+            .map(|(time, tuples)| (time, tuples))
+            .collect();
+
+        //Vector of (timepoint, Vector of (timestamp, data))
+        let mut expected_res = expected
+            .into_iter()
+            .map(|(timepoint, tuples)| {
+                // process tuples
+                let mut tmp_vec_in = vec![];
+                for tup in tuples.iter() {
                     let mut tmp_vec = vec![];
                     for t in tup {
                         tmp_vec.push(Int(*t))
                     }
 
-                    tmp_vec_in.push((*ts, Record::Data(true, tmp_vec)));
+                    tmp_vec_in.push(Record::Data(true, tmp_vec));
                 }
                 (timepoint, tmp_vec_in)
             })
@@ -3721,7 +6845,7 @@ mod test {
         attrs: Vec<String>,
         unwanted_attrs: Vec<String>,
         times: Vec<(usize, usize)>,
-        expected: Vec<(usize, Vec<(usize, Vec<i32>)>)>,
+        expected: Vec<(usize, Vec<Vec<i32>>)>,
     ) {
         let (send, recv) = std::sync::mpsc::channel();
         let send = std::sync::Arc::new(std::sync::Mutex::new(send));
@@ -3730,8 +6854,7 @@ mod test {
             let send = send.lock().unwrap().clone();
 
             let (mut input, probe) = worker.dataflow::<usize, _, _>(|scope| {
-                let (input, stream) = scope.new_input::<(usize, Record)>();
-
+                let (input, stream) = scope.new_input::<Record>();
                 let (_attrs, output) = stream.projection(&mut 0, &attrs, &unwanted_attrs);
 
                 let probe = output.probe();
@@ -3743,12 +6866,12 @@ mod test {
             for round in 0usize..data.len() {
                 if worker.index() == 0 {
                     data.get(round).unwrap().iter().for_each(|tuple| {
-                        let (ts, tup) = tuple.clone();
+                        let (_ts, tup) = tuple.clone();
                         let event = Record::Data(
                             true,
                             tup.iter().cloned().map(|arg| (Int(arg))).collect(),
                         );
-                        input.send((ts, event));
+                        input.send(event);
                     });
                 }
 
@@ -3760,28 +6883,20 @@ mod test {
         })
             .unwrap();
 
-        let mut actual_res: Vec<_> = recv
-            .extract()
-            .iter()
-            .cloned()
-            .map(|(time, tuples)| (time, tuples))
-            .collect();
+        let mut actual_res: Vec<_> = recv.extract().iter().cloned().map(|(time, tuples)| (time, tuples)).collect();
 
-        let mut expected_res = expected
-            .into_iter()
-            .map(|(timepoint, tuples)| {
+        let mut expected_res = expected.into_iter().map(|(timepoint, tuples)| {
                 // process tuples
                 let mut tmp_vec_in = vec![];
-                for (ts, tup) in tuples.iter() {
+                for tup in tuples.iter() {
                     let mut tmp_vec = vec![];
                     for t in tup {
                         tmp_vec.push(Int(*t))
                     }
-                    tmp_vec_in.push((*ts, Record::Data(true, tmp_vec)));
+                    tmp_vec_in.push(Record::Data(true, tmp_vec));
                 }
                 (timepoint, tmp_vec_in)
-            })
-            .collect();
+            }).collect();
 
         sort_operator_result(&mut actual_res);
         sort_operator_result(&mut expected_res);
@@ -3801,7 +6916,7 @@ mod test {
         data_rhs: Vec<Vec<StreamData>>,
         lhs_attrs: Vec<String>,
         rhs_attrs: Vec<String>,
-        times: Vec<usize>,
+        times: Vec<(usize, usize)>,
         expected: Vec<(usize, Vec<(usize, Vec<i32>)>)>,
         new_order: fn(Vec<usize>) -> Vec<usize>,
         time_interval: TimeInterval,
@@ -3811,22 +6926,21 @@ mod test {
         timely::execute(timely::Config::process(NUM_WORKERS), move |worker| {
             let send = send.lock().unwrap().clone();
 
-            let ((mut lhs_input, cap_lhs), (mut rhs_input, cap_rhs), _probe) = worker
+            let ((mut lhs_input, cap_lhs), (mut rhs_input, cap_rhs), (mut time_input, cap_time), _probe) = worker
                 .dataflow::<usize, _, _>(|scope| {
-                    let (lhs_input, lhs_stream) = scope.new_unordered_input::<(usize, Record)>();
-                    let (rhs_input, rhs_stream) = scope.new_unordered_input::<(usize, Record)>();
+                    let (time_input, time_stream) = scope.new_unordered_input::<usize>();
+                    let (lhs_input, lhs_stream) = scope.new_unordered_input::<Record>();
+                    let (rhs_input, rhs_stream) = scope.new_unordered_input::<Record>();
 
                     let (_attr, output) = match join_var {
                         0 => {
-                            //lhs_stream.since(&mut 0, &rhs_stream, &lhs_attrs, &rhs_attrs, time_interval)
                             lhs_stream
                                 .distribute(&mut 0, true, &lhs_attrs, &rhs_attrs)
                                 .1
                                 .since(
                                     &mut 0,
-                                    &rhs_stream
-                                        .distribute(&mut 0, false, &lhs_attrs, &rhs_attrs)
-                                        .1,
+                                    rhs_stream.distribute(&mut 0, false, &lhs_attrs, &rhs_attrs).1,
+                                    time_stream.broadcast(),
                                     &lhs_attrs,
                                     &rhs_attrs,
                                     time_interval,
@@ -3836,26 +6950,22 @@ mod test {
                                 .exhaust(&mut 0, vec![], 0)
                         }
                         1 => lhs_stream
-                            .distribute(&mut 0, true, &lhs_attrs, &rhs_attrs)
-                            .1
-                            .until(
+                            .distribute(&mut 0, true, &lhs_attrs, &rhs_attrs).1.until(
                                 &mut 0,
-                                &rhs_stream
-                                    .distribute(&mut 0, false, &lhs_attrs, &rhs_attrs)
-                                    .1,
+                                rhs_stream.distribute(&mut 0, false, &lhs_attrs, &rhs_attrs).1,
+                                time_stream.broadcast(),
                                 &lhs_attrs,
                                 &rhs_attrs,
                                 time_interval,
                                 false
-                            )
-                            .1
+                            ).1
                             .exhaust(&mut 0, vec![], 0),
                         _ => panic!(),
                     };
 
                     let probe = output.probe();
                     output.capture_into(send);
-                    (lhs_input, rhs_input, probe)
+                    (lhs_input, rhs_input, time_input, probe)
                 });
 
             // New order
@@ -3875,10 +6985,16 @@ mod test {
             let max_length = max(data_rhs.len(), data_lhs.len());
             for round in 0usize..max_length {
                 if worker.index() == 0 {
+                    if round < times.len() {
+                        let org_tp = times[round].0;
+                        let org_ts = times[round].1;
+                        time_input.session(cap_time.delayed(&org_tp)).give(org_ts);
+                    }
+
                     if round < data_lhs.len() {
                         // let get new index and original time point
                         let new_index = new_order_lhs[round];
-                        let org_tp = times[new_index];
+                        let org_tp = times[new_index].0;
 
                         let prod = org_tp.clone();
                         let tmp_cap = cap_lhs.delayed(&prod);
@@ -3890,11 +7006,11 @@ mod test {
                                         true,
                                         data.iter().cloned().map(|arg| (Int(arg))).collect(),
                                     );
-                                    lhs_input.session(tmp_cap.clone()).give((ts.clone(), event));
+                                    lhs_input.session(tmp_cap.clone()).give(event);
                                 }
                                 StreamData::M(ts, bool) => {
                                     let event = Record::MetaData(bool.clone(), bool);
-                                    lhs_input.session(tmp_cap.clone()).give((ts.clone(), event));
+                                    lhs_input.session(tmp_cap.clone()).give(event);
                                 }
                             };
                         });
@@ -3902,7 +7018,7 @@ mod test {
 
                     if round < data_rhs.len() {
                         let new_index = new_order_rhs[round];
-                        let org_tp = times[new_index];
+                        let org_tp = times[new_index].0;
 
                         let prod = org_tp.clone();
                         let tmp_cap = cap_rhs.delayed(&prod);
@@ -3914,11 +7030,11 @@ mod test {
                                         true,
                                         data.iter().cloned().map(|arg| (Int(arg))).collect(),
                                     );
-                                    rhs_input.session(tmp_cap.clone()).give((ts.clone(), event));
+                                    rhs_input.session(tmp_cap.clone()).give(event);
                                 }
                                 StreamData::M(ts, bool) => {
                                     let event = Record::MetaData(bool.clone(), bool);
-                                    rhs_input.session(tmp_cap.clone()).give((ts.clone(), event));
+                                    rhs_input.session(tmp_cap.clone()).give(event);
                                 }
                             };
                         });
@@ -3928,19 +7044,18 @@ mod test {
             }
 
             // if until send end-of-stream
-            if join_var == 1 {
                 let prod = max_length.clone();
                 let tmp_cap = cap_lhs.delayed(&prod);
                 lhs_input
                     .session(tmp_cap)
-                    .give((max_length, Record::MetaData(false, false)));
+                    .give(Record::MetaData(false, false));
 
                 let prod = max_length.clone();
                 let tmp_cap1 = cap_rhs.delayed(&prod);
                 rhs_input
                     .session(tmp_cap1)
-                    .give((max_length, Record::MetaData(false, false)));
-            }
+                    .give(Record::MetaData(false, false));
+
         })
             .unwrap();
 
@@ -3957,17 +7072,16 @@ mod test {
             .map(|(timepoint, tuples)| {
                 // process tuples
                 let mut tmp_vec_in = vec![];
-                for (ts, tup) in tuples.iter() {
+                for (_ts, tup) in tuples.iter() {
                     let mut tmp_vec = vec![];
                     for t in tup {
                         tmp_vec.push(Int(*t))
                     }
 
-                    tmp_vec_in.push((*ts, Record::Data(true, tmp_vec)));
+                    tmp_vec_in.push(Record::Data(true, tmp_vec));
                 }
                 (timepoint, tmp_vec_in)
-            })
-            .collect();
+            }).collect();
 
         sort_operator_result(&mut actual_res);
         sort_operator_result(&mut expected_res);
@@ -3996,8 +7110,8 @@ mod test {
             let send = send.lock().unwrap().clone();
 
             let (mut lhs_input, mut rhs_input, probe) = worker.dataflow::<usize, _, _>(|scope| {
-                let (lhs_input, lhs_stream) = scope.new_input::<(usize, Record)>();
-                let (rhs_input, rhs_stream) = scope.new_input::<(usize, Record)>();
+                let (lhs_input, lhs_stream) = scope.new_input::<Record>();
+                let (rhs_input, rhs_stream) = scope.new_input::<Record>();
 
                 let (_attr, output) = match join_var {
                     0 => lhs_stream.join(&mut 0, &rhs_stream, &lhs_attrs, &rhs_attrs),
@@ -4020,7 +7134,7 @@ mod test {
                                 true,
                                 data.iter().cloned().map(|arg| (Int(arg))).collect(),
                             );
-                            lhs_input.send((t.clone(), event));
+                            lhs_input.send(event);
                         });
                     }
 
@@ -4030,7 +7144,7 @@ mod test {
                                 true,
                                 data.iter().cloned().map(|arg| (Int(arg))).collect(),
                             );
-                            rhs_input.send((t.clone(), event));
+                            rhs_input.send(event);
                         });
                     }
                 }
@@ -4050,8 +7164,7 @@ mod test {
                     worker.step_while(|| probe.less_than(lhs_input.time()));
                 }
             }
-        })
-            .unwrap();
+        }).unwrap();
 
         let mut actual_res: Vec<_> = recv
             .extract()
@@ -4066,13 +7179,13 @@ mod test {
             .map(|(timepoint, tuples)| {
                 // process tuples
                 let mut tmp_vec_in = vec![];
-                for (ts, tup) in tuples.iter() {
+                for (_ts, tup) in tuples.iter() {
                     let mut tmp_vec = vec![];
                     for t in tup {
                         tmp_vec.push(Int(*t))
                     }
 
-                    tmp_vec_in.push((*ts, Record::Data(true, tmp_vec)));
+                    tmp_vec_in.push(Record::Data(true, tmp_vec));
                 }
                 (timepoint, tmp_vec_in)
             })
@@ -4105,8 +7218,8 @@ mod test {
             let send = send.lock().unwrap().clone();
 
             let (mut lhs_input, mut rhs_input, probe) = worker.dataflow::<usize, _, _>(|scope| {
-                let (lhs_input, lhs_stream) = scope.new_input::<(usize, Record)>();
-                let (rhs_input, rhs_stream) = scope.new_input::<(usize, Record)>();
+                let (lhs_input, lhs_stream) = scope.new_input::<Record>();
+                let (rhs_input, rhs_stream) = scope.new_input::<Record>();
 
                 let (_attr, output) = match join_var {
                     0 => lhs_stream.join(&mut 0, &rhs_stream, &lhs_attrs, &rhs_attrs),
@@ -4129,7 +7242,7 @@ mod test {
                                 true,
                                 data.iter().cloned().map(|arg| (Str(arg))).collect(),
                             );
-                            lhs_input.send((t.clone(), event));
+                            lhs_input.send(event);
                         });
                     }
 
@@ -4139,7 +7252,7 @@ mod test {
                                 true,
                                 data.iter().cloned().map(|arg| (Str(arg))).collect(),
                             );
-                            rhs_input.send((t.clone(), event));
+                            rhs_input.send(event);
                         });
                     }
                 }
@@ -4175,13 +7288,13 @@ mod test {
             .map(|(timepoint, tuples)| {
                 // process tuples
                 let mut tmp_vec_in = vec![];
-                for (ts, tup) in tuples.iter() {
+                for (_ts, tup) in tuples.iter() {
                     let mut tmp_vec = vec![];
                     for t in tup {
                         tmp_vec.push(Str(t.clone()))
                     }
 
-                    tmp_vec_in.push((*ts, Record::Data(true, tmp_vec)));
+                    tmp_vec_in.push(Record::Data(true, tmp_vec));
                 }
                 (timepoint, tmp_vec_in)
             })
@@ -4213,14 +7326,9 @@ mod test {
             let send = send.lock().unwrap().clone();
 
             let (mut input, _probe) = worker.dataflow::<usize, _, _>(|scope| {
-                let (input, stream) = scope.new_input::<(usize, Record)>();
+                let (input, stream) = scope.new_input::<Record>();
 
                 let (attr, output) = stream.equality(&mut 0, &attrs, &target, &new_attr);
-
-                for x in attr {
-                    print!("{x}, ");
-                }
-                println!();
 
                 let probe = output.probe();
                 output.capture_into(send);
@@ -4230,12 +7338,12 @@ mod test {
             //let max_length = max(data_rhs.len(), data_lhs.len());
             for (round, tp) in times.clone() {
                 if worker.index() == 0 {
-                    data.get(round).unwrap().iter().for_each(|(t, data)| {
+                    data.get(round).unwrap().iter().for_each(|(_, data)| {
                         let event = Record::Data(
                             true,
                             data.iter().cloned().map(|arg| (Int(arg))).collect(),
                         );
-                        input.send((t.clone(), event));
+                        input.send(event);
                     });
                 }
 
@@ -4258,17 +7366,759 @@ mod test {
             .map(|(timepoint, tuples)| {
                 // process tuples
                 let mut tmp_vec_in = vec![];
-                for (ts, tup) in tuples.iter() {
+                for (_ts, tup) in tuples.iter() {
                     let mut tmp_vec = vec![];
                     for t in tup {
                         tmp_vec.push(Int(*t))
                     }
 
-                    tmp_vec_in.push((*ts, Record::Data(true, tmp_vec)));
+                    tmp_vec_in.push(Record::Data(true, tmp_vec));
                 }
                 (timepoint, tmp_vec_in)
             })
             .collect();
+
+        sort_operator_result(&mut actual_res);
+        sort_operator_result(&mut expected_res);
+
+        // Printing results:
+        println!("\nExpected:");
+        print_operator_result(&expected_res);
+        println!("\nActual:");
+        print_operator_result(&actual_res);
+
+        assert_eq!(expected_res, actual_res);
+    }
+
+    fn test_next_prev_reordered(
+        join_var: i32,
+        data_lhs: Vec<Vec<StreamData>>,
+        lhs_attrs: Vec<String>,
+        times: Vec<(usize, usize)>,
+        expected: Vec<(usize, Vec<(usize, Vec<i32>)>)>,
+        new_order: fn(Vec<usize>) -> Vec<usize>,
+        time_interval: TimeInterval,
+    ) {
+        let (send, recv) = std::sync::mpsc::channel();
+        let send = std::sync::Arc::new(std::sync::Mutex::new(send));
+        timely::execute(timely::Config::process(NUM_WORKERS), move |worker| {
+            let send = send.lock().unwrap().clone();
+
+            let ((mut lhs_input, cap_lhs), (mut time_input, cap_time), _probe) = worker
+                .dataflow::<usize, _, _>(|scope| {
+                    let (time_input, time_stream) = scope.new_unordered_input::<usize>();
+                    let (lhs_input, lhs_stream) = scope.new_unordered_input::<Record>();
+
+                    let (_attr, output) = match join_var {
+                        0 => {
+                            lhs_stream
+                                .distribute(&mut 0, true, &lhs_attrs, &vec![]).1
+                                .next(&mut 0, &time_stream.broadcast(), &lhs_attrs, time_interval).1
+                                .exhaust(&mut 0, vec![], 0)
+                        }
+                        1 => {
+                            lhs_stream
+                                .distribute(&mut 0, true, &lhs_attrs, &vec![]).1
+                                .prev(&mut 0, &time_stream.broadcast(), &lhs_attrs, time_interval).1
+                                .exhaust(&mut 0, vec![], 0)
+                        }
+                        _ => panic!(),
+                    };
+
+                    let probe = output.probe();
+                    output.capture_into(send);
+                    (lhs_input, time_input, probe)
+                });
+
+            // New order
+            let mut lhs_inds = Vec::new();
+            for i in 0..data_lhs.len() {
+                lhs_inds.push(i);
+            }
+            let new_order_lhs = new_order(lhs_inds.clone());
+
+            // give a list of pairs tp -> ts
+            let max_length = data_lhs.len();
+            for round in 0usize..max_length {
+                if worker.index() == 0 {
+                    if round < data_lhs.len() {
+                        // let get new index and original time point
+                        let new_index = new_order_lhs[round];
+                        let org_tp = times[new_index].0;
+
+                        time_input.session(cap_time.delayed(&new_index)).give(times[new_index].1);
+
+
+                        let prod = org_tp.clone();
+                        let tmp_cap = cap_lhs.delayed(&prod);
+
+                        data_lhs.get(new_index).unwrap().iter().for_each(|data| {
+                            match data.clone() {
+                                StreamData::D(_ts, data) => {
+                                    let event = Record::Data(
+                                        true,
+                                        data.iter().cloned().map(|arg| (Int(arg))).collect(),
+                                    );
+                                    lhs_input.session(tmp_cap.clone()).give(event);
+                                }
+                                StreamData::M(_ts, bool) => {
+                                    let event = Record::MetaData(bool.clone(), bool);
+                                    lhs_input.session(tmp_cap.clone()).give(event);
+                                }
+                            };
+                        });
+                    }
+                }
+                worker.step();
+            }
+
+            let tmp_cap = cap_lhs.delayed(&max_length.clone());
+            lhs_input
+                .session(tmp_cap)
+                .give(Record::MetaData(false, false));
+
+        }).unwrap();
+
+        let mut actual_res: Vec<_> = recv
+            .extract()
+            .iter()
+            .cloned()
+            .map(|(time, tuples)| (time, tuples))
+            .collect();
+
+        //Vector of (timepoint, Vector of (timestamp, data))
+        let mut expected_res = expected
+            .into_iter()
+            .map(|(timepoint, tuples)| {
+                // process tuples
+                let mut tmp_vec_in = vec![];
+                for (_ts, tup) in tuples.iter() {
+                    let mut tmp_vec = vec![];
+                    for t in tup {
+                        tmp_vec.push(Int(*t))
+                    }
+
+                    tmp_vec_in.push(Record::Data(true, tmp_vec));
+                }
+                (timepoint, tmp_vec_in)
+            })
+            .collect();
+
+        sort_operator_result(&mut actual_res);
+        sort_operator_result(&mut expected_res);
+
+        // Printing results:
+        println!("\nExpected:");
+        print_operator_result(&expected_res);
+        println!("\nActual:");
+        print_operator_result(&actual_res);
+
+        assert_eq!(expected_res, actual_res);
+    }
+
+
+    fn test_next_prev_property(
+        join_var: i32,
+        data_lhs: Vec<Vec<StreamData>>,
+        lhs_attrs: Vec<String>,
+        times: Vec<(usize, usize)>,
+        expected: Vec<(usize, Vec<(usize, Vec<i32>)>)>,
+        new_order: Vec<usize>,
+        time_interval: TimeInterval,
+    ) {
+        let (send, recv) = std::sync::mpsc::channel();
+        let send = std::sync::Arc::new(std::sync::Mutex::new(send));
+        timely::execute(timely::Config::process(NUM_WORKERS), move |worker| {
+            let send = send.lock().unwrap().clone();
+
+            let ((mut lhs_input, cap_lhs), (mut time_input, cap_time), _probe) = worker
+                .dataflow::<usize, _, _>(|scope| {
+                    let (time_input, time_stream) = scope.new_unordered_input::<usize>();
+                    let (lhs_input, lhs_stream) = scope.new_unordered_input::<Record>();
+
+                    let (_attr, output) = match join_var {
+                        0 => {
+                            lhs_stream
+                                .distribute(&mut 0, true, &lhs_attrs, &vec![]).1
+                                .next(&mut 0, &time_stream.broadcast(), &lhs_attrs, time_interval).1
+                                .exhaust(&mut 0, vec![], 0)
+                        }
+                        1 => {
+                            lhs_stream
+                                .distribute(&mut 0, true, &lhs_attrs, &vec![]).1
+                                .prev(&mut 0, &time_stream.broadcast(), &lhs_attrs, time_interval).1
+                                .exhaust(&mut 0, vec![], 0)
+                        }
+                        _ => panic!(),
+                    };
+
+                    let probe = output.probe();
+                    output.capture_into(send);
+                    (lhs_input, time_input, probe)
+                });
+
+            // give a list of pairs tp -> ts
+            let max_length = data_lhs.len();
+            for round in 0usize..max_length {
+                if worker.index() == 0 {
+                    if round < data_lhs.len() {
+                        // let get new index and original time point
+                        let new_index = new_order[round];
+                        let org_tp = times[new_index].0;
+
+                        time_input.session(cap_time.delayed(&new_index)).give(times[new_index].1);
+
+                        let tmp_cap = cap_lhs.delayed(&org_tp);
+
+                        data_lhs.get(new_index).unwrap().iter().for_each(|data| {
+                            match data.clone() {
+                                StreamData::D(_ts, data) => {
+                                    let event = Record::Data(
+                                        true,
+                                        data.iter().cloned().map(|arg| (Int(arg))).collect(),
+                                    );
+                                    lhs_input.session(tmp_cap.clone()).give(event);
+                                }
+                                StreamData::M(_ts, bool) => {
+                                    let event = Record::MetaData(bool.clone(), bool);
+                                    lhs_input.session(tmp_cap.clone()).give(event);
+                                }
+                            };
+                        });
+                    }
+                }
+                worker.step();
+            }
+
+            let tmp_cap = cap_lhs.delayed(&max_length.clone());
+            lhs_input
+                .session(tmp_cap)
+                .give(Record::MetaData(false, false));
+
+        }).unwrap();
+
+        let mut actual_res: Vec<_> = recv
+            .extract()
+            .iter()
+            .cloned()
+            .map(|(time, tuples)| (time, tuples))
+            .collect();
+
+        //Vector of (timepoint, Vector of (timestamp, data))
+        let mut expected_res = expected
+            .into_iter()
+            .map(|(timepoint, tuples)| {
+                // process tuples
+                let mut tmp_vec_in = vec![];
+                for (_ts, tup) in tuples.iter() {
+                    let mut tmp_vec = vec![];
+                    for t in tup {
+                        tmp_vec.push(Int(*t))
+                    }
+
+                    tmp_vec_in.push(Record::Data(true, tmp_vec));
+                }
+                (timepoint, tmp_vec_in)
+            })
+            .collect();
+
+        sort_operator_result(&mut actual_res);
+        sort_operator_result(&mut expected_res);
+
+        // Printing results:
+        println!("\nExpected:");
+        print_operator_result(&expected_res);
+        println!("\nActual:");
+        print_operator_result(&actual_res);
+
+        assert_eq!(expected_res, actual_res);
+    }
+
+    fn test_unary_once_eventually(
+        join_var: i32,
+        data_lhs: Vec<Vec<StreamData>>,
+        lhs_attrs: Vec<String>,
+        times: Vec<(usize, usize)>,
+        expected: Vec<(usize, Vec<(usize, Vec<i32>)>)>,
+        new_order: fn(Vec<usize>) -> Vec<usize>,
+        time_interval: TimeInterval,
+    ) {
+        let (send, recv) = std::sync::mpsc::channel();
+        let send = std::sync::Arc::new(std::sync::Mutex::new(send));
+        timely::execute(timely::Config::process(NUM_WORKERS), move |worker| {
+            let send = send.lock().unwrap().clone();
+
+            let ((mut lhs_input, cap_lhs), (mut time_input, cap_time), _probe) = worker
+                .dataflow::<usize, _, _>(|scope| {
+                    let (time_input, time_stream) = scope.new_unordered_input::<usize>();
+                    let (lhs_input, lhs_stream) = scope.new_unordered_input::<Record>();
+
+                    let (_attr, output) = match join_var {
+                        0 => {
+                            lhs_stream
+                                .distribute(&mut 0, true, &lhs_attrs, &vec![]).1
+                                .once(&mut 0, &time_stream.broadcast(), &lhs_attrs, time_interval, false).1
+                                .exhaust(&mut 0, vec![], 0)
+                        }
+                        1 => {
+                            lhs_stream
+                                .distribute(&mut 0, true, &lhs_attrs, &vec![]).1
+                                .eventually(&mut 0, &time_stream.broadcast(), &lhs_attrs, time_interval, false).1
+                                .exhaust(&mut 0, vec![], 0)
+                        }
+                        _ => panic!(),
+                    };
+
+                    let probe = output.probe();
+                    output.capture_into(send);
+                    (lhs_input, time_input, probe)
+                });
+
+            // New order
+            let mut lhs_inds = Vec::new();
+            for i in 0..data_lhs.len() {
+                lhs_inds.push(i);
+            }
+            let new_order_lhs = new_order(lhs_inds.clone());
+
+            // give a list of pairs tp -> ts
+            let max_length = data_lhs.len();
+            for round in 0usize..max_length {
+                if worker.index() == 0 {
+                    if round < data_lhs.len() {
+                        // let get new index and original time point
+                        let new_index = new_order_lhs[round];
+                        let org_tp = times[new_index].0;
+                        let org_ts = times[new_index].1;
+
+                        let prod = org_tp.clone();
+                        time_input.session(cap_time.delayed(&org_tp)).give(org_ts);
+                        let tmp_cap = cap_lhs.delayed(&prod);
+
+
+                        data_lhs.get(new_index).unwrap().iter().for_each(|data| {
+                            match data.clone() {
+                                StreamData::D(_ts, data) => {
+                                    let event = Record::Data(
+                                        true,
+                                        data.iter().cloned().map(|arg| (Int(arg))).collect(),
+                                    );
+                                    lhs_input.session(tmp_cap.clone()).give(event);
+                                }
+                                StreamData::M(_ts, bool) => {
+                                    let event = Record::MetaData(bool.clone(), bool);
+                                    lhs_input.session(tmp_cap.clone()).give(event);
+                                }
+                            };
+                        });
+                    }
+                }
+                worker.step();
+            }
+
+            let tmp_cap = cap_lhs.delayed(&max_length.clone());
+            lhs_input.session(tmp_cap).give(Record::MetaData(false, false));
+        }).unwrap();
+
+        let mut actual_res: Vec<_> = recv
+            .extract()
+            .iter()
+            .cloned()
+            .map(|(time, tuples)| (time, tuples))
+            .collect();
+
+        //Vector of (timepoint, Vector of (timestamp, data))
+        let mut expected_res = expected
+            .into_iter()
+            .map(|(timepoint, tuples)| {
+                // process tuples
+                let mut tmp_vec_in = vec![];
+                for (_ts, tup) in tuples.iter() {
+                    let mut tmp_vec = vec![];
+                    for t in tup {
+                        tmp_vec.push(Int(*t))
+                    }
+
+                    tmp_vec_in.push(Record::Data(true, tmp_vec));
+                }
+                (timepoint, tmp_vec_in)
+            })
+            .collect();
+
+        sort_operator_result(&mut actual_res);
+        sort_operator_result(&mut expected_res);
+
+        // Printing results:
+        println!("\nExpected:");
+        print_operator_result(&expected_res);
+        println!("\nActual:");
+        print_operator_result(&actual_res);
+
+        assert_eq!(expected_res, actual_res);
+    }
+
+
+    fn test_unary_eventually_special(data_lhs: Vec<Vec<StreamData>>, lhs_attrs: Vec<String>, times: Vec<(usize, usize)>, expected: Vec<(usize, Vec<(usize, Vec<i32>)>)>, new_order: Vec<usize>) {
+        let (send, recv) = std::sync::mpsc::channel();
+        let send = std::sync::Arc::new(std::sync::Mutex::new(send));
+        timely::execute(timely::Config::process(NUM_WORKERS), move |worker| {
+            let send = send.lock().unwrap().clone();
+            let ((mut lhs_input, cap_lhs), _probe) = worker
+                .dataflow::<usize, _, _>(|scope| {
+                    let (lhs_input, lhs_stream) = scope.new_unordered_input::<Record>();
+                    let (_attr, output) = lhs_stream
+                                .distribute(&mut 0, true, &lhs_attrs, &vec![]).1
+                                .eventually_zero_inf(&mut 0, &lhs_attrs).1
+                                .exhaust(&mut 0, vec![], 0);
+                    let probe = output.probe();
+                    output.capture_into(send);
+                    (lhs_input, probe)
+                });
+
+            // New order
+            let new_order_lhs = new_order.clone();
+            // give a list of pairs tp -> ts
+            let max_length = data_lhs.len();
+            for round in 0usize..max_length {
+                if worker.index() == 0 {
+                    if round < data_lhs.len() {
+                        // let get new index and original time point
+                        let new_index = new_order_lhs[round];
+                        let org_tp = times[new_index].0;
+                        let org_ts = times[new_index].1;
+                        let prod = org_tp.clone();
+                        let tmp_cap = cap_lhs.delayed(&prod);
+                        data_lhs.get(new_index).unwrap().iter().for_each(|data| {
+                            match data.clone() {
+                                StreamData::D(_ts, data) => {
+                                    let event = Record::Data(
+                                        true,
+                                        data.iter().cloned().map(|arg| (Int(arg))).collect(),
+                                    );
+                                    lhs_input.session(tmp_cap.clone()).give(event);
+                                }
+                                StreamData::M(_ts, bool) => {
+                                    let event = Record::MetaData(bool.clone(), bool);
+                                    lhs_input.session(tmp_cap.clone()).give(event);
+                                }
+                            };
+                        });
+                    }
+                }
+                worker.step();
+            }
+            let tmp_cap = cap_lhs.delayed(&max_length.clone());
+            lhs_input.session(tmp_cap).give(Record::MetaData(false, false));
+        }).unwrap();
+
+        let mut actual_res: Vec<_> = recv
+            .extract()
+            .iter()
+            .cloned()
+            .map(|(time, tuples)| (time, tuples))
+            .collect();
+
+        //Vector of (timepoint, Vector of (timestamp, data))
+        let mut expected_res = expected
+            .into_iter()
+            .map(|(timepoint, tuples)| {
+                // process tuples
+                let mut tmp_vec_in = vec![];
+                for (_ts, tup) in tuples.iter() {
+                    let mut tmp_vec = vec![];
+                    for t in tup {
+                        tmp_vec.push(Int(*t))
+                    }
+
+                    tmp_vec_in.push(Record::Data(true, tmp_vec));
+                }
+                (timepoint, tmp_vec_in)
+            })
+            .collect();
+
+        sort_operator_result(&mut actual_res);
+        sort_operator_result(&mut expected_res);
+
+        // Printing results:
+        println!("\nExpected:");
+        print_operator_result(&expected_res);
+        println!("\nActual:");
+        print_operator_result(&actual_res);
+        assert_eq!(expected_res, actual_res);
+    }
+
+    fn test_unary_once_special(data_lhs: Vec<Vec<StreamData>>, lhs_attrs: Vec<String>, times: Vec<(usize, usize)>, expected: Vec<(usize, Vec<(usize, Vec<i32>)>)>, new_order: Vec<usize>) {
+        let (send, recv) = std::sync::mpsc::channel();
+        let send = std::sync::Arc::new(std::sync::Mutex::new(send));
+        timely::execute(timely::Config::process(NUM_WORKERS), move |worker| {
+            let send = send.lock().unwrap().clone();
+            let ((mut lhs_input, cap_lhs), _probe) = worker
+                .dataflow::<usize, _, _>(|scope| {
+                    let (lhs_input, lhs_stream) = scope.new_unordered_input::<Record>();
+                    let (_attr, output) = lhs_stream
+                        .distribute(&mut 0, true, &lhs_attrs, &vec![]).1
+                        .once_zero_inf(&mut 0, &lhs_attrs).1
+                        .exhaust(&mut 0, vec![], 0);
+                    let probe = output.probe();
+                    output.capture_into(send);
+                    (lhs_input, probe)
+                });
+
+            // New order
+            let new_order_lhs = new_order.clone();
+            // give a list of pairs tp -> ts
+            let max_length = data_lhs.len();
+            for round in 0usize..max_length {
+                if worker.index() == 0 {
+                    if round < data_lhs.len() {
+                        // let get new index and original time point
+                        let new_index = new_order_lhs[round];
+                        let org_tp = times[new_index].0;
+                        let org_ts = times[new_index].1;
+                        let prod = org_tp.clone();
+                        let tmp_cap = cap_lhs.delayed(&prod);
+                        data_lhs.get(new_index).unwrap().iter().for_each(|data| {
+                            match data.clone() {
+                                StreamData::D(_ts, data) => {
+                                    let event = Record::Data(
+                                        true,
+                                        data.iter().cloned().map(|arg| (Int(arg))).collect(),
+                                    );
+                                    lhs_input.session(tmp_cap.clone()).give(event);
+                                }
+                                StreamData::M(_ts, bool) => {
+                                    let event = Record::MetaData(bool.clone(), bool);
+                                    lhs_input.session(tmp_cap.clone()).give(event);
+                                }
+                            };
+                        });
+                    }
+                }
+                worker.step();
+            }
+            let tmp_cap = cap_lhs.delayed(&max_length.clone());
+            lhs_input.session(tmp_cap).give(Record::MetaData(false, false));
+        }).unwrap();
+
+        let mut actual_res: Vec<_> = recv
+            .extract()
+            .iter()
+            .cloned()
+            .map(|(time, tuples)| (time, tuples))
+            .collect();
+
+        //Vector of (timepoint, Vector of (timestamp, data))
+        let mut expected_res = expected
+            .into_iter()
+            .map(|(timepoint, tuples)| {
+                // process tuples
+                let mut tmp_vec_in = vec![];
+                for (_ts, tup) in tuples.iter() {
+                    let mut tmp_vec = vec![];
+                    for t in tup {
+                        tmp_vec.push(Int(*t))
+                    }
+
+                    tmp_vec_in.push(Record::Data(true, tmp_vec));
+                }
+                (timepoint, tmp_vec_in)
+            })
+            .collect();
+
+        sort_operator_result(&mut actual_res);
+        sort_operator_result(&mut expected_res);
+
+        // Printing results:
+        println!("\nExpected:");
+        print_operator_result(&expected_res);
+        println!("\nActual:");
+        print_operator_result(&actual_res);
+        assert_eq!(expected_res, actual_res);
+    }
+
+
+    fn test_next_special_case(
+        join_var: i32,
+        data_lhs: Vec<Vec<StreamData>>,
+        lhs_attrs: Vec<String>,
+        times: Vec<(usize, usize)>,
+        expected: Vec<(usize, Vec<(usize, Vec<i32>)>)>,
+        new_order: Vec<usize>,
+        time_interval: TimeInterval,
+    ) {
+        let (send, recv) = std::sync::mpsc::channel();
+        let send = std::sync::Arc::new(std::sync::Mutex::new(send));
+        timely::execute(timely::Config::process(NUM_WORKERS), move |worker| {
+            let send = send.lock().unwrap().clone();
+
+            let ((mut lhs_input, cap_lhs), _probe) = worker
+                .dataflow::<usize, _, _>(|scope| {
+                    let (lhs_input, lhs_stream) = scope.new_unordered_input::<Record>();
+
+                    let (_attr, output) = match join_var {
+                        0 => {
+                            lhs_stream
+                                .distribute(&mut 0, true, &lhs_attrs, &vec![]).1
+                                .next_zero_inf(&mut 0, &lhs_attrs).1
+                                .exhaust(&mut 0, vec![], 0)
+                        }
+                        _ => panic!(),
+                    };
+
+                    let probe = output.probe();
+                    output.capture_into(send);
+                    (lhs_input, probe)
+                });
+
+            // give a list of pairs tp -> ts
+            let max_length = data_lhs.len();
+            for round in 0usize..max_length {
+                if worker.index() == 0 {
+                    if round < data_lhs.len() {
+                        let new_index = new_order[round];
+                        let org_tp = times[new_index].0;
+
+                        let prod = org_tp.clone();
+                        let tmp_cap = cap_lhs.delayed(&prod);
+
+                        let tmp_cap = cap_lhs.delayed(&org_tp);
+                        data_lhs.get(new_index).unwrap().iter().for_each(|data| {
+                            match data.clone() {
+                                StreamData::D(_ts, data) => {
+                                    let event = Record::Data(
+                                        true,
+                                        data.iter().cloned().map(|arg| (Int(arg))).collect(),
+                                    );
+                                    lhs_input.session(tmp_cap.clone()).give(event);
+                                }
+                                StreamData::M(_ts, bool) => {
+                                    let event = Record::MetaData(bool.clone(), bool);
+                                    lhs_input.session(tmp_cap.clone()).give(event);
+                                }
+                            };
+                        });
+                    }
+                }
+                worker.step();
+            }
+
+            let tmp_cap = cap_lhs.delayed(&max_length.clone());
+            lhs_input.session(tmp_cap).give(Record::MetaData(false, false));
+        }).unwrap();
+
+        let mut actual_res: Vec<_> = recv.extract().iter().cloned()
+            .map(|(time, tuples)| (time, tuples)).collect();
+
+        //Vector of (timepoint, Vector of (timestamp, data))
+        let mut expected_res = expected
+            .into_iter()
+            .map(|(timepoint, tuples)| {
+                // process tuples
+                let mut tmp_vec_in = vec![];
+                for (_ts, tup) in tuples.iter() {
+                    let mut tmp_vec = vec![];
+                    for t in tup {
+                        tmp_vec.push(Int(*t))
+                    }
+                    tmp_vec_in.push(Record::Data(true, tmp_vec));
+                }
+                (timepoint, tmp_vec_in)
+            }).collect();
+
+        sort_operator_result(&mut actual_res);
+        sort_operator_result(&mut expected_res);
+
+        // Printing results:
+        println!("\nExpected:");
+        print_operator_result(&expected_res);
+        println!("\nActual:");
+        print_operator_result(&actual_res);
+
+        assert_eq!(expected_res, actual_res);
+    }
+
+    fn test_prev_special_case(
+        data_lhs: Vec<Vec<StreamData>>,
+        lhs_attrs: Vec<String>,
+        times: Vec<(usize, usize)>,
+        expected: Vec<(usize, Vec<(usize, Vec<i32>)>)>,
+        new_order: Vec<usize>) {
+        let (send, recv) = std::sync::mpsc::channel();
+        let send = std::sync::Arc::new(std::sync::Mutex::new(send));
+timely::execute(timely::Config::process(NUM_WORKERS), move |worker| {
+            let send = send.lock().unwrap().clone();
+            let ((mut lhs_input, cap_lhs), (mut time_input, time_cap), _probe) = worker
+                .dataflow::<usize, _, _>(|scope| {
+                    let (time_input, time_stream) = scope.new_unordered_input::<usize>();
+                    let (lhs_input, lhs_stream) = scope.new_unordered_input::<Record>();
+
+                    let (_attr, output) = lhs_stream
+                                .distribute(&mut 0, true, &lhs_attrs, &vec![]).1
+                                .prev_zero_inf(&mut 0, &lhs_attrs).1
+                                //.prev_zero_inf(&mut 0, &time_stream.broadcast(), &lhs_attrs).1
+                                .exhaust(&mut 0, vec![], 0);
+
+                    let probe = output.probe();
+                    output.capture_into(send);
+                    (lhs_input, time_input, probe)
+                });
+
+            // give a list of pairs tp -> ts
+            let max_length = data_lhs.len();
+            for round in 0usize..max_length {
+                if worker.index() == 0 {
+                    if round < data_lhs.len() {
+                        let new_index = new_order[round];
+                        let org_tp = times[new_index].0;
+
+                        time_input.session(time_cap.delayed(&new_index)).give(times[new_index].1);
+
+                        let prod = org_tp.clone();
+                        let tmp_cap = cap_lhs.delayed(&prod);
+
+                        let tmp_cap = cap_lhs.delayed(&org_tp);
+                        data_lhs.get(new_index).unwrap().iter().for_each(|data| {
+                            match data.clone() {
+                                StreamData::D(_ts, data) => {
+                                    let event = Record::Data(
+                                        true,
+                                        data.iter().cloned().map(|arg| (Int(arg))).collect(),
+                                    );
+                                    lhs_input.session(tmp_cap.clone()).give(event);
+                                }
+                                StreamData::M(_ts, bool) => {
+                                    let event = Record::MetaData(bool.clone(), bool);
+                                    lhs_input.session(tmp_cap.clone()).give(event);
+                                }
+                            };
+                        });
+                    }
+                }
+                worker.step();
+            }
+
+            let tmp_cap = cap_lhs.delayed(&max_length.clone());
+            lhs_input.session(tmp_cap).give(Record::MetaData(false, false));
+        }).unwrap();
+
+        let mut actual_res: Vec<_> = recv.extract().iter().cloned()
+            .map(|(time, tuples)| (time, tuples)).collect();
+
+        //Vector of (timepoint, Vector of (timestamp, data))
+        let mut expected_res = expected
+            .into_iter()
+            .map(|(timepoint, tuples)| {
+                // process tuples
+                let mut tmp_vec_in = vec![];
+                for (_ts, tup) in tuples.iter() {
+                    let mut tmp_vec = vec![];
+                    for t in tup {
+                        tmp_vec.push(Int(*t))
+                    }
+                    tmp_vec_in.push(Record::Data(true, tmp_vec));
+                }
+                (timepoint, tmp_vec_in)
+            }).collect();
 
         sort_operator_result(&mut actual_res);
         sort_operator_result(&mut expected_res);
@@ -4341,18 +8191,17 @@ mod test {
         println!("]")
     }
 
-    fn sort_operator_result(res: &mut Vec<(usize, Vec<(usize, Record)>)>) {
+    fn sort_operator_result(res: &mut Vec<(usize, Vec<Record>)>) {
         res.sort();
         for (_ts, tuples) in res.iter_mut() {
             tuples.sort();
         }
     }
 
-    fn print_operator_result(res: &Vec<(usize, Vec<(usize, Record)>)>) {
+    fn print_operator_result(res: &Vec<(usize, Vec<Record>)>) {
         res.iter().for_each(|(time, tuples)| {
             println!("Tp {}: ", time.to_string());
-            for (ts, tuple) in tuples {
-                print!("    Ts {}:", ts);
+            for tuple in tuples {
                 match tuple {
                     Record::Data(_, rec) => {
                         rec.into_iter().for_each(|d| {

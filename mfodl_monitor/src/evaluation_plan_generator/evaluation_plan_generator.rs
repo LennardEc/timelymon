@@ -2,7 +2,6 @@ use std::fmt;
 
 use parser::formula_syntax_tree::Formula::*;
 use parser::formula_syntax_tree::*;
-use timeunits::TP::*;
 use timeunits::*;
 
 use evaluation_plan_generator::evaluation_plan_generator::Expr::*;
@@ -12,12 +11,17 @@ pub enum Expr {
     FULL,
     EMPTY,
     // This is a table in the monitor corresponding to a single subformula
-    Assign(TP, Box<Formula>),
+    Assign(Box<Formula>),
     Join(Box<Expr>, Box<Expr>),
     UnionJoin(Box<Expr>, Box<Expr>),
     // Since and Until
     Since(Box<Expr>, Box<Expr>, TimeInterval),
     Until(Box<Expr>, Box<Expr>, TimeInterval),
+    Once(Box<Expr>, TimeInterval),
+    Eventually(Box<Expr>, TimeInterval),
+
+    Next(Box<Expr>, TimeInterval),
+    Prev(Box<Expr>, TimeInterval),
     // This is a table with all columns from the subexpression, but the column
     // specified by the string is omitted.
     Project(String, Box<Expr>),
@@ -35,11 +39,9 @@ impl fmt::Display for Expr {
         match self.clone() {
             FULL => s.push_str(&"FULL"),
             EMPTY => s.push_str(&"EMPTY"),
-            Assign(timepoint, formula) => {
+            Assign(formula) => {
                 s.push_str(&format!(
-                    "A({}, {})",
-                    timepoint.to_string(),
-                    formula.to_string()
+                    "A({})", formula.to_string()
                 ));
             }
             UnionJoin(lhs, rhs) => {
@@ -51,6 +53,18 @@ impl fmt::Display for Expr {
             }
             Join(lhs, rhs) => {
                 s.push_str(&format!("Join({}, {})", lhs, rhs));
+            }
+            Expr::Next(lhs, _) => {
+                s.push_str(&format!("Next({})", lhs));
+            }
+            Expr::Prev(lhs, _) => {
+                s.push_str(&format!("Prev({})", lhs));
+            }
+            Expr::Once(lhs, _) => {
+                s.push_str(&format!("Once({})", lhs));
+            }
+            Expr::Eventually(lhs, _) => {
+                s.push_str(&format!("Until({})", lhs));
             }
             Expr::Since(lhs, rhs, _) => {
                 s.push_str(&format!("Since({}, {})", lhs, rhs));
@@ -103,7 +117,7 @@ fn generate_boolean_evaluation_plan(f: Formula) -> Expr {
     match f.clone() {
         True => FULL,
         False => EMPTY,
-        Fact(_, _) => build_assignment(CURR, f),
+        Fact(_, _) => build_assignment(f),
         Not(_subf) => Error(format!(
             "Error while generating an evaluation plan
                                     for {}. It is not allowed to have a negation
@@ -112,7 +126,7 @@ fn generate_boolean_evaluation_plan(f: Formula) -> Expr {
         )),
         Conj(lhs, rhs) => {
             let fv = free_variables(*lhs.clone());
-            let lhs_expr = build_assignment(CURR, *lhs);
+            let lhs_expr = build_assignment(*lhs);
             match *rhs.clone() {
                 Equals(var, val) => match *val.clone() {
                     Arg::Var(var2) => {
@@ -126,40 +140,54 @@ fn generate_boolean_evaluation_plan(f: Formula) -> Expr {
                 },
                 NotEquals(var, val) => build_neg_filter(var, *val, lhs_expr),
                 _ => {
-                    let rhs_expr = build_assignment(CURR, *rhs);
+                    let rhs_expr = build_assignment(*rhs);
                     build_join(lhs_expr, rhs_expr)
                 }
             }
         }
         Disj(lhs, rhs) => {
-            let lhs_expr = build_assignment(CURR, *lhs);
-            let rhs_expr = build_assignment(CURR, *rhs);
+            let lhs_expr = build_assignment(*lhs);
+            let rhs_expr = build_assignment(*rhs);
 
             build_union(lhs_expr, rhs_expr)
         }
         AntiConj(lhs, rhs) => {
-            let lhs_expr = build_assignment(CURR, *lhs);
-            let rhs_expr = build_assignment(CURR, *rhs);
+            let lhs_expr = build_assignment(*lhs);
+            let rhs_expr = build_assignment(*rhs);
 
             build_antijoin(lhs_expr, rhs_expr)
         }
+        Formula::Prev(lhs, interval) => {
+            let lhs_expr = build_assignment(*lhs);
+            build_prev(lhs_expr, interval)
+        }
+        Formula::Next(lhs, interval) => {
+            let lhs_expr = build_assignment(*lhs);
+            build_next(lhs_expr, interval)
+        }
+        Formula::Once(lhs, interval) => {
+            let lhs_expr = build_assignment(*lhs);
+            build_once(lhs_expr, interval)
+        }
+        Formula::Eventually(lhs, interval) => {
+            let lhs_expr = build_assignment(*lhs);
+            build_eventually(lhs_expr, interval)
+        }
         Formula::Since(lhs, rhs, interval) => {
-            let lhs_expr = build_assignment(CURR, *lhs);
-            let rhs_expr = build_assignment(CURR, *rhs);
-
+            let lhs_expr = build_assignment(*lhs);
+            let rhs_expr = build_assignment(*rhs);
             build_since(lhs_expr, rhs_expr, interval)
         }
         Formula::Until(lhs, rhs, interval) => {
-            let lhs_expr = build_assignment(CURR, *lhs);
-            let rhs_expr = build_assignment(CURR, *rhs);
+            let lhs_expr = build_assignment(*lhs);
+            let rhs_expr = build_assignment(*rhs);
 
             build_until(lhs_expr, rhs_expr, interval)
         }
         Exists(var, subf) => {
-            let subf_expr = build_assignment(CURR, *subf);
+            let subf_expr = build_assignment(*subf);
             build_neg_projection(var, subf_expr)
         }
-
         _ => Error(format!(
             "Unrecognised formula for boolean evaluation plan
                             generation: {:?}",
@@ -216,19 +244,35 @@ fn build_since(lhs: Expr, rhs: Expr, interval: TimeInterval) -> Expr {
     Expr::Since(Box::new(lhs), Box::new(rhs), interval)
 }
 
+fn build_next(lhs: Expr, interval: TimeInterval) -> Expr {
+    Expr::Next(Box::new(lhs), interval)
+}
+
+fn build_prev(lhs: Expr, interval: TimeInterval) -> Expr {
+    Expr::Prev(Box::new(lhs), interval)
+}
+
 fn build_until(lhs: Expr, rhs: Expr, interval: TimeInterval) -> Expr {
     Expr::Until(Box::new(lhs), Box::new(rhs), interval)
 }
 
-fn build_assignment(i: TP, f: Formula) -> Expr {
+fn build_once(lhs: Expr, interval : TimeInterval) -> Expr {
+    Expr::Once(Box::new(lhs), interval)
+}
+
+fn build_eventually(lhs: Expr, interval : TimeInterval) -> Expr {
+    Expr::Eventually(Box::new(lhs), interval)
+}
+
+fn build_assignment(f: Formula) -> Expr {
     if !cfg!(feature = "optimise_evaluation") {
         match f.clone() {
             True => FULL,
             False => EMPTY,
-            _ => Assign(i, Box::new(f)),
+            _ => Assign(Box::new(f)),
         }
     } else {
-        Assign(i, Box::new(f))
+        Assign(Box::new(f))
     }
 }
 
@@ -263,7 +307,7 @@ mod tests {
     fn fact_plan() {
         let f = test_formula(None);
 
-        let expected = build_assignment(CURR, f.clone());
+        let expected = build_assignment(f.clone());
 
         test_bool_formula(f, expected);
     }
@@ -276,8 +320,8 @@ mod tests {
         let f = build_conj(lhs.clone(), rhs.clone());
 
         let expected = build_join(
-            build_assignment(CURR, lhs),
-            build_assignment(CURR, rhs),
+            build_assignment(lhs),
+            build_assignment(rhs),
         );
 
         test_bool_formula(f, expected)
@@ -294,7 +338,7 @@ mod tests {
         let expected = build_filter(
             variable.to_string(),
             Cst(Int(5)),
-            build_assignment(CURR, lhs),
+            build_assignment(lhs),
         );
 
         test_bool_formula(f, expected)
@@ -312,7 +356,7 @@ mod tests {
         let expected = build_filter(
             variable1.to_string(),
             Arg::Var(variable2.to_string()),
-            build_assignment(CURR, lhs),
+            build_assignment(lhs),
         );
 
         test_bool_formula(f, expected)
@@ -326,8 +370,8 @@ mod tests {
         let f = build_disj(lhs.clone(), rhs.clone());
 
         let expected = build_union(
-            build_assignment(CURR, lhs),
-            build_assignment(CURR, rhs),
+            build_assignment(lhs),
+            build_assignment(rhs),
         );
 
         test_bool_formula(f, expected)
@@ -338,7 +382,7 @@ mod tests {
         let subf = test_formula(None);
         let f = build_exists("x".into(), subf.clone());
 
-        let expected = build_neg_projection("x".into(), build_assignment(CURR, subf));
+        let expected = build_neg_projection("x".into(), build_assignment(subf));
 
         test_bool_formula(f, expected)
     }
@@ -351,8 +395,8 @@ mod tests {
         let f = build_conj(lhs.clone(), build_not(rhs.clone()));
 
         let expected = build_antijoin(
-            build_assignment(CURR, lhs),
-            build_assignment(CURR, rhs),
+            build_assignment(lhs),
+            build_assignment(rhs),
         );
 
         test_bool_formula(f, expected);
@@ -370,8 +414,8 @@ mod tests {
         );
 
         let expected = build_since(
-            build_assignment(CURR, lhs),
-            build_assignment(CURR, rhs),
+            build_assignment(lhs),
+            build_assignment(rhs),
             TimeInterval::new(TS::new(1), TS::new(5)),
         );
 
@@ -390,9 +434,126 @@ mod tests {
         );
 
         let expected = build_until(
-            build_assignment(CURR, lhs),
-            build_assignment(CURR, rhs),
+            build_assignment(lhs),
+            build_assignment(rhs),
             TimeInterval::new(TS::new(1), TS::new(5)),
+        );
+
+        test_bool_formula(f, expected);
+    }
+
+    #[test]
+    fn prev_zero_inf() {
+        let rhs = test_formula(Some(vec![2]));
+
+        let f = formula_syntax_tree::build_prev(
+            rhs.clone(),
+            TimeInterval::new(TS::new(1), TS::INFINITY),
+        );
+
+        let expected = build_prev(
+            build_assignment(rhs),
+            TimeInterval::new(TS::new(1), TS::INFINITY),
+        );
+
+        test_bool_formula(f, expected);
+    }
+
+    #[test]
+    fn prev_one_seven() {
+        let rhs = test_formula(Some(vec![2]));
+
+        let f = formula_syntax_tree::build_prev(
+            rhs.clone(),
+            TimeInterval::new(TS::new(1), TS::new(7)),
+        );
+
+        let expected = build_prev(
+            build_assignment(rhs),
+            TimeInterval::new(TS::new(1), TS::new(7)),
+        );
+
+        test_bool_formula(f, expected);
+    }
+
+
+    #[test]
+    fn next_zero_inf() {
+        let rhs = test_formula(Some(vec![2]));
+        let f = formula_syntax_tree::build_next(
+            rhs.clone(),
+            TimeInterval::new(TS::new(1), TS::INFINITY),
+        );
+        let expected = build_next(
+            build_assignment(rhs),
+            TimeInterval::new(TS::new(1), TS::INFINITY),
+        );
+        test_bool_formula(f, expected);
+    }
+
+    #[test]
+    fn next_one_seven() {
+        let rhs = test_formula(Some(vec![2]));
+        let f = formula_syntax_tree::build_next(
+            rhs.clone(),
+            TimeInterval::new(TS::new(1), TS::new(7)),
+        );
+        let expected = build_next(
+            build_assignment(rhs),
+            TimeInterval::new(TS::new(1), TS::new(7)),
+        );
+        test_bool_formula(f, expected);
+    }
+
+
+    #[test]
+    fn once_plan() {
+        let rhs = test_formula(Some(vec![2]));
+
+        let f = formula_syntax_tree::build_once(
+            rhs.clone(),
+            TimeInterval::new(TS::new(1), TS::new(5)),
+        );
+
+        let expected = build_once(
+            build_assignment(rhs),
+            TimeInterval::new(TS::new(1), TS::new(5)),
+        );
+
+        test_bool_formula(f, expected);
+    }
+
+    #[test]
+    fn eventually_plan() {
+        let rhs = test_formula(Some(vec![2]));
+
+        let f = formula_syntax_tree::build_eventually(
+            rhs.clone(),
+            TimeInterval::new(TS::new(1), TS::new(5)),
+        );
+
+        let expected = build_eventually(
+            build_assignment(rhs),
+            TimeInterval::new(TS::new(1), TS::new(5)),
+        );
+
+        test_bool_formula(f, expected);
+    }
+
+    #[test]
+    fn once_formula_test() {
+        let lhs = build_fact("A", vec!["a", "b"]);
+        let rhs = build_fact("B", vec!["b", "c"]);
+        let con = build_conj(lhs.clone(), rhs.clone());
+        let f = formula_syntax_tree::build_once(
+                build_conj(
+                    lhs.clone(), rhs.clone()
+                ), TimeInterval::new(TS::new(0), TS::new(7))
+        );
+
+        let expected = build_once(
+            build_assignment(con),
+            TimeInterval::new(TS::new(0), TS::new(7)),
         );
 
         test_bool_formula(f, expected);
