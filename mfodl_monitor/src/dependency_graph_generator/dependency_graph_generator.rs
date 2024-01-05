@@ -58,9 +58,11 @@ fn populate_dependency_graph(f: &Formula, graph: &mut DependencyGraph) {
             populate_dependency_graph(&*rhs, graph);
             subformulas = vec![*lhs, *rhs];
         }
-        Not(_) | FormulaError(_) => {
+        Not(lhs) => {
+            populate_dependency_graph(&*lhs, graph);
+            subformulas = vec![*lhs];
             // We do not want to put any dependencies for these operators.
-            return;
+            //return;
         }
         _ => (),
     }
@@ -82,6 +84,8 @@ mod tests {
     use super::*;
     use constants::{get_diff, test_formula};
     use std::string::ToString;
+    use parser::formula_syntax_tree::Arg::Cst;
+    use parser::formula_syntax_tree::Constant::{Int, Str};
     use timeunits::TimeInterval;
     use TS;
 
@@ -167,15 +171,6 @@ mod tests {
         let f = build_conj(lhs.clone(), rhs.clone());
 
         let expected = vec![lhs, rhs];
-
-        test_dependency(f, expected);
-    }
-
-    #[test]
-    fn not_dependencies() {
-        let f = build_not(test_formula(None));
-
-        let expected = vec![];
 
         test_dependency(f, expected);
     }

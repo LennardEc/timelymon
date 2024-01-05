@@ -126,12 +126,16 @@ fn generate_boolean_evaluation_plan(f: Formula) -> Expr {
         True => FULL,
         False => EMPTY,
         Fact(_, _) => build_assignment(f),
-        Not(_subf) => Error(format!(
-            "Error while generating an evaluation plan
-                                    for {}. It is not allowed to have a negation
-                                    formula which is not in the form of A&&~B.",
-            f.to_string()
-        )),
+        Not(subf) => {
+            match *subf.clone() {
+                Fact(_, _) => {
+                    build_assignment(*subf)
+                }
+                _ => Error(format!("Error while generating an evaluation plan
+                           for {}. It is not allowed to have a negation
+                           formula which is not in the form of A&&~B.", f.to_string()))
+            }
+        }
         Conj(lhs, rhs) => {
             let fv = free_variables(*lhs.clone());
             let lhs_expr = build_assignment(*lhs);
@@ -292,15 +296,15 @@ fn build_eventually(lhs: Expr, interval : TimeInterval) -> Expr {
 }
 
 fn build_assignment(f: Formula) -> Expr {
-    if !cfg!(feature = "optimise_evaluation") {
+    //if !cfg!(feature = "optimise_evaluation") {
         match f.clone() {
             True => FULL,
             False => EMPTY,
             _ => Assign(Box::new(f)),
         }
-    } else {
+    /*} else {
         Assign(Box::new(f))
-    }
+    }*/
 }
 
 fn build_filter(var: String, val: Arg, expr: Expr) -> Expr {

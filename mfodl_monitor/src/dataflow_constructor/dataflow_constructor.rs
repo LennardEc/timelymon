@@ -846,7 +846,7 @@ mod tests {
         ];
 
         let times = vec![(0,0), (1,1), (2,2), (3,3), (4,4)];
-        let policy = "(NOT p(x)) SINCE [0,*) q(x)".to_string();
+        let policy = "NOT p(x) SINCE [0,*) q(x)".to_string();
         let expected = vec![
             (0, vec![Data(true, vec![Int(5)])]),
             (1, vec![Data(true, vec![Int(5)]), Data(true, vec![Int(8)])]),
