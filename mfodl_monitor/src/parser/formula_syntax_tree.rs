@@ -20,7 +20,7 @@ pub enum Formula {
     Conj(Box<Formula>, Box<Formula>),
     Disj(Box<Formula>, Box<Formula>),
     AntiConj(Box<Formula>, Box<Formula>),
-    Exists(String, Box<Formula>),
+    Exists(Vec<String>, Box<Formula>),
 
     Since(Box<Formula>, Box<Formula>, TimeInterval),
     Until(Box<Formula>, Box<Formula>, TimeInterval),
@@ -211,7 +211,15 @@ impl fmt::Display for Formula {
             }
             Exists(v, f) => {
                 str.push('E');
-                str.push_str(&v);
+
+                for i in 0..v.len() {
+                    if i + 2 < v.len() {
+                        str.push_str(&v[i]);
+                        str.push(",".parse().unwrap());
+                    }
+                }
+                let x = v.last().unwrap();
+                str.push(x.to_string().parse().unwrap());
                 str.push('.');
                 str.push_str(&(*f).to_string());
             }
@@ -276,7 +284,7 @@ pub fn free_variables(f: Formula) -> BTreeSet<Arg> {
             return l;
         }
         Since(lhs, rhs, _time) | Until(lhs, rhs, _time)
-         | NegSince(lhs, rhs, _) | NegUntil(lhs, rhs, _)=> {
+         | NegSince(lhs, rhs, _time) | NegUntil(lhs, rhs, _time)=> {
             let mut l = free_variables(*lhs);
             let mut r = free_variables(*rhs);
             l.append(&mut r);
@@ -295,7 +303,9 @@ pub fn free_variables(f: Formula) -> BTreeSet<Arg> {
         }
         Exists(v, f) => {
             let mut l = free_variables(*f);
-            l.remove(&Arg::Var(v));
+            for v_ in v {
+                l.remove(&Arg::Var(v_));
+            }
             return l;
         }
         _ => BTreeSet::new(),
@@ -400,20 +410,32 @@ pub fn build_iff(lhs: Formula, rhs: Formula) -> Formula {
     )
 }
 
-pub fn build_exists(var: &str, expr: Formula) -> Formula {
-    Exists(var.into(), Box::new(expr))
+pub fn build_exists(var: Vec<&str>, expr: Formula) -> Formula {
+    let mut vars = Vec::with_capacity(var.len());
+    for x in var {
+        vars.push(x.to_string())
+    }
+    Exists(vars, Box::new(expr))
 }
 
-pub fn build_forall(var: &str, f: Formula) -> Formula {
-    build_not(build_exists(var.into(), build_not(f)))
+pub fn build_forall(var: Vec<&str>, f: Formula) -> Formula {
+    build_not(build_exists(var, build_not(f)))
 }
 
 pub fn build_since(lhs: Formula, rhs: Formula, interval: TimeInterval) -> Formula {
     Since(Box::new(lhs), Box::new(rhs), interval)
 }
 
+pub fn build_neg_since(lhs: Formula, rhs: Formula, interval: TimeInterval) -> Formula {
+    NegSince(Box::new(lhs), Box::new(rhs), interval)
+}
+
 pub fn build_until(lhs: Formula, rhs: Formula, interval: TimeInterval) -> Formula {
     Until(Box::new(lhs), Box::new(rhs), interval)
+}
+
+pub fn build_neg_until(lhs: Formula, rhs: Formula, interval: TimeInterval) -> Formula {
+    NegUntil(Box::new(lhs), Box::new(rhs), interval)
 }
 
 pub fn build_once(rhs: Formula, interval: TimeInterval) -> Formula {

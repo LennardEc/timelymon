@@ -17,6 +17,8 @@ pub enum Expr {
     // Since and Until
     Since(Box<Expr>, Box<Expr>, TimeInterval),
     Until(Box<Expr>, Box<Expr>, TimeInterval),
+    NegSince(Box<Expr>, Box<Expr>, TimeInterval),
+    NegUntil(Box<Expr>, Box<Expr>, TimeInterval),
     Once(Box<Expr>, TimeInterval),
     Eventually(Box<Expr>, TimeInterval),
 
@@ -24,7 +26,7 @@ pub enum Expr {
     Prev(Box<Expr>, TimeInterval),
     // This is a table with all columns from the subexpression, but the column
     // specified by the string is omitted.
-    Project(String, Box<Expr>),
+    Project(Vec<String>, Box<Expr>),
     Extend(String, String, Box<Expr>),
     Filter(String, Arg, Box<Expr>),
     NegFilter(String, Arg, Box<Expr>),
@@ -72,11 +74,17 @@ impl fmt::Display for Expr {
             Expr::Until(lhs, rhs, _) => {
                 s.push_str(&format!("Until({}, {})", lhs, rhs));
             }
+            Expr::NegSince(lhs, rhs, _) => {
+                s.push_str(&format!("NegSince({}, {})", lhs, rhs));
+            }
+            Expr::NegUntil(lhs, rhs, _) => {
+                s.push_str(&format!("NegUntil({}, {})", lhs, rhs));
+            }
             Extend(var1, var2, expr) => {
                 s.push_str(&format!("Extend column {} with {} in {}", var1, var2, expr));
             }
             Project(var, expr) => {
-                s.push_str(&format!("Cut column {} from {}", var, expr));
+                s.push_str(&format!("Cut column {:?} from {}", var, expr));
             }
             Antijoin(lhs, rhs) => {
                 s.push_str(&format!(
@@ -187,13 +195,13 @@ fn generate_boolean_evaluation_plan(f: Formula) -> Expr {
         Formula::NegSince(lhs, rhs, interval) => {
             let lhs_expr = build_assignment(*lhs);
             let rhs_expr = build_assignment(*rhs);
-            build_since(lhs_expr, rhs_expr, interval)
+            build_neg_since(lhs_expr, rhs_expr, interval)
         }
         Formula::NegUntil(lhs, rhs, interval) => {
             let lhs_expr = build_assignment(*lhs);
             let rhs_expr = build_assignment(*rhs);
 
-            build_until(lhs_expr, rhs_expr, interval)
+            build_neg_until(lhs_expr, rhs_expr, interval)
         }
         Exists(var, subf) => {
             let subf_expr = build_assignment(*subf);
@@ -243,7 +251,7 @@ fn build_join(lhs: Expr, rhs: Expr) -> Expr {
     }*/
 }
 
-fn build_neg_projection(var: String, expr: Expr) -> Expr {
+fn build_neg_projection(var: Vec<String>, expr: Expr) -> Expr {
     Project(var, Box::new(expr))
 }
 
@@ -253,6 +261,10 @@ fn build_antijoin(lhs: Expr, rhs: Expr) -> Expr {
 
 fn build_since(lhs: Expr, rhs: Expr, interval: TimeInterval) -> Expr {
     Expr::Since(Box::new(lhs), Box::new(rhs), interval)
+}
+
+fn build_neg_since(lhs: Expr, rhs: Expr, interval: TimeInterval) -> Expr {
+    Expr::NegSince(Box::new(lhs), Box::new(rhs), interval)
 }
 
 fn build_next(lhs: Expr, interval: TimeInterval) -> Expr {
@@ -265,6 +277,10 @@ fn build_prev(lhs: Expr, interval: TimeInterval) -> Expr {
 
 fn build_until(lhs: Expr, rhs: Expr, interval: TimeInterval) -> Expr {
     Expr::Until(Box::new(lhs), Box::new(rhs), interval)
+}
+
+fn build_neg_until(lhs: Expr, rhs: Expr, interval: TimeInterval) -> Expr {
+    Expr::NegUntil(Box::new(lhs), Box::new(rhs), interval)
 }
 
 fn build_once(lhs: Expr, interval : TimeInterval) -> Expr {
@@ -400,9 +416,9 @@ mod tests {
     #[test]
     fn exists_plan() {
         let subf = test_formula(None);
-        let f = build_exists("x".into(), subf.clone());
+        let f = build_exists(vec!["x"], subf.clone());
 
-        let expected = build_neg_projection("x".into(), build_assignment(subf));
+        let expected = build_neg_projection(vec!["x".into()], build_assignment(subf));
 
         test_bool_formula(f, expected)
     }
@@ -434,6 +450,27 @@ mod tests {
         );
 
         let expected = build_since(
+            build_assignment(lhs),
+            build_assignment(rhs),
+            TimeInterval::new(TS::new(1), TS::new(5)),
+        );
+
+        test_bool_formula(f, expected);
+    }
+
+
+    #[test]
+    fn neg_since_plan() {
+        let lhs = build_not(test_formula(Some(vec![1])));
+        let rhs = test_formula(Some(vec![2]));
+
+        let f = formula_syntax_tree::build_neg_since(
+            lhs.clone(),
+            rhs.clone(),
+            TimeInterval::new(TS::new(1), TS::new(5)),
+        );
+
+        let expected = build_neg_since(
             build_assignment(lhs),
             build_assignment(rhs),
             TimeInterval::new(TS::new(1), TS::new(5)),

@@ -396,6 +396,7 @@ impl<'a, G: Scope<Timestamp = usize>> DataflowConstructor<G> {
             Expr::Since(e1, e2, interval) => {
                 let (attrs1, lhs) = self.create_stream_from_evaluation_plan(visitor, *e1, dedup);
                 let (attrs2, rhs) = self.create_stream_from_evaluation_plan(visitor, *e2, dedup);
+
                 lhs.distribute(&mut 0, true, &attrs1, &attrs2).1.since(visitor,
                     rhs.distribute(&mut 0, false, &attrs1, &attrs2).1,
                     self.time_stream.broadcast().clone(), &attrs1, &attrs2, interval, dedup
@@ -407,6 +408,23 @@ impl<'a, G: Scope<Timestamp = usize>> DataflowConstructor<G> {
                 lhs.distribute(&mut 0, true, &attrs1, &attrs2).1.until(
                     visitor,
                     rhs.distribute(&mut 0, false, &attrs1, &attrs2).1,
+                    self.time_stream.broadcast().clone(), &attrs1, &attrs2, interval, dedup
+                )
+            }
+            Expr::NegSince(e1, e2, interval) => {
+                let (attrs1, lhs) = self.create_stream_from_evaluation_plan(visitor, *e1, dedup);
+                let (attrs2, rhs) = self.create_stream_from_evaluation_plan(visitor, *e2, dedup);
+
+                lhs.distribute(&mut 0, true, &attrs1, &attrs2).1.neg_since(
+                    visitor, rhs.distribute(&mut 0, false, &attrs1, &attrs2).1,
+                    self.time_stream.broadcast().clone(), &attrs1, &attrs2, interval, dedup
+                )
+            }
+            Expr::NegUntil(e1, e2, interval) => {
+                let (attrs1, lhs) = self.create_stream_from_evaluation_plan(visitor, *e1, dedup);
+                let (attrs2, rhs) = self.create_stream_from_evaluation_plan(visitor, *e2, dedup);
+                lhs.distribute(&mut 0, true, &attrs1, &attrs2).1.neg_until(
+                    visitor, rhs.distribute(&mut 0, false, &attrs1, &attrs2).1,
                     self.time_stream.broadcast().clone(), &attrs1, &attrs2, interval, dedup
                 )
             }
@@ -422,10 +440,10 @@ impl<'a, G: Scope<Timestamp = usize>> DataflowConstructor<G> {
 
                 lhs.anti_join(visitor, &rhs, &attrs1, &attrs2)
             }
-            Project(var, expr) => {
+            Project(vars, expr) => {
                 let (attrs, stream) = self.create_stream_from_evaluation_plan(visitor, *expr, dedup);
 
-                stream.projection(visitor, &attrs, &vec![var])
+                stream.projection(visitor, &attrs, &vars)
             }
             Extend(var1, var2, expr) => {
                 let (attrs, stream) = self.create_stream_from_evaluation_plan(visitor, *expr, dedup);
@@ -706,7 +724,7 @@ mod tests {
 
         let times = vec![(0, 0), (1, 1), (2, 2), (3, 3), (4,4)];
 
-        let policy = "p(y, x) && x == 3".to_string();
+        let policy = "p(y, x) AND (x = 3)".to_string();
 
         println!("{}", parse_formula(&policy));
 
@@ -717,7 +735,7 @@ mod tests {
 
         test_dataflow(policy, data.clone(), times.clone(), expected);
 
-        let policy = "p(y, x) && x != 3".to_string();
+        let policy = "p(y, x) AND NOT (x=3)".to_string();
 
         println!("{}", parse_formula(&policy));
 
@@ -730,6 +748,114 @@ mod tests {
     }
 
     #[test]
+    fn exists_test() {
+        let data = vec![
+            vec!["p(4, 3)"],
+            vec!["p(6, 5)"],
+            vec!["p(8, 7)"],
+            vec!["p(5, 3)"],
+        ];
+
+        let times = vec![(0, 0), (1, 1), (2, 2), (3, 3), (4,4)];
+
+        let policy = "EXISTSy.p(y, x)".to_string();
+
+        println!("{}", parse_formula(&policy));
+        let expected = vec![
+            (0, vec![Data(true, vec![(Int(3))])]),
+            (1, vec![Data(true, vec![(Int(5))])]),
+            (2, vec![Data(true, vec![(Int(7))])]),
+            (3, vec![Data(true, vec![(Int(3))])]),
+        ];
+
+        test_dataflow(policy, data.clone(), times.clone(), expected);
+
+        let data = vec![
+            vec!["p(1, 4, 3)"],
+            vec!["p(1, 6, 5)"],
+            vec!["p(1, 8, 7)"],
+            vec!["p(1, 5, 3)"],
+        ];
+
+        let times = vec![(0, 0), (1, 1), (2, 2), (3, 3), (4,4)];
+
+        let policy = "EXISTSy,x.p(z,y, x)".to_string();
+
+        println!("{}", parse_formula(&policy));
+        let expected = vec![
+            (0, vec![Data(true, vec![(Int(1))])]),
+            (1, vec![Data(true, vec![(Int(1))])]),
+            (2, vec![Data(true, vec![(Int(1))])]),
+            (3, vec![Data(true, vec![(Int(1))])]),
+        ];
+
+        test_dataflow(policy, data.clone(), times.clone(), expected);
+    }
+
+    #[test]
+    fn equals_test() {
+        let data = vec![
+            vec!["p(4, 3)"],
+            vec!["p(6, 5)"],
+            vec!["p(8, 7)"],
+            vec!["p(5, 3)"],
+        ];
+
+        let times = vec![(0, 0), (1, 1), (2, 2), (3, 3), (4,4)];
+
+        let policy = "p(x,y) AND (x=5)".to_string();
+
+        println!("{}", parse_formula(&policy));
+        let expected = vec![
+            //(2, vec![Data(true, vec![Int(8), Int(7)])]),
+            (3, vec![Data(true, vec![Int(5), Int(3)])]),
+        ];
+
+        test_dataflow(policy, data.clone(), times.clone(), expected);
+
+
+
+        let data = vec![
+            vec!["p(4, 3)"],
+            vec!["p(6, 5)"],
+            vec!["p(8, 7)"],
+            vec!["p(5, 3)"],
+        ];
+
+        let times = vec![(0, 0), (1, 1), (2, 2), (3, 3), (4,4)];
+
+        let policy = "p(x,y) AND NOT (x=5)".to_string();
+
+        println!("{}", parse_formula(&policy));
+        let expected = vec![
+            (0, vec![Data(true, vec![Int(4), Int(3)])]),
+            (1, vec![Data(true, vec![Int(6), Int(5)])]),
+            (2, vec![Data(true, vec![Int(8), Int(7)])]),
+        ];
+
+        test_dataflow(policy, data.clone(), times.clone(), expected);
+    }
+
+    #[test]
+    fn neg_temp_test() {
+        let data = vec![
+            vec!["p(4)", "q(5)"],
+            vec!["p(6)", "q(8)"],
+            vec!["p(8)"],
+            vec!["p(5)"]
+        ];
+
+        let times = vec![(0,0), (1,1), (2,2), (3,3), (4,4)];
+        let policy = "(NOT p(x)) SINCE [0,*) q(x)".to_string();
+        let expected = vec![
+            (0, vec![Data(true, vec![Int(5)])]),
+            (1, vec![Data(true, vec![Int(5)]), Data(true, vec![Int(8)])]),
+            (2, vec![Data(true, vec![Int(5)])]),
+        ];
+        test_dataflow_unordered(policy, data, times, expected);
+    }
+
+    #[test]
     fn prev_test_our() {
         let data = vec![
             vec!["a(2)", "b(2)"],
@@ -738,7 +864,7 @@ mod tests {
         ];
 
         let times = vec![(0,9), (1,10), (2,11)];
-        let policy = "Prev [1,1] (a(x) && b(x))".to_string();
+        let policy = "PREVIOUS [1,1] (a(x) AND b(x))".to_string();
         let expected = vec![
             (1,
              vec![
@@ -757,7 +883,7 @@ mod tests {
         ];
 
         let times = vec![(0,0), (1,1), (2,2), (3,3)];
-        let policy = "Prev [0,inf] a(x) && b(x)".to_string();
+        let policy = "PREVIOUS [0,*) a(x) AND b(x)".to_string();
         let expected = vec![
             (2,
              vec![
@@ -779,7 +905,7 @@ mod tests {
         ];
 
         let times = vec![(0,9), (1,10), (2,11), (3,12), (4,13)];
-        let policy = "Prev [1,1] (a(x) && b(x))".to_string();
+        let policy = "PREVIOUS [1,1] (a(x) AND b(x))".to_string();
         let expected = vec![
             (1,
              vec![
@@ -804,7 +930,7 @@ mod tests {
         ];
 
         let times = vec![(0,0), (1,1), (2,2)];
-        let policy = "Prev [0,inf] a(x)".to_string();
+        let policy = "PREVIOUS [0,*) a(x)".to_string();
         let expected = vec![
             (1,
              vec![
@@ -833,7 +959,7 @@ mod tests {
             (1,1),
             (2,2),
         ];
-        let policy = "Prev [0,inf] b(x)".to_string();
+        let policy = "PREVIOUS [0,*) b(x)".to_string();
 
         let expected = vec![
             (1,
@@ -863,7 +989,7 @@ mod tests {
 
         let times = vec![(0, 0), (1, 1), (2, 2), (3, 3), (4,4)];
 
-        let policy = "p(y, x) && x == 3".to_string();
+        let policy = "p(y, x) AND (x = 3)".to_string();
 
         println!("{}", parse_formula(&policy));
 
@@ -871,7 +997,7 @@ mod tests {
 
         test_dataflow(policy, data.clone(), times.clone(), expected);
 
-        let policy = "p(y, x) && x != 3".to_string();
+        let policy = "p(y, x) AND NOT (x = 3)".to_string();
 
         println!("{}", parse_formula(&policy));
 
@@ -896,7 +1022,7 @@ mod tests {
 
         let times = vec![(0, 0), (1, 1), (2, 2), (3, 3), (4,4)];
 
-        let policy = "p(x, x) && x == 3".to_string();
+        let policy = "p(x, x) AND (x = 3)".to_string();
 
         println!("{}", parse_formula(&policy));
 
@@ -906,7 +1032,7 @@ mod tests {
 
         test_dataflow(policy, data.clone(), times.clone(), expected);
 
-        let policy = "p(x, x) && x != 3".to_string();
+        let policy = "p(x, x) AND NOT (x=3)".to_string();
 
         println!("{}", parse_formula(&policy));
 
@@ -930,7 +1056,7 @@ mod tests {
 
         let times = vec![(0, 0), (1, 1), (2, 2), (3, 3), (4,4)];
 
-        let policy = "p(x, y) && x == y".to_string();
+        let policy = "p(x, y) AND (x = y)".to_string();
 
         println!("{}", parse_formula(&policy));
 
@@ -938,7 +1064,7 @@ mod tests {
 
         test_dataflow(policy, data.clone(), times.clone(), expected);
 
-        let policy = "p(x, y) && x != y".to_string();
+        let policy = "p(x, y) AND NOT (x = y)".to_string();
 
         println!("{}", parse_formula(&policy));
 
@@ -963,7 +1089,7 @@ mod tests {
 
         let times = vec![(0, 0), (1, 1), (2, 2), (3, 3), (4,4)];
 
-        let policy = "p(x, y, z) && x == z".to_string();
+        let policy = "p(x, y, z) AND (x = z)".to_string();
 
         println!("{}", parse_formula(&policy));
 
@@ -974,7 +1100,7 @@ mod tests {
 
         test_dataflow(policy, data.clone(), times.clone(), expected);
 
-        let policy = "p(x, y, z) && x != z".to_string();
+        let policy = "p(x, y, z) AND NOT (x=z)".to_string();
 
         println!("{}", parse_formula(&policy));
 
@@ -997,7 +1123,7 @@ mod tests {
 
         let times = vec![(0, 0), (1, 1), (2, 2), (3, 3), (4,4)];
 
-        let policy = "p(x, x) && x == x".to_string();
+        let policy = "p(x, x) AND (x=x)".to_string();
 
         println!("{}", parse_formula(&policy));
 
@@ -1010,7 +1136,7 @@ mod tests {
 
         test_dataflow(policy, data.clone(), times.clone(), expected);
 
-        let policy = "p(x, x) && x != x".to_string();
+        let policy = "p(x, x) AND NOT (x=x)".to_string();
 
         println!("{}", parse_formula(&policy));
 
@@ -1329,7 +1455,7 @@ mod tests {
 
         let times = vec![(0, 0), (1, 1), (2, 2), (3, 3)];
 
-        let policy = "p(x)&&q(x)".to_string();
+        let policy = "p(x) AND q(x)".to_string();
 
         let expected = vec![
             (0, vec![Data(true, vec![Int(3)])]),
@@ -1349,7 +1475,7 @@ mod tests {
 
         let times = vec![(0, 0), (1, 1), (2, 2), (3, 3)];
 
-        let policy = "p(x, y)&&q(x, z)".to_string();
+        let policy = "p(x, y) AND q(x, z)".to_string();
 
         let expected = vec![
             (0, vec![Data(true, vec![(Int(3)), (Int(5)), (Int(4))])]),
@@ -1369,7 +1495,7 @@ mod tests {
 
         let times = vec![(0, 0), (1, 1), (2, 2), (3, 3)];
 
-        let policy = "p(x)&&~q(x)".to_string();
+        let policy = "p(x) AND NOT q(x)".to_string();
 
         let expected = vec![(2, vec![Data(true, vec![(Int(7))])])];
 
@@ -1386,7 +1512,7 @@ mod tests {
 
         let times = vec![(0, 0), (1, 1), (2, 2), (3, 3)];
 
-        let policy = "Ex.(p(x, y)&&q(x, z))".to_string();
+        let policy = "EXISTSx.(p(x, y) AND q(x, z))".to_string();
         //let policy = "p(x, y)&&q(x, z)".to_string();
 
         let expected = vec![
@@ -1407,7 +1533,7 @@ mod tests {
 
         let times = vec![(0, 0), (1, 1), (2, 2), (3, 3)];
 
-        let policy = "Ex.(p(y, x)&&q(x, z))".to_string();
+        let policy = "EXISTSx.(p(y, x) AND q(x, z))".to_string();
 
         println!("{}", parse_formula(&policy));
 
@@ -1426,7 +1552,7 @@ mod tests {
 
         let times = vec![(0, 0), (1, 1), (2, 2)];
 
-        let policy = "true <U> [0, 1] q(x,y)".to_string();
+        let policy = "TRUE UNTIL [0, 1] q(x,y)".to_string();
 
         let expected = vec![
             (0, vec![Data(true, vec![Int(3), Int(5)]), Data(true, vec![Int(5), Int(7)])]),
@@ -1436,7 +1562,7 @@ mod tests {
 
         test_dataflow_unordered(policy, data.clone(), times.clone(), expected);
 
-        let policy = "true <U> [10, 20] q(x,y)".to_string();
+        let policy = "TRUE UNTIL [10, 20] q(x,y)".to_string();
 
         let times = vec![(0, 10), (1, 20), (2, 30)];
         let expected = vec![
@@ -1459,7 +1585,7 @@ mod tests {
         ];
 
         // join A && B
-        let policy = "A(a,b) && B(b,c) ".to_string();
+        let policy = "A(a,b) AND B(b,c)".to_string();
 
         let expected = vec![
             (0, vec![Data(true, vec![Int(1), Int(1), Int(2)])]),
@@ -1471,7 +1597,7 @@ mod tests {
 
         // once and join
         println!("--------------------- Once and Join");
-        let policy = "Once [0, 7] (A(a,b) && B(b,c))".to_string();
+        let policy = "ONCE [0, 7] (A(a,b) AND B(b,c))".to_string();
         let expected = vec![
             (0, vec![Data(true, vec![Int(1), Int(1), Int(2)])], ),
             (1, vec![Data(true, vec![Int(1), Int(1), Int(2)]), Data(true, vec![Int(1), Int(2), Int(1)])]),
@@ -1483,7 +1609,7 @@ mod tests {
         test_dataflow_unordered(policy, data.clone(), times.clone(), expected);
 
         // eventually
-        let policy = "Eventually [0, 7] C(z, x)".to_string();
+        let policy = "EVENTUALLY [0, 7] C(z, x)".to_string();
         let expected = vec![
             (0, vec![Data(true, vec![Int(1), Int(1)])]),
             (1, vec![Data(true, vec![Int(1), Int(1)])]),
@@ -1499,7 +1625,7 @@ mod tests {
             vec!["A(1, 1, 2)", "A(1, 2, 1)", "C(1, 1)"],
             vec!["A(1, 1, 2)", "A(1, 2, 1)", "A(2, 2, 2)", "C(1, 1)"],
         ];
-        let policy = "A(x, y, z) && ~ C(z, x)".to_string();
+        let policy = "A(x, y, z) AND NOT C(z, x)".to_string();
         let expected = vec![
             (0, vec![Data(true, vec![Int(1), Int(1), Int(2)])]),
             (1, vec![Data(true, vec![Int(1), Int(1), Int(2)])]),
@@ -1518,7 +1644,7 @@ mod tests {
             vec!["A(1, 2)", "B(2, 1)"],
             vec!["B(2, 2)", "A(2, 2)", "C(1,1)"],
         ];
-        let policy = "(Once[0, 7] (A(x,y) && B(y,z))) && ~(Eventually [0, 7] C(z, x))".to_string();
+        let policy = "(ONCE[0, 7] (A(x,y) AND B(y,z))) AND NOT (EVENTUALLY[0, 7] C(z, x))".to_string();
         let expected = vec![
             (0, vec![Data(true, vec![Int(1), Int(1), Int(2)])]),
             (1, vec![Data(true, vec![Int(1), Int(1), Int(2)])]),
@@ -1550,7 +1676,7 @@ mod tests {
 
     #[test]
     fn wikipedia_case_study() {
-        let x = "edit(user,0) && Once[1,3] (edit(user,0) && Once[1,3] edit(user,0))".to_string();
+        let x = "edit(user,0) AND ONCE[1,3] (edit(user,0) AND ONCE[1,3] edit(user,0))".to_string();
         let graph = parse_formula(&x); //generate_evaluation_plan(&parse_formula(&x));
         let exp = build_conj(build_fact("edit", vec!["user", "0"]),
                 build_once(build_conj(

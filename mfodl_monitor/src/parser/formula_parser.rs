@@ -124,12 +124,20 @@ named!(temp_or_since<&str, Formula>,
                  e: temp_or_until >>
                  ((e, time_frame))
             )))) >>
-        (
-            match rhs {
-                Some((v, interval)) => build_since(lhs, v, interval),
-                None    => lhs
+        (match lhs {
+            Formula::Not(_) => {
+                match rhs {
+                    Some((v, interval)) => build_neg_since(lhs, v, interval),
+                    None => lhs
+                }
             }
-        )
+            _ => {
+                match rhs {
+                    Some((v, interval)) => build_since(lhs, v, interval),
+                    None => lhs
+                }
+            }
+        })
     ))
 );
 
@@ -336,10 +344,11 @@ named!(not<&str, Formula>,
 named!(exists<&str, Formula>,
     ws!(do_parse!(
         tag!("EXISTS") >>
-        var: alpha >>
+        vars: separated_list_complete!(char!(','), alpha) >>
+        //var: alpha >>
         tag!(".") >>
         t: formula_l1 >>
-        (build_exists(var, t))
+        (build_exists(vars, t))
     ))
 );
 
@@ -351,10 +360,11 @@ named!(exists<&str, Formula>,
 named!(forall<&str, Formula>,
     ws!(do_parse!(
         tag!("FORALL") >>
-        var: alpha >>
+        vars: separated_list_complete!(char!(','), alpha) >>
+        //var: alpha >>
         tag!(".") >>
         f: formula_l1 >>
-        (build_forall(var, f))
+        (build_forall(vars, f))
     ))
 );
 
@@ -536,6 +546,18 @@ mod tests {
         let output = parse_formula(input);
         let expected_output = build_since(
             test_formula(None),
+            test_formula(None),
+            TimeInterval::new(default_start_time(), TS::infinity()),
+        );
+        assert_eq!(expected_output, output);
+    }
+
+    #[test]
+    fn neg_since_basic() {
+        let input = &format!("(NOT {s}) SINCE [0,*){s}", s = TEST_FACT);
+        let output = parse_formula(input);
+        let expected_output = build_neg_since(
+            build_not(test_formula(None)),
             test_formula(None),
             TimeInterval::new(default_start_time(), TS::infinity()),
         );
@@ -731,7 +753,7 @@ mod tests {
     fn disjunction_exists() {
         let input = &format!("EXISTSx.{s} OR {s}", s = TEST_FACT);
         let output = parse_formula(input);
-        let expected_output = build_disj(build_exists("x", test_formula(None)), test_formula(None));
+        let expected_output = build_disj(build_exists(vec!["x"], test_formula(None)), test_formula(None));
 
         assert_eq!(expected_output, output);
     }
@@ -801,7 +823,7 @@ mod tests {
         let input = &format!("EXISTSx.{}", TEST_FACT);
 
         let output = parse_formula(input);
-        let expected_output = build_exists("x", test_formula(None));
+        let expected_output = build_exists(vec!["x"], test_formula(None));
 
         assert_eq!(expected_output, output);
     }
@@ -811,7 +833,7 @@ mod tests {
         let input = &format!("EXISTSx.(NOT {})", TEST_FACT);
 
         let output = parse_formula(input);
-        let expected_output = build_exists("x", build_not(test_formula(None)));
+        let expected_output = build_exists(vec!["x"], build_not(test_formula(None)));
 
         assert_eq!(expected_output, output);
     }
@@ -821,7 +843,7 @@ mod tests {
         let input = &format!("EXISTSx.{s} AND {s}", s = TEST_FACT);
 
         let output = parse_formula(input);
-        let expected_output = build_conj(build_exists("x", test_formula(None)), test_formula(None));
+        let expected_output = build_conj(build_exists(vec!["x"], test_formula(None)), test_formula(None));
         assert_eq!(expected_output, output);
     }
 
@@ -830,7 +852,7 @@ mod tests {
         let input = &format!("EXISTSx.({s} AND {s})", s = TEST_FACT);
 
         let output = parse_formula(input);
-        let expected_output = build_exists("x", build_conj(test_formula(None), test_formula(None)));
+        let expected_output = build_exists(vec!["x"], build_conj(test_formula(None), test_formula(None)));
         assert_eq!(expected_output, output);
     }
 
@@ -840,7 +862,7 @@ mod tests {
 
         let output = parse_formula(input);
         let expected_output = build_conj(
-            build_exists("x", build_not(test_formula(None))),
+            build_exists(vec!["x"], build_not(test_formula(None))),
             build_not(test_formula(None)),
         );
         assert_eq!(expected_output, output);
@@ -851,7 +873,7 @@ mod tests {
         let input = &format!("{s} AND EXISTS x.{s}", s = TEST_FACT);
 
         let output = parse_formula(input);
-        let expected_output = build_conj(test_formula(None), build_exists("x", test_formula(None)));
+        let expected_output = build_conj(test_formula(None), build_exists(vec!["x"], test_formula(None)));
         assert_eq!(expected_output, output);
     }
 
@@ -862,7 +884,7 @@ mod tests {
         let output = parse_formula(input);
         let expected_output = build_conj(
             test_formula(None),
-            build_not(build_exists("x", test_formula(None))),
+            build_not(build_exists(vec!["x"], test_formula(None))),
         );
 
         assert_eq!(expected_output, output);
@@ -873,7 +895,7 @@ mod tests {
         let input = &format!("FORALLx.{}", TEST_FACT);
 
         let output = parse_formula(input);
-        let expected_output = build_forall("x", test_formula(None));
+        let expected_output = build_forall(vec!["x"], test_formula(None));
 
         assert_eq!(expected_output, output);
     }
@@ -886,12 +908,12 @@ mod tests {
         let expected_output = build_conj(
             build_not(build_conj(test_formula(None), test_formula(None))),
             build_exists(
-                "x",
+                vec!["x"],
                 build_conj(
                     test_formula(None),
                     build_conj(
                         build_not(test_formula(None)),
-                        build_exists("y", test_formula(None)),
+                        build_exists(vec!["y"], test_formula(None)),
                     ),
                 ),
             ),
@@ -1008,8 +1030,8 @@ mod tests {
         let lhs = "ONCE [0,108000] (EXISTSu.EXISTSv.insert(u,\'db2\',v,data))".to_string();
         let rhs = "EVENTUALLY[0,108000] (EXISTSu.EXISTSv.insert(u,\'db2\',v,data))".to_string();
 
-        let lhs_expected = build_once(build_exists("u", build_exists("v", build_fact("insert", vec!["u", "'db2'", "v", "data"]))), TimeInterval::new(TS::new(0), TS::new(108000)));
-        let rhs_expected = build_eventually(build_exists("u", build_exists("v", build_fact("insert", vec!["u", "'db2'", "v", "data"]))), TimeInterval::new(TS::new(0), TS::new(108000)));
+        let lhs_expected = build_once(build_exists(vec!["u"], build_exists(vec!["v"], build_fact("insert", vec!["u", "'db2'", "v", "data"]))), TimeInterval::new(TS::new(0), TS::new(108000)));
+        let rhs_expected = build_eventually(build_exists(vec!["u"], build_exists(vec!["v"], build_fact("insert", vec!["u", "'db2'", "v", "data"]))), TimeInterval::new(TS::new(0), TS::new(108000)));
 
         let lhs_actual = parse_formula(&lhs);
         assert_eq!(lhs_actual, lhs_expected);
