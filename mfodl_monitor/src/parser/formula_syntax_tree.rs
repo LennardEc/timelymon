@@ -24,6 +24,8 @@ pub enum Formula {
 
     Since(Box<Formula>, Box<Formula>, TimeInterval),
     Until(Box<Formula>, Box<Formula>, TimeInterval),
+    NegSince(Box<Formula>, Box<Formula>, TimeInterval),
+    NegUntil(Box<Formula>, Box<Formula>, TimeInterval),
     Once(Box<Formula>, TimeInterval),
     Eventually(Box<Formula>, TimeInterval),
 
@@ -160,6 +162,30 @@ impl fmt::Display for Formula {
                 tmp.push_str(&"]");
                 str.push_str(&bracket_string(tmp))
             }
+            NegSince(lhs, rhs, time) => {
+                let mut tmp = String::new();
+                tmp.push_str(&(*lhs).to_string());
+                tmp.push_str(&"<Neg_S>");
+                tmp.push_str(&(rhs).to_string());
+                tmp.push_str(&"[");
+                tmp.push_str(&*time.start.to_string());
+                tmp.push_str(&", ");
+                tmp.push_str(&*time.end.to_string());
+                tmp.push_str(&"]");
+                str.push_str(&bracket_string(tmp))
+            }
+            NegUntil(lhs, rhs, time) => {
+                let mut tmp = String::new();
+                tmp.push_str(&(*lhs).to_string());
+                tmp.push_str(&"<Neg_U>");
+                tmp.push_str(&(rhs).to_string());
+                tmp.push_str(&"[");
+                tmp.push_str(&*time.start.to_string());
+                tmp.push_str(&", ");
+                tmp.push_str(&*time.end.to_string());
+                tmp.push_str(&"]");
+                str.push_str(&bracket_string(tmp))
+            }
             Equals(var, val) => {
                 str.push_str(&format!("{} == {}", var.to_string(), val.to_string()));
             }
@@ -249,7 +275,8 @@ pub fn free_variables(f: Formula) -> BTreeSet<Arg> {
             let l = free_variables(*lhs);
             return l;
         }
-        Since(lhs, rhs, _time) | Until(lhs, rhs, _time) => {
+        Since(lhs, rhs, _time) | Until(lhs, rhs, _time)
+         | NegSince(lhs, rhs, _) | NegUntil(lhs, rhs, _)=> {
             let mut l = free_variables(*lhs);
             let mut r = free_variables(*rhs);
             l.append(&mut r);
@@ -320,22 +347,22 @@ pub fn build_fact_int(name: &str, vs: Vec<i32>) -> Formula {
 }
 
 pub fn build_not(f: Formula) -> Formula {
-    if !cfg!(feature = "simplify_formulas") {
+    //if !cfg!(feature = "simplify_formulas") {
         match f.clone() {
             Not(subf) => {
-                return *subf;
+                *subf
             }
             Equals(var, val) => {
-                return build_not_equals(&var, *val);
+                build_not_equals(&var, *val)
             }
-            NotEquals(var, val) => {
+            /*NotEquals(var, val) => {
                 return build_equals(&var, *val);
-            }
-            _ => (),
+            }*/
+            _ => Not(Box::new(f))
         }
-    }
+    //}
 
-    Not(Box::new(f))
+    //Not(Box::new(f))
 }
 
 pub fn build_equals(var: &str, val: Arg) -> Formula {

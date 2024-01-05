@@ -672,6 +672,7 @@ impl<G: Scope<Timestamp = usize>> Operators<G> for Stream<G, Record> {
                     for rec in lhs_vec.drain(..) {
                         match rec {
                             Data(_, tuple) => {
+                                // todo try to deduct from context if we can output without knowing the ts
                                 if time_table.get(&tp).is_some() {
                                     out(process_alpha(tp, &mut time_table, tuple, &mut alphas, interval, true), &mut results, &mut unique_res);
                                 } else {

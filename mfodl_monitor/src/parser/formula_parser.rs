@@ -6,7 +6,7 @@ use nom::{alpha, alphanumeric, digit};
 
 use parser::formula_syntax_tree::*;
 use timeunits::*;
-use parser::parser::Constant::{Str, Int};
+use parser::formula_parser::Constant::{Str, Int};
 
 /// formula       --> iff
 /// iff           --> implication '<->' implication
@@ -48,7 +48,7 @@ named!(iff<&str, Formula>,
     ws!(do_parse!(
         lhs: implication >>
         rhs: opt!(complete!(ws!(do_parse!(
-            tag!("<->") >>
+            tag!("EQUIV") >>
             f: implication >>
             (f)
         )))) >>
@@ -66,7 +66,7 @@ named!(implication<&str, Formula>,
     ws!(do_parse!(
         lhs: conj >>
         rhs: opt!(complete!(ws!(do_parse!(
-            tag!("->") >>
+            tag!("IMPLIES") >>
             f: conj >>
             (f)
         )))) >>
@@ -84,7 +84,7 @@ named!(conj<&str, Formula>,
     ws!(do_parse!(
         lhs: disj >>
         rhs: opt!(complete!(ws!(do_parse!(
-                 tag!("&&") >>
+                 tag!("AND") >>
                  e: alt!(conj) >>
                  (e)
             )))) >>
@@ -102,7 +102,7 @@ named!(disj<&str, Formula>,
     ws!(do_parse!(
         lhs: temp_or_since >>
         rhs: opt!(complete!(ws!(do_parse!(
-                 tag!("||") >>
+                 tag!("OR") >>
                  e: disj >>
                  (e)
             )))) >>
@@ -119,8 +119,8 @@ named!(temp_or_since<&str, Formula>,
     ws!(do_parse!(
         lhs: temp_or_until >>
         rhs: opt!(complete!(ws!(do_parse!(
-                 tag!("<S>") >>
-                 time_frame: interval >>
+                 tag!("SINCE") >>
+                 time_frame: interval >> // todo
                  e: temp_or_until >>
                  ((e, time_frame))
             )))) >>
@@ -138,7 +138,7 @@ named!(temp_or_until<&str, Formula>,
     ws!(do_parse!(
         lhs: formula_l1 >>
         rhs: opt!(complete!(ws!(do_parse!(
-                 tag!("<U>") >>
+                 tag!("UNTIL") >>
                  time_frame: interval >>
                  e: formula_l1 >>
                  ((e, time_frame))
@@ -156,7 +156,7 @@ named!(temp_or_until<&str, Formula>,
 named!(equals<&str, Formula>,
     ws!(do_parse!(
         var: variable >>
-        tag!("==") >>
+        tag!("=") >>
         val: ws!(alt_complete!(
                 string | number | variable
             )) >>
@@ -170,6 +170,7 @@ named!(equals<&str, Formula>,
     ))
 );
 
+/*//todo not equals will be build with equals
 named!(not_equals<&str, Formula>,
     ws!(do_parse!(
         var: variable >>
@@ -185,7 +186,7 @@ named!(not_equals<&str, Formula>,
             }
         })
     ))
-);
+);*/
 
 // formula_l1 = not | formula_l2
 named!(formula_l1<&str, Formula>,
@@ -198,13 +199,13 @@ named!(formula_l1<&str, Formula>,
 //              exists | forall | fact
 named!(formula_l2<&str, Formula>,
     ws!(alt_complete!(
-        true_f | false_f | once | eventually | bracketted_formula | prev | next | forall | exists | fact | empty_fact | eos | equals | not_equals | always | historically
+        true_f | false_f | once | eventually | bracketted_formula | prev | next | forall | exists | fact | empty_fact | eos | equals | always | historically
     ))
 );
 
 named!(prev<&str, Formula>,
     ws!(do_parse!(
-        tag!("Prev") >>
+        tag!("PREVIOUS") >>
         time_frame: interval >>
         f: formula_l2 >>
         (build_prev(f, time_frame))
@@ -213,7 +214,7 @@ named!(prev<&str, Formula>,
 
 named!(next<&str, Formula>,
     ws!(do_parse!(
-        tag!("Next") >>
+        tag!("NEXT") >>
         time_frame: interval >>
         f: formula_l2 >>
         (build_next(f, time_frame))
@@ -223,7 +224,7 @@ named!(next<&str, Formula>,
 
 named!(always<&str, Formula>,
     ws!(do_parse!(
-        tag!("Always") >>
+        tag!("ALWAYS") >>
         time_frame: interval >>
         rhs: formula_l1 >>
             (
@@ -235,7 +236,7 @@ named!(always<&str, Formula>,
 
 named!(historically<&str, Formula>,
     ws!(do_parse!(
-        tag!("Historically") >>
+        tag!("PAST_ALWAYS") >>
         time_frame: interval >>
         rhs: formula_l1 >>
         (build_historically(rhs, time_frame))
@@ -245,7 +246,7 @@ named!(historically<&str, Formula>,
 
 named!(once<&str, Formula>,
     ws!(do_parse!(
-        tag!("Once") >>
+        tag!("ONCE") >>
         time_frame: interval >>
         rhs: formula_l2 >>
         (build_once(rhs, time_frame))
@@ -255,7 +256,7 @@ named!(once<&str, Formula>,
 
 named!(eventually<&str, Formula>,
     ws!(do_parse!(
-        tag!("Eventually") >>
+        tag!("EVENTUALLY") >>
         time_frame: interval >>
         rhs: formula_l2 >>
             (build_eventually(rhs, time_frame))
@@ -301,14 +302,14 @@ named!(eos<&str, Formula>,
 
 named!(true_f<&str, Formula>,
     ws!(do_parse!(
-        tag!("true") >>
+        tag!("TRUE") >>
         (build_true())
     ))
 );
 
 named!(false_f<&str, Formula>,
     ws!(do_parse!(
-        tag!("false") >>
+        tag!("FALSE") >>
         (build_false())
     ))
 );
@@ -320,7 +321,7 @@ named!(false_f<&str, Formula>,
 ///   ~p && q = ((~p) && q)
 named!(not<&str, Formula>,
     ws!(do_parse!(
-        tag!("~") >>
+        tag!("NOT") >>
         f: formula_l1 >>
         (build_not(f))
     ))
@@ -334,7 +335,7 @@ named!(not<&str, Formula>,
 ///   Ex.~p(4) = Ex.(~p(4))
 named!(exists<&str, Formula>,
     ws!(do_parse!(
-        tag!("E") >>
+        tag!("EXISTS") >>
         var: alpha >>
         tag!(".") >>
         t: formula_l1 >>
@@ -349,7 +350,7 @@ named!(exists<&str, Formula>,
 ///   Ax.~p(4) = Ax.(~p(4))
 named!(forall<&str, Formula>,
     ws!(do_parse!(
-        tag!("A") >>
+        tag!("FORALL") >>
         var: alpha >>
         tag!(".") >>
         f: formula_l1 >>
@@ -416,21 +417,33 @@ named!(interval<&str, TimeInterval>,
 /// necessarily, once, trigger, etc
 named!(fin_interval<&str, TimeInterval>,
     ws!(do_parse!(
-       tag!("[") >>
+       open_paran: take!(1) >>
        start: digit >>
        tag!(",") >>
        end: digit >>
-       tag!("]") >>
-       (TimeInterval::new(TS::new(start.parse::<usize>().unwrap()), TS::new(end.parse::<usize>().unwrap())))
+       closing_paran: take!(1) >>
+       (if open_paran == "[" && closing_paran == "]" {
+           TimeInterval::new(TS::new(start.parse::<usize>().unwrap()), TS::new(end.parse::<usize>().unwrap()))
+       } else if open_paran == "(" && closing_paran == ")" {
+            TimeInterval::new(TS::new(start.parse::<usize>().unwrap()+1), TS::new(end.parse::<usize>().unwrap()-1))
+       } else if open_paran == "[" && closing_paran == ")" {
+            TimeInterval::new(TS::new(start.parse::<usize>().unwrap()), TS::new(end.parse::<usize>().unwrap()-1))
+       } else { //if open_paran == "(" && closing_paran == "]" {
+            TimeInterval::new(TS::new(start.parse::<usize>().unwrap()+1), TS::new(end.parse::<usize>().unwrap()))
+       })
     ))
 );
 
 named!(inf_interval<&str, TimeInterval>,
     ws!(do_parse!(
-       tag!("[") >>
+       open_paran: take!(1) >>
        start: digit >>
-       tag!(",inf]") >>
-       (TimeInterval::new(TS::new(start.parse::<usize>().unwrap()), TS::INFINITY))
+       tag!(",*)") >>
+       (if open_paran == "[" {
+           TimeInterval::new(TS::new(start.parse::<usize>().unwrap()), TS::INFINITY)
+        } else {
+            TimeInterval::new(TS::new(start.parse::<usize>().unwrap()+1), TS::INFINITY)
+        })
     ))
 );
 
@@ -442,17 +455,17 @@ mod tests {
     
     use parser::formula_syntax_tree::*;
     use parser::formula_syntax_tree::Constant::{Int, Str};
-    use parser::parser::{fin_interval, inf_interval, interval};
+    use parser::formula_parser::{fin_interval, inf_interval, interval};
 
     use timeunits::{TimeInterval, TS};
 
     #[test]
     fn inf_interval_test() {
-        let x = "[0,inf]";
+        let x = "[0,*)";
         let (_, output) = inf_interval(x).unwrap();
         println!("[{},{}]", output.start, output.get_raw_end());
 
-        let x1 = "[1000,inf]";
+        let x1 = "[1000,*)";
         let (_, output) = inf_interval(x1).unwrap();
         println!("[{},{}]", output.start, output.get_raw_end());
     }
@@ -470,18 +483,30 @@ mod tests {
 
     #[test]
     fn interval_test() {
-        let x = "[0,inf]";
+        let x = "[0,*)";
         let (_, output) = interval(x).unwrap();
-        println!("[{},{}]", output.start, output.get_raw_end());
+        println!("[{},{}]", output.start, output.is_infinite());
 
         let x1 = "[1000,2000]";
+        let (_, output) = interval(x1).unwrap();
+        println!("[{},{}]", output.start, output.end);
+
+        let x1 = "(1000,2000)";
+        let (_, output) = interval(x1).unwrap();
+        println!("[{},{}]", output.start, output.end);
+
+        let x1 = "[1000,2000)";
+        let (_, output) = interval(x1).unwrap();
+        println!("[{},{}]", output.start, output.end);
+
+        let x1 = "(1000,2000]";
         let (_, output) = interval(x1).unwrap();
         println!("[{},{}]", output.start, output.end);
     }
 
     #[test]
     fn implication_basic() {
-        let input = &format!("{s}->{s}", s = TEST_FACT);
+        let input = &format!("{s} IMPLIES {s}", s = TEST_FACT);
         let not_input = &format!("{s}", s = TEST_FACT);
         let output = parse_formula(input);
         let not_output = parse_formula(not_input);
@@ -492,7 +517,7 @@ mod tests {
 
     #[test]
     fn iff_basic() {
-        let input = &format!("{s}<->{s}", s = TEST_FACT);
+        let input = &format!("{s} EQUIV {s}", s = TEST_FACT);
         let output = parse_formula(input);
         let expected_output = build_iff(test_formula(None), test_formula(None));
         assert_eq!(expected_output, output);
@@ -507,7 +532,7 @@ mod tests {
 
     #[test]
     fn since_basic() {
-        let input = &format!("{s}<S>[0,inf]{s}", s = TEST_FACT);
+        let input = &format!("{s} SINCE [0,*){s}", s = TEST_FACT);
         let output = parse_formula(input);
         let expected_output = build_since(
             test_formula(None),
@@ -519,7 +544,7 @@ mod tests {
 
     #[test]
     fn until_basic() {
-        let input = &format!("({s}&&{s})<U>[0,inf]{s}", s = TEST_FACT);
+        let input = &format!("({s} AND {s}) UNTIL [0,*){s}", s = TEST_FACT);
         let output = parse_formula(input);
         let expected_output = build_until(
             build_conj(test_formula(None), test_formula(None)),
@@ -533,7 +558,7 @@ mod tests {
 
     #[test]
     fn once_basic() {
-        let input = &format!("Once [0,1] {s}", s = TEST_FACT);
+        let input = &format!("ONCE [0,1] {s}", s = TEST_FACT);
         let output = parse_formula(input);
         let expected_output =
             build_once(test_formula(None), TimeInterval::new(TS::new(0), TS::new(1)));
@@ -542,7 +567,7 @@ mod tests {
 
     #[test]
     fn variable_patterns() {
-        let input = &format!("(Once [0,1] A(x,y) && B(y,z)) && ~Eventually [0,1] C(z,x)");
+        let input = &format!("(ONCE [0,1] A(x,y) AND B(y,z)) AND NOT EVENTUALLY [0,1] C(z,x)");
         let output = parse_formula(input);
         let expected_output =
         build_anticonj(
@@ -557,7 +582,7 @@ mod tests {
 
     #[test]
     fn next() {
-        let input = &format!("Next [0,1] {s}", s = TEST_FACT);
+        let input = &format!("NEXT [0,1] {s}", s = TEST_FACT);
         let output = parse_formula(input);
         let expected_output =
             build_next(test_formula(None), TimeInterval::new(TS::new(0), TS::new(1)));
@@ -566,7 +591,7 @@ mod tests {
 
     #[test]
     fn prev() {
-        let input = &format!("Prev [0,1] {s}", s = TEST_FACT);
+        let input = &format!("PREVIOUS [0,1] {s}", s = TEST_FACT);
         let output = parse_formula(input);
         let expected_output =
             build_prev(test_formula(None), TimeInterval::new(TS::new(0), TS::new(1)));
@@ -575,7 +600,7 @@ mod tests {
 
     #[test]
     fn eventually_basic() {
-        let input = &format!("Eventually [0,1] {s}", s = TEST_FACT);
+        let input = &format!("EVENTUALLY [0,1] {s}", s = TEST_FACT);
         let output = parse_formula(input);
         let expected_output =
             build_eventually(test_formula(None), TimeInterval::new(TS::new(0), TS::new(1)));
@@ -584,7 +609,7 @@ mod tests {
 
     #[test]
     fn historically_basic() {
-        let input = &format!("Historically [0,1] {s}", s = TEST_FACT);
+        let input = &format!("PAST_ALWAYS [0,1] {s}", s = TEST_FACT);
         let output = parse_formula(input);
         //let expected_output = build_historically( TEST_FORMULA!(), TimeInterval::new(TS::new(0), TS::new(1)));
         let expected_output = build_not(build_once(
@@ -596,12 +621,21 @@ mod tests {
 
     #[test]
     fn always_basic() {
-        let input = &format!("Always [0,1] {s}", s = TEST_FACT);
+        let input = &format!("ALWAYS [0,1] {s}", s = TEST_FACT);
         let output = parse_formula(input);
         //let expected_output = build_historically( TEST_FORMULA!(), TimeInterval::new(TS::new(0), TS::new(1)));
         let expected_output = build_not(build_eventually(
             build_not(test_formula(None)),
             TimeInterval::new(TS::new(0), TS::new(1)),
+        ));
+        assert_eq!(expected_output, output);
+
+        let input = &format!("ALWAYS [0,1) {s}", s = TEST_FACT);
+        let output = parse_formula(input);
+        //let expected_output = build_historically( TEST_FORMULA!(), TimeInterval::new(TS::new(0), TS::new(1)));
+        let expected_output = build_not(build_eventually(
+            build_not(test_formula(None)),
+            TimeInterval::new(TS::new(0), TS::new(0)),
         ));
         assert_eq!(expected_output, output);
     }
@@ -655,14 +689,14 @@ mod tests {
 
     #[test]
     fn and_basic() {
-        let output = parse_formula(&format!("{s}&&{s}", s = TEST_FACT));
+        let output = parse_formula(&format!("{s} AND {s}", s = TEST_FACT));
         let expected_output = build_conj(test_formula(None), test_formula(None));
         assert_eq!(expected_output, output);
     }
 
     #[test]
     fn and_multiple() {
-        let input = &format!("{s}&&{s}&&{s}", s = TEST_FACT);
+        let input = &format!("{s} AND {s} AND {s}", s = TEST_FACT);
         let output = parse_formula(input);
         let expected_output = build_conj(
             test_formula(None),
@@ -674,7 +708,7 @@ mod tests {
 
     #[test]
     fn disjunction_simple() {
-        let input = &format!("{s}||{s}", s = TEST_FACT);
+        let input = &format!("{s} OR {s}", s = TEST_FACT);
         let output = parse_formula(input);
         let expected_output = build_disj(test_formula(None), test_formula(None));
 
@@ -683,7 +717,7 @@ mod tests {
 
     #[test]
     fn disjunction_and_precedence() {
-        let input = &format!("{s}||{s}&&{s}||{s}", s = TEST_FACT);
+        let input = &format!("{s} OR {s} AND {s} OR {s}", s = TEST_FACT);
         let output = parse_formula(input);
         let expected_output = build_conj(
             build_disj(test_formula(None), test_formula(None)),
@@ -695,7 +729,7 @@ mod tests {
 
     #[test]
     fn disjunction_exists() {
-        let input = &format!("Ex.{s}||{s}", s = TEST_FACT);
+        let input = &format!("EXISTSx.{s} OR {s}", s = TEST_FACT);
         let output = parse_formula(input);
         let expected_output = build_disj(build_exists("x", test_formula(None)), test_formula(None));
 
@@ -704,7 +738,7 @@ mod tests {
 
     #[test]
     fn not_basic() {
-        let input = &format!("~{}", TEST_FACT);
+        let input = &format!("NOT {}", TEST_FACT);
 
         let output = parse_formula(input);
         let expected_output = build_not(test_formula(None));
@@ -713,7 +747,7 @@ mod tests {
 
     #[test]
     fn not_double() {
-        let input = &format!("~~{}", TEST_FACT);
+        let input = &format!("NOT NOT {}", TEST_FACT);
 
         let output = parse_formula(input);
         let expected_output = build_not(build_not(test_formula(None)));
@@ -723,7 +757,7 @@ mod tests {
 
     #[test]
     fn not_and_combination_left() {
-        let input = &format!("~{s} && {s}", s = TEST_FACT);
+        let input = &format!("NOT {s} AND {s}", s = TEST_FACT);
 
         let output = parse_formula(input);
         let expected_output = build_conj(build_not(test_formula(None)), test_formula(None));
@@ -733,7 +767,7 @@ mod tests {
 
     #[test]
     fn not_and_combination_right() {
-        let input = &format!("{s} && ~{s}", s = TEST_FACT);
+        let input = &format!("{s} AND NOT {s}", s = TEST_FACT);
 
         let output = parse_formula(input);
         let expected_output = build_conj(test_formula(None), build_not(test_formula(None)));
@@ -742,7 +776,7 @@ mod tests {
 
     #[test]
     fn not_and_combination_left_right() {
-        let input = &format!("~{s} && ~{s}", s = TEST_FACT);
+        let input = &format!("NOT {s} AND NOT {s}", s = TEST_FACT);
 
         let output = parse_formula(input);
         let expected_output = build_conj(build_not(test_formula(None)), build_not(test_formula(None)));
@@ -752,7 +786,7 @@ mod tests {
 
     #[test]
     fn not_and_multiple_combination_left_right() {
-        let input = &format!("~{s} && {s} && ~{s}", s = TEST_FACT);
+        let input = &format!("NOT {s} AND {s} AND NOT {s}", s = TEST_FACT);
 
         let output = parse_formula(input);
         let expected_output = build_conj(
@@ -764,7 +798,7 @@ mod tests {
 
     #[test]
     fn exists_basic() {
-        let input = &format!("Ex.{}", TEST_FACT);
+        let input = &format!("EXISTSx.{}", TEST_FACT);
 
         let output = parse_formula(input);
         let expected_output = build_exists("x", test_formula(None));
@@ -774,7 +808,7 @@ mod tests {
 
     #[test]
     fn exists_not_basic() {
-        let input = &format!("Ex.~{}", TEST_FACT);
+        let input = &format!("EXISTSx.(NOT {})", TEST_FACT);
 
         let output = parse_formula(input);
         let expected_output = build_exists("x", build_not(test_formula(None)));
@@ -784,7 +818,7 @@ mod tests {
 
     #[test]
     fn exists_and_basic() {
-        let input = &format!("Ex.{s}&&{s}", s = TEST_FACT);
+        let input = &format!("EXISTSx.{s} AND {s}", s = TEST_FACT);
 
         let output = parse_formula(input);
         let expected_output = build_conj(build_exists("x", test_formula(None)), test_formula(None));
@@ -793,7 +827,7 @@ mod tests {
 
     #[test]
     fn exists_nested_and() {
-        let input = &format!("Ex.({s}&&{s})", s = TEST_FACT);
+        let input = &format!("EXISTSx.({s} AND {s})", s = TEST_FACT);
 
         let output = parse_formula(input);
         let expected_output = build_exists("x", build_conj(test_formula(None), test_formula(None)));
@@ -802,7 +836,7 @@ mod tests {
 
     #[test]
     fn exists_and_not() {
-        let input = &format!("Ex.~{s}&&~{s})", s = TEST_FACT);
+        let input = &format!("EXISTSx . NOT {s} AND NOT {s})", s = TEST_FACT);
 
         let output = parse_formula(input);
         let expected_output = build_conj(
@@ -814,7 +848,7 @@ mod tests {
 
     #[test]
     fn and_exists_not() {
-        let input = &format!("{s}&&Ex.{s}", s = TEST_FACT);
+        let input = &format!("{s} AND EXISTS x.{s}", s = TEST_FACT);
 
         let output = parse_formula(input);
         let expected_output = build_conj(test_formula(None), build_exists("x", test_formula(None)));
@@ -823,7 +857,7 @@ mod tests {
 
     #[test]
     fn and_not_exists() {
-        let input = &format!("{s}&&~Ex.{s}", s = TEST_FACT);
+        let input = &format!("{s} AND NOT EXISTS x.{s}", s = TEST_FACT);
 
         let output = parse_formula(input);
         let expected_output = build_conj(
@@ -836,7 +870,7 @@ mod tests {
 
     #[test]
     fn forall_basic() {
-        let input = &format!("Ax.{}", TEST_FACT);
+        let input = &format!("FORALLx.{}", TEST_FACT);
 
         let output = parse_formula(input);
         let expected_output = build_forall("x", test_formula(None));
@@ -846,7 +880,7 @@ mod tests {
 
     #[test]
     fn brackets_test() {
-        let input = &format!("~({s}&&{s})&&Ex.({s}&&~{s}&&Ey.{s})", s = TEST_FACT);
+        let input = &format!("NOT ({s} AND {s}) AND EXISTSx.({s} AND NOT {s} AND EXISTSy.{s})", s = TEST_FACT);
 
         let output = parse_formula(input);
         let expected_output = build_conj(
@@ -869,7 +903,7 @@ mod tests {
     #[test]
     fn equals() {
         let variable = "x";
-        let input = &format!("p({v})&&{v}==5", v = variable);
+        let input = &format!("p({v}) AND {v}=5", v = variable);
 
         let expected = build_conj(
             build_fact("p", vec![variable.clone()]),
@@ -883,7 +917,7 @@ mod tests {
     fn equals_var_var() {
         let variable1 = "x";
         let variable2 = "y";
-        let input = &format!("p({v},{w})&&{v}=={w}", v = variable1, w = variable2);
+        let input = &format!("p({v},{w}) AND {v}={w}", v = variable1, w = variable2);
 
         let expected = build_conj(
             build_fact("p", vec![variable1.clone(), variable2.clone()]),
@@ -897,7 +931,7 @@ mod tests {
     fn not_equals_var_var() {
         let variable1 = "x";
         let variable2 = "y";
-        let input = &format!("p({v},{w})&&{v}!={w}", v = variable1, w = variable2);
+        let input = &format!("p({v},{w}) AND NOT {v}={w}", v = variable1, w = variable2);
 
         let expected = build_conj(
             build_fact("p", vec![variable1.clone(), variable2.clone()]),
@@ -910,7 +944,7 @@ mod tests {
     #[test]
     fn prev_inf() {
         let variable1 = "x";
-        let input = &format!("Prev [0,inf] p({variable1})");
+        let input = &format!("PREVIOUS [0,*) p({variable1})");
 
         let expected = build_prev(
             build_fact("p", vec![variable1.clone()]),
@@ -923,7 +957,7 @@ mod tests {
     #[test]
     fn equals_conj() {
         let variable = "x";
-        let input = &format!("p({v}) && {v} == 5", v = variable);
+        let input = &format!("p({v}) AND {v} = 5", v = variable);
 
         let expected = build_conj(
             build_fact("p", vec![variable]),
@@ -937,7 +971,7 @@ mod tests {
     fn test_filter() {
         let x1 = "x1";
         let x2 = "x2";
-        let input = &format!("(P({}) && P({})) && {}=={}", x1, x2, x1, x2);
+        let input = &format!("(P({}) AND P({})) AND {}={}", x1, x2, x1, x2);
 
         let expected = build_conj(
             build_conj(
@@ -970,9 +1004,9 @@ mod tests {
 
     #[test]
     fn nokia() {
-        let input = "((Once [0,108000] Eu.Ev.insert(u,\'db2\',v,data))) || Eventually[0,108000] (Eu.Ev.insert(u,\'db2\',v,data))".to_string();
-        let lhs = "Once [0,108000] (Eu.Ev.insert(u,\'db2\',v,data))".to_string();
-        let rhs = "Eventually[0,108000] (Eu.Ev.insert(u,\'db2\',v,data))".to_string();
+        let input = "((ONCE [0,108000] EXISTSu.EXISTSv.insert(u,\'db2\',v,data))) OR EVENTUALLY[0,108000] (EXISTSu.EXISTSv.insert(u,\'db2\',v,data))".to_string();
+        let lhs = "ONCE [0,108000] (EXISTSu.EXISTSv.insert(u,\'db2\',v,data))".to_string();
+        let rhs = "EVENTUALLY[0,108000] (EXISTSu.EXISTSv.insert(u,\'db2\',v,data))".to_string();
 
         let lhs_expected = build_once(build_exists("u", build_exists("v", build_fact("insert", vec!["u", "'db2'", "v", "data"]))), TimeInterval::new(TS::new(0), TS::new(108000)));
         let rhs_expected = build_eventually(build_exists("u", build_exists("v", build_fact("insert", vec!["u", "'db2'", "v", "data"]))), TimeInterval::new(TS::new(0), TS::new(108000)));

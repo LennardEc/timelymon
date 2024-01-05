@@ -184,6 +184,17 @@ fn generate_boolean_evaluation_plan(f: Formula) -> Expr {
 
             build_until(lhs_expr, rhs_expr, interval)
         }
+        Formula::NegSince(lhs, rhs, interval) => {
+            let lhs_expr = build_assignment(*lhs);
+            let rhs_expr = build_assignment(*rhs);
+            build_since(lhs_expr, rhs_expr, interval)
+        }
+        Formula::NegUntil(lhs, rhs, interval) => {
+            let lhs_expr = build_assignment(*lhs);
+            let rhs_expr = build_assignment(*rhs);
+
+            build_until(lhs_expr, rhs_expr, interval)
+        }
         Exists(var, subf) => {
             let subf_expr = build_assignment(*subf);
             build_neg_projection(var, subf_expr)
@@ -197,7 +208,7 @@ fn generate_boolean_evaluation_plan(f: Formula) -> Expr {
 }
 
 fn build_union(lhs: Expr, rhs: Expr) -> Expr {
-    if !cfg!(feature = "optimise_evaluation") {
+    //if !cfg!(feature = "optimise_evaluation") {
         match (lhs, rhs) {
             (FULL, _) | (_, FULL) => FULL,
             (expr, EMPTY) | (EMPTY, expr) => expr,
@@ -209,13 +220,13 @@ fn build_union(lhs: Expr, rhs: Expr) -> Expr {
                 }
             }
         }
-    } else {
+    /*} else {
         UnionJoin(Box::new(lhs), Box::new(rhs))
-    }
+    }*/
 }
 
 fn build_join(lhs: Expr, rhs: Expr) -> Expr {
-    if !cfg!(feature = "optimise_evaluation") {
+    //if !cfg!(feature = "optimise_evaluation") {
         match (lhs, rhs) {
             (EMPTY, _) | (_, EMPTY) => EMPTY,
             (FULL, expr) | (expr, FULL) => expr,
@@ -227,9 +238,9 @@ fn build_join(lhs: Expr, rhs: Expr) -> Expr {
                 Join(Box::new(lhs), Box::new(rhs))
             }
         }
-    } else {
+    /*} else {
         Join(Box::new(lhs), Box::new(rhs))
-    }
+    }*/
 }
 
 fn build_neg_projection(var: String, expr: Expr) -> Expr {
@@ -311,6 +322,15 @@ mod tests {
 
         test_bool_formula(f, expected);
     }
+
+    /*(#[test]
+    fn equals_plan() {
+        let f = build_equals("x", Arg::Var("x".to_string()));
+
+        let expected = build_e;
+
+        test_bool_formula(f, expected);
+    }*/
 
     #[test]
     fn conj_plan() {
