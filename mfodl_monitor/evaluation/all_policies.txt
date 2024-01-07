@@ -1,9 +1,0 @@
-1: ins-3-2,~(~(~insert(x, 'db3', y, data) || data =='[unknown]') -> <1>[0,2]Eu.Ev.insert(u,'db2', v, data))
-2: del-3-2,~(~(~delete(x, 'db3', y, data) || data =='[unknown]') -> <1>[0,2]Eu.Ev.delete(u,'db2', v, data))
-3: delete,delete(user, 'db2', x, y) && user!='script'
-4: insert,insert(user, 'db2', x, y) && user!='script'
-5: select,(select(user,'db2',x,y)&&user != 'script')&&user != 'triggers'
-6: svn,~(Ex.Ey.Ez.script_svn(script, 'svn-latest', x, y, z) -> ~ (~ script_start(script) ||script == 'script1'))
-7: update,update(u, 'db2', x, y)
-8: insert-7,~(insert('script', 'db2', x, y) -> insert('trigger','db3', x, y))
-9: ins-upd-temporal,Ex.Ey.<insert(user, db, x, y)?.@*.update(user, db, '[unknown]', '[unknown]')?.@*| [2,5]
