@@ -1,5 +1,5 @@
 use nom::IResult::*;
-use nom::{alphanumeric, digit, IResult};
+use nom::{alphanumeric, digit, IResult, is_alphanumeric};
 use std::collections::{BTreeMap, HashSet};
 use std::io::{BufRead, BufReader};
 use std::path::PathBuf;
@@ -169,6 +169,26 @@ pub fn parse_verimon_results(path: String) -> BTreeMap<usize, Vec<Vec<Constant>>
 
     result
 }
+
+pub fn parse_gen_fma_wrapper(input: String) -> (String, String) {
+    match parse_gen_fma(&input) {
+        Done(_, (sig, mft)) => {
+            (sig.to_string(), mft.to_string())
+        }
+        _ => ("".to_string(), "".to_string())
+    }
+}
+
+named!(parse_gen_fma<&str, (String, String)>,
+   ws!(do_parse!(
+        take_until_and_consume!("SIGNATURE:") >>
+        sig: take_until!("MFOTL FORMULA:") >>
+        tag!("MFOTL FORMULA:") >>
+        formula: take_while!(|x| true) >>
+        (sig.to_string(), formula.to_string())
+    )
+   )
+);
 
 // todo parse signature
 named!(parse_result<&str, (usize, usize, Vec<Vec<Constant>>)>,

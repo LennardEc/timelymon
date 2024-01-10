@@ -37,6 +37,10 @@ path = "src/bin/verify.rs"
 name = "count"
 path = "src/bin/count_ahead.rs"
 
+[[bin]]
+name = "randy"
+path = "src/bin/randy.rs"
+
 [features]
 simplify_formulas = []
 optimise_evaluation = []
