@@ -201,7 +201,7 @@ impl<G: Scope<Timestamp = usize>> SupportOperators<G> for Stream<G, Record> {
     }
 
     // todo add time table and map ts to output before outputting more expressive options
-    fn exhaust(&self, visitor: &mut usize, _free_variables : Vec<String>, out: i32) -> (Vec<String>, Stream<G, Record>) {
+    fn exhaust(&self, visitor: &mut usize, free_variables : Vec<String>, out: i32) -> (Vec<String>, Stream<G, Record>) {
         *visitor = visitor.clone() + 1;
         let mut vector1 = Vec::new();
 
@@ -233,7 +233,7 @@ impl<G: Scope<Timestamp = usize>> SupportOperators<G> for Stream<G, Record> {
             }
         };
 
-        (vec![], out_stream)
+        (free_variables, out_stream)
     }
 }
 

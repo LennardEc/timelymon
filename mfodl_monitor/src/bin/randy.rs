@@ -98,9 +98,10 @@ fn main() {
                     match Command::new(path_to_formula_generator).args(args).output() {
                         Ok(x) => {
                             let (sig, mfotl) = parse_gen_fma_output(x);
-                            //let output_path =
-                            //println!("ops {op} fv {fv} max_lb {max_lb} max_int {max_rb}");
                             write_gen_fma_output(sig, mfotl, output_name);
+
+                            // create data set
+                            // create verify set
                         }
                         Err(x) => { println!("err {:?}", x) }
                     };
