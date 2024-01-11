@@ -11,12 +11,37 @@ use mfodl_monitor::parser::csv_parser::{parse_gen_fma_wrapper};
 
 use std::env::{current_dir, set_current_dir};
 use std::fmt::format;
-use std::io;
+use std::{io, thread};
 use std::process::{Command, Output};
+use std::time::{Duration, Instant};
 use nom::IResult::*;
 
 // todo two modes, a fixes n formula experiment and a randomized testing framework
 
+fn create_base_data_set(path_to_experiments: &str, op: i32, fv: i32, output_name: String, t: i32) {
+    // create data set: docker can timeout hence 1 min limit
+    let command = "docker";
+    let darg0 = "run";
+    let darg1 = "-iv";
+    let dval1 = format!("{path_to_experiments}/Operators_{op}/Free_variables_{fv}/{output_name}:/work");
+    let dval11 = "infsec/benchmark:latest";
+    let darg2 = "generator";
+    let darg3 = "-sig";
+    let dval3 = format!("{output_name}.sig");
+    let darg4 = "-e";
+    let dval4 = "1000";
+    let dval5 = format!("{t}");
+    let dargs = vec![darg0, darg1, &dval1,dval11, darg2, darg3, &dval3, darg4, dval4, &dval5];
+
+    // Check the result
+    match Command::new(command).args(&dargs).output() {
+        Ok(x) => {
+            let data_file = format!("{output_name}_{t}");
+            write_data_file(x, data_file);
+        }
+        Err(_) => {}
+    }
+}
 
 
 fn parse_gen_fma_output(out: Output) -> (String, String) {
@@ -35,6 +60,15 @@ fn write_gen_fma_output(sig: String, mfotl: String, name: String) {
     let mut file = File::create(mfotl_name);
     if let Ok(mut wf) = file {
         wf.write_all(mfotl.as_ref());
+    }
+}
+
+fn write_data_file(out: Output, name: String) {
+    let output_str = String::from_utf8_lossy(&out.stdout).to_string();
+    let new_name = format!("{name}.csv");
+    let mut file = File::create(new_name);
+    if let Ok(mut wf) = file {
+        wf.write_all(output_str.as_ref());
     }
 }
 
@@ -95,16 +129,29 @@ fn main() {
                     let output_name = format!("op{}fv{}i{}", op, fv, i);
                     let args = vec![arg0, arg1, val1, arg2, val2, arg3, val3, arg4, val4];
 
-                    match Command::new(path_to_formula_generator).args(args).output() {
-                        Ok(x) => {
-                            let (sig, mfotl) = parse_gen_fma_output(x);
-                            write_gen_fma_output(sig, mfotl, output_name);
+                    // populate file if either non-existent or empty
+                    if !Path::exists(Path::new(&output_name)) {
+                        match Command::new(path_to_formula_generator).args(args).output() {
+                            Ok(x) => {
+                                let (sig, mfotl) = parse_gen_fma_output(x);
+                                write_gen_fma_output(sig, mfotl, output_name.clone());
 
-                            // create data set
-                            // create verify set
-                        }
-                        Err(x) => { println!("err {:?}", x) }
-                    };
+                                let mut is_empty = false;
+                                let mut file = File::open(output_name);
+                                if let Ok(wf) = file {
+                                    is_empty = (wf.metadata().unwrap().len() == 0);
+                                }
+
+                                for t in trace_len.clone() {
+                                    if !Path::exists(Path::new(&output_name)) || (Path::exists(Path::new(&output_name)) && is_empty)
+
+                                    create_base_data_set(path_to_experiments, op, fv, output_name.clone(), t);
+                                }
+                                // create verify set
+                            }
+                            Err(x) => { println!("err {:?}", x) }
+                        };
+                    }
                 }
 
                 set_current_dir(sub_dir_name1);
@@ -122,13 +169,6 @@ fn main() {
         set_current_dir(path_to_experiments);
         //println!("{:?}", current_dir());
     }
-
-        // generate signatures
-        // generate data for these signatures
-
-    // generate verimon result
-
-    // store all in directory for each section
 
     // in-order, maximum delay
         // count a head of time
