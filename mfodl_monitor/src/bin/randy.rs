@@ -4,10 +4,10 @@ extern crate clap;
 extern crate nom;
 
 use std::fs::{DirBuilder, File};
-use std::io::{BufRead, BufReader, Write};
+use std::io::{BufRead, BufReader, BufWriter, Read, Write};
 use std::path::{Path, PathBuf};
 use timely::dataflow::operators::{Capture, Probe, UnorderedInput};
-use mfodl_monitor::parser::csv_parser::{parse_gen_fma_wrapper};
+use mfodl_monitor::parser::csv_parser::{parse_gen_fma_wrapper, parser_extended_wrapper, ParserReturn};
 
 use std::env::{current_dir, set_current_dir};
 use std::fmt::format;
@@ -18,53 +18,119 @@ use nom::IResult::*;
 
 static path_to_experiments: &str = "/Users/krq770/CLionProjects/timelymon/mfodl_monitor/data/Experiments";
 static path_to_formula_generator: &str = "/Users/krq770/Desktop/Experiments_Stream_Monitor/monpoly/_build/default/tools/gen_fma.exe";
-static path_to_verimon: &str= "/Users/krq770/Desktop/Experiments_Stream_Monitor/monpoly";
+static path_to_verimon: &str= "/Users/krq770/Desktop/Experiments_Stream_Monitor/monpoly/monpoly";
 static path_to_trace_generator: &str = "/Users/krq770/CLionProjects/timelymon/mfodl_monitor/tools/Generator/Generator.jar";
 static path_to_replayer: &str = "/Users/krq770/CLionProjects/timelymon/mfodl_monitor/tools/Replayer/Replayer.jar";
 
 // todo two modes, a fixes n formula experiment and a randomized testing framework
 
-//fn create_verimon_data_set
+fn infuse_watermarks(file_name: String) {
+    let mut file = File::open(file_name.clone());
+    let mut res : String = "".to_string();
+    if let Ok(wf) = file {
+        let mut current_is_set = false;
+        let mut current_tp = 0;
+        for line in BufReader::new(&wf).lines() {
+            let resstr = line.unwrap();
+            match parser_extended_wrapper(resstr.clone()) {
+                ParserReturn::Data(tp, _, _) => {
+                    if current_is_set {
+                        if tp == current_tp {
+                            res.push_str(&format!("{}\n", resstr))
+                        } else {
+                            res.push_str(&format!(">WATERMARK {tp}<\n"));
+                            current_tp = tp;
+                            res.push_str(&format!("{}\n", resstr))
+                        }
+                    } else {
+                        current_tp = tp;
+                        current_is_set = true;
+                        res.push_str(&format!("{}\n", resstr))
+                    }
+                }
+                _ => {}
+            }
+        }
+    }
+
+    let mut file = File::create(format!("wm_{}", file_name));
+    if let Ok(wf) = file {
+        BufWriter::new(&wf).write_all(res.as_ref());
+    }
+}
 
 fn create_base_data_set(output_name: String, t: i32) {
-    // create data set: docker can timeout hence 1 min limit
-    let command = "java";
-    let darg0 = "-cp";
-    let darg1 = path_to_trace_generator;
-    let darg2 = "org.example.CsvStreamGenerator";
-    let darg3 = "-sig";
-    let dval3 = format!("{output_name}.sig");
-    let darg4 = "-e";
-    let dval4 = "1000";
-    let dval5 = format!("{t}");
-    let dargs = vec![darg0, darg1, darg2, darg3, &dval3, darg4, dval4, &dval5];
+    // Check the result
+    match Command::new("java")
+        .arg("-cp").arg(path_to_trace_generator).arg("org.example.CsvStreamGenerator")
+        .arg("-sig").arg(&format!("{output_name}.sig"))
+        .arg("-e").arg("1000")
+        .arg(&format!("{t}")).output() {
+        Ok(x) => {
+            let data_file = format!("{output_name}_{t}");
+            write_data_file(x, data_file, ".csv".to_string());
+        }
+        Err(_) => {}
+    }
 
-    let arg3 = "-et";
+    /*let command = "java";
+    let darg0 = "-cp";
+    let rarg1 = path_to_replayer;
+    let rarg2 = "org.example.Replayer";
+    let rarg3 = "-f";
+    let rval3 = "verimon";
+    let rarg4 = "-a";
+    let rval4 = "0";
+    let rarg5 = &format!("{output_name}_{t}.csv");
+    let rargs = vec![darg0, rarg1, rarg2, rarg3, rval3, rarg4, rval4, rarg5];*/
+
+    // replayer
+    match Command::new("java")
+        .arg("-cp").arg(path_to_replayer).arg("org.example.Replayer")
+        .arg("-f").arg("verimon")
+        .arg("-a").arg("0")
+        .arg(&format!("{output_name}_{t}.csv")).output() {
+        Ok(x) => {
+            let data_file = format!("verimon_{output_name}_{t}");
+            write_data_file(x, data_file, "".to_string());
+        }
+        Err(_) => {}
+    }
+
+    // create verification set
+    match Command::new(path_to_verimon).arg("-sig")
+        .arg(&format!("{output_name}.sig")).arg("-formula")
+        .arg(&format!("{output_name}.mfotl")).arg("-log")
+        .arg(&format!("verimon_{output_name}_{t}")).output() {
+        Ok(x) => {
+            let data_file = format!("result_verimon_{output_name}_{t}");
+            write_data_file(x, data_file, "".to_string());
+        }
+        Err(_) => {}
+    }
+
+    // infuse watermarks
+    infuse_watermarks(format!("{output_name}_{t}.csv"));
+
+
+    /*let arg3 = "-et";
     let arg4 = "-md";
     let val5 = "5";
     let arg5 = "-s";
     let val6 = "25";
     let arg6 = "-wp";
-    let val7 = "1";
-    // generator -sig sig -et -e 1000 -md 5 -s 25 -wp 1 setsize
-    let args = vec![darg0, darg1, darg2, darg3, &dval3, arg3, darg4, dval4, arg4, val5, arg5, val6, arg6, val7, &dval5];
+    let val7 = "1";*/
 
 
-    // Check the result
-    match Command::new(command).args(&dargs).output() {
-        Ok(x) => {
-            let data_file = format!("{output_name}_{t}");
-            write_data_file(x, data_file);
-        }
-        Err(_) => {}
-    }
-
-    println!("{:?}", Command::new(command).args(&args));
-
-    match Command::new(command).args(&args).output() {
+    // todo treat it like delayed data for now
+    match Command::new("java")
+        .arg("-cp").arg(path_to_trace_generator).arg("org.example.CsvStreamGenerator")
+        .arg("-sig").arg(&format!("{output_name}.sig"))
+        .arg("-e").arg("1000")
+        .arg(&format!("{t}")).output() {
         Ok(x) => {
             let data_file = format!("{output_name}_{t}_delayed");
-            write_data_file(x, data_file);
+            write_data_file(x, data_file, ".csv".to_string());
         }
         Err(_) => {}
     }
@@ -90,9 +156,9 @@ fn write_gen_fma_output(sig: String, mfotl: String, name: String) {
     }
 }
 
-fn write_data_file(out: Output, name: String) {
+fn write_data_file(out: Output, name: String, format: String) {
     let output_str = String::from_utf8_lossy(&out.stdout).to_string();
-    let new_name = format!("{name}.csv");
+    let new_name = format!("{name}{format}");
     let mut file = File::create(new_name);
     if let Ok(mut wf) = file {
         wf.write_all(output_str.as_ref());
@@ -100,11 +166,9 @@ fn write_data_file(out: Output, name: String) {
 }
 
 fn main() {
-
-
     let operators = vec![10, 20, 30, 40, 50, 60, 70, 80, 90, 100];
     let free_variables = vec![5, 10, 15, 20];
-    let trace_len = vec![50, 100, 250];
+    let trace_len = vec![25, 50, 100];//, 250];
     let num_formulas = 1;
     let max_lb = 0;
     let max_rb = 500;
@@ -157,6 +221,7 @@ fn main() {
                         match Command::new(path_to_formula_generator).args(args).output() {
                             Ok(x) => {
                                 let (sig, mfotl) = parse_gen_fma_output(x);
+                                // todo get free variables and store in a file
                                 write_gen_fma_output(sig, mfotl, output_name.clone());
 
                                 let mut is_empty = false;
