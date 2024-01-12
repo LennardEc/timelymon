@@ -14,6 +14,7 @@ use std::fmt::format;
 use std::{io, thread};
 use std::process::{Command, Output};
 use std::time::{Duration, Instant};
+use nom::i32;
 use nom::IResult::*;
 
 static path_to_experiments: &str = "/Users/krq770/CLionProjects/timelymon/mfodl_monitor/data/Experiments";
@@ -154,19 +155,7 @@ fn write_data_file(out: Output, name: String, format: String) {
     }
 }
 
-//compute results
-   //time
-   //output
-//result data structure
-
-fn main() {
-    let operators = vec![10, 20, 30, 40, 50, 60, 70, 80, 90, 100];
-    let free_variables = vec![5, 10, 15, 20];
-    let trace_len = vec![25, 50, 100];//, 250];
-    let num_formulas = 1;
-    let max_lb = 0;
-    let max_rb = 500;
-
+fn data_generation(operators: Vec<i32>, free_variables: Vec<i32>, trace_len: Vec<i32>, num_formulas: i32, max_lb: i32, max_rb: i32) {
     // generate formula and signature
     set_current_dir(path_to_experiments);
     for op in operators {
@@ -240,7 +229,7 @@ fn main() {
                                                 let fvs_filename = format!("Free_vars.txt");
                                                 let file = File::create(fvs_filename);
                                                 if let Ok(mut f) = file {
-                                                  f.write(x.as_ref());
+                                                    f.write(x.as_ref());
                                                 }
                                             }
                                         }
@@ -260,7 +249,6 @@ fn main() {
                                         create_base_data_set(output_name.clone(), t);
                                     }
                                 }
-                                // create verify set
                             }
                             Err(x) => { println!("err {:?}", x) }
                         };
@@ -268,20 +256,28 @@ fn main() {
                 }
 
                 set_current_dir(sub_dir_name1);
-                //println!("   write files in {:?}", current_dir());
-
                 let setback_path = format!("{path_to_experiments}/Operators_{op}/Free_variables_{fv}");
                 set_current_dir(setback_path);
-                //println!("Setback {:?}", current_dir());
             }
 
             let setback_path = format!("{path_to_experiments}/Operators_{op}");
             set_current_dir(setback_path);
-            //println!("Setback {:?}", current_dir());
         }
         set_current_dir(path_to_experiments);
-        //println!("{:?}", current_dir());
     }
+}
+
+fn main() {
+    let operators = vec![10, 20, 30, 40, 50, 60, 70, 80, 90, 100];
+    let free_variables = vec![5, 10, 15, 20];
+    let trace_len = vec![25, 50, 100];//, 250];
+    let num_formulas = 1;
+    let max_lb = 0;
+    let max_rb = 500;
+
+    data_generation(operators, free_variables, trace_len, num_formulas, max_lb, max_rb);
+
+
 
     // in-order, maximum delay
         // count a head of time
