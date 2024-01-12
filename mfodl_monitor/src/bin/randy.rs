@@ -73,17 +73,6 @@ fn create_base_data_set(output_name: String, t: i32) {
         Err(_) => {}
     }
 
-    /*let command = "java";
-    let darg0 = "-cp";
-    let rarg1 = path_to_replayer;
-    let rarg2 = "org.example.Replayer";
-    let rarg3 = "-f";
-    let rval3 = "verimon";
-    let rarg4 = "-a";
-    let rval4 = "0";
-    let rarg5 = &format!("{output_name}_{t}.csv");
-    let rargs = vec![darg0, rarg1, rarg2, rarg3, rval3, rarg4, rval4, rarg5];*/
-
     // replayer
     match Command::new("java")
         .arg("-cp").arg(path_to_replayer).arg("org.example.Replayer")
@@ -221,8 +210,36 @@ fn main() {
                         match Command::new(path_to_formula_generator).args(args).output() {
                             Ok(x) => {
                                 let (sig, mfotl) = parse_gen_fma_output(x);
-                                // todo get free variables and store in a file
                                 write_gen_fma_output(sig, mfotl, output_name.clone());
+
+                                // extract free variables
+                                match Command::new(path_to_verimon).arg("-sig")
+                                    .arg(&format!("{output_name}.sig")).arg("-formula")
+                                    .arg(&format!("{output_name}.mfotl")).arg("-check").output() {
+                                    Ok(x) => {
+                                        let mut fvs = String::from_utf8_lossy(&x.stdout).to_string();
+                                        fvs.push_str(&String::from_utf8_lossy(&x.stderr));
+                                        let mut res: Option<&str> = None;
+
+                                        for x in fvs.rsplit("\n") {
+                                            if x.contains("The sequence") {
+                                                res = x.split_whitespace().last();
+                                            }
+                                        }
+
+                                        match res {
+                                            None => {}
+                                            Some(x) => {
+                                                let fvs_filename = format!("Free_vars.txt");
+                                                let file = File::create(fvs_filename);
+                                                if let Ok(mut f) = file {
+                                                  f.write(x.as_ref());
+                                                }
+                                            }
+                                        }
+                                    }
+                                    Err(_) => {}
+                                }
 
                                 let mut is_empty = false;
                                 let mut file = File::open(output_name.clone());
