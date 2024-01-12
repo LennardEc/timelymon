@@ -154,6 +154,11 @@ fn write_data_file(out: Output, name: String, format: String) {
     }
 }
 
+//compute results
+   //time
+   //output
+//result data structure
+
 fn main() {
     let operators = vec![10, 20, 30, 40, 50, 60, 70, 80, 90, 100];
     let free_variables = vec![5, 10, 15, 20];
@@ -165,6 +170,7 @@ fn main() {
     // generate formula and signature
     set_current_dir(path_to_experiments);
     for op in operators {
+        println!("Initialize: Operator {op}");
         let name = format!("Operators_{}", op);
         let dir_name = Path::new(&name);
         if !Path::exists(dir_name) {
@@ -174,6 +180,7 @@ fn main() {
         //set_current_dir(dir_name);
         //println!("{:?}", current_dir());
         for fv in free_variables.clone() {
+            println!("      Generate data for Free Variables {fv}");
             set_current_dir(dir_name);
             //println!("   Free vars {fv} {:?}", current_dir());
             let name = format!("Free_variables_{fv}");
@@ -188,7 +195,7 @@ fn main() {
             for i in 0..num_formulas {
                 let name = format!("op{op}fv{fv}i{i}");
                 let sub_dir_name1 = Path::new(&name);
-
+                println!("              Generate formulas {}/{num_formulas}", i+1);
                 if !Path::exists(sub_dir_name1) {
                     DirBuilder::new().recursive(true).create(sub_dir_name1);
                     set_current_dir(&sub_dir_name1);
@@ -248,6 +255,7 @@ fn main() {
                                 }
 
                                 for t in trace_len.clone() {
+                                    println!("                      Generate data sets {t}");
                                     if !Path::exists(Path::new(&output_name.clone())) || (Path::exists(Path::new(&output_name.clone())) && is_empty) {
                                         create_base_data_set(output_name.clone(), t);
                                     }
