@@ -1025,6 +1025,25 @@ mod tests {
     }
 
     #[test]
+    fn randy1() {
+        let input = &format!("(ONCE(0,177) ((NOT (ONCE[0,312] (P0() AND P1()))) SINCE[0,301) P2(x2,x1)))");
+
+        let expected = build_once(
+                build_neg_since(
+                    build_not(build_once(
+                        build_conj(
+                            build_fact("P0", vec![]),
+                            build_fact("P1", vec![])),
+                        TimeInterval::new(TS::new(0), TS::new(312)))),
+                    build_fact("P2", vec!["x2", "x1"]),
+                    TimeInterval::new(TS::new(0), TS::new(300))
+                ), TimeInterval::new(TS::new(1), TS::new(176))
+        );
+        let actual = parse_formula(input);
+        assert_eq!(expected, actual);
+    }
+
+    #[test]
     fn nokia() {
         let input = "((ONCE [0,108000] EXISTSu.EXISTSv.insert(u,\'db2\',v,data))) OR EVENTUALLY[0,108000] (EXISTSu.EXISTSv.insert(u,\'db2\',v,data))".to_string();
         let lhs = "ONCE [0,108000] (EXISTSu.EXISTSv.insert(u,\'db2\',v,data))".to_string();

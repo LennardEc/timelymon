@@ -5,19 +5,18 @@ extern crate nom;
 
 use std::fs::{DirBuilder, File};
 use std::io::{BufRead, BufReader, BufWriter, Read, Write};
-use std::path::{Path, PathBuf};
-use timely::dataflow::operators::{Capture, Probe, UnorderedInput};
+use std::path::{Path};
 use mfodl_monitor::parser::csv_parser::{parse_gen_fma_wrapper, parser_extended_wrapper, ParserReturn};
 
 use std::env::{current_dir, set_current_dir};
-use std::fmt::format;
-use std::{io, thread};
+use std::collections::HashMap;
 use std::process::{Command, Output};
-use std::time::{Duration, Instant};
+use std::time::Instant;
 use nom::i32;
 use nom::IResult::*;
 
 static path_to_experiments: &str = "/Users/krq770/CLionProjects/timelymon/mfodl_monitor/data/Experiments";
+static path_to_timelymon: &str = "/Users/krq770/CLionProjects/timelymon/mfodl_monitor/target/release/timelymon";
 static path_to_formula_generator: &str = "/Users/krq770/Desktop/Experiments_Stream_Monitor/monpoly/_build/default/tools/gen_fma.exe";
 static path_to_verimon: &str= "/Users/krq770/Desktop/Experiments_Stream_Monitor/monpoly/monpoly";
 static path_to_trace_generator: &str = "/Users/krq770/CLionProjects/timelymon/mfodl_monitor/tools/Generator/Generator.jar";
@@ -65,6 +64,7 @@ fn create_base_data_set(output_name: String, t: i32) {
     match Command::new("java")
         .arg("-cp").arg(path_to_trace_generator).arg("org.example.CsvStreamGenerator")
         .arg("-sig").arg(&format!("{output_name}.sig"))
+        .arg("-x").arg("10.0")
         .arg("-e").arg("1000")
         .arg(&format!("{t}")).output() {
         Ok(x) => {
@@ -125,7 +125,6 @@ fn create_base_data_set(output_name: String, t: i32) {
         Err(_) => {}
     }
 }
-
 
 fn parse_gen_fma_output(out: Output) -> (String, String) {
     let output_str = String::from_utf8_lossy(&out.stdout).to_string();
@@ -267,19 +266,92 @@ fn data_generation(operators: Vec<i32>, free_variables: Vec<i32>, trace_len: Vec
     }
 }
 
+fn timely_benchmark(worker_num: Vec<i32>, operators: Vec<i32>, free_variables: Vec<i32>, trace_len: Vec<i32>, num_formulas: i32, runs: i32, result: &mut HashMap<String, Vec<(usize, usize, usize)>>) {
+    set_current_dir(path_to_experiments);
+    for op in operators {
+        let name = format!("Operators_{}", op);
+        let dir_name = Path::new(&name);
+
+        for fv in free_variables.clone() {
+            set_current_dir(dir_name);
+            let name = format!("Free_variables_{fv}");
+            let sub_dir_name = Path::new(&name);
+            set_current_dir(sub_dir_name);
+
+            for i in 0..num_formulas {
+                let name = format!("op{op}fv{fv}i{i}");
+                let sub_dir_name1 = Path::new(&name);
+                set_current_dir(&sub_dir_name1);
+
+                let mfotl = format!("{name}.mfotl");
+                let formula = File::open(mfotl);
+                if let Ok(file) = formula {
+                    let mut form = "".to_string();
+                    for f in BufReader::new(file).lines() {
+                        form.push_str(&f.unwrap());
+                    }
+
+                    // populate file if either non-existent or empty
+                    for worker in worker_num.clone() {
+                        for t in trace_len.clone() {
+                            for n in 0..runs {
+                                let start = Instant::now();
+
+                                /*match Command::new(path_to_timelymon).arg(&form)
+                                    .arg("-m").arg("0")
+                                    .arg("-w").arg(&format!("{worker}")).output() {
+
+                                }*/
+
+                                // run command
+                                let end = start.elapsed().as_micros();
+                            }
+                        }
+                    }
+                } else {
+                    println!("{op} {fv} {i} is missing formula");
+                }
+
+                set_current_dir(sub_dir_name1);
+                let setback_path = format!("{path_to_experiments}/Operators_{op}/Free_variables_{fv}");
+                set_current_dir(setback_path);
+            }
+
+            let setback_path = format!("{path_to_experiments}/Operators_{op}");
+            set_current_dir(setback_path);
+        }
+        set_current_dir(path_to_experiments);
+    }
+}
+
+fn verimon_benchmark(operators: Vec<i32>, free_variables: Vec<i32>, trace_len: Vec<i32>, num_formulas: i32, result: &mut HashMap<String, Vec<(usize, usize, usize)>>) {
+
+}
+
 fn main() {
-    let operators = vec![10, 20, 30, 40, 50, 60, 70, 80, 90, 100];
-    let free_variables = vec![5, 10, 15, 20];
-    let trace_len = vec![25, 50, 100];//, 250];
+    let operators = vec![4, 10, 20, 30, 40, 50];//, 60, 70, 80, 90, 100];
+    let free_variables = vec![2, 4, 6, 8, 10];
+    let trace_len = vec![10, 25, 50];//, 100];//, 250];
     let num_formulas = 1;
+    let worker_num = vec![1,2,4,6];
+    let runs = 5;
     let max_lb = 0;
     let max_rb = 500;
 
-    data_generation(operators, free_variables, trace_len, num_formulas, max_lb, max_rb);
-
-
+    let mut result: HashMap<String, Vec<(usize, usize, usize)>> = HashMap::new();
+    data_generation(operators.clone(), free_variables.clone(), trace_len.clone(), num_formulas, max_lb, max_rb);
 
     // in-order, maximum delay
-        // count a head of time
         // 5 runs, 1,2,4,6
+    timely_benchmark(worker_num, operators.clone(), free_variables.clone(), trace_len.clone(), num_formulas, runs, &mut result);
+    verimon_benchmark(operators, free_variables, trace_len, num_formulas, &mut result);
+
+    // store result of each run as a vector of points
+    // the vector is stored in a hashmap
+    // the trend line is computed as an average also in a hashmap
+
+    // store and provide results
+    for (k,v) in result {
+        println!("{:?}: {:?}", k, v);
+    }
 }

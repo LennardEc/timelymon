@@ -128,12 +128,10 @@ fn generate_boolean_evaluation_plan(f: Formula) -> Expr {
         Fact(_, _) => build_assignment(f),
         Not(subf) => {
             match *subf.clone() {
-                Fact(_, _) => {
+                FormulaError(_) => Error(format!("Error while generating an evaluation plan for {}. It is not allowed to have a negation formula which is not in the form of A&&~B.", f.to_string())),
+                _ => {
                     build_assignment(*subf)
                 }
-                _ => Error(format!("Error while generating an evaluation plan
-                           for {}. It is not allowed to have a negation
-                           formula which is not in the form of A&&~B.", f.to_string()))
             }
         }
         Conj(lhs, rhs) => {
