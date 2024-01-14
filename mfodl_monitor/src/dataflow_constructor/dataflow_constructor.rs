@@ -1,8 +1,9 @@
 use std::collections::{HashMap, HashSet};
+use std::iter::zip;
 
 use timely::dataflow::channels::pact::{Exchange, Pipeline};
+use timely::dataflow::operators::Map;
 
-use timely::dataflow::operators::generic::source;
 use timely::dataflow::operators::{Broadcast, Operator};
 use timely::dataflow::operators::FrontierNotificator;
 
@@ -13,8 +14,6 @@ use parse_formula;
 use constants::calculate_hash;
 use dataflow_constructor::types::{FlowValues::Data as Data, FlowValues::MetaData as MetaData, Record as Record};
 
-use dependency_graph_generator::dependency_graph::DependencyGraph;
-
 use evaluation_plan_generator::evaluation_plan_generator::Expr::*;
 use evaluation_plan_generator::evaluation_plan_generator::*;
 
@@ -22,7 +21,7 @@ use parser::formula_syntax_tree::Arg::*;
 use parser::formula_syntax_tree::Formula::*;
 use parser::formula_syntax_tree::*;
 
-use dataflow_constructor::operators::{Operators, SupportOperators};
+use dataflow_constructor::operators::{find_common_bound_variables, find_common_bound_variables1, get_wanted_indices, Operators, SupportOperators};
 
 type MonitorStream<G> = Stream<G, Record>;
 type DataStream<G> = Stream<G, String>;
@@ -34,7 +33,26 @@ struct DataflowConstructor<G: Scope<Timestamp = usize>> {
     time_stream: Stream<G, usize>
 }
 
-pub fn create_dataflow<G: Scope<Timestamp = usize>>(
+pub fn create_dataflow<G: Scope<Timestamp = usize>>(policy: Formula, data_stream: DataStream<G>, time_stream: TimeStream<G>, out: i32, dedup: bool) -> (Vec<String>, MonitorStream<G>) {
+    let mut dataflow_constructor = DataflowConstructor {
+        data_stream,
+        stream_map: HashMap::new(),
+        time_stream
+    };
+    let mut visitor = 0;
+    dataflow_constructor.create_stream(&mut visitor, &policy, dedup);
+
+    if dataflow_constructor.stream_exists(&policy) {
+        let (tmp_str, tmp_stream) = dataflow_constructor.get_stream(&policy);
+        // add exhaust operator to filter all metadata before pushing data to output
+        return (tmp_str.clone(), tmp_stream.exhaust(&mut 0, tmp_str, out).1);
+    }
+
+    panic!("Error - output stream missing");
+}
+
+
+/*pub fn create_dataflow<G: Scope<Timestamp = usize>>(
     graph : DependencyGraph,
     data_stream: DataStream<G>,
     time_stream: TimeStream<G>,
@@ -86,7 +104,7 @@ pub fn create_dataflow<G: Scope<Timestamp = usize>>(
     }
 
     panic!("Error - output stream missing");
-}
+}*/
 
 
 impl<'a, G: Scope<Timestamp = usize>> DataflowConstructor<G> {
@@ -252,6 +270,30 @@ impl<'a, G: Scope<Timestamp = usize>> DataflowConstructor<G> {
         (f_vars, output)
     }
 
+    fn create_let_stream(&mut self, visitor: &mut usize, f: &Formula, pred_args: &mut Vec<Arg>, alpha_attrs: &Vec<String>, stream: MonitorStream<G>) -> MonitorStream<G> {
+        *visitor = visitor.clone() + 1;
+        let (_, mut f_args) = split_f(f.clone());
+
+        let indices = get_reordered_indices(pred_args, alpha_attrs);
+        f_args = indices.into_iter().map(|i| f_args[i].clone()).collect();
+
+        let flat_map_output = stream.flat_map(move|rec| {
+            match rec.clone() {
+                Data(t, tuple) => {
+                    let d_vars_assignment = assign_d_vars(f_args.clone(), tuple);
+                    match d_vars_assignment {
+                        Some(d_vars) => {
+                            return Some(Data(t, d_vars))
+                        }
+                        None => return None
+                    }
+                }
+                _ => Some(rec)
+            }
+        });
+        flat_map_output
+    }
+
     fn create_true_stream(&mut self, visitor: &mut usize, f: &Formula, ) -> (Vec<String>, MonitorStream<G>) {
         *visitor = visitor.clone() + 1;
         let (_, (_, f_vars), (_, _)) = split_fact(f);
@@ -318,73 +360,93 @@ impl<'a, G: Scope<Timestamp = usize>> DataflowConstructor<G> {
     }
 
     fn create_stream(&mut self, visitor: &mut usize, f: &Formula, dedup: bool) {
-        if self.stream_exists(f) {
-            return;
-        }
-
-        match f.clone() {
-            Fact(_, _) => {
-                self.create_base_stream(visitor, f);
-            }
-            True => {
-                self.create_true_stream(visitor, f);
-            }
-            False => {
-                self.create_false_stream(visitor, f);
-            }
-            _ => {
-                let plan = generate_evaluation_plan(f);
-                self.create_stream_from_evaluation_plan(visitor, plan, dedup);
-            }
-        };
+        let plan = generate_evaluation_plan(f);
+        self.create_stream_from_evaluation_plan(visitor, plan, dedup, &mut HashMap::new(), &mut HashMap::new());
     }
 
-    fn create_stream_from_evaluation_plan(&mut self, visitor: &mut usize, plan: Expr, dedup: bool, ) -> (Vec<String>, MonitorStream<G>) {
+
+    //fn create_stream_from_evaluation_plan(&mut self, visitor: &mut usize, plan: Expr, dedup: bool, ) -> (Vec<String>, MonitorStream<G>) {
+    fn create_stream_from_evaluation_plan(&mut self, visitor: &mut usize, plan: Expr, dedup: bool, let_stream_map: &mut HashMap<(String, Vec<String>),MonitorStream<G>>, let_attrs_map: &mut HashMap<(String, Vec<String>),Vec<Arg>>, ) -> (Vec<String>, MonitorStream<G>) {
         if self.stream_map.contains_key(&plan) {
             return self.stream_map.get(&plan).unwrap().clone();
         }
         let out = match plan.clone() {
-            EMPTY => {
-                let empty_stream = source(&self.data_stream.scope(), "Empty stream", |_,_| |_| {});
-                (Vec::new(), empty_stream)
-            }
-            Assign(f) => {
-                let (attrs, stream) = self.get_stream(&*f);
+            FULL => {
+                let f = &parse_formula("true");
+
+                let (_, stream) = self.create_true_stream(visitor, f);
+                let attrs = get_attributes(FULL, let_attrs_map);
                 (attrs, stream)
             }
+            EMPTY => {
+                let f = &parse_formula("false");
+                let (_, stream) = self.create_false_stream(visitor, f);
+                let attrs = get_attributes(EMPTY, let_attrs_map);
+                (attrs, stream)
+            }
+            Assign(f) => {
+                let new_attrs = get_attributes(plan.clone(), let_attrs_map);
+                match *f.clone() {
+                    Fact(f_name, f_args) => {
+                        for (pred_name, alpha_attrs) in let_stream_map.keys() {
+                            if &f_name == pred_name && f_args.len() == alpha_attrs.len() {
+                                let let_stream = let_stream_map.get(&(pred_name.clone(), alpha_attrs.clone())).unwrap().clone();
+
+
+                                let pred_args = let_attrs_map.get_mut(&(pred_name.to_string(), alpha_attrs.to_vec())).unwrap();
+                                let stream = self.create_let_stream(visitor, &f, pred_args, &alpha_attrs, let_stream);
+
+                                return (new_attrs, stream);
+                            }
+                        }
+
+                        let (_, stream) = self.create_base_stream(visitor, &*f);
+                        (new_attrs, stream)
+                    }
+                    _ => {
+                        let (_, stream) = self.create_stream_from_evaluation_plan(visitor, generate_evaluation_plan(&f), dedup, let_stream_map, let_attrs_map);
+                        (new_attrs, stream)
+                    }
+                }
+            }
             Join(e1, e2) => {
-                let (attrs1, lhs) = self.create_stream_from_evaluation_plan(visitor, *e1, dedup);
-                let (attrs2, rhs) = self.create_stream_from_evaluation_plan(visitor, *e2, dedup);
+                let (_, lhs) = self.create_stream_from_evaluation_plan(visitor, *e1.clone(), dedup, let_stream_map, let_attrs_map);
+                let (_, rhs) = self.create_stream_from_evaluation_plan(visitor, *e2.clone(), dedup, let_stream_map, let_attrs_map);
+                let attrs1 = get_attributes(*e1, let_attrs_map);
+                let attrs2 = get_attributes(*e2, let_attrs_map);
                 lhs.join(visitor, &rhs, &attrs1, &attrs2)
             }
             Expr::Next(e1, interval) =>{
-                let (attrs1, stream) = self.create_stream_from_evaluation_plan(visitor, *e1, dedup);
+                let (_, stream) = self.create_stream_from_evaluation_plan(visitor, *e1.clone(), dedup, let_stream_map, let_attrs_map);
+                let attrs = get_attributes(*e1, let_attrs_map);
                 if interval.get_start() == Some(0) && interval.is_infinite() {
-                    stream.distribute(&mut 0, true, &attrs1, &vec![]).1.
-                        next_zero_inf(visitor, &attrs1)
+                    stream.distribute(&mut 0, true, &attrs, &vec![]).1.
+                        next_zero_inf(visitor, &attrs)
                 } else {
-                    stream.distribute(&mut 0, true, &attrs1, &vec![]).1.
-                        next(visitor, &self.time_stream.broadcast(), &attrs1, interval)
+                    stream.distribute(&mut 0, true, &attrs, &vec![]).1.
+                        next(visitor, &self.time_stream.broadcast(), &attrs, interval)
                 }
             }
             Expr::Prev(e1, interval) =>{
-                let (attrs1, stream) = self.create_stream_from_evaluation_plan(visitor, *e1, dedup);
+                let (_, stream) = self.create_stream_from_evaluation_plan(visitor, *e1.clone(), dedup, let_stream_map, let_attrs_map);
+                let attrs1 = get_attributes(*e1, let_attrs_map);
                 if interval.get_start() == Some(0) && interval.is_infinite() {
                     stream.distribute(&mut 0, true, &attrs1, &vec![]).1.
                         prev_zero_inf(visitor, &attrs1)
-                        //prev_zero_inf(visitor, &self.time_stream.broadcast(),&attrs1)
                 } else {
                     stream.distribute(&mut 0, true, &attrs1, &vec![]).1.
                         prev(visitor, &self.time_stream.broadcast(),&attrs1, interval)
                 }
             }
             Expr::Once(e1, interval) =>{
-                let (attrs1, stream) = self.create_stream_from_evaluation_plan(visitor, *e1, dedup);
+                let (_, stream) = self.create_stream_from_evaluation_plan(visitor, *e1.clone(), dedup, let_stream_map, let_attrs_map);
+                let attrs1 = get_attributes(*e1, let_attrs_map);
                 stream.distribute(&mut 0, true, &attrs1, &vec![]).1.
                     once(visitor, &self.time_stream.broadcast(),&attrs1, interval, dedup)
             }
             Expr::Eventually(e1, interval) =>{
-                let (attrs1, stream) = self.create_stream_from_evaluation_plan(visitor, *e1, dedup);
+                let (_, stream) = self.create_stream_from_evaluation_plan(visitor, *e1.clone(), dedup, let_stream_map, let_attrs_map);
+                let attrs1 = get_attributes(*e1, let_attrs_map);
                 if interval.get_start() == Some(0) && interval.is_infinite() {
                     stream.distribute(&mut 0, true, &attrs1, &vec![]).1.
                         eventually_zero_inf(visitor, &attrs1)
@@ -394,8 +456,10 @@ impl<'a, G: Scope<Timestamp = usize>> DataflowConstructor<G> {
                 }
             }
             Expr::Since(e1, e2, interval) => {
-                let (attrs1, lhs) = self.create_stream_from_evaluation_plan(visitor, *e1, dedup);
-                let (attrs2, rhs) = self.create_stream_from_evaluation_plan(visitor, *e2, dedup);
+                let (_, lhs) = self.create_stream_from_evaluation_plan(visitor, *e1.clone(), dedup, let_stream_map, let_attrs_map);
+                let (_, rhs) = self.create_stream_from_evaluation_plan(visitor, *e2.clone(), dedup, let_stream_map, let_attrs_map);
+                let attrs1 = get_attributes(*e1, let_attrs_map);
+                let attrs2 = get_attributes(*e2, let_attrs_map);
 
                 lhs.distribute(&mut 0, true, &attrs1, &attrs2).1.since(visitor,
                     rhs.distribute(&mut 0, false, &attrs1, &attrs2).1,
@@ -403,8 +467,10 @@ impl<'a, G: Scope<Timestamp = usize>> DataflowConstructor<G> {
                 )
             }
             Expr::Until(e1, e2, interval) => {
-                let (attrs1, lhs) = self.create_stream_from_evaluation_plan(visitor, *e1, dedup);
-                let (attrs2, rhs) = self.create_stream_from_evaluation_plan(visitor, *e2, dedup);
+                let (_, lhs) = self.create_stream_from_evaluation_plan(visitor, *e1.clone(), dedup, let_stream_map, let_attrs_map);
+                let (_, rhs) = self.create_stream_from_evaluation_plan(visitor, *e2.clone(), dedup, let_stream_map, let_attrs_map);
+                let attrs1 = get_attributes(*e1, let_attrs_map);
+                let attrs2 = get_attributes(*e2, let_attrs_map);
                 lhs.distribute(&mut 0, true, &attrs1, &attrs2).1.until(
                     visitor,
                     rhs.distribute(&mut 0, false, &attrs1, &attrs2).1,
@@ -412,8 +478,10 @@ impl<'a, G: Scope<Timestamp = usize>> DataflowConstructor<G> {
                 )
             }
             Expr::NegSince(e1, e2, interval) => {
-                let (attrs1, lhs) = self.create_stream_from_evaluation_plan(visitor, *e1, dedup);
-                let (attrs2, rhs) = self.create_stream_from_evaluation_plan(visitor, *e2, dedup);
+                let (_, lhs) = self.create_stream_from_evaluation_plan(visitor, *e1.clone(), dedup, let_stream_map, let_attrs_map);
+                let (_, rhs) = self.create_stream_from_evaluation_plan(visitor, *e2.clone(), dedup, let_stream_map, let_attrs_map);
+                let attrs1 = get_attributes(*e1, let_attrs_map);
+                let attrs2 = get_attributes(*e2, let_attrs_map);
 
                 lhs.distribute(&mut 0, true, &attrs1, &attrs2).1.neg_since(
                     visitor, rhs.distribute(&mut 0, false, &attrs1, &attrs2).1,
@@ -421,43 +489,50 @@ impl<'a, G: Scope<Timestamp = usize>> DataflowConstructor<G> {
                 )
             }
             Expr::NegUntil(e1, e2, interval) => {
-                let (attrs1, lhs) = self.create_stream_from_evaluation_plan(visitor, *e1, dedup);
-                let (attrs2, rhs) = self.create_stream_from_evaluation_plan(visitor, *e2, dedup);
+                let (_, lhs) = self.create_stream_from_evaluation_plan(visitor, *e1.clone(), dedup, let_stream_map, let_attrs_map);
+                let (_, rhs) = self.create_stream_from_evaluation_plan(visitor, *e2.clone(), dedup, let_stream_map, let_attrs_map);
+                let attrs1 = get_attributes(*e1, let_attrs_map);
+                let attrs2 = get_attributes(*e2, let_attrs_map);
                 lhs.distribute(&mut 0, true, &attrs1, &attrs2).1.neg_until(
                     visitor, rhs.distribute(&mut 0, false, &attrs1, &attrs2).1,
                     self.time_stream.broadcast().clone(), &attrs1, &attrs2, interval, dedup
                 )
             }
             UnionJoin(e1, e2) => {
-                let (attrs1, lhs) = self.create_stream_from_evaluation_plan(visitor, *e1, dedup);
-                let (attrs2, rhs) = self.create_stream_from_evaluation_plan(visitor, *e2, dedup);
+                let (_, lhs) = self.create_stream_from_evaluation_plan(visitor, *e1.clone(), dedup, let_stream_map, let_attrs_map);
+                let (_, rhs) = self.create_stream_from_evaluation_plan(visitor, *e2.clone(), dedup, let_stream_map, let_attrs_map);
+                let attrs1 = get_attributes(*e1, let_attrs_map);
+                let attrs2 = get_attributes(*e2, let_attrs_map);
 
                 lhs.union(visitor, &rhs, &attrs1, &attrs2)
             }
             Antijoin(e1, e2) => {
-                let (attrs1, lhs) = self.create_stream_from_evaluation_plan(visitor, *e1, dedup);
-                let (attrs2, rhs) = self.create_stream_from_evaluation_plan(visitor, *e2, dedup);
+                let (_, lhs) = self.create_stream_from_evaluation_plan(visitor, *e1.clone(), dedup, let_stream_map, let_attrs_map);
+                let (_, rhs) = self.create_stream_from_evaluation_plan(visitor, *e2.clone(), dedup, let_stream_map, let_attrs_map);
+                let attrs1 = get_attributes(*e1, let_attrs_map);
+                let attrs2 = get_attributes(*e2, let_attrs_map);
 
                 lhs.anti_join(visitor, &rhs, &attrs1, &attrs2)
             }
             Project(vars, expr) => {
-                let (attrs, stream) = self.create_stream_from_evaluation_plan(visitor, *expr, dedup);
+                let (_, stream) = self.create_stream_from_evaluation_plan(visitor, *expr.clone(), dedup, let_stream_map, let_attrs_map);
+                let attrs = get_attributes(*expr, let_attrs_map);
 
                 stream.projection(visitor, &attrs, &vars)
             }
             Extend(var1, var2, expr) => {
-                let (attrs, stream) = self.create_stream_from_evaluation_plan(visitor, *expr, dedup);
-
+                let (_, stream) = self.create_stream_from_evaluation_plan(visitor, *expr.clone(), dedup, let_stream_map, let_attrs_map);
+                let attrs = get_attributes(*expr, let_attrs_map);
                 stream.equality(visitor, &attrs, &var1, &var2)
             }
             Filter(var, val, expr) => {
-                let (attrs, stream) = self.create_stream_from_evaluation_plan(visitor, *expr, dedup);
-
+                let (_, stream) = self.create_stream_from_evaluation_plan(visitor, *expr.clone(), dedup, let_stream_map, let_attrs_map);
+                let attrs = get_attributes(*expr, let_attrs_map);
                 stream.filter(visitor, attrs.clone(), var, val)
             }
             NegFilter(var, val, expr) => {
-                let (attrs, stream) = self.create_stream_from_evaluation_plan(visitor, *expr, dedup);
-
+                let (_, stream) = self.create_stream_from_evaluation_plan(visitor, *expr.clone(), dedup, let_stream_map, let_attrs_map);
+                let attrs = get_attributes(*expr, let_attrs_map);
                 stream.neg_filter(visitor, attrs.clone(), var, val)
             }
             Error(m) => {
@@ -629,6 +704,177 @@ fn match_vars_internal_iter(ts : Vec<Arg>, ds : Vec<Arg>, mapping : &mut HashMap
     return Some(mapping)
 }
 
+fn assign_d_vars(
+    f_args: Vec<Arg>,
+    d_args: Vec<Constant>
+) -> Option<Vec<Constant>> {
+    let mut assignment: HashMap<String, Constant> = HashMap::new();
+    let mut new_d_vars = vec![];
+    for (f_arg, d_arg) in zip(f_args.iter(), d_args.iter()) {
+        match f_arg {
+            Var(var_name) => {
+                match assignment.get(var_name) {
+                    None => {
+                        assignment.insert(var_name.to_string(), d_arg.clone());
+                        new_d_vars.push(d_arg.clone())
+                    }
+                    Some(v) => {
+                        if v!= d_arg {
+                            return None
+                        }
+                    }
+                }
+            }
+            Cst(v) => {
+                if v != d_arg {
+                    return None
+                }
+            }
+        }
+    }
+
+    Some(new_d_vars)
+}
+
+fn get_f_vars(f_args: Vec<Arg>) -> Vec<String> {
+    let mut f_vars = vec![];
+    for arg in f_args {
+        if let Var(a) = arg {
+            f_vars.push(a)
+        }
+    }
+    f_vars
+}
+
+fn get_reordered_indices(
+    pred_args: &mut Vec<Arg>,
+    alpha_attrs: &Vec<String>) -> Vec<usize> {
+    let mut indices = vec![];
+    let alpha_args: Vec<Arg> = alpha_attrs.iter().map(|attr| Arg::Var(attr.to_string())).collect();
+    for arg in alpha_args {
+        let index = pred_args.iter().position(|a| arg == *a).unwrap();
+        indices.push(index)
+    }
+    return indices
+}
+
+fn get_attributes(
+    e: Expr,
+    let_attrs_map: &mut HashMap<(String, Vec<String>), Vec<Arg>>)
+    -> Vec<String> {
+    let mut attributes = vec![];
+    match e.clone() {
+        EMPTY | FULL => return attributes,
+        Assign(f) => { match *f {
+            Fact(f_name,f_args) => {
+                let f_vars = get_f_vars(f_args.clone());
+
+                for ((pred_name, alpha_attrs), pred_args) in let_attrs_map {
+                    if &f_name == pred_name && &f_args.len() == &alpha_attrs.len() {
+                        let indices = get_reordered_indices(pred_args, alpha_attrs);
+
+                        let mut res_vars = vec![];
+                        // if no f_vars, simply return empty vec
+                        // need to ensure the correct order of returned f_vars/attributes
+                        // eg if in beta we have pred S(x,y,z) but in the definition of the pred the attributes appear in different order, eg S(x,y,z) = B(y,z)&&C(z,x), we have that the incoming f_vars are ["x","y", "z"] which should be changed to ["y", "z", "x"]
+                        if f_vars.len() > 0 {
+                            for i in indices {
+                                let arg = f_args[i].clone();
+                                if let Var(a) = arg {
+                                    res_vars.push(a);
+                                }
+                            }
+                        }
+
+                        let mut seen: HashMap<String, bool> = HashMap::new();
+                        res_vars.retain(|x| seen.insert(x.to_string(), true).is_none());
+
+                        return res_vars
+                    }
+                }
+
+                let f_vars = fv(f_args.clone());
+                for var in f_vars {
+                    if !attributes.contains(&var) {
+                        attributes.push(var)
+                    }
+                }
+                return attributes
+            }
+            _ => {
+                let new_expr = generate_evaluation_plan(&f);
+                return get_attributes(new_expr, let_attrs_map)
+            }
+        }
+        },
+        Join(e1,e2) => {
+            let lhs_attrs = get_attributes(*e1, let_attrs_map);
+            let rhs_attrs = get_attributes(*e2, let_attrs_map);
+            let (attrs,_,_) = find_common_bound_variables1(lhs_attrs, rhs_attrs);
+            return attrs
+        },
+        UnionJoin(e1, e2)
+        | Antijoin(e1, e2) => {
+            let lhs_attrs = get_attributes(*e1, let_attrs_map);
+            let rhs_attrs = get_attributes(*e2, let_attrs_map);
+            let (attrs,_,_) = find_common_bound_variables(lhs_attrs, rhs_attrs);
+            return attrs
+        },
+        Project(var, expr) => {
+            let attrs = get_attributes(*expr, let_attrs_map);
+            let (_,new_attrs) = get_wanted_indices(&attrs, &var);
+            new_attrs
+        },
+        Extend(_, var, e) => {
+            let attrs = get_attributes(*e, let_attrs_map);
+            let mut new_attrs = attrs.clone();
+            new_attrs.push(var.clone());
+            new_attrs
+        },
+        Filter(_,_,expr)
+        | NegFilter(_,_,expr)
+        | Expr::Next(expr,_)
+        | Expr::Prev(expr,_)
+        | Expr::Once(expr,_)
+        | Expr::Eventually(expr,_) => {
+            return get_attributes(*expr, let_attrs_map)
+        },
+        Expr::Since(_,expr,_)
+        | Expr::Until(_,expr,_) => {
+            let rhs_attrs = get_attributes(*expr, let_attrs_map);
+            rhs_attrs
+        },
+        /*Expr::Aggregation(var, agg_f , term, group_by, expr) => {
+            let attrs = get_attributes(*expr, let_attrs_map);
+            let group_by_indices = get_group_by_indices(&attrs, &group_by);
+            let mut new_attrs = split_keys(attrs, &group_by_indices).0;
+            new_attrs.insert(0, var);
+            new_attrs
+        }
+        Expr::LetSimple(pred, pred_args, alpha, beta)
+        | Expr::LetPast(pred, pred_args, alpha, beta) => {
+            let alpha_attrs = get_attributes(*alpha, let_attrs_map);
+            let_attrs_map.insert((pred, alpha_attrs), pred_args);
+            let beta_attrs = get_attributes(*beta, let_attrs_map);
+            beta_attrs
+        }*/
+        _ => return attributes
+    }
+}
+
+fn split_f(f: Formula) -> (String,Vec<Arg>) {
+    let mut f_name = String::new();
+    let mut f_args = vec![];
+    match f {
+        Fact(n, args) => {
+            f_name = n;
+            f_args = args;
+        }
+        _ => ()
+    }
+    (f_name, f_args)
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -640,7 +886,7 @@ mod tests {
     use timely::dataflow::operators::Input;
     use timely::dataflow::operators::{Probe, UnorderedInput};
 
-    use ::{build_dependency_graph, TS};
+    use ::{TS};
 
     use parser::formula_syntax_tree::Constant::{Int, Str};
     use timeunits::TimeInterval;
@@ -1206,7 +1452,7 @@ mod tests {
             .map(|data| data.into_iter().map(|d| d.to_string()).collect())
             .collect();
 
-        let graph = build_dependency_graph(&parse_formula(&policy));
+        //let graph = build_dependency_graph(&parse_formula(&policy));
         timely::execute(timely::Config::process(NUM_WORKERS), move |worker| {
             let send = send.lock().unwrap().clone();
 
@@ -1214,7 +1460,7 @@ mod tests {
                 let (time_input, time_stream) = scope.new_input::<usize>();
                 let (input, stream) = scope.new_input::<String>();
 
-                let (_attrs, output) = create_dataflow(graph.clone(), stream, time_stream, 0, false);
+                let (_attrs, output) = create_dataflow(parse_formula(&policy), stream, time_stream, 0, false);
 
                 let probe = output.probe();
                 output.capture_into(send);
@@ -1343,13 +1589,13 @@ mod tests {
             .map(|data| data.into_iter().map(|d| d.to_string()).collect())
             .collect();
 
-        let graph = build_dependency_graph(&parse_formula(&policy));
+        //let graph = build_dependency_graph(&parse_formula(&policy));
         timely::execute(timely::Config::process(NUM_WORKERS), move |worker| {
             let send = send.lock().unwrap().clone();
             let (mut input, cap, mut time_input, time_cap, _probe) = worker.dataflow::<usize, _, _>(|scope| {
                 let ((time_input, time_cap), time_stream) = scope.new_unordered_input::<usize>();
                 let ((input, input_cap), stream) = scope.new_unordered_input::<String>();
-                let (_attrs, output) = create_dataflow(graph.clone(), stream, time_stream, 0, false);
+                let (_attrs, output) = create_dataflow(parse_formula(&policy), stream, time_stream, 0, false);
 
                 let probe = output.probe();
                 output.capture_into(send);
@@ -1707,14 +1953,14 @@ mod tests {
             .map(|data| data.into_iter().map(|d| d.to_string()).collect())
             .collect();
 
-        let graph = build_dependency_graph(&parse_formula(&policy));
+        //let graph = build_dependency_graph(&parse_formula(&policy));
         let time_execute = Instant::now();
         timely::execute(timely::Config::process(4), move |worker| {
             let send = send.lock().unwrap().clone();
             let (mut input, cap, mut time_input, time_cap, _probe) = worker.dataflow::<usize, _, _>(|scope| {
                 let ((time_input, time_cap), time_stream) = scope.new_unordered_input::<usize>();
                 let ((input, input_cap), stream) = scope.new_unordered_input::<String>();
-                let (_attrs, output) = create_dataflow(graph.clone(), stream, time_stream, 0, false);
+                let (_attrs, output) = create_dataflow(parse_formula(&policy), stream, time_stream, 0, false);
 
                 let probe = output.probe();
                 output.capture_into(send);

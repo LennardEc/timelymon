@@ -13,7 +13,7 @@ use std::{println, writeln};
 
 use mfodl_monitor::dataflow_constructor::types::FlowValues::{Data};
 use mfodl_monitor::parser::formula_syntax_tree::Arg;
-use mfodl_monitor::{build_dependency_graph, create_dataflow, parse_formula};
+use mfodl_monitor::{create_dataflow, parse_formula};
 use std::path::PathBuf;
 
 use structopt::StructOpt;
@@ -140,7 +140,6 @@ fn execute_from_stdin(
     let (send, recv) = std::sync::mpsc::channel();
     let send = std::sync::Arc::new(std::sync::Mutex::new(send));
 
-    let graph = build_dependency_graph(&parse_formula(&policy));
     timely::execute(timely::Config::process(workers), move |worker| {
         let mut threshold = 0;
         let send = send.lock().unwrap().clone();
@@ -148,7 +147,7 @@ fn execute_from_stdin(
             let ((time_input, time_cap), time_stream) = scope.new_unordered_input::<usize>();
             let ((input, input_cap), stream) = scope.new_unordered_input::<String>();
 
-            let (_attrs, output) = create_dataflow(graph.clone(), stream, time_stream, out, dedup);
+            let (_attrs, output) = create_dataflow(parse_formula(&policy), stream, time_stream, out, dedup);
 
             let probe = output.probe();
             output.capture_into(send);
@@ -241,7 +240,6 @@ fn execute_from_file(
     let (send, recv) = std::sync::mpsc::channel();
     let send = std::sync::Arc::new(std::sync::Mutex::new(send));
 
-    let graph = build_dependency_graph(&parse_formula(&policy));
     timely::execute(timely::Config::process(workers), move |worker| {
         let mut threshold = 0;
         let send = send.lock().unwrap().clone();
@@ -249,7 +247,7 @@ fn execute_from_file(
             let ((time_input, time_cap), time_stream) = scope.new_unordered_input::<usize>();
             let ((input, input_cap), stream) = scope.new_unordered_input::<String>();
 
-            let (_attrs, output) = create_dataflow(graph.clone(), stream, time_stream, out, dedup);
+            let (_attrs, output) = create_dataflow(parse_formula(&policy), stream, time_stream, out, dedup);
 
             let probe = output.probe();
             output.capture_into(send);

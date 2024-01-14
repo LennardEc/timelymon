@@ -215,13 +215,10 @@ impl fmt::Display for Formula {
                 str.push('E');
 
                 for i in 0..v.len() {
-                    if i + 2 < v.len() {
-                        str.push_str(&v[i]);
-                        str.push(",".parse().unwrap());
-                    }
+                    str.push_str(&v[i]);
+                    str.push(".".parse().unwrap());
                 }
-                let x = v.last().unwrap();
-                str.push(x.to_string().parse().unwrap());
+
                 str.push('.');
                 str.push_str(&(*f).to_string());
             }

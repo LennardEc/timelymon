@@ -2,7 +2,8 @@
 #![allow(unused_doc_comments)]
 use nom::IResult::Done;
 
-use nom::{alpha, alphanumeric, digit};
+use nom::{alpha, alphanumeric, digit, IResult};
+use Formula::FormulaError;
 
 use parser::formula_syntax_tree::*;
 use timeunits::*;
@@ -29,10 +30,10 @@ use parser::formula_parser::Constant::{Str, Int};
 
 // This is the public method to parse a formula.
 pub fn parse_formula(s: &str) -> Formula {
-    let res = formula(s);
-    match res {
+    match formula(s) {
         Done(_i, o) => o,
-        _ => Formula::FormulaError(String::from(format!("Unable to parse formula: {}", s))),
+        IResult::Error(x) => {println!("Parser Error: {:?}", x); FormulaError("Error".to_string())}
+        IResult::Incomplete(c) => {println!("Incomplete: {:?}", c); FormulaError("Incomplete".to_string())}
     }
 }
 
@@ -120,7 +121,7 @@ named!(temp_or_since<&str, Formula>,
         lhs: temp_or_until >>
         rhs: opt!(complete!(ws!(do_parse!(
                  tag!("SINCE") >>
-                 time_frame: interval >> // todo
+                 time_frame: interval >>
                  e: temp_or_until >>
                  ((e, time_frame))
             )))) >>
@@ -171,30 +172,11 @@ named!(equals<&str, Formula>,
         ({
             match var {
                 Arg::Var(v) => build_equals(&v, val),
-                _ => panic!("Parser error. Lhs of equals should be a variable
-                             name.")
+                _ => panic!("Parser error. Lhs of equals should be a variable name.")
             }
         })
     ))
 );
-
-/*//todo not equals will be build with equals
-named!(not_equals<&str, Formula>,
-    ws!(do_parse!(
-        var: variable >>
-        tag!("!=") >>
-        val: ws!(alt_complete!(
-                string | number | variable
-            )) >>
-        ({
-            match var {
-                Arg::Var(v) => build_not_equals(&v, val),
-                _ => panic!("Parser error. Lhs of not_equals should be a variable
-                             name.")
-            }
-        })
-    ))
-);*/
 
 // formula_l1 = not | formula_l2
 named!(formula_l1<&str, Formula>,
@@ -210,6 +192,11 @@ named!(formula_l2<&str, Formula>,
         true_f | false_f | once | eventually | bracketted_formula | prev | next | forall | exists | fact | empty_fact | eos | equals | always | historically
     ))
 );
+
+/*fn formula_l2(input: &str) -> IResult<&str, Formula> {
+    println!("input {:?}", input);
+    formula_l2_2(input)
+}*/
 
 named!(prev<&str, Formula>,
     ws!(do_parse!(
@@ -235,9 +222,7 @@ named!(always<&str, Formula>,
         tag!("ALWAYS") >>
         time_frame: interval >>
         rhs: formula_l1 >>
-            (
-                build_always(rhs, time_frame)
-            )
+        (build_always(rhs, time_frame))
         )
     )
 );
@@ -344,8 +329,7 @@ named!(not<&str, Formula>,
 named!(exists<&str, Formula>,
     ws!(do_parse!(
         tag!("EXISTS") >>
-        vars: separated_list_complete!(char!(','), alpha) >>
-        //var: alpha >>
+        vars: separated_list_complete!(char!(','), alphanumeric) >>
         tag!(".") >>
         t: formula_l1 >>
         (build_exists(vars, t))
@@ -360,7 +344,7 @@ named!(exists<&str, Formula>,
 named!(forall<&str, Formula>,
     ws!(do_parse!(
         tag!("FORALL") >>
-        vars: separated_list_complete!(char!(','), alpha) >>
+        vars: separated_list_complete!(char!(','), alphanumeric) >>
         //var: alpha >>
         tag!(".") >>
         f: formula_l1 >>
@@ -421,10 +405,7 @@ named!(interval<&str, TimeInterval>,
     ))
 );
 
-/// Parses a time interval of the form
-///   [start, end]
-/// This time interval is used for temporal expressions like possibly, always,
-/// necessarily, once, trigger, etc
+
 named!(fin_interval<&str, TimeInterval>,
     ws!(do_parse!(
        open_paran: take!(1) >>
@@ -459,6 +440,7 @@ named!(inf_interval<&str, TimeInterval>,
 
 #[cfg(test)]
 mod tests {
+    use std::fmt::format;
     use constants::{default_start_time, TEST_FACT, test_formula};
     use parse_formula;
     use parser::formula_syntax_tree::Arg::{Cst, Var};
@@ -1041,6 +1023,50 @@ mod tests {
         );
         let actual = parse_formula(input);
         assert_eq!(expected, actual);
+    }
+
+    #[test]
+    fn rand_4() {
+        for f in vec![
+            &format!("(ONCE(0,177) ((NOT (ONCE[0,312] (P0() AND P1()))) SINCE[0,301) P2(x2,x1)))"),
+            &format!("((P0(x2,x3) AND (x3 = 21)) SINCE(0,211) (P1(x3) SINCE(0,*) (P2(x1,x3,x2) SINCE[0,*) P3(x3,x1,x2,x4))))"),
+            &format!("((P0(x6,x3,x1) SINCE(0,381] P1(x3,x1,x5,x6,x2,x4)) OR (((7 = 35) AND P2(x5,x3)) AND P1(x4,x1,x5,x6,x3,x2)))"),
+            &format!("(((NOT (ONCE(0,*) (ONCE(0,*) P0(x8,x4,x5,x6)))) UNTIL(0,279) P1(x4,x7,x6,x3,x2,x8,x5,x1)) AND (x2 = 40))"),
+            &format!("((P0(x6,x10,x7,x4,x3,x2) AND P1(x8,x2,x6,x1,x3,x5,x9,x10,x4,x7)) AND (NOT ((P2(x5,x2,x10) AND (NOT P3(x2,x10,x5))) AND (NOT P4(x5,x10)))))")
+        ] {
+            let actual = parse_formula(f);
+            println!("{}", actual);
+        }
+    }
+
+    #[test]
+    fn rand_10() {
+        for f in vec![
+            &format!("((((27 = 36) AND (x1 = 16)) AND (NEXT(0,26) ((NOT P0()) SINCE(0,*) ((NOT (5 = 42)) SINCE(0,446] P1())))) AND ((NOT ((NOT P2()) SINCE(0,385) ((38 = 30) AND (NOT P2())))) SINCE(0,*) (EVENTUALLY[0,344) P3(x2,x1))))"),
+            &format!("(ONCE[0,*) (NEXT[0,78] ((ONCE[0,*) ((((NOT (29 = 29)) SINCE[0,*) (22 = 37)) SINCE(0,33) P0(x3)) AND P1(x3))) SINCE(0,*) (EVENTUALLY(0,288) ((NOT (PREVIOUS(0,*) P2(x3,x1,x4,x2))) UNTIL(0,139) P2(x1,x2,x3,x4))))))"),
+            &format!("((NEXT[0,211] ((NOT P0(x5,x1)) SINCE(0,399] ((NOT (PREVIOUS(0,266) ((NOT (x2 = 19)) SINCE(0,295) P1(x5,x2)))) SINCE(0,*) P2(x3,x1,x6,x5,x4,x2)))) AND (EVENTUALLY[0,65] (NEXT[0,275] (NEXT[0,46) ((NOT P3()) SINCE[0,*) P4(x2,x5,x4))))))"),
+
+            &format!("(((NOT (P0() SINCE[0,*) P1(x3,x2,x7,x6))) UNTIL(0,84] (EVENTUALLY[0,305) (P2(x1,x6,x5,x8,x7,x4,x3) SINCE(0,*) (P3(x1,x3,x8,x7,x6,x4,x2,x5) AND (x8 = 40))))) AND (NOT (((EXISTS y1. P1(x4,y1,x7,x2)) AND (NEXT(0,363] P1(x5,x2,x4,x7))) AND P4(x4,x3,x7))))"),
+            &format!("(EVENTUALLY(0,25] ((P0(x10,x3,x6,x4) AND (P1(x6,x3,x10) AND P2())) SINCE(0,*) (ONCE(0,*) ((ONCE(0,*) (EVENTUALLY[0,103) (NEXT(0,140) P3(x3,x5,x9,x6,x1)))) AND (EXISTS y1. P4(x7,x8,y1,x2,x4,x10,x9,x6,x5))))))"),
+            //&format!("EXISTS y1. P4(x7,x8,y1,x2,x4,x10,x9,x6,x5))))))")
+        ] {
+            let actual = parse_formula(f);
+            println!("{}", actual);
+        }
+    }
+
+    #[test]
+    fn rand_20() {
+        for f in vec![
+            &format!("(((ONCE(0,*) ((PREVIOUS(0,*) (ONCE[0,*) P0())) UNTIL[0,63) P1(x1,x2))) AND (x2 = 22)) AND (ONCE(0,*) (ONCE[0,*) (((ONCE[0,*) (ONCE[0,*) (EXISTS y1. (P2(y1,x2) AND (NOT (EVENTUALLY(0,213) P3(y1))))))) AND ((ONCE[0,346) ((NOT (NEXT[0,274] (P4() SINCE(0,334] (5 = 4)))) SINCE[0,459] P5(x2))) AND (x2 = 8))) AND (x2 = 18)))))"),
+            &format!("(EVENTUALLY[0,343) (ONCE[0,240) (ONCE[0,255] ((NOT (EXISTS y1. (EVENTUALLY[0,372) P0(x3,y1,x4,x1)))) SINCE[0,*) (((ONCE(0,*) (((((NOT P1()) UNTIL(0,153) (42 = 31)) SINCE(0,*) P2(x2,x1)) AND (NOT P3(x2,x1))) AND (NOT (x1 = 7)))) AND (NOT P4(x1,x2))) AND ((NOT (x3 = 14)) SINCE[0,*) (((NOT (((P4(x1,x4) AND (NOT P2(x1,x4))) AND P5(x4,x3,x1)) AND (NOT (P5(x4,x1,x3) AND (NOT P5(x3,x1,x4)))))) SINCE(0,194) P6(x3,x4,x2,x1)) OR P0(x1,x4,x2,x3))))))))"),
+            &format!("(((EVENTUALLY(0,339) P0(x1,x2,x6,x3)) OR ((P1(x2,x1,x3) UNTIL[0,7] (P2(x1,x6,x2,x3) AND (NOT P2(x2,x1,x6,x3)))) AND (NOT (x1 = 35)))) UNTIL(0,214] (EXISTS y1. (((((P3(y1,x3) AND P3(y1,x3)) AND P4(y1,x3)) AND (NOT (EVENTUALLY(0,446] (P4(y1,x3) AND P5(y1))))) SINCE[0,*) ((NOT (EXISTS y2. (ONCE(0,142) (P6(y1,x4,y2,x2) AND (NOT P2(y2,x2,x4,y1)))))) SINCE[0,195] P0(x4,x2,x3,y1))) SINCE(0,*) (P7(x4,x5,y1,x2,x1,x6,x3) AND (NOT ((NOT P8(x6,y1,x5,x2,x3,x1)) SINCE(0,*) P7(y1,x3,x4,x6,x5,x2,x1)))))))"),
+            &format!("((PREVIOUS(0,354) (P0(x5,x7,x1,x2) AND ((EXISTS y1. (P1(x3,y1,x7,x4,x5,x8) OR P1(x8,x7,x5,y1,x3,x4))) SINCE(0,*) P2(x7,x4,x3,x5,x6,x8,x1)))) AND (NOT (((ONCE(0,*) (NEXT(0,150] (ONCE[0,*) (EVENTUALLY(0,237) ((P3(x7) AND ((NOT (20 = 40)) UNTIL[0,375] P4())) AND (x7 = 0)))))) AND (P3(x7) AND (EVENTUALLY[0,149) (P4() SINCE[0,*) P5(x7))))) SINCE[0,*) ((NOT (P6(x4,x6) OR P7(x6,x4))) SINCE(0,*) P8(x4,x6,x7,x5)))))"),
+            &format!("((NOT ((P0(x10,x4,x8) OR P1(x10,x8,x4)) OR (ONCE(0,*) (P2(x8,x10,x4) AND (NOT (P3(x10,x4) AND P3(x10,x8))))))) SINCE[0,*) ((ONCE(0,*) (EXISTS y1. (ONCE[0,*) (EVENTUALLY(0,10) ((ONCE[0,*) P4(x4,x3,y1,x2,x8)) AND (NOT (ONCE[0,*) ((P4(y1,x3,x4,x8,x2) AND (x3 = 37)) AND (NOT (NEXT[0,358) (EVENTUALLY(0,27) (P5(y1) AND P5(y1))))))))))))) SINCE[0,*) (P6(x8,x3,x2,x1,x5,x6,x9,x7,x10,x4) AND P6(x5,x7,x2,x3,x9,x8,x6,x1,x4,x10))))"),
+        ] {
+            let actual = parse_formula(f);
+            println!("{}", actual);
+        }
     }
 
     #[test]

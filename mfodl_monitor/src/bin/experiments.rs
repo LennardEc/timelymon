@@ -6,7 +6,7 @@ extern crate timely;
 
 use std::collections::{BTreeMap, HashMap};
 
-use mfodl_monitor::{build_dependency_graph, create_dataflow, parse_formula};
+use mfodl_monitor::{create_dataflow, parse_formula};
 use rand::{Rng, StdRng};
 use std::path::PathBuf;
 use std::time::Instant;
@@ -122,7 +122,6 @@ fn delay_input(policy: String, path_data: String, path_result: String, workers: 
     let (send, recv) = std::sync::mpsc::channel();
     let send = std::sync::Arc::new(std::sync::Mutex::new(send));
 
-    let graph = build_dependency_graph(&parse_formula(&policy));
     let time_execute = Instant::now();
     timely::execute(timely::Config::process(workers), move |worker| {
         let send = send.lock().unwrap().clone();
@@ -130,7 +129,7 @@ fn delay_input(policy: String, path_data: String, path_result: String, workers: 
             let ((time_input, time_cap), time_stream) = scope.new_unordered_input::<usize>();
             let ((input, input_cap), stream) = scope.new_unordered_input::<String>();
 
-            let (_attrs, output) = create_dataflow(graph.clone(), stream, time_stream, 0, false);
+            let (_attrs, output) = create_dataflow(parse_formula(&policy), stream, time_stream, 0, false);
 
             let probe = output.probe();
             output.capture_into(send);
@@ -234,7 +233,6 @@ fn out_order_tuple_input(policy: String, path_data: String, path_result: String,
     let (send, recv) = std::sync::mpsc::channel();
     let send = std::sync::Arc::new(std::sync::Mutex::new(send));
 
-    let graph = build_dependency_graph(&parse_formula(&policy));
     let time_execute = Instant::now();
     timely::execute(timely::Config::process(workers), move |worker| {
         let send = send.lock().unwrap().clone();
@@ -242,7 +240,7 @@ fn out_order_tuple_input(policy: String, path_data: String, path_result: String,
             let ((time_input, time_cap), time_stream) = scope.new_unordered_input::<usize>();
             let ((input, input_cap), stream) = scope.new_unordered_input::<String>();
 
-            let (_attrs, output) = create_dataflow(graph.clone(), stream, time_stream, 0, false);
+            let (_attrs, output) = create_dataflow(parse_formula(&policy), stream, time_stream, 0, false);
 
             let probe = output.probe();
             output.capture_into(send);
@@ -315,7 +313,6 @@ fn out_order_tuple_input(policy: String, path_data: String, path_result: String,
         btree_res.insert(*tp, tmp_vec);
     });
 
-    //print_operator_result(btree_res.clone());
     let verdict = verify_results(btree_res, expected.clone());
     assert!(verdict);
     println!("-------------------- finsihed -------------------");
@@ -354,7 +351,6 @@ fn out_order_input(policy: String, path_data: String, path_result: String, worke
         .map(|data| data.into_iter().collect())
         .collect();
 
-    let graph = build_dependency_graph(&parse_formula(&policy));
     let time_execute = Instant::now();
     timely::execute(timely::Config::process(workers), move |worker| {
         let send = send.lock().unwrap().clone();
@@ -362,7 +358,7 @@ fn out_order_input(policy: String, path_data: String, path_result: String, worke
             let ((time_input, time_cap), time_stream) = scope.new_unordered_input::<usize>();
             let ((input, input_cap), stream) = scope.new_unordered_input::<String>();
 
-            let (_attrs, output) = create_dataflow(graph.clone(), stream, time_stream, 0, false);
+            let (_attrs, output) = create_dataflow(parse_formula(&policy), stream, time_stream, 0, false);
 
             let probe = output.probe();
             output.capture_into(send);
@@ -463,7 +459,6 @@ fn reverse_order_input(policy: String, path_data: String, path_result: String, w
         .map(|data| data.into_iter().collect())
         .collect();
 
-    let graph = build_dependency_graph(&parse_formula(&policy));
     let time_execute = Instant::now();
     timely::execute(timely::Config::process(workers), move |worker| {
         let send = send.lock().unwrap().clone();
@@ -471,7 +466,7 @@ fn reverse_order_input(policy: String, path_data: String, path_result: String, w
             let ((time_input, time_cap), time_stream) = scope.new_unordered_input::<usize>();
             let ((input, input_cap), stream) = scope.new_unordered_input::<String>();
 
-            let (_attrs, output) = create_dataflow(graph.clone(), stream, time_stream, 0, false);
+            let (_attrs, output) = create_dataflow(parse_formula(&policy), stream, time_stream, 0, false);
 
             let probe = output.probe();
             output.capture_into(send);
@@ -572,7 +567,6 @@ fn in_order_input(policy: String, path_data: String, path_result: String, worker
         .map(|data| data.into_iter().collect())
         .collect();
 
-    let graph = build_dependency_graph(&parse_formula(&policy));
     let time_execute = Instant::now();
     timely::execute(timely::Config::process(workers), move |worker| {
         let send = send.lock().unwrap().clone();
@@ -580,7 +574,7 @@ fn in_order_input(policy: String, path_data: String, path_result: String, worker
             let ((time_input, time_cap), time_stream) = scope.new_unordered_input::<usize>();
             let ((input, input_cap), stream) = scope.new_unordered_input::<String>();
 
-            let (_attrs, output) = create_dataflow(graph.clone(), stream, time_stream, 0, false);
+            let (_attrs, output) = create_dataflow(parse_formula(&policy), stream, time_stream, 0, false);
 
             let probe = output.probe();
             output.capture_into(send);

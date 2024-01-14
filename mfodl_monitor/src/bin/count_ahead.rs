@@ -6,7 +6,7 @@ use std::io::{BufRead, BufReader};
 use std::path::PathBuf;
 use timely::dataflow::operators::{Capture, Probe, UnorderedInput};
 use timely::dataflow::operators::capture::Extract;
-use mfodl_monitor::{build_dependency_graph, create_dataflow, parse_formula};
+use mfodl_monitor::{create_dataflow, parse_formula};
 use mfodl_monitor::parser::csv_parser::{parse_file_to_segments, parser_extended_wrapper, ParserReturn, Segment};
 use mfodl_monitor::parser::csv_parser::Segment::{Epoch, Seg};
 
@@ -47,7 +47,6 @@ fn main() {
                     relevant_segs.push(Epoch(w.clone()));
                     counter += 1;
                     if counter == wm {
-                        //println!("{}", counter);
                         break
                     }
                 }
@@ -74,7 +73,6 @@ fn main() {
         let (send, recv) = std::sync::mpsc::channel();
         let send = std::sync::Arc::new(std::sync::Mutex::new(send));
 
-        let graph = build_dependency_graph(&parse_formula(&policy));
         timely::execute(timely::Config::process(num_workers), move |worker| {
             let mut threshold = 0;
             let send = send.lock().unwrap().clone();
@@ -82,7 +80,7 @@ fn main() {
                 let ((time_input, time_cap), time_stream) = scope.new_unordered_input::<usize>();
                 let ((input, input_cap), stream) = scope.new_unordered_input::<String>();
 
-                let (_attrs, output) = create_dataflow(graph.clone(), stream, time_stream, 0, false);
+                let (_attrs, output) = create_dataflow(parse_formula(&policy), stream, time_stream, 0, false);
 
                 let probe = output.probe();
                 output.capture_into(send);
