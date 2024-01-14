@@ -2,7 +2,7 @@
 #![allow(unused_doc_comments)]
 use nom::IResult::Done;
 
-use nom::{alpha, alphanumeric, digit, IResult};
+use nom::{alphanumeric, digit, IResult};
 use Formula::FormulaError;
 
 use parser::formula_syntax_tree::*;
@@ -161,6 +161,22 @@ named!(temp_or_until<&str, Formula>,
     ))
 );
 
+
+/*named!(equals<&str, Formula>,
+    ws!(alt_complete!(
+        num_equals | var_equals
+    ))
+);
+
+named!(num_equals<&str, Formula>,
+    ws!(do_parse!(
+        var: nnumber >>
+        tag!("=") >>
+        val: nnumber >>
+        (build_num_equals(var, val))
+    ))
+);*/
+
 // until = formula_l1 {'<U>' formula_l1}
 named!(equals<&str, Formula>,
     ws!(do_parse!(
@@ -170,8 +186,15 @@ named!(equals<&str, Formula>,
                 string | number | variable
             )) >>
         ({
+            println!("{:?}", var);
             match var {
-                Arg::Var(v) => build_equals(&v, val),
+                Arg::Var(v) =>
+                if v.chars().all(|c| c.is_digit(10)) {
+                    let x = v.parse::<i64>().unwrap();
+                    build_num_equals(x, val)
+                } else {
+                    build_equals(&v, val)
+                }
                 _ => panic!("Parser error. Lhs of equals should be a variable name.")
             }
         })
@@ -187,16 +210,20 @@ named!(formula_l1<&str, Formula>,
 
 // formula_l2 = temporal | once | historically | always | prev | bracketted_formula |
 //              exists | forall | fact
-named!(formula_l2<&str, Formula>,
+named!(formula_l2_2<&str, Formula>,
     ws!(alt_complete!(
         true_f | false_f | once | eventually | bracketted_formula | prev | next | forall | exists | fact | empty_fact | eos | equals | always | historically
     ))
 );
 
-/*fn formula_l2(input: &str) -> IResult<&str, Formula> {
+fn formula_l2(input: &str) -> IResult<&str, Formula> {
     println!("input {:?}", input);
+
+    if input == "false" {
+        println!("WTF");
+    }
     formula_l2_2(input)
-}*/
+}
 
 named!(prev<&str, Formula>,
     ws!(do_parse!(
@@ -242,8 +269,7 @@ named!(once<&str, Formula>,
         tag!("ONCE") >>
         time_frame: interval >>
         rhs: formula_l2 >>
-        (build_once(rhs, time_frame))
-        )
+        (build_once(rhs, time_frame)))
     )
 );
 
@@ -1110,6 +1136,14 @@ mod tests {
             println!("{}", actual);
         }
     }
+
+    #[test]
+    fn f() {
+        let x = &format!("(((ONCE(0,*) ((PREVIOUS(0,*) (ONCE[0,*) P0())) UNTIL[0,63) P1(x1,x2))) AND (x2 = 22)) AND (ONCE(0,*) (ONCE[0,*) (((ONCE[0,*) (ONCE[0,*) (EXISTS y1. (P2(y1,x2) AND (NOT (EVENTUALLY(0,213) P3(y1))))))) AND ((ONCE[0,346) ((NOT (NEXT[0,274] (P4() SINCE(0,334] (5 = 4)))) SINCE[0,459] P5(x2))) AND (x2 = 8))) AND (x2 = 18)))))");
+        let actual = parse_formula(x);
+        println!("{}", actual);
+    }
+
 
     #[test]
     fn nokia() {

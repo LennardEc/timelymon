@@ -128,7 +128,7 @@ fn generate_boolean_evaluation_plan(f: Formula) -> Expr {
         Fact(_, _) => build_assignment(f),
         Not(subf) => {
             match *subf.clone() {
-                FormulaError(_) => Error(format!("Error while generating an evaluation plan for {}. It is not allowed to have a negation formula which is not in the form of A&&~B.", f.to_string())),
+                FormulaError(_) => Error(format!("Error while generating an evaluation plan for {}", f.to_string())),
                 _ => {
                     build_assignment(*subf)
                 }
@@ -138,21 +138,38 @@ fn generate_boolean_evaluation_plan(f: Formula) -> Expr {
             let fv = free_variables(*lhs.clone());
             let lhs_expr = build_assignment(*lhs);
             match *rhs.clone() {
-                Equals(var, val) => match *val.clone() {
-                    Arg::Var(var2) => {
-                        if fv.contains(&val) {
-                            build_filter(var, *val, lhs_expr)
-                        } else {
-                            build_extend(var, var2, lhs_expr)
+                Equals(var, val) => {
+                    match *val.clone() {
+                        // if var is a number not a variable var == val => true else false
+                        Arg::Var(var2) => {
+                            if fv.contains(&val) {
+                                build_filter(var, *val, lhs_expr)
+                            } else {
+                                build_extend(var, var2, lhs_expr)
+                            }
                         }
+                        _ => build_filter(var, *val, lhs_expr),
                     }
-                    _ => build_filter(var, *val, lhs_expr),
+                },
+                NumberEquals(var, val) => {
+                    if var == val {
+                        FULL
+                    } else {
+                        EMPTY
+                    }
                 },
                 NotEquals(var, val) => build_neg_filter(var, *val, lhs_expr),
                 _ => {
                     let rhs_expr = build_assignment(*rhs);
                     build_join(lhs_expr, rhs_expr)
                 }
+            }
+        }
+        NumberEquals(var, val) => {
+            if var == val {
+                FULL
+            } else {
+                EMPTY
             }
         }
         Disj(lhs, rhs) => {
@@ -209,11 +226,7 @@ fn generate_boolean_evaluation_plan(f: Formula) -> Expr {
             let subf_expr = build_assignment(*subf);
             build_neg_projection(var, subf_expr)
         }
-        _ => Error(format!(
-            "Unrecognised formula for boolean evaluation plan
-                            generation: {:?}",
-            f
-        )),
+        _ => Error(format!("Unrecognised formula for boolean evaluation plan generation: {:?}", f)),
     }
 }
 

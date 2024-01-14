@@ -75,7 +75,6 @@ fn main() {
             _ => 2,
     };
 
-    println!("Try to parse formula");
     // Check if policy is a file
     let new_policy = if let Ok(f) = File::open(policy.clone()) {
         let mut res = "".to_string();

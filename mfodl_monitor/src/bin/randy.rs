@@ -291,12 +291,14 @@ fn timely_benchmark(worker_num: Vec<i32>, operators: Vec<i32>, free_variables: V
                         form.push_str(&f.unwrap());
                     }
 
+                    let path_to_folder = format!("{path_to_experiments}/Operators_{op}/Free_variables_{fv}/{name}");
+
                     // populate file if either non-existent or empty
                     for worker in worker_num.clone() {
                         for t in trace_len.clone() {
                             for n in 0..runs {
                                 let start = Instant::now();
-
+                                println!("{path_to_folder}");
                                 /*match Command::new(path_to_timelymon).arg(&form)
                                     .arg("-m").arg("0")
                                     .arg("-w").arg(&format!("{worker}")).output() {
