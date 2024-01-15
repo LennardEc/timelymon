@@ -246,6 +246,9 @@ fn execute_from_file(
             let ((time_input, time_cap), time_stream) = scope.new_unordered_input::<usize>();
             let ((input, input_cap), stream) = scope.new_unordered_input::<String>();
 
+            /*let policy= parse_formula(&policy);
+            println!("Policy {:?}\n\n", policy);*/
+
             let (_attrs, output) = create_dataflow(parse_formula(&policy), stream, time_stream, out, dedup);
 
             let probe = output.probe();

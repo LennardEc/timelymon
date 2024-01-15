@@ -383,7 +383,6 @@ pub fn build_equals(var: &str, val: Arg) -> Formula {
 }
 
 pub fn build_num_equals(var: i64, val: Arg) -> Formula {
-    println!("Entered");
     let num_val = match val {
         Arg::Cst(Int(x)) => {x as i64}
         _ => {var+1} //string is always full

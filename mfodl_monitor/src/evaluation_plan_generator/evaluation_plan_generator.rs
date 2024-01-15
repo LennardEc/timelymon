@@ -129,6 +129,8 @@ fn generate_boolean_evaluation_plan(f: Formula) -> Expr {
         Not(subf) => {
             match *subf.clone() {
                 FormulaError(_) => Error(format!("Error while generating an evaluation plan for {}", f.to_string())),
+                True => EMPTY,
+                False => FULL,
                 _ => {
                     build_assignment(*subf)
                 }
@@ -140,7 +142,6 @@ fn generate_boolean_evaluation_plan(f: Formula) -> Expr {
             match *rhs.clone() {
                 Equals(var, val) => {
                     match *val.clone() {
-                        // if var is a number not a variable var == val => true else false
                         Arg::Var(var2) => {
                             if fv.contains(&val) {
                                 build_filter(var, *val, lhs_expr)

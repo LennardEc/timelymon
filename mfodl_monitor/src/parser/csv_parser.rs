@@ -1,5 +1,5 @@
 use nom::IResult::*;
-use nom::{alphanumeric, digit, IResult, is_alphanumeric};
+use nom::{alphanumeric, digit, IResult};
 use std::collections::{BTreeMap, HashSet};
 use std::io::{BufRead, BufReader};
 use std::path::PathBuf;

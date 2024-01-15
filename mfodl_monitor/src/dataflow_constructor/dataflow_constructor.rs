@@ -372,14 +372,14 @@ impl<'a, G: Scope<Timestamp = usize>> DataflowConstructor<G> {
         }
         let out = match plan.clone() {
             FULL => {
-                let f = &parse_formula("true");
+                let f = &parse_formula("TRUE");
 
                 let (_, stream) = self.create_true_stream(visitor, f);
                 let attrs = get_attributes(FULL, let_attrs_map);
                 (attrs, stream)
             }
             EMPTY => {
-                let f = &parse_formula("false");
+                let f = &parse_formula("FALSE");
                 let (_, stream) = self.create_false_stream(visitor, f);
                 let attrs = get_attributes(EMPTY, let_attrs_map);
                 (attrs, stream)

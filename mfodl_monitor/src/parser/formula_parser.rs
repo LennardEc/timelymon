@@ -30,9 +30,10 @@ use parser::formula_parser::Constant::{Str, Int};
 
 // This is the public method to parse a formula.
 pub fn parse_formula(s: &str) -> Formula {
+    let tmp = s.clone();
     match formula(s) {
         Done(_i, o) => o,
-        IResult::Error(x) => {println!("Parser Error: {:?}", x); FormulaError("Error".to_string())}
+        IResult::Error(x) => {println!("Parser Error: {:?}   {:?}", x, tmp); FormulaError("Error".to_string())}
         IResult::Incomplete(c) => {println!("Incomplete: {:?}", c); FormulaError("Incomplete".to_string())}
     }
 }
@@ -186,7 +187,6 @@ named!(equals<&str, Formula>,
                 string | number | variable
             )) >>
         ({
-            println!("{:?}", var);
             match var {
                 Arg::Var(v) =>
                 if v.chars().all(|c| c.is_digit(10)) {
@@ -210,20 +210,19 @@ named!(formula_l1<&str, Formula>,
 
 // formula_l2 = temporal | once | historically | always | prev | bracketted_formula |
 //              exists | forall | fact
-named!(formula_l2_2<&str, Formula>,
+named!(formula_l2<&str, Formula>,
     ws!(alt_complete!(
         true_f | false_f | once | eventually | bracketted_formula | prev | next | forall | exists | fact | empty_fact | eos | equals | always | historically
     ))
 );
 
-fn formula_l2(input: &str) -> IResult<&str, Formula> {
-    println!("input {:?}", input);
-
+/*fn formula_l2(input: &str) -> IResult<&str, Formula> {
+    //println!("input {:?}", input);
     if input == "false" {
-        println!("WTF");
+        println!("WTF")
     }
     formula_l2_2(input)
-}
+}*/
 
 named!(prev<&str, Formula>,
     ws!(do_parse!(
