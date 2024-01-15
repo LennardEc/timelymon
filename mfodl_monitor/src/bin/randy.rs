@@ -322,12 +322,67 @@ fn timely_benchmark(worker_num: Vec<i32>, operators: Vec<i32>, free_variables: V
                                 println!("{:?}", verify_result(format!("result_verimon_{name}_{t}")));
                             }
 
-
+                            let avg = running_sum / runs as u128;
+                            let key = format!("Timely_{op}_{fv}_{t}");
+                            println!("Average: {:?}", avg)
                         }
                     }
-                } else {
-                    println!("{op} {fv} {i} is missing formula");
-                }
+
+                    // monpoly
+                    for t in trace_len.clone() {
+                        let mut running_sum = 0;
+                        for _ in 0..runs {
+                            let start = Instant::now();
+                            match Command::new(path_to_verimon).arg("-sig")
+                                .arg(&format!("{name}.sig")).arg("-formula")
+                                .arg(&format!("{name}.mfotl")).arg("-log")
+                                .arg(&format!("verimon_{name}_{t}")).output() {
+                                Ok(output) => {
+                                    println!("status: {}", output.status);
+                                    println!("stdout: {}", String::from_utf8_lossy(&output.stdout));
+                                    println!("stderr: {}", String::from_utf8_lossy(&output.stderr));
+                                }
+                                Err(_) => {}
+                            }
+                            // run command
+                            let end = start.elapsed().as_micros();
+                            running_sum += end;
+                            println!("MonPoly End {:?}", end);
+                        }
+
+                        let avg = running_sum / runs as u128;
+                        let key = format!("Timely_{op}_{fv}_{t}");
+                        println!("MonPoly Average: {:?}", avg);
+
+                        for t in trace_len.clone() {
+                            let mut running_sum = 0;
+                            for _ in 0..runs {
+                                let start = Instant::now();
+                                match Command::new(path_to_verimon).arg("-sig")
+                                    .arg(&format!("{name}.sig")).arg("-formula")
+                                    .arg(&format!("{name}.mfotl")).arg("-verified")
+                                    .arg("-log").arg(&format!("verimon_{name}_{t}")).output() {
+                                    Ok(output) => {
+                                        println!("status: {}", output.status);
+                                        println!("stdout: {}", String::from_utf8_lossy(&output.stdout));
+                                        println!("stderr: {}", String::from_utf8_lossy(&output.stderr));
+                                    }
+                                    Err(_) => {}
+                                }
+                                // run command
+                                let end = start.elapsed().as_micros();
+                                running_sum += end;
+                                println!("Verimon End {:?}", end);
+                            }
+
+                            let avg = running_sum / runs as u128;
+                            let key = format!("Timely_{op}_{fv}_{t}");
+                            println!("Verimon Average: {:?}", avg)
+                        }
+                    }
+            } else {
+                println!("{op} {fv} {i} is missing formula");
+            }
 
                 set_current_dir(sub_dir_name1);
                 let setback_path = format!("{path_to_experiments}/Operators_{op}/Free_variables_{fv}");
