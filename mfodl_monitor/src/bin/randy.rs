@@ -9,11 +9,12 @@ use std::path::{Path};
 use mfodl_monitor::parser::csv_parser::{parse_gen_fma_wrapper, parse_timelymon_results, parse_verimon_results, parser_extended_wrapper, ParserReturn};
 
 use std::env::{current_dir, set_current_dir};
-use std::collections::HashMap;
+use std::collections::{BTreeMap, HashMap};
 use std::process::{Command, Output};
 use std::time::Instant;
 use nom::i32;
 use nom::IResult::*;
+use mfodl_monitor::parser::formula_syntax_tree::Constant;
 
 static path_to_experiments: &str = "/Users/krq770/CLionProjects/timelymon/mfodl_monitor/data/Experiments";
 static path_to_timelymon: &str = "/Users/krq770/CLionProjects/timelymon/mfodl_monitor/target/release/timelymon";
@@ -296,6 +297,7 @@ fn timely_benchmark(worker_num: Vec<i32>, operators: Vec<i32>, free_variables: V
                     // populate file if either non-existent or empty
                     for worker in worker_num.clone() {
                         for t in trace_len.clone() {
+                            let mut running_sum = 0;
                             for _ in 0..runs {
                                 let start = Instant::now();
                                 match Command::new(path_to_timelymon).arg(&form)
@@ -304,17 +306,23 @@ fn timely_benchmark(worker_num: Vec<i32>, operators: Vec<i32>, free_variables: V
                                     .arg("-w").arg(&format!("{worker}"))
                                     .arg(&format!("{path_to_folder}/{name}_{t}.csv"))
                                     .output() {
-                                    Ok(output) => {
-                                        println!("status: {}", output.status);
+                                    Ok(_output) => {
+                                        //println!("status: {}", output.status);
+                                        //println!("stdout: {}", String::from_utf8_lossy(&output.stdout));
+                                        //println!("stderr: {}", String::from_utf8_lossy(&output.stderr));
                                     }
                                     Err(_) => {}
                                 }
                                 // run command
                                 let end = start.elapsed().as_micros();
+                                running_sum += end;
                                 println!("End {:?}", end);
 
-                                verify_result(format!("result_verimon_{name}_{t}"));
+                                // eventually assert!() and break if error
+                                println!("{:?}", verify_result(format!("result_verimon_{name}_{t}")));
                             }
+
+
                         }
                     }
                 } else {
@@ -333,10 +341,63 @@ fn timely_benchmark(worker_num: Vec<i32>, operators: Vec<i32>, free_variables: V
     }
 }
 
+fn verify_results(actual: BTreeMap<usize, Vec<Vec<Constant>>>, mut expected: BTreeMap<usize, Vec<Vec<Constant>>>, ) -> bool {
+    if actual.len() != expected.len() {
+        println!(
+            "Unequal length actual {} != expected {}",
+            actual.len(),
+            expected.len()
+        );
+        return false;
+    }
+
+    for (key, mut values) in actual {
+        if let Some(exp_values) = expected.get_mut(&key) {
+            if values.len() != exp_values.len() {
+                println!(
+                    "Unequal number of records at Keys: ({})   actual {} != expected {}",
+                    key,
+                    values.len(),
+                    exp_values.len()
+                );
+                return false;
+            }
+
+            values.sort();
+            exp_values.sort();
+
+            for i in 0..values.len() {
+                let act_val = values[i].clone();
+                let exp_val = exp_values[i].clone();
+
+                if act_val != exp_val {
+                    println!(
+                        "Value miss match at Keys: ({}) and index {}",
+                        key,
+                        i
+                    );
+                    return false;
+                }
+            }
+        } else {
+            println!("Miss matching Keys: ({})", key);
+            return false;
+        }
+    }
+    println!("Results Verified succesfully");
+    true
+}
+
+
 fn verify_result(ver_res: String) -> bool {
     let verimon_results = parse_verimon_results(ver_res);
     let timelymon_res = parse_timelymon_results(format!("res.txt"));
-    return false;
+
+    if verimon_results.is_empty() && timelymon_res.is_empty() {
+        return true
+    }
+
+    return verify_results(timelymon_res, verimon_results);
 }
 
 fn verimon_benchmark(operators: Vec<i32>, free_variables: Vec<i32>, trace_len: Vec<i32>, num_formulas: i32, result: &mut HashMap<String, Vec<(usize, usize, usize)>>) {
@@ -344,11 +405,11 @@ fn verimon_benchmark(operators: Vec<i32>, free_variables: Vec<i32>, trace_len: V
 }
 
 fn main() {
-    let operators = vec![4];//, 10, 20, 30, 40, 50];//, 60, 70, 80, 90, 100];
+    let operators = vec![4, 10];//, 10, 20, 30, 40, 50];//, 60, 70, 80, 90, 100];
     let free_variables = vec![2];//, 4, 6, 8, 10];
     let trace_len = vec![10, 25, 50];//, 100];//, 250];
     let num_formulas = 1;
-    let worker_num = vec![1,2,4,6];
+    let worker_num = vec![6];//1,2,4,6];
     let runs = 5;
     let max_lb = 0;
     let max_rb = 500;

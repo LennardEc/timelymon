@@ -521,10 +521,7 @@ fn in_order_input(policy: String, path_data: String, path_result: String, fv: Ve
     println!("-------------------- finsihed -------------------");
 }
 
-fn verify_results(
-    actual: BTreeMap<usize, Vec<Vec<Constant>>>,
-    mut expected: BTreeMap<usize, Vec<Vec<Constant>>>,
-) -> bool {
+fn verify_results(actual: BTreeMap<usize, Vec<Vec<Constant>>>, mut expected: BTreeMap<usize, Vec<Vec<Constant>>>, ) -> bool {
     if actual.len() != expected.len() {
         println!(
             "Unequal length actual {} != expected {}",

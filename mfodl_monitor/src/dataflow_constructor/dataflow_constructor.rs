@@ -392,14 +392,12 @@ impl<'a, G: Scope<Timestamp = usize>> DataflowConstructor<G> {
                             if &f_name == pred_name && f_args.len() == alpha_attrs.len() {
                                 let let_stream = let_stream_map.get(&(pred_name.clone(), alpha_attrs.clone())).unwrap().clone();
 
-
                                 let pred_args = let_attrs_map.get_mut(&(pred_name.to_string(), alpha_attrs.to_vec())).unwrap();
                                 let stream = self.create_let_stream(visitor, &f, pred_args, &alpha_attrs, let_stream);
 
                                 return (new_attrs, stream);
                             }
                         }
-
                         let (_, stream) = self.create_base_stream(visitor, &*f);
                         (new_attrs, stream)
                     }
