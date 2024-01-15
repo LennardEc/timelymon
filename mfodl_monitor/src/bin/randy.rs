@@ -328,6 +328,43 @@ fn timely_benchmark(worker_num: Vec<i32>, operators: Vec<i32>, free_variables: V
                         }
                     }
 
+
+
+                    for worker in worker_num.clone() {
+                        for t in trace_len.clone() {
+                            let mut running_sum = 0;
+                            for _ in 0..runs {
+                                let start = Instant::now();
+                                match Command::new(path_to_timelymon).arg(&form)
+                                    .arg("-m").arg("0")
+                                    .arg("-o").arg("res.txt")
+                                    .arg("-w").arg(&format!("{worker}"))
+                                    .arg(&format!("{path_to_folder}/{name}_{t}_delayed.csv"))
+                                    .output() {
+                                    Ok(_output) => {
+                                        //println!("status: {}", output.status);
+                                        //println!("stdout: {}", String::from_utf8_lossy(&output.stdout));
+                                        //println!("stderr: {}", String::from_utf8_lossy(&output.stderr));
+                                    }
+                                    Err(_) => {}
+                                }
+                                // run command
+                                let end = start.elapsed().as_micros();
+                                running_sum += end;
+                                println!("End {:?}", end);
+
+                                // eventually assert!() and break if error
+                                println!("{:?}", verify_result(format!("result_verimon_{name}_{t}")));
+                            }
+
+                            let avg = running_sum / runs as u128;
+                            let key = format!("DelayedTimely_{op}_{fv}_{t}");
+                            println!("Average: {:?}", avg)
+                        }
+                    }
+
+
+
                     // monpoly
                     for t in trace_len.clone() {
                         let mut running_sum = 0;
