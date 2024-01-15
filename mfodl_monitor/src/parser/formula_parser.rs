@@ -28,6 +28,9 @@ use parser::formula_parser::Constant::{Str, Int};
 ///                   'A' var '.' formula_l1 |
 ///                   p(arg+) | p() | eos
 
+
+
+
 // This is the public method to parse a formula.
 pub fn parse_formula(s: &str) -> Formula {
     let tmp = s.clone();
@@ -153,30 +156,24 @@ named!(temp_or_until<&str, Formula>,
                  e: formula_l1 >>
                  ((e, time_frame))
             )))) >>
-        (
-            match rhs {
-                Some((v, interval)) => build_until(lhs, v, interval),
-                None    => lhs
+
+        (match lhs {
+            Formula::Not(_) => {
+                match rhs {
+                    Some((v, interval)) => build_neg_until(lhs, v, interval),
+                    None => lhs
+                }
             }
-        )
+            _ => {
+                match rhs {
+                    Some((v, interval)) => build_until(lhs, v, interval),
+                    None => lhs
+                }
+            }
+        })
     ))
 );
 
-
-/*named!(equals<&str, Formula>,
-    ws!(alt_complete!(
-        num_equals | var_equals
-    ))
-);
-
-named!(num_equals<&str, Formula>,
-    ws!(do_parse!(
-        var: nnumber >>
-        tag!("=") >>
-        val: nnumber >>
-        (build_num_equals(var, val))
-    ))
-);*/
 
 // until = formula_l1 {'<U>' formula_l1}
 named!(equals<&str, Formula>,

@@ -12,7 +12,7 @@ use std::io::{BufRead, BufReader, Write};
 use std::{println, writeln};
 
 use mfodl_monitor::dataflow_constructor::types::FlowValues::{Data};
-use mfodl_monitor::parser::formula_syntax_tree::Arg;
+use mfodl_monitor::parser::formula_syntax_tree::{Arg, Constant};
 use mfodl_monitor::{create_dataflow, parse_formula};
 use std::path::PathBuf;
 
@@ -93,39 +93,68 @@ fn main() {
         execute_from_stdin(new_policy.clone(), num_workers, step, out_put_mode, dedup)
     };
 
-    if let Some(file_name) = output_file {
-        match File::create(file_name) {
-            Ok(mut file) => {
-                res.iter().for_each(|(tp, flow)| {
-                    match writeln!(file, "{}: ", tp) {
-                        Err(err) => println!("Error writing: {}", err),
-                        _ => (),
-                    }
-                    flow.iter().for_each(|d| {
-                        let ver = d.clone();
-                        match ver {
-                            Data(true, vals) => {
-                                vals.iter().for_each(|val| {
-                                    match write!(file, "{} ", val) {
-                                        Err(err) => println!("Error writing: {}", err),
-                                        _ => (),
-                                    };
-                                });
-                                match writeln!(file, "") {
-                                    Err(err) => println!("Error writing: {}", err),
-                                    _ => (),
-                                };
+    // support multiple output formats
+    if !res.is_empty() {
+        if let Some(file_name) = output_file {
+            match File::create(file_name) {
+                Ok(mut file) => {
+                    res.iter().for_each(|(tp, flow)| {
+                        let mut out = format!("");
+                        flow.iter().for_each(|d| {
+                            let ver = d.clone();
+                            match ver {
+                                Data(true, vals) => {
+                                    if !vals.is_empty() {
+                                        if vals.len() == 1 {
+                                            match vals[0] {
+                                                Constant::Int(x) => {
+                                                    out += &format!(" ({:?}) ", x);
+                                                }
+                                                _ => {}
+                                            }
+                                        } else if vals.len() == 2 {
+                                            match vals[0] {
+                                                Constant::Int(x) => {
+                                                    match vals[1] {
+                                                        Constant::Int(y) => {
+                                                            out += &format!(" ({:?},{:?}) ", x, y);
+                                                        }
+                                                        _ => {}
+                                                    }
+                                                }
+                                                _ => {}
+                                            }
+                                        } else {
+                                            out += "(";
+                                            for v in 0..vals.len()-2 {
+                                                match vals[v] {
+                                                    Constant::Int(x) => {
+                                                        out += &format!("{:?},", x)
+                                                    }
+                                                    _ => {}
+                                                }
+                                            }
+                                            match vals[vals.len()-1] {
+                                                Constant::Int(x) => {
+                                                    out += &format!("{:?})", x);
+                                                }
+                                                Constant::Str(_) => {}
+                                            }
+
+                                        }
+                                    }
+                                }
+                                _ => (),
                             }
+                        });
+                        match writeln!(file, "@{tp}: {}", out) {
+                            Err(err) => println!("Error writing: {}", err),
                             _ => (),
-                        }
+                        };
                     });
-                    match writeln!(file, "") {
-                        Err(err) => println!("Error writing: {}", err),
-                        _ => (),
-                    };
-                });
+                }
+                Err(e) => println!("Error {:?}", e),
             }
-            Err(e) => println!("Error {:?}", e),
         }
     }
 }

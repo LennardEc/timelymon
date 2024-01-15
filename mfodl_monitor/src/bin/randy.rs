@@ -6,7 +6,7 @@ extern crate nom;
 use std::fs::{DirBuilder, File};
 use std::io::{BufRead, BufReader, BufWriter, Read, Write};
 use std::path::{Path};
-use mfodl_monitor::parser::csv_parser::{parse_gen_fma_wrapper, parser_extended_wrapper, ParserReturn};
+use mfodl_monitor::parser::csv_parser::{parse_gen_fma_wrapper, parse_timelymon_results, parse_verimon_results, parser_extended_wrapper, ParserReturn};
 
 use std::env::{current_dir, set_current_dir};
 use std::collections::HashMap;
@@ -296,17 +296,24 @@ fn timely_benchmark(worker_num: Vec<i32>, operators: Vec<i32>, free_variables: V
                     // populate file if either non-existent or empty
                     for worker in worker_num.clone() {
                         for t in trace_len.clone() {
-                            for n in 0..runs {
+                            for _ in 0..runs {
                                 let start = Instant::now();
-                                println!("{path_to_folder}");
-                                /*match Command::new(path_to_timelymon).arg(&form)
+                                match Command::new(path_to_timelymon).arg(&form)
                                     .arg("-m").arg("0")
-                                    .arg("-w").arg(&format!("{worker}")).output() {
-
-                                }*/
-
+                                    .arg("-o").arg("res.txt")
+                                    .arg("-w").arg(&format!("{worker}"))
+                                    .arg(&format!("{path_to_folder}/{name}_{t}.csv"))
+                                    .output() {
+                                    Ok(output) => {
+                                        println!("status: {}", output.status);
+                                    }
+                                    Err(_) => {}
+                                }
                                 // run command
                                 let end = start.elapsed().as_micros();
+                                println!("End {:?}", end);
+
+                                verify_result(format!("result_verimon_{name}_{t}"));
                             }
                         }
                     }
@@ -326,13 +333,19 @@ fn timely_benchmark(worker_num: Vec<i32>, operators: Vec<i32>, free_variables: V
     }
 }
 
+fn verify_result(ver_res: String) -> bool {
+    let verimon_results = parse_verimon_results(ver_res);
+    let timelymon_res = parse_timelymon_results(format!("res.txt"));
+    return false;
+}
+
 fn verimon_benchmark(operators: Vec<i32>, free_variables: Vec<i32>, trace_len: Vec<i32>, num_formulas: i32, result: &mut HashMap<String, Vec<(usize, usize, usize)>>) {
 
 }
 
 fn main() {
-    let operators = vec![4, 10, 20, 30, 40, 50];//, 60, 70, 80, 90, 100];
-    let free_variables = vec![2, 4, 6, 8, 10];
+    let operators = vec![4];//, 10, 20, 30, 40, 50];//, 60, 70, 80, 90, 100];
+    let free_variables = vec![2];//, 4, 6, 8, 10];
     let trace_len = vec![10, 25, 50];//, 100];//, 250];
     let num_formulas = 1;
     let worker_num = vec![1,2,4,6];

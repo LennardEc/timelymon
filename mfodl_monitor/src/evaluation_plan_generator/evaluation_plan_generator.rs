@@ -129,8 +129,8 @@ fn generate_boolean_evaluation_plan(f: Formula) -> Expr {
         Not(subf) => {
             match *subf.clone() {
                 FormulaError(_) => Error(format!("Error while generating an evaluation plan for {}", f.to_string())),
-                True => EMPTY,
-                False => FULL,
+                True => EMPTY, //todo confirm
+                False => FULL, //todo confirm
                 _ => {
                     build_assignment(*subf)
                 }
@@ -232,39 +232,31 @@ fn generate_boolean_evaluation_plan(f: Formula) -> Expr {
 }
 
 fn build_union(lhs: Expr, rhs: Expr) -> Expr {
-    //if !cfg!(feature = "optimise_evaluation") {
-        match (lhs, rhs) {
-            (FULL, _) | (_, FULL) => FULL,
-            (expr, EMPTY) | (EMPTY, expr) => expr,
-            (lhs, rhs) => {
-                if lhs == rhs {
-                    lhs
-                } else {
-                    UnionJoin(Box::new(lhs), Box::new(rhs))
-                }
+    match (lhs, rhs) {
+        (FULL, _) | (_, FULL) => FULL,
+        (expr, EMPTY) | (EMPTY, expr) => expr,
+        (lhs, rhs) => {
+            if lhs == rhs {
+                lhs
+            } else {
+                UnionJoin(Box::new(lhs), Box::new(rhs))
             }
         }
-    /*} else {
-        UnionJoin(Box::new(lhs), Box::new(rhs))
-    }*/
+    }
 }
 
 fn build_join(lhs: Expr, rhs: Expr) -> Expr {
-    //if !cfg!(feature = "optimise_evaluation") {
-        match (lhs, rhs) {
-            (EMPTY, _) | (_, EMPTY) => EMPTY,
-            (FULL, expr) | (expr, FULL) => expr,
-            (lhs, rhs) => {
-                if lhs == rhs {
-                    return lhs;
-                }
-
-                Join(Box::new(lhs), Box::new(rhs))
+    match (lhs, rhs) {
+        (EMPTY, _) | (_, EMPTY) => EMPTY,
+        (FULL, expr) | (expr, FULL) => expr,
+        (lhs, rhs) => {
+            if lhs == rhs {
+                return lhs;
             }
+
+            Join(Box::new(lhs), Box::new(rhs))
         }
-    /*} else {
-        Join(Box::new(lhs), Box::new(rhs))
-    }*/
+    }
 }
 
 fn build_neg_projection(var: Vec<String>, expr: Expr) -> Expr {
@@ -308,15 +300,20 @@ fn build_eventually(lhs: Expr, interval : TimeInterval) -> Expr {
 }
 
 fn build_assignment(f: Formula) -> Expr {
-    //if !cfg!(feature = "optimise_evaluation") {
-        match f.clone() {
-            True => FULL,
-            False => EMPTY,
-            _ => Assign(Box::new(f)),
-        }
-    /*} else {
-        Assign(Box::new(f))
-    }*/
+    /*match f.clone() {
+        Fact(name, args) => {
+            println!("{name}");
+            for v in args {
+                println!("{:?}", v)
+            }
+        },
+        _ => {}
+    };*/
+    match f.clone() {
+        True => FULL,
+        False => EMPTY,
+        _ => Assign(Box::new(f)),
+    }
 }
 
 fn build_filter(var: String, val: Arg, expr: Expr) -> Expr {

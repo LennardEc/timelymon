@@ -6,6 +6,7 @@ use std::path::PathBuf;
 
 use parser::formula_syntax_tree::{Formula, Constant, build_fact_const};
 use std::fs::File;
+use itertools::Itertools;
 use parser::csv_parser::ParserReturn::Watermark;
 use parser::csv_parser::Segment::{Epoch, Seg};
 
@@ -170,6 +171,30 @@ pub fn parse_verimon_results(path: String) -> BTreeMap<usize, Vec<Vec<Constant>>
     result
 }
 
+pub fn parse_timelymon_results(path: String) -> BTreeMap<usize, Vec<Vec<Constant>>> {
+    let mut result: BTreeMap<usize, Vec<Vec<Constant>>> = BTreeMap::new();
+    if let Ok(f) = File::open(path) {
+        let file = BufReader::new(&f);
+        for line in file.lines() {
+            let l = line.unwrap();
+            match parse_timely_result(&l) {
+                Done(_a, (tp, mut vec)) => {
+                    //println!("tp {} and ts {} length {}", tp.clone(), ts.clone(), vec.len());
+                    result
+                        .entry(tp.clone())
+                        .or_default()
+                        .append(&mut vec);
+                }
+                _ => {
+                    println!("-------------------- error  while parsing timelymon result file ------------------")
+                }
+            }
+        }
+    }
+
+    result
+}
+
 pub fn parse_gen_fma_wrapper(input: String) -> (String, String) {
     match parse_gen_fma(&input) {
         Done(_, (sig, mft)) => {
@@ -202,6 +227,17 @@ named!(parse_result<&str, (usize, usize, Vec<Vec<Constant>>)>,
         tag!("): ") >>
         vecs: tuples >>
         (tp.parse::<usize>().unwrap(), ts.parse::<usize>().unwrap(), vecs)
+    ))
+);
+
+named!(parse_timely_result<&str, (usize, Vec<Vec<Constant>>)>,
+    ws!(do_parse!(
+        //tag!("@1 (time point 1): ") >>
+        tag!("@") >>
+        tp: digit >>
+        tag!(": ") >>
+        vecs: tuples >>
+        (tp.parse::<usize>().unwrap(), vecs)
     ))
 );
 
