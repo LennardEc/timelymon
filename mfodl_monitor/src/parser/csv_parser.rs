@@ -28,7 +28,8 @@ pub fn parse_file_to_segments(path: PathBuf) -> Vec<Segment> {
     if let Ok(f) = File::open(path.clone()) {
         let mut current_segment = Vec::with_capacity(1000);
         for line in BufReader::new(&f).lines() {
-            match parser_extended_wrapper(line.unwrap()) {
+            let l = line.unwrap().clone();
+            match parser_extended_wrapper(l.clone()) {
                 ParserReturn::Data(tp, ts, val) => {
                     if current_is_set {
                         if tp == current_tp {
@@ -55,6 +56,8 @@ pub fn parse_file_to_segments(path: PathBuf) -> Vec<Segment> {
                 _ => {}
             }
         }
+
+        result.push(Seg(current_tp, current_ts, current_segment));
     }
     result
 }

@@ -1379,7 +1379,6 @@ impl<G: Scope<Timestamp = usize>> Operators<G> for Stream<G, Record> {
                     relevant_tp.insert(tp);
                     data.swap(&mut time_vec);
                     for ts in time_vec.drain(..) {
-                        println!("Time received @{tp}");
                         tp_to_ts.entry(tp).or_insert_with(|| ts);
                         obs_seq.insert(tp, ts);
                         if !received {
@@ -1493,7 +1492,6 @@ impl<G: Scope<Timestamp = usize>> Operators<G> for Stream<G, Record> {
                                 }
                             }
                             MetaData(flag, is) => {
-                                println!("@{tp} METADATA {flag} {is}");
                                 if !flag {
                                     eos_flag = true;
                                     eos_tp = tp;
@@ -2148,8 +2146,6 @@ impl<G: Scope<Timestamp = usize>> Operators<G> for Stream<G, Record> {
 
         let mut alpha_control : HashSet<usize> = HashSet::with_capacity(4);
 
-        if worker_index == 1 {println!("///////////////////");}
-
         let output_stream = ternary_frontier(self, rhs_stream, time_stream, Pipeline, Pipeline, Pipeline, move |capability, _| {
             let mut cap = Some(capability);
             let mut time_vec = Vec::new();
@@ -2198,10 +2194,6 @@ impl<G: Scope<Timestamp = usize>> Operators<G> for Stream<G, Record> {
                                 }
 
                                 alpha_control.insert(tp);
-
-                                if tuple == vec![Int(1)] && worker_index == 1 {
-                                    println!(" Sats at {tp} {:?}", alphas.entry(tuple.clone()).or_default().0.satisfactions.clone());
-                                }
                             }
                             // empty ts
                             MetaData(flag, is_true) => {

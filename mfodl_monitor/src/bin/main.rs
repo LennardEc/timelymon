@@ -10,6 +10,7 @@ use std::fs::File;
 use std::io;
 use std::io::{BufRead, BufReader, Write};
 use std::{println, writeln};
+use std::cmp::max;
 
 use mfodl_monitor::dataflow_constructor::types::FlowValues::{Data};
 use mfodl_monitor::parser::formula_syntax_tree::{Arg, Constant};
@@ -100,7 +101,7 @@ fn main() {
                 Ok(mut file) => {
                     //println!("{:?}", res);
                     res.iter().for_each(|(tp, flow)| {
-                        println!("@{tp} {:?}\n\n", flow);
+                        //println!("@{tp} {:?}\n\n", flow);
                         let mut out = format!("");
                         flow.iter().for_each(|d| {
                             let ver = d.clone();
@@ -292,6 +293,7 @@ fn execute_from_file(
         if worker.index() == 0 {
             let segments = parse_file_to_segments(path_data.clone());
             let mut max_wm = 0;
+            let mut max_tp = 0;
             for segs in segments {
                 match segs {
                     Segment::Epoch(wm) => {
@@ -302,6 +304,7 @@ fn execute_from_file(
                         max_wm = t
                     }
                     Segment::Seg(tp, ts, val) => {
+                        max_tp = max(max_tp, tp);
                         time_input.session(time_cap.delayed(&tp)).give(ts);
                         threshold = threshold + val.len();
                         input
@@ -317,7 +320,8 @@ fn execute_from_file(
                 }
             }
 
-            let new_prod = max_wm + 1;
+
+            let new_prod = max(max_tp, max_wm) + 1;
             input.session(cap.delayed(&new_prod)).give("<eos>".parse().unwrap());
             worker.step();
         }

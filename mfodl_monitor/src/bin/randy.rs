@@ -307,10 +307,10 @@ fn timely_benchmark(worker_num: Vec<i32>, operators: Vec<i32>, free_variables: V
                                     .arg("-w").arg(&format!("{worker}"))
                                     .arg(&format!("{path_to_folder}/{name}_{t}.csv"))
                                     .output() {
-                                    Ok(output) => {
-                                        println!("status: {}", output.status);
+                                    Ok(_output) => {
+                                        /*println!("status: {}", output.status);
                                         println!("stdout: {}", String::from_utf8_lossy(&output.stdout));
-                                        println!("stderr: {}", String::from_utf8_lossy(&output.stderr));
+                                        println!("stderr: {}", String::from_utf8_lossy(&output.stderr));*/
                                     }
                                     Err(_) => {}
                                 }
@@ -377,7 +377,7 @@ fn timely_benchmark(worker_num: Vec<i32>, operators: Vec<i32>, free_variables: V
                                 .arg(&format!("{name}.sig")).arg("-formula")
                                 .arg(&format!("{name}.mfotl")).arg("-log")
                                 .arg(&format!("verimon_{name}_{t}")).output() {
-                                Ok(output) => {
+                                Ok(_output) => {
                                     /*println!("status: {}", output.status);
                                     println!("stdout: {}", String::from_utf8_lossy(&output.stdout));
                                     println!("stderr: {}", String::from_utf8_lossy(&output.stderr));*/
@@ -406,7 +406,7 @@ fn timely_benchmark(worker_num: Vec<i32>, operators: Vec<i32>, free_variables: V
                                 .arg(&format!("{name}.sig")).arg("-formula")
                                 .arg(&format!("{name}.mfotl")).arg("-verified")
                                 .arg("-log").arg(&format!("verimon_{name}_{t}")).output() {
-                                Ok(output) => {
+                                Ok(_output) => {
                                     /*println!("status: {}", output.status);
                                     println!("stdout: {}", String::from_utf8_lossy(&output.stdout));
                                     println!("stderr: {}", String::from_utf8_lossy(&output.stderr));*/
@@ -501,9 +501,9 @@ fn verify_result(ver_res: String) -> bool {
 }
 
 fn main() {
-    let operators = vec![4];//, 10];//, 10, 20, 30, 40, 50];//, 60, 70, 80, 90, 100];
-    let free_variables = vec![2];//, 4, 6, 8, 10];
-    let trace_len = vec![10];//, 25, 50];//, 100];//, 250];
+    let operators = vec![4,10];//, 10, 20, 30, 40, 50];//, 60, 70, 80, 90, 100];
+    let free_variables = vec![2, 4, 6, 8, 10];
+    let trace_len = vec![10, 25, 50];//, 100];//, 250];
     let num_formulas = 1;
     let worker_num = vec![1];//1,2,4,6];
     let runs = 1;
