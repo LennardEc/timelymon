@@ -267,7 +267,7 @@ fn data_generation(operators: Vec<i32>, free_variables: Vec<i32>, trace_len: Vec
     }
 }
 
-fn timely_benchmark(worker_num: Vec<i32>, operators: Vec<i32>, free_variables: Vec<i32>, trace_len: Vec<i32>, num_formulas: i32, runs: i32, result: &mut HashMap<String, Vec<(usize, usize, usize)>>) {
+fn timely_benchmark(worker_num: Vec<i32>, operators: Vec<i32>, free_variables: Vec<i32>, trace_len: Vec<i32>, num_formulas: i32, runs: i32, result: &mut HashMap<(String, i32, i32, i32, i32), u128>) {
     set_current_dir(path_to_experiments);
     for op in operators {
         let name = format!("Operators_{}", op);
@@ -298,6 +298,7 @@ fn timely_benchmark(worker_num: Vec<i32>, operators: Vec<i32>, free_variables: V
                     for worker in worker_num.clone() {
                         for t in trace_len.clone() {
                             let mut running_sum = 0;
+                            println!("{}", format!("Operators_{op}/Free_variables_{fv}/{name} Worker {worker} trace {t}"));
                             for _ in 0..runs {
                                 let start = Instant::now();
                                 match Command::new(path_to_timelymon).arg(&form)
@@ -316,23 +317,24 @@ fn timely_benchmark(worker_num: Vec<i32>, operators: Vec<i32>, free_variables: V
                                 // run command
                                 let end = start.elapsed().as_micros();
                                 running_sum += end;
-                                println!("End {:?}", end);
+                                println!("     End {:?}", end);
 
                                 // eventually assert!() and break if error
                                 println!("{:?}", verify_result(format!("result_verimon_{name}_{t}")));
                             }
 
                             let avg = running_sum / runs as u128;
-                            let key = format!("Timely_{op}_{fv}_{t}");
-                            println!("Average: {:?}", avg)
+                            let key = (format!("Timely"), op, fv, i, worker);
+                            println!("Average: {:?}", avg);
+
+                            result.insert(key.clone(), avg);
                         }
                     }
-
-
 
                     for worker in worker_num.clone() {
                         for t in trace_len.clone() {
                             let mut running_sum = 0;
+                            println!("{}", format!("Operators_{op}/Free_variables_{fv}/{name} {worker} trace {t} Timely Worker"));
                             for _ in 0..runs {
                                 let start = Instant::now();
                                 match Command::new(path_to_timelymon).arg(&form)
@@ -358,16 +360,17 @@ fn timely_benchmark(worker_num: Vec<i32>, operators: Vec<i32>, free_variables: V
                             }
 
                             let avg = running_sum / runs as u128;
-                            let key = format!("DelayedTimely_{op}_{fv}_{t}");
-                            println!("Average: {:?}", avg)
+                            let key = (format!("OOO-Timely"), op, fv, i, worker);
+                            println!("Average: {:?}", avg);
+
+                            result.insert(key.clone(), avg);
                         }
                     }
-
-
 
                     // monpoly
                     for t in trace_len.clone() {
                         let mut running_sum = 0;
+                        println!("{}", format!("Operators_{op}/Free_variables_{fv}/{name} trace {t} MonPoly"));
                         for _ in 0..runs {
                             let start = Instant::now();
                             match Command::new(path_to_verimon).arg("-sig")
@@ -388,38 +391,43 @@ fn timely_benchmark(worker_num: Vec<i32>, operators: Vec<i32>, free_variables: V
                         }
 
                         let avg = running_sum / runs as u128;
-                        let key = format!("Timely_{op}_{fv}_{t}");
-                        println!("MonPoly Average: {:?}", avg);
+                        let key = (format!("MonPoly"), op, fv, i, 1);
+                        println!("Average: {:?}", avg);
 
-                        for t in trace_len.clone() {
-                            let mut running_sum = 0;
-                            for _ in 0..runs {
-                                let start = Instant::now();
-                                match Command::new(path_to_verimon).arg("-sig")
-                                    .arg(&format!("{name}.sig")).arg("-formula")
-                                    .arg(&format!("{name}.mfotl")).arg("-verified")
-                                    .arg("-log").arg(&format!("verimon_{name}_{t}")).output() {
-                                    Ok(output) => {
-                                        println!("status: {}", output.status);
-                                        println!("stdout: {}", String::from_utf8_lossy(&output.stdout));
-                                        println!("stderr: {}", String::from_utf8_lossy(&output.stderr));
-                                    }
-                                    Err(_) => {}
-                                }
-                                // run command
-                                let end = start.elapsed().as_micros();
-                                running_sum += end;
-                                println!("Verimon End {:?}", end);
-                            }
-
-                            let avg = running_sum / runs as u128;
-                            let key = format!("Timely_{op}_{fv}_{t}");
-                            println!("Verimon Average: {:?}", avg)
-                        }
+                        result.insert(key.clone(), avg);
                     }
-            } else {
-                println!("{op} {fv} {i} is missing formula");
-            }
+
+                    for t in trace_len.clone() {
+                        let mut running_sum = 0;
+                        println!("{}", format!("Operators_{op}/Free_variables_{fv}/{name} trace {t} VeriMon"));
+                        for _ in 0..runs {
+                            let start = Instant::now();
+                            match Command::new(path_to_verimon).arg("-sig")
+                                .arg(&format!("{name}.sig")).arg("-formula")
+                                .arg(&format!("{name}.mfotl")).arg("-verified")
+                                .arg("-log").arg(&format!("verimon_{name}_{t}")).output() {
+                                Ok(output) => {
+                                    /*println!("status: {}", output.status);
+                                    println!("stdout: {}", String::from_utf8_lossy(&output.stdout));
+                                    println!("stderr: {}", String::from_utf8_lossy(&output.stderr));*/
+                                }
+                                Err(_) => {}
+                            }
+                            // run command
+                            let end = start.elapsed().as_micros();
+                            running_sum += end;
+                            println!("Verimon End {:?}", end);
+                        }
+
+                        let avg = running_sum / runs as u128;
+                        let key = (format!("Verimon"), op, fv, i, 1);
+                        println!("Average: {:?}", avg);
+
+                        result.insert(key.clone(), avg);
+                    }
+                } else {
+                    println!("{op} {fv} {i} is missing formula");
+                }
 
                 set_current_dir(sub_dir_name1);
                 let setback_path = format!("{path_to_experiments}/Operators_{op}/Free_variables_{fv}");
@@ -492,10 +500,6 @@ fn verify_result(ver_res: String) -> bool {
     return verify_results(timelymon_res, verimon_results);
 }
 
-fn verimon_benchmark(operators: Vec<i32>, free_variables: Vec<i32>, trace_len: Vec<i32>, num_formulas: i32, result: &mut HashMap<String, Vec<(usize, usize, usize)>>) {
-
-}
-
 fn main() {
     let operators = vec![4, 10];//, 10, 20, 30, 40, 50];//, 60, 70, 80, 90, 100];
     let free_variables = vec![2];//, 4, 6, 8, 10];
@@ -504,15 +508,14 @@ fn main() {
     let worker_num = vec![6];//1,2,4,6];
     let runs = 5;
     let max_lb = 0;
-    let max_rb = 500;
+    let max_rb = 25;
 
-    let mut result: HashMap<String, Vec<(usize, usize, usize)>> = HashMap::new();
+    let mut result: HashMap<(String, i32, i32, i32, i32), u128> = HashMap::new();
     data_generation(operators.clone(), free_variables.clone(), trace_len.clone(), num_formulas, max_lb, max_rb);
 
     // in-order, maximum delay
         // 5 runs, 1,2,4,6
     timely_benchmark(worker_num, operators.clone(), free_variables.clone(), trace_len.clone(), num_formulas, runs, &mut result);
-    verimon_benchmark(operators, free_variables, trace_len, num_formulas, &mut result);
 
     // store result of each run as a vector of points
     // the vector is stored in a hashmap

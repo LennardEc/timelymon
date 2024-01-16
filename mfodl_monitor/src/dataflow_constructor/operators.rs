@@ -417,48 +417,49 @@ impl<G: Scope<Timestamp = usize>> Operators<G> for Stream<G, Record> {
         let lhs_pact = key_exchange_non_temporal!(lhs_key_indices);
         let rhs_pact = key_exchange_non_temporal!(rhs_key_indices);
 
-        let output_stream = self.binary_notify(&rhs_stream, lhs_pact, rhs_pact, "Join", None,
-                                               move |lhs_input, rhs_input, output, notificator| {
-                                                   lhs_input.for_each(|time, data| {
-                                                       data.swap(&mut vector1);
-                                                       for rec in vector1.drain(..) {
-                                                           match rec {
-                                                               Data(_, tuple) => {
-                                                                   let (key, non_key) = split_keys(tuple, &lhs_key_indices);
-                                                                   save_keyed_tuple(&key, &non_key, *time, &mut lhs_stash);
-                                                                   join_with_other(key, non_key, *time, &rhs_stash, true).into_iter().for_each(|t| {
-                                                                       output.session(&time).give(Data(true, t))
-                                                                   });
-                                                               }
-                                                               _ => output.session(&time).give(rec),
-                                                           }
-                                                       };
-                                                       notificator.notify_at(time.delayed(&time.time()));
-                                                   });
+        let output_stream =
+            self.binary_notify(&rhs_stream, lhs_pact, rhs_pact, "Join", None,
+              move |lhs_input, rhs_input, output, notificator| {
+                  lhs_input.for_each(|time, data| {
+                      data.swap(&mut vector1);
+                      for rec in vector1.drain(..) {
+                          match rec {
+                              Data(_, tuple) => {
+                                  let (key, non_key) = split_keys(tuple, &lhs_key_indices);
+                                  save_keyed_tuple(&key, &non_key, *time, &mut lhs_stash);
+                                  join_with_other(key, non_key, *time, &rhs_stash, true).into_iter().for_each(|t| {
+                                      output.session(&time).give(Data(true, t))
+                                  });
+                              }
+                              _ => output.session(&time).give(rec),
+                          }
+                      };
+                      notificator.notify_at(time.delayed(&time.time()));
+                  });
 
-                                                   rhs_input.for_each(|time, data| {
-                                                       data.swap(&mut vector2);
-                                                       for rec in vector2.drain(..) {
-                                                           match rec {
-                                                               Data(_, tuple) => {
-                                                                   let (key, non_key) = split_keys(tuple, &rhs_key_indices);
-                                                                   save_keyed_tuple(&key, &non_key, *time, &mut rhs_stash);
-                                                                   join_with_other(key, non_key, *time, &lhs_stash, false).into_iter().for_each(|t| {
-                                                                       output.session(&time).give(Data(true, t))
-                                                                   });
-                                                               }
-                                                               _ => output.session(&time).give(rec),
-                                                           }
-                                                       };
-                                                       notificator.notify_at(time.delayed(&time.time()));
-                                                   });
+                  rhs_input.for_each(|time, data| {
+                      data.swap(&mut vector2);
+                      for rec in vector2.drain(..) {
+                          match rec {
+                              Data(_, tuple) => {
+                                  let (key, non_key) = split_keys(tuple, &rhs_key_indices);
+                                  save_keyed_tuple(&key, &non_key, *time, &mut rhs_stash);
+                                  join_with_other(key, non_key, *time, &lhs_stash, false).into_iter().for_each(|t| {
+                                      output.session(&time).give(Data(true, t))
+                                  });
+                              }
+                              _ => output.session(&time).give(rec),
+                          }
+                      };
+                      notificator.notify_at(time.delayed(&time.time()));
+                  });
 
-                                                   while let Some((cap, _tp)) = notificator.next() {
-                                                       let tp = cap.time().clone();
-                                                       lhs_stash.remove(&tp).unwrap_or_default();
-                                                       rhs_stash.remove(&tp).unwrap_or_default();
-                                                   }
-                                               },
+                  while let Some((cap, _tp)) = notificator.next() {
+                      let tp = cap.time().clone();
+                      lhs_stash.remove(&tp).unwrap_or_default();
+                      rhs_stash.remove(&tp).unwrap_or_default();
+                  }
+              },
         );
 
         (new_attrs, output_stream)

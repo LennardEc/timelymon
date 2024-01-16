@@ -254,6 +254,28 @@ fn build_join(lhs: Expr, rhs: Expr) -> Expr {
                 return lhs;
             }
 
+            match lhs {
+                FULL => {}
+                EMPTY => {}
+                Assign(_) => {}
+                Join(_, _) => {}
+                UnionJoin(_, _) => {}
+                Expr::Since(_, _, _) => {}
+                Expr::Until(_, _, _) => {}
+                NegSince(_, _, _) => {}
+                NegUntil(_, _, _) => {}
+                Expr::Once(_, _) => {}
+                Expr::Eventually(_, _) => {}
+                Expr::Next(_, _) => {}
+                Prev(_, _) => {}
+                Project(_, _) => {}
+                Extend(_, _, _) => {}
+                Filter(_, _, _) => {}
+                NegFilter(_, _, _) => {}
+                Antijoin(_, _) => {}
+                Error(_) => {}
+            }
+
             Join(Box::new(lhs), Box::new(rhs))
         }
     }

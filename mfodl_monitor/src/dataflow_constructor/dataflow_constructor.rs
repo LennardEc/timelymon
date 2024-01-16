@@ -270,6 +270,60 @@ impl<'a, G: Scope<Timestamp = usize>> DataflowConstructor<G> {
         (f_vars, output)
     }
 
+    fn create_not_value_stream(&mut self, visitor: &mut usize, f: &Formula, ) -> (Vec<String>, MonitorStream<G>) {
+        *visitor = visitor.clone() + 1;
+        let (f_name, args) = new_split_fact(f);
+        let exchange = Exchange::new(move |event| calculate_hash(event));
+        let f_vars = fv(args.clone());
+
+        let mut stash: HashSet<usize> = HashSet::new();
+        let mut vector1 = Vec::new();
+
+        let output =
+            self.data_stream.unary_notify(
+                exchange, "Not value Stream", None,
+                move |input, output, notificator| {
+                    input.for_each(|time, data| {
+                        data.swap(&mut vector1);
+                        for rec in vector1.drain(..) {
+                            let tp = time.time().clone();
+                            let name_copy = f_name.clone();
+
+                            let f = parse_formula(&rec);
+                                match f.clone() {
+                                    Fact(name, _) => {
+                                        if name == name_copy {
+                                            stash.insert(tp);
+                                        }
+                                    }
+                                    Eos => {
+                                        output
+                                            .session(&time)
+                                            .give(MetaData(false, false));
+                                    }
+                                    _ => {}
+                                };
+                        }
+                        notificator.notify_at(time.delayed(&time.time()));
+                    });
+
+                    while let Some((cap, _tp)) = notificator.next() {
+                        let tp = cap.time().clone();
+                        if !stash.contains(&tp) {
+                            output.session(&cap).give(Data(true, vec![]));
+                            stash.remove(&tp);
+                        }
+                    }
+                });
+
+
+        let plan = generate_evaluation_plan(f);
+        self.stream_map
+            .insert(plan, (f_vars.clone(), output.clone()));
+
+        (f_vars, output)
+    }
+
     fn create_let_stream(&mut self, visitor: &mut usize, f: &Formula, pred_args: &mut Vec<Arg>, alpha_attrs: &Vec<String>, stream: MonitorStream<G>) -> MonitorStream<G> {
         *visitor = visitor.clone() + 1;
         let (_, mut f_args) = split_f(f.clone());
@@ -315,6 +369,42 @@ impl<'a, G: Scope<Timestamp = usize>> DataflowConstructor<G> {
                                 let tp = time.time().clone();
                                 if !stash.contains(&tp) {
                                     output.session(&time).give(Data(true, vec![]));
+                                    stash.insert(tp.clone());
+                                }
+                            }
+                        };
+                    }
+                }
+            });
+
+        let plan = generate_evaluation_plan(f);
+        self.stream_map
+            .insert(plan, (f_vars.clone(), output.clone()));
+
+        (vec![], output)
+    }
+
+    fn create_value_stream(&mut self, visitor: &mut usize, f: &Formula, value: i32) -> (Vec<String>, MonitorStream<G>) {
+        *visitor = visitor.clone() + 1;
+        let (_, (_, f_vars), (_, _)) = split_fact(f);
+        let mut stash: HashSet<usize> = HashSet::new();
+
+        let output = self
+            .data_stream
+            .unary(Pipeline, "Fixed Value Stream", move |_cap, _info| {
+                move |input, output| {
+                    while let Some((time, data)) = input.next() {
+                        if data.len() == 0 {
+                            return;
+                        }
+                        match parse_formula(&data[0]) {
+                            Eos => output
+                                .session(&time)
+                                .give(MetaData(false, false)),
+                            _ => {
+                                let tp = time.time().clone();
+                                if !stash.contains(&tp) {
+                                    output.session(&time).give(Data(true, vec![Constant::Int(value)]));
                                     stash.insert(tp.clone());
                                 }
                             }
