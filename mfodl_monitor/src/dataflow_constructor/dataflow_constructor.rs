@@ -422,7 +422,7 @@ impl<'a, G: Scope<Timestamp = usize>> DataflowConstructor<G> {
                 let attrs = get_attributes(EMPTY, let_attrs_map);
                 (attrs, stream)
             }
-            VarEquals(arg) => {
+            VarEquals(var, arg) => {
                 let f = &parse_formula("VALUE");
                 let (_, stream) = self.create_value_stream(visitor, f, arg);
                 let attrs = get_attributes(EMPTY, let_attrs_map);
@@ -817,7 +817,7 @@ fn get_attributes(
     let mut attributes = vec![];
     match e.clone() {
         EMPTY | FULL => return attributes,
-        VarEquals(_) => return attributes,
+        VarEquals(_, _) => return attributes,
         Assign(f) => { match *f {
             Fact(f_name,f_args) => {
                 let f_vars = get_f_vars(f_args.clone());
@@ -1590,7 +1590,6 @@ mod tests {
             .map(|data| data.into_iter().map(|d| d.to_string()).collect())
             .collect();
 
-        //let graph = build_dependency_graph(&parse_formula(&policy));
         timely::execute(timely::Config::process(NUM_WORKERS), move |worker| {
             let send = send.lock().unwrap().clone();
 
@@ -1621,6 +1620,7 @@ mod tests {
                 input.advance_to(next_epoch);
                 worker.step_while(|| probe.less_than(input.time()));
             }
+
             time_input.close();
             input.close();
             worker.step();
@@ -1906,6 +1906,63 @@ mod tests {
 
         test_dataflow(policy, data, times, expected);
     }
+
+    #[test]
+    fn random_formula() {
+        let data = vec![
+            vec!["p(3, 4)", "q(3, 5)"],
+            vec!["p(5, 6)", "q(5, 7)"],
+            vec!["p(7, 8)", "q(8, 8)"],
+        ];
+
+        let times = vec![(0, 0), (1, 1), (2, 2), (3,3)];
+
+        let policy = "x2 = 40".to_string();
+
+        println!("{}", parse_formula(&policy));
+
+        let expected = vec![
+            (0, vec![Data(true, vec![Int(40)])]),
+            (1, vec![Data(true, vec![Int(40)])]),
+            (2, vec![Data(true, vec![Int(40)])]),
+        ];
+
+        test_dataflow(policy.clone(), data, times.clone(), expected);
+
+        let data = vec![
+            vec!["p(3, 4)", "q(3, 5)"],
+            vec![],
+            vec!["p(7, 8)", "q(8, 8)"],
+        ];
+
+        let expected = vec![
+            (0, vec![Data(true, vec![Int(40)])]),
+            (2, vec![Data(true, vec![Int(40)])]),
+        ];
+
+        test_dataflow(policy.clone(), data, times.clone(), expected);
+    }
+
+    #[test]
+    fn random_formula2() {
+        let policy = "(((NOT (ONCE(0,*) (ONCE(0,*) P0(x8,x4,x5,x6)))) UNTIL(0,279) P1(x4,x7,x6,x3,x2,x8,x5,x1)) AND (x2 = 40))".to_string();
+
+        let data = vec![
+            vec!["P0(1,1,1,1)", "P0(2,2,2,2)", "P1(1,1,1,1,40,1,1,1)"],
+            vec!["P0(3,3,3,3)"],
+            vec!["P0(4,4,4,4)", "P0(5,5,5,5)"],
+            vec!["P0(6,6,6,6)"],
+            vec!["P1(1,1,1,1,40,1,1,1)"]
+        ];
+        let times = vec![(0, 0), (1, 1), (2, 2), (3,3), (4,4)];
+
+        let expected = vec![];
+
+        test_dataflow_unordered(policy, data, times.clone(), expected);
+    }
+
+
+
 
     #[test]
     fn exists_conj_with_join_1() {

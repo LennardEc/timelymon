@@ -3,6 +3,7 @@ use std::fmt;
 use constants::CONJ_NEG_ERROR;
 use parser::formula_syntax_tree::Formula::*;
 use std::collections::BTreeSet;
+use std::ops::Index;
 use parser::formula_syntax_tree::Constant::{Int, Str};
 
 use timeunits::*;
@@ -320,6 +321,56 @@ pub fn free_variables(f: Formula) -> BTreeSet<Arg> {
             return l;
         }
         _ => BTreeSet::new(),
+    }
+}
+
+
+// todo define the sequence of free variables for the formula/subformula
+pub fn free_variables_original_order(f: Formula) -> Vec<Arg> {
+    match f.clone() {
+        Not(f) => free_variables_original_order(*f),
+        Fact(_name, args) => args.into_iter().filter(|x| is_var(x)).collect(),
+        Next(lhs, _time) | Prev(lhs, _time) => {
+            let l = free_variables_original_order(*lhs);
+            return l;
+        }
+        Once(lhs, _time) | Eventually(lhs, _time) => {
+            let l = free_variables_original_order(*lhs);
+            return l;
+        }
+        Since(lhs, rhs, _time) | Until(lhs, rhs, _time)
+        | NegSince(lhs, rhs, _time) | NegUntil(lhs, rhs, _time)=> {
+            let mut l = free_variables_original_order(*lhs);
+            let mut r = free_variables_original_order(*rhs);
+            //l.append(&mut r);
+            return r;
+        }
+        Conj(lhs, rhs) | Disj(lhs, rhs) | AntiConj(lhs, rhs) => {
+            let mut l = free_variables_original_order(*lhs);
+            let mut r = free_variables_original_order(*rhs);
+            l.append(&mut r);
+            return l;
+        }
+        Equals(_var, val) | NotEquals(_var, val) => {
+            let mut l = Vec::new();
+            l.push(*val);
+            return l;
+        }
+        Exists(v, f) => {
+            let mut l = free_variables_original_order(*f);
+
+            let mut v_arg = Vec::new();
+            for v_ in v {
+                v_arg.push(Arg::Var(v_))
+            }
+
+            let _ = l.iter_mut().filter(|elem| {
+                let b = v_arg.contains(elem);
+                b
+            });
+            return l;
+        }
+        _ => Vec::new(),
     }
 }
 

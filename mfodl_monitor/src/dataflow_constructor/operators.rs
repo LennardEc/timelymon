@@ -949,11 +949,16 @@ impl<G: Scope<Timestamp = usize>> Operators<G> for Stream<G, Record> {
     fn filter(&self, visitor: &mut usize, attrs: Vec<String>, var: String, val: Arg, ) -> (Vec<String>, Stream<G, Record>) {
         *visitor = visitor.clone() + 1;
 
+        println!("  Filter used {var} = {:?}", val);
+
+        println!("attrs: {:?}", attrs);
+
         let lhs_indices = get_var_indices(&attrs, var);
+        println!("LHS indices {:?}", lhs_indices);
         let output = match val {
             Arg::Cst(x) => {
                 Filter::filter(self, move |rec| -> bool {match rec {
-                    Data(_, tuple) => variable_eq_value(tuple, x.clone(), &lhs_indices),
+                    Data(_, tuple) => {variable_eq_value(tuple, x.clone(), &lhs_indices)},
                     _ => true,
                 }})
             }

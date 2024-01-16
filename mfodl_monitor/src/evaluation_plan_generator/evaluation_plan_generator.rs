@@ -26,7 +26,7 @@ pub enum Expr {
     Prev(Box<Expr>, TimeInterval),
     // This is a table with all columns from the subexpression, but the column
     // specified by the string is omitted.
-    VarEquals(Arg),
+    VarEquals(String, Arg),
     NOT_Pred(String, Vec<Arg>),
     Project(Vec<String>, Box<Expr>),
     Extend(String, String, Box<Expr>),
@@ -55,9 +55,9 @@ impl fmt::Display for Expr {
                     rhs.to_string()
                 ));
             }
-            VarEquals(x) => {
+            VarEquals(var, x) => {
                 s.push_str(&format!(
-                    "VarEquals({})",
+                    "VarEquals({var} = {})",
                     x.to_string()
                 ));
             }
@@ -150,9 +150,13 @@ fn generate_boolean_evaluation_plan(f: Formula) -> Expr {
         }
         Conj(lhs, rhs) => {
             let fv = free_variables(*lhs.clone());
+            let org_fv = free_variables_original_order(*lhs.clone());
             let lhs_expr = build_assignment(*lhs);
+            println!("fv: {:?}", fv);
+            println!("org_order fv: {:?}", org_fv);
             match *rhs.clone() {
                 Equals(var, val) => {
+                    println!("Build filter");
                     match *val.clone() {
                         Arg::Var(var2) => {
                             if fv.contains(&val) {
@@ -186,7 +190,7 @@ fn generate_boolean_evaluation_plan(f: Formula) -> Expr {
             }
         }
         Equals(var, val) => {
-            build_var_equals(*val)
+            build_var_equals(var, *val)
         }
         Disj(lhs, rhs) => {
             let lhs_expr = build_assignment(*lhs);
@@ -246,8 +250,8 @@ fn generate_boolean_evaluation_plan(f: Formula) -> Expr {
     }
 }
 
-fn build_var_equals(lhs: Arg) -> Expr {
-    VarEquals(lhs)
+fn build_var_equals(var: String, lhs: Arg) -> Expr {
+    VarEquals(var, lhs)
 }
 
 fn build_union(lhs: Expr, rhs: Expr) -> Expr {
