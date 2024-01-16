@@ -209,7 +209,7 @@ named!(formula_l1<&str, Formula>,
 //              exists | forall | fact
 named!(formula_l2<&str, Formula>,
     ws!(alt_complete!(
-        true_f | false_f | once | eventually | bracketted_formula | prev | next | forall | exists | fact | empty_fact | eos | equals | always | historically
+        true_f | false_f | base_value | not_base_value | once | eventually | bracketted_formula | prev | next | forall | exists | fact | empty_fact | eos | equals | always | historically
     ))
 );
 
@@ -319,6 +319,20 @@ named!(true_f<&str, Formula>,
     ws!(do_parse!(
         tag!("TRUE") >>
         (build_true())
+    ))
+);
+
+named!(base_value<&str, Formula>,
+    ws!(do_parse!(
+        tag!("VALUE") >>
+        (build_value())
+    ))
+);
+
+named!(not_base_value<&str, Formula>,
+    ws!(do_parse!(
+        tag!("NOTVALUE") >>
+        (build_not_value())
     ))
 );
 

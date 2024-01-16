@@ -185,7 +185,7 @@ impl<G: Scope<Timestamp = usize>> SupportOperators<G> for Stream<G, Record> {
                             let k1 = split_keys_ref(rec, &key_indices);
                             let hash = calculate_hash(&k1);
                             hash..hash + 1
-                        }else {
+                        } else {
                             0..peers
                         }
                     }
@@ -1379,6 +1379,7 @@ impl<G: Scope<Timestamp = usize>> Operators<G> for Stream<G, Record> {
                     relevant_tp.insert(tp);
                     data.swap(&mut time_vec);
                     for ts in time_vec.drain(..) {
+                        println!("Time received @{tp}");
                         tp_to_ts.entry(tp).or_insert_with(|| ts);
                         obs_seq.insert(tp, ts);
                         if !received {
@@ -1492,6 +1493,7 @@ impl<G: Scope<Timestamp = usize>> Operators<G> for Stream<G, Record> {
                                 }
                             }
                             MetaData(flag, is) => {
+                                println!("@{tp} METADATA {flag} {is}");
                                 if !flag {
                                     eos_flag = true;
                                     eos_tp = tp;

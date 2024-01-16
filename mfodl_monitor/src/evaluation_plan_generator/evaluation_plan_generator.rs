@@ -26,6 +26,8 @@ pub enum Expr {
     Prev(Box<Expr>, TimeInterval),
     // This is a table with all columns from the subexpression, but the column
     // specified by the string is omitted.
+    VarEquals(Arg),
+    NOT_Pred(String, Vec<Arg>),
     Project(Vec<String>, Box<Expr>),
     Extend(String, String, Box<Expr>),
     Filter(String, Arg, Box<Expr>),
@@ -51,6 +53,12 @@ impl fmt::Display for Expr {
                     "UnionJoin({}, {})",
                     lhs.to_string(),
                     rhs.to_string()
+                ));
+            }
+            VarEquals(x) => {
+                s.push_str(&format!(
+                    "VarEquals({})",
+                    x.to_string()
                 ));
             }
             Join(lhs, rhs) => {
@@ -110,6 +118,7 @@ impl fmt::Display for Expr {
                 ));
             }
             Error(message) => s.push_str(&message),
+            _ => {}
         }
         write!(f, "{}", s)
     }
@@ -131,6 +140,9 @@ fn generate_boolean_evaluation_plan(f: Formula) -> Expr {
                 FormulaError(_) => Error(format!("Error while generating an evaluation plan for {}", f.to_string())),
                 True => EMPTY, //todo confirm
                 False => FULL, //todo confirm
+                /*Fact(name, args) => {
+                    NOT_Pred(name, args)
+                }*/
                 _ => {
                     build_assignment(*subf)
                 }
@@ -172,6 +184,9 @@ fn generate_boolean_evaluation_plan(f: Formula) -> Expr {
             } else {
                 EMPTY
             }
+        }
+        Equals(var, val) => {
+            build_var_equals(*val)
         }
         Disj(lhs, rhs) => {
             let lhs_expr = build_assignment(*lhs);
@@ -231,6 +246,10 @@ fn generate_boolean_evaluation_plan(f: Formula) -> Expr {
     }
 }
 
+fn build_var_equals(lhs: Arg) -> Expr {
+    VarEquals(lhs)
+}
+
 fn build_union(lhs: Expr, rhs: Expr) -> Expr {
     match (lhs, rhs) {
         (FULL, _) | (_, FULL) => FULL,
@@ -252,28 +271,6 @@ fn build_join(lhs: Expr, rhs: Expr) -> Expr {
         (lhs, rhs) => {
             if lhs == rhs {
                 return lhs;
-            }
-
-            match lhs {
-                FULL => {}
-                EMPTY => {}
-                Assign(_) => {}
-                Join(_, _) => {}
-                UnionJoin(_, _) => {}
-                Expr::Since(_, _, _) => {}
-                Expr::Until(_, _, _) => {}
-                NegSince(_, _, _) => {}
-                NegUntil(_, _, _) => {}
-                Expr::Once(_, _) => {}
-                Expr::Eventually(_, _) => {}
-                Expr::Next(_, _) => {}
-                Prev(_, _) => {}
-                Project(_, _) => {}
-                Extend(_, _, _) => {}
-                Filter(_, _, _) => {}
-                NegFilter(_, _, _) => {}
-                Antijoin(_, _) => {}
-                Error(_) => {}
             }
 
             Join(Box::new(lhs), Box::new(rhs))
@@ -322,15 +319,6 @@ fn build_eventually(lhs: Expr, interval : TimeInterval) -> Expr {
 }
 
 fn build_assignment(f: Formula) -> Expr {
-    /*match f.clone() {
-        Fact(name, args) => {
-            println!("{name}");
-            for v in args {
-                println!("{:?}", v)
-            }
-        },
-        _ => {}
-    };*/
     match f.clone() {
         True => FULL,
         False => EMPTY,

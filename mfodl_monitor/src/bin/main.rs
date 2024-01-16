@@ -98,7 +98,9 @@ fn main() {
         if let Some(file_name) = output_file {
             match File::create(file_name) {
                 Ok(mut file) => {
+                    //println!("{:?}", res);
                     res.iter().for_each(|(tp, flow)| {
+                        println!("@{tp} {:?}\n\n", flow);
                         let mut out = format!("");
                         flow.iter().for_each(|d| {
                             let ver = d.clone();

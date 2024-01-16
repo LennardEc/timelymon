@@ -11,6 +11,8 @@ use timeunits::*;
 pub enum Formula {
     True,
     False,
+    VALUE,
+    NOT_VALUE,
     Eos,
     CstFact(String, Vec<Constant>),
     Fact(String, Vec<Arg>),
@@ -234,6 +236,12 @@ impl fmt::Display for Formula {
             }
             Eos => {
                 str.push_str("<eos>");
+            },
+            VALUE => {
+                str.push_str("value");
+            }
+            NOT_VALUE => {
+                str.push_str("not_value");
             }
             Next(lhs, time) => {
                 let mut tmp = String::new();
@@ -327,6 +335,14 @@ pub fn build_eos() -> Formula {
 
 pub fn build_false() -> Formula {
     False
+}
+
+pub fn build_value() -> Formula {
+    VALUE
+}
+
+pub fn build_not_value() -> Formula {
+    NOT_VALUE
 }
 
 pub fn build_fact_args(name: &str, args: Vec<Arg>) -> Formula {
