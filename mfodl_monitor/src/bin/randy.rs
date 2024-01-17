@@ -320,7 +320,8 @@ fn timely_benchmark(worker_num: Vec<i32>, operators: Vec<i32>, free_variables: V
                                 println!("     End {:?}", end);
 
                                 // eventually assert!() and break if error
-                                println!("{:?}", verify_result(format!("result_verimon_{name}_{t}")));
+                                //println!("{:?}", verify_result(format!("result_verimon_{name}_{t}")));
+                                assert!(verify_result(format!("result_verimon_{name}_{t}")));
                             }
 
                             let avg = running_sum / runs as u128;
@@ -356,7 +357,8 @@ fn timely_benchmark(worker_num: Vec<i32>, operators: Vec<i32>, free_variables: V
                                 println!("End {:?}", end);
 
                                 // eventually assert!() and break if error
-                                println!("{:?}", verify_result(format!("result_verimon_{name}_{t}")));
+                                //println!("{:?}", verify_result(format!("result_verimon_{name}_{t}")));
+                                assert!(verify_result(format!("result_verimon_{name}_{t}")));
                             }
 
                             let avg = running_sum / runs as u128;
@@ -501,7 +503,7 @@ fn verify_result(ver_res: String) -> bool {
 }
 
 fn main() {
-    let operators = vec![4,10];//, 10, 20, 30, 40, 50];//, 60, 70, 80, 90, 100];
+    let operators = vec![4, 10, 20];//, 10, 20, 30, 40, 50];//, 60, 70, 80, 90, 100];
     let free_variables = vec![2, 4, 6, 8, 10];
     let trace_len = vec![10, 25, 50];//, 100];//, 250];
     let num_formulas = 1;

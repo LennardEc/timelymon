@@ -31,6 +31,7 @@ pub enum Expr {
     Project(Vec<String>, Box<Expr>),
     Extend(String, String, Box<Expr>),
     Filter(String, Arg, Box<Expr>),
+    FilterIdentify(Vec<Arg>, String, Arg, Box<Expr>),
     NegFilter(String, Arg, Box<Expr>),
     Antijoin(Box<Expr>, Box<Expr>),
     Error(String),
@@ -152,11 +153,8 @@ fn generate_boolean_evaluation_plan(f: Formula) -> Expr {
             let fv = free_variables(*lhs.clone());
             let org_fv = free_variables_original_order(*lhs.clone());
             let lhs_expr = build_assignment(*lhs);
-            println!("fv: {:?}", fv);
-            println!("org_order fv: {:?}", org_fv);
             match *rhs.clone() {
                 Equals(var, val) => {
-                    println!("Build filter");
                     match *val.clone() {
                         Arg::Var(var2) => {
                             if fv.contains(&val) {
@@ -165,7 +163,7 @@ fn generate_boolean_evaluation_plan(f: Formula) -> Expr {
                                 build_extend(var, var2, lhs_expr)
                             }
                         }
-                        _ => build_filter(var, *val, lhs_expr),
+                        _ => build_filter_identify(org_fv, var, *val, lhs_expr),
                     }
                 },
                 NumberEquals(var, val) => {
@@ -334,6 +332,10 @@ fn build_filter(var: String, val: Arg, expr: Expr) -> Expr {
     Filter(var, val, Box::new(expr))
 }
 
+fn build_filter_identify(vars: Vec<Arg>, var: String, val: Arg, expr: Expr) -> Expr {
+    FilterIdentify(vars,var, val, Box::new(expr))
+}
+
 fn build_extend(var1: String, var2: String, expr: Expr) -> Expr {
     Extend(var1, var2, Box::new(expr))
 }
@@ -398,7 +400,8 @@ mod tests {
 
         let f = build_conj(lhs.clone(), rhs.clone());
 
-        let expected = build_filter(
+        let expected = build_filter_identify(
+            vec![Arg::Var(variable.to_string())],
             variable.to_string(),
             Cst(Int(5)),
             build_assignment(lhs),

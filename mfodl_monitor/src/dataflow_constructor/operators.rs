@@ -949,12 +949,7 @@ impl<G: Scope<Timestamp = usize>> Operators<G> for Stream<G, Record> {
     fn filter(&self, visitor: &mut usize, attrs: Vec<String>, var: String, val: Arg, ) -> (Vec<String>, Stream<G, Record>) {
         *visitor = visitor.clone() + 1;
 
-        println!("  Filter used {var} = {:?}", val);
-
-        println!("attrs: {:?}", attrs);
-
         let lhs_indices = get_var_indices(&attrs, var);
-        println!("LHS indices {:?}", lhs_indices);
         let output = match val {
             Arg::Cst(x) => {
                 Filter::filter(self, move |rec| -> bool {match rec {
@@ -3800,7 +3795,11 @@ pub(crate) fn get_wanted_indices(
     all: &Vec<String>,
     unwanted: &Vec<String>,
 ) -> (Vec<usize>, Vec<String>) {
-    let mut indices = Vec::with_capacity(all.len()-unwanted.len());
+    let mut indices = if all.len() > unwanted.len() {
+        Vec::with_capacity(all.len()-unwanted.len())
+    } else {
+        Vec::new()
+    };
 
     all.iter().enumerate().for_each(|(i, x)| {
         if !unwanted.contains(x) {

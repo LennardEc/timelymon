@@ -271,6 +271,8 @@ fn execute_from_file(
     let (send, recv) = std::sync::mpsc::channel();
     let send = std::sync::Arc::new(std::sync::Mutex::new(send));
 
+    println!("Execute from file");
+
     timely::execute(timely::Config::process(workers), move |worker| {
         let mut threshold = 0;
         let send = send.lock().unwrap().clone();
@@ -278,16 +280,16 @@ fn execute_from_file(
             let ((time_input, time_cap), time_stream) = scope.new_unordered_input::<usize>();
             let ((input, input_cap), stream) = scope.new_unordered_input::<String>();
 
-            /*let policy= parse_formula(&policy);
-            println!("Policy {:?}\n\n", policy);*/
-
             let (_attrs, output) = create_dataflow(parse_formula(&policy), stream, time_stream, out, dedup);
+            println!("Build flow 1");
 
             let probe = output.probe();
             output.capture_into(send);
 
             (input, input_cap, time_input, time_cap, probe)
         });
+
+        println!("After Build flow");
 
         // Send data and step the workers
         if worker.index() == 0 {

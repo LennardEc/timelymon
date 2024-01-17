@@ -41,7 +41,9 @@ pub fn create_dataflow<G: Scope<Timestamp = usize>>(policy: Formula, data_stream
         time_stream
     };
     let mut visitor = 0;
+    println!("inside create flow");
     dataflow_constructor.create_stream(&mut visitor, &policy, dedup);
+    println!("inside create flow 1");
 
     if dataflow_constructor.stream_exists(&policy) {
         let (tmp_str, tmp_stream) = dataflow_constructor.get_stream(&policy);
@@ -399,6 +401,7 @@ impl<'a, G: Scope<Timestamp = usize>> DataflowConstructor<G> {
 
     fn create_stream(&mut self, visitor: &mut usize, f: &Formula, dedup: bool) {
         let plan = generate_evaluation_plan(f);
+        println!("Generation plan created");
         self.create_stream_from_evaluation_plan(visitor, plan, dedup, &mut HashMap::new(), &mut HashMap::new());
     }
 
@@ -581,6 +584,16 @@ impl<'a, G: Scope<Timestamp = usize>> DataflowConstructor<G> {
                 let (_, stream) = self.create_stream_from_evaluation_plan(visitor, *expr.clone(), dedup, let_stream_map, let_attrs_map);
                 let attrs = get_attributes(*expr, let_attrs_map);
                 stream.filter(visitor, attrs.clone(), var, val)
+            }
+            FilterIdentify(attrs, var, val, expr) => {
+                let (_, stream) = self.create_stream_from_evaluation_plan(visitor, *expr.clone(), dedup, let_stream_map, let_attrs_map);
+                let mut new_attr = Vec::with_capacity(attrs.len());
+                for a in attrs {
+                    if let Var(x) = a {
+                        new_attr.push(x)
+                    }
+                }
+                stream.filter(visitor, new_attr.clone(), var, val)
             }
             NegFilter(var, val, expr) => {
                 let (_, stream) = self.create_stream_from_evaluation_plan(visitor, *expr.clone(), dedup, let_stream_map, let_attrs_map);
@@ -944,7 +957,9 @@ mod tests {
     use parser::formula_syntax_tree::Constant::{Int, Str};
     use timeunits::TimeInterval;
 
-    const NUM_WORKERS: usize = 1;
+    const NUM_WORKERS: usize = 2;
+
+
 
     #[test]
     fn base_stream_test() {
@@ -1275,8 +1290,20 @@ mod tests {
         ];
 
         test_dataflow_unordered(policy, data.clone(), times.clone(), expected.clone());
-
     }
+
+    #[test]
+    fn random_formula3() {
+        let data = vec![
+        ];
+
+        let times = vec![(0,0), (1,1), (2,2), (3,3), (4,4), (5,5), (6,6), (7,7), (8,8), (9,9)];
+        let policy = "((NOT (NEXT(0,434] (((NOT (42 = 23)) UNTIL[0,312] (ONCE(0,*) (ONCE[0,*) (EVENTUALLY[0,23) ((NOT (ONCE(0,*) ((EXISTS y1. (((NOT ((EVENTUALLY[0,25) P0(y1)) AND P1(y1))) SINCE(0,*) P0(y1)) AND ((NOT P2(y1)) UNTIL[0,178) (y1 = 6)))) AND ((21 = 3) SINCE[0,*) (PREVIOUS[0,*) ((PREVIOUS(0,40) P3()) AND (NOT (15 = 30)))))))) SINCE[0,408] ((EVENTUALLY(0,478] P4()) AND (P3() AND (NOT (15 = 32))))))))) AND (ONCE[0,133] (ONCE[0,425] (NEXT(0,73] P4())))))) SINCE[0,94] (NEXT[0,292) (P5(x1,x3,x4,x2) OR (P6(x4,x3,x1) SINCE[0,*) (P7(x1,x3) SINCE[0,*) P8(x4,x3,x1,x2))))))".to_string();
+        let expected = vec![
+        ];
+        test_dataflow_unordered(policy, data.clone(), times.clone(), expected.clone());
+    }
+
 
     #[test]
     fn prev_test_our_3() {
@@ -1727,6 +1754,7 @@ mod tests {
             .map(|data| data.into_iter().map(|d| d.to_string()).collect())
             .collect();
 
+        println!("{:?}", parse_formula(&policy));
         //let graph = build_dependency_graph(&parse_formula(&policy));
         timely::execute(timely::Config::process(NUM_WORKERS), move |worker| {
             let send = send.lock().unwrap().clone();
