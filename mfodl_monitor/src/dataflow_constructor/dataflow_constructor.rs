@@ -41,9 +41,7 @@ pub fn create_dataflow<G: Scope<Timestamp = usize>>(policy: Formula, data_stream
         time_stream
     };
     let mut visitor = 0;
-    println!("inside create flow");
     dataflow_constructor.create_stream(&mut visitor, &policy, dedup);
-    println!("inside create flow 1");
 
     if dataflow_constructor.stream_exists(&policy) {
         let (tmp_str, tmp_stream) = dataflow_constructor.get_stream(&policy);
@@ -373,6 +371,7 @@ impl<'a, G: Scope<Timestamp = usize>> DataflowConstructor<G> {
     fn create_false_stream(&mut self, visitor: &mut usize, f: &Formula, ) -> (Vec<String>, MonitorStream<G>) {
         *visitor = visitor.clone() + 1;
         let (_, (_, f_vars), (_, _)) = split_fact(f);
+        println!("false stream");
 
         let output = self
             .data_stream
@@ -401,7 +400,7 @@ impl<'a, G: Scope<Timestamp = usize>> DataflowConstructor<G> {
 
     fn create_stream(&mut self, visitor: &mut usize, f: &Formula, dedup: bool) {
         let plan = generate_evaluation_plan(f);
-        println!("Generation plan created");
+        println!("Generation plan created {:?}", plan);
         self.create_stream_from_evaluation_plan(visitor, plan, dedup, &mut HashMap::new(), &mut HashMap::new());
     }
 
@@ -414,7 +413,6 @@ impl<'a, G: Scope<Timestamp = usize>> DataflowConstructor<G> {
         let out = match plan.clone() {
             FULL => {
                 let f = &parse_formula("TRUE");
-
                 let (_, stream) = self.create_true_stream(visitor, f);
                 let attrs = get_attributes(FULL, let_attrs_map);
                 (attrs, stream)
@@ -453,6 +451,19 @@ impl<'a, G: Scope<Timestamp = usize>> DataflowConstructor<G> {
                         let (_, stream) = self.create_base_stream(visitor, &*f);
                         (new_attrs, stream)
                     }
+                    NumberEquals(x, y) => {
+                        if x == y {
+                            let f = &parse_formula("TRUE");
+                            let (_, stream) = self.create_true_stream(visitor, f);
+                            let attrs = get_attributes(FULL, let_attrs_map);
+                            (attrs, stream)
+                        } else {
+                            let f = &parse_formula("FALSE");
+                            let (_, stream) = self.create_false_stream(visitor, f);
+                            let attrs = get_attributes(EMPTY, let_attrs_map);
+                            (attrs, stream)
+                        }
+                    }
                     _ => {
                         let (_, stream) = self.create_stream_from_evaluation_plan(visitor, generate_evaluation_plan(&f), dedup, let_stream_map, let_attrs_map);
                         (new_attrs, stream)
@@ -480,13 +491,13 @@ impl<'a, G: Scope<Timestamp = usize>> DataflowConstructor<G> {
             Expr::Prev(e1, interval) =>{
                 let (_, stream) = self.create_stream_from_evaluation_plan(visitor, *e1.clone(), dedup, let_stream_map, let_attrs_map);
                 let attrs1 = get_attributes(*e1, let_attrs_map);
-                if interval.get_start() == Some(0) && interval.is_infinite() {
+                /*if interval.get_start() == Some(0) && interval.is_infinite() {
                     stream.distribute(&mut 0, true, &attrs1, &vec![]).1.
                         prev_zero_inf(visitor, &attrs1)
-                } else {
+                } else {*/
                     stream.distribute(&mut 0, true, &attrs1, &vec![]).1.
                         prev(visitor, &self.time_stream.broadcast(),&attrs1, interval)
-                }
+                //}
             }
             Expr::Once(e1, interval) =>{
                 let (_, stream) = self.create_stream_from_evaluation_plan(visitor, *e1.clone(), dedup, let_stream_map, let_attrs_map);
@@ -564,6 +575,9 @@ impl<'a, G: Scope<Timestamp = usize>> DataflowConstructor<G> {
             Antijoin(e1, e2) => {
                 let (_, lhs) = self.create_stream_from_evaluation_plan(visitor, *e1.clone(), dedup, let_stream_map, let_attrs_map);
                 let (_, rhs) = self.create_stream_from_evaluation_plan(visitor, *e2.clone(), dedup, let_stream_map, let_attrs_map);
+
+                println!("LHS: {:?}", *e1.clone());
+                println!("RHS: {:?}", *e2.clone());
                 let attrs1 = get_attributes(*e1, let_attrs_map);
                 let attrs2 = get_attributes(*e2, let_attrs_map);
 
@@ -1168,6 +1182,49 @@ mod tests {
             (2, vec![Data(true, vec![Int(5)])]),
         ];
         test_dataflow_unordered(policy, data, times, expected);
+    }
+
+    #[test]
+    fn random_formula_3() {
+        let data = vec![
+            vec!["P3()"],
+            vec!["P3()"],
+            vec!["P3()"]
+        ];
+
+        let times = vec![(0,0), (1,1), (2,2)];
+        let policy = "(PREVIOUS(0,40) P3()) AND (NOT (15 = 30))".to_string();
+        let expected = vec![
+            (1, vec![Data(true, vec![])]),
+            (2, vec![Data(true, vec![])]),
+        ];
+        test_dataflow_unordered(policy, data.clone(), times, expected);
+
+        let times = vec![(0,0), (1,1), (2,2), (3,3)];
+        let policy = "(PREVIOUS[0,*) ((PREVIOUS(0,40) P3()) AND (NOT (15 = 30))))".to_string();
+        let expected = vec![
+            (2, vec![Data(true, vec![])]),
+            (3, vec![Data(true, vec![])]),
+        ];
+        test_dataflow_unordered(policy, data, times, expected);
+    }
+
+    #[test]
+    fn random_formula_3_1() {
+        let data = vec![
+            vec!["P3()"],
+            vec!["P3()"],
+            vec!["P3()"]
+        ];
+
+        let times = vec![(0,0), (1,1), (2,2)];
+        let policy = "P3() AND (NOT (15 = 30))".to_string();
+        let expected = vec![
+            (0, vec![Data(true, vec![])]),
+            (1, vec![Data(true, vec![])]),
+            (2, vec![Data(true, vec![])]),
+        ];
+        test_dataflow_unordered(policy, data.clone(), times, expected);
     }
 
     #[test]
@@ -1780,7 +1837,7 @@ mod tests {
                 }
                 worker.step();
             }
-            let new_prod = times.len();
+            let new_prod = times.len()+1;
             input.session(cap.delayed(&new_prod)).give("<eos>".parse().unwrap());
         })
         .unwrap();

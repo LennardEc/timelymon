@@ -503,7 +503,7 @@ fn verify_result(ver_res: String) -> bool {
 }
 
 fn main() {
-    let operators = vec![4, 10, 20];//, 10, 20, 30, 40, 50];//, 60, 70, 80, 90, 100];
+    let operators = vec![4, 10, 20, 30, 40, 50];//, 10, 20, 30, 40, 50];//, 60, 70, 80, 90, 100];
     let free_variables = vec![2, 4, 6, 8, 10];
     let trace_len = vec![10, 25, 50];//, 100];//, 250];
     let num_formulas = 1;
