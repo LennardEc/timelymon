@@ -56,7 +56,7 @@ impl fmt::Display for Expr {
                     rhs.to_string()
                 ));
             }
-            VarEquals(var, x) => {
+            Expr::VarEquals(var, x) => {
                 s.push_str(&format!(
                     "VarEquals({var} = {})",
                     x.to_string()
@@ -173,7 +173,9 @@ fn generate_boolean_evaluation_plan(f: Formula) -> Expr {
                         EMPTY
                     }
                 },
-                NotEquals(var, val) => build_neg_filter(var, *val, lhs_expr),
+                NotEquals(var, val) => {
+                    build_neg_filter(var, *val, lhs_expr)
+                },
                 _ => {
                     let rhs_expr = build_assignment(*rhs);
                     build_join(lhs_expr, rhs_expr)
@@ -190,6 +192,9 @@ fn generate_boolean_evaluation_plan(f: Formula) -> Expr {
         Equals(var, val) => {
             build_var_equals(var, *val)
         }
+        Formula::VarEquals(x,y) => {
+            build_var_equals(x, *y)
+        }
         Disj(lhs, rhs) => {
             let lhs_expr = build_assignment(*lhs);
             let rhs_expr = build_assignment(*rhs);
@@ -198,9 +203,17 @@ fn generate_boolean_evaluation_plan(f: Formula) -> Expr {
         }
         AntiConj(lhs, rhs) => {
             let lhs_expr = build_assignment(*lhs);
-            let rhs_expr = build_assignment(*rhs);
 
-            build_antijoin(lhs_expr, rhs_expr)
+            let rhs_expr_true = if let NumberEquals(val1, val2) = *rhs.clone() {
+                val1 != val2
+            } else { false };
+
+            if rhs_expr_true {
+                lhs_expr
+            } else {
+                let rhs_expr = build_assignment(*rhs);
+                build_antijoin(lhs_expr, rhs_expr)
+            }
         }
         Formula::Prev(lhs, interval) => {
             let lhs_expr = build_assignment(*lhs);
@@ -249,7 +262,7 @@ fn generate_boolean_evaluation_plan(f: Formula) -> Expr {
 }
 
 fn build_var_equals(var: String, lhs: Arg) -> Expr {
-    VarEquals(var, lhs)
+    Expr::VarEquals(var, lhs)
 }
 
 fn build_union(lhs: Expr, rhs: Expr) -> Expr {

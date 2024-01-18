@@ -2137,9 +2137,9 @@ impl<G: Scope<Timestamp = usize>> Operators<G> for Stream<G, Record> {
         let mut unique_res : HashMap<usize, HashSet<Vec<Constant>>> = HashMap::with_capacity(8);
 
         let mut rhs_eos_tp = 0;
-        let mut rhs_eos = true;
+        let mut rhs_eos = false;
         let mut lhs_eos_tp = 0;
-        let mut lhs_eos = true;
+        let mut lhs_eos = false;
 
         let mut received = false;
         let mut lowest_tp_ts = 0;
@@ -2216,7 +2216,6 @@ impl<G: Scope<Timestamp = usize>> Operators<G> for Stream<G, Record> {
                     for rec in rhs_vec.drain(..) {
                         match rec {
                             Data(_, tuple) => {
-                                //println!(" RHS B @{tp}   {:?}", tuple);
                                 // add betas
                                 let key_assignments = split_keys_values(tuple.clone(), rhs_index_location.clone());
                                 let tp_exists = unique_beta.contains_key(&tp);
@@ -3600,12 +3599,30 @@ pub(crate) fn var_equals_val(tuple: &Vec<Constant>, val: &Arg, indices: &Vec<usi
 }
 
 fn format_record(rec: Vec<Constant>) -> String {
-    let mut res = "(".to_string();
-    for arg in rec {
-        res += &*format!("{},", arg).to_string()
-    }
-    res.pop();
-    res = res + &*")".to_string();
+    let res = if rec.is_empty() {
+        let res = "()".to_string();
+        res
+    } else if rec.len() == 1 {
+        let mut res = "(".to_string();
+        res += &*format!("{:?}", rec[0]).to_string();
+        res = res + &*")".to_string();
+        res
+    } else if rec.len() == 2 {
+        let mut res = "(".to_string();
+        res += &*format!("{:?},", rec[0]).to_string();
+        res += &*format!("{:?}", rec[1]).to_string();
+        res = res + &*")".to_string();
+        res
+    } else {
+        let mut res = "(".to_string();
+        for arg in rec {
+            res += &*format!("{},", arg).to_string()
+        }
+        res.pop();
+        res = res + &*")".to_string();
+        res
+    };
+
     return res
 }
 

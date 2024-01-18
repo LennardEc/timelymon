@@ -101,7 +101,7 @@ fn main() {
                 Ok(mut file) => {
                     //println!("{:?}", res);
                     res.iter().for_each(|(tp, flow)| {
-                        //println!("@{tp} {:?}\n\n", flow);
+                        println!("@{tp} {:?}\n\n", flow);
                         let mut out = format!("");
                         flow.iter().for_each(|d| {
                             let ver = d.clone();
@@ -129,7 +129,7 @@ fn main() {
                                             }
                                         } else {
                                             out += "(";
-                                            for v in 0..vals.len()-2 {
+                                            for v in 0..vals.len()-1 {
                                                 match vals[v] {
                                                     Constant::Int(x) => {
                                                         out += &format!("{:?},", x)

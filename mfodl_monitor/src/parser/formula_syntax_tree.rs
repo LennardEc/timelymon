@@ -19,6 +19,7 @@ pub enum Formula {
     Fact(String, Vec<Arg>),
     Not(Box<Formula>),
     Equals(String, Box<Arg>),
+    VarEquals(String, Box<Arg>),
     NumberEquals(i64, i64),
     NotEquals(String, Box<Arg>),
     Conj(Box<Formula>, Box<Formula>),
@@ -167,6 +168,9 @@ impl fmt::Display for Formula {
                 tmp.push_str(&*time.end.to_string());
                 tmp.push_str(&"]");
                 str.push_str(&bracket_string(tmp))
+            }
+            VarEquals(var, val) => {
+                str.push_str(&format!("{} == {}", var.to_string(), val.to_string()));
             }
             NegSince(lhs, rhs, time) => {
                 let mut tmp = String::new();

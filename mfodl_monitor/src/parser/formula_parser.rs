@@ -3,11 +3,12 @@
 use nom::IResult::Done;
 
 use nom::{alphanumeric, digit, IResult};
-use Formula::FormulaError;
+use Formula::{Equals, VarEquals, FormulaError};
 
 use parser::formula_syntax_tree::*;
 use timeunits::*;
 use parser::formula_parser::Constant::{Str, Int};
+use parser::formula_syntax_tree::Arg::Cst;
 
 /// formula       --> iff
 /// iff           --> implication '<->' implication
@@ -32,6 +33,52 @@ use parser::formula_parser::Constant::{Str, Int};
 
 
 // This is the public method to parse a formula.
+pub fn parse_fact(s: &str) -> (String, Vec<Constant>) {
+    match cl(s) {
+        Done(_i, o) => o,
+        _ => {("".to_string(), vec![])}
+    }
+}
+
+named!(cl<&str, (String, Vec<Constant>)>,
+    ws!(alt_complete!(
+            clean_fact | clean_empty_fact
+    ))
+);
+
+named!(clean_fact<&str, (String, Vec<Constant>)>,
+    ws!(do_parse!(
+        name: take_while!(|c| {
+            let forbidden_fact_name_chars = ['(', ')', '<', '|', '[', ']', '@','.', '+', '?', '='];
+            !forbidden_fact_name_chars.contains(&c)
+        }) >>
+        args: delimited!(
+            char!('('),
+            separated_list_complete!(char!(','), clean_number),
+             char!(')')
+        ) >>
+        (name.to_string(), args)
+    ))
+);
+
+named!(clean_number<&str, Constant>,
+    ws!(do_parse!(
+        n: digit >>
+        (Int(n.parse::<i32>().unwrap()))
+    ))
+);
+
+named!(clean_empty_fact<&str, (String, Vec<Constant>)>,
+    ws!(do_parse!(
+        name: take_while!(|c| {
+            let forbidden_fact_name_chars = ['(', ')', '<', '|', '[', ']', '@','.', '+', '?', '='];
+            !forbidden_fact_name_chars.contains(&c)
+        }) >> args: tag!("()") >>
+        ((name.to_string(), vec![]))
+    ))
+);
+
+
 pub fn parse_formula(s: &str) -> Formula {
     let tmp = s.clone();
     match formula(s) {
@@ -129,10 +176,16 @@ named!(temp_or_since<&str, Formula>,
                  e: temp_or_until >>
                  ((e, time_frame))
             )))) >>
-        (match lhs {
+        (match lhs.clone() {
             Formula::Not(_) => {
                 match rhs {
                     Some((v, interval)) => build_neg_since(lhs, v, interval),
+                    None => lhs
+                }
+            }
+            Formula::NotEquals(x, y) => {
+                match rhs {
+                    Some((v, interval)) => build_neg_since(VarEquals(x, y), v, interval),
                     None => lhs
                 }
             }
@@ -157,10 +210,16 @@ named!(temp_or_until<&str, Formula>,
                  ((e, time_frame))
             )))) >>
 
-        (match lhs {
+        (match lhs.clone() {
             Formula::Not(_) => {
                 match rhs {
-                    Some((v, interval)) => build_neg_until(lhs, v, interval),
+                    Some((v, interval)) => build_neg_until(lhs.clone(), v, interval),
+                    None => lhs
+                }
+            }
+            Formula::NotEquals(x, y) => {
+                match rhs {
+                    Some((v, interval)) => build_neg_until(VarEquals(x, y), v, interval),
                     None => lhs
                 }
             }

@@ -265,7 +265,7 @@ fn tuples(input: &str) -> IResult<&str, Vec<Vec<Constant>>> {
 
 named!(tuple<&str, Vec<Constant>>,
     ws!(alt_complete!(
-         tuple3 | tuple2 |tuple4
+         tuple3 | tuple2 | tuple4 | ntuple
     ))
 );
 
@@ -305,6 +305,15 @@ named!(tuple4<&str, Vec<Constant>>,
         t3: arg >>
         tag!(")") >>
         (vec![t0, t1, t2, t3])
+    ))
+);
+
+named!(ntuple<&str, Vec<Constant>>,
+    ws!(do_parse!(
+        tag!("(") >>
+        args: separated_list_complete!(tag!(","), arg) >>
+        tag!(")") >>
+        (args)
     ))
 );
 
