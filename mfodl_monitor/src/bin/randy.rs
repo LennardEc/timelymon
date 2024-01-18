@@ -375,7 +375,7 @@ fn timely_benchmark(worker_num: Vec<i32>, operators: Vec<i32>, free_variables: V
                         }
                     }*/
 
-                    /*// monpoly
+                    // monpoly
                     for t in trace_len.clone() {
                         let mut running_sum = 0;
                         println!("{}", format!("Operators_{op}/Free_variables_{fv}/{name} trace {t} MonPoly"));
@@ -432,7 +432,7 @@ fn timely_benchmark(worker_num: Vec<i32>, operators: Vec<i32>, free_variables: V
                         //println!("Average: {:?}", avg);
 
                         result.insert(key.clone(), avg);
-                    }*/
+                    }
                 } else {
                     println!("{op} {fv} {i} is missing formula");
                 }
@@ -509,11 +509,11 @@ fn verify_result(ver_res: String) -> bool {
 }
 
 fn main() {
-    let operators = vec![5]; //4, 5, 10, 15, 20, 25, 30];//, 35, 40, 45 50];//, 10, 20, 30, 40, 50];//, 60, 70, 80, 90, 100];
+    let operators = vec![4]; //4, 5, 10, 15, 20, 25, 30];//, 35, 40, 45 50];//, 10, 20, 30, 40, 50];//, 60, 70, 80, 90, 100];
     let free_variables = vec![2, 4, 6, 8, 10];
     let trace_len = vec![10, 25, 50];//, 100];//, 250];
     let num_formulas = 3;
-    let worker_num = vec![6];//1,2,4,6];
+    let worker_num = vec![1,6];//1,2,4,6];
     let runs = 1;
     let max_lb = 0;
     let max_rb = 25;

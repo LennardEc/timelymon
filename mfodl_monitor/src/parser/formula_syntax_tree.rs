@@ -13,15 +13,15 @@ pub enum Formula {
     True,
     False,
     VALUE,
-    NOT_VALUE,
     Eos,
+
     CstFact(String, Vec<Constant>),
     Fact(String, Vec<Arg>),
     Not(Box<Formula>),
     Equals(String, Box<Arg>),
-    VarEquals(String, Box<Arg>),
     NumberEquals(i64, i64),
     NotEquals(String, Box<Arg>),
+
     Conj(Box<Formula>, Box<Formula>),
     Disj(Box<Formula>, Box<Formula>),
     AntiConj(Box<Formula>, Box<Formula>),
@@ -169,9 +169,6 @@ impl fmt::Display for Formula {
                 tmp.push_str(&"]");
                 str.push_str(&bracket_string(tmp))
             }
-            VarEquals(var, val) => {
-                str.push_str(&format!("{} == {}", var.to_string(), val.to_string()));
-            }
             NegSince(lhs, rhs, time) => {
                 let mut tmp = String::new();
                 tmp.push_str(&(*lhs).to_string());
@@ -201,9 +198,6 @@ impl fmt::Display for Formula {
             }
             NumberEquals(var, val) => {
                 str.push_str(&format!("{:?} == {:?}", var, val));
-            }
-            NotEquals(var, val) => {
-                str.push_str(&format!("{} != {}", var.to_string(), val.to_string()));
             }
             Conj(f1, f2) => {
                 let mut tmp = String::new();
@@ -312,7 +306,7 @@ pub fn free_variables(f: Formula) -> BTreeSet<Arg> {
             l.append(&mut r);
             return l;
         }
-        Equals(_var, val) | NotEquals(_var, val) => {
+        Equals(_var, val) => {
             let mut l = BTreeSet::new();
             l.insert(*val);
             return l;
@@ -355,7 +349,7 @@ pub fn free_variables_original_order(f: Formula) -> Vec<Arg> {
             l.append(&mut r);
             return l;
         }
-        Equals(_var, val) | NotEquals(_var, val) => {
+        Equals(_var, val) => {
             let mut l = Vec::new();
             l.push(*val);
             return l;
@@ -396,10 +390,6 @@ pub fn build_value() -> Formula {
     VALUE
 }
 
-pub fn build_not_value() -> Formula {
-    NOT_VALUE
-}
-
 pub fn build_fact_args(name: &str, args: Vec<Arg>) -> Formula {
     Fact(name.to_string(), args)
 }
@@ -431,22 +421,15 @@ pub fn build_fact_int(name: &str, vs: Vec<i32>) -> Formula {
 }
 
 pub fn build_not(f: Formula) -> Formula {
-    //if !cfg!(feature = "simplify_formulas") {
-        match f.clone() {
-            Not(subf) => {
-                *subf
-            }
-            Equals(var, val) => {
-                build_not_equals(&var, *val)
-            }
-            /*NotEquals(var, val) => {
-                return build_equals(&var, *val);
-            }*/
-            _ => Not(Box::new(f))
+    match f.clone() {
+        Not(subf) => {
+            *subf
         }
-    //}
-
-    //Not(Box::new(f))
+        Equals(var, val) => {
+            build_not_equals(&var, *val)
+        }
+        _ => Not(Box::new(f))
+    }
 }
 
 pub fn build_equals(var: &str, val: Arg) -> Formula {

@@ -1,4 +1,5 @@
 use std::fmt;
+use rustyline::KeyPress::F;
 
 use parser::formula_syntax_tree::Formula::*;
 use parser::formula_syntax_tree::*;
@@ -139,11 +140,6 @@ fn generate_boolean_evaluation_plan(f: Formula) -> Expr {
         Not(subf) => {
             match *subf.clone() {
                 FormulaError(_) => Error(format!("Error while generating an evaluation plan for {}", f.to_string())),
-                True => EMPTY, //todo confirm
-                False => FULL, //todo confirm
-                /*Fact(name, args) => {
-                    NOT_Pred(name, args)
-                }*/
                 _ => {
                     build_assignment(*subf)
                 }
@@ -192,9 +188,6 @@ fn generate_boolean_evaluation_plan(f: Formula) -> Expr {
         Equals(var, val) => {
             build_var_equals(var, *val)
         }
-        Formula::VarEquals(x,y) => {
-            build_var_equals(x, *y)
-        }
         Disj(lhs, rhs) => {
             let lhs_expr = build_assignment(*lhs);
             let rhs_expr = build_assignment(*rhs);
@@ -203,17 +196,15 @@ fn generate_boolean_evaluation_plan(f: Formula) -> Expr {
         }
         AntiConj(lhs, rhs) => {
             let lhs_expr = build_assignment(*lhs);
-
-            let rhs_expr_true = if let NumberEquals(val1, val2) = *rhs.clone() {
+            /*let rhs_expr_true = if let NumberEquals(val1, val2) = *rhs.clone() {
                 val1 != val2
             } else { false };
 
             if rhs_expr_true {
                 lhs_expr
-            } else {
-                let rhs_expr = build_assignment(*rhs);
-                build_antijoin(lhs_expr, rhs_expr)
-            }
+            } else {*/
+            let rhs_expr = build_assignment(*rhs);
+            build_antijoin(lhs_expr, rhs_expr)
         }
         Formula::Prev(lhs, interval) => {
             let lhs_expr = build_assignment(*lhs);
@@ -262,12 +253,13 @@ fn generate_boolean_evaluation_plan(f: Formula) -> Expr {
 }
 
 fn build_var_equals(var: String, lhs: Arg) -> Expr {
-    Expr::VarEquals(var, lhs)
+    VarEquals(var, lhs)
 }
 
 fn build_union(lhs: Expr, rhs: Expr) -> Expr {
     match (lhs, rhs) {
         (FULL, _) | (_, FULL) => FULL,
+        (EMPTY, EMPTY) => EMPTY,
         (expr, EMPTY) | (EMPTY, expr) => expr,
         (lhs, rhs) => {
             if lhs == rhs {
@@ -282,6 +274,7 @@ fn build_union(lhs: Expr, rhs: Expr) -> Expr {
 fn build_join(lhs: Expr, rhs: Expr) -> Expr {
     match (lhs, rhs) {
         (EMPTY, _) | (_, EMPTY) => EMPTY,
+        (FULL, FULL) => FULL,
         (FULL, expr) | (expr, FULL) => expr,
         (lhs, rhs) => {
             if lhs == rhs {
@@ -298,11 +291,30 @@ fn build_neg_projection(var: Vec<String>, expr: Expr) -> Expr {
 }
 
 fn build_antijoin(lhs: Expr, rhs: Expr) -> Expr {
-    Antijoin(Box::new(lhs), Box::new(rhs))
+    match (lhs.clone(), rhs.clone()) {
+        (FULL, FULL) | (EMPTY, FULL) | (EMPTY, EMPTY) => EMPTY,
+        (FULL, EMPTY) => FULL,
+        (_, EMPTY) => lhs,
+        (_, FULL) => EMPTY,
+        _ => Antijoin(Box::new(lhs), Box::new(rhs)),
+    }
 }
 
 fn build_since(lhs: Expr, rhs: Expr, interval: TimeInterval) -> Expr {
-    Expr::Since(Box::new(lhs), Box::new(rhs), interval)
+    match (lhs.clone(), rhs.clone()) {
+        (EMPTY, EMPTY) | (FULL, EMPTY) => {
+            EMPTY
+        },
+        (EMPTY, rhs) => {
+            if interval.get_raw_start() == 0 {
+                rhs
+            } else {
+                EMPTY
+            }
+        },
+        (FULL, _) => Expr::Once(Box::new(rhs), interval),
+        _ => Expr::Since(Box::new(lhs), Box::new(rhs), interval)
+    }
 }
 
 fn build_neg_since(lhs: Expr, rhs: Expr, interval: TimeInterval) -> Expr {
@@ -318,7 +330,20 @@ fn build_prev(lhs: Expr, interval: TimeInterval) -> Expr {
 }
 
 fn build_until(lhs: Expr, rhs: Expr, interval: TimeInterval) -> Expr {
-    Expr::Until(Box::new(lhs), Box::new(rhs), interval)
+    match (lhs.clone(), rhs.clone()) {
+        (EMPTY, EMPTY) | (FULL, EMPTY) => {
+            EMPTY
+        },
+        (EMPTY, rhs) => {
+            if interval.get_raw_start() == 0 {
+                rhs
+            } else {
+                EMPTY
+            }
+        },
+        (FULL, _) => Expr::Eventually(Box::new(rhs), interval),
+        _ => Expr::Until(Box::new(lhs), Box::new(rhs), interval)
+    }
 }
 
 fn build_neg_until(lhs: Expr, rhs: Expr, interval: TimeInterval) -> Expr {

@@ -244,14 +244,26 @@ named!(equals<&str, Formula>,
             )) >>
         ({
             match var {
-                Arg::Var(v) =>
-                if v.chars().all(|c| c.is_digit(10)) {
-                    let x = v.parse::<i64>().unwrap();
-                    build_num_equals(x, val)
-                } else {
-                    build_equals(&v, val)
-                }
+                Arg::Var(v) => build_equals(&v, val),
                 _ => panic!("Parser error. Lhs of equals should be a variable name.")
+            }
+        })
+    ))
+);
+
+named!(num_equals<&str, Formula>,
+    ws!(do_parse!(
+        var: digit >>
+        tag!("=") >>
+        val: digit >>
+        ({
+            let x = var.parse::<i64>().unwrap();
+            let y = val.parse::<i64>().unwrap();
+
+            if x == y {
+                build_true()
+            } else {
+                build_false()
             }
         })
     ))
@@ -268,7 +280,7 @@ named!(formula_l1<&str, Formula>,
 //              exists | forall | fact
 named!(formula_l2<&str, Formula>,
     ws!(alt_complete!(
-        true_f | false_f | base_value | not_base_value | once | eventually | bracketted_formula | prev | next | forall | exists | fact | empty_fact | eos | equals | always | historically
+        true_f | false_f | base_value | not_base_value | once | eventually | bracketted_formula | prev | next | forall | exists | fact | empty_fact | eos | num_equals | equals | always | historically
     ))
 );
 
