@@ -971,7 +971,6 @@ mod test {
             (3, vec![(30, vec![2, 3])])
         ];
 
-        println!("Second");
         let times = vec![(0,0), (1,10), (2,20), (3,30), (4,40), (5,50)];
 
         let lhs_attrs: Vec<String> = vec!["x".into(), "y".into()];
@@ -1002,7 +1001,6 @@ mod test {
 
         let times = vec![(0,0), (1,10), (2,20), (3,30), (4,40), (5,50)];
 
-        println!("Third");
         let lhs_attrs: Vec<String> = vec!["x".into(), "y".into()];
         let time_interval = TimeInterval::new(TS::new(0), TS::new(0));
         for _x in 0..NUMBER_OF_ROUNDS {
@@ -1042,7 +1040,6 @@ mod test {
         ];
 
         let times = vec![(0,0), (1,1), (2,2), (3,3), (4,4), (5,5)];
-        println!("Four");
         let lhs_attrs: Vec<String> = vec!["x".into(), "y".into()];
         let time_interval = TimeInterval::new(TS::new(0), TS::new(40));
         for _x in 0..NUMBER_OF_ROUNDS {
@@ -1315,7 +1312,6 @@ mod test {
         ];
 
         let times = vec![(0,0), (1,10), (2,20), (3,30), (4,40), (5,50)];
-        println!("------------------------ Second");
         let lhs_attrs: Vec<String> = vec!["x".into(), "y".into()];
         let time_interval = TimeInterval::new(TS::new(10), TS::new(10));
         for _x in 0..NUMBER_OF_ROUNDS {
@@ -1343,7 +1339,6 @@ mod test {
         let expected = vec![];
 
         let times = vec![(0,0), (1,10), (2,20), (3,30), (4,40), (5,50)];
-        println!("------------------------ Third");
         let lhs_attrs: Vec<String> = vec!["x".into(), "y".into()];
         let time_interval = TimeInterval::new(TS::new(0), TS::new(0));
         for _x in 0..NUMBER_OF_ROUNDS {
@@ -1382,7 +1377,6 @@ mod test {
         ];
 
         let times = vec![(0,0), (1,1), (2,2), (3,3), (4,4), (5,5)];
-        println!("------------------------ Fourth");
         let lhs_attrs: Vec<String> = vec!["x".into(), "y".into()];
         let time_interval = TimeInterval::new(TS::new(0), TS::new(40));
         for _x in 0..NUMBER_OF_ROUNDS {
@@ -6661,7 +6655,6 @@ mod test {
                                         true,
                                         data.iter().cloned().map(|arg| Int(arg)).collect(),
                                     );
-                                    println!("  Input {org_tp} {:?}", data);
                                     lhs_input.session(tmp_cap.clone()).give(event);
                                 }
                                 StreamData::M(_ts, bool) => {

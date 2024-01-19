@@ -14,9 +14,9 @@ use timely::dataflow::operators::capture::Extract;
 use timely::dataflow::operators::{Capture, Probe, UnorderedInput};
 
 use mfodl_monitor::dataflow_constructor::types::FlowValues::{Data, MetaData};
-use mfodl_monitor::parser::csv_parser::{
-    parse_csv_file_to_vec, parse_delay_csv_file_to_vec, parse_verimon_results,
-};
+use mfodl_monitor::dataflow_constructor::types::TimeFlowValues;
+use mfodl_monitor::dataflow_constructor::types::TimeFlowValues::Timestamp;
+use mfodl_monitor::parser::csv_parser::{parse_csv_file_to_vec, parse_delay_csv_file_to_vec, parse_verimon_results, };
 use mfodl_monitor::parser::formula_syntax_tree::{Arg, Constant};
 
 fn main() {
@@ -126,7 +126,7 @@ fn delay_input(policy: String, path_data: String, path_result: String, workers: 
     timely::execute(timely::Config::process(workers), move |worker| {
         let send = send.lock().unwrap().clone();
         let (mut input, cap, mut time_input, time_cap,_probe) = worker.dataflow::<usize, _, _>(|scope| {
-            let ((time_input, time_cap), time_stream) = scope.new_unordered_input::<usize>();
+            let ((time_input, time_cap), time_stream) = scope.new_unordered_input::<TimeFlowValues>();
             let ((input, input_cap), stream) = scope.new_unordered_input::<String>();
 
             let (_attrs, output) = create_dataflow(parse_formula(&policy), stream, time_stream, 0, false);
@@ -150,7 +150,7 @@ fn delay_input(policy: String, path_data: String, path_result: String, workers: 
             let mut flag = false;
             for (tmp_tp, tmp_ts, tmp_data) in result.clone() {
                 if !flag {
-                    time_input.session(time_cap.delayed(&tmp_tp)).give(tmp_ts);
+                    time_input.session(time_cap.delayed(&tmp_tp)).give(Timestamp(tmp_ts));
                     flag = true;
                 }
 
@@ -171,9 +171,8 @@ fn delay_input(policy: String, path_data: String, path_result: String, workers: 
             }
             worker.step();
             let new_prod = result.len();
-            input
-                .session(cap.delayed(&new_prod))
-                .give("<eos>".parse().unwrap());
+            time_input.session(cap.delayed(&new_prod)).give(TimeFlowValues::EOS);
+            input.session(cap.delayed(&new_prod)).give("<eos>".parse().unwrap());
             worker.step();
         }
 
@@ -237,7 +236,7 @@ fn out_order_tuple_input(policy: String, path_data: String, path_result: String,
     timely::execute(timely::Config::process(workers), move |worker| {
         let send = send.lock().unwrap().clone();
         let (mut input, cap, mut time_input, time_cap,_probe) = worker.dataflow::<usize, _, _>(|scope| {
-            let ((time_input, time_cap), time_stream) = scope.new_unordered_input::<usize>();
+            let ((time_input, time_cap), time_stream) = scope.new_unordered_input::<TimeFlowValues>();
             let ((input, input_cap), stream) = scope.new_unordered_input::<String>();
 
             let (_attrs, output) = create_dataflow(parse_formula(&policy), stream, time_stream, 0, false);
@@ -258,11 +257,11 @@ fn out_order_tuple_input(policy: String, path_data: String, path_result: String,
             }
 
             let mut flag = timed_data[0].0;
-            time_input.session(time_cap.delayed(&flag)).give(timed_data[0].1);
+            time_input.session(time_cap.delayed(&flag)).give(Timestamp(timed_data[0].1));
             let mut c = 0;
             for (tmp_tp, tmp_ts, tmp_data) in timed_data.clone() {
                 if flag != tmp_tp {
-                    time_input.session(time_cap.delayed(&tmp_tp)).give(tmp_ts);
+                    time_input.session(time_cap.delayed(&tmp_tp)).give(Timestamp(tmp_ts));
                     flag = tmp_tp;
                 }
 
@@ -279,9 +278,8 @@ fn out_order_tuple_input(policy: String, path_data: String, path_result: String,
             worker.step();
 
             let new_prod = result.len();
-            input
-                .session(cap.delayed(&new_prod))
-                .give("<eos>".parse().unwrap());
+            time_input.session(cap.delayed(&new_prod)).give(TimeFlowValues::EOS);
+            input.session(cap.delayed(&new_prod)).give("<eos>".parse().unwrap());
             worker.step();
         }
 
@@ -355,7 +353,7 @@ fn out_order_input(policy: String, path_data: String, path_result: String, worke
     timely::execute(timely::Config::process(workers), move |worker| {
         let send = send.lock().unwrap().clone();
         let (mut input, cap, mut time_input, time_cap,_probe) = worker.dataflow::<usize, _, _>(|scope| {
-            let ((time_input, time_cap), time_stream) = scope.new_unordered_input::<usize>();
+            let ((time_input, time_cap), time_stream) = scope.new_unordered_input::<TimeFlowValues>();
             let ((input, input_cap), stream) = scope.new_unordered_input::<String>();
 
             let (_attrs, output) = create_dataflow(parse_formula(&policy), stream, time_stream, 0, false);
@@ -374,7 +372,7 @@ fn out_order_input(policy: String, path_data: String, path_result: String, worke
                 let tp = times[round].0;
                 let ts = times[round].1;
 
-                time_input.session(time_cap.delayed(&tp)).give(ts);
+                time_input.session(time_cap.delayed(&tp)).give(Timestamp(ts));
 
                 let data = input_data.get(round).unwrap_or(&Vec::new()).clone();
 
@@ -387,9 +385,8 @@ fn out_order_input(policy: String, path_data: String, path_result: String, worke
                 worker.step();
             }
             let new_prod = times.len();
-            input
-                .session(cap.delayed(&new_prod))
-                .give("<eos>".parse().unwrap());
+            time_input.session(cap.delayed(&new_prod)).give(TimeFlowValues::EOS);
+            input.session(cap.delayed(&new_prod)).give("<eos>".parse().unwrap());
             worker.step();
         }
 
@@ -397,8 +394,7 @@ fn out_order_input(policy: String, path_data: String, path_result: String, worke
             "Time elapsed for computation: {:?}",
             start_computation.elapsed()
         );
-    })
-    .unwrap();
+    }).unwrap();
     println!("Time execute block: {:?}", time_execute.elapsed());
 
     let start_post = Instant::now();
@@ -463,7 +459,7 @@ fn reverse_order_input(policy: String, path_data: String, path_result: String, w
     timely::execute(timely::Config::process(workers), move |worker| {
         let send = send.lock().unwrap().clone();
         let (mut input, cap, mut time_input, time_cap,_probe) = worker.dataflow::<usize, _, _>(|scope| {
-            let ((time_input, time_cap), time_stream) = scope.new_unordered_input::<usize>();
+            let ((time_input, time_cap), time_stream) = scope.new_unordered_input::<TimeFlowValues>();
             let ((input, input_cap), stream) = scope.new_unordered_input::<String>();
 
             let (_attrs, output) = create_dataflow(parse_formula(&policy), stream, time_stream, 0, false);
@@ -482,7 +478,7 @@ fn reverse_order_input(policy: String, path_data: String, path_result: String, w
                 let tp = times[round].0;
                 let ts = times[round].1;
 
-                time_input.session(time_cap.delayed(&tp)).give(ts);
+                time_input.session(time_cap.delayed(&tp)).give(Timestamp(ts));
 
                 let data = input_data.get(round).unwrap_or(&Vec::new()).clone();
 
@@ -497,16 +493,12 @@ fn reverse_order_input(policy: String, path_data: String, path_result: String, w
                 worker.step();
             }
             let new_prod = times.len();
-            input
-                .session(cap.delayed(&new_prod))
-                .give("<eos>".parse().unwrap());
+            time_input.session(cap.delayed(&new_prod)).give(TimeFlowValues::EOS);
+            input.session(cap.delayed(&new_prod)).give("<eos>".parse().unwrap());
             worker.step();
         }
 
-        println!(
-            "Time elapsed for computation: {:?}",
-            start_computation.elapsed()
-        );
+        println!("Time elapsed for computation: {:?}", start_computation.elapsed());
     })
     .unwrap();
     println!("Time execute block: {:?}", time_execute.elapsed());
@@ -571,7 +563,7 @@ fn in_order_input(policy: String, path_data: String, path_result: String, worker
     timely::execute(timely::Config::process(workers), move |worker| {
         let send = send.lock().unwrap().clone();
         let (mut input, cap, mut time_input, time_cap,_probe) = worker.dataflow::<usize, _, _>(|scope| {
-            let ((time_input, time_cap), time_stream) = scope.new_unordered_input::<usize>();
+            let ((time_input, time_cap), time_stream) = scope.new_unordered_input::<TimeFlowValues>();
             let ((input, input_cap), stream) = scope.new_unordered_input::<String>();
 
             let (_attrs, output) = create_dataflow(parse_formula(&policy), stream, time_stream, 0, false);
@@ -590,7 +582,7 @@ fn in_order_input(policy: String, path_data: String, path_result: String, worker
                 let tp = times[round].0;
                 let ts = times[round].1;
 
-                time_input.session(time_cap.delayed(&tp)).give(ts);
+                time_input.session(time_cap.delayed(&tp)).give(Timestamp(ts));
 
                 let data = input_data.get(round).unwrap_or(&Vec::new()).clone();
 
@@ -605,9 +597,8 @@ fn in_order_input(policy: String, path_data: String, path_result: String, worker
                 worker.step();
             }
             let new_prod = times.len();
-            input
-                .session(cap.delayed(&new_prod))
-                .give("<eos>".parse().unwrap());
+            time_input.session(cap.delayed(&new_prod)).give(TimeFlowValues::EOS);
+            input.session(cap.delayed(&new_prod)).give("<eos>".parse().unwrap());
             worker.step();
         }
 
@@ -615,8 +606,7 @@ fn in_order_input(policy: String, path_data: String, path_result: String, worker
             "Time elapsed for computation: {:?}",
             start_computation.elapsed()
         );
-    })
-    .unwrap();
+    }).unwrap();
     println!("Time execute block: {:?}", time_execute.elapsed());
 
     let start_post = Instant::now();

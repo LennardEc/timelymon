@@ -21,6 +21,8 @@ use structopt::StructOpt;
 use timely::dataflow::operators::capture::Extract;
 use timely::dataflow::operators::capture::Capture;
 use timely::dataflow::operators::{Probe, UnorderedInput};
+use mfodl_monitor::dataflow_constructor::types::TimeFlowValues;
+use mfodl_monitor::dataflow_constructor::types::TimeFlowValues::Timestamp;
 
 use mfodl_monitor::parser::csv_parser::{parse_file_to_segments, parser_extended_wrapper, ParserReturn, Segment};
 
@@ -175,7 +177,7 @@ fn execute_from_stdin(
         let mut threshold = 0;
         let send = send.lock().unwrap().clone();
         let (mut input, mut cap, mut time_input, mut time_cap,_probe) = worker.dataflow::<usize, _, _>(|scope| {
-            let ((time_input, time_cap), time_stream) = scope.new_unordered_input::<usize>();
+            let ((time_input, time_cap), time_stream) = scope.new_unordered_input::<TimeFlowValues>();
             let ((input, input_cap), stream) = scope.new_unordered_input::<String>();
 
             let (_attrs, output) = create_dataflow(parse_formula(&policy), stream, time_stream, out, dedup);
@@ -198,7 +200,7 @@ fn execute_from_stdin(
                             if tp == current {
                                 current_segment.push(val.to_string())
                             } else {
-                                time_input.session(time_cap.delayed(&current)).give(ts);
+                                time_input.session(time_cap.delayed(&current)).give(Timestamp(ts));
                                 threshold = threshold + current_segment.len();
                                 input
                                     .session(cap.delayed(&current))
@@ -212,7 +214,7 @@ fn execute_from_stdin(
                         } else {
                             current = tp;
                             current_is_set = true;
-                            time_input.session(time_cap.delayed(&current)).give(ts);
+                            time_input.session(time_cap.delayed(&current)).give(Timestamp(ts));
                             current_segment.push(val.to_string())
                         }
                     }
@@ -240,10 +242,8 @@ fn execute_from_stdin(
             }
 
             let new_prod = current+1;
-            input
-                .session(cap.delayed(&new_prod))
-                .give("<eos>".parse().unwrap());
-            println!("EOS send");
+            time_input.session(cap.delayed(&new_prod)).give(TimeFlowValues::EOS);
+            input.session(cap.delayed(&new_prod)).give("<eos>".parse().unwrap());
         }
     })
     .unwrap();
@@ -275,7 +275,7 @@ fn execute_from_file(
         let mut threshold = 0;
         let send = send.lock().unwrap().clone();
         let (mut input, mut cap, mut time_input, mut time_cap,_probe) = worker.dataflow::<usize, _, _>(|scope| {
-            let ((time_input, time_cap), time_stream) = scope.new_unordered_input::<usize>();
+            let ((time_input, time_cap), time_stream) = scope.new_unordered_input::<TimeFlowValues>();
             let ((input, input_cap), stream) = scope.new_unordered_input::<String>();
 
             let (_attrs, output) = create_dataflow(parse_formula(&policy), stream, time_stream, out, dedup);
@@ -302,7 +302,7 @@ fn execute_from_file(
                     }
                     Segment::Seg(tp, ts, val) => {
                         max_tp = max(max_tp, tp);
-                        time_input.session(time_cap.delayed(&tp)).give(ts);
+                        time_input.session(time_cap.delayed(&tp)).give(Timestamp(ts));
                         threshold = threshold + val.len();
                         input
                             .session(cap.delayed(&tp))
@@ -319,6 +319,7 @@ fn execute_from_file(
 
 
             let new_prod = max(max_tp, max_wm) + 1;
+            time_input.session(cap.delayed(&new_prod)).give(TimeFlowValues::EOS);
             input.session(cap.delayed(&new_prod)).give("<eos>".parse().unwrap());
             worker.step();
         }
