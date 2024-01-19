@@ -3,12 +3,12 @@
 use nom::IResult::Done;
 
 use nom::{alphanumeric, digit, IResult};
-use Formula::{Equals, VarEquals, FormulaError};
+use Formula::{FormulaError};
 
 use parser::formula_syntax_tree::*;
 use timeunits::*;
 use parser::formula_parser::Constant::{Str, Int};
-use parser::formula_syntax_tree::Arg::Cst;
+use Expr::VarEquals;
 
 /// formula       --> iff
 /// iff           --> implication '<->' implication
@@ -185,7 +185,7 @@ named!(temp_or_since<&str, Formula>,
             }
             Formula::NotEquals(x, y) => {
                 match rhs {
-                    Some((v, interval)) => build_neg_since(VarEquals(x, y), v, interval),
+                    Some((v, interval)) => build_neg_since(lhs, v, interval),
                     None => lhs
                 }
             }
@@ -219,7 +219,7 @@ named!(temp_or_until<&str, Formula>,
             }
             Formula::NotEquals(x, y) => {
                 match rhs {
-                    Some((v, interval)) => build_neg_until(VarEquals(x, y), v, interval),
+                    Some((v, interval)) => build_neg_until(lhs, v, interval),
                     None => lhs
                 }
             }
@@ -280,7 +280,7 @@ named!(formula_l1<&str, Formula>,
 //              exists | forall | fact
 named!(formula_l2<&str, Formula>,
     ws!(alt_complete!(
-        true_f | false_f | base_value | not_base_value | once | eventually | bracketted_formula | prev | next | forall | exists | fact | empty_fact | eos | num_equals | equals | always | historically
+        true_f | false_f | base_value | once | eventually | bracketted_formula | prev | next | forall | exists | fact | empty_fact | eos | num_equals | equals | always | historically
     ))
 );
 
@@ -400,12 +400,6 @@ named!(base_value<&str, Formula>,
     ))
 );
 
-named!(not_base_value<&str, Formula>,
-    ws!(do_parse!(
-        tag!("NOTVALUE") >>
-        (build_not_value())
-    ))
-);
 
 named!(false_f<&str, Formula>,
     ws!(do_parse!(

@@ -28,7 +28,6 @@ pub enum Expr {
     // This is a table with all columns from the subexpression, but the column
     // specified by the string is omitted.
     VarEquals(String, Arg),
-    NOT_Pred(String, Vec<Arg>),
     Project(Vec<String>, Box<Expr>),
     Extend(String, String, Box<Expr>),
     Filter(String, Arg, Box<Expr>),
@@ -57,7 +56,7 @@ impl fmt::Display for Expr {
                     rhs.to_string()
                 ));
             }
-            Expr::VarEquals(var, x) => {
+            VarEquals(var, x) => {
                 s.push_str(&format!(
                     "VarEquals({var} = {})",
                     x.to_string()
@@ -196,13 +195,6 @@ fn generate_boolean_evaluation_plan(f: Formula) -> Expr {
         }
         AntiConj(lhs, rhs) => {
             let lhs_expr = build_assignment(*lhs);
-            /*let rhs_expr_true = if let NumberEquals(val1, val2) = *rhs.clone() {
-                val1 != val2
-            } else { false };
-
-            if rhs_expr_true {
-                lhs_expr
-            } else {*/
             let rhs_expr = build_assignment(*rhs);
             build_antijoin(lhs_expr, rhs_expr)
         }
@@ -302,14 +294,11 @@ fn build_antijoin(lhs: Expr, rhs: Expr) -> Expr {
 
 fn build_since(lhs: Expr, rhs: Expr, interval: TimeInterval) -> Expr {
     match (lhs.clone(), rhs.clone()) {
-        (EMPTY, EMPTY) | (FULL, EMPTY) => {
-            EMPTY
-        },
-        (EMPTY, rhs) => {
-            if interval.get_raw_start() == 0 {
-                rhs
-            } else {
-                EMPTY
+        (_, EMPTY) => EMPTY,
+        (EMPTY, rhs) => if interval.get_raw_start() == 0 { rhs } else { EMPTY },
+        (_, FULL) => {
+            if interval.get_raw_start() == 0 { FULL } else {
+                Expr::Since(Box::new(lhs), Box::new(rhs), interval)
             }
         },
         (FULL, _) => Expr::Once(Box::new(rhs), interval),
@@ -331,14 +320,11 @@ fn build_prev(lhs: Expr, interval: TimeInterval) -> Expr {
 
 fn build_until(lhs: Expr, rhs: Expr, interval: TimeInterval) -> Expr {
     match (lhs.clone(), rhs.clone()) {
-        (EMPTY, EMPTY) | (FULL, EMPTY) => {
-            EMPTY
-        },
-        (EMPTY, rhs) => {
-            if interval.get_raw_start() == 0 {
-                rhs
-            } else {
-                EMPTY
+        (_, EMPTY) => EMPTY,
+        (EMPTY, rhs) => if interval.get_raw_start() == 0 { rhs } else { EMPTY },
+        (_, FULL) => {
+            if interval.get_raw_start() == 0 { FULL } else {
+                Expr::Until(Box::new(lhs), Box::new(rhs), interval)
             }
         },
         (FULL, _) => Expr::Eventually(Box::new(rhs), interval),
@@ -351,11 +337,17 @@ fn build_neg_until(lhs: Expr, rhs: Expr, interval: TimeInterval) -> Expr {
 }
 
 fn build_once(lhs: Expr, interval : TimeInterval) -> Expr {
-    Expr::Once(Box::new(lhs), interval)
+    match lhs.clone() {
+        EMPTY => EMPTY,
+        _ => Expr::Once(Box::new(lhs), interval)
+    }
 }
 
 fn build_eventually(lhs: Expr, interval : TimeInterval) -> Expr {
-    Expr::Eventually(Box::new(lhs), interval)
+    match lhs.clone() {
+        EMPTY => EMPTY,
+        _ => Expr::Eventually(Box::new(lhs), interval)
+    }
 }
 
 fn build_assignment(f: Formula) -> Expr {
@@ -385,6 +377,7 @@ fn build_neg_filter(var: String, val: Arg, expr: Expr) -> Expr {
 #[cfg(test)]
 mod tests {
     use constants::test_formula;
+    use parse_formula;
     use super::*;
     use parser::formula_syntax_tree;
     use timeunits::TS;
@@ -398,6 +391,18 @@ mod tests {
     }
 
     #[test]
+    fn equals_var_equals() {
+        let f = parse_formula("(P(x1) AND (x1 = 1)) AND (x2 = 0)");
+
+        let expected = build_join(
+            build_filter("x1".to_string(), Cst(Int(1)), build_assignment(build_fact("P", vec!["x1"]))),
+            build_var_equals("x2".to_string(), Cst(Int(0)))
+        );
+
+        test_bool_formula(f, expected);
+    }
+
+    #[test]
     fn fact_plan() {
         let f = test_formula(None);
 
@@ -405,15 +410,6 @@ mod tests {
 
         test_bool_formula(f, expected);
     }
-
-    /*(#[test]
-    fn equals_plan() {
-        let f = build_equals("x", Arg::Var("x".to_string()));
-
-        let expected = build_e;
-
-        test_bool_formula(f, expected);
-    }*/
 
     #[test]
     fn conj_plan() {

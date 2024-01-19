@@ -3,7 +3,6 @@ use std::fmt;
 use constants::CONJ_NEG_ERROR;
 use parser::formula_syntax_tree::Formula::*;
 use std::collections::BTreeSet;
-use std::ops::Index;
 use parser::formula_syntax_tree::Constant::{Int, Str};
 
 use timeunits::*;
@@ -199,6 +198,9 @@ impl fmt::Display for Formula {
             NumberEquals(var, val) => {
                 str.push_str(&format!("{:?} == {:?}", var, val));
             }
+            NotEquals(var, val) => {
+                str.push_str(&format!("{} != {}", var.to_string(), val.to_string()));
+            }
             Conj(f1, f2) => {
                 let mut tmp = String::new();
                 tmp.push_str(&(*f1).to_string());
@@ -239,9 +241,6 @@ impl fmt::Display for Formula {
             VALUE => {
                 str.push_str("value");
             }
-            NOT_VALUE => {
-                str.push_str("not_value");
-            }
             Next(lhs, time) => {
                 let mut tmp = String::new();
                 tmp.push_str(&"next");
@@ -265,6 +264,7 @@ impl fmt::Display for Formula {
                 str.push_str(&bracket_string(tmp))
             }
             FormulaError(message) => println!("{}", message),
+            _ => {}
         }
 
         write!(f, "{}", str)

@@ -12,7 +12,7 @@ use timely::dataflow::{Stream, Scope};
 use parse_formula;
 
 use constants::calculate_hash;
-use dataflow_constructor::types::{FlowValues::Data as Data, FlowValues::MetaData as MetaData, Record as Record};
+use dataflow_constructor::types::{FlowValues::Data as Data, FlowValues::MetaData as MetaData, Record as Record, TimeFlowValues};
 
 use evaluation_plan_generator::evaluation_plan_generator::Expr::*;
 use evaluation_plan_generator::evaluation_plan_generator::*;
@@ -26,12 +26,12 @@ use parser::formula_syntax_tree::Constant::Str;
 
 type MonitorStream<G> = Stream<G, Record>;
 type DataStream<G> = Stream<G, String>;
-type TimeStream<G> = Stream<G, usize>;
+type TimeStream<G> = Stream<G, TimeFlowValues>;
 
 struct DataflowConstructor<G: Scope<Timestamp = usize>> {
     data_stream: Stream<G, String>,
     stream_map: HashMap<Expr, (Vec<String>, MonitorStream<G>)>,
-    time_stream: Stream<G, usize>
+    time_stream: Stream<G, TimeFlowValues>
 }
 
 pub fn create_dataflow<G: Scope<Timestamp = usize>>(policy: Formula, data_stream: DataStream<G>, time_stream: TimeStream<G>, out: i32, dedup: bool) -> (Vec<String>, MonitorStream<G>) {
@@ -216,7 +216,7 @@ impl<'a, G: Scope<Timestamp = usize>> DataflowConstructor<G> {
         (f_vars, output)
     }
 
-    fn create_not_value_stream(&mut self, visitor: &mut usize, f_name: String, args : Vec<Arg>) -> (Vec<String>, MonitorStream<G>) {
+    /*fn create_not_value_stream(&mut self, visitor: &mut usize, f_name: String, args : Vec<Arg>) -> (Vec<String>, MonitorStream<G>) {
         *visitor = visitor.clone() + 1;
         let exchange = Exchange::new(move |event| calculate_hash(event));
         let f_vars = fv(args.clone());
@@ -265,7 +265,7 @@ impl<'a, G: Scope<Timestamp = usize>> DataflowConstructor<G> {
             .insert(NOT_Pred(f_name, args), (f_vars.clone(), output.clone()));
 
         (f_vars, output)
-    }
+    }*/
 
     fn create_let_stream(&mut self, visitor: &mut usize, f: &Formula, pred_args: &mut Vec<Arg>, alpha_attrs: &Vec<String>, stream: MonitorStream<G>) -> MonitorStream<G> {
         *visitor = visitor.clone() + 1;
@@ -422,14 +422,9 @@ impl<'a, G: Scope<Timestamp = usize>> DataflowConstructor<G> {
                 let attrs = get_attributes(EMPTY, let_attrs_map);
                 (attrs, stream)
             }
-            Expr::VarEquals(var, arg) => {
+            VarEquals(var, arg) => {
                 let (_, stream) = self.create_value_stream(visitor, var.clone(), arg);
                 (vec![var], stream)
-            }
-            NOT_Pred(name, args) => {
-                let (_, stream) = self.create_not_value_stream(visitor, name.clone(), args.clone());
-                let attrs = get_attributes(NOT_Pred(name, args), let_attrs_map);
-                (attrs, stream)
             }
             Assign(f) => {
                 let new_attrs = get_attributes(plan.clone(), let_attrs_map);
@@ -594,16 +589,6 @@ impl<'a, G: Scope<Timestamp = usize>> DataflowConstructor<G> {
                 let (_, stream) = self.create_stream_from_evaluation_plan(visitor, *expr.clone(), dedup, let_stream_map, let_attrs_map);
                 let attrs = get_attributes(*expr, let_attrs_map);
                 stream.filter(visitor, attrs.clone(), var, val)
-            }
-            FilterIdentify(attrs, var, val, expr) => {
-                let (_, stream) = self.create_stream_from_evaluation_plan(visitor, *expr.clone(), dedup, let_stream_map, let_attrs_map);
-                let mut new_attr = Vec::with_capacity(attrs.len());
-                for a in attrs {
-                    if let Var(x) = a {
-                        new_attr.push(x)
-                    }
-                }
-                stream.filter(visitor, new_attr.clone(), var, val)
             }
             NegFilter(var, val, expr) => {
                 let (_, stream) = self.create_stream_from_evaluation_plan(visitor, *expr.clone(), dedup, let_stream_map, let_attrs_map);
@@ -959,6 +944,7 @@ mod tests {
     use timely::dataflow::operators::{Probe, UnorderedInput};
 
     use ::{TS};
+    use dataflow_constructor::types::TimeFlowValues::{EOS, Timestamp};
 
     use parser::formula_syntax_tree::Constant::{Int, Str};
     use timeunits::TimeInterval;
@@ -1793,7 +1779,7 @@ mod tests {
             let send = send.lock().unwrap().clone();
 
             let (mut input, mut time_input, probe) = worker.dataflow::<usize, _, _>(|scope| {
-                let (time_input, time_stream) = scope.new_input::<usize>();
+                let (time_input, time_stream) = scope.new_input::<TimeFlowValues>();
                 let (input, stream) = scope.new_input::<String>();
 
                 let (_attrs, output) = create_dataflow(parse_formula(&policy), stream, time_stream, 0, false);
@@ -1811,7 +1797,7 @@ mod tests {
             for round in 0usize..times.len() - 1 {
                 let next_epoch = times[round + 1].0;
                 if worker.index() == 0 {
-                    time_input.send(times[round + 1].1);
+                    time_input.send(Timestamp(times[round + 1].1));
                     let mut data = input_data.get(round).unwrap_or(&Vec::new()).clone();
                     input.send_batch(&mut data);
                 }
@@ -1931,7 +1917,7 @@ mod tests {
         timely::execute(timely::Config::process(NUM_WORKERS), move |worker| {
             let send = send.lock().unwrap().clone();
             let (mut input, cap, mut time_input, time_cap, _probe) = worker.dataflow::<usize, _, _>(|scope| {
-                let ((time_input, time_cap), time_stream) = scope.new_unordered_input::<usize>();
+                let ((time_input, time_cap), time_stream) = scope.new_unordered_input::<TimeFlowValues>();
                 let ((input, input_cap), stream) = scope.new_unordered_input::<String>();
                 let (_attrs, output) = create_dataflow(parse_formula(&policy), stream, time_stream, 0, false);
 
@@ -1946,7 +1932,7 @@ mod tests {
                 let next_epoch = times[round].0;
 
                 if worker.index() == 0 {
-                    time_input.session(cap.delayed(&next_epoch)).give(times[round].1);
+                    time_input.session(cap.delayed(&next_epoch)).give(Timestamp(times[round].1));
                     let data = input_data.get(round).unwrap_or(&Vec::new()).clone();
                     input.session(cap.delayed(&next_epoch)).give_iterator(data.into_iter());
                 }
@@ -2353,7 +2339,7 @@ mod tests {
         timely::execute(timely::Config::process(4), move |worker| {
             let send = send.lock().unwrap().clone();
             let (mut input, cap, mut time_input, time_cap, _probe) = worker.dataflow::<usize, _, _>(|scope| {
-                let ((time_input, time_cap), time_stream) = scope.new_unordered_input::<usize>();
+                let ((time_input, time_cap), time_stream) = scope.new_unordered_input::<TimeFlowValues>();
                 let ((input, input_cap), stream) = scope.new_unordered_input::<String>();
                 let (_attrs, output) = create_dataflow(parse_formula(&policy), stream, time_stream, 0, false);
 
@@ -2366,13 +2352,13 @@ mod tests {
             if worker.index() == 0 {
                 for round in 0usize..times.len() {
                     let next_epoch = times[round].0;
-                    time_input.session(time_cap.delayed(&next_epoch)).give(times[round].1);
+                    time_input.session(time_cap.delayed(&next_epoch)).give(Timestamp(times[round].1));
                     let data = input_data.get(round).unwrap_or(&Vec::new()).clone();
                     input.session(cap.delayed(&next_epoch)).give_iterator(data.into_iter());
                     worker.step();
                 }
                 let new_prod = times.len();
-                time_input.session(time_cap.delayed(&new_prod)).give(1000);
+                time_input.session(time_cap.delayed(&new_prod)).give(EOS);
                 input.session(cap.delayed(&new_prod)).give("<eos>".parse().unwrap());
             }
 

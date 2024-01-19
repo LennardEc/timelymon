@@ -13,13 +13,14 @@ mod test {
     use dataflow_constructor::partial_sequence::Intervals;
     use dataflow_constructor::partial_sequence::Intervals::{Interval, Literal};
     use parser::formula_syntax_tree::{Arg, Constant};
-    use ::{parse_formula, timely};
+    use ::{timely};
     use timely::dataflow::operators::capture::extract::Extract;
-    use timely::dataflow::operators::{UnorderedInput, Probe, Capture, Input, Broadcast, Inspect};
+    use timely::dataflow::operators::{UnorderedInput, Probe, Capture, Input, Broadcast};
     use dataflow_constructor::observation_sequence::TimeSeq;
     use parser::formula_syntax_tree::Constant::{Int, Str};
     use timeunits::TimeInterval;
-    use dataflow_constructor::types::{Record as Record};
+    use dataflow_constructor::types::{Record as Record, TimeFlowValues};
+    use dataflow_constructor::types::TimeFlowValues::Timestamp;
     use parser::csv_parser::{parse_file_to_segments, parse_verimon_results, Segment};
     use parser::formula_parser::parse_fact;
 
@@ -6476,7 +6477,7 @@ mod test {
 
             let ((mut lhs_input, cap_lhs), (mut rhs_input, cap_rhs), (mut time_input, cap_time), _probe) = worker
                 .dataflow::<usize, _, _>(|scope| {
-                    let (time_input, time_stream) = scope.new_unordered_input::<usize>();
+                    let (time_input, time_stream) = scope.new_unordered_input::<TimeFlowValues>();
                     let (lhs_input, lhs_stream) = scope.new_unordered_input::<Record>();
                     let (rhs_input, rhs_stream) = scope.new_unordered_input::<Record>();
 
@@ -6496,7 +6497,7 @@ mod test {
             for round in 0usize..max_length {
                 if worker.index() == 0 {
                     if round < times.len() {
-                        time_input.session(cap_time.delayed(&times[round].0)).give(times[round].1);
+                        time_input.session(cap_time.delayed(&times[round].0)).give(Timestamp(times[round].1));
                     }
 
                     if round < data_lhs.len() {
@@ -6616,7 +6617,7 @@ mod test {
 
             let ((mut lhs_input, cap_lhs), (mut rhs_input, cap_rhs), (mut time_input, cap_time), _probe) = worker
                 .dataflow::<usize, _, _>(|scope| {
-                    let (time_input, time_stream) = scope.new_unordered_input::<usize>();
+                    let (time_input, time_stream) = scope.new_unordered_input::<TimeFlowValues>();
                     let (lhs_input, lhs_stream) = scope.new_unordered_input::<Record>();
                     let (rhs_input, rhs_stream) = scope.new_unordered_input::<Record>();
 
@@ -6642,7 +6643,7 @@ mod test {
             for round in 0usize..max_length {
                 if worker.index() == 0 {
                     if round < times.len() {
-                        time_input.session(cap_time.delayed(&times[round].0)).give(times[round].1);
+                        time_input.session(cap_time.delayed(&times[round].0)).give(Timestamp(times[round].1));
                     }
 
                     if round < data_lhs.len() {
@@ -6774,7 +6775,7 @@ mod test {
                 (mut time_input, cap_time),
                 _probe) = worker
                 .dataflow::<usize, _, _>(|scope| {
-                    let (time_input, time_stream) = scope.new_unordered_input::<usize>();
+                    let (time_input, time_stream) = scope.new_unordered_input::<TimeFlowValues>();
                     let (p0_input, p0_stream) = scope.new_unordered_input::<Record>();
                     let (p1_x2_y1_input, p1_x2_y1_stream) = scope.new_unordered_input::<Record>();
                     let (p1_x1_x2_input, p1_x1_x2_stream) = scope.new_unordered_input::<Record>();
@@ -6800,7 +6801,7 @@ mod test {
                     match seg {
                         Segment::Epoch(_) => {}
                         Segment::Seg(tp, ts, d) => {
-                            time_input.session(cap_time.delayed(&tp)).give(*ts);
+                            time_input.session(cap_time.delayed(&tp)).give(Timestamp(*ts));
 
                             for fact in d {
                                 let (name, vals) = parse_fact(&fact);
@@ -6887,7 +6888,7 @@ mod test {
                 (mut time_input, cap_time),
                 _probe) = worker
                 .dataflow::<usize, _, _>(|scope| {
-                    let (time_input, time_stream) = scope.new_unordered_input::<usize>();
+                    let (time_input, time_stream) = scope.new_unordered_input::<TimeFlowValues>();
                     let (p0_input, p0_stream) = scope.new_unordered_input::<Record>();
                     let (p1_input, p1_stream) = scope.new_unordered_input::<Record>();
                     let (p2_input, p2_stream) = scope.new_unordered_input::<Record>();
@@ -6915,7 +6916,7 @@ mod test {
                     match seg {
                         Segment::Epoch(_) => {}
                         Segment::Seg(tp, ts, d) => {
-                            time_input.session(cap_time.delayed(&tp)).give(*ts);
+                            time_input.session(cap_time.delayed(&tp)).give(Timestamp(*ts));
 
                             for fact in d {
                                 let (name, vals) = parse_fact(&fact);
@@ -7003,7 +7004,7 @@ mod test {
                 (mut time_input, cap_time),
                 _probe) = worker
                 .dataflow::<usize, _, _>(|scope| {
-                    let (time_input, time_stream) = scope.new_unordered_input::<usize>();
+                    let (time_input, time_stream) = scope.new_unordered_input::<TimeFlowValues>();
                     let (p1_input, p1_stream) = scope.new_unordered_input::<Record>();
                     let (p0_x2_x1_input, p0_x2_x1_stream) = scope.new_unordered_input::<Record>();
                     let (p0_x1_x2_input, p0_x1_x2_stream) = scope.new_unordered_input::<Record>();
@@ -7037,7 +7038,7 @@ mod test {
                     match seg {
                         Segment::Epoch(_) => {}
                         Segment::Seg(tp, ts, d) => {
-                            time_input.session(cap_time.delayed(&tp)).give(*ts);
+                            time_input.session(cap_time.delayed(&tp)).give(Timestamp(*ts));
 
                             for fact in d {
                                 let (name, vals) = parse_fact(&fact);
@@ -7126,7 +7127,7 @@ mod test {
 
             let ((mut lhs_input, cap_lhs), (mut rhs_input, cap_rhs), (mut time_input, cap_time), _probe) = worker
                 .dataflow::<usize, _, _>(|scope| {
-                    let (time_input, time_stream) = scope.new_unordered_input::<usize>();
+                    let (time_input, time_stream) = scope.new_unordered_input::<TimeFlowValues>();
                     let (lhs_input, lhs_stream) = scope.new_unordered_input::<Record>();
                     let (rhs_input, rhs_stream) = scope.new_unordered_input::<Record>();
 
@@ -7150,7 +7151,7 @@ mod test {
                         let org_tp = times[new_index].0;
                         let org_ts = times[new_index].1;
 
-                        time_input.session(cap_time.delayed(&org_tp)).give(org_ts);
+                        time_input.session(cap_time.delayed(&org_tp)).give(Timestamp(org_ts));
                     }
 
                     if round < data_lhs.len() {
@@ -7337,7 +7338,7 @@ mod test {
 
             let ((mut lhs_input, cap_lhs), (mut rhs_input, cap_rhs), (mut time_input, cap_time), _probe) = worker
                 .dataflow::<usize, _, _>(|scope| {
-                    let (time_input, time_stream) = scope.new_unordered_input::<usize>();
+                    let (time_input, time_stream) = scope.new_unordered_input::<TimeFlowValues>();
                     let (lhs_input, lhs_stream) = scope.new_unordered_input::<Record>();
                     let (rhs_input, rhs_stream) = scope.new_unordered_input::<Record>();
 
@@ -7397,7 +7398,7 @@ mod test {
                     if round < times.len() {
                         let org_tp = times[round].0;
                         let org_ts = times[round].1;
-                        time_input.session(cap_time.delayed(&org_tp)).give(org_ts);
+                        time_input.session(cap_time.delayed(&org_tp)).give(Timestamp(org_ts));
                     }
 
                     if round < data_lhs.len() {
@@ -7815,7 +7816,7 @@ mod test {
 
             let ((mut lhs_input, cap_lhs), (mut time_input, cap_time), _probe) = worker
                 .dataflow::<usize, _, _>(|scope| {
-                    let (time_input, time_stream) = scope.new_unordered_input::<usize>();
+                    let (time_input, time_stream) = scope.new_unordered_input::<TimeFlowValues>();
                     let (lhs_input, lhs_stream) = scope.new_unordered_input::<Record>();
 
                     let (_attr, output) = match join_var {
@@ -7855,7 +7856,7 @@ mod test {
                         let new_index = new_order_lhs[round];
                         let org_tp = times[new_index].0;
 
-                        time_input.session(cap_time.delayed(&new_index)).give(times[new_index].1);
+                        time_input.session(cap_time.delayed(&new_index)).give(Timestamp(times[new_index].1));
 
 
                         let prod = org_tp.clone();
@@ -7942,7 +7943,7 @@ mod test {
 
             let ((mut lhs_input, cap_lhs), (mut time_input, cap_time), _probe) = worker
                 .dataflow::<usize, _, _>(|scope| {
-                    let (time_input, time_stream) = scope.new_unordered_input::<usize>();
+                    let (time_input, time_stream) = scope.new_unordered_input::<TimeFlowValues>();
                     let (lhs_input, lhs_stream) = scope.new_unordered_input::<Record>();
 
                     let (_attr, output) = match join_var {
@@ -7975,7 +7976,7 @@ mod test {
                         let new_index = new_order[round];
                         let org_tp = times[new_index].0;
 
-                        time_input.session(cap_time.delayed(&new_index)).give(times[new_index].1);
+                        time_input.session(cap_time.delayed(&new_index)).give(Timestamp(times[new_index].1));
 
                         let tmp_cap = cap_lhs.delayed(&org_tp);
 
@@ -8059,7 +8060,7 @@ mod test {
 
             let ((mut lhs_input, cap_lhs), (mut time_input, cap_time), _probe) = worker
                 .dataflow::<usize, _, _>(|scope| {
-                    let (time_input, time_stream) = scope.new_unordered_input::<usize>();
+                    let (time_input, time_stream) = scope.new_unordered_input::<TimeFlowValues>();
                     let (lhs_input, lhs_stream) = scope.new_unordered_input::<Record>();
 
                     let (_attr, output) = match join_var {
@@ -8101,7 +8102,7 @@ mod test {
                         let org_ts = times[new_index].1;
 
                         let prod = org_tp.clone();
-                        time_input.session(cap_time.delayed(&org_tp)).give(org_ts);
+                        time_input.session(cap_time.delayed(&org_tp)).give(Timestamp(org_ts));
                         let tmp_cap = cap_lhs.delayed(&prod);
 
 
