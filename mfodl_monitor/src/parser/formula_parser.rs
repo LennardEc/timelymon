@@ -8,7 +8,6 @@ use Formula::{FormulaError};
 use parser::formula_syntax_tree::*;
 use timeunits::*;
 use parser::formula_parser::Constant::{Str, Int};
-use Expr::VarEquals;
 
 /// formula       --> iff
 /// iff           --> implication '<->' implication
@@ -541,7 +540,6 @@ named!(inf_interval<&str, TimeInterval>,
 
 #[cfg(test)]
 mod tests {
-    use std::fmt::format;
     use constants::{default_start_time, TEST_FACT, test_formula};
     use parse_formula;
     use parser::formula_syntax_tree::Arg::{Cst, Var};

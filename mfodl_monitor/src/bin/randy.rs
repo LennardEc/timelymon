@@ -4,29 +4,28 @@ extern crate clap;
 extern crate nom;
 
 use std::fs::{DirBuilder, File};
-use std::io::{BufRead, BufReader, BufWriter, Read, Write};
+use std::io::{BufRead, BufReader, BufWriter, Write};
 use std::path::{Path};
 use mfodl_monitor::parser::csv_parser::{parse_gen_fma_wrapper, parse_timelymon_results, parse_verimon_results, parser_extended_wrapper, ParserReturn};
 
-use std::env::{current_dir, set_current_dir};
+use std::env::{set_current_dir};
 use std::collections::{BTreeMap, HashMap};
 use std::process::{Command, Output};
 use std::time::Instant;
-use nom::i32;
-use nom::IResult::*;
+
 use mfodl_monitor::parser::formula_syntax_tree::Constant;
 
-static path_to_experiments: &str = "/Users/krq770/CLionProjects/timelymon/mfodl_monitor/data/Experiments";
-static path_to_timelymon: &str = "/Users/krq770/CLionProjects/timelymon/mfodl_monitor/target/release/timelymon";
-static path_to_formula_generator: &str = "/Users/krq770/Desktop/Experiments_Stream_Monitor/monpoly/_build/default/tools/gen_fma.exe";
-static path_to_verimon: &str= "/Users/krq770/Desktop/Experiments_Stream_Monitor/monpoly/monpoly";
-static path_to_trace_generator: &str = "/Users/krq770/CLionProjects/timelymon/mfodl_monitor/tools/Generator/Generator.jar";
-static path_to_replayer: &str = "/Users/krq770/CLionProjects/timelymon/mfodl_monitor/tools/Replayer/Replayer.jar";
+static PATH_TO_EXPERIMENTS: &str = "/Users/krq770/CLionProjects/timelymon/mfodl_monitor/data/Experiments";
+static PATH_TO_TIMELYMON: &str = "/Users/krq770/CLionProjects/timelymon/mfodl_monitor/target/release/timelymon";
+static PATH_TO_FORMULA_GENERATOR: &str = "/Users/krq770/Desktop/Experiments_Stream_Monitor/monpoly/_build/default/tools/gen_fma.exe";
+static PATH_TO_VERIMON: &str= "/Users/krq770/Desktop/Experiments_Stream_Monitor/monpoly/monpoly";
+static PATH_TO_TRACE_GENERATOR: &str = "/Users/krq770/CLionProjects/timelymon/mfodl_monitor/tools/Generator/Generator.jar";
+static PATH_TO_REPLAYER: &str = "/Users/krq770/CLionProjects/timelymon/mfodl_monitor/tools/Replayer/Replayer.jar";
 
 // todo two modes, a fixes n formula experiment and a randomized testing framework
 
 fn infuse_watermarks(file_name: String) {
-    let mut file = File::open(file_name.clone());
+    let file = File::open(file_name.clone());
     let mut res : String = "".to_string();
     if let Ok(wf) = file {
         let mut current_is_set = false;
@@ -54,16 +53,16 @@ fn infuse_watermarks(file_name: String) {
         }
     }
 
-    let mut file = File::create(format!("wm_{}", file_name));
+    let file = File::create(format!("wm_{}", file_name));
     if let Ok(wf) = file {
-        BufWriter::new(&wf).write_all(res.as_ref());
+        let _ = BufWriter::new(&wf).write_all(res.as_ref());
     }
 }
 
 fn create_base_data_set(output_name: String, t: i32) {
     // Check the result
     match Command::new("java")
-        .arg("-cp").arg(path_to_trace_generator).arg("org.example.CsvStreamGenerator")
+        .arg("-cp").arg(PATH_TO_TRACE_GENERATOR).arg("org.example.CsvStreamGenerator")
         .arg("-sig").arg(&format!("{output_name}.sig"))
         .arg("-x").arg("10.0")
         .arg("-e").arg("1000")
@@ -77,7 +76,7 @@ fn create_base_data_set(output_name: String, t: i32) {
 
     // replayer
     match Command::new("java")
-        .arg("-cp").arg(path_to_replayer).arg("org.example.Replayer")
+        .arg("-cp").arg(PATH_TO_REPLAYER).arg("org.example.Replayer")
         .arg("-f").arg("verimon")
         .arg("-a").arg("0")
         .arg(&format!("{output_name}_{t}.csv")).output() {
@@ -89,7 +88,7 @@ fn create_base_data_set(output_name: String, t: i32) {
     }
 
     // create verification set
-    match Command::new(path_to_verimon).arg("-sig")
+    match Command::new(PATH_TO_VERIMON).arg("-sig")
         .arg(&format!("{output_name}.sig")).arg("-formula")
         .arg(&format!("{output_name}.mfotl")).arg("-log")
         .arg(&format!("verimon_{output_name}_{t}")).output() {
@@ -115,7 +114,7 @@ fn create_base_data_set(output_name: String, t: i32) {
 
     // todo treat it like delayed data for now
     match Command::new("java")
-        .arg("-cp").arg(path_to_trace_generator).arg("org.example.CsvStreamGenerator")
+        .arg("-cp").arg(PATH_TO_TRACE_GENERATOR).arg("org.example.CsvStreamGenerator")
         .arg("-sig").arg(&format!("{output_name}.sig"))
         .arg("-e").arg("1000")
         .arg(&format!("{t}")).output() {
@@ -134,51 +133,51 @@ fn parse_gen_fma_output(out: Output) -> (String, String) {
 
 fn write_gen_fma_output(sig: String, mfotl: String, name: String) {
     let sig_name = format!("{name}.sig");
-    let mut file = File::create(sig_name);
+    let file = File::create(sig_name);
     if let Ok(mut wf) = file {
-        wf.write_all(sig.as_ref());
+        let _ = wf.write_all(sig.as_ref());
     }
 
     let mfotl_name = format!("{name}.mfotl");
-    let mut file = File::create(mfotl_name);
+    let file = File::create(mfotl_name);
     if let Ok(mut wf) = file {
-        wf.write_all(mfotl.as_ref());
+        let _ = wf.write_all(mfotl.as_ref());
     }
 }
 
 fn write_data_file(out: Output, name: String, format: String) {
     let output_str = String::from_utf8_lossy(&out.stdout).to_string();
     let new_name = format!("{name}{format}");
-    let mut file = File::create(new_name);
+    let file = File::create(new_name);
     if let Ok(mut wf) = file {
-        wf.write_all(output_str.as_ref());
+        let _ = wf.write_all(output_str.as_ref());
     }
 }
 
 fn data_generation(operators: Vec<i32>, free_variables: Vec<i32>, trace_len: Vec<i32>, num_formulas: i32, max_lb: i32, max_rb: i32) {
     // generate formula and signature
-    set_current_dir(path_to_experiments);
+    let _ = set_current_dir(PATH_TO_EXPERIMENTS);
     for op in operators {
         println!("Initialize: Operator {op}");
         let name = format!("Operators_{}", op);
         let dir_name = Path::new(&name);
         if !Path::exists(dir_name) {
-            DirBuilder::new().create(dir_name);
+            let _ = DirBuilder::new().create(dir_name);
         }
 
         //set_current_dir(dir_name);
         //println!("{:?}", current_dir());
         for fv in free_variables.clone() {
             println!("      Generate data for Free Variables {fv}");
-            set_current_dir(dir_name);
+            let _ = set_current_dir(dir_name);
             //println!("   Free vars {fv} {:?}", current_dir());
             let name = format!("Free_variables_{fv}");
             let sub_dir_name = Path::new(&name);
             if !Path::exists(sub_dir_name) {
-                DirBuilder::new().create(sub_dir_name);
+                let _ = DirBuilder::new().create(sub_dir_name);
             }
 
-            set_current_dir(sub_dir_name);
+            let _ = set_current_dir(sub_dir_name);
             //println!("      in fv {fv} {:?}", current_dir());
 
             for i in 0..num_formulas {
@@ -186,8 +185,8 @@ fn data_generation(operators: Vec<i32>, free_variables: Vec<i32>, trace_len: Vec
                 let sub_dir_name1 = Path::new(&name);
                 println!("              Generate formulas {}/{num_formulas}", i+1);
                 if !Path::exists(sub_dir_name1) {
-                    DirBuilder::new().recursive(true).create(sub_dir_name1);
-                    set_current_dir(&sub_dir_name1);
+                    let _ = DirBuilder::new().recursive(true).create(sub_dir_name1);
+                    let _ = set_current_dir(&sub_dir_name1);
 
                     let arg0 = format!("-nolet");
                     let arg1 = format!("-size");
@@ -203,13 +202,13 @@ fn data_generation(operators: Vec<i32>, free_variables: Vec<i32>, trace_len: Vec
 
                     // populate file if either non-existent or empty
                     if !Path::exists(Path::new(&output_name.clone())) {
-                        match Command::new(path_to_formula_generator).args(args).output() {
+                        match Command::new(PATH_TO_FORMULA_GENERATOR).args(args).output() {
                             Ok(x) => {
                                 let (sig, mfotl) = parse_gen_fma_output(x);
                                 write_gen_fma_output(sig, mfotl, output_name.clone());
 
                                 // extract free variables
-                                match Command::new(path_to_verimon).arg("-sig")
+                                match Command::new(PATH_TO_VERIMON).arg("-sig")
                                     .arg(&format!("{output_name}.sig")).arg("-formula")
                                     .arg(&format!("{output_name}.mfotl")).arg("-check").output() {
                                     Ok(x) => {
@@ -229,7 +228,7 @@ fn data_generation(operators: Vec<i32>, free_variables: Vec<i32>, trace_len: Vec
                                                 let fvs_filename = format!("Free_vars.txt");
                                                 let file = File::create(fvs_filename);
                                                 if let Ok(mut f) = file {
-                                                    f.write(x.as_ref());
+                                                    let _ = f.write(x.as_ref());
                                                 }
                                             }
                                         }
@@ -238,9 +237,9 @@ fn data_generation(operators: Vec<i32>, free_variables: Vec<i32>, trace_len: Vec
                                 }
 
                                 let mut is_empty = false;
-                                let mut file = File::open(output_name.clone());
+                                let file = File::open(output_name.clone());
                                 if let Ok(wf) = file {
-                                    is_empty = (wf.metadata().unwrap().len() == 0);
+                                    is_empty = wf.metadata().unwrap().len() == 0;
                                 }
 
                                 for t in trace_len.clone() {
@@ -255,34 +254,34 @@ fn data_generation(operators: Vec<i32>, free_variables: Vec<i32>, trace_len: Vec
                     }
                 }
 
-                set_current_dir(sub_dir_name1);
-                let setback_path = format!("{path_to_experiments}/Operators_{op}/Free_variables_{fv}");
-                set_current_dir(setback_path);
+                let _ = set_current_dir(sub_dir_name1);
+                let setback_path = format!("{PATH_TO_EXPERIMENTS}/Operators_{op}/Free_variables_{fv}");
+                let _ = set_current_dir(setback_path);
             }
 
-            let setback_path = format!("{path_to_experiments}/Operators_{op}");
-            set_current_dir(setback_path);
+            let setback_path = format!("{PATH_TO_EXPERIMENTS}/Operators_{op}");
+            let _ = set_current_dir(setback_path);
         }
-        set_current_dir(path_to_experiments);
+        let _ = set_current_dir(PATH_TO_EXPERIMENTS);
     }
 }
 
 fn timely_benchmark(worker_num: Vec<i32>, operators: Vec<i32>, free_variables: Vec<i32>, trace_len: Vec<i32>, num_formulas: i32, runs: i32, result: &mut HashMap<(String, i32, i32, i32, i32), u128>) {
-    set_current_dir(path_to_experiments);
+    let _ = set_current_dir(PATH_TO_EXPERIMENTS);
     for op in operators {
         let name = format!("Operators_{}", op);
         let dir_name = Path::new(&name);
 
         for fv in free_variables.clone() {
-            set_current_dir(dir_name);
+            let _ = set_current_dir(dir_name);
             let name = format!("Free_variables_{fv}");
             let sub_dir_name = Path::new(&name);
-            set_current_dir(sub_dir_name);
+            let _ = set_current_dir(sub_dir_name);
 
             for i in 0..num_formulas {
                 let name = format!("op{op}fv{fv}i{i}");
                 let sub_dir_name1 = Path::new(&name);
-                set_current_dir(&sub_dir_name1);
+                let _ = set_current_dir(&sub_dir_name1);
 
                 let mfotl = format!("{name}.mfotl");
                 let formula = File::open(mfotl);
@@ -292,7 +291,7 @@ fn timely_benchmark(worker_num: Vec<i32>, operators: Vec<i32>, free_variables: V
                         form.push_str(&f.unwrap());
                     }
 
-                    let path_to_folder = format!("{path_to_experiments}/Operators_{op}/Free_variables_{fv}/{name}");
+                    let path_to_folder = format!("{PATH_TO_EXPERIMENTS}/Operators_{op}/Free_variables_{fv}/{name}");
 
                     // populate file if either non-existent or empty
                     for worker in worker_num.clone() {
@@ -301,7 +300,7 @@ fn timely_benchmark(worker_num: Vec<i32>, operators: Vec<i32>, free_variables: V
                             println!("{}", format!("Operators_{op}/Free_variables_{fv}/{name} Worker {worker} trace {t}"));
                             for _ in 0..runs {
                                 let start = Instant::now();
-                                match Command::new(path_to_timelymon).arg(&form)
+                                match Command::new(PATH_TO_TIMELYMON).arg(&form)
                                     .arg("-m").arg("0")
                                     .arg("-o").arg("res.txt")
                                     .arg("-w").arg(&format!("{worker}"))
@@ -341,7 +340,7 @@ fn timely_benchmark(worker_num: Vec<i32>, operators: Vec<i32>, free_variables: V
                             println!("{}", format!("Operators_{op}/Free_variables_{fv}/{name} {worker} trace {t} Timely Worker"));
                             for _ in 0..runs {
                                 let start = Instant::now();
-                                match Command::new(path_to_timelymon).arg(&form)
+                                match Command::new(PATH_TO_TIMELYMON).arg(&form)
                                     .arg("-m").arg("0")
                                     .arg("-o").arg("res.txt")
                                     .arg("-w").arg(&format!("{worker}"))
@@ -381,7 +380,7 @@ fn timely_benchmark(worker_num: Vec<i32>, operators: Vec<i32>, free_variables: V
                         println!("{}", format!("Operators_{op}/Free_variables_{fv}/{name} trace {t} MonPoly"));
                         for _ in 0..runs {
                             let start = Instant::now();
-                            match Command::new(path_to_verimon).arg("-sig")
+                            match Command::new(PATH_TO_VERIMON).arg("-sig")
                                 .arg(&format!("{name}.sig")).arg("-formula")
                                 .arg(&format!("{name}.mfotl")).arg("-log")
                                 .arg(&format!("verimon_{name}_{t}")).output() {
@@ -410,7 +409,7 @@ fn timely_benchmark(worker_num: Vec<i32>, operators: Vec<i32>, free_variables: V
                         println!("{}", format!("Operators_{op}/Free_variables_{fv}/{name} trace {t} VeriMon"));
                         for _ in 0..runs {
                             let start = Instant::now();
-                            match Command::new(path_to_verimon).arg("-sig")
+                            match Command::new(PATH_TO_VERIMON).arg("-sig")
                                 .arg(&format!("{name}.sig")).arg("-formula")
                                 .arg(&format!("{name}.mfotl")).arg("-verified")
                                 .arg("-log").arg(&format!("verimon_{name}_{t}")).output() {
@@ -437,15 +436,15 @@ fn timely_benchmark(worker_num: Vec<i32>, operators: Vec<i32>, free_variables: V
                     println!("{op} {fv} {i} is missing formula");
                 }
 
-                set_current_dir(sub_dir_name1);
-                let setback_path = format!("{path_to_experiments}/Operators_{op}/Free_variables_{fv}");
-                set_current_dir(setback_path);
+                let _ = set_current_dir(sub_dir_name1);
+                let setback_path = format!("{PATH_TO_EXPERIMENTS}/Operators_{op}/Free_variables_{fv}");
+                let _ = set_current_dir(setback_path);
             }
 
-            let setback_path = format!("{path_to_experiments}/Operators_{op}");
-            set_current_dir(setback_path);
+            let setback_path = format!("{PATH_TO_EXPERIMENTS}/Operators_{op}");
+            let _ = set_current_dir(setback_path);
         }
-        set_current_dir(path_to_experiments);
+        let _ = set_current_dir(PATH_TO_EXPERIMENTS);
     }
 }
 

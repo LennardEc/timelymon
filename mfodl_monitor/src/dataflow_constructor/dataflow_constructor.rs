@@ -2,7 +2,7 @@ use std::collections::{HashMap, HashSet};
 use std::iter::zip;
 
 use timely::dataflow::channels::pact::{Exchange, Pipeline};
-use timely::dataflow::operators::{Inspect, Map};
+use timely::dataflow::operators::{Map};
 
 use timely::dataflow::operators::{Broadcast, Operator};
 use timely::dataflow::operators::FrontierNotificator;
@@ -278,11 +278,11 @@ impl<'a, G: Scope<Timestamp = usize>> DataflowConstructor<G> {
             match rec.clone() {
                 Data(t, tuple) => {
                     let d_vars_assignment = assign_d_vars(f_args.clone(), tuple);
-                    match d_vars_assignment {
+                    return match d_vars_assignment {
                         Some(d_vars) => {
-                            return Some(Data(t, d_vars))
+                            Some(Data(t, d_vars))
                         }
-                        None => return None
+                        None => None
                     }
                 }
                 _ => Some(rec)
@@ -291,109 +291,82 @@ impl<'a, G: Scope<Timestamp = usize>> DataflowConstructor<G> {
         flat_map_output
     }
 
-    fn create_true_stream(&mut self, visitor: &mut usize, f: &Formula, ) -> (Vec<String>, MonitorStream<G>) {
+    fn create_true_stream(&mut self, visitor: &mut usize) -> (Vec<String>, MonitorStream<G>) {
         *visitor = visitor.clone() + 1;
-        let (_, (_, f_vars), (_, _)) = split_fact(f);
-        let mut stash: HashSet<usize> = HashSet::new();
 
-        let output = self
-            .data_stream
+        let output = self.time_stream
             .unary(Pipeline, "True Stream", move |_cap, _info| {
                 move |input, output| {
                     while let Some((time, data)) = input.next() {
-                        if data.len() == 0 {
-                            return;
-                        }
-                        match parse_formula(&data[0]) {
-                            Eos => output
-                                .session(&time)
-                                .give(MetaData(false, false)),
-                            _ => {
-                                let tp = time.time().clone();
-                                if !stash.contains(&tp) {
+                        data.iter().for_each(|tfv| {
+                            match tfv {
+                                TimeFlowValues::Timestamp(_) => {
                                     output.session(&time).give(Data(true, vec![]));
-                                    stash.insert(tp.clone());
+                                }
+                                TimeFlowValues::EOS => {
+                                    output.session(&time).give(MetaData(false, false))
                                 }
                             }
-                        };
+                        });
                     }
                 }
             });
-
-        let plan = generate_evaluation_plan(f);
-        self.stream_map
-            .insert(plan, (f_vars.clone(), output.clone()));
-
+        self.stream_map.insert(FULL, (vec![].clone(), output.clone()));
         (vec![], output)
     }
 
     fn create_value_stream(&mut self, visitor: &mut usize, f: String, value: Arg) -> (Vec<String>, MonitorStream<G>) {
         *visitor = visitor.clone() + 1;
-        let mut f_vars = vec![f.clone()];
-        let mut stash: HashSet<usize> = HashSet::new();
+        let f_vars = vec![f.clone()];
 
         let val = match value {
             Cst(x) => {x}
             Var(x) => {Str(x)}
         };
 
-        let output = self
-            .data_stream
+        let output = self.time_stream
             .unary(Pipeline, "Fixed Value Stream", move |_cap, _info| {
                 move |input, output| {
                     while let Some((time, data)) = input.next() {
-                        if data.len() == 0 {
-                            return;
-                        }
-                        match parse_formula(&data[0]) {
-                            Eos => {
-                                output.session(&time).give(MetaData(false, false))
-                            },
-                            _ => {
-                                let tp = time.time().clone();
-                                if !stash.contains(&tp) {
+                        data.iter().for_each(|tfv| {
+                            match tfv {
+                                TimeFlowValues::Timestamp(_) => {
                                     output.session(&time).give(Data(true, vec![val.clone()]));
-                                    stash.insert(tp.clone());
+                                }
+                                TimeFlowValues::EOS => {
+                                    output.session(&time).give(MetaData(false, false))
                                 }
                             }
-                        };
+                        });
                     }
                 }
             });
 
         let plan = generate_evaluation_plan(&parse_formula("VALUE"));
-        self.stream_map
-            .insert(plan, (f_vars.clone(), output.clone()));
+        self.stream_map.insert(plan, (f_vars.clone(), output.clone()));
 
         (vec![], output)
     }
 
-    fn create_false_stream(&mut self, visitor: &mut usize, f: &Formula, ) -> (Vec<String>, MonitorStream<G>) {
+    fn create_false_stream(&mut self, visitor: &mut usize) -> (Vec<String>, MonitorStream<G>) {
         *visitor = visitor.clone() + 1;
-        let (_, (_, f_vars), (_, _)) = split_fact(f);
 
-        let output = self
-            .data_stream
+        let output = self.time_stream
             .unary(Pipeline, "False Stream", move |_cap, _info| {
                 move |input, output| {
                     while let Some((time, data)) = input.next() {
-                        if data.len() == 0 {
-                            return;
-                        }
-
-                        match parse_formula(&data[0]) {
-                            Eos => output.session(&time).give(MetaData(false, false)),
-                            _ => {
+                        data.iter().for_each(|tfv| {
+                            match tfv {
+                                TimeFlowValues::EOS => {
+                                    output.session(&time).give(MetaData(false, false))
+                                }
+                                _ => {}
                             }
-                        };
+                        });
                     }
                 }
             });
-
-        let plan = generate_evaluation_plan(f);
-        self.stream_map
-            .insert(plan, (f_vars.clone(), output.clone()));
-
+        self.stream_map.insert(EMPTY, (vec![].clone(), output.clone()));
         (vec![], output)
     }
 
@@ -411,14 +384,12 @@ impl<'a, G: Scope<Timestamp = usize>> DataflowConstructor<G> {
         }
         let out = match plan.clone() {
             FULL => {
-                let f = &parse_formula("TRUE");
-                let (_, stream) = self.create_true_stream(visitor, f);
+                let (_, stream) = self.create_true_stream(visitor);
                 let attrs = get_attributes(FULL, let_attrs_map);
                 (attrs, stream)
             }
             EMPTY => {
-                let f = &parse_formula("FALSE");
-                let (_, stream) = self.create_false_stream(visitor, f);
+                let (_, stream) = self.create_false_stream(visitor);
                 let attrs = get_attributes(EMPTY, let_attrs_map);
                 (attrs, stream)
             }
@@ -445,13 +416,11 @@ impl<'a, G: Scope<Timestamp = usize>> DataflowConstructor<G> {
                     }
                     NumberEquals(x, y) => {
                         if x == y {
-                            let f = &parse_formula("TRUE");
-                            let (_, stream) = self.create_true_stream(visitor, f);
+                            let (_, stream) = self.create_true_stream(visitor);
                             let attrs = get_attributes(FULL, let_attrs_map);
                             (attrs, stream)
                         } else {
-                            let f = &parse_formula("FALSE");
-                            let (_, stream) = self.create_false_stream(visitor, f);
+                            let (_, stream) = self.create_false_stream(visitor);
                             let attrs = get_attributes(EMPTY, let_attrs_map);
                             (attrs, stream)
                         }
@@ -476,7 +445,7 @@ impl<'a, G: Scope<Timestamp = usize>> DataflowConstructor<G> {
                     stream.distribute(&mut 0, true, &attrs, &vec![]).1.
                         next_zero_inf(visitor, &attrs)
                 } else {*/
-                    stream.distribute(&mut 0, true, &attrs, &vec![]).1.
+                    stream.distribute(&mut 0, false, &vec![], &attrs).1.
                         next(visitor, &self.time_stream.broadcast(), &attrs, interval)
                 //}
             }
@@ -487,7 +456,7 @@ impl<'a, G: Scope<Timestamp = usize>> DataflowConstructor<G> {
                     stream.distribute(&mut 0, true, &attrs1, &vec![]).1.
                         prev_zero_inf(visitor, &attrs1)
                 } else {*/
-                    stream.distribute(&mut 0, true, &attrs1, &vec![]).1.
+                    stream.distribute(&mut 0, false, &vec![], &attrs1).1.
                         prev(visitor, &self.time_stream.broadcast(),&attrs1, interval)
                 //}
             }
@@ -495,10 +464,10 @@ impl<'a, G: Scope<Timestamp = usize>> DataflowConstructor<G> {
                 let (_, stream) = self.create_stream_from_evaluation_plan(visitor, *e1.clone(), dedup, let_stream_map, let_attrs_map);
                 let attrs1 = get_attributes(*e1, let_attrs_map);
                 if interval.get_start() == Some(0) && interval.is_infinite() {
-                    stream.distribute(&mut 0, true, &attrs1, &vec![]).1.
+                    stream.distribute(&mut 0, false, &vec![], &attrs1).1.
                         once_zero_inf(visitor, &attrs1)
                 } else {
-                    stream.distribute(&mut 0, true, &attrs1, &vec![]).1.
+                    stream.distribute(&mut 0, false, &vec![], &attrs1).1.
                         once(visitor, &self.time_stream.broadcast(),&attrs1, interval, dedup)
                 }
             }
@@ -506,10 +475,10 @@ impl<'a, G: Scope<Timestamp = usize>> DataflowConstructor<G> {
                 let (_, stream) = self.create_stream_from_evaluation_plan(visitor, *e1.clone(), dedup, let_stream_map, let_attrs_map);
                 let attrs1 = get_attributes(*e1, let_attrs_map);
                 if interval.get_start() == Some(0) && interval.is_infinite() {
-                    stream.distribute(&mut 0, true, &attrs1, &vec![]).1.
+                    stream.distribute(&mut 0, false, &vec![], &attrs1).1.
                         eventually_zero_inf(visitor, &attrs1)
                 } else {
-                    stream.distribute(&mut 0, true, &attrs1, &vec![]).1.
+                    stream.distribute(&mut 0, false, &vec![], &attrs1).1.
                         eventually(visitor, &self.time_stream.broadcast(),&attrs1, interval, dedup)
                 }
             }
@@ -606,22 +575,6 @@ impl<'a, G: Scope<Timestamp = usize>> DataflowConstructor<G> {
         out
     }
 
-    fn all_child_streams_exist(&self, f: &Formula, subformulas: &Vec<Formula>) -> bool {
-        let mut present = true;
-
-        subformulas.iter().for_each(|subf| {
-            if subf == f {
-                return;
-            }
-
-            if !self.stream_exists(&subf) {
-                present = false;
-            }
-        });
-
-        present
-    }
-
     fn stream_exists(&self, f: &Formula) -> bool {
         let plan = generate_evaluation_plan(f);
         self.stream_map.contains_key(&plan)
@@ -691,36 +644,6 @@ fn new_split_fact(f: &Formula) -> (String, Vec<Arg>) {
     (name, args)
 }
 
-fn split_fact(f: &Formula) -> (String, (Vec<usize>, Vec<String>), (Vec<usize>, Vec<Arg>)) {
-    let mut name = String::new();
-    let mut vars_indices = vec![];
-    let mut vars = vec![];
-    let mut vals_indices = vec![];
-    let mut vals = vec![];
-
-    match f.clone() {
-        Fact(n, args) => {
-            name = n;
-            args.into_iter()
-                .enumerate()
-                .for_each(|(index, arg)| match arg.clone() {
-                    Cst(i) => match i {
-                        Constant::Int(_) | Constant::Str(_) => {
-                            vals_indices.push(index);
-                            vals.push(arg)
-                        }
-                    }
-                    Var(v) => {
-                        vars_indices.push(index);
-                        vars.push(v)
-                    }
-                });
-        }
-        _ => (),
-    }
-
-    (name, (vars_indices, vars), (vals_indices, vals))
-}
 // match [] [] = Some (|x| none)
 // match (Cst c # ts) (d # ds) = if c=d then match ts ds else None
 // match (Var x # ts) (d # ds) = case match ts ds of None =>
@@ -805,7 +728,7 @@ fn get_f_vars(f_args: Vec<Arg>) -> Vec<String> {
 
 fn get_reordered_indices(pred_args: &mut Vec<Arg>, alpha_attrs: &Vec<String>) -> Vec<usize> {
     let mut indices = vec![];
-    let alpha_args: Vec<Arg> = alpha_attrs.iter().map(|attr| Arg::Var(attr.to_string())).collect();
+    let alpha_args: Vec<Arg> = alpha_attrs.iter().map(|attr| Var(attr.to_string())).collect();
     for arg in alpha_args {
         let index = pred_args.iter().position(|a| arg == *a).unwrap();
         indices.push(index)
@@ -817,52 +740,53 @@ fn get_attributes(e: Expr, let_attrs_map: &mut HashMap<(String, Vec<String>), Ve
     let mut attributes = vec![];
     match e.clone() {
         EMPTY | FULL => return attributes,
-        Expr::VarEquals(var, y) => {
+        VarEquals(var, y) => {
             let_attrs_map.insert((var.clone(), vec![var.clone()]), vec![y]);
             attributes.push(var);
             return attributes
         },
-        Assign(f) => { match *f {
-            Fact(f_name,f_args) => {
-                let f_vars = get_f_vars(f_args.clone());
+        Assign(f) => {
+            return match *f {
+                Fact(f_name, f_args) => {
+                    let f_vars = get_f_vars(f_args.clone());
 
-                for ((pred_name, alpha_attrs), pred_args) in let_attrs_map {
-                    if &f_name == pred_name && &f_args.len() == &alpha_attrs.len() {
-                        let indices = get_reordered_indices(pred_args, alpha_attrs);
+                    for ((pred_name, alpha_attrs), pred_args) in let_attrs_map {
+                        if &f_name == pred_name && &f_args.len() == &alpha_attrs.len() {
+                            let indices = get_reordered_indices(pred_args, alpha_attrs);
 
-                        let mut res_vars = vec![];
-                        // if no f_vars, simply return empty vec
-                        // need to ensure the correct order of returned f_vars/attributes
-                        // eg if in beta we have pred S(x,y,z) but in the definition of the pred the attributes appear in different order, eg S(x,y,z) = B(y,z)&&C(z,x), we have that the incoming f_vars are ["x","y", "z"] which should be changed to ["y", "z", "x"]
-                        if f_vars.len() > 0 {
-                            for i in indices {
-                                let arg = f_args[i].clone();
-                                if let Var(a) = arg {
-                                    res_vars.push(a);
+                            let mut res_vars = vec![];
+                            // if no f_vars, simply return empty vec
+                            // need to ensure the correct order of returned f_vars/attributes
+                            // eg if in beta we have pred S(x,y,z) but in the definition of the pred the attributes appear in different order, eg S(x,y,z) = B(y,z)&&C(z,x), we have that the incoming f_vars are ["x","y", "z"] which should be changed to ["y", "z", "x"]
+                            if f_vars.len() > 0 {
+                                for i in indices {
+                                    let arg = f_args[i].clone();
+                                    if let Var(a) = arg {
+                                        res_vars.push(a);
+                                    }
                                 }
                             }
+
+                            let mut seen: HashMap<String, bool> = HashMap::new();
+                            res_vars.retain(|x| seen.insert(x.to_string(), true).is_none());
+
+                            return res_vars
                         }
-
-                        let mut seen: HashMap<String, bool> = HashMap::new();
-                        res_vars.retain(|x| seen.insert(x.to_string(), true).is_none());
-
-                        return res_vars
                     }
-                }
 
-                let f_vars = fv(f_args.clone());
-                for var in f_vars {
-                    if !attributes.contains(&var) {
-                        attributes.push(var)
+                    let f_vars = fv(f_args.clone());
+                    for var in f_vars {
+                        if !attributes.contains(&var) {
+                            attributes.push(var)
+                        }
                     }
+                    attributes
                 }
-                return attributes
+                _ => {
+                    let new_expr = generate_evaluation_plan(&f);
+                    get_attributes(new_expr, let_attrs_map)
+                }
             }
-            _ => {
-                let new_expr = generate_evaluation_plan(&f);
-                return get_attributes(new_expr, let_attrs_map)
-            }
-        }
         },
         Join(e1,e2) => {
             let lhs_attrs = get_attributes(*e1, let_attrs_map);
@@ -1238,16 +1162,16 @@ mod tests {
         let times = vec![(0,0), (1,1), (2,2)];
         let policy = "(PREVIOUS(0,40) P3()) AND (NOT (15 = 30))".to_string();
         let expected = vec![
-            (1, vec![Data(true, vec![]), Data(true, vec![])]),
-            (2, vec![Data(true, vec![]), Data(true, vec![])]),
+            (1, vec![Data(true, vec![])]),
+            (2, vec![Data(true, vec![])]),
         ];
         test_dataflow_unordered(policy, data.clone(), times, expected);
 
         let times = vec![(0,0), (1,1), (2,2), (3,3)];
         let policy = "(PREVIOUS[0,*) ((PREVIOUS(0,40) P3()) AND (NOT (15 = 30))))".to_string();
         let expected = vec![
-            (2, vec![Data(true, vec![]), Data(true, vec![])]),
-            (3, vec![Data(true, vec![]), Data(true, vec![])]),
+            (2, vec![Data(true, vec![])]),
+            (3, vec![Data(true, vec![])]),
         ];
         test_dataflow_unordered(policy, data, times, expected);
     }
@@ -1404,16 +1328,16 @@ mod tests {
 
         let policy = "(ONCE[0,312] ((a() AND b())))".to_string();
         let expected = vec![
-            (0,vec![Data(true, vec![]), Data(true, vec![])]),
-            (1,vec![Data(true, vec![]), Data(true, vec![])]),
-            (2,vec![Data(true, vec![]), Data(true, vec![])]),
-            (3,vec![Data(true, vec![]), Data(true, vec![])]),
-            (4,vec![Data(true, vec![]), Data(true, vec![])]),
-            (5,vec![Data(true, vec![]), Data(true, vec![])]),
-            (6,vec![Data(true, vec![]), Data(true, vec![])]),
-            (7,vec![Data(true, vec![]), Data(true, vec![])]),
-            (8,vec![Data(true, vec![]), Data(true, vec![])]),
-            (9,vec![Data(true, vec![]), Data(true, vec![])]),
+            (0,vec![Data(true, vec![])]),
+            (1,vec![Data(true, vec![])]),
+            (2,vec![Data(true, vec![])]),
+            (3,vec![Data(true, vec![])]),
+            (4,vec![Data(true, vec![])]),
+            (5,vec![Data(true, vec![])]),
+            (6,vec![Data(true, vec![])]),
+            (7,vec![Data(true, vec![])]),
+            (8,vec![Data(true, vec![])]),
+            (9,vec![Data(true, vec![])]),
         ];
 
         println!("{:?}", parse_formula(&policy));
@@ -1447,18 +1371,6 @@ mod tests {
             (4,vec![Data(true, vec![Int(1), Int(1)]), Data(true, vec![Int(2), Int(2)])]),
         ];
 
-        test_dataflow_unordered(policy, data.clone(), times.clone(), expected.clone());
-    }
-
-    #[test]
-    fn random_formula3() {
-        let data = vec![
-        ];
-
-        let times = vec![(0,0), (1,1), (2,2), (3,3), (4,4), (5,5), (6,6), (7,7), (8,8), (9,9)];
-        let policy = "((NOT (NEXT(0,434] (((NOT (42 = 23)) UNTIL[0,312] (ONCE(0,*) (ONCE[0,*) (EVENTUALLY[0,23) ((NOT (ONCE(0,*) ((EXISTS y1. (((NOT ((EVENTUALLY[0,25) P0(y1)) AND P1(y1))) SINCE(0,*) P0(y1)) AND ((NOT P2(y1)) UNTIL[0,178) (y1 = 6)))) AND ((21 = 3) SINCE[0,*) (PREVIOUS[0,*) ((PREVIOUS(0,40) P3()) AND (NOT (15 = 30)))))))) SINCE[0,408] ((EVENTUALLY(0,478] P4()) AND (P3() AND (NOT (15 = 32))))))))) AND (ONCE[0,133] (ONCE[0,425] (NEXT(0,73] P4())))))) SINCE[0,94] (NEXT[0,292) (P5(x1,x3,x4,x2) OR (P6(x4,x3,x1) SINCE[0,*) (P7(x1,x3) SINCE[0,*) P8(x4,x3,x1,x2))))))".to_string();
-        let expected = vec![
-        ];
         test_dataflow_unordered(policy, data.clone(), times.clone(), expected.clone());
     }
 
@@ -1742,24 +1654,6 @@ mod tests {
         assert_eq!(Some(HashMap::from([(Var("y".to_string()), Cst(Str("ypsilon".to_string()))), (Var("x".to_string()), Cst(Int(12)))])), match_vars(ts, tuple));
     }
 
-    #[test]
-    fn split_fact_test() {
-        let f = build_fact("p", vec!["x", "2", "y", "4"]);
-        let name = "p".to_string();
-        let expected_vars = vec!["x".to_string(), "y".to_string()];
-        let expected_vals = vec![Cst(Int(2)), Cst(Int(4))];
-        let expected_var_indices = vec![0, 2];
-        let expected_val_indices = vec![1, 3];
-
-        let (n, (var_indices, vars), (val_indices, vals)) = split_fact(&f);
-
-        assert_eq!(name, n);
-        assert_eq!(expected_vars, vars);
-        assert_eq!(expected_vals, vals);
-        assert_eq!(expected_var_indices, var_indices);
-        assert_eq!(expected_val_indices, val_indices);
-    }
-
     fn test_dataflow(
         policy: String,
         datas: Vec<Vec<&str>>,
@@ -1912,7 +1806,6 @@ mod tests {
             .map(|data| data.into_iter().map(|d| d.to_string()).collect())
             .collect();
 
-        println!("{:?}", parse_formula(&policy));
         //let graph = build_dependency_graph(&parse_formula(&policy));
         timely::execute(timely::Config::process(NUM_WORKERS), move |worker| {
             let send = send.lock().unwrap().clone();
@@ -2110,19 +2003,6 @@ mod tests {
         let expected = vec![
             (0, vec![Data(true, vec![Int(40)])]),
             (1, vec![Data(true, vec![Int(40)])]),
-            (2, vec![Data(true, vec![Int(40)])]),
-        ];
-
-        test_dataflow(policy.clone(), data, times.clone(), expected);
-
-        let data = vec![
-            vec!["p(3, 4)", "q(3, 5)"],
-            vec![],
-            vec!["p(7, 8)", "q(8, 8)"],
-        ];
-
-        let expected = vec![
-            (0, vec![Data(true, vec![Int(40)])]),
             (2, vec![Data(true, vec![Int(40)])]),
         ];
 

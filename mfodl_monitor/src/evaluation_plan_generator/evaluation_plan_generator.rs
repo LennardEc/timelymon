@@ -1,5 +1,4 @@
 use std::fmt;
-use rustyline::KeyPress::F;
 
 use parser::formula_syntax_tree::Formula::*;
 use parser::formula_syntax_tree::*;

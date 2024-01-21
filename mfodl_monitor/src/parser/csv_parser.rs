@@ -6,7 +6,7 @@ use std::path::PathBuf;
 
 use parser::formula_syntax_tree::{Formula, Constant, build_fact_const};
 use std::fs::File;
-use itertools::Itertools;
+
 use parser::csv_parser::ParserReturn::Watermark;
 use parser::csv_parser::Segment::{Epoch, Seg};
 

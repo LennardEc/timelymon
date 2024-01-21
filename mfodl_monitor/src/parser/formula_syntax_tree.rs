@@ -264,7 +264,6 @@ impl fmt::Display for Formula {
                 str.push_str(&bracket_string(tmp))
             }
             FormulaError(message) => println!("{}", message),
-            _ => {}
         }
 
         write!(f, "{}", str)
@@ -336,12 +335,9 @@ pub fn free_variables_original_order(f: Formula) -> Vec<Arg> {
             let l = free_variables_original_order(*lhs);
             return l;
         }
-        Since(lhs, rhs, _time) | Until(lhs, rhs, _time)
-        | NegSince(lhs, rhs, _time) | NegUntil(lhs, rhs, _time)=> {
-            let mut l = free_variables_original_order(*lhs);
-            let mut r = free_variables_original_order(*rhs);
-            //l.append(&mut r);
-            return r;
+        Since(_lhs, rhs, _time) | Until(_lhs, rhs, _time)
+        | NegSince(_lhs, rhs, _time) | NegUntil(_lhs, rhs, _time)=> {
+            free_variables_original_order(*rhs)
         }
         Conj(lhs, rhs) | Disj(lhs, rhs) | AntiConj(lhs, rhs) => {
             let mut l = free_variables_original_order(*lhs);

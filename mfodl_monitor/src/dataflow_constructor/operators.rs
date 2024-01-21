@@ -1,10 +1,9 @@
 #![allow(dead_code)]
 #![warn(unused_imports)]
+#[warn(unused_assignments)]
 
 use std::cmp::{max, min};
 use std::collections::{BTreeSet, HashMap, HashSet};
-use std::io;
-use std::io::{stdout, Write};
 
 use timely::dataflow::channels::pact::{ParallelizationContract, Pipeline};
 use timely::dataflow::channels::pact::Exchange as PactExchange;
@@ -18,14 +17,13 @@ use dataflow_constructor::types::{FlowValues::Data as Data, FlowValues::MetaData
 
 use dataflow_constructor::partial_sequence::{contains, Intervals, PartialSequence, SatisfactionDs};
 use parser::formula_syntax_tree::{Arg, Constant};
-use itertools::Itertools;
+
 use timely::dataflow::channels::pushers::Tee;
 use timely::dataflow::operators::generic::{FrontieredInputHandle, OperatorInfo, OutputHandle};
 use timely::dataflow::operators::generic::builder_rc::OperatorBuilder;
 use timely::progress::{Antichain, Timestamp};
 use dataflow_constructor::observation_sequence::{InfinityIntervalsReturn, ObservationSequence, TimeSeq};
 use dataflow_constructor::observation_sequence::InfinityIntervalsReturn::Literal;
-use parser::formula_syntax_tree::Constant::Int;
 use timeunits::TimeInterval;
 
 pub trait OperatorsWithSummary<G, D1> where G: Scope, D1: timely::Data {
