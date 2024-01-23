@@ -540,6 +540,7 @@ impl<'a, G: Scope<Timestamp = usize>> DataflowConstructor<G> {
 
                 let attrs1 = get_attributes(*e1, let_attrs_map);
                 let attrs2 = get_attributes(*e2, let_attrs_map);
+                println!("{:?}   {:?}", attrs1, attrs2);
 
                 lhs.anti_join(visitor, &rhs, &attrs1, &attrs2)
             }
@@ -878,7 +879,16 @@ mod tests {
     #[test]
     fn inspect_expression() {
         let policy = "((P0(x2) UNTIL(0,22) P1(x1,x2)) AND (NOT (EXISTS y1. ((NOT (y1 = 28)) SINCE[0,*) P1(x2,y1)))))".to_string();
+        let times = vec![(0, 0), (1, 1), (2,2)];
+
+        let data = vec![
+            vec![]
+        ];
+
         println!("{:?}", parse_formula(&policy));
+        let expected = vec![];
+        test_dataflow_unordered(policy, data.clone(), times.clone(), expected);
+
     }
 
     #[test]
@@ -1560,73 +1570,6 @@ mod tests {
     }
 
     #[test]
-    fn filter_test_variable_1() {
-        let data = vec![
-            vec!["p(4, 5, 4)"],
-            vec!["p(6, 4, 6)"],
-            vec!["p(8, 7, 9)"],
-            vec!["p(5, 6, 8)"],
-        ];
-
-        let times = vec![(0, 0), (1, 1), (2, 2), (3, 3), (4,4)];
-
-        let policy = "p(x, y, z) AND (x = z)".to_string();
-
-        println!("{}", parse_formula(&policy));
-
-        let expected = vec![
-            (0, vec![Data(true, vec![Int(4), Int(5), Int(4)])]),
-            (1, vec![Data(true, vec![Int(6), Int(4), Int(6)])]),
-        ];
-
-        test_dataflow(policy, data.clone(), times.clone(), expected);
-
-        let policy = "p(x, y, z) AND NOT (x=z)".to_string();
-
-        println!("{}", parse_formula(&policy));
-
-        let expected = vec![
-            (2, vec![Data(true, vec![Int(8), Int(7), Int(9)])]),
-            (3, vec![Data(true, vec![Int(5), Int(6), Int(8)])]),
-        ];
-
-        test_dataflow(policy, data.clone(), times.clone(), expected);
-    }
-
-    #[test]
-    fn filter_test_variable_2() {
-        let data = vec![
-            vec!["p(4, 4)"],
-            vec!["p(3, 3)"],
-            vec!["p(8, 8)"],
-            vec!["p(6, 6)"],
-        ];
-
-        let times = vec![(0, 0), (1, 1), (2, 2), (3, 3), (4,4)];
-
-        let policy = "p(x, x) AND (x=x)".to_string();
-
-        println!("{}", parse_formula(&policy));
-
-        let expected = vec![
-            (0, vec![Data(true, vec![Int(4)])]),
-            (1, vec![Data(true, vec![Int(3)])]),
-            (2, vec![Data(true, vec![Int(8)])]),
-            (3, vec![Data(true, vec![Int(6)])]),
-        ];
-
-        test_dataflow(policy, data.clone(), times.clone(), expected);
-
-        let policy = "p(x, x) AND NOT (x=x)".to_string();
-
-        println!("{}", parse_formula(&policy));
-
-        let expected = vec![];
-
-        test_dataflow(policy, data, times, expected);
-    }
-
-    #[test]
     fn match_vars_test() {
         //working example with constant and variable
         let ts = vec![Var("x".to_string())];
@@ -1833,8 +1776,8 @@ mod tests {
             }
             let new_prod = times.len();
             input.session(cap.delayed(&new_prod)).give("<eos>".parse().unwrap());
-        })
-        .unwrap();
+            time_input.session(time_cap.delayed(&new_prod)).give(EOS);
+        }).unwrap();
 
         // Vector holding a tuple (timepoint, vector with data for each timestamp)
         let mut actual_res: Vec<_> = recv

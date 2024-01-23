@@ -2,7 +2,7 @@ use std::fmt;
 
 use constants::CONJ_NEG_ERROR;
 use parser::formula_syntax_tree::Formula::*;
-use std::collections::BTreeSet;
+use std::collections::{BTreeSet, HashSet};
 use parser::formula_syntax_tree::Constant::{Int, Str};
 
 use timeunits::*;
@@ -305,6 +305,11 @@ pub fn free_variables(f: Formula) -> BTreeSet<Arg> {
             l.append(&mut r);
             return l;
         }
+        CstFact(var, _) => {
+            let mut l = BTreeSet::new();
+            l.insert(Arg::Var(var));
+            return l;
+        }
         Equals(_var, val) => {
             let mut l = BTreeSet::new();
             l.insert(*val);
@@ -321,35 +326,38 @@ pub fn free_variables(f: Formula) -> BTreeSet<Arg> {
     }
 }
 
+fn merge_variables(lhs : Vec<Arg>, rhs: Vec<Arg>) -> Vec<Arg> {
+    let mut result = lhs.clone();
+    let mut lhs_string = HashSet::with_capacity(lhs.len());
+    for l in lhs {
+        if let Arg::Var(s) = l {
+            lhs_string.insert(s.clone());
+        }
+    }
 
-// todo define the sequence of free variables for the formula/subformula
+    for r in rhs {
+        if let Arg::Var(s) = r.clone() {
+            if !lhs_string.contains(&s.clone()) {
+                result.push(r.clone());
+            }
+        }
+    }
+
+    result
+}
+
 pub fn free_variables_original_order(f: Formula) -> Vec<Arg> {
     match f.clone() {
         Not(f) => free_variables_original_order(*f),
-        Fact(_name, args) => args.into_iter().filter(|x| is_var(x)).collect(),
-        Next(lhs, _time) | Prev(lhs, _time) => {
-            let l = free_variables_original_order(*lhs);
-            return l;
-        }
-        Once(lhs, _time) | Eventually(lhs, _time) => {
-            let l = free_variables_original_order(*lhs);
-            return l;
-        }
+        Fact(_name, args) => args.clone(),
+        Next(lhs, _time) | Prev(lhs, _time) => free_variables_original_order(*lhs),
+        Once(lhs, _time) | Eventually(lhs, _time) => free_variables_original_order(*lhs),
         Since(_lhs, rhs, _time) | Until(_lhs, rhs, _time)
-        | NegSince(_lhs, rhs, _time) | NegUntil(_lhs, rhs, _time)=> {
-            free_variables_original_order(*rhs)
-        }
+        | NegSince(_lhs, rhs, _time) | NegUntil(_lhs, rhs, _time) => free_variables_original_order(*rhs),
         Conj(lhs, rhs) | Disj(lhs, rhs) | AntiConj(lhs, rhs) => {
-            let mut l = free_variables_original_order(*lhs);
-            let mut r = free_variables_original_order(*rhs);
-            l.append(&mut r);
-            return l;
+            merge_variables(free_variables_original_order(*lhs), free_variables_original_order(*rhs))
         }
-        Equals(_var, val) => {
-            let mut l = Vec::new();
-            l.push(*val);
-            return l;
-        }
+        CstFact(var, _)| Equals(var, _) => vec![Arg::Var(var)],
         Exists(v, f) => {
             let mut l = free_variables_original_order(*f);
 
@@ -420,9 +428,6 @@ pub fn build_not(f: Formula) -> Formula {
     match f.clone() {
         Not(subf) => {
             *subf
-        }
-        Equals(var, val) => {
-            build_not_equals(&var, *val)
         }
         _ => Not(Box::new(f))
     }
@@ -521,4 +526,45 @@ pub fn build_next(rhs: Formula, interval: TimeInterval) -> Formula {
 
 pub fn build_prev(rhs: Formula, interval: TimeInterval) -> Formula {
     Prev(Box::new(rhs), interval)
+}
+
+#[cfg(test)]
+mod tests {
+    use parse_formula;
+    use parser::formula_syntax_tree::{Arg, free_variables_original_order, merge_variables};
+
+    #[test]
+    fn test_merge_variables() {
+        let lhs = vec![Arg::Var("y".to_string()), Arg::Var("x".to_string())];
+        let rhs = vec![Arg::Var("x".to_string()), Arg::Var("y".to_string())];
+        assert_eq!(vec![Arg::Var("y".to_string()), Arg::Var("x".to_string())], merge_variables(lhs, rhs));
+    }
+
+    #[test]
+    fn test_merge_variables_1() {
+        let lhs = vec![Arg::Var("y".to_string()), Arg::Var("x".to_string())];
+        let rhs = vec![Arg::Var("z".to_string()), Arg::Var("y".to_string()), Arg::Var("x".to_string())];
+        assert_eq!(vec![Arg::Var("y".to_string()), Arg::Var("x".to_string()), Arg::Var("z".to_string())], merge_variables(lhs, rhs));
+    }
+
+    #[test]
+    fn test_original_order() {
+        let formula = parse_formula(&"P() SINCE[0,1] (x2 = 0)");
+        let res = free_variables_original_order(formula);
+        assert_eq!(vec![Arg::Var("x2".to_string())], res)
+    }
+
+    #[test]
+    fn test_original_order1() {
+        let formula = parse_formula(&"P() SINCE[0,1] (P2(x1) AND (x2 = 0))");
+        let res = free_variables_original_order(formula);
+        assert_eq!(vec![Arg::Var("x1".to_string()), Arg::Var("x2".to_string())], res)
+    }
+
+    #[test]
+    fn test_original_order2() {
+        let formula = parse_formula(&"P() SINCE[0,1] (A(x,u,i) AND B(x,i,u,n,m))");
+        let res = free_variables_original_order(formula);
+        assert_eq!(vec![Arg::Var("x".to_string()), Arg::Var("u".to_string()), Arg::Var("i".to_string()), Arg::Var("n".to_string()), Arg::Var("m".to_string())], res)
+    }
 }

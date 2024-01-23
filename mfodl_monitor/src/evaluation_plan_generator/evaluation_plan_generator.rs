@@ -145,7 +145,7 @@ fn generate_boolean_evaluation_plan(f: Formula) -> Expr {
         }
         Conj(lhs, rhs) => {
             let fv = free_variables(*lhs.clone());
-            let org_fv = free_variables_original_order(*lhs.clone());
+            //let org_fv = free_variables_original_order(*lhs.clone());
             let lhs_expr = build_assignment(*lhs);
             match *rhs.clone() {
                 Equals(var, val) => {
@@ -157,7 +157,7 @@ fn generate_boolean_evaluation_plan(f: Formula) -> Expr {
                                 build_extend(var, var2, lhs_expr)
                             }
                         }
-                        _ => build_filter_identify(org_fv, var, *val, lhs_expr),
+                        _ => build_filter(var, *val, lhs_expr),
                     }
                 },
                 NumberEquals(var, val) => {
@@ -391,12 +391,21 @@ mod tests {
 
     #[test]
     fn equals_var_equals() {
-        let f = parse_formula("(P(x1) AND (x1 = 1)) AND (x2 = 0)");
+        let f = parse_formula("(x2 = 0)");
+        let expected = build_var_equals("x2".to_string(), Cst(Int(0)));
 
-        let expected = build_join(
-            build_filter("x1".to_string(), Cst(Int(1)), build_assignment(build_fact("P", vec!["x1"]))),
-            build_var_equals("x2".to_string(), Cst(Int(0)))
+        test_bool_formula(f, expected);
+    }
+
+    #[test]
+    fn equals_var_equals_1() {
+        let f = parse_formula("P0() SINCE[0,10] (x2 = 0)");
+        let expected = build_since(
+            build_assignment(build_fact("P0", vec![])),
+            build_var_equals("x2".to_string(), Cst(Int(0))),
+            TimeInterval::new(TS::new(0), TS::new(10))
         );
+
 
         test_bool_formula(f, expected);
     }

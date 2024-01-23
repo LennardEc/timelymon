@@ -226,6 +226,11 @@ impl<G: Scope<Timestamp = usize>> SupportOperators<G> for Stream<G, Record> {
                     });
                 })
             },
+            3 => {
+                self.unary_frontier(Pipeline, "Stdout print", move |_,_|
+                    move |input, output| { println!("OUT {:?}", input.frontier().frontier());
+                })
+            }
             _ => {
                 //disregard output
                 Filter::filter(self, move |_| false)

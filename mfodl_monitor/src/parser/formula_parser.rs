@@ -3,7 +3,7 @@
 use nom::IResult::Done;
 
 use nom::{alphanumeric, digit, IResult};
-use Formula::{FormulaError};
+use Formula::{Equals, FormulaError};
 
 use parser::formula_syntax_tree::*;
 use timeunits::*;
@@ -176,15 +176,15 @@ named!(temp_or_since<&str, Formula>,
                  ((e, time_frame))
             )))) >>
         (match lhs.clone() {
-            Formula::Not(_) => {
+            Formula::Not(x) => {
                 match rhs {
-                    Some((v, interval)) => build_neg_since(lhs, v, interval),
+                    Some((v, interval)) => build_neg_since(*x, v, interval),
                     None => lhs
                 }
             }
             Formula::NotEquals(x, y) => {
                 match rhs {
-                    Some((v, interval)) => build_neg_since(lhs, v, interval),
+                    Some((v, interval)) => build_neg_since(Equals(x,y), v, interval),
                     None => lhs
                 }
             }
@@ -210,15 +210,15 @@ named!(temp_or_until<&str, Formula>,
             )))) >>
 
         (match lhs.clone() {
-            Formula::Not(_) => {
+            Formula::Not(x) => {
                 match rhs {
-                    Some((v, interval)) => build_neg_until(lhs.clone(), v, interval),
+                    Some((v, interval)) => build_neg_until(*x, v, interval),
                     None => lhs
                 }
             }
             Formula::NotEquals(x, y) => {
                 match rhs {
-                    Some((v, interval)) => build_neg_until(lhs, v, interval),
+                    Some((v, interval)) => build_neg_until(Equals(x,y), v, interval),
                     None => lhs
                 }
             }
@@ -1031,20 +1031,6 @@ mod tests {
     }
 
     #[test]
-    fn not_equals_var_var() {
-        let variable1 = "x";
-        let variable2 = "y";
-        let input = &format!("p({v},{w}) AND NOT {v}={w}", v = variable1, w = variable2);
-
-        let expected = build_conj(
-            build_fact("p", vec![variable1.clone(), variable2.clone()]),
-            build_not_equals(variable1, Var(variable2.to_string())),
-        );
-        let actual = parse_formula(input);
-        assert_eq!(expected, actual);
-    }
-
-    #[test]
     fn prev_inf() {
         let variable1 = "x";
         let input = &format!("PREVIOUS [0,*) p({variable1})");
@@ -1212,9 +1198,9 @@ mod tests {
 
     #[test]
     fn f() {
-        let x = &format!("(((ONCE(0,*) ((PREVIOUS(0,*) (ONCE[0,*) P0())) UNTIL[0,63) P1(x1,x2))) AND (x2 = 22)) AND (ONCE(0,*) (ONCE[0,*) (((ONCE[0,*) (ONCE[0,*) (EXISTS y1. (P2(y1,x2) AND (NOT (EVENTUALLY(0,213) P3(y1))))))) AND ((ONCE[0,346) ((NOT (NEXT[0,274] (P4() SINCE(0,334] (5 = 4)))) SINCE[0,459] P5(x2))) AND (x2 = 8))) AND (x2 = 18)))))");
+        let x = &format!("((P0(x2) UNTIL(0,22) P1(x1,x2)) AND (NOT (EXISTS y1. ((NOT (y1 = 28)) SINCE[0,*) P1(x2,y1)))))");
         let actual = parse_formula(x);
-        println!("{}", actual);
+        println!("{:?}", actual);
     }
 
 

@@ -7102,6 +7102,131 @@ mod test {
         assert_eq!(expected_res, actual_res);
     }
 
+    #[test]
+    fn case_study3() {
+        // load data
+        let path = PathBuf::from("/Users/krq770/CLionProjects/timelymon/mfodl_monitor/data/Experiments/Operators_4/Free_variables_2/op4fv2i1/op4fv2i1_50.csv".to_string());
+        let data = parse_file_to_segments(path);
+
+        let res_path = "/Users/krq770/CLionProjects/timelymon/mfodl_monitor/data/Experiments/Operators_4/Free_variables_2/op4fv2i1/result_verimon_op4fv2i1_50".to_string();
+        let expected = parse_verimon_results(res_path);
+
+        //assert!(false);
+        let (send, recv) = std::sync::mpsc::channel();
+        let send = std::sync::Arc::new(std::sync::Mutex::new(send));
+        timely::execute(timely::Config::process(NUM_WORKERS), move |worker| {
+            let send = send.lock().unwrap().clone();
+            //((P0(x2) UNTIL(0,22) P1(x1,x2)) AND (NOT (EXISTS y1. ((NOT (y1 = 28)) SINCE[0,*) P1(x2,y1)))))
+            let p0 = vec!["x2".to_string()];
+            let p1_x1_x2 = vec!["x1".to_string(), "x2".to_string()];
+            let p1_x2_y1 = vec!["x2".to_string(), "y1".to_string()];
+
+            let ((mut p0_input, cap_p0),
+                (mut p1_x1_x2_input, cap_x1_x2),
+                (mut p1_x2_y1_input, cap_x2_y1),
+                (mut value_input, cap_value),
+                (mut time_input, cap_time),
+                _probe) = worker
+                .dataflow::<usize, _, _>(|scope| {
+                    let (time_input, time_stream) = scope.new_unordered_input::<TimeFlowValues>();
+                    let (p0_input, p0_stream) = scope.new_unordered_input::<Record>();
+                    let (p1_x1_x2_input, p1_x1_x2_stream) = scope.new_unordered_input::<Record>();
+                    let (p1_x2_y1_input, p1_x2_y1_stream) = scope.new_unordered_input::<Record>();
+                    let (value_input, value_stream) = scope.new_unordered_input::<Record>();
+
+
+                    let rhs = p0_stream.distribute(&mut 0, true, &p0, &p1_x1_x2).1
+                        .until(&mut 0, p1_x1_x2_stream.distribute(&mut 0, false, &p0, &p1_x1_x2).1, time_stream.broadcast(), &p0, &p1_x1_x2,
+                               TimeInterval::new(TS::FINITE(1), TS::FINITE(21)), false).1;
+
+                    let lhs = value_stream.distribute(&mut 0, true, &vec!["y1".to_string()], &p1_x2_y1).1.
+                        neg_since(&mut 0, p1_x2_y1_stream.distribute(&mut 0, false, &vec!["y1".to_string()], &p1_x2_y1).1,
+                        time_stream.broadcast(), &vec!["y1".to_string()], &p1_x2_y1, TimeInterval::new(TS::FINITE(0), TS::INFINITY), false).1;
+
+                    let anticonj = rhs.anti_join(&mut 0, &lhs, &p1_x1_x2, &p1_x2_y1).1;
+
+
+                    let (_attr, output) = anticonj.exhaust(&mut 0, vec![], 0);
+
+                    let probe = output.probe();
+                    output.capture_into(send);
+                    (p0_input, p1_x1_x2_input, p1_x2_y1_input, value_input, time_input, probe)
+                });
+
+
+            if worker.index() == 0 {
+                for seg in &data {
+                    match seg {
+                        Segment::Epoch(_) => {}
+                        Segment::Seg(tp, ts, d) => {
+                            time_input.session(cap_time.delayed(&tp)).give(Timestamp(*ts));
+
+                            for fact in d {
+                                let (name, vals) = parse_fact(&fact);
+                                if name == "P0" {
+                                    p0_input.session(cap_p0.delayed(&tp)).give(Record::Data(true, vals))
+                                } else if name == "P1" {
+                                    p1_x2_y1_input.session(cap_x2_y1.delayed(&tp)).give(Record::Data(true, vals.clone()));
+                                    p1_x1_x2_input.session(cap_x1_x2.delayed(&tp)).give(Record::Data(true, vals));
+                                }
+                            }
+
+                            value_input.session(cap_value.delayed(&tp)).give(Record::Data(true, vec![Int(28)]));
+                        }
+                    }
+                }
+                worker.step();
+            }
+
+            let prod = data.len();
+            let tmp_cap = cap_p0.delayed(&prod);
+            p0_input.session(tmp_cap).give(Record::MetaData(false, false));
+
+            let tmp_cap1 = cap_x1_x2.delayed(&prod);
+            p1_x1_x2_input.session(tmp_cap1).give(Record::MetaData(false, false));
+            let tmp_cap2 = cap_x2_y1.delayed(&prod);
+            p1_x2_y1_input.session(tmp_cap2).give(Record::MetaData(false, false));
+
+            let tmp_cap4 = cap_value.delayed(&prod);
+            value_input.session(tmp_cap4).give(Record::MetaData(false, false));
+
+            worker.step();
+        }).unwrap();
+
+        let mut actual_res: Vec<_> = recv
+            .extract()
+            .iter()
+            .cloned()
+            .map(|(time, tuples)| (time, tuples))
+            .collect();
+
+        //load expected
+
+        //Vector of (timepoint, Vector of (timestamp, data))
+        let mut expected_res = expected
+            .into_iter()
+            .map(|(timepoint, tuples)| {
+                // process tuples
+                let mut tmp_vec_in = vec![];
+                for tup in tuples.iter() {
+                    let mut tmp_vec = vec![];
+                    for t in tup {
+                        tmp_vec.push(t.clone())
+                    }
+                    tmp_vec_in.push(Record::Data(true, tmp_vec));
+                }
+                (timepoint, tmp_vec_in)
+            })
+            .collect();
+
+        sort_operator_result(&mut actual_res);
+        sort_operator_result(&mut expected_res);
+
+        println!("len actual {} == len expected {}", actual_res.len(), expected_res.len());
+
+        assert_eq!(expected_res, actual_res);
+    }
+
     fn test_until_property(
         data_lhs: Vec<Vec<StreamData>>,
         data_rhs: Vec<Vec<StreamData>>,
@@ -7329,7 +7454,7 @@ mod test {
         timely::execute(timely::Config::process(NUM_WORKERS), move |worker| {
             let send = send.lock().unwrap().clone();
 
-            let ((mut lhs_input, cap_lhs), (mut rhs_input, cap_rhs), (mut time_input, cap_time), _probe) = worker
+            let ((mut lhs_input, mut cap_lhs), (mut rhs_input, mut cap_rhs), (mut time_input, mut cap_time), _probe) = worker
                 .dataflow::<usize, _, _>(|scope| {
                     let (time_input, time_stream) = scope.new_unordered_input::<TimeFlowValues>();
                     let (lhs_input, lhs_stream) = scope.new_unordered_input::<Record>();
