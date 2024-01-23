@@ -345,7 +345,7 @@ impl<'a, G: Scope<Timestamp = usize>> DataflowConstructor<G> {
         let plan = generate_evaluation_plan(&parse_formula("VALUE"));
         self.stream_map.insert(plan, (f_vars.clone(), output.clone()));
 
-        (vec![], output)
+        (f_vars, output)
     }
 
     fn create_false_stream(&mut self, visitor: &mut usize) -> (Vec<String>, MonitorStream<G>) {
@@ -384,18 +384,13 @@ impl<'a, G: Scope<Timestamp = usize>> DataflowConstructor<G> {
         }
         let out = match plan.clone() {
             FULL => {
-                let (_, stream) = self.create_true_stream(visitor);
-                let attrs = get_attributes(FULL, let_attrs_map);
-                (attrs, stream)
+                self.create_true_stream(visitor)
             }
             EMPTY => {
-                let (_, stream) = self.create_false_stream(visitor);
-                let attrs = get_attributes(EMPTY, let_attrs_map);
-                (attrs, stream)
+                self.create_false_stream(visitor)
             }
             VarEquals(var, arg) => {
-                let (_, stream) = self.create_value_stream(visitor, var.clone(), arg);
-                (vec![var], stream)
+                self.create_value_stream(visitor, var.clone(), arg)
             }
             Assign(f) => {
                 let new_attrs = get_attributes(plan.clone(), let_attrs_map);
@@ -416,154 +411,127 @@ impl<'a, G: Scope<Timestamp = usize>> DataflowConstructor<G> {
                     }
                     NumberEquals(x, y) => {
                         if x == y {
-                            let (_, stream) = self.create_true_stream(visitor);
-                            let attrs = get_attributes(FULL, let_attrs_map);
-                            (attrs, stream)
+                            self.create_true_stream(visitor)
                         } else {
-                            let (_, stream) = self.create_false_stream(visitor);
-                            let attrs = get_attributes(EMPTY, let_attrs_map);
-                            (attrs, stream)
+                            self.create_false_stream(visitor)
                         }
                     }
                     _ => {
-                        let (_, stream) = self.create_stream_from_evaluation_plan(visitor, generate_evaluation_plan(&f), dedup, let_stream_map, let_attrs_map);
-                        (new_attrs, stream)
+                        self.create_stream_from_evaluation_plan(visitor, generate_evaluation_plan(&f), dedup, let_stream_map, let_attrs_map)
                     }
                 }
             }
             Join(e1, e2) => {
-                let (_, lhs) = self.create_stream_from_evaluation_plan(visitor, *e1.clone(), dedup, let_stream_map, let_attrs_map);
-                let (_, rhs) = self.create_stream_from_evaluation_plan(visitor, *e2.clone(), dedup, let_stream_map, let_attrs_map);
-                let attrs1 = get_attributes(*e1, let_attrs_map);
-                let attrs2 = get_attributes(*e2, let_attrs_map);
-                lhs.join(visitor, &rhs, &attrs1, &attrs2)
+                let (at, lhs) = self.create_stream_from_evaluation_plan(visitor, *e1.clone(), dedup, let_stream_map, let_attrs_map);
+                let (at1, rhs) = self.create_stream_from_evaluation_plan(visitor, *e2.clone(), dedup, let_stream_map, let_attrs_map);
+                (merge_variables_string(at.clone(), at1.clone()) ,lhs.join(visitor, &rhs, &at, &at1).1)
             }
             Expr::Next(e1, interval) =>{
-                let (_, stream) = self.create_stream_from_evaluation_plan(visitor, *e1.clone(), dedup, let_stream_map, let_attrs_map);
-                let attrs = get_attributes(*e1, let_attrs_map);
+                let (at, stream) = self.create_stream_from_evaluation_plan(visitor, *e1.clone(), dedup, let_stream_map, let_attrs_map);
+                //let attrs = get_attributes(*e1, let_attrs_map);
                 /*if interval.get_start() == Some(0) && interval.is_infinite() {
                     stream.distribute(&mut 0, true, &attrs, &vec![]).1.
                         next_zero_inf(visitor, &attrs)
                 } else {*/
-                    stream.distribute(&mut 0, false, &vec![], &attrs).1.
-                        next(visitor, &self.time_stream.broadcast(), &attrs, interval)
+                (at.clone(), stream.distribute(&mut 0, false, &vec![], &at).1.
+                        next(visitor, &self.time_stream.broadcast(), &at, interval).1)
                 //}
             }
             Expr::Prev(e1, interval) =>{
-                let (_, stream) = self.create_stream_from_evaluation_plan(visitor, *e1.clone(), dedup, let_stream_map, let_attrs_map);
-                let attrs1 = get_attributes(*e1, let_attrs_map);
+                let (at, stream) = self.create_stream_from_evaluation_plan(visitor, *e1.clone(), dedup, let_stream_map, let_attrs_map);
                 /*if interval.get_start() == Some(0) && interval.is_infinite() {
                     stream.distribute(&mut 0, true, &attrs1, &vec![]).1.
                         prev_zero_inf(visitor, &attrs1)
                 } else {*/
-                    stream.distribute(&mut 0, false, &vec![], &attrs1).1.
-                        prev(visitor, &self.time_stream.broadcast(),&attrs1, interval)
+                (at.clone(), stream.distribute(&mut 0, false, &vec![], &at).1.
+                        prev(visitor, &self.time_stream.broadcast(),&at, interval).1)
                 //}
             }
             Expr::Once(e1, interval) =>{
-                let (_, stream) = self.create_stream_from_evaluation_plan(visitor, *e1.clone(), dedup, let_stream_map, let_attrs_map);
-                let attrs1 = get_attributes(*e1, let_attrs_map);
+                let (at, stream) = self.create_stream_from_evaluation_plan(visitor, *e1.clone(), dedup, let_stream_map, let_attrs_map);
                 if interval.get_start() == Some(0) && interval.is_infinite() {
-                    stream.distribute(&mut 0, false, &vec![], &attrs1).1.
-                        once_zero_inf(visitor, &attrs1)
+                    (at.clone(), stream.distribute(&mut 0, false, &vec![], &at).1.
+                        once_zero_inf(visitor, &at).1)
                 } else {
-                    stream.distribute(&mut 0, false, &vec![], &attrs1).1.
-                        once(visitor, &self.time_stream.broadcast(),&attrs1, interval, dedup)
+                    (at.clone(), stream.distribute(&mut 0, false, &vec![], &at).1.
+                        once(visitor, &self.time_stream.broadcast(),&at, interval, dedup).1)
                 }
             }
             Expr::Eventually(e1, interval) =>{
-                let (_, stream) = self.create_stream_from_evaluation_plan(visitor, *e1.clone(), dedup, let_stream_map, let_attrs_map);
-                let attrs1 = get_attributes(*e1, let_attrs_map);
+                let (at, stream) = self.create_stream_from_evaluation_plan(visitor, *e1.clone(), dedup, let_stream_map, let_attrs_map);
                 if interval.get_start() == Some(0) && interval.is_infinite() {
-                    stream.distribute(&mut 0, false, &vec![], &attrs1).1.
-                        eventually_zero_inf(visitor, &attrs1)
+                    (at.clone(), stream.distribute(&mut 0, false, &vec![], &at).1.
+                        eventually_zero_inf(visitor, &at).1)
                 } else {
-                    stream.distribute(&mut 0, false, &vec![], &attrs1).1.
-                        eventually(visitor, &self.time_stream.broadcast(),&attrs1, interval, dedup)
+                    (at.clone(), stream.distribute(&mut 0, false, &vec![], &at).1.
+                        eventually(visitor, &self.time_stream.broadcast(),&at, interval, dedup).1)
                 }
             }
             Expr::Since(e1, e2, interval) => {
-                let (_, lhs) = self.create_stream_from_evaluation_plan(visitor, *e1.clone(), dedup, let_stream_map, let_attrs_map);
-                let (_, rhs) = self.create_stream_from_evaluation_plan(visitor, *e2.clone(), dedup, let_stream_map, let_attrs_map);
-                let attrs1 = get_attributes(*e1, let_attrs_map);
-                let attrs2 = get_attributes(*e2, let_attrs_map);
+                let (at, lhs) = self.create_stream_from_evaluation_plan(visitor, *e1.clone(), dedup, let_stream_map, let_attrs_map);
+                let (at1, rhs) = self.create_stream_from_evaluation_plan(visitor, *e2.clone(), dedup, let_stream_map, let_attrs_map);
 
-                lhs.distribute(&mut 0, true, &attrs1, &attrs2).1.since(visitor,
-                    rhs.distribute(&mut 0, false, &attrs1, &attrs2).1,
-                    self.time_stream.broadcast().clone(), &attrs1, &attrs2, interval, dedup
-                )
+                (at1.clone(), lhs.distribute(&mut 0, true, &at, &at1).1.since(visitor,
+                    rhs.distribute(&mut 0, false, &at, &at1).1,
+                    self.time_stream.broadcast().clone(), &at, &at1, interval, dedup
+                ).1)
             }
             Expr::Until(e1, e2, interval) => {
-                let (_, lhs) = self.create_stream_from_evaluation_plan(visitor, *e1.clone(), dedup, let_stream_map, let_attrs_map);
-                let (_, rhs) = self.create_stream_from_evaluation_plan(visitor, *e2.clone(), dedup, let_stream_map, let_attrs_map);
-                let attrs1 = get_attributes(*e1, let_attrs_map);
-                let attrs2 = get_attributes(*e2, let_attrs_map);
-                lhs.distribute(&mut 0, true, &attrs1, &attrs2).1.until(
+                let (at, lhs) = self.create_stream_from_evaluation_plan(visitor, *e1.clone(), dedup, let_stream_map, let_attrs_map);
+                let (at1, rhs) = self.create_stream_from_evaluation_plan(visitor, *e2.clone(), dedup, let_stream_map, let_attrs_map);
+                //println!("Until {:?}  {:?}", at, at1);
+                (at1.clone(), lhs.distribute(&mut 0, true, &at, &at1).1.until(
                     visitor,
-                    rhs.distribute(&mut 0, false, &attrs1, &attrs2).1,
-                    self.time_stream.broadcast().clone(), &attrs1, &attrs2, interval, dedup
-                )
+                    rhs.distribute(&mut 0, false, &at, &at1).1,
+                    self.time_stream.broadcast().clone(), &at, &at1, interval, dedup
+                ).1)
             }
             Expr::NegSince(e1, e2, interval) => {
-                let (_, lhs) = self.create_stream_from_evaluation_plan(visitor, *e1.clone(), dedup, let_stream_map, let_attrs_map);
-                let (_, rhs) = self.create_stream_from_evaluation_plan(visitor, *e2.clone(), dedup, let_stream_map, let_attrs_map);
-                let attrs1 = get_attributes(*e1, let_attrs_map);
-                let attrs2 = get_attributes(*e2, let_attrs_map);
-
-                lhs.distribute(&mut 0, true, &attrs1, &attrs2).1.neg_since(
-                    visitor, rhs.distribute(&mut 0, false, &attrs1, &attrs2).1,
-                    self.time_stream.broadcast().clone(), &attrs1, &attrs2, interval, dedup
+                let (at, lhs) = self.create_stream_from_evaluation_plan(visitor, *e1.clone(), dedup, let_stream_map, let_attrs_map);
+                let (at1, rhs) = self.create_stream_from_evaluation_plan(visitor, *e2.clone(), dedup, let_stream_map, let_attrs_map);
+                (at1.clone(),
+                 lhs.distribute(&mut 0, true, &at, &at1).1.neg_since(
+                    visitor, rhs.distribute(&mut 0, false, &at, &at1).1,
+                    self.time_stream.broadcast().clone(), &at, &at, interval, dedup).1
                 )
             }
             Expr::NegUntil(e1, e2, interval) => {
-                let (_, lhs) = self.create_stream_from_evaluation_plan(visitor, *e1.clone(), dedup, let_stream_map, let_attrs_map);
-                let (_, rhs) = self.create_stream_from_evaluation_plan(visitor, *e2.clone(), dedup, let_stream_map, let_attrs_map);
-                let attrs1 = get_attributes(*e1, let_attrs_map);
-                let attrs2 = get_attributes(*e2, let_attrs_map);
+                let (at, lhs) = self.create_stream_from_evaluation_plan(visitor, *e1.clone(), dedup, let_stream_map, let_attrs_map);
+                let (at1, rhs) = self.create_stream_from_evaluation_plan(visitor, *e2.clone(), dedup, let_stream_map, let_attrs_map);
 
-                lhs.distribute(&mut 0, true, &attrs1, &attrs2).1.neg_until(
-                    visitor, rhs.distribute(&mut 0, false, &attrs1, &attrs2).1,
-                    self.time_stream.broadcast().clone(), &attrs1, &attrs2, interval, dedup
-                )
+                (at1.clone(),
+                 lhs.distribute(&mut 0, true, &at, &at1).1.neg_until(
+                    visitor, rhs.distribute(&mut 0, false, &at, &at1).1,
+                    self.time_stream.broadcast().clone(), &at, &at1, interval, dedup
+                ).1)
             }
             UnionJoin(e1, e2) => {
-                let (_, lhs) = self.create_stream_from_evaluation_plan(visitor, *e1.clone(), dedup, let_stream_map, let_attrs_map);
-                let (_, rhs) = self.create_stream_from_evaluation_plan(visitor, *e2.clone(), dedup, let_stream_map, let_attrs_map);
-                let attrs1 = get_attributes(*e1, let_attrs_map);
-                let attrs2 = get_attributes(*e2, let_attrs_map);
-
-                lhs.union(visitor, &rhs, &attrs1, &attrs2)
+                let (at, lhs) = self.create_stream_from_evaluation_plan(visitor, *e1.clone(), dedup, let_stream_map, let_attrs_map);
+                let (at1, rhs) = self.create_stream_from_evaluation_plan(visitor, *e2.clone(), dedup, let_stream_map, let_attrs_map);
+                (merge_variables_string(at.clone(), at1.clone()), lhs.union(visitor, &rhs, &at, &at1).1)
             }
             Antijoin(e1, e2) => {
-                let (_, lhs) = self.create_stream_from_evaluation_plan(visitor, *e1.clone(), dedup, let_stream_map, let_attrs_map);
-                let (_, rhs) = self.create_stream_from_evaluation_plan(visitor, *e2.clone(), dedup, let_stream_map, let_attrs_map);
-
-                let attrs1 = get_attributes(*e1, let_attrs_map);
-                let attrs2 = get_attributes(*e2, let_attrs_map);
-                println!("{:?}   {:?}", attrs1, attrs2);
-
-                lhs.anti_join(visitor, &rhs, &attrs1, &attrs2)
+                let (at, lhs) = self.create_stream_from_evaluation_plan(visitor, *e1.clone(), dedup, let_stream_map, let_attrs_map);
+                let (at1, rhs) = self.create_stream_from_evaluation_plan(visitor, *e2.clone(), dedup, let_stream_map, let_attrs_map);
+                //println!("ANTIjoin  {:?}   {:?}", at, at1);
+                (merge_variables_string(at.clone(), at1.clone()), lhs.anti_join(visitor, &rhs, &at, &at1).1)
             }
             Project(vars, expr) => {
-                let (_, stream) = self.create_stream_from_evaluation_plan(visitor, *expr.clone(), dedup, let_stream_map, let_attrs_map);
-                let attrs = get_attributes(*expr, let_attrs_map);
-
-                stream.projection(visitor, &attrs, &vars)
+                let (at, stream) = self.create_stream_from_evaluation_plan(visitor, *expr.clone(), dedup, let_stream_map, let_attrs_map);
+                //println!("Projection {:?} {:?}", vars, at);
+                stream.projection(visitor, &at, &vars)
             }
             Extend(var1, var2, expr) => {
-                let (_, stream) = self.create_stream_from_evaluation_plan(visitor, *expr.clone(), dedup, let_stream_map, let_attrs_map);
-                let attrs = get_attributes(*expr, let_attrs_map);
-                stream.equality(visitor, &attrs, &var1, &var2)
+                let (at, stream) = self.create_stream_from_evaluation_plan(visitor, *expr.clone(), dedup, let_stream_map, let_attrs_map);
+                stream.equality(visitor, &at, &var1, &var2)
             }
             Filter(var, val, expr) => {
-                let (_, stream) = self.create_stream_from_evaluation_plan(visitor, *expr.clone(), dedup, let_stream_map, let_attrs_map);
-                let attrs = get_attributes(*expr, let_attrs_map);
-                stream.filter(visitor, attrs.clone(), var, val)
+                let (at, stream) = self.create_stream_from_evaluation_plan(visitor, *expr.clone(), dedup, let_stream_map, let_attrs_map);
+                stream.filter(visitor, at.clone(), var, val)
             }
             NegFilter(var, val, expr) => {
-                let (_, stream) = self.create_stream_from_evaluation_plan(visitor, *expr.clone(), dedup, let_stream_map, let_attrs_map);
-                let attrs = get_attributes(*expr, let_attrs_map);
-                stream.neg_filter(visitor, attrs.clone(), var, val)
+                let (at, stream) = self.create_stream_from_evaluation_plan(visitor, *expr.clone(), dedup, let_stream_map, let_attrs_map);
+                stream.neg_filter(visitor, at.clone(), var, val)
             }
             Error(m) => {
                 eprintln!("{:?}", m);

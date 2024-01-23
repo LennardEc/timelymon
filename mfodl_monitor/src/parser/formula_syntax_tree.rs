@@ -326,7 +326,7 @@ pub fn free_variables(f: Formula) -> BTreeSet<Arg> {
     }
 }
 
-fn merge_variables(lhs : Vec<Arg>, rhs: Vec<Arg>) -> Vec<Arg> {
+pub fn merge_variables(lhs : Vec<Arg>, rhs: Vec<Arg>) -> Vec<Arg> {
     let mut result = lhs.clone();
     let mut lhs_string = HashSet::with_capacity(lhs.len());
     for l in lhs {
@@ -340,6 +340,17 @@ fn merge_variables(lhs : Vec<Arg>, rhs: Vec<Arg>) -> Vec<Arg> {
             if !lhs_string.contains(&s.clone()) {
                 result.push(r.clone());
             }
+        }
+    }
+
+    result
+}
+
+pub fn merge_variables_string(lhs : Vec<String>, rhs: Vec<String>) -> Vec<String> {
+    let mut result = lhs.clone();
+    for r in rhs {
+        if !lhs.contains(&r.clone()) {
+            result.push(r.clone());
         }
     }
 
