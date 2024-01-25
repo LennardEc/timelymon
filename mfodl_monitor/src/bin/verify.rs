@@ -68,7 +68,7 @@ fn main() {
     let num_workers = 6;
     let data_specs = vec![50, 100, 250];
     // Star result is ordered (a,b,c,d) but timely returns (b,c,a,d)
-    for formula_name in vec!["Negated_Triangle","Triangle", "Linear", "Star"] {
+    for formula_name in vec!["Star", "Negated_Triangle", "Triangle", "Linear"] {
         let formula =  load_formula(format!("./data/{}/{}_Formula.txt", formula_name, formula_name));
         println!("{}", formula);
 
@@ -87,13 +87,14 @@ fn main() {
                     let path_data = format!("./data/{}/{}{}K{}TS.csv", formula_name, name, num, num);
                     println!("{}", path_data);
                     let path_result = format!("./data/{}/result_{}K", formula_name, num);
-                    if formula_name == "Star" {
+                    /*if formula_name == "Star" {
                         func(formula.clone(), path_data.clone(), path_result.clone(), vec![2], num_workers);
                     } else if formula_name == "Triangle" {
                         func(formula.clone(), path_data.clone(), path_result.clone(), vec![1], num_workers);
                     } else {
                         func(formula.clone(), path_data.clone(), path_result.clone(), vec![], num_workers);
-                    }
+                    }*/
+                    func(formula.clone(), path_data.clone(), path_result.clone(), vec![], num_workers);
                 }
             }
 
@@ -104,13 +105,14 @@ fn main() {
                             let path_data = format!("./data/{}/{}K{}md{}sd_out_of_order.csv", formula_name, num, md, sd);
                             println!("{}", path_data);
                             let path_result = format!("./data/{}/result_{}K", formula_name, num);
-                            if formula_name == "Star" {
+                            /*if formula_name == "Star" {
                                 func(formula.clone(), path_data.clone(), path_result.clone(), vec![2], num_workers);
                             } else if formula_name == "Triangle" {
                                 func(formula.clone(), path_data.clone(), path_result.clone(), vec![1], num_workers);
                             }else {
                                 func(formula.clone(), path_data.clone(), path_result.clone(), vec![], num_workers);
-                            }
+                            }*/
+                            func(formula.clone(), path_data.clone(), path_result.clone(), vec![], num_workers);
                         }
                     }
                 }
@@ -546,11 +548,7 @@ fn verify_results(actual: BTreeMap<usize, Vec<Vec<Constant>>>, mut expected: BTr
                 let exp_val = exp_values[i].clone();
 
                 if act_val != exp_val {
-                    println!(
-                        "Value miss match at Keys: ({}) and index {}",
-                        key,
-                        i
-                    );
+                    println!("Value miss match at Keys: ({}) and index {}    act {:?}  =  {:?}", key, i, act_val, exp_val);
                     return false;
                 }
             }

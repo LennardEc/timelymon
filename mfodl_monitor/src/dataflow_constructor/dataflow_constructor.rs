@@ -2017,6 +2017,47 @@ mod tests {
     }
 
     #[test]
+    fn test_union() {
+        let data = vec![
+            vec!["a(10, 20)", "b(20, 2)"],
+            vec!["a(1, 2)", "b(2, 1)"],
+            vec!["a(2, 2)", "b(4, 5)"],
+        ];
+
+        let times = vec![(0,9), (1,10), (2,11)];
+        let policy = "(a(a,b) OR b(b,a))".to_string();
+        let expected = vec![
+            (0, vec![Data(true, vec![Int(2), Int(20)]),
+                     Data(true, vec![Int(10), Int(20)])]),
+            (1, vec![Data(true, vec![Int(1), Int(2)])]),
+            (2, vec![Data(true, vec![Int(2), Int(2)]),
+                     Data(true, vec![Int(5), Int(4)])]),
+        ];
+        test_dataflow_unordered(policy, data, times, expected);
+    }
+
+    #[test]
+    fn test_union1() {
+        let data = vec![
+            vec!["a(10, 20)", "b(20, 2)"],
+            vec!["a(1, 2)", "b(2, 1)"],
+            vec!["a(2, 2)", "b(4, 5)"],
+        ];
+
+        let times = vec![(0,9), (1,10), (2,11)];
+        let policy = "(a(a,b) OR b(a,b))".to_string();
+        let expected = vec![
+            (0, vec![Data(true, vec![Int(10), Int(20)]),
+                     Data(true, vec![Int(20), Int(2)])]),
+            (1, vec![Data(true, vec![Int(1), Int(2)]),
+                     Data(true, vec![Int(2), Int(1)])]),
+            (2, vec![Data(true, vec![Int(2), Int(2)]),
+                     Data(true, vec![Int(4), Int(5)])]),
+        ];
+        test_dataflow_unordered(policy, data, times, expected);
+    }
+
+    #[test]
     fn test() {
         let mut v: Vec<String> = Vec::new();
         v.push("a".to_string());

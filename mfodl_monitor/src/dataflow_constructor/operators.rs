@@ -409,9 +409,7 @@ impl<G: Scope<Timestamp = usize>> Operators<G> for Stream<G, Record> {
     fn join(&self, visitor: &mut usize, rhs_stream: &Stream<G, Record>, lhs_attrs: &Vec<String>, rhs_attrs: &Vec<String>, ) -> (Vec<String>, Stream<G, Record>) {
         *visitor = visitor.clone() + 1;
         // keys to join on
-        let (new_attrs, lhs_key_indices, rhs_key_indices) =
-            find_common_bound_variables2(lhs_attrs.clone(), rhs_attrs.clone());
-        //println!("lhs {:?}  rhs {:?}   new {:?}  {:?}  {:?}", lhs_attrs, rhs_attrs, new_attrs, lhs_key_indices, rhs_key_indices);
+        let (new_attrs, lhs_key_indices, rhs_key_indices) = find_common_bound_variables2(lhs_attrs.clone(), rhs_attrs.clone());
 
         // data structures
         let mut lhs_stash = HashMap::new();
@@ -482,7 +480,8 @@ impl<G: Scope<Timestamp = usize>> Operators<G> for Stream<G, Record> {
     fn union(&self, visitor: &mut usize, rhs_stream: &Stream<G, Record>, lhs_attrs: &Vec<String>, rhs_attrs: &Vec<String>, ) -> (Vec<String>, Stream<G, Record>) {
         *visitor = visitor.clone() + 1;
         let (new_attr_order, lhs_key_indices, rhs_key_indices) =
-            find_common_bound_variables(lhs_attrs.clone(), rhs_attrs.clone());
+            find_common_bound_variables2(lhs_attrs.clone(), rhs_attrs.clone());
+        let is_equal_key = lhs_attrs == rhs_attrs;
 
         let mut acc_data = HashMap::new();
         let lhs_pact = key_exchange_non_temporal!(lhs_key_indices);
@@ -499,11 +498,11 @@ impl<G: Scope<Timestamp = usize>> Operators<G> for Stream<G, Record> {
                         for rec in vector1.drain(..) {
                             match rec {
                                 Data(_, tuple) => {
-                                    let ordered_tuple = reorder_attributes(tuple, &lhs_key_indices);
+                                    //let ordered_tuple = reorder_attributes(tuple, &lhs_key_indices);
                                     let entry = acc_data.entry(time.time().clone()).or_insert_with(||HashSet::with_capacity(8));
-                                    if !entry.contains(&ordered_tuple) {
-                                        output.session(&time).give(Data(true, ordered_tuple.clone()));
-                                        entry.insert(ordered_tuple);
+                                    if !entry.contains(&tuple) {
+                                        output.session(&time).give(Data(true, tuple.clone()));
+                                        entry.insert(tuple);
                                     }
                                 }
                                 _ => output.session(&time).give(rec),
@@ -517,7 +516,7 @@ impl<G: Scope<Timestamp = usize>> Operators<G> for Stream<G, Record> {
                         for rec in vector2.drain(..) {
                             match rec {
                                 Data(_, tuple) => {
-                                    let ordered_tuple = reorder_attributes(tuple, &rhs_key_indices);
+                                    let ordered_tuple = if is_equal_key { tuple } else { reorder_attributes(tuple, &rhs_key_indices) };
                                     let entry = acc_data.entry(time.time().clone()).or_insert_with(||HashSet::with_capacity(8));
                                     if !entry.contains(&ordered_tuple) {
                                         output.session(&time).give(Data(true, ordered_tuple.clone()));
