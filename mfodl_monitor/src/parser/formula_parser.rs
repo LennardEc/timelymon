@@ -638,7 +638,7 @@ mod tests {
         let input = &format!("(NOT {s}) SINCE [0,*){s}", s = TEST_FACT);
         let output = parse_formula(input);
         let expected_output = build_neg_since(
-            build_not(test_formula(None)),
+            test_formula(None),
             test_formula(None),
             TimeInterval::new(default_start_time(), TS::infinity()),
         );
@@ -1097,11 +1097,11 @@ mod tests {
 
         let expected = build_once(
                 build_neg_since(
-                    build_not(build_once(
+                    build_once(
                         build_conj(
                             build_fact("P0", vec![]),
                             build_fact("P1", vec![])),
-                        TimeInterval::new(TS::new(0), TS::new(312)))),
+                        TimeInterval::new(TS::new(0), TS::new(312))),
                     build_fact("P2", vec!["x2", "x1"]),
                     TimeInterval::new(TS::new(0), TS::new(300))
                 ), TimeInterval::new(TS::new(1), TS::new(176))

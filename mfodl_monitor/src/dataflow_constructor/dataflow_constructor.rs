@@ -46,6 +46,7 @@ pub fn create_dataflow<G: Scope<Timestamp = usize>>(policy: Formula, data_stream
     if dataflow_constructor.stream_exists(&policy) {
         let (tmp_str, tmp_stream) = dataflow_constructor.get_stream(&policy);
         // add exhaust operator to filter all metadata before pushing data to output
+        //println!("OUTPUT {:?}", tmp_str);
         return (tmp_str.clone(), tmp_stream.exhaust(&mut 0, tmp_str, out).1);
     }
 
@@ -215,58 +216,6 @@ impl<'a, G: Scope<Timestamp = usize>> DataflowConstructor<G> {
 
         (f_vars, output)
     }
-
-    /*fn create_not_value_stream(&mut self, visitor: &mut usize, f_name: String, args : Vec<Arg>) -> (Vec<String>, MonitorStream<G>) {
-        *visitor = visitor.clone() + 1;
-        let exchange = Exchange::new(move |event| calculate_hash(event));
-        let f_vars = fv(args.clone());
-
-        let mut stash: HashSet<usize> = HashSet::new();
-        let mut vector1 = Vec::new();
-        let f_name_copy = f_name.clone();
-
-        let output =
-            self.data_stream.unary_notify(
-                exchange, "Not value Stream", None,
-                move |input, output, notificator| {
-                    input.for_each(|time, data| {
-                        data.swap(&mut vector1);
-                        for rec in vector1.drain(..) {
-                            let tp = time.time().clone();
-
-                            let f = parse_formula(&rec);
-                                match f.clone() {
-                                    Fact(name, _) => {
-                                        if name == f_name_copy {
-                                            stash.insert(tp);
-                                        }
-                                    }
-                                    Eos => {
-                                        output
-                                            .session(&time)
-                                            .give(MetaData(false, false));
-                                    }
-                                    _ => {}
-                                };
-                        }
-                        notificator.notify_at(time.delayed(&time.time()));
-                    });
-
-                    while let Some((cap, _tp)) = notificator.next() {
-                        let tp = cap.time().clone();
-                        if !stash.contains(&tp) {
-                            output.session(&cap).give(Data(true, vec![]));
-                            stash.remove(&tp);
-                        }
-                    }
-                });
-
-        self.stream_map
-            .insert(NOT_Pred(f_name, args), (f_vars.clone(), output.clone()));
-
-        (f_vars, output)
-    }*/
-
     fn create_let_stream(&mut self, visitor: &mut usize, f: &Formula, pred_args: &mut Vec<Arg>, alpha_attrs: &Vec<String>, stream: MonitorStream<G>) -> MonitorStream<G> {
         *visitor = visitor.clone() + 1;
         let (_, mut f_args) = split_f(f.clone());
@@ -471,39 +420,34 @@ impl<'a, G: Scope<Timestamp = usize>> DataflowConstructor<G> {
                 let (at, lhs) = self.create_stream_from_evaluation_plan(visitor, *e1.clone(), dedup, let_stream_map, let_attrs_map);
                 let (at1, rhs) = self.create_stream_from_evaluation_plan(visitor, *e2.clone(), dedup, let_stream_map, let_attrs_map);
 
-                (at1.clone(), lhs.distribute(&mut 0, true, &at, &at1).1.since(visitor,
+                lhs.distribute(&mut 0, true, &at, &at1).1.since(visitor,
                     rhs.distribute(&mut 0, false, &at, &at1).1,
                     self.time_stream.broadcast().clone(), &at, &at1, interval, dedup
-                ).1)
+                )
             }
             Expr::Until(e1, e2, interval) => {
                 let (at, lhs) = self.create_stream_from_evaluation_plan(visitor, *e1.clone(), dedup, let_stream_map, let_attrs_map);
                 let (at1, rhs) = self.create_stream_from_evaluation_plan(visitor, *e2.clone(), dedup, let_stream_map, let_attrs_map);
-                //println!("Until {:?}  {:?}", at, at1);
-                (at1.clone(), lhs.distribute(&mut 0, true, &at, &at1).1.until(
+                lhs.distribute(&mut 0, true, &at, &at1).1.until(
                     visitor,
                     rhs.distribute(&mut 0, false, &at, &at1).1,
                     self.time_stream.broadcast().clone(), &at, &at1, interval, dedup
-                ).1)
+                )
             }
             Expr::NegSince(e1, e2, interval) => {
                 let (at, lhs) = self.create_stream_from_evaluation_plan(visitor, *e1.clone(), dedup, let_stream_map, let_attrs_map);
                 let (at1, rhs) = self.create_stream_from_evaluation_plan(visitor, *e2.clone(), dedup, let_stream_map, let_attrs_map);
-                (at1.clone(),
-                 lhs.distribute(&mut 0, true, &at, &at1).1.neg_since(
+                lhs.distribute(&mut 0, true, &at, &at1).1.neg_since(
                     visitor, rhs.distribute(&mut 0, false, &at, &at1).1,
-                    self.time_stream.broadcast().clone(), &at, &at, interval, dedup).1
-                )
+                    self.time_stream.broadcast().clone(), &at, &at, interval, dedup)
             }
             Expr::NegUntil(e1, e2, interval) => {
                 let (at, lhs) = self.create_stream_from_evaluation_plan(visitor, *e1.clone(), dedup, let_stream_map, let_attrs_map);
                 let (at1, rhs) = self.create_stream_from_evaluation_plan(visitor, *e2.clone(), dedup, let_stream_map, let_attrs_map);
-
-                (at1.clone(),
-                 lhs.distribute(&mut 0, true, &at, &at1).1.neg_until(
+                lhs.distribute(&mut 0, true, &at, &at1).1.neg_until(
                     visitor, rhs.distribute(&mut 0, false, &at, &at1).1,
                     self.time_stream.broadcast().clone(), &at, &at1, interval, dedup
-                ).1)
+                )
             }
             UnionJoin(e1, e2) => {
                 let (at, lhs) = self.create_stream_from_evaluation_plan(visitor, *e1.clone(), dedup, let_stream_map, let_attrs_map);
@@ -514,11 +458,11 @@ impl<'a, G: Scope<Timestamp = usize>> DataflowConstructor<G> {
                 let (at, lhs) = self.create_stream_from_evaluation_plan(visitor, *e1.clone(), dedup, let_stream_map, let_attrs_map);
                 let (at1, rhs) = self.create_stream_from_evaluation_plan(visitor, *e2.clone(), dedup, let_stream_map, let_attrs_map);
                 //println!("ANTIjoin  {:?}   {:?}", at, at1);
-                (merge_variables_string(at.clone(), at1.clone()), lhs.anti_join(visitor, &rhs, &at, &at1).1)
+                lhs.anti_join(visitor, &rhs, &at, &at1)
             }
             Project(vars, expr) => {
                 let (at, stream) = self.create_stream_from_evaluation_plan(visitor, *expr.clone(), dedup, let_stream_map, let_attrs_map);
-                //println!("Projection {:?} {:?}", vars, at);
+                println!("Projection at {:?}  vars {:?}", at, vars);
                 stream.projection(visitor, &at, &vars)
             }
             Extend(var1, var2, expr) => {
@@ -846,7 +790,7 @@ mod tests {
 
     #[test]
     fn inspect_expression() {
-        let policy = "((P0(x2) UNTIL(0,22) P1(x1,x2)) AND (NOT (EXISTS y1. ((NOT (y1 = 28)) SINCE[0,*) P1(x2,y1)))))".to_string();
+        let policy = "(P0(x2,x1) AND (NOT ((NOT P1()) UNTIL[0,21) ((P2() AND (NOT ((33 = 13) AND (NOT P1())))) AND (NOT (25 = 0))))))".to_string();
         let times = vec![(0, 0), (1, 1), (2,2)];
 
         let data = vec![

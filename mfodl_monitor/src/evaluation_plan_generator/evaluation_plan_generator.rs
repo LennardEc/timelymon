@@ -402,7 +402,7 @@ mod tests {
         let f = parse_formula("P0() SINCE[0,10] (x2 = 0)");
         let expected = build_since(
             build_assignment(build_fact("P0", vec![])),
-            build_var_equals("x2".to_string(), Cst(Int(0))),
+            build_assignment(build_equals("x2", Cst(Int(0)))),
             TimeInterval::new(TS::new(0), TS::new(10))
         );
 
@@ -442,9 +442,8 @@ mod tests {
 
         let f = build_conj(lhs.clone(), rhs.clone());
 
-        let expected = build_filter_identify(
-            vec![Arg::Var(variable.to_string())],
-            variable.to_string(),
+        let expected = build_filter(
+            "x".to_string(),
             Cst(Int(5)),
             build_assignment(lhs),
         );
