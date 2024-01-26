@@ -164,12 +164,7 @@ fn main() {
     }
 }
 
-fn execute_from_stdin(
-    policy: String,
-    workers: usize,
-    step: usize,
-    out: i32,
-    dedup: bool, ) -> Vec<(usize, Vec<mfodl_monitor::dataflow_constructor::types::FlowValues>)> {
+fn execute_from_stdin(policy: String, workers: usize, step: usize, out: i32, dedup: bool, ) -> Vec<(usize, Vec<mfodl_monitor::dataflow_constructor::types::FlowValues>)> {
     let (send, recv) = std::sync::mpsc::channel();
     let send = std::sync::Arc::new(std::sync::Mutex::new(send));
 
@@ -198,13 +193,21 @@ fn execute_from_stdin(
                     ParserReturn::Data(tp, ts, val) => {
                         if current_is_set {
                             if tp == current {
-                                current_segment.push(val.to_string())
+                                if step == 1 {
+                                    input.session(cap.delayed(&tp)).give(val.to_string());
+                                    worker.step();
+                                } else {
+                                    current_segment.push(val.to_string())
+                                }
                             } else {
-                                time_input.session(time_cap.delayed(&current)).give(Timestamp(ts));
+                                time_input.session(time_cap.delayed(&tp)).give(Timestamp(ts));
                                 threshold = threshold + current_segment.len();
-                                input
-                                    .session(cap.delayed(&current))
-                                    .give_iterator(current_segment.clone().into_iter());
+
+                                if step == 1 {
+                                    input.session(cap.delayed(&tp)).give(val.to_string());
+                                } else {
+                                    input.session(cap.delayed(&tp)).give_iterator(current_segment.clone().into_iter());
+                                }
 
                                 current_segment.clear();
                                 current = tp;
@@ -215,17 +218,21 @@ fn execute_from_stdin(
                             current = tp;
                             current_is_set = true;
                             time_input.session(time_cap.delayed(&current)).give(Timestamp(ts));
-                            current_segment.push(val.to_string())
+
+                            if step == 1 {
+                                input.session(cap.delayed(&tp)).give(val.to_string());
+                                worker.step();
+                            } else {
+                                current_segment.push(val.to_string())
+                            }
                         }
                     }
                     ParserReturn::Watermark(wm) => {
                         threshold = threshold + current_segment.len();
-                        input
-                            .session(cap.delayed(&current))
-                            .give_iterator(current_segment.clone().into_iter());
+                        input.session(cap.delayed(&current)).give_iterator(current_segment.clone().into_iter());
                         let t = if wm < 0 { 0 } else { wm as usize };
-                        cap = cap.delayed(&t);
-                        time_cap = time_cap.delayed(&t);
+                        cap.downgrade(&t);
+                        time_cap.downgrade(&t);
                         worker.step();
                         current_segment.clear();
                     }
@@ -237,6 +244,8 @@ fn execute_from_stdin(
 
                 if threshold >= step {
                     worker.step();
+                    worker.step();
+                    println!("STEPPED");
                     threshold = 0;
                 }
             }
@@ -245,8 +254,7 @@ fn execute_from_stdin(
             time_input.session(cap.delayed(&new_prod)).give(TimeFlowValues::EOS);
             input.session(cap.delayed(&new_prod)).give("<eos>".parse().unwrap());
         }
-    })
-    .unwrap();
+    }).unwrap();
 
     if out == 0 {
         let res: Vec<_> = recv
@@ -261,13 +269,7 @@ fn execute_from_stdin(
     return vec![];
 }
 
-fn execute_from_file(
-    policy: String,
-    path_data: PathBuf,
-    workers: usize,
-    step: usize,
-    out: i32,
-    dedup: bool, ) -> Vec<(usize, Vec<mfodl_monitor::dataflow_constructor::types::FlowValues>)> {
+fn execute_from_file(policy: String, path_data: PathBuf, workers: usize, step: usize, out: i32, dedup: bool, ) -> Vec<(usize, Vec<mfodl_monitor::dataflow_constructor::types::FlowValues>)> {
     let (send, recv) = std::sync::mpsc::channel();
     let send = std::sync::Arc::new(std::sync::Mutex::new(send));
 
@@ -295,8 +297,8 @@ fn execute_from_file(
                 match segs {
                     Segment::Epoch(wm) => {
                         let t = if wm < 0 { 0 } else { wm as usize };
-                        time_cap = time_cap.delayed(&t);
-                        cap = cap.delayed(&t);
+                        time_cap.downgrade(&t);
+                        cap.downgrade(&t);
                         worker.step();
                         max_wm = t
                     }
@@ -304,9 +306,7 @@ fn execute_from_file(
                         max_tp = max(max_tp, tp);
                         time_input.session(time_cap.delayed(&tp)).give(Timestamp(ts));
                         threshold = threshold + val.len();
-                        input
-                            .session(cap.delayed(&tp))
-                            .give_iterator(val.into_iter());
+                        input.session(cap.delayed(&tp)).give_iterator(val.into_iter());
                         worker.step();
                     }
                 }

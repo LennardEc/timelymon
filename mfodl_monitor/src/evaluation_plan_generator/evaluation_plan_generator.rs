@@ -149,6 +149,7 @@ fn generate_boolean_evaluation_plan(f: Formula) -> Expr {
             let lhs_expr = build_assignment(*lhs);
             match *rhs.clone() {
                 Equals(var, val) => {
+                    println!("Build equals in conj {:?}", var);
                     match *val.clone() {
                         Arg::Var(var2) => {
                             if fv.contains(&val) {
@@ -184,6 +185,7 @@ fn generate_boolean_evaluation_plan(f: Formula) -> Expr {
             }
         }
         Equals(var, val) => {
+            println!("Equals outside conj {:?} {:?}", var, *val);
             build_var_equals(var, *val)
         }
         Disj(lhs, rhs) => {

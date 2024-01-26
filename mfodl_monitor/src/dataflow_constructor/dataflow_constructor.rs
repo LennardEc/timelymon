@@ -58,12 +58,14 @@ impl<'a, G: Scope<Timestamp = usize>> DataflowConstructor<G> {
     fn create_base_stream(&mut self, visitor: &mut usize, f: &Formula, ) -> (Vec<String>, MonitorStream<G>) {
         *visitor = visitor.clone() + 1;
         let (f_name, args) = new_split_fact(f);
+        println!("BASE {:?}", f);
         let exchange = Exchange::new(move |event| calculate_hash(event));
 
         let simple_mode = is_simple_mode(args.clone());
         let f_vars = fv(args.clone());
 
         let f_vars_args: Vec<Arg> = args.clone();
+
 
         let output =
             if !simple_mode {
@@ -268,6 +270,8 @@ impl<'a, G: Scope<Timestamp = usize>> DataflowConstructor<G> {
         *visitor = visitor.clone() + 1;
         let f_vars = vec![f.clone()];
 
+        println!("VALUE STREAM {:?}", f);
+
         let val = match value {
             Cst(x) => {x}
             Var(x) => {Str(x)}
@@ -321,7 +325,7 @@ impl<'a, G: Scope<Timestamp = usize>> DataflowConstructor<G> {
 
     fn create_stream(&mut self, visitor: &mut usize, f: &Formula, dedup: bool) {
         let plan = generate_evaluation_plan(f);
-        //println!("Generation plan created {:?}", plan);
+        println!("Generation plan created {}", plan);
         self.create_stream_from_evaluation_plan(visitor, plan, dedup, &mut HashMap::new(), &mut HashMap::new());
     }
 
@@ -462,7 +466,6 @@ impl<'a, G: Scope<Timestamp = usize>> DataflowConstructor<G> {
             }
             Project(vars, expr) => {
                 let (at, stream) = self.create_stream_from_evaluation_plan(visitor, *expr.clone(), dedup, let_stream_map, let_attrs_map);
-                println!("Projection at {:?}  vars {:?}", at, vars);
                 stream.projection(visitor, &at, &vars)
             }
             Extend(var1, var2, expr) => {
