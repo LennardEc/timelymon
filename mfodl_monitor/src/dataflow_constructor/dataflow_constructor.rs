@@ -58,7 +58,7 @@ impl<'a, G: Scope<Timestamp = usize>> DataflowConstructor<G> {
     fn create_base_stream(&mut self, visitor: &mut usize, f: &Formula, ) -> (Vec<String>, MonitorStream<G>) {
         *visitor = visitor.clone() + 1;
         let (f_name, args) = new_split_fact(f);
-        println!("BASE {:?}", f);
+        //println!("BASE {:?}", f);
         let exchange = Exchange::new(move |event| calculate_hash(event));
 
         let simple_mode = is_simple_mode(args.clone());
@@ -270,7 +270,7 @@ impl<'a, G: Scope<Timestamp = usize>> DataflowConstructor<G> {
         *visitor = visitor.clone() + 1;
         let f_vars = vec![f.clone()];
 
-        println!("VALUE STREAM {:?}", f);
+        //println!("VALUE STREAM {:?}", f);
 
         let val = match value {
             Cst(x) => {x}
@@ -325,7 +325,7 @@ impl<'a, G: Scope<Timestamp = usize>> DataflowConstructor<G> {
 
     fn create_stream(&mut self, visitor: &mut usize, f: &Formula, dedup: bool) {
         let plan = generate_evaluation_plan(f);
-        println!("Generation plan created {}", plan);
+        //println!("Generation plan created {}", plan);
         self.create_stream_from_evaluation_plan(visitor, plan, dedup, &mut HashMap::new(), &mut HashMap::new());
     }
 
@@ -443,7 +443,7 @@ impl<'a, G: Scope<Timestamp = usize>> DataflowConstructor<G> {
                 let (at1, rhs) = self.create_stream_from_evaluation_plan(visitor, *e2.clone(), dedup, let_stream_map, let_attrs_map);
                 lhs.distribute(&mut 0, true, &at, &at1).1.neg_since(
                     visitor, rhs.distribute(&mut 0, false, &at, &at1).1,
-                    self.time_stream.broadcast().clone(), &at, &at, interval, dedup)
+                    self.time_stream.broadcast().clone(), &at, &at1, interval, dedup)
             }
             Expr::NegUntil(e1, e2, interval) => {
                 let (at, lhs) = self.create_stream_from_evaluation_plan(visitor, *e1.clone(), dedup, let_stream_map, let_attrs_map);
@@ -474,6 +474,7 @@ impl<'a, G: Scope<Timestamp = usize>> DataflowConstructor<G> {
             }
             Filter(var, val, expr) => {
                 let (at, stream) = self.create_stream_from_evaluation_plan(visitor, *expr.clone(), dedup, let_stream_map, let_attrs_map);
+                //println!("         {:?}, {:?}", *expr.clone(), at);
                 stream.filter(visitor, at.clone(), var, val)
             }
             NegFilter(var, val, expr) => {
@@ -1464,7 +1465,7 @@ mod tests {
 
         let policy = "p(x, y) AND (x = y)".to_string();
 
-        println!("{}", parse_formula(&policy));
+        println!("{:?}", parse_formula(&policy));
 
         let expected = vec![];
 

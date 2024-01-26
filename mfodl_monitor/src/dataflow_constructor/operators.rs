@@ -208,7 +208,7 @@ impl<G: Scope<Timestamp = usize>> SupportOperators<G> for Stream<G, Record> {
         let out_stream = match out {
             0 => {//write to file
                 Filter::filter(self, move |rec| match rec {
-                    Data(true, tup) => { println!("{:?}", format_record(tup.clone())); true},
+                    Data(true, tup) => true, //{ println!("{:?}", format_record(tup.clone())); true},
                     _ => false
                 })
             },
@@ -410,7 +410,7 @@ impl<G: Scope<Timestamp = usize>> Operators<G> for Stream<G, Record> {
         *visitor = visitor.clone() + 1;
         // keys to join on
         let (new_attrs, lhs_key_indices, rhs_key_indices) = find_common_bound_variables2(lhs_attrs.clone(), rhs_attrs.clone());
-        println!("Join {:?}  {:?}", lhs_attrs, rhs_attrs);
+        //println!("Join {:?}  {:?}", lhs_attrs, rhs_attrs);
         // data structures
         let mut lhs_stash = HashMap::new();
         let mut rhs_stash = HashMap::new();
@@ -483,7 +483,7 @@ impl<G: Scope<Timestamp = usize>> Operators<G> for Stream<G, Record> {
             find_common_bound_variables2(lhs_attrs.clone(), rhs_attrs.clone());
         let is_equal_key = lhs_attrs == rhs_attrs;
 
-        println!("Union {:?}  {:?}", lhs_attrs, rhs_attrs);
+        //println!("Union {:?}  {:?}", lhs_attrs, rhs_attrs);
 
         let mut acc_data = HashMap::new();
         let lhs_pact = key_exchange_non_temporal!(lhs_key_indices);
@@ -969,7 +969,7 @@ impl<G: Scope<Timestamp = usize>> Operators<G> for Stream<G, Record> {
     fn filter(&self, visitor: &mut usize, attrs: Vec<String>, var: String, val: Arg, ) -> (Vec<String>, Stream<G, Record>) {
         *visitor = visitor.clone() + 1;
 
-        println!("FILTER {:?}  {:?}", attrs, var);
+        //println!("FILTER {:?}  {:?}", attrs, var);
 
         let lhs_indices = get_var_indices(&attrs, var);
         let output = match val {
