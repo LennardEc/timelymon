@@ -325,7 +325,8 @@ impl<'a, G: Scope<Timestamp = usize>> DataflowConstructor<G> {
 
     fn create_stream(&mut self, visitor: &mut usize, f: &Formula, dedup: bool) {
         let plan = generate_evaluation_plan(f);
-        //println!("Generation plan created {}", plan);
+        let optimized_plan = optimize_evaluation_plan(plan);
+        println!("Generation plan created {:?}", plan);
         self.create_stream_from_evaluation_plan(visitor, plan, dedup, &mut HashMap::new(), &mut HashMap::new());
     }
 
@@ -369,6 +370,15 @@ impl<'a, G: Scope<Timestamp = usize>> DataflowConstructor<G> {
                             self.create_false_stream(visitor)
                         }
                     }
+                    /*Antijoin(lhs, rhs) => {
+                        match (lhs.clone(), rhs.clone()) {
+                            (FULL, FULL) | (EMPTY, FULL) | (EMPTY, EMPTY) => self.create_false_stream(visitor),
+                            (FULL, EMPTY) => self.create_true_stream(visitor),
+                            (_, EMPTY) => lhs,
+                            (EMPTY, _) | (_, FULL) => self.create_false_stream(visitor),
+                            _ => Antijoin(lhs, Box::new(rhs))
+                        }
+                    }*/
                     _ => {
                         self.create_stream_from_evaluation_plan(visitor, generate_evaluation_plan(&f), dedup, let_stream_map, let_attrs_map)
                     }
@@ -459,9 +469,28 @@ impl<'a, G: Scope<Timestamp = usize>> DataflowConstructor<G> {
                 (merge_variables_string(at.clone(), at1.clone()), lhs.union(visitor, &rhs, &at, &at1).1)
             }
             Antijoin(e1, e2) => {
+                //println!("ANTIjoin  {:?}   {:?}", *e1.clone(), *e2.clone());
+                /*println!("ANTIjoin  {:?}   {:?}", *e1.clone(), *e2.clone());
+                match *e1.clone() {
+                    Assign(x) => {
+                        match *x.clone() {
+                            AntiConj(lhs, rhs) => {
+                                match (build_assignment(*lhs.clone()), build_assignment(*rhs.clone())) {
+                                    (FULL, FULL) | (EMPTY, FULL) | (EMPTY, EMPTY) => EMPTY,
+                                    (FULL, EMPTY) => FULL,
+                                    (_, EMPTY) => build_assignment(*lhs),
+                                    (EMPTY, _) => EMPTY,
+                                    (_, FULL) => EMPTY,
+                                    _ => {}
+                                }
+                            }
+                            _ => {}
+                        }
+                    }
+                    _ => {}
+                }*/
                 let (at, lhs) = self.create_stream_from_evaluation_plan(visitor, *e1.clone(), dedup, let_stream_map, let_attrs_map);
                 let (at1, rhs) = self.create_stream_from_evaluation_plan(visitor, *e2.clone(), dedup, let_stream_map, let_attrs_map);
-                //println!("ANTIjoin  {:?}   {:?}", at, at1);
                 lhs.anti_join(visitor, &rhs, &at, &at1)
             }
             Project(vars, expr) => {
