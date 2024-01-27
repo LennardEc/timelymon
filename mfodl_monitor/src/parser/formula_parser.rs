@@ -182,12 +182,12 @@ named!(temp_or_since<&str, Formula>,
                     None => lhs
                 }
             }
-            Formula::NotEquals(x, y) => {
+            /*Formula::NotEquals(x, y) => {
                 match rhs {
                     Some((v, interval)) => build_neg_since(Equals(x,y), v, interval),
                     None => lhs
                 }
-            }
+            }*/
             _ => {
                 match rhs {
                     Some((v, interval)) => build_since(lhs, v, interval),
@@ -216,12 +216,12 @@ named!(temp_or_until<&str, Formula>,
                     None => lhs
                 }
             }
-            Formula::NotEquals(x, y) => {
+            /*Formula::NotEquals(x, y) => {
                 match rhs {
                     Some((v, interval)) => build_neg_until(Equals(x,y), v, interval),
                     None => lhs
                 }
-            }
+            }*/
             _ => {
                 match rhs {
                     Some((v, interval)) => build_until(lhs, v, interval),

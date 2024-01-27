@@ -18,8 +18,6 @@ pub enum Formula {
     Fact(String, Vec<Arg>),
     Not(Box<Formula>),
     Equals(String, Box<Arg>),
-    NumberEquals(i64, i64),
-    NotEquals(String, Box<Arg>),
 
     Conj(Box<Formula>, Box<Formula>),
     Disj(Box<Formula>, Box<Formula>),
@@ -194,12 +192,6 @@ impl fmt::Display for Formula {
             }
             Equals(var, val) => {
                 str.push_str(&format!("{} == {}", var.to_string(), val.to_string()));
-            }
-            NumberEquals(var, val) => {
-                str.push_str(&format!("{:?} == {:?}", var, val));
-            }
-            NotEquals(var, val) => {
-                str.push_str(&format!("{} != {}", var.to_string(), val.to_string()));
             }
             Conj(f1, f2) => {
                 let mut tmp = String::new();
@@ -448,17 +440,9 @@ pub fn build_equals(var: &str, val: Arg) -> Formula {
     Equals(var.to_string(), Box::new(val))
 }
 
-pub fn build_num_equals(var: i64, val: Arg) -> Formula {
-    let num_val = match val {
-        Arg::Cst(Int(x)) => {x as i64}
-        _ => {var+1} //string is always full
-    };
-    NumberEquals(var, num_val)
-}
-
-pub fn build_not_equals(var: &str, val: Arg) -> Formula {
+/*pub fn build_not_equals(var: &str, val: Arg) -> Formula {
     NotEquals(var.to_string(), Box::new(val))
-}
+}*/
 
 pub fn build_conj(lhs: Formula, rhs: Formula) -> Formula {
     match (lhs.clone(), rhs.clone()) {
