@@ -41,10 +41,16 @@ pub fn create_dataflow<G: Scope<Timestamp = usize>>(policy: Formula, data_stream
         time_stream
     };
     let mut visitor = 0;
-    dataflow_constructor.create_stream(&mut visitor, &policy, dedup);
+    let plan = generate_evaluation_plan(&policy.clone());
+    let optimized_plan = optimize_evaluation_plan(plan.clone());
+    //println!("Generation plan created {:?}", plan);
+    //println!("Optimized plan          {:?}", optimized_plan);
+    dataflow_constructor.create_stream(&mut visitor, optimized_plan.clone(), dedup);
 
-    if dataflow_constructor.stream_exists(&policy) {
-        let (tmp_str, tmp_stream) = dataflow_constructor.get_stream(&policy);
+
+
+    if dataflow_constructor.stream_exists(optimized_plan.clone()) {
+        let (tmp_str, tmp_stream) = dataflow_constructor.get_stream(optimized_plan.clone());
         // add exhaust operator to filter all metadata before pushing data to output
         //println!("OUTPUT {:?}", tmp_str);
         return (tmp_str.clone(), tmp_stream.exhaust(&mut 0, tmp_str, out).1);
@@ -322,12 +328,8 @@ impl<'a, G: Scope<Timestamp = usize>> DataflowConstructor<G> {
         (vec![], output)
     }
 
-    fn create_stream(&mut self, visitor: &mut usize, f: &Formula, dedup: bool) {
-        let plan = generate_evaluation_plan(f);
-        let optimized_plan = optimize_evaluation_plan(plan.clone());
-        println!("Generation plan created {:?}", plan);
-        println!("Optimized plan          {:?}", optimized_plan);
-        self.create_stream_from_evaluation_plan(visitor, plan.clone(), dedup, &mut HashMap::new(), &mut HashMap::new());
+    fn create_stream(&mut self, visitor: &mut usize, plan: Expr, dedup: bool) {
+        self.create_stream_from_evaluation_plan(visitor, plan, dedup, &mut HashMap::new(), &mut HashMap::new());
     }
 
 
@@ -482,20 +484,15 @@ impl<'a, G: Scope<Timestamp = usize>> DataflowConstructor<G> {
         out
     }
 
-    fn stream_exists(&self, f: &Formula) -> bool {
-        let plan = generate_evaluation_plan(f);
+    fn stream_exists(&self, plan: Expr) -> bool {
         self.stream_map.contains_key(&plan)
     }
 
-    fn get_stream(&self, f: &Formula) -> (Vec<String>, MonitorStream<G>) {
-        if !self.stream_exists(f) {
-            panic!(
-                "Attempting to use an uninitialised stream for {}",
-                f.to_string()
-            )
+    fn get_stream(&self, plan: Expr) -> (Vec<String>, MonitorStream<G>) {
+        if !self.stream_exists(plan.clone()) {
+            panic!("Attempting to use an uninitialised stream for {:?}", plan.clone())
         }
-        let plan = generate_evaluation_plan(f);
-        self.stream_map.get(&plan).unwrap().clone()
+        self.stream_map.get(&plan.clone()).unwrap().clone()
     }
 }
 

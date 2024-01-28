@@ -386,9 +386,9 @@ fn build_extend(var1: String, var2: String, expr: Expr) -> Expr {
     Extend(var1, var2, Box::new(expr))
 }
 
-fn build_neg_filter(var: String, val: Arg, expr: Expr) -> Expr {
+/*fn build_neg_filter(var: String, val: Arg, expr: Expr) -> Expr {
     NegFilter(var, val, Box::new(expr))
-}
+}*/
 
 fn build_expr_equals(var: String, val: Arg) -> Expr {
     Expr::Equals(var, Box::new(val))
