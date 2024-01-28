@@ -279,7 +279,7 @@ named!(formula_l1<&str, Formula>,
 //              exists | forall | fact
 named!(formula_l2<&str, Formula>,
     ws!(alt_complete!(
-        true_f | false_f | base_value | once | eventually | bracketted_formula | prev | next | forall | exists | fact | empty_fact | eos | num_equals | equals | always | historically
+        true_f | false_f | base_value | once | eventually | bracketted_formula | prev | next | forall | exists | empty_fact | fact | eos | num_equals | equals | always | historically
     ))
 );
 

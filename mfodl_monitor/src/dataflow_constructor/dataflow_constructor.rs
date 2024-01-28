@@ -43,11 +43,9 @@ pub fn create_dataflow<G: Scope<Timestamp = usize>>(policy: Formula, data_stream
     let mut visitor = 0;
     let plan = generate_evaluation_plan(&policy.clone());
     let optimized_plan = optimize_evaluation_plan(plan.clone());
-    //println!("Generation plan created {:?}", plan);
-    //println!("Optimized plan          {:?}", optimized_plan);
+    println!("Original  plan {:?}", plan);
+    println!("Optimized plan {:?}", optimized_plan);
     dataflow_constructor.create_stream(&mut visitor, optimized_plan.clone(), dedup);
-
-
 
     if dataflow_constructor.stream_exists(optimized_plan.clone()) {
         let (tmp_str, tmp_stream) = dataflow_constructor.get_stream(optimized_plan.clone());
@@ -63,10 +61,7 @@ pub fn create_dataflow<G: Scope<Timestamp = usize>>(policy: Formula, data_stream
 impl<'a, G: Scope<Timestamp = usize>> DataflowConstructor<G> {
     fn create_base_stream(&mut self, visitor: &mut usize, f: &Formula) -> (Vec<String>, MonitorStream<G>) {
         *visitor = visitor.clone() + 1;
-
-        println!("   {:?}", f.clone());
         let (f_name, args) = new_split_fact(f);
-        println!("BASE {:?}   {:?}", f_name, args);
         let exchange = Exchange::new(move |event| calculate_hash(event));
 
         let simple_mode = is_simple_mode(args.clone());
@@ -90,8 +85,7 @@ impl<'a, G: Scope<Timestamp = usize>> DataflowConstructor<G> {
                             let f_vars_args_copy = f_vars_args.clone();
 
                             data.iter().for_each(|d| {
-                                let f = parse_formula(&d);
-                                match f.clone() {
+                                match parse_formula(&d) {
                                     Formula::Fact(name, vec) => {
                                         if vec.is_empty() && name == name_copy {
                                             output.session(&time).give(Data(true, vec![]));
@@ -165,8 +159,8 @@ impl<'a, G: Scope<Timestamp = usize>> DataflowConstructor<G> {
                             let name_copy = f_name.clone();
 
                             data.iter().for_each(|d| {
-                                let f = parse_formula(&d);
-                                match f.clone() {
+                                //println!("In operator {:?}", d);
+                                match parse_formula(&d) {
                                     Formula::Fact(name, vec) => {
                                         if vec.is_empty() && name == name_copy {
                                             output.session(&time).give(Data(true, vec![]));

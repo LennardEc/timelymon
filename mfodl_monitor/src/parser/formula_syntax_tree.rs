@@ -97,14 +97,18 @@ impl fmt::Display for Formula {
             CstFact(name,args) => {
                 str.push_str(&name);
 
-                let mut tmp = String::new();
-                for i in 0..(args.len() - 1) {
-                    tmp.push_str(&args[i].to_string());
-                    tmp.push(',');
-                }
-                tmp.push_str(&args[args.len() - 1].to_string());
+                if !args.is_empty() {
+                    let mut tmp = String::new();
+                    for i in 0..(args.len() - 1) {
+                        tmp.push_str(&args[i].to_string());
+                        tmp.push(',');
+                    }
+                    tmp.push_str(&args[args.len() - 1].to_string());
 
-                str.push_str(&bracket_string(tmp));
+                    str.push_str(&bracket_string(tmp));
+                } else {
+                    str.push_str("()");
+                }
             }
             Fact(name, args) => {
                 str.push_str(&name);
@@ -118,6 +122,8 @@ impl fmt::Display for Formula {
                     tmp.push_str(&args[args.len() - 1].to_string());
 
                     str.push_str(&bracket_string(tmp));
+                } else {
+                    str.push_str("()");
                 }
             }
             Once(lhs, time) => {

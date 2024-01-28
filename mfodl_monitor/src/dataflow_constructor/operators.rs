@@ -2291,6 +2291,7 @@ impl<G: Scope<Timestamp = usize>> Operators<G> for Stream<G, Record> {
 
                 notificator.for_each(&[time_input.frontier(), lhs_input.frontier(), rhs_input.frontier()],|time, _| {
                     let frontier_tp = time.time().clone();
+
                     // given the alphas and betas, eliminate betas and or output values
                     out(anti_temporal_until(frontier_tp, &mut alphas, &mut time_table, interval,lowest_tp_ts), &mut results, &mut unique_res);
 

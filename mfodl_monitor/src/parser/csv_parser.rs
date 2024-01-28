@@ -1,11 +1,13 @@
 use nom::IResult::*;
-use nom::{alphanumeric, digit, IResult};
+use nom::{alphanumeric, digit, IResult, print};
 use std::collections::{BTreeMap, HashSet};
 use std::io::{BufRead, BufReader};
 use std::path::PathBuf;
 
 use parser::formula_syntax_tree::{Formula, Constant, build_fact_const};
 use std::fs::File;
+use dataflow_constructor::operators::process_alpha;
+use Formula::CstFact;
 
 use parser::csv_parser::ParserReturn::Watermark;
 use parser::csv_parser::Segment::{Epoch, Seg};
@@ -404,8 +406,29 @@ named!(parse_command_extended<&str, ParserReturn>,
         opt!(digit) >> opt!(tag!("'")) >> command: take_until!(",") >>
         char!(',') >> tag!("tp") >> char!('=') >> tp: digit >>
         char!(',') >> tag!("ts") >> char!('=') >> ts: digit >>
-        char!(',') >> alphanumeric >> char!('=') >> args: separated_list_complete!(attr_name, arg) >>
-        (ParserReturn::Data(tp.parse::<usize>().unwrap(), ts.parse::<usize>().unwrap(), build_fact_const(command, args)))
+        opt_args: opt!(complete!(tailing_arguments)) >>
+        //char!(',') >> alphanumeric >> char!('=') >> args: separated_list_complete!(attr_name, arg) >>
+        (match opt_args {
+            Some(args) => ParserReturn::Data(tp.parse::<usize>().unwrap(), ts.parse::<usize>().unwrap(), build_fact_const(command, args)),
+            None => ParserReturn::Data(tp.parse::<usize>().unwrap(), ts.parse::<usize>().unwrap(), build_fact_const(command, vec![]))
+        })
+    ))
+);
+
+named!(tailing_arguments<&str, Vec<Constant>>,
+   ws!(do_parse!(
+        char!(',') >> alphanumeric >> char!('=') >>
+        args: separated_list_complete!(attr_name, arg) >>
+        (args)
+    ))
+);
+
+named!(parse_empty_command<&str, ParserReturn>,
+    ws!(do_parse!(
+        opt!(digit) >> opt!(tag!("'")) >> command: take_until!(",") >>
+        char!(',') >> tag!("tp") >> char!('=') >> tp: digit >>
+        char!(',') >> tag!("ts") >> char!('=') >> ts: digit >>
+        (ParserReturn::Data(tp.parse::<usize>().unwrap(), ts.parse::<usize>().unwrap(), CstFact(command.to_string(), vec![])))
     ))
 );
 
@@ -508,6 +531,12 @@ mod tests {
             ParserReturn::Error(e) => {e},
             _ => {"".to_string()}
         });
+    }
+
+    #[test]
+    fn test_parser_ext1() {
+        let t = parser_extended("A, tp=7, ts=7").unwrap();
+        assert_eq!(Data(7, 7, CstFact("A".to_string(), vec![])), t.1);
     }
 
     #[test]

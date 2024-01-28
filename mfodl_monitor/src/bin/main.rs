@@ -244,8 +244,6 @@ fn execute_from_stdin(policy: String, workers: usize, step: usize, out: i32, ded
 
                 if threshold >= step {
                     worker.step();
-                    worker.step();
-                    println!("STEPPED");
                     threshold = 0;
                 }
             }
