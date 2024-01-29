@@ -25,6 +25,7 @@ use timely::dataflow::operators::generic::builder_rc::OperatorBuilder;
 use timely::progress::{Antichain, Timestamp};
 use dataflow_constructor::observation_sequence::{InfinityIntervalsReturn, ObservationSequence, TimeSeq};
 use dataflow_constructor::observation_sequence::InfinityIntervalsReturn::Literal;
+use parser::formula_syntax_tree::Constant::Int;
 use timeunits::TimeInterval;
 
 pub trait OperatorsWithSummary<G, D1> where G: Scope, D1: timely::Data {
@@ -410,7 +411,8 @@ impl<G: Scope<Timestamp = usize>> Operators<G> for Stream<G, Record> {
         *visitor = visitor.clone() + 1;
         // keys to join on
         let (new_attrs, lhs_key_indices, rhs_key_indices) = find_common_bound_variables2(lhs_attrs.clone(), rhs_attrs.clone());
-        //println!("Join {:?}  {:?}", lhs_attrs, rhs_attrs);
+        //println!("Join {:?}  {:?}     lhs {:?}  rhs: {:?}", lhs_attrs, rhs_attrs, lhs_key_indices, rhs_key_indices);
+
         // data structures
         let mut lhs_stash = HashMap::new();
         let mut rhs_stash = HashMap::new();
@@ -430,7 +432,7 @@ impl<G: Scope<Timestamp = usize>> Operators<G> for Stream<G, Record> {
                           match rec {
                               Data(_, tuple) => {
                                   //println!("LHS:  {:?}", tuple);
-                                  let (key, non_key) = split_keys(tuple, &lhs_key_indices);
+                                  let (key, non_key) = split_keys(tuple.clone(), &lhs_key_indices);
                                   save_keyed_tuple(&key, &non_key, *time, &mut lhs_stash);
                                   join_with_original_order(key, non_key, lhs_key_indices.clone(), *time, &rhs_stash, true).into_iter().for_each(|t| {
                                       output.session(&time).give(Data(true, t))
@@ -451,7 +453,7 @@ impl<G: Scope<Timestamp = usize>> Operators<G> for Stream<G, Record> {
                           match rec {
                               Data(_, tuple) => {
                                   //println!("RHS:  {:?}", tuple);
-                                  let (key, non_key) = split_keys(tuple, &rhs_key_indices);
+                                  let (key, non_key) = split_keys(tuple.clone(), &rhs_key_indices);
                                   save_keyed_tuple(&key, &non_key, *time, &mut rhs_stash);
                                   join_with_original_order(key, non_key, lhs_key_indices.clone(), *time, &lhs_stash, false).into_iter().for_each(|t| {
                                       output.session(&time).give(Data(true, t))
@@ -479,7 +481,7 @@ impl<G: Scope<Timestamp = usize>> Operators<G> for Stream<G, Record> {
 
     fn union(&self, visitor: &mut usize, rhs_stream: &Stream<G, Record>, lhs_attrs: &Vec<String>, rhs_attrs: &Vec<String>, ) -> (Vec<String>, Stream<G, Record>) {
         *visitor = visitor.clone() + 1;
-        let (new_attr_order, lhs_key_indices, rhs_key_indices) =
+        let (_new_attr_order, lhs_key_indices, rhs_key_indices) =
             find_common_bound_variables2(lhs_attrs.clone(), rhs_attrs.clone());
         let is_equal_key = lhs_attrs == rhs_attrs;
 
@@ -538,7 +540,7 @@ impl<G: Scope<Timestamp = usize>> Operators<G> for Stream<G, Record> {
                 },
         );
 
-        (new_attr_order.clone(), output_stream)
+        (lhs_attrs.clone(), output_stream)
     }
 
     fn anti_join(&self, visitor: &mut usize, rhs_stream: &Stream<G, Record>, lhs_attrs: &Vec<String>, rhs_attrs: &Vec<String>, ) -> (Vec<String>, Stream<G, Record>) {
@@ -608,7 +610,7 @@ impl<G: Scope<Timestamp = usize>> Operators<G> for Stream<G, Record> {
             },
         );
 
-        (new_attrs.clone(), output_stream)
+        (lhs_attrs.clone(), output_stream)
     }
 
     fn projection(&self, visitor: &mut usize, attrs: &Vec<String>, unwanted_vars: &Vec<String>, ) -> (Vec<String>, Stream<G, Record>) {

@@ -43,8 +43,8 @@ pub fn create_dataflow<G: Scope<Timestamp = usize>>(policy: Formula, data_stream
     let mut visitor = 0;
     let plan = generate_evaluation_plan(&policy.clone());
     let optimized_plan = optimize_evaluation_plan(plan.clone());
-    //println!("Original  plan {:?}", plan);
-    //println!("Optimized plan {:?}", optimized_plan);
+    println!("Original  plan {:?}", plan);
+    println!("Optimized plan {:?}", optimized_plan);
     dataflow_constructor.create_stream(&mut visitor, optimized_plan.clone(), dedup);
 
     if dataflow_constructor.stream_exists(optimized_plan.clone()) {
@@ -389,16 +389,17 @@ impl<'a, G: Scope<Timestamp = usize>> DataflowConstructor<G> {
             }
             Expr::Once(e1, interval) =>{
                 let (at, stream) = self.create_stream_from_evaluation_plan(visitor, *e1.clone(), dedup, let_stream_map, let_attrs_map);
-                if interval.get_start() == Some(0) && interval.is_infinite() {
+                /*if interval.get_start() == Some(0) && interval.is_infinite() {
                     (at.clone(), stream.distribute(&mut 0, false, &vec![], &at).1.
                         once_zero_inf(visitor, &at).1)
-                } else {
+                } else {*/
                     (at.clone(), stream.distribute(&mut 0, false, &vec![], &at).1.
                         once(visitor, &self.time_stream.broadcast(),&at, interval, dedup).1)
-                }
+                //}
             }
             Expr::Eventually(e1, interval) =>{
                 let (at, stream) = self.create_stream_from_evaluation_plan(visitor, *e1.clone(), dedup, let_stream_map, let_attrs_map);
+                println!("at {:?}", at.clone());
                 if interval.get_start() == Some(0) && interval.is_infinite() {
                     (at.clone(), stream.distribute(&mut 0, false, &vec![], &at).1.
                         eventually_zero_inf(visitor, &at).1)
@@ -443,7 +444,7 @@ impl<'a, G: Scope<Timestamp = usize>> DataflowConstructor<G> {
             UnionJoin(e1, e2) => {
                 let (at, lhs) = self.create_stream_from_evaluation_plan(visitor, *e1.clone(), dedup, let_stream_map, let_attrs_map);
                 let (at1, rhs) = self.create_stream_from_evaluation_plan(visitor, *e2.clone(), dedup, let_stream_map, let_attrs_map);
-                (merge_variables_string(at.clone(), at1.clone()), lhs.union(visitor, &rhs, &at, &at1).1)
+                (at.clone(), lhs.union(visitor, &rhs, &at, &at1).1)
             }
             Antijoin(e1, e2) => {
                 let (at, lhs) = self.create_stream_from_evaluation_plan(visitor, *e1.clone(), dedup, let_stream_map, let_attrs_map);
@@ -460,7 +461,6 @@ impl<'a, G: Scope<Timestamp = usize>> DataflowConstructor<G> {
             }
             Filter(var, val, expr) => {
                 let (at, stream) = self.create_stream_from_evaluation_plan(visitor, *expr.clone(), dedup, let_stream_map, let_attrs_map);
-                //println!("         {:?}, {:?}", *expr.clone(), at);
                 stream.filter(visitor, at.clone(), var, val)
             }
             NegFilter(var, val, expr) => {

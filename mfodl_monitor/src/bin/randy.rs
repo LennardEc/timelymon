@@ -319,7 +319,8 @@ fn timely_benchmark(worker_num: Vec<i32>, operators: Vec<i32>, free_variables: V
                                 println!("     End {:?}", end);
 
                                 if !verify_result(format!("result_verimon_{name}_{t}")) {
-                                    println!("----------------------------------------------------------------------------- False")
+                                    println!("----------------------------------------------------------------------------- False");
+                                    panic!()
                                 }
                                 //println!("-----------------------------------------------{:?}", verify_result(format!("result_verimon_{name}_{t}")));
                                 //assert!(verify_result(format!("result_verimon_{name}_{t}")));
@@ -508,7 +509,7 @@ fn verify_result(ver_res: String) -> bool {
 }
 
 fn main() {
-    let operators = vec![5];//, 5, 10, 15]; //4, 5, 10, 15, 20, 25, 30];//, 35, 40, 45 50];//, 10, 20, 30, 40, 50];//, 60, 70, 80, 90, 100];
+    let operators = vec![4, 5, 10];//, 5, 10, 15]; //4, 5, 10, 15, 20, 25, 30];//, 35, 40, 45 50];//, 10, 20, 30, 40, 50];//, 60, 70, 80, 90, 100];
     let free_variables = vec![2, 4, 6, 8, 10];
     let trace_len = vec![10, 25, 50];//, 100];//, 250];
     let num_formulas = 3;
