@@ -6748,7 +6748,7 @@ mod test {
         let data = parse_file_to_segments(path);
 
         let res_path = "/Users/krq770/CLionProjects/timelymon/mfodl_monitor/data/Experiments/Operators_4/Free_variables_2/op4fv2i1/result_verimon_op4fv2i1_50".to_string();
-        let expected = parse_verimon_results(res_path);
+        let expected = parse_verimon_results(res_path, (false, 0));
 
         //assert!(false);
         let (send, recv) = std::sync::mpsc::channel();
@@ -6863,7 +6863,7 @@ mod test {
         let data = parse_file_to_segments(path);
 
         let res_path = "/Users/krq770/CLionProjects/timelymon/mfodl_monitor/data/Experiments/Operators_4/Free_variables_6/op4fv6i2/result_verimon_op4fv6i2_50".to_string();
-        let expected = parse_verimon_results(res_path);
+        let expected = parse_verimon_results(res_path, (false, 0));
 
         //assert!(false);
         let (send, recv) = std::sync::mpsc::channel();
@@ -6977,7 +6977,7 @@ mod test {
         let data = parse_file_to_segments(path);
 
         let res_path = "/Users/krq770/CLionProjects/timelymon/mfodl_monitor/data/Experiments/Operators_5/Free_variables_2/op5fv2i0/result_verimon_op5fv2i0_25".to_string();
-        let expected = parse_verimon_results(res_path);
+        let expected = parse_verimon_results(res_path, (false, 0));
 
         //assert!(false);
         let (send, recv) = std::sync::mpsc::channel();
@@ -7109,7 +7109,7 @@ mod test {
         let data = parse_file_to_segments(path);
 
         let res_path = "/Users/krq770/CLionProjects/timelymon/mfodl_monitor/data/Experiments/Operators_4/Free_variables_2/op4fv2i1/result_verimon_op4fv2i1_50".to_string();
-        let expected = parse_verimon_results(res_path);
+        let expected = parse_verimon_results(res_path, (false, 0));
 
         //assert!(false);
         let (send, recv) = std::sync::mpsc::channel();

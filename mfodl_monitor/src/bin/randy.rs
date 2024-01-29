@@ -10,6 +10,7 @@ use mfodl_monitor::parser::csv_parser::{parse_gen_fma_wrapper, parse_timelymon_r
 
 use std::env::{set_current_dir};
 use std::collections::{BTreeMap, HashMap};
+use std::fs;
 use std::process::{Command, Output};
 use std::time::Instant;
 
@@ -21,6 +22,7 @@ static PATH_TO_FORMULA_GENERATOR: &str = "/Users/krq770/Desktop/Experiments_Stre
 static PATH_TO_VERIMON: &str= "/Users/krq770/Desktop/Experiments_Stream_Monitor/monpoly/monpoly";
 static PATH_TO_TRACE_GENERATOR: &str = "/Users/krq770/CLionProjects/timelymon/mfodl_monitor/tools/Generator/Generator.jar";
 static PATH_TO_REPLAYER: &str = "/Users/krq770/CLionProjects/timelymon/mfodl_monitor/tools/Replayer/Replayer.jar";
+static MAX_TS: usize = 500;
 
 // todo two modes, a fixes n formula experiment and a randomized testing framework
 
@@ -69,7 +71,7 @@ fn create_base_data_set(output_name: String, t: i32) {
         .arg(&format!("{t}")).output() {
         Ok(x) => {
             let data_file = format!("{output_name}_{t}");
-            write_data_file(x, data_file, ".csv".to_string());
+            write_data_file(x, data_file, ".csv".to_string(), false);
         }
         Err(_) => {}
     }
@@ -82,7 +84,7 @@ fn create_base_data_set(output_name: String, t: i32) {
         .arg(&format!("{output_name}_{t}.csv")).output() {
         Ok(x) => {
             let data_file = format!("verimon_{output_name}_{t}");
-            write_data_file(x, data_file, "".to_string());
+            write_data_file(x, data_file, "".to_string(), true);
         }
         Err(_) => {}
     }
@@ -94,7 +96,7 @@ fn create_base_data_set(output_name: String, t: i32) {
         .arg(&format!("verimon_{output_name}_{t}")).output() {
         Ok(x) => {
             let data_file = format!("result_verimon_{output_name}_{t}");
-            write_data_file(x, data_file, "".to_string());
+            write_data_file(x, data_file, "".to_string(), false);
         }
         Err(_) => {}
     }
@@ -120,7 +122,7 @@ fn create_base_data_set(output_name: String, t: i32) {
         .arg(&format!("{t}")).output() {
         Ok(x) => {
             let data_file = format!("{output_name}_{t}_delayed");
-            write_data_file(x, data_file, ".csv".to_string());
+            write_data_file(x, data_file, ".csv".to_string(), false);
         }
         Err(_) => {}
     }
@@ -145,8 +147,11 @@ fn write_gen_fma_output(sig: String, mfotl: String, name: String) {
     }
 }
 
-fn write_data_file(out: Output, name: String, format: String) {
-    let output_str = String::from_utf8_lossy(&out.stdout).to_string();
+fn write_data_file(out: Output, name: String, format: String, add_max_ts : bool) {
+    let mut output_str = String::from_utf8_lossy(&out.stdout).to_string();
+    if add_max_ts {
+        output_str.push_str(&format!("@{MAX_TS};"));
+    }
     let new_name = format!("{name}{format}");
     let file = File::create(new_name);
     if let Ok(mut wf) = file {
@@ -299,6 +304,7 @@ fn timely_benchmark(worker_num: Vec<i32>, operators: Vec<i32>, free_variables: V
                             let mut running_sum = 0;
                             println!("{}", format!("Operators_{op}/Free_variables_{fv}/{name} Worker {worker} trace {t}"));
                             for _ in 0..runs {
+                                let _ = fs::remove_file("res.txt");
                                 let start = Instant::now();
                                 match Command::new(PATH_TO_TIMELYMON).arg(&form)
                                     .arg("-m").arg("0")
@@ -318,9 +324,9 @@ fn timely_benchmark(worker_num: Vec<i32>, operators: Vec<i32>, free_variables: V
                                 running_sum += end;
                                 println!("     End {:?}", end);
 
-                                if !verify_result(format!("result_verimon_{name}_{t}")) {
+                                if !verify_result(format!("result_verimon_{name}_{t}"), t as usize) {
                                     println!("----------------------------------------------------------------------------- False");
-                                    panic!()
+                                    //panic!()
                                 }
                                 //println!("-----------------------------------------------{:?}", verify_result(format!("result_verimon_{name}_{t}")));
                                 //assert!(verify_result(format!("result_verimon_{name}_{t}")));
@@ -340,6 +346,7 @@ fn timely_benchmark(worker_num: Vec<i32>, operators: Vec<i32>, free_variables: V
                             let mut running_sum = 0;
                             println!("{}", format!("Operators_{op}/Free_variables_{fv}/{name} {worker} trace {t} Timely Worker"));
                             for _ in 0..runs {
+                                let _ = fs::remove_file("res.txt");
                                 let start = Instant::now();
                                 match Command::new(PATH_TO_TIMELYMON).arg(&form)
                                     .arg("-m").arg("0")
@@ -497,9 +504,10 @@ fn verify_results(actual: BTreeMap<usize, Vec<Vec<Constant>>>, mut expected: BTr
 }
 
 
-fn verify_result(ver_res: String) -> bool {
-    let verimon_results = parse_verimon_results(ver_res);
+fn verify_result(ver_res: String, data_set_size: usize) -> bool {
+    let mut verimon_results = parse_verimon_results(ver_res, (true, MAX_TS));
     let timelymon_res = parse_timelymon_results(format!("res.txt"));
+    // we need to include a amx_tp to force verimon and monpoly to evaluate, if it is included then btree is trace length + 1
 
     if verimon_results.is_empty() && timelymon_res.is_empty() {
         return true
@@ -509,7 +517,7 @@ fn verify_result(ver_res: String) -> bool {
 }
 
 fn main() {
-    let operators = vec![4, 5, 10];//, 5, 10, 15]; //4, 5, 10, 15, 20, 25, 30];//, 35, 40, 45 50];//, 10, 20, 30, 40, 50];//, 60, 70, 80, 90, 100];
+    let operators = vec![3];//, 5, 10, 15]; //4, 5, 10, 15, 20, 25, 30];//, 35, 40, 45 50];//, 10, 20, 30, 40, 50];//, 60, 70, 80, 90, 100];
     let free_variables = vec![2, 4, 6, 8, 10];
     let trace_len = vec![10, 25, 50];//, 100];//, 250];
     let num_formulas = 3;

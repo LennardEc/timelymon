@@ -115,7 +115,7 @@ fn delay_input(policy: String, path_data: String, path_result: String, workers: 
     let (tps, result) = parse_delay_csv_file_to_vec(path_data);
     println!("Size res: {}", result.len());
 
-    let expected = parse_verimon_results(path_result);
+    let expected = parse_verimon_results(path_result, (false, 0));
     println!("Time elapsed preparation is: {:?}", start.elapsed());
 
     let start_overhead = Instant::now();
@@ -225,7 +225,7 @@ fn out_order_tuple_input(policy: String, path_data: String, path_result: String,
     let mut rng = StdRng::new().unwrap();
     rng.shuffle(&mut timed_data);
 
-    let expected = parse_verimon_results(path_result);
+    let expected = parse_verimon_results(path_result, (false, 0));
     println!("Time elapsed preparation is: {:?}", start.elapsed());
 
     let start_overhead = Instant::now();
@@ -337,7 +337,7 @@ fn out_order_input(policy: String, path_data: String, path_result: String, worke
         datas.push(tuples.clone());
     });
 
-    let expected = parse_verimon_results(path_result);
+    let expected = parse_verimon_results(path_result, (false, 0));
     println!("Time elapsed preparation is: {:?}", start.elapsed());
 
     let start_overhead = Instant::now();
@@ -442,7 +442,7 @@ fn reverse_order_input(policy: String, path_data: String, path_result: String, w
     times.reverse();
     datas.reverse();
 
-    let expected = parse_verimon_results(path_result);
+    let expected = parse_verimon_results(path_result, (false, 0));
     println!("Time elapsed preparation is: {:?}", start.elapsed());
 
     let start_overhead = Instant::now();
@@ -547,7 +547,7 @@ fn in_order_input(policy: String, path_data: String, path_result: String, worker
         datas.push(tuples.clone());
     });
 
-    let expected = parse_verimon_results(path_result);
+    let expected = parse_verimon_results(path_result, (false, 0));
     println!("Time elapsed preparation is: {:?}", start.elapsed());
 
     let start_overhead = Instant::now();

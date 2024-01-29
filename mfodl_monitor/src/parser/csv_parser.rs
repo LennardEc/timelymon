@@ -152,19 +152,23 @@ pub fn parse_delay_csv_file_to_vec(path: String) -> (usize, Vec<(usize, usize, V
     (tps.len(), agg_res)
 }
 
-pub fn parse_verimon_results(path: String) -> BTreeMap<usize, Vec<Vec<Constant>>> {
+pub fn parse_verimon_results(path: String, (flag, max_ts) : (bool, usize)) -> BTreeMap<usize, Vec<Vec<Constant>>> {
     let mut result: BTreeMap<usize, Vec<Vec<Constant>>> = BTreeMap::new();
     if let Ok(f) = File::open(path) {
         let file = BufReader::new(&f);
         for line in file.lines() {
             let l = line.unwrap();
             match parse_result(&l) {
-                Done(_a, (tp, _ts, mut vec)) => {
+                Done(_a, (tp, ts, mut vec)) => {
                     //println!("tp {} and ts {} length {}", tp.clone(), ts.clone(), vec.len());
-                    result
-                        .entry(tp.clone())
-                        .or_default()
-                        .append(&mut vec);
+
+                    if flag {
+                        if ts != max_ts {
+                            result.entry(tp.clone()).or_default().append(&mut vec);
+                        }
+                    } else {
+                        result.entry(tp.clone()).or_default().append(&mut vec);
+                    }
                 }
                 _ => {
                     println!("-------------------- error  while parsing VeriMon result file ------------------")

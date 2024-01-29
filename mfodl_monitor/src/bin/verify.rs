@@ -142,7 +142,7 @@ fn main() {
 
 fn delay_input(policy: String, path_data: String, path_result: String, fv: Vec<usize>, workers: usize) {
     let (tps, result) = parse_delay_csv_file_to_vec(path_data);
-    let expected = parse_verimon_results(path_result);
+    let expected = parse_verimon_results(path_result, (false, 0));
 
     let (send, recv) = std::sync::mpsc::channel();
     let send = std::sync::Arc::new(::std::sync::Mutex::new(send));
@@ -223,7 +223,7 @@ fn out_order_tuple_input(policy: String, path_data: String, path_result: String,
     let mut rng = StdRng::new().unwrap();
     rng.shuffle(&mut timed_data);
 
-    let expected = parse_verimon_results(path_result);
+    let expected = parse_verimon_results(path_result, (false, 0));
 
     let (send, recv) = std::sync::mpsc::channel();
     let send = std::sync::Arc::new(::std::sync::Mutex::new(send));
@@ -307,7 +307,7 @@ fn out_order_input(policy: String, path_data: String, path_result: String, fv: V
         datas.push(tuples.clone());
     });
 
-    let expected = parse_verimon_results(path_result);
+    let expected = parse_verimon_results(path_result, (false, 0));
 
     let (send, recv) = ::std::sync::mpsc::channel();
     let send = ::std::sync::Arc::new(::std::sync::Mutex::new(send));
@@ -382,7 +382,7 @@ fn reverse_order_input(policy: String, path_data: String, path_result: String, f
     times.reverse();
     datas.reverse();
 
-    let expected = parse_verimon_results(path_result);
+    let expected = parse_verimon_results(path_result, (false, 0));
     let (send, recv) = ::std::sync::mpsc::channel();
     let send = ::std::sync::Arc::new(::std::sync::Mutex::new(send));
 
@@ -457,7 +457,7 @@ fn in_order_input(policy: String, path_data: String, path_result: String, fv: Ve
         datas.push(tuples.clone());
     });
 
-    let expected = parse_verimon_results(path_result);
+    let expected = parse_verimon_results(path_result, (false, 0));
     let (send, recv) = ::std::sync::mpsc::channel();
     let send = ::std::sync::Arc::new(::std::sync::Mutex::new(send));
 
