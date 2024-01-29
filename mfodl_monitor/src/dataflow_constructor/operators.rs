@@ -546,7 +546,7 @@ impl<G: Scope<Timestamp = usize>> Operators<G> for Stream<G, Record> {
     fn anti_join(&self, visitor: &mut usize, rhs_stream: &Stream<G, Record>, lhs_attrs: &Vec<String>, rhs_attrs: &Vec<String>, ) -> (Vec<String>, Stream<G, Record>) {
         *visitor = visitor.clone() + 1;
 
-        let (new_attrs, lhs_key_indices, rhs_key_indices) =
+        let (_, lhs_key_indices, rhs_key_indices) =
             find_common_bound_variables(lhs_attrs.clone(), rhs_attrs.clone());
         let lhs_pact = key_exchange_non_temporal!(lhs_key_indices);
         let rhs_pact = key_exchange_non_temporal!(rhs_key_indices);

@@ -131,14 +131,36 @@ pub fn optimize_evaluation_plan(plan : Expr) -> Expr {
 
 fn optimize_cases(plan : Expr) -> Expr {
     match plan {
-        FULL
-        | EMPTY | Expr::Fact(_,_) | Expr::Once(_,_) | Expr::Next(_,_)
-        | Expr::Eventually(_, _) | Expr::Prev(_, _) | VarEquals(_, _)
-        | Project(_, _) | Extend(_, _, _) | Filter(_, _, _) | NegFilter(_, _, _) | Expr::Equals(_,_) => plan,
+        FULL | EMPTY | Expr::Fact(_,_) | Expr::Next(_,_)
+        | Expr::Prev(_, _) | VarEquals(_, _) | Extend(_, _, _)
+        | Filter(_, _, _) | NegFilter(_, _, _) | Expr::Equals(_,_) => plan,
+        Project(vals, rhs) => {
+            // if vals not in rhs filter non existent vals, when empty remove
+            let new_rhs = optimize_cases(*rhs);
+            match new_rhs {
+                FULL => FULL,
+                EMPTY => EMPTY,
+                rhs => Project(vals, Box::new(rhs))
+            }
+        }
+        Expr::Once(lhs, interval) => {
+            let new_lhs = optimize_cases(*lhs);
+            match new_lhs {
+                EMPTY => EMPTY,
+                lhs => Expr::Once(Box::new(lhs), interval)
+            }
+        }
+        Expr::Eventually(lhs, interval) => {
+            let new_lhs = optimize_cases(*lhs);
+            match new_lhs {
+                EMPTY => EMPTY,
+                lhs => Expr::Eventually(Box::new(lhs), interval)
+            }
+        }
         Join(lhs, rhs) => {
             let new_lhs = optimize_cases(*lhs);
             let new_rhs = optimize_cases(*rhs);
-            match (new_lhs.clone(), new_rhs.clone()) {
+            match (new_lhs, new_rhs) {
                 (EMPTY, _) | (_, EMPTY) => EMPTY,
                 (FULL, FULL) => FULL,
                 (FULL, expr) | (expr, FULL) => expr,
@@ -150,7 +172,7 @@ fn optimize_cases(plan : Expr) -> Expr {
         Antijoin(lhs, rhs) => {
             let new_lhs = optimize_cases(*lhs);
             let new_rhs = optimize_cases(*rhs);
-            match (new_lhs.clone(), new_rhs.clone()) {
+            match (new_lhs, new_rhs) {
                 (FULL, FULL) | (EMPTY, FULL) | (EMPTY, EMPTY) => EMPTY,
                 (FULL, EMPTY) => FULL,
                 (lhs, EMPTY) => lhs,
@@ -162,7 +184,7 @@ fn optimize_cases(plan : Expr) -> Expr {
         UnionJoin(lhs, rhs) => {
             let new_lhs = optimize_cases(*lhs);
             let new_rhs = optimize_cases(*rhs);
-            match (new_lhs.clone(), new_rhs.clone()) {
+            match (new_lhs, new_rhs) {
                 (FULL, _) | (_, FULL) => FULL,
                 (EMPTY, EMPTY) => EMPTY,
                 (expr, EMPTY) | (EMPTY, expr) => expr,
@@ -176,7 +198,7 @@ fn optimize_cases(plan : Expr) -> Expr {
         Expr::Since(lhs, rhs, interval) => {
             let new_lhs = optimize_cases(*lhs);
             let new_rhs = optimize_cases(*rhs);
-            match (new_lhs.clone(), new_rhs.clone()) {
+            match (new_lhs, new_rhs) {
                 (_, EMPTY) => EMPTY,
                 (EMPTY, rhs) => if interval.get_raw_start() == 0 { rhs } else { EMPTY },
                 (FULL, rhs) => Expr::Once(Box::new(rhs), interval),
@@ -186,7 +208,7 @@ fn optimize_cases(plan : Expr) -> Expr {
         Expr::Until(lhs, rhs, interval) => {
             let new_lhs = optimize_cases(*lhs);
             let new_rhs = optimize_cases(*rhs);
-            match (new_lhs.clone(), new_rhs.clone()) {
+            match (new_lhs, new_rhs) {
                 (_, EMPTY) => EMPTY,
                 (EMPTY, rhs) => if interval.get_raw_start() == 0 { rhs } else { EMPTY },
                 (FULL, rhs) => Expr::Eventually(Box::new(rhs), interval),
@@ -196,7 +218,7 @@ fn optimize_cases(plan : Expr) -> Expr {
         Expr::NegSince(lhs, rhs, interval) => {
             let new_lhs = optimize_cases(*lhs);
             let new_rhs = optimize_cases(*rhs);
-            match (new_lhs.clone(), new_rhs.clone()) {
+            match (new_lhs, new_rhs) {
                 (FULL, EMPTY) => EMPTY,
                 (FULL, rhs) => if interval.get_raw_start() == 0 {rhs} else { EMPTY },
                 (lhs, rhs) => Expr::NegSince(Box::new(lhs), Box::new(rhs), interval)
@@ -205,13 +227,13 @@ fn optimize_cases(plan : Expr) -> Expr {
         Expr::NegUntil(lhs, rhs, interval) => {
             let new_lhs = optimize_cases(*lhs);
             let new_rhs = optimize_cases(*rhs);
-            match (new_lhs.clone(), new_rhs.clone()) {
+            match (new_lhs, new_rhs) {
                 (FULL, EMPTY) => EMPTY,
                 (FULL, rhs) => if interval.get_raw_start() == 0 {rhs} else { EMPTY },
                 (lhs, rhs) => Expr::NegUntil(Box::new(lhs), Box::new(rhs), interval)
             }
         }
-        _ => {Expr::Error("Unhandled Case in optimize cases".to_string())}
+        _ => {Error("Unhandled Case in optimize cases".to_string())}
     }
 }
 
@@ -394,6 +416,7 @@ fn build_expr_equals(var: String, val: Arg) -> Expr {
     Expr::Equals(var, Box::new(val))
 }
 
+// todo build expr
 pub fn build_assignment(f: Formula) -> Expr {
     match f.clone() {
         True => FULL,
