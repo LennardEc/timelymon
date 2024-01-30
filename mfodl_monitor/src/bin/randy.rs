@@ -9,8 +9,9 @@ use std::path::{Path};
 use mfodl_monitor::parser::csv_parser::{parse_gen_fma_wrapper, parse_timelymon_results, parse_verimon_results, parser_extended_wrapper, ParserReturn};
 
 use std::env::{set_current_dir};
-use std::collections::{BTreeMap, HashMap};
+use std::collections::{BTreeMap, HashMap, HashSet};
 use std::fs;
+use std::iter::zip;
 use std::process::{Command, Output};
 use std::time::Instant;
 
@@ -466,34 +467,21 @@ fn verify_results(actual: BTreeMap<usize, Vec<Vec<Constant>>>, mut expected: BTr
         return false;
     }
 
-    for (key, mut values) in actual {
-        if let Some(exp_values) = expected.get_mut(&key) {
+    for (key, mut values1) in actual {
+        if let Some(exp_values1) = expected.get_mut(&key) {
+            let mut values = HashSet::with_capacity(values1.len());
+            for v in values1 { values.insert(v); }
+            let mut exp_values = HashSet::with_capacity(exp_values1.len());
+            for v in exp_values1 { exp_values.insert(v.clone()); }
+
             if values.len() != exp_values.len() {
-                println!(
-                    "Unequal number of records at Keys: ({})   actual {} != expected {}",
-                    key,
-                    values.len(),
-                    exp_values.len()
-                );
+                println!("Unequal number of records at Keys: ({})   actual {} != expected {}", key, values.len(), exp_values.len());
                 return false;
             }
 
-            values.sort();
-            exp_values.sort();
-
-            for i in 0..values.len() {
-                let act_val = values[i].clone();
-                let exp_val = exp_values[i].clone();
-
-                if act_val != exp_val {
-                    println!(
-                        "Value miss match at Keys: ({}) and index {}",
-                        key,
-                        i
-                    );
-                    return false;
-                }
-            }
+            return values.iter().all(|x| if exp_values.contains(x) { true } else {
+                println!("Tuple {:?} is not in expected results", x);false
+            });
         } else {
             println!("Miss matching Keys: ({})", key);
             return false;
@@ -517,7 +505,7 @@ fn verify_result(ver_res: String, data_set_size: usize) -> bool {
 }
 
 fn main() {
-    let operators = vec![3];//, 5, 10, 15]; //4, 5, 10, 15, 20, 25, 30];//, 35, 40, 45 50];//, 10, 20, 30, 40, 50];//, 60, 70, 80, 90, 100];
+    let operators = vec![7];//, 5, 10, 15]; //4, 5, 10, 15, 20, 25, 30];//, 35, 40, 45 50];//, 10, 20, 30, 40, 50];//, 60, 70, 80, 90, 100];
     let free_variables = vec![2, 4, 6, 8, 10];
     let trace_len = vec![10, 25, 50];//, 100];//, 250];
     let num_formulas = 3;

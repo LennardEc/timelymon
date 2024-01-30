@@ -131,9 +131,22 @@ pub fn optimize_evaluation_plan(plan : Expr) -> Expr {
 
 fn optimize_cases(plan : Expr) -> Expr {
     match plan {
-        FULL | EMPTY | Expr::Fact(_,_) | Expr::Next(_,_)
-        | Expr::Prev(_, _) | VarEquals(_, _) | Extend(_, _, _)
+        FULL | EMPTY | Expr::Fact(_,_) | VarEquals(_, _) | Extend(_, _, _)
         | Filter(_, _, _) | NegFilter(_, _, _) | Expr::Equals(_,_) => plan,
+        Expr::Next(lhs, interval) => {
+            let new_lhs = optimize_cases(*lhs);
+            match new_lhs {
+                EMPTY => EMPTY,
+                lhs => Expr::Next(Box::new(lhs), interval)
+            }
+        }
+        Expr::Prev(lhs, interval) => {
+            let new_lhs = optimize_cases(*lhs);
+            match new_lhs {
+                EMPTY => EMPTY,
+                lhs => Expr::Prev(Box::new(lhs), interval)
+            }
+        }
         Project(vals, rhs) => {
             // if vals not in rhs filter non existent vals, when empty remove
             let new_rhs = optimize_cases(*rhs);
@@ -219,7 +232,7 @@ fn optimize_cases(plan : Expr) -> Expr {
             let new_lhs = optimize_cases(*lhs);
             let new_rhs = optimize_cases(*rhs);
             match (new_lhs, new_rhs) {
-                (FULL, EMPTY) => EMPTY,
+                (EMPTY, EMPTY) | (FULL, EMPTY) => EMPTY,
                 (FULL, rhs) => if interval.get_raw_start() == 0 {rhs} else { EMPTY },
                 (lhs, rhs) => Expr::NegSince(Box::new(lhs), Box::new(rhs), interval)
             }
@@ -228,7 +241,7 @@ fn optimize_cases(plan : Expr) -> Expr {
             let new_lhs = optimize_cases(*lhs);
             let new_rhs = optimize_cases(*rhs);
             match (new_lhs, new_rhs) {
-                (FULL, EMPTY) => EMPTY,
+                (EMPTY, EMPTY) | (FULL, EMPTY) => EMPTY,
                 (FULL, rhs) => if interval.get_raw_start() == 0 {rhs} else { EMPTY },
                 (lhs, rhs) => Expr::NegUntil(Box::new(lhs), Box::new(rhs), interval)
             }
