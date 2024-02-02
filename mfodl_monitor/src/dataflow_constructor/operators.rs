@@ -2154,6 +2154,7 @@ impl<G: Scope<Timestamp = usize>> Operators<G> for Stream<G, Record> {
         *visitor = visitor.clone() + 1;
         // get the common subset and the location of the key variables in the rhs
         let (_, rhs_index_location) = get_common_variables(lhs_attrs.clone(), rhs_attrs.clone());
+        println!("LHS {:?}   RHS {:?}", lhs_attrs, rhs_attrs);
         let worker_index = self.scope().index().clone();
 
         let out = if !deduplication {deduplicated_output} else {not_deduplicated_output};

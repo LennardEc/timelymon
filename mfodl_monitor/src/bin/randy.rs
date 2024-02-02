@@ -11,12 +11,12 @@ use mfodl_monitor::parser::csv_parser::{parse_gen_fma_wrapper, parse_timelymon_r
 use std::env::{set_current_dir};
 use std::collections::{BTreeMap, HashMap, HashSet};
 use std::fs;
-use std::iter::zip;
 use std::process::{Command, Output};
 use std::time::Instant;
 
 use mfodl_monitor::parser::formula_syntax_tree::Constant;
 
+static PATH_TO_RESULTS: &str = "/Users/krq770/CLionProjects/timelymon/mfodl_monitor/data/Experiments/Results/results.csv";
 static PATH_TO_EXPERIMENTS: &str = "/Users/krq770/CLionProjects/timelymon/mfodl_monitor/data/Experiments";
 static PATH_TO_TIMELYMON: &str = "/Users/krq770/CLionProjects/timelymon/mfodl_monitor/target/release/timelymon";
 static PATH_TO_FORMULA_GENERATOR: &str = "/Users/krq770/Desktop/Experiments_Stream_Monitor/monpoly/_build/default/tools/gen_fma.exe";
@@ -41,7 +41,7 @@ fn infuse_watermarks(file_name: String) {
                         if tp == current_tp {
                             res.push_str(&format!("{}\n", resstr))
                         } else {
-                            res.push_str(&format!(">WATERMARK {tp}<\n"));
+                            res.push_str(&format!(">WATERMARK {current_tp}<\n"));
                             current_tp = tp;
                             res.push_str(&format!("{}\n", resstr))
                         }
@@ -67,7 +67,7 @@ fn create_base_data_set(output_name: String, t: i32) {
     match Command::new("java")
         .arg("-cp").arg(PATH_TO_TRACE_GENERATOR).arg("org.example.CsvStreamGenerator")
         .arg("-sig").arg(&format!("{output_name}.sig"))
-        .arg("-x").arg("10.0")
+        .arg("-x").arg("1.0")
         .arg("-e").arg("1000")
         .arg(&format!("{t}")).output() {
         Ok(x) => {
@@ -93,7 +93,7 @@ fn create_base_data_set(output_name: String, t: i32) {
     // create verification set
     match Command::new(PATH_TO_VERIMON).arg("-sig")
         .arg(&format!("{output_name}.sig")).arg("-formula")
-        .arg(&format!("{output_name}.mfotl")).arg("-log")
+        .arg(&format!("{output_name}.mfotl")).arg("-verified").arg("-log")
         .arg(&format!("verimon_{output_name}_{t}")).output() {
         Ok(x) => {
             let data_file = format!("result_verimon_{output_name}_{t}");
@@ -272,7 +272,7 @@ fn data_generation(operators: Vec<i32>, free_variables: Vec<i32>, trace_len: Vec
     }
 }
 
-fn timely_benchmark(worker_num: Vec<i32>, operators: Vec<i32>, free_variables: Vec<i32>, trace_len: Vec<i32>, num_formulas: i32, runs: i32, result: &mut HashMap<(String, i32, i32, i32, i32), u128>) {
+fn timely_benchmark(worker_num: Vec<i32>, operators: Vec<i32>, free_variables: Vec<i32>, trace_len: Vec<i32>, num_formulas: i32, runs: i32, result: &mut HashMap<(String, i32, i32, i32, i32, i32), u128>) {
     let _ = set_current_dir(PATH_TO_EXPERIMENTS);
     for op in operators {
         let name = format!("Operators_{}", op);
@@ -323,11 +323,12 @@ fn timely_benchmark(worker_num: Vec<i32>, operators: Vec<i32>, free_variables: V
                                 // run command
                                 let end = start.elapsed().as_micros();
                                 running_sum += end;
-                                println!("     End {:?}", end);
+                                println!("TimelyMon End {:?}", end);
 
-                                if !verify_result(format!("result_verimon_{name}_{t}"), t as usize) {
+                                if !verify_result(format!("result_verimon_{name}_{t}")) {
                                     println!("----------------------------------------------------------------------------- False");
-                                    //panic!()
+                                    let msg = format!("ERROR in :Operators {op} fv {fv} trace {t}");
+                                    //panic!("{}", msg)
                                 }
                                 //println!("-----------------------------------------------{:?}", verify_result(format!("result_verimon_{name}_{t}")));
                                 //assert!(verify_result(format!("result_verimon_{name}_{t}")));
@@ -335,14 +336,14 @@ fn timely_benchmark(worker_num: Vec<i32>, operators: Vec<i32>, free_variables: V
                             }
 
                             let avg = running_sum / runs as u128;
-                            let key = (format!("Timely"), op, fv, i, worker);
+                            let key = (format!("Timely"), op, fv, i, worker, t);
 
                             result.insert(key.clone(), avg);
                         }
-                        println!("\n");
                     }
 
-                    /*for worker in worker_num.clone() {
+                    /*
+                    for worker in worker_num.clone() {
                         for t in trace_len.clone() {
                             let mut running_sum = 0;
                             println!("{}", format!("Operators_{op}/Free_variables_{fv}/{name} {worker} trace {t} Timely Worker"));
@@ -376,7 +377,7 @@ fn timely_benchmark(worker_num: Vec<i32>, operators: Vec<i32>, free_variables: V
                             }
 
                             let avg = running_sum / runs as u128;
-                            let key = (format!("OOO-Timely"), op, fv, i, worker);
+                            let key = (format!("OOO-Timely"), op, fv, i, worker, t);
                             //println!("Average: {:?}", avg);
 
                             result.insert(key.clone(), avg);
@@ -393,27 +394,34 @@ fn timely_benchmark(worker_num: Vec<i32>, operators: Vec<i32>, free_variables: V
                                 .arg(&format!("{name}.sig")).arg("-formula")
                                 .arg(&format!("{name}.mfotl")).arg("-log")
                                 .arg(&format!("verimon_{name}_{t}")).output() {
-                                Ok(_output) => {
-                                    /*println!("status: {}", output.status);
-                                    println!("stdout: {}", String::from_utf8_lossy(&output.stdout));
-                                    println!("stderr: {}", String::from_utf8_lossy(&output.stderr));*/
+                                Ok(x) => {
+                                    let data_file = format!("result_monpoly_{name}_{t}");
+                                    write_data_file(x, data_file, "".to_string(), false);
                                 }
                                 Err(_) => {}
                             }
                             // run command
                             let end = start.elapsed().as_micros();
                             running_sum += end;
-                            //println!("MonPoly End {:?}", end);
+                            println!("MonPoly End {:?}", end);
+                        }
+
+                        if !verify_result1(format!("result_verimon_{name}_{t}"), format!("result_monpoly_{name}_{t}")) {
+                            println!("----------------------------------------------------------------------------- False");
+                            let msg = format!("ERROR in :Operators {op} fv {fv} trace {t}");
+                            //panic!("{}", msg)
                         }
 
                         let avg = running_sum / runs as u128;
-                        let key = (format!("MonPoly"), op, fv, i, 1);
+                        let key = (format!("MonPoly"), op, fv, i, 1, t);
                         //println!("Average: {:?}", avg);
 
                         result.insert(key.clone(), avg);
+
+                        println!("\n");
                     }
 
-                    for t in trace_len.clone() {
+                    /*for t in trace_len.clone() {
                         let mut running_sum = 0;
                         println!("{}", format!("Operators_{op}/Free_variables_{fv}/{name} trace {t} VeriMon"));
                         for _ in 0..runs {
@@ -436,11 +444,11 @@ fn timely_benchmark(worker_num: Vec<i32>, operators: Vec<i32>, free_variables: V
                         }
 
                         let avg = running_sum / runs as u128;
-                        let key = (format!("Verimon"), op, fv, i, 1);
+                        let key = (format!("Verimon"), op, fv, i, 1, t);
                         //println!("Average: {:?}", avg);
 
                         result.insert(key.clone(), avg);
-                    }
+                    }*/
                 } else {
                     println!("{op} {fv} {i} is missing formula");
                 }
@@ -459,11 +467,7 @@ fn timely_benchmark(worker_num: Vec<i32>, operators: Vec<i32>, free_variables: V
 
 fn verify_results(actual: BTreeMap<usize, Vec<Vec<Constant>>>, mut expected: BTreeMap<usize, Vec<Vec<Constant>>>, ) -> bool {
     if actual.len() != expected.len() {
-        println!(
-            "Unequal length actual {} != expected {}",
-            actual.len(),
-            expected.len()
-        );
+        println!("Unequal length actual {} != expected {}", actual.len(), expected.len());
         return false;
     }
 
@@ -491,8 +495,19 @@ fn verify_results(actual: BTreeMap<usize, Vec<Vec<Constant>>>, mut expected: BTr
     true
 }
 
+fn verify_result1(ver_res: String, mon_res: String) -> bool {
+    let mut verimon_results = parse_verimon_results(ver_res, (true, MAX_TS));
+    let monpoly_res = parse_verimon_results(mon_res, (true, MAX_TS));
+    // we need to include a amx_tp to force verimon and monpoly to evaluate, if it is included then btree is trace length + 1
 
-fn verify_result(ver_res: String, data_set_size: usize) -> bool {
+    if verimon_results.is_empty() && monpoly_res.is_empty() {
+        return true
+    }
+
+    return verify_results(monpoly_res, verimon_results);
+}
+
+fn verify_result(ver_res: String) -> bool {
     let mut verimon_results = parse_verimon_results(ver_res, (true, MAX_TS));
     let timelymon_res = parse_timelymon_results(format!("res.txt"));
     // we need to include a amx_tp to force verimon and monpoly to evaluate, if it is included then btree is trace length + 1
@@ -505,16 +520,17 @@ fn verify_result(ver_res: String, data_set_size: usize) -> bool {
 }
 
 fn main() {
-    let operators = vec![7];//, 5, 10, 15]; //4, 5, 10, 15, 20, 25, 30];//, 35, 40, 45 50];//, 10, 20, 30, 40, 50];//, 60, 70, 80, 90, 100];
-    let free_variables = vec![2, 4, 6, 8, 10];
-    let trace_len = vec![10, 25, 50];//, 100];//, 250];
-    let num_formulas = 3;
+    let operators = vec![10];//, 20, 30, 40, 50, 60, 70, 80, 90, 100, 110, 120, 130, 140, 150];//, 55, 60, 65, 70, 75, 80, 85,
+                         //90, 95, 100, 105, 110, 115, 120, 125, 130, 135, 140, 145, 150];//vec![5, 10, 15, 20, 25, 30, 35, 40, 45, 50];//,6,7,8,9,10];//, 5, 10, 15]; //4, 5, 10, 15, 20, 25, 30];//, 35, 40, 45 50];//, 10, 20, 30, 40, 50];//, 60, 70, 80, 90, 100];
+    let free_variables = vec![4];//2, 4, 6, 8, 10];
+    let trace_len = vec![100];//, 150, 200];//, 100];//, 250];
+    let num_formulas = 10;
     let worker_num = vec![6];//1,2,4,6];
-    let runs = 1;
-    let max_lb = 0;
+    let runs = 3;
+    let max_lb = 1;
     let max_rb = 25;
 
-    let mut result: HashMap<(String, i32, i32, i32, i32), u128> = HashMap::new();
+    let mut result: HashMap<(String, i32, i32, i32, i32, i32), u128> = HashMap::new();
     data_generation(operators.clone(), free_variables.clone(), trace_len.clone(), num_formulas, max_lb, max_rb);
 
     // in-order, maximum delay
@@ -524,9 +540,24 @@ fn main() {
     // store result of each run as a vector of points
     // the vector is stored in a hashmap
     // the trend line is computed as an average also in a hashmap
+    results_to_csv(&mut result);
 
     // store and provide results
     for (k,v) in result {
         println!("{:?}: {:?}", k, v);
+    }
+}
+
+fn results_to_csv(result: &mut HashMap<(String, i32, i32, i32, i32, i32), u128>) {
+    let file = File::create(PATH_TO_RESULTS);
+    if let Ok(wf) = file {
+        let mut r = "".to_string();
+        // trace -> ops -> fvs -> formula -> tool -> worker -> average
+        for ((tool, ops, fv, num_formual, worker, trace), v) in result {
+            r.push_str(&format!("{:?}, {:?}, {:?}, {:?}, {:?}, {:?}, {:?}\n", trace, ops, fv, num_formual, tool, worker, v));
+        }
+        let _ = BufWriter::new(&wf).write_all(r.as_ref());
+    } else {
+        println!("File not found {:?}", PATH_TO_RESULTS)
     }
 }

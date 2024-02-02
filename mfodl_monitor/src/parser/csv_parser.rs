@@ -37,8 +37,10 @@ pub fn parse_file_to_segments(path: PathBuf) -> Vec<Segment> {
                         if tp == current_tp {
                             current_segment.push(val.to_string())
                         } else {
-                            result.push(Seg(current_tp, current_ts, current_segment.clone()));
-                            current_segment.clear();
+                            if !current_segment.is_empty() {
+                                result.push(Seg(current_tp, current_ts, current_segment.clone()));
+                                current_segment.clear();
+                            }
                             current_tp = tp;
                             current_ts = ts;
                             current_segment.push( val.to_string())
@@ -170,9 +172,7 @@ pub fn parse_verimon_results(path: String, (flag, max_ts) : (bool, usize)) -> BT
                         result.entry(tp.clone()).or_default().append(&mut vec);
                     }
                 }
-                _ => {
-                    println!("-------------------- error  while parsing VeriMon result file ------------------")
-                }
+                _ => { }
             }
         }
     }

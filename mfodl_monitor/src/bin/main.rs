@@ -236,7 +236,6 @@ fn execute_from_stdin(policy: String, workers: usize, step: usize, out: i32, ded
                         worker.step();
                         current_segment.clear();
                     }
-
                     ParserReturn::Error(s) => {
                         println!("Parser Error: {}", s);
                     }
@@ -298,7 +297,7 @@ fn execute_from_file(policy: String, path_data: PathBuf, workers: usize, step: u
                         time_cap.downgrade(&t);
                         cap.downgrade(&t);
                         worker.step();
-                        max_wm = t
+                        max_wm = t;
                     }
                     Segment::Seg(tp, ts, val) => {
                         max_tp = max(max_tp, tp);
@@ -321,8 +320,7 @@ fn execute_from_file(policy: String, path_data: PathBuf, workers: usize, step: u
             input.session(cap.delayed(&new_prod)).give("<eos>".parse().unwrap());
             worker.step();
         }
-    })
-    .unwrap();
+    }).unwrap();
 
     if out == 0 {
         // Vector holding a tuple (timepoint, vector with data for each timestamp)
