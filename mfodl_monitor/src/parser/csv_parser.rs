@@ -1,12 +1,11 @@
 use nom::IResult::*;
-use nom::{alphanumeric, digit, IResult, print};
+use nom::{alphanumeric, digit, IResult};
 use std::collections::{BTreeMap, HashSet};
 use std::io::{BufRead, BufReader};
 use std::path::PathBuf;
 
 use parser::formula_syntax_tree::{Formula, Constant, build_fact_const};
 use std::fs::File;
-use dataflow_constructor::operators::process_alpha;
 use Formula::CstFact;
 
 use parser::csv_parser::ParserReturn::Watermark;

@@ -3,7 +3,7 @@
 use nom::IResult::Done;
 
 use nom::{alphanumeric, digit, IResult};
-use Formula::{Equals, FormulaError};
+use Formula::{FormulaError};
 
 use parser::formula_syntax_tree::*;
 use timeunits::*;

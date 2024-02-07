@@ -457,7 +457,7 @@ fn verify_results(actual: BTreeMap<usize, Vec<Vec<Constant>>>, mut expected: BTr
         return false;
     }
 
-    for (key, mut values1) in actual {
+    for (key, values1) in actual {
         return if let Some(exp_values1) = expected.get_mut(&key) {
             let mut values = HashSet::with_capacity(values1.len());
             for v in values1 { values.insert(v); }
@@ -507,7 +507,7 @@ fn verify_timely_result(ver_res: String) -> bool {
 }
 
 fn main() {
-    let operators = vec![10];//, 20, 30, 40, 50, 60, 70, 80, 90, 100, 110, 120, 130, 140, 150];//, 55, 60, 65, 70, 75, 80, 85,
+    let operators = vec![10, 20, 30, 40, 50, 60, 70, 80, 90, 100, 110, 120, 130, 140, 150];//, 55, 60, 65, 70, 75, 80, 85,
                          //90, 95, 100, 105, 110, 115, 120, 125, 130, 135, 140, 145, 150];//vec![5, 10, 15, 20, 25, 30, 35, 40, 45, 50];//,6,7,8,9,10];//, 5, 10, 15]; //4, 5, 10, 15, 20, 25, 30];//, 35, 40, 45 50];//, 10, 20, 30, 40, 50];//, 60, 70, 80, 90, 100];
     let free_variables = vec![4];//2, 4, 6, 8, 10];
     let trace_len = vec![100];//, 150, 200];//, 100];//, 250];

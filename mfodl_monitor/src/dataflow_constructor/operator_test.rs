@@ -16,7 +16,6 @@ mod test {
     use ::{timely};
     use timely::dataflow::operators::capture::extract::Extract;
     use timely::dataflow::operators::{UnorderedInput, Probe, Capture, Input, Broadcast};
-    use dataflow_constructor::observation_sequence::TimeSeq;
     use parser::formula_syntax_tree::Constant::{Int, Str};
     use timeunits::TimeInterval;
     use dataflow_constructor::types::{Record as Record, TimeFlowValues};
@@ -7282,7 +7281,7 @@ mod test {
 
                         data_lhs.get(new_index).unwrap().iter().for_each(|data| {
                             match data.clone() {
-                                StreamData::D(ts, data) => {
+                                StreamData::D(_ts, data) => {
                                     let event = Record::Data(
                                         true,
                                         data.iter().cloned().map(|arg| (Int(arg))).collect(),

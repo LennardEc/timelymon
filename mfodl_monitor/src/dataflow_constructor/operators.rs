@@ -25,7 +25,6 @@ use timely::dataflow::operators::generic::builder_rc::OperatorBuilder;
 use timely::progress::{Antichain, Timestamp};
 use dataflow_constructor::observation_sequence::{InfinityIntervalsReturn, ObservationSequence, TimeSeq};
 use dataflow_constructor::observation_sequence::InfinityIntervalsReturn::Literal;
-use parser::formula_syntax_tree::Constant::Int;
 use timeunits::TimeInterval;
 
 pub trait OperatorsWithSummary<G, D1> where G: Scope, D1: timely::Data {
@@ -209,7 +208,7 @@ impl<G: Scope<Timestamp = usize>> SupportOperators<G> for Stream<G, Record> {
         let out_stream = match out {
             0 => {//write to file
                 Filter::filter(self, move |rec| match rec {
-                    Data(true, tup) => true, //{ println!("{:?}", format_record(tup.clone())); true},
+                    Data(true, _) => true, //{ println!("{:?}", format_record(tup.clone())); true},
                     _ => false
                 })
             },
@@ -824,9 +823,9 @@ impl<G: Scope<Timestamp = usize>> Operators<G> for Stream<G, Record> {
                                 lowest_tp_ts = min(lowest_tp_ts, tp);
 
                                 if ts_to_tp.contains_key(&ts) {
-                                    if let Some((mut low, mut up)) = ts_to_tp.get_mut(&ts) {
-                                        low = min(low, tp);
-                                        up = max(up, tp);
+                                    if let Some(tup) = ts_to_tp.get_mut(&ts) {
+                                        tup.0 = min(tup.0, tp);
+                                        tup.1 = max(tup.1, tp);
                                     }
                                 } else {
                                     ts_to_tp.entry(ts).or_insert_with(|| (tp, tp));
@@ -1719,7 +1718,6 @@ impl<G: Scope<Timestamp = usize>> Operators<G> for Stream<G, Record> {
                         let tp = time.clone();
                         if let Some(cap) = cap.as_mut() {
                             cap.downgrade(&(tp+1));
-
                         }
                         false
                     } else {
@@ -1793,9 +1791,9 @@ impl<G: Scope<Timestamp = usize>> Operators<G> for Stream<G, Record> {
                                 highest_tp_ts = max(highest_tp_ts, tp);
 
                                 if ts_to_tp.contains_key(&ts) {
-                                    if let Some((mut low, mut up)) = ts_to_tp.get_mut(&ts) {
-                                        low = min(low, tp);
-                                        up = max(up, tp);
+                                    if let Some(tup) = ts_to_tp.get_mut(&ts) {
+                                        tup.0 = min(tup.0, tp);
+                                        tup.1 = max(tup.1, tp);
                                     }
                                 } else {
                                     ts_to_tp.entry(ts).or_insert_with(|| (tp, tp));
@@ -2203,9 +2201,9 @@ impl<G: Scope<Timestamp = usize>> Operators<G> for Stream<G, Record> {
                             } else {
                                 lowest_tp_ts = min(lowest_tp_ts, tp);
                                 if ts_to_tp.contains_key(&ts) {
-                                    if let Some((mut low, mut up)) = ts_to_tp.get_mut(&ts) {
-                                        low = min(low, tp);
-                                        up = max(up, tp);
+                                    if let Some(tup) = ts_to_tp.get_mut(&ts) {
+                                        tup.0 = min(tup.0, tp);
+                                        tup.1 = max(tup.1, tp);
                                     }
                                 } else {
                                     ts_to_tp.entry(ts).or_insert_with(|| (tp, tp));
