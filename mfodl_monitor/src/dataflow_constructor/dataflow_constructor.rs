@@ -751,7 +751,6 @@ fn split_f(f: Formula) -> (String,Vec<Arg>) {
 mod tests {
     use super::*;
     use std::collections::BTreeMap;
-    use std::time::Instant;
     use ::{timely};
     use timely::dataflow::operators::capture::extract::Extract;
     use timely::dataflow::operators::Capture;
@@ -803,7 +802,7 @@ mod tests {
 
     #[test]
     fn negated_equals() {
-        let times = vec![(0, 0), (1, 1), (2,2)];
+        //let times = vec![(0, 0), (1, 1), (2,2)];
         let policy = "((NOT (NEXT(0,434] (((NOT (42 = 23)) UNTIL[0,312] (ONCE(0,*) (ONCE[0,*) (EVENTUALLY[0,23) ((NOT (ONCE(0,*) ((EXISTS y1. (((NOT ((EVENTUALLY[0,25) P0(y1)) AND P1(y1))) SINCE(0,*) P0(y1)) AND ((NOT P2(y1)) UNTIL[0,178) (y1 = 6)))) AND ((21 = 3) SINCE[0,*) (PREVIOUS[0,*) ((PREVIOUS(0,40) P3()) AND (NOT (15 = 30)))))))) SINCE[0,408] ((EVENTUALLY(0,478] P4()) AND (P3() AND (NOT (15 = 32))))))))) AND (ONCE[0,133] (ONCE[0,425] (NEXT(0,73] P4())))))) SINCE[0,94] (NEXT[0,292) (P5(x1,x3,x4,x2) OR (P6(x4,x3,x1) SINCE[0,*) (P7(x1,x3) SINCE[0,*) P8(x4,x3,x1,x2))))))".to_string();
 
         println!("{:?}", parse_formula(&policy));
@@ -930,7 +929,7 @@ mod tests {
 
         test_dataflow(policy, data.clone(), times.clone(), expected);
 
-        let policy = "p(y, x) AND NOT (x=3)".to_string();
+        /*let policy = "p(y, x) AND NOT (x=3)".to_string();
 
         //println!("{}", parse_formula(&policy));
 
@@ -939,7 +938,7 @@ mod tests {
             (2, vec![Data(true, vec![(Int(8)), (Int(7))])]),
         ];
 
-        //test_dataflow(policy, data, times, expected);
+        //test_dataflow(policy, data, times, expected);*/
     }
 
     #[test]
@@ -1010,7 +1009,7 @@ mod tests {
 
 
 
-        let data = vec![
+        /*let data = vec![
             vec!["p(4, 3)"],
             vec!["p(6, 5)"],
             vec!["p(8, 7)"],
@@ -1026,7 +1025,7 @@ mod tests {
             (0, vec![Data(true, vec![Int(4), Int(3)])]),
             (1, vec![Data(true, vec![Int(6), Int(5)])]),
             (2, vec![Data(true, vec![Int(8), Int(7)])]),
-        ];
+        ];*/
 
         //test_dataflow(policy, data.clone(), times.clone(), expected);
     }
@@ -1378,7 +1377,7 @@ mod tests {
 
         test_dataflow(policy, data.clone(), times.clone(), expected);
 
-        let policy = "p(y, x) AND NOT (x = 3)".to_string();
+        /*let policy = "p(y, x) AND NOT (x = 3)".to_string();
 
         //println!("{}", parse_formula(&policy));
 
@@ -1389,7 +1388,7 @@ mod tests {
             (3, vec![Data(true, vec![(Int(5)), (Int(6))])]),
         ];
 
-        //test_dataflow(policy, data.clone(), times.clone(), expected);
+        //test_dataflow(policy, data.clone(), times.clone(), expected);*/
     }
 
     #[test]
@@ -1413,15 +1412,15 @@ mod tests {
 
         test_dataflow(policy, data.clone(), times.clone(), expected);
 
-        let policy = "p(x, x) AND NOT (x=3)".to_string();
+        //let policy = "p(x, x) AND NOT (x=3)".to_string();
 
         //println!("{}", parse_formula(&policy));
 
-        let expected = vec![
+        /*let expected = vec![
             (0, vec![Data(true, vec![Int(4)])]),
             (2, vec![Data(true, vec![Int(8)])]),
             (3, vec![Data(true, vec![Int(6)])]),
-        ];
+        ];*/
 
         //test_dataflow(policy, data, times, expected);
     }
@@ -1445,16 +1444,16 @@ mod tests {
 
         test_dataflow(policy, data.clone(), times.clone(), expected);
 
-        let policy = "p(x, y) AND NOT (x = y)".to_string();
+        //let policy = "p(x, y) AND NOT (x = y)".to_string();
 
         //println!("{}", parse_formula(&policy));
 
-        let expected = vec![
+        /*let expected = vec![
             (0, vec![Data(true, vec![(Int(4)), (Int(3))])]),
             (1, vec![Data(true, vec![(Int(6)), (Int(5))])]),
             (2, vec![Data(true, vec![(Int(8)), (Int(7))])]),
             (3, vec![Data(true, vec![(Int(5)), (Int(3))])]),
-        ];
+        ];*/
 
         //test_dataflow(policy, data, times, expected);
     }
@@ -2090,7 +2089,7 @@ mod tests {
             .collect();
 
         //let graph = build_dependency_graph(&parse_formula(&policy));
-        let time_execute = Instant::now();
+        //let time_execute = Instant::now();
         timely::execute(timely::Config::process(4), move |worker| {
             let send = send.lock().unwrap().clone();
             let (mut input, cap, mut time_input, time_cap, _probe) = worker.dataflow::<usize, _, _>(|scope| {
