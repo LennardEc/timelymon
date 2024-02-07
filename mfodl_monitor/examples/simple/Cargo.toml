@@ -1,7 +1,0 @@
-[package]
-name = "simple"
-version = "0.1.0"
-authors = ["galiapeycheva <galina.peycheva14@imperial.ac.uk>"]
-
-[dependencies]
-parser = {path = "../../"}

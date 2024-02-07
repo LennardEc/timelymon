@@ -2,7 +2,7 @@ use std::fmt;
 
 use constants::CONJ_NEG_ERROR;
 use parser::formula_syntax_tree::Formula::*;
-use std::collections::BTreeSet;
+use std::collections::{BTreeSet, HashSet};
 use parser::formula_syntax_tree::Constant::{Int, Str};
 
 use timeunits::*;
@@ -11,19 +11,23 @@ use timeunits::*;
 pub enum Formula {
     True,
     False,
+    VALUE,
     Eos,
+
     CstFact(String, Vec<Constant>),
     Fact(String, Vec<Arg>),
     Not(Box<Formula>),
     Equals(String, Box<Arg>),
-    NotEquals(String, Box<Arg>),
+
     Conj(Box<Formula>, Box<Formula>),
     Disj(Box<Formula>, Box<Formula>),
     AntiConj(Box<Formula>, Box<Formula>),
-    Exists(String, Box<Formula>),
+    Exists(Vec<String>, Box<Formula>),
 
     Since(Box<Formula>, Box<Formula>, TimeInterval),
     Until(Box<Formula>, Box<Formula>, TimeInterval),
+    NegSince(Box<Formula>, Box<Formula>, TimeInterval),
+    NegUntil(Box<Formula>, Box<Formula>, TimeInterval),
     Once(Box<Formula>, TimeInterval),
     Eventually(Box<Formula>, TimeInterval),
 
@@ -93,26 +97,34 @@ impl fmt::Display for Formula {
             CstFact(name,args) => {
                 str.push_str(&name);
 
-                let mut tmp = String::new();
-                for i in 0..(args.len() - 1) {
-                    tmp.push_str(&args[i].to_string());
-                    tmp.push(',');
-                }
-                tmp.push_str(&args[args.len() - 1].to_string());
+                if !args.is_empty() {
+                    let mut tmp = String::new();
+                    for i in 0..(args.len() - 1) {
+                        tmp.push_str(&args[i].to_string());
+                        tmp.push(',');
+                    }
+                    tmp.push_str(&args[args.len() - 1].to_string());
 
-                str.push_str(&bracket_string(tmp));
+                    str.push_str(&bracket_string(tmp));
+                } else {
+                    str.push_str("()");
+                }
             }
             Fact(name, args) => {
                 str.push_str(&name);
 
-                let mut tmp = String::new();
-                for i in 0..(args.len() - 1) {
-                    tmp.push_str(&args[i].to_string());
-                    tmp.push(',');
-                }
-                tmp.push_str(&args[args.len() - 1].to_string());
+                if !args.is_empty() {
+                    let mut tmp = String::new();
+                    for i in 0..(args.len() - 1) {
+                        tmp.push_str(&args[i].to_string());
+                        tmp.push(',');
+                    }
+                    tmp.push_str(&args[args.len() - 1].to_string());
 
-                str.push_str(&bracket_string(tmp));
+                    str.push_str(&bracket_string(tmp));
+                } else {
+                    str.push_str("()");
+                }
             }
             Once(lhs, time) => {
                 let mut tmp = String::new();
@@ -160,11 +172,32 @@ impl fmt::Display for Formula {
                 tmp.push_str(&"]");
                 str.push_str(&bracket_string(tmp))
             }
+            NegSince(lhs, rhs, time) => {
+                let mut tmp = String::new();
+                tmp.push_str(&(*lhs).to_string());
+                tmp.push_str(&"<Neg_S>");
+                tmp.push_str(&(rhs).to_string());
+                tmp.push_str(&"[");
+                tmp.push_str(&*time.start.to_string());
+                tmp.push_str(&", ");
+                tmp.push_str(&*time.end.to_string());
+                tmp.push_str(&"]");
+                str.push_str(&bracket_string(tmp))
+            }
+            NegUntil(lhs, rhs, time) => {
+                let mut tmp = String::new();
+                tmp.push_str(&(*lhs).to_string());
+                tmp.push_str(&"<Neg_U>");
+                tmp.push_str(&(rhs).to_string());
+                tmp.push_str(&"[");
+                tmp.push_str(&*time.start.to_string());
+                tmp.push_str(&", ");
+                tmp.push_str(&*time.end.to_string());
+                tmp.push_str(&"]");
+                str.push_str(&bracket_string(tmp))
+            }
             Equals(var, val) => {
                 str.push_str(&format!("{} == {}", var.to_string(), val.to_string()));
-            }
-            NotEquals(var, val) => {
-                str.push_str(&format!("{} != {}", var.to_string(), val.to_string()));
             }
             Conj(f1, f2) => {
                 let mut tmp = String::new();
@@ -185,7 +218,12 @@ impl fmt::Display for Formula {
             }
             Exists(v, f) => {
                 str.push('E');
-                str.push_str(&v);
+
+                for i in 0..v.len() {
+                    str.push_str(&v[i]);
+                    str.push(".".parse().unwrap());
+                }
+
                 str.push('.');
                 str.push_str(&(*f).to_string());
             }
@@ -197,6 +235,9 @@ impl fmt::Display for Formula {
             }
             Eos => {
                 str.push_str("<eos>");
+            },
+            VALUE => {
+                str.push_str("value");
             }
             Next(lhs, time) => {
                 let mut tmp = String::new();
@@ -249,7 +290,8 @@ pub fn free_variables(f: Formula) -> BTreeSet<Arg> {
             let l = free_variables(*lhs);
             return l;
         }
-        Since(lhs, rhs, _time) | Until(lhs, rhs, _time) => {
+        Since(lhs, rhs, _time) | Until(lhs, rhs, _time)
+         | NegSince(lhs, rhs, _time) | NegUntil(lhs, rhs, _time)=> {
             let mut l = free_variables(*lhs);
             let mut r = free_variables(*rhs);
             l.append(&mut r);
@@ -261,17 +303,85 @@ pub fn free_variables(f: Formula) -> BTreeSet<Arg> {
             l.append(&mut r);
             return l;
         }
-        Equals(_var, val) | NotEquals(_var, val) => {
+        CstFact(var, _) => {
+            let mut l = BTreeSet::new();
+            l.insert(Arg::Var(var));
+            return l;
+        }
+        Equals(_var, val) => {
             let mut l = BTreeSet::new();
             l.insert(*val);
             return l;
         }
         Exists(v, f) => {
             let mut l = free_variables(*f);
-            l.remove(&Arg::Var(v));
+            for v_ in v {
+                l.remove(&Arg::Var(v_));
+            }
             return l;
         }
         _ => BTreeSet::new(),
+    }
+}
+
+pub fn merge_variables(lhs : Vec<Arg>, rhs: Vec<Arg>) -> Vec<Arg> {
+    let mut result = lhs.clone();
+    let mut lhs_string = HashSet::with_capacity(lhs.len());
+    for l in lhs {
+        if let Arg::Var(s) = l {
+            lhs_string.insert(s.clone());
+        }
+    }
+
+    for r in rhs {
+        if let Arg::Var(s) = r.clone() {
+            if !lhs_string.contains(&s.clone()) {
+                result.push(r.clone());
+            }
+        }
+    }
+
+    result
+}
+
+pub fn merge_variables_string(lhs : Vec<String>, rhs: Vec<String>) -> Vec<String> {
+    let mut result = lhs.clone();
+    for r in rhs {
+        if !lhs.contains(&r.clone()) {
+            result.push(r.clone());
+        }
+    }
+
+    result
+}
+
+pub fn free_variables_original_order(f: Formula) -> Vec<Arg> {
+    match f.clone() {
+        Not(f) => free_variables_original_order(*f),
+        Fact(_name, args) => args.clone(),
+        Next(lhs, _time) | Prev(lhs, _time) => free_variables_original_order(*lhs),
+        Once(lhs, _time) | Eventually(lhs, _time) => free_variables_original_order(*lhs),
+        Since(_lhs, rhs, _time) | Until(_lhs, rhs, _time)
+        | NegSince(_lhs, rhs, _time) | NegUntil(_lhs, rhs, _time) => free_variables_original_order(*rhs),
+        Conj(lhs, rhs) | Disj(lhs, rhs) | AntiConj(lhs, rhs) => {
+            merge_variables(free_variables_original_order(*lhs), free_variables_original_order(*rhs))
+        }
+        CstFact(var, _)| Equals(var, _) => vec![Arg::Var(var)],
+        Exists(v, f) => {
+            let mut l = free_variables_original_order(*f);
+
+            let mut v_arg = Vec::new();
+            for v_ in v {
+                v_arg.push(Arg::Var(v_))
+            }
+
+            let _ = l.iter_mut().filter(|elem| {
+                let b = v_arg.contains(elem);
+                b
+            });
+            return l;
+        }
+        _ => Vec::new(),
     }
 }
 
@@ -287,6 +397,10 @@ pub fn build_eos() -> Formula {
 
 pub fn build_false() -> Formula {
     False
+}
+
+pub fn build_value() -> Formula {
+    VALUE
 }
 
 pub fn build_fact_args(name: &str, args: Vec<Arg>) -> Formula {
@@ -320,31 +434,21 @@ pub fn build_fact_int(name: &str, vs: Vec<i32>) -> Formula {
 }
 
 pub fn build_not(f: Formula) -> Formula {
-    if !cfg!(feature = "simplify_formulas") {
-        match f.clone() {
-            Not(subf) => {
-                return *subf;
-            }
-            Equals(var, val) => {
-                return build_not_equals(&var, *val);
-            }
-            NotEquals(var, val) => {
-                return build_equals(&var, *val);
-            }
-            _ => (),
+    match f.clone() {
+        Not(subf) => {
+            *subf
         }
+        _ => Not(Box::new(f))
     }
-
-    Not(Box::new(f))
 }
 
 pub fn build_equals(var: &str, val: Arg) -> Formula {
     Equals(var.to_string(), Box::new(val))
 }
 
-pub fn build_not_equals(var: &str, val: Arg) -> Formula {
+/*pub fn build_not_equals(var: &str, val: Arg) -> Formula {
     NotEquals(var.to_string(), Box::new(val))
-}
+}*/
 
 pub fn build_conj(lhs: Formula, rhs: Formula) -> Formula {
     match (lhs.clone(), rhs.clone()) {
@@ -373,20 +477,32 @@ pub fn build_iff(lhs: Formula, rhs: Formula) -> Formula {
     )
 }
 
-pub fn build_exists(var: &str, expr: Formula) -> Formula {
-    Exists(var.into(), Box::new(expr))
+pub fn build_exists(var: Vec<&str>, expr: Formula) -> Formula {
+    let mut vars = Vec::with_capacity(var.len());
+    for x in var {
+        vars.push(x.to_string())
+    }
+    Exists(vars, Box::new(expr))
 }
 
-pub fn build_forall(var: &str, f: Formula) -> Formula {
-    build_not(build_exists(var.into(), build_not(f)))
+pub fn build_forall(var: Vec<&str>, f: Formula) -> Formula {
+    build_not(build_exists(var, build_not(f)))
 }
 
 pub fn build_since(lhs: Formula, rhs: Formula, interval: TimeInterval) -> Formula {
     Since(Box::new(lhs), Box::new(rhs), interval)
 }
 
+pub fn build_neg_since(lhs: Formula, rhs: Formula, interval: TimeInterval) -> Formula {
+    NegSince(Box::new(lhs), Box::new(rhs), interval)
+}
+
 pub fn build_until(lhs: Formula, rhs: Formula, interval: TimeInterval) -> Formula {
     Until(Box::new(lhs), Box::new(rhs), interval)
+}
+
+pub fn build_neg_until(lhs: Formula, rhs: Formula, interval: TimeInterval) -> Formula {
+    NegUntil(Box::new(lhs), Box::new(rhs), interval)
 }
 
 pub fn build_once(rhs: Formula, interval: TimeInterval) -> Formula {
@@ -411,4 +527,45 @@ pub fn build_next(rhs: Formula, interval: TimeInterval) -> Formula {
 
 pub fn build_prev(rhs: Formula, interval: TimeInterval) -> Formula {
     Prev(Box::new(rhs), interval)
+}
+
+#[cfg(test)]
+mod tests {
+    use parse_formula;
+    use parser::formula_syntax_tree::{Arg, free_variables_original_order, merge_variables};
+
+    #[test]
+    fn test_merge_variables() {
+        let lhs = vec![Arg::Var("y".to_string()), Arg::Var("x".to_string())];
+        let rhs = vec![Arg::Var("x".to_string()), Arg::Var("y".to_string())];
+        assert_eq!(vec![Arg::Var("y".to_string()), Arg::Var("x".to_string())], merge_variables(lhs, rhs));
+    }
+
+    #[test]
+    fn test_merge_variables_1() {
+        let lhs = vec![Arg::Var("y".to_string()), Arg::Var("x".to_string())];
+        let rhs = vec![Arg::Var("z".to_string()), Arg::Var("y".to_string()), Arg::Var("x".to_string())];
+        assert_eq!(vec![Arg::Var("y".to_string()), Arg::Var("x".to_string()), Arg::Var("z".to_string())], merge_variables(lhs, rhs));
+    }
+
+    #[test]
+    fn test_original_order() {
+        let formula = parse_formula(&"P() SINCE[0,1] (x2 = 0)");
+        let res = free_variables_original_order(formula);
+        assert_eq!(vec![Arg::Var("x2".to_string())], res)
+    }
+
+    #[test]
+    fn test_original_order1() {
+        let formula = parse_formula(&"P() SINCE[0,1] (P2(x1) AND (x2 = 0))");
+        let res = free_variables_original_order(formula);
+        assert_eq!(vec![Arg::Var("x1".to_string()), Arg::Var("x2".to_string())], res)
+    }
+
+    #[test]
+    fn test_original_order2() {
+        let formula = parse_formula(&"P() SINCE[0,1] (A(x,u,i) AND B(x,i,u,n,m))");
+        let res = free_variables_original_order(formula);
+        assert_eq!(vec![Arg::Var("x".to_string()), Arg::Var("u".to_string()), Arg::Var("i".to_string()), Arg::Var("n".to_string()), Arg::Var("m".to_string())], res)
+    }
 }

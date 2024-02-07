@@ -1,10 +1,10 @@
 #![allow(dead_code)]
 #![warn(unused_imports)]
+#[warn(unused_assignments)]
 
 use std::cmp::{max, min};
 use std::collections::{BTreeSet, HashMap, HashSet};
-use std::io;
-use std::io::{stdout, Write};
+use std::iter::zip;
 
 use timely::dataflow::channels::pact::{ParallelizationContract, Pipeline};
 use timely::dataflow::channels::pact::Exchange as PactExchange;
@@ -14,18 +14,17 @@ use timely::dataflow::operators::{Operator, Map, Capability, FrontierNotificator
 use timely::dataflow::{Scope, Stream};
 
 use constants::calculate_hash;
-use dataflow_constructor::types::{FlowValues::Data as Data, FlowValues::MetaData as MetaData, Record as Record};
+use dataflow_constructor::types::{FlowValues::Data as Data, FlowValues::MetaData as MetaData, Record as Record, TimeFlowValues};
 
 use dataflow_constructor::partial_sequence::{contains, Intervals, PartialSequence, SatisfactionDs};
 use parser::formula_syntax_tree::{Arg, Constant};
-use itertools::Itertools;
+
 use timely::dataflow::channels::pushers::Tee;
 use timely::dataflow::operators::generic::{FrontieredInputHandle, OperatorInfo, OutputHandle};
 use timely::dataflow::operators::generic::builder_rc::OperatorBuilder;
 use timely::progress::{Antichain, Timestamp};
 use dataflow_constructor::observation_sequence::{InfinityIntervalsReturn, ObservationSequence, TimeSeq};
 use dataflow_constructor::observation_sequence::InfinityIntervalsReturn::Literal;
-use parser::formula_syntax_tree::Constant::Int;
 use timeunits::TimeInterval;
 
 pub trait OperatorsWithSummary<G, D1> where G: Scope, D1: timely::Data {
@@ -113,18 +112,18 @@ impl<G: Scope, D1: timely::Data> OperatorsWithSummary<G, D1> for Stream<G, D1> {
 }
 
 fn ternary_frontier<B, L, G, P1, P2, P3>(
-    lhs_stream : Stream<G, Record>, rhs_stream : Stream<G, Record>, time_stream: Stream<G, usize>,
+    lhs_stream : Stream<G, Record>, rhs_stream : Stream<G, Record>, time_stream: Stream<G, TimeFlowValues>,
     lhs_pact : P1, rhs_pact : P2, time_pact: P3, constructor: B) -> Stream<G, Record>
     where
         G: Scope<Timestamp = usize>,
         B: FnOnce(Capability<usize>, OperatorInfo) -> L,
-        L: FnMut(&mut FrontieredInputHandle<G::Timestamp, usize, P3::Puller>,
+        L: FnMut(&mut FrontieredInputHandle<G::Timestamp, TimeFlowValues, P3::Puller>,
             &mut FrontieredInputHandle<G::Timestamp, Record, P1::Puller>,
             &mut FrontieredInputHandle<G::Timestamp, Record, P2::Puller>,
             &mut OutputHandle<G::Timestamp, Record, Tee<G::Timestamp, Record>>)+'static,
         P1: ParallelizationContract<usize, Record>,
         P2: ParallelizationContract<usize, Record>,
-        P3: ParallelizationContract<usize, usize> {
+        P3: ParallelizationContract<usize, TimeFlowValues> {
     let scope = time_stream.scope();
     let mut builder = OperatorBuilder::new("Ternary".to_owned(), scope.clone());
     let operator_info = builder.operator_info();
@@ -181,11 +180,12 @@ impl<G: Scope<Timestamp = usize>> SupportOperators<G> for Stream<G, Record> {
             .flat_map(move |data| {
                 let range = match &data {
                     Data(_, rec) => {
-                        if !rec.is_empty() {
+                        // empty vectors on the right hand side should be processed on one worker
+                        if !rec.is_empty() || !side {
                             let k1 = split_keys_ref(rec, &key_indices);
                             let hash = calculate_hash(&k1);
                             hash..hash + 1
-                        }else {
+                        } else {
                             0..peers
                         }
                     }
@@ -201,14 +201,14 @@ impl<G: Scope<Timestamp = usize>> SupportOperators<G> for Stream<G, Record> {
     }
 
     // todo add time table and map ts to output before outputting more expressive options
-    fn exhaust(&self, visitor: &mut usize, _free_variables : Vec<String>, out: i32) -> (Vec<String>, Stream<G, Record>) {
+    fn exhaust(&self, visitor: &mut usize, free_variables : Vec<String>, out: i32) -> (Vec<String>, Stream<G, Record>) {
         *visitor = visitor.clone() + 1;
         let mut vector1 = Vec::new();
 
         let out_stream = match out {
             0 => {//write to file
                 Filter::filter(self, move |rec| match rec {
-                    Data(true, _) => true,
+                    Data(true, _) => true, //{ println!("{:?}", format_record(tup.clone())); true},
                     _ => false
                 })
             },
@@ -227,13 +227,18 @@ impl<G: Scope<Timestamp = usize>> SupportOperators<G> for Stream<G, Record> {
                     });
                 })
             },
+            3 => {
+                self.unary_frontier(Pipeline, "Stdout print", move |_,_|
+                    move |input, _output| { println!("OUT {:?}", input.frontier().frontier());
+                })
+            }
             _ => {
                 //disregard output
                 Filter::filter(self, move |_| false)
             }
         };
 
-        (vec![], out_stream)
+        (free_variables, out_stream)
     }
 }
 
@@ -277,7 +282,7 @@ pub trait Operators<G: Scope<Timestamp = usize>> {
         self,
         visitor: &mut usize,
         rhs_stream: Stream<G, Record>,
-        time_stream: Stream<G, usize>,
+        time_stream: Stream<G, TimeFlowValues>,
         lhs_attrs: &Vec<String>,
         rhs_attrs: &Vec<String>,
         interval: TimeInterval,
@@ -288,7 +293,7 @@ pub trait Operators<G: Scope<Timestamp = usize>> {
         self,
         visitor: &mut usize,
         rhs_stream: Stream<G, Record>,
-        time_stream: Stream<G, usize>,
+        time_stream: Stream<G, TimeFlowValues>,
         lhs_attrs: &Vec<String>,
         rhs_attrs: &Vec<String>,
         interval: TimeInterval,
@@ -322,7 +327,7 @@ pub trait Operators<G: Scope<Timestamp = usize>> {
     fn next(
         &self,
         visitor: &mut usize,
-        time_stream: &Stream<G, usize>,
+        time_stream: &Stream<G, TimeFlowValues>,
         attrs: &Vec<String>,
         interval : TimeInterval
     ) -> (Vec<String>, Stream<G, Record>);
@@ -336,7 +341,7 @@ pub trait Operators<G: Scope<Timestamp = usize>> {
     fn prev(
         &self,
         visitor: &mut usize,
-        time_stream: &Stream<G, usize>,
+        time_stream: &Stream<G, TimeFlowValues>,
         attrs: &Vec<String>,
         interval : TimeInterval
     ) -> (Vec<String>, Stream<G, Record>);
@@ -350,7 +355,7 @@ pub trait Operators<G: Scope<Timestamp = usize>> {
     fn once(
         &self,
         visitor: &mut usize,
-        time_stream: &Stream<G, usize>,
+        time_stream: &Stream<G, TimeFlowValues>,
         attrs: &Vec<String>,
         interval: TimeInterval,
         deduplication: bool,
@@ -365,7 +370,7 @@ pub trait Operators<G: Scope<Timestamp = usize>> {
     fn eventually(
         &self,
         visitor: &mut usize,
-        time_stream: &Stream<G, usize>,
+        time_stream: &Stream<G, TimeFlowValues>,
         attrs: &Vec<String>,
         interval: TimeInterval,
         deduplication: bool,
@@ -381,7 +386,7 @@ pub trait Operators<G: Scope<Timestamp = usize>> {
         self,
         visitor: &mut usize,
         rhs_stream: Stream<G, Record>,
-        time_stream: Stream<G, usize>,
+        time_stream: Stream<G, TimeFlowValues>,
         lhs_attrs: &Vec<String>,
         rhs_attrs: &Vec<String>,
         interval: TimeInterval,
@@ -392,7 +397,7 @@ pub trait Operators<G: Scope<Timestamp = usize>> {
         self,
         visitor: &mut usize,
         rhs_stream: Stream<G, Record>,
-        time_stream: Stream<G, usize>,
+        time_stream: Stream<G, TimeFlowValues>,
         lhs_attrs: &Vec<String>,
         rhs_attrs: &Vec<String>,
         interval: TimeInterval,
@@ -404,8 +409,8 @@ impl<G: Scope<Timestamp = usize>> Operators<G> for Stream<G, Record> {
     fn join(&self, visitor: &mut usize, rhs_stream: &Stream<G, Record>, lhs_attrs: &Vec<String>, rhs_attrs: &Vec<String>, ) -> (Vec<String>, Stream<G, Record>) {
         *visitor = visitor.clone() + 1;
         // keys to join on
-        let (new_attrs, lhs_key_indices, rhs_key_indices) =
-            find_common_bound_variables1(lhs_attrs.clone(), rhs_attrs.clone());
+        let (new_attrs, lhs_key_indices, rhs_key_indices) = find_common_bound_variables2(lhs_attrs.clone(), rhs_attrs.clone());
+        //println!("Join {:?}  {:?}     lhs {:?}  rhs: {:?}", lhs_attrs, rhs_attrs, lhs_key_indices, rhs_key_indices);
 
         // data structures
         let mut lhs_stash = HashMap::new();
@@ -417,48 +422,57 @@ impl<G: Scope<Timestamp = usize>> Operators<G> for Stream<G, Record> {
         let lhs_pact = key_exchange_non_temporal!(lhs_key_indices);
         let rhs_pact = key_exchange_non_temporal!(rhs_key_indices);
 
-        let output_stream = self.binary_notify(&rhs_stream, lhs_pact, rhs_pact, "Join", None,
-                                               move |lhs_input, rhs_input, output, notificator| {
-                                                   lhs_input.for_each(|time, data| {
-                                                       data.swap(&mut vector1);
-                                                       for rec in vector1.drain(..) {
-                                                           match rec {
-                                                               Data(_, tuple) => {
-                                                                   let (key, non_key) = split_keys(tuple, &lhs_key_indices);
-                                                                   save_keyed_tuple(&key, &non_key, *time, &mut lhs_stash);
-                                                                   join_with_other(key, non_key, *time, &rhs_stash, true).into_iter().for_each(|t| {
-                                                                       output.session(&time).give(Data(true, t))
-                                                                   });
-                                                               }
-                                                               _ => output.session(&time).give(rec),
-                                                           }
-                                                       };
-                                                       notificator.notify_at(time.delayed(&time.time()));
-                                                   });
+        let output_stream =
+            self.binary_notify(&rhs_stream, lhs_pact, rhs_pact, "Join", None,
+              move |lhs_input, rhs_input, output, notificator| {
+                  lhs_input.for_each(|time, data| {
+                      data.swap(&mut vector1);
+                      for rec in vector1.drain(..) {
+                          match rec {
+                              Data(_, tuple) => {
+                                  //println!("LHS:  {:?}", tuple);
+                                  let (key, non_key) = split_keys(tuple.clone(), &lhs_key_indices);
+                                  save_keyed_tuple(&key, &non_key, *time, &mut lhs_stash);
+                                  join_with_original_order(key, non_key, lhs_key_indices.clone(), *time, &rhs_stash, true).into_iter().for_each(|t| {
+                                      output.session(&time).give(Data(true, t))
+                                  });
+                                  /*join_with_other(key, non_key, *time, &rhs_stash, true).into_iter().for_each(|t| {
+                                      output.session(&time).give(Data(true, t))
+                                  });*/
+                              }
+                              _ => output.session(&time).give(rec),
+                          }
+                      };
+                      notificator.notify_at(time.delayed(&time.time()));
+                  });
 
-                                                   rhs_input.for_each(|time, data| {
-                                                       data.swap(&mut vector2);
-                                                       for rec in vector2.drain(..) {
-                                                           match rec {
-                                                               Data(_, tuple) => {
-                                                                   let (key, non_key) = split_keys(tuple, &rhs_key_indices);
-                                                                   save_keyed_tuple(&key, &non_key, *time, &mut rhs_stash);
-                                                                   join_with_other(key, non_key, *time, &lhs_stash, false).into_iter().for_each(|t| {
-                                                                       output.session(&time).give(Data(true, t))
-                                                                   });
-                                                               }
-                                                               _ => output.session(&time).give(rec),
-                                                           }
-                                                       };
-                                                       notificator.notify_at(time.delayed(&time.time()));
-                                                   });
+                  rhs_input.for_each(|time, data| {
+                      data.swap(&mut vector2);
+                      for rec in vector2.drain(..) {
+                          match rec {
+                              Data(_, tuple) => {
+                                  //println!("RHS:  {:?}", tuple);
+                                  let (key, non_key) = split_keys(tuple.clone(), &rhs_key_indices);
+                                  save_keyed_tuple(&key, &non_key, *time, &mut rhs_stash);
+                                  join_with_original_order(key, non_key, lhs_key_indices.clone(), *time, &lhs_stash, false).into_iter().for_each(|t| {
+                                      output.session(&time).give(Data(true, t))
+                                  });
+                                  /*join_with_other(key, non_key, *time, &lhs_stash, false).into_iter().for_each(|t| {
+                                      output.session(&time).give(Data(true, t))
+                                  });*/
+                              }
+                              _ => output.session(&time).give(rec),
+                          }
+                      };
+                      notificator.notify_at(time.delayed(&time.time()));
+                  });
 
-                                                   while let Some((cap, _tp)) = notificator.next() {
-                                                       let tp = cap.time().clone();
-                                                       lhs_stash.remove(&tp).unwrap_or_default();
-                                                       rhs_stash.remove(&tp).unwrap_or_default();
-                                                   }
-                                               },
+                  while let Some((cap, _tp)) = notificator.next() {
+                      let tp = cap.time().clone();
+                      lhs_stash.remove(&tp).unwrap_or_default();
+                      rhs_stash.remove(&tp).unwrap_or_default();
+                  }
+              },
         );
 
         (new_attrs, output_stream)
@@ -466,8 +480,11 @@ impl<G: Scope<Timestamp = usize>> Operators<G> for Stream<G, Record> {
 
     fn union(&self, visitor: &mut usize, rhs_stream: &Stream<G, Record>, lhs_attrs: &Vec<String>, rhs_attrs: &Vec<String>, ) -> (Vec<String>, Stream<G, Record>) {
         *visitor = visitor.clone() + 1;
-        let (new_attr_order, lhs_key_indices, rhs_key_indices) =
-            find_common_bound_variables(lhs_attrs.clone(), rhs_attrs.clone());
+        let (_new_attr_order, lhs_key_indices, rhs_key_indices) =
+            find_common_bound_variables2(lhs_attrs.clone(), rhs_attrs.clone());
+        let is_equal_key = lhs_attrs == rhs_attrs;
+
+        //println!("Union {:?}  {:?}", lhs_attrs, rhs_attrs);
 
         let mut acc_data = HashMap::new();
         let lhs_pact = key_exchange_non_temporal!(lhs_key_indices);
@@ -475,60 +492,61 @@ impl<G: Scope<Timestamp = usize>> Operators<G> for Stream<G, Record> {
         let mut vector1 = Vec::new();
         let mut vector2 = Vec::new();
 
-        let output_stream = self.binary_notify(&rhs_stream, lhs_pact, rhs_pact, "Union", None,
-                                               move |lhs_input, rhs_input, output, notificator| {
-                                                   lhs_input.for_each(|time, data| {
-                                                       data.swap(&mut vector1);
-                                                       for rec in vector1.drain(..) {
-                                                           match rec {
-                                                               Data(_, tuple) => {
-                                                                   let ordered_tuple = reorder_attributes(tuple, &lhs_key_indices);
-                                                                   let entry = acc_data.entry(time.time().clone()).or_insert_with(||HashSet::with_capacity(8));
-                                                                   if !entry.contains(&ordered_tuple) {
-                                                                       output.session(&time).give(Data(true, ordered_tuple.clone()));
-                                                                       entry.insert(ordered_tuple);
-                                                                   }
-                                                               }
-                                                               _ => output.session(&time).give(rec),
-                                                           }
-                                                       };
-                                                       notificator.notify_at(time.delayed(&time.time()));
-                                                   });
+        let output_stream =
+            self.binary_notify(
+                &rhs_stream, lhs_pact, rhs_pact, "Union", None,
+                move |lhs_input, rhs_input, output, notificator| {
+                    lhs_input.for_each(|time, data| {
+                        data.swap(&mut vector1);
+                        for rec in vector1.drain(..) {
+                            match rec {
+                                Data(_, tuple) => {
+                                    //let ordered_tuple = reorder_attributes(tuple, &lhs_key_indices);
+                                    let entry = acc_data.entry(time.time().clone()).or_insert_with(||HashSet::with_capacity(8));
+                                    if !entry.contains(&tuple) {
+                                        output.session(&time).give(Data(true, tuple.clone()));
+                                        entry.insert(tuple);
+                                    }
+                                }
+                                _ => output.session(&time).give(rec),
+                            }
+                        };
+                        notificator.notify_at(time.delayed(&time.time()));
+                    });
 
-                                                   rhs_input.for_each(|time, data| {
-                                                       data.swap(&mut vector2);
-                                                       for rec in vector2.drain(..) {
-                                                           match rec {
-                                                               Data(_, tuple) => {
-                                                                   let ordered_tuple = reorder_attributes(tuple, &rhs_key_indices);
-                                                                   let entry = acc_data.entry(time.time().clone()).or_insert_with(||HashSet::with_capacity(8));
-                                                                   if !entry.contains(&ordered_tuple) {
-                                                                       output.session(&time).give(Data(true, ordered_tuple.clone()));
-                                                                       entry.insert(ordered_tuple);
-                                                                   }
-                                                               }
-                                                               _ => output.session(&time).give(rec),
-                                                           }
-                                                       };
-                                                       notificator.notify_at(time.delayed(&time.time()));
-                                                   });
+                    rhs_input.for_each(|time, data| {
+                        data.swap(&mut vector2);
+                        for rec in vector2.drain(..) {
+                            match rec {
+                                Data(_, tuple) => {
+                                    let ordered_tuple = if is_equal_key { tuple } else { reorder_attributes(tuple, &rhs_key_indices) };
+                                    let entry = acc_data.entry(time.time().clone()).or_insert_with(||HashSet::with_capacity(8));
+                                    if !entry.contains(&ordered_tuple) {
+                                        output.session(&time).give(Data(true, ordered_tuple.clone()));
+                                        entry.insert(ordered_tuple);
+                                    }
+                                }
+                                _ => output.session(&time).give(rec),
+                            }
+                        };
+                        notificator.notify_at(time.delayed(&time.time()));
+                    });
 
-                                                   while let Some((cap, _tp)) = notificator.next() {
-                                                       let tp = cap.time().clone();
-                                                       acc_data.remove(&tp).unwrap_or_default();
-                                                   }
-                                               },
+                    while let Some((cap, _tp)) = notificator.next() {
+                        let tp = cap.time().clone();
+                        acc_data.remove(&tp).unwrap_or_default();
+                    }
+                },
         );
 
-        (new_attr_order.clone(), output_stream)
+        (lhs_attrs.clone(), output_stream)
     }
 
     fn anti_join(&self, visitor: &mut usize, rhs_stream: &Stream<G, Record>, lhs_attrs: &Vec<String>, rhs_attrs: &Vec<String>, ) -> (Vec<String>, Stream<G, Record>) {
         *visitor = visitor.clone() + 1;
 
-        let (new_var_order, lhs_key_indices, rhs_key_indices) =
+        let (_, lhs_key_indices, rhs_key_indices) =
             find_common_bound_variables(lhs_attrs.clone(), rhs_attrs.clone());
-
         let lhs_pact = key_exchange_non_temporal!(lhs_key_indices);
         let rhs_pact = key_exchange_non_temporal!(rhs_key_indices);
 
@@ -591,7 +609,7 @@ impl<G: Scope<Timestamp = usize>> Operators<G> for Stream<G, Record> {
             },
         );
 
-        (new_var_order.clone(), output_stream)
+        (lhs_attrs.clone(), output_stream)
     }
 
     fn projection(&self, visitor: &mut usize, attrs: &Vec<String>, unwanted_vars: &Vec<String>, ) -> (Vec<String>, Stream<G, Record>) {
@@ -607,7 +625,7 @@ impl<G: Scope<Timestamp = usize>> Operators<G> for Stream<G, Record> {
         (new_attrs, stream)
     }
 
-    fn since(self, visitor: &mut usize, rhs_stream: Stream<G, Record>, time_stream: Stream<G, usize>, lhs_attrs: &Vec<String>, rhs_attrs: &Vec<String>, interval: TimeInterval, deduplication: bool,) -> (Vec<String>, Stream<G, Record>) {
+    fn since(self, visitor: &mut usize, rhs_stream: Stream<G, Record>, time_stream: Stream<G, TimeFlowValues>, lhs_attrs: &Vec<String>, rhs_attrs: &Vec<String>, interval: TimeInterval, deduplication: bool,) -> (Vec<String>, Stream<G, Record>) {
         // update visitor
         *visitor = visitor.clone() + 1;
         // get the common subset and the location of the key variables in the rhs
@@ -641,8 +659,10 @@ impl<G: Scope<Timestamp = usize>> Operators<G> for Stream<G, Record> {
                     let tp = time.time().clone();
 
                     data.swap(&mut time_vec);
-                    for ts in time_vec.drain(..) {
-                        time_table.entry(tp).or_insert_with(||ts);
+                    for tfv in time_vec.drain(..) {
+                        if let TimeFlowValues::Timestamp(ts) = tfv {
+                                time_table.entry(tp).or_insert_with(|| ts);
+                        }
                     }
 
                     if let Some(val) = alpha_queue.get_mut(&tp) {
@@ -672,6 +692,7 @@ impl<G: Scope<Timestamp = usize>> Operators<G> for Stream<G, Record> {
                     for rec in lhs_vec.drain(..) {
                         match rec {
                             Data(_, tuple) => {
+                                // todo try to deduct from context if we can output without knowing the ts
                                 if time_table.get(&tp).is_some() {
                                     out(process_alpha(tp, &mut time_table, tuple, &mut alphas, interval, true), &mut results, &mut unique_res);
                                 } else {
@@ -747,7 +768,7 @@ impl<G: Scope<Timestamp = usize>> Operators<G> for Stream<G, Record> {
         (rhs_attrs.clone(), output_stream)
     }
 
-    fn until(self, visitor: &mut usize, rhs_stream: Stream<G, Record>, time_stream: Stream<G, usize>, lhs_attrs: &Vec<String>, rhs_attrs: &Vec<String>, interval: TimeInterval, deduplication: bool,) -> (Vec<String>, Stream<G, Record>) {
+    fn until(self, visitor: &mut usize, rhs_stream: Stream<G, Record>, time_stream: Stream<G, TimeFlowValues>, lhs_attrs: &Vec<String>, rhs_attrs: &Vec<String>, interval: TimeInterval, deduplication: bool,) -> (Vec<String>, Stream<G, Record>) {
         *visitor = visitor.clone() + 1;
         let (_, rhs_index_location) = get_common_variables(lhs_attrs.clone(), rhs_attrs.clone());
         let worker_index = self.scope().index().clone();
@@ -790,23 +811,25 @@ impl<G: Scope<Timestamp = usize>> Operators<G> for Stream<G, Record> {
                     let tp = time.time().clone();
 
                     data.swap(&mut time_vec);
-                    for ts in time_vec.drain(..) {
-                        time_table.entry(tp).or_insert_with(|| ts);
-                        if !received {
-                            lowest_tp_ts = tp;
-                            received = true;
+                    for ftv in time_vec.drain(..) {
+                        if let TimeFlowValues::Timestamp(ts) = ftv {
+                            time_table.entry(tp).or_insert_with(|| ts);
+                            if !received {
+                                lowest_tp_ts = tp;
+                                received = true;
 
-                            ts_to_tp.entry(ts).or_insert_with(|| (tp, tp));
-                        } else {
-                            lowest_tp_ts = min(lowest_tp_ts, tp);
-
-                            if ts_to_tp.contains_key(&ts) {
-                                if let Some((mut low, mut up)) = ts_to_tp.get_mut(&ts) {
-                                    low = min(low, tp);
-                                    up = max(up, tp);
-                                }
+                                ts_to_tp.entry(ts).or_insert_with(|| (tp, tp));
                             } else {
-                                ts_to_tp.entry(ts).or_insert_with(||(tp,tp));
+                                lowest_tp_ts = min(lowest_tp_ts, tp);
+
+                                if ts_to_tp.contains_key(&ts) {
+                                    if let Some(tup) = ts_to_tp.get_mut(&ts) {
+                                        tup.0 = min(tup.0, tp);
+                                        tup.1 = max(tup.1, tp);
+                                    }
+                                } else {
+                                    ts_to_tp.entry(ts).or_insert_with(|| (tp, tp));
+                                }
                             }
                         }
                     }
@@ -947,11 +970,13 @@ impl<G: Scope<Timestamp = usize>> Operators<G> for Stream<G, Record> {
     fn filter(&self, visitor: &mut usize, attrs: Vec<String>, var: String, val: Arg, ) -> (Vec<String>, Stream<G, Record>) {
         *visitor = visitor.clone() + 1;
 
+        //println!("FILTER {:?}  {:?}", attrs, var);
+
         let lhs_indices = get_var_indices(&attrs, var);
         let output = match val {
             Arg::Cst(x) => {
                 Filter::filter(self, move |rec| -> bool {match rec {
-                    Data(_, tuple) => variable_eq_value(tuple, x.clone(), &lhs_indices),
+                    Data(_, tuple) => {variable_eq_value(tuple, x.clone(), &lhs_indices)},
                     _ => true,
                 }})
             }
@@ -1018,7 +1043,7 @@ impl<G: Scope<Timestamp = usize>> Operators<G> for Stream<G, Record> {
         (new_attrs, stream)
     }
 
-    fn next(&self, visitor: &mut usize, time_stream: &Stream<G, usize>, attrs: &Vec<String>, interval : TimeInterval) -> (Vec<String>, Stream<G, Record>) {
+    fn next(&self, visitor: &mut usize, time_stream: &Stream<G, TimeFlowValues>, attrs: &Vec<String>, interval : TimeInterval) -> (Vec<String>, Stream<G, Record>) {
         *visitor = visitor.clone() + 1;
         let worker_index = self.scope().index().clone();
 
@@ -1037,10 +1062,12 @@ impl<G: Scope<Timestamp = usize>> Operators<G> for Stream<G, Record> {
                 time_input.for_each(|time, data| {
                     let tp = time.time().clone();
                     data.swap(&mut time_vec);
-                    for ts in time_vec.drain(..) {
-                        tp_to_ts.entry(tp).or_insert_with(|| ts);
-                        for res in next_predecessor(tp, ts, &mut stash, &mut tp_to_ts, interval) {
-                            output.session(&time).give(res);
+                    for ftv in time_vec.drain(..) {
+                        if let TimeFlowValues::Timestamp(ts) = ftv {
+                            tp_to_ts.entry(tp).or_insert_with(|| ts);
+                            for res in next_predecessor(tp, ts, &mut stash, &mut tp_to_ts, interval) {
+                                output.session(&time).give(res);
+                            }
                         }
                     }
 
@@ -1179,7 +1206,7 @@ impl<G: Scope<Timestamp = usize>> Operators<G> for Stream<G, Record> {
         (attrs.clone(), output)
     }
 
-    fn prev(&self, visitor: &mut usize, time_stream: &Stream<G, usize>, attrs: &Vec<String>, interval : TimeInterval) -> (Vec<String>, Stream<G, Record>) {
+    fn prev(&self, visitor: &mut usize, time_stream: &Stream<G, TimeFlowValues>, attrs: &Vec<String>, interval : TimeInterval) -> (Vec<String>, Stream<G, Record>) {
         *visitor = visitor.clone() + 1;
 
         let mut tp_to_ts : HashMap<usize, usize> = HashMap::new();
@@ -1193,10 +1220,12 @@ impl<G: Scope<Timestamp = usize>> Operators<G> for Stream<G, Record> {
                 time_input.for_each(|time, data| {
                     let tp = time.time().clone();
                     data.swap(&mut time_vec);
-                    for ts in time_vec.drain(..) {
-                        tp_to_ts.entry(tp).or_insert_with(|| ts);
-                        for res in prev_successor(tp, ts, &mut stash, &mut tp_to_ts, interval) {
-                            output.session(&time).give(res);
+                    for ftv in time_vec.drain(..) {
+                        if let TimeFlowValues::Timestamp(ts) = ftv {
+                            tp_to_ts.entry(tp).or_insert_with(|| ts);
+                            for res in prev_successor(tp, ts, &mut stash, &mut tp_to_ts, interval) {
+                                output.session(&time).give(res);
+                            }
                         }
                     }
 
@@ -1335,7 +1364,7 @@ impl<G: Scope<Timestamp = usize>> Operators<G> for Stream<G, Record> {
         (attrs.clone(), output)
     }
 
-    fn once(&self, visitor: &mut usize, time_stream: &Stream<G, usize>, attrs: &Vec<String>, interval: TimeInterval, deduplication: bool) -> (Vec<String>, Stream<G, Record>) {
+    fn once(&self, visitor: &mut usize, time_stream: &Stream<G, TimeFlowValues>, attrs: &Vec<String>, interval: TimeInterval, deduplication: bool) -> (Vec<String>, Stream<G, Record>) {
         *visitor = visitor.clone() + 1;
         // get the common subset and the location of the key variables in the rhs
         let worker_index = self.scope().index().clone();
@@ -1376,58 +1405,60 @@ impl<G: Scope<Timestamp = usize>> Operators<G> for Stream<G, Record> {
                     // the betas at the tp also need to know about the new ts/tp
                     relevant_tp.insert(tp);
                     data.swap(&mut time_vec);
-                    for ts in time_vec.drain(..) {
-                        tp_to_ts.entry(tp).or_insert_with(|| ts);
-                        obs_seq.insert(tp, ts);
-                        if !received {
-                            highest_tp_ts = tp;
-                            received = true;
-                        } else {
-                            highest_tp_ts = max(highest_tp_ts, tp);
-                        }
-
-                        let a = interval.get_raw_start();
-                        let lower = if a > ts { None } else { Some(ts - a) };
-                        if interval.is_infinite() {
-                            if lower.is_some() {
-                                match obs_seq.associated_upper_bound_ts(lower.unwrap()) {
-                                    Literal(a) => {
-                                        for i in 0..a+1 {
-                                            relevant_tp.insert(i);
-                                        }
-                                    }
-                                    InfinityIntervalsReturn::Interval(a, b) => {
-                                        for i in a..b+1 { relevant_tp.insert(i); }
-                                    }
-                                    _ => { }
-                                };
+                    for ftv in time_vec.drain(..) {
+                        if let TimeFlowValues::Timestamp(ts) = ftv {
+                            tp_to_ts.entry(tp).or_insert_with(|| ts);
+                            obs_seq.insert(tp, ts);
+                            if !received {
+                                highest_tp_ts = tp;
+                                received = true;
+                            } else {
+                                highest_tp_ts = max(highest_tp_ts, tp);
                             }
-                        } else {
-                            let b = interval.get_raw_end();
-                            let upper = if b > ts { None } else { Some(ts - b) };
 
-                            if lower.is_some() && upper.is_some() {
-                                //println!("   Search space {}   {}", upper.unwrap(), lower.unwrap());
-                                match obs_seq.associated_interval_ts_exact(upper.unwrap(), lower.unwrap()) {
-                                    Literal(a) => { relevant_tp.insert(a); }
-                                    InfinityIntervalsReturn::Interval(a, b) => {
-                                        for i in a..b+1 { relevant_tp.insert(i); }
-                                    }
-                                    _ => { }
-                                };
-                            } else if lower.is_some() {
-                                //println!("   Search space {}", lower.unwrap());
-                                match obs_seq.associated_upper_bound_ts(lower.unwrap()) {
-                                    Literal(a) => {
-                                        for i in 0..a+1 {
-                                            relevant_tp.insert(i);
+                            let a = interval.get_raw_start();
+                            let lower = if a > ts { None } else { Some(ts - a) };
+                            if interval.is_infinite() {
+                                if lower.is_some() {
+                                    match obs_seq.associated_upper_bound_ts(lower.unwrap()) {
+                                        Literal(a) => {
+                                            for i in 0..a + 1 {
+                                                relevant_tp.insert(i);
+                                            }
                                         }
-                                    }
-                                    InfinityIntervalsReturn::Interval(a, b) => {
-                                        for i in a..b+1 { relevant_tp.insert(i); }
-                                    }
-                                    _ => { }
-                                };
+                                        InfinityIntervalsReturn::Interval(a, b) => {
+                                            for i in a..b + 1 { relevant_tp.insert(i); }
+                                        }
+                                        _ => {}
+                                    };
+                                }
+                            } else {
+                                let b = interval.get_raw_end();
+                                let upper = if b > ts { None } else { Some(ts - b) };
+
+                                if lower.is_some() && upper.is_some() {
+                                    //println!("   Search space {}   {}", upper.unwrap(), lower.unwrap());
+                                    match obs_seq.associated_interval_ts_exact(upper.unwrap(), lower.unwrap()) {
+                                        Literal(a) => { relevant_tp.insert(a); }
+                                        InfinityIntervalsReturn::Interval(a, b) => {
+                                            for i in a..b + 1 { relevant_tp.insert(i); }
+                                        }
+                                        _ => {}
+                                    };
+                                } else if lower.is_some() {
+                                    //println!("   Search space {}", lower.unwrap());
+                                    match obs_seq.associated_upper_bound_ts(lower.unwrap()) {
+                                        Literal(a) => {
+                                            for i in 0..a + 1 {
+                                                relevant_tp.insert(i);
+                                            }
+                                        }
+                                        InfinityIntervalsReturn::Interval(a, b) => {
+                                            for i in a..b + 1 { relevant_tp.insert(i); }
+                                        }
+                                        _ => {}
+                                    };
+                                }
                             }
                         }
                     }
@@ -1687,7 +1718,6 @@ impl<G: Scope<Timestamp = usize>> Operators<G> for Stream<G, Record> {
                         let tp = time.clone();
                         if let Some(cap) = cap.as_mut() {
                             cap.downgrade(&(tp+1));
-
                         }
                         false
                     } else {
@@ -1703,7 +1733,7 @@ impl<G: Scope<Timestamp = usize>> Operators<G> for Stream<G, Record> {
         (attrs.clone(), output)
     }
 
-    fn eventually(&self, visitor: &mut usize, time_stream: &Stream<G, usize>, attrs: &Vec<String>, interval: TimeInterval, deduplication: bool) -> (Vec<String>, Stream<G, Record>) {
+    fn eventually(&self, visitor: &mut usize, time_stream: &Stream<G, TimeFlowValues>, attrs: &Vec<String>, interval: TimeInterval, deduplication: bool) -> (Vec<String>, Stream<G, Record>) {
         *visitor = visitor.clone() + 1;
         // get the common subset and the location of the key variables in the rhs
         let worker_index = self.scope().index().clone();
@@ -1746,48 +1776,50 @@ impl<G: Scope<Timestamp = usize>> Operators<G> for Stream<G, Record> {
                     // the betas at the tp also need to know about the new ts/tp
                     relevant_tp.insert(tp);
                     data.swap(&mut time_vec);
-                    for ts in time_vec.drain(..) {
-                        tp_to_ts.entry(tp).or_insert_with(|| ts);
-                        obs_seq.insert(tp, ts);
-                        if !received {
-                            lowest_tp_ts = tp;
-                            highest_tp_ts = tp;
-                            received = true;
+                    for ftv in time_vec.drain(..) {
+                        if let TimeFlowValues::Timestamp(ts) = ftv {
+                            tp_to_ts.entry(tp).or_insert_with(|| ts);
+                            obs_seq.insert(tp, ts);
+                            if !received {
+                                lowest_tp_ts = tp;
+                                highest_tp_ts = tp;
+                                received = true;
 
-                            ts_to_tp.entry(ts).or_insert_with(|| (tp, tp));
-                        } else {
-                            lowest_tp_ts = min(lowest_tp_ts, tp);
-                            highest_tp_ts = max(highest_tp_ts, tp);
-
-                            if ts_to_tp.contains_key(&ts) {
-                                if let Some((mut low, mut up)) = ts_to_tp.get_mut(&ts) {
-                                    low = min(low, tp);
-                                    up = max(up, tp);
-                                }
+                                ts_to_tp.entry(ts).or_insert_with(|| (tp, tp));
                             } else {
-                                ts_to_tp.entry(ts).or_insert_with(||(tp,tp));
-                            }
-                        }
+                                lowest_tp_ts = min(lowest_tp_ts, tp);
+                                highest_tp_ts = max(highest_tp_ts, tp);
 
-                        let lower = interval.get_raw_start() + ts;
-                        if interval.is_infinite() {
-                            match obs_seq.associated_upper_bound_ts(lower) {
-                                Literal(a) => { for i in a..highest_tp_ts+1 { relevant_tp.insert(i); } }
-                                InfinityIntervalsReturn::Interval(a, _) => { for i in a..highest_tp_ts+1 { relevant_tp.insert(i); } }
-                                _ => {}
-                            };
-                        } else {
-                            let upper = interval.get_raw_end() + ts;
-                            //println!("   Search space {}   {}", upper.unwrap(), lower.unwrap());
-                            match obs_seq.associated_interval_ts_exact(lower, upper) {
-                                Literal(a) => {
-                                    for i in a..highest_tp_ts+1 { relevant_tp.insert(i); }
+                                if ts_to_tp.contains_key(&ts) {
+                                    if let Some(tup) = ts_to_tp.get_mut(&ts) {
+                                        tup.0 = min(tup.0, tp);
+                                        tup.1 = max(tup.1, tp);
+                                    }
+                                } else {
+                                    ts_to_tp.entry(ts).or_insert_with(|| (tp, tp));
                                 }
-                                InfinityIntervalsReturn::Interval(a, b) => {
-                                    for i in a..b+1 { relevant_tp.insert(i); }
-                                }
-                                _ => { }
-                            };
+                            }
+
+                            let lower = interval.get_raw_start() + ts;
+                            if interval.is_infinite() {
+                                match obs_seq.associated_upper_bound_ts(lower) {
+                                    Literal(a) => { for i in a..highest_tp_ts + 1 { relevant_tp.insert(i); } }
+                                    InfinityIntervalsReturn::Interval(a, _) => { for i in a..highest_tp_ts + 1 { relevant_tp.insert(i); } }
+                                    _ => {}
+                                };
+                            } else {
+                                let upper = interval.get_raw_end() + ts;
+                                //println!("   Search space {}   {}", upper.unwrap(), lower.unwrap());
+                                match obs_seq.associated_interval_ts_exact(lower, upper) {
+                                    Literal(a) => {
+                                        for i in a..highest_tp_ts + 1 { relevant_tp.insert(i); }
+                                    }
+                                    InfinityIntervalsReturn::Interval(a, b) => {
+                                        for i in a..b + 1 { relevant_tp.insert(i); }
+                                    }
+                                    _ => {}
+                                };
+                            }
                         }
                     }
 
@@ -1970,7 +2002,7 @@ impl<G: Scope<Timestamp = usize>> Operators<G> for Stream<G, Record> {
         (attrs.clone(), output)
     }
 
-    fn neg_since(self, visitor: &mut usize, rhs_stream: Stream<G, Record>, time_stream: Stream<G, usize>, lhs_attrs: &Vec<String>, rhs_attrs: &Vec<String>, interval: TimeInterval, deduplication: bool) -> (Vec<String>, Stream<G, Record>) {
+    fn neg_since(self, visitor: &mut usize, rhs_stream: Stream<G, Record>, time_stream: Stream<G, TimeFlowValues>, lhs_attrs: &Vec<String>, rhs_attrs: &Vec<String>, interval: TimeInterval, deduplication: bool) -> (Vec<String>, Stream<G, Record>) {
         // update visitor
         *visitor = visitor.clone() + 1;
         // get the common subset and the location of the key variables in the rhs
@@ -2007,8 +2039,10 @@ impl<G: Scope<Timestamp = usize>> Operators<G> for Stream<G, Record> {
                     let tp = time.time().clone();
                     notificator.notify_at(time.delayed(&tp));
                     data.swap(&mut time_vec);
-                    for ts in time_vec.drain(..) {
-                        time_table.entry(tp).or_insert_with(||ts);
+                    for ftv in time_vec.drain(..) {
+                        if let TimeFlowValues::Timestamp(ts) = ftv {
+                            time_table.entry(tp).or_insert_with(|| ts);
+                        }
                     }
                 });
 
@@ -2113,11 +2147,12 @@ impl<G: Scope<Timestamp = usize>> Operators<G> for Stream<G, Record> {
         (rhs_attrs.clone(), output_stream)
     }
 
-    fn neg_until(self, visitor: &mut usize, rhs_stream: Stream<G, Record>, time_stream: Stream<G, usize>, lhs_attrs: &Vec<String>, rhs_attrs: &Vec<String>, interval: TimeInterval, deduplication: bool) -> (Vec<String>, Stream<G, Record>) {
+    fn neg_until(self, visitor: &mut usize, rhs_stream: Stream<G, Record>, time_stream: Stream<G, TimeFlowValues>, lhs_attrs: &Vec<String>, rhs_attrs: &Vec<String>, interval: TimeInterval, deduplication: bool) -> (Vec<String>, Stream<G, Record>) {
         // update visitor
         *visitor = visitor.clone() + 1;
         // get the common subset and the location of the key variables in the rhs
         let (_, rhs_index_location) = get_common_variables(lhs_attrs.clone(), rhs_attrs.clone());
+        println!("LHS {:?}   RHS {:?}", lhs_attrs, rhs_attrs);
         let worker_index = self.scope().index().clone();
 
         let out = if !deduplication {deduplicated_output} else {not_deduplicated_output};
@@ -2135,16 +2170,14 @@ impl<G: Scope<Timestamp = usize>> Operators<G> for Stream<G, Record> {
         let mut unique_res : HashMap<usize, HashSet<Vec<Constant>>> = HashMap::with_capacity(8);
 
         let mut rhs_eos_tp = 0;
-        let mut rhs_eos = true;
+        let mut rhs_eos = false;
         let mut lhs_eos_tp = 0;
-        let mut lhs_eos = true;
+        let mut lhs_eos = false;
 
         let mut received = false;
         let mut lowest_tp_ts = 0;
 
         let mut alpha_control : HashSet<usize> = HashSet::with_capacity(4);
-
-        if worker_index == 1 {println!("///////////////////");}
 
         let output_stream = ternary_frontier(self, rhs_stream, time_stream, Pipeline, Pipeline, Pipeline, move |capability, _| {
             let mut cap = Some(capability);
@@ -2158,21 +2191,23 @@ impl<G: Scope<Timestamp = usize>> Operators<G> for Stream<G, Record> {
                     let tp = time.time().clone();
                     notificator.notify_at(time.delayed(&tp));
                     data.swap(&mut time_vec);
-                    for ts in time_vec.drain(..) {
-                        time_table.entry(tp).or_insert_with(|| ts);
-                        if !received {
-                            lowest_tp_ts = tp;
-                            received = true;
-                            ts_to_tp.entry(ts).or_insert_with(|| (tp, tp));
-                        } else {
-                            lowest_tp_ts = min(lowest_tp_ts, tp);
-                            if ts_to_tp.contains_key(&ts) {
-                                if let Some((mut low, mut up)) = ts_to_tp.get_mut(&ts) {
-                                    low = min(low, tp);
-                                    up = max(up, tp);
-                                }
+                    for ftv in time_vec.drain(..) {
+                        if let TimeFlowValues::Timestamp(ts) = ftv {
+                            time_table.entry(tp).or_insert_with(|| ts);
+                            if !received {
+                                lowest_tp_ts = tp;
+                                received = true;
+                                ts_to_tp.entry(ts).or_insert_with(|| (tp, tp));
                             } else {
-                                ts_to_tp.entry(ts).or_insert_with(||(tp,tp));
+                                lowest_tp_ts = min(lowest_tp_ts, tp);
+                                if ts_to_tp.contains_key(&ts) {
+                                    if let Some(tup) = ts_to_tp.get_mut(&ts) {
+                                        tup.0 = min(tup.0, tp);
+                                        tup.1 = max(tup.1, tp);
+                                    }
+                                } else {
+                                    ts_to_tp.entry(ts).or_insert_with(|| (tp, tp));
+                                }
                             }
                         }
                     }
@@ -2194,10 +2229,6 @@ impl<G: Scope<Timestamp = usize>> Operators<G> for Stream<G, Record> {
                                 }
 
                                 alpha_control.insert(tp);
-
-                                if tuple == vec![Int(1)] && worker_index == 1 {
-                                    println!(" Sats at {tp} {:?}", alphas.entry(tuple.clone()).or_default().0.satisfactions.clone());
-                                }
                             }
                             // empty ts
                             MetaData(flag, is_true) => {
@@ -2220,7 +2251,6 @@ impl<G: Scope<Timestamp = usize>> Operators<G> for Stream<G, Record> {
                     for rec in rhs_vec.drain(..) {
                         match rec {
                             Data(_, tuple) => {
-                                //println!(" RHS B @{tp}   {:?}", tuple);
                                 // add betas
                                 let key_assignments = split_keys_values(tuple.clone(), rhs_index_location.clone());
                                 let tp_exists = unique_beta.contains_key(&tp);
@@ -2262,6 +2292,7 @@ impl<G: Scope<Timestamp = usize>> Operators<G> for Stream<G, Record> {
 
                 notificator.for_each(&[time_input.frontier(), lhs_input.frontier(), rhs_input.frontier()],|time, _| {
                     let frontier_tp = time.time().clone();
+
                     // given the alphas and betas, eliminate betas and or output values
                     out(anti_temporal_until(frontier_tp, &mut alphas, &mut time_table, interval,lowest_tp_ts), &mut results, &mut unique_res);
 
@@ -2956,10 +2987,6 @@ pub fn process_eventually_data_infinite(tuple: Vec<Constant>, tp: usize, interva
     }
 }
 
-// todo alpha as timestamps beta -> data
-pub fn process_zero_infinite_alpha_once() {}
-pub fn process_zero_infinite_beta_once() {}
-
 // optimise beta
 pub fn process_once_time_finite(betas : &mut HashMap<usize, HashMap<Vec<Constant>, (usize, usize, usize, bool)>>, obs_seq : &mut ObservationSequence, interval: TimeInterval, relevant_tps : HashSet<usize>) -> HashMap<Vec<Constant>, HashSet<usize>> {
     //println!("Process Alpha finite");
@@ -3604,12 +3631,30 @@ pub(crate) fn var_equals_val(tuple: &Vec<Constant>, val: &Arg, indices: &Vec<usi
 }
 
 fn format_record(rec: Vec<Constant>) -> String {
-    let mut res = "(".to_string();
-    for arg in rec {
-        res += &*format!("{},", arg).to_string()
-    }
-    res.pop();
-    res = res + &*")".to_string();
+    let res = if rec.is_empty() {
+        let res = "()".to_string();
+        res
+    } else if rec.len() == 1 {
+        let mut res = "(".to_string();
+        res += &*format!("{:?}", rec[0]).to_string();
+        res = res + &*")".to_string();
+        res
+    } else if rec.len() == 2 {
+        let mut res = "(".to_string();
+        res += &*format!("{:?},", rec[0]).to_string();
+        res += &*format!("{:?}", rec[1]).to_string();
+        res = res + &*")".to_string();
+        res
+    } else {
+        let mut res = "(".to_string();
+        for arg in rec {
+            res += &*format!("{},", arg).to_string()
+        }
+        res.pop();
+        res = res + &*")".to_string();
+        res
+    };
+
     return res
 }
 
@@ -3759,14 +3804,7 @@ pub(crate) fn process_beta(
 
 
 // for since and until
-pub(crate) fn process_alpha(
-    tp: usize,
-    tp_to_ts: &mut HashMap<usize, usize>,
-    tuple: Vec<Constant>,
-    alphas: &mut HashMap<Vec<Constant>, PartialSequence>,
-    interval: TimeInterval,
-    mode : bool,
-) -> Vec<(usize, Vec<Constant>)> {
+pub(crate) fn process_alpha(tp: usize, tp_to_ts: &mut HashMap<usize, usize>, tuple: Vec<Constant>, alphas: &mut HashMap<Vec<Constant>, PartialSequence>, interval: TimeInterval, mode : bool, ) -> Vec<(usize, Vec<Constant>)> {
     // insert alpha tuple in data structure either by create a new entry or updating an existing one
     // also update all betas subscribed to the index entry or create an entry
     // insert alpha tuple in data structure either by create a new entry or updating an existing one
@@ -3795,11 +3833,12 @@ fn is_relevant(current_tp: usize, bound: usize, mode: bool) -> bool {
     };
 }
 
-pub(crate) fn get_wanted_indices(
-    all: &Vec<String>,
-    unwanted: &Vec<String>,
-) -> (Vec<usize>, Vec<String>) {
-    let mut indices = Vec::with_capacity(all.len()-unwanted.len());
+pub(crate) fn get_wanted_indices(all: &Vec<String>, unwanted: &Vec<String>, ) -> (Vec<usize>, Vec<String>) {
+    let mut indices = if all.len() > unwanted.len() {
+        Vec::with_capacity(all.len()-unwanted.len())
+    } else {
+        Vec::new()
+    };
 
     all.iter().enumerate().for_each(|(i, x)| {
         if !unwanted.contains(x) {
@@ -3867,21 +3906,14 @@ pub fn get_common_variables(lhs: Vec<String>, rhs: Vec<String>) -> (Vec<String>,
 
 // We assume here that all strings in 'fst' are unique and all strings in 'snd'
 // are unique.
-pub fn find_common_bound_variables(
-    fst: Vec<String>,
-    snd: Vec<String>,
-) -> (Vec<String>, Vec<usize>, Vec<usize>) {
+pub fn find_common_bound_variables(fst: Vec<String>, snd: Vec<String>, ) -> (Vec<String>, Vec<usize>, Vec<usize>) {
     let mut new_var_name_order = Vec::new();
     let mut lhs_key_indices = Vec::new();
     let mut rhs_key_indices = Vec::new();
 
-    fst.clone()
-        .into_iter()
-        .enumerate()
+    fst.clone().into_iter().enumerate()
         .for_each(|(i, var_name)| {
-            snd.clone()
-                .into_iter()
-                .enumerate()
+            snd.clone().into_iter().enumerate()
                 .for_each(|(j, var_name2)| {
                     if var_name == var_name2 {
                         // First columns will be the common ones
@@ -3945,6 +3977,32 @@ pub fn find_common_bound_variables1(fst: Vec<String>, snd: Vec<String>) -> (Vec<
     (tmp_order, lhs_key_indices, rhs_key_indices)
 }
 
+pub fn find_common_bound_variables2(fst: Vec<String>, snd: Vec<String>, ) -> (Vec<String>, Vec<usize>, Vec<usize>) {
+    let mut new_var_name_order = fst.clone();
+    let mut lhs_key_indices = Vec::new();
+    let mut rhs_key_indices = Vec::new();
+
+    fst.clone().into_iter().enumerate()
+        .for_each(|(i, var_name)| {
+            snd.clone().into_iter().enumerate()
+                .for_each(|(j, var_name2)| {
+                    if var_name == var_name2 {
+                        // First columns will be the common ones
+                        lhs_key_indices.push(i);
+                        rhs_key_indices.push(j);
+                    }
+                })
+        });
+
+    for s in snd {
+        if !new_var_name_order.contains(&s) {
+            new_var_name_order.push(s)
+        }
+    }
+
+    (new_var_name_order, lhs_key_indices, rhs_key_indices)
+}
+
 
 fn transfer_non_key_attrs_to(attrs: &mut Vec<String>, vec: Vec<String>, key_indices: &Vec<usize>) {
     let (_keys, mut non_keys) = split_keys(vec, key_indices);
@@ -3992,33 +4050,47 @@ pub fn split_keys_ref<T: Clone>(vec: &Vec<T>, key_indices: &Vec<usize>) -> Vec<T
     keys
 }
 
-pub(crate) fn save_keyed_tuple(
-    key: &Vec<Constant>,
-    non_key: &Vec<Constant>,
-    time: usize,
-    stash: &mut HashMap<usize, HashMap<Vec<Constant>, Vec<Vec<Constant>>>>,
-) {
-    stash
-        .entry(time)
-        .or_insert_with(|| HashMap::with_capacity(16))
-        .entry(key.clone())
-        .or_insert_with(|| Vec::with_capacity(8))
-        .push(non_key.clone());
+pub(crate) fn save_keyed_tuple(key: &Vec<Constant>, non_key: &Vec<Constant>, time: usize, stash: &mut HashMap<usize, HashMap<Vec<Constant>, Vec<Vec<Constant>>>>, ) {
+    stash.entry(time).or_insert_with(|| HashMap::with_capacity(16)).entry(key.clone())
+        .or_insert_with(|| Vec::with_capacity(8)).push(non_key.clone());
 }
 
 pub(crate) fn save_tuple(tuple: Vec<Constant>, time: usize, stash: &mut HashMap<usize, HashSet<Vec<Constant>>>) {
-    stash.entry(time)
-        .or_insert_with(||HashSet::with_capacity(8))
-        .insert(tuple);
+    stash.entry(time).or_insert_with(||HashSet::with_capacity(8)).insert(tuple);
 }
 
-fn join_with_other(
-    key: Vec<Constant>,
-    non_key: Vec<Constant>,
-    time: usize,
-    stash: &HashMap<usize, HashMap<Vec<Constant>, Vec<Vec<Constant>>>>,
-    is_lhs: bool,
-) -> Vec<Vec<Constant>> {
+fn join_with_original_order(key: Vec<Constant>, non_key: Vec<Constant>, key_indices: Vec<usize>, time: usize, stash: &HashMap<usize, HashMap<Vec<Constant>, Vec<Vec<Constant>>>>, is_lhs: bool) -> Vec<Vec<Constant>> {
+    let mut joined_tuples = Vec::new();
+    if let Some(ohs_timed_data) = stash.get(&time) {
+        if let Some(ohs_non_keys) = ohs_timed_data.get(&key) {
+            if is_lhs {
+                ohs_non_keys.into_iter().for_each(|ohs_non_key| {
+                    let joined_tuple = join_matching_tuples_1(&key, &non_key, key_indices.clone(), &ohs_non_key);
+                    joined_tuples.push(joined_tuple)
+                });
+            } else {
+                ohs_non_keys.into_iter().for_each(|ohs_non_key| {
+                    let joined_tuple = join_matching_tuples_1(&key, &ohs_non_key, key_indices.clone(), &non_key);
+                    joined_tuples.push(joined_tuple)
+                });
+            }
+        }
+    }
+    joined_tuples
+}
+
+pub(crate) fn join_matching_tuples_1<D: Eq + Clone>(lhs_keys: &Vec<D>, lhs_non_keys: &Vec<D>, key_indices : Vec<usize>, rhs_non_keys: &Vec<D>) -> Vec<D> {
+    let length = lhs_keys.len() + lhs_non_keys.len() + rhs_non_keys.len();
+    let mut tup = Vec::with_capacity(length);
+
+    for k in lhs_non_keys { tup.push(k.clone()) }
+    for (val, index) in zip(lhs_keys, key_indices) { tup.insert(index, val.clone()) }
+    for k in rhs_non_keys { tup.push(k.clone())}
+
+    tup
+}
+
+fn join_with_other(key: Vec<Constant>, non_key: Vec<Constant>, time: usize, stash: &HashMap<usize, HashMap<Vec<Constant>, Vec<Vec<Constant>>>>, is_lhs: bool) -> Vec<Vec<Constant>> {
     let mut joined_tuples = Vec::new();
     if let Some(ohs_timed_data) = stash.get(&time) {
         if let Some(ohs_non_keys) = ohs_timed_data.get(&key) {

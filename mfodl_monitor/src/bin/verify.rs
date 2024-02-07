@@ -8,14 +8,15 @@ use std::collections::{BTreeMap, HashMap};
 use std::fs::File;
 use std::io::{BufRead, BufReader};
 
-use mfodl_monitor::{build_dependency_graph, create_dataflow, parse_formula};
+use mfodl_monitor::{create_dataflow, parse_formula};
 use rand::{Rng, StdRng};
 use std::path::PathBuf;
 use timely::dataflow::operators::capture::Extract;
 use timely::dataflow::operators::{Capture, Probe, UnorderedInput};
 
 use mfodl_monitor::dataflow_constructor::types::FlowValues::{Data, MetaData};
-use mfodl_monitor::dataflow_constructor::types::Record;
+use mfodl_monitor::dataflow_constructor::types::{Record, TimeFlowValues};
+use mfodl_monitor::dataflow_constructor::types::TimeFlowValues::Timestamp;
 use mfodl_monitor::parser::csv_parser::{parse_csv_file_to_vec, parse_delay_csv_file_to_vec, parse_verimon_results};
 use mfodl_monitor::parser::formula_syntax_tree::Constant;
 
@@ -67,7 +68,7 @@ fn main() {
     let num_workers = 6;
     let data_specs = vec![50, 100, 250];
     // Star result is ordered (a,b,c,d) but timely returns (b,c,a,d)
-    for formula_name in vec!["Negated_Triangle","Triangle", "Linear", "Star"] {
+    for formula_name in vec!["Star", "Negated_Triangle", "Triangle", "Linear"] {
         let formula =  load_formula(format!("./data/{}/{}_Formula.txt", formula_name, formula_name));
         println!("{}", formula);
 
@@ -86,13 +87,14 @@ fn main() {
                     let path_data = format!("./data/{}/{}{}K{}TS.csv", formula_name, name, num, num);
                     println!("{}", path_data);
                     let path_result = format!("./data/{}/result_{}K", formula_name, num);
-                    if formula_name == "Star" {
+                    /*if formula_name == "Star" {
                         func(formula.clone(), path_data.clone(), path_result.clone(), vec![2], num_workers);
                     } else if formula_name == "Triangle" {
                         func(formula.clone(), path_data.clone(), path_result.clone(), vec![1], num_workers);
                     } else {
                         func(formula.clone(), path_data.clone(), path_result.clone(), vec![], num_workers);
-                    }
+                    }*/
+                    func(formula.clone(), path_data.clone(), path_result.clone(), vec![], num_workers);
                 }
             }
 
@@ -103,13 +105,14 @@ fn main() {
                             let path_data = format!("./data/{}/{}K{}md{}sd_out_of_order.csv", formula_name, num, md, sd);
                             println!("{}", path_data);
                             let path_result = format!("./data/{}/result_{}K", formula_name, num);
-                            if formula_name == "Star" {
+                            /*if formula_name == "Star" {
                                 func(formula.clone(), path_data.clone(), path_result.clone(), vec![2], num_workers);
                             } else if formula_name == "Triangle" {
                                 func(formula.clone(), path_data.clone(), path_result.clone(), vec![1], num_workers);
                             }else {
                                 func(formula.clone(), path_data.clone(), path_result.clone(), vec![], num_workers);
-                            }
+                            }*/
+                            func(formula.clone(), path_data.clone(), path_result.clone(), vec![], num_workers);
                         }
                     }
                 }
@@ -139,19 +142,18 @@ fn main() {
 
 fn delay_input(policy: String, path_data: String, path_result: String, fv: Vec<usize>, workers: usize) {
     let (tps, result) = parse_delay_csv_file_to_vec(path_data);
-    let expected = parse_verimon_results(path_result);
+    let expected = parse_verimon_results(path_result, (false, 0));
 
     let (send, recv) = std::sync::mpsc::channel();
     let send = std::sync::Arc::new(::std::sync::Mutex::new(send));
 
-    let graph = build_dependency_graph(&parse_formula(&policy));
     timely::execute(timely::Config::process(workers), move |worker| {
         let send = send.lock().unwrap().clone();
         let (mut input, cap, mut time_input, time_cap,_probe) = worker.dataflow::<usize, _, _>(|scope| {
-            let ((time_input, time_cap), time_stream) = scope.new_unordered_input::<usize>();
+            let ((time_input, time_cap), time_stream) = scope.new_unordered_input::<TimeFlowValues>();
             let ((input, input_cap), stream) = scope.new_unordered_input::<String>();
 
-            let (_attrs, output) = create_dataflow(graph.clone(), stream, time_stream, 0, false);
+            let (_attrs, output) = create_dataflow(parse_formula(&policy), stream, time_stream, 0, false);
 
             let probe = output.probe();
             output.capture_into(send);
@@ -169,7 +171,7 @@ fn delay_input(policy: String, path_data: String, path_result: String, fv: Vec<u
             let mut flag = result[0].0;
             for (tmp_tp, tmp_ts, tmp_data) in result.clone() {
                 if flag != tmp_tp {
-                    time_input.session(time_cap.delayed(&tmp_tp)).give(tmp_ts);
+                    time_input.session(time_cap.delayed(&tmp_tp)).give(Timestamp(tmp_ts));
                     flag = tmp_tp;
                 }
 
@@ -183,6 +185,7 @@ fn delay_input(policy: String, path_data: String, path_result: String, fv: Vec<u
             }
             worker.step();
             let new_prod = result.len();
+            time_input.session(cap.delayed(&new_prod)).give(TimeFlowValues::EOS);
             input.session(cap.delayed(&new_prod)).give("<eos>".parse().unwrap());
             worker.step();
         }
@@ -220,19 +223,18 @@ fn out_order_tuple_input(policy: String, path_data: String, path_result: String,
     let mut rng = StdRng::new().unwrap();
     rng.shuffle(&mut timed_data);
 
-    let expected = parse_verimon_results(path_result);
+    let expected = parse_verimon_results(path_result, (false, 0));
 
     let (send, recv) = std::sync::mpsc::channel();
     let send = std::sync::Arc::new(::std::sync::Mutex::new(send));
 
-    let graph = build_dependency_graph(&parse_formula(&policy));
     timely::execute(timely::Config::process(workers), move |worker| {
         let send = send.lock().unwrap().clone();
         let (mut input, cap, mut time_input, time_cap,_probe) = worker.dataflow::<usize, _, _>(|scope| {
-            let ((time_input, time_cap), time_stream) = scope.new_unordered_input::<usize>();
+            let ((time_input, time_cap), time_stream) = scope.new_unordered_input::<TimeFlowValues>();
             let ((input, input_cap), stream) = scope.new_unordered_input::<String>();
 
-            let (_attrs, output) = create_dataflow(graph.clone(), stream, time_stream, 0, false);
+            let (_attrs, output) = create_dataflow(parse_formula(&policy), stream, time_stream, 0, false);
 
             let probe = output.probe();
             output.capture_into(send);
@@ -251,7 +253,7 @@ fn out_order_tuple_input(policy: String, path_data: String, path_result: String,
             let mut flag = timed_data[0].0;
             for (tmp_tp, tmp_ts, tmp_data) in timed_data.clone() {
                 if flag != tmp_tp {
-                    time_input.session(time_cap.delayed(&tmp_tp)).give(tmp_ts);
+                    time_input.session(time_cap.delayed(&tmp_tp)).give(Timestamp(tmp_ts));
                     flag = tmp_tp;
                 }
 
@@ -268,9 +270,8 @@ fn out_order_tuple_input(policy: String, path_data: String, path_result: String,
             worker.step();
 
             let new_prod = result.len();
-            input
-                .session(cap.delayed(&new_prod))
-                .give("<eos>".parse().unwrap());
+            time_input.session(cap.delayed(&new_prod)).give(TimeFlowValues::EOS);
+            input.session(cap.delayed(&new_prod)).give("<eos>".parse().unwrap());
             worker.step();
         }
     })
@@ -306,7 +307,7 @@ fn out_order_input(policy: String, path_data: String, path_result: String, fv: V
         datas.push(tuples.clone());
     });
 
-    let expected = parse_verimon_results(path_result);
+    let expected = parse_verimon_results(path_result, (false, 0));
 
     let (send, recv) = ::std::sync::mpsc::channel();
     let send = ::std::sync::Arc::new(::std::sync::Mutex::new(send));
@@ -316,14 +317,13 @@ fn out_order_input(policy: String, path_data: String, path_result: String, fv: V
         .map(|data| data.into_iter().collect())
         .collect();
 
-    let graph = build_dependency_graph(&parse_formula(&policy));
     timely::execute(timely::Config::process(workers), move |worker| {
         let send = send.lock().unwrap().clone();
         let (mut input, cap, mut time_input, time_cap,_probe) = worker.dataflow::<usize, _, _>(|scope| {
-            let ((time_input, time_cap), time_stream) = scope.new_unordered_input::<usize>();
+            let ((time_input, time_cap), time_stream) = scope.new_unordered_input::<TimeFlowValues>();
             let ((input, input_cap), stream) = scope.new_unordered_input::<String>();
 
-            let (_attrs, output) = create_dataflow(graph.clone(), stream, time_stream, 0, false);
+            let (_attrs, output) = create_dataflow(parse_formula(&policy), stream, time_stream, 0, false);
 
             let probe = output.probe();
             output.capture_into(send);
@@ -335,7 +335,7 @@ fn out_order_input(policy: String, path_data: String, path_result: String, fv: V
             for round in 0usize..times.len() {
                 let next_epoch = times[round].0;
                 let new_prod = next_epoch;
-                time_input.session(time_cap.delayed(&next_epoch)).give(times[round].1);
+                time_input.session(time_cap.delayed(&next_epoch)).give(Timestamp(times[round].1));
 
                 let data = input_data.get(round).unwrap_or(&Vec::new()).clone();
                 let mut send_data = Vec::new();
@@ -349,9 +349,8 @@ fn out_order_input(policy: String, path_data: String, path_result: String, fv: V
                 worker.step();
             }
             let new_prod = times.len();
-            input
-                .session(cap.delayed(&new_prod))
-                .give("<eos>".parse().unwrap());
+            time_input.session(cap.delayed(&new_prod)).give(TimeFlowValues::EOS);
+            input.session(cap.delayed(&new_prod)).give("<eos>".parse().unwrap());
             worker.step();
         }
     }).unwrap();
@@ -383,7 +382,7 @@ fn reverse_order_input(policy: String, path_data: String, path_result: String, f
     times.reverse();
     datas.reverse();
 
-    let expected = parse_verimon_results(path_result);
+    let expected = parse_verimon_results(path_result, (false, 0));
     let (send, recv) = ::std::sync::mpsc::channel();
     let send = ::std::sync::Arc::new(::std::sync::Mutex::new(send));
 
@@ -393,14 +392,13 @@ fn reverse_order_input(policy: String, path_data: String, path_result: String, f
         .map(|data| data.into_iter().collect())
         .collect();
 
-    let graph = build_dependency_graph(&parse_formula(&policy));
     timely::execute(timely::Config::process(workers), move |worker| {
         let send = send.lock().unwrap().clone();
         let (mut input, cap, mut time_input, time_cap,_probe) = worker.dataflow::<usize, _, _>(|scope| {
-            let ((time_input, time_cap), time_stream) = scope.new_unordered_input::<usize>();
+            let ((time_input, time_cap), time_stream) = scope.new_unordered_input::<TimeFlowValues>();
             let ((input, input_cap), stream) = scope.new_unordered_input::<String>();
 
-            let (_attrs, output) = create_dataflow(graph.clone(), stream, time_stream, 0, false);
+            let (_attrs, output) = create_dataflow(parse_formula(&policy), stream, time_stream, 0, false);
 
             let probe = output.probe();
             output.capture_into(send);
@@ -413,7 +411,7 @@ fn reverse_order_input(policy: String, path_data: String, path_result: String, f
                 let next_epoch = times[round].0;
                 let new_prod = next_epoch;
 
-                time_input.session(time_cap.delayed(&next_epoch)).give(times[round].1);
+                time_input.session(time_cap.delayed(&next_epoch)).give(Timestamp(times[round].1));
 
                 let data = input_data.get(round).unwrap_or(&Vec::new()).clone();
                 let mut send_data = Vec::new();
@@ -427,9 +425,8 @@ fn reverse_order_input(policy: String, path_data: String, path_result: String, f
                 worker.step();
             }
             let new_prod = times.len();
-            input
-                .session(cap.delayed(&new_prod))
-                .give("<eos>".parse().unwrap());
+            time_input.session(cap.delayed(&new_prod)).give(TimeFlowValues::EOS);
+            input.session(cap.delayed(&new_prod)).give("<eos>".parse().unwrap());
             worker.step();
         }
 
@@ -460,7 +457,7 @@ fn in_order_input(policy: String, path_data: String, path_result: String, fv: Ve
         datas.push(tuples.clone());
     });
 
-    let expected = parse_verimon_results(path_result);
+    let expected = parse_verimon_results(path_result, (false, 0));
     let (send, recv) = ::std::sync::mpsc::channel();
     let send = ::std::sync::Arc::new(::std::sync::Mutex::new(send));
 
@@ -469,14 +466,14 @@ fn in_order_input(policy: String, path_data: String, path_result: String, fv: Ve
         .map(|data| data.into_iter().collect())
         .collect();
 
-    let graph = build_dependency_graph(&parse_formula(&policy));
+
     timely::execute(timely::Config::process(workers), move |worker| {
         let send = send.lock().unwrap().clone();
         let (mut input, cap, mut time_input, time_cap,_probe) = worker.dataflow::<usize, _, _>(|scope| {
-            let ((time_input, time_cap), time_stream) = scope.new_unordered_input::<usize>();
+            let ((time_input, time_cap), time_stream) = scope.new_unordered_input::<TimeFlowValues>();
             let ((input, input_cap), stream) = scope.new_unordered_input::<String>();
 
-            let (_attrs, output) = create_dataflow(graph.clone(), stream, time_stream, 0, false);
+            let (_attrs, output) = create_dataflow(parse_formula(&policy), stream, time_stream, 0, false);
 
             let probe = output.probe();
             output.capture_into(send);
@@ -489,7 +486,7 @@ fn in_order_input(policy: String, path_data: String, path_result: String, fv: Ve
             for round in 0usize..times.len() {
                 let next_epoch = times[round].0;
                 let new_prod = next_epoch;
-                time_input.session(time_cap.delayed(&next_epoch)).give(times[round].1);
+                time_input.session(time_cap.delayed(&next_epoch)).give(Timestamp(times[round].1));
 
                 let data = input_data.get(round).unwrap_or(&Vec::new()).clone();
                 let mut send_data = Vec::new();
@@ -497,19 +494,15 @@ fn in_order_input(policy: String, path_data: String, path_result: String, fv: Ve
                     send_data.push(d);
                 }
 
-                input
-                    .session(cap.delayed(&new_prod))
-                    .give_iterator(send_data.into_iter());
+                input.session(cap.delayed(&new_prod)).give_iterator(send_data.into_iter());
                 worker.step();
             }
             let new_prod = times.len();
-            input
-                .session(cap.delayed(&new_prod))
-                .give("<eos>".parse().unwrap());
+            time_input.session(cap.delayed(&new_prod)).give(TimeFlowValues::EOS);
+            input.session(cap.delayed(&new_prod)).give("<eos>".parse().unwrap());
             worker.step();
         }
-    })
-        .unwrap();
+    }).unwrap();
 
     // Vector holding a tuple (timepoint, vector with data for each timestamp)
     let actual_res: Vec<_> = recv
@@ -525,10 +518,7 @@ fn in_order_input(policy: String, path_data: String, path_result: String, fv: Ve
     println!("-------------------- finsihed -------------------");
 }
 
-fn verify_results(
-    actual: BTreeMap<usize, Vec<Vec<Constant>>>,
-    mut expected: BTreeMap<usize, Vec<Vec<Constant>>>,
-) -> bool {
+fn verify_results(actual: BTreeMap<usize, Vec<Vec<Constant>>>, mut expected: BTreeMap<usize, Vec<Vec<Constant>>>, ) -> bool {
     if actual.len() != expected.len() {
         println!(
             "Unequal length actual {} != expected {}",
@@ -558,11 +548,7 @@ fn verify_results(
                 let exp_val = exp_values[i].clone();
 
                 if act_val != exp_val {
-                    println!(
-                        "Value miss match at Keys: ({}) and index {}",
-                        key,
-                        i
-                    );
+                    println!("Value miss match at Keys: ({}) and index {}    act {:?}  =  {:?}", key, i, act_val, exp_val);
                     return false;
                 }
             }

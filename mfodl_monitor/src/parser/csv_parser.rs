@@ -6,6 +6,8 @@ use std::path::PathBuf;
 
 use parser::formula_syntax_tree::{Formula, Constant, build_fact_const};
 use std::fs::File;
+use Formula::CstFact;
+
 use parser::csv_parser::ParserReturn::Watermark;
 use parser::csv_parser::Segment::{Epoch, Seg};
 
@@ -27,14 +29,17 @@ pub fn parse_file_to_segments(path: PathBuf) -> Vec<Segment> {
     if let Ok(f) = File::open(path.clone()) {
         let mut current_segment = Vec::with_capacity(1000);
         for line in BufReader::new(&f).lines() {
-            match parser_extended_wrapper(line.unwrap()) {
+            let l = line.unwrap().clone();
+            match parser_extended_wrapper(l.clone()) {
                 ParserReturn::Data(tp, ts, val) => {
                     if current_is_set {
                         if tp == current_tp {
                             current_segment.push(val.to_string())
                         } else {
-                            result.push(Seg(current_tp, current_ts, current_segment.clone()));
-                            current_segment.clear();
+                            if !current_segment.is_empty() {
+                                result.push(Seg(current_tp, current_ts, current_segment.clone()));
+                                current_segment.clear();
+                            }
                             current_tp = tp;
                             current_ts = ts;
                             current_segment.push( val.to_string())
@@ -54,6 +59,8 @@ pub fn parse_file_to_segments(path: PathBuf) -> Vec<Segment> {
                 _ => {}
             }
         }
+
+        result.push(Seg(current_tp, current_ts, current_segment));
     }
     result
 }
@@ -146,14 +153,40 @@ pub fn parse_delay_csv_file_to_vec(path: String) -> (usize, Vec<(usize, usize, V
     (tps.len(), agg_res)
 }
 
-pub fn parse_verimon_results(path: String) -> BTreeMap<usize, Vec<Vec<Constant>>> {
+pub fn parse_verimon_results(path: String, (flag, max_ts) : (bool, usize)) -> BTreeMap<usize, Vec<Vec<Constant>>> {
     let mut result: BTreeMap<usize, Vec<Vec<Constant>>> = BTreeMap::new();
     if let Ok(f) = File::open(path) {
         let file = BufReader::new(&f);
         for line in file.lines() {
             let l = line.unwrap();
             match parse_result(&l) {
-                Done(_a, (tp, _ts, mut vec)) => {
+                Done(_a, (tp, ts, mut vec)) => {
+                    //println!("tp {} and ts {} length {}", tp.clone(), ts.clone(), vec.len());
+
+                    if flag {
+                        if ts != max_ts {
+                            result.entry(tp.clone()).or_default().append(&mut vec);
+                        }
+                    } else {
+                        result.entry(tp.clone()).or_default().append(&mut vec);
+                    }
+                }
+                _ => { }
+            }
+        }
+    }
+
+    result
+}
+
+pub fn parse_timelymon_results(path: String) -> BTreeMap<usize, Vec<Vec<Constant>>> {
+    let mut result: BTreeMap<usize, Vec<Vec<Constant>>> = BTreeMap::new();
+    if let Ok(f) = File::open(path) {
+        let file = BufReader::new(&f);
+        for line in file.lines() {
+            let l = line.unwrap();
+            match parse_timely_result(&l) {
+                Done(_a, (tp, mut vec)) => {
                     //println!("tp {} and ts {} length {}", tp.clone(), ts.clone(), vec.len());
                     result
                         .entry(tp.clone())
@@ -161,7 +194,7 @@ pub fn parse_verimon_results(path: String) -> BTreeMap<usize, Vec<Vec<Constant>>
                         .append(&mut vec);
                 }
                 _ => {
-                    println!("-------------------- error  while parsing VeriMon result file ------------------")
+                    println!("-------------------- error  while parsing timelymon result file ------------------")
                 }
             }
         }
@@ -169,6 +202,26 @@ pub fn parse_verimon_results(path: String) -> BTreeMap<usize, Vec<Vec<Constant>>
 
     result
 }
+
+pub fn parse_gen_fma_wrapper(input: String) -> (String, String) {
+    match parse_gen_fma(&input) {
+        Done(_, (sig, mft)) => {
+            (sig.to_string(), mft.to_string())
+        }
+        _ => ("".to_string(), "".to_string())
+    }
+}
+
+named!(parse_gen_fma<&str, (String, String)>,
+   ws!(do_parse!(
+        take_until_and_consume!("SIGNATURE:") >>
+        sig: take_until!("MFOTL FORMULA:") >>
+        tag!("MFOTL FORMULA:") >>
+        formula: take_while!(|x| true) >>
+        (sig.to_string(), formula.to_string())
+    )
+   )
+);
 
 // todo parse signature
 named!(parse_result<&str, (usize, usize, Vec<Vec<Constant>>)>,
@@ -182,6 +235,17 @@ named!(parse_result<&str, (usize, usize, Vec<Vec<Constant>>)>,
         tag!("): ") >>
         vecs: tuples >>
         (tp.parse::<usize>().unwrap(), ts.parse::<usize>().unwrap(), vecs)
+    ))
+);
+
+named!(parse_timely_result<&str, (usize, Vec<Vec<Constant>>)>,
+    ws!(do_parse!(
+        //tag!("@1 (time point 1): ") >>
+        tag!("@") >>
+        tp: digit >>
+        tag!(": ") >>
+        vecs: tuples >>
+        (tp.parse::<usize>().unwrap(), vecs)
     ))
 );
 
@@ -206,7 +270,7 @@ fn tuples(input: &str) -> IResult<&str, Vec<Vec<Constant>>> {
 
 named!(tuple<&str, Vec<Constant>>,
     ws!(alt_complete!(
-         tuple3 | tuple2 |tuple4
+         tuple3 | tuple2 | tuple4 | ntuple
     ))
 );
 
@@ -246,6 +310,15 @@ named!(tuple4<&str, Vec<Constant>>,
         t3: arg >>
         tag!(")") >>
         (vec![t0, t1, t2, t3])
+    ))
+);
+
+named!(ntuple<&str, Vec<Constant>>,
+    ws!(do_parse!(
+        tag!("(") >>
+        args: separated_list_complete!(tag!(","), arg) >>
+        tag!(")") >>
+        (args)
     ))
 );
 
@@ -336,8 +409,29 @@ named!(parse_command_extended<&str, ParserReturn>,
         opt!(digit) >> opt!(tag!("'")) >> command: take_until!(",") >>
         char!(',') >> tag!("tp") >> char!('=') >> tp: digit >>
         char!(',') >> tag!("ts") >> char!('=') >> ts: digit >>
-        char!(',') >> alphanumeric >> char!('=') >> args: separated_list_complete!(attr_name, arg) >>
-        (ParserReturn::Data(tp.parse::<usize>().unwrap(), ts.parse::<usize>().unwrap(), build_fact_const(command, args)))
+        opt_args: opt!(complete!(tailing_arguments)) >>
+        //char!(',') >> alphanumeric >> char!('=') >> args: separated_list_complete!(attr_name, arg) >>
+        (match opt_args {
+            Some(args) => ParserReturn::Data(tp.parse::<usize>().unwrap(), ts.parse::<usize>().unwrap(), build_fact_const(command, args)),
+            None => ParserReturn::Data(tp.parse::<usize>().unwrap(), ts.parse::<usize>().unwrap(), build_fact_const(command, vec![]))
+        })
+    ))
+);
+
+named!(tailing_arguments<&str, Vec<Constant>>,
+   ws!(do_parse!(
+        char!(',') >> alphanumeric >> char!('=') >>
+        args: separated_list_complete!(attr_name, arg) >>
+        (args)
+    ))
+);
+
+named!(parse_empty_command<&str, ParserReturn>,
+    ws!(do_parse!(
+        opt!(digit) >> opt!(tag!("'")) >> command: take_until!(",") >>
+        char!(',') >> tag!("tp") >> char!('=') >> tp: digit >>
+        char!(',') >> tag!("ts") >> char!('=') >> ts: digit >>
+        (ParserReturn::Data(tp.parse::<usize>().unwrap(), ts.parse::<usize>().unwrap(), CstFact(command.to_string(), vec![])))
     ))
 );
 
@@ -440,6 +534,12 @@ mod tests {
             ParserReturn::Error(e) => {e},
             _ => {"".to_string()}
         });
+    }
+
+    #[test]
+    fn test_parser_ext1() {
+        let t = parser_extended("A, tp=7, ts=7").unwrap();
+        assert_eq!(Data(7, 7, CstFact("A".to_string(), vec![])), t.1);
     }
 
     #[test]

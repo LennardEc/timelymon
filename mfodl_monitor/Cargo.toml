@@ -16,6 +16,8 @@ rustyline = "5.0.0"
 itertools = "0.10.5"
 clap = { version = "3.2.23", features = ["derive"] }
 structopt = "0.3.5"
+regex = "1.5"
+
 
 [lib]
 name = "mfodl_monitor"
@@ -36,6 +38,10 @@ path = "src/bin/verify.rs"
 [[bin]]
 name = "count"
 path = "src/bin/count_ahead.rs"
+
+[[bin]]
+name = "randy"
+path = "src/bin/randy.rs"
 
 [features]
 simplify_formulas = []

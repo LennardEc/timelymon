@@ -1,5 +1,4 @@
 use std::fmt::{Formatter, self};
-// use std::{fmt, vec};
 use parser::formula_syntax_tree::Constant;
 
 #[derive(Abomonation, Clone, Debug, PartialEq, Eq, PartialOrd, Ord)]
@@ -11,6 +10,12 @@ pub enum FlowValues {
     // Output(ts, data)
 }
 
+#[derive(Abomonation, Clone, Debug, PartialEq, Eq, PartialOrd, Ord)]
+pub enum TimeFlowValues {
+    Timestamp(usize),
+    EOS
+}
+
 pub type Record = FlowValues;
 
 pub struct Profiling {
@@ -18,7 +23,6 @@ pub struct Profiling {
     pub(crate) worker_id: u64,
     pub(crate) aggregated_time: u128,
     pub(crate) received_events: u64,
-    // pub(crate) already_printed: bool,
 }
 
 impl fmt::Display for Profiling {

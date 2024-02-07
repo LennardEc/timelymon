@@ -10,13 +10,18 @@ use evaluation_plan_generator::evaluation_plan_generator::Expr::*;
 pub enum Expr {
     FULL,
     EMPTY,
+    Fact(String, Vec<Arg>),
+
+    Not(Box<Expr>),
     // This is a table in the monitor corresponding to a single subformula
-    Assign(Box<Formula>),
     Join(Box<Expr>, Box<Expr>),
     UnionJoin(Box<Expr>, Box<Expr>),
+    Equals(String, Box<Arg>),
     // Since and Until
     Since(Box<Expr>, Box<Expr>, TimeInterval),
     Until(Box<Expr>, Box<Expr>, TimeInterval),
+    NegSince(Box<Expr>, Box<Expr>, TimeInterval),
+    NegUntil(Box<Expr>, Box<Expr>, TimeInterval),
     Once(Box<Expr>, TimeInterval),
     Eventually(Box<Expr>, TimeInterval),
 
@@ -24,7 +29,8 @@ pub enum Expr {
     Prev(Box<Expr>, TimeInterval),
     // This is a table with all columns from the subexpression, but the column
     // specified by the string is omitted.
-    Project(String, Box<Expr>),
+    VarEquals(String, Arg),
+    Project(Vec<String>, Box<Expr>),
     Extend(String, String, Box<Expr>),
     Filter(String, Arg, Box<Expr>),
     NegFilter(String, Arg, Box<Expr>),
@@ -39,16 +45,17 @@ impl fmt::Display for Expr {
         match self.clone() {
             FULL => s.push_str(&"FULL"),
             EMPTY => s.push_str(&"EMPTY"),
-            Assign(formula) => {
-                s.push_str(&format!(
-                    "A({})", formula.to_string()
-                ));
-            }
             UnionJoin(lhs, rhs) => {
                 s.push_str(&format!(
                     "UnionJoin({}, {})",
                     lhs.to_string(),
                     rhs.to_string()
+                ));
+            }
+            VarEquals(var, x) => {
+                s.push_str(&format!(
+                    "VarEquals({var} = {})",
+                    x.to_string()
                 ));
             }
             Join(lhs, rhs) => {
@@ -72,11 +79,17 @@ impl fmt::Display for Expr {
             Expr::Until(lhs, rhs, _) => {
                 s.push_str(&format!("Until({}, {})", lhs, rhs));
             }
+            Expr::NegSince(lhs, rhs, _) => {
+                s.push_str(&format!("NegSince({}, {})", lhs, rhs));
+            }
+            Expr::NegUntil(lhs, rhs, _) => {
+                s.push_str(&format!("NegUntil({}, {})", lhs, rhs));
+            }
             Extend(var1, var2, expr) => {
                 s.push_str(&format!("Extend column {} with {} in {}", var1, var2, expr));
             }
             Project(var, expr) => {
-                s.push_str(&format!("Cut column {} from {}", var, expr));
+                s.push_str(&format!("Cut column {:?} from {}", var, expr));
             }
             Antijoin(lhs, rhs) => {
                 s.push_str(&format!(
@@ -102,48 +115,189 @@ impl fmt::Display for Expr {
                 ));
             }
             Error(message) => s.push_str(&message),
+            _ => {}
         }
         write!(f, "{}", s)
     }
 }
 
 pub fn generate_evaluation_plan(f: &Formula) -> Expr {
-    match f.clone() {
-        _ => generate_boolean_evaluation_plan(f.clone()),
+    generate_boolean_evaluation_plan(f.clone())
+}
+
+pub fn optimize_evaluation_plan(plan : Expr) -> Expr {
+    optimize_cases(plan)
+}
+
+fn optimize_cases(plan : Expr) -> Expr {
+    match plan {
+        FULL | EMPTY | Expr::Fact(_,_) | VarEquals(_, _) | Extend(_, _, _)
+        | Filter(_, _, _) | NegFilter(_, _, _) | Expr::Equals(_,_) => plan,
+        Expr::Next(lhs, interval) => {
+            let new_lhs = optimize_cases(*lhs);
+            match new_lhs {
+                EMPTY => EMPTY,
+                lhs => Expr::Next(Box::new(lhs), interval)
+            }
+        }
+        Expr::Prev(lhs, interval) => {
+            let new_lhs = optimize_cases(*lhs);
+            match new_lhs {
+                EMPTY => EMPTY,
+                lhs => Expr::Prev(Box::new(lhs), interval)
+            }
+        }
+        Project(vals, rhs) => {
+            // if vals not in rhs filter non existent vals, when empty remove
+            let new_rhs = optimize_cases(*rhs);
+            match new_rhs {
+                FULL => FULL,
+                EMPTY => EMPTY,
+                rhs => Project(vals, Box::new(rhs))
+            }
+        }
+        Expr::Once(lhs, interval) => {
+            let new_lhs = optimize_cases(*lhs);
+            match new_lhs {
+                EMPTY => EMPTY,
+                lhs => Expr::Once(Box::new(lhs), interval)
+            }
+        }
+        Expr::Eventually(lhs, interval) => {
+            let new_lhs = optimize_cases(*lhs);
+            match new_lhs {
+                EMPTY => EMPTY,
+                lhs => Expr::Eventually(Box::new(lhs), interval)
+            }
+        }
+        Join(lhs, rhs) => {
+            let new_lhs = optimize_cases(*lhs);
+            let new_rhs = optimize_cases(*rhs);
+            match (new_lhs, new_rhs) {
+                (EMPTY, _) | (_, EMPTY) => EMPTY,
+                (FULL, FULL) => FULL,
+                (FULL, expr) | (expr, FULL) => expr,
+                (lhs, rhs) => { if lhs == rhs { return lhs; }
+                    Join(Box::new(lhs), Box::new(rhs))
+                }
+            }
+        }
+        Antijoin(lhs, rhs) => {
+            let new_lhs = optimize_cases(*lhs);
+            let new_rhs = optimize_cases(*rhs);
+            match (new_lhs, new_rhs) {
+                (FULL, FULL) | (EMPTY, FULL) | (EMPTY, EMPTY) => EMPTY,
+                (FULL, EMPTY) => FULL,
+                (lhs, EMPTY) => lhs,
+                (EMPTY, _) => EMPTY,
+                (_, FULL) => EMPTY,
+                (lhs, rhs) => Antijoin(Box::new(lhs), Box::new(rhs))
+            }
+        }
+        UnionJoin(lhs, rhs) => {
+            let new_lhs = optimize_cases(*lhs);
+            let new_rhs = optimize_cases(*rhs);
+            match (new_lhs, new_rhs) {
+                (FULL, _) | (_, FULL) => FULL,
+                (EMPTY, EMPTY) => EMPTY,
+                (expr, EMPTY) | (EMPTY, expr) => expr,
+                (lhs, rhs) => {
+                    if lhs == rhs { lhs } else {
+                        UnionJoin(Box::new(lhs), Box::new(rhs))
+                    }
+                }
+            }
+        }
+        Expr::Since(lhs, rhs, interval) => {
+            let new_lhs = optimize_cases(*lhs);
+            let new_rhs = optimize_cases(*rhs);
+            match (new_lhs, new_rhs) {
+                (_, EMPTY) => EMPTY,
+                (EMPTY, rhs) => if interval.get_raw_start() == 0 { rhs } else { EMPTY },
+                (FULL, rhs) => Expr::Once(Box::new(rhs), interval),
+                (lhs, rhs) => Expr::Since(Box::new(lhs), Box::new(rhs), interval)
+            }
+        }
+        Expr::Until(lhs, rhs, interval) => {
+            let new_lhs = optimize_cases(*lhs);
+            let new_rhs = optimize_cases(*rhs);
+            match (new_lhs, new_rhs) {
+                (_, EMPTY) => EMPTY,
+                (EMPTY, rhs) => if interval.get_raw_start() == 0 { rhs } else { EMPTY },
+                (FULL, rhs) => Expr::Eventually(Box::new(rhs), interval),
+                (lhs, rhs) => Expr::Until(Box::new(lhs), Box::new(rhs), interval)
+            }
+        }
+        Expr::NegSince(lhs, rhs, interval) => {
+            let new_lhs = optimize_cases(*lhs);
+            let new_rhs = optimize_cases(*rhs);
+            match (new_lhs, new_rhs) {
+                (EMPTY, EMPTY) | (FULL, EMPTY) => EMPTY,
+                (FULL, rhs) => if interval.get_raw_start() == 0 {rhs} else { EMPTY },
+                (lhs, rhs) => Expr::NegSince(Box::new(lhs), Box::new(rhs), interval)
+            }
+        }
+        Expr::NegUntil(lhs, rhs, interval) => {
+            let new_lhs = optimize_cases(*lhs);
+            let new_rhs = optimize_cases(*rhs);
+            match (new_lhs, new_rhs) {
+                (EMPTY, EMPTY) | (FULL, EMPTY) => EMPTY,
+                (FULL, rhs) => if interval.get_raw_start() == 0 {rhs} else { EMPTY },
+                (lhs, rhs) => Expr::NegUntil(Box::new(lhs), Box::new(rhs), interval)
+            }
+        }
+        _ => {Error("Unhandled Case in optimize cases".to_string())}
     }
 }
+
 
 fn generate_boolean_evaluation_plan(f: Formula) -> Expr {
     match f.clone() {
         True => FULL,
         False => EMPTY,
-        Fact(_, _) => build_assignment(f),
-        Not(_subf) => Error(format!(
-            "Error while generating an evaluation plan
-                                    for {}. It is not allowed to have a negation
-                                    formula which is not in the form of A&&~B.",
-            f.to_string()
-        )),
+        Formula::Fact(_, _) => build_assignment(f),
+        Formula::Not(subf) => {
+            match *subf.clone() {
+                FormulaError(_) => Error(format!("Error while generating an evaluation plan for {}", f.to_string())),
+                _ => {
+                    build_assignment(*subf)
+                }
+            }
+        }
         Conj(lhs, rhs) => {
             let fv = free_variables(*lhs.clone());
+            //let org_fv = free_variables_original_order(*lhs.clone());
             let lhs_expr = build_assignment(*lhs);
             match *rhs.clone() {
-                Equals(var, val) => match *val.clone() {
-                    Arg::Var(var2) => {
+                Formula::Equals(var, val) => {
+                    //println!("Build equals in conj {:?}", var);
+                    let is_data = match *val.clone() {
+                        Arg::Cst(_) => true,
+                        Arg::Var(_) => false
+                    };
+
+                    if fv.contains(&Arg::Var(var.clone())) && is_data {
+                        build_filter(var, *val, lhs_expr)
+                    } else {
                         if fv.contains(&val) {
                             build_filter(var, *val, lhs_expr)
                         } else {
-                            build_extend(var, var2, lhs_expr)
+                            if let Arg::Var(var2) = *val {
+                                build_extend(var, var2, lhs_expr)
+                            } else {
+                                panic!(" EQUALS at RHS of conj is neither filter nor extend")
+                            }
                         }
                     }
-                    _ => build_filter(var, *val, lhs_expr),
                 },
-                NotEquals(var, val) => build_neg_filter(var, *val, lhs_expr),
                 _ => {
                     let rhs_expr = build_assignment(*rhs);
                     build_join(lhs_expr, rhs_expr)
                 }
             }
+        }
+        Formula::Equals(var, val) => {
+            build_var_equals(var, *val)
         }
         Disj(lhs, rhs) => {
             let lhs_expr = build_assignment(*lhs);
@@ -154,7 +308,6 @@ fn generate_boolean_evaluation_plan(f: Formula) -> Expr {
         AntiConj(lhs, rhs) => {
             let lhs_expr = build_assignment(*lhs);
             let rhs_expr = build_assignment(*rhs);
-
             build_antijoin(lhs_expr, rhs_expr)
         }
         Formula::Prev(lhs, interval) => {
@@ -184,55 +337,37 @@ fn generate_boolean_evaluation_plan(f: Formula) -> Expr {
 
             build_until(lhs_expr, rhs_expr, interval)
         }
+        Formula::NegSince(lhs, rhs, interval) => {
+            let lhs_expr = build_assignment(*lhs);
+            let rhs_expr = build_assignment(*rhs);
+            build_neg_since(lhs_expr, rhs_expr, interval)
+        }
+        Formula::NegUntil(lhs, rhs, interval) => {
+            let lhs_expr = build_assignment(*lhs);
+            let rhs_expr = build_assignment(*rhs);
+
+            build_neg_until(lhs_expr, rhs_expr, interval)
+        }
         Exists(var, subf) => {
             let subf_expr = build_assignment(*subf);
             build_neg_projection(var, subf_expr)
         }
-        _ => Error(format!(
-            "Unrecognised formula for boolean evaluation plan
-                            generation: {:?}",
-            f
-        )),
+        _ => Error(format!("Unrecognised formula for boolean evaluation plan generation: {:?}", f)),
     }
+}
+
+fn build_var_equals(var: String, lhs: Arg) -> Expr {
+    VarEquals(var, lhs)
 }
 
 fn build_union(lhs: Expr, rhs: Expr) -> Expr {
-    if !cfg!(feature = "optimise_evaluation") {
-        match (lhs, rhs) {
-            (FULL, _) | (_, FULL) => FULL,
-            (expr, EMPTY) | (EMPTY, expr) => expr,
-            (lhs, rhs) => {
-                if lhs == rhs {
-                    lhs
-                } else {
-                    UnionJoin(Box::new(lhs), Box::new(rhs))
-                }
-            }
-        }
-    } else {
-        UnionJoin(Box::new(lhs), Box::new(rhs))
-    }
+    UnionJoin(Box::new(lhs), Box::new(rhs))
 }
 
 fn build_join(lhs: Expr, rhs: Expr) -> Expr {
-    if !cfg!(feature = "optimise_evaluation") {
-        match (lhs, rhs) {
-            (EMPTY, _) | (_, EMPTY) => EMPTY,
-            (FULL, expr) | (expr, FULL) => expr,
-            (lhs, rhs) => {
-                if lhs == rhs {
-                    return lhs;
-                }
-
-                Join(Box::new(lhs), Box::new(rhs))
-            }
-        }
-    } else {
-        Join(Box::new(lhs), Box::new(rhs))
-    }
+    Join(Box::new(lhs), Box::new(rhs))
 }
-
-fn build_neg_projection(var: String, expr: Expr) -> Expr {
+fn build_neg_projection(var: Vec<String>, expr: Expr) -> Expr {
     Project(var, Box::new(expr))
 }
 
@@ -242,6 +377,10 @@ fn build_antijoin(lhs: Expr, rhs: Expr) -> Expr {
 
 fn build_since(lhs: Expr, rhs: Expr, interval: TimeInterval) -> Expr {
     Expr::Since(Box::new(lhs), Box::new(rhs), interval)
+}
+
+fn build_neg_since(lhs: Expr, rhs: Expr, interval: TimeInterval) -> Expr {
+    Expr::NegSince(Box::new(lhs), Box::new(rhs), interval)
 }
 
 fn build_next(lhs: Expr, interval: TimeInterval) -> Expr {
@@ -256,23 +395,21 @@ fn build_until(lhs: Expr, rhs: Expr, interval: TimeInterval) -> Expr {
     Expr::Until(Box::new(lhs), Box::new(rhs), interval)
 }
 
+fn build_neg_until(lhs: Expr, rhs: Expr, interval: TimeInterval) -> Expr {
+    Expr::NegUntil(Box::new(lhs), Box::new(rhs), interval)
+}
+
 fn build_once(lhs: Expr, interval : TimeInterval) -> Expr {
-    Expr::Once(Box::new(lhs), interval)
+    match lhs.clone() {
+        EMPTY => EMPTY,
+        _ => Expr::Once(Box::new(lhs), interval)
+    }
 }
 
 fn build_eventually(lhs: Expr, interval : TimeInterval) -> Expr {
-    Expr::Eventually(Box::new(lhs), interval)
-}
-
-fn build_assignment(f: Formula) -> Expr {
-    if !cfg!(feature = "optimise_evaluation") {
-        match f.clone() {
-            True => FULL,
-            False => EMPTY,
-            _ => Assign(Box::new(f)),
-        }
-    } else {
-        Assign(Box::new(f))
+    match lhs.clone() {
+        EMPTY => EMPTY,
+        _ => Expr::Eventually(Box::new(lhs), interval)
     }
 }
 
@@ -284,13 +421,88 @@ fn build_extend(var1: String, var2: String, expr: Expr) -> Expr {
     Extend(var1, var2, Box::new(expr))
 }
 
-fn build_neg_filter(var: String, val: Arg, expr: Expr) -> Expr {
+/*fn build_neg_filter(var: String, val: Arg, expr: Expr) -> Expr {
     NegFilter(var, val, Box::new(expr))
+}*/
+
+fn build_expr_equals(var: String, val: Arg) -> Expr {
+    Expr::Equals(var, Box::new(val))
+}
+
+// todo build expr
+pub fn build_assignment(f: Formula) -> Expr {
+    match f.clone() {
+        True => FULL,
+        False => EMPTY,
+        Formula::Fact(x, y) => Expr::Fact(x, y),
+        Formula::Not(lhs) => {
+            let expr_lhs = build_assignment(*lhs);
+            Expr::Not(Box::new(expr_lhs))
+        },
+        Formula::Equals(x, y) => build_expr_equals(x, *y),
+        Conj(lhs, rhs) => {
+            let expr_lhs = build_assignment(*lhs);
+            let expr_rhs = build_assignment(*rhs);
+            build_join(expr_lhs, expr_rhs)
+        },
+        Disj(lhs, rhs) => {
+            let expr_lhs = build_assignment(*lhs);
+            let expr_rhs = build_assignment(*rhs);
+            build_union(expr_lhs, expr_rhs)
+        }
+        AntiConj(lhs, rhs) => {
+            let expr_lhs = build_assignment(*lhs);
+            let expr_rhs = build_assignment(*rhs);
+            build_antijoin(expr_lhs, expr_rhs)
+        }
+        Exists(vals, rhs) => {
+            let expr_rhs = build_assignment(*rhs);
+            build_neg_projection(vals, expr_rhs)
+        },
+        Formula::Since(lhs, rhs, interval) => {
+            let expr_lhs = build_assignment(*lhs);
+            let expr_rhs = build_assignment(*rhs);
+            build_since(expr_lhs, expr_rhs, interval)
+        }
+        Formula::Until(lhs, rhs, interval) => {
+            let expr_lhs = build_assignment(*lhs);
+            let expr_rhs = build_assignment(*rhs);
+            build_until(expr_lhs, expr_rhs, interval)
+        }
+        Formula::NegSince(lhs, rhs, interval) => {
+            let expr_lhs = build_assignment(*lhs);
+            let expr_rhs = build_assignment(*rhs);
+            build_neg_since(expr_lhs, expr_rhs, interval)
+        }
+        Formula::NegUntil(lhs, rhs, interval) => {
+            let expr_lhs = build_assignment(*lhs);
+            let expr_rhs = build_assignment(*rhs);
+            build_neg_until(expr_lhs, expr_rhs, interval)
+        }
+        Formula::Once(lhs, interval) => {
+            let expr_lhs = build_assignment(*lhs);
+            build_once(expr_lhs, interval)
+        }
+        Formula::Eventually(lhs, interval) => {
+            let expr_lhs = build_assignment(*lhs);
+            build_eventually(expr_lhs, interval)
+        }
+        Formula::Next(lhs, interval) => {
+            let expr_lhs = build_assignment(*lhs);
+            build_next(expr_lhs, interval)
+        }
+        Formula::Prev(lhs, interval) => {
+            let expr_lhs = build_assignment(*lhs);
+            build_prev(expr_lhs, interval)
+        }
+        _ => {Error("build assignment missing case".to_string())}
+    }
 }
 
 #[cfg(test)]
 mod tests {
     use constants::test_formula;
+    use parse_formula;
     use super::*;
     use parser::formula_syntax_tree;
     use timeunits::TS;
@@ -301,6 +513,27 @@ mod tests {
         let actual = generate_evaluation_plan(&f);
 
         assert_eq!(expected, actual);
+    }
+
+    #[test]
+    fn equals_var_equals() {
+        let f = parse_formula("(x2 = 0)");
+        let expected = build_var_equals("x2".to_string(), Cst(Int(0)));
+
+        test_bool_formula(f, expected);
+    }
+
+    #[test]
+    fn equals_var_equals_1() {
+        let f = parse_formula("P0() SINCE[0,10] (x2 = 0)");
+        let expected = build_since(
+            build_assignment(build_fact("P0", vec![])),
+            build_assignment(build_equals("x2", Cst(Int(0)))),
+            TimeInterval::new(TS::new(0), TS::new(10))
+        );
+
+
+        test_bool_formula(f, expected);
     }
 
     #[test]
@@ -336,7 +569,7 @@ mod tests {
         let f = build_conj(lhs.clone(), rhs.clone());
 
         let expected = build_filter(
-            variable.to_string(),
+            "x".to_string(),
             Cst(Int(5)),
             build_assignment(lhs),
         );
@@ -380,9 +613,9 @@ mod tests {
     #[test]
     fn exists_plan() {
         let subf = test_formula(None);
-        let f = build_exists("x".into(), subf.clone());
+        let f = build_exists(vec!["x"], subf.clone());
 
-        let expected = build_neg_projection("x".into(), build_assignment(subf));
+        let expected = build_neg_projection(vec!["x".into()], build_assignment(subf));
 
         test_bool_formula(f, expected)
     }
@@ -414,6 +647,27 @@ mod tests {
         );
 
         let expected = build_since(
+            build_assignment(lhs),
+            build_assignment(rhs),
+            TimeInterval::new(TS::new(1), TS::new(5)),
+        );
+
+        test_bool_formula(f, expected);
+    }
+
+
+    #[test]
+    fn neg_since_plan() {
+        let lhs = build_not(test_formula(Some(vec![1])));
+        let rhs = test_formula(Some(vec![2]));
+
+        let f = formula_syntax_tree::build_neg_since(
+            lhs.clone(),
+            rhs.clone(),
+            TimeInterval::new(TS::new(1), TS::new(5)),
+        );
+
+        let expected = build_neg_since(
             build_assignment(lhs),
             build_assignment(rhs),
             TimeInterval::new(TS::new(1), TS::new(5)),
