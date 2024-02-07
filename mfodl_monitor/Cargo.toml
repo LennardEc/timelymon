@@ -16,6 +16,8 @@ rustyline = "5.0.0"
 itertools = "0.10.5"
 clap = { version = "3.2.23", features = ["derive"] }
 structopt = "0.3.5"
+regex = "1.5"
+
 
 [lib]
 name = "mfodl_monitor"

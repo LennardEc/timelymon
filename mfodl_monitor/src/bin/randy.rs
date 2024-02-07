@@ -134,6 +134,29 @@ fn parse_gen_fma_output(out: Output) -> (String, String) {
     parse_gen_fma_wrapper(output_str)
 }
 
+fn replace_pattern(input: String) -> String {
+    // Define the regular expression pattern
+    let pattern = regex::Regex::new(r"\((\d+),(\d+)\)").unwrap();
+
+    // Replace matches using the provided closure
+    let result = pattern.replace_all(&*input, |caps: &regex::Captures| {
+        // Extract the captured numbers
+        let x1 = caps[1].to_string().parse::<usize>().unwrap();
+        let x2 = caps[2].to_string().parse::<usize>().unwrap();
+
+        // Construct the replacement string
+        if x1+1 == x2 {
+            format!("[{},{})", x1, x2)
+        } else {
+            format!("({},{})", x1, x2)
+        }
+
+    });
+
+    // Return the final result as a String
+    result.into()
+}
+
 fn write_gen_fma_output(sig: String, mfotl: String, name: String) {
     let sig_name = format!("{name}.sig");
     let file = File::create(sig_name);
@@ -194,53 +217,16 @@ fn data_generation(operators: Vec<i32>, free_variables: Vec<i32>, trace_len: Vec
                     let _ = DirBuilder::new().recursive(true).create(sub_dir_name1);
                     let _ = set_current_dir(&sub_dir_name1);
 
-                    let arg0 = format!("-nolet");
-                    let arg1 = format!("-size");
-                    let val1 = format!("{op}");
-                    let arg2 = format!("-free_vars");
-                    let val2 = format!("{fv}");
-                    let arg3 = format!("-max_lb");
-                    let val3 = format!("{max_lb}");
-                    let arg4 = format!("-max_interval");
-                    let val4 = format!("{max_rb}");
                     let output_name = format!("op{}fv{}i{}", op, fv, i);
-                    let args = vec![arg0, arg1, val1, arg2, val2, arg3, val3, arg4, val4];
-
                     // populate file if either non-existent or empty
                     if !Path::exists(Path::new(&output_name.clone())) {
-                        match Command::new(PATH_TO_FORMULA_GENERATOR).args(args).output() {
+                        match Command::new(PATH_TO_FORMULA_GENERATOR).arg("-nolet").arg("-size").arg(&format!("{op}"))
+                            .arg("-free_vars").arg(&format!("{fv}")).arg("-max_lb").arg(&format!("{max_lb}")).arg("-max_interval")
+                            .arg(&format!("{max_rb}")).arg(&format!("op{}fv{}i{}", op, fv, i)).output() {
                             Ok(x) => {
                                 let (sig, mfotl) = parse_gen_fma_output(x);
-                                write_gen_fma_output(sig, mfotl, output_name.clone());
-
-                                // extract free variables
-                                match Command::new(PATH_TO_VERIMON).arg("-sig")
-                                    .arg(&format!("{output_name}.sig")).arg("-formula")
-                                    .arg(&format!("{output_name}.mfotl")).arg("-check").output() {
-                                    Ok(x) => {
-                                        let mut fvs = String::from_utf8_lossy(&x.stdout).to_string();
-                                        fvs.push_str(&String::from_utf8_lossy(&x.stderr));
-                                        let mut res: Option<&str> = None;
-
-                                        for x in fvs.rsplit("\n") {
-                                            if x.contains("The sequence") {
-                                                res = x.split_whitespace().last();
-                                            }
-                                        }
-
-                                        match res {
-                                            None => {}
-                                            Some(x) => {
-                                                let fvs_filename = format!("Free_vars.txt");
-                                                let file = File::create(fvs_filename);
-                                                if let Ok(mut f) = file {
-                                                    let _ = f.write(x.as_ref());
-                                                }
-                                            }
-                                        }
-                                    }
-                                    Err(_) => {}
-                                }
+                                let new_mfotl = replace_pattern(mfotl);
+                                write_gen_fma_output(sig, new_mfotl, output_name.clone());
 
                                 let mut is_empty = false;
                                 let file = File::open(output_name.clone());
@@ -311,7 +297,7 @@ fn timely_benchmark(worker_num: Vec<i32>, operators: Vec<i32>, free_variables: V
                                     .arg("-m").arg("0")
                                     .arg("-o").arg("res.txt")
                                     .arg("-w").arg(&format!("{worker}"))
-                                    .arg(&format!("{path_to_folder}/{name}_{t}.csv"))
+                                    .arg(&format!("{path_to_folder}/wm_{name}_{t}.csv"))
                                     .output() {
                                     Ok(_output) => {
                                         /*println!("status: {}", output.status);
@@ -325,7 +311,7 @@ fn timely_benchmark(worker_num: Vec<i32>, operators: Vec<i32>, free_variables: V
                                 running_sum += end;
                                 println!("TimelyMon End {:?}", end);
 
-                                if !verify_result(format!("result_verimon_{name}_{t}")) {
+                                if !verify_timely_result(format!("result_verimon_{name}_{t}")) {
                                     println!("----------------------------------------------------------------------------- False");
                                     let msg = format!("ERROR in :Operators {op} fv {fv} trace {t}");
                                     //panic!("{}", msg)
@@ -406,7 +392,7 @@ fn timely_benchmark(worker_num: Vec<i32>, operators: Vec<i32>, free_variables: V
                             println!("MonPoly End {:?}", end);
                         }
 
-                        if !verify_result1(format!("result_verimon_{name}_{t}"), format!("result_monpoly_{name}_{t}")) {
+                        if !verify_monpoly_result(format!("result_verimon_{name}_{t}"), format!("result_monpoly_{name}_{t}")) {
                             println!("----------------------------------------------------------------------------- False");
                             let msg = format!("ERROR in :Operators {op} fv {fv} trace {t}");
                             //panic!("{}", msg)
@@ -472,7 +458,7 @@ fn verify_results(actual: BTreeMap<usize, Vec<Vec<Constant>>>, mut expected: BTr
     }
 
     for (key, mut values1) in actual {
-        if let Some(exp_values1) = expected.get_mut(&key) {
+        return if let Some(exp_values1) = expected.get_mut(&key) {
             let mut values = HashSet::with_capacity(values1.len());
             for v in values1 { values.insert(v); }
             let mut exp_values = HashSet::with_capacity(exp_values1.len());
@@ -483,20 +469,21 @@ fn verify_results(actual: BTreeMap<usize, Vec<Vec<Constant>>>, mut expected: BTr
                 return false;
             }
 
-            return values.iter().all(|x| if exp_values.contains(x) { true } else {
-                println!("Tuple {:?} is not in expected results", x);false
-            });
+            values.iter().all(|x| if exp_values.contains(x) { true } else {
+                println!("Tuple {:?} is not in expected results", x);
+                false
+            })
         } else {
             println!("Miss matching Keys: ({})", key);
-            return false;
+            false
         }
     }
     println!("Results Verified succesfully");
     true
 }
 
-fn verify_result1(ver_res: String, mon_res: String) -> bool {
-    let mut verimon_results = parse_verimon_results(ver_res, (true, MAX_TS));
+fn verify_monpoly_result(ver_res: String, mon_res: String) -> bool {
+    let verimon_results = parse_verimon_results(ver_res, (true, MAX_TS));
     let monpoly_res = parse_verimon_results(mon_res, (true, MAX_TS));
     // we need to include a amx_tp to force verimon and monpoly to evaluate, if it is included then btree is trace length + 1
 
@@ -507,8 +494,8 @@ fn verify_result1(ver_res: String, mon_res: String) -> bool {
     return verify_results(monpoly_res, verimon_results);
 }
 
-fn verify_result(ver_res: String) -> bool {
-    let mut verimon_results = parse_verimon_results(ver_res, (true, MAX_TS));
+fn verify_timely_result(ver_res: String) -> bool {
+    let verimon_results = parse_verimon_results(ver_res, (true, MAX_TS));
     let timelymon_res = parse_timelymon_results(format!("res.txt"));
     // we need to include a amx_tp to force verimon and monpoly to evaluate, if it is included then btree is trace length + 1
 
@@ -559,5 +546,28 @@ fn results_to_csv(result: &mut HashMap<(String, i32, i32, i32, i32, i32), u128>)
         let _ = BufWriter::new(&wf).write_all(r.as_ref());
     } else {
         println!("File not found {:?}", PATH_TO_RESULTS)
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use replace_pattern;
+
+    #[test]
+    fn t1() {
+        let act = format!("(EVENTUALLY(0,23] (((17 = 38) AND (NOT P0())) AND (NEXT[0,4) (((PREVIOUS(0,1) (P0() AND (ONCE(0,*) ((NOT (ONCE[0,*) P0())) SINCE[0,*) (34 = 26))))) AND ((NOT (P1() OR (21 = 16))) UNTIL(0,6] P1())) AND (((32 = 4) AND P1()) OR P2())))))");
+        let exp = format!("(EVENTUALLY(0,23] (((17 = 38) AND (NOT P0())) AND (NEXT[0,4) (((PREVIOUS[0,1) (P0() AND (ONCE(0,*) ((NOT (ONCE[0,*) P0())) SINCE[0,*) (34 = 26))))) AND ((NOT (P1() OR (21 = 16))) UNTIL(0,6] P1())) AND (((32 = 4) AND P1()) OR P2())))))");
+
+        let res = replace_pattern(act);
+        assert_eq!(res, exp);
+    }
+
+    #[test]
+    fn t2() {
+        let act = format!("((NOT ((NOT (ONCE(0,4] (9 = 39))) SINCE(0,*) (PREVIOUS(0,10) (EVENTUALLY(0,10] (((P0() SINCE[0,*) (P0() AND (NOT ((3 = 24) SINCE[0,*) (42 = 17))))) AND (NOT (ONCE[0,*) (28 = 38)))) AND (NOT (9 = 42))))))) SINCE[0,0] (((((NOT P1()) SINCE[0,22] P1()) AND P1()) SINCE[0,20] P2()) AND (NOT P1())))");
+        let exp = format!("((NOT ((NOT (ONCE(0,4] (9 = 39))) SINCE(0,*) (PREVIOUS(0,10) (EVENTUALLY(0,10] (((P0() SINCE[0,*) (P0() AND (NOT ((3 = 24) SINCE[0,*) (42 = 17))))) AND (NOT (ONCE[0,*) (28 = 38)))) AND (NOT (9 = 42))))))) SINCE[0,0] (((((NOT P1()) SINCE[0,22] P1()) AND P1()) SINCE[0,20] P2()) AND (NOT P1())))");
+
+        let res = replace_pattern(act);
+        assert_eq!(res, exp);
     }
 }
