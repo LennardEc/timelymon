@@ -274,7 +274,6 @@ fn execute_from_stdin(policy: String, workers: usize, step: usize, out: i32, ded
         let mut tp_to_ts = HashMap::with_capacity(8);
         for (tp, ts) in tp_recv.iter() {
             tp_to_ts.entry(tp).or_insert(ts);
-            println!("{:?} {:?}", tp, ts);
         }
 
         let res: Vec<_> = recv
@@ -359,7 +358,6 @@ fn execute_from_file(policy: String, path_data: PathBuf, workers: usize, step: u
         let mut tp_to_ts = HashMap::with_capacity(8);
         for (tp, ts) in tp_recv.iter() {
             tp_to_ts.entry(tp).or_insert(ts);
-            println!("{:?} {:?}", tp, ts);
         }
         // Vector holding a tuple (timepoint, vector with data for each timestamp)
         let res: Vec<_> = recv
@@ -372,64 +370,4 @@ fn execute_from_file(policy: String, path_data: PathBuf, workers: usize, step: u
     }
 
     return (vec![], HashMap::new());
-}
-
-fn verify_results(
-    actual: BTreeMap<usize, Vec<Vec<Arg>>>,
-    expected: BTreeMap<usize, Vec<Vec<Arg>>>,
-) -> bool {
-    if actual.len() != expected.len() {
-        println!(
-            "Unequal length actual {} != expected {}",
-            actual.len(),
-            expected.len()
-        );
-        return false;
-    }
-
-    for (key, values) in actual {
-        if let Some(exp_values) = expected.get(&key) {
-            if values.len() != exp_values.len() {
-                println!(
-                    "Unequal number of records at Keys: ({})   actual {} != expected {}",
-                    key,
-                    values.len(),
-                    exp_values.len()
-                );
-                return false;
-            }
-
-            for i in 0..values.len() {
-                let act_val = values[i].clone();
-                let exp_val = exp_values[i].clone();
-
-                if act_val != exp_val {
-                    println!(
-                        "Value miss match at Keys: ({}) and index {}",
-                        key,
-                        i
-                    );
-                    return false;
-                }
-            }
-        } else {
-            println!("Miss matching Keys: ({})", key);
-            return false;
-        }
-    }
-    println!("Results Verified succesfully");
-    true
-}
-
-fn print_operator_result(res: BTreeMap<usize, Vec<Vec<Arg>>>) {
-    res.iter().for_each(|(time, tuples)| {
-        println!("Tp {}: ", time);
-        for tuple in tuples {
-            print!("    ");
-            for v_ in tuple {
-                print!(" {}  ", v_)
-            }
-            println!();
-        }
-    });
 }

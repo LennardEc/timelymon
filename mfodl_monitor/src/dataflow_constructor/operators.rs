@@ -25,6 +25,7 @@ use timely::dataflow::operators::generic::builder_rc::OperatorBuilder;
 use timely::progress::{Antichain, Timestamp};
 use dataflow_constructor::observation_sequence::{InfinityIntervalsReturn, ObservationSequence, TimeSeq};
 use dataflow_constructor::observation_sequence::InfinityIntervalsReturn::Literal;
+use dataflow_constructor::types::TimeFlowValues::Timestamp as FTimestamp;
 use timeunits::TimeInterval;
 
 pub trait OperatorsWithSummary<G, D1> where G: Scope, D1: timely::Data {
@@ -204,6 +205,7 @@ impl<G: Scope<Timestamp = usize>> SupportOperators<G> for Stream<G, Record> {
     fn exhaust(&self, visitor: &mut usize, time_stream: Stream<G, TimeFlowValues>, free_variables : Vec<String>, out: i32) -> (Vec<String>, Stream<G, Record>) {
         *visitor = visitor.clone() + 1;
         let mut vector1 = Vec::new();
+        let mut vector2 = Vec::new();
 
         let out_stream = match out {
             0 => {//write to file
@@ -213,18 +215,46 @@ impl<G: Scope<Timestamp = usize>> SupportOperators<G> for Stream<G, Record> {
                 })
             },
             1 => {//print to stdin
-                self.unary(Pipeline, "Stdout print", move |_,_| move |input, _output| {
-                    input.for_each(|time, data| {
+                let mut stash : Vec<(usize, Vec<Constant>)> = Vec::with_capacity(8);
+                let mut tp_to_ts = HashMap::with_capacity(8);
+                self.binary(&time_stream, Pipeline, Pipeline, "Stdout", move |_,_| move |data_input, time_input, _output| {
+                    time_input.for_each(|t, data| {
+                        data.swap(&mut vector2);
+                        for rec in vector2.drain(..) {
+                            if let FTimestamp(x) = rec {
+                                tp_to_ts.entry(*t.time()).or_insert(x);
+                            }
+                        }
+
+                        if !stash.is_empty() {
+                            stash.retain(|(tp, arg)| {
+                                if let Some(ts) = tp_to_ts.get(tp) {
+                                    println!("@{ts} (time point {}): {}", tp, format_record(arg.clone()));
+                                    false
+                                } else {
+                                    true
+                                }
+                            });
+                        }
+                    });
+
+                    data_input.for_each(|time, data| {
                         data.swap(&mut vector1);
                         for rec in vector1.drain(..) {
                             match rec {
                                 Data(true, arg) => {
-                                    println!("@todo ts (time-point {}): {}", time.time(), format_record(arg));
+                                    if let Some(ts) = tp_to_ts.get(time.time()) {
+                                        println!("@{ts} (time point {}): {}", time.time(), format_record(arg));
+                                    } else {
+                                        stash.push((*time.time(), arg))
+                                    }
                                 }
                                 _ => {}
                             }
                         }
                     });
+
+
                 })
             },
             3 => {
