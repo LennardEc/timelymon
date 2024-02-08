@@ -242,8 +242,10 @@ named!(parse_timely_result<&str, (usize, Vec<Vec<Constant>>)>,
     ws!(do_parse!(
         //tag!("@1 (time point 1): ") >>
         tag!("@") >>
+        ts: digit >>
+        tag!("(time point ") >>
         tp: digit >>
-        tag!(": ") >>
+        tag!("): ") >>
         vecs: tuples >>
         (tp.parse::<usize>().unwrap(), vecs)
     ))
