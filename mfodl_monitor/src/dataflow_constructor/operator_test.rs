@@ -6448,7 +6448,7 @@ mod test {
                         .distribute(&mut 0, true, &lhs_attrs, &rhs_attrs).1
                         .since(&mut 0, rhs_stream.distribute(&mut 0, false, &lhs_attrs, &rhs_attrs).1,
                             time_stream.broadcast(), &lhs_attrs, &rhs_attrs, time_interval, false).1
-                        .exhaust(&mut 0, vec![], 0);
+                        .exhaust(&mut 0, time_stream.broadcast(), vec![], 0);
 
                     let probe = output.probe();
                     output.capture_into(send);
@@ -6588,12 +6588,12 @@ mod test {
                         lhs_stream.distribute(&mut 0, true, &lhs_attrs, &rhs_attrs).1.
                             neg_since(&mut 0, rhs_stream.distribute(&mut 0, false, &lhs_attrs, &rhs_attrs).1,
                                       time_stream.broadcast(), &lhs_attrs, &rhs_attrs, time_interval, false).1
-                            .exhaust(&mut 0, vec![], 0)
+                            .exhaust(&mut 0, time_stream.broadcast(), vec![], 0)
                     } else {
                         lhs_stream.distribute(&mut 0, true, &lhs_attrs, &rhs_attrs).1.
                             neg_until(&mut 0, rhs_stream.distribute(&mut 0, false, &lhs_attrs, &rhs_attrs).1,
                                       time_stream.broadcast(), &lhs_attrs, &rhs_attrs, time_interval, false).1
-                            .exhaust(&mut 0, vec![], 0)
+                            .exhaust(&mut 0, time_stream.broadcast(), vec![], 0)
                     };
 
                     let probe = output.probe();
@@ -6735,7 +6735,7 @@ mod test {
                         .distribute(&mut 0, true, &lhs_attrs, &rhs_attrs).1
                         .until(&mut 0, rhs_stream.distribute(&mut 0, false, &lhs_attrs, &rhs_attrs).1,
                             time_stream.broadcast(), &lhs_attrs, &rhs_attrs, time_interval, false).1
-                        .exhaust(&mut 0, vec![], 0);
+                        .exhaust(&mut 0, time_stream.broadcast(), vec![], 0);
 
                     let probe = output.probe();
                     output.capture_into(send);
@@ -6957,7 +6957,7 @@ mod test {
                                     false
                                 )
                                 .1
-                                .exhaust(&mut 0, vec![], 0)
+                                .exhaust(&mut 0, time_stream.broadcast(),vec![], 0)
                         }
                         1 => lhs_stream
                             .distribute(&mut 0, true, &lhs_attrs, &rhs_attrs).1.until(
@@ -6969,7 +6969,7 @@ mod test {
                                 time_interval,
                                 false
                             ).1
-                            .exhaust(&mut 0, vec![], 0),
+                            .exhaust(&mut 0, time_stream.broadcast(),vec![], 0),
                         _ => panic!(),
                     };
 
@@ -7424,13 +7424,13 @@ mod test {
                             lhs_stream
                                 .distribute(&mut 0, true, &lhs_attrs, &vec![]).1
                                 .next(&mut 0, &time_stream.broadcast(), &lhs_attrs, time_interval).1
-                                .exhaust(&mut 0, vec![], 0)
+                                .exhaust(&mut 0, time_stream.broadcast(),vec![], 0)
                         }
                         1 => {
                             lhs_stream
                                 .distribute(&mut 0, true, &lhs_attrs, &vec![]).1
                                 .prev(&mut 0, &time_stream.broadcast(), &lhs_attrs, time_interval).1
-                                .exhaust(&mut 0, vec![], 0)
+                                .exhaust(&mut 0, time_stream.broadcast(),vec![], 0)
                         }
                         _ => panic!(),
                     };
@@ -7551,13 +7551,13 @@ mod test {
                             lhs_stream
                                 .distribute(&mut 0, true, &lhs_attrs, &vec![]).1
                                 .next(&mut 0, &time_stream.broadcast(), &lhs_attrs, time_interval).1
-                                .exhaust(&mut 0, vec![], 0)
+                                .exhaust(&mut 0, time_stream.broadcast(),vec![], 0)
                         }
                         1 => {
                             lhs_stream
                                 .distribute(&mut 0, true, &lhs_attrs, &vec![]).1
                                 .prev(&mut 0, &time_stream.broadcast(), &lhs_attrs, time_interval).1
-                                .exhaust(&mut 0, vec![], 0)
+                                .exhaust(&mut 0, time_stream.broadcast(),vec![], 0)
                         }
                         _ => panic!(),
                     };
@@ -7668,13 +7668,13 @@ mod test {
                             lhs_stream
                                 .distribute(&mut 0, true, &lhs_attrs, &vec![]).1
                                 .once(&mut 0, &time_stream.broadcast(), &lhs_attrs, time_interval, false).1
-                                .exhaust(&mut 0, vec![], 0)
+                                .exhaust(&mut 0, time_stream.broadcast(),vec![], 0)
                         }
                         1 => {
                             lhs_stream
                                 .distribute(&mut 0, true, &lhs_attrs, &vec![]).1
                                 .eventually(&mut 0, &time_stream.broadcast(), &lhs_attrs, time_interval, false).1
-                                .exhaust(&mut 0, vec![], 0)
+                                .exhaust(&mut 0, time_stream.broadcast(),vec![], 0)
                         }
                         _ => panic!(),
                     };
@@ -7775,11 +7775,12 @@ mod test {
             let send = send.lock().unwrap().clone();
             let ((mut lhs_input, cap_lhs), _probe) = worker
                 .dataflow::<usize, _, _>(|scope| {
+                    let (_time_input, time_stream) = scope.new_unordered_input::<TimeFlowValues>();
                     let (lhs_input, lhs_stream) = scope.new_unordered_input::<Record>();
                     let (_attr, output) = lhs_stream
                                 .distribute(&mut 0, true, &lhs_attrs, &vec![]).1
                                 .eventually_zero_inf(&mut 0, &lhs_attrs).1
-                                .exhaust(&mut 0, vec![], 0);
+                                .exhaust(&mut 0, time_stream.broadcast(),vec![], 0);
                     let probe = output.probe();
                     output.capture_into(send);
                     (lhs_input, probe)
@@ -7863,11 +7864,12 @@ mod test {
             let send = send.lock().unwrap().clone();
             let ((mut lhs_input, cap_lhs), _probe) = worker
                 .dataflow::<usize, _, _>(|scope| {
+                    let (_time_input, time_stream) = scope.new_unordered_input::<TimeFlowValues>();
                     let (lhs_input, lhs_stream) = scope.new_unordered_input::<Record>();
                     let (_attr, output) = lhs_stream
                         .distribute(&mut 0, true, &lhs_attrs, &vec![]).1
                         .once_zero_inf(&mut 0, &lhs_attrs).1
-                        .exhaust(&mut 0, vec![], 0);
+                        .exhaust(&mut 0, time_stream.broadcast(), vec![], 0);
                     let probe = output.probe();
                     output.capture_into(send);
                     (lhs_input, probe)
@@ -7960,6 +7962,7 @@ mod test {
 
             let ((mut lhs_input, cap_lhs), _probe) = worker
                 .dataflow::<usize, _, _>(|scope| {
+                    let (_time_input, time_stream) = scope.new_unordered_input::<TimeFlowValues>();
                     let (lhs_input, lhs_stream) = scope.new_unordered_input::<Record>();
 
                     let (_attr, output) = match join_var {
@@ -7967,7 +7970,7 @@ mod test {
                             lhs_stream
                                 .distribute(&mut 0, true, &lhs_attrs, &vec![]).1
                                 .next_zero_inf(&mut 0, &lhs_attrs).1
-                                .exhaust(&mut 0, vec![], 0)
+                                .exhaust(&mut 0, time_stream.broadcast(),vec![], 0)
                         }
                         _ => panic!(),
                     };
@@ -8053,14 +8056,14 @@ timely::execute(timely::Config::process(NUM_WORKERS), move |worker| {
             let send = send.lock().unwrap().clone();
             let ((mut lhs_input, cap_lhs), (mut time_input, time_cap), _probe) = worker
                 .dataflow::<usize, _, _>(|scope| {
-                    let (time_input, _time_stream) = scope.new_unordered_input::<usize>();
+                    let (time_input, time_stream) = scope.new_unordered_input::<TimeFlowValues>();
                     let (lhs_input, lhs_stream) = scope.new_unordered_input::<Record>();
 
                     let (_attr, output) = lhs_stream
                                 .distribute(&mut 0, true, &lhs_attrs, &vec![]).1
                                 .prev_zero_inf(&mut 0, &lhs_attrs).1
                                 //.prev_zero_inf(&mut 0, &time_stream.broadcast(), &lhs_attrs).1
-                                .exhaust(&mut 0, vec![], 0);
+                                .exhaust(&mut 0, time_stream.broadcast(),vec![], 0);
 
                     let probe = output.probe();
                     output.capture_into(send);
@@ -8075,7 +8078,7 @@ timely::execute(timely::Config::process(NUM_WORKERS), move |worker| {
                         let new_index = new_order[round];
                         let org_tp = times[new_index].0;
 
-                        time_input.session(time_cap.delayed(&new_index)).give(times[new_index].1);
+                        time_input.session(time_cap.delayed(&new_index)).give(TimeFlowValues::Timestamp(times[new_index].1));
 
                         let tmp_cap = cap_lhs.delayed(&org_tp);
                         data_lhs.get(new_index).unwrap().iter().for_each(|data| {

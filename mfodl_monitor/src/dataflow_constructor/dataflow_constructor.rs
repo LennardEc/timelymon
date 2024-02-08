@@ -37,11 +37,13 @@ struct DataflowConstructor<G: Scope<Timestamp = usize>> {
 }
 
 pub fn create_dataflow<G: Scope<Timestamp = usize>>(policy: Formula, data_stream: DataStream<G>, time_stream: TimeStream<G>, out: i32, dedup: bool) -> (Vec<String>, MonitorStream<G>) {
+    let output_time_steam = time_stream.clone();
     let mut dataflow_constructor = DataflowConstructor {
         data_stream,
         stream_map: HashMap::new(),
         time_stream
     };
+
     let mut visitor = 0;
     let plan = generate_evaluation_plan(&policy.clone());
     let optimized_plan = optimize_evaluation_plan(plan.clone());
@@ -53,7 +55,7 @@ pub fn create_dataflow<G: Scope<Timestamp = usize>>(policy: Formula, data_stream
         let (tmp_str, tmp_stream) = dataflow_constructor.get_stream(optimized_plan.clone());
         // add exhaust operator to filter all metadata before pushing data to output
         //println!("OUTPUT {:?}", tmp_str);
-        return (tmp_str.clone(), tmp_stream.exhaust(&mut 0, tmp_str, out).1);
+        return (tmp_str.clone(), tmp_stream.exhaust(&mut 0, output_time_steam.broadcast(),tmp_str, out).1);
     }
 
     panic!("Error - output stream missing");

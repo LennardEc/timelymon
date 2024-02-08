@@ -5,7 +5,7 @@ extern crate rand;
 extern crate structopt;
 extern crate timely;
 
-use std::collections::BTreeMap;
+use std::collections::{BTreeMap, HashMap};
 use std::fs::File;
 use std::io;
 use std::io::{BufRead, BufReader, Write};
@@ -89,11 +89,17 @@ fn main() {
         policy
     };
 
+    let mut tp_to_ts : HashMap<usize, usize> = HashMap::with_capacity(8);
+
     // println!("{} {:?}", policy.clone(), path_data.clone());
     let res = if let Some(path_data) = some_path_data {
-        execute_from_file(new_policy.clone(), path_data.clone(), num_workers, step, out_put_mode, dedup)
+        let (r, tpts) = execute_from_file(new_policy.clone(), path_data.clone(), num_workers, step, out_put_mode, dedup);
+        tp_to_ts = tpts;
+        r
     } else {
-        execute_from_stdin(new_policy.clone(), num_workers, step, out_put_mode, dedup)
+        let (r, tpts) = execute_from_stdin(new_policy.clone(), num_workers, step, out_put_mode, dedup);
+        tp_to_ts = tpts;
+        r
     };
 
     // support multiple output formats
@@ -152,7 +158,8 @@ fn main() {
                                 _ => (),
                             }
                         });
-                        match writeln!(file, "@{tp}: {}", out) {
+                        let ts = *tp_to_ts.entry(*tp).or_default();
+                        match writeln!(file, "@{ts} (time point {tp}): {}", out) {
                             Err(err) => println!("Error writing: {}", err),
                             _ => (),
                         };
@@ -164,13 +171,18 @@ fn main() {
     }
 }
 
-fn execute_from_stdin(policy: String, workers: usize, step: usize, out: i32, dedup: bool, ) -> Vec<(usize, Vec<mfodl_monitor::dataflow_constructor::types::FlowValues>)> {
+fn execute_from_stdin(policy: String, workers: usize, step: usize, out: i32, dedup: bool, ) -> (Vec<(usize, Vec<mfodl_monitor::dataflow_constructor::types::FlowValues>)>, HashMap<usize, usize>) {
     let (send, recv) = std::sync::mpsc::channel();
     let send = std::sync::Arc::new(std::sync::Mutex::new(send));
 
+    let (tp_send, tp_recv) = std::sync::mpsc::channel();
+    let tp_send = std::sync::Arc::new(std::sync::Mutex::new(tp_send));
+
     timely::execute(timely::Config::process(workers), move |worker| {
         let mut threshold = 0;
+        let mut tp_to_ts : HashMap<usize, usize> = HashMap::with_capacity(8);
         let send = send.lock().unwrap().clone();
+        let tp_send = tp_send.lock().unwrap().clone();
         let (mut input, mut cap, mut time_input, mut time_cap,_probe) = worker.dataflow::<usize, _, _>(|scope| {
             let ((time_input, time_cap), time_stream) = scope.new_unordered_input::<TimeFlowValues>();
             let ((input, input_cap), stream) = scope.new_unordered_input::<String>();
@@ -191,6 +203,7 @@ fn execute_from_stdin(policy: String, workers: usize, step: usize, out: i32, ded
             for line in io::stdin().lines() {
                 match parser_extended_wrapper(line.unwrap()) {
                     ParserReturn::Data(tp, ts, val) => {
+                        tp_to_ts.entry(tp).or_insert(ts);
                         if current_is_set {
                             if tp == current {
                                 if step == 1 {
@@ -250,29 +263,45 @@ fn execute_from_stdin(policy: String, workers: usize, step: usize, out: i32, ded
             let new_prod = current+1;
             time_input.session(cap.delayed(&new_prod)).give(TimeFlowValues::EOS);
             input.session(cap.delayed(&new_prod)).give("<eos>".parse().unwrap());
+
+            for tp_ts in tp_to_ts {
+                let _ = tp_send.send(tp_ts);
+            }
         }
     }).unwrap();
 
     if out == 0 {
+        let mut tp_to_ts = HashMap::with_capacity(8);
+        for (tp, ts) in tp_recv.iter() {
+            tp_to_ts.entry(tp).or_insert(ts);
+            println!("{:?} {:?}", tp, ts);
+        }
+
         let res: Vec<_> = recv
             .extract()
             .iter()
             .cloned()
             .map(|(time, tuples)| (time, tuples))
             .collect();
-        return res;
+        return (res, tp_to_ts.clone());
     }
 
-    return vec![];
+    return (vec![], HashMap::new());
 }
 
-fn execute_from_file(policy: String, path_data: PathBuf, workers: usize, step: usize, out: i32, dedup: bool, ) -> Vec<(usize, Vec<mfodl_monitor::dataflow_constructor::types::FlowValues>)> {
+fn execute_from_file(policy: String, path_data: PathBuf, workers: usize, step: usize, out: i32, dedup: bool, ) -> (Vec<(usize, Vec<mfodl_monitor::dataflow_constructor::types::FlowValues>)>, HashMap<usize, usize>) {
     let (send, recv) = std::sync::mpsc::channel();
     let send = std::sync::Arc::new(std::sync::Mutex::new(send));
 
+    let (tp_send, tp_recv) = std::sync::mpsc::channel();
+    let tp_send = std::sync::Arc::new(std::sync::Mutex::new(tp_send));
+
     timely::execute(timely::Config::process(workers), move |worker| {
         let mut threshold = 0;
+        let mut tp_to_ts : HashMap<usize, usize> = HashMap::with_capacity(8);
         let send = send.lock().unwrap().clone();
+        let tp_send = tp_send.lock().unwrap().clone();
+
         let (mut input, mut cap, mut time_input, mut time_cap,_probe) = worker.dataflow::<usize, _, _>(|scope| {
             let ((time_input, time_cap), time_stream) = scope.new_unordered_input::<TimeFlowValues>();
             let ((input, input_cap), stream) = scope.new_unordered_input::<String>();
@@ -300,6 +329,7 @@ fn execute_from_file(policy: String, path_data: PathBuf, workers: usize, step: u
                         max_wm = t;
                     }
                     Segment::Seg(tp, ts, val) => {
+                        tp_to_ts.entry(tp).or_insert(ts);
                         max_tp = max(max_tp, tp);
                         time_input.session(time_cap.delayed(&tp)).give(Timestamp(ts));
                         threshold = threshold + val.len();
@@ -314,15 +344,23 @@ fn execute_from_file(policy: String, path_data: PathBuf, workers: usize, step: u
                 }
             }
 
-
             let new_prod = max(max_tp, max_wm) + 1;
             time_input.session(cap.delayed(&new_prod)).give(TimeFlowValues::EOS);
             input.session(cap.delayed(&new_prod)).give("<eos>".parse().unwrap());
             worker.step();
+
+            for tp_ts in tp_to_ts {
+                let _ = tp_send.send(tp_ts);
+            }
         }
     }).unwrap();
 
     if out == 0 {
+        let mut tp_to_ts = HashMap::with_capacity(8);
+        for (tp, ts) in tp_recv.iter() {
+            tp_to_ts.entry(tp).or_insert(ts);
+            println!("{:?} {:?}", tp, ts);
+        }
         // Vector holding a tuple (timepoint, vector with data for each timestamp)
         let res: Vec<_> = recv
             .extract()
@@ -330,10 +368,10 @@ fn execute_from_file(policy: String, path_data: PathBuf, workers: usize, step: u
             .cloned()
             .map(|(time, tuples)| (time, tuples))
             .collect();
-        return res;
+        return (res, tp_to_ts.clone());
     }
 
-    return vec![];
+    return (vec![], HashMap::new());
 }
 
 fn verify_results(

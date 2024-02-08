@@ -150,7 +150,7 @@ fn ternary_frontier<B, L, G, P1, P2, P3>(
 pub trait SupportOperators<G: Scope<Timestamp = usize>> {
     fn distribute(&self, visitor: &mut usize, side: bool, lhs_attrs: &Vec<String>, rhs_attrs: &Vec<String>) -> (Vec<String>, Stream<G, Record>);
 
-    fn exhaust(&self, visitor: &mut usize, fv: Vec<String>, out: i32) -> (Vec<String>, Stream<G, Record>);
+    fn exhaust(&self, visitor: &mut usize, time_stream: Stream<G, TimeFlowValues>, fv: Vec<String>, out: i32) -> (Vec<String>, Stream<G, Record>);
 }
 
 impl<G: Scope<Timestamp = usize>> SupportOperators<G> for Stream<G, Record> {
@@ -201,7 +201,7 @@ impl<G: Scope<Timestamp = usize>> SupportOperators<G> for Stream<G, Record> {
     }
 
     // todo add time table and map ts to output before outputting more expressive options
-    fn exhaust(&self, visitor: &mut usize, free_variables : Vec<String>, out: i32) -> (Vec<String>, Stream<G, Record>) {
+    fn exhaust(&self, visitor: &mut usize, time_stream: Stream<G, TimeFlowValues>, free_variables : Vec<String>, out: i32) -> (Vec<String>, Stream<G, Record>) {
         *visitor = visitor.clone() + 1;
         let mut vector1 = Vec::new();
 
@@ -2152,7 +2152,6 @@ impl<G: Scope<Timestamp = usize>> Operators<G> for Stream<G, Record> {
         *visitor = visitor.clone() + 1;
         // get the common subset and the location of the key variables in the rhs
         let (_, rhs_index_location) = get_common_variables(lhs_attrs.clone(), rhs_attrs.clone());
-        println!("LHS {:?}   RHS {:?}", lhs_attrs, rhs_attrs);
         let worker_index = self.scope().index().clone();
 
         let out = if !deduplication {deduplicated_output} else {not_deduplicated_output};
