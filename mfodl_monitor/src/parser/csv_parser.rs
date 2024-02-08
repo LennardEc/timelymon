@@ -500,8 +500,6 @@ named!(string<&str, Constant>,
     ))
 );
 
-
-
 named!(number<&str, Constant>,
     ws!(do_parse!(
         n: digit >>

@@ -27,6 +27,8 @@ static MAX_TS: usize = 500;
 
 // todo two modes, a fixes n formula experiment and a randomized testing framework
 
+// todo allow user to fix an operation and try to generate those operators fx generate formula with PREVIOUS [0, *)
+
 fn infuse_watermarks(file_name: String) {
     let file = File::open(file_name.clone());
     let mut res : String = "".to_string();

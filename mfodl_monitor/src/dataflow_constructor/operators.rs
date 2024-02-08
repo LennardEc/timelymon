@@ -1331,6 +1331,7 @@ impl<G: Scope<Timestamp = usize>> Operators<G> for Stream<G, Record> {
                                 } else {
                                     stash.entry(tp).or_insert_with(|| Vec::new()).push(tuple);
                                 }
+
                                 stash.retain(|k, v| {
                                     if *k < max_tp {
                                         for tup in v.drain(..) {

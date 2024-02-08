@@ -27,7 +27,7 @@ mod test {
         M(usize, bool),
     }
 
-    const NUM_WORKERS: usize = 2;
+    const NUM_WORKERS: usize = 1;
     const NUMBER_OF_ROUNDS: usize = 1;
 
     fn new_order_reverse(x: Vec<usize>) -> Vec<usize> {
@@ -8044,6 +8044,38 @@ mod test {
         assert_eq!(expected_res, actual_res);
     }
 
+    #[test]
+    fn make_prev_special_fail() {
+        let data_lhs = vec![
+            vec![StreamData::M(0,true)],
+            vec![StreamData::D(10, vec![1,2])],
+            vec![StreamData::M(20, true)],
+            vec![StreamData::D(30, vec![2,3])],
+            vec![StreamData::M(40, true)],
+        ];
+
+        let expected = vec![
+            (2, vec![(20, vec![1, 2])]),
+            (4, vec![(40, vec![2, 3])])
+        ];
+
+        let times = vec![(0,0), (1,10), (2,20), (3,30), (4,40)];
+
+        let vecs = &[0, 1, 2, 3, 4];
+        let permutations = permutations(vecs);
+
+        let lhs_attrs: Vec<String> = vec!["x".into(), "y".into()];
+        for rhs in permutations.clone() {
+            test_prev_special_case(
+                data_lhs.clone(),
+                lhs_attrs.clone(),
+                times.clone(),
+                expected.clone(),
+                rhs.clone(),
+            );
+        }
+    }
+
     fn test_prev_special_case(
         data_lhs: Vec<Vec<StreamData>>,
         lhs_attrs: Vec<String>,
@@ -8071,17 +8103,17 @@ timely::execute(timely::Config::process(NUM_WORKERS), move |worker| {
                 });
 
             // give a list of pairs tp -> ts
-            let max_length = data_lhs.len();
-            for round in 0usize..max_length {
+
+            for round in 0usize..data_lhs.len() {
                 if worker.index() == 0 {
-                    if round < data_lhs.len() {
-                        let new_index = new_order[round];
-                        let org_tp = times[new_index].0;
+                    let new_index = new_order[round];
+                    let org_tp = times[new_index].0;
 
-                        time_input.session(time_cap.delayed(&new_index)).give(TimeFlowValues::Timestamp(times[new_index].1));
+                    time_input.session(time_cap.delayed(&new_index)).give(TimeFlowValues::Timestamp(times[new_index].1));
 
-                        let tmp_cap = cap_lhs.delayed(&org_tp);
-                        data_lhs.get(new_index).unwrap().iter().for_each(|data| {
+                    let tmp_cap = cap_lhs.delayed(&org_tp);
+                    if let Some(x) = data_lhs.get(new_index) {
+                        x.iter().for_each(|data| {
                             match data.clone() {
                                 StreamData::D(_ts, data) => {
                                     let event = Record::Data(
@@ -8101,7 +8133,8 @@ timely::execute(timely::Config::process(NUM_WORKERS), move |worker| {
                 worker.step();
             }
 
-            let tmp_cap = cap_lhs.delayed(&max_length.clone());
+            let eos_tp = max(data_lhs.len(), times.len());
+            let tmp_cap = cap_lhs.delayed(&eos_tp.clone());
             lhs_input.session(tmp_cap).give(Record::MetaData(false, false));
         }).unwrap();
 

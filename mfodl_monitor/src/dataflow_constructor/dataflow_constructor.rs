@@ -383,13 +383,13 @@ impl<'a, G: Scope<Timestamp = usize>> DataflowConstructor<G> {
             }
             Expr::Prev(e1, interval) =>{
                 let (at, stream) = self.create_stream_from_evaluation_plan(visitor, *e1.clone(), dedup, let_stream_map, let_attrs_map);
-                /*if interval.get_start() == Some(0) && interval.is_infinite() {
-                    stream.distribute(&mut 0, true, &attrs1, &vec![]).1.
-                        prev_zero_inf(visitor, &attrs1)
-                } else {*/
+                if interval.get_start() == Some(0) && interval.is_infinite() {
+                    (at.clone(), stream.distribute(&mut 0, true, &at, &vec![]).1.
+                        prev_zero_inf(visitor, &at).1)
+                } else {
                 (at.clone(), stream.distribute(&mut 0, false, &vec![], &at).1.
                         prev(visitor, &self.time_stream.broadcast(),&at, interval).1)
-                //}
+                }
             }
             Expr::Once(e1, interval) =>{
                 let (at, stream) = self.create_stream_from_evaluation_plan(visitor, *e1.clone(), dedup, let_stream_map, let_attrs_map);
