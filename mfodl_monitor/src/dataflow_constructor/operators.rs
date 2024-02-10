@@ -379,6 +379,7 @@ pub trait Operators<G: Scope<Timestamp = usize>> {
     fn prev_zero_inf(
         &self,
         visitor: &mut usize,
+        time_stream: &Stream<G, TimeFlowValues>,
         attrs: &Vec<String>,
     ) -> (Vec<String>, Stream<G, Record>);
 
@@ -1303,22 +1304,55 @@ impl<G: Scope<Timestamp = usize>> Operators<G> for Stream<G, Record> {
         (attrs.clone(), output)
     }
 
-    fn prev_zero_inf(&self, visitor: &mut usize, attrs: &Vec<String>) -> (Vec<String>, Stream<G, Record>) {
+    fn prev_zero_inf(&self, visitor: &mut usize, time_stream: &Stream<G, TimeFlowValues>, attrs: &Vec<String>) -> (Vec<String>, Stream<G, Record>) {
         *visitor = visitor.clone() + 1;
 
         let worker_index = self.scope().index().clone();
-        let mut max_tp = 0;
-        let mut stash = HashMap::new();
 
         let mut end_of_stream = false;
         let mut end_of_stream_tp = 0;
 
-        let output = self.unary_frontier(Pipeline, "Prev_zero_inf", |capability,_| {
+        let mut max_tp = 0;
+        let mut stash : HashMap<usize, Vec<Vec<Constant>>> = HashMap::new();
+
+        let output = self.binary_frontier(time_stream, Pipeline, Pipeline, "Prev_zero_inf", |capability,_| {
             let mut data_vec = Vec::new();
+            let mut time_vec = Vec::new();
             let mut times : Vec<usize> = Vec::with_capacity(8);
             let mut cap = Some(capability);
-            move |input, output| {
-                input.for_each(|time, data| {
+
+            move |data_input, time_input, output| {
+                time_input.for_each(|time, data| {
+                    data.swap(&mut time_vec);
+                    for rec in time_vec.drain(..) {
+                        match rec {
+                            TimeFlowValues::Timestamp(_) => {
+                                let tp = time.time().clone();
+                                if tp >= max_tp {
+                                    max_tp = tp;
+                                    stash.retain(|k, v| {
+                                        if *k < max_tp {
+                                            for tup in v.drain(..) {
+                                                if let Some(capas) = cap.as_mut() {
+                                                    output.session(&capas.delayed(&(k + 1))).give(Data(true, tup));
+                                                }
+                                            }
+                                            false
+                                        } else {
+                                            true
+                                        }
+                                    });
+                                }
+                            }
+                            TimeFlowValues::EOS => {}
+                        }
+
+                        times.push(time.time().clone());
+                        times.sort();
+                    }
+                });
+
+                data_input.for_each(|time, data| {
                     let tp = time.time().clone();
                     data.swap(&mut data_vec);
                     for rec in data_vec.drain(..) {
@@ -1345,39 +1379,23 @@ impl<G: Scope<Timestamp = usize>> Operators<G> for Stream<G, Record> {
                                     }
                                 });
                                 max_tp = max(max_tp, tp);
-                                times.push(tp);
-                                times.sort();
                             }
                             MetaData(flag, is) => {
                                 if !flag {
                                     end_of_stream = true;
                                     end_of_stream_tp = tp;
-                                    // end_of_stream_tp - 1 is max_tp
-                                    let final_max_tp = if end_of_stream_tp > 0 {end_of_stream_tp-1} else { 0 };
-                                    // clear stash with the knowledge of the highest possible max tp
-                                    stash.retain(|k, v| {
-                                        if *k < final_max_tp {
-                                            for tup in v.drain(..) {
-                                                if let Some(capas) = cap.as_mut() {
-                                                    output.session(&capas.delayed(&(k+1))).give(Data(true, tup));
-                                                }
-                                            }
-                                            false
-                                        } else {
-                                            true
-                                        }
-                                    });
                                 }
                                 if worker_index == 0 {
                                     output.session(&time).give(MetaData(flag, is))
                                 }
                             }
                         }
+
                     }
                 });
 
                 times.retain(|tp| {
-                    if [input.frontier()].iter().all(|f| !f.less_equal(tp)) {
+                    if [data_input.frontier(), time_input.frontier()].iter().all(|f| !f.less_equal(tp)) {
                         if let Some(cap) = cap.as_mut() {
                             cap.downgrade(&(tp+1));
                         }
@@ -1387,13 +1405,15 @@ impl<G: Scope<Timestamp = usize>> Operators<G> for Stream<G, Record> {
                     }
                 });
 
-                if [input.frontier()].iter().all(|f| !f.less_equal(&end_of_stream_tp)) {
+                if [data_input.frontier(), time_input.frontier()].iter().all(|f| !f.less_equal(&end_of_stream_tp)) {
                     cap = None;
                 }
             }
         });
         (attrs.clone(), output)
     }
+
+
 
     fn once(&self, visitor: &mut usize, time_stream: &Stream<G, TimeFlowValues>, attrs: &Vec<String>, interval: TimeInterval, deduplication: bool) -> (Vec<String>, Stream<G, Record>) {
         *visitor = visitor.clone() + 1;
