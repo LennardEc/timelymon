@@ -373,13 +373,13 @@ impl<'a, G: Scope<Timestamp = usize>> DataflowConstructor<G> {
             Expr::Next(e1, interval) =>{
                 let (at, stream) = self.create_stream_from_evaluation_plan(visitor, *e1.clone(), dedup, let_stream_map, let_attrs_map);
                 //let attrs = get_attributes(*e1, let_attrs_map);
-                /*if interval.get_start() == Some(0) && interval.is_infinite() {
-                    stream.distribute(&mut 0, true, &attrs, &vec![]).1.
-                        next_zero_inf(visitor, &attrs)
-                } else {*/
-                (at.clone(), stream.distribute(&mut 0, false, &vec![], &at).1.
+                if interval.get_start() == Some(0) && interval.is_infinite() {
+                    stream.distribute(&mut 0, true, &at, &vec![]).1.
+                        next_zero_inf(visitor, &at)
+                } else {
+                    (at.clone(), stream.distribute(&mut 0, false, &vec![], &at).1.
                         next(visitor, &self.time_stream.broadcast(), &at, interval).1)
-                //}
+                }
             }
             Expr::Prev(e1, interval) =>{
                 let (at, stream) = self.create_stream_from_evaluation_plan(visitor, *e1.clone(), dedup, let_stream_map, let_attrs_map);
@@ -393,13 +393,13 @@ impl<'a, G: Scope<Timestamp = usize>> DataflowConstructor<G> {
             }
             Expr::Once(e1, interval) =>{
                 let (at, stream) = self.create_stream_from_evaluation_plan(visitor, *e1.clone(), dedup, let_stream_map, let_attrs_map);
-                /*if interval.get_start() == Some(0) && interval.is_infinite() {
+                if interval.get_start() == Some(0) && interval.is_infinite() {
                     (at.clone(), stream.distribute(&mut 0, false, &vec![], &at).1.
-                        once_zero_inf(visitor, &at).1)
-                } else {*/
+                        once_zero_inf(visitor, &self.time_stream.broadcast(), &at).1)
+                } else {
                     (at.clone(), stream.distribute(&mut 0, false, &vec![], &at).1.
                         once(visitor, &self.time_stream.broadcast(),&at, interval, dedup).1)
-                //}
+                }
             }
             Expr::Eventually(e1, interval) =>{
                 let (at, stream) = self.create_stream_from_evaluation_plan(visitor, *e1.clone(), dedup, let_stream_map, let_attrs_map);
@@ -1557,44 +1557,9 @@ mod tests {
             let set1: HashSet<Record> = tmp_res.clone().into_iter().collect();
             let set2: HashSet<Record> = tmp_res1.clone().into_iter().collect();
 
-            println!("{:?}", set1);
-            println!("{:?}", set2);
-
-            return set1 == set2;
-
-
-            /*if tmp_tp != tmp_tp1 {
-                return false;
+            if set1 != set2 || tmp_tp != tmp_tp1 {
+                return false
             }
-
-            if tmp_res.len() != tmp_res1.len() {
-                return false;
-            }
-
-            for j in 0..(tmp_res.len()) {
-                let rec = tmp_res[j].clone();
-                let rec1 = tmp_res1[j].clone();
-
-                let is_in = match rec.clone() {
-                    Data(_, val) => {
-                        let mut tmp_val = val.clone();
-                        match rec1 {
-                            Data(_, val1) => {
-                                let mut tmp_val1 = val1.clone();
-                                tmp_val.sort();
-                                tmp_val1.sort();
-                                tmp_val == tmp_val1
-                            }
-                            _ => true,
-                        }
-                    }
-                    _ => true,
-                };
-
-                if !is_in {
-                    return false;
-                }
-            }*/
         }
 
         return true;

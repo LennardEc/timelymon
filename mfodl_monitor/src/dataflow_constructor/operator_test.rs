@@ -7862,17 +7862,17 @@ mod test {
         let send = std::sync::Arc::new(std::sync::Mutex::new(send));
         timely::execute(timely::Config::process(NUM_WORKERS), move |worker| {
             let send = send.lock().unwrap().clone();
-            let ((mut lhs_input, cap_lhs), _probe) = worker
+            let ((mut lhs_input, cap_lhs), (mut time_input, cap_time), _probe) = worker
                 .dataflow::<usize, _, _>(|scope| {
-                    let (_time_input, time_stream) = scope.new_unordered_input::<TimeFlowValues>();
+                    let (time_input, time_stream) = scope.new_unordered_input::<TimeFlowValues>();
                     let (lhs_input, lhs_stream) = scope.new_unordered_input::<Record>();
                     let (_attr, output) = lhs_stream
                         .distribute(&mut 0, true, &lhs_attrs, &vec![]).1
-                        .once_zero_inf(&mut 0, &lhs_attrs).1
+                        .once_zero_inf(&mut 0, &time_stream.broadcast(), &lhs_attrs).1
                         .exhaust(&mut 0, time_stream.broadcast(), vec![], 0);
                     let probe = output.probe();
                     output.capture_into(send);
-                    (lhs_input, probe)
+                    (lhs_input, time_input, probe)
                 });
 
             // New order
@@ -7885,8 +7885,10 @@ mod test {
                         // let get new index and original time point
                         let new_index = new_order_lhs[round];
                         let org_tp = times[new_index].0;
-                        let prod = org_tp.clone();
-                        let tmp_cap = cap_lhs.delayed(&prod);
+
+                        time_input.session(cap_time.delayed(&new_index)).give(Timestamp(times[new_index].1));
+
+                        let tmp_cap = cap_lhs.delayed(&org_tp);
                         data_lhs.get(new_index).unwrap().iter().for_each(|data| {
                             match data.clone() {
                                 StreamData::D(_ts, data) => {
@@ -7906,8 +7908,10 @@ mod test {
                 }
                 worker.step();
             }
-            let tmp_cap = cap_lhs.delayed(&max_length.clone());
-            lhs_input.session(tmp_cap).give(Record::MetaData(false, false));
+            let t_cap = cap_lhs.delayed(&times.len().clone());
+            let t_cap1 = cap_time.delayed(&times.len().clone());
+            lhs_input.session(t_cap).give(Record::MetaData(false, false));
+            time_input.session(t_cap1).give(EOS);
         }).unwrap();
 
         let mut actual_res: Vec<_> = recv
