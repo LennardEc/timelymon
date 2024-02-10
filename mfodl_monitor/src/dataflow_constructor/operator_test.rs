@@ -18,7 +18,7 @@ mod test {
     use parser::formula_syntax_tree::Constant::{Int, Str};
     use timeunits::TimeInterval;
     use dataflow_constructor::types::{Record as Record, TimeFlowValues};
-    use dataflow_constructor::types::TimeFlowValues::Timestamp;
+    use dataflow_constructor::types::TimeFlowValues::{EOS, Timestamp};
 
 
     #[derive(Abomonation, Clone, Debug, PartialEq, Eq, PartialOrd, Ord)]
@@ -27,7 +27,7 @@ mod test {
         M(usize, bool),
     }
 
-    const NUM_WORKERS: usize = 1;
+    const NUM_WORKERS: usize = 2;
     const NUMBER_OF_ROUNDS: usize = 1;
 
     fn new_order_reverse(x: Vec<usize>) -> Vec<usize> {
@@ -1510,7 +1510,7 @@ mod test {
             (4, vec![(40, vec![2, 3])])
         ];
 
-        let times = vec![(0,0), (1,10), (2,20), (3,30), (4,40), (5,50)];
+        let times = vec![(0,0), (1,10), (2,20), (3,30), (4,40)];
 
         let vecs = &[0, 1, 2, 3, 4];
         let permutations = permutations(vecs);
@@ -8093,7 +8093,7 @@ timely::execute(timely::Config::process(NUM_WORKERS), move |worker| {
 
                     let (_attr, output) = lhs_stream
                                 .distribute(&mut 0, true, &lhs_attrs, &vec![]).1
-                                .prev_zero_inf(&mut 0, &lhs_attrs).1
+                                .prev_zero_inf(&mut 0, &time_stream.broadcast(), &lhs_attrs).1
                                 //.prev_zero_inf(&mut 0, &time_stream.broadcast(), &lhs_attrs).1
                                 .exhaust(&mut 0, time_stream.broadcast(),vec![], 0);
 
@@ -8109,7 +8109,7 @@ timely::execute(timely::Config::process(NUM_WORKERS), move |worker| {
                     let new_index = new_order[round];
                     let org_tp = times[new_index].0;
 
-                    time_input.session(time_cap.delayed(&new_index)).give(TimeFlowValues::Timestamp(times[new_index].1));
+                    time_input.session(time_cap.delayed(&new_index)).give(Timestamp(times[new_index].1));
 
                     let tmp_cap = cap_lhs.delayed(&org_tp);
                     if let Some(x) = data_lhs.get(new_index) {
@@ -8135,6 +8135,7 @@ timely::execute(timely::Config::process(NUM_WORKERS), move |worker| {
 
             let eos_tp = max(data_lhs.len(), times.len());
             let tmp_cap = cap_lhs.delayed(&eos_tp.clone());
+            time_input.session(time_cap).give(EOS);
             lhs_input.session(tmp_cap).give(Record::MetaData(false, false));
         }).unwrap();
 

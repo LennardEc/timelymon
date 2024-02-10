@@ -1,7 +1,7 @@
 use std::fmt::{Formatter, self};
 use parser::formula_syntax_tree::Constant;
 
-#[derive(Abomonation, Clone, Debug, PartialEq, Eq, PartialOrd, Ord)]
+#[derive(Abomonation, Clone, Debug, PartialEq, Eq, PartialOrd, Ord, Hash)]
 pub enum FlowValues {
     Data(bool, Vec<Constant>),
     // meta data is bool, bool; first indicates if it is a timestamp (true) or end of stream (false),

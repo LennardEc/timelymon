@@ -5,7 +5,7 @@ extern crate rand;
 extern crate structopt;
 extern crate timely;
 
-use std::collections::{BTreeMap, HashMap};
+use std::collections::{HashMap};
 use std::fs::File;
 use std::io;
 use std::io::{BufRead, BufReader, Write};
@@ -13,7 +13,7 @@ use std::{println, writeln};
 use std::cmp::max;
 
 use mfodl_monitor::dataflow_constructor::types::FlowValues::{Data};
-use mfodl_monitor::parser::formula_syntax_tree::{Arg, Constant};
+use mfodl_monitor::parser::formula_syntax_tree::{Constant};
 use mfodl_monitor::{create_dataflow, parse_formula};
 use std::path::PathBuf;
 
