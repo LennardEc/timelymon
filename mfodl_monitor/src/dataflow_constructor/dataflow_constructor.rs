@@ -14,7 +14,7 @@ use timely::dataflow::{Stream, Scope};
 use parse_formula;
 
 use constants::calculate_hash;
-use dataflow_constructor::types::{FlowValues::Data as Data, FlowValues::MetaData as MetaData, Record as Record, TimeFlowValues};
+use dataflow_constructor::types::{FlowValues::Data as Data, FlowValues::MetaData as MetaData, OperatorOptions, Record as Record, TimeFlowValues};
 
 use evaluation_plan_generator::evaluation_plan_generator::Expr::*;
 use evaluation_plan_generator::evaluation_plan_generator::*;
@@ -36,7 +36,7 @@ struct DataflowConstructor<G: Scope<Timestamp = usize>> {
     time_stream: Stream<G, TimeFlowValues>
 }
 
-pub fn create_dataflow<G: Scope<Timestamp = usize>>(policy: Formula, data_stream: DataStream<G>, time_stream: TimeStream<G>, out: i32, dedup: bool) -> (Vec<String>, MonitorStream<G>) {
+pub fn create_dataflow<G: Scope<Timestamp = usize>>(policy: Formula, data_stream: DataStream<G>, time_stream: TimeStream<G>, options: OperatorOptions) -> (Vec<String>, MonitorStream<G>) {
     let output_time_steam = time_stream.clone();
     let mut dataflow_constructor = DataflowConstructor {
         data_stream,
@@ -49,13 +49,13 @@ pub fn create_dataflow<G: Scope<Timestamp = usize>>(policy: Formula, data_stream
     let optimized_plan = optimize_evaluation_plan(plan.clone());
     //println!("Original  plan {:?}", plan);
     //println!("Optimized plan {:?}", optimized_plan);
-    dataflow_constructor.create_stream(&mut visitor, optimized_plan.clone(), dedup);
+    dataflow_constructor.create_stream(&mut visitor, optimized_plan.clone(), options.get_deduplication());
 
     if dataflow_constructor.stream_exists(optimized_plan.clone()) {
         let (tmp_str, tmp_stream) = dataflow_constructor.get_stream(optimized_plan.clone());
         // add exhaust operator to filter all metadata before pushing data to output
         //println!("OUTPUT {:?}", tmp_str);
-        return (tmp_str.clone(), tmp_stream.exhaust(&mut 0, output_time_steam.broadcast(),tmp_str, out).1);
+        return (tmp_str.clone(), tmp_stream.exhaust(&mut 0, output_time_steam.broadcast(), tmp_str, options.get_output_mode() as i32).1);
     }
 
     panic!("Error - output stream missing");
@@ -272,8 +272,6 @@ impl<'a, G: Scope<Timestamp = usize>> DataflowConstructor<G> {
     fn create_value_stream(&mut self, visitor: &mut usize, f: String, value: Arg) -> (Vec<String>, MonitorStream<G>) {
         *visitor = visitor.clone() + 1;
         let f_vars = vec![f.clone()];
-
-        //println!("VALUE STREAM {:?}", f);
 
         let val = match value {
             Cst(x) => {x}
@@ -760,6 +758,7 @@ mod tests {
     use timely::dataflow::operators::{Probe, UnorderedInput};
 
     use ::{TS};
+    use dataflow_constructor::types::default_options;
     use dataflow_constructor::types::TimeFlowValues::{EOS, Timestamp};
 
     use parser::formula_syntax_tree::Constant::{Int, Str};
@@ -1493,7 +1492,8 @@ mod tests {
                 let (time_input, time_stream) = scope.new_input::<TimeFlowValues>();
                 let (input, stream) = scope.new_input::<String>();
 
-                let (_attrs, output) = create_dataflow(parse_formula(&policy), stream, time_stream, 0, false);
+                let options = default_options();
+                let (_attrs, output) = create_dataflow(parse_formula(&policy), stream, time_stream, options);
 
                 let probe = output.probe();
                 output.capture_into(send);
@@ -1604,7 +1604,8 @@ mod tests {
             let (mut input, cap, mut time_input, time_cap, _probe) = worker.dataflow::<usize, _, _>(|scope| {
                 let ((time_input, time_cap), time_stream) = scope.new_unordered_input::<TimeFlowValues>();
                 let ((input, input_cap), stream) = scope.new_unordered_input::<String>();
-                let (_attrs, output) = create_dataflow(parse_formula(&policy), stream, time_stream, 0, false);
+                let options = default_options();
+                let (_attrs, output) = create_dataflow(parse_formula(&policy), stream, time_stream, options);
 
                 let probe = output.probe();
                 output.capture_into(send);
@@ -2054,7 +2055,8 @@ mod tests {
             let (mut input, cap, mut time_input, time_cap, _probe) = worker.dataflow::<usize, _, _>(|scope| {
                 let ((time_input, time_cap), time_stream) = scope.new_unordered_input::<TimeFlowValues>();
                 let ((input, input_cap), stream) = scope.new_unordered_input::<String>();
-                let (_attrs, output) = create_dataflow(parse_formula(&policy), stream, time_stream, 0, false);
+                let options = default_options();
+                let (_attrs, output) = create_dataflow(parse_formula(&policy), stream, time_stream, options);
 
                 let probe = output.probe();
                 output.capture_into(send);

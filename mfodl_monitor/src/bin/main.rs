@@ -4,6 +4,7 @@ extern crate mfodl_monitor;
 extern crate rand;
 extern crate structopt;
 extern crate timely;
+extern crate nom;
 
 use std::collections::{HashMap};
 use std::fs::File;
@@ -16,12 +17,13 @@ use mfodl_monitor::dataflow_constructor::types::FlowValues::{Data};
 use mfodl_monitor::parser::formula_syntax_tree::{Constant};
 use mfodl_monitor::{create_dataflow, parse_formula};
 use std::path::PathBuf;
+use nom::opt;
 
 use structopt::StructOpt;
 use timely::dataflow::operators::capture::Extract;
 use timely::dataflow::operators::capture::Capture;
 use timely::dataflow::operators::{Probe, UnorderedInput};
-use mfodl_monitor::dataflow_constructor::types::TimeFlowValues;
+use mfodl_monitor::dataflow_constructor::types::{OperatorOptions, TimeFlowValues};
 use mfodl_monitor::dataflow_constructor::types::TimeFlowValues::Timestamp;
 
 use mfodl_monitor::parser::csv_parser::{parse_file_to_segments, parser_extended_wrapper, ParserReturn, Segment};
@@ -63,20 +65,25 @@ pub struct ProgArgs {
 
 fn main() {
     let args = ProgArgs::from_args();
+    let mut options = OperatorOptions::new();
 
     let policy = args.policy;
     let some_path_data = args.file;
-    let num_workers = args.workers;
-    let output_file = args.output_file;
-    let out_put_options = args.mode_out_put;
-    let step = args.step;
-    let dedup = args.deduplication;
 
-    let out_put_mode = match out_put_options {
-            0 => 0,
-            1 => 1,
-            _ => 2,
+    options.set_workers(args.workers);
+    options.set_output_file(args.output_file);
+    options.set_step(args.step);
+    options.set_deduplication(args.deduplication);
+
+    let out_put_mode = match args.mode_out_put {
+        0 | 1 | 2 => args.mode_out_put,
+        _ => {
+            println!("Passed out put mode is invalid!");
+            2
+        },
     };
+    options.set_output_mode(out_put_mode);
+
 
     // Check if policy is a file
     let new_policy = if let Ok(f) = File::open(policy.clone()) {
@@ -93,18 +100,18 @@ fn main() {
 
     // println!("{} {:?}", policy.clone(), path_data.clone());
     let res = if let Some(path_data) = some_path_data {
-        let (r, tpts) = execute_from_file(new_policy.clone(), path_data.clone(), num_workers, step, out_put_mode, dedup);
+        let (r, tpts) = execute_from_file(new_policy.clone(), path_data.clone(), options.clone());
         tp_to_ts = tpts;
         r
     } else {
-        let (r, tpts) = execute_from_stdin(new_policy.clone(), num_workers, step, out_put_mode, dedup);
+        let (r, tpts) = execute_from_stdin(new_policy.clone(), options.clone());
         tp_to_ts = tpts;
         r
     };
 
     // support multiple output formats
     if !res.is_empty() {
-        if let Some(file_name) = output_file {
+        if let Some(file_name) = options.get_output_file() {
             match File::create(file_name) {
                 Ok(mut file) => {
                     //println!("{:?}", res);
@@ -171,14 +178,16 @@ fn main() {
     }
 }
 
-fn execute_from_stdin(policy: String, workers: usize, step: usize, out: i32, dedup: bool, ) -> (Vec<(usize, Vec<mfodl_monitor::dataflow_constructor::types::FlowValues>)>, HashMap<usize, usize>) {
+fn execute_from_stdin(policy: String, options: OperatorOptions) -> (Vec<(usize, Vec<mfodl_monitor::dataflow_constructor::types::FlowValues>)>, HashMap<usize, usize>) {
     let (send, recv) = std::sync::mpsc::channel();
     let send = std::sync::Arc::new(std::sync::Mutex::new(send));
 
     let (tp_send, tp_recv) = std::sync::mpsc::channel();
     let tp_send = std::sync::Arc::new(std::sync::Mutex::new(tp_send));
 
-    timely::execute(timely::Config::process(workers), move |worker| {
+    let options_ = options.clone();
+
+    timely::execute(timely::Config::process(options.get_workers()), move |worker| {
         let mut threshold = 0;
         let mut tp_to_ts : HashMap<usize, usize> = HashMap::with_capacity(8);
         let send = send.lock().unwrap().clone();
@@ -187,7 +196,7 @@ fn execute_from_stdin(policy: String, workers: usize, step: usize, out: i32, ded
             let ((time_input, time_cap), time_stream) = scope.new_unordered_input::<TimeFlowValues>();
             let ((input, input_cap), stream) = scope.new_unordered_input::<String>();
 
-            let (_attrs, output) = create_dataflow(parse_formula(&policy), stream, time_stream, out, dedup);
+            let (_attrs, output) = create_dataflow(parse_formula(&policy), stream, time_stream, options.clone());
 
             let probe = output.probe();
             output.capture_into(send);
@@ -199,14 +208,14 @@ fn execute_from_stdin(policy: String, workers: usize, step: usize, out: i32, ded
             let mut current = 0;
             let mut current_is_set = false;
 
-            let mut current_segment = Vec::with_capacity(step);
+            let mut current_segment = Vec::with_capacity(options.get_step());
             for line in io::stdin().lines() {
                 match parser_extended_wrapper(line.unwrap()) {
                     ParserReturn::Data(tp, ts, val) => {
                         tp_to_ts.entry(tp).or_insert(ts);
                         if current_is_set {
                             if tp == current {
-                                if step == 1 {
+                                if options.get_step() == 1 {
                                     input.session(cap.delayed(&tp)).give(val.to_string());
                                     worker.step();
                                 } else {
@@ -216,7 +225,7 @@ fn execute_from_stdin(policy: String, workers: usize, step: usize, out: i32, ded
                                 time_input.session(time_cap.delayed(&tp)).give(Timestamp(ts));
                                 threshold = threshold + current_segment.len();
 
-                                if step == 1 {
+                                if options.get_step() == 1 {
                                     input.session(cap.delayed(&tp)).give(val.to_string());
                                 } else {
                                     input.session(cap.delayed(&tp)).give_iterator(current_segment.clone().into_iter());
@@ -232,7 +241,7 @@ fn execute_from_stdin(policy: String, workers: usize, step: usize, out: i32, ded
                             current_is_set = true;
                             time_input.session(time_cap.delayed(&current)).give(Timestamp(ts));
 
-                            if step == 1 {
+                            if options.get_step() == 1 {
                                 input.session(cap.delayed(&tp)).give(val.to_string());
                                 worker.step();
                             } else {
@@ -254,7 +263,7 @@ fn execute_from_stdin(policy: String, workers: usize, step: usize, out: i32, ded
                     }
                 }
 
-                if threshold >= step {
+                if threshold >= options.get_step() {
                     worker.step();
                     threshold = 0;
                 }
@@ -270,7 +279,7 @@ fn execute_from_stdin(policy: String, workers: usize, step: usize, out: i32, ded
         }
     }).unwrap();
 
-    if out == 0 {
+    if options_.get_output_mode() == 0 {
         let mut tp_to_ts = HashMap::with_capacity(8);
         for (tp, ts) in tp_recv.iter() {
             tp_to_ts.entry(tp).or_insert(ts);
@@ -288,14 +297,16 @@ fn execute_from_stdin(policy: String, workers: usize, step: usize, out: i32, ded
     return (vec![], HashMap::new());
 }
 
-fn execute_from_file(policy: String, path_data: PathBuf, workers: usize, step: usize, out: i32, dedup: bool, ) -> (Vec<(usize, Vec<mfodl_monitor::dataflow_constructor::types::FlowValues>)>, HashMap<usize, usize>) {
+fn execute_from_file(policy: String, path_data: PathBuf, options: OperatorOptions) -> (Vec<(usize, Vec<mfodl_monitor::dataflow_constructor::types::FlowValues>)>, HashMap<usize, usize>) {
     let (send, recv) = std::sync::mpsc::channel();
     let send = std::sync::Arc::new(std::sync::Mutex::new(send));
 
     let (tp_send, tp_recv) = std::sync::mpsc::channel();
     let tp_send = std::sync::Arc::new(std::sync::Mutex::new(tp_send));
 
-    timely::execute(timely::Config::process(workers), move |worker| {
+    let options_ = options.clone();
+
+    timely::execute(timely::Config::process(options.get_workers()), move |worker| {
         let mut threshold = 0;
         let mut tp_to_ts : HashMap<usize, usize> = HashMap::with_capacity(8);
         let send = send.lock().unwrap().clone();
@@ -305,7 +316,7 @@ fn execute_from_file(policy: String, path_data: PathBuf, workers: usize, step: u
             let ((time_input, time_cap), time_stream) = scope.new_unordered_input::<TimeFlowValues>();
             let ((input, input_cap), stream) = scope.new_unordered_input::<String>();
 
-            let (_attrs, output) = create_dataflow(parse_formula(&policy), stream, time_stream, out, dedup);
+            let (_attrs, output) = create_dataflow(parse_formula(&policy), stream, time_stream, options.clone());
 
             let probe = output.probe();
             output.capture_into(send);
@@ -337,7 +348,7 @@ fn execute_from_file(policy: String, path_data: PathBuf, workers: usize, step: u
                     }
                 }
 
-                if threshold >= step {
+                if threshold >= options.get_step() {
                     worker.step();
                     threshold = 0;
                 }
@@ -354,7 +365,7 @@ fn execute_from_file(policy: String, path_data: PathBuf, workers: usize, step: u
         }
     }).unwrap();
 
-    if out == 0 {
+    if options_.get_output_mode() == 0 {
         let mut tp_to_ts = HashMap::with_capacity(8);
         for (tp, ts) in tp_recv.iter() {
             tp_to_ts.entry(tp).or_insert(ts);

@@ -7,7 +7,7 @@ use std::path::PathBuf;
 use timely::dataflow::operators::{Capture, Probe, UnorderedInput};
 use timely::dataflow::operators::capture::Extract;
 use mfodl_monitor::{create_dataflow, parse_formula};
-use mfodl_monitor::dataflow_constructor::types::TimeFlowValues;
+use mfodl_monitor::dataflow_constructor::types::{default_options, TimeFlowValues};
 use mfodl_monitor::dataflow_constructor::types::TimeFlowValues::Timestamp;
 use mfodl_monitor::parser::csv_parser::{parse_file_to_segments, parser_extended_wrapper, ParserReturn, Segment};
 use mfodl_monitor::parser::csv_parser::Segment::{Epoch, Seg};
@@ -72,7 +72,7 @@ fn main() {
                 let ((time_input, time_cap), time_stream) = scope.new_unordered_input::<TimeFlowValues>();
                 let ((input, input_cap), stream) = scope.new_unordered_input::<String>();
 
-                let (_attrs, output) = create_dataflow(parse_formula(&policy), stream, time_stream, 0, false);
+                let (_attrs, output) = create_dataflow(parse_formula(&policy), stream, time_stream, default_options());
 
                 let probe = output.probe();
                 output.capture_into(send);

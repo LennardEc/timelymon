@@ -373,7 +373,7 @@ fn timely_benchmark(worker_num: Vec<i32>, operators: Vec<i32>, free_variables: V
                     }*/
 
                     // monpoly
-                    for t in trace_len.clone() {
+                    /*for t in trace_len.clone() {
                         let mut running_sum = 0;
                         println!("{}", format!("Operators_{op}/Free_variables_{fv}/{name} trace {t} MonPoly"));
                         for _ in 0..runs {
@@ -407,7 +407,7 @@ fn timely_benchmark(worker_num: Vec<i32>, operators: Vec<i32>, free_variables: V
                         result.insert(key.clone(), avg);
 
                         println!("\n");
-                    }
+                    }*/
 
                     /*for t in trace_len.clone() {
                         let mut running_sum = 0;
