@@ -10,7 +10,6 @@ pub enum FlowValues {
     // Output(ts, data)
 }
 
-#[derive(Abomonation, Clone, Debug, PartialEq, Eq, PartialOrd, Ord)]
 pub enum TimeFlowValues {
     Timestamp(usize),
     EOS

@@ -17,7 +17,6 @@ use mfodl_monitor::dataflow_constructor::types::FlowValues::{Data};
 use mfodl_monitor::parser::formula_syntax_tree::{Constant};
 use mfodl_monitor::{create_dataflow, parse_formula};
 use std::path::PathBuf;
-use nom::opt;
 
 use structopt::StructOpt;
 use timely::dataflow::operators::capture::Extract;
