@@ -57,10 +57,11 @@ pub struct ProgArgs {
     #[structopt(short, long, default_value = "1000")]
     step: usize,
 
-    // Duplication: default deduplication (0), or allows for duplicates (1)
+    /// Duplication: default deduplication (0), or allows for duplicates (1)
     #[structopt(short, long)]
     deduplication: bool,
 
+    /// Batched output number of outputs grouped together when -o 2 is set
     #[structopt(short, long, default_value = "1")]
     batch_output: usize,
 }
