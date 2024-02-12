@@ -61,7 +61,7 @@ pub struct ProgArgs {
     #[structopt(short, long)]
     deduplication: bool,
 
-    /// Batched output number of outputs grouped together when -o 2 is set
+    /// Batched output: number of outputs grouped together when -o 2 is set
     #[structopt(short, long, default_value = "1")]
     batch_output: usize,
 }
