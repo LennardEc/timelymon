@@ -60,6 +60,9 @@ pub struct ProgArgs {
     // Duplication: default deduplication (0), or allows for duplicates (1)
     #[structopt(short, long)]
     deduplication: bool,
+
+    #[structopt(short, long, default_value = "1")]
+    batch_output: usize,
 }
 
 fn main() {
@@ -72,13 +75,14 @@ fn main() {
     options.set_workers(args.workers);
     options.set_output_file(args.output_file);
     options.set_step(args.step);
+    options.set_output_batch(args.batch_output);
     options.set_deduplication(args.deduplication);
 
     let out_put_mode = match args.mode_out_put {
         0 | 1 | 2 => args.mode_out_put,
         _ => {
             println!("Passed out put mode is invalid!");
-            2
+            3
         },
     };
     options.set_output_mode(out_put_mode);

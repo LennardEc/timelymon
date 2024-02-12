@@ -43,7 +43,8 @@ pub struct OperatorOptions {
     deduplication: bool,
     step: usize,
     output_mode: usize,
-    output_file: Option<String>
+    output_file: Option<String>,
+    output_batch: usize
 }
 
 impl OperatorOptions {
@@ -55,6 +56,7 @@ impl OperatorOptions {
             step: 1000,
             output_mode: 1,
             output_file: None,
+            output_batch: 1
         }
     }
 
@@ -65,12 +67,17 @@ impl OperatorOptions {
             step: self.step,
             output_mode: self.output_mode,
             output_file: self.output_file.clone(),
+            output_batch: self.output_batch
         }
     }
 
     // Getters
     pub fn get_workers(&self) -> usize {
         self.workers
+    }
+
+    pub fn get_output_batch(&self) -> usize {
+        self.output_batch
     }
 
     pub fn get_deduplication(&self) -> bool {
@@ -92,6 +99,10 @@ impl OperatorOptions {
     // Setters
     pub fn set_workers(&mut self, workers: usize) {
         self.workers = workers;
+    }
+
+    pub fn set_output_batch(&mut self, output_batch: usize) {
+        self.output_batch = output_batch;
     }
 
     pub fn set_deduplication(&mut self, deduplication: bool) {

@@ -55,7 +55,7 @@ pub fn create_dataflow<G: Scope<Timestamp = usize>>(policy: Formula, data_stream
         let (tmp_str, tmp_stream) = dataflow_constructor.get_stream(optimized_plan.clone());
         // add exhaust operator to filter all metadata before pushing data to output
         //println!("OUTPUT {:?}", tmp_str);
-        return (tmp_str.clone(), tmp_stream.exhaust(&mut 0, output_time_steam.broadcast(), tmp_str, options.get_output_mode() as i32).1);
+        return (tmp_str.clone(), tmp_stream.exhaust(&mut 0, output_time_steam.broadcast(), tmp_str, options).1);
     }
 
     panic!("Error - output stream missing");

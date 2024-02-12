@@ -1,7 +1,6 @@
 #![allow(dead_code)]
 #![warn(unused_imports)]
 #[warn(unused_assignments)]
-
 use std::cmp::{max, min};
 use std::collections::{BTreeSet, HashMap, HashSet};
 use std::iter::zip;
@@ -14,7 +13,7 @@ use timely::dataflow::operators::{Operator, Map, Capability, FrontierNotificator
 use timely::dataflow::{Scope, Stream};
 
 use constants::calculate_hash;
-use dataflow_constructor::types::{FlowValues::Data as Data, FlowValues::MetaData as MetaData, Record as Record, TimeFlowValues};
+use dataflow_constructor::types::{FlowValues::Data as Data, FlowValues::MetaData as MetaData, OperatorOptions, Record as Record, TimeFlowValues};
 
 use dataflow_constructor::partial_sequence::{contains, Intervals, PartialSequence, SatisfactionDs};
 use parser::formula_syntax_tree::{Arg, Constant};
@@ -151,7 +150,7 @@ fn ternary_frontier<B, L, G, P1, P2, P3>(
 pub trait SupportOperators<G: Scope<Timestamp = usize>> {
     fn distribute(&self, visitor: &mut usize, side: bool, lhs_attrs: &Vec<String>, rhs_attrs: &Vec<String>) -> (Vec<String>, Stream<G, Record>);
 
-    fn exhaust(&self, visitor: &mut usize, time_stream: Stream<G, TimeFlowValues>, fv: Vec<String>, out: i32) -> (Vec<String>, Stream<G, Record>);
+    fn exhaust(&self, visitor: &mut usize, time_stream: Stream<G, TimeFlowValues>, fv: Vec<String>, options: OperatorOptions) -> (Vec<String>, Stream<G, Record>);
 }
 
 impl<G: Scope<Timestamp = usize>> SupportOperators<G> for Stream<G, Record> {
@@ -201,16 +200,16 @@ impl<G: Scope<Timestamp = usize>> SupportOperators<G> for Stream<G, Record> {
         (attrs.clone(), output)
     }
 
-    // todo add time table and map ts to output before outputting more expressive options
-    fn exhaust(&self, visitor: &mut usize, time_stream: Stream<G, TimeFlowValues>, free_variables : Vec<String>, out: i32) -> (Vec<String>, Stream<G, Record>) {
+    fn exhaust(&self, visitor: &mut usize, time_stream: Stream<G, TimeFlowValues>, free_variables : Vec<String>, options: OperatorOptions) -> (Vec<String>, Stream<G, Record>) {
         *visitor = visitor.clone() + 1;
         let mut vector1 = Vec::new();
         let mut vector2 = Vec::new();
 
-        let out_stream = match out {
-            0 => {//write to file
+
+        let out_stream = match options.get_output_mode() {
+            0 => {//write to file at the end
                 Filter::filter(self, move |rec| match rec {
-                    Data(true, _) => true, //{ println!("{:?}", format_record(tup.clone())); true},
+                    Data(true, _) => true,
                     _ => false
                 })
             },
@@ -253,13 +252,56 @@ impl<G: Scope<Timestamp = usize>> SupportOperators<G> for Stream<G, Record> {
                             }
                         }
                     });
-
-
                 })
             },
-            3 => {
-                self.unary_frontier(Pipeline, "Stdout print", move |_,_|
-                    move |input, _output| { println!("OUT {:?}", input.frontier().frontier());
+            2 => { // continues file write
+                let batch_size = options.get_output_batch();
+                let mut stash : Vec<(usize, Vec<Constant>)> = Vec::with_capacity(8);
+                let mut out_stash : String = "".to_string();
+                let mut counter = 0;
+                let mut tp_to_ts = HashMap::with_capacity(8);
+                self.binary(&time_stream, Pipeline, Pipeline, "Stdout", move |_,_| move |data_input, time_input, _output| {
+                    time_input.for_each(|t, data| {
+                        data.swap(&mut vector2);
+                        for rec in vector2.drain(..) {
+                            if let FTimestamp(x) = rec {
+                                tp_to_ts.entry(*t.time()).or_insert(x);
+                            }
+                        }
+
+                        if !stash.is_empty() {
+                            stash.retain(|(tp, arg)| {
+                                if let Some(ts) = tp_to_ts.get(tp) {
+                                    println!("@{ts} (time point {}): {}", tp, format_record(arg.clone()));
+                                    false
+                                } else {
+                                    true
+                                }
+                            });
+                        }
+                    });
+
+                    data_input.for_each(|time, data| {
+                        data.swap(&mut vector1);
+                        for rec in vector1.drain(..) {
+                            match rec {
+                                Data(true, arg) => {
+                                    if let Some(ts) = tp_to_ts.get(time.time()) {
+                                        counter += 1;
+                                        out_stash.push_str(&format!("@{} (time point {}): {}\n", ts, time.time(), format_record(arg)));
+                                        if counter >= batch_size {
+                                            println!("{}", out_stash);
+                                            counter = 0;
+                                            out_stash = "".to_string();
+                                        }
+                                    } else {
+                                        stash.push((*time.time(), arg))
+                                    }
+                                }
+                                _ => {}
+                            }
+                        }
+                    });
                 })
             }
             _ => {
