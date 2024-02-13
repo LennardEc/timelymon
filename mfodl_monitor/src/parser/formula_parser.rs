@@ -529,7 +529,8 @@ named!(inf_interval<&str, TimeInterval>,
     ws!(do_parse!(
        open_paran: take!(1) >>
        start: digit >>
-       tag!(",*)") >>
+       tag!(",") >>
+        tag!("*)") >>
        (if open_paran == "[" {
            TimeInterval::new(TS::new(start.parse::<usize>().unwrap()), TS::INFINITY)
         } else {

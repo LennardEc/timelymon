@@ -14,7 +14,7 @@ use timely::dataflow::{Stream, Scope};
 use parse_formula;
 
 use constants::calculate_hash;
-use dataflow_constructor::types::{FlowValues::Data as Data, FlowValues::MetaData as MetaData, Record as Record, TimeFlowValues};
+use dataflow_constructor::types::{FlowValues::Data as Data, FlowValues::MetaData as MetaData, OperatorOptions, Record as Record, TimeFlowValues};
 
 use evaluation_plan_generator::evaluation_plan_generator::Expr::*;
 use evaluation_plan_generator::evaluation_plan_generator::*;
@@ -36,24 +36,26 @@ struct DataflowConstructor<G: Scope<Timestamp = usize>> {
     time_stream: Stream<G, TimeFlowValues>
 }
 
-pub fn create_dataflow<G: Scope<Timestamp = usize>>(policy: Formula, data_stream: DataStream<G>, time_stream: TimeStream<G>, out: i32, dedup: bool) -> (Vec<String>, MonitorStream<G>) {
+pub fn create_dataflow<G: Scope<Timestamp = usize>>(policy: Formula, data_stream: DataStream<G>, time_stream: TimeStream<G>, options: OperatorOptions) -> (Vec<String>, MonitorStream<G>) {
+    let output_time_steam = time_stream.clone();
     let mut dataflow_constructor = DataflowConstructor {
         data_stream,
         stream_map: HashMap::new(),
         time_stream
     };
+
     let mut visitor = 0;
     let plan = generate_evaluation_plan(&policy.clone());
     let optimized_plan = optimize_evaluation_plan(plan.clone());
     //println!("Original  plan {:?}", plan);
     //println!("Optimized plan {:?}", optimized_plan);
-    dataflow_constructor.create_stream(&mut visitor, optimized_plan.clone(), dedup);
+    dataflow_constructor.create_stream(&mut visitor, optimized_plan.clone(), options.get_deduplication());
 
     if dataflow_constructor.stream_exists(optimized_plan.clone()) {
         let (tmp_str, tmp_stream) = dataflow_constructor.get_stream(optimized_plan.clone());
         // add exhaust operator to filter all metadata before pushing data to output
         //println!("OUTPUT {:?}", tmp_str);
-        return (tmp_str.clone(), tmp_stream.exhaust(&mut 0, tmp_str, out).1);
+        return (tmp_str.clone(), tmp_stream.exhaust(&mut 0, output_time_steam.broadcast(), tmp_str, options).1);
     }
 
     panic!("Error - output stream missing");
@@ -271,8 +273,6 @@ impl<'a, G: Scope<Timestamp = usize>> DataflowConstructor<G> {
         *visitor = visitor.clone() + 1;
         let f_vars = vec![f.clone()];
 
-        //println!("VALUE STREAM {:?}", f);
-
         let val = match value {
             Cst(x) => {x}
             Var(x) => {Str(x)}
@@ -371,33 +371,33 @@ impl<'a, G: Scope<Timestamp = usize>> DataflowConstructor<G> {
             Expr::Next(e1, interval) =>{
                 let (at, stream) = self.create_stream_from_evaluation_plan(visitor, *e1.clone(), dedup, let_stream_map, let_attrs_map);
                 //let attrs = get_attributes(*e1, let_attrs_map);
-                /*if interval.get_start() == Some(0) && interval.is_infinite() {
-                    stream.distribute(&mut 0, true, &attrs, &vec![]).1.
-                        next_zero_inf(visitor, &attrs)
-                } else {*/
-                (at.clone(), stream.distribute(&mut 0, false, &vec![], &at).1.
+                if interval.get_start() == Some(0) && interval.is_infinite() {
+                    stream.distribute(&mut 0, true, &at, &vec![]).1.
+                        next_zero_inf(visitor, &at)
+                } else {
+                    (at.clone(), stream.distribute(&mut 0, false, &vec![], &at).1.
                         next(visitor, &self.time_stream.broadcast(), &at, interval).1)
-                //}
+                }
             }
             Expr::Prev(e1, interval) =>{
                 let (at, stream) = self.create_stream_from_evaluation_plan(visitor, *e1.clone(), dedup, let_stream_map, let_attrs_map);
-                /*if interval.get_start() == Some(0) && interval.is_infinite() {
-                    stream.distribute(&mut 0, true, &attrs1, &vec![]).1.
-                        prev_zero_inf(visitor, &attrs1)
-                } else {*/
+                if interval.get_start() == Some(0) && interval.is_infinite() {
+                    (at.clone(), stream.distribute(&mut 0, true, &at, &vec![]).1.
+                        prev_zero_inf(visitor, &self.time_stream.broadcast(),&at).1)
+                } else {
                 (at.clone(), stream.distribute(&mut 0, false, &vec![], &at).1.
                         prev(visitor, &self.time_stream.broadcast(),&at, interval).1)
-                //}
+                }
             }
             Expr::Once(e1, interval) =>{
                 let (at, stream) = self.create_stream_from_evaluation_plan(visitor, *e1.clone(), dedup, let_stream_map, let_attrs_map);
-                /*if interval.get_start() == Some(0) && interval.is_infinite() {
+                if interval.get_start() == Some(0) && interval.is_infinite() {
                     (at.clone(), stream.distribute(&mut 0, false, &vec![], &at).1.
-                        once_zero_inf(visitor, &at).1)
-                } else {*/
+                        once_zero_inf(visitor, &self.time_stream.broadcast(), &at).1)
+                } else {
                     (at.clone(), stream.distribute(&mut 0, false, &vec![], &at).1.
                         once(visitor, &self.time_stream.broadcast(),&at, interval, dedup).1)
-                //}
+                }
             }
             Expr::Eventually(e1, interval) =>{
                 let (at, stream) = self.create_stream_from_evaluation_plan(visitor, *e1.clone(), dedup, let_stream_map, let_attrs_map);
@@ -758,6 +758,7 @@ mod tests {
     use timely::dataflow::operators::{Probe, UnorderedInput};
 
     use ::{TS};
+    use dataflow_constructor::types::default_options;
     use dataflow_constructor::types::TimeFlowValues::{EOS, Timestamp};
 
     use parser::formula_syntax_tree::Constant::{Int, Str};
@@ -1328,30 +1329,13 @@ mod tests {
 
     #[test]
     fn prev_no_interval_multiple() {
-        let data = vec![
-            vec!["b(2)"],
-            vec!["b(5)"],
-            vec!["a(2)"],
-        ];
-
-        let times = vec![
-            (0,0),
-            (1,1),
-            (2,2),
-        ];
+        let data = vec![vec!["b(2)"], vec!["b(5)"], vec!["a(2)"], ];
+        let times = vec![(0,0), (1,1), (2,2)];
         let policy = "PREVIOUS [0,*) b(x)".to_string();
 
         let expected = vec![
-            (1,
-             vec![
-                 Data(true, vec![Int(2)]),
-             ]
-            ),
-            (2,
-             vec![
-                 Data(true, vec![Int(5)]),
-             ]
-            ),
+            (1, vec![Data(true, vec![Int(2)])]),
+            (2, vec![Data(true, vec![Int(5)])]),
         ];
         test_dataflow_unordered(policy, data, times, expected);
     }
@@ -1508,7 +1492,8 @@ mod tests {
                 let (time_input, time_stream) = scope.new_input::<TimeFlowValues>();
                 let (input, stream) = scope.new_input::<String>();
 
-                let (_attrs, output) = create_dataflow(parse_formula(&policy), stream, time_stream, 0, false);
+                let options = default_options();
+                let (_attrs, output) = create_dataflow(parse_formula(&policy), stream, time_stream, options);
 
                 let probe = output.probe();
                 output.capture_into(send);
@@ -1569,37 +1554,11 @@ mod tests {
             let (tmp_tp, tmp_res) = res[i].clone();
             let (tmp_tp1, tmp_res1) = res1[i].clone();
 
-            if tmp_tp != tmp_tp1 {
-                return false;
-            }
+            let set1: HashSet<Record> = tmp_res.clone().into_iter().collect();
+            let set2: HashSet<Record> = tmp_res1.clone().into_iter().collect();
 
-            if tmp_res.len() != tmp_res1.len() {
-                return false;
-            }
-
-            for j in 0..(tmp_res.len()) {
-                let rec = tmp_res[j].clone();
-                let rec1 = tmp_res1[j].clone();
-
-                let is_in = match rec.clone() {
-                    Data(_, val) => {
-                        let mut tmp_val = val.clone();
-                        match rec1 {
-                            Data(_, val1) => {
-                                let mut tmp_val1 = val1.clone();
-                                tmp_val.sort();
-                                tmp_val1.sort();
-                                tmp_val == tmp_val1
-                            }
-                            _ => true,
-                        }
-                    }
-                    _ => true,
-                };
-
-                if !is_in {
-                    return false;
-                }
+            if set1 != set2 || tmp_tp != tmp_tp1 {
+                return false
             }
         }
 
@@ -1645,7 +1604,8 @@ mod tests {
             let (mut input, cap, mut time_input, time_cap, _probe) = worker.dataflow::<usize, _, _>(|scope| {
                 let ((time_input, time_cap), time_stream) = scope.new_unordered_input::<TimeFlowValues>();
                 let ((input, input_cap), stream) = scope.new_unordered_input::<String>();
-                let (_attrs, output) = create_dataflow(parse_formula(&policy), stream, time_stream, 0, false);
+                let options = default_options();
+                let (_attrs, output) = create_dataflow(parse_formula(&policy), stream, time_stream, options);
 
                 let probe = output.probe();
                 output.capture_into(send);
@@ -1774,8 +1734,8 @@ mod tests {
         let policy = "p(x, y) AND q(x, z)".to_string();
 
         let expected = vec![
-            (0, vec![Data(true, vec![(Int(3)), (Int(5)), (Int(4))])]),
-            (1, vec![Data(true, vec![(Int(5)), (Int(7)), (Int(6))])]),
+            (0, vec![Data(true, vec![(Int(3)), (Int(4)), (Int(5))])]),
+            (1, vec![Data(true, vec![(Int(5)), (Int(6)), (Int(7))])]),
         ];
 
         test_dataflow(policy, data, times, expected);
@@ -2095,7 +2055,8 @@ mod tests {
             let (mut input, cap, mut time_input, time_cap, _probe) = worker.dataflow::<usize, _, _>(|scope| {
                 let ((time_input, time_cap), time_stream) = scope.new_unordered_input::<TimeFlowValues>();
                 let ((input, input_cap), stream) = scope.new_unordered_input::<String>();
-                let (_attrs, output) = create_dataflow(parse_formula(&policy), stream, time_stream, 0, false);
+                let options = default_options();
+                let (_attrs, output) = create_dataflow(parse_formula(&policy), stream, time_stream, options);
 
                 let probe = output.probe();
                 output.capture_into(send);
