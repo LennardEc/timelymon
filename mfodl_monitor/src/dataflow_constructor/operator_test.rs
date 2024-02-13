@@ -17,7 +17,7 @@ mod test {
     use timely::dataflow::operators::{UnorderedInput, Probe, Capture, Input, Broadcast};
     use parser::formula_syntax_tree::Constant::{Int, Str};
     use timeunits::TimeInterval;
-    use dataflow_constructor::types::{Record as Record, TimeFlowValues};
+    use dataflow_constructor::types::{default_options, Record as Record, TimeFlowValues};
     use dataflow_constructor::types::TimeFlowValues::{EOS, Timestamp};
 
 
@@ -6448,7 +6448,7 @@ mod test {
                         .distribute(&mut 0, true, &lhs_attrs, &rhs_attrs).1
                         .since(&mut 0, rhs_stream.distribute(&mut 0, false, &lhs_attrs, &rhs_attrs).1,
                             time_stream.broadcast(), &lhs_attrs, &rhs_attrs, time_interval, false).1
-                        .exhaust(&mut 0, time_stream.broadcast(), vec![], 0);
+                        .exhaust(&mut 0, time_stream.broadcast(), vec![], default_options());
 
                     let probe = output.probe();
                     output.capture_into(send);
@@ -6588,12 +6588,12 @@ mod test {
                         lhs_stream.distribute(&mut 0, true, &lhs_attrs, &rhs_attrs).1.
                             neg_since(&mut 0, rhs_stream.distribute(&mut 0, false, &lhs_attrs, &rhs_attrs).1,
                                       time_stream.broadcast(), &lhs_attrs, &rhs_attrs, time_interval, false).1
-                            .exhaust(&mut 0, time_stream.broadcast(), vec![], 0)
+                            .exhaust(&mut 0, time_stream.broadcast(), vec![], default_options())
                     } else {
                         lhs_stream.distribute(&mut 0, true, &lhs_attrs, &rhs_attrs).1.
                             neg_until(&mut 0, rhs_stream.distribute(&mut 0, false, &lhs_attrs, &rhs_attrs).1,
                                       time_stream.broadcast(), &lhs_attrs, &rhs_attrs, time_interval, false).1
-                            .exhaust(&mut 0, time_stream.broadcast(), vec![], 0)
+                            .exhaust(&mut 0, time_stream.broadcast(), vec![], default_options())
                     };
 
                     let probe = output.probe();
@@ -6735,7 +6735,7 @@ mod test {
                         .distribute(&mut 0, true, &lhs_attrs, &rhs_attrs).1
                         .until(&mut 0, rhs_stream.distribute(&mut 0, false, &lhs_attrs, &rhs_attrs).1,
                             time_stream.broadcast(), &lhs_attrs, &rhs_attrs, time_interval, false).1
-                        .exhaust(&mut 0, time_stream.broadcast(), vec![], 0);
+                        .exhaust(&mut 0, time_stream.broadcast(), vec![], default_options());
 
                     let probe = output.probe();
                     output.capture_into(send);
@@ -6957,7 +6957,7 @@ mod test {
                                     false
                                 )
                                 .1
-                                .exhaust(&mut 0, time_stream.broadcast(),vec![], 0)
+                                .exhaust(&mut 0, time_stream.broadcast(),vec![], default_options())
                         }
                         1 => lhs_stream
                             .distribute(&mut 0, true, &lhs_attrs, &rhs_attrs).1.until(
@@ -6969,7 +6969,7 @@ mod test {
                                 time_interval,
                                 false
                             ).1
-                            .exhaust(&mut 0, time_stream.broadcast(),vec![], 0),
+                            .exhaust(&mut 0, time_stream.broadcast(),vec![], default_options()),
                         _ => panic!(),
                     };
 
@@ -7424,13 +7424,13 @@ mod test {
                             lhs_stream
                                 .distribute(&mut 0, true, &lhs_attrs, &vec![]).1
                                 .next(&mut 0, &time_stream.broadcast(), &lhs_attrs, time_interval).1
-                                .exhaust(&mut 0, time_stream.broadcast(),vec![], 0)
+                                .exhaust(&mut 0, time_stream.broadcast(),vec![], default_options())
                         }
                         1 => {
                             lhs_stream
                                 .distribute(&mut 0, true, &lhs_attrs, &vec![]).1
                                 .prev(&mut 0, &time_stream.broadcast(), &lhs_attrs, time_interval).1
-                                .exhaust(&mut 0, time_stream.broadcast(),vec![], 0)
+                                .exhaust(&mut 0, time_stream.broadcast(),vec![], default_options())
                         }
                         _ => panic!(),
                     };
@@ -7551,13 +7551,13 @@ mod test {
                             lhs_stream
                                 .distribute(&mut 0, true, &lhs_attrs, &vec![]).1
                                 .next(&mut 0, &time_stream.broadcast(), &lhs_attrs, time_interval).1
-                                .exhaust(&mut 0, time_stream.broadcast(),vec![], 0)
+                                .exhaust(&mut 0, time_stream.broadcast(),vec![], default_options())
                         }
                         1 => {
                             lhs_stream
                                 .distribute(&mut 0, true, &lhs_attrs, &vec![]).1
                                 .prev(&mut 0, &time_stream.broadcast(), &lhs_attrs, time_interval).1
-                                .exhaust(&mut 0, time_stream.broadcast(),vec![], 0)
+                                .exhaust(&mut 0, time_stream.broadcast(),vec![], default_options())
                         }
                         _ => panic!(),
                     };
@@ -7668,13 +7668,13 @@ mod test {
                             lhs_stream
                                 .distribute(&mut 0, true, &lhs_attrs, &vec![]).1
                                 .once(&mut 0, &time_stream.broadcast(), &lhs_attrs, time_interval, false).1
-                                .exhaust(&mut 0, time_stream.broadcast(),vec![], 0)
+                                .exhaust(&mut 0, time_stream.broadcast(),vec![], default_options())
                         }
                         1 => {
                             lhs_stream
                                 .distribute(&mut 0, true, &lhs_attrs, &vec![]).1
                                 .eventually(&mut 0, &time_stream.broadcast(), &lhs_attrs, time_interval, false).1
-                                .exhaust(&mut 0, time_stream.broadcast(),vec![], 0)
+                                .exhaust(&mut 0, time_stream.broadcast(),vec![], default_options())
                         }
                         _ => panic!(),
                     };
@@ -7780,7 +7780,7 @@ mod test {
                     let (_attr, output) = lhs_stream
                                 .distribute(&mut 0, true, &lhs_attrs, &vec![]).1
                                 .eventually_zero_inf(&mut 0, &lhs_attrs).1
-                                .exhaust(&mut 0, time_stream.broadcast(),vec![], 0);
+                                .exhaust(&mut 0, time_stream.broadcast(),vec![], default_options());
                     let probe = output.probe();
                     output.capture_into(send);
                     (lhs_input, probe)
@@ -7869,7 +7869,7 @@ mod test {
                     let (_attr, output) = lhs_stream
                         .distribute(&mut 0, true, &lhs_attrs, &vec![]).1
                         .once_zero_inf(&mut 0, &time_stream.broadcast(), &lhs_attrs).1
-                        .exhaust(&mut 0, time_stream.broadcast(), vec![], 0);
+                        .exhaust(&mut 0, time_stream.broadcast(), vec![], default_options());
                     let probe = output.probe();
                     output.capture_into(send);
                     (lhs_input, time_input, probe)
@@ -7974,7 +7974,7 @@ mod test {
                             lhs_stream
                                 .distribute(&mut 0, true, &lhs_attrs, &vec![]).1
                                 .next_zero_inf(&mut 0, &lhs_attrs).1
-                                .exhaust(&mut 0, time_stream.broadcast(),vec![], 0)
+                                .exhaust(&mut 0, time_stream.broadcast(),vec![], default_options())
                         }
                         _ => panic!(),
                     };
@@ -8099,7 +8099,7 @@ timely::execute(timely::Config::process(NUM_WORKERS), move |worker| {
                                 .distribute(&mut 0, true, &lhs_attrs, &vec![]).1
                                 .prev_zero_inf(&mut 0, &time_stream.broadcast(), &lhs_attrs).1
                                 //.prev_zero_inf(&mut 0, &time_stream.broadcast(), &lhs_attrs).1
-                                .exhaust(&mut 0, time_stream.broadcast(),vec![], 0);
+                                .exhaust(&mut 0, time_stream.broadcast(),vec![], default_options());
 
                     let probe = output.probe();
                     output.capture_into(send);
