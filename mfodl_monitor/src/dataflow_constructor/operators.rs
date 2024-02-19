@@ -147,15 +147,51 @@ fn ternary_frontier<B, L, G, P1, P2, P3>(
     output_stream
 }
 
-pub trait SupportOperators<G: Scope<Timestamp = usize>> {
-    fn distribute(&self, visitor: &mut usize, side: bool, lhs_attrs: &Vec<String>, rhs_attrs: &Vec<String>) -> (Vec<String>, Stream<G, Record>);
 
-    fn exhaust(&self, visitor: &mut usize, time_stream: Stream<G, TimeFlowValues>, fv: Vec<String>, options: OperatorOptions) -> (Vec<String>, Stream<G, Record>);
+pub trait SupportTimeOperators<G: Scope<Timestamp = usize>> {
+    fn buffer(&self, cycle: &Stream<G, Record>) -> Stream<G, TimeFlowValues>;
+}
+
+impl<G: Scope<Timestamp = usize>> SupportTimeOperators<G> for Stream<G, TimeFlowValues> {
+    fn buffer(&self, cycle: &Stream<G, Record>) -> Stream<G, TimeFlowValues> {
+        let mut stash = HashMap::new();
+        let mut max_ts = 0;
+        let out = self.binary_frontier(&cycle, Pipeline, Pipeline, "Buffer", move | _, _info| {
+            let mut vector = Vec::new();
+            move |input1, input2, output | {
+                input1.for_each(|time, data| {
+                    max_ts = max(*time.time(), max_ts);
+                    data.swap( & mut vector);
+                    stash.entry(time.retain())
+                        .or_insert(Vec::new())
+                        .extend(vector.drain(..));
+                });
+                for (time, data) in stash.iter_mut() {
+                    if !input2.frontier().less_than(time.time()) {
+                        output.session(&time).give_iterator(data.drain(..));
+                    }
+                }
+                stash.retain(|_time, data| {
+                    !data.is_empty()}
+                );
+            }
+        });
+        out
+    }
+}
+
+
+pub trait SupportOperators<G: Scope<Timestamp = usize>> {
+    fn distribute(&self, visitor: &mut usize, side: bool, lhs_attrs: &Vec<String>, rhs_attrs: &Vec<String>) -> Stream<G, Record>;
+
+    fn exhaust(&self, visitor: &mut usize, time_stream: Stream<G, TimeFlowValues>, options: OperatorOptions) -> Stream<G, Record>;
+
+    fn filter_eos(&self) -> Stream<G, Record>;
 }
 
 impl<G: Scope<Timestamp = usize>> SupportOperators<G> for Stream<G, Record> {
     // // has to be used before temporal operators to ensure that each worker receives all necessary metadata
-    fn distribute(&self, visitor: &mut usize, side: bool, lhs_attrs: &Vec<String>, rhs_attrs: &Vec<String>) -> (Vec<String>, Stream<G, Record>) {
+    fn distribute(&self, visitor: &mut usize, side: bool, lhs_attrs: &Vec<String>, rhs_attrs: &Vec<String>) -> Stream<G, Record> {
         *visitor = visitor.clone() + 1;
         let peers = self.scope().peers() as u64;
         let (_, lhs_key_indices, rhs_key_indices) =
@@ -196,11 +232,10 @@ impl<G: Scope<Timestamp = usize>> SupportOperators<G> for Stream<G, Record> {
             .exchange(|ix| ix.0)
             .map(|i| i.1);
 
-        let attrs = if side { lhs_attrs } else { rhs_attrs };
-        (attrs.clone(), output)
+        output
     }
 
-    fn exhaust(&self, visitor: &mut usize, time_stream: Stream<G, TimeFlowValues>, free_variables : Vec<String>, options: OperatorOptions) -> (Vec<String>, Stream<G, Record>) {
+    fn exhaust(&self, visitor: &mut usize, time_stream: Stream<G, TimeFlowValues>, options: OperatorOptions) -> Stream<G, Record> {
         *visitor = visitor.clone() + 1;
         let mut vector1 = Vec::new();
         let mut vector2 = Vec::new();
@@ -310,7 +345,37 @@ impl<G: Scope<Timestamp = usize>> SupportOperators<G> for Stream<G, Record> {
             }
         };
 
-        (free_variables, out_stream)
+        out_stream
+    }
+
+    fn filter_eos(&self) -> Stream<G, Record> {
+        let mut vector = Vec::new();
+        let mut eos_seen = false;
+        // let mut meta_tps_seen = Vec::new();
+        let out = self.unary(Pipeline, "filter_eos", move |_,_| move |input, output| {
+            input.for_each(|time, data| {
+                data.swap(&mut vector);
+                vector.retain(|x| {
+                    match x {
+                        MetaData(false, false) => {
+                            if eos_seen {
+                                false
+                            } else {
+                                eos_seen = true;
+                                true
+                            }
+                        },
+                        _ => {
+                            true
+                        }
+                    }
+                });
+                if vector.len() > 0 {
+                    output.session(&time).give_vec(&mut vector);
+                }
+            });
+        });
+        out
     }
 }
 
@@ -372,7 +437,7 @@ pub trait Operators<G: Scope<Timestamp = usize>> {
         deduplication: bool,
     ) -> (Vec<String>, Stream<G, Record>);
 
-    fn filter(
+    fn stream_filter(
         &self,
         visitor: &mut usize,
         attrs: Vec<String>,
@@ -380,7 +445,7 @@ pub trait Operators<G: Scope<Timestamp = usize>> {
         val: Arg,
     ) -> (Vec<String>, Stream<G, Record>);
 
-    fn neg_filter(
+    fn stream_filter_neg(
         &self,
         visitor: &mut usize,
         attrs: Vec<String>,
@@ -1041,7 +1106,7 @@ impl<G: Scope<Timestamp = usize>> Operators<G> for Stream<G, Record> {
         (rhs_attrs.clone(), output_stream)
     }
 
-    fn filter(&self, visitor: &mut usize, attrs: Vec<String>, var: String, val: Arg, ) -> (Vec<String>, Stream<G, Record>) {
+    fn stream_filter(&self, visitor: &mut usize, attrs: Vec<String>, var: String, val: Arg, ) -> (Vec<String>, Stream<G, Record>) {
         *visitor = visitor.clone() + 1;
 
         //println!("FILTER {:?}  {:?}", attrs, var);
@@ -1066,7 +1131,7 @@ impl<G: Scope<Timestamp = usize>> Operators<G> for Stream<G, Record> {
         (attrs, output)
     }
 
-    fn neg_filter(&self, visitor: &mut usize, attrs: Vec<String>, var: String, val: Arg, ) -> (Vec<String>, Stream<G, Record>) {
+    fn stream_filter_neg(&self, visitor: &mut usize, attrs: Vec<String>, var: String, val: Arg, ) -> (Vec<String>, Stream<G, Record>) {
         *visitor = visitor.clone() + 1;
 
         let lhs_indices = get_var_indices(&attrs, var);
@@ -1493,6 +1558,7 @@ impl<G: Scope<Timestamp = usize>> Operators<G> for Stream<G, Record> {
             move |data_input, time_input, output| {
                 time_input.for_each(|time, data| {
                     let tp = time.time().clone();
+                    println!("TIME INPUT {:?}", tp);
                     notificator.notify_at(time.delayed(&tp));
 
                     let mut relevant_tp : HashSet<usize> = HashSet::with_capacity(4);
@@ -1587,6 +1653,9 @@ impl<G: Scope<Timestamp = usize>> Operators<G> for Stream<G, Record> {
                     let tp = time.time().clone();
                     notificator.notify_at(time.delayed(&tp));
                     data.swap(&mut data_vec);
+
+                    println!("DATA INPUT {tp}: {:?}", data_vec.clone());
+
                     for rec in data_vec.drain(..) {
                         match rec {
                             // Process Beta
@@ -1676,6 +1745,14 @@ impl<G: Scope<Timestamp = usize>> Operators<G> for Stream<G, Record> {
                 notificator.for_each(&[time_input.frontier(), data_input.frontier()], |time, _| {
                     let tp = time.time().clone();
 
+                    println!("----------- frontier {tp}");
+                    for (tps, tup) in new_beta.clone() {
+                        println!("      {tps}  ");
+                        for (vec, vals) in tup.clone() {
+                            println!("        {:?}: {:?}", vec, vals);
+                        }
+                    }
+
                     if let Some(cap) = cap.as_mut() {
                         cap.downgrade(&(tp+1));
                     }
@@ -1697,7 +1774,7 @@ impl<G: Scope<Timestamp = usize>> Operators<G> for Stream<G, Record> {
                     }
 
                     results.remove(&tp);
-                    obs_seq.clean_up(tp, *tp_to_ts.entry(tp).or_default());
+                    //obs_seq.clean_up(tp, *tp_to_ts.entry(tp).or_default());
                     unique_res.remove(&tp).unwrap_or_default();
                     unique_beta.remove(&tp).unwrap_or_default();
 
@@ -3098,7 +3175,8 @@ pub fn process_eventually_data_infinite(tuple: Vec<Constant>, tp: usize, interva
 
 // optimise beta
 pub fn process_once_time_finite(betas : &mut HashMap<usize, HashMap<Vec<Constant>, (usize, usize, usize, bool)>>, obs_seq : &mut ObservationSequence, interval: TimeInterval, relevant_tps : HashSet<usize>) -> HashMap<Vec<Constant>, HashSet<usize>> {
-    //println!("Process Alpha finite");
+    println!("Process Alpha finite");
+    println!("  Obs seq: {:?}", obs_seq.observations);
     let mut res : HashMap<Vec<Constant>, HashSet<usize>> = HashMap::with_capacity(8);
     for relevant_tp in relevant_tps {
         if let Some(beta) = betas.get_mut(&relevant_tp) {

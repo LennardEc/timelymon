@@ -4,11 +4,10 @@ use std::collections::{HashMap, HashSet};
 use std::iter::zip;
 
 use timely::dataflow::channels::pact::{Exchange, Pipeline};
-use timely::dataflow::operators::{Map};
-
+use timely::dataflow::operators::{Feedback, Map, Filter};
+use timely::dataflow::operators::ConnectLoop;
 use timely::dataflow::operators::{Broadcast, Operator};
 use timely::dataflow::operators::FrontierNotificator;
-
 use timely::dataflow::{Stream, Scope};
 
 use parse_formula;
@@ -23,7 +22,7 @@ use parser::formula_syntax_tree::Arg::*;
 use parser::formula_syntax_tree::Formula::*;
 use parser::formula_syntax_tree::*;
 
-use dataflow_constructor::operators::{find_common_bound_variables, find_common_bound_variables1, get_wanted_indices, Operators, SupportOperators};
+use dataflow_constructor::operators::{find_common_bound_variables, find_common_bound_variables1, get_wanted_indices, Operators, SupportOperators, SupportTimeOperators};
 use parser::formula_syntax_tree::Constant::Str;
 
 type MonitorStream<G> = Stream<G, Record>;
@@ -55,7 +54,7 @@ pub fn create_dataflow<G: Scope<Timestamp = usize>>(policy: Formula, data_stream
         let (tmp_str, tmp_stream) = dataflow_constructor.get_stream(optimized_plan.clone());
         // add exhaust operator to filter all metadata before pushing data to output
         //println!("OUTPUT {:?}", tmp_str);
-        return (tmp_str.clone(), tmp_stream.exhaust(&mut 0, output_time_steam.broadcast(), tmp_str, options).1);
+        return (tmp_str.clone(), tmp_stream.exhaust(&mut 0, output_time_steam.broadcast(), options));
     }
 
     panic!("Error - output stream missing");
@@ -372,40 +371,51 @@ impl<'a, G: Scope<Timestamp = usize>> DataflowConstructor<G> {
                 let (at, stream) = self.create_stream_from_evaluation_plan(visitor, *e1.clone(), dedup, let_stream_map, let_attrs_map);
                 //let attrs = get_attributes(*e1, let_attrs_map);
                 if interval.get_start() == Some(0) && interval.is_infinite() {
-                    stream.distribute(&mut 0, true, &at, &vec![]).1.
+                    stream.distribute(&mut 0, true, &at, &vec![]).
                         next_zero_inf(visitor, &at)
                 } else {
-                    (at.clone(), stream.distribute(&mut 0, false, &vec![], &at).1.
+                    (at.clone(), stream.distribute(&mut 0, false, &vec![], &at).
                         next(visitor, &self.time_stream.broadcast(), &at, interval).1)
                 }
             }
             Expr::Prev(e1, interval) =>{
                 let (at, stream) = self.create_stream_from_evaluation_plan(visitor, *e1.clone(), dedup, let_stream_map, let_attrs_map);
                 if interval.get_start() == Some(0) && interval.is_infinite() {
-                    (at.clone(), stream.distribute(&mut 0, true, &at, &vec![]).1.
+                    (at.clone(), stream.distribute(&mut 0, true, &at, &vec![]).
                         prev_zero_inf(visitor, &self.time_stream.broadcast(),&at).1)
                 } else {
-                (at.clone(), stream.distribute(&mut 0, false, &vec![], &at).1.
+                (at.clone(), stream.distribute(&mut 0, false, &vec![], &at).
                         prev(visitor, &self.time_stream.broadcast(),&at, interval).1)
                 }
             }
             Expr::Once(e1, interval) =>{
                 let (at, stream) = self.create_stream_from_evaluation_plan(visitor, *e1.clone(), dedup, let_stream_map, let_attrs_map);
                 if interval.get_start() == Some(0) && interval.is_infinite() {
-                    (at.clone(), stream.distribute(&mut 0, false, &vec![], &at).1.
+                    (at.clone(), stream.distribute(&mut 0, false, &vec![], &at).
                         once_zero_inf(visitor, &self.time_stream.broadcast(), &at).1)
                 } else {
-                    (at.clone(), stream.distribute(&mut 0, false, &vec![], &at).1.
-                        once(visitor, &self.time_stream.broadcast(),&at, interval, dedup).1)
+                    let mut scope = stream.scope();
+                    let (loop_handle, loop_stream) = scope.feedback(1);
+                    let buffer_input_stream = &self.time_stream.broadcast().buffer(&loop_stream);
+
+                    let ops = stream
+                        .distribute(&mut 0, false, &vec![], &at)
+                        .once(&mut 0, buffer_input_stream, &at, interval, dedup).1;
+                    ops.filter(|_| false).connect_loop(loop_handle);
+
+                    let out = ops;
+                    (at.clone(), out)
+                    /*(at.clone(), stream.distribute(&mut 0, false, &vec![], &at).
+                        once(visitor, &self.time_stream.broadcast(),&at, interval, dedup).1)*/
                 }
             }
             Expr::Eventually(e1, interval) =>{
                 let (at, stream) = self.create_stream_from_evaluation_plan(visitor, *e1.clone(), dedup, let_stream_map, let_attrs_map);
                 if interval.get_start() == Some(0) && interval.is_infinite() {
-                    (at.clone(), stream.distribute(&mut 0, false, &vec![], &at).1.
+                    (at.clone(), stream.distribute(&mut 0, false, &vec![], &at).
                         eventually_zero_inf(visitor, &at).1)
                 } else {
-                    (at.clone(), stream.distribute(&mut 0, false, &vec![], &at).1.
+                    (at.clone(), stream.distribute(&mut 0, false, &vec![], &at).
                         eventually(visitor, &self.time_stream.broadcast(),&at, interval, dedup).1)
                 }
             }
@@ -413,32 +423,32 @@ impl<'a, G: Scope<Timestamp = usize>> DataflowConstructor<G> {
                 let (at, lhs) = self.create_stream_from_evaluation_plan(visitor, *e1.clone(), dedup, let_stream_map, let_attrs_map);
                 let (at1, rhs) = self.create_stream_from_evaluation_plan(visitor, *e2.clone(), dedup, let_stream_map, let_attrs_map);
 
-                lhs.distribute(&mut 0, true, &at, &at1).1.since(visitor,
-                    rhs.distribute(&mut 0, false, &at, &at1).1,
+                lhs.distribute(&mut 0, true, &at, &at1).since(visitor,
+                    rhs.distribute(&mut 0, false, &at, &at1),
                     self.time_stream.broadcast().clone(), &at, &at1, interval, dedup
                 )
             }
             Expr::Until(e1, e2, interval) => {
                 let (at, lhs) = self.create_stream_from_evaluation_plan(visitor, *e1.clone(), dedup, let_stream_map, let_attrs_map);
                 let (at1, rhs) = self.create_stream_from_evaluation_plan(visitor, *e2.clone(), dedup, let_stream_map, let_attrs_map);
-                lhs.distribute(&mut 0, true, &at, &at1).1.until(
+                lhs.distribute(&mut 0, true, &at, &at1).until(
                     visitor,
-                    rhs.distribute(&mut 0, false, &at, &at1).1,
+                    rhs.distribute(&mut 0, false, &at, &at1),
                     self.time_stream.broadcast().clone(), &at, &at1, interval, dedup
                 )
             }
             Expr::NegSince(e1, e2, interval) => {
                 let (at, lhs) = self.create_stream_from_evaluation_plan(visitor, *e1.clone(), dedup, let_stream_map, let_attrs_map);
                 let (at1, rhs) = self.create_stream_from_evaluation_plan(visitor, *e2.clone(), dedup, let_stream_map, let_attrs_map);
-                lhs.distribute(&mut 0, true, &at, &at1).1.neg_since(
-                    visitor, rhs.distribute(&mut 0, false, &at, &at1).1,
+                lhs.distribute(&mut 0, true, &at, &at1).neg_since(
+                    visitor, rhs.distribute(&mut 0, false, &at, &at1),
                     self.time_stream.broadcast().clone(), &at, &at1, interval, dedup)
             }
             Expr::NegUntil(e1, e2, interval) => {
                 let (at, lhs) = self.create_stream_from_evaluation_plan(visitor, *e1.clone(), dedup, let_stream_map, let_attrs_map);
                 let (at1, rhs) = self.create_stream_from_evaluation_plan(visitor, *e2.clone(), dedup, let_stream_map, let_attrs_map);
-                lhs.distribute(&mut 0, true, &at, &at1).1.neg_until(
-                    visitor, rhs.distribute(&mut 0, false, &at, &at1).1,
+                lhs.distribute(&mut 0, true, &at, &at1).neg_until(
+                    visitor, rhs.distribute(&mut 0, false, &at, &at1),
                     self.time_stream.broadcast().clone(), &at, &at1, interval, dedup
                 )
             }
@@ -462,11 +472,11 @@ impl<'a, G: Scope<Timestamp = usize>> DataflowConstructor<G> {
             }
             Filter(var, val, expr) => {
                 let (at, stream) = self.create_stream_from_evaluation_plan(visitor, *expr.clone(), dedup, let_stream_map, let_attrs_map);
-                stream.filter(visitor, at.clone(), var, val)
+                stream.stream_filter(visitor, at.clone(), var, val)
             }
             NegFilter(var, val, expr) => {
                 let (at, stream) = self.create_stream_from_evaluation_plan(visitor, *expr.clone(), dedup, let_stream_map, let_attrs_map);
-                stream.neg_filter(visitor, at.clone(), var, val)
+                stream.stream_filter_neg(visitor, at.clone(), var, val)
             }
             Error(m) => {
                 eprintln!("{:?}", m);
@@ -764,7 +774,7 @@ mod tests {
     use parser::formula_syntax_tree::Constant::{Int, Str};
     use timeunits::TimeInterval;
 
-    const NUM_WORKERS: usize = 2;
+    const NUM_WORKERS: usize = 1;
 
     #[test]
     fn inspect_expression() {
@@ -1613,7 +1623,6 @@ mod tests {
                 (input, input_cap, time_input, time_cap, probe)
             });
 
-            let _next_epoch = times[0].0;
             for round in 0usize..times.len() {
                 let next_epoch = times[round].0;
 
@@ -1814,7 +1823,6 @@ mod tests {
             vec!["P1(1,1,1,1,40,1,1,1)"]
         ];
         let times = vec![(0, 0), (1, 1), (2, 2), (3,3), (4,4)];
-
         let expected = vec![];
 
         test_dataflow_unordered(policy, data, times.clone(), expected);
@@ -1949,6 +1957,25 @@ mod tests {
             (0, vec![Data(true, vec![Int(1), Int(1), Int(2)])]),
             (1, vec![Data(true, vec![Int(1), Int(1), Int(2)])]),
             (2, vec![Data(true, vec![Int(1), Int(1), Int(2)]), Data(true, vec![Int(2), Int(2), Int(2)])]),
+        ];
+
+        test_dataflow_unordered(policy, data.clone(), times.clone(), expected);
+    }
+
+    #[test]
+    fn benchmark_full12() {
+        let times = vec![(0, 0), (1, 1), (2, 2)];
+
+        let data = vec![
+            vec!["A(1, 1)", "B(1, 2)"],
+            vec!["A(1, 2)", "B(2, 1)"],
+            vec!["B(2, 2)", "A(2, 2)", "C(1,1)"],
+        ];
+        let policy = "ONCE[0, 7] A(x,y)".to_string();
+        let expected = vec![
+            (0, vec![Data(true, vec![Int(1), Int(1)])]),
+            (1, vec![Data(true, vec![Int(1), Int(1)]), Data(true, vec![Int(1), Int(2)])]),
+            (2, vec![Data(true, vec![Int(1), Int(1)]), Data(true, vec![Int(1), Int(2)]), Data(true, vec![Int(2), Int(2)])]),
         ];
 
         test_dataflow_unordered(policy, data.clone(), times.clone(), expected);
