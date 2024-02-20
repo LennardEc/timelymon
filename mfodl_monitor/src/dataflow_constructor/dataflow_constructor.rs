@@ -198,9 +198,7 @@ impl<'a, G: Scope<Timestamp = usize>> DataflowConstructor<G> {
                                         }
                                     }
                                     Eos => {
-                                        output
-                                            .session(&time)
-                                            .give(MetaData(false, false));
+                                        output.session(&time).give(MetaData(false, false));
                                     }
                                     _ => {}
                                 };
@@ -1273,6 +1271,28 @@ mod tests {
         test_dataflow_unordered(policy, data.clone(), times.clone(), expected.clone());
 
         let policy = "(ONCE(0,177) ((NOT (ONCE[0,312] (a() AND b()))) SINCE[0,301) c(x2,x1)))".to_string();
+        let times = vec![(0,0), (1,1), (2,2), (3,3), (4,4)];
+        let expected = vec![
+            (1,vec![Data(true, vec![Int(1), Int(1)])]),
+            (2,vec![Data(true, vec![Int(1), Int(1)]), Data(true, vec![Int(2), Int(2)])]),
+            (3,vec![Data(true, vec![Int(1), Int(1)]), Data(true, vec![Int(2), Int(2)])]),
+            (4,vec![Data(true, vec![Int(1), Int(1)]), Data(true, vec![Int(2), Int(2)])]),
+        ];
+
+        test_dataflow_unordered(policy, data.clone(), times.clone(), expected.clone());
+    }
+
+    #[test]
+    fn tmp() {
+        let data = vec![
+            vec!["c(1,1)"],
+            vec!["c(2,2)"],
+            vec!["a()"],
+            vec!["a()"],
+            vec!["c(3,3)"],
+        ];
+
+        let policy = "(ONCE(0,177) c(x2,x1))".to_string();
         let times = vec![(0,0), (1,1), (2,2), (3,3), (4,4)];
         let expected = vec![
             (1,vec![Data(true, vec![Int(1), Int(1)])]),

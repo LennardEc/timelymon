@@ -77,9 +77,8 @@ fn main() {
         // in and out of order
         let functions = vec![("".to_string(), in_order_input as fn(String, String, String, Vec<usize>, usize)),
                              ("reverse_".to_string(), reverse_order_input as fn(String, String, String, Vec<usize>, usize)),
-                             ("reorder_epoch_".to_string(), out_order_input as fn(String, String, String, Vec<usize>, usize))];
-                             /*,
-                             ("reorder_tuple_".to_string(), out_order_tuple_input as fn(String, String, String, Vec<usize>, usize))];*/
+                             ("reorder_epoch_".to_string(), out_order_input as fn(String, String, String, Vec<usize>, usize)),
+                             ("reorder_tuple_".to_string(), out_order_tuple_input as fn(String, String, String, Vec<usize>, usize))];
 
         for _ in 0..5 {
             for (name, func) in functions.clone() {
@@ -98,7 +97,7 @@ fn main() {
                 }
             }
 
-            for (_, func) in delay_function.clone() {
+            /*for (_, func) in delay_function.clone() {
                 for num in data_specs.clone() {
                     for md in vec![2,5] {
                         for sd in vec![5, 15, 25] {
@@ -116,7 +115,7 @@ fn main() {
                         }
                     }
                 }
-            }
+            }*/
         }
 
         /*for (_, func) in delay_function {
