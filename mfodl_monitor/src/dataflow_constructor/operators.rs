@@ -1555,7 +1555,7 @@ impl<G: Scope<Timestamp = usize>> Operators<G> for Stream<G, Record> {
             move |data_input, time_input, output| {
                 time_input.for_each(|time, data| {
                     let tp = time.time().clone();
-                    //println!("TIME INPUT  {:?} {:?}", tp, obs_seq.observations);
+                    //println!("TIME INPUT  {:?}", tp);
                     notificator.notify_at(time.delayed(&tp));
 
                     let mut relevant_tp : HashSet<usize> = HashSet::with_capacity(4);
@@ -1718,10 +1718,11 @@ impl<G: Scope<Timestamp = usize>> Operators<G> for Stream<G, Record> {
                 });
 
 
+                //println!("Frontiers \ndata {:?}\ntime {:?}\n",data_input.frontier().frontier(), time_input.frontier().frontier());
 
                 notificator.for_each(&[time_input.frontier(), data_input.frontier()], |time, _| {
                     let tp = time.time().clone();
-
+                    //println!("----------- frontier {tp}");
                     /*println!("----------- frontier {tp}");
                     for (tps, tup) in new_beta.clone() {
                         println!("      {tps}  ");
@@ -1736,26 +1737,28 @@ impl<G: Scope<Timestamp = usize>> Operators<G> for Stream<G, Record> {
 
                     // no clean up if infinite
                     if !interval.is_infinite() {
+                        //println!("pre beta length {:?}", new_beta.len());
                         //println!("OBS seq: {:?}", obs_seq.observations);
                         if let Some(frontier_ts) = tp_to_ts.get(&tp) {
                             //println!("tp {:?}    ts {:?}", tp, frontier_ts);
                             // compute highest tp
-                            let highest_ts = frontier_ts + interval.get_raw_end();
+                            let highest_ts = *frontier_ts;// + interval.get_raw_end();
                             //println!("highest_ts {:?}", highest_ts);
                             new_beta.retain(|k, _v| {
-                                //for (key, val) in v { println!("{:?} -> {:?}", key, val); }
+                                // the output is the problem
+                                //for (key, val) in v { println!("@{:?}  {:?} -> {:?}", k,  key, val); }
                                 if let Some(beta_ts) = tp_to_ts.get(k) {
                                     //println!("beta_ts {:?} k {:?}", beta_ts, k);
                                     let beta_high = beta_ts + interval.get_raw_end();
                                     //println!("beta high {:?}", beta_high);
-                                    //println!("!(highest_ts > beta_high)  {:?} > {:?}  => {:?}", highest_ts, beta_high, !(highest_ts > beta_high));
-                                    !(highest_ts > beta_high);
-                                    true
+                                    //println!("!(highest_ts > beta_high)  !({:?} > {:?})  => {:?}", highest_ts, beta_high, !(highest_ts > beta_high));
+                                    !(highest_ts > beta_high)
                                 } else {
                                     true
                                 }
                             });
                         }
+                        //println!("post beta length {:?}", new_beta.len());
                     }
 
                     results.remove(&tp);
@@ -3166,7 +3169,7 @@ pub fn process_once_time_finite(betas : &mut HashMap<usize, HashMap<Vec<Constant
         if let Some(beta) = betas.get_mut(&relevant_tp) {
             for (rec, val) in beta.iter_mut() {
                 let beta_tp = val.0;
-                //println!("     rec {:?}", rec.clone());
+                //println!("     rec {:?}\n     Obs {:?}", rec.clone(), obs_seq.observations);
                 //println!("{beta_tp}  relevant {relevant_tp}");
                 match obs_seq.associated_interval_tp(beta_tp) {
                     Literal(beta_ts) => {
