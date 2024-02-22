@@ -3,7 +3,9 @@
 extern crate mfodl_monitor;
 extern crate rand;
 extern crate timely;
+extern crate structopt;
 
+use std::cmp::max;
 use std::collections::{BTreeMap, HashMap};
 use std::fs::File;
 use std::io::{BufRead, BufReader};
@@ -11,6 +13,7 @@ use std::io::{BufRead, BufReader};
 use mfodl_monitor::{create_dataflow, parse_formula};
 use rand::{Rng, StdRng};
 use std::path::PathBuf;
+use structopt::StructOpt;
 use timely::dataflow::operators::capture::Extract;
 use timely::dataflow::operators::{Capture, Probe, UnorderedInput};
 
@@ -34,7 +37,7 @@ fn load_formula(file_name : String) -> String {
     result
 }
 
-fn build_btree(actual_res: Vec<(usize, Vec<Record>)>, fv: Vec<usize>) -> BTreeMap<usize, Vec<Vec<Constant>>> {
+pub fn build_btree(actual_res: Vec<(usize, Vec<Record>)>, fv: Vec<usize>) -> BTreeMap<usize, Vec<Vec<Constant>>> {
     let mut btree_res = BTreeMap::new();
     if fv.is_empty() {
         actual_res.iter().for_each(|(tp, data)| {
@@ -64,7 +67,16 @@ fn build_btree(actual_res: Vec<(usize, Vec<Record>)>, fv: Vec<usize>) -> BTreeMa
     btree_res
 }
 
+#[derive(Debug, StructOpt)]
+#[structopt(name = "Verify")]
+pub struct ProgArgs {
+    ///Number of workers
+    #[structopt(short, long, default_value = "1")]
+    n_runs: usize,
+}
+
 fn main() {
+    let num_runs = ProgArgs::from_args().n_runs;
     let num_workers = 6;
     let data_specs = vec![50, 100, 250];
     // Star result is ordered (a,b,c,d) but timely returns (b,c,a,d)
@@ -80,62 +92,29 @@ fn main() {
                              ("reorder_epoch_".to_string(), out_order_input as fn(String, String, String, Vec<usize>, usize)),
                              ("reorder_tuple_".to_string(), out_order_tuple_input as fn(String, String, String, Vec<usize>, usize))];
 
-        for _ in 0..5 {
+        for _ in 0..num_runs {
             for (name, func) in functions.clone() {
                 for num in data_specs.clone() {
                     let path_data = format!("./data/{}/{}{}K{}TS.csv", formula_name, name, num, num);
                     println!("{}", path_data);
                     let path_result = format!("./data/{}/result_{}K", formula_name, num);
-                    /*if formula_name == "Star" {
-                        func(formula.clone(), path_data.clone(), path_result.clone(), vec![2], num_workers);
-                    } else if formula_name == "Triangle" {
-                        func(formula.clone(), path_data.clone(), path_result.clone(), vec![1], num_workers);
-                    } else {
-                        func(formula.clone(), path_data.clone(), path_result.clone(), vec![], num_workers);
-                    }*/
                     func(formula.clone(), path_data.clone(), path_result.clone(), vec![], num_workers);
                 }
             }
 
-            /*for (_, func) in delay_function.clone() {
+            for (_, func) in delay_function.clone() {
                 for num in data_specs.clone() {
                     for md in vec![2,5] {
                         for sd in vec![5, 15, 25] {
                             let path_data = format!("./data/{}/{}K{}md{}sd_out_of_order.csv", formula_name, num, md, sd);
                             println!("{}", path_data);
                             let path_result = format!("./data/{}/result_{}K", formula_name, num);
-                            /*if formula_name == "Star" {
-                                func(formula.clone(), path_data.clone(), path_result.clone(), vec![2], num_workers);
-                            } else if formula_name == "Triangle" {
-                                func(formula.clone(), path_data.clone(), path_result.clone(), vec![1], num_workers);
-                            }else {
-                                func(formula.clone(), path_data.clone(), path_result.clone(), vec![], num_workers);
-                            }*/
-                            func(formula.clone(), path_data.clone(), path_result.clone(), vec![], num_workers);
-                        }
-                    }
-                }
-            }*/
-        }
-
-        /*for (_, func) in delay_function {
-            for num in data_specs.clone() {
-                for md in vec![2,5] {
-                    for sd in vec![5, 15, 25] {
-                        let path_data = format!("./data/{}/{}K{}md{}sd_out_of_order.csv", formula_name, num, md, sd);
-                        println!("{}", path_data);
-                        let path_result = format!("./data/{}/result_{}K", formula_name, num);
-                        if formula_name == "Star" {
-                            func(formula.clone(), path_data.clone(), path_result.clone(), vec![2], num_workers);
-                        } else if formula_name == "Triangle" {
-                            func(formula.clone(), path_data.clone(), path_result.clone(), vec![1], num_workers);
-                        }else {
                             func(formula.clone(), path_data.clone(), path_result.clone(), vec![], num_workers);
                         }
                     }
                 }
             }
-        }*/
+        }
     }
 }
 
@@ -147,6 +126,7 @@ fn delay_input(policy: String, path_data: String, path_result: String, fv: Vec<u
     let send = std::sync::Arc::new(::std::sync::Mutex::new(send));
 
     timely::execute(timely::Config::process(workers), move |worker| {
+        let mut max_tp = 0;
         let send = send.lock().unwrap().clone();
         let (mut input, cap, mut time_input, time_cap,_probe) = worker.dataflow::<usize, _, _>(|scope| {
             let ((time_input, time_cap), time_stream) = scope.new_unordered_input::<TimeFlowValues>();
@@ -169,6 +149,7 @@ fn delay_input(policy: String, path_data: String, path_result: String, fv: Vec<u
             let mut flag = result[0].0;
             for (tmp_tp, tmp_ts, tmp_data) in result.clone() {
                 if flag != tmp_tp {
+                    max_tp = max(max_tp, tmp_tp);
                     time_input.session(time_cap.delayed(&tmp_tp)).give(Timestamp(tmp_ts));
                     flag = tmp_tp;
                 }
@@ -182,7 +163,7 @@ fn delay_input(policy: String, path_data: String, path_result: String, fv: Vec<u
                 }
             }
             worker.step();
-            let new_prod = result.len();
+            let new_prod = max_tp + 1;
             time_input.session(cap.delayed(&new_prod)).give(TimeFlowValues::EOS);
             input.session(cap.delayed(&new_prod)).give("<eos>".parse().unwrap());
             worker.step();

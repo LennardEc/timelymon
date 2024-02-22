@@ -43,6 +43,10 @@ path = "src/bin/count_ahead.rs"
 name = "randy"
 path = "src/bin/randy.rs"
 
+[[bin]]
+name = "compare"
+path = "src/bin/Compare_results.rs"
+
 [features]
 simplify_formulas = []
 optimise_evaluation = []

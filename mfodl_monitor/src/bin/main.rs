@@ -64,6 +64,10 @@ pub struct ProgArgs {
     /// Batched output: number of outputs grouped together when -o 2 is set
     #[structopt(short, long, default_value = "1")]
     batch_output: usize,
+
+    /// Batched output: number of outputs grouped together when -o 2 is set
+    #[structopt(short, long)]
+    flow_control_deactivated: bool,
 }
 
 fn main() {
@@ -74,6 +78,7 @@ fn main() {
     let some_path_data = args.file;
 
     options.set_workers(args.workers);
+    options.set_flow_control(args.flow_control_deactivated);
     options.set_output_file(args.output_file);
     options.set_step(args.step);
     options.set_output_batch(args.batch_output);
