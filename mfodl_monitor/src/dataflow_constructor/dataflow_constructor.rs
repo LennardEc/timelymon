@@ -389,8 +389,22 @@ impl<'a, G: Scope<Timestamp = usize>> DataflowConstructor<G> {
             Expr::Once(e1, interval) =>{
                 let (at, stream) = self.create_stream_from_evaluation_plan(visitor, *e1.clone(), options.clone(), let_stream_map, let_attrs_map);
                 if interval.get_start() == Some(0) && interval.is_infinite() {
-                    (at.clone(), stream.distribute(&mut 0, false, &vec![], &at).
-                        once_zero_inf(visitor, &self.time_stream.broadcast(), &at).1)
+                    if options.get_flow_control() == false {
+                        let mut scope = stream.scope();
+                        let (loop_handle, loop_stream) = scope.feedback(1);
+                        let buffer_input_stream = &self.time_stream.broadcast().buffer(&loop_stream);
+
+                        let ops = stream
+                            .distribute(&mut 0, false, &vec![], &at)
+                            .once_zero_inf(visitor, &buffer_input_stream, &at).1;
+                        ops.filter(|_| false).connect_loop(loop_handle);
+
+                        let out = ops;
+                        (at.clone(), out)
+                    } else {
+                        (at.clone(), stream.distribute(&mut 0, false, &vec![], &at).
+                            once_zero_inf(visitor, &self.time_stream.broadcast(), &at).1)
+                    }
                 } else {
                     if options.get_flow_control() == false {
                         let mut scope = stream.scope();

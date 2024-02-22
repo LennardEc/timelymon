@@ -288,7 +288,7 @@ fn timely_benchmark(worker_num: Vec<i32>, operators: Vec<i32>, free_variables: V
                     let path_to_folder = format!("{PATH_TO_EXPERIMENTS}/Operators_{op}/Free_variables_{fv}/{name}");
 
                     // populate file if either non-existent or empty
-                    for worker in worker_num.clone() {
+                    /*for worker in worker_num.clone() {
                         for t in trace_len.clone() {
                             let mut running_sum = 0;
                             println!("{}", format!("Operators_{op}/Free_variables_{fv}/{name} Worker {worker} trace {t}"));
@@ -328,7 +328,50 @@ fn timely_benchmark(worker_num: Vec<i32>, operators: Vec<i32>, free_variables: V
 
                             result.insert(key.clone(), avg);
                         }
+                    }*/
+
+                    for worker in worker_num.clone() {
+                        for t in trace_len.clone() {
+                            let mut running_sum = 0;
+                            println!("{}", format!("Operators_{op}/Free_variables_{fv}/{name} Worker {worker} trace {t}"));
+                            for _ in 0..runs {
+                                let _ = fs::remove_file("res.txt");
+                                let start = Instant::now();
+                                match Command::new(PATH_TO_TIMELYMON).arg(&form)
+                                    .arg("-m").arg("0")
+                                    .arg("-o").arg("res.txt")
+                                    .arg("-w").arg(&format!("{worker}")).arg("-f")
+                                    .arg(&format!("{path_to_folder}/wm_{name}_{t}.csv"))
+                                    .output() {
+                                    Ok(_output) => {
+                                        /*println!("status: {}", output.status);
+                                        println!("stdout: {}", String::from_utf8_lossy(&output.stdout));
+                                        println!("stderr: {}", String::from_utf8_lossy(&output.stderr));*/
+                                    }
+                                    Err(_) => {}
+                                }
+                                // run command
+                                let end = start.elapsed().as_micros();
+                                running_sum += end;
+                                println!("TimelyMon End {:?}", end);
+
+                                if !verify_timely_result(format!("result_verimon_{name}_{t}")) {
+                                    println!("----------------------------------------------------------------------------- False");
+                                    let msg = format!("ERROR in :Operators {op} fv {fv} trace {t}");
+                                    //panic!("{}", msg)
+                                }
+                                //println!("-----------------------------------------------{:?}", verify_result(format!("result_verimon_{name}_{t}")));
+                                //assert!(verify_result(format!("result_verimon_{name}_{t}")));
+
+                            }
+
+                            let avg = running_sum / runs as u128;
+                            let key = (format!("OOO-Timely"), op, fv, i, worker, t);
+
+                            result.insert(key.clone(), avg);
+                        }
                     }
+
 
                     /*
                     for worker in worker_num.clone() {
@@ -509,11 +552,11 @@ fn verify_timely_result(ver_res: String) -> bool {
 }
 
 fn main() {
-    let operators = vec![10, 20, 30, 40, 50, 60, 70, 80, 90, 100, 110, 120, 130, 140, 150];//, 55, 60, 65, 70, 75, 80, 85,
+    let operators = vec![100];//vec![10, 20, 30, 40, 50, 60, 70, 80, 90];//, 100]; //, 110, 120, 130, 140, 150];//, 55, 60, 65, 70, 75, 80, 85,
                          //90, 95, 100, 105, 110, 115, 120, 125, 130, 135, 140, 145, 150];//vec![5, 10, 15, 20, 25, 30, 35, 40, 45, 50];//,6,7,8,9,10];//, 5, 10, 15]; //4, 5, 10, 15, 20, 25, 30];//, 35, 40, 45 50];//, 10, 20, 30, 40, 50];//, 60, 70, 80, 90, 100];
     let free_variables = vec![4];//2, 4, 6, 8, 10];
-    let trace_len = vec![10];//, 150, 200];//, 100];//, 250];
-    let num_formulas = 10;
+    let trace_len = vec![100];//, 150, 200];//, 100];//, 250];
+    let num_formulas = 5;
     let worker_num = vec![6];//1,2,4,6];
     let runs = 1;
     let max_lb = 1;
