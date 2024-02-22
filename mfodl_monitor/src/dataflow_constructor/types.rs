@@ -44,7 +44,8 @@ pub struct OperatorOptions {
     step: usize,
     output_mode: usize,
     output_file: Option<String>,
-    output_batch: usize
+    output_batch: usize,
+    flow_control: bool,
 }
 
 impl OperatorOptions {
@@ -56,7 +57,8 @@ impl OperatorOptions {
             step: 1000,
             output_mode: 1,
             output_file: None,
-            output_batch: 1
+            output_batch: 1,
+            flow_control: true
         }
     }
 
@@ -67,13 +69,18 @@ impl OperatorOptions {
             step: self.step,
             output_mode: self.output_mode,
             output_file: self.output_file.clone(),
-            output_batch: self.output_batch
+            output_batch: self.output_batch,
+            flow_control: self.flow_control
         }
     }
 
     // Getters
     pub fn get_workers(&self) -> usize {
         self.workers
+    }
+
+    pub fn get_flow_control(&self) -> bool {
+        self.flow_control
     }
 
     pub fn get_output_batch(&self) -> usize {
@@ -99,6 +106,10 @@ impl OperatorOptions {
     // Setters
     pub fn set_workers(&mut self, workers: usize) {
         self.workers = workers;
+    }
+
+    pub fn set_flow_control(&mut self, flow: bool) {
+        self.flow_control = flow;
     }
 
     pub fn set_output_batch(&mut self, output_batch: usize) {
