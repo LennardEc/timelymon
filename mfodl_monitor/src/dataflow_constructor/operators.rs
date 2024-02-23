@@ -1041,7 +1041,7 @@ impl<G: Scope<Timestamp = usize>> Operators<G> for Stream<G, Record> {
                     };
                 });
 
-                results.iter_mut().for_each( |(tp_tmp, data)| {
+                results.iter_mut().for_each(|(tp_tmp, data)| {
                     if let Some(cap) = cap.as_mut() {
                         output.session(&cap.delayed(tp_tmp)).give_iterator(data.drain(..));
                     }
@@ -1076,8 +1076,8 @@ impl<G: Scope<Timestamp = usize>> Operators<G> for Stream<G, Record> {
                                 for t in to_remove {
                                     remove_times.insert(t);
                                     if let Some(cap) = cap.as_mut() {
-                                        cap.downgrade(&(t+1));
-                                        lowest_tp_ts = t+1;
+                                        cap.downgrade(&(t));
+                                        lowest_tp_ts = t;
                                     }
 
                                     results.remove(&t);

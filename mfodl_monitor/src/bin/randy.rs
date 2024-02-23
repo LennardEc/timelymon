@@ -288,7 +288,7 @@ fn timely_benchmark(worker_num: Vec<i32>, operators: Vec<i32>, free_variables: V
                     let path_to_folder = format!("{PATH_TO_EXPERIMENTS}/Operators_{op}/Free_variables_{fv}/{name}");
 
                     // populate file if either non-existent or empty
-                    /*for worker in worker_num.clone() {
+                    for worker in worker_num.clone() {
                         for t in trace_len.clone() {
                             let mut running_sum = 0;
                             println!("{}", format!("Operators_{op}/Free_variables_{fv}/{name} Worker {worker} trace {t}"));
@@ -328,9 +328,9 @@ fn timely_benchmark(worker_num: Vec<i32>, operators: Vec<i32>, free_variables: V
 
                             result.insert(key.clone(), avg);
                         }
-                    }*/
+                    }
 
-                    for worker in worker_num.clone() {
+                    /*for worker in worker_num.clone() {
                         for t in trace_len.clone() {
                             let mut running_sum = 0;
                             println!("{}", format!("Operators_{op}/Free_variables_{fv}/{name} Worker {worker} trace {t}"));
@@ -370,8 +370,7 @@ fn timely_benchmark(worker_num: Vec<i32>, operators: Vec<i32>, free_variables: V
 
                             result.insert(key.clone(), avg);
                         }
-                    }
-
+                    }*/
 
                     /*
                     for worker in worker_num.clone() {
@@ -416,7 +415,7 @@ fn timely_benchmark(worker_num: Vec<i32>, operators: Vec<i32>, free_variables: V
                     }*/
 
                     // monpoly
-                    /*for t in trace_len.clone() {
+                    for t in trace_len.clone() {
                         let mut running_sum = 0;
                         println!("{}", format!("Operators_{op}/Free_variables_{fv}/{name} trace {t} MonPoly"));
                         for _ in 0..runs {
@@ -448,11 +447,9 @@ fn timely_benchmark(worker_num: Vec<i32>, operators: Vec<i32>, free_variables: V
                         //println!("Average: {:?}", avg);
 
                         result.insert(key.clone(), avg);
+                    }
 
-                        println!("\n");
-                    }*/
-
-                    /*for t in trace_len.clone() {
+                    for t in trace_len.clone() {
                         let mut running_sum = 0;
                         println!("{}", format!("Operators_{op}/Free_variables_{fv}/{name} trace {t} VeriMon"));
                         for _ in 0..runs {
@@ -471,7 +468,7 @@ fn timely_benchmark(worker_num: Vec<i32>, operators: Vec<i32>, free_variables: V
                             // run command
                             let end = start.elapsed().as_micros();
                             running_sum += end;
-                            //println!("Verimon End {:?}", end);
+                            println!("Verimon End {:?}", end);
                         }
 
                         let avg = running_sum / runs as u128;
@@ -479,11 +476,12 @@ fn timely_benchmark(worker_num: Vec<i32>, operators: Vec<i32>, free_variables: V
                         //println!("Average: {:?}", avg);
 
                         result.insert(key.clone(), avg);
-                    }*/
+                    }
                 } else {
                     println!("{op} {fv} {i} is missing formula");
                 }
 
+                println!("\n");
                 let _ = set_current_dir(sub_dir_name1);
                 let setback_path = format!("{PATH_TO_EXPERIMENTS}/Operators_{op}/Free_variables_{fv}");
                 let _ = set_current_dir(setback_path);
@@ -552,7 +550,7 @@ fn verify_timely_result(ver_res: String) -> bool {
 }
 
 fn main() {
-    let operators = vec![100];//vec![10, 20, 30, 40, 50, 60, 70, 80, 90];//, 100]; //, 110, 120, 130, 140, 150];//, 55, 60, 65, 70, 75, 80, 85,
+    let operators =vec![10, 20, 30, 40, 50, 60, 70, 80, 90, 100]; //, 110, 120, 130, 140, 150];//, 55, 60, 65, 70, 75, 80, 85,
                          //90, 95, 100, 105, 110, 115, 120, 125, 130, 135, 140, 145, 150];//vec![5, 10, 15, 20, 25, 30, 35, 40, 45, 50];//,6,7,8,9,10];//, 5, 10, 15]; //4, 5, 10, 15, 20, 25, 30];//, 35, 40, 45 50];//, 10, 20, 30, 40, 50];//, 60, 70, 80, 90, 100];
     let free_variables = vec![4];//2, 4, 6, 8, 10];
     let trace_len = vec![100];//, 150, 200];//, 100];//, 250];

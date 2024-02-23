@@ -31,8 +31,8 @@ use mfodl_monitor::parser::csv_parser::{parse_file_to_segments, parser_extended_
 
 #[derive(Debug, StructOpt)]
 #[structopt(
-    name = "Timelymon",
-    about = "Timelymon is a First-Order Monitoring tool which transparently supports parallel workers."
+name = "Timelymon",
+about = "Timelymon is a First-Order Monitoring tool which transparently supports parallel workers."
 )]
 pub struct ProgArgs {
     /// Policy string. Example: "((Once [0, 7] A(x,y)) && B(y,z)) && (~Eventually [0, 7] C(z, x))"
