@@ -2,7 +2,7 @@
 #![warn(unused_imports)]
 #[warn(unused_assignments)]
 use std::cmp::{max, min};
-use std::collections::{BTreeSet, HashMap, HashSet};
+use std::collections::{BTreeSet, HashMap, HashSet, VecDeque};
 use std::iter::zip;
 
 use timely::dataflow::channels::pact::{ParallelizationContract, Pipeline};
@@ -13,7 +13,7 @@ use timely::dataflow::operators::{Operator, Map, Capability, FrontierNotificator
 use timely::dataflow::{Scope, Stream};
 
 use constants::calculate_hash;
-use dataflow_constructor::types::{FlowValues::Data as Data, FlowValues::MetaData as MetaData, OperatorOptions, Record as Record, TimeFlowValues};
+use dataflow_constructor::types::{FlowValues, FlowValues::Data as Data, FlowValues::MetaData as MetaData, OperatorOptions, Record as Record, TimeFlowValues};
 
 use dataflow_constructor::partial_sequence::{contains, Intervals, PartialSequence, SatisfactionDs};
 use parser::formula_syntax_tree::{Arg, Constant};
@@ -24,6 +24,7 @@ use timely::dataflow::operators::generic::builder_rc::OperatorBuilder;
 use timely::progress::{Antichain, Timestamp};
 use dataflow_constructor::observation_sequence::{InfinityIntervalsReturn, ObservationSequence, TimeSeq};
 use dataflow_constructor::observation_sequence::InfinityIntervalsReturn::Literal;
+use dataflow_constructor::types::FlowValues::Tracer;
 use dataflow_constructor::types::TimeFlowValues::Timestamp as FTimestamp;
 use timeunits::TimeInterval;
 
@@ -149,17 +150,17 @@ fn ternary_frontier<B, L, G, P1, P2, P3>(
 
 
 pub trait SupportTimeOperators<G: Scope<Timestamp = usize>> {
-    fn buffer(&self, cycle: &Stream<G, Record>) -> Stream<G, TimeFlowValues>;
+    fn time_buffer(&self, cycle: &Stream<G, Record>) -> Stream<G, TimeFlowValues>;
 }
 
 impl<G: Scope<Timestamp = usize>> SupportTimeOperators<G> for Stream<G, TimeFlowValues> {
-    fn buffer(&self, cycle: &Stream<G, Record>) -> Stream<G, TimeFlowValues> {
+    fn time_buffer(&self, cycle: &Stream<G, Record>) -> Stream<G, TimeFlowValues> {
         let mut stash = HashMap::new();
-        let out = self.binary_frontier(&cycle, Pipeline, Pipeline, "Buffer", move | _, _info| {
+        let out = self.binary_frontier(&cycle, Pipeline, Pipeline, "Buffer", move |_, _info| {
             let mut vector = Vec::new();
-            move |input1, input2, output | {
+            move |input1, input2, output| {
                 input1.for_each(|time, data| {
-                    data.swap( & mut vector);
+                    data.swap(&mut vector);
                     stash.entry(time.retain())
                         .or_insert(Vec::new())
                         .extend(vector.drain(..));
@@ -170,11 +171,83 @@ impl<G: Scope<Timestamp = usize>> SupportTimeOperators<G> for Stream<G, TimeFlow
                     }
                 }
                 stash.retain(|_time, data| {
-                    !data.is_empty()}
+                    !data.is_empty()
+                }
                 );
             }
         });
         out
+    }
+}
+
+pub trait SupportDataOperators<G: Scope<Timestamp = usize>> {
+    fn data_buffer(&self, cycle: &Stream<G, Record>, batch_size: usize) -> Stream<G, Record>;
+
+    fn filter_and_distribute(&self) -> Stream<G, Record>;
+}
+
+impl<G: Scope<Timestamp = usize>> SupportDataOperators<G> for Stream<G, Record> {
+    fn data_buffer(&self, cycle: &Stream<G, Record>, batch_size: usize) -> Stream<G, Record> {
+        let mut stash = VecDeque::new();
+        let mut time_mapping : HashMap<usize, Capability<usize>> = HashMap::new();
+        let mut send_data = true;
+
+        let out = self.binary_frontier(&cycle, Pipeline, Pipeline, "Buffer", move | _, _info| {
+            let mut vector = Vec::new();
+            let mut notificator = FrontierNotificator::new();
+            move |input1, input2, output | {
+                input1.for_each(|time, data| {
+                    data.swap(&mut vector);
+                    notificator.notify_at(time.delayed(&time.time()));
+                    for d in vector.drain(..) {
+                        stash.push_back((*time.time(), d));
+                    }
+                    time_mapping.entry(*time.time()).or_insert(time.retain());
+                });
+
+                input2.for_each(|time, data| {
+                    data.swap(&mut vector);
+                    for d in vector.drain(..) {
+                        match d {
+                            Tracer(_) => {
+                                //println!("-------------------- Tracer received");
+                                send_data = true;
+                            }
+                            _ => {}
+                        }
+                    }
+                    notificator.notify_at(time.delayed(&time.time()));
+                });
+
+                if send_data {
+                    if !stash.is_empty() {
+                        //println!("Send data");
+                        let upper_bound = if stash.len() > batch_size {batch_size} else { stash.len() } ;
+                        for (t, d) in stash.drain(0..upper_bound) {
+                            if let Some(time) = time_mapping.get(&t) {
+                                output.session(&time).give(d);
+                            }
+                        }
+                        send_data = false;
+                    }
+                }
+
+                notificator.for_each(&[input1.frontier(), input2.frontier()], |time, _| {
+                    let tp = time.time().clone();
+                    //println!("frontier tp {:?}", tp);
+                    //println!("Queue {:?}", stash);
+                    time_mapping.remove(&tp);
+
+                });
+            }
+        });
+        out
+    }
+
+    fn filter_and_distribute(&self) -> Stream<G, Record> {
+        self
+            .filter(|rec| { match rec { Record::Tracer(_) => true, _ => false } })
+            .exchange(|rec| { match rec { Record::Tracer(x) => *x, _ => 0, } } as u64)
     }
 }
 
@@ -842,6 +915,7 @@ impl<G: Scope<Timestamp = usize>> Operators<G> for Stream<G, Record> {
                                     output.session(&time).give(MetaData(flag, is_true));
                                 }
                             }
+                            _ => {}
                         }
                     };
 
@@ -871,6 +945,7 @@ impl<G: Scope<Timestamp = usize>> Operators<G> for Stream<G, Record> {
                                     output.session(&time).give(MetaData(flag, is))
                                 }
                             }
+                            _ => {}
                         }
                     };
 
@@ -1010,6 +1085,7 @@ impl<G: Scope<Timestamp = usize>> Operators<G> for Stream<G, Record> {
                                     output.session(&time).give(MetaData(flag, is_true));
                                 }
                             }
+                            _ => {}
                         }
                     };
                 });
@@ -1037,6 +1113,7 @@ impl<G: Scope<Timestamp = usize>> Operators<G> for Stream<G, Record> {
                                     output.session(&time).give(MetaData(flag, is));
                                 }
                             }
+                            _ => {}
                         }
                     };
                 });
@@ -1248,6 +1325,7 @@ impl<G: Scope<Timestamp = usize>> Operators<G> for Stream<G, Record> {
                                     output.session(&time).give(MetaData(flag, is));
                                 }
                             }
+                            _ => {}
                         }
                     };
                 });
@@ -1313,6 +1391,7 @@ impl<G: Scope<Timestamp = usize>> Operators<G> for Stream<G, Record> {
                                     output.session(&time).give(MetaData(flag, is))
                                 }
                             }
+                            _ => {}
                         }
                     }
                     times.push(tp);
@@ -1396,6 +1475,7 @@ impl<G: Scope<Timestamp = usize>> Operators<G> for Stream<G, Record> {
                                     output.session(&time).give(MetaData(flag, is))
                                 }
                             }
+                            _ => {}
                         }
                     };
                 });
@@ -1495,6 +1575,7 @@ impl<G: Scope<Timestamp = usize>> Operators<G> for Stream<G, Record> {
                                     output.session(&time).give(MetaData(flag, is))
                                 }
                             }
+                            _ => {}
                         }
 
                     }
@@ -1555,7 +1636,6 @@ impl<G: Scope<Timestamp = usize>> Operators<G> for Stream<G, Record> {
             move |data_input, time_input, output| {
                 time_input.for_each(|time, data| {
                     let tp = time.time().clone();
-                    //println!("TIME INPUT  {:?}", tp);
                     notificator.notify_at(time.delayed(&tp));
 
                     let mut relevant_tp : HashSet<usize> = HashSet::with_capacity(4);
@@ -1564,10 +1644,8 @@ impl<G: Scope<Timestamp = usize>> Operators<G> for Stream<G, Record> {
                     data.swap(&mut time_vec);
                     for ftv in time_vec.drain(..) {
                         if let TimeFlowValues::Timestamp(ts) = ftv {
-                            //println!("TS {:?}", ts);
                             tp_to_ts.entry(tp).or_insert_with(|| ts);
                             obs_seq.insert(tp, ts);
-                            //println!("              {:?}", obs_seq.observations);
                             if !received {
                                 highest_tp_ts = tp;
                                 received = true;
@@ -1633,14 +1711,6 @@ impl<G: Scope<Timestamp = usize>> Operators<G> for Stream<G, Record> {
                             }
                         }
                     } else {
-                        //println!("OBS sequence: {:?}", obs_seq.observations);
-                        /*for (k,v) in new_beta.clone() {
-                            println!("{k}:");
-                            for (k1, v1) in v {
-                                println!("   {:?} -> {:?}", k1, v1);
-                            }
-                        }*/
-
                         for (rec, range) in process_once_time_finite(&mut new_beta, &mut obs_seq, interval, relevant_tp) {
                             if !range.is_empty() {
                                 let mut vals = Vec::with_capacity(range.len());
@@ -1650,14 +1720,6 @@ impl<G: Scope<Timestamp = usize>> Operators<G> for Stream<G, Record> {
                                 out(vals, rec, &mut results, &mut unique_res);
                             }
                         }
-
-                        /*for (k,v) in new_beta.clone() {
-                            println!("{k}:");
-                            for (k1, v1) in v {
-                                println!("   {:?} -> {:?}", k1, v1);
-                            }
-                        }*/
-                        //println!();
                     }
                 });
 
@@ -1667,8 +1729,6 @@ impl<G: Scope<Timestamp = usize>> Operators<G> for Stream<G, Record> {
                     let tp = time.time().clone();
                     notificator.notify_at(time.delayed(&tp));
                     data.swap(&mut data_vec);
-
-                    //println!("DATA INPUT {tp}: {:?}   {:?}", data_vec.clone(), obs_seq.observations);
 
                     for rec in data_vec.drain(..) {
                         match rec {
@@ -1706,6 +1766,7 @@ impl<G: Scope<Timestamp = usize>> Operators<G> for Stream<G, Record> {
                                     output.session(&time).give(MetaData(flag, is));
                                 }
                             }
+                            _ => {}
                         }
                     };
                 });
@@ -1717,48 +1778,27 @@ impl<G: Scope<Timestamp = usize>> Operators<G> for Stream<G, Record> {
                     }
                 });
 
-
-                //println!("Frontiers \ndata {:?}\ntime {:?}\n",data_input.frontier().frontier(), time_input.frontier().frontier());
-
                 notificator.for_each(&[time_input.frontier(), data_input.frontier()], |time, _| {
                     let tp = time.time().clone();
-                    //println!("----------- frontier {tp}");
-                    /*println!("----------- frontier {tp}");
-                    for (tps, tup) in new_beta.clone() {
-                        println!("      {tps}  ");
-                        for (vec, vals) in tup.clone() {
-                            println!("        {:?}: {:?}", vec, vals);
-                        }
-                    }*/
-
                     if let Some(cap) = cap.as_mut() {
                         cap.downgrade(&(tp+1));
                     }
 
                     // no clean up if infinite
                     if !interval.is_infinite() {
-                        //println!("pre beta length {:?}", new_beta.len());
-                        //println!("OBS seq: {:?}", obs_seq.observations);
                         if let Some(frontier_ts) = tp_to_ts.get(&tp) {
-                            //println!("tp {:?}    ts {:?}", tp, frontier_ts);
                             // compute highest tp
-                            let highest_ts = *frontier_ts;// + interval.get_raw_end();
-                            //println!("highest_ts {:?}", highest_ts);
+                            let highest_ts = *frontier_ts;
                             new_beta.retain(|k, _v| {
                                 // the output is the problem
-                                //for (key, val) in v { println!("@{:?}  {:?} -> {:?}", k,  key, val); }
                                 if let Some(beta_ts) = tp_to_ts.get(k) {
-                                    //println!("beta_ts {:?} k {:?}", beta_ts, k);
                                     let beta_high = beta_ts + interval.get_raw_end();
-                                    //println!("beta high {:?}", beta_high);
-                                    //println!("!(highest_ts > beta_high)  !({:?} > {:?})  => {:?}", highest_ts, beta_high, !(highest_ts > beta_high));
                                     !(highest_ts > beta_high)
                                 } else {
                                     true
                                 }
                             });
                         }
-                        //println!("post beta length {:?}", new_beta.len());
                     }
 
                     results.remove(&tp);
@@ -1788,14 +1828,15 @@ impl<G: Scope<Timestamp = usize>> Operators<G> for Stream<G, Record> {
         let mut max_tp = 0;
 
         let output = self.binary_frontier(&time_stream, Pipeline, Pipeline, "Once_zero_inf", |capability, _| {
+            let mut notificator = FrontierNotificator::new();
             let mut data_vec = Vec::new();
             let mut time_vec = Vec::new();
             let mut cap = Some(capability);
-            let mut times = Vec::with_capacity(8);
 
             move |data_input, time_input, output| {
                 time_input.for_each(|time, data| {
                     let tp = time.time().clone();
+                    notificator.notify_at(time.delayed(&tp));
                     data.swap(&mut time_vec);
                     for rec in time_vec.drain(..) {
                         match rec {
@@ -1821,14 +1862,12 @@ impl<G: Scope<Timestamp = usize>> Operators<G> for Stream<G, Record> {
                             }
                             TimeFlowValues::EOS => {}
                         }
-
-                        times.push(time.time().clone());
-                        times.sort();
                     }
                 });
 
                 data_input.for_each(|time, data| {
                     let tp = time.time().clone();
+                    notificator.notify_at(time.delayed(&tp));
                     data.swap(&mut data_vec);
                     for rec in data_vec.drain(..) {
                         match rec {
@@ -1880,29 +1919,24 @@ impl<G: Scope<Timestamp = usize>> Operators<G> for Stream<G, Record> {
                                     output.session(&time).give(MetaData(flag, is));
                                 }
                             }
+                            _ => {}
                         }
                     }
 
-                    times.push(tp);
-                    times.sort();
+                    output.session(&time).give(Tracer(worker_index));
                 });
 
-                let frontiers = &[data_input.frontier(), time_input.frontier()];
-                times.retain(|time| {
-                    if frontiers.iter().all(|f| !f.less_equal(&time)) {
-                        let tp = time.clone();
-                        if let Some(cap) = cap.as_mut() {
-                            cap.downgrade(&(tp+1));
-                        }
-                        false
-                    } else {
-                        true
+                // notify
+                notificator.for_each(&[time_input.frontier(), data_input.frontier()], |time, _| {
+                    let tp = time.time().clone();
+                    if let Some(cap) = cap.as_mut() {
+                        cap.downgrade(&(tp+1));
+                    }
+                    if end_of_stream && end_of_stream_tp == tp {
+                        cap = None;
                     }
                 });
 
-                if frontiers.iter().all(|f| !f.less_equal(&end_of_stream_tp)) {
-                    cap = None;
-                }
             }
         });
         (attrs.clone(), output)
@@ -2061,6 +2095,7 @@ impl<G: Scope<Timestamp = usize>> Operators<G> for Stream<G, Record> {
                                     output.session(&time).give(MetaData(flag, is));
                                 }
                             }
+                            _ => {}
                         }
                     };
                 });
@@ -2165,6 +2200,7 @@ impl<G: Scope<Timestamp = usize>> Operators<G> for Stream<G, Record> {
                                     output.session(&time).give(MetaData(flag, is));
                                 }
                             }
+                            _ => {}
                         }
                     }
                 });
@@ -2246,6 +2282,7 @@ impl<G: Scope<Timestamp = usize>> Operators<G> for Stream<G, Record> {
                                     output.session(&time).give(MetaData(flag, is_true));
                                 }
                             }
+                            _ => {}
                         }
                     };
                 });
@@ -2295,6 +2332,7 @@ impl<G: Scope<Timestamp = usize>> Operators<G> for Stream<G, Record> {
                                     output.session(&time).give(MetaData(flag, is))
                                 }
                             }
+                            _ => {}
                         }
                     };
                 });
@@ -2414,6 +2452,7 @@ impl<G: Scope<Timestamp = usize>> Operators<G> for Stream<G, Record> {
                                     output.session(&time).give(MetaData(flag, is_true));
                                 }
                             }
+                            _ => {}
                         }
                     };
                 });
@@ -2460,6 +2499,7 @@ impl<G: Scope<Timestamp = usize>> Operators<G> for Stream<G, Record> {
                                     output.session(&time).give(MetaData(flag, is))
                                 }
                             }
+                            _ => {}
                         }
                     };
                 });

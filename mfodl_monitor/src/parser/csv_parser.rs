@@ -256,7 +256,7 @@ fn tuples(input: &str) -> IResult<&str, Vec<Vec<Constant>>> {
     let mut str = input;
     // repeat calling tuple
     loop {
-        match tuple(str) {
+        match ntuple(str) {
             Done(st, r) => {
                 res.push(r);
                 str = st;
@@ -267,53 +267,6 @@ fn tuples(input: &str) -> IResult<&str, Vec<Vec<Constant>>> {
 
     return Done(str, res);
 }
-
-// TODO new parser with all more than 3 or 4 formats
-
-named!(tuple<&str, Vec<Constant>>,
-    ws!(alt_complete!(
-         tuple3 | tuple2 | tuple4 | ntuple
-    ))
-);
-
-named!(tuple2<&str, Vec<Constant>>,
-    ws!(do_parse!(
-        tag!("(") >>
-        t0: arg >>
-        tag!(",") >>
-        t1: arg >>
-        tag!(")") >>
-        (vec![t0, t1])
-    ))
-);
-
-named!(tuple3<&str, Vec<Constant>>,
-    ws!(do_parse!(
-        tag!("(") >>
-        t0: arg >>
-        tag!(",") >>
-        t1: arg >>
-        tag!(",") >>
-        t2: arg >>
-        tag!(")") >>
-        (vec![t0, t1, t2])
-    ))
-);
-
-named!(tuple4<&str, Vec<Constant>>,
-    ws!(do_parse!(
-        tag!("(") >>
-        t0: arg >>
-        tag!(",") >>
-        t1: arg >>
-        tag!(",") >>
-        t2: arg >>
-        tag!(",") >>
-        t3: arg >>
-        tag!(")") >>
-        (vec![t0, t1, t2, t3])
-    ))
-);
 
 named!(ntuple<&str, Vec<Constant>>,
     ws!(do_parse!(
@@ -501,6 +454,21 @@ named!(string<&str, Constant>,
 );
 
 named!(number<&str, Constant>,
+    alt!(
+        constant_number | pure_number
+    )
+);
+
+named!(constant_number<&str, Constant>,
+    ws!(do_parse!(
+        tag!("Int(") >>
+        n: digit >>
+        tag!(")") >>
+        (Int(n.parse::<i32>().unwrap()))
+    ))
+);
+
+named!(pure_number<&str, Constant>,
     ws!(do_parse!(
         n: digit >>
         (Int(n.parse::<i32>().unwrap()))
@@ -510,7 +478,7 @@ named!(number<&str, Constant>,
 #[cfg(test)]
 mod tests {
     
-    use parser::csv_parser::{parse_result, tuple, tuples, parse_watermark_extended, parser_extended, ParserReturn};
+    use parser::csv_parser::{parse_result, tuples, parse_watermark_extended, parser_extended, ParserReturn};
     use parser::csv_parser::ParserReturn::{Data, Watermark};
     use parser::formula_syntax_tree::Constant::Int;
     use parser::formula_syntax_tree::Formula::*;
@@ -544,11 +512,11 @@ mod tests {
 
     #[test]
     fn tuple_test() {
-        let tmp = tuple("(1,2,3)").unwrap().1;
-        assert_eq!(vec![Int(1), (Int(2)), (Int(3))], tmp);
+        let tmp = tuples("(1,2,3)").unwrap().1;
+        assert_eq!(vec![Int(1), (Int(2)), (Int(3))], tmp[0]);
 
-        let tmp = tuple("(10,20,30)").unwrap().1;
-        assert_eq!(vec![(Int(10)), (Int(20)), (Int(30))], tmp);
+        let tmp = tuples("(10,20,30)").unwrap().1;
+        assert_eq!(vec![(Int(10)), (Int(20)), (Int(30))], tmp[0]);
     }
 
     #[test]
@@ -575,6 +543,22 @@ mod tests {
     #[test]
     fn parse_result_test() {
         let tmp = parse_result("@1 (time point 1): (4,626199108,3) (8,177376714,1)")
+            .unwrap()
+            .1;
+        assert_eq!(tmp.0, 1);
+        assert_eq!(tmp.1, 1);
+        assert_eq!(
+            vec![
+                vec![(Int(4)), (Int(626199108)), (Int(3))],
+                vec![(Int(8)), (Int(177376714)), (Int(1))]
+            ],
+            tmp.2
+        );
+    }
+
+    #[test]
+    fn parse_result_test1() {
+        let tmp = parse_result("@1 (time point 1): (Int(4),Int(626199108),Int(3)) (Int(8),Int(177376714),Int(1))")
             .unwrap()
             .1;
         assert_eq!(tmp.0, 1);

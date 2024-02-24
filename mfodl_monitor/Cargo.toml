@@ -45,7 +45,7 @@ path = "src/bin/randy.rs"
 
 [[bin]]
 name = "compare"
-path = "src/bin/Compare_results.rs"
+path = "src/bin/compare_results.rs"
 
 [features]
 simplify_formulas = []

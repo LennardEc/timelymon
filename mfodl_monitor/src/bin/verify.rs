@@ -44,7 +44,7 @@ pub fn build_btree(actual_res: Vec<(usize, Vec<Record>)>, fv: Vec<usize>) -> BTr
             let mut tmp_vec = Vec::new();
             data.iter().for_each(|rec| match rec {
                 Data(_, rec) => tmp_vec.push(rec.clone()),
-                MetaData(_, _) => {}
+                _ => {}
             });
 
             btree_res.insert(tp.clone(), tmp_vec);

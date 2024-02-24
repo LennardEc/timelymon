@@ -22,7 +22,7 @@ use parser::formula_syntax_tree::Arg::*;
 use parser::formula_syntax_tree::Formula::*;
 use parser::formula_syntax_tree::*;
 
-use dataflow_constructor::operators::{find_common_bound_variables, find_common_bound_variables1, get_wanted_indices, Operators, SupportOperators, SupportTimeOperators};
+use dataflow_constructor::operators::{find_common_bound_variables, find_common_bound_variables1, get_wanted_indices, Operators, SupportDataOperators, SupportOperators, SupportTimeOperators};
 use parser::formula_syntax_tree::Constant::Str;
 
 type MonitorStream<G> = Stream<G, Record>;
@@ -392,12 +392,11 @@ impl<'a, G: Scope<Timestamp = usize>> DataflowConstructor<G> {
                     if options.get_flow_control() == false {
                         let mut scope = stream.scope();
                         let (loop_handle, loop_stream) = scope.feedback(1);
-                        let buffer_input_stream = &self.time_stream.broadcast().buffer(&loop_stream);
-
                         let ops = stream
                             .distribute(&mut 0, false, &vec![], &at)
-                            .once_zero_inf(visitor, &buffer_input_stream, &at).1;
-                        ops.filter(|_| false).connect_loop(loop_handle);
+                            .data_buffer(&loop_stream, options.get_flow_control_batches())
+                            .once_zero_inf(visitor, &self.time_stream.broadcast(), &at).1;
+                        ops.filter_and_distribute().connect_loop(loop_handle);
 
                         let out = ops;
                         (at.clone(), out)
@@ -409,7 +408,7 @@ impl<'a, G: Scope<Timestamp = usize>> DataflowConstructor<G> {
                     if options.get_flow_control() == false {
                         let mut scope = stream.scope();
                         let (loop_handle, loop_stream) = scope.feedback(1);
-                        let buffer_input_stream = &self.time_stream.broadcast().buffer(&loop_stream);
+                        let buffer_input_stream = &self.time_stream.broadcast().time_buffer(&loop_stream);
 
                         let ops = stream
                             .distribute(&mut 0, false, &vec![], &at)
@@ -1332,6 +1331,29 @@ mod tests {
         test_dataflow_unordered(policy, data.clone(), times.clone(), expected.clone());
     }
 
+    #[test]
+    fn tmp1() {
+        let data = vec![
+            vec!["c(1,1)"],
+            vec!["c(2,2)"],
+            vec!["a()"],
+            vec!["a()"],
+            vec!["c(3,3)"],
+        ];
+
+        let policy = "(ONCE[0,*) c(x2,x1))".to_string();
+        let times = vec![(0,0), (1,1), (2,2), (3,3), (4,4)];
+        let expected = vec![
+            (0,vec![Data(true, vec![Int(1), Int(1)])]),
+            (1,vec![Data(true, vec![Int(1), Int(1)]), Data(true, vec![Int(2), Int(2)])]),
+            (2,vec![Data(true, vec![Int(1), Int(1)]), Data(true, vec![Int(2), Int(2)])]),
+            (3,vec![Data(true, vec![Int(1), Int(1)]), Data(true, vec![Int(2), Int(2)])]),
+            (4,vec![Data(true, vec![Int(1), Int(1)]), Data(true, vec![Int(2), Int(2)]), Data(true, vec![Int(3), Int(3)])]),
+        ];
+
+        test_dataflow_unordered(policy, data.clone(), times.clone(), expected.clone());
+    }
+
 
     #[test]
     fn prev_test_our_3() {
@@ -2166,7 +2188,7 @@ mod tests {
             let mut tmp_vec = Vec::new();
             data.iter().for_each(|rec| match rec {
                 Data(_, rec) => tmp_vec.push(rec.clone()),
-                MetaData(_, _) => {}
+                _ => {}
             });
 
             btree_res.insert(tp.clone(), tmp_vec);

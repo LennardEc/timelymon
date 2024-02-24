@@ -7,7 +7,8 @@ pub enum FlowValues {
     // meta data is bool, bool; first indicates if it is a timestamp (true) or end of stream (false),
     // second bool is either true for True stream or false for False false stream
     MetaData(bool, bool),
-    // Output(ts, data)
+    // Indication that a batch was processed, with the emission worker index
+    Tracer(usize),
 }
 
 #[derive(Abomonation, Clone, Debug, PartialEq, Eq, PartialOrd, Ord, Hash)]
@@ -35,6 +36,8 @@ pub fn default_options() -> OperatorOptions {
     let mut ops = OperatorOptions::new();
     ops.set_output_mode(0);
     ops.set_deduplication(false);
+    ops.set_flow_control(false);
+    ops.set_flow_control_batches(50);
     ops
 }
 
@@ -46,6 +49,7 @@ pub struct OperatorOptions {
     output_file: Option<String>,
     output_batch: usize,
     flow_control: bool,
+    flow_control_batches: usize,
 }
 
 impl OperatorOptions {
@@ -58,7 +62,8 @@ impl OperatorOptions {
             output_mode: 1,
             output_file: None,
             output_batch: 1,
-            flow_control: true
+            flow_control: false,
+            flow_control_batches: 50,
         }
     }
 
@@ -70,13 +75,18 @@ impl OperatorOptions {
             output_mode: self.output_mode,
             output_file: self.output_file.clone(),
             output_batch: self.output_batch,
-            flow_control: self.flow_control
+            flow_control: self.flow_control,
+            flow_control_batches: self.flow_control_batches
         }
     }
 
     // Getters
     pub fn get_workers(&self) -> usize {
         self.workers
+    }
+
+    pub fn get_flow_control_batches(&self) -> usize {
+        self.flow_control_batches
     }
 
     pub fn get_flow_control(&self) -> bool {
@@ -107,6 +117,8 @@ impl OperatorOptions {
     pub fn set_workers(&mut self, workers: usize) {
         self.workers = workers;
     }
+
+    pub fn set_flow_control_batches(&mut self, flow_control_batches: usize) { self.flow_control_batches = flow_control_batches; }
 
     pub fn set_flow_control(&mut self, flow: bool) {
         self.flow_control = flow;

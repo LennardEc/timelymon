@@ -62,7 +62,6 @@ fn main() {
     };
 }
 
-
 fn verify_results(actual: BTreeMap<usize, Vec<Vec<Constant>>>, mut expected: BTreeMap<usize, Vec<Vec<Constant>>>, ) -> bool {
     if actual.len() != expected.len() {
         println!("Unequal length actual {} != expected {}", actual.len(), expected.len());
