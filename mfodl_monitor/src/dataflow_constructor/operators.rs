@@ -13,7 +13,7 @@ use timely::dataflow::operators::{Operator, Map, Capability, FrontierNotificator
 use timely::dataflow::{Scope, Stream};
 
 use constants::calculate_hash;
-use dataflow_constructor::types::{FlowValues, FlowValues::Data as Data, FlowValues::MetaData as MetaData, OperatorOptions, Record as Record, TimeFlowValues};
+use dataflow_constructor::types::{FlowValues::Data as Data, FlowValues::MetaData as MetaData, OperatorOptions, Record as Record, TimeFlowValues};
 
 use dataflow_constructor::partial_sequence::{contains, Intervals, PartialSequence, SatisfactionDs};
 use parser::formula_syntax_tree::{Arg, Constant};
@@ -155,25 +155,40 @@ pub trait SupportTimeOperators<G: Scope<Timestamp = usize>> {
 
 impl<G: Scope<Timestamp = usize>> SupportTimeOperators<G> for Stream<G, TimeFlowValues> {
     fn time_buffer(&self, cycle: &Stream<G, Record>) -> Stream<G, TimeFlowValues> {
-        let mut stash = HashMap::new();
-        let out = self.binary_frontier(&cycle, Pipeline, Pipeline, "Buffer", move |_, _info| {
+        let mut stash = VecDeque::new();
+        let mut send_data = true;
+
+        let out = self.binary(&cycle, Pipeline, Pipeline, "Buffer", move |_, _info| {
             let mut vector = Vec::new();
+            let mut vector1 = Vec::new();
+
             move |input1, input2, output| {
                 input1.for_each(|time, data| {
                     data.swap(&mut vector);
-                    stash.entry(time.retain())
-                        .or_insert(Vec::new())
-                        .extend(vector.drain(..));
+                    stash.push_back((time.retain(), vector.clone()));
                 });
-                for (time, data) in stash.iter_mut() {
-                    if !input2.frontier().less_than(time.time()) {
-                        output.session(&time).give_iterator(data.drain(..));
+
+                input2.for_each(|time, data| {
+                    data.swap(&mut vector1);
+                    for d in vector1.drain(..) {
+                        match d {
+                            Tracer(_) => {
+                                send_data = true;
+                            }
+                            _ => {}
+                        }
+                    }
+                });
+
+                if send_data {
+                    if !stash.is_empty() {
+                        //println!("Send data");
+                        if let Some((t, d)) = stash.pop_front() {
+                            output.session(&t).give_iterator(d.into_iter());
+                        }
+                        send_data = false;
                     }
                 }
-                stash.retain(|_time, data| {
-                    !data.is_empty()
-                }
-                );
             }
         });
         out
@@ -181,13 +196,15 @@ impl<G: Scope<Timestamp = usize>> SupportTimeOperators<G> for Stream<G, TimeFlow
 }
 
 pub trait SupportDataOperators<G: Scope<Timestamp = usize>> {
-    fn data_buffer(&self, cycle: &Stream<G, Record>, batch_size: usize) -> Stream<G, Record>;
+    fn past_data_buffer(&self, cycle: &Stream<G, Record>, batch_size: usize) -> Stream<G, Record>;
+
+    fn future_data_buffer(&self, cycle: &Stream<G, Record>, batch_size: usize, interval: TimeInterval) -> Stream<G, Record>;
 
     fn filter_and_distribute(&self) -> Stream<G, Record>;
 }
 
 impl<G: Scope<Timestamp = usize>> SupportDataOperators<G> for Stream<G, Record> {
-    fn data_buffer(&self, cycle: &Stream<G, Record>, batch_size: usize) -> Stream<G, Record> {
+    fn past_data_buffer(&self, cycle: &Stream<G, Record>, batch_size: usize) -> Stream<G, Record> {
         let mut stash = VecDeque::new();
         let mut time_mapping : HashMap<usize, Capability<usize>> = HashMap::new();
         let mut send_data = true;
@@ -210,7 +227,6 @@ impl<G: Scope<Timestamp = usize>> SupportDataOperators<G> for Stream<G, Record> 
                     for d in vector.drain(..) {
                         match d {
                             Tracer(_) => {
-                                //println!("-------------------- Tracer received");
                                 send_data = true;
                             }
                             _ => {}
@@ -237,8 +253,64 @@ impl<G: Scope<Timestamp = usize>> SupportDataOperators<G> for Stream<G, Record> 
                     //println!("frontier tp {:?}", tp);
                     //println!("Queue {:?}", stash);
                     time_mapping.remove(&tp);
-
                 });
+            }
+        });
+        out
+    }
+
+    fn future_data_buffer(&self, cycle: &Stream<G, Record>, batch_size: usize, interval: TimeInterval) -> Stream<G, Record> {
+        let mut stash = VecDeque::new();
+        let mut time_mapping : HashMap<usize, Capability<usize>> = HashMap::new();
+        let mut send_data = true;
+        let mut eos_seen = false;
+
+        let out = self.binary(&cycle, Pipeline, Pipeline, "Buffer", move | _, _info| {
+            let mut vector = Vec::new();
+            move |input1, input2, output | {
+                input1.for_each(|time, data| {
+                    data.swap(&mut vector);
+                    for d in vector.drain(..) {
+                        if let MetaData(false, false) = d {
+                            eos_seen = true;
+                        }
+                        stash.push_back((*time.time(), d));
+                    }
+                    time_mapping.entry(*time.time()).or_insert(time.retain());
+                });
+
+                input2.for_each(|time, data| {
+                    data.swap(&mut vector);
+                    for d in vector.drain(..) {
+                        match d {
+                            Tracer(_) => {
+                                println!("-------------------- Tracer received");
+                                send_data = true;
+                            }
+                            _ => {}
+                        }
+                    }
+                });
+
+                if send_data {
+                    if !stash.is_empty() {
+                        //println!("Send data");
+                        let upper_bound = if stash.len() > batch_size {batch_size} else { stash.len() } ;
+                        for (t, d) in stash.drain(0..upper_bound) {
+                            if let Some(time) = time_mapping.get(&t) {
+                                output.session(&time).give(d);
+                            }
+                        }
+                        send_data = false;
+                    }
+                }
+
+                println!("eos seen {:?}   stash empty {:?}", eos_seen, stash.is_empty());
+                //println!("Data frontier {:?}\nLoop frontier {:?}", input1.frontier().frontier(), input2.frontier().frontier());
+                if eos_seen && stash.is_empty() {
+                    time_mapping.clear();
+                    println!("time mapping {:?}", time_mapping.len());
+                }
             }
         });
         out
@@ -246,8 +318,8 @@ impl<G: Scope<Timestamp = usize>> SupportDataOperators<G> for Stream<G, Record> 
 
     fn filter_and_distribute(&self) -> Stream<G, Record> {
         self
-            .filter(|rec| { match rec { Record::Tracer(_) => true, _ => false } })
-            .exchange(|rec| { match rec { Record::Tracer(x) => *x, _ => 0, } } as u64)
+            .filter(|rec| { match rec { Tracer(_) => true, _ => false } })
+            .exchange(|rec| { match rec { Tracer(x) => *x, _ => 0, } } as u64)
     }
 }
 
@@ -1721,8 +1793,8 @@ impl<G: Scope<Timestamp = usize>> Operators<G> for Stream<G, Record> {
                             }
                         }
                     }
+                    output.session(&time).give(Tracer(worker_index));
                 });
-
 
 
                 data_input.for_each(|time, data| {
@@ -2098,6 +2170,9 @@ impl<G: Scope<Timestamp = usize>> Operators<G> for Stream<G, Record> {
                             _ => {}
                         }
                     };
+
+                    let advanced_tp = &(time.time() + 2);
+                    output.session(&time.delayed(advanced_tp)).give(Tracer(worker_index));
                 });
 
                 // send result at respective time point
@@ -2107,8 +2182,11 @@ impl<G: Scope<Timestamp = usize>> Operators<G> for Stream<G, Record> {
                     }
                 });
 
+                //println!("------------------EVENTUALLY Frontier\ntime {:?}\ndata {:?}", time_input.frontier().frontier(), data_input.frontier().frontier());
+
                 notificator.for_each(&[time_input.frontier(), data_input.frontier()], |time, _| {
                     let current_tp = time.time().clone();
+                    //println!("Noficator tp {:?}", current_tp);
                     let has_ts = tp_to_ts.contains_key(&current_tp);
 
                     // never release capability if infinite
@@ -2203,10 +2281,15 @@ impl<G: Scope<Timestamp = usize>> Operators<G> for Stream<G, Record> {
                             _ => {}
                         }
                     }
+
+                    output.session(&time.delayed(&(time.time() + 1))).give(Tracer(worker_index));
                 });
+
+                println!("------------------EVENTUALLY Frontier {:?}", input.frontier().frontier());
 
                 if [input.frontier()].iter().all(|f| !f.less_equal(&end_of_stream_tp)) {
                     cap = None;
+                    println!("Cap set to none");
                 }
             }
         });
