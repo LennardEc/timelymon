@@ -168,7 +168,7 @@ impl<G: Scope<Timestamp = usize>> SupportTimeOperators<G> for Stream<G, TimeFlow
                     stash.push_back((time.retain(), vector.clone()));
                 });
 
-                input2.for_each(|time, data| {
+                input2.for_each(|_time, data| {
                     data.swap(&mut vector1);
                     for d in vector1.drain(..) {
                         match d {
@@ -265,10 +265,8 @@ impl<G: Scope<Timestamp = usize>> SupportDataOperators<G> for Stream<G, Record> 
         let mut send_data = true;
         let mut eos_seen = false;
 
-        let out = self.binary_frontier(&cycle, Pipeline, Pipeline, "Buffer", move | capability, _info| {
+        let out = self.binary_frontier(&cycle, Pipeline, Pipeline, "Buffer", move | _, _info| {
             let mut vector = Vec::new();
-            let mut cap = Some(capability);
-            //let mut notificator = FrontierNotificator::new();
 
             move |input1, input2, output | {
                 input1.for_each(|time, data| {
@@ -283,7 +281,7 @@ impl<G: Scope<Timestamp = usize>> SupportDataOperators<G> for Stream<G, Record> 
                     time_mapping.entry(*time.time()).or_insert(time.retain());
                 });
 
-                input2.for_each(|time, data| {
+                input2.for_each(|_time, data| {
                     data.swap(&mut vector);
                     for d in vector.drain(..) {
                         match d {
@@ -309,21 +307,10 @@ impl<G: Scope<Timestamp = usize>> SupportDataOperators<G> for Stream<G, Record> 
                     }
                 }
 
-                //println!("eos seen {:?}   stash empty {:?}", eos_seen, stash.is_empty());
-                //println!("Data frontier {:?}\nLoop frontier {:?}", input1.frontier().frontier(), input2.frontier().frontier());
                 if eos_seen && stash.is_empty() {
                     time_mapping.clear();
                     stash.clear();
-                    //println!("time mapping {:?}", time_mapping.len());
-                    cap = None;
-                    //println!("cap none");
                 }
-
-                /*notificator.for_each(&[&input1.frontier()],|t,_| {
-                    if let Some(c) = cap.as_mut() {
-                        c.downgrade(t.time())
-                    }
-                });*/
             }
         });
         out

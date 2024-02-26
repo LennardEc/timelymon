@@ -11,8 +11,6 @@ use mfodl_monitor::parser::formula_syntax_tree::{Constant};
 use std::path::{Path};
 
 use structopt::StructOpt;
-use timely::dataflow::operators::capture::Capture;
-
 use mfodl_monitor::parser::csv_parser::{parse_timelymon_results, parse_verimon_results};
 
 // const MODE_VALS: &[&str] = &["order", "out_of_order"];

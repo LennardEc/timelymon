@@ -17,7 +17,7 @@ use structopt::StructOpt;
 use timely::dataflow::operators::capture::Extract;
 use timely::dataflow::operators::{Capture, Probe, UnorderedInput};
 
-use mfodl_monitor::dataflow_constructor::types::FlowValues::{Data, MetaData};
+use mfodl_monitor::dataflow_constructor::types::FlowValues::{Data};
 use mfodl_monitor::dataflow_constructor::types::{default_options, Record, TimeFlowValues};
 use mfodl_monitor::dataflow_constructor::types::TimeFlowValues::Timestamp;
 use mfodl_monitor::parser::csv_parser::{parse_csv_file_to_vec, parse_delay_csv_file_to_vec, parse_verimon_results};
