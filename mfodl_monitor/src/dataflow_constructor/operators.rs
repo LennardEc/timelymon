@@ -265,11 +265,15 @@ impl<G: Scope<Timestamp = usize>> SupportDataOperators<G> for Stream<G, Record> 
         let mut send_data = true;
         let mut eos_seen = false;
 
-        let out = self.binary(&cycle, Pipeline, Pipeline, "Buffer", move | _, _info| {
+        let out = self.binary_frontier(&cycle, Pipeline, Pipeline, "Buffer", move | capability, _info| {
             let mut vector = Vec::new();
+            let mut cap = Some(capability);
+            //let mut notificator = FrontierNotificator::new();
+
             move |input1, input2, output | {
                 input1.for_each(|time, data| {
                     data.swap(&mut vector);
+                    //notificator.notify_at(time.delayed(time.time()));
                     for d in vector.drain(..) {
                         if let MetaData(false, false) = d {
                             eos_seen = true;
@@ -284,7 +288,7 @@ impl<G: Scope<Timestamp = usize>> SupportDataOperators<G> for Stream<G, Record> 
                     for d in vector.drain(..) {
                         match d {
                             Tracer(_) => {
-                                println!("-------------------- Tracer received");
+                                //println!("-------------------- Tracer received @{:?}", time.time());
                                 send_data = true;
                             }
                             _ => {}
@@ -305,12 +309,21 @@ impl<G: Scope<Timestamp = usize>> SupportDataOperators<G> for Stream<G, Record> 
                     }
                 }
 
-                println!("eos seen {:?}   stash empty {:?}", eos_seen, stash.is_empty());
+                //println!("eos seen {:?}   stash empty {:?}", eos_seen, stash.is_empty());
                 //println!("Data frontier {:?}\nLoop frontier {:?}", input1.frontier().frontier(), input2.frontier().frontier());
                 if eos_seen && stash.is_empty() {
                     time_mapping.clear();
-                    println!("time mapping {:?}", time_mapping.len());
+                    stash.clear();
+                    //println!("time mapping {:?}", time_mapping.len());
+                    cap = None;
+                    //println!("cap none");
                 }
+
+                /*notificator.for_each(&[&input1.frontier()],|t,_| {
+                    if let Some(c) = cap.as_mut() {
+                        c.downgrade(t.time())
+                    }
+                });*/
             }
         });
         out
@@ -2264,6 +2277,7 @@ impl<G: Scope<Timestamp = usize>> Operators<G> for Stream<G, Record> {
                                 };
 
                                 if let Some(cap) = cap.as_mut() {
+                                    //println!("tuple {:?} -> {:?}", tuple.clone(), range.clone());
                                     for v in range {
                                         output.session(&cap.delayed(&v)).give(Data(true, tuple.clone()));
                                     }
@@ -2282,14 +2296,14 @@ impl<G: Scope<Timestamp = usize>> Operators<G> for Stream<G, Record> {
                         }
                     }
 
-                    output.session(&time.delayed(&(time.time() + 1))).give(Tracer(worker_index));
+                    output.session(&time.delayed(&(time.time()))).give(Tracer(worker_index));
                 });
 
-                println!("------------------EVENTUALLY Frontier {:?}", input.frontier().frontier());
+                //println!("------------------EVENTUALLY Frontier {:?}", input.frontier().frontier());
 
-                if [input.frontier()].iter().all(|f| !f.less_equal(&end_of_stream_tp)) {
+                if end_of_stream {//[input.frontier()].iter().all(|f| !f.less_equal(&end_of_stream_tp)) {
                     cap = None;
-                    println!("Cap set to none");
+                    //println!("Cap set to none");
                 }
             }
         });

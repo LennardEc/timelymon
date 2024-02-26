@@ -162,7 +162,6 @@ impl<'a, G: Scope<Timestamp = usize>> DataflowConstructor<G> {
                             let name_copy = f_name.clone();
 
                             data.iter().for_each(|d| {
-                                //println!("In operator {:?}", d);
                                 match parse_formula(&d) {
                                     Formula::Fact(name, vec) => {
                                         if vec.is_empty() && name == name_copy {
@@ -204,6 +203,8 @@ impl<'a, G: Scope<Timestamp = usize>> DataflowConstructor<G> {
                                 };
                             });
                         }
+
+                        //println!("BASE STREAM INPUT FRONTIER: {:?}", input.frontier().frontier());
 
                         notifier.for_each(&[input.frontier()], |time, _inf| {
                             stash.remove(&time);
@@ -1697,7 +1698,7 @@ mod tests {
         //let graph = build_dependency_graph(&parse_formula(&policy));
         timely::execute(timely::Config::process(NUM_WORKERS), move |worker| {
             let send = send.lock().unwrap().clone();
-            let (mut input, cap, mut time_input, time_cap, _probe) = worker.dataflow::<usize, _, _>(|scope| {
+            let (mut input, mut cap, mut time_input, time_cap, _probe) = worker.dataflow::<usize, _, _>(|scope| {
                 let ((time_input, time_cap), time_stream) = scope.new_unordered_input::<TimeFlowValues>();
                 let ((input, input_cap), stream) = scope.new_unordered_input::<String>();
                 let options = default_options();
@@ -1722,7 +1723,6 @@ mod tests {
             let new_prod = times.len();
             input.session(cap.delayed(&new_prod)).give("<eos>".parse().unwrap());
             time_input.session(time_cap.delayed(&new_prod)).give(EOS);
-            println!("All data sent");
             worker.step();
         }).unwrap();
 
@@ -2059,7 +2059,7 @@ mod tests {
             vec!["A(1, 2)"],
             vec!["A(2, 2)"],
         ];
-        let policy = "EVENTUALLY[0, 10000) A(z, x)".to_string();
+        let policy = "EVENTUALLY[0, *) A(z, x)".to_string();
         let expected = vec![
             (0, vec![Data(true, vec![Int(1), Int(1)]), Data(true, vec![Int(1), Int(2)]), Data(true, vec![Int(2), Int(2)])]),
             (1, vec![Data(true, vec![Int(1), Int(2)]), Data(true, vec![Int(2), Int(2)])]),
