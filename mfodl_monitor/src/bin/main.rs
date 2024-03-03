@@ -8,7 +8,7 @@ extern crate nom;
 
 use std::collections::{HashMap};
 use std::fs::File;
-use std::io;
+use std::{env, io};
 use std::io::{BufRead, BufReader, Write};
 use std::{println, writeln};
 use std::cmp::max;
@@ -68,9 +68,13 @@ pub struct ProgArgs {
     /// Batched output: number of outputs grouped together when -o 2 is set
     #[structopt(short, long)]
     flow_control_deactivated: bool,
+
+    #[structopt(short, long, default_value = "0")]
+    advanced_flow_control_off: usize,
 }
 
 fn main() {
+    env::set_var("RUST_BACKTRACE", "1");
     let args = ProgArgs::from_args();
     let mut options = OperatorOptions::new();
 
@@ -83,6 +87,12 @@ fn main() {
     options.set_step(args.step);
     options.set_output_batch(args.batch_output);
     options.set_deduplication(args.deduplication);
+
+    if args.advanced_flow_control_off == 1 {
+        options.set_advanced_flow_control(false);
+    } else {
+        options.set_advanced_flow_control(true);
+    }
 
     let out_put_mode = match args.mode_out_put {
         0 | 1 | 2 => args.mode_out_put,
@@ -341,6 +351,7 @@ fn execute_from_file(policy: String, path_data: PathBuf, options: OperatorOption
             for segs in segments {
                 match segs {
                     Segment::Epoch(wm) => {
+                        //println!("Watermark {:?}", wm);
                         let t = if wm < 0 { 0 } else { wm as usize };
                         time_cap.downgrade(&t);
                         cap.downgrade(&t);

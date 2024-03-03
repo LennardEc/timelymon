@@ -7,6 +7,7 @@ extern crate structopt;
 
 use std::cmp::max;
 use std::collections::{BTreeMap, HashMap};
+use std::env;
 use std::fs::File;
 use std::io::{BufRead, BufReader};
 
@@ -73,14 +74,19 @@ pub struct ProgArgs {
     ///Number of workers
     #[structopt(short, long, default_value = "1")]
     n_runs: usize,
+
+    #[structopt(short, long, default_value = "6")]
+    worker: usize,
+
 }
 
 fn main() {
+    env::set_var("RUST_BACKTRACE", "1");
     let num_runs = ProgArgs::from_args().n_runs;
-    let num_workers = 6;
+    let num_workers = ProgArgs::from_args().worker;
     let data_specs = vec![50, 100, 250];
     // Star result is ordered (a,b,c,d) but timely returns (b,c,a,d)
-    for formula_name in vec!["Star", "Negated_Triangle", "Triangle", "Linear"] {
+    for formula_name in vec!["Linear", "Star", "Negated_Triangle", "Triangle"] {
         let formula =  load_formula(format!("./data/{}/{}_Formula.txt", formula_name, formula_name));
         println!("{}", formula);
 
@@ -397,9 +403,7 @@ fn reverse_order_input(policy: String, path_data: String, path_result: String, f
                     send_data.push(d);
                 }
 
-                input
-                    .session(cap.delayed(&new_prod))
-                    .give_iterator(send_data.into_iter());
+                input.session(cap.delayed(&new_prod)).give_iterator(send_data.into_iter());
                 worker.step();
             }
             let new_prod = times.len();
@@ -515,6 +519,10 @@ fn verify_results(actual: BTreeMap<usize, Vec<Vec<Constant>>>, mut expected: BTr
                     values.len(),
                     exp_values.len()
                 );
+
+                println!("Actual: {:?}", values);
+                println!("Expect: {:?}", exp_values);
+
                 return false;
             }
 

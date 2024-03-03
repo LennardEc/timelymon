@@ -88,6 +88,7 @@ impl<'a, G: Scope<Timestamp = usize>> DataflowConstructor<G> {
                             let f_vars_args_copy = f_vars_args.clone();
 
                             data.iter().for_each(|d| {
+                                //todo overkill to traverse the whole potential parser tree
                                 match parse_formula(&d) {
                                     Formula::Fact(name, vec) => {
                                         if vec.is_empty() && name == name_copy {
@@ -395,7 +396,8 @@ impl<'a, G: Scope<Timestamp = usize>> DataflowConstructor<G> {
                         let (loop_handle, loop_stream) = scope.feedback(1);
                         let ops = stream
                             .distribute(&mut 0, false, &vec![], &at)
-                            .past_data_buffer(&loop_stream, options.get_flow_control_batches())
+                            // todo implement clean_up
+                            .future_data_buffer(&loop_stream, options.get_flow_control_batches(), interval)
                             .once_zero_inf(visitor, &self.time_stream.broadcast(), &at).1;
                         ops.filter_and_distribute().connect_loop(loop_handle);
 
@@ -407,16 +409,33 @@ impl<'a, G: Scope<Timestamp = usize>> DataflowConstructor<G> {
                     }
                 } else {
                     if options.get_flow_control() == false {
-                        let mut scope = stream.scope();
-                        let (loop_handle, loop_stream) = scope.feedback(1);
-                        let buffer_input_stream = &self.time_stream.broadcast().time_buffer(&loop_stream);
-                        let ops = stream
-                            .distribute(&mut 0, false, &vec![], &at)
-                            .once(&mut 0, buffer_input_stream, &at, interval, options.get_deduplication()).1;
-                        ops.filter_and_distribute().connect_loop(loop_handle);
+                        if options.get_advanced_flow_control() {
+                            println!("advanced flow control");
+                            let mut scope = stream.scope();
+                            let (loop_time_handle, loop_time_stream) = scope.feedback(1);
+                            let buffer_input_stream = &self.time_stream.broadcast();//.time_buffer(&loop_time_stream);
+                            let ops = stream
+                                .distribute(&mut 0, false, &vec![], &at)
+                                //.past_data_buffer(&loop_time_stream, options.get_flow_control_batches())
+                                .future_data_buffer(&loop_time_stream, options.get_flow_control_batches(), interval)
+                                .once(&mut 0, buffer_input_stream, &at, interval, options.get_deduplication()).1;
+                            ops.filter_and_distribute().connect_loop(loop_time_handle);
 
-                        let out = ops;
-                        (at.clone(), out)
+                            let out = ops;
+                            (at.clone(), out)
+                        } else {
+                            println!("basic flow control");
+                            let mut scope = stream.scope();
+                            let (loop_handle, loop_stream) = scope.feedback(1);
+                            let buffer_input_stream = &self.time_stream.broadcast().time_buffer(&loop_stream);
+                            let ops = stream
+                                .distribute(&mut 0, false, &vec![], &at)
+                                .once(&mut 0, buffer_input_stream, &at, interval, options.get_deduplication()).1;
+                            ops.filter_and_distribute().connect_loop(loop_handle);
+
+                            let out = ops;
+                            (at.clone(), out)
+                        }
                     } else {
                         (at.clone(), stream.distribute(&mut 0, false, &vec![], &at).
                             once(visitor, &self.time_stream.broadcast(),&at, interval, options.get_deduplication()).1)
@@ -425,7 +444,7 @@ impl<'a, G: Scope<Timestamp = usize>> DataflowConstructor<G> {
             }
             Expr::Eventually(e1, interval) =>{
                 let (at, stream) = self.create_stream_from_evaluation_plan(visitor, *e1.clone(), options.clone(), let_stream_map, let_attrs_map);
-                if interval.get_start() == Some(0) && interval.is_infinite() {
+                /*if interval.get_start() == Some(0) && interval.is_infinite() {
                     if options.get_flow_control() == false {
                         let mut scope = stream.scope();
                         let (loop_handle, loop_stream) = scope.feedback(1);
@@ -442,7 +461,8 @@ impl<'a, G: Scope<Timestamp = usize>> DataflowConstructor<G> {
                             eventually_zero_inf(visitor, &at).1)
                     }
                 } else {
-                    /*if options.get_flow_control() == false {
+                    if options.get_flow_control() == false {
+                        println!("Eventually basic");
                         let mut scope = stream.scope();
                         let (loop_handle, loop_stream) = scope.feedback(1);
                         let ops = stream
@@ -456,10 +476,10 @@ impl<'a, G: Scope<Timestamp = usize>> DataflowConstructor<G> {
                     } else {
                         (at.clone(), stream.distribute(&mut 0, false, &vec![], &at).
                             eventually(visitor, &self.time_stream.broadcast(),&at, interval, options.get_deduplication()).1)
-                    }*/
+                    }
+                }*/
                     (at.clone(), stream.distribute(&mut 0, false, &vec![], &at).
                         eventually(visitor, &self.time_stream.broadcast(),&at, interval, options.get_deduplication()).1)
-                }
             }
             Expr::Since(e1, e2, interval) => {
                 let (at, lhs) = self.create_stream_from_evaluation_plan(visitor, *e1.clone(), options.clone(), let_stream_map, let_attrs_map);
@@ -803,6 +823,7 @@ fn split_f(f: Formula) -> (String,Vec<Arg>) {
 mod tests {
     use super::*;
     use std::collections::BTreeMap;
+    use std::ops::Add;
     use ::{timely};
     use timely::dataflow::operators::capture::extract::Extract;
     use timely::dataflow::operators::Capture;

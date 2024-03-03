@@ -7,8 +7,8 @@ pub enum FlowValues {
     // meta data is bool, bool; first indicates if it is a timestamp (true) or end of stream (false),
     // second bool is either true for True stream or false for False false stream
     MetaData(bool, bool),
-    // Indication that a batch was processed, with the emission worker index
-    Tracer(usize),
+    // Indication that a batch was processed, with the emission worker index: true for data, false for time
+    Tracer(usize, bool),
 }
 
 #[derive(Abomonation, Clone, Debug, PartialEq, Eq, PartialOrd, Ord, Hash)]
@@ -37,6 +37,7 @@ pub fn default_options() -> OperatorOptions {
     ops.set_output_mode(0);
     ops.set_deduplication(false);
     ops.set_flow_control(false);
+
     ops.set_flow_control_batches(50);
     ops
 }
@@ -50,6 +51,7 @@ pub struct OperatorOptions {
     output_batch: usize,
     flow_control: bool,
     flow_control_batches: usize,
+    advanced_flow_control: bool
 }
 
 impl OperatorOptions {
@@ -63,7 +65,8 @@ impl OperatorOptions {
             output_file: None,
             output_batch: 1,
             flow_control: false,
-            flow_control_batches: 50,
+            flow_control_batches: 25,
+            advanced_flow_control: true
         }
     }
 
@@ -76,13 +79,18 @@ impl OperatorOptions {
             output_file: self.output_file.clone(),
             output_batch: self.output_batch,
             flow_control: self.flow_control,
-            flow_control_batches: self.flow_control_batches
+            flow_control_batches: self.flow_control_batches,
+            advanced_flow_control: self.advanced_flow_control
         }
     }
 
     // Getters
     pub fn get_workers(&self) -> usize {
         self.workers
+    }
+
+    pub fn get_advanced_flow_control(&self) -> bool {
+        self.advanced_flow_control
     }
 
     pub fn get_flow_control_batches(&self) -> usize {
@@ -116,6 +124,10 @@ impl OperatorOptions {
     // Setters
     pub fn set_workers(&mut self, workers: usize) {
         self.workers = workers;
+    }
+
+    pub fn set_advanced_flow_control(&mut self, advanced_flow_control: bool) {
+        self.advanced_flow_control = advanced_flow_control;
     }
 
     pub fn set_flow_control_batches(&mut self, flow_control_batches: usize) { self.flow_control_batches = flow_control_batches; }

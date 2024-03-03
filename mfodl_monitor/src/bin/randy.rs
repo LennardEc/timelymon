@@ -330,7 +330,7 @@ fn timely_benchmark(worker_num: Vec<i32>, operators: Vec<i32>, free_variables: V
                         }
                     }
 
-                    /*for worker in worker_num.clone() {
+                    for worker in worker_num.clone() {
                         for t in trace_len.clone() {
                             let mut running_sum = 0;
                             println!("{}", format!("Operators_{op}/Free_variables_{fv}/{name} Worker {worker} trace {t}"));
@@ -340,6 +340,7 @@ fn timely_benchmark(worker_num: Vec<i32>, operators: Vec<i32>, free_variables: V
                                 match Command::new(PATH_TO_TIMELYMON).arg(&form)
                                     .arg("-m").arg("0")
                                     .arg("-o").arg("res.txt")
+                                    .arg("--advanced-flow-control-off").arg("1")
                                     .arg("-w").arg(&format!("{worker}")).arg("-f")
                                     .arg(&format!("{path_to_folder}/wm_{name}_{t}.csv"))
                                     .output() {
@@ -370,7 +371,7 @@ fn timely_benchmark(worker_num: Vec<i32>, operators: Vec<i32>, free_variables: V
 
                             result.insert(key.clone(), avg);
                         }
-                    }*/
+                    }
 
                     /*
                     for worker in worker_num.clone() {
@@ -415,7 +416,7 @@ fn timely_benchmark(worker_num: Vec<i32>, operators: Vec<i32>, free_variables: V
                     }*/
 
                     // monpoly
-                    for t in trace_len.clone() {
+                    /*for t in trace_len.clone() {
                         let mut running_sum = 0;
                         println!("{}", format!("Operators_{op}/Free_variables_{fv}/{name} trace {t} MonPoly"));
                         for _ in 0..runs {
@@ -476,7 +477,7 @@ fn timely_benchmark(worker_num: Vec<i32>, operators: Vec<i32>, free_variables: V
                         //println!("Average: {:?}", avg);
 
                         result.insert(key.clone(), avg);
-                    }
+                    }*/
                 } else {
                     println!("{op} {fv} {i} is missing formula");
                 }
