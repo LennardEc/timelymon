@@ -5,7 +5,6 @@ use std::cmp::{max, min};
 use std::collections::{BTreeSet, HashMap, HashSet, VecDeque};
 use std::collections::hash_map::Entry::{Occupied, Vacant};
 use std::iter::zip;
-use std::ops::Add;
 
 use timely::dataflow::channels::pact::{ParallelizationContract, Pipeline};
 use timely::dataflow::channels::pact::Exchange as PactExchange;
@@ -200,7 +199,7 @@ impl<G: Scope<Timestamp = usize>> SupportTimeOperators<G> for Stream<G, TimeFlow
 pub trait SupportDataOperators<G: Scope<Timestamp = usize>> {
     fn past_data_buffer(&self, cycle: &Stream<G, Record>, batch_size: usize) -> Stream<G, Record>;
 
-    fn future_data_buffer(&self, cycle: &Stream<G, Record>, batch_size: usize, interval: TimeInterval) -> Stream<G, Record>;
+    fn future_data_buffer(&self, cycle: &Stream<G, Record>, batch_size: usize) -> Stream<G, Record>;
 
     fn filter_and_distribute(&self) -> Stream<G, Record>;
 }
@@ -285,7 +284,7 @@ impl<G: Scope<Timestamp = usize>> SupportDataOperators<G> for Stream<G, Record> 
         out
     }
 
-    fn future_data_buffer(&self, cycle: &Stream<G, Record>, batch_size: usize, interval: TimeInterval) -> Stream<G, Record> {
+    fn future_data_buffer(&self, cycle: &Stream<G, Record>, batch_size: usize) -> Stream<G, Record> {
         let mut stash = VecDeque::new();
         let mut unique_tps = HashSet::new();
         let mut time_points = Vec::new();
@@ -314,6 +313,7 @@ impl<G: Scope<Timestamp = usize>> SupportDataOperators<G> for Stream<G, Record> 
                         if let MetaData(false, false) = d {
                             eos_seen = true;
                             eos_tp = *time.time();
+                            //println!("eos seen in buffer");
                         }
                         stash.push_back((*time.time(), d));
                     }
@@ -345,7 +345,6 @@ impl<G: Scope<Timestamp = usize>> SupportDataOperators<G> for Stream<G, Record> 
                         let mut tuple_diff = HashMap::new();
                         let upper_bound = if stash.len() > batch_size {batch_size} else { stash.len() };
                         //println!("upper bound {:?}", upper_bound);
-                        let stash1 = stash.clone();
                         for (t, d) in stash.drain(0..upper_bound) {
                             let val = 1usize;
                             match tuple_diff.entry(t) {
@@ -369,11 +368,9 @@ impl<G: Scope<Timestamp = usize>> SupportDataOperators<G> for Stream<G, Record> 
                     }
                 }
 
-
                 let mut continue_retain = true;
                 time_points.retain(|tp| {
                     // if frontier x and stash does not contain any tuples for x, downgrade cap
-
                     if continue_retain {
                         let mut retain_val = true;
                         if let Some(0) = tuples_per_tp.get(&tp) {
@@ -382,7 +379,7 @@ impl<G: Scope<Timestamp = usize>> SupportDataOperators<G> for Stream<G, Record> 
                                 if let Some(caps) = cap.as_mut() {
                                     //println!("Data Frontier {:?}", input1.frontier().frontier());
                                     //println!("Downgrad cap {:?} to {:?}", caps.time(), tp);
-                                    caps.downgrade(&(tp + 1));
+                                    caps.downgrade(tp);
                                     retain_val = false;
                                     unique_tps.remove(tp);
                                 }
@@ -396,6 +393,9 @@ impl<G: Scope<Timestamp = usize>> SupportDataOperators<G> for Stream<G, Record> 
                         true
                     }
                 });
+
+                //println!("Buffer size: {:?}", stash.len());
+                //println!("frontier   : {:?}", input1.frontier().frontier());
 
                 if eos_seen && stash.is_empty() && [input1.frontier()].iter().all(|f| !f.less_equal(&eos_tp)) {
                     cap = None;
@@ -779,10 +779,7 @@ pub trait Operators<G: Scope<Timestamp = usize>> {
 impl<G: Scope<Timestamp = usize>> Operators<G> for Stream<G, Record> {
     fn join(&self, visitor: &mut usize, rhs_stream: &Stream<G, Record>, lhs_attrs: &Vec<String>, rhs_attrs: &Vec<String>, ) -> (Vec<String>, Stream<G, Record>) {
         *visitor = visitor.clone() + 1;
-        // keys to join on
         let (new_attrs, lhs_key_indices, rhs_key_indices) = find_common_bound_variables2(lhs_attrs.clone(), rhs_attrs.clone());
-        //println!("Join {:?}  {:?}     lhs {:?}  rhs: {:?}", lhs_attrs, rhs_attrs, lhs_key_indices, rhs_key_indices);
-
         // data structures
         let mut lhs_stash = HashMap::new();
         let mut rhs_stash = HashMap::new();
@@ -918,6 +915,7 @@ impl<G: Scope<Timestamp = usize>> Operators<G> for Stream<G, Record> {
 
         let (_, lhs_key_indices, rhs_key_indices) =
             find_common_bound_variables(lhs_attrs.clone(), rhs_attrs.clone());
+
         let lhs_pact = key_exchange_non_temporal!(lhs_key_indices);
         let rhs_pact = key_exchange_non_temporal!(rhs_key_indices);
 
@@ -1936,10 +1934,16 @@ impl<G: Scope<Timestamp = usize>> Operators<G> for Stream<G, Record> {
                 // send result at respective time point
                 results.iter_mut().for_each(|(tp_tmp, data)| {
                     if let Some(cap) = cap.as_mut() {
+
+                        if cap.time().clone() > tp_tmp.clone() {
+                            println!("Length data {:?}, data frontier {:?} time frontier {:?}", data.len(), data_input.frontier().frontier(), time_input.frontier().frontier());
+                        }
+
                         output.session(&cap.delayed(tp_tmp)).give_iterator(data.drain(..));
                     }
                 });
 
+                //println!("data {:?}   time {:?}", data_input.frontier().frontier(), time_input.frontier().frontier());
                 notificator.for_each(&[time_input.frontier(), data_input.frontier()], |time, _| {
                     let tp = time.time().clone();
                     //println!("Frontier clean_up {}", tp);
@@ -2322,6 +2326,13 @@ impl<G: Scope<Timestamp = usize>> Operators<G> for Stream<G, Record> {
                         cap = None;
                     }
                 });
+
+                /*if eos_flag { //&& current_tp == eos_tp {
+                    if let Some(cap) = cap.as_mut() {
+                        //println!("Cap before none: {:?}", cap.time());
+                    }
+                    cap = None;
+                }*/
             }
         });
 
@@ -4257,12 +4268,7 @@ pub(crate) fn get_wanted_values(tuple: Vec<Constant>, indices: &Vec<usize>) -> V
     wanted_values
 }
 
-pub(crate) fn join_matching_tuples<D: Eq + Clone>(
-    keys: &Vec<D>,
-    non_keys1: &Vec<D>,
-    non_keys2: &Vec<D>,
-    is_lhs: bool,
-) -> Vec<D> {
+pub(crate) fn join_matching_tuples<D: Eq + Clone>(keys: &Vec<D>, non_keys1: &Vec<D>, non_keys2: &Vec<D>, is_lhs: bool) -> Vec<D> {
     return if is_lhs {
         let mut res: Vec<D> = non_keys1.clone();
         res.append(&mut (*keys).clone());

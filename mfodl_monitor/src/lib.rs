@@ -25,6 +25,6 @@ pub use evaluation_plan_generator::evaluation_plan_generator::generate_evaluatio
 pub use evaluation_plan_generator::evaluation_plan_generator::Expr;
 pub use parser::formula_syntax_tree::Formula;
 pub use parser::formula_parser::parse_formula;
-pub use timeunits::{TP, TS};
+pub use timeunits::TS;
 
 pub fn main() {}

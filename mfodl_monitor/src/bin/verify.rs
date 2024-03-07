@@ -98,11 +98,11 @@ fn main() {
                              ("reorder_epoch_".to_string(), out_order_input as fn(String, String, String, Vec<usize>, usize)),
                              ("reorder_tuple_".to_string(), out_order_tuple_input as fn(String, String, String, Vec<usize>, usize))];
 
-        for _ in 0..num_runs {
+        for i in 0..num_runs {
             for (name, func) in functions.clone() {
                 for num in data_specs.clone() {
                     let path_data = format!("./data/{}/{}{}K{}TS.csv", formula_name, name, num, num);
-                    println!("{}", path_data);
+                    println!("{}    run {i}", path_data);
                     let path_result = format!("./data/{}/result_{}K", formula_name, num);
                     func(formula.clone(), path_data.clone(), path_result.clone(), vec![], num_workers);
                 }
@@ -113,7 +113,7 @@ fn main() {
                     for md in vec![2,5] {
                         for sd in vec![5, 15, 25] {
                             let path_data = format!("./data/{}/{}K{}md{}sd_out_of_order.csv", formula_name, num, md, sd);
-                            println!("{}", path_data);
+                            println!("{}    run {i}", path_data);
                             let path_result = format!("./data/{}/result_{}K", formula_name, num);
                             func(formula.clone(), path_data.clone(), path_result.clone(), vec![], num_workers);
                         }

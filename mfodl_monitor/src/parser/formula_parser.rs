@@ -30,7 +30,6 @@ use parser::formula_parser::Constant::{Str, Int};
 
 
 
-
 // This is the public method to parse a formula.
 pub fn parse_fact(s: &str) -> (String, Vec<Constant>) {
     match cl(s) {
@@ -282,14 +281,6 @@ named!(formula_l2<&str, Formula>,
         true_f | false_f | base_value | once | eventually | bracketted_formula | prev | next | forall | exists | empty_fact | fact | eos | num_equals | equals | always | historically
     ))
 );
-
-/*fn formula_l2(input: &str) -> IResult<&str, Formula> {
-    //println!("input {:?}", input);
-    if input == "false" {
-        println!("WTF")
-    }
-    formula_l2_2(input)
-}*/
 
 named!(prev<&str, Formula>,
     ws!(do_parse!(
