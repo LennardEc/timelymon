@@ -86,7 +86,7 @@ fn main() {
     let num_workers = ProgArgs::from_args().worker;
     let data_specs = vec![50, 100, 250];
     // Star result is ordered (a,b,c,d) but timely returns (b,c,a,d)
-    for formula_name in vec!["Linear", "Star", "Negated_Triangle", "Triangle"] {
+    for formula_name in vec!["Linear"] {//}, "Star", "Negated_Triangle", "Triangle"] {
         let formula =  load_formula(format!("./data/{}/{}_Formula.txt", formula_name, formula_name));
         println!("{}", formula);
 

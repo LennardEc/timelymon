@@ -207,35 +207,52 @@ pub trait SupportDataOperators<G: Scope<Timestamp = usize>> {
 impl<G: Scope<Timestamp = usize>> SupportDataOperators<G> for Stream<G, Record> {
     fn past_data_buffer(&self, cycle: &Stream<G, Record>, batch_size: usize) -> Stream<G, Record> {
         let mut stash = VecDeque::new();
-        let mut time_mapping : HashMap<usize, Capability<usize>> = HashMap::new();
+        let mut unique_tps = HashSet::new();
+        let mut time_points = Vec::new();
         let mut send_data = true;
         let mut eos_seen = false;
-        let mut eos_send = false;
-        let mut eos_cap : Option<usize> = None;
+        let mut eos_tp = 0;
 
-        let out = self.binary_frontier(&cycle, Pipeline, Pipeline, "Buffer", move | _, _info| {
-            let mut vector = Vec::new();
-            let mut vector1 = Vec::new();
+        let mut tuples_per_tp = HashMap::new();
+
+        let out = self.binary_frontier(&cycle, Pipeline, Pipeline, "Buffer", move | capability, _info| {
+            let mut vector_data = Vec::new();
+            let mut vector_loop = Vec::new();
+            let mut cap = Some(capability);
 
             move |input1, input2, output | {
                 input1.for_each(|time, data| {
-                    data.swap(&mut vector);
-                    for d in vector.drain(..) {
+                    data.swap(&mut vector_data);
+
+                    let val = vector_data.len();
+                    match tuples_per_tp.entry(*time.time()) {
+                        Occupied(mut entry) => { let value = entry.get_mut(); *value += val; }
+                        Vacant(entry) => { entry.insert(val); }
+                    }
+
+                    for d in vector_data.drain(..) {
                         if let MetaData(false, false) = d {
                             eos_seen = true;
-                            eos_cap = Some(*time.time());
+                            eos_tp = *time.time();
+                            //println!("eos seen in buffer");
                         }
                         stash.push_back((*time.time(), d));
                     }
 
-                    time_mapping.entry(*time.time()).or_insert(time.retain());
+                    // map the number of tuples per tp
+                    if !unique_tps.contains(time.time()) {
+                        time_points.push(*time.time());
+                        time_points.sort();
+                        unique_tps.insert(*time.time());
+                    }
                 });
 
-                input2.for_each(|time, data| {
-                    data.swap(&mut vector1);
-                    for d in vector1.drain(..) {
+                input2.for_each(|_time, data| {
+                    data.swap(&mut vector_loop);
+                    for d in vector_loop.drain(..) {
                         match d {
                             Tracer(_, true) => {
+                                //println!("received tracer");
                                 send_data = true;
                             }
                             _ => {}
@@ -244,40 +261,62 @@ impl<G: Scope<Timestamp = usize>> SupportDataOperators<G> for Stream<G, Record> 
                 });
 
                 if send_data {
-                    println!("======================================= send data");
+                    //println!("======================================= send data");
                     if !stash.is_empty() {
-                        let upper_bound = if stash.len() > batch_size {batch_size} else { stash.len() } ;
+                        let mut tuple_diff = HashMap::new();
+                        let upper_bound = if stash.len() > batch_size {batch_size} else { stash.len() };
+                        //println!("upper bound {:?}", upper_bound);
                         for (t, d) in stash.drain(0..upper_bound) {
-                            if let Some(time) = time_mapping.get(&t) {
-                                println!("send");
-                                output.session(&time).give(d);
-                            } else {
-                                println!("------------------------------------ cap missing");
+                            let val = 1usize;
+                            match tuple_diff.entry(t) {
+                                Occupied(mut entry) => { let value = entry.get_mut(); *value += val; }
+                                Vacant(entry) => { entry.insert(val); }
+                            }
+                            if let Some(time) = cap.as_mut() {
+                                output.session(&time.delayed(&t)).give(d);
                             }
                         }
+
+                        tuple_diff.retain(|tp, vals| {
+                            match tuples_per_tp.entry(*tp) {
+                                Occupied(mut entry) => { let value = entry.get_mut(); *value -= *vals; }
+                                _ => {}
+                            }
+                            false
+                        });
+
                         send_data = false;
                     }
                 }
 
-                if eos_seen && stash.is_empty() && !eos_send {
-                    if let Some(t) = eos_cap.as_mut() {
-                        if let Some(time) = time_mapping.get(t) {
-                            output.session(&time).give(MetaData(false, false));
+                let mut continue_retain = true;
+                time_points.retain(|tp| {
+                    // if frontier x and stash does not contain any tuples for x, downgrade cap
+                    if continue_retain {
+                        let mut retain_val = true;
+                        if let Some(0) = tuples_per_tp.get(&tp) {
+                            //println!("Current tp {:?}", tp);
+                            if [input1.frontier()].iter().all(|f| !f.less_equal(tp)) {
+                                if let Some(caps) = cap.as_mut() {
+                                    //println!("Data Frontier {:?}", input1.frontier().frontier());
+                                    //println!("Downgrad cap {:?} to {:?}", caps.time(), tp);
+                                    caps.downgrade(tp);
+                                    retain_val = false;
+                                    unique_tps.remove(tp);
+                                }
+                            }
+                            retain_val
+                        } else {
+                            continue_retain = false;
+                            true
                         }
-                    }
-                }
-
-                time_mapping.retain(|tp, d| {
-                    if [input1.frontier()].iter().all(|f| !f.less_equal(&tp)) {
-                        false
                     } else {
                         true
                     }
                 });
 
-                if eos_seen && stash.is_empty() {
-                    time_mapping.clear();
-                    stash.clear();
+                if eos_seen && stash.is_empty() && [input1.frontier()].iter().all(|f| !f.less_equal(&eos_tp)) {
+                    cap = None;
                 }
             }
         });
@@ -326,7 +365,7 @@ impl<G: Scope<Timestamp = usize>> SupportDataOperators<G> for Stream<G, Record> 
                     }
                 });
 
-                input2.for_each(|time, data| {
+                input2.for_each(|_time, data| {
                     data.swap(&mut vector_loop);
                     for d in vector_loop.drain(..) {
                         match d {
@@ -378,7 +417,7 @@ impl<G: Scope<Timestamp = usize>> SupportDataOperators<G> for Stream<G, Record> 
                             if [input1.frontier()].iter().all(|f| !f.less_equal(tp)) {
                                 if let Some(caps) = cap.as_mut() {
                                     //println!("Data Frontier {:?}", input1.frontier().frontier());
-                                    //println!("Downgrad cap {:?} to {:?}", caps.time(), tp);
+                                    println!("Downgrad cap {:?} to {:?}", caps.time(), tp);
                                     caps.downgrade(tp);
                                     retain_val = false;
                                     unique_tps.remove(tp);
@@ -393,9 +432,6 @@ impl<G: Scope<Timestamp = usize>> SupportDataOperators<G> for Stream<G, Record> 
                         true
                     }
                 });
-
-                //println!("Buffer size: {:?}", stash.len());
-                //println!("frontier   : {:?}", input1.frontier().frontier());
 
                 if eos_seen && stash.is_empty() && [input1.frontier()].iter().all(|f| !f.less_equal(&eos_tp)) {
                     cap = None;
@@ -1881,7 +1917,6 @@ impl<G: Scope<Timestamp = usize>> Operators<G> for Stream<G, Record> {
                     output.session(&time).give(Tracer(worker_index, false));
                 });
 
-
                 data_input.for_each(|time, data| {
                     let tp = time.time().clone();
                     notificator.notify_at(time.delayed(&tp));
@@ -1931,14 +1966,13 @@ impl<G: Scope<Timestamp = usize>> Operators<G> for Stream<G, Record> {
                     output.session(&time).give(Tracer(worker_index, true));
                 });
 
+                results.retain(|_,d| {
+                    !d.is_empty()
+                });
+
                 // send result at respective time point
                 results.iter_mut().for_each(|(tp_tmp, data)| {
                     if let Some(cap) = cap.as_mut() {
-
-                        if cap.time().clone() > tp_tmp.clone() {
-                            println!("Length data {:?}, data frontier {:?} time frontier {:?}", data.len(), data_input.frontier().frontier(), time_input.frontier().frontier());
-                        }
-
                         output.session(&cap.delayed(tp_tmp)).give_iterator(data.drain(..));
                     }
                 });
@@ -2138,6 +2172,7 @@ impl<G: Scope<Timestamp = usize>> Operators<G> for Stream<G, Record> {
 
         let mut eos_flag = false;
         let mut eos_tp = 0;
+        let mut time_eos_seen = 0;
 
         let out = if !deduplication {stream_deduplicated_output} else {stream_not_deduplicated_output};
 
@@ -2201,6 +2236,8 @@ impl<G: Scope<Timestamp = usize>> Operators<G> for Stream<G, Record> {
                                     _ => {}
                                 };
                             }
+                        } else {
+                            time_eos_seen = tp;
                         }
                     }
 
@@ -2276,9 +2313,14 @@ impl<G: Scope<Timestamp = usize>> Operators<G> for Stream<G, Record> {
                     output.session(&time).give(Tracer(worker_index, true));
                 });
 
+                results.retain(|_,d| {
+                    !d.is_empty()
+                });
+
                 // send result at respective time point
                 results.iter_mut().for_each(|(tp_tmp, data)| {
                     if let Some(cap) = cap.as_mut() {
+                        //println!("@{tp_tmp} -> {:?}", data.len());
                         output.session(&cap.delayed(tp_tmp)).give_iterator(data.drain(..));
                     }
                 });
@@ -2322,17 +2364,15 @@ impl<G: Scope<Timestamp = usize>> Operators<G> for Stream<G, Record> {
                         }
                     }
                     //panic!("@{}", current_tp);
-                    if eos_flag && current_tp == eos_tp {
+                    /*if eos_flag && current_tp == eos_tp {
                         cap = None;
-                    }
+                    }*/
                 });
 
-                /*if eos_flag { //&& current_tp == eos_tp {
-                    if let Some(cap) = cap.as_mut() {
-                        //println!("Cap before none: {:?}", cap.time());
-                    }
+                //println!(" data input {:?}   time input {:?}", data_input.frontier().frontier(), time_input.frontier().frontier());
+                if eos_flag {//&& time_eos_seen == eos_tp {
                     cap = None;
-                }*/
+                }
             }
         });
 
@@ -2393,7 +2433,7 @@ impl<G: Scope<Timestamp = usize>> Operators<G> for Stream<G, Record> {
                 });
 
                 //println!("------------------EVENTUALLY Frontier {:?}", input.frontier().frontier());
-                if end_of_stream {
+                if end_of_stream && [input.frontier()].iter().all(|f| !f.less_equal(&end_of_stream_tp)) {
                     cap = None;
                 }
             }

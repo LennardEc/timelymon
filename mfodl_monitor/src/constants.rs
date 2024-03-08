@@ -2,10 +2,7 @@
 #![allow(dead_code)]
 
 use std::collections::hash_map::DefaultHasher;
-use std::collections::HashSet;
 use std::hash::{Hash, Hasher};
-use std::iter::FromIterator;
-use timely::dataflow::channels::pact::Exchange;
 use Formula::Fact;
 use ::{Formula, TS};
 use parser::formula_syntax_tree::Arg::Cst;

@@ -7726,7 +7726,9 @@ mod test {
             }
 
             let tmp_cap = cap_lhs.delayed(&max_length.clone());
+            let tmp_cap1 = cap_time.delayed(&max_length.clone());
             lhs_input.session(tmp_cap).give(Record::MetaData(false, false));
+            time_input.session(tmp_cap1).give(EOS);
         }).unwrap();
 
         let mut actual_res: Vec<_> = recv

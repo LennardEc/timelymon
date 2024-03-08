@@ -390,7 +390,7 @@ impl<'a, G: Scope<Timestamp = usize>> DataflowConstructor<G> {
             }
             Expr::Once(e1, interval) =>{
                 let (at, stream) = self.create_stream_from_evaluation_plan(visitor, *e1.clone(), options.clone(), let_stream_map, let_attrs_map);
-                if interval.get_start() == Some(0) && interval.is_infinite() {
+                /*if interval.get_start() == Some(0) && interval.is_infinite() {
                     if options.get_flow_control() == false {
                         if options.get_advanced_flow_control() {
                             println!("advanced flow control");
@@ -399,7 +399,7 @@ impl<'a, G: Scope<Timestamp = usize>> DataflowConstructor<G> {
                             let buffer_input_stream = &self.time_stream.broadcast().time_buffer(&loop_stream);
                             let ops = stream
                                 .distribute(&mut 0, false, &vec![], &at)
-                                .future_data_buffer(&loop_stream, options.get_flow_control_batches())
+                                .past_data_buffer(&loop_stream, options.get_flow_control_batches())
                                 .once_zero_inf(visitor, buffer_input_stream, &at).1;
                             ops.filter_and_distribute().connect_loop(loop_handle);
 
@@ -411,7 +411,7 @@ impl<'a, G: Scope<Timestamp = usize>> DataflowConstructor<G> {
                             let (loop_handle, loop_stream) = scope.feedback(1);
                             let ops = stream
                                 .distribute(&mut 0, false, &vec![], &at)
-                                .future_data_buffer(&loop_stream, options.get_flow_control_batches())
+                                .past_data_buffer(&loop_stream, options.get_flow_control_batches())
                                 .once_zero_inf(visitor, &self.time_stream.broadcast(), &at).1;
                             ops.filter_and_distribute().connect_loop(loop_handle);
 
@@ -431,7 +431,7 @@ impl<'a, G: Scope<Timestamp = usize>> DataflowConstructor<G> {
                             let buffer_input_stream = &self.time_stream.broadcast().time_buffer(&loop_time_stream);
                             let ops = stream
                                 .distribute(&mut 0, false, &vec![], &at)
-                                .future_data_buffer(&loop_time_stream, options.get_flow_control_batches())
+                                .past_data_buffer(&loop_time_stream, options.get_flow_control_batches())
                                 .once(&mut 0, buffer_input_stream, &at, interval, options.get_deduplication()).1;
                             ops.filter_and_distribute().connect_loop(loop_time_handle);
 
@@ -454,11 +454,15 @@ impl<'a, G: Scope<Timestamp = usize>> DataflowConstructor<G> {
                         (at.clone(), stream.distribute(&mut 0, false, &vec![], &at).
                             once(visitor, &self.time_stream.broadcast(),&at, interval, options.get_deduplication()).1)
                     }
-                }
+                }*/
+
+                (at.clone(), stream.distribute(&mut 0, false, &vec![], &at).
+                    once(visitor, &self.time_stream.broadcast(),&at, interval, options.get_deduplication()).1)
+
             }
             Expr::Eventually(e1, interval) =>{
                 let (at, stream) = self.create_stream_from_evaluation_plan(visitor, *e1.clone(), options.clone(), let_stream_map, let_attrs_map);
-                /*if interval.get_start() == Some(0) && interval.is_infinite() {
+                if interval.get_start() == Some(0) && interval.is_infinite() {
                     if options.get_flow_control() == false {
                         let mut scope = stream.scope();
                         let (loop_handle, loop_stream) = scope.feedback(1);
@@ -491,9 +495,9 @@ impl<'a, G: Scope<Timestamp = usize>> DataflowConstructor<G> {
                         (at.clone(), stream.distribute(&mut 0, false, &vec![], &at).
                             eventually(visitor, &self.time_stream.broadcast(),&at, interval, options.get_deduplication()).1)
                     }
-                }*/
-                (at.clone(), stream.distribute(&mut 0, false, &vec![], &at).
-                        eventually(visitor, &self.time_stream.broadcast(),&at, interval, options.get_deduplication()).1)
+                }
+                /*(at.clone(), stream.distribute(&mut 0, false, &vec![], &at).
+                        eventually(visitor, &self.time_stream.broadcast(),&at, interval, options.get_deduplication()).1)*/
             }
             Expr::Since(e1, e2, interval) => {
                 let (at, lhs) = self.create_stream_from_evaluation_plan(visitor, *e1.clone(), options.clone(), let_stream_map, let_attrs_map);
@@ -837,7 +841,6 @@ fn split_f(f: Formula) -> (String,Vec<Arg>) {
 mod tests {
     use super::*;
     use std::collections::BTreeMap;
-    use std::ops::Add;
     use ::{timely};
     use timely::dataflow::operators::capture::extract::Extract;
     use timely::dataflow::operators::Capture;
@@ -865,7 +868,6 @@ mod tests {
         println!("{:?}", parse_formula(&policy));
         let expected = vec![];
         test_dataflow_unordered(policy, data.clone(), times.clone(), expected);
-
     }
 
     #[test]
@@ -1733,7 +1735,7 @@ mod tests {
         //let graph = build_dependency_graph(&parse_formula(&policy));
         timely::execute(timely::Config::process(NUM_WORKERS), move |worker| {
             let send = send.lock().unwrap().clone();
-            let (mut input, mut cap, mut time_input, time_cap, _probe) = worker.dataflow::<usize, _, _>(|scope| {
+            let (mut input, cap, mut time_input, time_cap, _probe) = worker.dataflow::<usize, _, _>(|scope| {
                 let ((time_input, time_cap), time_stream) = scope.new_unordered_input::<TimeFlowValues>();
                 let ((input, input_cap), stream) = scope.new_unordered_input::<String>();
                 let options = default_options();
