@@ -417,8 +417,8 @@ impl<G: Scope<Timestamp = usize>> SupportDataOperators<G> for Stream<G, Record> 
                             if [input1.frontier()].iter().all(|f| !f.less_equal(tp)) {
                                 if let Some(caps) = cap.as_mut() {
                                     //println!("Data Frontier {:?}", input1.frontier().frontier());
-                                    println!("Downgrad cap {:?} to {:?}", caps.time(), tp);
-                                    caps.downgrade(tp);
+                                    println!("Downgrad cap {:?} to {:?}", caps.time(), tp+1);
+                                    caps.downgrade(&(tp+1));
                                     retain_val = false;
                                     unique_tps.remove(tp);
                                 }
@@ -2364,15 +2364,15 @@ impl<G: Scope<Timestamp = usize>> Operators<G> for Stream<G, Record> {
                         }
                     }
                     //panic!("@{}", current_tp);
-                    /*if eos_flag && current_tp == eos_tp {
+                    if eos_flag && current_tp == eos_tp {
                         cap = None;
-                    }*/
+                    }
                 });
 
-                //println!(" data input {:?}   time input {:?}", data_input.frontier().frontier(), time_input.frontier().frontier());
-                if eos_flag {//&& time_eos_seen == eos_tp {
+                println!(" data input {:?}   time input {:?}", data_input.frontier().frontier(), time_input.frontier().frontier());
+                /*if eos_flag {//&& time_eos_seen == eos_tp {
                     cap = None;
-                }
+                }*/
             }
         });
 
