@@ -159,7 +159,7 @@ impl<G: Scope<Timestamp = usize>> SupportTimeOperators<G> for Stream<G, TimeFlow
         let mut stash = VecDeque::new();
         let mut send_data = true;
 
-        let out = self.binary(&cycle, Pipeline, Pipeline, "Buffer", move |_, _info| {
+        let out = self.binary_frontier(&cycle, Pipeline, Pipeline, "Buffer", move |_, _info| {
             let mut vector = Vec::new();
             let mut vector1 = Vec::new();
 
@@ -182,14 +182,18 @@ impl<G: Scope<Timestamp = usize>> SupportTimeOperators<G> for Stream<G, TimeFlow
                 });
 
                 if send_data {
+                    // && frontier below eos tp and stash empty send eos
                     if !stash.is_empty() {
                         //println!("Send data");
                         if let Some((t, d)) = stash.pop_front() {
+                            //println!("Data {:?}", d);
                             output.session(&t).give_iterator(d.into_iter());
                         }
                         send_data = false;
                     }
                 }
+
+                //println!("Time buffer frontier {:?}", input1.frontier().frontier());
             }
         });
         out
@@ -352,7 +356,6 @@ impl<G: Scope<Timestamp = usize>> SupportDataOperators<G> for Stream<G, Record> 
                         if let MetaData(false, false) = d {
                             eos_seen = true;
                             eos_tp = *time.time();
-                            //println!("eos seen in buffer");
                         }
                         stash.push_back((*time.time(), d));
                     }
@@ -417,7 +420,7 @@ impl<G: Scope<Timestamp = usize>> SupportDataOperators<G> for Stream<G, Record> 
                             if [input1.frontier()].iter().all(|f| !f.less_equal(tp)) {
                                 if let Some(caps) = cap.as_mut() {
                                     //println!("Data Frontier {:?}", input1.frontier().frontier());
-                                    println!("Downgrad cap {:?} to {:?}", caps.time(), tp+1);
+                                    //println!("Downgrad cap {:?} to {:?}", caps.time(), tp+1);
                                     caps.downgrade(&(tp+1));
                                     retain_val = false;
                                     unique_tps.remove(tp);
@@ -433,7 +436,7 @@ impl<G: Scope<Timestamp = usize>> SupportDataOperators<G> for Stream<G, Record> 
                     }
                 });
 
-                if eos_seen && stash.is_empty() && [input1.frontier()].iter().all(|f| !f.less_equal(&eos_tp)) {
+                if eos_seen && stash.is_empty() && [input1.frontier()].iter().all(|f| !f.less_equal(&(eos_tp+1))) {
                     cap = None;
                 }
             }
@@ -2177,7 +2180,7 @@ impl<G: Scope<Timestamp = usize>> Operators<G> for Stream<G, Record> {
         let out = if !deduplication {stream_deduplicated_output} else {stream_not_deduplicated_output};
 
         let output_stream = self.binary_frontier(time_stream, Pipeline, Pipeline, "Eventually", move |capability, _info| {
-            let mut notificator = FrontierNotificator::new();
+            //let mut notificator = FrontierNotificator::new();
             let mut data_vec = Vec::new();
             let mut time_vec = Vec::new();
             let mut cap = Some(capability);
@@ -2185,7 +2188,7 @@ impl<G: Scope<Timestamp = usize>> Operators<G> for Stream<G, Record> {
             move |data_input, time_input, output| {
                 time_input.for_each(|time, data| {
                     let tp = time.time().clone();
-                    notificator.notify_at(time.delayed(&tp));
+                    //notificator.notify_at(time.delayed(&tp));
                     //println!("Time stream @{}", tp);
 
                     let mut relevant_tp : HashSet<usize> = HashSet::with_capacity(4);
@@ -2268,7 +2271,7 @@ impl<G: Scope<Timestamp = usize>> Operators<G> for Stream<G, Record> {
 
                 data_input.for_each(|time, data| {
                     let tp = time.time().clone();
-                    notificator.notify_at(time.delayed(&tp));
+                    //notificator.notify_at(time.delayed(&tp));
                     data.swap(&mut data_vec);
                     for rec in data_vec.drain(..) {
                         match rec {
@@ -2327,7 +2330,8 @@ impl<G: Scope<Timestamp = usize>> Operators<G> for Stream<G, Record> {
 
                 //println!("------------------EVENTUALLY Frontier\ntime {:?}\ndata {:?}", time_input.frontier().frontier(), data_input.frontier().frontier());
 
-                notificator.for_each(&[time_input.frontier(), data_input.frontier()], |time, _| {
+                // notificator does not advance since it need frontier + b to release
+                /*notificator.for_each(&[time_input.frontier(), data_input.frontier()], |time, _| {
                     let current_tp = time.time().clone();
                     //println!("Noficator tp {:?}", current_tp);
                     let has_ts = tp_to_ts.contains_key(&current_tp);
@@ -2367,12 +2371,12 @@ impl<G: Scope<Timestamp = usize>> Operators<G> for Stream<G, Record> {
                     if eos_flag && current_tp == eos_tp {
                         cap = None;
                     }
-                });
+                });*/
 
-                println!(" data input {:?}   time input {:?}", data_input.frontier().frontier(), time_input.frontier().frontier());
-                /*if eos_flag {//&& time_eos_seen == eos_tp {
+                //println!(" data input {:?}   time input {:?}", data_input.frontier().frontier(), time_input.frontier().frontier());
+                if eos_flag && time_eos_seen == eos_tp { //&& [data_input.frontier()].iter().all(|f| !f.less_equal(&eos_tp)) {
                     cap = None;
-                }*/
+                }
             }
         });
 

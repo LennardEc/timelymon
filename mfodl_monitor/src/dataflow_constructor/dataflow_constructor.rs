@@ -462,7 +462,7 @@ impl<'a, G: Scope<Timestamp = usize>> DataflowConstructor<G> {
             }
             Expr::Eventually(e1, interval) =>{
                 let (at, stream) = self.create_stream_from_evaluation_plan(visitor, *e1.clone(), options.clone(), let_stream_map, let_attrs_map);
-                /*if interval.get_start() == Some(0) && interval.is_infinite() {
+                if interval.get_start() == Some(0) && interval.is_infinite() {
                     if options.get_flow_control() == false {
                         let mut scope = stream.scope();
                         let (loop_handle, loop_stream) = scope.feedback(1);
@@ -480,24 +480,39 @@ impl<'a, G: Scope<Timestamp = usize>> DataflowConstructor<G> {
                     }
                 } else {
                     if options.get_flow_control() == false {
-                        println!("Eventually basic");
-                        let mut scope = stream.scope();
-                        let (loop_handle, loop_stream) = scope.feedback(1);
-                        let ops = stream
-                            .distribute(&mut 0, false, &vec![], &at)
-                            .future_data_buffer(&loop_stream, options.get_flow_control_batches())
-                            .eventually(visitor, &self.time_stream.broadcast(),&at, interval, options.get_deduplication()).1;
-                        ops.filter_and_distribute().connect_loop(loop_handle);
+                        if options.get_advanced_flow_control() {
+                            println!("Eventually advanced");
+                            let mut scope = stream.scope();
+                            let (loop_handle, loop_stream) = scope.feedback(1);
+                            let buffer_input_stream = &self.time_stream.broadcast().time_buffer(&loop_stream);
+                            let ops = stream
+                                .distribute(&mut 0, false, &vec![], &at)
+                                .future_data_buffer(&loop_stream, options.get_flow_control_batches())
+                                .eventually(visitor, &buffer_input_stream,&at, interval, options.get_deduplication()).1;
+                            ops.filter_and_distribute().connect_loop(loop_handle);
 
-                        let out = ops;
-                        (at.clone(), out)
+                            let out = ops;
+                            (at.clone(), out)
+                        } else {
+                            println!("Eventually basic");
+                            let mut scope = stream.scope();
+                            let (loop_handle, loop_stream) = scope.feedback(1);
+                            let ops = stream
+                                .distribute(&mut 0, false, &vec![], &at)
+                                .future_data_buffer(&loop_stream, options.get_flow_control_batches())
+                                .eventually(visitor, &self.time_stream.broadcast(),&at, interval, options.get_deduplication()).1;
+                            ops.filter_and_distribute().connect_loop(loop_handle);
+
+                            let out = ops;
+                            (at.clone(), out)
+                        }
                     } else {
                         (at.clone(), stream.distribute(&mut 0, false, &vec![], &at).
                             eventually(visitor, &self.time_stream.broadcast(),&at, interval, options.get_deduplication()).1)
                     }
-                }*/
-                (at.clone(), stream.distribute(&mut 0, false, &vec![], &at).
-                        eventually(visitor, &self.time_stream.broadcast(),&at, interval, options.get_deduplication()).1)
+                }
+                /*(at.clone(), stream.distribute(&mut 0, false, &vec![], &at).
+                        eventually(visitor, &self.time_stream.broadcast(),&at, interval, options.get_deduplication()).1)*/
             }
             Expr::Since(e1, e2, interval) => {
                 let (at, lhs) = self.create_stream_from_evaluation_plan(visitor, *e1.clone(), options.clone(), let_stream_map, let_attrs_map);
