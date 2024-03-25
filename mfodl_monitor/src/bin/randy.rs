@@ -495,14 +495,14 @@ fn timely_benchmark(worker_num: Vec<i32>, operators: Vec<i32>, free_variables: V
     }
 }
 
-fn verify_results(actual: BTreeMap<usize, Vec<Vec<Constant>>>, mut expected: BTreeMap<usize, Vec<Vec<Constant>>>, ) -> bool {
+fn verify_results(actual: BTreeMap<usize, Vec<Vec<Constant>>>, mut expected: BTreeMap<usize, Vec<Vec<Constant>>>) -> bool {
     if actual.len() != expected.len() {
         println!("Unequal length actual {} != expected {}", actual.len(), expected.len());
         return false;
     }
 
     for (key, values1) in actual {
-        return if let Some(exp_values1) = expected.get_mut(&key) {
+        if let Some(exp_values1) = expected.get_mut(&key) {
             let mut values = HashSet::with_capacity(values1.len());
             for v in values1 { values.insert(v); }
             let mut exp_values = HashSet::with_capacity(exp_values1.len());
@@ -510,16 +510,20 @@ fn verify_results(actual: BTreeMap<usize, Vec<Vec<Constant>>>, mut expected: BTr
 
             if values.len() != exp_values.len() {
                 println!("Unequal number of records at Keys: ({})   actual {} != expected {}", key, values.len(), exp_values.len());
-                return false;
+                return false
             }
 
-            values.iter().all(|x| if exp_values.contains(x) { true } else {
+            let x = values.iter().all(|x| if exp_values.contains(x) { true } else {
                 println!("Tuple {:?} is not in expected results", x);
                 false
-            })
+            });
+
+            if !x {
+                return false
+            }
         } else {
             println!("Miss matching Keys: ({})", key);
-            false
+            return false
         }
     }
     println!("Results Verified succesfully");

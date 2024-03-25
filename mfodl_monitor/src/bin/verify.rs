@@ -185,10 +185,17 @@ fn delay_input(policy: String, path_data: String, path_result: String, fv: Vec<u
         .collect();
 
 
-    let verdict = verify_results(build_btree(actual_res.clone(), fv.clone()), expected.clone());
-    let verdict1 = verify_results1(build_btree(actual_res, fv), expected.clone());
+    let x = build_btree(actual_res.clone(), fv.clone());
+    let verdict = verify_results(x.clone(), expected.clone());
+
+    let verdict1 = verify_results1(build_btree(actual_res.clone(), fv.clone()), expected.clone());
     assert!(verdict);
     println!("-------------------- Verdict 0 passed");
+
+    if !verdict1 {
+        print_operator_result(x);
+    }
+
     assert!(verdict1);
     println!("-------------------- Verdict 1 passed");
     println!("-------------------- finsihed -------------------");
@@ -274,10 +281,17 @@ fn out_order_tuple_input(policy: String, path_data: String, path_result: String,
         .collect();
 
 
-    let verdict = verify_results(build_btree(actual_res.clone(), fv.clone()), expected.clone());
-    let verdict1 = verify_results1(build_btree(actual_res, fv), expected.clone());
+    let x = build_btree(actual_res.clone(), fv.clone());
+    let verdict = verify_results(x.clone(), expected.clone());
+
+    let verdict1 = verify_results1(build_btree(actual_res.clone(), fv.clone()), expected.clone());
     assert!(verdict);
     println!("-------------------- Verdict 0 passed");
+
+    if !verdict1 {
+        print_operator_result(x);
+    }
+
     assert!(verdict1);
     println!("-------------------- Verdict 1 passed");
     println!("-------------------- finsihed -------------------");
@@ -354,10 +368,17 @@ fn out_order_input(policy: String, path_data: String, path_result: String, fv: V
         .map(|(time, tuples)| (time, tuples))
         .collect();
 
-    let verdict = verify_results(build_btree(actual_res.clone(), fv.clone()), expected.clone());
-    let verdict1 = verify_results1(build_btree(actual_res, fv), expected.clone());
+    let x = build_btree(actual_res.clone(), fv.clone());
+    let verdict = verify_results(x.clone(), expected.clone());
+
+    let verdict1 = verify_results1(build_btree(actual_res.clone(), fv.clone()), expected.clone());
     assert!(verdict);
     println!("-------------------- Verdict 0 passed");
+
+    if !verdict1 {
+        print_operator_result(x);
+    }
+
     assert!(verdict1);
     println!("-------------------- Verdict 1 passed");
     println!("-------------------- finsihed -------------------");
@@ -433,10 +454,17 @@ fn reverse_order_input(policy: String, path_data: String, path_result: String, f
         .map(|(time, tuples)| (time, tuples))
         .collect();
 
-    let verdict = verify_results(build_btree(actual_res.clone(), fv.clone()), expected.clone());
-    let verdict1 = verify_results1(build_btree(actual_res, fv), expected.clone());
+    let x = build_btree(actual_res.clone(), fv.clone());
+    let verdict = verify_results(x.clone(), expected.clone());
+
+    let verdict1 = verify_results1(build_btree(actual_res.clone(), fv.clone()), expected.clone());
     assert!(verdict);
     println!("-------------------- Verdict 0 passed");
+
+    if !verdict1 {
+        print_operator_result(x);
+    }
+
     assert!(verdict1);
     println!("-------------------- Verdict 1 passed");
     println!("-------------------- finsihed -------------------");
@@ -510,14 +538,15 @@ fn in_order_input(policy: String, path_data: String, path_result: String, fv: Ve
         .map(|(time, tuples)| (time, tuples))
         .collect();
 
-    //print_operator_result(build_btree(actual_res.clone(), fv.clone()));
-    let verdict = verify_results(build_btree(actual_res.clone(), fv.clone()), expected.clone());
-    let verdict1 = verify_results1(build_btree(actual_res, fv), expected.clone());
+    let x = build_btree(actual_res.clone(), fv.clone());
+    let verdict = verify_results(x.clone(), expected.clone());
+
+    let verdict1 = verify_results1(build_btree(actual_res.clone(), fv.clone()), expected.clone());
     assert!(verdict);
     println!("-------------------- Verdict 0 passed");
 
     if !verdict1 {
-
+        print_operator_result(x);
     }
 
     assert!(verdict1);
@@ -579,7 +608,7 @@ fn verify_results(actual: BTreeMap<usize, Vec<Vec<Constant>>>, mut expected: BTr
     }
 
     for (key, values1) in actual {
-        return if let Some(exp_values1) = expected.get_mut(&key) {
+        if let Some(exp_values1) = expected.get_mut(&key) {
             let mut values = HashSet::with_capacity(values1.len());
             for v in values1 { values.insert(v); }
             let mut exp_values = HashSet::with_capacity(exp_values1.len());
@@ -587,16 +616,20 @@ fn verify_results(actual: BTreeMap<usize, Vec<Vec<Constant>>>, mut expected: BTr
 
             if values.len() != exp_values.len() {
                 println!("Unequal number of records at Keys: ({})   actual {} != expected {}", key, values.len(), exp_values.len());
-                return false;
+                return false
             }
 
-            values.iter().all(|x| if exp_values.contains(x) { true } else {
+            let x = values.iter().all(|x| if exp_values.contains(x) { true } else {
                 println!("Tuple {:?} is not in expected results", x);
                 false
-            })
+            });
+
+            if !x {
+                return false
+            }
         } else {
             println!("Miss matching Keys: ({})", key);
-            false
+             return false
         }
     }
     println!("Results Verified succesfully");
