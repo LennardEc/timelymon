@@ -36,6 +36,10 @@ name = "verify"
 path = "src/bin/verify.rs"
 
 [[bin]]
+name = "dyn_verify"
+path = "src/bin/dynamic_verify.rs"
+
+[[bin]]
 name = "count"
 path = "src/bin/count_ahead.rs"
 

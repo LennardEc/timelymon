@@ -6,7 +6,7 @@ extern crate timely;
 extern crate structopt;
 
 use std::cmp::max;
-use std::collections::{BTreeMap, HashMap};
+use std::collections::{BTreeMap, HashMap, HashSet};
 use std::env;
 use std::fs::File;
 use std::io::{BufRead, BufReader};
@@ -185,8 +185,12 @@ fn delay_input(policy: String, path_data: String, path_result: String, fv: Vec<u
         .collect();
 
 
-    let verdict = verify_results(build_btree(actual_res, fv), expected.clone());
+    let verdict = verify_results(build_btree(actual_res.clone(), fv.clone()), expected.clone());
+    let verdict1 = verify_results1(build_btree(actual_res, fv), expected.clone());
     assert!(verdict);
+    println!("-------------------- Verdict 0 passed");
+    assert!(verdict1);
+    println!("-------------------- Verdict 1 passed");
     println!("-------------------- finsihed -------------------");
 }
 
@@ -270,8 +274,12 @@ fn out_order_tuple_input(policy: String, path_data: String, path_result: String,
         .collect();
 
 
-    let verdict = verify_results(build_btree(actual_res, fv), expected.clone());
+    let verdict = verify_results(build_btree(actual_res.clone(), fv.clone()), expected.clone());
+    let verdict1 = verify_results1(build_btree(actual_res, fv), expected.clone());
     assert!(verdict);
+    println!("-------------------- Verdict 0 passed");
+    assert!(verdict1);
+    println!("-------------------- Verdict 1 passed");
     println!("-------------------- finsihed -------------------");
 }
 
@@ -346,9 +354,12 @@ fn out_order_input(policy: String, path_data: String, path_result: String, fv: V
         .map(|(time, tuples)| (time, tuples))
         .collect();
 
-    //print_operator_result(build_btree(actual_res.clone(), fv.clone()));
-    let verdict = verify_results(build_btree(actual_res, fv), expected.clone());
+    let verdict = verify_results(build_btree(actual_res.clone(), fv.clone()), expected.clone());
+    let verdict1 = verify_results1(build_btree(actual_res, fv), expected.clone());
     assert!(verdict);
+    println!("-------------------- Verdict 0 passed");
+    assert!(verdict1);
+    println!("-------------------- Verdict 1 passed");
     println!("-------------------- finsihed -------------------");
 }
 
@@ -422,9 +433,12 @@ fn reverse_order_input(policy: String, path_data: String, path_result: String, f
         .map(|(time, tuples)| (time, tuples))
         .collect();
 
-    //print_operator_result(build_btree(actual_res.clone(), fv.clone()));
-    let verdict = verify_results(build_btree(actual_res, fv), expected.clone());
+    let verdict = verify_results(build_btree(actual_res.clone(), fv.clone()), expected.clone());
+    let verdict1 = verify_results1(build_btree(actual_res, fv), expected.clone());
     assert!(verdict);
+    println!("-------------------- Verdict 0 passed");
+    assert!(verdict1);
+    println!("-------------------- Verdict 1 passed");
     println!("-------------------- finsihed -------------------");
 }
 
@@ -451,7 +465,7 @@ fn in_order_input(policy: String, path_data: String, path_result: String, fv: Ve
 
     timely::execute(timely::Config::process(workers), move |worker| {
         let send = send.lock().unwrap().clone();
-        let (mut input, cap, mut time_input, time_cap,_probe) = worker.dataflow::<usize, _, _>(|scope| {
+        let (mut input, mut cap, mut time_input, mut time_cap,_probe) = worker.dataflow::<usize, _, _>(|scope| {
             let ((time_input, time_cap), time_stream) = scope.new_unordered_input::<TimeFlowValues>();
             let ((input, input_cap), stream) = scope.new_unordered_input::<String>();
 
@@ -477,10 +491,12 @@ fn in_order_input(policy: String, path_data: String, path_result: String, fv: Ve
                 }
 
                 input.session(cap.delayed(&new_prod)).give_iterator(send_data.into_iter());
+                time_cap = time_cap.delayed(&new_prod);
+                cap = cap.delayed(&new_prod);
                 worker.step();
             }
             let new_prod = times.len();
-            time_input.session(cap.delayed(&new_prod)).give(TimeFlowValues::EOS);
+            time_input.session(time_cap.delayed(&new_prod)).give(TimeFlowValues::EOS);
             input.session(cap.delayed(&new_prod)).give("<eos>".parse().unwrap());
             worker.step();
         }
@@ -495,12 +511,21 @@ fn in_order_input(policy: String, path_data: String, path_result: String, fv: Ve
         .collect();
 
     //print_operator_result(build_btree(actual_res.clone(), fv.clone()));
-    let verdict = verify_results(build_btree(actual_res, fv), expected.clone());
+    let verdict = verify_results(build_btree(actual_res.clone(), fv.clone()), expected.clone());
+    let verdict1 = verify_results1(build_btree(actual_res, fv), expected.clone());
     assert!(verdict);
+    println!("-------------------- Verdict 0 passed");
+
+    if !verdict1 {
+
+    }
+
+    assert!(verdict1);
+    println!("-------------------- Verdict 1 passed");
     println!("-------------------- finsihed -------------------");
 }
 
-fn verify_results(actual: BTreeMap<usize, Vec<Vec<Constant>>>, mut expected: BTreeMap<usize, Vec<Vec<Constant>>>, ) -> bool {
+fn verify_results1(actual: BTreeMap<usize, Vec<Vec<Constant>>>, mut expected: BTreeMap<usize, Vec<Vec<Constant>>>, ) -> bool {
     if actual.len() != expected.len() {
         println!(
             "Unequal length actual {} != expected {}",
@@ -546,6 +571,38 @@ fn verify_results(actual: BTreeMap<usize, Vec<Vec<Constant>>>, mut expected: BTr
     println!("Results Verified succesfully");
     true
 }
+
+fn verify_results(actual: BTreeMap<usize, Vec<Vec<Constant>>>, mut expected: BTreeMap<usize, Vec<Vec<Constant>>>) -> bool {
+    if actual.len() != expected.len() {
+        println!("Unequal length actual {} != expected {}", actual.len(), expected.len());
+        return false;
+    }
+
+    for (key, values1) in actual {
+        return if let Some(exp_values1) = expected.get_mut(&key) {
+            let mut values = HashSet::with_capacity(values1.len());
+            for v in values1 { values.insert(v); }
+            let mut exp_values = HashSet::with_capacity(exp_values1.len());
+            for v in exp_values1 { exp_values.insert(v.clone()); }
+
+            if values.len() != exp_values.len() {
+                println!("Unequal number of records at Keys: ({})   actual {} != expected {}", key, values.len(), exp_values.len());
+                return false;
+            }
+
+            values.iter().all(|x| if exp_values.contains(x) { true } else {
+                println!("Tuple {:?} is not in expected results", x);
+                false
+            })
+        } else {
+            println!("Miss matching Keys: ({})", key);
+            false
+        }
+    }
+    println!("Results Verified succesfully");
+    true
+}
+
 
 fn print_operator_result(res: BTreeMap<usize, Vec<Vec<Constant>>>) {
     res.iter().for_each(|(time,  tuples)| {

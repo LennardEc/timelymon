@@ -403,7 +403,7 @@ impl<'a, G: Scope<Timestamp = usize>> DataflowConstructor<G> {
                                 .once_zero_inf(visitor, buffer_input_stream, &at).1;
                             ops.filter_and_distribute().connect_loop(loop_handle);
 
-                            let out = ops;
+                            let out = ops.filter_trace();
                             (at.clone(), out)
                         } else {
                             println!("basic flow control");
@@ -415,7 +415,7 @@ impl<'a, G: Scope<Timestamp = usize>> DataflowConstructor<G> {
                                 .once_zero_inf(visitor, &self.time_stream.broadcast(), &at).1;
                             ops.filter_and_distribute().connect_loop(loop_handle);
 
-                            let out = ops;
+                            let out = ops.filter_trace();
                             (at.clone(), out)
                         }
                     } else {
@@ -435,7 +435,7 @@ impl<'a, G: Scope<Timestamp = usize>> DataflowConstructor<G> {
                                 .once(&mut 0, buffer_input_stream, &at, interval, options.get_deduplication()).1;
                             ops.filter_and_distribute().connect_loop(loop_time_handle);
 
-                            let out = ops;
+                            let out = ops.filter_trace();
                             (at.clone(), out)
                         } else {
                             println!("basic flow control");
@@ -447,7 +447,7 @@ impl<'a, G: Scope<Timestamp = usize>> DataflowConstructor<G> {
                                 .once(&mut 0, buffer_input_stream, &at, interval, options.get_deduplication()).1;
                             ops.filter_and_distribute().connect_loop(loop_handle);
 
-                            let out = ops;
+                            let out = ops.filter_trace();
                             (at.clone(), out)
                         }
                     } else {

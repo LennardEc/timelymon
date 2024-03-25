@@ -6,6 +6,9 @@ extern crate structopt;
 extern crate timely;
 extern crate nom;
 
+use timely::dataflow::operators::{ConnectLoop, Input, Map};
+use timely::dataflow::operators::Filter;
+
 use std::collections::{HashMap};
 use std::fs::File;
 use std::{env, io};
@@ -19,9 +22,10 @@ use mfodl_monitor::{create_dataflow, parse_formula};
 use std::path::PathBuf;
 
 use structopt::StructOpt;
+use timely::dataflow::channels::pact::Pipeline;
 use timely::dataflow::operators::capture::Extract;
 use timely::dataflow::operators::capture::Capture;
-use timely::dataflow::operators::{Probe, UnorderedInput};
+use timely::dataflow::operators::{Delay, Feedback, Operator, Probe, ToStream, UnorderedInput};
 use mfodl_monitor::dataflow_constructor::types::{OperatorOptions, TimeFlowValues};
 use mfodl_monitor::dataflow_constructor::types::TimeFlowValues::Timestamp;
 
@@ -97,7 +101,7 @@ fn main() {
     let out_put_mode = match args.mode_out_put {
         0 | 1 | 2 => args.mode_out_put,
         _ => {
-            println!("Passed out put mode is invalid!");
+            println!("Passed output mode is invalid!");
             3
         },
     };

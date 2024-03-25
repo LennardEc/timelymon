@@ -158,6 +158,7 @@ impl<G: Scope<Timestamp = usize>> SupportTimeOperators<G> for Stream<G, TimeFlow
     fn time_buffer(&self, cycle: &Stream<G, Record>) -> Stream<G, TimeFlowValues> {
         let mut stash = VecDeque::new();
         let mut send_data = true;
+        let worker_id = self.scope().index().clone();
 
         let out = self.binary_frontier(&cycle, Pipeline, Pipeline, "Buffer", move |_, _info| {
             let mut vector = Vec::new();
@@ -173,7 +174,10 @@ impl<G: Scope<Timestamp = usize>> SupportTimeOperators<G> for Stream<G, TimeFlow
                     data.swap(&mut vector1);
                     for d in vector1.drain(..) {
                         match d {
-                            Tracer(_, false) => {
+                            Tracer(id, false) => {
+                                if worker_id == id {
+                                    //println!("-------------------- {worker_id}  !=  {id}");
+                                }
                                 send_data = true;
                             }
                             _ => {}
@@ -206,6 +210,8 @@ pub trait SupportDataOperators<G: Scope<Timestamp = usize>> {
     fn future_data_buffer(&self, cycle: &Stream<G, Record>, batch_size: usize) -> Stream<G, Record>;
 
     fn filter_and_distribute(&self) -> Stream<G, Record>;
+
+    fn filter_trace(&self) -> Stream<G, Record>;
 }
 
 impl<G: Scope<Timestamp = usize>> SupportDataOperators<G> for Stream<G, Record> {
@@ -304,7 +310,7 @@ impl<G: Scope<Timestamp = usize>> SupportDataOperators<G> for Stream<G, Record> 
                                 if let Some(caps) = cap.as_mut() {
                                     //println!("Data Frontier {:?}", input1.frontier().frontier());
                                     //println!("Downgrad cap {:?} to {:?}", caps.time(), tp);
-                                    caps.downgrade(tp);
+                                    caps.downgrade(&(tp+1));
                                     retain_val = false;
                                     unique_tps.remove(tp);
                                 }
@@ -448,6 +454,10 @@ impl<G: Scope<Timestamp = usize>> SupportDataOperators<G> for Stream<G, Record> 
         self
             .filter(|rec| { match rec { Tracer(_, _) => true, _ => false } })
             .exchange(|rec| { match rec { Tracer(x, _) => *x, _ => 0, } } as u64)
+    }
+
+    fn filter_trace(&self) -> Stream<G, Record> {
+        self.filter(|rec| { match rec { Data(_, _) | MetaData(_,_) => true, _ => false } })
     }
 }
 
@@ -837,17 +847,14 @@ impl<G: Scope<Timestamp = usize>> Operators<G> for Stream<G, Record> {
                       for rec in vector1.drain(..) {
                           match rec {
                               Data(_, tuple) => {
-                                  //println!("LHS:  {:?}", tuple);
                                   let (key, non_key) = split_keys(tuple.clone(), &lhs_key_indices);
                                   save_keyed_tuple(&key, &non_key, *time, &mut lhs_stash);
                                   join_with_original_order(key, non_key, lhs_key_indices.clone(), *time, &rhs_stash, true).into_iter().for_each(|t| {
                                       output.session(&time).give(Data(true, t))
                                   });
-                                  /*join_with_other(key, non_key, *time, &rhs_stash, true).into_iter().for_each(|t| {
-                                      output.session(&time).give(Data(true, t))
-                                  });*/
                               }
-                              _ => output.session(&time).give(rec),
+                              MetaData(_,_) => output.session(&time).give(rec),
+                              _ => {}
                           }
                       };
                       notificator.notify_at(time.delayed(&time.time()));
@@ -858,17 +865,14 @@ impl<G: Scope<Timestamp = usize>> Operators<G> for Stream<G, Record> {
                       for rec in vector2.drain(..) {
                           match rec {
                               Data(_, tuple) => {
-                                  //println!("RHS:  {:?}", tuple);
                                   let (key, non_key) = split_keys(tuple.clone(), &rhs_key_indices);
                                   save_keyed_tuple(&key, &non_key, *time, &mut rhs_stash);
                                   join_with_original_order(key, non_key, lhs_key_indices.clone(), *time, &lhs_stash, false).into_iter().for_each(|t| {
                                       output.session(&time).give(Data(true, t))
                                   });
-                                  /*join_with_other(key, non_key, *time, &lhs_stash, false).into_iter().for_each(|t| {
-                                      output.session(&time).give(Data(true, t))
-                                  });*/
                               }
-                              _ => output.session(&time).give(rec),
+                              MetaData(_,_) => output.session(&time).give(rec),
+                              _ => {}
                           }
                       };
                       notificator.notify_at(time.delayed(&time.time()));
@@ -915,7 +919,8 @@ impl<G: Scope<Timestamp = usize>> Operators<G> for Stream<G, Record> {
                                         entry.insert(tuple);
                                     }
                                 }
-                                _ => output.session(&time).give(rec),
+                                MetaData(_,_) => output.session(&time).give(rec),
+                                _ => {}
                             }
                         };
                         notificator.notify_at(time.delayed(&time.time()));
@@ -933,7 +938,8 @@ impl<G: Scope<Timestamp = usize>> Operators<G> for Stream<G, Record> {
                                         entry.insert(ordered_tuple);
                                     }
                                 }
-                                _ => output.session(&time).give(rec),
+                                MetaData(_,_) => output.session(&time).give(rec),
+                                _ => {}
                             }
                         };
                         notificator.notify_at(time.delayed(&time.time()));
@@ -949,6 +955,7 @@ impl<G: Scope<Timestamp = usize>> Operators<G> for Stream<G, Record> {
         (lhs_attrs.clone(), output_stream)
     }
 
+    // todo adapt frontier to be dependent on beta
     fn anti_join(&self, visitor: &mut usize, rhs_stream: &Stream<G, Record>, lhs_attrs: &Vec<String>, rhs_attrs: &Vec<String>, ) -> (Vec<String>, Stream<G, Record>) {
         *visitor = visitor.clone() + 1;
 
@@ -979,7 +986,8 @@ impl<G: Scope<Timestamp = usize>> Operators<G> for Stream<G, Record> {
                                 save_tuple(tuple, *time, &mut lhs_stash);
                             }
                             // (FALSE AND NOT P)
-                            _ => output.session(&time).give(rec),
+                            MetaData(_,_) => output.session(&time).give(rec),
+                            _ => {}
                         }
                     };
                     notificator.notify_at(time.delayed(&time.time()));
@@ -993,7 +1001,8 @@ impl<G: Scope<Timestamp = usize>> Operators<G> for Stream<G, Record> {
                                 save_tuple(tuple, *time, &mut rhs_stash);
                             }
                             // out put false for example (P AND NOT TRUE)
-                            _ => output.session(&time).give(rec),
+                            MetaData(_,_) => output.session(&time).give(rec),
+                            _ => {}
                         }
                     };
                     notificator.notify_at(time.delayed(&time.time()));
