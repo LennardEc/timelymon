@@ -483,7 +483,8 @@ impl<'a, G: Scope<Timestamp = usize>> DataflowConstructor<G> {
                         if options.get_advanced_flow_control() {
                             println!("Eventually advanced");
                             let mut scope = stream.scope();
-                            let (loop_handle, loop_stream) = scope.feedback(1);
+                            let summary = if interval.is_infinite() {1} else { interval.get_raw_end()+1 };
+                            let (loop_handle, loop_stream) = scope.feedback(summary);
                             let buffer_input_stream = &self.time_stream.broadcast().time_buffer(&loop_stream);
                             let ops = stream
                                 .distribute(&mut 0, false, &vec![], &at)
@@ -496,7 +497,8 @@ impl<'a, G: Scope<Timestamp = usize>> DataflowConstructor<G> {
                         } else {
                             println!("Eventually basic");
                             let mut scope = stream.scope();
-                            let (loop_handle, loop_stream) = scope.feedback(1);
+                            let summary = if interval.is_infinite() {1} else { interval.get_raw_end()+1 };
+                            let (loop_handle, loop_stream) = scope.feedback(summary);
                             let ops = stream
                                 .distribute(&mut 0, false, &vec![], &at)
                                 .future_data_buffer(&loop_stream, options.get_flow_control_batches())

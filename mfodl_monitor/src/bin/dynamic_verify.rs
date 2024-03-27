@@ -61,7 +61,7 @@ fn main() {
     prepare_formula(formula.clone());
     prepare_signature(signature);
 
-    let ts = vec![50,100,250];
+    let ts = vec![50];//,100,250];
     for s in ts.clone() {
         println!("Create data set: {s}");
         generate_data("f".to_string(), s);
@@ -69,17 +69,18 @@ fn main() {
 
     for s in ts {
         println!("Verify {s}");
-        dynamic_verify(formula.clone(), workers, s, runs as i32);
+        dynamic_verify(formula.clone(), workers, s, runs as i32, advanced_flow_control);
     }
 }
 
-fn dynamic_verify(formula: String, worker: usize, t: i32, num_runs: i32) {
+fn dynamic_verify(formula: String, worker: usize, t: i32, num_runs: i32, advanced_flow_control: usize) {
     for n in 0..num_runs {
         println!("  Run {:?}/{num_runs}", n+1);
         match Command::new(PATH_TO_TIMELYMON).arg(&formula)
             .arg("-m").arg("0")
             .arg("-o").arg(&format!("timely_res_f_{t}.txt"))
             .arg("-w").arg(&format!("{worker}"))
+            .arg("--advanced-flow-control-off").arg(format!("{:?}", advanced_flow_control))
             .arg(&format!("wm_f_{t}.csv"))
             .output() {
             Ok(output) => {

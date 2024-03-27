@@ -425,7 +425,7 @@ impl<G: Scope<Timestamp = usize>> SupportDataOperators<G> for Stream<G, Record> 
                             //println!("Current tp {:?}", tp);
                             if [input1.frontier()].iter().all(|f| !f.less_equal(tp)) {
                                 if let Some(caps) = cap.as_mut() {
-                                    //println!("Data Frontier {:?}", input1.frontier().frontier());
+                                    //println!("Buffer Data Frontier Data: {:?}   Loop: {:?}", input1.frontier().frontier(), input2.frontier().frontier());
                                     //println!("Downgrad cap {:?} to {:?}", caps.time(), tp+1);
                                     caps.downgrade(&(tp+1));
                                     retain_val = false;
@@ -443,6 +443,7 @@ impl<G: Scope<Timestamp = usize>> SupportDataOperators<G> for Stream<G, Record> 
                 });
 
                 if eos_seen && stash.is_empty() && [input1.frontier()].iter().all(|f| !f.less_equal(&(eos_tp+1))) {
+                    //println!("Buffer cap none");
                     cap = None;
                 }
             }
@@ -2178,6 +2179,9 @@ impl<G: Scope<Timestamp = usize>> Operators<G> for Stream<G, Record> {
         let mut unique_beta : HashMap<usize, HashSet<Vec<Constant>>> = HashMap::with_capacity(8);
         let mut unique_res : HashMap<usize, HashSet<Vec<Constant>>> = HashMap::with_capacity(8);
 
+        /*let mut times : Vec<usize> = Vec::with_capacity(8);
+        let mut unique_times : HashSet<usize> = HashSet::with_capacity(8);*/
+
         let mut received = false;
         let mut lowest_tp_ts = 0;
         let mut highest_tp_ts = 0;
@@ -2189,7 +2193,7 @@ impl<G: Scope<Timestamp = usize>> Operators<G> for Stream<G, Record> {
         let out = if !deduplication {stream_deduplicated_output} else {stream_not_deduplicated_output};
 
         let output_stream = self.binary_frontier(time_stream, Pipeline, Pipeline, "Eventually", move |capability, _info| {
-            //let mut notificator = FrontierNotificator::new();
+            let mut notificator = FrontierNotificator::new();
             let mut data_vec = Vec::new();
             let mut time_vec = Vec::new();
             let mut cap = Some(capability);
@@ -2197,7 +2201,7 @@ impl<G: Scope<Timestamp = usize>> Operators<G> for Stream<G, Record> {
             move |data_input, time_input, output| {
                 time_input.for_each(|time, data| {
                     let tp = time.time().clone();
-                    //notificator.notify_at(time.delayed(&tp));
+                    notificator.notify_at(time.delayed(&tp));
                     //println!("Time stream @{}", tp);
 
                     let mut relevant_tp : HashSet<usize> = HashSet::with_capacity(4);
@@ -2280,7 +2284,7 @@ impl<G: Scope<Timestamp = usize>> Operators<G> for Stream<G, Record> {
 
                 data_input.for_each(|time, data| {
                     let tp = time.time().clone();
-                    //notificator.notify_at(time.delayed(&tp));
+                    notificator.notify_at(time.delayed(&tp));
                     data.swap(&mut data_vec);
                     for rec in data_vec.drain(..) {
                         match rec {
@@ -2338,9 +2342,115 @@ impl<G: Scope<Timestamp = usize>> Operators<G> for Stream<G, Record> {
                 });
 
                 //println!("------------------EVENTUALLY Frontier\ntime {:?}\ndata {:?}", time_input.frontier().frontier(), data_input.frontier().frontier());
-
                 // notificator does not advance since it need frontier + b to release
-                /*notificator.for_each(&[time_input.frontier(), data_input.frontier()], |time, _| {
+                //let mut continue_retain = true;
+                /*let mut remove : HashSet<usize> = HashSet::new();
+                for current_tp in times.clone() {
+                    if [data_input.frontier(), time_input.frontier()].iter().all(|f| !f.less_equal(&current_tp)) {
+                        println!("Is inside clean-up {:?}", current_tp);
+                        let has_ts = tp_to_ts.contains_key(&current_tp);
+                        if !interval.is_infinite() && has_ts {
+                            let b = interval.get_raw_end();
+
+                            // get the ts of the frontier tp
+                            let current_ts = *tp_to_ts.entry(current_tp).or_default();
+
+                            // get all tps for this ts and below
+                            if !(b > current_ts) {
+                                let cut_off = current_ts - b;
+                                let mut to_remove = Vec::new();
+
+                                if let Some((_low, up)) = ts_to_tp.get_mut(&cut_off) {
+                                    let range : Vec<usize> = (lowest_tp_ts..(*up+1)).collect();
+                                    to_remove = range;
+                                }
+
+                                for t in to_remove {
+                                    if let Some(cap) = cap.as_mut() {
+                                        cap.downgrade(&(t+1));
+                                        lowest_tp_ts = t+1;
+                                    }
+
+                                    remove.insert(t);
+                                    new_beta.remove(&t);
+                                    unique_res.remove(&t).unwrap_or_default();
+                                    unique_beta.remove(&t).unwrap_or_default();
+                                    results.remove(&t);
+                                    obs_seq.clean_up(t, *tp_to_ts.entry(t).or_default());
+                                }
+                            }
+                        }
+                    } else {
+                        println!("current tp {:?}", current_tp);
+                        break
+                    }
+                }
+
+                times.retain(|tp| {
+                    if remove.contains(tp) {
+                        unique_times.remove(&tp);
+                        false
+                    } else {
+                        true
+                    }
+                });
+                remove.clear();
+
+                println!(" data input {:?}   time input {:?}  {:?} == {:?}, {eos_flag} {:?}", data_input.frontier().frontier(), time_input.frontier().frontier(), eos_tp, time_eos_seen, [data_input.frontier()].iter().all(|f| !f.less_equal(&eos_tp)));
+                if eos_flag && time_eos_seen == eos_tp && [time_input.frontier()].iter().all(|f| !f.less_equal(&eos_tp)) {
+                    cap = None;
+                    println!("cap is none")
+                }*/
+
+                /*times.retain(|current_tp| {
+         // if frontier x and stash does not contain any tuples for x, downgrade cap
+         if continue_retain {
+             let mut retain_val = true;
+             if [data_input.frontier(), time_input.frontier()].iter().all(|f| !f.less_equal(current_tp)) {
+                 let has_ts = tp_to_ts.contains_key(&current_tp);
+                 if !interval.is_infinite() && has_ts {
+                     let b = interval.get_raw_end();
+
+                     // get the ts of the frontier tp
+                     let current_ts = *tp_to_ts.entry(*current_tp).or_default();
+
+                     // get all tps for this ts and below
+                     if !(b > current_ts) {
+                         let cut_off = current_ts - b;
+                         let mut to_remove = Vec::new();
+
+                         if let Some((_low, up)) = ts_to_tp.get_mut(&cut_off) {
+                             let range : Vec<usize> = (lowest_tp_ts..(*up+1)).collect();
+                             to_remove = range;
+                         }
+
+                         for t in to_remove {
+                             if let Some(cap) = cap.as_mut() {
+                                 cap.downgrade(&(t+1));
+                                 lowest_tp_ts = t+1;
+                             }
+
+                             new_beta.remove(&t);
+                             unique_res.remove(&t).unwrap_or_default();
+                             unique_beta.remove(&t).unwrap_or_default();
+                             results.remove(&t);
+                             obs_seq.clean_up(t, *tp_to_ts.entry(t).or_default());
+                         }
+                     }
+                 }
+             }
+             if eos_flag && *current_tp == eos_tp {
+                 cap = None;
+             }
+             retain_val
+         } else {
+             if eos_flag && *current_tp == eos_tp {
+                 cap = None;
+             }
+             true
+         }
+     });*/
+                notificator.for_each(&[time_input.frontier(), data_input.frontier()], |time, _| {
                     let current_tp = time.time().clone();
                     //println!("Noficator tp {:?}", current_tp);
                     let has_ts = tp_to_ts.contains_key(&current_tp);
@@ -2380,12 +2490,7 @@ impl<G: Scope<Timestamp = usize>> Operators<G> for Stream<G, Record> {
                     if eos_flag && current_tp == eos_tp {
                         cap = None;
                     }
-                });*/
-
-                //println!(" data input {:?}   time input {:?}", data_input.frontier().frontier(), time_input.frontier().frontier());
-                if eos_flag && time_eos_seen == eos_tp { //&& [data_input.frontier()].iter().all(|f| !f.less_equal(&eos_tp)) {
-                    cap = None;
-                }
+                });
             }
         });
 
