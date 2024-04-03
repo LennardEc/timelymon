@@ -9,7 +9,7 @@ use std::iter::zip;
 use timely::dataflow::channels::pact::{ParallelizationContract, Pipeline};
 use timely::dataflow::channels::pact::Exchange as PactExchange;
 
-use timely::dataflow::operators::{Operator, Map, Capability, FrontierNotificator, Filter, Exchange};
+use timely::dataflow::operators::{Operator, Map, Capability, FrontierNotificator, Filter, Exchange, Branch};
 
 use timely::dataflow::{Scope, Stream};
 
@@ -134,6 +134,7 @@ fn ternary_frontier<B, L, G, P1, P2, P3>(
     let mut lhs_input = builder.new_input(&lhs_stream, lhs_pact);
     let mut rhs_input = builder.new_input(&rhs_stream, rhs_pact);
     let (mut output_wrapper, output_stream) = builder.new_output();
+    //let (mut x, mut y) = builder.new_output();
 
     builder.build(move |mut capability| {
         let capability = capability.pop().unwrap();
@@ -259,6 +260,7 @@ impl<G: Scope<Timestamp = usize>> SupportDataOperators<G> for Stream<G, Record> 
 
                 input2.for_each(|_time, data| {
                     data.swap(&mut vector_loop);
+                    // if !vec.is_empty() = send_data = true;
                     for d in vector_loop.drain(..) {
                         match d {
                             Tracer(_, true) => {
@@ -2184,13 +2186,16 @@ impl<G: Scope<Timestamp = usize>> Operators<G> for Stream<G, Record> {
         let mut highest_tp_ts = 0;
 
         let mut eos_flag = false;
+        let mut max_data_tp = 0;
+        let mut max_time_tp = 0;
         let mut eos_tp = 0;
         let mut time_eos_seen = 0;
+
 
         let out = if !deduplication {stream_deduplicated_output} else {stream_not_deduplicated_output};
 
         let output_stream = self.binary_frontier(time_stream, Pipeline, Pipeline, "Eventually", move |capability, _info| {
-            let mut notificator = FrontierNotificator::new();
+            let mut notificator : FrontierNotificator<usize> = FrontierNotificator::new();
             let mut data_vec = Vec::new();
             let mut time_vec = Vec::new();
             let mut cap = Some(capability);
@@ -2198,6 +2203,7 @@ impl<G: Scope<Timestamp = usize>> Operators<G> for Stream<G, Record> {
             move |data_input, time_input, output| {
                 time_input.for_each(|time, data| {
                     let tp = time.time().clone();
+                    max_time_tp = max(max_time_tp, tp);
                     notificator.notify_at(time.delayed(&tp));
 
                     let mut relevant_tp : HashSet<usize> = HashSet::with_capacity(4);
@@ -2280,6 +2286,7 @@ impl<G: Scope<Timestamp = usize>> Operators<G> for Stream<G, Record> {
 
                 data_input.for_each(|time, data| {
                     let tp = time.time().clone();
+                    max_data_tp = max(max_data_tp, tp);
                     notificator.notify_at(time.delayed(&tp));
                     data.swap(&mut data_vec);
                     for rec in data_vec.drain(..) {
@@ -2378,6 +2385,10 @@ impl<G: Scope<Timestamp = usize>> Operators<G> for Stream<G, Record> {
                         cap = None;
                     }
                 });
+
+                if interval.is_infinite() && eos_flag && time_eos_seen == eos_tp && eos_tp == max_data_tp && max_data_tp == max_time_tp {
+                    cap = None;
+                }
             }
         });
 
@@ -2393,6 +2404,9 @@ impl<G: Scope<Timestamp = usize>> Operators<G> for Stream<G, Record> {
         let mut end_of_stream = false;
         let mut end_of_stream_tp = 0;
 
+        let mut max_tp = 0;
+        let mut max_tp_modified = false;
+
         let output = self.unary_frontier(Pipeline, "Eventually_zero_inf", |capability, _| {
             let mut data_vec = Vec::new();
             let mut cap = Some(capability);
@@ -2400,6 +2414,8 @@ impl<G: Scope<Timestamp = usize>> Operators<G> for Stream<G, Record> {
             move |input, output| {
                 input.for_each(|time, data| {
                     let tp = time.time().clone();
+                    max_tp = max(max_tp, tp);
+                    max_tp_modified = true;
                     data.swap(&mut data_vec);
                     for rec in data_vec.drain(..) {
                         match rec {
@@ -2419,6 +2435,8 @@ impl<G: Scope<Timestamp = usize>> Operators<G> for Stream<G, Record> {
                                     for v in range {
                                         output.session(&cap.delayed(&v)).give(Data(true, tuple.clone()));
                                     }
+                                } else {
+                                    println!("cap is missing")
                                 }
                             }
                             MetaData(flag, is) => {
@@ -2438,7 +2456,9 @@ impl<G: Scope<Timestamp = usize>> Operators<G> for Stream<G, Record> {
                 });
 
                 //println!("------------------EVENTUALLY Frontier {:?}", input.frontier().frontier());
-                if end_of_stream && [input.frontier()].iter().all(|f| !f.less_equal(&end_of_stream_tp)) {
+                println!("end of stream {:?} && max_tp {:?} == {:?} end_of_stream_tp && {:?} max_tp_modified", end_of_stream, max_tp, end_of_stream_tp, max_tp_modified);
+                if end_of_stream && max_tp == end_of_stream_tp && max_tp_modified && [input.frontier()].iter().all(|f| !f.less_equal(&end_of_stream_tp)) {
+                    println!("cap none");
                     cap = None;
                 }
             }

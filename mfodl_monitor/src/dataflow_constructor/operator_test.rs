@@ -7818,7 +7818,11 @@ mod test {
                 }
                 worker.step();
             }
-            let tmp_cap = cap_lhs.delayed(&max_length.clone());
+            worker.step();
+            worker.step();
+            worker.step();
+
+            let tmp_cap = cap_lhs.delayed(&(max_length.clone()+1));
             lhs_input.session(tmp_cap).give(Record::MetaData(false, false));
         }).unwrap();
 

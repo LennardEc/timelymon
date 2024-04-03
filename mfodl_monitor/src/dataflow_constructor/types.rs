@@ -1,4 +1,8 @@
+use std::cmp::Ordering;
 use std::fmt::{Formatter, self};
+use timely::PartialOrder;
+use timely::progress::{PathSummary, Timestamp};
+use dataflow_constructor::types::TDataTime::TimePoint;
 use parser::formula_syntax_tree::Constant;
 
 #[derive(Abomonation, Clone, Debug, PartialEq, Eq, PartialOrd, Ord, Hash)]
@@ -9,6 +13,140 @@ pub enum FlowValues {
     MetaData(bool, bool),
     // Indication that a batch was processed, with the emission worker index: true for data, false for time
     Tracer(usize, bool),
+}
+
+#[derive(Abomonation, Clone, Debug, Ord, Hash)]
+enum TDataTime {
+    TimePoint(usize),
+    Top
+}
+
+impl PartialOrd<TDataTime> for TDataTime {
+    fn partial_cmp(&self, other: &Self) -> Option<Ordering> {
+        let (is_val_lhs, val_lhs) = if let TimePoint(x) = self {
+            (true, x)
+        } else {
+            (false, &0usize)
+        };
+
+        let (is_val_rhs, val_rhs) = if let TimePoint(x) = other {
+            (true, x)
+        } else {
+            (false, &0usize)
+        };
+
+        if is_val_lhs && is_val_rhs {
+            if val_lhs > val_rhs {
+                Some(Ordering::Greater)
+            } else if val_lhs < val_rhs {
+                Some(Ordering::Less)
+            } else {
+                Some(Ordering::Equal)
+            }
+        } else if !is_val_lhs && is_val_rhs {
+            Some(Ordering::Greater)
+        } else if is_val_lhs && !is_val_rhs {
+            Some(Ordering::Less)
+        } else {
+            Some(Ordering::Equal)
+        }
+    }
+}
+
+impl PartialEq<TDataTime> for TDataTime {
+    fn eq(&self, other: &Self) -> bool {
+        if let TDataTime::TimePoint(x) = other {
+            match self {
+                TDataTime::TimePoint(y) => x==y,
+                TDataTime::Top => false
+            }
+        } else {
+            match self {
+                TDataTime::TimePoint(_) => false,
+                TDataTime::Top => true
+            }
+        }
+    }
+}
+
+impl Eq for TDataTime {}
+
+impl PartialOrder for TDataTime {
+    fn less_equal(&self, other: &Self) -> bool {
+        if let TDataTime::TimePoint(x) = self {
+            match other {
+                TDataTime::TimePoint(y) => x <= y,
+                TDataTime::Top => true
+            }
+        } else {
+            match other {
+                TDataTime::TimePoint(_) => true,
+                TDataTime::Top => true
+            }
+        }
+    }
+}
+
+impl Default for TDataTime {
+    fn default() -> Self { TimePoint(0) }
+}
+
+impl PathSummary<TDataTime> for TDataTime {
+    fn results_in(&self, src: &TDataTime) -> Option<TDataTime> {
+        let (is_val_lhs, val_lhs) = if let TimePoint(x) = self {
+            (true, x)
+        } else {
+            (false, &0usize)
+        };
+
+        let (is_val_rhs, val_rhs) = if let TimePoint(x) = src {
+            (true, x)
+        } else {
+            (false, &0usize)
+        };
+
+        if is_val_lhs && is_val_rhs {
+            if let Some(x) = val_lhs.checked_add(*val_rhs) {
+                Some(TimePoint(x))
+            } else {
+                None
+            }
+        } else {
+            Some(TDataTime::Top)
+        }
+    }
+
+    fn followed_by(&self, other: &Self) -> Option<Self> {
+        let (is_val_lhs, val_lhs) = if let TimePoint(x) = self {
+            (true, x)
+        } else {
+            (false, &0usize)
+        };
+
+        let (is_val_rhs, val_rhs) = if let TimePoint(x) = other {
+            (true, x)
+        } else {
+            (false, &0usize)
+        };
+
+        if is_val_lhs && is_val_rhs {
+            if let Some(x) = val_lhs.checked_add(*val_rhs) {
+                Some(TimePoint(x))
+            } else {
+                None
+            }
+        } else {
+            Some(TDataTime::Top)
+        }
+    }
+}
+
+impl Timestamp for TDataTime {
+    type Summary = TDataTime;
+
+    fn minimum() -> Self {
+        TimePoint(0)
+    }
 }
 
 #[derive(Abomonation, Clone, Debug, PartialEq, Eq, PartialOrd, Ord, Hash)]
