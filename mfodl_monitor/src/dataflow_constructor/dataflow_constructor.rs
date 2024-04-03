@@ -4,7 +4,7 @@ use std::collections::{HashMap, HashSet};
 use std::iter::zip;
 
 use timely::dataflow::channels::pact::{Exchange, Pipeline};
-use timely::dataflow::operators::{Feedback, Map, Reclock};
+use timely::dataflow::operators::{Feedback, Map};
 use timely::dataflow::operators::ConnectLoop;
 use timely::dataflow::operators::{Broadcast, Operator};
 use timely::dataflow::operators::FrontierNotificator;
@@ -13,7 +13,7 @@ use timely::dataflow::{Stream, Scope};
 use parse_formula;
 
 use constants::calculate_hash;
-use dataflow_constructor::types::{FlowValues::Data as Data, FlowValues::MetaData as MetaData, OperatorOptions, Record as Record, TimeFlowValues};
+use dataflow_constructor::types::{FlowValues::Data as Data, FlowValues::MetaData as MetaData, OperatorOptions, Record as Record, TDataTime, TimeFlowValues};
 
 use evaluation_plan_generator::evaluation_plan_generator::Expr::*;
 use evaluation_plan_generator::evaluation_plan_generator::*;
@@ -29,13 +29,13 @@ type MonitorStream<G> = Stream<G, Record>;
 type DataStream<G> = Stream<G, String>;
 type TimeStream<G> = Stream<G, TimeFlowValues>;
 
-struct DataflowConstructor<G: Scope<Timestamp = usize>> {
+struct DataflowConstructor<G: Scope<Timestamp = TDataTime>> {
     data_stream: Stream<G, String>,
     stream_map: HashMap<Expr, (Vec<String>, MonitorStream<G>)>,
     time_stream: Stream<G, TimeFlowValues>
 }
 
-pub fn create_dataflow<G: Scope<Timestamp = usize>>(policy: Formula, data_stream: DataStream<G>, time_stream: TimeStream<G>, options: OperatorOptions) -> (Vec<String>, MonitorStream<G>) {
+pub fn create_dataflow<G: Scope<Timestamp = TDataTime>>(policy: Formula, data_stream: DataStream<G>, time_stream: TimeStream<G>, options: OperatorOptions) -> (Vec<String>, MonitorStream<G>) {
     let output_time_steam = time_stream.clone();
     let mut dataflow_constructor = DataflowConstructor {
         data_stream,
@@ -61,7 +61,7 @@ pub fn create_dataflow<G: Scope<Timestamp = usize>>(policy: Formula, data_stream
 }
 
 
-impl<'a, G: Scope<Timestamp = usize>> DataflowConstructor<G> {
+impl<'a, G: Scope<Timestamp = TDataTime>> DataflowConstructor<G> {
     fn create_base_stream(&mut self, visitor: &mut usize, f: &Formula) -> (Vec<String>, MonitorStream<G>) {
         *visitor = visitor.clone() + 1;
         let (f_name, args) = new_split_fact(f);
@@ -82,8 +82,7 @@ impl<'a, G: Scope<Timestamp = usize>> DataflowConstructor<G> {
                                 return;
                             }
 
-                            let tp = time.time().clone();
-
+                            let TP = if let TDataTime::TimePoint(x) = time.time() { Some(x) } else { None };
                             let name_copy = f_name.clone();
                             let f_vars_args_copy = f_vars_args.clone();
 
@@ -119,16 +118,18 @@ impl<'a, G: Scope<Timestamp = usize>> DataflowConstructor<G> {
                                                         }
                                                     }
 
-                                                    if stash.contains_key(&tp) {
-                                                        if !stash.entry(tp).or_default().contains(d) {
-                                                            stash.entry(tp).or_default().insert(d.clone());
+                                                    if let Some(tp) = TP {
+                                                        if stash.contains_key(&tp) {
+                                                            if !stash.entry(*tp).or_default().contains(d) {
+                                                                stash.entry(*tp).or_default().insert(d.clone());
+                                                                output.session(&time).give(Data(true, new_vars));
+                                                            }
+                                                        } else {
+                                                            let mut tmp = HashSet::with_capacity(8);
+                                                            tmp.insert(d.clone());
+                                                            stash.insert(*tp, tmp);
                                                             output.session(&time).give(Data(true, new_vars));
                                                         }
-                                                    } else {
-                                                        let mut tmp = HashSet::with_capacity(8);
-                                                        tmp.insert(d.clone());
-                                                        stash.insert(tp, tmp);
-                                                        output.session(&time).give(Data(true, new_vars));
                                                     }
                                                 }
                                             }
@@ -145,7 +146,9 @@ impl<'a, G: Scope<Timestamp = usize>> DataflowConstructor<G> {
                         }
 
                         notifier.for_each(&[input.frontier()], |time, _inf| {
-                            stash.remove(&time);
+                            if let TDataTime::TimePoint(tp) = time.time() {
+                                stash.remove(&tp);
+                            }
                         });
                     }
                 })
@@ -159,7 +162,7 @@ impl<'a, G: Scope<Timestamp = usize>> DataflowConstructor<G> {
                                 return;
                             }
 
-                            let tp = time.time().clone();
+                            let TP = if let TDataTime::TimePoint(x) = time.time() { Some(x) } else { None };
                             let name_copy = f_name.clone();
 
                             data.iter().for_each(|d| {
@@ -169,30 +172,32 @@ impl<'a, G: Scope<Timestamp = usize>> DataflowConstructor<G> {
                                             output.session(&time).give(Data(true, vec![]));
                                         } else {
                                             if name == name_copy {
-                                                if stash.contains_key(&tp) {
-                                                    if !stash.entry(tp).or_default().contains(d) {
-                                                        stash.entry(tp).or_default().insert(d.clone());
+                                                if let Some(tp) = TP {
+                                                    if stash.contains_key(&tp) {
+                                                        if !stash.entry(*tp).or_default().contains(d) {
+                                                            stash.entry(*tp).or_default().insert(d.clone());
+                                                            let mut tmp = Vec::with_capacity(vec.len());
+                                                            for v in vec {
+                                                                match v {
+                                                                    Cst(x) => { tmp.push(x) }
+                                                                    Var(_) => {}
+                                                                }
+                                                            }
+                                                            output.session(&time).give(Data(true, tmp));
+                                                        }
+                                                    } else {
+                                                        let mut tmp = HashSet::with_capacity(8);
+                                                        tmp.insert(d.clone());
+                                                        stash.insert(*tp, tmp);
                                                         let mut tmp = Vec::with_capacity(vec.len());
                                                         for v in vec {
                                                             match v {
-                                                                Cst(x) => {tmp.push(x)}
+                                                                Cst(x) => { tmp.push(x) }
                                                                 Var(_) => {}
                                                             }
                                                         }
                                                         output.session(&time).give(Data(true, tmp));
                                                     }
-                                                } else {
-                                                    let mut tmp = HashSet::with_capacity(8);
-                                                    tmp.insert(d.clone());
-                                                    stash.insert(tp, tmp);
-                                                    let mut tmp = Vec::with_capacity(vec.len());
-                                                    for v in vec {
-                                                        match v {
-                                                            Cst(x) => {tmp.push(x)}
-                                                            Var(_) => {}
-                                                        }
-                                                    }
-                                                    output.session(&time).give(Data(true, tmp));
                                                 }
                                             }
                                         }
@@ -205,10 +210,10 @@ impl<'a, G: Scope<Timestamp = usize>> DataflowConstructor<G> {
                             });
                         }
 
-                        //println!("BASE STREAM INPUT FRONTIER: {:?}", input.frontier().frontier());
-
                         notifier.for_each(&[input.frontier()], |time, _inf| {
-                            stash.remove(&time);
+                            if let TDataTime::TimePoint(tp) = time.time() {
+                                stash.remove(&tp);
+                            }
                         });
                     }
                 })
@@ -395,7 +400,7 @@ impl<'a, G: Scope<Timestamp = usize>> DataflowConstructor<G> {
                         if options.get_advanced_flow_control() {
                             println!("advanced flow control");
                             let mut scope = stream.scope();
-                            let (loop_handle, loop_stream) = scope.feedback(1);
+                            let (loop_handle, loop_stream) = scope.feedback(TDataTime::TimePoint(1));
                             let buffer_input_stream = &self.time_stream.broadcast().time_buffer(&loop_stream);
                             let ops = stream
                                 .distribute(&mut 0, false, &vec![], &at)
@@ -408,7 +413,7 @@ impl<'a, G: Scope<Timestamp = usize>> DataflowConstructor<G> {
                         } else {
                             println!("basic flow control");
                             let mut scope = stream.scope();
-                            let (loop_handle, loop_stream) = scope.feedback(1);
+                            let (loop_handle, loop_stream) = scope.feedback(TDataTime::TimePoint(1));
                             let ops = stream
                                 .distribute(&mut 0, false, &vec![], &at)
                                 .past_data_buffer(&loop_stream, options.get_flow_control_batches())
@@ -427,7 +432,7 @@ impl<'a, G: Scope<Timestamp = usize>> DataflowConstructor<G> {
                         if options.get_advanced_flow_control() {
                             println!("advanced flow control");
                             let mut scope = stream.scope();
-                            let (loop_time_handle, loop_time_stream) = scope.feedback(1);
+                            let (loop_time_handle, loop_time_stream) = scope.feedback(TDataTime::TimePoint(1));
                             let buffer_input_stream = &self.time_stream.broadcast().time_buffer(&loop_time_stream);
                             let ops = stream
                                 .distribute(&mut 0, false, &vec![], &at)
@@ -440,7 +445,7 @@ impl<'a, G: Scope<Timestamp = usize>> DataflowConstructor<G> {
                         } else {
                             println!("basic flow control");
                             let mut scope = stream.scope();
-                            let (loop_handle, loop_stream) = scope.feedback(1);
+                            let (loop_handle, loop_stream) = scope.feedback(TDataTime::TimePoint(1));
                             let buffer_input_stream = &self.time_stream.broadcast().time_buffer(&loop_stream);
                             let ops = stream
                                 .distribute(&mut 0, false, &vec![], &at)
@@ -465,7 +470,7 @@ impl<'a, G: Scope<Timestamp = usize>> DataflowConstructor<G> {
                 if interval.get_start() == Some(0) && interval.is_infinite() {
                     if options.get_flow_control() == false {
                         let mut scope = stream.scope();
-                        let (loop_handle, loop_stream) = scope.feedback(1);
+                        let (loop_handle, loop_stream) = scope.feedback(TDataTime::Top);
                         let ops = stream
                             .distribute(&mut 0, false, &vec![], &at)
                             .future_data_buffer(&loop_stream, options.get_flow_control_batches())
@@ -483,8 +488,7 @@ impl<'a, G: Scope<Timestamp = usize>> DataflowConstructor<G> {
                         if options.get_advanced_flow_control() {
                             println!("Eventually advanced");
                             let mut scope = stream.scope();
-                            let summary = if interval.is_infinite() {1} else { interval.get_raw_end()+1 };
-                            let (loop_handle, loop_stream) = scope.feedback(summary);
+                            let (loop_handle, loop_stream) = scope.feedback(TDataTime::Top);
                             let buffer_input_stream = &self.time_stream.broadcast().time_buffer(&loop_stream);
                             let ops = stream
                                 .distribute(&mut 0, false, &vec![], &at)
@@ -497,8 +501,7 @@ impl<'a, G: Scope<Timestamp = usize>> DataflowConstructor<G> {
                         } else {
                             println!("Eventually basic");
                             let mut scope = stream.scope();
-                            let summary = if interval.is_infinite() {1} else { interval.get_raw_end()+1 };
-                            let (loop_handle, loop_stream) = scope.feedback(summary);
+                            let (loop_handle, loop_stream) = scope.feedback(TDataTime::Top);
                             let ops = stream
                                 .distribute(&mut 0, false, &vec![], &at)
                                 .future_data_buffer(&loop_stream, options.get_flow_control_batches())
@@ -1639,7 +1642,7 @@ mod tests {
         timely::execute(timely::Config::process(NUM_WORKERS), move |worker| {
             let send = send.lock().unwrap().clone();
 
-            let (mut input, mut time_input, probe) = worker.dataflow::<usize, _, _>(|scope| {
+            let (mut input, mut time_input, probe) = worker.dataflow::<TDataTime, _, _>(|scope| {
                 let (time_input, time_stream) = scope.new_input::<TimeFlowValues>();
                 let (input, stream) = scope.new_input::<String>();
 
@@ -1654,7 +1657,7 @@ mod tests {
 
 
             let next_epoch = times[0].0;
-            input.advance_to(next_epoch);
+            input.advance_to(TDataTime::TimePoint(next_epoch));
             worker.step_while(|| probe.less_than(input.time()));
             // Send data and step the workers
             for round in 0usize..times.len() - 1 {
@@ -1664,8 +1667,8 @@ mod tests {
                     let mut data = input_data.get(round).unwrap_or(&Vec::new()).clone();
                     input.send_batch(&mut data);
                 }
-                time_input.advance_to(next_epoch);
-                input.advance_to(next_epoch);
+                time_input.advance_to(TDataTime::TimePoint(next_epoch));
+                input.advance_to(TDataTime::TimePoint(next_epoch));
                 worker.step_while(|| probe.less_than(input.time()));
             }
 
@@ -1683,7 +1686,7 @@ mod tests {
             .collect();
 
         println!("\nExpected:");
-        print_operator_result(&expected);
+        print_operator_result_exp(&expected);
         println!("\nActual:");
         print_operator_result(&actual_res);
 
@@ -1692,7 +1695,7 @@ mod tests {
 
     fn set_equality(
         res: &mut Vec<(usize, Vec<Record>)>,
-        res1: &mut Vec<(usize, Vec<Record>)>,
+        res1: &mut Vec<(TDataTime, Vec<Record>)>,
     ) -> bool {
         if res.len() != res1.len() {
             return false;
@@ -1704,11 +1707,12 @@ mod tests {
         for i in 0..res.len() {
             let (tmp_tp, tmp_res) = res[i].clone();
             let (tmp_tp1, tmp_res1) = res1[i].clone();
+            let (is_lhs, tp_lhs) = if let TDataTime::TimePoint(tmp) = tmp_tp1 { (true, tmp) } else { (false, 0) };
 
             let set1: HashSet<Record> = tmp_res.clone().into_iter().collect();
             let set2: HashSet<Record> = tmp_res1.clone().into_iter().collect();
 
-            if set1 != set2 || tmp_tp != tmp_tp1 {
+            if set1 != set2 || !is_lhs || tmp_tp != tp_lhs {
                 return false
             }
         }
@@ -1716,7 +1720,28 @@ mod tests {
         return true;
     }
 
-    fn print_operator_result(res: &Vec<(usize, Vec<Record>)>) {
+    fn print_operator_result(res: &Vec<(TDataTime, Vec<Record>)>) {
+        res.iter().for_each(|(time, tuples)| {
+            if let TDataTime::TimePoint(x) = time {
+                println!("Tp {}: ", x.to_string());
+            }
+
+            for tuple in tuples {
+                print!("    ");
+                match tuple.clone() {
+                    Data(_, v) => {
+                        for v_ in v {
+                            print!(" {}  ", v_.to_string())
+                        }
+                    }
+                    _ => {}
+                };
+                println!();
+            }
+        });
+    }
+
+    fn print_operator_result_exp(res: &Vec<(usize, Vec<Record>)>) {
         res.iter().for_each(|(time, tuples)| {
             println!("Tp {}: ", time.to_string());
             for tuple in tuples {
@@ -1752,7 +1777,7 @@ mod tests {
         //let graph = build_dependency_graph(&parse_formula(&policy));
         timely::execute(timely::Config::process(NUM_WORKERS), move |worker| {
             let send = send.lock().unwrap().clone();
-            let (mut input, cap, mut time_input, time_cap, _probe) = worker.dataflow::<usize, _, _>(|scope| {
+            let (mut input, cap, mut time_input, time_cap, _probe) = worker.dataflow::<TDataTime, _, _>(|scope| {
                 let ((time_input, time_cap), time_stream) = scope.new_unordered_input::<TimeFlowValues>();
                 let ((input, input_cap), stream) = scope.new_unordered_input::<String>();
                 let options = default_options();
@@ -1768,15 +1793,15 @@ mod tests {
                 let next_epoch = times[round].0;
 
                 if worker.index() == 0 {
-                    time_input.session(cap.delayed(&next_epoch)).give(Timestamp(times[round].1));
+                    time_input.session(cap.delayed(&TDataTime::TimePoint(next_epoch))).give(Timestamp(times[round].1));
                     let data = input_data.get(round).unwrap_or(&Vec::new()).clone();
-                    input.session(cap.delayed(&next_epoch)).give_iterator(data.into_iter());
+                    input.session(cap.delayed(&TDataTime::TimePoint(next_epoch))).give_iterator(data.into_iter());
                 }
                 worker.step();
             }
             let new_prod = times.len();
-            input.session(cap.delayed(&new_prod)).give("<eos>".parse().unwrap());
-            time_input.session(time_cap.delayed(&new_prod)).give(EOS);
+            input.session(cap.delayed(&TDataTime::TimePoint(new_prod))).give("<eos>".parse().unwrap());
+            time_input.session(time_cap.delayed(&TDataTime::TimePoint(new_prod))).give(EOS);
             worker.step();
         }).unwrap();
 
@@ -1790,7 +1815,7 @@ mod tests {
 
         // Printing results:
         println!("\nExpected:");
-        print_operator_result(&expected);
+        print_operator_result_exp(&expected);
         println!("\nActual:");
         print_operator_result(&actual_res);
 
@@ -2240,7 +2265,7 @@ mod tests {
         //let time_execute = Instant::now();
         timely::execute(timely::Config::process(4), move |worker| {
             let send = send.lock().unwrap().clone();
-            let (mut input, cap, mut time_input, time_cap, _probe) = worker.dataflow::<usize, _, _>(|scope| {
+            let (mut input, cap, mut time_input, time_cap, _probe) = worker.dataflow::<TDataTime, _, _>(|scope| {
                 let ((time_input, time_cap), time_stream) = scope.new_unordered_input::<TimeFlowValues>();
                 let ((input, input_cap), stream) = scope.new_unordered_input::<String>();
                 let options = default_options();
@@ -2255,14 +2280,14 @@ mod tests {
             if worker.index() == 0 {
                 for round in 0usize..times.len() {
                     let next_epoch = times[round].0;
-                    time_input.session(time_cap.delayed(&next_epoch)).give(Timestamp(times[round].1));
+                    time_input.session(time_cap.delayed(&TDataTime::TimePoint(next_epoch))).give(Timestamp(times[round].1));
                     let data = input_data.get(round).unwrap_or(&Vec::new()).clone();
-                    input.session(cap.delayed(&next_epoch)).give_iterator(data.into_iter());
+                    input.session(cap.delayed(&TDataTime::TimePoint(next_epoch))).give_iterator(data.into_iter());
                     worker.step();
                 }
                 let new_prod = times.len();
-                time_input.session(time_cap.delayed(&new_prod)).give(EOS);
-                input.session(cap.delayed(&new_prod)).give("<eos>".parse().unwrap());
+                time_input.session(time_cap.delayed(&TDataTime::TimePoint(new_prod))).give(EOS);
+                input.session(cap.delayed(&TDataTime::TimePoint(new_prod))).give("<eos>".parse().unwrap());
             }
 
         }).unwrap();
@@ -2291,7 +2316,7 @@ mod tests {
     }
 
     fn verify_results(
-        actual: BTreeMap<usize, Vec<Vec<Constant>>>,
+        actual: BTreeMap<TDataTime, Vec<Vec<Constant>>>,
         expected: BTreeMap<usize, Vec<Vec<Constant>>>,
     ) -> bool {
         if actual.len() != expected.len() {
@@ -2299,31 +2324,36 @@ mod tests {
             return false;
         }
 
-        for (key, values) in actual {
-            if let Some(exp_values) = expected.get(&key) {
-                if values.len() != exp_values.len() {
-                    println!(
-                        "Unequal number of records at Keys: ({})",
-                        key.clone()
-                    );
-                    return false;
-                }
-
-                for i in 0..values.len() {
-                    let act_val = values[i].clone();
-                    let exp_val = exp_values[i].clone();
-
-                    if act_val != exp_val {
+        for (k, values) in actual {
+            if let TDataTime::TimePoint(key) = k {
+                if let Some(exp_values) = expected.get(&key) {
+                    if values.len() != exp_values.len() {
                         println!(
-                            "Value miss match at Keys: ({}) and index {}",
-                            key.clone(),
-                            i
+                            "Unequal number of records at Keys: ({})",
+                            key.clone()
                         );
                         return false;
                     }
+
+                    for i in 0..values.len() {
+                        let act_val = values[i].clone();
+                        let exp_val = exp_values[i].clone();
+
+                        if act_val != exp_val {
+                            println!(
+                                "Value miss match at Keys: ({}) and index {}",
+                                key.clone(),
+                                i
+                            );
+                            return false;
+                        }
+                    }
+                } else {
+                    println!("Miss matching Keys: ({})", key.clone());
+                    return false;
                 }
             } else {
-                println!("Miss matching Keys: ({})", key.clone());
+                println!("Key is not a usize");
                 return false;
             }
         }

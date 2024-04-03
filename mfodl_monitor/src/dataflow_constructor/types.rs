@@ -1,7 +1,9 @@
 use std::cmp::Ordering;
-use std::fmt::{Formatter, self};
+use std::fmt::{Formatter, self, Display};
+use timely::order::TotalOrder;
 use timely::PartialOrder;
 use timely::progress::{PathSummary, Timestamp};
+use timely::progress::timestamp::Refines;
 use dataflow_constructor::types::TDataTime::TimePoint;
 use parser::formula_syntax_tree::Constant;
 
@@ -16,9 +18,18 @@ pub enum FlowValues {
 }
 
 #[derive(Abomonation, Clone, Debug, Ord, Hash)]
-enum TDataTime {
+pub enum TDataTime {
     TimePoint(usize),
     Top
+}
+
+impl Display for TDataTime {
+    fn fmt(&self, f: &mut Formatter<'_>) -> fmt::Result {
+        match self {
+            TimePoint(x) => write!(f, "{}", format!("TDataTime {:?}", x)),
+            TDataTime::Top => write!(f, "{}", format!("TDataTime Top"))
+        }
+    }
 }
 
 impl PartialOrd<TDataTime> for TDataTime {
@@ -68,6 +79,8 @@ impl PartialEq<TDataTime> for TDataTime {
         }
     }
 }
+
+impl TotalOrder for TDataTime {}
 
 impl Eq for TDataTime {}
 
@@ -149,6 +162,18 @@ impl Timestamp for TDataTime {
     }
 }
 
+impl Refines<()> for TDataTime {
+    fn to_inner(_: ()) -> Self {
+        TimePoint(0)
+    }
+
+    fn to_outer(self) -> () { () }
+
+    fn summarize(_: <Self as Timestamp>::Summary) -> <() as Timestamp>::Summary {
+        ()
+    }
+}
+
 #[derive(Abomonation, Clone, Debug, PartialEq, Eq, PartialOrd, Ord, Hash)]
 pub enum TimeFlowValues {
     Timestamp(usize),
@@ -164,7 +189,7 @@ pub struct Profiling {
     pub(crate) received_events: u64,
 }
 
-impl fmt::Display for Profiling {
+impl Display for Profiling {
     fn fmt(&self, f: &mut Formatter<'_>) -> fmt::Result {
         write!(f, "{}", format!("\nOperation {} at worker {}: \naggregated time in micros {} \nreceived events {}\n", self.op_name.to_string(), self.worker_id.to_string(), self.aggregated_time.to_string(), self.received_events.to_string()).to_string())
     }

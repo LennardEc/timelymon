@@ -9,12 +9,12 @@ use std::iter::zip;
 use timely::dataflow::channels::pact::{ParallelizationContract, Pipeline};
 use timely::dataflow::channels::pact::Exchange as PactExchange;
 
-use timely::dataflow::operators::{Operator, Map, Capability, FrontierNotificator, Filter, Exchange, Branch};
+use timely::dataflow::operators::{Operator, Map, Capability, FrontierNotificator, Filter, Exchange};
 
 use timely::dataflow::{Scope, Stream};
 
 use constants::calculate_hash;
-use dataflow_constructor::types::{FlowValues::Data as Data, FlowValues::MetaData as MetaData, OperatorOptions, Record as Record, TimeFlowValues};
+use dataflow_constructor::types::{FlowValues::Data as Data, FlowValues::MetaData as MetaData, OperatorOptions, Record as Record, TDataTime, TimeFlowValues};
 
 use dataflow_constructor::partial_sequence::{contains, Intervals, PartialSequence, SatisfactionDs};
 use parser::formula_syntax_tree::{Arg, Constant};
@@ -117,15 +117,15 @@ fn ternary_frontier<B, L, G, P1, P2, P3>(
     lhs_stream : Stream<G, Record>, rhs_stream : Stream<G, Record>, time_stream: Stream<G, TimeFlowValues>,
     lhs_pact : P1, rhs_pact : P2, time_pact: P3, constructor: B) -> Stream<G, Record>
     where
-        G: Scope<Timestamp = usize>,
-        B: FnOnce(Capability<usize>, OperatorInfo) -> L,
+        G: Scope<Timestamp = TDataTime>,
+        B: FnOnce(Capability<TDataTime>, OperatorInfo) -> L,
         L: FnMut(&mut FrontieredInputHandle<G::Timestamp, TimeFlowValues, P3::Puller>,
             &mut FrontieredInputHandle<G::Timestamp, Record, P1::Puller>,
             &mut FrontieredInputHandle<G::Timestamp, Record, P2::Puller>,
             &mut OutputHandle<G::Timestamp, Record, Tee<G::Timestamp, Record>>)+'static,
-        P1: ParallelizationContract<usize, Record>,
-        P2: ParallelizationContract<usize, Record>,
-        P3: ParallelizationContract<usize, TimeFlowValues> {
+        P1: ParallelizationContract<TDataTime, Record>,
+        P2: ParallelizationContract<TDataTime, Record>,
+        P3: ParallelizationContract<TDataTime, TimeFlowValues> {
     let scope = time_stream.scope();
     let mut builder = OperatorBuilder::new("Ternary".to_owned(), scope.clone());
     let operator_info = builder.operator_info();
@@ -150,16 +150,51 @@ fn ternary_frontier<B, L, G, P1, P2, P3>(
     output_stream
 }
 
+fn binary_loop_frontier<B, L, G, P1, P2>(
+    lhs_stream : Stream<G, Record>, time_stream: Stream<G, TimeFlowValues>,
+    lhs_pact : P1, time_pact: P2, constructor: B) -> (Stream<G, Record>, Stream<G, Record>)
+    where
+        G: Scope<Timestamp = TDataTime>,
+        B: FnOnce(Capability<TDataTime>, OperatorInfo) -> L,
+        L: FnMut(&mut FrontieredInputHandle<G::Timestamp, TimeFlowValues, P2::Puller>,
+            &mut FrontieredInputHandle<G::Timestamp, Record, P1::Puller>,
+            &mut OutputHandle<G::Timestamp, Record, Tee<G::Timestamp, Record>>,
+            &mut OutputHandle<G::Timestamp, Record, Tee<G::Timestamp, Record>>)+'static,
+        P1: ParallelizationContract<TDataTime, Record>,
+        P2: ParallelizationContract<TDataTime, TimeFlowValues> {
+    let scope = time_stream.scope();
+    let mut builder = OperatorBuilder::new("Ternary".to_owned(), scope.clone());
+    let operator_info = builder.operator_info();
 
-pub trait SupportTimeOperators<G: Scope<Timestamp = usize>> {
+    let mut time_input = builder.new_input(&time_stream, time_pact);
+    let mut lhs_input = builder.new_input(&lhs_stream, lhs_pact);
+    let (mut loop_output_wrapper, loop_output_stream) = builder.new_output();
+    let (mut output_wrapper, output_stream) = builder.new_output();
+
+    builder.build(move |mut capability| {
+        let capability = capability.pop().unwrap();
+        let mut logic = constructor(capability, operator_info);
+        move |frontiers| {
+            let mut time_handle = FrontieredInputHandle::new(&mut time_input, &frontiers[0]);
+            let mut lhs_handle = FrontieredInputHandle::new(&mut lhs_input, &frontiers[1]);
+            let mut loop_output_handle = loop_output_wrapper.activate();
+            let mut output_handle = output_wrapper.activate();
+            logic(&mut time_handle, &mut lhs_handle, &mut loop_output_handle, &mut output_handle);
+        }
+    });
+    (loop_output_stream, output_stream)
+}
+
+
+pub trait SupportTimeOperators<G: Scope<Timestamp = TDataTime>> {
     fn time_buffer(&self, cycle: &Stream<G, Record>) -> Stream<G, TimeFlowValues>;
 }
 
-impl<G: Scope<Timestamp = usize>> SupportTimeOperators<G> for Stream<G, TimeFlowValues> {
+impl<G: Scope<Timestamp = TDataTime>> SupportTimeOperators<G> for Stream<G, TimeFlowValues> {
     fn time_buffer(&self, cycle: &Stream<G, Record>) -> Stream<G, TimeFlowValues> {
         let mut stash = VecDeque::new();
         let mut send_data = true;
-        let worker_id = self.scope().index().clone();
+        //let worker_id = self.scope().index().clone();
 
         let out = self.binary_frontier(&cycle, Pipeline, Pipeline, "Buffer", move |_, _info| {
             let mut vector = Vec::new();
@@ -173,7 +208,11 @@ impl<G: Scope<Timestamp = usize>> SupportTimeOperators<G> for Stream<G, TimeFlow
 
                 input2.for_each(|_time, data| {
                     data.swap(&mut vector1);
-                    for d in vector1.drain(..) {
+                    if !vector1.is_empty() {
+                        send_data = true;
+                        vector1.clear();
+                    }
+                    /*for d in vector1.drain(..) {
                         match d {
                             Tracer(id, false) => {
                                 if worker_id == id {
@@ -183,7 +222,7 @@ impl<G: Scope<Timestamp = usize>> SupportTimeOperators<G> for Stream<G, TimeFlow
                             }
                             _ => {}
                         }
-                    }
+                    }*/
                 });
 
                 if send_data {
@@ -205,7 +244,7 @@ impl<G: Scope<Timestamp = usize>> SupportTimeOperators<G> for Stream<G, TimeFlow
     }
 }
 
-pub trait SupportDataOperators<G: Scope<Timestamp = usize>> {
+pub trait SupportDataOperators<G: Scope<Timestamp = TDataTime>> {
     fn past_data_buffer(&self, cycle: &Stream<G, Record>, batch_size: usize) -> Stream<G, Record>;
 
     fn future_data_buffer(&self, cycle: &Stream<G, Record>, batch_size: usize) -> Stream<G, Record>;
@@ -215,7 +254,7 @@ pub trait SupportDataOperators<G: Scope<Timestamp = usize>> {
     fn filter_trace(&self) -> Stream<G, Record>;
 }
 
-impl<G: Scope<Timestamp = usize>> SupportDataOperators<G> for Stream<G, Record> {
+impl<G: Scope<Timestamp = TDataTime>> SupportDataOperators<G> for Stream<G, Record> {
     fn past_data_buffer(&self, cycle: &Stream<G, Record>, batch_size: usize) -> Stream<G, Record> {
         let mut stash = VecDeque::new();
         let mut unique_tps = HashSet::new();
@@ -260,15 +299,9 @@ impl<G: Scope<Timestamp = usize>> SupportDataOperators<G> for Stream<G, Record> 
 
                 input2.for_each(|_time, data| {
                     data.swap(&mut vector_loop);
-                    // if !vec.is_empty() = send_data = true;
-                    for d in vector_loop.drain(..) {
-                        match d {
-                            Tracer(_, true) => {
-                                //println!("received tracer");
-                                send_data = true;
-                            }
-                            _ => {}
-                        }
+                    if !vector_loop.is_empty() {
+                        send_data = true;
+                        vector_loop.clear();
                     }
                 });
 
@@ -378,14 +411,9 @@ impl<G: Scope<Timestamp = usize>> SupportDataOperators<G> for Stream<G, Record> 
 
                 input2.for_each(|_time, data| {
                     data.swap(&mut vector_loop);
-                    for d in vector_loop.drain(..) {
-                        match d {
-                            Tracer(_, true) => {
-                                //println!("received tracer");
-                                send_data = true;
-                            }
-                            _ => {}
-                        }
+                    if !vector_loop.is_empty() {
+                        send_data = true;
+                        vector_loop.clear();
                     }
                 });
 
@@ -465,7 +493,7 @@ impl<G: Scope<Timestamp = usize>> SupportDataOperators<G> for Stream<G, Record> 
 }
 
 
-pub trait SupportOperators<G: Scope<Timestamp = usize>> {
+pub trait SupportOperators<G: Scope<Timestamp = TDataTime>> {
     fn distribute(&self, visitor: &mut usize, side: bool, lhs_attrs: &Vec<String>, rhs_attrs: &Vec<String>) -> Stream<G, Record>;
 
     fn exhaust(&self, visitor: &mut usize, time_stream: Stream<G, TimeFlowValues>, options: OperatorOptions) -> Stream<G, Record>;
@@ -473,7 +501,7 @@ pub trait SupportOperators<G: Scope<Timestamp = usize>> {
     fn filter_eos(&self) -> Stream<G, Record>;
 }
 
-impl<G: Scope<Timestamp = usize>> SupportOperators<G> for Stream<G, Record> {
+impl<G: Scope<Timestamp = TDataTime>> SupportOperators<G> for Stream<G, Record> {
     // // has to be used before temporal operators to ensure that each worker receives all necessary metadata
     fn distribute(&self, visitor: &mut usize, side: bool, lhs_attrs: &Vec<String>, rhs_attrs: &Vec<String>) -> Stream<G, Record> {
         *visitor = visitor.clone() + 1;
@@ -584,7 +612,9 @@ impl<G: Scope<Timestamp = usize>> SupportOperators<G> for Stream<G, Record> {
                         data.swap(&mut vector2);
                         for rec in vector2.drain(..) {
                             if let FTimestamp(x) = rec {
-                                tp_to_ts.entry(*t.time()).or_insert(x);
+                                if let TDataTime::TimePoint(tp) = t.time() {
+                                    tp_to_ts.entry(*tp).or_insert(x);
+                                }
                             }
                         }
 
@@ -667,7 +697,7 @@ impl<G: Scope<Timestamp = usize>> SupportOperators<G> for Stream<G, Record> {
 // We need to use Record instead of D, because we need to be able to access the
 // individual data elements and perform .get operations on the vector. I need
 // to know that it is a vector in order to use its functions.
-pub trait Operators<G: Scope<Timestamp = usize>> {
+pub trait Operators<G: Scope<Timestamp = TDataTime>> {
     fn join(
         &self,
         visitor: &mut usize,
@@ -828,7 +858,7 @@ pub trait Operators<G: Scope<Timestamp = usize>> {
     ) -> (Vec<String>, Stream<G, Record>);
 }
 
-impl<G: Scope<Timestamp = usize>> Operators<G> for Stream<G, Record> {
+impl<G: Scope<Timestamp = TDataTime>> Operators<G> for Stream<G, Record> {
     fn join(&self, visitor: &mut usize, rhs_stream: &Stream<G, Record>, lhs_attrs: &Vec<String>, rhs_attrs: &Vec<String>, ) -> (Vec<String>, Stream<G, Record>) {
         *visitor = visitor.clone() + 1;
         let (new_attrs, lhs_key_indices, rhs_key_indices) = find_common_bound_variables2(lhs_attrs.clone(), rhs_attrs.clone());
@@ -850,11 +880,13 @@ impl<G: Scope<Timestamp = usize>> Operators<G> for Stream<G, Record> {
                       for rec in vector1.drain(..) {
                           match rec {
                               Data(_, tuple) => {
-                                  let (key, non_key) = split_keys(tuple.clone(), &lhs_key_indices);
-                                  save_keyed_tuple(&key, &non_key, *time, &mut lhs_stash);
-                                  join_with_original_order(key, non_key, lhs_key_indices.clone(), *time, &rhs_stash, true).into_iter().for_each(|t| {
-                                      output.session(&time).give(Data(true, t))
-                                  });
+                                  if let TDataTime::TimePoint(tp) = time.time() {
+                                      let (key, non_key) = split_keys(tuple.clone(), &lhs_key_indices);
+                                      save_keyed_tuple(&key, &non_key, *tp, &mut lhs_stash);
+                                      join_with_original_order(key, non_key, lhs_key_indices.clone(), *tp, &rhs_stash, true).into_iter().for_each(|t| {
+                                          output.session(&time).give(Data(true, t))
+                                      });
+                                  }
                               }
                               MetaData(_,_) => output.session(&time).give(rec),
                               _ => {}
@@ -868,11 +900,13 @@ impl<G: Scope<Timestamp = usize>> Operators<G> for Stream<G, Record> {
                       for rec in vector2.drain(..) {
                           match rec {
                               Data(_, tuple) => {
-                                  let (key, non_key) = split_keys(tuple.clone(), &rhs_key_indices);
-                                  save_keyed_tuple(&key, &non_key, *time, &mut rhs_stash);
-                                  join_with_original_order(key, non_key, lhs_key_indices.clone(), *time, &lhs_stash, false).into_iter().for_each(|t| {
-                                      output.session(&time).give(Data(true, t))
-                                  });
+                                  if let TDataTime::TimePoint(tp) = time.time() {
+                                      let (key, non_key) = split_keys(tuple.clone(), &rhs_key_indices);
+                                      save_keyed_tuple(&key, &non_key, *tp, &mut rhs_stash);
+                                      join_with_original_order(key, non_key, lhs_key_indices.clone(), *tp, &lhs_stash, false).into_iter().for_each(|t| {
+                                          output.session(&time).give(Data(true, t))
+                                      });
+                                  }
                               }
                               MetaData(_,_) => output.session(&time).give(rec),
                               _ => {}
@@ -882,9 +916,10 @@ impl<G: Scope<Timestamp = usize>> Operators<G> for Stream<G, Record> {
                   });
 
                   while let Some((cap, _tp)) = notificator.next() {
-                      let tp = cap.time().clone();
-                      lhs_stash.remove(&tp).unwrap_or_default();
-                      rhs_stash.remove(&tp).unwrap_or_default();
+                      if let TDataTime::TimePoint(tp) = cap.time() {
+                          lhs_stash.remove(&tp).unwrap_or_default();
+                          rhs_stash.remove(&tp).unwrap_or_default();
+                      }
                   }
               },
         );
@@ -897,8 +932,6 @@ impl<G: Scope<Timestamp = usize>> Operators<G> for Stream<G, Record> {
         let (_new_attr_order, lhs_key_indices, rhs_key_indices) =
             find_common_bound_variables2(lhs_attrs.clone(), rhs_attrs.clone());
         let is_equal_key = lhs_attrs == rhs_attrs;
-
-        //println!("Union {:?}  {:?}", lhs_attrs, rhs_attrs);
 
         let mut acc_data = HashMap::new();
         let lhs_pact = key_exchange_non_temporal!(lhs_key_indices);
@@ -916,10 +949,12 @@ impl<G: Scope<Timestamp = usize>> Operators<G> for Stream<G, Record> {
                             match rec {
                                 Data(_, tuple) => {
                                     //let ordered_tuple = reorder_attributes(tuple, &lhs_key_indices);
-                                    let entry = acc_data.entry(time.time().clone()).or_insert_with(||HashSet::with_capacity(8));
-                                    if !entry.contains(&tuple) {
-                                        output.session(&time).give(Data(true, tuple.clone()));
-                                        entry.insert(tuple);
+                                    if let TDataTime::TimePoint(tp) = time.time() {
+                                        let entry = acc_data.entry(*tp).or_insert_with(|| HashSet::with_capacity(8));
+                                        if !entry.contains(tp) {
+                                            output.session(tp).give(Data(true, tuple.clone()));
+                                            entry.insert(tuple);
+                                        }
                                     }
                                 }
                                 MetaData(_,_) => output.session(&time).give(rec),
@@ -934,11 +969,13 @@ impl<G: Scope<Timestamp = usize>> Operators<G> for Stream<G, Record> {
                         for rec in vector2.drain(..) {
                             match rec {
                                 Data(_, tuple) => {
-                                    let ordered_tuple = if is_equal_key { tuple } else { reorder_attributes(tuple, &rhs_key_indices) };
-                                    let entry = acc_data.entry(time.time().clone()).or_insert_with(||HashSet::with_capacity(8));
-                                    if !entry.contains(&ordered_tuple) {
-                                        output.session(&time).give(Data(true, ordered_tuple.clone()));
-                                        entry.insert(ordered_tuple);
+                                    if let TDataTime::TimePoint(tp) = time.time() {
+                                        let ordered_tuple = if is_equal_key { tuple } else { reorder_attributes(tuple, &rhs_key_indices) };
+                                        let entry = acc_data.entry(*tp).or_insert_with(|| HashSet::with_capacity(8));
+                                        if !entry.contains(&ordered_tuple) {
+                                            output.session(tp).give(Data(true, ordered_tuple.clone()));
+                                            entry.insert(ordered_tuple);
+                                        }
                                     }
                                 }
                                 MetaData(_,_) => output.session(&time).give(rec),
@@ -949,8 +986,9 @@ impl<G: Scope<Timestamp = usize>> Operators<G> for Stream<G, Record> {
                     });
 
                     while let Some((cap, _tp)) = notificator.next() {
-                        let tp = cap.time().clone();
-                        acc_data.remove(&tp).unwrap_or_default();
+                        if let TDataTime::TimePoint(tp) = cap.time() {
+                            acc_data.remove(&tp).unwrap_or_default();
+                        }
                     }
                 },
         );

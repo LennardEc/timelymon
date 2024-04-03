@@ -17,7 +17,8 @@ mod test {
     use timely::dataflow::operators::{UnorderedInput, Probe, Capture, Input, Broadcast};
     use parser::formula_syntax_tree::Constant::{Int, Str};
     use timeunits::TimeInterval;
-    use dataflow_constructor::types::{default_options, Record as Record, TimeFlowValues};
+    use dataflow_constructor::types::{default_options, Record as Record, TDataTime, TimeFlowValues};
+    use dataflow_constructor::types::TDataTime::TimePoint;
     use dataflow_constructor::types::TimeFlowValues::{EOS, Timestamp};
 
 
@@ -6439,7 +6440,7 @@ mod test {
             let send = send.lock().unwrap().clone();
 
             let ((mut lhs_input, cap_lhs), (mut rhs_input, cap_rhs), (mut time_input, cap_time), _probe) = worker
-                .dataflow::<usize, _, _>(|scope| {
+                .dataflow::<TDataTime, _, _>(|scope| {
                     let (time_input, time_stream) = scope.new_unordered_input::<TimeFlowValues>();
                     let (lhs_input, lhs_stream) = scope.new_unordered_input::<Record>();
                     let (rhs_input, rhs_stream) = scope.new_unordered_input::<Record>();
@@ -6460,7 +6461,7 @@ mod test {
             for round in 0usize..max_length {
                 if worker.index() == 0 {
                     if round < times.len() {
-                        time_input.session(cap_time.delayed(&times[round].0)).give(Timestamp(times[round].1));
+                        time_input.session(cap_time.delayed(&TimePoint(times[round].0))).give(Timestamp(times[round].1));
                     }
 
                     if round < data_lhs.len() {
@@ -6469,7 +6470,7 @@ mod test {
                         let org_tp = times[new_index].0;
 
                         let prod = org_tp.clone();
-                        let tmp_cap = cap_lhs.delayed(&prod);
+                        let tmp_cap = cap_lhs.delayed(&TimePoint(prod));
 
                         data_lhs.get(new_index).unwrap().iter().for_each(|data| {
                             match data.clone() {
@@ -6493,7 +6494,7 @@ mod test {
                         let org_tp = times[new_index].0;
 
                         let prod = org_tp.clone();
-                        let tmp_cap = cap_rhs.delayed(&prod);
+                        let tmp_cap = cap_rhs.delayed(&TimePoint(prod));
 
                         data_rhs.get(new_index).unwrap().iter().for_each(|data| {
                             match data.clone() {
@@ -6516,13 +6517,13 @@ mod test {
             }
 
             let prod = max_length.clone();
-            let tmp_cap = cap_lhs.delayed(&prod);
+            let tmp_cap = cap_lhs.delayed(&TimePoint(prod));
             lhs_input
                 .session(tmp_cap)
                 .give(Record::MetaData(false, false));
 
             let prod = max_length.clone();
-            let tmp_cap1 = cap_rhs.delayed(&prod);
+            let tmp_cap1 = cap_rhs.delayed(&TimePoint(prod));
             rhs_input
                 .session(tmp_cap1)
                 .give(Record::MetaData(false, false));
@@ -6549,7 +6550,7 @@ mod test {
                     }
                     tmp_vec_in.push(Record::Data(true, tmp_vec));
                 }
-                (timepoint, tmp_vec_in)
+                (TimePoint(timepoint), tmp_vec_in)
             })
             .collect();
 
@@ -6579,7 +6580,7 @@ mod test {
             let send = send.lock().unwrap().clone();
 
             let ((mut lhs_input, cap_lhs), (mut rhs_input, cap_rhs), (mut time_input, cap_time), _probe) = worker
-                .dataflow::<usize, _, _>(|scope| {
+                .dataflow::<TDataTime, _, _>(|scope| {
                     let (time_input, time_stream) = scope.new_unordered_input::<TimeFlowValues>();
                     let (lhs_input, lhs_stream) = scope.new_unordered_input::<Record>();
                     let (rhs_input, rhs_stream) = scope.new_unordered_input::<Record>();
@@ -6606,7 +6607,7 @@ mod test {
             for round in 0usize..max_length {
                 if worker.index() == 0 {
                     if round < times.len() {
-                        time_input.session(cap_time.delayed(&times[round].0)).give(Timestamp(times[round].1));
+                        time_input.session(cap_time.delayed(&TimePoint(times[round].0))).give(Timestamp(times[round].1));
                     }
 
                     if round < data_lhs.len() {
@@ -6615,7 +6616,7 @@ mod test {
                         let org_tp = times[new_index].0;
 
                         let prod = org_tp.clone();
-                        let tmp_cap = cap_lhs.delayed(&prod);
+                        let tmp_cap = cap_lhs.delayed(&TimePoint(prod));
 
                         data_lhs.get(new_index).unwrap().iter().for_each(|data| {
                             match data.clone() {
@@ -6639,7 +6640,7 @@ mod test {
                         let org_tp = times[new_index].0;
 
                         let prod = org_tp.clone();
-                        let tmp_cap = cap_rhs.delayed(&prod);
+                        let tmp_cap = cap_rhs.delayed(&TimePoint(prod));
 
                         data_rhs.get(new_index).unwrap().iter().for_each(|data| {
                             match data.clone() {
@@ -6662,13 +6663,13 @@ mod test {
             }
 
             let prod = max_length.clone();
-            let tmp_cap = cap_lhs.delayed(&prod);
+            let tmp_cap = cap_lhs.delayed(&TimePoint(prod));
             lhs_input
                 .session(tmp_cap)
                 .give(Record::MetaData(false, false));
 
             let prod = max_length.clone();
-            let tmp_cap1 = cap_rhs.delayed(&prod);
+            let tmp_cap1 = cap_rhs.delayed(&TimePoint(prod));
             rhs_input
                 .session(tmp_cap1)
                 .give(Record::MetaData(false, false));
@@ -6695,7 +6696,7 @@ mod test {
                     }
                     tmp_vec_in.push(Record::Data(true, tmp_vec));
                 }
-                (timepoint, tmp_vec_in)
+                (TimePoint(timepoint), tmp_vec_in)
             })
             .collect();
 
@@ -6726,7 +6727,7 @@ mod test {
             let send = send.lock().unwrap().clone();
 
             let ((mut lhs_input, cap_lhs), (mut rhs_input, cap_rhs), (mut time_input, cap_time), _probe) = worker
-                .dataflow::<usize, _, _>(|scope| {
+                .dataflow::<TDataTime, _, _>(|scope| {
                     let (time_input, time_stream) = scope.new_unordered_input::<TimeFlowValues>();
                     let (lhs_input, lhs_stream) = scope.new_unordered_input::<Record>();
                     let (rhs_input, rhs_stream) = scope.new_unordered_input::<Record>();
@@ -6751,7 +6752,7 @@ mod test {
                         let org_tp = times[new_index].0;
                         let org_ts = times[new_index].1;
 
-                        time_input.session(cap_time.delayed(&org_tp)).give(Timestamp(org_ts));
+                        time_input.session(cap_time.delayed(&TimePoint(org_tp))).give(Timestamp(org_ts));
                     }
 
                     if round < data_lhs.len() {
@@ -6760,7 +6761,7 @@ mod test {
                         let org_tp = times[new_index].0;
 
                         let prod = org_tp.clone();
-                        let tmp_cap = cap_lhs.delayed(&prod);
+                        let tmp_cap = cap_lhs.delayed(&TimePoint(prod));
 
                         data_lhs.get(new_index).unwrap().iter().for_each(|data| {
                             match data.clone() {
@@ -6784,7 +6785,7 @@ mod test {
                         let org_tp = times[new_index].0;
 
                         let prod = org_tp.clone();
-                        let tmp_cap = cap_rhs.delayed(&prod);
+                        let tmp_cap = cap_rhs.delayed(&TimePoint(prod));
 
                         data_rhs.get(new_index).unwrap().iter().for_each(|data| {
                             match data.clone() {
@@ -6807,13 +6808,13 @@ mod test {
             }
 
             let prod = max_length.clone();
-            let tmp_cap = cap_lhs.delayed(&prod);
+            let tmp_cap = cap_lhs.delayed(&TimePoint(prod));
             lhs_input
                 .session(tmp_cap)
                 .give(Record::MetaData(false, false));
 
             let prod = max_length.clone();
-            let tmp_cap1 = cap_rhs.delayed(&prod);
+            let tmp_cap1 = cap_rhs.delayed(&TimePoint(prod));
             rhs_input
                 .session(tmp_cap1)
                 .give(Record::MetaData(false, false));
@@ -6841,7 +6842,7 @@ mod test {
 
                     tmp_vec_in.push(Record::Data(true, tmp_vec));
                 }
-                (timepoint, tmp_vec_in)
+                (TimePoint(timepoint), tmp_vec_in)
             })
             .collect();
 
@@ -6863,7 +6864,7 @@ mod test {
         timely::execute(timely::Config::process(NUM_WORKERS), move |worker| {
             let send = send.lock().unwrap().clone();
 
-            let (mut input, probe) = worker.dataflow::<usize, _, _>(|scope| {
+            let (mut input, probe) = worker.dataflow::<TDataTime, _, _>(|scope| {
                 let (input, stream) = scope.new_input::<Record>();
                 let (_attrs, output) = stream.projection(&mut 0, &attrs, &unwanted_attrs);
 
@@ -6885,9 +6886,7 @@ mod test {
                     });
                 }
 
-                let new_time = times[round].0;
-                input.advance_to(new_time);
-
+                input.advance_to(TimePoint(times[round].0));
                 worker.step_while(|| probe.less_than(input.time()));
             }
         })
@@ -6905,7 +6904,7 @@ mod test {
                     }
                     tmp_vec_in.push(Record::Data(true, tmp_vec));
                 }
-                (timepoint, tmp_vec_in)
+                (TimePoint(timepoint), tmp_vec_in)
             }).collect();
 
         sort_operator_result(&mut actual_res);
@@ -6913,9 +6912,9 @@ mod test {
 
         // Printing results:
         println!("\nExpected:");
-        print_operator_result(&expected_res);
+        print_operator_result_t(&expected_res);
         println!("\nActual:");
-        print_operator_result(&actual_res);
+        print_operator_result_t(&actual_res);
 
         assert_eq!(expected_res, actual_res);
     }
@@ -6937,7 +6936,7 @@ mod test {
             let send = send.lock().unwrap().clone();
 
             let ((mut lhs_input, cap_lhs), (mut rhs_input, cap_rhs), (mut time_input, cap_time), _probe) = worker
-                .dataflow::<usize, _, _>(|scope| {
+                .dataflow::<TDataTime, _, _>(|scope| {
                     let (time_input, time_stream) = scope.new_unordered_input::<TimeFlowValues>();
                     let (lhs_input, lhs_stream) = scope.new_unordered_input::<Record>();
                     let (rhs_input, rhs_stream) = scope.new_unordered_input::<Record>();
@@ -6997,7 +6996,7 @@ mod test {
                     if round < times.len() {
                         let org_tp = times[round].0;
                         let org_ts = times[round].1;
-                        time_input.session(cap_time.delayed(&org_tp)).give(Timestamp(org_ts));
+                        time_input.session(cap_time.delayed(&TimePoint(org_tp))).give(Timestamp(org_ts));
                     }
 
                     if round < data_lhs.len() {
@@ -7006,7 +7005,7 @@ mod test {
                         let org_tp = times[new_index].0;
 
                         let prod = org_tp.clone();
-                        let tmp_cap = cap_lhs.delayed(&prod);
+                        let tmp_cap = cap_lhs.delayed(&TimePoint(prod));
 
                         data_lhs.get(new_index).unwrap().iter().for_each(|data| {
                             match data.clone() {
@@ -7030,7 +7029,7 @@ mod test {
                         let org_tp = times[new_index].0;
 
                         let prod = org_tp.clone();
-                        let tmp_cap = cap_rhs.delayed(&prod);
+                        let tmp_cap = cap_rhs.delayed(&TimePoint(prod));
 
                         data_rhs.get(new_index).unwrap().iter().for_each(|data| {
                             match data.clone() {
@@ -7054,13 +7053,13 @@ mod test {
 
             // if until send end-of-stream
                 let prod = max_length.clone();
-                let tmp_cap = cap_lhs.delayed(&prod);
+                let tmp_cap = cap_lhs.delayed(&TimePoint(prod));
                 lhs_input
                     .session(tmp_cap)
                     .give(Record::MetaData(false, false));
 
                 let prod = max_length.clone();
-                let tmp_cap1 = cap_rhs.delayed(&prod);
+                let tmp_cap1 = cap_rhs.delayed(&TimePoint(prod));
                 rhs_input
                     .session(tmp_cap1)
                     .give(Record::MetaData(false, false));
@@ -7089,7 +7088,7 @@ mod test {
 
                     tmp_vec_in.push(Record::Data(true, tmp_vec));
                 }
-                (timepoint, tmp_vec_in)
+                (TimePoint(timepoint), tmp_vec_in)
             }).collect();
 
         sort_operator_result(&mut actual_res);
@@ -7097,9 +7096,9 @@ mod test {
 
         // Printing results:
         println!("\nExpected:");
-        print_operator_result(&expected_res);
+        print_operator_result_t(&expected_res);
         println!("\nActual:");
-        print_operator_result(&actual_res);
+        print_operator_result_t(&actual_res);
 
         assert_eq!(expected_res, actual_res);
     }
@@ -7118,7 +7117,7 @@ mod test {
         timely::execute(timely::Config::process(NUM_WORKERS), move |worker| {
             let send = send.lock().unwrap().clone();
 
-            let (mut lhs_input, mut rhs_input, probe) = worker.dataflow::<usize, _, _>(|scope| {
+            let (mut lhs_input, mut rhs_input, probe) = worker.dataflow::<TDataTime, _, _>(|scope| {
                 let (lhs_input, lhs_stream) = scope.new_input::<Record>();
                 let (rhs_input, rhs_stream) = scope.new_input::<Record>();
 
@@ -7160,11 +7159,11 @@ mod test {
 
                 let new_time = times[round];
                 if round < data_rhs.len() {
-                    lhs_input.advance_to(new_time);
+                    lhs_input.advance_to(TimePoint(new_time));
                 }
 
                 if round < data_rhs.len() {
-                    rhs_input.advance_to(new_time);
+                    rhs_input.advance_to(TimePoint(new_time));
                 }
 
                 if data_rhs.len() <= data_lhs.len() {
@@ -7196,7 +7195,7 @@ mod test {
 
                     tmp_vec_in.push(Record::Data(true, tmp_vec));
                 }
-                (timepoint, tmp_vec_in)
+                (TimePoint(timepoint), tmp_vec_in)
             })
             .collect();
 
@@ -7205,9 +7204,9 @@ mod test {
 
         // Printing results:
         println!("\nExpected:");
-        print_operator_result(&expected_res);
+        print_operator_result_t(&expected_res);
         println!("\nActual:");
-        print_operator_result(&actual_res);
+        print_operator_result_t(&actual_res);
 
         assert_eq!(expected_res, actual_res);
     }
@@ -7226,7 +7225,7 @@ mod test {
         timely::execute(timely::Config::process(NUM_WORKERS), move |worker| {
             let send = send.lock().unwrap().clone();
 
-            let (mut lhs_input, mut rhs_input, probe) = worker.dataflow::<usize, _, _>(|scope| {
+            let (mut lhs_input, mut rhs_input, probe) = worker.dataflow::<TDataTime, _, _>(|scope| {
                 let (lhs_input, lhs_stream) = scope.new_input::<Record>();
                 let (rhs_input, rhs_stream) = scope.new_input::<Record>();
 
@@ -7268,11 +7267,11 @@ mod test {
 
                 let new_time = times[round];
                 if round < data_rhs.len() {
-                    lhs_input.advance_to(new_time);
+                    lhs_input.advance_to(TimePoint(new_time));
                 }
 
                 if round < data_rhs.len() {
-                    rhs_input.advance_to(new_time);
+                    rhs_input.advance_to(TimePoint(new_time));
                 }
 
                 if data_rhs.len() <= data_lhs.len() {
@@ -7305,7 +7304,7 @@ mod test {
 
                     tmp_vec_in.push(Record::Data(true, tmp_vec));
                 }
-                (timepoint, tmp_vec_in)
+                (TimePoint(timepoint), tmp_vec_in)
             })
             .collect();
 
@@ -7314,9 +7313,9 @@ mod test {
 
         // Printing results:
         println!("\nExpected:");
-        print_operator_result(&expected_res);
+        print_operator_result_t(&expected_res);
         println!("\nActual:");
-        print_operator_result(&actual_res);
+        print_operator_result_t(&actual_res);
 
         assert_eq!(expected_res, actual_res);
     }
@@ -7334,7 +7333,7 @@ mod test {
         timely::execute(timely::Config::process(1), move |worker| {
             let send = send.lock().unwrap().clone();
 
-            let (mut input, _probe) = worker.dataflow::<usize, _, _>(|scope| {
+            let (mut input, _probe) = worker.dataflow::<TDataTime, _, _>(|scope| {
                 let (input, stream) = scope.new_input::<Record>();
 
                 let (_attr, output) = stream.equality(&mut 0, &attrs, &target, &new_attr);
@@ -7356,7 +7355,7 @@ mod test {
                     });
                 }
 
-                input.advance_to(tp);
+                input.advance_to(TimePoint(tp));
 
                 worker.step();
             }
@@ -7383,7 +7382,7 @@ mod test {
 
                     tmp_vec_in.push(Record::Data(true, tmp_vec));
                 }
-                (timepoint, tmp_vec_in)
+                (TimePoint(timepoint), tmp_vec_in)
             })
             .collect();
 
@@ -7392,9 +7391,9 @@ mod test {
 
         // Printing results:
         println!("\nExpected:");
-        print_operator_result(&expected_res);
+        print_operator_result_t(&expected_res);
         println!("\nActual:");
-        print_operator_result(&actual_res);
+        print_operator_result_t(&actual_res);
 
         assert_eq!(expected_res, actual_res);
     }
@@ -7414,7 +7413,7 @@ mod test {
             let send = send.lock().unwrap().clone();
 
             let ((mut lhs_input, cap_lhs), (mut time_input, cap_time), _probe) = worker
-                .dataflow::<usize, _, _>(|scope| {
+                .dataflow::<TDataTime, _, _>(|scope| {
                     let (time_input, time_stream) = scope.new_unordered_input::<TimeFlowValues>();
                     let (lhs_input, lhs_stream) = scope.new_unordered_input::<Record>();
 
@@ -7455,11 +7454,11 @@ mod test {
                         let new_index = new_order_lhs[round];
                         let org_tp = times[new_index].0;
 
-                        time_input.session(cap_time.delayed(&new_index)).give(Timestamp(times[new_index].1));
+                        time_input.session(cap_time.delayed(&TimePoint(new_index))).give(Timestamp(times[new_index].1));
 
 
                         let prod = org_tp.clone();
-                        let tmp_cap = cap_lhs.delayed(&prod);
+                        let tmp_cap = cap_lhs.delayed(&TimePoint(prod));
 
                         data_lhs.get(new_index).unwrap().iter().for_each(|data| {
                             match data.clone() {
@@ -7481,7 +7480,7 @@ mod test {
                 worker.step();
             }
 
-            let tmp_cap = cap_lhs.delayed(&max_length.clone());
+            let tmp_cap = cap_lhs.delayed(&TimePoint(max_length.clone()));
             lhs_input
                 .session(tmp_cap)
                 .give(Record::MetaData(false, false));
@@ -7509,7 +7508,7 @@ mod test {
 
                     tmp_vec_in.push(Record::Data(true, tmp_vec));
                 }
-                (timepoint, tmp_vec_in)
+                (TimePoint(timepoint), tmp_vec_in)
             })
             .collect();
 
@@ -7518,9 +7517,9 @@ mod test {
 
         // Printing results:
         println!("\nExpected:");
-        print_operator_result(&expected_res);
+        print_operator_result_t(&expected_res);
         println!("\nActual:");
-        print_operator_result(&actual_res);
+        print_operator_result_t(&actual_res);
 
         assert_eq!(expected_res, actual_res);
     }
@@ -7541,7 +7540,7 @@ mod test {
             let send = send.lock().unwrap().clone();
 
             let ((mut lhs_input, cap_lhs), (mut time_input, cap_time), _probe) = worker
-                .dataflow::<usize, _, _>(|scope| {
+                .dataflow::<TDataTime, _, _>(|scope| {
                     let (time_input, time_stream) = scope.new_unordered_input::<TimeFlowValues>();
                     let (lhs_input, lhs_stream) = scope.new_unordered_input::<Record>();
 
@@ -7575,9 +7574,9 @@ mod test {
                         let new_index = new_order[round];
                         let org_tp = times[new_index].0;
 
-                        time_input.session(cap_time.delayed(&new_index)).give(Timestamp(times[new_index].1));
+                        time_input.session(cap_time.delayed(&TimePoint(new_index))).give(Timestamp(times[new_index].1));
 
-                        let tmp_cap = cap_lhs.delayed(&org_tp);
+                        let tmp_cap = cap_lhs.delayed(&TimePoint(org_tp));
 
                         data_lhs.get(new_index).unwrap().iter().for_each(|data| {
                             match data.clone() {
@@ -7599,7 +7598,7 @@ mod test {
                 worker.step();
             }
 
-            let tmp_cap = cap_lhs.delayed(&max_length.clone());
+            let tmp_cap = cap_lhs.delayed(&TimePoint(max_length.clone()));
             lhs_input
                 .session(tmp_cap)
                 .give(Record::MetaData(false, false));
@@ -7627,7 +7626,7 @@ mod test {
 
                     tmp_vec_in.push(Record::Data(true, tmp_vec));
                 }
-                (timepoint, tmp_vec_in)
+                (TimePoint(timepoint), tmp_vec_in)
             })
             .collect();
 
@@ -7636,9 +7635,9 @@ mod test {
 
         // Printing results:
         println!("\nExpected:");
-        print_operator_result(&expected_res);
+        print_operator_result_t(&expected_res);
         println!("\nActual:");
-        print_operator_result(&actual_res);
+        print_operator_result_t(&actual_res);
 
         assert_eq!(expected_res, actual_res);
     }
@@ -7658,7 +7657,7 @@ mod test {
             let send = send.lock().unwrap().clone();
 
             let ((mut lhs_input, cap_lhs), (mut time_input, cap_time), _probe) = worker
-                .dataflow::<usize, _, _>(|scope| {
+                .dataflow::<TDataTime, _, _>(|scope| {
                     let (time_input, time_stream) = scope.new_unordered_input::<TimeFlowValues>();
                     let (lhs_input, lhs_stream) = scope.new_unordered_input::<Record>();
 
@@ -7701,8 +7700,8 @@ mod test {
                         let org_ts = times[new_index].1;
 
                         let prod = org_tp.clone();
-                        time_input.session(cap_time.delayed(&org_tp)).give(Timestamp(org_ts));
-                        let tmp_cap = cap_lhs.delayed(&prod);
+                        time_input.session(cap_time.delayed(&TimePoint(org_tp))).give(Timestamp(org_ts));
+                        let tmp_cap = cap_lhs.delayed(&TimePoint(prod));
 
 
                         data_lhs.get(new_index).unwrap().iter().for_each(|data| {
@@ -7725,8 +7724,8 @@ mod test {
                 worker.step();
             }
 
-            let tmp_cap = cap_lhs.delayed(&max_length.clone());
-            let tmp_cap1 = cap_time.delayed(&max_length.clone());
+            let tmp_cap = cap_lhs.delayed(&TimePoint(max_length.clone()));
+            let tmp_cap1 = cap_time.delayed(&TimePoint(max_length.clone()));
             lhs_input.session(tmp_cap).give(Record::MetaData(false, false));
             time_input.session(tmp_cap1).give(EOS);
         }).unwrap();
@@ -7752,7 +7751,7 @@ mod test {
 
                     tmp_vec_in.push(Record::Data(true, tmp_vec));
                 }
-                (timepoint, tmp_vec_in)
+                (TimePoint(timepoint), tmp_vec_in)
             })
             .collect();
 
@@ -7761,9 +7760,9 @@ mod test {
 
         // Printing results:
         println!("\nExpected:");
-        print_operator_result(&expected_res);
+        print_operator_result_t(&expected_res);
         println!("\nActual:");
-        print_operator_result(&actual_res);
+        print_operator_result_t(&actual_res);
 
         assert_eq!(expected_res, actual_res);
     }
@@ -7775,7 +7774,7 @@ mod test {
         timely::execute(timely::Config::process(NUM_WORKERS), move |worker| {
             let send = send.lock().unwrap().clone();
             let ((mut lhs_input, cap_lhs), _probe) = worker
-                .dataflow::<usize, _, _>(|scope| {
+                .dataflow::<TDataTime, _, _>(|scope| {
                     let (_time_input, time_stream) = scope.new_unordered_input::<TimeFlowValues>();
                     let (lhs_input, lhs_stream) = scope.new_unordered_input::<Record>();
                     let output = lhs_stream
@@ -7798,7 +7797,7 @@ mod test {
                         let new_index = new_order_lhs[round];
                         let org_tp = times[new_index].0;
                         let prod = org_tp.clone();
-                        let tmp_cap = cap_lhs.delayed(&prod);
+                        let tmp_cap = cap_lhs.delayed(&TimePoint(prod));
                         data_lhs.get(new_index).unwrap().iter().for_each(|data| {
                             match data.clone() {
                                 StreamData::D(_ts, data) => {
@@ -7822,7 +7821,7 @@ mod test {
             worker.step();
             worker.step();
 
-            let tmp_cap = cap_lhs.delayed(&(max_length.clone()+1));
+            let tmp_cap = cap_lhs.delayed(&TimePoint(max_length.clone()+1));
             lhs_input.session(tmp_cap).give(Record::MetaData(false, false));
         }).unwrap();
 
@@ -7847,7 +7846,7 @@ mod test {
 
                     tmp_vec_in.push(Record::Data(true, tmp_vec));
                 }
-                (timepoint, tmp_vec_in)
+                (TimePoint(timepoint), tmp_vec_in)
             })
             .collect();
 
@@ -7856,9 +7855,9 @@ mod test {
 
         // Printing results:
         println!("\nExpected:");
-        print_operator_result(&expected_res);
+        print_operator_result_t(&expected_res);
         println!("\nActual:");
-        print_operator_result(&actual_res);
+        print_operator_result_t(&actual_res);
         assert_eq!(expected_res, actual_res);
     }
 
@@ -7868,7 +7867,7 @@ mod test {
         timely::execute(timely::Config::process(NUM_WORKERS), move |worker| {
             let send = send.lock().unwrap().clone();
             let ((mut lhs_input, cap_lhs), (mut time_input, cap_time), _probe) = worker
-                .dataflow::<usize, _, _>(|scope| {
+                .dataflow::<TDataTime, _, _>(|scope| {
                     let (time_input, time_stream) = scope.new_unordered_input::<TimeFlowValues>();
                     let (lhs_input, lhs_stream) = scope.new_unordered_input::<Record>();
                     let output = lhs_stream
@@ -7891,9 +7890,9 @@ mod test {
                         let new_index = new_order_lhs[round];
                         let org_tp = times[new_index].0;
 
-                        time_input.session(cap_time.delayed(&new_index)).give(Timestamp(times[new_index].1));
+                        time_input.session(cap_time.delayed(&TimePoint(new_index))).give(Timestamp(times[new_index].1));
 
-                        let tmp_cap = cap_lhs.delayed(&org_tp);
+                        let tmp_cap = cap_lhs.delayed(&TimePoint(org_tp));
                         data_lhs.get(new_index).unwrap().iter().for_each(|data| {
                             match data.clone() {
                                 StreamData::D(_ts, data) => {
@@ -7913,8 +7912,8 @@ mod test {
                 }
                 worker.step();
             }
-            let t_cap = cap_lhs.delayed(&times.len().clone());
-            let t_cap1 = cap_time.delayed(&times.len().clone());
+            let t_cap = cap_lhs.delayed(&TimePoint(times.len().clone()));
+            let t_cap1 = cap_time.delayed(&TimePoint(times.len().clone()));
             lhs_input.session(t_cap).give(Record::MetaData(false, false));
             time_input.session(t_cap1).give(EOS);
         }).unwrap();
@@ -7940,7 +7939,7 @@ mod test {
 
                     tmp_vec_in.push(Record::Data(true, tmp_vec));
                 }
-                (timepoint, tmp_vec_in)
+                (TimePoint(timepoint), tmp_vec_in)
             })
             .collect();
 
@@ -7949,9 +7948,9 @@ mod test {
 
         // Printing results:
         println!("\nExpected:");
-        print_operator_result(&expected_res);
+        print_operator_result_t(&expected_res);
         println!("\nActual:");
-        print_operator_result(&actual_res);
+        print_operator_result_t(&actual_res);
         assert_eq!(expected_res, actual_res);
     }
 
@@ -7970,7 +7969,7 @@ mod test {
             let send = send.lock().unwrap().clone();
 
             let ((mut lhs_input, cap_lhs), _probe) = worker
-                .dataflow::<usize, _, _>(|scope| {
+                .dataflow::<TDataTime, _, _>(|scope| {
                     let (_time_input, time_stream) = scope.new_unordered_input::<TimeFlowValues>();
                     let (lhs_input, lhs_stream) = scope.new_unordered_input::<Record>();
 
@@ -7997,7 +7996,7 @@ mod test {
                         let new_index = new_order[round];
                         let org_tp = times[new_index].0;
 
-                        let tmp_cap = cap_lhs.delayed(&org_tp);
+                        let tmp_cap = cap_lhs.delayed(&TimePoint(org_tp));
                         data_lhs.get(new_index).unwrap().iter().for_each(|data| {
                             match data.clone() {
                                 StreamData::D(_ts, data) => {
@@ -8018,7 +8017,7 @@ mod test {
                 worker.step();
             }
 
-            let tmp_cap = cap_lhs.delayed(&max_length.clone());
+            let tmp_cap = cap_lhs.delayed(&TimePoint(max_length.clone()));
             lhs_input.session(tmp_cap).give(Record::MetaData(false, false));
         }).unwrap();
 
@@ -8038,7 +8037,7 @@ mod test {
                     }
                     tmp_vec_in.push(Record::Data(true, tmp_vec));
                 }
-                (timepoint, tmp_vec_in)
+                (TimePoint(timepoint), tmp_vec_in)
             }).collect();
 
         sort_operator_result(&mut actual_res);
@@ -8046,9 +8045,9 @@ mod test {
 
         // Printing results:
         println!("\nExpected:");
-        print_operator_result(&expected_res);
+        print_operator_result_t(&expected_res);
         println!("\nActual:");
-        print_operator_result(&actual_res);
+        print_operator_result_t(&actual_res);
 
         assert_eq!(expected_res, actual_res);
     }
@@ -8091,12 +8090,13 @@ mod test {
         times: Vec<(usize, usize)>,
         expected: Vec<(usize, Vec<(usize, Vec<i32>)>)>,
         new_order: Vec<usize>) {
+
         let (send, recv) = std::sync::mpsc::channel();
         let send = std::sync::Arc::new(std::sync::Mutex::new(send));
 timely::execute(timely::Config::process(NUM_WORKERS), move |worker| {
             let send = send.lock().unwrap().clone();
             let ((mut lhs_input, cap_lhs), (mut time_input, time_cap), _probe) = worker
-                .dataflow::<usize, _, _>(|scope| {
+                .dataflow::<TDataTime, _, _>(|scope| {
                     let (time_input, time_stream) = scope.new_unordered_input::<TimeFlowValues>();
                     let (lhs_input, lhs_stream) = scope.new_unordered_input::<Record>();
 
@@ -8118,9 +8118,9 @@ timely::execute(timely::Config::process(NUM_WORKERS), move |worker| {
                     let new_index = new_order[round];
                     let org_tp = times[new_index].0;
 
-                    time_input.session(time_cap.delayed(&new_index)).give(Timestamp(times[new_index].1));
+                    time_input.session(time_cap.delayed(&TimePoint(new_index))).give(Timestamp(times[new_index].1));
 
-                    let tmp_cap = cap_lhs.delayed(&org_tp);
+                    let tmp_cap = cap_lhs.delayed(&TimePoint(org_tp));
                     if let Some(x) = data_lhs.get(new_index) {
                         x.iter().for_each(|data| {
                             match data.clone() {
@@ -8143,7 +8143,7 @@ timely::execute(timely::Config::process(NUM_WORKERS), move |worker| {
             }
 
             let eos_tp = max(data_lhs.len(), times.len());
-            let tmp_cap = cap_lhs.delayed(&eos_tp.clone());
+            let tmp_cap = cap_lhs.delayed(&TimePoint(eos_tp.clone()));
             time_input.session(time_cap).give(EOS);
             lhs_input.session(tmp_cap).give(Record::MetaData(false, false));
         }).unwrap();
@@ -8164,7 +8164,7 @@ timely::execute(timely::Config::process(NUM_WORKERS), move |worker| {
                     }
                     tmp_vec_in.push(Record::Data(true, tmp_vec));
                 }
-                (timepoint, tmp_vec_in)
+                (TimePoint(timepoint), tmp_vec_in)
             }).collect();
 
         sort_operator_result(&mut actual_res);
@@ -8172,9 +8172,9 @@ timely::execute(timely::Config::process(NUM_WORKERS), move |worker| {
 
         // Printing results:
         println!("\nExpected:");
-        print_operator_result(&expected_res);
+        print_operator_result_t(&expected_res);
         println!("\nActual:");
-        print_operator_result(&actual_res);
+        print_operator_result_t(&actual_res);
 
         assert_eq!(expected_res, actual_res);
     }
@@ -8238,7 +8238,7 @@ timely::execute(timely::Config::process(NUM_WORKERS), move |worker| {
         println!("]")
     }
 
-    fn sort_operator_result(res: &mut Vec<(usize, Vec<Record>)>) {
+    fn sort_operator_result(res: &mut Vec<(TDataTime, Vec<Record>)>) {
         res.sort();
         for (_ts, tuples) in res.iter_mut() {
             tuples.sort();
@@ -8248,6 +8248,23 @@ timely::execute(timely::Config::process(NUM_WORKERS), move |worker| {
     fn print_operator_result(res: &Vec<(usize, Vec<Record>)>) {
         res.iter().for_each(|(time, tuples)| {
             println!("Tp {}: ", time.to_string());
+            for tuple in tuples {
+                match tuple {
+                    Record::Data(_, rec) => {
+                        rec.into_iter().for_each(|d| {
+                            print!(" {}", d.to_string());
+                        });
+                    }
+                    _ => {}
+                };
+                println!();
+            }
+        });
+    }
+
+    fn print_operator_result_t(res: &Vec<(TDataTime, Vec<Record>)>) {
+        res.iter().for_each(|(time, tuples)| {
+            println!("Tp {:?}: ", time);
             for tuple in tuples {
                 match tuple {
                     Record::Data(_, rec) => {
