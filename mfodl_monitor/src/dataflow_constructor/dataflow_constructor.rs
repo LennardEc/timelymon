@@ -13,7 +13,7 @@ use timely::dataflow::{Stream, Scope};
 use parse_formula;
 
 use constants::calculate_hash;
-use dataflow_constructor::types::{FlowValues::Data as Data, FlowValues::MetaData as MetaData, OperatorOptions, Record as Record, TDataTime, TimeFlowValues};
+use dataflow_constructor::types::{FlowValues::Data as Data, FlowValues::MetaData as MetaData, OperatorOptions, Record as Record, TDataTime};
 
 use evaluation_plan_generator::evaluation_plan_generator::Expr::*;
 use evaluation_plan_generator::evaluation_plan_generator::*;
@@ -27,12 +27,12 @@ use parser::formula_syntax_tree::Constant::Str;
 
 type MonitorStream<G> = Stream<G, Record>;
 type DataStream<G> = Stream<G, String>;
-type TimeStream<G> = Stream<G, TimeFlowValues>;
+type TimeStream<G> = Stream<G, usize>;
 
 struct DataflowConstructor<G: Scope<Timestamp = TDataTime>> {
     data_stream: Stream<G, String>,
     stream_map: HashMap<Expr, (Vec<String>, MonitorStream<G>)>,
-    time_stream: Stream<G, TimeFlowValues>
+    time_stream: Stream<G, usize>
 }
 
 pub fn create_dataflow<G: Scope<Timestamp = TDataTime>>(policy: Formula, data_stream: DataStream<G>, time_stream: TimeStream<G>, options: OperatorOptions) -> (Vec<String>, MonitorStream<G>) {
@@ -257,14 +257,9 @@ impl<'a, G: Scope<Timestamp = TDataTime>> DataflowConstructor<G> {
                 move |input, output| {
                     while let Some((time, data)) = input.next() {
                         data.iter().for_each(|tfv| {
-                            match tfv {
-                                TimeFlowValues::Timestamp(_) => {
-                                    output.session(&time).give(Data(true, vec![]));
-                                }
-                                TimeFlowValues::EOS => {
-                                    output.session(&time).give(MetaData(false, false))
-                                }
-                            }
+                            if let TDataTime::TimePoint(_) = time.time() {
+                                output.session(&time).give(Data(true, vec![]));
+                            };
                         });
                     }
                 }
@@ -287,14 +282,9 @@ impl<'a, G: Scope<Timestamp = TDataTime>> DataflowConstructor<G> {
                 move |input, output| {
                     while let Some((time, data)) = input.next() {
                         data.iter().for_each(|tfv| {
-                            match tfv {
-                                TimeFlowValues::Timestamp(_) => {
-                                    output.session(&time).give(Data(true, vec![val.clone()]));
-                                }
-                                TimeFlowValues::EOS => {
-                                    output.session(&time).give(MetaData(false, false))
-                                }
-                            }
+                            if let TDataTime::TimePoint(_) = time.time() {
+                                output.session(&time).give(Data(true, vec![val.clone()]));
+                            };
                         });
                     }
                 }
@@ -312,15 +302,15 @@ impl<'a, G: Scope<Timestamp = TDataTime>> DataflowConstructor<G> {
         let output = self.time_stream
             .unary(Pipeline, "False Stream", move |_cap, _info| {
                 move |input, output| {
-                    while let Some((time, data)) = input.next() {
-                        data.iter().for_each(|tfv| {
+                    while let Some((_time, _data)) = input.next() {
+                        /*data.iter().for_each(|tfv| {
                             match tfv {
                                 TimeFlowValues::EOS => {
                                     output.session(&time).give(MetaData(false, false))
                                 }
                                 _ => {}
                             }
-                        });
+                        });*/
                     }
                 }
             });
@@ -869,7 +859,6 @@ mod tests {
 
     use ::{TS};
     use dataflow_constructor::types::default_options;
-    use dataflow_constructor::types::TimeFlowValues::{EOS, Timestamp};
 
     use parser::formula_syntax_tree::Constant::{Int, Str};
     use timeunits::TimeInterval;
@@ -1643,7 +1632,7 @@ mod tests {
             let send = send.lock().unwrap().clone();
 
             let (mut input, mut time_input, probe) = worker.dataflow::<TDataTime, _, _>(|scope| {
-                let (time_input, time_stream) = scope.new_input::<TimeFlowValues>();
+                let (time_input, time_stream) = scope.new_input::<usize>();
                 let (input, stream) = scope.new_input::<String>();
 
                 let options = default_options();
@@ -1663,7 +1652,7 @@ mod tests {
             for round in 0usize..times.len() - 1 {
                 let next_epoch = times[round + 1].0;
                 if worker.index() == 0 {
-                    time_input.send(Timestamp(times[round + 1].1));
+                    time_input.send(times[round + 1].1);
                     let mut data = input_data.get(round).unwrap_or(&Vec::new()).clone();
                     input.send_batch(&mut data);
                 }
@@ -1778,7 +1767,7 @@ mod tests {
         timely::execute(timely::Config::process(NUM_WORKERS), move |worker| {
             let send = send.lock().unwrap().clone();
             let (mut input, cap, mut time_input, time_cap, _probe) = worker.dataflow::<TDataTime, _, _>(|scope| {
-                let ((time_input, time_cap), time_stream) = scope.new_unordered_input::<TimeFlowValues>();
+                let ((time_input, time_cap), time_stream) = scope.new_unordered_input::<usize>();
                 let ((input, input_cap), stream) = scope.new_unordered_input::<String>();
                 let options = default_options();
                 let (_attrs, output) = create_dataflow(parse_formula(&policy), stream, time_stream, options);
@@ -1793,15 +1782,15 @@ mod tests {
                 let next_epoch = times[round].0;
 
                 if worker.index() == 0 {
-                    time_input.session(cap.delayed(&TDataTime::TimePoint(next_epoch))).give(Timestamp(times[round].1));
+                    time_input.session(cap.delayed(&TDataTime::TimePoint(next_epoch))).give(times[round].1);
                     let data = input_data.get(round).unwrap_or(&Vec::new()).clone();
                     input.session(cap.delayed(&TDataTime::TimePoint(next_epoch))).give_iterator(data.into_iter());
                 }
                 worker.step();
             }
             let new_prod = times.len();
-            input.session(cap.delayed(&TDataTime::TimePoint(new_prod))).give("<eos>".parse().unwrap());
-            time_input.session(time_cap.delayed(&TDataTime::TimePoint(new_prod))).give(EOS);
+            input.session(cap.delayed(&TDataTime::Top)).give("<eos>".parse().unwrap());
+            time_input.session(time_cap.delayed(&TDataTime::Top)).give(times.len());
             worker.step();
         }).unwrap();
 
@@ -2266,7 +2255,7 @@ mod tests {
         timely::execute(timely::Config::process(4), move |worker| {
             let send = send.lock().unwrap().clone();
             let (mut input, cap, mut time_input, time_cap, _probe) = worker.dataflow::<TDataTime, _, _>(|scope| {
-                let ((time_input, time_cap), time_stream) = scope.new_unordered_input::<TimeFlowValues>();
+                let ((time_input, time_cap), time_stream) = scope.new_unordered_input::<usize>();
                 let ((input, input_cap), stream) = scope.new_unordered_input::<String>();
                 let options = default_options();
                 let (_attrs, output) = create_dataflow(parse_formula(&policy), stream, time_stream, options);
@@ -2280,14 +2269,14 @@ mod tests {
             if worker.index() == 0 {
                 for round in 0usize..times.len() {
                     let next_epoch = times[round].0;
-                    time_input.session(time_cap.delayed(&TDataTime::TimePoint(next_epoch))).give(Timestamp(times[round].1));
+                    time_input.session(time_cap.delayed(&TDataTime::TimePoint(next_epoch))).give(times[round].1);
                     let data = input_data.get(round).unwrap_or(&Vec::new()).clone();
                     input.session(cap.delayed(&TDataTime::TimePoint(next_epoch))).give_iterator(data.into_iter());
                     worker.step();
                 }
                 let new_prod = times.len();
-                time_input.session(time_cap.delayed(&TDataTime::TimePoint(new_prod))).give(EOS);
-                input.session(cap.delayed(&TDataTime::TimePoint(new_prod))).give("<eos>".parse().unwrap());
+                time_input.session(time_cap.delayed(&TDataTime::Top)).give(times.len());
+                input.session(cap.delayed(&TDataTime::Top)).give("<eos>".parse().unwrap());
             }
 
         }).unwrap();

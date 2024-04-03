@@ -26,7 +26,6 @@ use timely::progress::{Antichain, Timestamp};
 use dataflow_constructor::observation_sequence::{InfinityIntervalsReturn, ObservationSequence, TimeSeq};
 use dataflow_constructor::observation_sequence::InfinityIntervalsReturn::Literal;
 use dataflow_constructor::types::FlowValues::Tracer;
-use dataflow_constructor::types::TimeFlowValues::Timestamp as FTimestamp;
 use timeunits::TimeInterval;
 
 pub trait OperatorsWithSummary<G, D1> where G: Scope, D1: timely::Data {
@@ -114,18 +113,18 @@ impl<G: Scope, D1: timely::Data> OperatorsWithSummary<G, D1> for Stream<G, D1> {
 }
 
 fn ternary_frontier<B, L, G, P1, P2, P3>(
-    lhs_stream : Stream<G, Record>, rhs_stream : Stream<G, Record>, time_stream: Stream<G, TimeFlowValues>,
+    lhs_stream : Stream<G, Record>, rhs_stream : Stream<G, Record>, time_stream: Stream<G, usize>,
     lhs_pact : P1, rhs_pact : P2, time_pact: P3, constructor: B) -> Stream<G, Record>
     where
         G: Scope<Timestamp = TDataTime>,
         B: FnOnce(Capability<TDataTime>, OperatorInfo) -> L,
-        L: FnMut(&mut FrontieredInputHandle<G::Timestamp, TimeFlowValues, P3::Puller>,
+        L: FnMut(&mut FrontieredInputHandle<G::Timestamp, usize, P3::Puller>,
             &mut FrontieredInputHandle<G::Timestamp, Record, P1::Puller>,
             &mut FrontieredInputHandle<G::Timestamp, Record, P2::Puller>,
             &mut OutputHandle<G::Timestamp, Record, Tee<G::Timestamp, Record>>)+'static,
         P1: ParallelizationContract<TDataTime, Record>,
         P2: ParallelizationContract<TDataTime, Record>,
-        P3: ParallelizationContract<TDataTime, TimeFlowValues> {
+        P3: ParallelizationContract<TDataTime, usize> {
     let scope = time_stream.scope();
     let mut builder = OperatorBuilder::new("Ternary".to_owned(), scope.clone());
     let operator_info = builder.operator_info();
@@ -151,17 +150,17 @@ fn ternary_frontier<B, L, G, P1, P2, P3>(
 }
 
 fn binary_loop_frontier<B, L, G, P1, P2>(
-    lhs_stream : Stream<G, Record>, time_stream: Stream<G, TimeFlowValues>,
+    lhs_stream : Stream<G, Record>, time_stream: Stream<G, usize>,
     lhs_pact : P1, time_pact: P2, constructor: B) -> (Stream<G, Record>, Stream<G, Record>)
     where
         G: Scope<Timestamp = TDataTime>,
         B: FnOnce(Capability<TDataTime>, OperatorInfo) -> L,
-        L: FnMut(&mut FrontieredInputHandle<G::Timestamp, TimeFlowValues, P2::Puller>,
+        L: FnMut(&mut FrontieredInputHandle<G::Timestamp, usize, P2::Puller>,
             &mut FrontieredInputHandle<G::Timestamp, Record, P1::Puller>,
             &mut OutputHandle<G::Timestamp, Record, Tee<G::Timestamp, Record>>,
             &mut OutputHandle<G::Timestamp, Record, Tee<G::Timestamp, Record>>)+'static,
         P1: ParallelizationContract<TDataTime, Record>,
-        P2: ParallelizationContract<TDataTime, TimeFlowValues> {
+        P2: ParallelizationContract<TDataTime, usize> {
     let scope = time_stream.scope();
     let mut builder = OperatorBuilder::new("Ternary".to_owned(), scope.clone());
     let operator_info = builder.operator_info();
@@ -187,11 +186,11 @@ fn binary_loop_frontier<B, L, G, P1, P2>(
 
 
 pub trait SupportTimeOperators<G: Scope<Timestamp = TDataTime>> {
-    fn time_buffer(&self, cycle: &Stream<G, Record>) -> Stream<G, TimeFlowValues>;
+    fn time_buffer(&self, cycle: &Stream<G, Record>) -> Stream<G, usize>;
 }
 
-impl<G: Scope<Timestamp = TDataTime>> SupportTimeOperators<G> for Stream<G, TimeFlowValues> {
-    fn time_buffer(&self, cycle: &Stream<G, Record>) -> Stream<G, TimeFlowValues> {
+impl<G: Scope<Timestamp = TDataTime>> SupportTimeOperators<G> for Stream<G, usize> {
+    fn time_buffer(&self, cycle: &Stream<G, Record>) -> Stream<G, usize> {
         let mut stash = VecDeque::new();
         let mut send_data = true;
         //let worker_id = self.scope().index().clone();
@@ -496,7 +495,7 @@ impl<G: Scope<Timestamp = TDataTime>> SupportDataOperators<G> for Stream<G, Reco
 pub trait SupportOperators<G: Scope<Timestamp = TDataTime>> {
     fn distribute(&self, visitor: &mut usize, side: bool, lhs_attrs: &Vec<String>, rhs_attrs: &Vec<String>) -> Stream<G, Record>;
 
-    fn exhaust(&self, visitor: &mut usize, time_stream: Stream<G, TimeFlowValues>, options: OperatorOptions) -> Stream<G, Record>;
+    fn exhaust(&self, visitor: &mut usize, time_stream: Stream<G, usize>, options: OperatorOptions) -> Stream<G, Record>;
 
     fn filter_eos(&self) -> Stream<G, Record>;
 }
@@ -547,7 +546,7 @@ impl<G: Scope<Timestamp = TDataTime>> SupportOperators<G> for Stream<G, Record> 
         output
     }
 
-    fn exhaust(&self, visitor: &mut usize, time_stream: Stream<G, TimeFlowValues>, options: OperatorOptions) -> Stream<G, Record> {
+    fn exhaust(&self, visitor: &mut usize, time_stream: Stream<G, usize>, options: OperatorOptions) -> Stream<G, Record> {
         *visitor = visitor.clone() + 1;
         let mut vector1 = Vec::new();
         let mut vector2 = Vec::new();
@@ -567,9 +566,7 @@ impl<G: Scope<Timestamp = TDataTime>> SupportOperators<G> for Stream<G, Record> 
                     time_input.for_each(|t, data| {
                         data.swap(&mut vector2);
                         for rec in vector2.drain(..) {
-                            if let FTimestamp(x) = rec {
-                                tp_to_ts.entry(*t.time()).or_insert(x);
-                            }
+                            tp_to_ts.entry(*t.time()).or_insert(rec);
                         }
 
                         if !stash.is_empty() {
@@ -611,11 +608,7 @@ impl<G: Scope<Timestamp = TDataTime>> SupportOperators<G> for Stream<G, Record> 
                     time_input.for_each(|t, data| {
                         data.swap(&mut vector2);
                         for rec in vector2.drain(..) {
-                            if let FTimestamp(x) = rec {
-                                if let TDataTime::TimePoint(tp) = t.time() {
-                                    tp_to_ts.entry(*tp).or_insert(x);
-                                }
-                            }
+                            tp_to_ts.entry(*tp).or_insert(rec);
                         }
 
                         if !stash.is_empty() {
@@ -733,7 +726,7 @@ pub trait Operators<G: Scope<Timestamp = TDataTime>> {
         self,
         visitor: &mut usize,
         rhs_stream: Stream<G, Record>,
-        time_stream: Stream<G, TimeFlowValues>,
+        time_stream: Stream<G, usize>,
         lhs_attrs: &Vec<String>,
         rhs_attrs: &Vec<String>,
         interval: TimeInterval,
@@ -744,7 +737,7 @@ pub trait Operators<G: Scope<Timestamp = TDataTime>> {
         self,
         visitor: &mut usize,
         rhs_stream: Stream<G, Record>,
-        time_stream: Stream<G, TimeFlowValues>,
+        time_stream: Stream<G, usize>,
         lhs_attrs: &Vec<String>,
         rhs_attrs: &Vec<String>,
         interval: TimeInterval,
@@ -778,7 +771,7 @@ pub trait Operators<G: Scope<Timestamp = TDataTime>> {
     fn next(
         &self,
         visitor: &mut usize,
-        time_stream: &Stream<G, TimeFlowValues>,
+        time_stream: &Stream<G, usize>,
         attrs: &Vec<String>,
         interval : TimeInterval
     ) -> (Vec<String>, Stream<G, Record>);
@@ -792,7 +785,7 @@ pub trait Operators<G: Scope<Timestamp = TDataTime>> {
     fn prev(
         &self,
         visitor: &mut usize,
-        time_stream: &Stream<G, TimeFlowValues>,
+        time_stream: &Stream<G, usize>,
         attrs: &Vec<String>,
         interval : TimeInterval
     ) -> (Vec<String>, Stream<G, Record>);
@@ -800,14 +793,14 @@ pub trait Operators<G: Scope<Timestamp = TDataTime>> {
     fn prev_zero_inf(
         &self,
         visitor: &mut usize,
-        time_stream: &Stream<G, TimeFlowValues>,
+        time_stream: &Stream<G, usize>,
         attrs: &Vec<String>,
     ) -> (Vec<String>, Stream<G, Record>);
 
     fn once(
         &self,
         visitor: &mut usize,
-        time_stream: &Stream<G, TimeFlowValues>,
+        time_stream: &Stream<G, usize>,
         attrs: &Vec<String>,
         interval: TimeInterval,
         deduplication: bool,
@@ -816,14 +809,14 @@ pub trait Operators<G: Scope<Timestamp = TDataTime>> {
     fn once_zero_inf(
         &self,
         visitor: &mut usize,
-        time_stream: &Stream<G, TimeFlowValues>,
+        time_stream: &Stream<G, usize>,
         attrs: &Vec<String>
     ) -> (Vec<String>, Stream<G, Record>);
 
     fn eventually(
         &self,
         visitor: &mut usize,
-        time_stream: &Stream<G, TimeFlowValues>,
+        time_stream: &Stream<G, usize>,
         attrs: &Vec<String>,
         interval: TimeInterval,
         deduplication: bool,
@@ -839,7 +832,7 @@ pub trait Operators<G: Scope<Timestamp = TDataTime>> {
         self,
         visitor: &mut usize,
         rhs_stream: Stream<G, Record>,
-        time_stream: Stream<G, TimeFlowValues>,
+        time_stream: Stream<G, usize>,
         lhs_attrs: &Vec<String>,
         rhs_attrs: &Vec<String>,
         interval: TimeInterval,
@@ -850,7 +843,7 @@ pub trait Operators<G: Scope<Timestamp = TDataTime>> {
         self,
         visitor: &mut usize,
         rhs_stream: Stream<G, Record>,
-        time_stream: Stream<G, TimeFlowValues>,
+        time_stream: Stream<G, usize>,
         lhs_attrs: &Vec<String>,
         rhs_attrs: &Vec<String>,
         interval: TimeInterval,
@@ -1083,7 +1076,7 @@ impl<G: Scope<Timestamp = TDataTime>> Operators<G> for Stream<G, Record> {
         (new_attrs, stream)
     }
 
-    fn since(self, visitor: &mut usize, rhs_stream: Stream<G, Record>, time_stream: Stream<G, TimeFlowValues>, lhs_attrs: &Vec<String>, rhs_attrs: &Vec<String>, interval: TimeInterval, deduplication: bool,) -> (Vec<String>, Stream<G, Record>) {
+    fn since(self, visitor: &mut usize, rhs_stream: Stream<G, Record>, time_stream: Stream<G, usize>, lhs_attrs: &Vec<String>, rhs_attrs: &Vec<String>, interval: TimeInterval, deduplication: bool,) -> (Vec<String>, Stream<G, Record>) {
         // update visitor
         *visitor = visitor.clone() + 1;
         // get the common subset and the location of the key variables in the rhs
@@ -1118,9 +1111,7 @@ impl<G: Scope<Timestamp = TDataTime>> Operators<G> for Stream<G, Record> {
 
                     data.swap(&mut time_vec);
                     for tfv in time_vec.drain(..) {
-                        if let TimeFlowValues::Timestamp(ts) = tfv {
-                                time_table.entry(tp).or_insert_with(|| ts);
-                        }
+                        time_table.entry(tp).or_insert_with(|| tfv);
                     }
 
                     if let Some(val) = alpha_queue.get_mut(&tp) {
@@ -1228,7 +1219,7 @@ impl<G: Scope<Timestamp = TDataTime>> Operators<G> for Stream<G, Record> {
         (rhs_attrs.clone(), output_stream)
     }
 
-    fn until(self, visitor: &mut usize, rhs_stream: Stream<G, Record>, time_stream: Stream<G, TimeFlowValues>, lhs_attrs: &Vec<String>, rhs_attrs: &Vec<String>, interval: TimeInterval, deduplication: bool,) -> (Vec<String>, Stream<G, Record>) {
+    fn until(self, visitor: &mut usize, rhs_stream: Stream<G, Record>, time_stream: Stream<G, usize>, lhs_attrs: &Vec<String>, rhs_attrs: &Vec<String>, interval: TimeInterval, deduplication: bool,) -> (Vec<String>, Stream<G, Record>) {
         *visitor = visitor.clone() + 1;
         let (_, rhs_index_location) = get_common_variables(lhs_attrs.clone(), rhs_attrs.clone());
         let worker_index = self.scope().index().clone();
@@ -1505,7 +1496,7 @@ impl<G: Scope<Timestamp = TDataTime>> Operators<G> for Stream<G, Record> {
         (new_attrs, stream)
     }
 
-    fn next(&self, visitor: &mut usize, time_stream: &Stream<G, TimeFlowValues>, attrs: &Vec<String>, interval : TimeInterval) -> (Vec<String>, Stream<G, Record>) {
+    fn next(&self, visitor: &mut usize, time_stream: &Stream<G, usize>, attrs: &Vec<String>, interval : TimeInterval) -> (Vec<String>, Stream<G, Record>) {
         *visitor = visitor.clone() + 1;
         let worker_index = self.scope().index().clone();
 
@@ -1670,7 +1661,7 @@ impl<G: Scope<Timestamp = TDataTime>> Operators<G> for Stream<G, Record> {
         (attrs.clone(), output)
     }
 
-    fn prev(&self, visitor: &mut usize, time_stream: &Stream<G, TimeFlowValues>, attrs: &Vec<String>, interval : TimeInterval) -> (Vec<String>, Stream<G, Record>) {
+    fn prev(&self, visitor: &mut usize, time_stream: &Stream<G, usize>, attrs: &Vec<String>, interval : TimeInterval) -> (Vec<String>, Stream<G, Record>) {
         *visitor = visitor.clone() + 1;
 
         let mut tp_to_ts : HashMap<usize, usize> = HashMap::new();
@@ -1738,7 +1729,7 @@ impl<G: Scope<Timestamp = TDataTime>> Operators<G> for Stream<G, Record> {
         (attrs.clone(), output)
     }
 
-    fn prev_zero_inf(&self, visitor: &mut usize, time_stream: &Stream<G, TimeFlowValues>, attrs: &Vec<String>) -> (Vec<String>, Stream<G, Record>) {
+    fn prev_zero_inf(&self, visitor: &mut usize, time_stream: &Stream<G, usize>, attrs: &Vec<String>) -> (Vec<String>, Stream<G, Record>) {
         *visitor = visitor.clone() + 1;
 
         let worker_index = self.scope().index().clone();
@@ -1848,7 +1839,7 @@ impl<G: Scope<Timestamp = TDataTime>> Operators<G> for Stream<G, Record> {
         (attrs.clone(), output)
     }
 
-    fn once(&self, visitor: &mut usize, time_stream: &Stream<G, TimeFlowValues>, attrs: &Vec<String>, interval: TimeInterval, deduplication: bool) -> (Vec<String>, Stream<G, Record>) {
+    fn once(&self, visitor: &mut usize, time_stream: &Stream<G, usize>, attrs: &Vec<String>, interval: TimeInterval, deduplication: bool) -> (Vec<String>, Stream<G, Record>) {
         *visitor = visitor.clone() + 1;
         // get the common subset and the location of the key variables in the rhs
         let worker_index = self.scope().index().clone();
@@ -2073,7 +2064,7 @@ impl<G: Scope<Timestamp = TDataTime>> Operators<G> for Stream<G, Record> {
         (attrs.clone(), output_stream)
     }
 
-    fn once_zero_inf(&self, visitor: &mut usize, time_stream: &Stream<G, TimeFlowValues>, attrs: &Vec<String>) -> (Vec<String>, Stream<G, Record>) {
+    fn once_zero_inf(&self, visitor: &mut usize, time_stream: &Stream<G, usize>, attrs: &Vec<String>) -> (Vec<String>, Stream<G, Record>) {
         *visitor = visitor.clone() + 1;
         // get the common subset and the location of the key variables in the rhs
         let worker_index = self.scope().index().clone();
@@ -2201,7 +2192,7 @@ impl<G: Scope<Timestamp = TDataTime>> Operators<G> for Stream<G, Record> {
         (attrs.clone(), output)
     }
 
-    fn eventually(&self, visitor: &mut usize, time_stream: &Stream<G, TimeFlowValues>, attrs: &Vec<String>, interval: TimeInterval, deduplication: bool) -> (Vec<String>, Stream<G, Record>) {
+    fn eventually(&self, visitor: &mut usize, time_stream: &Stream<G, usize>, attrs: &Vec<String>, interval: TimeInterval, deduplication: bool) -> (Vec<String>, Stream<G, Record>) {
         *visitor = visitor.clone() + 1;
         // get the common subset and the location of the key variables in the rhs
         let worker_index = self.scope().index().clone();
@@ -2504,7 +2495,7 @@ impl<G: Scope<Timestamp = TDataTime>> Operators<G> for Stream<G, Record> {
         (attrs.clone(), output)
     }
 
-    fn neg_since(self, visitor: &mut usize, rhs_stream: Stream<G, Record>, time_stream: Stream<G, TimeFlowValues>, lhs_attrs: &Vec<String>, rhs_attrs: &Vec<String>, interval: TimeInterval, deduplication: bool) -> (Vec<String>, Stream<G, Record>) {
+    fn neg_since(self, visitor: &mut usize, rhs_stream: Stream<G, Record>, time_stream: Stream<G, usize>, lhs_attrs: &Vec<String>, rhs_attrs: &Vec<String>, interval: TimeInterval, deduplication: bool) -> (Vec<String>, Stream<G, Record>) {
         // update visitor
         *visitor = visitor.clone() + 1;
         // get the common subset and the location of the key variables in the rhs
@@ -2542,9 +2533,7 @@ impl<G: Scope<Timestamp = TDataTime>> Operators<G> for Stream<G, Record> {
                     notificator.notify_at(time.delayed(&tp));
                     data.swap(&mut time_vec);
                     for ftv in time_vec.drain(..) {
-                        if let TimeFlowValues::Timestamp(ts) = ftv {
-                            time_table.entry(tp).or_insert_with(|| ts);
-                        }
+                        time_table.entry(tp).or_insert_with(|| ftv);
                     }
                 });
 
@@ -2651,7 +2640,7 @@ impl<G: Scope<Timestamp = TDataTime>> Operators<G> for Stream<G, Record> {
         (rhs_attrs.clone(), output_stream)
     }
 
-    fn neg_until(self, visitor: &mut usize, rhs_stream: Stream<G, Record>, time_stream: Stream<G, TimeFlowValues>, lhs_attrs: &Vec<String>, rhs_attrs: &Vec<String>, interval: TimeInterval, deduplication: bool) -> (Vec<String>, Stream<G, Record>) {
+    fn neg_until(self, visitor: &mut usize, rhs_stream: Stream<G, Record>, time_stream: Stream<G, usize>, lhs_attrs: &Vec<String>, rhs_attrs: &Vec<String>, interval: TimeInterval, deduplication: bool) -> (Vec<String>, Stream<G, Record>) {
         // update visitor
         *visitor = visitor.clone() + 1;
         // get the common subset and the location of the key variables in the rhs
