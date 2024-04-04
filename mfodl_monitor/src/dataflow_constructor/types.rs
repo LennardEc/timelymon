@@ -180,7 +180,7 @@ pub enum TimeFlowValues {
     EOS
 }
 
-pub type Record = FlowValues;
+pub type Record = Vec<Constant>;
 
 pub struct Profiling {
     pub(crate) op_name: String,

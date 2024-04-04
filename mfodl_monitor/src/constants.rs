@@ -36,11 +36,7 @@ pub fn test_formula(input : Option<Vec<i32>>) -> Formula {
 macro_rules! key_exchange_non_temporal {
     ($indices:expr) => {{
         let is = $indices.clone();
-        PactExchange::new(move |event: &Record| match event {
-            Data(_, rec) => calculate_hash(&split_keys_ref(rec, &is)),
-            MetaData(_,_) => 0,
-            Tracer(x, _) => *x as u64,
-        })
+        PactExchange::new(move |rec: &Record| calculate_hash(&split_keys_ref(rec, &is)))
     }};
 }
 

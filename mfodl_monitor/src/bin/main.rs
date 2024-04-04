@@ -24,7 +24,7 @@ use structopt::StructOpt;
 use timely::dataflow::operators::capture::Extract;
 use timely::dataflow::operators::capture::Capture;
 use timely::dataflow::operators::{Probe, UnorderedInput};
-use mfodl_monitor::dataflow_constructor::types::{OperatorOptions, TDataTime};
+use mfodl_monitor::dataflow_constructor::types::{OperatorOptions, Record, TDataTime};
 use mfodl_monitor::dataflow_constructor::types::TDataTime::TimePoint;
 
 use mfodl_monitor::parser::csv_parser::{parse_file_to_segments, parser_extended_wrapper, ParserReturn, Segment};
@@ -139,51 +139,44 @@ fn main() {
                     res.iter().for_each(|(tp, flow)| {
                         //println!("@{tp} {:?}\n\n", flow);
                         let mut out = format!("");
-                        flow.iter().for_each(|d| {
-                            let ver = d.clone();
-                            match ver {
-                                Data(true, vals) => {
-                                    if !vals.is_empty() {
-                                        if vals.len() == 1 {
-                                            match vals[0] {
-                                                Constant::Int(x) => {
-                                                    out += &format!(" ({:?}) ", x);
+                        flow.iter().for_each(|vals| {
+                            if !vals.is_empty() {
+                                if vals.len() == 1 {
+                                    match vals[0] {
+                                        Constant::Int(x) => {
+                                            out += &format!(" ({:?}) ", x);
+                                        }
+                                        _ => {}
+                                    }
+                                } else if vals.len() == 2 {
+                                    match vals[0] {
+                                        Constant::Int(x) => {
+                                            match vals[1] {
+                                                Constant::Int(y) => {
+                                                    out += &format!(" ({:?},{:?}) ", x, y);
                                                 }
                                                 _ => {}
                                             }
-                                        } else if vals.len() == 2 {
-                                            match vals[0] {
-                                                Constant::Int(x) => {
-                                                    match vals[1] {
-                                                        Constant::Int(y) => {
-                                                            out += &format!(" ({:?},{:?}) ", x, y);
-                                                        }
-                                                        _ => {}
-                                                    }
-                                                }
-                                                _ => {}
+                                        }
+                                        _ => {}
+                                    }
+                                } else {
+                                    out += "(";
+                                    for v in 0..vals.len()-1 {
+                                        match vals[v] {
+                                            Constant::Int(x) => {
+                                                out += &format!("{:?},", x)
                                             }
-                                        } else {
-                                            out += "(";
-                                            for v in 0..vals.len()-1 {
-                                                match vals[v] {
-                                                    Constant::Int(x) => {
-                                                        out += &format!("{:?},", x)
-                                                    }
-                                                    _ => {}
-                                                }
-                                            }
-                                            match vals[vals.len()-1] {
-                                                Constant::Int(x) => {
-                                                    out += &format!("{:?})", x);
-                                                }
-                                                Constant::Str(_) => {}
-                                            }
-
+                                            _ => {}
                                         }
                                     }
+                                    match vals[vals.len()-1] {
+                                        Constant::Int(x) => {
+                                            out += &format!("{:?})", x);
+                                        }
+                                        Constant::Str(_) => {}
+                                    }
                                 }
-                                _ => (),
                             }
                         });
                         let ts = *tp_to_ts.entry(*tp).or_default();
@@ -199,7 +192,7 @@ fn main() {
     }
 }
 
-fn execute_from_stdin(policy: String, options: OperatorOptions) -> (Vec<(usize, Vec<mfodl_monitor::dataflow_constructor::types::FlowValues>)>, HashMap<usize, usize>) {
+fn execute_from_stdin(policy: String, options: OperatorOptions) -> (Vec<(usize, Vec<Record>)>, HashMap<usize, usize>) {
     let (send, recv) = std::sync::mpsc::channel();
     let send = std::sync::Arc::new(std::sync::Mutex::new(send));
 
@@ -323,7 +316,7 @@ fn execute_from_stdin(policy: String, options: OperatorOptions) -> (Vec<(usize, 
     return (vec![], HashMap::new());
 }
 
-fn execute_from_file(policy: String, path_data: PathBuf, options: OperatorOptions) -> (Vec<(usize, Vec<mfodl_monitor::dataflow_constructor::types::FlowValues>)>, HashMap<usize, usize>) {
+fn execute_from_file(policy: String, path_data: PathBuf, options: OperatorOptions) -> (Vec<(usize, Vec<Record>)>, HashMap<usize, usize>) {
     let (send, recv) = std::sync::mpsc::channel();
     let send = std::sync::Arc::new(std::sync::Mutex::new(send));
 

@@ -91,7 +91,7 @@ impl<'a, G: Scope<Timestamp = TDataTime>> DataflowConstructor<G> {
                                 match parse_formula(&d) {
                                     Formula::Fact(name, vec) => {
                                         if vec.is_empty() && name == name_copy {
-                                            output.session(&time).give(Data(true, vec![]));
+                                            output.session(&time).give(vec![]);
                                         } else {
                                             if name == name_copy {
                                                 if let Some(mapping) = match_vars(f_vars_args_copy.clone(), vec.clone()) {
@@ -122,23 +122,18 @@ impl<'a, G: Scope<Timestamp = TDataTime>> DataflowConstructor<G> {
                                                         if stash.contains_key(&tp) {
                                                             if !stash.entry(*tp).or_default().contains(d) {
                                                                 stash.entry(*tp).or_default().insert(d.clone());
-                                                                output.session(&time).give(Data(true, new_vars));
+                                                                output.session(&time).give(new_vars);
                                                             }
                                                         } else {
                                                             let mut tmp = HashSet::with_capacity(8);
                                                             tmp.insert(d.clone());
                                                             stash.insert(*tp, tmp);
-                                                            output.session(&time).give(Data(true, new_vars));
+                                                            output.session(&time).give(new_vars);
                                                         }
                                                     }
                                                 }
                                             }
                                         }
-                                    }
-                                    Eos => {
-                                        output
-                                            .session(&time)
-                                            .give(MetaData(false, false));
                                     }
                                     _ => {}
                                 };
@@ -169,7 +164,7 @@ impl<'a, G: Scope<Timestamp = TDataTime>> DataflowConstructor<G> {
                                 match parse_formula(&d) {
                                     Formula::Fact(name, vec) => {
                                         if vec.is_empty() && name == name_copy {
-                                            output.session(&time).give(Data(true, vec![]));
+                                            output.session(&time).give(vec![]);
                                         } else {
                                             if name == name_copy {
                                                 if let Some(tp) = TP {
@@ -183,7 +178,7 @@ impl<'a, G: Scope<Timestamp = TDataTime>> DataflowConstructor<G> {
                                                                     Var(_) => {}
                                                                 }
                                                             }
-                                                            output.session(&time).give(Data(true, tmp));
+                                                            output.session(&time).give(tmp);
                                                         }
                                                     } else {
                                                         let mut tmp = HashSet::with_capacity(8);
@@ -196,14 +191,11 @@ impl<'a, G: Scope<Timestamp = TDataTime>> DataflowConstructor<G> {
                                                                 Var(_) => {}
                                                             }
                                                         }
-                                                        output.session(&time).give(Data(true, tmp));
+                                                        output.session(&time).give(tmp);
                                                     }
                                                 }
                                             }
                                         }
-                                    }
-                                    Eos => {
-                                        output.session(&time).give(MetaData(false, false));
                                     }
                                     _ => {}
                                 };
@@ -232,18 +224,13 @@ impl<'a, G: Scope<Timestamp = TDataTime>> DataflowConstructor<G> {
         let indices = get_reordered_indices(pred_args, alpha_attrs);
         f_args = indices.into_iter().map(|i| f_args[i].clone()).collect();
 
-        let flat_map_output = stream.flat_map(move|rec| {
-            match rec.clone() {
-                Data(t, tuple) => {
-                    let d_vars_assignment = assign_d_vars(f_args.clone(), tuple);
-                    return match d_vars_assignment {
-                        Some(d_vars) => {
-                            Some(Data(t, d_vars))
-                        }
-                        None => None
-                    }
+        let flat_map_output = stream.flat_map(move |tuple| {
+            let d_vars_assignment = assign_d_vars(f_args.clone(), tuple);
+            return match d_vars_assignment {
+                Some(d_vars) => {
+                    Some(d_vars)
                 }
-                _ => Some(rec)
+                None => None
             }
         });
         flat_map_output
@@ -258,7 +245,7 @@ impl<'a, G: Scope<Timestamp = TDataTime>> DataflowConstructor<G> {
                     while let Some((time, data)) = input.next() {
                         data.iter().for_each(|tfv| {
                             if let TDataTime::TimePoint(_) = time.time() {
-                                output.session(&time).give(Data(true, vec![]));
+                                output.session(&time).give(vec![]);
                             };
                         });
                     }
@@ -283,7 +270,7 @@ impl<'a, G: Scope<Timestamp = TDataTime>> DataflowConstructor<G> {
                     while let Some((time, data)) = input.next() {
                         data.iter().for_each(|tfv| {
                             if let TDataTime::TimePoint(_) = time.time() {
-                                output.session(&time).give(Data(true, vec![val.clone()]));
+                                output.session(&time).give(vec![val.clone()]);
                             };
                         });
                     }
@@ -302,16 +289,7 @@ impl<'a, G: Scope<Timestamp = TDataTime>> DataflowConstructor<G> {
         let output = self.time_stream
             .unary(Pipeline, "False Stream", move |_cap, _info| {
                 move |input, output| {
-                    while let Some((_time, _data)) = input.next() {
-                        /*data.iter().for_each(|tfv| {
-                            match tfv {
-                                TimeFlowValues::EOS => {
-                                    output.session(&time).give(MetaData(false, false))
-                                }
-                                _ => {}
-                            }
-                        });*/
-                    }
+                    while let Some((_time, _data)) = input.next() {}
                 }
             });
         self.stream_map.insert(EMPTY, (vec![].clone(), output.clone()));
@@ -386,7 +364,7 @@ impl<'a, G: Scope<Timestamp = TDataTime>> DataflowConstructor<G> {
             Expr::Once(e1, interval) =>{
                 let (at, stream) = self.create_stream_from_evaluation_plan(visitor, *e1.clone(), options.clone(), let_stream_map, let_attrs_map);
                 if interval.get_start() == Some(0) && interval.is_infinite() {
-                    if options.get_flow_control() == false {
+                    /*if options.get_flow_control() == false {
                         if options.get_advanced_flow_control() {
                             println!("advanced flow control");
                             let mut scope = stream.scope();
@@ -416,9 +394,12 @@ impl<'a, G: Scope<Timestamp = TDataTime>> DataflowConstructor<G> {
                     } else {
                         (at.clone(), stream.distribute(&mut 0, false, &vec![], &at).
                             once_zero_inf(visitor, &self.time_stream.broadcast(), &at).1)
-                    }
+                    }*/
+                    (at.clone(), stream.distribute(&mut 0, false, &vec![], &at).
+                        once_zero_inf(visitor, &self.time_stream.broadcast(), &at).1)
+
                 } else {
-                    if options.get_flow_control() == false {
+                    /*if options.get_flow_control() == false {
                         if options.get_advanced_flow_control() {
                             println!("advanced flow control");
                             let mut scope = stream.scope();
@@ -448,7 +429,9 @@ impl<'a, G: Scope<Timestamp = TDataTime>> DataflowConstructor<G> {
                     } else {
                         (at.clone(), stream.distribute(&mut 0, false, &vec![], &at).
                             once(visitor, &self.time_stream.broadcast(),&at, interval, options.get_deduplication()).1)
-                    }
+                    }*/
+                    (at.clone(), stream.distribute(&mut 0, false, &vec![], &at).
+                        once(visitor, &self.time_stream.broadcast(),&at, interval, options.get_deduplication()).1)
                 }
 
                 /*(at.clone(), stream.distribute(&mut 0, false, &vec![], &at).
@@ -458,7 +441,7 @@ impl<'a, G: Scope<Timestamp = TDataTime>> DataflowConstructor<G> {
             Expr::Eventually(e1, interval) =>{
                 let (at, stream) = self.create_stream_from_evaluation_plan(visitor, *e1.clone(), options.clone(), let_stream_map, let_attrs_map);
                 if interval.get_start() == Some(0) && interval.is_infinite() {
-                    if options.get_flow_control() == false {
+                    /*if options.get_flow_control() == false {
                         let mut scope = stream.scope();
                         let (loop_handle, loop_stream) = scope.feedback(TDataTime::Top);
                         let ops = stream
@@ -472,9 +455,10 @@ impl<'a, G: Scope<Timestamp = TDataTime>> DataflowConstructor<G> {
                     } else {
                         (at.clone(), stream.distribute(&mut 0, false, &vec![], &at).
                             eventually_zero_inf(visitor, &at).1)
-                    }
+                    }*/
+                    (at.clone(), stream.distribute(&mut 0, false, &vec![], &at).eventually_zero_inf(visitor, &at).1)
                 } else {
-                    if options.get_flow_control() == false {
+                    /*if options.get_flow_control() == false {
                         if options.get_advanced_flow_control() {
                             println!("Eventually advanced");
                             let mut scope = stream.scope();
@@ -504,7 +488,9 @@ impl<'a, G: Scope<Timestamp = TDataTime>> DataflowConstructor<G> {
                     } else {
                         (at.clone(), stream.distribute(&mut 0, false, &vec![], &at).
                             eventually(visitor, &self.time_stream.broadcast(),&at, interval, options.get_deduplication()).1)
-                    }
+                    }*/
+                    (at.clone(), stream.distribute(&mut 0, false, &vec![], &at).
+                        eventually(visitor, &self.time_stream.broadcast(),&at, interval, options.get_deduplication()).1)
                 }
                 /*(at.clone(), stream.distribute(&mut 0, false, &vec![], &at).
                         eventually(visitor, &self.time_stream.broadcast(),&at, interval, options.get_deduplication()).1)*/
@@ -892,8 +878,8 @@ mod tests {
 
         println!("{:?}", parse_formula(&policy));
         let expected = vec![
-            (0, vec![Data(true, vec![Int(1), Int(1)])]),
-            (1, vec![Data(true, vec![Int(1), Int(2)]), Data(true, vec![Int(1), Int(23)])])
+            (0, vec![vec![Int(1), Int(1)]]),
+            (1, vec![vec![Int(1), Int(2)], vec![Int(1), Int(23)]])
         ];
         test_dataflow_unordered(policy, data.clone(), times.clone(), expected);
 
@@ -917,7 +903,7 @@ mod tests {
         ];
 
         println!("{:?}", parse_formula(&policy));
-        let expected = vec![(2, vec![Data(true, vec![Int(1), Int(1)])]), ];
+        let expected = vec![(2, vec![vec![Int(1), Int(1)]])];
         test_dataflow(policy, data.clone(), times.clone(), expected);
 
 
@@ -932,9 +918,9 @@ mod tests {
 
         println!("{:?}", parse_formula(&policy));
         let expected = vec![
-            (0, vec![Data(true, vec![])]),
-            (1, vec![Data(true, vec![])]),
-            (2, vec![Data(true, vec![])])
+            (0, vec![vec![]]),
+            (1, vec![vec![]]),
+            (2, vec![vec![]])
         ];
         test_dataflow(policy, data.clone(), times.clone(), expected);
 
@@ -976,8 +962,8 @@ mod tests {
         println!("{}", parse_formula(&policy));
 
         let expected = vec![
-            (0, vec![Data(true, vec![Int(4)])]),
-            (3, vec![Data(true, vec![Int(5)])]),
+            (0, vec![vec![Int(4)]]),
+            (3, vec![vec![Int(5)]]),
         ];
 
         test_dataflow(policy, data.clone(), times.clone(), expected);
@@ -999,8 +985,8 @@ mod tests {
         println!("{:?}", parse_formula(&policy));
 
         let expected = vec![
-            (0, vec![Data(true, vec![Int(4)])]),
-            (1, vec![Data(true, vec![Int(6)])]),
+            (0, vec![vec![Int(4)]]),
+            (1, vec![vec![Int(6)]]),
         ];
 
         test_dataflow(policy, data.clone(), times.clone(), expected);
@@ -1022,8 +1008,8 @@ mod tests {
         println!("{}", parse_formula(&policy));
 
         let expected = vec![
-            (0, vec![Data(true, vec![(Int(4)), (Int(3))])]),
-            (3, vec![Data(true, vec![(Int(5)), (Int(3))])]),
+            (0, vec![vec![(Int(4)), (Int(3))]]),
+            (3, vec![vec![(Int(5)), (Int(3))]]),
         ];
 
         test_dataflow(policy, data.clone(), times.clone(), expected);
@@ -1055,10 +1041,10 @@ mod tests {
 
         println!("{}", parse_formula(&policy));
         let expected = vec![
-            (0, vec![Data(true, vec![(Int(3))])]),
-            (1, vec![Data(true, vec![(Int(5))])]),
-            (2, vec![Data(true, vec![(Int(7))])]),
-            (3, vec![Data(true, vec![(Int(3))])]),
+            (0, vec![vec![(Int(3))]]),
+            (1, vec![vec![(Int(5))]]),
+            (2, vec![vec![(Int(7))]]),
+            (3, vec![vec![(Int(3))]]),
         ];
 
         test_dataflow(policy, data.clone(), times.clone(), expected);
@@ -1076,10 +1062,10 @@ mod tests {
 
         println!("{}", parse_formula(&policy));
         let expected = vec![
-            (0, vec![Data(true, vec![(Int(1))])]),
-            (1, vec![Data(true, vec![(Int(1))])]),
-            (2, vec![Data(true, vec![(Int(1))])]),
-            (3, vec![Data(true, vec![(Int(1))])]),
+            (0, vec![vec![(Int(1))]]),
+            (1, vec![vec![(Int(1))]]),
+            (2, vec![vec![(Int(1))]]),
+            (3, vec![vec![(Int(1))]]),
         ];
 
         test_dataflow(policy, data.clone(), times.clone(), expected);
@@ -1101,7 +1087,7 @@ mod tests {
         println!("{}", parse_formula(&policy));
         let expected = vec![
             //(2, vec![Data(true, vec![Int(8), Int(7)])]),
-            (3, vec![Data(true, vec![Int(5), Int(3)])]),
+            (3, vec![vec![Int(5), Int(3)]]),
         ];
 
         test_dataflow(policy, data.clone(), times.clone(), expected);
@@ -1142,9 +1128,9 @@ mod tests {
         let policy = "NOT p(x) SINCE [0,*) q(x)".to_string();
         println!("{:?}", parse_formula(&policy.clone()));
         let expected = vec![
-            (0, vec![Data(true, vec![Int(5)])]),
-            (1, vec![Data(true, vec![Int(5)]), Data(true, vec![Int(8)])]),
-            (2, vec![Data(true, vec![Int(5)])]),
+            (0, vec![vec![Int(5)]]),
+            (1, vec![vec![Int(5)], vec![Int(8)]]),
+            (2, vec![vec![Int(5)]]),
         ];
         test_dataflow_unordered(policy, data, times, expected);
     }
@@ -1160,16 +1146,16 @@ mod tests {
         let times = vec![(0,0), (1,1), (2,2)];
         let policy = "(PREVIOUS(0,40) P3()) AND (NOT (15 = 30))".to_string();
         let expected = vec![
-            (1, vec![Data(true, vec![])]),
-            (2, vec![Data(true, vec![])]),
+            (1, vec![vec![]]),
+            (2, vec![vec![]]),
         ];
         test_dataflow_unordered(policy, data.clone(), times, expected);
 
         let times = vec![(0,0), (1,1), (2,2), (3,3)];
         let policy = "(PREVIOUS[0,*) ((PREVIOUS(0,40) P3()) AND (NOT (15 = 30))))".to_string();
         let expected = vec![
-            (2, vec![Data(true, vec![])]),
-            (3, vec![Data(true, vec![])]),
+            (2, vec![vec![]]),
+            (3, vec![vec![]]),
         ];
         test_dataflow_unordered(policy, data, times, expected);
     }
@@ -1185,9 +1171,9 @@ mod tests {
         let times = vec![(0,0), (1,1), (2,2)];
         let policy = "P3() AND (NOT (15 = 30))".to_string();
         let expected = vec![
-            (0, vec![Data(true, vec![])]),
-            (1, vec![Data(true, vec![])]),
-            (2, vec![Data(true, vec![])]),
+            (0, vec![vec![]]),
+            (1, vec![vec![]]),
+            (2, vec![vec![]]),
         ];
         test_dataflow_unordered(policy, data.clone(), times, expected);
     }
@@ -1203,23 +1189,23 @@ mod tests {
         let times = vec![(0,0), (1,1), (2,2), (3,3)];
         let policy = "(P5(x1,x3,x4,x2) OR ( P6(x4,x3,x1) SINCE[0,*) (P7(x1,x3) SINCE[0,*) P8(x4,x3,x1,x2))))".to_string();
         let expected = vec![
-            (0, vec![Data(true, vec![Int(1), Int(1), Int(1), Int(1)])]),
-            (1, vec![Data(true, vec![Int(1), Int(1), Int(1), Int(1)]),
-                     Data(true, vec![Int(2), Int(2), Int(1), Int(2)]),
-                     Data(true, vec![Int(2), Int(2), Int(2), Int(2)])]),
-            (2, vec![Data(true, vec![Int(1), Int(1), Int(1), Int(1)]),
-                     Data(true, vec![Int(2), Int(2), Int(2), Int(2)]),
-                     Data(true, vec![Int(3), Int(3), Int(3), Int(3)])]),
+            (0, vec![vec![Int(1), Int(1), Int(1), Int(1)]]),
+            (1, vec![vec![Int(1), Int(1), Int(1), Int(1)],
+                     vec![Int(2), Int(2), Int(1), Int(2)],
+                     vec![Int(2), Int(2), Int(2), Int(2)]]),
+            (2, vec![vec![Int(1), Int(1), Int(1), Int(1)],
+                     vec![Int(2), Int(2), Int(2), Int(2)],
+                     vec![Int(3), Int(3), Int(3), Int(3)]]),
         ];
         test_dataflow_unordered(policy, data.clone(), times.clone(), expected);
 
         let policy = "(NEXT[0,292) P5(x1,x3,x4,x2))".to_string();
         let expected = vec![
-            (0, vec![Data(true, vec![Int(1), Int(1), Int(1), Int(1)]),
-                     Data(true, vec![Int(2), Int(2), Int(1), Int(2)])]),
-            (1, vec![Data(true, vec![Int(1), Int(1), Int(1), Int(1)]),
-                     Data(true, vec![Int(2), Int(2), Int(2), Int(2)]),
-                     Data(true, vec![Int(3), Int(3), Int(3), Int(3)])]),
+            (0, vec![vec![Int(1), Int(1), Int(1), Int(1)],
+                     vec![Int(2), Int(2), Int(1), Int(2)]]),
+            (1, vec![vec![Int(1), Int(1), Int(1), Int(1)],
+                     vec![Int(2), Int(2), Int(2), Int(2)],
+                     vec![Int(3), Int(3), Int(3), Int(3)]]),
         ];
         test_dataflow_unordered(policy, data.clone(), times, expected);
 
@@ -1227,12 +1213,12 @@ mod tests {
         let times = vec![(0,0), (1,1), (2,2), (3,3)];
         let policy = "(NEXT[0,292) (P5(x1,x3,x4,x2) OR ( P6(x4,x3,x1) SINCE[0,*) (P7(x1,x3) SINCE[0,*) P8(x4,x3,x1,x2) ))))".to_string();
         let expected = vec![
-            (0, vec![Data(true, vec![Int(1), Int(1), Int(1), Int(1)]),
-                     Data(true, vec![Int(2), Int(2), Int(1), Int(2)]),
-                     Data(true, vec![Int(2), Int(2), Int(2), Int(2)])]),
-            (1, vec![Data(true, vec![Int(1), Int(1), Int(1), Int(1)]),
-                     Data(true, vec![Int(2), Int(2), Int(2), Int(2)]),
-                     Data(true, vec![Int(3), Int(3), Int(3), Int(3)])]),
+            (0, vec![vec![Int(1), Int(1), Int(1), Int(1)],
+                     vec![Int(2), Int(2), Int(1), Int(2)],
+                     vec![Int(2), Int(2), Int(2), Int(2)]]),
+            (1, vec![vec![Int(1), Int(1), Int(1), Int(1)],
+                     vec![Int(2), Int(2), Int(2), Int(2)],
+                     vec![Int(3), Int(3), Int(3), Int(3)]]),
         ];
         test_dataflow_unordered(policy, data.clone(), times, expected);
     }
@@ -1247,13 +1233,7 @@ mod tests {
 
         let times = vec![(0,9), (1,10), (2,11)];
         let policy = "PREVIOUS [1,1] (a(x) AND b(x))".to_string();
-        let expected = vec![
-            (1,
-             vec![
-                 Data(true, vec![Int(2)]),
-             ]
-            ),
-        ];
+        let expected = vec![(1, vec![vec![Int(2)]])];
         test_dataflow_unordered(policy, data, times, expected);
     }
     #[test]
@@ -1266,13 +1246,7 @@ mod tests {
 
         let times = vec![(0,0), (1,1), (2,2), (3,3)];
         let policy = "PREVIOUS [0,*) a(x) AND b(x)".to_string();
-        let expected = vec![
-            (2,
-             vec![
-                 Data(true, vec![Int(4)]),
-             ]
-            ),
-        ];
+        let expected = vec![(2, vec![vec![Int(4)]])];
         test_dataflow_unordered(policy, data, times, expected);
     }
 
@@ -1287,8 +1261,8 @@ mod tests {
         let times = vec![(0,0), (1,1), (2,2), (3,3)];
         let policy = "a() AND b()".to_string();
         let expected = vec![
-            (0,vec![Data(true, vec![])]),
-            (2,vec![Data(true, vec![])]),
+            (0,vec![vec![]]),
+            (2,vec![vec![]]),
         ];
         test_dataflow_unordered(policy, data, times, expected);
     }
@@ -1311,31 +1285,31 @@ mod tests {
         let times = vec![(0,0), (1,1), (2,2), (3,3), (4,4), (5,5), (6,6), (7,7), (8,8), (9,9)];
         let policy = "a() AND b()".to_string();
         let expected = vec![
-            (0,vec![Data(true, vec![])]),
-            (1,vec![Data(true, vec![])]),
-            (2,vec![Data(true, vec![])]),
-            (3,vec![Data(true, vec![])]),
-            (4,vec![Data(true, vec![])]),
-            (5,vec![Data(true, vec![])]),
-            (6,vec![Data(true, vec![])]),
-            (7,vec![Data(true, vec![])]),
-            (8,vec![Data(true, vec![])]),
-            (9,vec![Data(true, vec![])]),
+            (0, vec![vec![]]),
+            (1, vec![vec![]]),
+            (2, vec![vec![]]),
+            (3, vec![vec![]]),
+            (4, vec![vec![]]),
+            (5, vec![vec![]]),
+            (6, vec![vec![]]),
+            (7, vec![vec![]]),
+            (8, vec![vec![]]),
+            (9, vec![vec![]]),
         ];
         test_dataflow_unordered(policy, data.clone(), times.clone(), expected.clone());
 
         let policy = "(ONCE[0,312] ((a() AND b())))".to_string();
         let expected = vec![
-            (0,vec![Data(true, vec![])]),
-            (1,vec![Data(true, vec![])]),
-            (2,vec![Data(true, vec![])]),
-            (3,vec![Data(true, vec![])]),
-            (4,vec![Data(true, vec![])]),
-            (5,vec![Data(true, vec![])]),
-            (6,vec![Data(true, vec![])]),
-            (7,vec![Data(true, vec![])]),
-            (8,vec![Data(true, vec![])]),
-            (9,vec![Data(true, vec![])]),
+            (0, vec![vec![]]),
+            (1, vec![vec![]]),
+            (2, vec![vec![]]),
+            (3, vec![vec![]]),
+            (4, vec![vec![]]),
+            (5, vec![vec![]]),
+            (6, vec![vec![]]),
+            (7, vec![vec![]]),
+            (8, vec![vec![]]),
+            (9, vec![vec![]]),
         ];
 
         println!("{:?}", parse_formula(&policy));
@@ -1385,10 +1359,10 @@ mod tests {
         let policy = "(ONCE(0,177) c(x2,x1))".to_string();
         let times = vec![(0,0), (1,1), (2,2), (3,3), (4,4)];
         let expected = vec![
-            (1,vec![Data(true, vec![Int(1), Int(1)])]),
-            (2,vec![Data(true, vec![Int(1), Int(1)]), Data(true, vec![Int(2), Int(2)])]),
-            (3,vec![Data(true, vec![Int(1), Int(1)]), Data(true, vec![Int(2), Int(2)])]),
-            (4,vec![Data(true, vec![Int(1), Int(1)]), Data(true, vec![Int(2), Int(2)])]),
+            (1,vec![vec![Int(1), Int(1)]]),
+            (2,vec![vec![Int(1), Int(1)], vec![Int(2), Int(2)]]),
+            (3,vec![vec![Int(1), Int(1)], vec![Int(2), Int(2)]]),
+            (4,vec![vec![Int(1), Int(1)], vec![Int(2), Int(2)]]),
         ];
 
         test_dataflow_unordered(policy, data.clone(), times.clone(), expected.clone());
@@ -1407,11 +1381,11 @@ mod tests {
         let policy = "(ONCE[0,*) c(x2,x1))".to_string();
         let times = vec![(0,0), (1,1), (2,2), (3,3), (4,4)];
         let expected = vec![
-            (0,vec![Data(true, vec![Int(1), Int(1)])]),
-            (1,vec![Data(true, vec![Int(1), Int(1)]), Data(true, vec![Int(2), Int(2)])]),
-            (2,vec![Data(true, vec![Int(1), Int(1)]), Data(true, vec![Int(2), Int(2)])]),
-            (3,vec![Data(true, vec![Int(1), Int(1)]), Data(true, vec![Int(2), Int(2)])]),
-            (4,vec![Data(true, vec![Int(1), Int(1)]), Data(true, vec![Int(2), Int(2)]), Data(true, vec![Int(3), Int(3)])]),
+            (0,vec![vec![Int(1), Int(1)]]),
+            (1,vec![vec![Int(1), Int(1)], vec![Int(2), Int(2)]]),
+            (2,vec![vec![Int(1), Int(1)], vec![Int(2), Int(2)]]),
+            (3,vec![vec![Int(1), Int(1)], vec![Int(2), Int(2)]]),
+            (4,vec![vec![Int(1), Int(1)], vec![Int(2), Int(2)], vec![Int(3), Int(3)]]),
         ];
 
         test_dataflow_unordered(policy, data.clone(), times.clone(), expected.clone());
@@ -1431,16 +1405,8 @@ mod tests {
         let times = vec![(0,9), (1,10), (2,11), (3,12), (4,13)];
         let policy = "PREVIOUS [1,1] (a(x) AND b(x))".to_string();
         let expected = vec![
-            (1,
-             vec![
-                 Data(true, vec![Int(2)]),
-             ]
-            ),
-            (4,
-             vec![
-                 Data(true, vec![Int(5)]),
-             ]
-            ),
+            (1, vec![vec![Int(2)]]),
+            (4, vec![vec![Int(5)]]),
         ];
         test_dataflow_unordered(policy, data, times, expected);
     }
@@ -1456,16 +1422,8 @@ mod tests {
         let times = vec![(0,0), (1,1), (2,2)];
         let policy = "PREVIOUS [0,*) a(x)".to_string();
         let expected = vec![
-            (1,
-             vec![
-                 Data(true, vec![Int(2)]),
-             ]
-            ),
-            (2,
-             vec![
-                 Data(true, vec![Int(4)]),
-             ]
-            ),
+            (1, vec![vec![Int(2)]]),
+            (2, vec![vec![Int(4)]]),
         ];
         test_dataflow_unordered(policy, data, times, expected);
     }
@@ -1477,8 +1435,8 @@ mod tests {
         let policy = "PREVIOUS [0,*) b(x)".to_string();
 
         let expected = vec![
-            (1, vec![Data(true, vec![Int(2)])]),
-            (2, vec![Data(true, vec![Int(5)])]),
+            (1, vec![vec![Int(2)]]),
+            (2, vec![vec![Int(5)]]),
         ];
         test_dataflow_unordered(policy, data, times, expected);
     }
@@ -1534,7 +1492,7 @@ mod tests {
         println!("{}", parse_formula(&policy));
 
         let expected = vec![
-            (1, vec![Data(true, vec![Int(3)])]),
+            (1, vec![vec![Int(3)]]),
         ];
 
         test_dataflow(policy, data.clone(), times.clone(), expected);
@@ -1717,13 +1675,8 @@ mod tests {
 
             for tuple in tuples {
                 print!("    ");
-                match tuple.clone() {
-                    Data(_, v) => {
-                        for v_ in v {
-                            print!(" {}  ", v_.to_string())
-                        }
-                    }
-                    _ => {}
+                for v in tuple {
+                    print!(" {}  ", v.to_string())
                 };
                 println!();
             }
@@ -1735,14 +1688,9 @@ mod tests {
             println!("Tp {}: ", time.to_string());
             for tuple in tuples {
                 print!("    ");
-                match tuple.clone() {
-                    Data(_, v) => {
-                        for v_ in v {
-                            print!(" {}  ", v_.to_string())
-                        }
-                    }
-                    _ => {}
-                };
+                for v in tuple {
+                    print!(" {}  ", v.to_string())
+                }
                 println!();
             }
         });
@@ -1820,9 +1768,9 @@ mod tests {
         let policy = "p(x)".to_string();
 
         let expected = vec![
-            (0, vec![Data(true, vec![(Int(4))])]),
-            (1, vec![Data(true, vec![(Int(5))])]),
-            (2, vec![Data(true, vec![(Int(6))])]),
+            (0, vec![vec![(Int(4))]]),
+            (1, vec![vec![(Int(5))]]),
+            (2, vec![vec![(Int(6))]]),
         ];
 
         test_dataflow(policy, data, times, expected);
@@ -1837,9 +1785,9 @@ mod tests {
         let policy = "p(x, y)".to_string();
 
         let expected = vec![
-            (0, vec![Data(true, vec![(Int(3)), (Int(4))])]),
-            (1, vec![Data(true, vec![(Int(5)), (Int(6))])]),
-            (2, vec![Data(true, vec![(Int(7)), (Int(8))])]),
+            (0, vec![vec![(Int(3)), (Int(4))]]),
+            (1, vec![vec![(Int(5)), (Int(6))]]),
+            (2, vec![vec![(Int(7)), (Int(8))]]),
         ];
 
         test_dataflow(policy, data, times, expected);
@@ -1858,9 +1806,9 @@ mod tests {
         let policy = "p(x, y)".to_string();
 
         let expected = vec![
-            (0, vec![Data(true, vec![Int(3), Str("foo".to_string())])]),
-            (1, vec![Data(true, vec![Int(5), Str("bar".to_string())])]),
-            (2, vec![Data(true, vec![Int(7), Str("blah".to_string())])]),
+            (0, vec![vec![Int(3), Str("foo".to_string())]]),
+            (1, vec![vec![Int(5), Str("bar".to_string())]]),
+            (2, vec![vec![Int(7), Str("blah".to_string())]]),
         ];
 
         test_dataflow(policy, data, times, expected);
@@ -1879,8 +1827,8 @@ mod tests {
         let policy = "p(x) AND q(x)".to_string();
 
         let expected = vec![
-            (0, vec![Data(true, vec![Int(3)])]),
-            (1, vec![Data(true, vec![Int(5)])]),
+            (0, vec![vec![Int(3)]]),
+            (1, vec![vec![Int(5)]]),
         ];
 
         test_dataflow(policy, data, times, expected);
@@ -1899,8 +1847,8 @@ mod tests {
         let policy = "p(x, y) AND q(x, z)".to_string();
 
         let expected = vec![
-            (0, vec![Data(true, vec![(Int(3)), (Int(4)), (Int(5))])]),
-            (1, vec![Data(true, vec![(Int(5)), (Int(6)), (Int(7))])]),
+            (0, vec![vec![(Int(3)), (Int(4)), (Int(5))]]),
+            (1, vec![vec![(Int(5)), (Int(6)), (Int(7))]]),
         ];
 
         test_dataflow(policy, data, times, expected);
@@ -1918,7 +1866,7 @@ mod tests {
 
         let policy = "p(x) AND NOT q(x)".to_string();
 
-        let expected = vec![(2, vec![Data(true, vec![(Int(7))])])];
+        let expected = vec![(2, vec![vec![(Int(7))]])];
 
         test_dataflow(policy, data, times, expected);
     }
@@ -1937,8 +1885,8 @@ mod tests {
         //let policy = "p(x, y)&&q(x, z)".to_string();
 
         let expected = vec![
-            (0, vec![Data(true, vec![Int(4), Int(5)])]),
-            (1, vec![Data(true, vec![Int(6), Int(7)])]),
+            (0, vec![vec![Int(4), Int(5)]]),
+            (1, vec![vec![Int(6), Int(7)]]),
         ];
 
         test_dataflow(policy, data, times, expected);
@@ -1959,9 +1907,9 @@ mod tests {
         println!("{}", parse_formula(&policy));
 
         let expected = vec![
-            (0, vec![Data(true, vec![Int(40)])]),
-            (1, vec![Data(true, vec![Int(40)])]),
-            (2, vec![Data(true, vec![Int(40)])]),
+            (0, vec![vec![Int(40)]]),
+            (1, vec![vec![Int(40)]]),
+            (2, vec![vec![Int(40)]]),
         ];
 
         test_dataflow(policy.clone(), data, times.clone(), expected);
@@ -2002,8 +1950,8 @@ mod tests {
         println!("{}", parse_formula(&policy));
 
         let expected = vec![
-            (0, vec![Data(true, vec![Int(4), Int(5)])]),
-            (1, vec![Data(true, vec![Int(6), Int(7)])]),
+            (0, vec![vec![Int(4), Int(5)]]),
+            (1, vec![vec![Int(6), Int(7)]]),
         ];
 
         test_dataflow(policy, data, times, expected);
@@ -2019,9 +1967,9 @@ mod tests {
         let policy = "TRUE UNTIL [0, 1] q(x,y)".to_string();
 
         let expected = vec![
-            (0, vec![Data(true, vec![Int(3), Int(5)]), Data(true, vec![Int(5), Int(7)])]),
-            (1, vec![Data(true, vec![Int(5), Int(7)]), Data(true, vec![Int(8), Int(8)])]),
-            (2, vec![Data(true, vec![Int(8), Int(8)])]),
+            (0, vec![vec![Int(3), Int(5)], vec![Int(5), Int(7)]]),
+            (1, vec![vec![Int(5), Int(7)], vec![Int(8), Int(8)]]),
+            (2, vec![vec![Int(8), Int(8)]]),
         ];
 
         test_dataflow_unordered(policy, data.clone(), times.clone(), expected);
@@ -2030,8 +1978,8 @@ mod tests {
 
         let times = vec![(0, 10), (1, 20), (2, 30)];
         let expected = vec![
-            (0, vec![Data(true, vec![Int(5), Int(7)]), Data(true, vec![Int(8), Int(8)])]),
-            (1, vec![Data(true, vec![Int(8), Int(8)])]),
+            (0, vec![vec![Int(5), Int(7)], vec![Int(8), Int(8)]]),
+            (1, vec![vec![Int(8), Int(8)]]),
         ];
 
         test_dataflow_unordered(policy, data, times, expected);
@@ -2052,9 +2000,9 @@ mod tests {
         let policy = "A(a,b) AND B(b,c)".to_string();
 
         let expected = vec![
-            (0, vec![Data(true, vec![Int(1), Int(1), Int(2)])]),
-            (1, vec![Data(true, vec![Int(1), Int(2), Int(1)])]),
-            (2, vec![Data(true, vec![Int(2), Int(2), Int(2)])]),
+            (0, vec![vec![Int(1), Int(1), Int(2)]]),
+            (1, vec![vec![Int(1), Int(2), Int(1)]]),
+            (2, vec![vec![Int(2), Int(2), Int(2)]]),
         ];
 
         test_dataflow_unordered(policy, data.clone(), times.clone(), expected);
@@ -2063,11 +2011,9 @@ mod tests {
         println!("--------------------- Once and Join");
         let policy = "ONCE [0, 7] (A(a,b) AND B(b,c))".to_string();
         let expected = vec![
-            (0, vec![Data(true, vec![Int(1), Int(1), Int(2)])], ),
-            (1, vec![Data(true, vec![Int(1), Int(1), Int(2)]), Data(true, vec![Int(1), Int(2), Int(1)])]),
-            (2, vec![Data(true, vec![Int(1), Int(1), Int(2)]),
-                    Data(true, vec![Int(1), Int(2), Int(1)]),
-                    Data(true, vec![Int(2), Int(2), Int(2)])]),
+            (0, vec![vec![Int(1), Int(1), Int(2)]]),
+            (1, vec![vec![Int(1), Int(1), Int(2)], vec![Int(1), Int(2), Int(1)]]),
+            (2, vec![vec![Int(1), Int(1), Int(2)], vec![Int(1), Int(2), Int(1)], vec![Int(2), Int(2), Int(2)]]),
         ];
 
         test_dataflow_unordered(policy, data.clone(), times.clone(), expected);
@@ -2075,9 +2021,9 @@ mod tests {
         // eventually
         let policy = "EVENTUALLY [0, 7] C(z, x)".to_string();
         let expected = vec![
-            (0, vec![Data(true, vec![Int(1), Int(1)])]),
-            (1, vec![Data(true, vec![Int(1), Int(1)])]),
-            (2, vec![Data(true, vec![Int(1), Int(1)])]),
+            (0, vec![vec![Int(1), Int(1)]]),
+            (1, vec![vec![Int(1), Int(1)]]),
+            (2, vec![vec![Int(1), Int(1)]]),
         ];
 
         test_dataflow_unordered(policy, data.clone(), times.clone(), expected);
@@ -2091,9 +2037,9 @@ mod tests {
         ];
         let policy = "A(x, y, z) AND NOT C(z, x)".to_string();
         let expected = vec![
-            (0, vec![Data(true, vec![Int(1), Int(1), Int(2)])]),
-            (1, vec![Data(true, vec![Int(1), Int(1), Int(2)])]),
-            (2, vec![Data(true, vec![Int(1), Int(1), Int(2)]), Data(true, vec![Int(2), Int(2), Int(2)])]),
+            (0, vec![vec![Int(1), Int(1), Int(2)]]),
+            (1, vec![vec![Int(1), Int(1), Int(2)]]),
+            (2, vec![vec![Int(1), Int(1), Int(2)], vec![Int(2), Int(2), Int(2)]]),
         ];
 
         test_dataflow_unordered(policy, data1.clone(), times.clone(), expected);
@@ -2110,9 +2056,9 @@ mod tests {
         ];
         let policy = "(ONCE[0, 7] (A(x,y) AND B(y,z))) AND NOT (EVENTUALLY[0, 7] C(z, x))".to_string();
         let expected = vec![
-            (0, vec![Data(true, vec![Int(1), Int(1), Int(2)])]),
-            (1, vec![Data(true, vec![Int(1), Int(1), Int(2)])]),
-            (2, vec![Data(true, vec![Int(1), Int(1), Int(2)]), Data(true, vec![Int(2), Int(2), Int(2)])]),
+            (0, vec![vec![Int(1), Int(1), Int(2)]]),
+            (1, vec![vec![Int(1), Int(1), Int(2)]]),
+            (2, vec![vec![Int(1), Int(1), Int(2)], vec![Int(2), Int(2), Int(2)]]),
         ];
 
         test_dataflow_unordered(policy, data.clone(), times.clone(), expected);
@@ -2129,9 +2075,9 @@ mod tests {
         ];
         let policy = "EVENTUALLY[0, *) A(z, x)".to_string();
         let expected = vec![
-            (0, vec![Data(true, vec![Int(1), Int(1)]), Data(true, vec![Int(1), Int(2)]), Data(true, vec![Int(2), Int(2)])]),
-            (1, vec![Data(true, vec![Int(1), Int(2)]), Data(true, vec![Int(2), Int(2)])]),
-            (2, vec![Data(true, vec![Int(2), Int(2)])]),
+            (0, vec![vec![Int(1), Int(1)], vec![Int(1), Int(2)], vec![Int(2), Int(2)]]),
+            (1, vec![vec![Int(1), Int(2)], vec![Int(2), Int(2)]]),
+            (2, vec![vec![Int(2), Int(2)]]),
         ];
 
         test_dataflow_unordered(policy, data.clone(), times.clone(), expected);
@@ -2148,9 +2094,9 @@ mod tests {
         ];
         let policy = "ONCE[0, 7] A(x,y)".to_string();
         let expected = vec![
-            (0, vec![Data(true, vec![Int(1), Int(1)])]),
-            (1, vec![Data(true, vec![Int(1), Int(1)]), Data(true, vec![Int(1), Int(2)])]),
-            (2, vec![Data(true, vec![Int(1), Int(1)]), Data(true, vec![Int(1), Int(2)]), Data(true, vec![Int(2), Int(2)])]),
+            (0, vec![vec![Int(1), Int(1)]]),
+            (1, vec![vec![Int(1), Int(1)], vec![Int(1), Int(2)]]),
+            (2, vec![vec![Int(1), Int(1)], vec![Int(1), Int(2)], vec![Int(2), Int(2)]]),
         ];
 
         test_dataflow_unordered(policy, data.clone(), times.clone(), expected);
@@ -2167,11 +2113,9 @@ mod tests {
         let times = vec![(0,9), (1,10), (2,11)];
         let policy = "(a(a,b) OR b(b,a))".to_string();
         let expected = vec![
-            (0, vec![Data(true, vec![Int(2), Int(20)]),
-                     Data(true, vec![Int(10), Int(20)])]),
-            (1, vec![Data(true, vec![Int(1), Int(2)])]),
-            (2, vec![Data(true, vec![Int(2), Int(2)]),
-                     Data(true, vec![Int(5), Int(4)])]),
+            (0, vec![vec![Int(2), Int(20)], vec![Int(10), Int(20)]]),
+            (1, vec![vec![Int(1), Int(2)]]),
+            (2, vec![vec![Int(2), Int(2)], vec![Int(5), Int(4)]]),
         ];
         test_dataflow_unordered(policy, data, times, expected);
     }
@@ -2187,12 +2131,9 @@ mod tests {
         let times = vec![(0,9), (1,10), (2,11)];
         let policy = "(a(a,b) OR b(a,b))".to_string();
         let expected = vec![
-            (0, vec![Data(true, vec![Int(10), Int(20)]),
-                     Data(true, vec![Int(20), Int(2)])]),
-            (1, vec![Data(true, vec![Int(1), Int(2)]),
-                     Data(true, vec![Int(2), Int(1)])]),
-            (2, vec![Data(true, vec![Int(2), Int(2)]),
-                     Data(true, vec![Int(4), Int(5)])]),
+            (0, vec![vec![Int(10), Int(20)], vec![Int(20), Int(2)]]),
+            (1, vec![vec![Int(1), Int(2)], vec![Int(2), Int(1)]]),
+            (2, vec![vec![Int(2), Int(2)], vec![Int(4), Int(5)]]),
         ];
         test_dataflow_unordered(policy, data, times, expected);
     }
@@ -2291,10 +2232,7 @@ mod tests {
         let mut btree_res = BTreeMap::new();
         actual_res.iter().for_each(|(tp, data)| {
             let mut tmp_vec = Vec::new();
-            data.iter().for_each(|rec| match rec {
-                Data(_, rec) => tmp_vec.push(rec.clone()),
-                _ => {}
-            });
+            data.iter().for_each(|rec| tmp_vec.push(rec.clone()));
 
             btree_res.insert(tp.clone(), tmp_vec);
         });
