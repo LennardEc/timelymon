@@ -265,9 +265,9 @@ impl<G: Scope<Timestamp = TDataTime>> SupportTimeOperators<G> for Stream<G, usiz
 }
 
 pub trait SupportDataOperators<G: Scope<Timestamp = TDataTime>> {
-    fn past_data_buffer(&self, cycle: &Stream<G, Record>, batch_size: usize) -> Stream<G, Record>;
+    fn data_buffer(&self, cycle: &Stream<G, Record>, batch_size: usize) -> Stream<G, Record>;
 
-    fn future_data_buffer(&self, cycle: &Stream<G, Record>, batch_size: usize) -> Stream<G, Record>;
+    //fn future_data_buffer(&self, cycle: &Stream<G, Record>, batch_size: usize) -> Stream<G, Record>;
 
     //fn filter_and_distribute(&self) -> Stream<G, Record>;
 
@@ -275,7 +275,7 @@ pub trait SupportDataOperators<G: Scope<Timestamp = TDataTime>> {
 }
 
 impl<G: Scope<Timestamp = TDataTime>> SupportDataOperators<G> for Stream<G, Record> {
-    fn past_data_buffer(&self, cycle: &Stream<G, Record>, batch_size: usize) -> Stream<G, Record> {
+    fn data_buffer(&self, cycle: &Stream<G, Record>, batch_size: usize) -> Stream<G, Record> {
         let mut stash = VecDeque::new();
         let mut unique_tps = HashSet::new();
         let mut time_points = Vec::new();
@@ -342,7 +342,6 @@ impl<G: Scope<Timestamp = TDataTime>> SupportDataOperators<G> for Stream<G, Reco
                                 output.session(&time.delayed(&TimePoint(t))).give(d);
                             }
                         }
-
                         tuple_diff.retain(|tp, vals| {
                             match tuples_per_tp.entry(*tp) {
                                 Occupied(mut entry) => { let value = entry.get_mut(); *value -= *vals; }
@@ -350,22 +349,17 @@ impl<G: Scope<Timestamp = TDataTime>> SupportDataOperators<G> for Stream<G, Reco
                             }
                             false
                         });
-
                         send_data = false;
                     }
                 }
 
                 let mut continue_retain = true;
                 time_points.retain(|tp| {
-                    // if frontier x and stash does not contain any tuples for x, downgrade cap
                     if continue_retain {
                         let mut retain_val = true;
                         if let Some(0) = tuples_per_tp.get(&tp) {
-                            //println!("Current tp {:?}", tp);
                             if [input1.frontier()].iter().all(|f| !f.less_equal(&TimePoint(*tp))) {
                                 if let Some(caps) = cap.as_mut() {
-                                    //println!("Data Frontier {:?}", input1.frontier().frontier());
-                                    //println!("Downgrad cap {:?} to {:?}", caps.time(), tp);
                                     caps.downgrade(&TimePoint(tp+1));
                                     retain_val = false;
                                     unique_tps.remove(tp);
@@ -381,7 +375,6 @@ impl<G: Scope<Timestamp = TDataTime>> SupportDataOperators<G> for Stream<G, Reco
                     }
                 });
 
-                // let frontiers be top
                 if eos_seen && stash.is_empty() && [input1.frontier()].iter().all(|f| !f.less_equal(&Top)) {
                     cap = None;
                 }
@@ -390,7 +383,7 @@ impl<G: Scope<Timestamp = TDataTime>> SupportDataOperators<G> for Stream<G, Reco
         out
     }
 
-    fn future_data_buffer(&self, cycle: &Stream<G, Record>, batch_size: usize) -> Stream<G, Record> {
+    /*fn future_data_buffer(&self, cycle: &Stream<G, Record>, batch_size: usize) -> Stream<G, Record> {
         let mut stash = VecDeque::new();
         let mut unique_tps = HashSet::new();
         let mut time_points = Vec::new();
@@ -498,7 +491,7 @@ impl<G: Scope<Timestamp = TDataTime>> SupportDataOperators<G> for Stream<G, Reco
             }
         });
         out
-    }
+    }*/
 
     /*fn filter_and_distribute(&self) -> Stream<G, Record> {
         self
@@ -2367,7 +2360,6 @@ impl<G: Scope<Timestamp = TDataTime>> Operators<G> for Stream<G, Record> {
                                 }
 
                                 if interval.get_raw_start() == 0 {
-                                    //println!("Send at RHS: @{tp}  {:?}", tuple);
                                     output.session(&time).give(tuple.clone());
                                     unique_res.entry(tp).or_default().insert(tuple.clone());
                                 }
@@ -2384,19 +2376,17 @@ impl<G: Scope<Timestamp = TDataTime>> Operators<G> for Stream<G, Record> {
 
                 notificator.for_each(&[time_input.frontier(), lhs_input.frontier(), rhs_input.frontier()],|time, _| {
                     if let TimePoint(tp) = time.time().clone() {
-                        //if !(rhs_eos && lhs_eos && rhs_eos_tp == lhs_eos_tp && lhs_eos_tp == Top) {
-                            // given the alphas and betas, eliminate betas and or output values
-                            out(anti_temporal_since(tp, &mut alphas, &mut time_table, interval), &mut results, &mut unique_res);
+                        // given the alphas and betas, eliminate betas and or output values
+                        out(anti_temporal_since(tp, &mut alphas, &mut time_table, interval), &mut results, &mut unique_res);
 
-                            // send results
-                            results.iter_mut().for_each(|(tp_tmp, data)| {
-                                output.session(&time.delayed(&TimePoint(*tp_tmp))).give_iterator(data.drain(..));
-                            });
+                        // send results
+                        results.iter_mut().for_each(|(tp_tmp, data)| {
+                            output.session(&time.delayed(&TimePoint(*tp_tmp))).give_iterator(data.drain(..));
+                        });
 
-                            results.remove(&tp);
-                            unique_beta.remove(&tp);
-                            unique_res.remove(&tp);
-                        //}
+                        results.remove(&tp);
+                        unique_beta.remove(&tp);
+                        unique_res.remove(&tp);
                     }
                 });
             }
@@ -2632,10 +2622,8 @@ pub(crate) fn anti_temporal_since(frontier_tp : usize, alphas : &mut HashMap<Vec
             if *sub < frontier_tp {
                 values.retain(|tup| {
                     // need to consider that frontier tp is above bound
-                    //println!("Sub {:?}  !contains {:?}  bound {}  frontier tp {}", sub, !contains(alpha_ds.satisfactions.clone(), frontier_tp), bound, frontier_tp);
                     if !contains(alpha_ds.satisfactions.clone(), frontier_tp) {
                         let beta_ts = *tp_to_ts.entry(sub.clone()).or_default();
-                        //println!("beta ts {}   frontier ts {} ",beta_ts, frontier_ts);
                         let outdated = if !interval.is_infinite() { false } else { beta_ts + interval.get_raw_end() > frontier_ts };
                         if outdated {
                             false
