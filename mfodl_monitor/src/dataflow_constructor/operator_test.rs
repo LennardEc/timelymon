@@ -18,7 +18,7 @@ mod test {
     use parser::formula_syntax_tree::Constant::{Int, Str};
     use timeunits::TimeInterval;
     use dataflow_constructor::types::{default_options, Record as Record, TDataTime};
-    use dataflow_constructor::types::TDataTime::TimePoint;
+    use dataflow_constructor::types::TDataTime::{TimePoint, Top};
 
 
     #[derive(Abomonation, Clone, Debug, PartialEq, Eq, PartialOrd, Ord)]
@@ -6474,16 +6474,10 @@ mod test {
                         data_lhs.get(new_index).unwrap().iter().for_each(|data| {
                             match data.clone() {
                                 StreamData::D(_ts, data) => {
-                                    let event = Record::Data(
-                                        true,
-                                        data.iter().cloned().map(|arg| Int(arg)).collect(),
-                                    );
+                                    let event = data.iter().cloned().map(|arg| Int(arg)).collect();
                                     lhs_input.session(tmp_cap.clone()).give(event);
                                 }
-                                StreamData::M(_ts, bool) => {
-                                    let event = Record::MetaData(bool.clone(), bool);
-                                    lhs_input.session(tmp_cap.clone()).give(event);
-                                }
+                                _ => {}
                             };
                         });
                     }
@@ -6498,16 +6492,10 @@ mod test {
                         data_rhs.get(new_index).unwrap().iter().for_each(|data| {
                             match data.clone() {
                                 StreamData::D(_ts, data) => {
-                                    let event = Record::Data(
-                                        true,
-                                        data.iter().cloned().map(|arg| Int(arg)).collect(),
-                                    );
+                                    let event = data.iter().cloned().map(|arg| Int(arg)).collect();
                                     rhs_input.session(tmp_cap.clone()).give(event);
                                 }
-                                StreamData::M(_ts, bool) => {
-                                    let event = Record::MetaData(bool.clone(), bool);
-                                    rhs_input.session(tmp_cap.clone()).give(event);
-                                }
+                                _ => {}
                             };
                         });
                     }
@@ -6516,16 +6504,12 @@ mod test {
             }
 
             let prod = max_length.clone();
-            let tmp_cap = cap_lhs.delayed(&TimePoint(prod));
-            lhs_input
-                .session(tmp_cap)
-                .give(Record::MetaData(false, false));
+            let tmp_cap = cap_lhs.delayed(&Top);
+            lhs_input.session(tmp_cap).give(vec![]);
 
             let prod = max_length.clone();
-            let tmp_cap1 = cap_rhs.delayed(&TimePoint(prod));
-            rhs_input
-                .session(tmp_cap1)
-                .give(Record::MetaData(false, false));
+            let tmp_cap1 = cap_rhs.delayed(&Top);
+            rhs_input.session(tmp_cap1).give(vec![]);
             worker.step();
         }).unwrap();
 
@@ -6547,7 +6531,7 @@ mod test {
                     for t in tup {
                         tmp_vec.push(Int(*t))
                     }
-                    tmp_vec_in.push(Record::Data(true, tmp_vec));
+                    tmp_vec_in.push(tmp_vec);
                 }
                 (TimePoint(timepoint), tmp_vec_in)
             })
@@ -6620,16 +6604,11 @@ mod test {
                         data_lhs.get(new_index).unwrap().iter().for_each(|data| {
                             match data.clone() {
                                 StreamData::D(_ts, data) => {
-                                    let event = Record::Data(
-                                        true,
-                                        data.iter().cloned().map(|arg| Int(arg)).collect(),
-                                    );
+                                    let event =
+                                        data.iter().cloned().map(|arg| Int(arg)).collect();
                                     lhs_input.session(tmp_cap.clone()).give(event);
                                 }
-                                StreamData::M(_ts, bool) => {
-                                    let event = Record::MetaData(bool.clone(), bool);
-                                    lhs_input.session(tmp_cap.clone()).give(event);
-                                }
+                                _ => {}
                             };
                         });
                     }
@@ -6644,16 +6623,10 @@ mod test {
                         data_rhs.get(new_index).unwrap().iter().for_each(|data| {
                             match data.clone() {
                                 StreamData::D(_ts, data) => {
-                                    let event = Record::Data(
-                                        true,
-                                        data.iter().cloned().map(|arg| Int(arg)).collect(),
-                                    );
+                                    let event = data.iter().cloned().map(|arg| Int(arg)).collect();
                                     rhs_input.session(tmp_cap.clone()).give(event);
                                 }
-                                StreamData::M(_ts, bool) => {
-                                    let event = Record::MetaData(bool.clone(), bool);
-                                    rhs_input.session(tmp_cap.clone()).give(event);
-                                }
+                                _ => {}
                             };
                         });
                     }
@@ -6662,16 +6635,12 @@ mod test {
             }
 
             let prod = max_length.clone();
-            let tmp_cap = cap_lhs.delayed(&TimePoint(prod));
-            lhs_input
-                .session(tmp_cap)
-                .give(Record::MetaData(false, false));
+            let tmp_cap = cap_lhs.delayed(&Top);
+            lhs_input.session(tmp_cap).give(vec![]);
 
             let prod = max_length.clone();
-            let tmp_cap1 = cap_rhs.delayed(&TimePoint(prod));
-            rhs_input
-                .session(tmp_cap1)
-                .give(Record::MetaData(false, false));
+            let tmp_cap1 = cap_rhs.delayed(&Top);
+            rhs_input.session(tmp_cap1).give(vec![]);
             worker.step();
         }).unwrap();
 
@@ -6693,7 +6662,7 @@ mod test {
                     for t in tup {
                         tmp_vec.push(Int(*t))
                     }
-                    tmp_vec_in.push(Record::Data(true, tmp_vec));
+                    tmp_vec_in.push(tmp_vec);
                 }
                 (TimePoint(timepoint), tmp_vec_in)
             })
@@ -6765,16 +6734,10 @@ mod test {
                         data_lhs.get(new_index).unwrap().iter().for_each(|data| {
                             match data.clone() {
                                 StreamData::D(_ts, data) => {
-                                    let event = Record::Data(
-                                        true,
-                                        data.iter().cloned().map(|arg| (Int(arg))).collect(),
-                                    );
+                                    let event = data.iter().cloned().map(|arg| (Int(arg))).collect();
                                     lhs_input.session(tmp_cap.clone()).give(event);
                                 }
-                                StreamData::M(_ts, bool) => {
-                                    let event = Record::MetaData(bool.clone(), bool);
-                                    lhs_input.session(tmp_cap.clone()).give(event);
-                                }
+                                _ => {}
                             };
                         });
                     }
@@ -6789,16 +6752,10 @@ mod test {
                         data_rhs.get(new_index).unwrap().iter().for_each(|data| {
                             match data.clone() {
                                 StreamData::D(_ts, data) => {
-                                    let event = Record::Data(
-                                        true,
-                                        data.iter().cloned().map(|arg| (Int(arg))).collect(),
-                                    );
+                                    let event = data.iter().cloned().map(|arg| (Int(arg))).collect();
                                     rhs_input.session(tmp_cap.clone()).give(event);
                                 }
-                                StreamData::M(_ts, bool) => {
-                                    let event = Record::MetaData(bool.clone(), bool);
-                                    rhs_input.session(tmp_cap.clone()).give(event);
-                                }
+                                _ => {}
                             };
                         });
                     }
@@ -6806,17 +6763,10 @@ mod test {
                 worker.step();
             }
 
-            let prod = max_length.clone();
-            let tmp_cap = cap_lhs.delayed(&TimePoint(prod));
-            lhs_input
-                .session(tmp_cap)
-                .give(Record::MetaData(false, false));
-
-            let prod = max_length.clone();
-            let tmp_cap1 = cap_rhs.delayed(&TimePoint(prod));
-            rhs_input
-                .session(tmp_cap1)
-                .give(Record::MetaData(false, false));
+            let tmp_cap = cap_lhs.delayed(&Top);
+            lhs_input.session(tmp_cap).give(vec![]);
+            let tmp_cap1 = cap_rhs.delayed(&Top);
+            rhs_input.session(tmp_cap1).give(vec![]);
             worker.step();
         }).unwrap();
 
@@ -6839,7 +6789,7 @@ mod test {
                         tmp_vec.push(Int(*t))
                     }
 
-                    tmp_vec_in.push(Record::Data(true, tmp_vec));
+                    tmp_vec_in.push(tmp_vec);
                 }
                 (TimePoint(timepoint), tmp_vec_in)
             })
@@ -6877,10 +6827,7 @@ mod test {
                 if worker.index() == 0 {
                     data.get(round).unwrap().iter().for_each(|tuple| {
                         let (_ts, tup) = tuple.clone();
-                        let event = Record::Data(
-                            true,
-                            tup.iter().cloned().map(|arg| (Int(arg))).collect(),
-                        );
+                        let event = tup.iter().cloned().map(|arg| (Int(arg))).collect();
                         input.send(event);
                     });
                 }
@@ -6888,8 +6835,7 @@ mod test {
                 input.advance_to(TimePoint(times[round].0));
                 worker.step_while(|| probe.less_than(input.time()));
             }
-        })
-            .unwrap();
+        }).unwrap();
 
         let mut actual_res: Vec<_> = recv.extract().iter().cloned().map(|(time, tuples)| (time, tuples)).collect();
 
@@ -6901,7 +6847,7 @@ mod test {
                     for t in tup {
                         tmp_vec.push(Int(*t))
                     }
-                    tmp_vec_in.push(Record::Data(true, tmp_vec));
+                    tmp_vec_in.push(tmp_vec);
                 }
                 (TimePoint(timepoint), tmp_vec_in)
             }).collect();
@@ -7009,16 +6955,10 @@ mod test {
                         data_lhs.get(new_index).unwrap().iter().for_each(|data| {
                             match data.clone() {
                                 StreamData::D(_ts, data) => {
-                                    let event = Record::Data(
-                                        true,
-                                        data.iter().cloned().map(|arg| (Int(arg))).collect(),
-                                    );
+                                    let event = data.iter().cloned().map(|arg| (Int(arg))).collect();
                                     lhs_input.session(tmp_cap.clone()).give(event);
                                 }
-                                StreamData::M(_ts, bool) => {
-                                    let event = Record::MetaData(bool.clone(), bool);
-                                    lhs_input.session(tmp_cap.clone()).give(event);
-                                }
+                                _ => {}
                             };
                         });
                     }
@@ -7033,16 +6973,10 @@ mod test {
                         data_rhs.get(new_index).unwrap().iter().for_each(|data| {
                             match data.clone() {
                                 StreamData::D(_ts, data) => {
-                                    let event = Record::Data(
-                                        true,
-                                        data.iter().cloned().map(|arg| (Int(arg))).collect(),
-                                    );
+                                    let event = data.iter().cloned().map(|arg| (Int(arg))).collect();
                                     rhs_input.session(tmp_cap.clone()).give(event);
                                 }
-                                StreamData::M(_ts, bool) => {
-                                    let event = Record::MetaData(bool.clone(), bool);
-                                    rhs_input.session(tmp_cap.clone()).give(event);
-                                }
+                                _ => {}
                             };
                         });
                     }
@@ -7050,19 +6984,11 @@ mod test {
                 worker.step();
             }
 
-            // if until send end-of-stream
-                let prod = max_length.clone();
-                let tmp_cap = cap_lhs.delayed(&TimePoint(prod));
-                lhs_input
-                    .session(tmp_cap)
-                    .give(Record::MetaData(false, false));
+            let tmp_cap = cap_lhs.delayed(&Top);
+            lhs_input.session(tmp_cap).give(vec![]);
 
-                let prod = max_length.clone();
-                let tmp_cap1 = cap_rhs.delayed(&TimePoint(prod));
-                rhs_input
-                    .session(tmp_cap1)
-                    .give(Record::MetaData(false, false));
-
+            let tmp_cap1 = cap_rhs.delayed(&Top);
+            rhs_input.session(tmp_cap1).give(vec![]);
         })
             .unwrap();
 
@@ -7085,7 +7011,7 @@ mod test {
                         tmp_vec.push(Int(*t))
                     }
 
-                    tmp_vec_in.push(Record::Data(true, tmp_vec));
+                    tmp_vec_in.push(tmp_vec);
                 }
                 (TimePoint(timepoint), tmp_vec_in)
             }).collect();
@@ -7137,20 +7063,14 @@ mod test {
                 if worker.index() == 0 {
                     if round < data_lhs.len() {
                         data_lhs.get(round).unwrap().iter().for_each(|(_t, data)| {
-                            let event = Record::Data(
-                                true,
-                                data.iter().cloned().map(|arg| (Int(arg))).collect(),
-                            );
+                            let event = data.iter().cloned().map(|arg| (Int(arg))).collect();
                             lhs_input.send(event);
                         });
                     }
 
                     if round < data_rhs.len() {
                         data_rhs.get(round).unwrap().iter().for_each(|(_t, data)| {
-                            let event = Record::Data(
-                                true,
-                                data.iter().cloned().map(|arg| (Int(arg))).collect(),
-                            );
+                            let event = data.iter().cloned().map(|arg| (Int(arg))).collect();
                             rhs_input.send(event);
                         });
                     }
@@ -7192,7 +7112,7 @@ mod test {
                         tmp_vec.push(Int(*t))
                     }
 
-                    tmp_vec_in.push(Record::Data(true, tmp_vec));
+                    tmp_vec_in.push(tmp_vec);
                 }
                 (TimePoint(timepoint), tmp_vec_in)
             })
@@ -7245,20 +7165,14 @@ mod test {
                 if worker.index() == 0 {
                     if round < data_lhs.len() {
                         data_lhs.get(round).unwrap().iter().for_each(|(_t, data)| {
-                            let event = Record::Data(
-                                true,
-                                data.iter().cloned().map(|arg| (Str(arg))).collect(),
-                            );
+                            let event = data.iter().cloned().map(|arg| (Str(arg))).collect();
                             lhs_input.send(event);
                         });
                     }
 
                     if round < data_rhs.len() {
                         data_rhs.get(round).unwrap().iter().for_each(|(_t, data)| {
-                            let event = Record::Data(
-                                true,
-                                data.iter().cloned().map(|arg| (Str(arg))).collect(),
-                            );
+                            let event = data.iter().cloned().map(|arg| (Str(arg))).collect();
                             rhs_input.send(event);
                         });
                     }
@@ -7301,7 +7215,7 @@ mod test {
                         tmp_vec.push(Str(t.clone()))
                     }
 
-                    tmp_vec_in.push(Record::Data(true, tmp_vec));
+                    tmp_vec_in.push(tmp_vec);
                 }
                 (TimePoint(timepoint), tmp_vec_in)
             })
@@ -7346,16 +7260,12 @@ mod test {
             for (round, tp) in times.clone() {
                 if worker.index() == 0 {
                     data.get(round).unwrap().iter().for_each(|(_, data)| {
-                        let event = Record::Data(
-                            true,
-                            data.iter().cloned().map(|arg| (Int(arg))).collect(),
-                        );
+                        let event = data.iter().cloned().map(|arg| (Int(arg))).collect();
                         input.send(event);
                     });
                 }
 
                 input.advance_to(TimePoint(tp));
-
                 worker.step();
             }
         }).unwrap();
@@ -7379,7 +7289,7 @@ mod test {
                         tmp_vec.push(Int(*t))
                     }
 
-                    tmp_vec_in.push(Record::Data(true, tmp_vec));
+                    tmp_vec_in.push(tmp_vec);
                 }
                 (TimePoint(timepoint), tmp_vec_in)
             })
@@ -7462,16 +7372,10 @@ mod test {
                         data_lhs.get(new_index).unwrap().iter().for_each(|data| {
                             match data.clone() {
                                 StreamData::D(_ts, data) => {
-                                    let event = Record::Data(
-                                        true,
-                                        data.iter().cloned().map(|arg| (Int(arg))).collect(),
-                                    );
+                                    let event = data.iter().cloned().map(|arg| (Int(arg))).collect();
                                     lhs_input.session(tmp_cap.clone()).give(event);
                                 }
-                                StreamData::M(_ts, bool) => {
-                                    let event = Record::MetaData(bool.clone(), bool);
-                                    lhs_input.session(tmp_cap.clone()).give(event);
-                                }
+                                _ => {}
                             };
                         });
                     }
@@ -7479,10 +7383,8 @@ mod test {
                 worker.step();
             }
 
-            let tmp_cap = cap_lhs.delayed(&TimePoint(max_length.clone()));
-            lhs_input
-                .session(tmp_cap)
-                .give(Record::MetaData(false, false));
+            let tmp_cap = cap_lhs.delayed(&Top);
+            lhs_input.session(tmp_cap).give(vec![]);
 
         }).unwrap();
 
@@ -7504,8 +7406,7 @@ mod test {
                     for t in tup {
                         tmp_vec.push(Int(*t))
                     }
-
-                    tmp_vec_in.push(Record::Data(true, tmp_vec));
+                    tmp_vec_in.push(tmp_vec);
                 }
                 (TimePoint(timepoint), tmp_vec_in)
             })
@@ -7580,16 +7481,10 @@ mod test {
                         data_lhs.get(new_index).unwrap().iter().for_each(|data| {
                             match data.clone() {
                                 StreamData::D(_ts, data) => {
-                                    let event = Record::Data(
-                                        true,
-                                        data.iter().cloned().map(|arg| (Int(arg))).collect(),
-                                    );
+                                    let event = data.iter().cloned().map(|arg| (Int(arg))).collect();
                                     lhs_input.session(tmp_cap.clone()).give(event);
                                 }
-                                StreamData::M(_ts, bool) => {
-                                    let event = Record::MetaData(bool.clone(), bool);
-                                    lhs_input.session(tmp_cap.clone()).give(event);
-                                }
+                                _ => {}
                             };
                         });
                     }
@@ -7597,10 +7492,8 @@ mod test {
                 worker.step();
             }
 
-            let tmp_cap = cap_lhs.delayed(&TimePoint(max_length.clone()));
-            lhs_input
-                .session(tmp_cap)
-                .give(Record::MetaData(false, false));
+            let tmp_cap = cap_lhs.delayed(&Top);
+            lhs_input.session(tmp_cap).give(vec![]);
 
         }).unwrap();
 
@@ -7623,7 +7516,7 @@ mod test {
                         tmp_vec.push(Int(*t))
                     }
 
-                    tmp_vec_in.push(Record::Data(true, tmp_vec));
+                    tmp_vec_in.push(tmp_vec);
                 }
                 (TimePoint(timepoint), tmp_vec_in)
             })
@@ -7706,16 +7599,10 @@ mod test {
                         data_lhs.get(new_index).unwrap().iter().for_each(|data| {
                             match data.clone() {
                                 StreamData::D(_ts, data) => {
-                                    let event = Record::Data(
-                                        true,
-                                        data.iter().cloned().map(|arg| (Int(arg))).collect(),
-                                    );
+                                    let event = data.iter().cloned().map(|arg| (Int(arg))).collect();
                                     lhs_input.session(tmp_cap.clone()).give(event);
                                 }
-                                StreamData::M(_ts, bool) => {
-                                    let event = Record::MetaData(bool.clone(), bool);
-                                    lhs_input.session(tmp_cap.clone()).give(event);
-                                }
+                                _ => {}
                             };
                         });
                     }
@@ -7723,9 +7610,9 @@ mod test {
                 worker.step();
             }
 
-            let tmp_cap = cap_lhs.delayed(&TDataTime::Top);
-            let tmp_cap1 = cap_time.delayed(&TDataTime::Top);
-            lhs_input.session(tmp_cap).give(Record::MetaData(false, false));
+            let tmp_cap = cap_lhs.delayed(&Top);
+            let tmp_cap1 = cap_time.delayed(&Top);
+            lhs_input.session(tmp_cap).give(vec![]);
             time_input.session(tmp_cap1).give(0);
         }).unwrap();
 
@@ -7748,7 +7635,7 @@ mod test {
                         tmp_vec.push(Int(*t))
                     }
 
-                    tmp_vec_in.push(Record::Data(true, tmp_vec));
+                    tmp_vec_in.push(tmp_vec);
                 }
                 (TimePoint(timepoint), tmp_vec_in)
             })
@@ -7800,28 +7687,19 @@ mod test {
                         data_lhs.get(new_index).unwrap().iter().for_each(|data| {
                             match data.clone() {
                                 StreamData::D(_ts, data) => {
-                                    let event = Record::Data(
-                                        true,
-                                        data.iter().cloned().map(|arg| (Int(arg))).collect(),
-                                    );
+                                    let event = data.iter().cloned().map(|arg| (Int(arg))).collect();
                                     lhs_input.session(tmp_cap.clone()).give(event);
                                 }
-                                StreamData::M(_ts, bool) => {
-                                    let event = Record::MetaData(bool.clone(), bool);
-                                    lhs_input.session(tmp_cap.clone()).give(event);
-                                }
+                                _ => {}
                             };
                         });
                     }
                 }
                 worker.step();
             }
-            worker.step();
-            worker.step();
-            worker.step();
 
-            let tmp_cap = cap_lhs.delayed(&TimePoint(max_length.clone()+1));
-            lhs_input.session(tmp_cap).give(Record::MetaData(false, false));
+            let tmp_cap = cap_lhs.delayed(&Top);
+            lhs_input.session(tmp_cap).give(vec![]);
         }).unwrap();
 
         let mut actual_res: Vec<_> = recv
@@ -7843,7 +7721,7 @@ mod test {
                         tmp_vec.push(Int(*t))
                     }
 
-                    tmp_vec_in.push(Record::Data(true, tmp_vec));
+                    tmp_vec_in.push(tmp_vec);
                 }
                 (TimePoint(timepoint), tmp_vec_in)
             })
@@ -7895,25 +7773,19 @@ mod test {
                         data_lhs.get(new_index).unwrap().iter().for_each(|data| {
                             match data.clone() {
                                 StreamData::D(_ts, data) => {
-                                    let event = Record::Data(
-                                        true,
-                                        data.iter().cloned().map(|arg| (Int(arg))).collect(),
-                                    );
+                                    let event = data.iter().cloned().map(|arg| (Int(arg))).collect();
                                     lhs_input.session(tmp_cap.clone()).give(event);
                                 }
-                                StreamData::M(_ts, bool) => {
-                                    let event = Record::MetaData(bool.clone(), bool);
-                                    lhs_input.session(tmp_cap.clone()).give(event);
-                                }
+                                _ => {}
                             };
                         });
                     }
                 }
                 worker.step();
             }
-            let t_cap = cap_lhs.delayed(&TDataTime::Top);
-            let t_cap1 = cap_time.delayed(&TDataTime::Top);
-            lhs_input.session(t_cap).give(Record::MetaData(false, false));
+            let t_cap = cap_lhs.delayed(&Top);
+            let t_cap1 = cap_time.delayed(&Top);
+            lhs_input.session(t_cap).give(vec![]);
             time_input.session(t_cap1).give(0);
         }).unwrap();
 
@@ -7936,7 +7808,7 @@ mod test {
                         tmp_vec.push(Int(*t))
                     }
 
-                    tmp_vec_in.push(Record::Data(true, tmp_vec));
+                    tmp_vec_in.push(tmp_vec);
                 }
                 (TimePoint(timepoint), tmp_vec_in)
             })
@@ -7999,16 +7871,10 @@ mod test {
                         data_lhs.get(new_index).unwrap().iter().for_each(|data| {
                             match data.clone() {
                                 StreamData::D(_ts, data) => {
-                                    let event = Record::Data(
-                                        true,
-                                        data.iter().cloned().map(|arg| (Int(arg))).collect(),
-                                    );
+                                    let event = data.iter().cloned().map(|arg| (Int(arg))).collect();
                                     lhs_input.session(tmp_cap.clone()).give(event);
                                 }
-                                StreamData::M(_ts, bool) => {
-                                    let event = Record::MetaData(bool.clone(), bool);
-                                    lhs_input.session(tmp_cap.clone()).give(event);
-                                }
+                                _ => {}
                             };
                         });
                     }
@@ -8016,8 +7882,8 @@ mod test {
                 worker.step();
             }
 
-            let tmp_cap = cap_lhs.delayed(&TimePoint(max_length.clone()));
-            lhs_input.session(tmp_cap).give(Record::MetaData(false, false));
+            let tmp_cap = cap_lhs.delayed(&Top);
+            lhs_input.session(tmp_cap).give(vec![]);
         }).unwrap();
 
         let mut actual_res: Vec<_> = recv.extract().iter().cloned()
@@ -8034,7 +7900,7 @@ mod test {
                     for t in tup {
                         tmp_vec.push(Int(*t))
                     }
-                    tmp_vec_in.push(Record::Data(true, tmp_vec));
+                    tmp_vec_in.push(tmp_vec);
                 }
                 (TimePoint(timepoint), tmp_vec_in)
             }).collect();
@@ -8124,16 +7990,10 @@ timely::execute(timely::Config::process(NUM_WORKERS), move |worker| {
                         x.iter().for_each(|data| {
                             match data.clone() {
                                 StreamData::D(_ts, data) => {
-                                    let event = Record::Data(
-                                        true,
-                                        data.iter().cloned().map(|arg| (Int(arg))).collect(),
-                                    );
+                                    let event = data.iter().cloned().map(|arg| (Int(arg))).collect();
                                     lhs_input.session(tmp_cap.clone()).give(event);
                                 }
-                                StreamData::M(_ts, bool) => {
-                                    let event = Record::MetaData(bool.clone(), bool);
-                                    lhs_input.session(tmp_cap.clone()).give(event);
-                                }
+                                _ => {}
                             };
                         });
                     }
@@ -8141,10 +8001,10 @@ timely::execute(timely::Config::process(NUM_WORKERS), move |worker| {
                 worker.step();
             }
 
-            let eos_tp = max(data_lhs.len(), times.len());
-            let tmp_cap = cap_lhs.delayed(&TDataTime::Top);
+            let time_cap = time_cap.delayed(&Top);
+            let tmp_cap = cap_lhs.delayed(&Top);
             time_input.session(time_cap).give(0);
-            lhs_input.session(tmp_cap).give(Record::MetaData(false, false));
+            lhs_input.session(tmp_cap).give(vec![]);
         }).unwrap();
 
         let mut actual_res: Vec<_> = recv.extract().iter().cloned()
@@ -8161,7 +8021,7 @@ timely::execute(timely::Config::process(NUM_WORKERS), move |worker| {
                     for t in tup {
                         tmp_vec.push(Int(*t))
                     }
-                    tmp_vec_in.push(Record::Data(true, tmp_vec));
+                    tmp_vec_in.push(tmp_vec);
                 }
                 (TimePoint(timepoint), tmp_vec_in)
             }).collect();
@@ -8248,14 +8108,9 @@ timely::execute(timely::Config::process(NUM_WORKERS), move |worker| {
         res.iter().for_each(|(time, tuples)| {
             println!("Tp {}: ", time.to_string());
             for tuple in tuples {
-                match tuple {
-                    Record::Data(_, rec) => {
-                        rec.into_iter().for_each(|d| {
-                            print!(" {}", d.to_string());
-                        });
-                    }
-                    _ => {}
-                };
+                tuple.into_iter().for_each(|d| {
+                    print!(" {}", d.to_string());
+                });
                 println!();
             }
         });
@@ -8265,14 +8120,9 @@ timely::execute(timely::Config::process(NUM_WORKERS), move |worker| {
         res.iter().for_each(|(time, tuples)| {
             println!("Tp {:?}: ", time);
             for tuple in tuples {
-                match tuple {
-                    Record::Data(_, rec) => {
-                        rec.into_iter().for_each(|d| {
-                            print!(" {}", d.to_string());
-                        });
-                    }
-                    _ => {}
-                };
+                tuple.into_iter().for_each(|d| {
+                    print!(" {}", d.to_string());
+                });
                 println!();
             }
         });
