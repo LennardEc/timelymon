@@ -13,7 +13,7 @@ use timely::dataflow::{Stream, Scope};
 use parse_formula;
 
 use constants::calculate_hash;
-use dataflow_constructor::types::{FlowValues::Data as Data, FlowValues::MetaData as MetaData, OperatorOptions, Record as Record, TDataTime};
+use dataflow_constructor::types::{OperatorOptions, Record as Record, TDataTime};
 
 use evaluation_plan_generator::evaluation_plan_generator::Expr::*;
 use evaluation_plan_generator::evaluation_plan_generator::*;
@@ -82,7 +82,7 @@ impl<'a, G: Scope<Timestamp = TDataTime>> DataflowConstructor<G> {
                                 return;
                             }
 
-                            let TP = if let TDataTime::TimePoint(x) = time.time() { Some(x) } else { None };
+                            let tp_opt = if let TDataTime::TimePoint(x) = time.time() { Some(x) } else { None };
                             let name_copy = f_name.clone();
                             let f_vars_args_copy = f_vars_args.clone();
 
@@ -118,7 +118,7 @@ impl<'a, G: Scope<Timestamp = TDataTime>> DataflowConstructor<G> {
                                                         }
                                                     }
 
-                                                    if let Some(tp) = TP {
+                                                    if let Some(tp) = tp_opt {
                                                         if stash.contains_key(&tp) {
                                                             if !stash.entry(*tp).or_default().contains(d) {
                                                                 stash.entry(*tp).or_default().insert(d.clone());
@@ -157,7 +157,7 @@ impl<'a, G: Scope<Timestamp = TDataTime>> DataflowConstructor<G> {
                                 return;
                             }
 
-                            let TP = if let TDataTime::TimePoint(x) = time.time() { Some(x) } else { None };
+                            let tp_opt = if let TDataTime::TimePoint(x) = time.time() { Some(x) } else { None };
                             let name_copy = f_name.clone();
 
                             data.iter().for_each(|d| {
@@ -167,7 +167,7 @@ impl<'a, G: Scope<Timestamp = TDataTime>> DataflowConstructor<G> {
                                             output.session(&time).give(vec![]);
                                         } else {
                                             if name == name_copy {
-                                                if let Some(tp) = TP {
+                                                if let Some(tp) = tp_opt {
                                                     if stash.contains_key(&tp) {
                                                         if !stash.entry(*tp).or_default().contains(d) {
                                                             stash.entry(*tp).or_default().insert(d.clone());
@@ -243,7 +243,7 @@ impl<'a, G: Scope<Timestamp = TDataTime>> DataflowConstructor<G> {
             .unary(Pipeline, "True Stream", move |_cap, _info| {
                 move |input, output| {
                     while let Some((time, data)) = input.next() {
-                        data.iter().for_each(|tfv| {
+                        data.iter().for_each(|_| {
                             if let TDataTime::TimePoint(_) = time.time() {
                                 output.session(&time).give(vec![]);
                             };
@@ -268,7 +268,7 @@ impl<'a, G: Scope<Timestamp = TDataTime>> DataflowConstructor<G> {
             .unary(Pipeline, "Fixed Value Stream", move |_cap, _info| {
                 move |input, output| {
                     while let Some((time, data)) = input.next() {
-                        data.iter().for_each(|tfv| {
+                        data.iter().for_each(|_| {
                             if let TDataTime::TimePoint(_) = time.time() {
                                 output.session(&time).give(vec![val.clone()]);
                             };
@@ -288,7 +288,7 @@ impl<'a, G: Scope<Timestamp = TDataTime>> DataflowConstructor<G> {
 
         let output = self.time_stream
             .unary(Pipeline, "False Stream", move |_cap, _info| {
-                move |input, output| {
+                move |input, _output| {
                     while let Some((_time, _data)) = input.next() {}
                 }
             });
@@ -1736,9 +1736,8 @@ mod tests {
                 }
                 worker.step();
             }
-            let new_prod = times.len();
             input.session(cap.delayed(&TDataTime::Top)).give("<eos>".parse().unwrap());
-            time_input.session(time_cap.delayed(&TDataTime::Top)).give(times.len());
+            time_input.session(time_cap.delayed(&TDataTime::Top)).give(0);
             worker.step();
         }).unwrap();
 
@@ -2215,8 +2214,7 @@ mod tests {
                     input.session(cap.delayed(&TDataTime::TimePoint(next_epoch))).give_iterator(data.into_iter());
                     worker.step();
                 }
-                let new_prod = times.len();
-                time_input.session(time_cap.delayed(&TDataTime::Top)).give(times.len());
+                time_input.session(time_cap.delayed(&TDataTime::Top)).give(0);
                 input.session(cap.delayed(&TDataTime::Top)).give("<eos>".parse().unwrap());
             }
 

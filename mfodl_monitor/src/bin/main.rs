@@ -15,7 +15,6 @@ use std::io::{BufRead, BufReader, Write};
 use std::{println, writeln};
 use std::cmp::max;
 
-use mfodl_monitor::dataflow_constructor::types::FlowValues::{Data};
 use mfodl_monitor::parser::formula_syntax_tree::{Constant};
 use mfodl_monitor::{create_dataflow, parse_formula};
 use std::path::PathBuf;
@@ -117,17 +116,15 @@ fn main() {
         policy
     };
 
-    let mut tp_to_ts : HashMap<usize, usize> = HashMap::with_capacity(8);
+    //let mut tp_to_ts : HashMap<usize, usize> = HashMap::with_capacity(8);
 
     // println!("{} {:?}", policy.clone(), path_data.clone());
-    let res = if let Some(path_data) = some_path_data {
+    let (res, mut tp_to_ts) = if let Some(path_data) = some_path_data {
         let (r, tpts) = execute_from_file(new_policy.clone(), path_data.clone(), options.clone());
-        tp_to_ts = tpts;
-        r
+        (r, tpts)
     } else {
         let (r, tpts) = execute_from_stdin(new_policy.clone(), options.clone());
-        tp_to_ts = tpts;
-        r
+        (r, tpts)
     };
 
     // support multiple output formats
@@ -346,7 +343,6 @@ fn execute_from_file(policy: String, path_data: PathBuf, options: OperatorOption
         // Send data and step the workers
         if worker.index() == 0 {
             let segments = parse_file_to_segments(path_data.clone());
-            let mut max_wm = 0;
             let mut max_tp = 0;
             for segs in segments {
                 match segs {
@@ -356,7 +352,6 @@ fn execute_from_file(policy: String, path_data: PathBuf, options: OperatorOption
                         time_cap.downgrade(&TimePoint(t));
                         cap.downgrade(&TimePoint(t));
                         worker.step();
-                        max_wm = t;
                     }
                     Segment::Seg(tp, ts, val) => {
                         tp_to_ts.entry(tp).or_insert(ts);

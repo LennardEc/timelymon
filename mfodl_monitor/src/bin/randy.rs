@@ -316,7 +316,7 @@ fn timely_benchmark(worker_num: Vec<i32>, operators: Vec<i32>, free_variables: V
                                 if !verify_timely_result(format!("result_verimon_{name}_{t}")) {
                                     println!("----------------------------------------------------------------------------- False");
                                     let msg = format!("ERROR in :Operators {op} fv {fv} trace {t}");
-                                    //panic!("{}", msg)
+                                    panic!("{}", msg)
                                 }
                                 //println!("-----------------------------------------------{:?}", verify_result(format!("result_verimon_{name}_{t}")));
                                 //assert!(verify_result(format!("result_verimon_{name}_{t}")));
@@ -359,7 +359,7 @@ fn timely_benchmark(worker_num: Vec<i32>, operators: Vec<i32>, free_variables: V
                                 if !verify_timely_result(format!("result_verimon_{name}_{t}")) {
                                     println!("----------------------------------------------------------------------------- False");
                                     let msg = format!("ERROR in :Operators {op} fv {fv} trace {t}");
-                                    //panic!("{}", msg)
+                                    panic!("{}", msg)
                                 }
                                 //println!("-----------------------------------------------{:?}", verify_result(format!("result_verimon_{name}_{t}")));
                                 //assert!(verify_result(format!("result_verimon_{name}_{t}")));
@@ -440,7 +440,7 @@ fn timely_benchmark(worker_num: Vec<i32>, operators: Vec<i32>, free_variables: V
                         if !verify_monpoly_result(format!("result_verimon_{name}_{t}"), format!("result_monpoly_{name}_{t}")) {
                             println!("----------------------------------------------------------------------------- False");
                             let msg = format!("ERROR in :Operators {op} fv {fv} trace {t}");
-                            //panic!("{}", msg)
+                            panic!("{}", msg)
                         }
 
                         let avg = running_sum / runs as u128;
@@ -530,7 +530,7 @@ fn verify_results(actual: BTreeMap<usize, Vec<Vec<Constant>>>, mut expected: BTr
     true
 }
 
-fn verify_monpoly_result(ver_res: String, mon_res: String) -> bool {
+/*fn verify_monpoly_result(ver_res: String, mon_res: String) -> bool {
     let verimon_results = parse_verimon_results(ver_res, (true, MAX_TS));
     let monpoly_res = parse_verimon_results(mon_res, (true, MAX_TS));
     // we need to include a amx_tp to force verimon and monpoly to evaluate, if it is included then btree is trace length + 1
@@ -540,7 +540,7 @@ fn verify_monpoly_result(ver_res: String, mon_res: String) -> bool {
     }
 
     return verify_results(monpoly_res, verimon_results);
-}
+}*/
 
 fn verify_timely_result(ver_res: String) -> bool {
     let verimon_results = parse_verimon_results(ver_res, (true, MAX_TS));

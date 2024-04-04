@@ -6503,11 +6503,9 @@ mod test {
                 worker.step();
             }
 
-            let prod = max_length.clone();
             let tmp_cap = cap_lhs.delayed(&Top);
             lhs_input.session(tmp_cap).give(vec![]);
 
-            let prod = max_length.clone();
             let tmp_cap1 = cap_rhs.delayed(&Top);
             rhs_input.session(tmp_cap1).give(vec![]);
             worker.step();
@@ -6554,9 +6552,6 @@ mod test {
         new_order_rhs: Vec<usize>,
         time_interval: TimeInterval,
     ) {
-        let lhs = new_order_lhs.clone();
-        let rhs = new_order_rhs.clone();
-
         let (send, recv) = std::sync::mpsc::channel();
         let send = std::sync::Arc::new(std::sync::Mutex::new(send));
         timely::execute(timely::Config::process(NUM_WORKERS), move |worker| {

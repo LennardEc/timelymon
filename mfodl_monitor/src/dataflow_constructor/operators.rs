@@ -2384,7 +2384,7 @@ impl<G: Scope<Timestamp = TDataTime>> Operators<G> for Stream<G, Record> {
 
                 notificator.for_each(&[time_input.frontier(), lhs_input.frontier(), rhs_input.frontier()],|time, _| {
                     if let TimePoint(tp) = time.time().clone() {
-                        if !(rhs_eos && lhs_eos && rhs_eos_tp == lhs_eos_tp && lhs_eos_tp == Top) {
+                        //if !(rhs_eos && lhs_eos && rhs_eos_tp == lhs_eos_tp && lhs_eos_tp == Top) {
                             // given the alphas and betas, eliminate betas and or output values
                             out(anti_temporal_since(tp, &mut alphas, &mut time_table, interval), &mut results, &mut unique_res);
 
@@ -2396,7 +2396,7 @@ impl<G: Scope<Timestamp = TDataTime>> Operators<G> for Stream<G, Record> {
                             results.remove(&tp);
                             unique_beta.remove(&tp);
                             unique_res.remove(&tp);
-                        }
+                        //}
                     }
                 });
             }

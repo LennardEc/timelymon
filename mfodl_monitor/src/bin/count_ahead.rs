@@ -82,14 +82,12 @@ fn main() {
 
             // Send data and step the workers
             if worker.index() == 0 {
-                let mut max_wm = 0;
                 for segs in relevant_segs.iter() {
                     match segs {
                         Epoch(wm) => {
                             let t = if *wm < 0 { 0 } else { *wm as usize };
                             time_cap = time_cap.delayed(&TimePoint(t));
                             cap = cap.delayed(&TimePoint(t));
-                            max_wm = t
                         }
                         Seg(tp, ts, val) => {
                             time_input.session(time_cap.delayed(&TimePoint(*tp))).give(*ts);
@@ -99,7 +97,6 @@ fn main() {
                     }
                 }
 
-                //let new_prod = max_wm + 1;
                 time_input.session(cap.delayed(&TDataTime::Top)).give(0);
                 input.session(cap.delayed(&TDataTime::Top)).give("<eos>".parse().unwrap());
                 worker.step();
