@@ -6634,11 +6634,9 @@ mod test {
                 worker.step();
             }
 
-            let prod = max_length.clone();
             let tmp_cap = cap_lhs.delayed(&Top);
             lhs_input.session(tmp_cap).give(vec![]);
 
-            let prod = max_length.clone();
             let tmp_cap1 = cap_rhs.delayed(&Top);
             rhs_input.session(tmp_cap1).give(vec![]);
             worker.step();
@@ -6665,16 +6663,10 @@ mod test {
                     tmp_vec_in.push(tmp_vec);
                 }
                 (TimePoint(timepoint), tmp_vec_in)
-            })
-            .collect();
+            }).collect();
 
         sort_operator_result(&mut actual_res);
         sort_operator_result(&mut expected_res);
-
-        if expected_res != actual_res {
-            println!("lhs: {:?}", lhs);
-            println!("rhs: {:?}", rhs);
-        }
         assert_eq!(expected_res, actual_res);
     }
 
@@ -7659,9 +7651,9 @@ mod test {
         let send = std::sync::Arc::new(std::sync::Mutex::new(send));
         timely::execute(timely::Config::process(NUM_WORKERS), move |worker| {
             let send = send.lock().unwrap().clone();
-            let ((mut lhs_input, cap_lhs), _probe) = worker
+            let ((mut lhs_input, cap_lhs), (mut time_input, cap_time), _probe) = worker
                 .dataflow::<TDataTime, _, _>(|scope| {
-                    let (_time_input, time_stream) = scope.new_unordered_input::<usize>();
+                    let (time_input, time_stream) = scope.new_unordered_input::<usize>();
                     let (lhs_input, lhs_stream) = scope.new_unordered_input::<Record>();
                     let output = lhs_stream
                                 .distribute(&mut 0, true, &lhs_attrs, &vec![])
@@ -7669,7 +7661,7 @@ mod test {
                                 .exhaust(&mut 0, time_stream.broadcast(),default_options());
                     let probe = output.probe();
                     output.capture_into(send);
-                    (lhs_input, probe)
+                    (lhs_input, time_input, probe)
                 });
 
             // New order
@@ -7700,6 +7692,8 @@ mod test {
 
             let tmp_cap = cap_lhs.delayed(&Top);
             lhs_input.session(tmp_cap).give(vec![]);
+            let time_cap = cap_time.delayed(&Top);
+            time_input.session(time_cap).give(0);
         }).unwrap();
 
         let mut actual_res: Vec<_> = recv
@@ -7731,10 +7725,10 @@ mod test {
         sort_operator_result(&mut expected_res);
 
         // Printing results:
-        println!("\nExpected:");
-        print_operator_result_t(&expected_res);
-        println!("\nActual:");
-        print_operator_result_t(&actual_res);
+        //println!("\nExpected:");
+        //print_operator_result_t(&expected_res);
+        //println!("\nActual:");
+        //print_operator_result_t(&actual_res);
         assert_eq!(expected_res, actual_res);
     }
 
@@ -7819,9 +7813,9 @@ mod test {
 
         // Printing results:
         println!("\nExpected:");
-        print_operator_result_t(&expected_res);
+        //print_operator_result_t(&expected_res);
         println!("\nActual:");
-        print_operator_result_t(&actual_res);
+        //print_operator_result_t(&actual_res);
         assert_eq!(expected_res, actual_res);
     }
 

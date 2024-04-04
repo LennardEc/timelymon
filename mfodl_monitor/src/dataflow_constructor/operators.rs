@@ -1331,7 +1331,7 @@ impl<G: Scope<Timestamp = TDataTime>> Operators<G> for Stream<G, Record> {
                     !remove_times.contains(time)
                 });
 
-                if end_of_stream_lhs && end_of_stream_rhs && end_of_stream_tp_lhs == end_of_stream_tp_rhs && end_of_stream_tp_rhs == Top {
+                if [time_input.frontier(), lhs_input.frontier(), rhs_input.frontier()].iter().all(|f| !f.less_equal(&Top)) {
                     cap = None
                 }
             }
@@ -1478,7 +1478,7 @@ impl<G: Scope<Timestamp = TDataTime>> Operators<G> for Stream<G, Record> {
                     !remove_times.contains(time)
                 });
 
-                if end_of_stream && Top == end_of_stream_tp {
+                if [data_input.frontier(), time_input.frontier()].iter().all(|f| !f.less_equal(&Top)) {
                     cap = None;
                 }
             }
@@ -1942,8 +1942,6 @@ impl<G: Scope<Timestamp = TDataTime>> Operators<G> for Stream<G, Record> {
                                 }
                             }
                         };
-
-                        //output.session(&time).give(Tracer(worker_index, false));
                     }
                 });
 
@@ -2040,7 +2038,6 @@ impl<G: Scope<Timestamp = TDataTime>> Operators<G> for Stream<G, Record> {
         let mut max_data_tp = 0;
         let mut max_time_tp = 0;
         let mut eos_tp = TimePoint(0);
-        //let mut time_eos_seen = 0;
 
 
         let out = if !deduplication {stream_deduplicated_output} else {stream_not_deduplicated_output};
@@ -2127,8 +2124,6 @@ impl<G: Scope<Timestamp = TDataTime>> Operators<G> for Stream<G, Record> {
                                 }
                             }
                         };
-
-                        //output.session(&time).give(Tracer(worker_index, false));
                     }
                 });
 
@@ -2161,7 +2156,6 @@ impl<G: Scope<Timestamp = TDataTime>> Operators<G> for Stream<G, Record> {
                                 }
                             }
                         };
-                        //output.session(&time).give(Tracer(worker_index, true));
                     } else {
                         eos_flag = true;
                         eos_tp = Top;
@@ -2280,10 +2274,7 @@ impl<G: Scope<Timestamp = TDataTime>> Operators<G> for Stream<G, Record> {
                     }
                 });
 
-                //println!("------------------EVENTUALLY Frontier {:?}", input.frontier().frontier());
-                //println!("end of stream {:?} && max_tp {:?} == {:?} end_of_stream_tp && {:?} max_tp_modified", end_of_stream, max_tp, end_of_stream_tp, max_tp_modified);
                 if [input.frontier()].iter().all(|f| !f.less_equal(&Top)) {
-                    //println!("cap none");
                     cap = None;
                 }
             }
@@ -2296,7 +2287,6 @@ impl<G: Scope<Timestamp = TDataTime>> Operators<G> for Stream<G, Record> {
         *visitor = visitor.clone() + 1;
         // get the common subset and the location of the key variables in the rhs
         let (_, rhs_index_location) = get_common_variables(lhs_attrs.clone(), rhs_attrs.clone());
-        //let worker_index = self.scope().index().clone();
 
         let out = if !deduplication {deduplicated_output} else {not_deduplicated_output};
         // data structures
@@ -2420,7 +2410,6 @@ impl<G: Scope<Timestamp = TDataTime>> Operators<G> for Stream<G, Record> {
         *visitor = visitor.clone() + 1;
         // get the common subset and the location of the key variables in the rhs
         let (_, rhs_index_location) = get_common_variables(lhs_attrs.clone(), rhs_attrs.clone());
-        //let worker_index = self.scope().index().clone();
 
         let out = if !deduplication {deduplicated_output} else {not_deduplicated_output};
         // data structures
@@ -2577,14 +2566,9 @@ impl<G: Scope<Timestamp = TDataTime>> Operators<G> for Stream<G, Record> {
                             }
                         }
                     }
-
-                    /*if rhs_eos && lhs_eos && rhs_eos_tp == lhs_eos_tp && lhs_eos_tp == frontier_tp {
-                        cap = None
-                    }*/
                 });
 
                 if [time_input.frontier(), lhs_input.frontier(), rhs_input.frontier()].iter().all(|f| !f.less_equal(&Top)) {
-                    //println!("cap none");
                     cap = None;
                 }
             }
