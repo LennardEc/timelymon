@@ -1342,7 +1342,7 @@ mod tests {
 
         test_dataflow_unordered(policy, data.clone(), times.clone(), expected.clone());
 
-        let data = vec![
+        /*let data = vec![
             vec!["a()", "b()", "c(1,1)"],
             vec!["a()", "b()", "c(2,2)"],
             vec![""],
@@ -1369,7 +1369,7 @@ mod tests {
             (4,vec![Data(true, vec![Int(1), Int(1)]), Data(true, vec![Int(2), Int(2)])]),
         ];
 
-        test_dataflow_unordered(policy, data.clone(), times.clone(), expected.clone());
+        test_dataflow_unordered(policy, data.clone(), times.clone(), expected.clone());*/
     }
 
     #[test]

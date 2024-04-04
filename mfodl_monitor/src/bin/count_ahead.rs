@@ -7,8 +7,8 @@ use std::path::PathBuf;
 use timely::dataflow::operators::{Capture, Probe, UnorderedInput};
 use timely::dataflow::operators::capture::Extract;
 use mfodl_monitor::{create_dataflow, parse_formula};
-use mfodl_monitor::dataflow_constructor::types::{default_options, TimeFlowValues};
-use mfodl_monitor::dataflow_constructor::types::TimeFlowValues::Timestamp;
+use mfodl_monitor::dataflow_constructor::types::{default_options, TDataTime};
+use mfodl_monitor::dataflow_constructor::types::TDataTime::TimePoint;
 use mfodl_monitor::parser::csv_parser::{parse_file_to_segments, parser_extended_wrapper, ParserReturn, Segment};
 use mfodl_monitor::parser::csv_parser::Segment::{Epoch, Seg};
 
@@ -68,8 +68,8 @@ fn main() {
         timely::execute(timely::Config::process(num_workers), move |worker| {
             let mut threshold = 0;
             let send = send.lock().unwrap().clone();
-            let (mut input, mut cap, mut time_input, mut time_cap,_probe) = worker.dataflow::<usize, _, _>(|scope| {
-                let ((time_input, time_cap), time_stream) = scope.new_unordered_input::<TimeFlowValues>();
+            let (mut input, mut cap, mut time_input, mut time_cap,_probe) = worker.dataflow::<TDataTime, _, _>(|scope| {
+                let ((time_input, time_cap), time_stream) = scope.new_unordered_input::<usize>();
                 let ((input, input_cap), stream) = scope.new_unordered_input::<String>();
 
                 let (_attrs, output) = create_dataflow(parse_formula(&policy), stream, time_stream, default_options());
@@ -87,23 +87,21 @@ fn main() {
                     match segs {
                         Epoch(wm) => {
                             let t = if *wm < 0 { 0 } else { *wm as usize };
-                            time_cap = time_cap.delayed(&t);
-                            cap = cap.delayed(&t);
+                            time_cap = time_cap.delayed(&TimePoint(t));
+                            cap = cap.delayed(&TimePoint(t));
                             max_wm = t
                         }
                         Seg(tp, ts, val) => {
-                            time_input.session(time_cap.delayed(&tp)).give(Timestamp(ts.clone()));
+                            time_input.session(time_cap.delayed(&TimePoint(*tp))).give(*ts);
                             threshold = threshold + val.len();
-                            input
-                                .session(cap.delayed(&tp))
-                                .give_iterator(val.clone().into_iter());
+                            input.session(cap.delayed(&TimePoint(*tp))).give_iterator(val.clone().into_iter());
                         }
                     }
                 }
 
-                let new_prod = max_wm + 1;
-                time_input.session(cap.delayed(&new_prod)).give(TimeFlowValues::EOS);
-                input.session(cap.delayed(&new_prod)).give("<eos>".parse().unwrap());
+                //let new_prod = max_wm + 1;
+                time_input.session(cap.delayed(&TDataTime::Top)).give(0);
+                input.session(cap.delayed(&TDataTime::Top)).give("<eos>".parse().unwrap());
                 worker.step();
             }
         }).unwrap();

@@ -6,8 +6,7 @@ extern crate structopt;
 extern crate timely;
 extern crate nom;
 
-use timely::dataflow::operators::{ConnectLoop, Input, Map};
-use timely::dataflow::operators::Filter;
+use timely::dataflow::operators::{Map};
 
 use std::collections::{HashMap};
 use std::fs::File;
@@ -22,12 +21,11 @@ use mfodl_monitor::{create_dataflow, parse_formula};
 use std::path::PathBuf;
 
 use structopt::StructOpt;
-use timely::dataflow::channels::pact::Pipeline;
 use timely::dataflow::operators::capture::Extract;
 use timely::dataflow::operators::capture::Capture;
-use timely::dataflow::operators::{Delay, Feedback, Operator, Probe, ToStream, UnorderedInput};
-use mfodl_monitor::dataflow_constructor::types::{OperatorOptions, TimeFlowValues};
-use mfodl_monitor::dataflow_constructor::types::TimeFlowValues::Timestamp;
+use timely::dataflow::operators::{Probe, UnorderedInput};
+use mfodl_monitor::dataflow_constructor::types::{OperatorOptions, TDataTime};
+use mfodl_monitor::dataflow_constructor::types::TDataTime::TimePoint;
 
 use mfodl_monitor::parser::csv_parser::{parse_file_to_segments, parser_extended_wrapper, ParserReturn, Segment};
 
@@ -215,8 +213,8 @@ fn execute_from_stdin(policy: String, options: OperatorOptions) -> (Vec<(usize, 
         let mut tp_to_ts : HashMap<usize, usize> = HashMap::with_capacity(8);
         let send = send.lock().unwrap().clone();
         let tp_send = tp_send.lock().unwrap().clone();
-        let (mut input, mut cap, mut time_input, mut time_cap,_probe) = worker.dataflow::<usize, _, _>(|scope| {
-            let ((time_input, time_cap), time_stream) = scope.new_unordered_input::<TimeFlowValues>();
+        let (mut input, mut cap, mut time_input, mut time_cap,_probe) = worker.dataflow::<TDataTime, _, _>(|scope| {
+            let ((time_input, time_cap), time_stream) = scope.new_unordered_input::<usize>();
             let ((input, input_cap), stream) = scope.new_unordered_input::<String>();
 
             let (_attrs, output) = create_dataflow(parse_formula(&policy), stream, time_stream, options.clone());
@@ -239,19 +237,19 @@ fn execute_from_stdin(policy: String, options: OperatorOptions) -> (Vec<(usize, 
                         if current_is_set {
                             if tp == current {
                                 if options.get_step() == 1 {
-                                    input.session(cap.delayed(&tp)).give(val.to_string());
+                                    input.session(cap.delayed(&TimePoint(tp))).give(val.to_string());
                                     worker.step();
                                 } else {
                                     current_segment.push(val.to_string())
                                 }
                             } else {
-                                time_input.session(time_cap.delayed(&tp)).give(Timestamp(ts));
+                                time_input.session(time_cap.delayed(&TimePoint(tp))).give(ts);
                                 threshold = threshold + current_segment.len();
 
                                 if options.get_step() == 1 {
-                                    input.session(cap.delayed(&tp)).give(val.to_string());
+                                    input.session(cap.delayed(&TimePoint(tp))).give(val.to_string());
                                 } else {
-                                    input.session(cap.delayed(&tp)).give_iterator(current_segment.clone().into_iter());
+                                    input.session(cap.delayed(&TimePoint(tp))).give_iterator(current_segment.clone().into_iter());
                                 }
 
                                 current_segment.clear();
@@ -262,10 +260,10 @@ fn execute_from_stdin(policy: String, options: OperatorOptions) -> (Vec<(usize, 
                         } else {
                             current = tp;
                             current_is_set = true;
-                            time_input.session(time_cap.delayed(&current)).give(Timestamp(ts));
+                            time_input.session(time_cap.delayed(&TimePoint(current))).give(ts);
 
                             if options.get_step() == 1 {
-                                input.session(cap.delayed(&tp)).give(val.to_string());
+                                input.session(cap.delayed(&TimePoint(tp))).give(val.to_string());
                                 worker.step();
                             } else {
                                 current_segment.push(val.to_string())
@@ -274,10 +272,10 @@ fn execute_from_stdin(policy: String, options: OperatorOptions) -> (Vec<(usize, 
                     }
                     ParserReturn::Watermark(wm) => {
                         threshold = threshold + current_segment.len();
-                        input.session(cap.delayed(&current)).give_iterator(current_segment.clone().into_iter());
+                        input.session(cap.delayed(&TimePoint(current))).give_iterator(current_segment.clone().into_iter());
                         let t = if wm < 0 { 0 } else { wm as usize };
-                        cap.downgrade(&t);
-                        time_cap.downgrade(&t);
+                        cap.downgrade(&TimePoint(t));
+                        time_cap.downgrade(&TimePoint(t));
                         worker.step();
                         current_segment.clear();
                     }
@@ -292,9 +290,8 @@ fn execute_from_stdin(policy: String, options: OperatorOptions) -> (Vec<(usize, 
                 }
             }
 
-            let new_prod = current+1;
-            time_input.session(cap.delayed(&new_prod)).give(TimeFlowValues::EOS);
-            input.session(cap.delayed(&new_prod)).give("<eos>".parse().unwrap());
+            time_input.session(cap.delayed(&TDataTime::Top)).give(0);
+            input.session(cap.delayed(&TDataTime::Top)).give("<eos>".parse().unwrap());
 
             for tp_ts in tp_to_ts {
                 let _ = tp_send.send(tp_ts);
@@ -312,7 +309,13 @@ fn execute_from_stdin(policy: String, options: OperatorOptions) -> (Vec<(usize, 
             .extract()
             .iter()
             .cloned()
-            .map(|(time, tuples)| (time, tuples))
+            .map(|(time, tuples)| {
+                if let TimePoint(tp) = time {
+                    (tp, tuples)
+                } else {
+                    (0, tuples)
+                }
+            })
             .collect();
         return (res, tp_to_ts.clone());
     }
@@ -335,8 +338,8 @@ fn execute_from_file(policy: String, path_data: PathBuf, options: OperatorOption
         let send = send.lock().unwrap().clone();
         let tp_send = tp_send.lock().unwrap().clone();
 
-        let (mut input, mut cap, mut time_input, mut time_cap,_probe) = worker.dataflow::<usize, _, _>(|scope| {
-            let ((time_input, time_cap), time_stream) = scope.new_unordered_input::<TimeFlowValues>();
+        let (mut input, mut cap, mut time_input, mut time_cap,_probe) = worker.dataflow::<TDataTime, _, _>(|scope| {
+            let ((time_input, time_cap), time_stream) = scope.new_unordered_input::<usize>();
             let ((input, input_cap), stream) = scope.new_unordered_input::<String>();
 
             let (_attrs, output) = create_dataflow(parse_formula(&policy), stream, time_stream, options.clone());
@@ -357,17 +360,17 @@ fn execute_from_file(policy: String, path_data: PathBuf, options: OperatorOption
                     Segment::Epoch(wm) => {
                         //println!("Watermark {:?}", wm);
                         let t = if wm < 0 { 0 } else { wm as usize };
-                        time_cap.downgrade(&t);
-                        cap.downgrade(&t);
+                        time_cap.downgrade(&TimePoint(t));
+                        cap.downgrade(&TimePoint(t));
                         worker.step();
                         max_wm = t;
                     }
                     Segment::Seg(tp, ts, val) => {
                         tp_to_ts.entry(tp).or_insert(ts);
                         max_tp = max(max_tp, tp);
-                        time_input.session(time_cap.delayed(&tp)).give(Timestamp(ts));
+                        time_input.session(time_cap.delayed(&TimePoint(tp))).give(ts);
                         threshold = threshold + val.len();
-                        input.session(cap.delayed(&tp)).give_iterator(val.into_iter());
+                        input.session(cap.delayed(&TimePoint(tp))).give_iterator(val.into_iter());
                         worker.step();
                     }
                 }
@@ -378,9 +381,9 @@ fn execute_from_file(policy: String, path_data: PathBuf, options: OperatorOption
                 }
             }
 
-            let new_prod = max(max_tp, max_wm) + 1;
-            time_input.session(cap.delayed(&new_prod)).give(TimeFlowValues::EOS);
-            input.session(cap.delayed(&new_prod)).give("<eos>".parse().unwrap());
+            //let new_prod = max(max_tp, max_wm) + 1;
+            time_input.session(cap.delayed(&TDataTime::Top)).give(0);
+            input.session(cap.delayed(&TDataTime::Top)).give("<eos>".parse().unwrap());
             worker.step();
 
             for tp_ts in tp_to_ts {
@@ -399,7 +402,13 @@ fn execute_from_file(policy: String, path_data: PathBuf, options: OperatorOption
             .extract()
             .iter()
             .cloned()
-            .map(|(time, tuples)| (time, tuples))
+            .map(|(time, tuples)| {
+                if let TimePoint(tp) = time {
+                    (tp, tuples)
+                } else {
+                    (0, tuples)
+                }
+            })
             .collect();
         return (res, tp_to_ts.clone());
     }

@@ -14,8 +14,8 @@ use timely::dataflow::operators::capture::Extract;
 use timely::dataflow::operators::{Capture, Probe, UnorderedInput};
 
 use mfodl_monitor::dataflow_constructor::types::FlowValues::{Data};
-use mfodl_monitor::dataflow_constructor::types::{default_options, TimeFlowValues};
-use mfodl_monitor::dataflow_constructor::types::TimeFlowValues::Timestamp;
+use mfodl_monitor::dataflow_constructor::types::{default_options, TDataTime};
+use mfodl_monitor::dataflow_constructor::types::TDataTime::TimePoint;
 use mfodl_monitor::parser::csv_parser::{parse_csv_file_to_vec, parse_delay_csv_file_to_vec, parse_verimon_results, };
 use mfodl_monitor::parser::formula_syntax_tree::{Arg, Constant};
 
@@ -125,8 +125,8 @@ fn delay_input(policy: String, path_data: String, path_result: String, workers: 
     let time_execute = Instant::now();
     timely::execute(timely::Config::process(workers), move |worker| {
         let send = send.lock().unwrap().clone();
-        let (mut input, cap, mut time_input, time_cap,_probe) = worker.dataflow::<usize, _, _>(|scope| {
-            let ((time_input, time_cap), time_stream) = scope.new_unordered_input::<TimeFlowValues>();
+        let (mut input, cap, mut time_input, time_cap,_probe) = worker.dataflow::<TDataTime, _, _>(|scope| {
+            let ((time_input, time_cap), time_stream) = scope.new_unordered_input::<usize>();
             let ((input, input_cap), stream) = scope.new_unordered_input::<String>();
 
             let (_attrs, output) = create_dataflow(parse_formula(&policy), stream, time_stream, default_options());
@@ -150,7 +150,7 @@ fn delay_input(policy: String, path_data: String, path_result: String, workers: 
             let mut flag = false;
             for (tmp_tp, tmp_ts, tmp_data) in result.clone() {
                 if !flag {
-                    time_input.session(time_cap.delayed(&tmp_tp)).give(Timestamp(tmp_ts));
+                    time_input.session(time_cap.delayed(&TimePoint(tmp_tp))).give(tmp_ts);
                     flag = true;
                 }
 
@@ -162,7 +162,7 @@ fn delay_input(policy: String, path_data: String, path_result: String, workers: 
 
                 c += tmp_data.len();
                 input
-                    .session(cap.delayed(new_prod))
+                    .session(cap.delayed(&TimePoint(*new_prod)))
                     .give_iterator(data.into_iter());
                 if c > 500 {
                     worker.step();
@@ -170,9 +170,9 @@ fn delay_input(policy: String, path_data: String, path_result: String, workers: 
                 }
             }
             worker.step();
-            let new_prod = result.len();
-            time_input.session(cap.delayed(&new_prod)).give(TimeFlowValues::EOS);
-            input.session(cap.delayed(&new_prod)).give("<eos>".parse().unwrap());
+            //let new_prod = result.len();
+            time_input.session(cap.delayed(&TDataTime::Top)).give(0);
+            input.session(cap.delayed(&TDataTime::Top)).give("<eos>".parse().unwrap());
             worker.step();
         }
 
@@ -186,7 +186,13 @@ fn delay_input(policy: String, path_data: String, path_result: String, workers: 
         .extract()
         .iter()
         .cloned()
-        .map(|(time, tuples)| (time, tuples))
+        .map(|(time, tuples)| {
+            if let TimePoint(tp) = time {
+                (tp, tuples)
+            } else {
+                (0, tuples)
+            }
+        })
         .collect();
 
     let mut btree_res = BTreeMap::new();
@@ -235,8 +241,8 @@ fn out_order_tuple_input(policy: String, path_data: String, path_result: String,
     let time_execute = Instant::now();
     timely::execute(timely::Config::process(workers), move |worker| {
         let send = send.lock().unwrap().clone();
-        let (mut input, cap, mut time_input, time_cap,_probe) = worker.dataflow::<usize, _, _>(|scope| {
-            let ((time_input, time_cap), time_stream) = scope.new_unordered_input::<TimeFlowValues>();
+        let (mut input, cap, mut time_input, time_cap,_probe) = worker.dataflow::<TDataTime, _, _>(|scope| {
+            let ((time_input, time_cap), time_stream) = scope.new_unordered_input::<usize>();
             let ((input, input_cap), stream) = scope.new_unordered_input::<String>();
 
             let (_attrs, output) = create_dataflow(parse_formula(&policy), stream, time_stream, default_options());
@@ -257,18 +263,16 @@ fn out_order_tuple_input(policy: String, path_data: String, path_result: String,
             }
 
             let mut flag = timed_data[0].0;
-            time_input.session(time_cap.delayed(&flag)).give(Timestamp(timed_data[0].1));
+            time_input.session(time_cap.delayed(&TimePoint(flag))).give(timed_data[0].1);
             let mut c = 0;
             for (tmp_tp, tmp_ts, tmp_data) in timed_data.clone() {
                 if flag != tmp_tp {
-                    time_input.session(time_cap.delayed(&tmp_tp)).give(Timestamp(tmp_ts));
+                    time_input.session(time_cap.delayed(&TimePoint(tmp_tp))).give(tmp_ts);
                     flag = tmp_tp;
                 }
 
                 let new_prod = prods.entry(tmp_tp).or_default();
-                input
-                    .session(cap.delayed(new_prod))
-                    .give(tmp_data);
+                input.session(cap.delayed(&TimePoint(*new_prod))).give(tmp_data);
 
                 if c % 500 == 0 {
                     worker.step();
@@ -277,9 +281,9 @@ fn out_order_tuple_input(policy: String, path_data: String, path_result: String,
             }
             worker.step();
 
-            let new_prod = result.len();
-            time_input.session(cap.delayed(&new_prod)).give(TimeFlowValues::EOS);
-            input.session(cap.delayed(&new_prod)).give("<eos>".parse().unwrap());
+            //let new_prod = result.len();
+            time_input.session(cap.delayed(&TDataTime::Top)).give(0);
+            input.session(cap.delayed(&TDataTime::Top)).give("<eos>".parse().unwrap());
             worker.step();
         }
 
@@ -297,7 +301,13 @@ fn out_order_tuple_input(policy: String, path_data: String, path_result: String,
         .extract()
         .iter()
         .cloned()
-        .map(|(time, tuples)| (time, tuples))
+        .map(|(time, tuples)| {
+            if let TimePoint(tp) = time {
+                (tp, tuples)
+            } else {
+                (0, tuples)
+            }
+        })
         .collect();
 
     let mut btree_res = BTreeMap::new();
@@ -352,8 +362,8 @@ fn out_order_input(policy: String, path_data: String, path_result: String, worke
     let time_execute = Instant::now();
     timely::execute(timely::Config::process(workers), move |worker| {
         let send = send.lock().unwrap().clone();
-        let (mut input, cap, mut time_input, time_cap,_probe) = worker.dataflow::<usize, _, _>(|scope| {
-            let ((time_input, time_cap), time_stream) = scope.new_unordered_input::<TimeFlowValues>();
+        let (mut input, cap, mut time_input, time_cap,_probe) = worker.dataflow::<TDataTime, _, _>(|scope| {
+            let ((time_input, time_cap), time_stream) = scope.new_unordered_input::<usize>();
             let ((input, input_cap), stream) = scope.new_unordered_input::<String>();
 
             let (_attrs, output) = create_dataflow(parse_formula(&policy), stream, time_stream, default_options());
@@ -372,7 +382,7 @@ fn out_order_input(policy: String, path_data: String, path_result: String, worke
                 let tp = times[round].0;
                 let ts = times[round].1;
 
-                time_input.session(time_cap.delayed(&tp)).give(Timestamp(ts));
+                time_input.session(time_cap.delayed(&TimePoint(tp))).give(ts);
 
                 let data = input_data.get(round).unwrap_or(&Vec::new()).clone();
 
@@ -381,12 +391,12 @@ fn out_order_input(policy: String, path_data: String, path_result: String, worke
                     send_data.push(d);
                 }
 
-                input.session(cap.delayed(&tp)).give_iterator(send_data.into_iter());
+                input.session(cap.delayed(&TimePoint(tp))).give_iterator(send_data.into_iter());
                 worker.step();
             }
-            let new_prod = times.len();
-            time_input.session(cap.delayed(&new_prod)).give(TimeFlowValues::EOS);
-            input.session(cap.delayed(&new_prod)).give("<eos>".parse().unwrap());
+            //let new_prod = times.len();
+            time_input.session(cap.delayed(&TDataTime::Top)).give(0);
+            input.session(cap.delayed(&TDataTime::Top)).give("<eos>".parse().unwrap());
             worker.step();
         }
 
@@ -403,7 +413,13 @@ fn out_order_input(policy: String, path_data: String, path_result: String, worke
         .extract()
         .iter()
         .cloned()
-        .map(|(time, tuples)| (time, tuples))
+        .map(|(time, tuples)| {
+            if let TimePoint(tp) = time {
+                (tp, tuples)
+            } else {
+                (0, tuples)
+            }
+        })
         .collect();
 
     let mut btree_res = BTreeMap::new();
@@ -458,8 +474,8 @@ fn reverse_order_input(policy: String, path_data: String, path_result: String, w
     let time_execute = Instant::now();
     timely::execute(timely::Config::process(workers), move |worker| {
         let send = send.lock().unwrap().clone();
-        let (mut input, cap, mut time_input, time_cap,_probe) = worker.dataflow::<usize, _, _>(|scope| {
-            let ((time_input, time_cap), time_stream) = scope.new_unordered_input::<TimeFlowValues>();
+        let (mut input, cap, mut time_input, time_cap,_probe) = worker.dataflow::<TDataTime, _, _>(|scope| {
+            let ((time_input, time_cap), time_stream) = scope.new_unordered_input::<usize>();
             let ((input, input_cap), stream) = scope.new_unordered_input::<String>();
 
             let (_attrs, output) = create_dataflow(parse_formula(&policy), stream, time_stream, default_options());
@@ -478,7 +494,7 @@ fn reverse_order_input(policy: String, path_data: String, path_result: String, w
                 let tp = times[round].0;
                 let ts = times[round].1;
 
-                time_input.session(time_cap.delayed(&tp)).give(Timestamp(ts));
+                time_input.session(time_cap.delayed(&TimePoint(tp))).give(ts);
 
                 let data = input_data.get(round).unwrap_or(&Vec::new()).clone();
 
@@ -487,14 +503,12 @@ fn reverse_order_input(policy: String, path_data: String, path_result: String, w
                     send_data.push(d);
                 }
 
-                input
-                    .session(cap.delayed(&tp))
-                    .give_iterator(send_data.into_iter());
+                input.session(cap.delayed(&TimePoint(tp))).give_iterator(send_data.into_iter());
                 worker.step();
             }
-            let new_prod = times.len();
-            time_input.session(cap.delayed(&new_prod)).give(TimeFlowValues::EOS);
-            input.session(cap.delayed(&new_prod)).give("<eos>".parse().unwrap());
+            //let new_prod = times.len();
+            time_input.session(cap.delayed(&TDataTime::Top)).give(0);
+            input.session(cap.delayed(&TDataTime::Top)).give("<eos>".parse().unwrap());
             worker.step();
         }
 
@@ -509,7 +523,13 @@ fn reverse_order_input(policy: String, path_data: String, path_result: String, w
         .extract()
         .iter()
         .cloned()
-        .map(|(time, tuples)| (time, tuples))
+        .map(|(time, tuples)| {
+            if let TimePoint(tp) = time {
+                (tp, tuples)
+            } else {
+                (0, tuples)
+            }
+        })
         .collect();
 
     let mut btree_res = BTreeMap::new();
@@ -562,8 +582,8 @@ fn in_order_input(policy: String, path_data: String, path_result: String, worker
     let time_execute = Instant::now();
     timely::execute(timely::Config::process(workers), move |worker| {
         let send = send.lock().unwrap().clone();
-        let (mut input, cap, mut time_input, time_cap,_probe) = worker.dataflow::<usize, _, _>(|scope| {
-            let ((time_input, time_cap), time_stream) = scope.new_unordered_input::<TimeFlowValues>();
+        let (mut input, cap, mut time_input, time_cap,_probe) = worker.dataflow::<TDataTime, _, _>(|scope| {
+            let ((time_input, time_cap), time_stream) = scope.new_unordered_input::<usize>();
             let ((input, input_cap), stream) = scope.new_unordered_input::<String>();
 
             let (_attrs, output) = create_dataflow(parse_formula(&policy), stream, time_stream, default_options());
@@ -582,7 +602,7 @@ fn in_order_input(policy: String, path_data: String, path_result: String, worker
                 let tp = times[round].0;
                 let ts = times[round].1;
 
-                time_input.session(time_cap.delayed(&tp)).give(Timestamp(ts));
+                time_input.session(time_cap.delayed(&TimePoint(tp))).give(ts);
 
                 let data = input_data.get(round).unwrap_or(&Vec::new()).clone();
 
@@ -592,13 +612,13 @@ fn in_order_input(policy: String, path_data: String, path_result: String, worker
                 }
 
                 input
-                    .session(cap.delayed(&tp))
+                    .session(cap.delayed(&TimePoint(tp)))
                     .give_iterator(send_data.into_iter());
                 worker.step();
             }
-            let new_prod = times.len();
-            time_input.session(cap.delayed(&new_prod)).give(TimeFlowValues::EOS);
-            input.session(cap.delayed(&new_prod)).give("<eos>".parse().unwrap());
+            //let new_prod = times.len();
+            time_input.session(cap.delayed(&TDataTime::Top)).give(0);
+            input.session(cap.delayed(&TDataTime::Top)).give("<eos>".parse().unwrap());
             worker.step();
         }
 
@@ -615,7 +635,13 @@ fn in_order_input(policy: String, path_data: String, path_result: String, worker
         .extract()
         .iter()
         .cloned()
-        .map(|(time, tuples)| (time, tuples))
+        .map(|(time, tuples)| {
+            if let TimePoint(tp) = time {
+                (tp, tuples)
+            } else {
+                (0, tuples)
+            }
+        })
         .collect();
 
     let mut btree_res = BTreeMap::new();
