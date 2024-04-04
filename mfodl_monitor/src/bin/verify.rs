@@ -17,8 +17,6 @@ use std::path::PathBuf;
 use structopt::StructOpt;
 use timely::dataflow::operators::capture::Extract;
 use timely::dataflow::operators::{Capture, Probe, UnorderedInput};
-
-use mfodl_monitor::dataflow_constructor::types::FlowValues::{Data};
 use mfodl_monitor::dataflow_constructor::types::{default_options, Record, TDataTime};
 use mfodl_monitor::dataflow_constructor::types::TDataTime::TimePoint;
 use mfodl_monitor::parser::csv_parser::{parse_csv_file_to_vec, parse_delay_csv_file_to_vec, parse_verimon_results};
@@ -43,23 +41,18 @@ pub fn build_btree(actual_res: Vec<(usize, Vec<Record>)>, fv: Vec<usize>) -> BTr
     if fv.is_empty() {
         actual_res.iter().for_each(|(tp, data)| {
             let mut tmp_vec = Vec::new();
-            data.iter().for_each(|rec| match rec {
-                Data(_, rec) => tmp_vec.push(rec.clone()),
-                _ => {}
-            });
+            data.iter().for_each(|rec| tmp_vec.push(rec.clone()));
 
             btree_res.insert(tp.clone(), tmp_vec);
         });
     } else {
         actual_res.iter().for_each(|(tp, data)| {
             let mut tmp_vec = Vec::new();
-            data.iter().for_each(|rec| match rec.clone() {
-                Data(_, mut r) => {
-                    let tmp = r.remove(fv[0]);
-                    r.insert(0, tmp);
-                    tmp_vec.push(r.clone())
-                },
-                _ => {}
+            data.iter().for_each(|rec| {
+                let mut r = rec.clone();
+                let tmp = r.remove(fv[0]);
+                r.insert(0, tmp);
+                tmp_vec.push(r.clone())
             });
 
             btree_res.insert(tp.clone(), tmp_vec);

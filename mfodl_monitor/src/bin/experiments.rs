@@ -198,10 +198,7 @@ fn delay_input(policy: String, path_data: String, path_result: String, workers: 
     let mut btree_res = BTreeMap::new();
     actual_res.iter().for_each(|(tp, data)| {
         let mut tmp_vec = Vec::new();
-        data.iter().for_each(|rec| match rec {
-            Data(_, rec) => tmp_vec.push(rec.clone()),
-            _ => {}
-        });
+        data.iter().for_each(|rec| tmp_vec.push(rec.clone()));
 
         btree_res.insert(tp.clone(), tmp_vec);
     });
@@ -313,10 +310,7 @@ fn out_order_tuple_input(policy: String, path_data: String, path_result: String,
     let mut btree_res = BTreeMap::new();
     actual_res.iter().for_each(|(tp, data)| {
         let mut tmp_vec = Vec::new();
-        data.iter().for_each(|rec| match rec {
-            Data(_, rec) => tmp_vec.push(rec.clone()),
-            _ => {}
-        });
+        data.iter().for_each(|rec|tmp_vec.push(rec.clone()));
 
         btree_res.insert(*tp, tmp_vec);
     });
@@ -425,10 +419,7 @@ fn out_order_input(policy: String, path_data: String, path_result: String, worke
     let mut btree_res = BTreeMap::new();
     actual_res.iter().for_each(|(tp, data)| {
         let mut tmp_vec = Vec::new();
-        data.iter().for_each(|rec| match rec {
-            Data(_, rec) => tmp_vec.push(rec.clone()),
-            _ => {}
-        });
+        data.iter().for_each(|rec| tmp_vec.push(rec.clone()));
 
         btree_res.insert(*tp, tmp_vec);
     });
@@ -535,10 +526,7 @@ fn reverse_order_input(policy: String, path_data: String, path_result: String, w
     let mut btree_res = BTreeMap::new();
     actual_res.iter().for_each(|(tp, data)| {
         let mut tmp_vec = Vec::new();
-        data.iter().for_each(|rec| match rec {
-            Data(_, rec) => tmp_vec.push(rec.clone()),
-            _ => {}
-        });
+        data.iter().for_each(|rec| tmp_vec.push(rec.clone()));
 
         btree_res.insert(*tp, tmp_vec);
     });
@@ -647,10 +635,7 @@ fn in_order_input(policy: String, path_data: String, path_result: String, worker
     let mut btree_res = BTreeMap::new();
     actual_res.iter().for_each(|(tp, data)| {
         let mut tmp_vec = Vec::new();
-        data.iter().for_each(|rec| match rec {
-            Data(_, rec) => tmp_vec.push(rec.clone()),
-            _ => {}
-        });
+        data.iter().for_each(|rec| tmp_vec.push(rec.clone()));
 
         btree_res.insert(*tp, tmp_vec);
     });
