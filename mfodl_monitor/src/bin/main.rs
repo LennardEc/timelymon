@@ -6,8 +6,6 @@ extern crate structopt;
 extern crate timely;
 extern crate nom;
 
-use timely::dataflow::operators::{Map};
-
 use std::collections::{HashMap};
 use std::fs::File;
 use std::{env, io};
