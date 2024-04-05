@@ -178,14 +178,44 @@ fn binary_simple_loop_frontier<B, L, G, P1, P2>(
             let mut lhs_handle = FrontieredInputHandle::new(&mut lhs_input, &frontiers[1]);
             let mut loop_output_handle = loop_output_wrapper.activate();
             let mut output_handle = output_wrapper.activate();
-            logic(&mut time_handle, &mut lhs_handle, &mut loop_output_handle, &mut output_handle);
+            logic(&mut time_handle, &mut lhs_handle, &mut output_handle, &mut loop_output_handle);
         }
     });
-    (loop_output_stream, output_stream)
+    (output_stream, loop_output_stream)
+}
+
+fn unary_simple_loop_frontier<B, L, G, P1>(lhs_stream : &Stream<G, Record>, lhs_pact : P1, constructor: B) -> (Stream<G, Record>, Stream<G, Record>)
+    where
+        G: Scope<Timestamp = TDataTime>,
+        B: FnOnce(Capability<TDataTime>, OperatorInfo) -> L,
+        L: FnMut(
+            &mut FrontieredInputHandle<G::Timestamp, Record, P1::Puller>,
+            &mut OutputHandle<G::Timestamp, Record, Tee<G::Timestamp, Record>>,
+            &mut OutputHandle<G::Timestamp, Record, Tee<G::Timestamp, Record>>)+'static,
+        P1: ParallelizationContract<TDataTime, Record> {
+    let scope = lhs_stream.scope();
+    let mut builder = OperatorBuilder::new("Ternary".to_owned(), scope.clone());
+    let operator_info = builder.operator_info();
+
+    let mut lhs_input = builder.new_input(&lhs_stream, lhs_pact);
+    let (mut loop_output_wrapper, loop_output_stream) = builder.new_output();
+    let (mut output_wrapper, output_stream) = builder.new_output();
+
+    builder.build(move |mut capability| {
+        let capability = capability.pop().unwrap();
+        let mut logic = constructor(capability, operator_info);
+        move |frontiers| {
+            let mut lhs_handle = FrontieredInputHandle::new(&mut lhs_input, &frontiers[0]);
+            let mut loop_output_handle = loop_output_wrapper.activate();
+            let mut output_handle = output_wrapper.activate();
+            logic(&mut lhs_handle, &mut output_handle, &mut loop_output_handle);
+        }
+    });
+    (output_stream, loop_output_stream)
 }
 
 fn binary_advanced_loop_frontier<B, L, G, P1, P2>(
-    lhs_stream : Stream<G, Record>, time_stream: Stream<G, usize>,
+    lhs_stream : &Stream<G, Record>, time_stream: &Stream<G, usize>,
     lhs_pact : P1, time_pact: P2, constructor: B) -> (Stream<G, Record>, Stream<G, Record>, Stream<G, Record>)
     where
         G: Scope<Timestamp = TDataTime>,
@@ -213,13 +243,13 @@ fn binary_advanced_loop_frontier<B, L, G, P1, P2>(
         move |frontiers| {
             let mut time_handle = FrontieredInputHandle::new(&mut time_input, &frontiers[0]);
             let mut lhs_handle = FrontieredInputHandle::new(&mut lhs_input, &frontiers[1]);
+            let mut output_handle = output_wrapper.activate();
             let mut loop_output_handle = loop_output_wrapper.activate();
             let mut loop_output_handle1 = loop_output_wrapper1.activate();
-            let mut output_handle = output_wrapper.activate();
-            logic(&mut time_handle, &mut lhs_handle, &mut loop_output_handle, &mut loop_output_handle1, &mut output_handle);
+            logic(&mut time_handle, &mut lhs_handle, &mut output_handle, &mut loop_output_handle, &mut loop_output_handle1);
         }
     });
-    (loop_output_stream, loop_output_stream1, output_stream)
+    (output_stream, loop_output_stream, loop_output_stream1)
 }
 
 
@@ -292,9 +322,8 @@ impl<G: Scope<Timestamp = TDataTime>> SupportDataOperators<G> for Stream<G, Reco
 
             move |input1, input2, output | {
                 input1.for_each(|time, data| {
-                    data.swap(&mut vector_data);
-
                     if let TimePoint(tp) = time.time() {
+                        data.swap(&mut vector_data);
                         let val = vector_data.len();
                         match tuples_per_tp.entry(*tp) {
                             Occupied(mut entry) => {
@@ -375,7 +404,7 @@ impl<G: Scope<Timestamp = TDataTime>> SupportDataOperators<G> for Stream<G, Reco
                     }
                 });
 
-                if eos_seen && stash.is_empty() && [input1.frontier()].iter().all(|f| !f.less_equal(&Top)) {
+                if stash.is_empty() && [input1.frontier()].iter().all(|f| !f.less_equal(&Top)) {
                     cap = None;
                 }
             }
@@ -806,15 +835,16 @@ pub trait Operators<G: Scope<Timestamp = TDataTime>> {
         time_stream: &Stream<G, usize>,
         attrs: &Vec<String>,
         interval: TimeInterval,
-        deduplication: bool,
-    ) -> (Vec<String>, Stream<G, Record>);
+        options: OperatorOptions
+    ) -> (Vec<String>, Stream<G, Record>, Stream<G, Record>, Stream<G, Record>);
 
     fn once_zero_inf(
         &self,
         visitor: &mut usize,
         time_stream: &Stream<G, usize>,
-        attrs: &Vec<String>
-    ) -> (Vec<String>, Stream<G, Record>);
+        attrs: &Vec<String>,
+        options: OperatorOptions
+    ) -> (Vec<String>, Stream<G, Record>, Stream<G, Record>, Stream<G, Record>);
 
     fn eventually(
         &self,
@@ -822,8 +852,8 @@ pub trait Operators<G: Scope<Timestamp = TDataTime>> {
         time_stream: &Stream<G, usize>,
         attrs: &Vec<String>,
         interval: TimeInterval,
-        deduplication: bool,
-    ) -> (Vec<String>, Stream<G, Record>);
+        options: OperatorOptions,
+    ) -> (Vec<String>, Stream<G, Record>, Stream<G, Record>, Stream<G, Record>);
 
     fn eventually_zero_inf(
         &self,
@@ -831,7 +861,14 @@ pub trait Operators<G: Scope<Timestamp = TDataTime>> {
         attrs: &Vec<String>
     ) -> (Vec<String>, Stream<G, Record>);
 
-    fn neg_since(
+    fn eventually_zero_inf_flow_control(
+        &self, visitor:
+        &mut usize,
+        attrs: &Vec<String>
+    ) -> (Vec<String>, Stream<G, Record>, Stream<G, Record>);
+
+
+        fn neg_since(
         self,
         visitor: &mut usize,
         rhs_stream: Stream<G, Record>,
@@ -1684,12 +1721,14 @@ impl<G: Scope<Timestamp = TDataTime>> Operators<G> for Stream<G, Record> {
         (attrs.clone(), output)
     }
 
-    fn once(&self, visitor: &mut usize, time_stream: &Stream<G, usize>, attrs: &Vec<String>, interval: TimeInterval, deduplication: bool) -> (Vec<String>, Stream<G, Record>) {
+    fn once(&self, visitor: &mut usize, time_stream: &Stream<G, usize>, attrs: &Vec<String>, interval: TimeInterval, options: OperatorOptions) -> (Vec<String>, Stream<G, Record>, Stream<G, Record>, Stream<G, Record>) {
         *visitor = visitor.clone() + 1;
         // get the common subset and the location of the key variables in the rhs
         //let worker_index = self.scope().index().clone();
         // data structures
         let mut obs_seq = ObservationSequence::init();
+        let deduplication = options.get_deduplication();
+        let level = options.get_past_flow_control_level();
         // tp -> ts mapping
         let mut tp_to_ts: HashMap<usize, usize> = HashMap::with_capacity(8);
         // Result: save time together with data, in each iteration iterate of each non empty entrance and send data
@@ -1709,13 +1748,13 @@ impl<G: Scope<Timestamp = TDataTime>> Operators<G> for Stream<G, Record> {
 
         let out = if !deduplication {stream_deduplicated_output} else {stream_not_deduplicated_output};
 
-        let output_stream = self.binary_frontier(time_stream, Pipeline, Pipeline, "Once", move |capability, _info| {
+        let (output_stream, output_time, output_data) = binary_advanced_loop_frontier(self, time_stream, Pipeline, Pipeline, move |capability, _info| {
             let mut notificator = FrontierNotificator::new();
             let mut data_vec = Vec::new();
             let mut time_vec = Vec::new();
             let mut cap = Some(capability);
 
-            move |data_input, time_input, output| {
+            move |time_input, data_input, output, time_feedback, data_feedback| {
                 time_input.for_each(|time, data| {
                     if let TimePoint(tp) = time.time().clone() {
                         notificator.notify_at(time.delayed(&TimePoint(tp)));
@@ -1801,7 +1840,11 @@ impl<G: Scope<Timestamp = TDataTime>> Operators<G> for Stream<G, Record> {
                                 }
                             }
                         }
-                        //output.session(&time).give(Tracer(worker_index, false));
+
+                        if level == 1 || level == 3 {
+                            time_feedback.session(&time).give(vec![]);
+                        }
+
                     }
                 });
 
@@ -1834,7 +1877,9 @@ impl<G: Scope<Timestamp = TDataTime>> Operators<G> for Stream<G, Record> {
                             }
                         };
 
-                        //output.session(&time).give(Tracer(worker_index, true));
+                        if level == 2 || level == 3 {
+                            data_feedback.session(&time).give(vec![]);
+                        }
                     } else {
                         eos_flag = true;
                         eos_tp = Top;
@@ -1852,10 +1897,8 @@ impl<G: Scope<Timestamp = TDataTime>> Operators<G> for Stream<G, Record> {
                     }
                 });
 
-                //println!("data {:?}   time {:?}", data_input.frontier().frontier(), time_input.frontier().frontier());
                 notificator.for_each(&[time_input.frontier(), data_input.frontier()], |time, _| {
                     if let TimePoint(tp) = time.time().clone() {
-                        //println!("Frontier clean_up {}", tp);
                         if let Some(cap) = cap.as_mut() {
                             cap.downgrade(&TimePoint(tp + 1));
                         }
@@ -1878,7 +1921,6 @@ impl<G: Scope<Timestamp = TDataTime>> Operators<G> for Stream<G, Record> {
                         }
 
                         results.remove(&tp);
-                        //obs_seq.clean_up(tp, *tp_to_ts.entry(tp).or_default());
                         unique_res.remove(&tp).unwrap_or_default();
                         unique_beta.remove(&tp).unwrap_or_default();
                     }
@@ -1890,27 +1932,28 @@ impl<G: Scope<Timestamp = TDataTime>> Operators<G> for Stream<G, Record> {
             }
         });
 
-        (attrs.clone(), output_stream)
+        (attrs.clone(), output_stream, output_time, output_data)
     }
 
-    fn once_zero_inf(&self, visitor: &mut usize, time_stream: &Stream<G, usize>, attrs: &Vec<String>) -> (Vec<String>, Stream<G, Record>) {
+    fn once_zero_inf(&self, visitor: &mut usize, time_stream: &Stream<G, usize>, attrs: &Vec<String>, options: OperatorOptions) -> (Vec<String>, Stream<G, Record>, Stream<G, Record>, Stream<G, Record>) {
         *visitor = visitor.clone() + 1;
         // get the common subset and the location of the key variables in the rhs
         //let worker_index = self.scope().index().clone();
         let mut betas : HashMap<Vec<Constant>, (usize, usize)> = HashMap::new();
+        let level = options.get_past_flow_control_level();
 
         let mut end_of_stream = false;
         let mut end_of_stream_tp = TimePoint(0);
 
         let mut max_tp = 0;
 
-        let output = self.binary_frontier(&time_stream, Pipeline, Pipeline, "Once_zero_inf", |capability, _| {
+        let (output, output_time, output_data) = binary_advanced_loop_frontier(&self, &time_stream, Pipeline, Pipeline, |capability, _| {
             let mut notificator = FrontierNotificator::new();
             let mut data_vec = Vec::new();
             let mut time_vec = Vec::new();
             let mut cap = Some(capability);
 
-            move |data_input, time_input, output| {
+            move |time_input, data_input, output, time_feedback, data_feedback| {
                 time_input.for_each(|time, data| {
                     if let TimePoint(tp) = time.time().clone() {
                         notificator.notify_at(time.delayed(&TimePoint(tp)));
@@ -1935,6 +1978,10 @@ impl<G: Scope<Timestamp = TDataTime>> Operators<G> for Stream<G, Record> {
                                 }
                             }
                         };
+
+                        if level == 1 || level == 3 {
+                            time_feedback.session(&time).give(vec![]);
+                        }
                     }
                 });
 
@@ -1969,19 +2016,26 @@ impl<G: Scope<Timestamp = TDataTime>> Operators<G> for Stream<G, Record> {
                                 let (current_tp, highest_tp) = *betas.entry(tuple.clone()).or_default();
                                 if tp < current_tp {
                                     betas.insert(tuple.clone(), (tp, highest_tp));
-                                    for v in tp..current_tp {
-                                        output.session(&time.delayed(&TimePoint(v))).give(tuple.clone());
+                                    if let Some(capas) = cap.as_mut() {
+                                        for v in tp..current_tp {
+                                            output.session(&time.delayed(&TimePoint(v))).give(tuple.clone());
+                                        }
                                     }
                                 }
                             } else {
                                 // add new beta
                                 betas.insert(tuple.clone(), (tp, max_tp));
-                                for v in tp..max_tp + 1 {
-                                    output.session(&time.delayed(&TimePoint(v))).give(tuple.clone());
+                                if let Some(capas) = cap.as_mut() {
+                                    for v in tp..max_tp + 1 {
+                                        output.session(&capas.delayed(&TimePoint(v))).give(tuple.clone());
+                                    }
                                 }
                             }
                         }
-                        //output.session(&time).give(Tracer(worker_index, true));
+
+                        if level == 2 || level == 3 {
+                            data_feedback.session(&time).give(vec![]);
+                        }
                     } else {
                         end_of_stream = true;
                         end_of_stream_tp = Top;
@@ -2002,15 +2056,17 @@ impl<G: Scope<Timestamp = TDataTime>> Operators<G> for Stream<G, Record> {
                 }
             }
         });
-        (attrs.clone(), output)
+        (attrs.clone(), output, output_time, output_data)
     }
 
-    fn eventually(&self, visitor: &mut usize, time_stream: &Stream<G, usize>, attrs: &Vec<String>, interval: TimeInterval, deduplication: bool) -> (Vec<String>, Stream<G, Record>) {
+    fn eventually(&self, visitor: &mut usize, time_stream: &Stream<G, usize>, attrs: &Vec<String>, interval: TimeInterval, options: OperatorOptions) -> (Vec<String>, Stream<G, Record>, Stream<G, Record>, Stream<G, Record>) {
         *visitor = visitor.clone() + 1;
         // get the common subset and the location of the key variables in the rhs
         //let worker_index = self.scope().index().clone();
         // data structures
         let mut obs_seq = ObservationSequence::init();
+        let deduplication = options.get_deduplication();
+        let level = options.get_future_flow_control_level();
         // tp -> ts mapping
         let mut tp_to_ts: HashMap<usize, usize> = HashMap::with_capacity(8);
         let mut ts_to_tp: HashMap<usize, (usize, usize)> = HashMap::with_capacity(8);
@@ -2035,13 +2091,13 @@ impl<G: Scope<Timestamp = TDataTime>> Operators<G> for Stream<G, Record> {
 
         let out = if !deduplication {stream_deduplicated_output} else {stream_not_deduplicated_output};
 
-        let output_stream = self.binary_frontier(time_stream, Pipeline, Pipeline, "Eventually", move |capability, _info| {
+        let (output_stream, output_time, output_data) = binary_advanced_loop_frontier(self, time_stream, Pipeline, Pipeline,  move |capability, _info| {
             let mut notificator = FrontierNotificator::new();
             let mut data_vec = Vec::new();
             let mut time_vec = Vec::new();
             let mut cap = Some(capability);
 
-            move |data_input, time_input, output| {
+            move |time_input, data_input, output, time_feedback, data_feedback| {
                 time_input.for_each(|time, data| {
                     if let TimePoint(tp) = time.time().clone() {
                         max_time_tp = max(max_time_tp, tp);
@@ -2117,6 +2173,10 @@ impl<G: Scope<Timestamp = TDataTime>> Operators<G> for Stream<G, Record> {
                                 }
                             }
                         };
+
+                        if level == 2 || level == 3 {
+                            time_feedback.session(&time).give(vec![]);
+                        }
                     }
                 });
 
@@ -2149,6 +2209,10 @@ impl<G: Scope<Timestamp = TDataTime>> Operators<G> for Stream<G, Record> {
                                 }
                             }
                         };
+
+                        if level == 1 || level == 3 {
+                            data_feedback.session(&time).give(vec![]);
+                        }
                     } else {
                         eos_flag = true;
                         eos_tp = Top;
@@ -2204,11 +2268,28 @@ impl<G: Scope<Timestamp = TDataTime>> Operators<G> for Stream<G, Record> {
                             }
                         }
                     }
-                    //panic!("@{}", current_tp);
-                    /*if eos_flag && current_tp == eos_tp {
-                        cap = None;
-                    }*/
                 });
+
+                //println!("data frontier {:?} {:?}", data_input.frontier().frontier(), [data_input.frontier()].iter().all(|f| !f.less_equal(&Top)));
+                //println!("time frontier {:?} {:?}", time_input.frontier().frontier(), [time_input.frontier()].iter().all(|f| !f.less_equal(&Top)));
+                /*if level != 0 {
+                    let data_front = data_input.frontier().frontier().first().clone();
+                    let time_front = time_input.frontier().frontier().first().clone();
+                    let d_front_is = data_front.is_some();
+                    let t_front_is = time_front.is_some();
+                    if d_front_is && t_front_is {
+                        let d_front = data_front.unwrap();
+                        let t_front = time_front.unwrap();
+
+                        if d_front == &Top && t_front == &Top {
+                            cap = None;
+                        }
+                    }
+                } else {
+                    if [data_input.frontier(), time_input.frontier()].iter().all(|f| !f.less_equal(&Top)) {
+                        cap = None;
+                    }
+                }*/
 
                 if [data_input.frontier(), time_input.frontier()].iter().all(|f| !f.less_equal(&Top)) {
                     cap = None;
@@ -2216,7 +2297,7 @@ impl<G: Scope<Timestamp = TDataTime>> Operators<G> for Stream<G, Record> {
             }
         });
 
-        (attrs.clone(), output_stream)
+        (attrs.clone(), output_stream, output_time, output_data)
     }
 
     fn eventually_zero_inf(&self, visitor: &mut usize, attrs: &Vec<String>) -> (Vec<String>, Stream<G, Record>) {
@@ -2273,6 +2354,62 @@ impl<G: Scope<Timestamp = TDataTime>> Operators<G> for Stream<G, Record> {
             }
         });
         (attrs.clone(), output)
+    }
+
+    fn eventually_zero_inf_flow_control(&self, visitor: &mut usize, attrs: &Vec<String>) -> (Vec<String>, Stream<G, Record>, Stream<G, Record>) {
+        *visitor = visitor.clone() + 1;
+        // get the common subset and the location of the key variables in the rhs
+        //let worker_index = self.scope().index().clone();
+        let mut unique_res : HashMap<Vec<Constant>, usize> = HashMap::with_capacity(8);
+
+        let mut end_of_stream = false;
+        let mut end_of_stream_tp = TimePoint(0);
+
+        let mut max_tp = 0;
+        let mut max_tp_modified = false;
+
+        let (output, output_data) = unary_simple_loop_frontier(self, Pipeline, |capability, _| {
+            let mut data_vec = Vec::new();
+            let mut cap = Some(capability);
+
+            move |input, output, data_feedback| {
+                input.for_each(|time, data| {
+                    if let TimePoint(tp) = time.time().clone() {
+                        max_tp = max(max_tp, tp);
+                        max_tp_modified = true;
+                        data.swap(&mut data_vec);
+                        for tuple in data_vec.drain(..) {
+                            let range = if unique_res.contains_key(&tuple) {
+                                let curr_last = unique_res.entry(tuple.clone()).or_default().clone();
+                                if tp >= curr_last {
+                                    unique_res.insert(tuple.clone(), tp + 1);
+                                    curr_last..tp + 1
+                                } else { 0..0 }
+                            } else {
+                                unique_res.insert(tuple.clone(), tp + 1);
+                                0..tp + 1
+                            };
+
+                            if let Some(cap) = cap.as_mut() {
+                                for v in range {
+                                    output.session(&cap.delayed(&TimePoint(v))).give(tuple.clone());
+                                }
+                            }
+                        }
+
+                        data_feedback.session(&time).give(vec![]);
+                    } else {
+                        end_of_stream = true;
+                        end_of_stream_tp = Top;
+                    }
+                });
+
+                if [input.frontier()].iter().all(|f| !f.less_equal(&Top)) {
+                    cap = None;
+                }
+            }
+        });
+        (attrs.clone(), output, output_data)
     }
 
     fn neg_since(self, visitor: &mut usize, rhs_stream: Stream<G, Record>, time_stream: Stream<G, usize>, lhs_attrs: &Vec<String>, rhs_attrs: &Vec<String>, interval: TimeInterval, deduplication: bool) -> (Vec<String>, Stream<G, Record>) {

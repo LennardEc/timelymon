@@ -268,8 +268,7 @@ fn out_order_tuple_input(policy: String, path_data: String, path_result: String,
             input.session(cap.delayed(&TDataTime::Top)).give("<eos>".parse().unwrap());
             worker.step();
         }
-    })
-        .unwrap();
+    }).unwrap();
 
     // Vector holding a tuple (timepoint, vector with data for each timestamp)
     let actual_res: Vec<_> = recv

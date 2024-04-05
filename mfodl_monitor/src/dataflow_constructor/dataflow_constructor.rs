@@ -302,7 +302,7 @@ impl<'a, G: Scope<Timestamp = TDataTime>> DataflowConstructor<G> {
 
 
     //fn create_stream_from_evaluation_plan(&mut self, visitor: &mut usize, plan: Expr, dedup: bool, ) -> (Vec<String>, MonitorStream<G>) {
-    fn create_stream_from_evaluation_plan(&mut self, visitor: &mut usize, plan: Expr, options: OperatorOptions, let_stream_map: &mut HashMap<(String, Vec<String>),MonitorStream<G>>, let_attrs_map: &mut HashMap<(String, Vec<String>),Vec<Arg>>, ) -> (Vec<String>, MonitorStream<G>) {
+    fn create_stream_from_evaluation_plan(&mut self, visitor: &mut usize, plan: Expr, mut options: OperatorOptions, let_stream_map: &mut HashMap<(String, Vec<String>),MonitorStream<G>>, let_attrs_map: &mut HashMap<(String, Vec<String>),Vec<Arg>>, ) -> (Vec<String>, MonitorStream<G>) {
         if self.stream_map.contains_key(&plan) {
             return self.stream_map.get(&plan).unwrap().clone();
         }
@@ -364,136 +364,126 @@ impl<'a, G: Scope<Timestamp = TDataTime>> DataflowConstructor<G> {
             Expr::Once(e1, interval) =>{
                 let (at, stream) = self.create_stream_from_evaluation_plan(visitor, *e1.clone(), options.clone(), let_stream_map, let_attrs_map);
                 if interval.get_start() == Some(0) && interval.is_infinite() {
-                    /*if options.get_flow_control() == false {
+                    if options.get_flow_control() == false {
                         if options.get_advanced_flow_control() {
                             println!("advanced flow control");
                             let mut scope = stream.scope();
+                            options.set_past_flow_control_level(3);
                             let (loop_handle, loop_stream) = scope.feedback(TDataTime::TimePoint(1));
+                            let (loop_handle1, loop_stream1) = scope.feedback(TDataTime::TimePoint(1));
                             let buffer_input_stream = &self.time_stream.broadcast().time_buffer(&loop_stream);
-                            let ops = stream
+                            let (_, output, output_time, output_data) = stream
                                 .distribute(&mut 0, false, &vec![], &at)
-                                .past_data_buffer(&loop_stream, options.get_flow_control_batches())
-                                .once_zero_inf(visitor, buffer_input_stream, &at).1;
-                            ops.filter_and_distribute().connect_loop(loop_handle);
+                                .data_buffer(&loop_stream1, options.get_flow_control_batches())
+                                .once_zero_inf(visitor, buffer_input_stream, &at, options);
+                            output_time.connect_loop(loop_handle);
+                            output_data.connect_loop(loop_handle1);
 
-                            let out = ops.filter_trace();
-                            (at.clone(), out)
+                            (at.clone(), output)
                         } else {
                             println!("basic flow control");
                             let mut scope = stream.scope();
+                            options.set_past_flow_control_level(2);
                             let (loop_handle, loop_stream) = scope.feedback(TDataTime::TimePoint(1));
-                            let ops = stream
+                            let (_, output, _, output_data) = stream
                                 .distribute(&mut 0, false, &vec![], &at)
-                                .past_data_buffer(&loop_stream, options.get_flow_control_batches())
-                                .once_zero_inf(visitor, &self.time_stream.broadcast(), &at).1;
-                            ops.filter_and_distribute().connect_loop(loop_handle);
+                                .data_buffer(&loop_stream, options.get_flow_control_batches())
+                                .once_zero_inf(visitor, &self.time_stream.broadcast(), &at, options);
+                            output_data.connect_loop(loop_handle);
 
-                            let out = ops.filter_trace();
-                            (at.clone(), out)
+                            (at.clone(), output)
                         }
                     } else {
                         (at.clone(), stream.distribute(&mut 0, false, &vec![], &at).
-                            once_zero_inf(visitor, &self.time_stream.broadcast(), &at).1)
-                    }*/
-                    (at.clone(), stream.distribute(&mut 0, false, &vec![], &at).
-                        once_zero_inf(visitor, &self.time_stream.broadcast(), &at).1)
-
+                            once_zero_inf(visitor, &self.time_stream.broadcast(), &at, options).1)
+                    }
                 } else {
-                    /*if options.get_flow_control() == false {
+                    if options.get_flow_control() == false {
                         if options.get_advanced_flow_control() {
                             println!("advanced flow control");
                             let mut scope = stream.scope();
+                            options.set_past_flow_control_level(3);
                             let (loop_time_handle, loop_time_stream) = scope.feedback(TDataTime::TimePoint(1));
+                            let (loop_data_handle, loop_data_stream) = scope.feedback(TDataTime::TimePoint(1));
                             let buffer_input_stream = &self.time_stream.broadcast().time_buffer(&loop_time_stream);
-                            let ops = stream
+                            let (_, output, output_time, output_data) = stream
                                 .distribute(&mut 0, false, &vec![], &at)
-                                .past_data_buffer(&loop_time_stream, options.get_flow_control_batches())
-                                .once(&mut 0, buffer_input_stream, &at, interval, options.get_deduplication()).1;
-                            ops.filter_and_distribute().connect_loop(loop_time_handle);
+                                .data_buffer(&loop_data_stream, options.get_flow_control_batches())
+                                .once(&mut 0, buffer_input_stream, &at, interval, options);
+                            output_time.connect_loop(loop_time_handle);
+                            output_data.connect_loop(loop_data_handle);
 
-                            let out = ops.filter_trace();
-                            (at.clone(), out)
+                            (at.clone(), output)
                         } else {
                             println!("basic flow control");
                             let mut scope = stream.scope();
+                            options.set_past_flow_control_level(1);
                             let (loop_handle, loop_stream) = scope.feedback(TDataTime::TimePoint(1));
                             let buffer_input_stream = &self.time_stream.broadcast().time_buffer(&loop_stream);
-                            let ops = stream
+                            let (_, output, output_time, _) = stream
                                 .distribute(&mut 0, false, &vec![], &at)
-                                .once(&mut 0, buffer_input_stream, &at, interval, options.get_deduplication()).1;
-                            ops.filter_and_distribute().connect_loop(loop_handle);
+                                .once(&mut 0, buffer_input_stream, &at, interval, options);
+                            output_time.connect_loop(loop_handle);
 
-                            let out = ops.filter_trace();
-                            (at.clone(), out)
+                            (at.clone(), output)
                         }
                     } else {
                         (at.clone(), stream.distribute(&mut 0, false, &vec![], &at).
-                            once(visitor, &self.time_stream.broadcast(),&at, interval, options.get_deduplication()).1)
-                    }*/
-                    (at.clone(), stream.distribute(&mut 0, false, &vec![], &at).
-                        once(visitor, &self.time_stream.broadcast(),&at, interval, options.get_deduplication()).1)
+                            once(visitor, &self.time_stream.broadcast(),&at, interval, options).1)
+                    }
                 }
-
-                /*(at.clone(), stream.distribute(&mut 0, false, &vec![], &at).
-                    once(visitor, &self.time_stream.broadcast(),&at, interval, options.get_deduplication()).1)*/
-
             }
             Expr::Eventually(e1, interval) =>{
                 let (at, stream) = self.create_stream_from_evaluation_plan(visitor, *e1.clone(), options.clone(), let_stream_map, let_attrs_map);
                 if interval.get_start() == Some(0) && interval.is_infinite() {
-                    /*if options.get_flow_control() == false {
+                    if options.get_flow_control() == false {
                         let mut scope = stream.scope();
                         let (loop_handle, loop_stream) = scope.feedback(TDataTime::Top);
-                        let ops = stream
+                        let (_, output, output_data) = stream
                             .distribute(&mut 0, false, &vec![], &at)
-                            .future_data_buffer(&loop_stream, options.get_flow_control_batches())
-                            .eventually_zero_inf(visitor, &at).1;
-                        ops.filter_and_distribute().connect_loop(loop_handle);
-
-                        let out = ops;
-                        (at.clone(), out)
+                            .data_buffer(&loop_stream, options.get_flow_control_batches())
+                            .eventually_zero_inf_flow_control(visitor, &at);
+                        output_data.connect_loop(loop_handle);
+                        (at.clone(), output)
                     } else {
                         (at.clone(), stream.distribute(&mut 0, false, &vec![], &at).
                             eventually_zero_inf(visitor, &at).1)
-                    }*/
-                    (at.clone(), stream.distribute(&mut 0, false, &vec![], &at).eventually_zero_inf(visitor, &at).1)
+                    }
                 } else {
-                    /*if options.get_flow_control() == false {
+                    if options.get_flow_control() == false {
                         if options.get_advanced_flow_control() {
                             println!("Eventually advanced");
                             let mut scope = stream.scope();
-                            let (loop_handle, loop_stream) = scope.feedback(TDataTime::Top);
-                            let buffer_input_stream = &self.time_stream.broadcast().time_buffer(&loop_stream);
-                            let ops = stream
+                            options.set_future_flow_control_level(3);
+                            let (loop_time_handle, loop_time_stream) = scope.feedback(TDataTime::TimePoint(1000000));
+                            let (loop_data_handle, loop_data_stream) = scope.feedback(TDataTime::TimePoint(1000000));
+                            let buffer_input_stream = &self.time_stream.broadcast().time_buffer(&loop_time_stream);
+                            let (_, output, output_time, output_data) = stream
                                 .distribute(&mut 0, false, &vec![], &at)
-                                .future_data_buffer(&loop_stream, options.get_flow_control_batches())
-                                .eventually(visitor, &buffer_input_stream,&at, interval, options.get_deduplication()).1;
-                            ops.filter_and_distribute().connect_loop(loop_handle);
+                                .data_buffer(&loop_data_stream, options.get_flow_control_batches())
+                                .eventually(visitor, &buffer_input_stream,&at, interval, options);
+                            output_data.connect_loop(loop_data_handle);
+                            output_time.connect_loop(loop_time_handle);
 
-                            let out = ops;
-                            (at.clone(), out)
+                            (at.clone(), output)
                         } else {
                             println!("Eventually basic");
                             let mut scope = stream.scope();
+                            options.set_future_flow_control_level(1);
                             let (loop_handle, loop_stream) = scope.feedback(TDataTime::Top);
-                            let ops = stream
+                            let (_, output, _, output_data) = stream
                                 .distribute(&mut 0, false, &vec![], &at)
-                                .future_data_buffer(&loop_stream, options.get_flow_control_batches())
-                                .eventually(visitor, &self.time_stream.broadcast(),&at, interval, options.get_deduplication()).1;
-                            ops.filter_and_distribute().connect_loop(loop_handle);
+                                .data_buffer(&loop_stream, options.get_flow_control_batches())
+                                .eventually(visitor, &self.time_stream.broadcast(),&at, interval, options);
+                            output_data.connect_loop(loop_handle);
 
-                            let out = ops;
-                            (at.clone(), out)
+                            (at.clone(), output)
                         }
                     } else {
                         (at.clone(), stream.distribute(&mut 0, false, &vec![], &at).
-                            eventually(visitor, &self.time_stream.broadcast(),&at, interval, options.get_deduplication()).1)
-                    }*/
-                    (at.clone(), stream.distribute(&mut 0, false, &vec![], &at).
-                        eventually(visitor, &self.time_stream.broadcast(),&at, interval, options.get_deduplication()).1)
+                            eventually(visitor, &self.time_stream.broadcast(),&at, interval, options).1)
+                    }
                 }
-                /*(at.clone(), stream.distribute(&mut 0, false, &vec![], &at).
-                        eventually(visitor, &self.time_stream.broadcast(),&at, interval, options.get_deduplication()).1)*/
             }
             Expr::Since(e1, e2, interval) => {
                 let (at, lhs) = self.create_stream_from_evaluation_plan(visitor, *e1.clone(), options.clone(), let_stream_map, let_attrs_map);

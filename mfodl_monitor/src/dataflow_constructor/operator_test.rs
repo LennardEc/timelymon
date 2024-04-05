@@ -7544,13 +7544,13 @@ mod test {
                         0 => {
                             lhs_stream
                                 .distribute(&mut 0, true, &lhs_attrs, &vec![])
-                                .once(&mut 0, &time_stream.broadcast(), &lhs_attrs, time_interval, false).1
+                                .once(&mut 0, &time_stream.broadcast(), &lhs_attrs, time_interval, default_options()).1
                                 .exhaust(&mut 0, time_stream.broadcast(),default_options())
                         }
                         1 => {
                             lhs_stream
                                 .distribute(&mut 0, true, &lhs_attrs, &vec![])
-                                .eventually(&mut 0, &time_stream.broadcast(), &lhs_attrs, time_interval, false).1
+                                .eventually(&mut 0, &time_stream.broadcast(), &lhs_attrs, time_interval, default_options()).1
                                 .exhaust(&mut 0, time_stream.broadcast(),default_options())
                         }
                         _ => panic!(),
@@ -7738,7 +7738,7 @@ mod test {
                     let (lhs_input, lhs_stream) = scope.new_unordered_input::<Record>();
                     let output = lhs_stream
                         .distribute(&mut 0, true, &lhs_attrs, &vec![])
-                        .once_zero_inf(&mut 0, &time_stream.broadcast(), &lhs_attrs).1
+                        .once_zero_inf(&mut 0, &time_stream.broadcast(), &lhs_attrs, default_options()).1
                         .exhaust(&mut 0, time_stream.broadcast(), default_options());
                     let probe = output.probe();
                     output.capture_into(send);

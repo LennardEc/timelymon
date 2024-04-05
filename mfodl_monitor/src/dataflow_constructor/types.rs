@@ -86,14 +86,14 @@ impl Eq for TDataTime {}
 
 impl PartialOrder for TDataTime {
     fn less_equal(&self, other: &Self) -> bool {
-        if let TDataTime::TimePoint(x) = self {
+        if let TimePoint(x) = self {
             match other {
-                TDataTime::TimePoint(y) => x <= y,
+                TimePoint(y) => x <= y,
                 TDataTime::Top => true
             }
         } else {
             match other {
-                TDataTime::TimePoint(_) => true,
+                TimePoint(_) => true,
                 TDataTime::Top => true
             }
         }
@@ -214,7 +214,9 @@ pub struct OperatorOptions {
     output_batch: usize,
     flow_control: bool,
     flow_control_batches: usize,
-    advanced_flow_control: bool
+    advanced_flow_control: bool,
+    past_flow_control_level: usize, // 0: no flow control; 1: time flow control; 2: data flow control; 3: both
+    future_flow_control_level: usize // 0: no flow control; 1: data flow control; 2: time flow control; 3: both
 }
 
 impl OperatorOptions {
@@ -229,7 +231,9 @@ impl OperatorOptions {
             output_batch: 1,
             flow_control: false,
             flow_control_batches: 25,
-            advanced_flow_control: true
+            advanced_flow_control: true,
+            past_flow_control_level: 0,
+            future_flow_control_level: 0,
         }
     }
 
@@ -243,13 +247,23 @@ impl OperatorOptions {
             output_batch: self.output_batch,
             flow_control: self.flow_control,
             flow_control_batches: self.flow_control_batches,
-            advanced_flow_control: self.advanced_flow_control
+            advanced_flow_control: self.advanced_flow_control,
+            past_flow_control_level: self.past_flow_control_level,
+            future_flow_control_level: self.future_flow_control_level,
         }
     }
 
     // Getters
     pub fn get_workers(&self) -> usize {
         self.workers
+    }
+
+    pub fn get_past_flow_control_level(&self) -> usize {
+        self.past_flow_control_level
+    }
+
+    pub fn get_future_flow_control_level(&self) -> usize {
+        self.future_flow_control_level
     }
 
     pub fn get_advanced_flow_control(&self) -> bool {
@@ -287,6 +301,14 @@ impl OperatorOptions {
     // Setters
     pub fn set_workers(&mut self, workers: usize) {
         self.workers = workers;
+    }
+
+    pub fn set_past_flow_control_level(&mut self, level: usize) {
+        self.past_flow_control_level = level;
+    }
+
+    pub fn set_future_flow_control_level(&mut self, level: usize) {
+        self.future_flow_control_level = level;
     }
 
     pub fn set_advanced_flow_control(&mut self, advanced_flow_control: bool) {
