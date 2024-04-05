@@ -543,6 +543,7 @@ fn in_order_input(policy: String, path_data: String, path_result: String, fv: Ve
             time_input.session(time_cap.delayed(&TDataTime::Top)).give(0);
             input.session(cap.delayed(&TDataTime::Top)).give("<eos>".parse().unwrap());
             worker.step();
+            //println!("top send");
         }
     }).unwrap();
 

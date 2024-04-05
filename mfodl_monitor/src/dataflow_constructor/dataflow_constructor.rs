@@ -19,10 +19,10 @@ use evaluation_plan_generator::evaluation_plan_generator::Expr::*;
 use evaluation_plan_generator::evaluation_plan_generator::*;
 
 use parser::formula_syntax_tree::Arg::*;
-use parser::formula_syntax_tree::Formula::*;
 use parser::formula_syntax_tree::*;
 
 use dataflow_constructor::operators::{find_common_bound_variables, find_common_bound_variables1, get_wanted_indices, Operators, SupportDataOperators, SupportOperators, SupportTimeOperators};
+use dataflow_constructor::types::TDataTime::Top;
 use parser::formula_syntax_tree::Constant::Str;
 
 type MonitorStream<G> = Stream<G, Record>;
@@ -83,6 +83,10 @@ impl<'a, G: Scope<Timestamp = TDataTime>> DataflowConstructor<G> {
                             }
 
                             let tp_opt = if let TDataTime::TimePoint(x) = time.time() { Some(x) } else { None };
+                            if tp_opt.is_none() {
+                                output.session(&time.delayed(&Top)).give(vec![]);
+                            }
+
                             let name_copy = f_name.clone();
                             let f_vars_args_copy = f_vars_args.clone();
 
@@ -158,6 +162,9 @@ impl<'a, G: Scope<Timestamp = TDataTime>> DataflowConstructor<G> {
                             }
 
                             let tp_opt = if let TDataTime::TimePoint(x) = time.time() { Some(x) } else { None };
+                            if tp_opt.is_none() {
+                                output.session(&time.delayed(&Top)).give(vec![]);
+                            }
                             let name_copy = f_name.clone();
 
                             data.iter().for_each(|d| {
@@ -433,7 +440,7 @@ impl<'a, G: Scope<Timestamp = TDataTime>> DataflowConstructor<G> {
                     }
                 }
             }
-            Expr::Eventually(e1, interval) =>{
+            Eventually(e1, interval) =>{
                 let (at, stream) = self.create_stream_from_evaluation_plan(visitor, *e1.clone(), options.clone(), let_stream_map, let_attrs_map);
                 if interval.get_start() == Some(0) && interval.is_infinite() {
                     if options.get_flow_control() == false {
@@ -455,8 +462,8 @@ impl<'a, G: Scope<Timestamp = TDataTime>> DataflowConstructor<G> {
                             println!("Eventually advanced");
                             let mut scope = stream.scope();
                             options.set_future_flow_control_level(3);
-                            let (loop_time_handle, loop_time_stream) = scope.feedback(TDataTime::TimePoint(1000000));
-                            let (loop_data_handle, loop_data_stream) = scope.feedback(TDataTime::TimePoint(1000000));
+                            let (loop_time_handle, loop_time_stream) = scope.feedback(TDataTime::Top);
+                            let (loop_data_handle, loop_data_stream) = scope.feedback(TDataTime::Top);
                             let buffer_input_stream = &self.time_stream.broadcast().time_buffer(&loop_time_stream);
                             let (_, output, output_time, output_data) = stream
                                 .distribute(&mut 0, false, &vec![], &at)
@@ -484,8 +491,11 @@ impl<'a, G: Scope<Timestamp = TDataTime>> DataflowConstructor<G> {
                             eventually(visitor, &self.time_stream.broadcast(),&at, interval, options).1)
                     }
                 }
+
+                /*(at.clone(), stream.distribute(&mut 0, false, &vec![], &at).
+                    eventually(visitor, &self.time_stream.broadcast(),&at, interval, options).1)*/
             }
-            Expr::Since(e1, e2, interval) => {
+            Since(e1, e2, interval) => {
                 let (at, lhs) = self.create_stream_from_evaluation_plan(visitor, *e1.clone(), options.clone(), let_stream_map, let_attrs_map);
                 let (at1, rhs) = self.create_stream_from_evaluation_plan(visitor, *e2.clone(), options.clone(), let_stream_map, let_attrs_map);
 
@@ -494,7 +504,7 @@ impl<'a, G: Scope<Timestamp = TDataTime>> DataflowConstructor<G> {
                     self.time_stream.broadcast().clone(), &at, &at1, interval, options.get_deduplication()
                 )
             }
-            Expr::Until(e1, e2, interval) => {
+            Until(e1, e2, interval) => {
                 let (at, lhs) = self.create_stream_from_evaluation_plan(visitor, *e1.clone(), options.clone(), let_stream_map, let_attrs_map);
                 let (at1, rhs) = self.create_stream_from_evaluation_plan(visitor, *e2.clone(), options.clone(), let_stream_map, let_attrs_map);
                 lhs.distribute(&mut 0, true, &at, &at1).until(

@@ -346,6 +346,7 @@ impl<G: Scope<Timestamp = TDataTime>> SupportDataOperators<G> for Stream<G, Reco
                     } else {
                         eos_seen = true;
                         eos_tp = Top;
+                        output.session(&time.delayed(&Top)).give(vec![]);
                     }
                 });
 
@@ -404,7 +405,10 @@ impl<G: Scope<Timestamp = TDataTime>> SupportDataOperators<G> for Stream<G, Reco
                     }
                 });
 
+                //println!("       Stash frontier input 1 {:?}", input1.frontier().frontier());
+                //println!("       Stash frontier input 2 {:?}", input2.frontier().frontier());
                 if stash.is_empty() && [input1.frontier()].iter().all(|f| !f.less_equal(&Top)) {
+                  //  println!("Cap dropped");
                     cap = None;
                 }
             }
@@ -2018,7 +2022,7 @@ impl<G: Scope<Timestamp = TDataTime>> Operators<G> for Stream<G, Record> {
                                     betas.insert(tuple.clone(), (tp, highest_tp));
                                     if let Some(capas) = cap.as_mut() {
                                         for v in tp..current_tp {
-                                            output.session(&time.delayed(&TimePoint(v))).give(tuple.clone());
+                                            output.session(&capas.delayed(&TimePoint(v))).give(tuple.clone());
                                         }
                                     }
                                 }
@@ -2083,10 +2087,12 @@ impl<G: Scope<Timestamp = TDataTime>> Operators<G> for Stream<G, Record> {
         let mut lowest_tp_ts = 0;
         let mut highest_tp_ts = 0;
 
-        let mut eos_flag = false;
-        let mut max_data_tp = 0;
-        let mut max_time_tp = 0;
-        let mut eos_tp = TimePoint(0);
+        let mut eos_data_flag = false;
+        let mut eos_data_tp = TimePoint(0);
+
+        let mut eos_time_flag = false;
+        let mut eos_time_tp = TimePoint(0);
+
 
 
         let out = if !deduplication {stream_deduplicated_output} else {stream_not_deduplicated_output};
@@ -2100,7 +2106,6 @@ impl<G: Scope<Timestamp = TDataTime>> Operators<G> for Stream<G, Record> {
             move |time_input, data_input, output, time_feedback, data_feedback| {
                 time_input.for_each(|time, data| {
                     if let TimePoint(tp) = time.time().clone() {
-                        max_time_tp = max(max_time_tp, tp);
                         notificator.notify_at(time.delayed(&TimePoint(tp)));
 
                         let mut relevant_tp: HashSet<usize> = HashSet::with_capacity(4);
@@ -2177,12 +2182,14 @@ impl<G: Scope<Timestamp = TDataTime>> Operators<G> for Stream<G, Record> {
                         if level == 2 || level == 3 {
                             time_feedback.session(&time).give(vec![]);
                         }
+                    } else {
+                        eos_time_flag = true;
+                        eos_time_tp = Top;
                     }
                 });
 
                 data_input.for_each(|time, data| {
                     if let TimePoint(tp) = time.time().clone() {
-                        max_data_tp = max(max_data_tp, tp);
                         notificator.notify_at(time.delayed(&TimePoint(tp)));
                         data.swap(&mut data_vec);
                         for tuple in data_vec.drain(..) {
@@ -2214,8 +2221,8 @@ impl<G: Scope<Timestamp = TDataTime>> Operators<G> for Stream<G, Record> {
                             data_feedback.session(&time).give(vec![]);
                         }
                     } else {
-                        eos_flag = true;
-                        eos_tp = Top;
+                        eos_data_flag = true;
+                        eos_data_tp = Top;
                     }
                 });
 
@@ -2291,7 +2298,13 @@ impl<G: Scope<Timestamp = TDataTime>> Operators<G> for Stream<G, Record> {
                     }
                 }*/
 
-                if [data_input.frontier(), time_input.frontier()].iter().all(|f| !f.less_equal(&Top)) {
+                /*if [data_input.frontier(), time_input.frontier()].iter().all(|f| !f.less_equal(&Top)) {
+                    cap = None;
+                }*/
+
+                //println!("{eos_data_flag} && {eos_time_flag} && {eos_time_tp} == Top && {eos_data_tp} == Top");
+                if eos_data_flag && eos_time_flag && eos_time_tp == Top && eos_data_tp == Top {
+                    //println!("Cap dropped");
                     cap = None;
                 }
             }
