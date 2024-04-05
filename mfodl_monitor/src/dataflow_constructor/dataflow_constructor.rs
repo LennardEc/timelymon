@@ -1014,16 +1014,16 @@ mod tests {
 
         test_dataflow(policy, data.clone(), times.clone(), expected);
 
-        /*let policy = "p(y, x) AND NOT (x=3)".to_string();
+        let policy = "p(y, x) AND NOT (x=3)".to_string();
 
         //println!("{}", parse_formula(&policy));
 
         let expected = vec![
-            (1, vec![Data(true, vec![(Int(6)), (Int(5))])]),
-            (2, vec![Data(true, vec![(Int(8)), (Int(7))])]),
+            (1, vec![vec![Int(6), Int(5)]]),
+            (2, vec![vec![Int(8), Int(7)]]),
         ];
 
-        //test_dataflow(policy, data, times, expected);*/
+        test_dataflow(policy, data, times, expected);
     }
 
     #[test]
@@ -1092,9 +1092,7 @@ mod tests {
 
         test_dataflow(policy, data.clone(), times.clone(), expected);
 
-
-
-        /*let data = vec![
+        let data = vec![
             vec!["p(4, 3)"],
             vec!["p(6, 5)"],
             vec!["p(8, 7)"],
@@ -1107,12 +1105,12 @@ mod tests {
 
         //println!("{}", parse_formula(&policy));
         let expected = vec![
-            (0, vec![Data(true, vec![Int(4), Int(3)])]),
-            (1, vec![Data(true, vec![Int(6), Int(5)])]),
-            (2, vec![Data(true, vec![Int(8), Int(7)])]),
-        ];*/
+            (0, vec![vec![Int(4), Int(3)]]),
+            (1, vec![vec![Int(6), Int(5)]]),
+            (2, vec![vec![Int(8), Int(7)]]),
+        ];
 
-        //test_dataflow(policy, data.clone(), times.clone(), expected);
+        test_dataflow(policy, data.clone(), times.clone(), expected);
     }
 
     #[test]
@@ -1316,7 +1314,7 @@ mod tests {
 
         test_dataflow_unordered(policy, data.clone(), times.clone(), expected.clone());
 
-        /*let data = vec![
+        let data = vec![
             vec!["a()", "b()", "c(1,1)"],
             vec!["a()", "b()", "c(2,2)"],
             vec![""],
@@ -1327,9 +1325,9 @@ mod tests {
         let policy = "((NOT (ONCE[0,312] (a() AND b()))) SINCE[0,301) c(x2,x1))".to_string();
         let times = vec![(0,0), (1,1), (2,2), (3,3), (4,4)];
         let expected = vec![
-            (0,vec![Data(true, vec![Int(1), Int(1)])]),
-            (1,vec![Data(true, vec![Int(2), Int(2)])]),
-            (4,vec![Data(true, vec![Int(3), Int(3)])]),
+            (0,vec![vec![Int(1), Int(1)]]),
+            (1,vec![vec![Int(2), Int(2)]]),
+            (4,vec![vec![Int(3), Int(3)]]),
         ];
 
         test_dataflow_unordered(policy, data.clone(), times.clone(), expected.clone());
@@ -1337,13 +1335,13 @@ mod tests {
         let policy = "(ONCE(0,177) ((NOT (ONCE[0,312] (a() AND b()))) SINCE[0,301) c(x2,x1)))".to_string();
         let times = vec![(0,0), (1,1), (2,2), (3,3), (4,4)];
         let expected = vec![
-            (1,vec![Data(true, vec![Int(1), Int(1)])]),
-            (2,vec![Data(true, vec![Int(1), Int(1)]), Data(true, vec![Int(2), Int(2)])]),
-            (3,vec![Data(true, vec![Int(1), Int(1)]), Data(true, vec![Int(2), Int(2)])]),
-            (4,vec![Data(true, vec![Int(1), Int(1)]), Data(true, vec![Int(2), Int(2)])]),
+            (1,vec![vec![Int(1), Int(1)]]),
+            (2,vec![vec![Int(1), Int(1)], vec![Int(2), Int(2)]]),
+            (3,vec![vec![Int(1), Int(1)], vec![Int(2), Int(2)]]),
+            (4,vec![vec![Int(1), Int(1)], vec![Int(2), Int(2)]]),
         ];
 
-        test_dataflow_unordered(policy, data.clone(), times.clone(), expected.clone());*/
+        test_dataflow_unordered(policy, data.clone(), times.clone(), expected.clone());
     }
 
     #[test]
@@ -1462,18 +1460,18 @@ mod tests {
 
         test_dataflow(policy, data.clone(), times.clone(), expected);
 
-        /*let policy = "p(y, x) AND NOT (x = 3)".to_string();
+        let policy = "p(y, x) AND NOT (x = 3)".to_string();
 
         //println!("{}", parse_formula(&policy));
 
         let expected = vec![
-            (0, vec![Data(true, vec![(Int(4)), (Int(5))])]),
-            (1, vec![Data(true, vec![(Int(6)), (Int(4))])]),
-            (2, vec![Data(true, vec![(Int(8)), (Int(7))])]),
-            (3, vec![Data(true, vec![(Int(5)), (Int(6))])]),
+            (0, vec![vec![(Int(4)), (Int(5))]]),
+            (1, vec![vec![(Int(6)), (Int(4))]]),
+            (2, vec![vec![(Int(8)), (Int(7))]]),
+            (3, vec![vec![(Int(5)), (Int(6))]]),
         ];
 
-        //test_dataflow(policy, data.clone(), times.clone(), expected);*/
+        test_dataflow(policy, data.clone(), times.clone(), expected);
     }
 
     #[test]
@@ -1497,17 +1495,17 @@ mod tests {
 
         test_dataflow(policy, data.clone(), times.clone(), expected);
 
-        //let policy = "p(x, x) AND NOT (x=3)".to_string();
+        let policy = "p(x, x) AND NOT (x=3)".to_string();
 
         //println!("{}", parse_formula(&policy));
 
-        /*let expected = vec![
-            (0, vec![Data(true, vec![Int(4)])]),
-            (2, vec![Data(true, vec![Int(8)])]),
-            (3, vec![Data(true, vec![Int(6)])]),
-        ];*/
+        let expected = vec![
+            (0, vec![vec![Int(4)]]),
+            (2, vec![vec![Int(8)]]),
+            (3, vec![vec![Int(6)]]),
+        ];
 
-        //test_dataflow(policy, data, times, expected);
+        test_dataflow(policy, data, times, expected);
     }
 
     #[test]
@@ -1529,18 +1527,18 @@ mod tests {
 
         test_dataflow(policy, data.clone(), times.clone(), expected);
 
-        //let policy = "p(x, y) AND NOT (x = y)".to_string();
+        let policy = "p(x, y) AND NOT (x = y)".to_string();
 
         //println!("{}", parse_formula(&policy));
 
-        /*let expected = vec![
-            (0, vec![Data(true, vec![(Int(4)), (Int(3))])]),
-            (1, vec![Data(true, vec![(Int(6)), (Int(5))])]),
-            (2, vec![Data(true, vec![(Int(8)), (Int(7))])]),
-            (3, vec![Data(true, vec![(Int(5)), (Int(3))])]),
-        ];*/
+        let expected = vec![
+            (0, vec![vec![(Int(4)), (Int(3))]]),
+            (1, vec![vec![(Int(6)), (Int(5))]]),
+            (2, vec![vec![(Int(8)), (Int(7))]]),
+            (3, vec![vec![(Int(5)), (Int(3))]]),
+        ];
 
-        //test_dataflow(policy, data, times, expected);
+        test_dataflow(policy, data, times, expected);
     }
 
     #[test]
