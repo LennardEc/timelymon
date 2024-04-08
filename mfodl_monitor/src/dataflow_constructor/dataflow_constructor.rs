@@ -456,7 +456,6 @@ impl<'a, G: Scope<Timestamp = TDataTime>> DataflowConstructor<G> {
                         (at.clone(), stream.distribute(&mut 0, false, &vec![], &at).
                             eventually_zero_inf(visitor, &at).1)
                     }*/
-
                     (at.clone(), stream.distribute(&mut 0, false, &vec![], &at).
                         eventually_zero_inf(visitor, &at).1)
                 } else {
@@ -493,13 +492,9 @@ impl<'a, G: Scope<Timestamp = TDataTime>> DataflowConstructor<G> {
                         (at.clone(), stream.distribute(&mut 0, false, &vec![], &at).
                             eventually(visitor, &self.time_stream.broadcast(),&at, interval, options).1)
                     }*/
-
                     (at.clone(), stream.distribute(&mut 0, false, &vec![], &at).
                         eventually(visitor, &self.time_stream.broadcast(),&at, interval, options).1)
                 }
-
-                /*(at.clone(), stream.distribute(&mut 0, false, &vec![], &at).
-                    eventually(visitor, &self.time_stream.broadcast(),&at, interval, options).1)*/
             }
             Since(e1, e2, interval) => {
                 let (at, lhs) = self.create_stream_from_evaluation_plan(visitor, *e1.clone(), options.clone(), let_stream_map, let_attrs_map);
