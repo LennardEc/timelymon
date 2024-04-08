@@ -443,9 +443,9 @@ impl<'a, G: Scope<Timestamp = TDataTime>> DataflowConstructor<G> {
             Eventually(e1, interval) =>{
                 let (at, stream) = self.create_stream_from_evaluation_plan(visitor, *e1.clone(), options.clone(), let_stream_map, let_attrs_map);
                 if interval.get_start() == Some(0) && interval.is_infinite() {
-                    if options.get_flow_control() == false {
+                    /*if options.get_flow_control() == false {
                         let mut scope = stream.scope();
-                        let (loop_handle, loop_stream) = scope.feedback(TDataTime::Top);
+                        let (loop_handle, loop_stream) = scope.feedback(Top);
                         let (_, output, output_data) = stream
                             .distribute(&mut 0, false, &vec![], &at)
                             .data_buffer(&loop_stream, options.get_flow_control_batches())
@@ -455,15 +455,18 @@ impl<'a, G: Scope<Timestamp = TDataTime>> DataflowConstructor<G> {
                     } else {
                         (at.clone(), stream.distribute(&mut 0, false, &vec![], &at).
                             eventually_zero_inf(visitor, &at).1)
-                    }
+                    }*/
+
+                    (at.clone(), stream.distribute(&mut 0, false, &vec![], &at).
+                        eventually_zero_inf(visitor, &at).1)
                 } else {
-                    if options.get_flow_control() == false {
+                    /*if options.get_flow_control() == false {
                         if options.get_advanced_flow_control() {
                             println!("Eventually advanced");
                             let mut scope = stream.scope();
                             options.set_future_flow_control_level(3);
-                            let (loop_time_handle, loop_time_stream) = scope.feedback(TDataTime::Top);
-                            let (loop_data_handle, loop_data_stream) = scope.feedback(TDataTime::Top);
+                            let (loop_time_handle, loop_time_stream) = scope.feedback(Top);
+                            let (loop_data_handle, loop_data_stream) = scope.feedback(Top);
                             let buffer_input_stream = &self.time_stream.broadcast().time_buffer(&loop_time_stream);
                             let (_, output, output_time, output_data) = stream
                                 .distribute(&mut 0, false, &vec![], &at)
@@ -489,7 +492,10 @@ impl<'a, G: Scope<Timestamp = TDataTime>> DataflowConstructor<G> {
                     } else {
                         (at.clone(), stream.distribute(&mut 0, false, &vec![], &at).
                             eventually(visitor, &self.time_stream.broadcast(),&at, interval, options).1)
-                    }
+                    }*/
+
+                    (at.clone(), stream.distribute(&mut 0, false, &vec![], &at).
+                        eventually(visitor, &self.time_stream.broadcast(),&at, interval, options).1)
                 }
 
                 /*(at.clone(), stream.distribute(&mut 0, false, &vec![], &at).
@@ -1167,7 +1173,7 @@ mod tests {
         ];
 
         let times = vec![(0,0), (1,1), (2,2)];
-        let policy = "P3() AND (NOT (15 = 30))".to_string();
+        let policy = "P3() AND NOT (15 = 30)".to_string();
         let expected = vec![
             (0, vec![vec![]]),
             (1, vec![vec![]]),

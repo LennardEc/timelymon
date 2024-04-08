@@ -596,15 +596,24 @@ impl<G: Scope<Timestamp = TDataTime>> SupportOperators<G> for Stream<G, Record> 
 
         let out_stream = match options.get_output_mode() {
             0 => {//write to file at the end
-                Filter::filter(self, move |_| true)
+                self.unary(Pipeline, "Exhaust", |_,_| {
+                    move |input, output| {
+                        input.for_each(|time, data| {
+                           if let TimePoint(_) = time.time() {
+                               data.swap(&mut vector1);
+                               output.session(&time).give_iterator(vector1.drain(..))
+                           }
+                        });
+                    }
+                })
             },
             1 => {//print to stdin
                 let mut stash : Vec<(usize, Vec<Constant>)> = Vec::with_capacity(8);
                 let mut tp_to_ts = HashMap::with_capacity(8);
                 self.binary(&time_stream, Pipeline, Pipeline, "Stdout", move |_,_| move |data_input, time_input, _output| {
                     time_input.for_each(|t, data| {
-                        data.swap(&mut vector2);
                         if let TimePoint(tp) = t.time() {
+                            data.swap(&mut vector2);
                             for rec in vector2.drain(..) {
                                 tp_to_ts.entry(*tp).or_insert(rec);
                             }
@@ -623,9 +632,9 @@ impl<G: Scope<Timestamp = TDataTime>> SupportOperators<G> for Stream<G, Record> 
                     });
 
                     data_input.for_each(|time, data| {
-                        data.swap(&mut vector1);
-                        for rec in vector1.drain(..) {
-                            if let TimePoint(tp) = time.time() {
+                        if let TimePoint(tp) = time.time() {
+                            data.swap(&mut vector1);
+                            for rec in vector1.drain(..) {
                                 if let Some(ts) = tp_to_ts.get(tp) {
                                     println!("@{ts} (time point {}): {}", time.time(), format_record(rec));
                                 } else {
@@ -664,9 +673,10 @@ impl<G: Scope<Timestamp = TDataTime>> SupportOperators<G> for Stream<G, Record> 
                     });
 
                     data_input.for_each(|time, data| {
-                        data.swap(&mut vector1);
-                        for rec in vector1.drain(..) {
-                            if let TimePoint(tp) = time.time() {
+                        if let TimePoint(tp) = time.time() {
+                            data.swap(&mut vector1);
+                            for rec in vector1.drain(..) {
+
                                 if let Some(ts) = tp_to_ts.get(tp) {
                                     counter += 1;
                                     out_stash.push_str(&format!("@{} (time point {}): {}\n", ts, time.time(), format_record(rec)));
@@ -2298,15 +2308,15 @@ impl<G: Scope<Timestamp = TDataTime>> Operators<G> for Stream<G, Record> {
                     }
                 }*/
 
-                /*if [data_input.frontier(), time_input.frontier()].iter().all(|f| !f.less_equal(&Top)) {
-                    cap = None;
-                }*/
-
-                //println!("{eos_data_flag} && {eos_time_flag} && {eos_time_tp} == Top && {eos_data_tp} == Top");
-                if eos_data_flag && eos_time_flag && eos_time_tp == Top && eos_data_tp == Top {
-                    //println!("Cap dropped");
+                if [data_input.frontier(), time_input.frontier()].iter().all(|f| !f.less_equal(&Top)) {
                     cap = None;
                 }
+
+                //println!("{eos_data_flag} && {eos_time_flag} && {eos_time_tp} == Top && {eos_data_tp} == Top");
+                /*if eos_data_flag && eos_time_flag && eos_time_tp == Top && eos_data_tp == Top {
+                    //println!("Cap dropped");
+                    cap = None;
+                }*/
             }
         });
 
