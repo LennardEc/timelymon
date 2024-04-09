@@ -414,7 +414,7 @@ pub fn build_fact_const(name: &str, args: Vec<Constant>) -> Formula {
 pub fn build_fact(name: &str, vs: Vec<&str>) -> Formula {
     let mut vec = Vec::new();
     for v in vs {
-        vec.push(if let Ok(i) = v.clone().parse::<i32>() {
+        vec.push(if let Ok(i) = v.parse::<i32>() {
             Arg::Cst(Int(i))
         } else if v.contains("'") {
             Arg::Cst(Str(v[1..v.len() - 1].to_string()))

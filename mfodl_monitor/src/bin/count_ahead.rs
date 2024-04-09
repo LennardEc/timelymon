@@ -19,7 +19,7 @@ fn main() {
 
     let mut watermarks = Vec::new();
     // get lines of watermarks
-    match File::open(path.clone()) {
+    match File::open(path) {
         Ok(f) => {
             let file = BufReader::new(&f);
             for (line_count, line) in file.lines().enumerate() {

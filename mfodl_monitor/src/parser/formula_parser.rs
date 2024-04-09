@@ -78,7 +78,7 @@ named!(clean_empty_fact<&str, (String, Vec<Constant>)>,
 
 
 pub fn parse_formula(s: &str) -> Formula {
-    let tmp = s.clone();
+    let tmp = s;
     match formula(s) {
         Done(_i, o) => o,
         IResult::Error(x) => {println!("Parser Error: {:?}   {:?}", x, tmp); FormulaError("Error".to_string())}

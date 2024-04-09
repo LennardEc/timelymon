@@ -7,9 +7,10 @@ extern crate timely;
 use std::collections::{BTreeMap, HashMap};
 
 use mfodl_monitor::{create_dataflow, parse_formula};
-use rand::{Rng, StdRng};
+
 use std::path::PathBuf;
 use std::time::Instant;
+use rand::prelude::SliceRandom;
 use timely::dataflow::operators::capture::Extract;
 use timely::dataflow::operators::{Capture, Probe, UnorderedInput};
 
@@ -224,8 +225,8 @@ fn out_order_tuple_input(policy: String, path_data: String, path_result: String,
         }
     });
 
-    let mut rng = StdRng::new().unwrap();
-    rng.shuffle(&mut timed_data);
+    let mut rng = rand::thread_rng();
+    timed_data.shuffle(&mut rng);
 
     let expected = parse_verimon_results(path_result, (false, 0));
     println!("Time elapsed preparation is: {:?}", start.elapsed());

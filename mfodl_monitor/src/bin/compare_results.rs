@@ -35,7 +35,7 @@ fn main() {
 
     let f1_path = Path::new(&f1);
     let f2_path = Path::new(&f2);
-    if Path::exists(f1_path.clone()) && Path::exists(f2_path.clone()) {
+    if Path::exists(f1_path) && Path::exists(f2_path) {
         let res1 = if args.mode1 == 0 {
             parse_timelymon_results(f1)
         } else {

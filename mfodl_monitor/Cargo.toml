@@ -6,15 +6,15 @@ authors = ["galinapeycheva <galinap@ethz.ch>", "Dmitriy Traytel <traytel@di.ku.d
 [dependencies]
 nom = "^3.2"
 text_io = "0.1.7"
-rand = "0.4.2"
+rand = "0.8.5"
 pbr = "1.0.0"
 timely = "0.12.0"
 abomonation = "0.7.2"
 timely_communication = "0.12.0"
 abomonation_derive = "*"
-rustyline = "5.0.0"
-itertools = "0.10.5"
-clap = { version = "3.2.23", features = ["derive"] }
+rustyline = "12.0.0"
+itertools = "0.11.0"
+clap = { version = "4.4.2", features = ["derive"] }
 structopt = "0.3.5"
 regex = "1.5"
 
