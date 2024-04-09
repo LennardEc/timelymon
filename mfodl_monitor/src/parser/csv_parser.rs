@@ -219,8 +219,7 @@ named!(parse_gen_fma<&str, (String, String)>,
         tag!("MFOTL FORMULA:") >>
         formula: take_while!(|x| true) >>
         (sig.to_string(), formula.to_string())
-    )
-   )
+    ))
 );
 
 // todo parse signature
