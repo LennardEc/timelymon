@@ -1,10 +1,10 @@
 #![allow(dead_code)]
 #[cfg(test)]
 mod test {
-    use rand::{Rng, StdRng};
     use std::cmp::max;
     use std::collections::HashMap;
     use std::vec;
+    use rand::prelude::SliceRandom;
     use {std, TS};
 
     use dataflow_constructor::operators::*;
@@ -38,8 +38,8 @@ mod test {
 
     fn new_order_shuffle(x: Vec<usize>) -> Vec<usize> {
         let mut t = x.clone();
-        let mut rng = StdRng::new().unwrap();
-        rng.shuffle(&mut t);
+        let mut rng = rand::thread_rng();
+        t.shuffle(&mut rng);
         t
     }
 
@@ -5519,7 +5519,7 @@ mod test {
     fn sub_test() {
         let bot = "Ol";
         let key = vec![Arg::Cst(Str(bot.to_string()))];
-        let key1 = vec![Arg::Cst(Str(bot.clone().to_string()))];
+        let key1 = vec![Arg::Cst(Str(bot.to_string()))];
         //let key1 = vec![Arg::Str(format!("Oly{}01", "ion"))];
 
         let mut tmp = HashMap::new();

@@ -563,7 +563,7 @@ mod tests {
     #[test]
     fn conj_plan_var_equals_int() {
         let variable = "x";
-        let lhs = build_fact("p", vec![variable.clone()]);
+        let lhs = build_fact("p", vec![variable]);
         let rhs = build_equals(variable, Cst(Int(5)));
 
         let f = build_conj(lhs.clone(), rhs.clone());
@@ -581,7 +581,7 @@ mod tests {
     fn conj_plan_var_equals_var() {
         let variable1 = "x";
         let variable2 = "y";
-        let lhs = build_fact("p", vec![variable1.clone(), variable2.clone()]);
+        let lhs = build_fact("p", vec![variable1, variable2]);
         let rhs = build_equals(variable1, Arg::Var(variable2.to_string()));
 
         let f = build_conj(lhs.clone(), rhs.clone());

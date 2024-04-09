@@ -23,6 +23,7 @@ use parser::formula_syntax_tree::*;
 
 use dataflow_constructor::operators::{find_common_bound_variables, find_common_bound_variables1, get_wanted_indices, Operators, SupportDataOperators, SupportOperators, SupportTimeOperators};
 use dataflow_constructor::types::TDataTime::Top;
+use parser::formula_parser::parse_formula_fact;
 use parser::formula_syntax_tree::Constant::Str;
 
 type MonitorStream<G> = Stream<G, Record>;
@@ -92,7 +93,7 @@ impl<'a, G: Scope<Timestamp = TDataTime>> DataflowConstructor<G> {
 
                             data.iter().for_each(|d| {
                                 //todo overkill to traverse the whole potential parser tree
-                                match parse_formula(&d) {
+                                match parse_formula_fact(&d) {
                                     Formula::Fact(name, vec) => {
                                         if vec.is_empty() && name == name_copy {
                                             output.session(&time).give(vec![]);
@@ -168,7 +169,7 @@ impl<'a, G: Scope<Timestamp = TDataTime>> DataflowConstructor<G> {
                             let name_copy = f_name.clone();
 
                             data.iter().for_each(|d| {
-                                match parse_formula(&d) {
+                                match parse_formula_fact(&d) {
                                     Formula::Fact(name, vec) => {
                                         if vec.is_empty() && name == name_copy {
                                             output.session(&time).give(vec![]);
@@ -323,10 +324,10 @@ impl<'a, G: Scope<Timestamp = TDataTime>> DataflowConstructor<G> {
             VarEquals(var, arg) => {
                 self.create_value_stream(visitor, var.clone(), arg)
             }
-            Expr::Equals(var, arg) => {
+            Equals(var, arg) => {
                 self.create_value_stream(visitor, var.clone(), *arg)
             }
-            Expr::Fact(f_name, f_args) => {
+            Fact(f_name, f_args) => {
                 let f = Formula::Fact(f_name.clone(), f_args.clone());
                 let new_attrs = get_attributes(plan.clone(), let_attrs_map);
                 for (pred_name, alpha_attrs) in let_stream_map.keys() {
@@ -347,7 +348,7 @@ impl<'a, G: Scope<Timestamp = TDataTime>> DataflowConstructor<G> {
                 let (at1, rhs) = self.create_stream_from_evaluation_plan(visitor, *e2.clone(), options, let_stream_map, let_attrs_map);
                 (merge_variables_string(at.clone(), at1.clone()) ,lhs.join(visitor, &rhs, &at, &at1).1)
             }
-            Expr::Next(e1, interval) =>{
+            Next(e1, interval) =>{
                 let (at, stream) = self.create_stream_from_evaluation_plan(visitor, *e1.clone(), options, let_stream_map, let_attrs_map);
                 //let attrs = get_attributes(*e1, let_attrs_map);
                 if interval.get_start() == Some(0) && interval.is_infinite() {
@@ -358,7 +359,7 @@ impl<'a, G: Scope<Timestamp = TDataTime>> DataflowConstructor<G> {
                         next(visitor, &self.time_stream.broadcast(), &at, interval).1)
                 }
             }
-            Expr::Prev(e1, interval) =>{
+            Prev(e1, interval) =>{
                 let (at, stream) = self.create_stream_from_evaluation_plan(visitor, *e1.clone(), options, let_stream_map, let_attrs_map);
                 if interval.get_start() == Some(0) && interval.is_infinite() {
                     (at.clone(), stream.distribute(&mut 0, true, &at, &vec![]).
@@ -368,7 +369,7 @@ impl<'a, G: Scope<Timestamp = TDataTime>> DataflowConstructor<G> {
                         prev(visitor, &self.time_stream.broadcast(),&at, interval).1)
                 }
             }
-            Expr::Once(e1, interval) =>{
+            Once(e1, interval) =>{
                 let (at, stream) = self.create_stream_from_evaluation_plan(visitor, *e1.clone(), options.clone(), let_stream_map, let_attrs_map);
                 if interval.get_start() == Some(0) && interval.is_infinite() {
                     if options.get_flow_control() == false {
@@ -514,14 +515,14 @@ impl<'a, G: Scope<Timestamp = TDataTime>> DataflowConstructor<G> {
                     self.time_stream.broadcast().clone(), &at, &at1, interval, options.get_deduplication()
                 )
             }
-            Expr::NegSince(e1, e2, interval) => {
+            NegSince(e1, e2, interval) => {
                 let (at, lhs) = self.create_stream_from_evaluation_plan(visitor, *e1.clone(), options.clone(), let_stream_map, let_attrs_map);
                 let (at1, rhs) = self.create_stream_from_evaluation_plan(visitor, *e2.clone(), options.clone(), let_stream_map, let_attrs_map);
                 lhs.distribute(&mut 0, true, &at, &at1).neg_since(
                     visitor, rhs.distribute(&mut 0, false, &at, &at1),
                     self.time_stream.broadcast().clone(), &at, &at1, interval, options.get_deduplication())
             }
-            Expr::NegUntil(e1, e2, interval) => {
+            NegUntil(e1, e2, interval) => {
                 let (at, lhs) = self.create_stream_from_evaluation_plan(visitor, *e1.clone(), options.clone(), let_stream_map, let_attrs_map);
                 let (at1, rhs) = self.create_stream_from_evaluation_plan(visitor, *e2.clone(), options.clone(), let_stream_map, let_attrs_map);
                 lhs.distribute(&mut 0, true, &at, &at1).neg_until(

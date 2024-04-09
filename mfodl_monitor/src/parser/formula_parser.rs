@@ -3,7 +3,7 @@
 use nom::IResult::Done;
 
 use nom::{alphanumeric, digit, IResult};
-use Formula::{FormulaError};
+use Formula::{FormulaError, VALUE};
 
 use parser::formula_syntax_tree::*;
 use timeunits::*;
@@ -75,6 +75,13 @@ named!(clean_empty_fact<&str, (String, Vec<Constant>)>,
         ((name.to_string(), vec![]))
     ))
 );
+
+pub fn parse_formula_fact(s: &str) -> Formula {
+    match fact_entry(s) {
+        Done(_, o) => {o}
+        _ => {VALUE}
+    }
+}
 
 
 pub fn parse_formula(s: &str) -> Formula {
@@ -338,6 +345,12 @@ named!(eventually<&str, Formula>,
             (build_eventually(rhs, time_frame))
         )
     )
+);
+
+named!(fact_entry<&str, Formula>,
+    ws!(alt_complete!(
+        fact | empty_fact
+    ))
 );
 
 // Parses a FACT of the form:
@@ -1001,7 +1014,7 @@ mod tests {
         let input = &format!("p({v}) AND {v}=5", v = variable);
 
         let expected = build_conj(
-            build_fact("p", vec![variable.clone()]),
+            build_fact("p", vec![variable]),
             build_equals(variable, Cst(Int(5))),
         );
         let actual = parse_formula(input);
@@ -1015,7 +1028,7 @@ mod tests {
         let input = &format!("p({v},{w}) AND {v}={w}", v = variable1, w = variable2);
 
         let expected = build_conj(
-            build_fact("p", vec![variable1.clone(), variable2.clone()]),
+            build_fact("p", vec![variable1, variable2]),
             build_equals(variable1, Var(variable2.to_string())),
         );
         let actual = parse_formula(input);
@@ -1028,7 +1041,7 @@ mod tests {
         let input = &format!("PREVIOUS [0,*) p({variable1})");
 
         let expected = build_prev(
-            build_fact("p", vec![variable1.clone()]),
+            build_fact("p", vec![variable1]),
             TimeInterval::new(TS::FINITE(0), TS::INFINITY)
         );
         let actual = parse_formula(input);
