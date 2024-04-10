@@ -107,7 +107,9 @@ fn or_iff(s: &str) -> IResult<&str, Formula, nom::error::Error<&str>> {
 fn implication(s: &str) -> IResult<&str, Formula, nom::error::Error<&str>> {
     let (remaining, _) = multispace0(s)?;
     let (remaining, lhs) = conj(remaining)?;
+    let (remaining, _) = multispace0(remaining)?;
     let (remaining, rhs) = opt(or_implication)(remaining)?;
+    let (remaining, _) = multispace0(remaining)?;
 
     let x = match rhs {
         Some(f) => build_implication(lhs, f),
@@ -122,6 +124,7 @@ fn or_implication(s: &str) -> IResult<&str, Formula, nom::error::Error<&str>> {
     let (remaining, _) = tag("IMPLIES")(remaining)?;
     let (remaining, _) = multispace0(remaining)?;
     let (remaining, lhs) = conj(remaining)?;
+    let (remaining, _) = multispace0(remaining)?;
 
     Ok((remaining, lhs))
 }
@@ -130,7 +133,9 @@ fn or_implication(s: &str) -> IResult<&str, Formula, nom::error::Error<&str>> {
 fn conj(s: &str) -> IResult<&str, Formula, nom::error::Error<&str>> {
     let (remaining, _) = multispace0(s)?;
     let (remaining, lhs) = disj(remaining)?;
+    let (remaining, _) = multispace0(remaining)?;
     let (remaining, rhs) = opt(or_conj)(remaining)?;
+    let (remaining, _) = multispace0(remaining)?;
 
     let x = match rhs {
         Some(v) => build_conj(lhs, v),
@@ -143,7 +148,9 @@ fn conj(s: &str) -> IResult<&str, Formula, nom::error::Error<&str>> {
 fn or_conj(s: &str) -> IResult<&str, Formula, nom::error::Error<&str>> {
     let (remaining, _) = multispace0(s)?;
     let (remaining, _) = tag("AND")(remaining)?;
+    let (remaining, _) = multispace0(remaining)?;
     let (remaining, lhs) = conj(remaining)?;
+    let (remaining, _) = multispace0(remaining)?;
     Ok((remaining, lhs))
 }
 
@@ -151,7 +158,9 @@ fn or_conj(s: &str) -> IResult<&str, Formula, nom::error::Error<&str>> {
 fn disj(s: &str) -> IResult<&str, Formula, nom::error::Error<&str>> {
     let (remaining, _) = multispace0(s)?;
     let (remaining, lhs) = temp_or_since(remaining)?;
+    let (remaining, _) = multispace0(remaining)?;
     let (remaining, rhs) = opt(or_disj)(remaining)?;
+    let (remaining, _) = multispace0(remaining)?;
 
     let x = match rhs {
         Some(v) => build_disj(lhs, v),
@@ -164,14 +173,18 @@ fn disj(s: &str) -> IResult<&str, Formula, nom::error::Error<&str>> {
 fn or_disj(s: &str) -> IResult<&str, Formula, nom::error::Error<&str>> {
     let (remaining, _) = multispace0(s)?;
     let (remaining, _) = tag("OR")(remaining)?;
+    let (remaining, _) = multispace0(remaining)?;
     let (remaining, lhs) = disj(remaining)?;
+    let (remaining, _) = multispace0(remaining)?;
     Ok((remaining, lhs))
 }
 
 fn temp_or_since(s: &str) -> IResult<&str, Formula, nom::error::Error<&str>> {
     let (remaining, _) = multispace0(s)?;
     let (remaining, lhs) = temp_or_until(remaining)?;
+    let (remaining, _) = multispace0(remaining)?;
     let (remaining, rhs) = opt(or_since)(remaining)?;
+    let (remaining, _) = multispace0(remaining)?;
 
     let x = match lhs.clone() {
         Formula::Not(x) => {
@@ -194,8 +207,11 @@ fn temp_or_since(s: &str) -> IResult<&str, Formula, nom::error::Error<&str>> {
 fn or_since(s: &str) -> IResult<&str, (Formula, TimeInterval), nom::error::Error<&str>> {
     let (remaining, _) = multispace0(s)?;
     let (remaining, _) = tag("SINCE")(remaining)?;
+    let (remaining, _) = multispace0(remaining)?;
     let (remaining, time_frame) = interval(remaining)?;
+    let (remaining, _) = multispace0(remaining)?;
     let (remaining, e) = temp_or_until(remaining)?;
+    let (remaining, _) = multispace0(remaining)?;
     Ok((remaining, (e, time_frame)))
 }
 
@@ -505,9 +521,13 @@ fn interval(s: &str) -> IResult<&str, TimeInterval, nom::error::Error<&str>> {
 fn fin_interval(s: &str) -> IResult<&str, TimeInterval, nom::error::Error<&str>> {
     let (remaining, _) = multispace0(s)?;
     let (remaining, open_paran) = take(1usize)(remaining)?;
+    let (remaining, _) = multispace0(remaining)?;
     let (remaining, start) = digit1(remaining)?;
+    let (remaining, _) = multispace0(remaining)?;
     let (remaining, _) = tag(",")(remaining)?;
+    let (remaining, _) = multispace0(remaining)?;
     let (remaining, end) = digit1(remaining)?;
+    let (remaining, _) = multispace0(remaining)?;
     let (remaining, closing_paran) = take(1usize)(remaining)?;
     let (remaining, _) = multispace0(remaining)?;
 
