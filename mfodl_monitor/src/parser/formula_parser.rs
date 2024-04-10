@@ -1,13 +1,20 @@
 #![allow(dead_code)]
 #![allow(unused_doc_comments)]
-use nom::IResult::Done;
 
-use nom::{alphanumeric, digit, IResult};
-use Formula::{FormulaError, VALUE};
+use nom::branch::alt;
+use nom::IResult;
+use nom::bytes::complete::{tag, take, take_until, take_while};
+use nom::character::complete::{alphanumeric1, digit1, multispace0};
+use nom::combinator::{opt};
+
+use nom::multi::{separated_list0, separated_list1};
+use nom::sequence::delimited;
+use Formula::{VALUE};
 
 use parser::formula_syntax_tree::*;
-use timeunits::*;
 use parser::formula_parser::Constant::{Str, Int};
+use timeunits::TimeInterval;
+use TS;
 
 /// formula       --> iff
 /// iff           --> implication '<->' implication
@@ -28,401 +35,379 @@ use parser::formula_parser::Constant::{Str, Int};
 ///                   'A' var '.' formula_l1 |
 ///                   p(arg+) | p() | eos
 
-
-
-// This is the public method to parse a formula.
-pub fn parse_fact(s: &str) -> (String, Vec<Constant>) {
-    match cl(s) {
-        Done(_i, o) => o,
-        _ => {("".to_string(), vec![])}
+/*fn clean_number(s: &str) -> IResult<&str, Constant> {
+    match digit1(s) {
+        Ok((n, num)) => {
+            Ok((n, Int(num.parse::<i32>().unwrap())))
+        }
+        Err(_) => {
+            Error("clean number: error")
+        }
     }
 }
 
-named!(cl<&str, (String, Vec<Constant>)>,
-    ws!(alt_complete!(
-            clean_fact | clean_empty_fact
-    ))
-);
+fn clean_fact(input: &str) -> IResult<&str, (String, Vec<Constant>)> {
+    if let Ok((input1, name)) = take_while(|c| {
+        let forbidden_fact_name_chars = ['(', ')', '<', '|', '[', ']', '@', '.', '+', '?', '='];
+        !forbidden_fact_name_chars.contains(&c) })(input) {
 
-named!(clean_fact<&str, (String, Vec<Constant>)>,
-    ws!(do_parse!(
-        name: take_while!(|c| {
-            let forbidden_fact_name_chars = ['(', ')', '<', '|', '[', ']', '@','.', '+', '?', '='];
-            !forbidden_fact_name_chars.contains(&c)
-        }) >>
-        args: delimited!(
-            char!('('),
-            separated_list_complete!(char!(','), clean_number),
-             char!(')')
-        ) >>
-        (name.to_string(), args)
-    ))
-);
+        if let Ok((input_2, args)) = delimited(tag("("), separated_list0(tag(","), clean_number), tag(")"))(input1) {
+            Ok((input_2, (name.to_string(), args)))
+        } else {
+            Ok((input1, (name.to_string(), vec![])))
+        }
+    } else {
+        Error("clean fact: invalid name")
+    }
+}*/
 
-named!(clean_number<&str, Constant>,
-    ws!(do_parse!(
-        n: digit >>
-        (Int(n.parse::<i32>().unwrap()))
-    ))
-);
+/*IResult::Done(i, o) => o,
+        IResult::Error(x) => {println!("Parser Error: {:?}   {:?}", x, tmp); FormulaError("Error".to_string())}
+        IResult::Incomplete(c) => {println!("Incomplete: {:?}", c); FormulaError("Incomplete".to_string())}
+*/
 
-named!(clean_empty_fact<&str, (String, Vec<Constant>)>,
-    ws!(do_parse!(
-        name: take_while!(|c| {
-            let forbidden_fact_name_chars = ['(', ')', '<', '|', '[', ']', '@','.', '+', '?', '='];
-            !forbidden_fact_name_chars.contains(&c)
-        }) >> args: tag!("()") >>
-        ((name.to_string(), vec![]))
-    ))
-);
+pub fn parse_formula(s: &str) -> Formula {
+    match formula(s) {
+        Ok((_, res)) => res,
+        Err(err) => {println!("Parser error: {:?}", err.to_string()); panic!()},
+    }
+}
+
+fn formula(s: &str) -> IResult<&str, Formula, nom::error::Error<&str>> {
+    let (remaining, _) = multispace0(s)?;
+    iff(remaining)
+}
+
+// iff = implication {'<->' implication}
+fn iff(s: &str) -> IResult<&str, Formula, nom::error::Error<&str>> {
+    let (remaining, _) = multispace0(s)?;
+    let (remaining, lhs) = implication(remaining)?;
+    let (remaining, _) = multispace0(remaining)?;
+    let (remaining, rhs) = opt(or_iff)(remaining)?;
+    let (remaining, _) = multispace0(remaining)?;
+
+    let x = match rhs {
+        Some(f) => build_iff(lhs, f),
+        None    => lhs
+    };
+
+    Ok((remaining, x))
+}
+
+fn or_iff(s: &str) -> IResult<&str, Formula, nom::error::Error<&str>> {
+    let (remaining, _) = multispace0(s)?;
+    let (remaining, _) = tag("EQUIV")(remaining)?;
+    let (remaining, _) = multispace0(remaining)?;
+    let (remaining, lhs) = implication(remaining)?;
+    let (remaining, _) = multispace0(remaining)?;
+    Ok((remaining, lhs))
+}
+
+// implication = conj {'->' conj}
+fn implication(s: &str) -> IResult<&str, Formula, nom::error::Error<&str>> {
+    let (remaining, _) = multispace0(s)?;
+    let (remaining, lhs) = conj(remaining)?;
+    let (remaining, rhs) = opt(or_implication)(remaining)?;
+
+    let x = match rhs {
+        Some(f) => build_implication(lhs, f),
+        None => lhs
+    };
+
+    Ok((remaining, x))
+}
+
+fn or_implication(s: &str) -> IResult<&str, Formula, nom::error::Error<&str>> {
+    let (remaining, _) = multispace0(s)?;
+    let (remaining, _) = tag("IMPLIES")(remaining)?;
+    let (remaining, _) = multispace0(remaining)?;
+    let (remaining, lhs) = conj(remaining)?;
+
+    Ok((remaining, lhs))
+}
+
+// conj = disj {'&&' conj}
+fn conj(s: &str) -> IResult<&str, Formula, nom::error::Error<&str>> {
+    let (remaining, _) = multispace0(s)?;
+    let (remaining, lhs) = disj(remaining)?;
+    let (remaining, rhs) = opt(or_conj)(remaining)?;
+
+    let x = match rhs {
+        Some(v) => build_conj(lhs, v),
+        None => lhs
+    };
+
+    Ok((remaining, x))
+}
+
+fn or_conj(s: &str) -> IResult<&str, Formula, nom::error::Error<&str>> {
+    let (remaining, _) = multispace0(s)?;
+    let (remaining, _) = tag("AND")(remaining)?;
+    let (remaining, lhs) = conj(remaining)?;
+    Ok((remaining, lhs))
+}
+
+// disj = possibly {'||' disj}
+fn disj(s: &str) -> IResult<&str, Formula, nom::error::Error<&str>> {
+    let (remaining, _) = multispace0(s)?;
+    let (remaining, lhs) = temp_or_since(remaining)?;
+    let (remaining, rhs) = opt(or_disj)(remaining)?;
+
+    let x = match rhs {
+        Some(v) => build_disj(lhs, v),
+        None => lhs
+    };
+
+    Ok((remaining, x))
+}
+
+fn or_disj(s: &str) -> IResult<&str, Formula, nom::error::Error<&str>> {
+    let (remaining, _) = multispace0(s)?;
+    let (remaining, _) = tag("OR")(remaining)?;
+    let (remaining, lhs) = disj(remaining)?;
+    Ok((remaining, lhs))
+}
+
+fn temp_or_since(s: &str) -> IResult<&str, Formula, nom::error::Error<&str>> {
+    let (remaining, _) = multispace0(s)?;
+    let (remaining, lhs) = temp_or_until(remaining)?;
+    let (remaining, rhs) = opt(or_since)(remaining)?;
+
+    let x = match lhs.clone() {
+        Formula::Not(x) => {
+            match rhs {
+                Some((v, interval)) => build_neg_since(*x, v, interval),
+                None => lhs
+            }
+        }
+        _ => {
+            match rhs {
+                Some((v, interval)) => build_since(lhs, v, interval),
+                None => lhs
+            }
+        }
+    };
+
+    Ok((remaining, x))
+}
+
+fn or_since(s: &str) -> IResult<&str, (Formula, TimeInterval), nom::error::Error<&str>> {
+    let (remaining, _) = multispace0(s)?;
+    let (remaining, _) = tag("SINCE")(remaining)?;
+    let (remaining, time_frame) = interval(remaining)?;
+    let (remaining, e) = temp_or_until(remaining)?;
+    Ok((remaining, (e, time_frame)))
+}
+
+// temp_or_until = formula_l1 {'<U>' formula_l1}
+fn temp_or_until(s: &str) -> IResult<&str, Formula, nom::error::Error<&str>> {
+    let (remaining, _) = multispace0(s)?;
+    let (remaining, lhs) = formula_l1(remaining)?;
+    let (remaining, rhs) = opt(or_until)(remaining)?;
+    let (remaining, _) = multispace0(remaining)?;
+
+    let x = match lhs.clone() {
+        Formula::Not(x) => {
+            match rhs {
+                Some((v, interval)) => build_neg_until(*x, v, interval),
+                None => lhs
+            }
+        }
+        _ => {
+            match rhs {
+                Some((v, interval)) => build_until(lhs, v, interval),
+                None => lhs
+            }
+        }
+    };
+
+    Ok((remaining, x))
+}
+
+fn or_until(s: &str) -> IResult<&str, (Formula, TimeInterval), nom::error::Error<&str>> {
+    let (remaining, _) = multispace0(s)?;
+    let (remaining, _) = tag("UNTIL")(remaining)?;
+    let (remaining, time_frame) = interval(remaining)?;
+    let (remaining, e) = formula_l1(remaining)?;
+    Ok((remaining, (e, time_frame)))
+}
+
+// formula_l1 = not | formula_l2
+fn formula_l1(s: &str) -> IResult<&str, Formula, nom::error::Error<&str>> {
+    alt((not, formula_l2))(s)
+}
+
+// formula_l2 = temporal | once | historically | always | prev | bracketted_formula |
+//              exists | forall | fact
+fn formula_l2(s: &str) -> IResult<&str, Formula, nom::error::Error<&str>> {
+    alt((true_f, false_f, base_value, once,
+            eventually, bracketted_formula, prev, next, forall, exists,
+            empty_fact, fact, eos, num_equals, equals, always, historically))(s)
+}
+
+fn equals(s: &str) -> IResult<&str, Formula, nom::error::Error<&str>> {
+    let (remaining, _) = multispace0(s)?;
+    let (remaining, var) = variable(remaining)?;
+    let (remaining, _) = tag("=")(remaining)?;
+    let (remaining, val) = alt((string, number, variable))(remaining)?;
+    let (remaining, _) = multispace0(remaining)?;
+
+    let x = {
+        match var {
+            Arg::Var(v) => build_equals(&v, val),
+            _ => panic!("Parser error. Lhs of equals should be a variable name.")
+        }
+    };
+
+    Ok((remaining, x))
+}
+
+fn num_equals(s: &str) -> IResult<&str, Formula, nom::error::Error<&str>> {
+    let (remaining, _) = multispace0(s)?;
+    let (remaining, var) = digit1(remaining)?;
+    let (remaining, _) = tag("=")(remaining)?;
+    let (remaining, val) = digit1(remaining)?;
+    let (remaining, _) = multispace0(remaining)?;
+
+    let x = var.parse::<i64>().unwrap();
+    let y = val.parse::<i64>().unwrap();
+
+    let x = if x == y { build_true() } else { build_false() };
+
+    Ok((remaining, x))
+}
+
+fn prev(s: &str) -> IResult<&str, Formula, nom::error::Error<&str>> {
+    let (remaining, _) = multispace0(s)?;
+    let (remaining, _) = tag("PREVIOUS")(remaining)?;
+    let (remaining, time_frame) = interval(remaining)?;
+    let (remaining, rhs) = formula_l2(remaining)?;
+
+    Ok((remaining, build_prev(rhs, time_frame)))
+}
+
+fn next(s: &str) -> IResult<&str, Formula, nom::error::Error<&str>> {
+    let (remaining, _) = multispace0(s)?;
+    let (remaining, _) = tag("NEXT")(remaining)?;
+    let (remaining, time_frame) = interval(remaining)?;
+    let (remaining, rhs) = formula_l2(remaining)?;
+
+    Ok((remaining, build_next(rhs, time_frame)))
+}
+
+fn always(s: &str) -> IResult<&str, Formula, nom::error::Error<&str>> {
+    let (remaining, _) = multispace0(s)?;
+    let (remaining, _) = tag("ALWAYS")(remaining)?;
+    let (remaining, time_frame) = interval(remaining)?;
+    let (remaining, rhs) = formula_l2(remaining)?;
+
+    Ok((remaining, build_always(rhs, time_frame)))
+}
+
+fn historically(s: &str) -> IResult<&str, Formula, nom::error::Error<&str>> {
+    let (remaining, _) = multispace0(s)?;
+    let (remaining, _) = alt((tag("PAST_ALWAYS"), tag("HISTORICALLY")))(remaining)?;
+    let (remaining, time_frame) = interval(remaining)?;
+    let (remaining, rhs) = formula_l2(remaining)?;
+
+    Ok((remaining, build_historically(rhs, time_frame)))
+}
+
+fn once(s: &str) -> IResult<&str, Formula, nom::error::Error<&str>> {
+    let (remaining, _) = multispace0(s)?;
+    let (remaining, _) = tag("ONCE")(remaining)?;
+    let (remaining, time_frame) = interval(remaining)?;
+    let (remaining, rhs) = formula_l2(remaining)?;
+
+    Ok((remaining, build_once(rhs, time_frame)))
+}
+
+fn eventually(s: &str) -> IResult<&str, Formula, nom::error::Error<&str>> {
+    let (remaining, _) = multispace0(s)?;
+    let (remaining, _) = tag("EVENTUALLY")(remaining)?;
+    let (remaining, time_frame) = interval(remaining)?;
+    let (remaining, rhs) = formula_l2(remaining)?;
+
+    Ok((remaining, build_eventually(rhs, time_frame)))
+}
 
 pub fn parse_formula_fact(s: &str) -> Formula {
     match fact_entry(s) {
-        Done(_, o) => {o}
+        Ok((_, res)) => {res}
         _ => {VALUE}
     }
 }
 
-
-pub fn parse_formula(s: &str) -> Formula {
-    let tmp = s;
-    match formula(s) {
-        Done(_i, o) => o,
-        IResult::Error(x) => {println!("Parser Error: {:?}   {:?}", x, tmp); FormulaError("Error".to_string())}
-        IResult::Incomplete(c) => {println!("Incomplete: {:?}", c); FormulaError("Incomplete".to_string())}
-    }
+fn fact_entry(s: &str) -> IResult<&str, Formula, nom::error::Error<&str>> {
+    alt((fact, empty_fact))(s)
 }
 
-named!(formula<&str, Formula>,
-    ws!(do_parse!(
-        f: iff >>
-        (f)
-    ))
-);
+// Parses a FACT of the form:
+//   fact_name(arg+)
+fn fact(s: &str) -> IResult<&str, Formula, nom::error::Error<&str>> {
+    let (remaining, _) = multispace0(s)?;
+    let (remaining, name) = take_while(|c| { let forbidden_fact_name_chars = ['(', ')', '<', '|', '[', ']', '@','.', '+', '?', '=']; !forbidden_fact_name_chars.contains(&c) })(remaining)?;
+    let (remaining, args) = delimited(tag("("), separated_list1(tag(","), arg), tag(")"))(remaining)?;
 
-// iff = implication {'<->' implication}
-named!(iff<&str, Formula>,
-    ws!(do_parse!(
-        lhs: implication >>
-        rhs: opt!(complete!(ws!(do_parse!(
-            tag!("EQUIV") >>
-            f: implication >>
-            (f)
-        )))) >>
-        (
-            match rhs {
-                Some(f) => build_iff(lhs, f),
-                None    => lhs
-            }
-        )
-    ))
-);
-
-// implication = conj {'->' conj}
-named!(implication<&str, Formula>,
-    ws!(do_parse!(
-        lhs: conj >>
-        rhs: opt!(complete!(ws!(do_parse!(
-            tag!("IMPLIES") >>
-            f: conj >>
-            (f)
-        )))) >>
-        (
-            match rhs {
-                Some(f) => build_implication(lhs, f),
-                None    => lhs
-            }
-        )
-    ))
-);
-
-// conj = disj {'&&' conj}
-named!(conj<&str, Formula>,
-    ws!(do_parse!(
-        lhs: disj >>
-        rhs: opt!(complete!(ws!(do_parse!(
-                 tag!("AND") >>
-                 e: alt!(conj) >>
-                 (e)
-            )))) >>
-        (
-            match rhs {
-                Some(v) => build_conj(lhs, v),
-                None    => lhs
-            }
-        )
-    ))
-);
-
-// disj = possibly {'||' disj}
-named!(disj<&str, Formula>,
-    ws!(do_parse!(
-        lhs: temp_or_since >>
-        rhs: opt!(complete!(ws!(do_parse!(
-                 tag!("OR") >>
-                 e: disj >>
-                 (e)
-            )))) >>
-        (
-            match rhs {
-                Some(v) => build_disj(lhs, v),
-                None    => lhs
-            }
-        )
-    ))
-);
-
-named!(temp_or_since<&str, Formula>,
-    ws!(do_parse!(
-        lhs: temp_or_until >>
-        rhs: opt!(complete!(ws!(do_parse!(
-                 tag!("SINCE") >>
-                 time_frame: interval >>
-                 e: temp_or_until >>
-                 ((e, time_frame))
-            )))) >>
-        (match lhs.clone() {
-            Formula::Not(x) => {
-                match rhs {
-                    Some((v, interval)) => build_neg_since(*x, v, interval),
-                    None => lhs
-                }
-            }
-            /*Formula::NotEquals(x, y) => {
-                match rhs {
-                    Some((v, interval)) => build_neg_since(Equals(x,y), v, interval),
-                    None => lhs
-                }
-            }*/
-            _ => {
-                match rhs {
-                    Some((v, interval)) => build_since(lhs, v, interval),
-                    None => lhs
-                }
-            }
-        })
-    ))
-);
-
-// temp_or_until = formula_l1 {'<U>' formula_l1}
-named!(temp_or_until<&str, Formula>,
-    ws!(do_parse!(
-        lhs: formula_l1 >>
-        rhs: opt!(complete!(ws!(do_parse!(
-                 tag!("UNTIL") >>
-                 time_frame: interval >>
-                 e: formula_l1 >>
-                 ((e, time_frame))
-            )))) >>
-
-        (match lhs.clone() {
-            Formula::Not(x) => {
-                match rhs {
-                    Some((v, interval)) => build_neg_until(*x, v, interval),
-                    None => lhs
-                }
-            }
-            /*Formula::NotEquals(x, y) => {
-                match rhs {
-                    Some((v, interval)) => build_neg_until(Equals(x,y), v, interval),
-                    None => lhs
-                }
-            }*/
-            _ => {
-                match rhs {
-                    Some((v, interval)) => build_until(lhs, v, interval),
-                    None => lhs
-                }
-            }
-        })
-    ))
-);
-
-
-// until = formula_l1 {'<U>' formula_l1}
-named!(equals<&str, Formula>,
-    ws!(do_parse!(
-        var: variable >>
-        tag!("=") >>
-        val: ws!(alt_complete!(
-                string | number | variable
-            )) >>
-        ({
-            match var {
-                Arg::Var(v) => build_equals(&v, val),
-                _ => panic!("Parser error. Lhs of equals should be a variable name.")
-            }
-        })
-    ))
-);
-
-named!(num_equals<&str, Formula>,
-    ws!(do_parse!(
-        var: digit >>
-        tag!("=") >>
-        val: digit >>
-        ({
-            let x = var.parse::<i64>().unwrap();
-            let y = val.parse::<i64>().unwrap();
-
-            if x == y {
-                build_true()
-            } else {
-                build_false()
-            }
-        })
-    ))
-);
-
-// formula_l1 = not | formula_l2
-named!(formula_l1<&str, Formula>,
-    ws!(alt_complete!(
-        not | formula_l2
-    ))
-);
-
-// formula_l2 = temporal | once | historically | always | prev | bracketted_formula |
-//              exists | forall | fact
-named!(formula_l2<&str, Formula>,
-    ws!(alt_complete!(
-        true_f | false_f | base_value | once | eventually | bracketted_formula | prev | next | forall | exists | empty_fact | fact | eos | num_equals | equals | always | historically
-    ))
-);
-
-named!(prev<&str, Formula>,
-    ws!(do_parse!(
-        tag!("PREVIOUS") >>
-        time_frame: interval >>
-        f: formula_l2 >>
-        (build_prev(f, time_frame))
-    ))
-);
-
-named!(next<&str, Formula>,
-    ws!(do_parse!(
-        tag!("NEXT") >>
-        time_frame: interval >>
-        f: formula_l2 >>
-        (build_next(f, time_frame))
-    ))
-);
-
-
-named!(always<&str, Formula>,
-    ws!(do_parse!(
-        tag!("ALWAYS") >>
-        time_frame: interval >>
-        rhs: formula_l1 >>
-        (build_always(rhs, time_frame))
-        )
-    )
-);
-
-named!(historically<&str, Formula>,
-    ws!(do_parse!(
-        tag!("PAST_ALWAYS") >>
-        time_frame: interval >>
-        rhs: formula_l1 >>
-        (build_historically(rhs, time_frame))
-        )
-    )
-);
-
-named!(once<&str, Formula>,
-    ws!(do_parse!(
-        tag!("ONCE") >>
-        time_frame: interval >>
-        rhs: formula_l2 >>
-        (build_once(rhs, time_frame)))
-    )
-);
-
-named!(eventually<&str, Formula>,
-    ws!(do_parse!(
-        tag!("EVENTUALLY") >>
-        time_frame: interval >>
-        rhs: formula_l2 >>
-            (build_eventually(rhs, time_frame))
-        )
-    )
-);
-
-named!(fact_entry<&str, Formula>,
-    ws!(alt_complete!(
-        fact | empty_fact
-    ))
-);
+    Ok((remaining, build_fact_args(name, args)))
+}
 
 // Parses a FACT of the form:
 //   fact_name(arg+)
-named!(fact<&str, Formula>,
-    ws!(do_parse!(
-        name: take_while!(|c| {
-            let forbidden_fact_name_chars = ['(', ')', '<', '|', '[', ']', '@','.', '+', '?', '='];
-            !forbidden_fact_name_chars.contains(&c)
-        }) >>
-        args: delimited!(
-            char!('('),
-            separated_list_complete!(char!(','), arg),
-             char!(')')
-        ) >>
-        (build_fact_args(name, args))
-    ))
-);
+fn empty_fact(input: &str) -> IResult<&str, Formula, nom::error::Error<&str>> {
+    let (remaining, _) = multispace0(input)?;
+    let (remaining, name) = take_while(|c| { let forbidden_fact_name_chars = ['(', ')', '<', '|', '[', ']', '@','.', '+', '?', '=']; !forbidden_fact_name_chars.contains(&c) })(remaining)?;
+    let (remaining, _) = tag("()")(remaining)?;
 
-// Parses a FACT of the form:
-//   fact_name(arg+)
-named!(empty_fact<&str, Formula>,
-    ws!(do_parse!(
-        name: take_while!(|c| {
-            let forbidden_fact_name_chars = ['(', ')', '<', '|', '[', ']', '@','.', '+', '?', '='];
-            !forbidden_fact_name_chars.contains(&c)
-        }) >> args: tag!("()") >>
-        (build_fact_args(name, vec![]))
-    ))
-);
+    Ok((remaining, build_fact_args(name, vec![])))
+}
 
-named!(eos<&str, Formula>,
-    ws!(do_parse!(
-        tag!("<eos>") >>
-        (build_eos())
-    ))
-);
+fn eos(input: &str) -> IResult<&str, Formula, nom::error::Error<&str>> {
+    let (remaining, _) = multispace0(input)?;
+    let (remaining, _) = tag("<eos>")(remaining)?;
+    let (remaining, _) = multispace0(remaining)?;
 
-named!(true_f<&str, Formula>,
-    ws!(do_parse!(
-        tag!("TRUE") >>
-        (build_true())
-    ))
-);
+    Ok((remaining, build_eos()))
+}
 
-named!(base_value<&str, Formula>,
-    ws!(do_parse!(
-        tag!("VALUE") >>
-        (build_value())
-    ))
-);
+fn true_f(s: &str) -> IResult<&str, Formula, nom::error::Error<&str>> {
+    let (remaining, _) = multispace0(s)?;
+    let (remaining, _) = tag("TRUE")(remaining)?;
+    let (remaining, _) = multispace0(remaining)?;
 
+    Ok((remaining, build_true()))
+}
 
-named!(false_f<&str, Formula>,
-    ws!(do_parse!(
-        tag!("FALSE") >>
-        (build_false())
-    ))
-);
+fn base_value(input: &str) -> IResult<&str, Formula, nom::error::Error<&str>> {
+    let (remaining, _) = multispace0(input)?;
+    let (remaining, _) = tag("VALUE")(remaining)?;
+    let (remaining, _) = multispace0(remaining)?;
+
+    Ok((remaining, build_value()))
+}
+
+fn false_f(input: &str) -> IResult<&str, Formula, nom::error::Error<&str>> {
+    let (remaining, _) = multispace0(input)?;
+    let (remaining, _) = tag("FALSE")(remaining)?;
+    let (remaining, _) = multispace0(remaining)?;
+
+    Ok((remaining, build_false()))
+}
+
 
 /// Parses a NOT formula of the form:
 ///   ~ formula_l1
 /// It parses a formula_l1, because of the precedence. The AND operator
 /// has higher precedence and hence:
 ///   ~p && q = ((~p) && q)
-named!(not<&str, Formula>,
-    ws!(do_parse!(
-        tag!("NOT") >>
-        f: formula_l1 >>
-        (build_not(f))
-    ))
-);
+fn not(s: &str) -> IResult<&str, Formula, nom::error::Error<&str>> {
+    let (remaining, _) = multispace0(s)?;
+    let (remaining, _) = tag("NOT")(remaining)?;
+    let (remaining, f) = formula_l1(remaining)?;
+    let (remaining, _) = multispace0(remaining)?;
+
+    Ok((remaining, build_not(f)))
+}
 
 /// Parses a THERE EXISTS formula of the form:
 ///   'E' var '.' formula_l1
@@ -430,118 +415,130 @@ named!(not<&str, Formula>,
 /// Hence:
 ///   Ex.p(4) && p(6) = (Ex.p(4)) && p(6)
 ///   Ex.~p(4) = Ex.(~p(4))
-named!(exists<&str, Formula>,
-    ws!(do_parse!(
-        tag!("EXISTS") >>
-        vars: separated_list_complete!(char!(','), alphanumeric) >>
-        tag!(".") >>
-        t: formula_l1 >>
-        (build_exists(vars, t))
-    ))
-);
+fn exists(s: &str) -> IResult<&str, Formula, nom::error::Error<&str>> {
+    let (remaining, _) = multispace0(s)?;
+    let (remaining, _) = tag("EXISTS")(remaining)?;
+    let (remaining, _) = multispace0(remaining)?;
+    let (remaining, vars) = separated_list0(tag(","), alphanumeric1)(remaining)?;
+    let (remaining, _) = multispace0(remaining)?;
+    let (remaining, _) = tag(".")(remaining)?;
+    let (remaining, _) = multispace0(remaining)?;
+    let (remaining, f) = formula_l1(remaining)?;
+    let (remaining, _) = multispace0(remaining)?;
+
+    Ok((remaining, build_exists(vars, f)))
+}
 
 /// Parses a FOR ALL formula of the form:
 ///   'A' var '.' formula_l1
 /// It parses a formula_l1, because it has lower precedence than the AND operator.
 ///   Ax.p(4) && p(6) = (Ax.p(4)) && p(6)
 ///   Ax.~p(4) = Ax.(~p(4))
-named!(forall<&str, Formula>,
-    ws!(do_parse!(
-        tag!("FORALL") >>
-        vars: separated_list_complete!(char!(','), alphanumeric) >>
-        //var: alpha >>
-        tag!(".") >>
-        f: formula_l1 >>
-        (build_forall(vars, f))
-    ))
-);
+fn forall(s: &str) -> IResult<&str, Formula, nom::error::Error<&str>> {
+    let (remaining, _) = multispace0(s)?;
+    let (remaining, _) = tag("FORALL")(remaining)?;
+    let (remaining, vars) = separated_list0(tag(","), alphanumeric1)(remaining)?;
+    let (remaining, _) = tag(".")(remaining)?;
+    let (remaining, f) = formula_l1(remaining)?;
+    let (remaining, _) = multispace0(remaining)?;
+
+    Ok((remaining, build_forall(vars, f)))
+}
 
 /// Bracketed formulas take precedence over all other operators.
-named!(bracketted_formula<&str, Formula>,
-    ws!(delimited!(
-        tag!("("),
-        formula,
-        tag!(")")
-    ))
-);
+fn bracketted_formula(s: &str) -> IResult<&str, Formula, nom::error::Error<&str>> {
+    let (remaining, _) = multispace0(s)?;
+    let (remaining, res) = delimited(tag("("), formula, tag(")"))(remaining)?;
+    let (remaining, _) = multispace0(remaining)?;
+
+    Ok((remaining, res))
+}
 
 /// Arguments to facts can be of the forms:
 ///  - digit, e.g. 5
 ///  - strings, e.g. 'hey'
 ///  - varibales, e.g. x
-named!(arg<&str, Arg>,
-    ws!(alt_complete!(
-            string | number | variable
-    ))
-);
+fn arg(input: &str) -> IResult<&str, Arg, nom::error::Error<&str>> {
+    let (remaining, _) = multispace0(input)?;
+    let (remaining, res) = alt((string, number, variable))(remaining)?;
+    let (remaining, _) = multispace0(remaining)?;
+
+    Ok((remaining, res))
+}
 
 /// String argumenrs are of the form:
 ///   - 'hey'
-named!(string<&str, Arg>,
-    ws!(do_parse!(
-        tag!("'") >>
-        s: take_until_and_consume!("'")>>
-        (Arg::Cst(Str(s.to_string())))
-    ))
-);
+fn string(input: &str) -> IResult<&str, Arg, nom::error::Error<&str>> {
+    let (remaining, _) = multispace0(input)?;
+    let (remaining, _) = tag("'")(remaining)?;
+    let (remaining, s) = take_until("'")(remaining)?;
+    let (remaining, _) = tag("'")(remaining)?;
+    let (remaining, _) = multispace0(remaining)?;
+
+    Ok((remaining, Arg::Cst(Str(s.to_string()))))
+}
 
 /// Numeric arguments are of the form:
 ///  - 5
-named!(number<&str, Arg>,
-    ws!(do_parse!(
-        n: digit >>
-        (Arg::Cst(Int(n.parse::<i32>().unwrap())))
-    ))
-);
+fn number(s: &str) -> IResult<&str, Arg, nom::error::Error<&str>> {
+    let (remaining, _) = multispace0(s)?;
+    let (remaining, n) = digit1(remaining)?;
+    let (remaining, _) = multispace0(remaining)?;
+
+    Ok((remaining, Arg::Cst(Int(n.parse::<i32>().unwrap()))))
+}
 
 /// Variable arguments are of the form:
 ///   - x
-named!(variable<&str, Arg>,
-    ws!(do_parse!(
-        var: alphanumeric >>
-        (Arg::Var(var.to_string()))
-    ))
-);
+fn variable(s: &str) -> IResult<&str, Arg, nom::error::Error<&str>> {
+    let (remaining, _) = multispace0(s)?;
+    let (remaining, var) = alphanumeric1(remaining)?;
+    let (remaining, _) = multispace0(remaining)?;
 
-named!(interval<&str, TimeInterval>,
-     ws!(alt_complete!(
-            inf_interval | fin_interval
-    ))
-);
+    Ok((remaining, Arg::Var(var.to_string())))
+}
 
+fn interval(s: &str) -> IResult<&str, TimeInterval, nom::error::Error<&str>> {
+    alt((inf_interval, fin_interval))(s)
+}
 
-named!(fin_interval<&str, TimeInterval>,
-    ws!(do_parse!(
-       open_paran: take!(1) >>
-       start: digit >>
-       tag!(",") >>
-       end: digit >>
-       closing_paran: take!(1) >>
-       (if open_paran == "[" && closing_paran == "]" {
-           TimeInterval::new(TS::new(start.parse::<usize>().unwrap()), TS::new(end.parse::<usize>().unwrap()))
-       } else if open_paran == "(" && closing_paran == ")" {
-            TimeInterval::new(TS::new(start.parse::<usize>().unwrap()+1), TS::new(end.parse::<usize>().unwrap()-1))
-       } else if open_paran == "[" && closing_paran == ")" {
-            TimeInterval::new(TS::new(start.parse::<usize>().unwrap()), TS::new(end.parse::<usize>().unwrap()-1))
-       } else { //if open_paran == "(" && closing_paran == "]" {
-            TimeInterval::new(TS::new(start.parse::<usize>().unwrap()+1), TS::new(end.parse::<usize>().unwrap()))
-       })
-    ))
-);
+fn fin_interval(s: &str) -> IResult<&str, TimeInterval, nom::error::Error<&str>> {
+    let (remaining, _) = multispace0(s)?;
+    let (remaining, open_paran) = take(1usize)(remaining)?;
+    let (remaining, start) = digit1(remaining)?;
+    let (remaining, _) = tag(",")(remaining)?;
+    let (remaining, end) = digit1(remaining)?;
+    let (remaining, closing_paran) = take(1usize)(remaining)?;
+    let (remaining, _) = multispace0(remaining)?;
 
-named!(inf_interval<&str, TimeInterval>,
-    ws!(do_parse!(
-       open_paran: take!(1) >>
-       start: digit >>
-       tag!(",") >>
-        tag!("*)") >>
-       (if open_paran == "[" {
-           TimeInterval::new(TS::new(start.parse::<usize>().unwrap()), TS::INFINITY)
-        } else {
-            TimeInterval::new(TS::new(start.parse::<usize>().unwrap()+1), TS::INFINITY)
-        })
-    ))
-);
+    let x = if open_paran == "[" && closing_paran == "]" {
+        TimeInterval::new(TS::new(start.parse::<usize>().unwrap()), TS::new(end.parse::<usize>().unwrap()))
+    } else if open_paran == "(" && closing_paran == ")" {
+        TimeInterval::new(TS::new(start.parse::<usize>().unwrap()+1), TS::new(end.parse::<usize>().unwrap()-1))
+    } else if open_paran == "[" && closing_paran == ")" {
+        TimeInterval::new(TS::new(start.parse::<usize>().unwrap()), TS::new(end.parse::<usize>().unwrap()-1))
+    } else { //if open_paran == "(" && closing_paran == "]" {
+        TimeInterval::new(TS::new(start.parse::<usize>().unwrap()+1), TS::new(end.parse::<usize>().unwrap()))
+    };
+
+    Ok((remaining, x))
+}
+
+fn inf_interval(s: &str) -> IResult<&str, TimeInterval, nom::error::Error<&str>> {
+    let (remaining, _) = multispace0(s)?;
+    let (remaining, open_paran) = take(1usize)(remaining)?;
+    let (remaining, start) = digit1(remaining)?;
+    let (remaining, _) = tag(",*)")(remaining)?;
+    let (remaining, _) = multispace0(remaining)?;
+
+    let x = if open_paran == "[" {
+        TimeInterval::new(TS::new(start.parse::<usize>().unwrap()), TS::INFINITY)
+    } else {
+        TimeInterval::new(TS::new(start.parse::<usize>().unwrap()+1), TS::INFINITY)
+    };
+
+    Ok((remaining, x))
+}
 
 #[cfg(test)]
 mod tests {

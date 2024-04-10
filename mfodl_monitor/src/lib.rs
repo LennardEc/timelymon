@@ -1,9 +1,7 @@
-#[macro_use]
 extern crate nom;
 extern crate core;
 extern crate timely;
 extern crate timely_communication;
-// #[macro_use]
 extern crate abomonation;
 #[macro_use]
 extern crate abomonation_derive;

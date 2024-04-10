@@ -1,18 +1,19 @@
-use nom::IResult::*;
-use nom::{alphanumeric, digit, IResult};
+use nom::{IResult};
 use std::collections::{BTreeMap, HashSet};
 use std::io::{BufRead, BufReader};
 use std::path::PathBuf;
 
 use parser::formula_syntax_tree::{Formula, Constant, build_fact_const};
 use std::fs::File;
-use Formula::CstFact;
+use nom::branch::alt;
+use nom::bytes::complete::{tag, tag_no_case, take_until, take_while};
+use nom::character::complete::{alphanumeric0, char, digit1, multispace0};
+use nom::combinator::{complete, opt};
+use nom::multi::separated_list0;
 
 use parser::csv_parser::ParserReturn::Watermark;
 use parser::csv_parser::Segment::{Epoch, Seg};
-
-use parser::formula_syntax_tree::Constant::Str;
-use parser::formula_syntax_tree::Constant::Int;
+use parser::formula_syntax_tree::Constant::{Int, Str};
 
 pub enum Segment {
     Epoch(i64),
@@ -65,19 +66,19 @@ pub fn parse_file_to_segments(path: PathBuf) -> Vec<Segment> {
     result
 }
 
-pub fn parse_line_to_triple(line: String) -> Option<(Formula, usize, usize)> {
+/*pub fn parse_line_to_triple(line: String) -> Option<(Formula, usize, usize)> {
     let result = parse_command(&line);
     match result {
-        Done(_a, tri) => Some(tri),
+        Ok((_a, tri)) => Some(tri),
         _ => None,
     }
-}
+}*/
 
 pub fn parser_extended_wrapper(line: String) -> ParserReturn {
     let mut res = ParserReturn::Error("".to_string());
 
     match parser_extended(&line) {
-        Done(_, p) => {res = p}
+        Ok((_, p)) => {res = p}
         _ => {}
     }
 
@@ -91,14 +92,19 @@ pub fn parse_csv_file_to_vec(path: PathBuf) -> BTreeMap<(usize, usize), Vec<Stri
             let file = BufReader::new(&f);
             for line in file.lines() {
                 let l = line.unwrap();
-                match parse_command(&l) {
-                    Done(_a, (f, tp, ts)) => {
-                        result
-                            .entry((tp.clone(), ts.clone()))
-                            .or_default()
-                            .push(f.to_string());
+                match parse_command_extended(&l) {
+                    Ok((_, res)) => {
+                        match res {
+                            ParserReturn::Data(tp, ts, f) => {
+                                result
+                                    .entry((tp.clone(), ts.clone()))
+                                    .or_default()
+                                    .push(f.to_string());
+                            }
+                            _ => {}
+                        }
                     }
-                    _ => {}
+                    Err(_) => {}
                 }
             }
         }
@@ -114,13 +120,17 @@ pub fn parse_delay_csv_file_to_vec(path: String) -> (usize, Vec<(usize, usize, V
         let file = BufReader::new(&f);
         for line in file.lines() {
             let l = line.unwrap();
-            match parse_delay_command(&l) {
-                Done(_a, (f, tp, ts)) => {
-                    result.push((tp.clone(), ts.clone(), f.to_string()));
-                    tps.insert(tp);
+            match parse_command_extended(&l) {
+                Ok((_, res)) => {
+                    match res {
+                        ParserReturn::Data(tp, ts, f) => {
+                            result.push((tp.clone(), ts.clone(), f.to_string()));
+                            tps.insert(tp);
+                        }
+                        _ => {}
+                    }
                 }
-                _ => {
-                }
+                Err(_) => {}
             }
         }
     }
@@ -160,7 +170,7 @@ pub fn parse_verimon_results(path: String, (flag, max_ts) : (bool, usize)) -> BT
         for line in file.lines() {
             let l = line.unwrap();
             match parse_result(&l) {
-                Done(_a, (tp, ts, mut vec)) => {
+                Ok((_a, (tp, ts, mut vec))) => {
                     //println!("tp {} and ts {} length {}", tp.clone(), ts.clone(), vec.len());
 
                     if flag {
@@ -186,7 +196,7 @@ pub fn parse_timelymon_results(path: String) -> BTreeMap<usize, Vec<Vec<Constant
         for line in file.lines() {
             let l = line.unwrap();
             match parse_timely_result(&l) {
-                Done(_a, (tp, mut vec)) => {
+                Ok((_a, (tp, mut vec))) => {
                     //println!("tp {} and ts {} length {}", tp.clone(), ts.clone(), vec.len());
                     result
                         .entry(tp.clone())
@@ -205,50 +215,55 @@ pub fn parse_timelymon_results(path: String) -> BTreeMap<usize, Vec<Vec<Constant
 
 pub fn parse_gen_fma_wrapper(input: String) -> (String, String) {
     match parse_gen_fma(&input) {
-        Done(_, (sig, mft)) => {
-            (sig.to_string(), mft.to_string())
+        Ok((_, (sig, mft))) => {
+            (sig, mft)
         }
         _ => ("".to_string(), "".to_string())
     }
 }
 
-named!(parse_gen_fma<&str, (String, String)>,
-   ws!(do_parse!(
-        take_until_and_consume!("SIGNATURE:") >>
-        sig: take_until!("MFOTL FORMULA:") >>
-        tag!("MFOTL FORMULA:") >>
-        formula: take_while!(|x| true) >>
-        (sig.to_string(), formula.to_string())
-    ))
-);
+fn parse_gen_fma(s: &str) -> IResult<&str, (String, String), nom::error::Error<&str>> {
+    let (remaining, _) = multispace0(s)?;
+    let (remaining, _) = take_until("SIGNATURE:")(remaining)?;
+    let (remaining, _) = tag("SIGNATURE:")(remaining)?;
+    let (remaining, sig) = take_until("MFOTL FORMULA:")(remaining)?;
+    let (remaining, _) = tag("MFOTL FORMULA:")(remaining)?;
+    let (remaining, formula) = take_while(|_| true)(remaining)?;
+    let (remaining, _) = multispace0(remaining)?;
+    Ok((remaining, (sig.to_string(), formula.to_string())))
+}
 
-// todo parse signature
-named!(parse_result<&str, (usize, usize, Vec<Vec<Constant>>)>,
-    ws!(do_parse!(
-        //tag!("@1 (time point 1): ") >>
-        tag!("@") >>
-        ts: digit >>
-        tag!("(time point ") >>
-        //tag!(" (time point ") >>
-        tp: digit >>
-        tag!("): ") >>
-        vecs: tuples >>
-        (tp.parse::<usize>().unwrap(), ts.parse::<usize>().unwrap(), vecs)
-    ))
-);
+fn parse_result(s: &str) -> IResult<&str, (usize, usize, Vec<Vec<Constant>>), nom::error::Error<&str>> {
+    let (remaining, _) = multispace0(s)?;
+    let (remaining, _) = tag("@")(remaining)?;
+    let (remaining, _) = multispace0(remaining)?;
+    let (remaining, ts) = digit1(remaining)?;
+    let (remaining, _) = multispace0(remaining)?;
+    let (remaining, _) = tag("(time point ")(remaining)?;
+    let (remaining, _) = multispace0(remaining)?;
+    let (remaining, tp) = digit1(remaining)?;
+    let (remaining, _) = multispace0(remaining)?;
+    let (remaining, _) = tag("): ")(remaining)?;
+    let (remaining, _) = multispace0(remaining)?;
+    let (remaining, vecs) = tuples(remaining)?;
+    Ok((remaining, (tp.parse::<usize>().unwrap(), ts.parse::<usize>().unwrap(), vecs)))
+}
 
-named!(parse_timely_result<&str, (usize, Vec<Vec<Constant>>)>,
-    ws!(do_parse!(
-        //tag!("@1 (time point 1): ") >>
-        tag!("@") >>
-        ts: digit >>
-        tag!("(time point ") >>
-        tp: digit >>
-        tag!("): ") >>
-        vecs: tuples >>
-        (tp.parse::<usize>().unwrap(), vecs)
-    ))
-);
+fn parse_timely_result(s: &str) -> IResult<&str, (usize, Vec<Vec<Constant>>), nom::error::Error<&str>> {
+    let (remaining, _) = multispace0(s)?;
+    let (remaining, _) = tag("@")(remaining)?;
+    let (remaining, _) = multispace0(remaining)?;
+    let (remaining, _) = digit1(remaining)?;
+    let (remaining, _) = multispace0(remaining)?;
+    let (remaining, _) = tag("(time point ")(remaining)?;
+    let (remaining, _) = multispace0(remaining)?;
+    let (remaining, tp) = digit1(remaining)?;
+    let (remaining, _) = multispace0(remaining)?;
+    let (remaining, _) = tag("): ")(remaining)?;
+    let (remaining, _) = multispace0(remaining)?;
+    let (remaining, vecs) = tuples(remaining)?;
+    Ok((remaining, (tp.parse::<usize>().unwrap(), vecs)))
+}
 
 fn tuples(input: &str) -> IResult<&str, Vec<Vec<Constant>>> {
     let mut res = Vec::with_capacity(2);
@@ -256,7 +271,7 @@ fn tuples(input: &str) -> IResult<&str, Vec<Vec<Constant>>> {
     // repeat calling tuple
     loop {
         match ntuple(str) {
-            Done(st, r) => {
+            Ok((st, r)) => {
                 res.push(r);
                 str = st;
             }
@@ -264,18 +279,68 @@ fn tuples(input: &str) -> IResult<&str, Vec<Vec<Constant>>> {
         }
     }
 
-    return Done(str, res);
+    return Ok((str, res));
 }
 
-named!(ntuple<&str, Vec<Constant>>,
-    ws!(do_parse!(
-        tag!("(") >>
-        args: separated_list_complete!(tag!(","), arg) >>
-        tag!(")") >>
-        (args)
-    ))
-);
+fn ntuple(s: &str) -> IResult<&str, Vec<Constant>, nom::error::Error<&str>> {
+    let (remaining, _) = multispace0(s)?;
+    let (remaining, _) = tag("(")(remaining)?;
+    let (remaining, _) = multispace0(remaining)?;
+    let (remaining, args) = separated_list0(tag(","), arg)(remaining)?;
+    let (remaining, _) = multispace0(remaining)?;
+    let (remaining, _) = tag(")")(remaining)?;
+    let (remaining, _) = multispace0(remaining)?;
+    Ok((remaining, args))
+}
 
+/*fn parse_delay_command(s: &str) -> IResult<&str, (Formula, usize, usize), nom::error::Error<&str>> {
+    // annotation
+    let (remaining, _) = multispace0(s)?;
+    let (remaining, _) = digit1(remaining)?;
+    let (remaining, _) = tag("'")(remaining)?;
+    let (remaining, _) = multispace0(remaining)?;
+
+    // command
+    let (remaining, command) = take_until(",")(remaining)?;
+    let (remaining, _) = multispace0(remaining)?;
+
+    //tp
+    let (remaining, _) = char(',')(remaining)?;
+    let (remaining, _) = multispace0(remaining)?;
+    let (remaining, _) = tag("tp")(remaining)?;
+    let (remaining, _) = multispace0(remaining)?;
+    let (remaining, _) = char('=')(remaining)?;
+    let (remaining, _) = multispace0(remaining)?;
+    let (remaining, tp) = digit1(remaining)?;
+    let (remaining, _) = multispace0(remaining)?;
+
+    //ts
+    let (remaining, _) = char(',')(remaining)?;
+    let (remaining, _) = multispace0(remaining)?;
+    let (remaining, _) = tag("ts")(remaining)?;
+    let (remaining, _) = multispace0(remaining)?;
+    let (remaining, _) = char('=')(remaining)?;
+    let (remaining, _) = multispace0(remaining)?;
+    let (remaining, ts) = digit1(remaining)?;
+    let (remaining, _) = multispace0(remaining)?;
+
+    //options
+    let (remaining, _) = char(',')(remaining)?;
+    let (remaining, _) = multispace0(remaining)?;
+    let (remaining, _) = alphanumeric0(remaining)?;
+    let (remaining, _) = multispace0(remaining)?;
+    let (remaining, _) = char('=')(remaining)?;
+    let (remaining, _) = multispace0(remaining)?;
+    let (remaining, opt_args) = opt(complete(tailing_arguments))(remaining)?;
+    let (remaining, _) = multispace0(remaining)?;
+
+    let x = match opt_args {
+        Some(args) => ParserReturn::Data(tp.parse::<usize>().unwrap(), ts.parse::<usize>().unwrap(), build_fact_const(command, args)),
+        None => ParserReturn::Data(tp.parse::<usize>().unwrap(), ts.parse::<usize>().unwrap(), build_fact_const(command, vec![]))
+    };
+
+    Ok((remaining, x))
+}
 named!(parse_delay_command<&str, (Formula, usize, usize)>,
     ws!(do_parse!(
         digit >> tag!("'") >>
@@ -288,6 +353,7 @@ named!(parse_delay_command<&str, (Formula, usize, usize)>,
         tag!("ts") >>
         char!('=') >>
         ts: digit >>
+
         char!(',') >>
         alphanumeric >>
         char!('=') >>
@@ -313,7 +379,7 @@ named!(parse_command<&str, (Formula, usize, usize)>,
         args: separated_list_complete!(attr_name, arg) >>
         (build_fact_const(command, args), tp.parse::<usize>().unwrap(), ts.parse::<usize>().unwrap())
     ))
-);
+);*/
 
 
 #[derive(PartialEq, Debug)]
@@ -323,32 +389,31 @@ pub enum ParserReturn {
     Error(String)
 }
 
-named!(parser_extended<&str, ParserReturn>,
-    ws!(alt!(
-        parse_command_extended | parse_watermark_extended | error_extended
-    ))
-);
-
-
-fn error_extended(input: &str) -> IResult<&str, ParserReturn> {
-    let err = format!("Unable to parse: {}", input);
-    return Done("", ParserReturn::Error(err));
+fn parser_extended(s: &str) -> IResult<&str, ParserReturn, nom::error::Error<&str>> {
+    let (remaining, _) = multispace0(s)?;
+    alt((parse_command_extended, parse_watermark_extended, error_extended))(remaining)
 }
 
 
-named!(parse_watermark_extended<&str, ParserReturn>,
-    ws!(do_parse!(
-        opt!(take_until!("W")) >>
-        opt!(take_until!("w")) >>
-        tag_no_case!("watermark") >>
-        sign : opt!(tag!("-")) >>
-        watermark : digit >>
-        opt!(tag!("<")) >>
-        (Watermark(transform_number(sign, watermark)))
-    ))
-);
+fn error_extended(input: &str) -> IResult<&str, ParserReturn, nom::error::Error<&str>> {
+    let err = format!("Unable to parse: {}", input);
+    return Ok(("", ParserReturn::Error(err)));
+}
 
-named!(parse_delay_command_extended<&str, ParserReturn>,
+fn parse_watermark_extended(s: &str) -> IResult<&str, ParserReturn, nom::error::Error<&str>> {
+    let (remaining, _) = multispace0(s)?;
+    let (remaining, _) = opt(take_until("W"))(remaining)?;
+    let (remaining, _) = opt(take_until("w"))(remaining)?;
+    let (remaining, _) = tag_no_case("watermark")(remaining)?;
+    let (remaining, _) = multispace0(remaining)?;
+    let (remaining, sign) = opt(tag("-"))(remaining)?;
+    let (remaining, watermark) = digit1(remaining)?;
+    let (remaining, _) = opt(tag("<"))(remaining)?;
+    let (remaining, _) = multispace0(remaining)?;
+    Ok((remaining, (Watermark(transform_number(sign, watermark)))))
+}
+
+/*named!(parse_delay_command_extended<&str, ParserReturn>,
     ws!(do_parse!(
         digit >> tag!("'") >> command: take_until!(",") >>
         char!(',') >> tag!("tp") >> char!('=') >> tp: digit >>
@@ -356,38 +421,68 @@ named!(parse_delay_command_extended<&str, ParserReturn>,
         char!(',') >> alphanumeric >> char!('=') >> args: separated_list_complete!(attr_name, arg) >>
         (ParserReturn::Data(tp.parse::<usize>().unwrap(), ts.parse::<usize>().unwrap(), build_fact_const(command, args)))
     ))
-);
+);*/
 
-named!(parse_command_extended<&str, ParserReturn>,
-    ws!(do_parse!(
-        opt!(digit) >> opt!(tag!("'")) >> command: take_until!(",") >>
-        char!(',') >> tag!("tp") >> char!('=') >> tp: digit >>
-        char!(',') >> tag!("ts") >> char!('=') >> ts: digit >>
-        opt_args: opt!(complete!(tailing_arguments)) >>
-        //char!(',') >> alphanumeric >> char!('=') >> args: separated_list_complete!(attr_name, arg) >>
-        (match opt_args {
-            Some(args) => ParserReturn::Data(tp.parse::<usize>().unwrap(), ts.parse::<usize>().unwrap(), build_fact_const(command, args)),
-            None => ParserReturn::Data(tp.parse::<usize>().unwrap(), ts.parse::<usize>().unwrap(), build_fact_const(command, vec![]))
-        })
-    ))
-);
+fn parse_command_extended(s: &str) -> IResult<&str, ParserReturn, nom::error::Error<&str>> {
+    let (remaining, _) = multispace0(s)?;
+    let (remaining, _) = opt(digit1)(remaining)?;
+    let (remaining, _) = opt(tag("'"))(remaining)?;
+    let (remaining, _) = multispace0(remaining)?;
+    let (remaining, command) = take_until(",")(remaining)?;
+    let (remaining, _) = multispace0(remaining)?;
 
-named!(tailing_arguments<&str, Vec<Constant>>,
-   ws!(do_parse!(
-        char!(',') >> alphanumeric >> char!('=') >>
-        args: separated_list_complete!(attr_name, arg) >>
-        (args)
-    ))
-);
+    //tp
+    let (remaining, _) = char(',')(remaining)?;
+    let (remaining, _) = multispace0(remaining)?;
+    let (remaining, _) = tag("tp")(remaining)?;
+    let (remaining, _) = multispace0(remaining)?;
+    let (remaining, _) = char('=')(remaining)?;
+    let (remaining, _) = multispace0(remaining)?;
+    let (remaining, tp) = digit1(remaining)?;
+    let (remaining, _) = multispace0(remaining)?;
 
-named!(parse_empty_command<&str, ParserReturn>,
+    //ts
+    let (remaining, _) = char(',')(remaining)?;
+    let (remaining, _) = multispace0(remaining)?;
+    let (remaining, _) = tag("ts")(remaining)?;
+    let (remaining, _) = multispace0(remaining)?;
+    let (remaining, _) = char('=')(remaining)?;
+    let (remaining, _) = multispace0(remaining)?;
+    let (remaining, ts) = digit1(remaining)?;
+    let (remaining, _) = multispace0(remaining)?;
+
+    //options
+    let (remaining, opt_args) = opt(complete(tailing_arguments))(remaining)?;
+    let (remaining, _) = multispace0(remaining)?;
+
+    let x = match opt_args {
+        Some(args) => ParserReturn::Data(tp.parse::<usize>().unwrap(), ts.parse::<usize>().unwrap(), build_fact_const(command, args)),
+        None => ParserReturn::Data(tp.parse::<usize>().unwrap(), ts.parse::<usize>().unwrap(), build_fact_const(command, vec![]))
+    };
+
+    Ok((remaining, x))
+}
+
+fn tailing_arguments(s: &str) -> IResult<&str, Vec<Constant>, nom::error::Error<&str>> {
+    let (remaining, _) = multispace0(s)?;
+    let (remaining, _) = char(',')(remaining)?;
+    let (remaining, _) = multispace0(remaining)?;
+    let (remaining, _) = alphanumeric0(remaining)?;
+    let (remaining, _) = char('=')(remaining)?;
+    let (remaining, _) = multispace0(remaining)?;
+    let (remaining, args) = separated_list0(attr_name, arg)(remaining)?;
+    let (remaining, _) = multispace0(remaining)?;
+    Ok((remaining, args))
+}
+
+/*named!(parse_empty_command<&str, ParserReturn>,
     ws!(do_parse!(
         opt!(digit) >> opt!(tag!("'")) >> command: take_until!(",") >>
         char!(',') >> tag!("tp") >> char!('=') >> tp: digit >>
         char!(',') >> tag!("ts") >> char!('=') >> ts: digit >>
         (ParserReturn::Data(tp.parse::<usize>().unwrap(), ts.parse::<usize>().unwrap(), CstFact(command.to_string(), vec![])))
     ))
-);
+);*/
 
 fn transform_number(opt: Option<&str>, num: &str) -> i64 {
     let mut n = num.parse::<i64>().unwrap();
@@ -399,80 +494,85 @@ fn transform_number(opt: Option<&str>, num: &str) -> i64 {
     return n.clone();
 }
 
-named!(attr_name<&str, &str>,
-    ws!(do_parse!(
-        tag!(",") >>
-        name: alphanumeric >>
-        tag!("=") >>
-        (name)
-    ))
-);
+fn attr_name(s: &str) -> IResult<&str, &str, nom::error::Error<&str>> {
+    let (remaining, _) = multispace0(s)?;
+    let (remaining, _) = tag(",")(remaining)?;
+    let (remaining, _) = multispace0(remaining)?;
+    let (remaining, name) = alphanumeric0(remaining)?;
+    let (remaining, _) = multispace0(remaining)?;
+    let (remaining, _) = tag("=")(remaining)?;
+    let (remaining, _) = multispace0(remaining)?;
+    Ok((remaining, name))
+}
 
-named!(arg<&str, Constant>,
-    ws!(alt!(
-        number | string | unknown
-    ))
-);
+fn arg(s: &str) -> IResult<&str, Constant, nom::error::Error<&str>> {
+    let (remaining, _) = multispace0(s)?;
+    alt((number, string, unknown))(remaining)
+}
 
-named!(unknown<&str, Constant>,
-    ws!(do_parse!(
-        tag!("[unknown]") >>
-        (Str("[unknown]".to_string()))
-    ))
-);
+fn string(s: &str) -> IResult<&str, Constant, nom::error::Error<&str>> {
+    let (remaining, _) = multispace0(s)?;
+    alt((single_qoutes, double_qoutes, no_qoutes))(remaining)
+}
 
-named!(single_qoutes<&str, Constant>,
-    ws!(do_parse!(
-        tag!("'") >>
-        s : take_until!("'") >>
-        tag!("'") >>
-        (Str(s.to_string()))
-    ))
-);
+fn single_qoutes(s: &str) -> IResult<&str, Constant, nom::error::Error<&str>> {
+    let (remaining, _) = multispace0(s)?;
+    let (remaining, _) = tag("'")(remaining)?;
+    let (remaining, _) = multispace0(remaining)?;
+    let (remaining, s) = take_until("'")(remaining)?;
+    let (remaining, _) = multispace0(remaining)?;
+    let (remaining, _) = tag("'")(remaining)?;
+    let (remaining, _) = multispace0(remaining)?;
+    Ok((remaining, Str(s.to_string())))
+}
 
-named!(double_qoutes<&str, Constant>,
-    ws!(do_parse!(
-        tag!("\"") >>
-        s : take_until!("\"") >>
-        tag!("\"") >>
-        (Str(s.to_string()))
-    ))
-);
+fn double_qoutes(s: &str) -> IResult<&str, Constant, nom::error::Error<&str>> {
+    let (remaining, _) = multispace0(s)?;
+    let (remaining, _) = tag("\"")(remaining)?;
+    let (remaining, _) = multispace0(remaining)?;
+    let (remaining, s) = take_until("\"")(remaining)?;
+    let (remaining, _) = multispace0(remaining)?;
+    let (remaining, _) = tag("\"")(remaining)?;
+    let (remaining, _) = multispace0(remaining)?;
+    Ok((remaining, Str(s.to_string())))
+}
 
-named!(no_qoutes<&str, Constant>,
-    ws!(do_parse!(
-        s: alphanumeric >>
-        (Str(s.to_string()))
-    ))
-);
+fn no_qoutes(s: &str) -> IResult<&str, Constant, nom::error::Error<&str>> {
+    let (remaining, _) = multispace0(s)?;
+    let (remaining, s) = take_until("\"")(remaining)?;
+    let (remaining, _) = multispace0(remaining)?;
+    Ok((remaining, Str(s.to_string())))
+}
 
-named!(string<&str, Constant>,
-    ws!(alt!(
-        single_qoutes | double_qoutes | no_qoutes
-    ))
-);
+fn unknown(s: &str) -> IResult<&str, Constant, nom::error::Error<&str>> {
+    let (remaining, _) = multispace0(s)?;
+    let (remaining, _) = tag("[unknown]")(remaining)?;
+    let (remaining, _) = multispace0(remaining)?;
+    Ok((remaining, Str("[unknown]".to_string())))
+}
 
-named!(number<&str, Constant>,
-    alt!(
-        constant_number | pure_number
-    )
-);
+fn number(s: &str) -> IResult<&str, Constant, nom::error::Error<&str>> {
+    let (remaining, _) = multispace0(s)?;
+    alt((constant_number, pure_number))(remaining)
+}
 
-named!(constant_number<&str, Constant>,
-    ws!(do_parse!(
-        tag!("Int(") >>
-        n: digit >>
-        tag!(")") >>
-        (Int(n.parse::<i32>().unwrap()))
-    ))
-);
+fn constant_number(s: &str) -> IResult<&str, Constant, nom::error::Error<&str>> {
+    let (remaining, _) = multispace0(s)?;
+    let (remaining, _) = tag("Int(")(remaining)?;
+    let (remaining, _) = multispace0(remaining)?;
+    let (remaining, n) = digit1(remaining)?;
+    let (remaining, _) = multispace0(remaining)?;
+    let (remaining, _) = tag(")")(remaining)?;
+    let (remaining, _) = multispace0(remaining)?;
+    Ok((remaining, Int(n.parse::<i32>().unwrap())))
+}
 
-named!(pure_number<&str, Constant>,
-    ws!(do_parse!(
-        n: digit >>
-        (Int(n.parse::<i32>().unwrap()))
-    ))
-);
+fn pure_number(s: &str) -> IResult<&str, Constant, nom::error::Error<&str>> {
+    let (remaining, _) = multispace0(s)?;
+    let (remaining, n) = digit1(remaining)?;
+    let (remaining, _) = multispace0(remaining)?;
+    Ok((remaining, Int(n.parse::< i32> ().unwrap())))
+}
 
 #[cfg(test)]
 mod tests {
