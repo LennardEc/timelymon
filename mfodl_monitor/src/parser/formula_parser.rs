@@ -219,6 +219,7 @@ fn or_since(s: &str) -> IResult<&str, (Formula, TimeInterval), nom::error::Error
 fn temp_or_until(s: &str) -> IResult<&str, Formula, nom::error::Error<&str>> {
     let (remaining, _) = multispace0(s)?;
     let (remaining, lhs) = formula_l1(remaining)?;
+    let (remaining, _) = multispace0(remaining)?;
     let (remaining, rhs) = opt(or_until)(remaining)?;
     let (remaining, _) = multispace0(remaining)?;
 
@@ -243,28 +244,35 @@ fn temp_or_until(s: &str) -> IResult<&str, Formula, nom::error::Error<&str>> {
 fn or_until(s: &str) -> IResult<&str, (Formula, TimeInterval), nom::error::Error<&str>> {
     let (remaining, _) = multispace0(s)?;
     let (remaining, _) = tag("UNTIL")(remaining)?;
+    let (remaining, _) = multispace0(remaining)?;
     let (remaining, time_frame) = interval(remaining)?;
+    let (remaining, _) = multispace0(remaining)?;
     let (remaining, e) = formula_l1(remaining)?;
+    let (remaining, _) = multispace0(remaining)?;
     Ok((remaining, (e, time_frame)))
 }
 
 // formula_l1 = not | formula_l2
 fn formula_l1(s: &str) -> IResult<&str, Formula, nom::error::Error<&str>> {
-    alt((not, formula_l2))(s)
+    let (remaining, _) = multispace0(s)?;
+    alt((not, formula_l2))(remaining)
 }
 
 // formula_l2 = temporal | once | historically | always | prev | bracketted_formula |
 //              exists | forall | fact
 fn formula_l2(s: &str) -> IResult<&str, Formula, nom::error::Error<&str>> {
+    let (remaining, _) = multispace0(s)?;
     alt((true_f, false_f, base_value, once,
             eventually, bracketted_formula, prev, next, forall, exists,
-            empty_fact, fact, eos, num_equals, equals, always, historically))(s)
+            empty_fact, fact, eos, num_equals, equals, always, historically))(remaining)
 }
 
 fn equals(s: &str) -> IResult<&str, Formula, nom::error::Error<&str>> {
     let (remaining, _) = multispace0(s)?;
     let (remaining, var) = variable(remaining)?;
+    let (remaining, _) = multispace0(remaining)?;
     let (remaining, _) = tag("=")(remaining)?;
+    let (remaining, _) = multispace0(remaining)?;
     let (remaining, val) = alt((string, number, variable))(remaining)?;
     let (remaining, _) = multispace0(remaining)?;
 
@@ -281,7 +289,9 @@ fn equals(s: &str) -> IResult<&str, Formula, nom::error::Error<&str>> {
 fn num_equals(s: &str) -> IResult<&str, Formula, nom::error::Error<&str>> {
     let (remaining, _) = multispace0(s)?;
     let (remaining, var) = digit1(remaining)?;
+    let (remaining, _) = multispace0(remaining)?;
     let (remaining, _) = tag("=")(remaining)?;
+    let (remaining, _) = multispace0(remaining)?;
     let (remaining, val) = digit1(remaining)?;
     let (remaining, _) = multispace0(remaining)?;
 
@@ -296,26 +306,33 @@ fn num_equals(s: &str) -> IResult<&str, Formula, nom::error::Error<&str>> {
 fn prev(s: &str) -> IResult<&str, Formula, nom::error::Error<&str>> {
     let (remaining, _) = multispace0(s)?;
     let (remaining, _) = tag("PREVIOUS")(remaining)?;
+    let (remaining, _) = multispace0(remaining)?;
     let (remaining, time_frame) = interval(remaining)?;
+    let (remaining, _) = multispace0(remaining)?;
     let (remaining, rhs) = formula_l2(remaining)?;
-
+    let (remaining, _) = multispace0(remaining)?;
     Ok((remaining, build_prev(rhs, time_frame)))
 }
 
 fn next(s: &str) -> IResult<&str, Formula, nom::error::Error<&str>> {
     let (remaining, _) = multispace0(s)?;
     let (remaining, _) = tag("NEXT")(remaining)?;
+    let (remaining, _) = multispace0(remaining)?;
     let (remaining, time_frame) = interval(remaining)?;
+    let (remaining, _) = multispace0(remaining)?;
     let (remaining, rhs) = formula_l2(remaining)?;
-
+    let (remaining, _) = multispace0(remaining)?;
     Ok((remaining, build_next(rhs, time_frame)))
 }
 
 fn always(s: &str) -> IResult<&str, Formula, nom::error::Error<&str>> {
     let (remaining, _) = multispace0(s)?;
     let (remaining, _) = tag("ALWAYS")(remaining)?;
+    let (remaining, _) = multispace0(remaining)?;
     let (remaining, time_frame) = interval(remaining)?;
+    let (remaining, _) = multispace0(remaining)?;
     let (remaining, rhs) = formula_l2(remaining)?;
+    let (remaining, _) = multispace0(remaining)?;
 
     Ok((remaining, build_always(rhs, time_frame)))
 }
@@ -323,8 +340,11 @@ fn always(s: &str) -> IResult<&str, Formula, nom::error::Error<&str>> {
 fn historically(s: &str) -> IResult<&str, Formula, nom::error::Error<&str>> {
     let (remaining, _) = multispace0(s)?;
     let (remaining, _) = alt((tag("PAST_ALWAYS"), tag("HISTORICALLY")))(remaining)?;
+    let (remaining, _) = multispace0(remaining)?;
     let (remaining, time_frame) = interval(remaining)?;
+    let (remaining, _) = multispace0(remaining)?;
     let (remaining, rhs) = formula_l2(remaining)?;
+    let (remaining, _) = multispace0(remaining)?;
 
     Ok((remaining, build_historically(rhs, time_frame)))
 }
@@ -332,8 +352,11 @@ fn historically(s: &str) -> IResult<&str, Formula, nom::error::Error<&str>> {
 fn once(s: &str) -> IResult<&str, Formula, nom::error::Error<&str>> {
     let (remaining, _) = multispace0(s)?;
     let (remaining, _) = tag("ONCE")(remaining)?;
+    let (remaining, _) = multispace0(remaining)?;
     let (remaining, time_frame) = interval(remaining)?;
+    let (remaining, _) = multispace0(remaining)?;
     let (remaining, rhs) = formula_l2(remaining)?;
+    let (remaining, _) = multispace0(remaining)?;
 
     Ok((remaining, build_once(rhs, time_frame)))
 }
@@ -341,8 +364,11 @@ fn once(s: &str) -> IResult<&str, Formula, nom::error::Error<&str>> {
 fn eventually(s: &str) -> IResult<&str, Formula, nom::error::Error<&str>> {
     let (remaining, _) = multispace0(s)?;
     let (remaining, _) = tag("EVENTUALLY")(remaining)?;
+    let (remaining, _) = multispace0(remaining)?;
     let (remaining, time_frame) = interval(remaining)?;
+    let (remaining, _) = multispace0(remaining)?;
     let (remaining, rhs) = formula_l2(remaining)?;
+    let (remaining, _) = multispace0(remaining)?;
 
     Ok((remaining, build_eventually(rhs, time_frame)))
 }
@@ -355,7 +381,8 @@ pub fn parse_formula_fact(s: &str) -> Formula {
 }
 
 fn fact_entry(s: &str) -> IResult<&str, Formula, nom::error::Error<&str>> {
-    alt((fact, empty_fact))(s)
+    let (remaining, _) = multispace0(s)?;
+    alt((fact, empty_fact))(remaining)
 }
 
 // Parses a FACT of the form:
@@ -419,6 +446,7 @@ fn false_f(input: &str) -> IResult<&str, Formula, nom::error::Error<&str>> {
 fn not(s: &str) -> IResult<&str, Formula, nom::error::Error<&str>> {
     let (remaining, _) = multispace0(s)?;
     let (remaining, _) = tag("NOT")(remaining)?;
+    let (remaining, _) = multispace0(remaining)?;
     let (remaining, f) = formula_l1(remaining)?;
     let (remaining, _) = multispace0(remaining)?;
 
@@ -453,8 +481,11 @@ fn exists(s: &str) -> IResult<&str, Formula, nom::error::Error<&str>> {
 fn forall(s: &str) -> IResult<&str, Formula, nom::error::Error<&str>> {
     let (remaining, _) = multispace0(s)?;
     let (remaining, _) = tag("FORALL")(remaining)?;
+    let (remaining, _) = multispace0(remaining)?;
     let (remaining, vars) = separated_list0(tag(","), alphanumeric1)(remaining)?;
+    let (remaining, _) = multispace0(remaining)?;
     let (remaining, _) = tag(".")(remaining)?;
+    let (remaining, _) = multispace0(remaining)?;
     let (remaining, f) = formula_l1(remaining)?;
     let (remaining, _) = multispace0(remaining)?;
 
@@ -515,7 +546,8 @@ fn variable(s: &str) -> IResult<&str, Arg, nom::error::Error<&str>> {
 }
 
 fn interval(s: &str) -> IResult<&str, TimeInterval, nom::error::Error<&str>> {
-    alt((inf_interval, fin_interval))(s)
+    let (remaining, _) = multispace0(s)?;
+    alt((inf_interval, fin_interval))(remaining)
 }
 
 fn fin_interval(s: &str) -> IResult<&str, TimeInterval, nom::error::Error<&str>> {
@@ -547,8 +579,12 @@ fn fin_interval(s: &str) -> IResult<&str, TimeInterval, nom::error::Error<&str>>
 fn inf_interval(s: &str) -> IResult<&str, TimeInterval, nom::error::Error<&str>> {
     let (remaining, _) = multispace0(s)?;
     let (remaining, open_paran) = take(1usize)(remaining)?;
+    let (remaining, _) = multispace0(remaining)?;
     let (remaining, start) = digit1(remaining)?;
-    let (remaining, _) = tag(",*)")(remaining)?;
+    let (remaining, _) = multispace0(remaining)?;
+    let (remaining, _) = tag(",")(remaining)?;
+    let (remaining, _) = multispace0(remaining)?;
+    let (remaining, _) = tag("*)")(remaining)?;
     let (remaining, _) = multispace0(remaining)?;
 
     let x = if open_paran == "[" {
