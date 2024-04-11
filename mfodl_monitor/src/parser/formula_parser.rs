@@ -35,37 +35,6 @@ use TS;
 ///                   'A' var '.' formula_l1 |
 ///                   p(arg+) | p() | eos
 
-/*fn clean_number(s: &str) -> IResult<&str, Constant> {
-    match digit1(s) {
-        Ok((n, num)) => {
-            Ok((n, Int(num.parse::<i32>().unwrap())))
-        }
-        Err(_) => {
-            Error("clean number: error")
-        }
-    }
-}
-
-fn clean_fact(input: &str) -> IResult<&str, (String, Vec<Constant>)> {
-    if let Ok((input1, name)) = take_while(|c| {
-        let forbidden_fact_name_chars = ['(', ')', '<', '|', '[', ']', '@', '.', '+', '?', '='];
-        !forbidden_fact_name_chars.contains(&c) })(input) {
-
-        if let Ok((input_2, args)) = delimited(tag("("), separated_list0(tag(","), clean_number), tag(")"))(input1) {
-            Ok((input_2, (name.to_string(), args)))
-        } else {
-            Ok((input1, (name.to_string(), vec![])))
-        }
-    } else {
-        Error("clean fact: invalid name")
-    }
-}*/
-
-/*IResult::Done(i, o) => o,
-        IResult::Error(x) => {println!("Parser Error: {:?}   {:?}", x, tmp); FormulaError("Error".to_string())}
-        IResult::Incomplete(c) => {println!("Incomplete: {:?}", c); FormulaError("Incomplete".to_string())}
-*/
-
 pub fn parse_formula(s: &str) -> Formula {
     match formula(s) {
         Ok((_, res)) => res,
