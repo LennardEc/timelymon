@@ -429,7 +429,6 @@ fn build_expr_equals(var: String, val: Arg) -> Expr {
     Expr::Equals(var, Box::new(val))
 }
 
-// todo build expr
 pub fn build_assignment(f: Formula) -> Expr {
     match f.clone() {
         True => FULL,

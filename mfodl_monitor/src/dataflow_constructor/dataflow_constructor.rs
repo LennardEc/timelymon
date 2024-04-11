@@ -63,7 +63,7 @@ pub fn create_dataflow<G: Scope<Timestamp = TDataTime>>(policy: Formula, data_st
 
 
 impl<'a, G: Scope<Timestamp = TDataTime>> DataflowConstructor<G> {
-    fn create_base_stream(&mut self, visitor: &mut usize, f: &Formula) -> (Vec<String>, MonitorStream<G>) {
+    fn create_base_stream(&mut self, visitor: &mut usize, f: &Expr) -> (Vec<String>, MonitorStream<G>) {
         *visitor = visitor.clone() + 1;
         let (f_name, args) = new_split_fact(f);
         let exchange = Exchange::new(move |event| calculate_hash(event));
@@ -92,7 +92,6 @@ impl<'a, G: Scope<Timestamp = TDataTime>> DataflowConstructor<G> {
                             let f_vars_args_copy = f_vars_args.clone();
 
                             data.iter().for_each(|d| {
-                                //todo overkill to traverse the whole potential parser tree
                                 match parse_formula_fact(&d) {
                                     Formula::Fact(name, vec) => {
                                         if vec.is_empty() && name == name_copy {
@@ -220,14 +219,13 @@ impl<'a, G: Scope<Timestamp = TDataTime>> DataflowConstructor<G> {
             };
 
 
-        let plan = generate_evaluation_plan(f);
-        self.stream_map.insert(plan, (f_vars.clone(), output.clone()));
+        self.stream_map.insert(f.clone(), (f_vars.clone(), output.clone()));
 
         (f_vars, output)
     }
-    fn create_let_stream(&mut self, visitor: &mut usize, f: &Formula, pred_args: &mut Vec<Arg>, alpha_attrs: &Vec<String>, stream: MonitorStream<G>) -> MonitorStream<G> {
+    fn create_let_stream(&mut self, visitor: &mut usize, f: &Expr, pred_args: &mut Vec<Arg>, alpha_attrs: &Vec<String>, stream: MonitorStream<G>) -> MonitorStream<G> {
         *visitor = visitor.clone() + 1;
-        let (_, mut f_args) = split_f(f.clone());
+        let (_, mut f_args) = new_split_fact(f);
 
         let indices = get_reordered_indices(pred_args, alpha_attrs);
         f_args = indices.into_iter().map(|i| f_args[i].clone()).collect();
@@ -328,19 +326,19 @@ impl<'a, G: Scope<Timestamp = TDataTime>> DataflowConstructor<G> {
                 self.create_value_stream(visitor, var.clone(), *arg)
             }
             Fact(f_name, f_args) => {
-                let f = Formula::Fact(f_name.clone(), f_args.clone());
+                //let f = Formula::Fact(f_name.clone(), f_args.clone());
                 let new_attrs = get_attributes(plan.clone(), let_attrs_map);
                 for (pred_name, alpha_attrs) in let_stream_map.keys() {
                     if &f_name == pred_name && f_args.len() == alpha_attrs.len() {
                         let let_stream = let_stream_map.get(&(pred_name.clone(), alpha_attrs.clone())).unwrap().clone();
 
                         let pred_args = let_attrs_map.get_mut(&(pred_name.to_string(), alpha_attrs.to_vec())).unwrap();
-                        let stream = self.create_let_stream(visitor, &f, pred_args, &alpha_attrs, let_stream);
+                        let stream = self.create_let_stream(visitor, &plan, pred_args, &alpha_attrs, let_stream);
 
                         return (new_attrs, stream);
                     }
                 }
-                let (_, stream) = self.create_base_stream(visitor, &f);
+                let (_, stream) = self.create_base_stream(visitor, &plan);
                 (new_attrs, stream)
             }
             Join(e1, e2) => {
@@ -612,12 +610,12 @@ fn is_simple_mode(args : Vec<Arg>) -> bool {
     return no_duplicate && no_constant
 }
 
-fn new_split_fact(f: &Formula) -> (String, Vec<Arg>) {
+fn new_split_fact(f: &Expr) -> (String, Vec<Arg>) {
     let mut name = String::new();
     let mut args = Vec::new();
 
     match f.clone() {
-        Formula::Fact(n, v) => {
+        Fact(n, v) => {
             name = n;
             args = v;
         }
@@ -728,7 +726,7 @@ fn get_attributes(e: Expr, let_attrs_map: &mut HashMap<(String, Vec<String>), Ve
             attributes.push(var);
             return attributes
         },
-        Expr::Fact(f_name, f_args) => {
+        Fact(f_name, f_args) => {
             let f_vars = get_f_vars(f_args.clone());
 
             for ((pred_name, alpha_attrs), pred_args) in let_attrs_map {
@@ -789,14 +787,13 @@ fn get_attributes(e: Expr, let_attrs_map: &mut HashMap<(String, Vec<String>), Ve
         },
         Filter(_,_,expr)
         | NegFilter(_,_,expr)
-        | Expr::Next(expr,_)
-        | Expr::Prev(expr,_)
-        | Expr::Once(expr,_)
-        | Expr::Eventually(expr,_) => {
+        | Next(expr,_)
+        | Prev(expr,_)
+        | Once(expr,_)
+        | Eventually(expr,_) => {
             return get_attributes(*expr, let_attrs_map)
         },
-        Expr::Since(_,expr,_)
-        | Expr::Until(_,expr,_) => {
+        Since(_,expr,_) | Until(_,expr,_) => {
             let rhs_attrs = get_attributes(*expr, let_attrs_map);
             rhs_attrs
         },
@@ -816,19 +813,6 @@ fn get_attributes(e: Expr, let_attrs_map: &mut HashMap<(String, Vec<String>), Ve
         }*/
         _ => return attributes
     }
-}
-
-fn split_f(f: Formula) -> (String,Vec<Arg>) {
-    let mut f_name = String::new();
-    let mut f_args = vec![];
-    match f {
-        Formula::Fact(n, args) => {
-            f_name = n;
-            f_args = args;
-        }
-        _ => ()
-    }
-    (f_name, f_args)
 }
 
 #[cfg(test)]
@@ -1707,7 +1691,6 @@ mod tests {
             .map(|data| data.into_iter().map(|d| d.to_string()).collect())
             .collect();
 
-        //let graph = build_dependency_graph(&parse_formula(&policy));
         timely::execute(timely::Config::process(NUM_WORKERS), move |worker| {
             let send = send.lock().unwrap().clone();
             let (mut input, cap, mut time_input, time_cap, _probe) = worker.dataflow::<TDataTime, _, _>(|scope| {
@@ -1732,8 +1715,8 @@ mod tests {
                 }
                 worker.step();
             }
-            input.session(cap.delayed(&TDataTime::Top)).give("<eos>".parse().unwrap());
-            time_input.session(time_cap.delayed(&TDataTime::Top)).give(0);
+            input.session(cap.delayed(&Top)).give("<eos>".parse().unwrap());
+            time_input.session(time_cap.delayed(&Top)).give(0);
             worker.step();
         }).unwrap();
 
@@ -2210,8 +2193,8 @@ mod tests {
                     input.session(cap.delayed(&TDataTime::TimePoint(next_epoch))).give_iterator(data.into_iter());
                     worker.step();
                 }
-                time_input.session(time_cap.delayed(&TDataTime::Top)).give(0);
-                input.session(cap.delayed(&TDataTime::Top)).give("<eos>".parse().unwrap());
+                time_input.session(time_cap.delayed(&Top)).give(0);
+                input.session(cap.delayed(&Top)).give("<eos>".parse().unwrap());
             }
 
         }).unwrap();
