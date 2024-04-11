@@ -456,7 +456,7 @@ impl<'a, G: Scope<Timestamp = TDataTime>> DataflowConstructor<G> {
                             eventually_zero_inf(visitor, &at).1)
                     }
                 } else {
-                    if options.get_flow_control() == false {
+                    /*if options.get_flow_control() == false {
                         if options.get_advanced_flow_control() {
                             println!("Eventually advanced");
                             let mut scope = stream.scope();
@@ -488,7 +488,9 @@ impl<'a, G: Scope<Timestamp = TDataTime>> DataflowConstructor<G> {
                     } else {
                         (at.clone(), stream.distribute(&mut 0, false, &vec![], &at).
                             eventually(visitor, &self.time_stream.broadcast(),&at, interval, options).1)
-                    }
+                    }*/
+                    (at.clone(), stream.distribute(&mut 0, false, &vec![], &at).
+                        eventually(visitor, &self.time_stream.broadcast(),&at, interval, options).1)
                 }
             }
             Since(e1, e2, interval) => {

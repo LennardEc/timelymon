@@ -238,10 +238,8 @@ fn binary_advanced_loop_frontier<B, L, G, P1, P2>(
     let (mut output_wrapper, output_stream) = builder.new_output();
 
     builder.build(move |mut capability| {
-        let capability_1 = capability.pop().unwrap();
-
-
-        let mut logic = constructor(capability_1, operator_info);
+        let capability = capability.pop().unwrap();
+        let mut logic = constructor(capability, operator_info);
         move |frontiers| {
             let mut time_handle = FrontieredInputHandle::new(&mut time_input, &frontiers[0]);
             let mut lhs_handle = FrontieredInputHandle::new(&mut lhs_input, &frontiers[1]);
