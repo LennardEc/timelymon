@@ -245,7 +245,7 @@ fn binary_advanced_loop_frontier<B, L, G, P1, P2>(
     let (mut output_wrapper, output_stream) = builder.new_output();
 
     builder.build(move |mut capability| {
-        println!(">>>>> Capabilites vec: {:?}", capability);
+        println!(">>>>> Capabilites vec: {:?} {:?}", capability, capability.len());
         let capability_1 = capability.pop().unwrap();
         let capability_2 = capability.pop().unwrap();
         let capability_3 = capability.pop().unwrap();
@@ -423,7 +423,7 @@ impl<G: Scope<Timestamp = TDataTime>> SupportDataOperators<G> for Stream<G, Reco
                 //println!("       Stash frontier input 1 {:?}", input1.frontier().frontier());
                 //println!("       Stash frontier input 2 {:?}", input2.frontier().frontier());
                 if stash.is_empty() && [input1.frontier()].iter().all(|f| !f.less_equal(&Top)) {
-                  //  println!("Cap dropped");
+                    println!("Cap dropped buffer");
                     cap = None;
                 }
             }
@@ -1975,7 +1975,7 @@ impl<G: Scope<Timestamp = TDataTime>> Operators<G> for Stream<G, Record> {
         let out = if !deduplication {stream_deduplicated_output} else {stream_not_deduplicated_output};
 
         let (output_stream, output_time, output_data) = binary_advanced_loop_frontier(self, time_stream, Pipeline, Pipeline,  move |capability, _info| {
-            let mut notificator = FrontierNotificator::new();
+            //let mut notificator = FrontierNotificator::new();
             let mut data_vec = Vec::new();
             let mut time_vec = Vec::new();
             let mut cap = Some(capability);
@@ -1983,7 +1983,7 @@ impl<G: Scope<Timestamp = TDataTime>> Operators<G> for Stream<G, Record> {
             move |time_input, data_input, output, time_feedback, data_feedback| {
                 time_input.for_each(|time, data| {
                     if let TimePoint(tp) = time.time().clone() {
-                        notificator.notify_at(time.delayed(&TimePoint(tp)));
+                        //notificator.notify_at(time.delayed(&TimePoint(tp)));
 
                         let mut relevant_tp: HashSet<usize> = HashSet::with_capacity(4);
                         // the betas at the tp also need to know about the new ts/tp
@@ -2067,7 +2067,7 @@ impl<G: Scope<Timestamp = TDataTime>> Operators<G> for Stream<G, Record> {
 
                 data_input.for_each(|time, data| {
                     if let TimePoint(tp) = time.time().clone() {
-                        notificator.notify_at(time.delayed(&TimePoint(tp)));
+                        //notificator.notify_at(time.delayed(&TimePoint(tp)));
                         data.swap(&mut data_vec);
                         for tuple in data_vec.drain(..) {
                             // beta part, subscribe beta
@@ -2115,7 +2115,7 @@ impl<G: Scope<Timestamp = TDataTime>> Operators<G> for Stream<G, Record> {
                     }
                 });
 
-                notificator.for_each(&[time_input.frontier(), data_input.frontier()], |time, _| {
+                /*notificator.for_each(&[time_input.frontier(), data_input.frontier()], |time, _| {
                     if let TimePoint(current_tp) = time.time().clone() {
                         //println!("Noficator tp {:?}", current_tp);
                         let has_ts = tp_to_ts.contains_key(&current_tp);
@@ -2152,7 +2152,7 @@ impl<G: Scope<Timestamp = TDataTime>> Operators<G> for Stream<G, Record> {
                             }
                         }
                     }
-                });
+                });*/
 
                 //println!("data frontier {:?} {:?}", data_input.frontier().frontier(), [data_input.frontier()].iter().all(|f| !f.less_equal(&Top)));
                 //println!("time frontier {:?} {:?}", time_input.frontier().frontier(), [time_input.frontier()].iter().all(|f| !f.less_equal(&Top)));
@@ -2182,7 +2182,7 @@ impl<G: Scope<Timestamp = TDataTime>> Operators<G> for Stream<G, Record> {
 
                 //println!("{eos_data_flag} && {eos_time_flag} && {eos_time_tp} == Top && {eos_data_tp} == Top");
                 /*if eos_data_flag && eos_time_flag && eos_time_tp == Top && eos_data_tp == Top {
-                    //println!("Cap dropped");
+                    println!("Eventually Cap dropped");
                     cap = None;
                 }*/
             }
