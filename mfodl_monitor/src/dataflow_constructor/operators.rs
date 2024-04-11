@@ -430,7 +430,6 @@ impl<G: Scope<Timestamp = TDataTime>> SupportOperators<G> for Stream<G, Record> 
         let key_indices = if side {
             lhs_key_indices
         } else {
-            // Indicates if the operator is Once or Eventually
             if rhs_key_indices.is_empty() {
                 let mut tmp = Vec::with_capacity(rhs_attrs.len());
                 for i in 0..rhs_attrs.len() {
@@ -2089,6 +2088,8 @@ impl<G: Scope<Timestamp = TDataTime>> Operators<G> for Stream<G, Record> {
                     if let Some(cap) = cap.as_mut() {
                         //println!("@{tp_tmp} -> {:?}", data.len());
                         output.session(&cap.delayed(&TimePoint(*tp_tmp))).give_iterator(data.drain(..));
+                    } else {
+                        println!("Cap missing {tp_tmp}");
                     }
                 });
 
@@ -2131,36 +2132,9 @@ impl<G: Scope<Timestamp = TDataTime>> Operators<G> for Stream<G, Record> {
                     }
                 });
 
-                //println!("data frontier {:?} {:?}", data_input.frontier().frontier(), [data_input.frontier()].iter().all(|f| !f.less_equal(&Top)));
-                //println!("time frontier {:?} {:?}", time_input.frontier().frontier(), [time_input.frontier()].iter().all(|f| !f.less_equal(&Top)));
-                /*if level != 0 {
-                    let data_front = data_input.frontier().frontier().first().clone();
-                    let time_front = time_input.frontier().frontier().first().clone();
-                    let d_front_is = data_front.is_some();
-                    let t_front_is = time_front.is_some();
-                    if d_front_is && t_front_is {
-                        let d_front = data_front.unwrap();
-                        let t_front = time_front.unwrap();
-
-                        if d_front == &Top && t_front == &Top {
-                            cap = None;
-                        }
-                    }
-                } else {
-                    if [data_input.frontier(), time_input.frontier()].iter().all(|f| !f.less_equal(&Top)) {
-                        cap = None;
-                    }
-                }*/
-
-                if [data_input.frontier(), time_input.frontier()].iter().all(|f| f.less_equal(&Top)) {
+                if [data_input.frontier(), time_input.frontier()].iter().all(|f| !f.less_equal(&Top)) {
                     cap = None;
                 }
-
-                //println!("{eos_data_flag} && {eos_time_flag} && {eos_time_tp} == Top && {eos_data_tp} == Top");
-                /*if eos_data_flag && eos_time_flag && eos_time_tp == Top && eos_data_tp == Top {
-                    println!("Eventually Cap dropped");
-                    cap = None;
-                }*/
             }
         });
 

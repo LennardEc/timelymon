@@ -200,7 +200,6 @@ pub fn default_options() -> OperatorOptions {
     ops.set_output_mode(0);
     ops.set_deduplication(false);
     ops.set_flow_control(false);
-    ops.set_advanced_flow_control(false);
 
     ops.set_flow_control_batches(50);
     ops
@@ -232,7 +231,7 @@ impl OperatorOptions {
             output_batch: 1,
             flow_control: false,
             flow_control_batches: 25,
-            advanced_flow_control: false,
+            advanced_flow_control: true,
             past_flow_control_level: 0,
             future_flow_control_level: 0,
         }
