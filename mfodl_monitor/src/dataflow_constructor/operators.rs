@@ -136,8 +136,15 @@ fn ternary_frontier<B, L, G, P1, P2, P3>(
     //let (mut x, mut y) = builder.new_output();
 
     builder.build(move |mut capability| {
-        let capability = capability.pop().unwrap();
-        let mut logic = constructor(capability, operator_info);
+        println!(">>>>> Capabilites vec: {:?}", capability);
+        let capability_1 = capability.pop().unwrap();
+        let capability_2 = capability.pop().unwrap();
+        let capability_3 = capability.pop().unwrap();
+        let mut cap = Some(capability_2);
+        cap = None;
+
+
+        let mut logic = constructor(capability_1, operator_info);
         move |frontiers| {
             let mut time_handle = FrontieredInputHandle::new(&mut time_input, &frontiers[0]);
             let mut lhs_handle = FrontieredInputHandle::new(&mut lhs_input, &frontiers[1]);
@@ -162,7 +169,7 @@ fn binary_simple_loop_frontier<B, L, G, P1, P2>(
         P1: ParallelizationContract<TDataTime, Record>,
         P2: ParallelizationContract<TDataTime, usize> {
     let scope = time_stream.scope();
-    let mut builder = OperatorBuilder::new("Ternary".to_owned(), scope.clone());
+    let mut builder = OperatorBuilder::new("Binary loop 1".to_owned(), scope.clone());
     let operator_info = builder.operator_info();
 
     let mut time_input = builder.new_input(&time_stream, time_pact);
@@ -194,7 +201,7 @@ fn unary_simple_loop_frontier<B, L, G, P1>(lhs_stream : &Stream<G, Record>, lhs_
             &mut OutputHandle<G::Timestamp, Record, Tee<G::Timestamp, Record>>)+'static,
         P1: ParallelizationContract<TDataTime, Record> {
     let scope = lhs_stream.scope();
-    let mut builder = OperatorBuilder::new("Ternary".to_owned(), scope.clone());
+    let mut builder = OperatorBuilder::new("Unary loop".to_owned(), scope.clone());
     let operator_info = builder.operator_info();
 
     let mut lhs_input = builder.new_input(&lhs_stream, lhs_pact);
@@ -228,7 +235,7 @@ fn binary_advanced_loop_frontier<B, L, G, P1, P2>(
         P1: ParallelizationContract<TDataTime, Record>,
         P2: ParallelizationContract<TDataTime, usize> {
     let scope = time_stream.scope();
-    let mut builder = OperatorBuilder::new("Ternary".to_owned(), scope.clone());
+    let mut builder = OperatorBuilder::new("binary loop 2".to_owned(), scope.clone());
     let operator_info = builder.operator_info();
 
     let mut time_input = builder.new_input(&time_stream, time_pact);
@@ -238,8 +245,16 @@ fn binary_advanced_loop_frontier<B, L, G, P1, P2>(
     let (mut output_wrapper, output_stream) = builder.new_output();
 
     builder.build(move |mut capability| {
-        let capability = capability.pop().unwrap();
-        let mut logic = constructor(capability, operator_info);
+        println!(">>>>> Capabilites vec: {:?}", capability);
+        let capability_1 = capability.pop().unwrap();
+        let capability_2 = capability.pop().unwrap();
+        let capability_3 = capability.pop().unwrap();
+        let mut cap = Some(capability_2);
+        cap = None;
+        let mut cap = Some(capability_3);
+        cap = None;
+
+        let mut logic = constructor(capability_1, operator_info);
         move |frontiers| {
             let mut time_handle = FrontieredInputHandle::new(&mut time_input, &frontiers[0]);
             let mut lhs_handle = FrontieredInputHandle::new(&mut lhs_input, &frontiers[1]);
@@ -1114,7 +1129,10 @@ impl<G: Scope<Timestamp = TDataTime>> Operators<G> for Stream<G, Record> {
 
         let mut times : Vec<usize> = Vec::with_capacity(8);
 
-        let output_stream = ternary_frontier(self, rhs_stream, time_stream, Pipeline, Pipeline, Pipeline, move |_, _| {
+        let output_stream = ternary_frontier(self, rhs_stream, time_stream, Pipeline, Pipeline, Pipeline, move |capability, _| {
+            let mut cap = Some(capability);
+            cap = None;
+
             let mut time_vec = Vec::new();
             let mut lhs_vec = Vec::new();
             let mut rhs_vec = Vec::new();
@@ -2308,7 +2326,8 @@ impl<G: Scope<Timestamp = TDataTime>> Operators<G> for Stream<G, Record> {
                     }
                 }*/
 
-                if [data_input.frontier(), time_input.frontier()].iter().all(|f| !f.less_equal(&Top)) {
+                if [data_input.frontier(), time_input.frontier()].iter().all(|f| f.less_equal(&Top)) {
+                    println!("Cleaning cap");
                     cap = None;
                 }
 
@@ -2460,7 +2479,9 @@ impl<G: Scope<Timestamp = TDataTime>> Operators<G> for Stream<G, Record> {
         let mut lhs_eos_tp = TimePoint(0);
         let mut lhs_eos = true;
 
-        let output_stream = ternary_frontier(self, rhs_stream, time_stream, Pipeline, Pipeline, Pipeline, move |_, _| {
+        let output_stream = ternary_frontier(self, rhs_stream, time_stream, Pipeline, Pipeline, Pipeline, move |capability, _| {
+            let mut cap = Some(capability);
+            cap = None;
             let mut time_vec = Vec::new();
             let mut lhs_vec = Vec::new();
             let mut rhs_vec = Vec::new();
