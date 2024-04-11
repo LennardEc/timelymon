@@ -494,7 +494,6 @@ impl<G: Scope<Timestamp = TDataTime>> SupportOperators<G> for Stream<G, Record> 
                             if !stash.is_empty() {
                                 stash.retain(|(tp, arg)| {
                                     if let Some(ts) = tp_to_ts.get(tp) {
-                                        // todo change format from TDataTime to just usize
                                         println!("@{ts} (time point {}): {}", tp, format_record(arg.clone()));
                                         false
                                     } else {
