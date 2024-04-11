@@ -490,17 +490,8 @@ impl<'a, G: Scope<Timestamp = TDataTime>> DataflowConstructor<G> {
                             eventually(visitor, &self.time_stream.broadcast(),&at, interval, options).1)
                     }*/
 
-                    println!("Eventually basic");
-                    let mut scope = stream.scope();
-                    options.set_future_flow_control_level(1);
-                    let (loop_handle, loop_stream) = scope.feedback(TDataTime::Top);
-                    let (_, output, _, output_data) = stream
-                        .distribute(&mut 0, false, &vec![], &at)
-                        .data_buffer(&loop_stream, options.get_flow_control_batches())
-                        .eventually(visitor, &self.time_stream.broadcast(),&at, interval, options);
-                    output_data.connect_loop(loop_handle);
-
-                    (at.clone(), output)
+                    (at.clone(), stream.distribute(&mut 0, false, &vec![], &at).
+                        eventually(visitor, &self.time_stream.broadcast(),&at, interval, options).1)
                 }
             }
             Since(e1, e2, interval) => {

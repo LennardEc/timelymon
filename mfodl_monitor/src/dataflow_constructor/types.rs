@@ -26,7 +26,7 @@ pub enum TDataTime {
 impl Display for TDataTime {
     fn fmt(&self, f: &mut Formatter<'_>) -> fmt::Result {
         match self {
-            TimePoint(x) => write!(f, "{}", format!("TDataTime {:?}", x)),
+            TimePoint(x) => write!(f, "{}", format!("{:?}", x)),
             TDataTime::Top => write!(f, "{}", format!("TDataTime Top"))
         }
     }
@@ -66,14 +66,14 @@ impl PartialOrd<TDataTime> for TDataTime {
 
 impl PartialEq<TDataTime> for TDataTime {
     fn eq(&self, other: &Self) -> bool {
-        if let TDataTime::TimePoint(x) = other {
+        if let TimePoint(x) = other {
             match self {
-                TDataTime::TimePoint(y) => x==y,
+                TimePoint(y) => x==y,
                 TDataTime::Top => false
             }
         } else {
             match self {
-                TDataTime::TimePoint(_) => false,
+                TimePoint(_) => false,
                 TDataTime::Top => true
             }
         }
@@ -93,7 +93,7 @@ impl PartialOrder for TDataTime {
             }
         } else {
             match other {
-                TimePoint(_) => true,
+                TimePoint(_) => false,
                 TDataTime::Top => true
             }
         }
