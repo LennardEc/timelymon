@@ -72,8 +72,6 @@ impl<'a, G: Scope<Timestamp = TDataTime>> DataflowConstructor<G> {
         let f_vars = fv(args.clone());
         let f_vars_args: Vec<Arg> = args.clone();
 
-        //let wi = self.data_stream.clone().scope().index().clone();
-
         let output =
             if !simple_mode {
                 self.data_stream.unary_frontier(exchange, "Base Stream", move |_cap, _info| {
@@ -450,6 +448,7 @@ impl<'a, G: Scope<Timestamp = TDataTime>> DataflowConstructor<G> {
                 let (at, stream) = self.create_stream_from_evaluation_plan(visitor, *e1.clone(), options.clone(), let_stream_map, let_attrs_map);
                 if interval.get_start() == Some(0) && interval.is_infinite() {
                     if options.get_flow_control() == false {
+                        println!("ggggggggggg");
                         let mut scope = stream.scope();
                         let (loop_handle, loop_stream) = scope.feedback(Top);
                         let (_, output, output_data) = stream
@@ -2062,7 +2061,7 @@ mod tests {
 
     #[test]
     fn benchmark_full1() {
-        let times = vec![(0, 0), (1, 1), (2, 2)];
+        let times = vec![(0, 0), (1, 1), (2, 2), (3,3)];
 
         let data = vec![
             vec!["A(1, 1)"],
