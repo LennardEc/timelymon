@@ -1,0 +1,46 @@
+use std::collections::VecDeque;
+use timely::dataflow::{Scope, Stream};
+use timely::dataflow::channels::pact::Pipeline;
+use timely::dataflow::operators::Operator;
+use types::{Record, TDataTime};
+
+pub trait TimeBuffers<G: Scope<Timestamp = TDataTime>> {
+    fn time_buffer(&self, cycle: &Stream<G, Record>) -> Stream<G, usize>;
+}
+
+impl<G: Scope<Timestamp = TDataTime>> TimeBuffers<G> for Stream<G, usize> {
+    fn time_buffer(&self, cycle: &Stream<G, Record>) -> Stream<G, usize> {
+        let mut stash = VecDeque::new();
+        let mut send_data = true;
+
+        let out = self.binary_frontier(&cycle, Pipeline, Pipeline, "Buffer", move |_, _info| {
+            let mut vector = Vec::new();
+            let mut vector1 = Vec::new();
+
+            move |input1, input2, output| {
+                input1.for_each(|time, data| {
+                    data.swap(&mut vector);
+                    stash.push_back((time.retain(), vector.clone()));
+                });
+
+                input2.for_each(|_time, data| {
+                    data.swap(&mut vector1);
+                    if !vector1.is_empty() {
+                        send_data = true;
+                        vector1.clear();
+                    }
+                });
+
+                if send_data {
+                    if !stash.is_empty() {
+                        if let Some((t, d)) = stash.pop_front() {
+                            output.session(&t).give_iterator(d.into_iter());
+                        }
+                        send_data = false;
+                    }
+                }
+            }
+        });
+        out
+    }
+}

@@ -1,6 +1,6 @@
 [package]
 name = "timelymon"
-version = "0.2.0"
+version = "0.3.0"
 authors = ["galinapeycheva <galinap@ethz.ch>", "Dmitriy Traytel <traytel@di.ku.dk>", "Lennard Reese <lere@di.ku.dk>", "Rafael Castro <rasi@di.ku.dk>"]
 
 [dependencies]

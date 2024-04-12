@@ -7,18 +7,24 @@ mod test {
     use rand::prelude::SliceRandom;
     use {std, TS};
 
-    use dataflow_constructor::operators::*;
 
-    use dataflow_constructor::partial_sequence::Intervals;
-    use dataflow_constructor::partial_sequence::Intervals::{Interval, Literal};
+    use operators::data_structures::partial_sequence::Intervals;
     use parser::formula_syntax_tree::{Arg, Constant};
     use ::{timely};
     use timely::dataflow::operators::capture::extract::Extract;
     use timely::dataflow::operators::{UnorderedInput, Probe, Capture, Input, Broadcast};
+    use operators::data_structures::partial_sequence::Intervals::{Interval, Literal};
+    use operators::filter::filters::FilterOperators;
+    use operators::future_temporal::future_operators::{FutureOperators, mem_until};
+    use operators::non_temporal_shared_functions::{find_common_bound_variables, get_common_variables, get_wanted_indices, restore_original_order, split_keys, split_keys_values};
+    use operators::past_temporal::past_operators::{mem_since, PastOperators};
+    use operators::quantors::quantifier_operator::QuantifierOperators;
+    use operators::relational::relational_operators::RelationalOperators;
+    use operators::support::support_operators::SupportOperators;
     use parser::formula_syntax_tree::Constant::{Int, Str};
     use timeunits::TimeInterval;
-    use dataflow_constructor::types::{default_options, Record as Record, TDataTime};
-    use dataflow_constructor::types::TDataTime::{TimePoint, Top};
+    use types::{default_options, Record, TDataTime};
+    use types::TDataTime::{TimePoint, Top};
 
 
     #[derive(Abomonation, Clone, Debug, PartialEq, Eq, PartialOrd, Ord)]

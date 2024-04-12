@@ -7,8 +7,8 @@ use std::path::PathBuf;
 use timely::dataflow::operators::{Capture, Probe, UnorderedInput};
 use timely::dataflow::operators::capture::Extract;
 use mfodl_monitor::{create_dataflow, parse_formula};
-use mfodl_monitor::dataflow_constructor::types::{default_options, TDataTime};
-use mfodl_monitor::dataflow_constructor::types::TDataTime::TimePoint;
+use mfodl_monitor::types::{default_options, TDataTime};
+use mfodl_monitor::types::TDataTime::TimePoint;
 use mfodl_monitor::parser::csv_parser::{parse_file_to_segments, parser_extended_wrapper, ParserReturn, Segment};
 use mfodl_monitor::parser::csv_parser::Segment::{Epoch, Seg};
 

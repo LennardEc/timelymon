@@ -4,7 +4,7 @@ use timely::order::TotalOrder;
 use timely::PartialOrder;
 use timely::progress::{PathSummary, Timestamp};
 use timely::progress::timestamp::Refines;
-use dataflow_constructor::types::TDataTime::TimePoint;
+use types::TDataTime::TimePoint;
 use parser::formula_syntax_tree::Constant;
 
 #[derive(Abomonation, Clone, Debug, PartialEq, Eq, PartialOrd, Ord, Hash)]

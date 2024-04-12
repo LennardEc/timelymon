@@ -3,7 +3,7 @@
 use std::collections::HashMap;
 use std::fmt;
 use std::fmt::Formatter;
-use dataflow_constructor::partial_sequence::Intervals::{Interval, Literal};
+use operators::data_structures::partial_sequence::Intervals::{Interval, Literal};
 use parser::formula_syntax_tree::{Constant};
 use timeunits::TimeInterval;
 
@@ -610,9 +610,9 @@ mod test_ds {
     use std::vec;
 
     extern crate itertools;
-    use dataflow_constructor::partial_sequence::test_ds::itertools::Itertools;
-    use dataflow_constructor::partial_sequence::{Intervals, PartialSequence, SatisfactionDs};
-    use dataflow_constructor::partial_sequence::Intervals::{Interval, Literal};
+    use operators::data_structures::partial_sequence::test_ds::itertools::Itertools;
+    use operators::data_structures::partial_sequence::{Intervals, PartialSequence, SatisfactionDs};
+    use operators::data_structures::partial_sequence::Intervals::{Interval, Literal};
     use parser::formula_syntax_tree::{Constant};
     use parser::formula_syntax_tree::Constant::Int;
 

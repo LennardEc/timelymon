@@ -4,7 +4,7 @@ use parser::formula_syntax_tree::Formula::*;
 use parser::formula_syntax_tree::*;
 use timeunits::*;
 
-use evaluation_plan_generator::evaluation_plan_generator::Expr::*;
+use dataflow_constructor::evaluation_plan_generator::Expr::*;
 
 #[derive(Debug, PartialEq, Eq, Clone, Ord, PartialOrd, Hash)]
 pub enum Expr {

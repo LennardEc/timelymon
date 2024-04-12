@@ -21,8 +21,8 @@ use structopt::StructOpt;
 use timely::dataflow::operators::capture::Extract;
 use timely::dataflow::operators::capture::Capture;
 use timely::dataflow::operators::{Probe, UnorderedInput};
-use mfodl_monitor::dataflow_constructor::types::{OperatorOptions, Record, TDataTime};
-use mfodl_monitor::dataflow_constructor::types::TDataTime::TimePoint;
+use mfodl_monitor::types::{OperatorOptions, Record, TDataTime};
+use mfodl_monitor::types::TDataTime::TimePoint;
 
 use mfodl_monitor::parser::csv_parser::{parse_file_to_segments, parser_extended_wrapper, ParserReturn, Segment};
 

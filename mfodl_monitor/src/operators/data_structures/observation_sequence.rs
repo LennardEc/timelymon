@@ -2,8 +2,8 @@
 
 use std::cmp::min;
 use std::collections::HashSet;
-use dataflow_constructor::observation_sequence::InfinityIntervals::{InfInterval, Literal, Interval};
-use dataflow_constructor::observation_sequence::InfinityIntervalsReturn::Empty;
+use operators::data_structures::observation_sequence::InfinityIntervals::{InfInterval, Literal, Interval};
+use operators::data_structures::observation_sequence::InfinityIntervalsReturn::Empty;
 
 fn compare(interval : &InfinityIntervals, time_point : usize) -> i8 {
     match interval {
@@ -803,12 +803,12 @@ impl TimeSeq for ObservationSequence {
 
 #[cfg(test)]
 mod test_ds {
-    use dataflow_constructor::observation_sequence::{inside_tp, compare, find_index, binary_search, ObservationSequence, TimeSeq, InfinityIntervalsReturn};
-    use dataflow_constructor::observation_sequence::InfinityIntervals::{Interval, InfInterval, Literal};
-    use dataflow_constructor::observation_sequence::InfinityIntervalsReturn::Empty;
+    use operators::data_structures::observation_sequence::{inside_tp, compare, find_index, binary_search, ObservationSequence, TimeSeq, InfinityIntervalsReturn};
+    use operators::data_structures::observation_sequence::InfinityIntervals::{Interval, InfInterval, Literal};
+    use operators::data_structures::observation_sequence::InfinityIntervalsReturn::Empty;
 
     extern crate itertools;
-    use dataflow_constructor::observation_sequence::test_ds::itertools::Itertools;
+    use operators::data_structures::observation_sequence::test_ds::itertools::Itertools;
 
     #[test]
     fn test_associated_upper() {

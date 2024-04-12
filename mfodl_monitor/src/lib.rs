@@ -14,13 +14,14 @@ extern crate structopt;
 #[macro_use]
 mod constants;
 pub mod dataflow_constructor;
-mod evaluation_plan_generator;
 pub mod parser;
 pub mod timeunits;
+mod operators;
+pub mod types;
 
 pub use dataflow_constructor::dataflow_constructor::create_dataflow;
-pub use evaluation_plan_generator::evaluation_plan_generator::generate_evaluation_plan;
-pub use evaluation_plan_generator::evaluation_plan_generator::Expr;
+pub use dataflow_constructor::evaluation_plan_generator::generate_evaluation_plan;
+pub use dataflow_constructor::evaluation_plan_generator::Expr;
 pub use parser::formula_syntax_tree::Formula;
 pub use parser::formula_parser::parse_formula;
 pub use timeunits::TS;

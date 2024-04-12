@@ -13,16 +13,25 @@ use timely::dataflow::{Stream, Scope};
 use parse_formula;
 
 use constants::calculate_hash;
-use dataflow_constructor::types::{OperatorOptions, Record as Record, TDataTime};
+use dataflow_constructor::evaluation_plan_generator::{generate_evaluation_plan, optimize_evaluation_plan};
+use types::{OperatorOptions, Record as Record, TDataTime};
 
-use evaluation_plan_generator::evaluation_plan_generator::Expr::*;
-use evaluation_plan_generator::evaluation_plan_generator::*;
+use dataflow_constructor::evaluation_plan_generator::Expr::*;
+use dataflow_constructor::evaluation_plan_generator::*;
+use operators::buffer::data_buffer::DataBuffers;
 
 use parser::formula_syntax_tree::Arg::*;
 use parser::formula_syntax_tree::*;
 
-use dataflow_constructor::operators::{find_common_bound_variables, find_common_bound_variables1, get_wanted_indices, Operators, SupportDataOperators, SupportOperators, SupportTimeOperators};
-use dataflow_constructor::types::TDataTime::Top;
+use operators::buffer::time_buffer::TimeBuffers;
+use operators::filter::filters::FilterOperators;
+use operators::future_temporal::future_operators::FutureOperators;
+use operators::non_temporal_shared_functions::{find_common_bound_variables, find_common_bound_variables1, get_wanted_indices};
+use operators::past_temporal::past_operators::PastOperators;
+use operators::quantors::quantifier_operator::QuantifierOperators;
+use operators::relational::relational_operators::RelationalOperators;
+use types::TDataTime::Top;
+use operators::support::support_operators::SupportOperators;
 use parser::formula_parser::parse_formula_fact;
 use parser::formula_syntax_tree::Constant::Str;
 
@@ -349,7 +358,7 @@ impl<'a, G: Scope<Timestamp = TDataTime>> DataflowConstructor<G> {
             Join(e1, e2) => {
                 let (at, lhs) = self.create_stream_from_evaluation_plan(visitor, *e1.clone(), options.clone(), let_stream_map, let_attrs_map);
                 let (at1, rhs) = self.create_stream_from_evaluation_plan(visitor, *e2.clone(), options, let_stream_map, let_attrs_map);
-                (merge_variables_string(at.clone(), at1.clone()) ,lhs.join(visitor, &rhs, &at, &at1).1)
+                (merge_variables_string(at.clone(), at1.clone()), lhs.join(visitor, &rhs, &at, &at1).1)
             }
             Next(e1, interval) =>{
                 let (at, stream) = self.create_stream_from_evaluation_plan(visitor, *e1.clone(), options, let_stream_map, let_attrs_map);
@@ -843,7 +852,7 @@ mod tests {
     use timely::dataflow::operators::{Probe, UnorderedInput};
 
     use ::{TS};
-    use dataflow_constructor::types::default_options;
+    use types::default_options;
 
     use parser::formula_syntax_tree::Constant::{Int, Str};
     use timeunits::TimeInterval;
