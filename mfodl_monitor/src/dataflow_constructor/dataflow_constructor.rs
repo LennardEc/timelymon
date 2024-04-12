@@ -72,6 +72,8 @@ impl<'a, G: Scope<Timestamp = TDataTime>> DataflowConstructor<G> {
         let f_vars = fv(args.clone());
         let f_vars_args: Vec<Arg> = args.clone();
 
+        //let wi = self.data_stream.clone().scope().index().clone();
+
         let output =
             if !simple_mode {
                 self.data_stream.unary_frontier(exchange, "Base Stream", move |_cap, _info| {
@@ -79,13 +81,12 @@ impl<'a, G: Scope<Timestamp = TDataTime>> DataflowConstructor<G> {
                     let mut stash: HashMap<usize, HashSet<String>> = HashMap::new();
                     move |input, output| {
                         while let Some((time, data)) = input.next() {
-                            if data.len() == 0 {
-                                return;
-                            }
-
                             let tp_opt = if let TDataTime::TimePoint(x) = time.time() { Some(x) } else { None };
                             if tp_opt.is_none() {
                                 output.session(&time.delayed(&Top)).give(vec![]);
+                            }
+                            if data.len() == 0 {
+                                return;
                             }
 
                             let name_copy = f_name.clone();
@@ -157,13 +158,13 @@ impl<'a, G: Scope<Timestamp = TDataTime>> DataflowConstructor<G> {
                     let mut stash: HashMap<usize, HashSet<String>> = HashMap::new();
                     move |input, output| {
                         while let Some((time, data)) = input.next() {
-                            if data.len() == 0 {
-                                return;
-                            }
-
                             let tp_opt = if let TDataTime::TimePoint(x) = time.time() { Some(x) } else { None };
                             if tp_opt.is_none() {
+                                //println!("Worker index {wi} eos send");
                                 output.session(&time.delayed(&Top)).give(vec![]);
+                            }
+                            if data.len() == 0 {
+                                return;
                             }
                             let name_copy = f_name.clone();
 
@@ -252,6 +253,8 @@ impl<'a, G: Scope<Timestamp = TDataTime>> DataflowConstructor<G> {
                         data.iter().for_each(|_| {
                             if let TDataTime::TimePoint(_) = time.time() {
                                 output.session(&time).give(vec![]);
+                            } else {
+                                output.session(&time).give(vec![]);
                             };
                         });
                     }
@@ -277,6 +280,8 @@ impl<'a, G: Scope<Timestamp = TDataTime>> DataflowConstructor<G> {
                         data.iter().for_each(|_| {
                             if let TDataTime::TimePoint(_) = time.time() {
                                 output.session(&time).give(vec![val.clone()]);
+                            } else {
+                                output.session(&time).give(vec![]);
                             };
                         });
                     }
@@ -294,8 +299,12 @@ impl<'a, G: Scope<Timestamp = TDataTime>> DataflowConstructor<G> {
 
         let output = self.time_stream
             .unary(Pipeline, "False Stream", move |_cap, _info| {
-                move |input, _output| {
-                    while let Some((_time, _data)) = input.next() {}
+                move |input, output| {
+                    while let Some((time, _data)) = input.next() {
+                        if let Top = time.time() {
+                            output.session(&time).give(vec![]);
+                        }
+                    }
                 }
             });
         self.stream_map.insert(EMPTY, (vec![].clone(), output.clone()));
@@ -456,7 +465,7 @@ impl<'a, G: Scope<Timestamp = TDataTime>> DataflowConstructor<G> {
                             eventually_zero_inf(visitor, &at).1)
                     }
                 } else {
-                    /*if options.get_flow_control() == false {
+                    if options.get_flow_control() == false {
                         if options.get_advanced_flow_control() {
                             println!("Eventually advanced");
                             let mut scope = stream.scope();
@@ -476,7 +485,7 @@ impl<'a, G: Scope<Timestamp = TDataTime>> DataflowConstructor<G> {
                             println!("Eventually basic");
                             let mut scope = stream.scope();
                             options.set_future_flow_control_level(1);
-                            let (loop_handle, loop_stream) = scope.feedback(TDataTime::Top);
+                            let (loop_handle, loop_stream) = scope.feedback(Top);
                             let (_, output, _, output_data) = stream
                                 .distribute(&mut 0, false, &vec![], &at)
                                 .data_buffer(&loop_stream, options.get_flow_control_batches())
@@ -488,9 +497,18 @@ impl<'a, G: Scope<Timestamp = TDataTime>> DataflowConstructor<G> {
                     } else {
                         (at.clone(), stream.distribute(&mut 0, false, &vec![], &at).
                             eventually(visitor, &self.time_stream.broadcast(),&at, interval, options).1)
-                    }*/
-                    (at.clone(), stream.distribute(&mut 0, false, &vec![], &at).
-                        eventually(visitor, &self.time_stream.broadcast(),&at, interval, options).1)
+                    }
+                    /*println!("Eventually basic");
+                    let mut scope = stream.scope();
+                    options.set_future_flow_control_level(1);
+                    let (loop_handle, loop_stream) = scope.feedback(Top);
+                    let (_, output, _, output_data) = stream
+                        .distribute(&mut 0, false, &vec![], &at)
+                        .data_buffer(&loop_stream, options.get_flow_control_batches())
+                        .eventually(visitor, &self.time_stream.broadcast(),&at, interval, options);
+                    output_data.connect_loop(loop_handle);
+
+                    (at.clone(), output)*/
                 }
             }
             Since(e1, e2, interval) => {

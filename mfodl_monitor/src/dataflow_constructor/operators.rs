@@ -399,8 +399,6 @@ impl<G: Scope<Timestamp = TDataTime>> SupportDataOperators<G> for Stream<G, Reco
                     }
                 });
 
-                //println!("       Stash frontier input 1 {:?}", input1.frontier().frontier());
-                //println!("       Stash frontier input 2 {:?}", input2.frontier().frontier());
                 if stash.is_empty() && [input1.frontier()].iter().all(|f| !f.less_equal(&Top)) {
                     cap = None;
                 }
@@ -442,7 +440,7 @@ impl<G: Scope<Timestamp = TDataTime>> SupportOperators<G> for Stream<G, Record> 
         let output = self
             .flat_map(move |data| {
                 let range =
-                        // empty vectors on the right hand side should be processed on one worker
+                    // empty vectors on the right hand side should be processed on one worker
                     if !data.is_empty() || !side {
                         let k1 = split_keys_ref(&data, &key_indices);
                         let hash = calculate_hash(&k1);
@@ -774,6 +772,8 @@ impl<G: Scope<Timestamp = TDataTime>> Operators<G> for Stream<G, Record> {
                               });
                           };
                           notificator.notify_at(time.delayed(&time.time()));
+                      } else {
+                          output.session(&time).give(vec![]);
                       }
                   });
 
@@ -788,6 +788,8 @@ impl<G: Scope<Timestamp = TDataTime>> Operators<G> for Stream<G, Record> {
                               });
                           };
                           notificator.notify_at(time.delayed(&time.time()));
+                      } else {
+                          output.session(&time).give(vec![]);
                       }
                   });
 
@@ -829,6 +831,8 @@ impl<G: Scope<Timestamp = TDataTime>> Operators<G> for Stream<G, Record> {
                                 }
                             };
                             notificator.notify_at(time.delayed(&time.time()));
+                        } else {
+                            output.session(&time).give(vec![]);
                         }
                     });
 
@@ -844,6 +848,8 @@ impl<G: Scope<Timestamp = TDataTime>> Operators<G> for Stream<G, Record> {
                                 }
                             };
                             notificator.notify_at(time.delayed(&time.time()));
+                        } else {
+                            output.session(&time).give(vec![]);
                         }
                     });
 
@@ -886,6 +892,8 @@ impl<G: Scope<Timestamp = TDataTime>> Operators<G> for Stream<G, Record> {
                             save_tuple(tuple, *tp, &mut lhs_stash);
                         };
                         notificator.notify_at(time.delayed(&time.time()));
+                    } else {
+                        output.session(&time).give(vec![]);
                     }
                 });
 
@@ -896,6 +904,8 @@ impl<G: Scope<Timestamp = TDataTime>> Operators<G> for Stream<G, Record> {
                             save_tuple(tuple, *tp, &mut rhs_stash);
                         }
                         notificator.notify_at(time.delayed(&time.time()));
+                    } else {
+                        output.session(&time).give(vec![]);
                     }
                 });
 
@@ -986,6 +996,8 @@ impl<G: Scope<Timestamp = TDataTime>> Operators<G> for Stream<G, Record> {
                                 output.session(&time.delayed(&TimePoint(*tp_tmp))).give_iterator(data.drain(..));
                             }
                         });
+                    } else {
+                        output.session(&time).give(vec![]);
                     }
                 });
 
@@ -1026,6 +1038,8 @@ impl<G: Scope<Timestamp = TDataTime>> Operators<G> for Stream<G, Record> {
                                 output.session(&time.delayed(&TimePoint(*tp_tmp))).give_iterator(data.drain(..));
                             }
                         });
+                    } else {
+                        output.session(&time).give(vec![]);
                     }
                 });
 
@@ -1127,6 +1141,8 @@ impl<G: Scope<Timestamp = TDataTime>> Operators<G> for Stream<G, Record> {
                         }
 
                         times.push(tp);
+                    } else {
+                        output.session(&time).give(vec![]);
                     }
                 });
 
@@ -1143,6 +1159,7 @@ impl<G: Scope<Timestamp = TDataTime>> Operators<G> for Stream<G, Record> {
                     } else {
                         end_of_stream_lhs = true;
                         end_of_stream_tp_lhs = Top;
+                        output.session(&time).give(vec![]);
                     }
                 });
 
@@ -1310,6 +1327,8 @@ impl<G: Scope<Timestamp = TDataTime>> Operators<G> for Stream<G, Record> {
                             }
                         }
                         times.push(tp);
+                    } else {
+                        output.session(&time).give(vec![]);
                     }
                 });
 
@@ -1335,6 +1354,7 @@ impl<G: Scope<Timestamp = TDataTime>> Operators<G> for Stream<G, Record> {
                             }
                         }
                     } else {
+                        output.session(&time).give(vec![]);
                         end_of_stream = true;
                         end_of_stream_tp = Top;
                     }
@@ -1395,6 +1415,7 @@ impl<G: Scope<Timestamp = TDataTime>> Operators<G> for Stream<G, Record> {
                             times.push(tp);
                         }
                     } else {
+                        output.session(&time).give(vec![]);
                         end_of_stream = true;
                         end_of_stream_tp = Top;
                     }
@@ -1454,6 +1475,8 @@ impl<G: Scope<Timestamp = TDataTime>> Operators<G> for Stream<G, Record> {
                                 output.session(&time).give(res);
                             }
                         }
+                    } else {
+                        output.session(&time).give(vec![]);
                     }
                 });
 
@@ -1522,6 +1545,8 @@ impl<G: Scope<Timestamp = TDataTime>> Operators<G> for Stream<G, Record> {
                             times.push(tp);
                             times.sort();
                         }
+                    } else {
+                        output.session(&time).give(vec![]);
                     }
                 });
 
@@ -1552,6 +1577,7 @@ impl<G: Scope<Timestamp = TDataTime>> Operators<G> for Stream<G, Record> {
                             max_tp = max(max_tp, tp);
                         }
                     } else {
+                        output.session(&time).give(vec![]);
                         end_of_stream = true;
                         end_of_stream_tp = Top;
                     }
@@ -1700,6 +1726,8 @@ impl<G: Scope<Timestamp = TDataTime>> Operators<G> for Stream<G, Record> {
                             time_feedback.session(&time).give(vec![]);
                         }
 
+                    } else {
+                        output.session(&time).give(vec![]);
                     }
                 });
 
@@ -1736,6 +1764,7 @@ impl<G: Scope<Timestamp = TDataTime>> Operators<G> for Stream<G, Record> {
                             data_feedback.session(&time).give(vec![]);
                         }
                     } else {
+                        output.session(&time).give(vec![]);
                         eos_flag = true;
                         eos_tp = Top;
                     }
@@ -1837,6 +1866,8 @@ impl<G: Scope<Timestamp = TDataTime>> Operators<G> for Stream<G, Record> {
                         if level == 1 || level == 3 {
                             time_feedback.session(&time).give(vec![]);
                         }
+                    } else {
+                        output.session(&time).give(vec![]);
                     }
                 });
 
@@ -1892,6 +1923,7 @@ impl<G: Scope<Timestamp = TDataTime>> Operators<G> for Stream<G, Record> {
                             data_feedback.session(&time).give(vec![]);
                         }
                     } else {
+                        output.session(&time).give(vec![]);
                         end_of_stream = true;
                         end_of_stream_tp = Top;
                     }
@@ -1917,7 +1949,7 @@ impl<G: Scope<Timestamp = TDataTime>> Operators<G> for Stream<G, Record> {
     fn eventually(&self, visitor: &mut usize, time_stream: &Stream<G, usize>, attrs: &Vec<String>, interval: TimeInterval, options: OperatorOptions) -> (Vec<String>, Stream<G, Record>, Stream<G, Record>, Stream<G, Record>) {
         *visitor = visitor.clone() + 1;
         // get the common subset and the location of the key variables in the rhs
-        //let worker_index = self.scope().index().clone();
+        let worker_index = self.scope().index().clone();
         // data structures
         let mut obs_seq = ObservationSequence::init();
         let deduplication = options.get_deduplication();
@@ -1944,12 +1976,12 @@ impl<G: Scope<Timestamp = TDataTime>> Operators<G> for Stream<G, Record> {
         let mut eos_time_flag = false;
         let mut eos_time_tp = TimePoint(0);
 
-
+        let top_chain = Antichain::from_elem(Top);
 
         let out = if !deduplication {stream_deduplicated_output} else {stream_not_deduplicated_output};
 
         let (output_stream, output_time, output_data) = binary_advanced_loop_frontier(self, time_stream, "Eventually", Pipeline, Pipeline,  move |capability, _info| {
-            let mut notificator = FrontierNotificator::new();
+            //let mut notificator = FrontierNotificator::new();
             let mut data_vec = Vec::new();
             let mut time_vec = Vec::new();
             let mut cap = Some(capability);
@@ -1957,7 +1989,7 @@ impl<G: Scope<Timestamp = TDataTime>> Operators<G> for Stream<G, Record> {
             move |time_input, data_input, output, time_feedback, data_feedback| {
                 time_input.for_each(|time, data| {
                     if let TimePoint(tp) = time.time().clone() {
-                        notificator.notify_at(time.delayed(&TimePoint(tp)));
+                        //notificator.notify_at(time.delayed(&TimePoint(tp)));
 
                         let mut relevant_tp: HashSet<usize> = HashSet::with_capacity(4);
                         // the betas at the tp also need to know about the new ts/tp
@@ -2034,14 +2066,16 @@ impl<G: Scope<Timestamp = TDataTime>> Operators<G> for Stream<G, Record> {
                             time_feedback.session(&time).give(vec![]);
                         }
                     } else {
+                        output.session(&time).give(vec![]);
                         eos_time_flag = true;
                         eos_time_tp = Top;
                     }
                 });
 
                 data_input.for_each(|time, data| {
+                    //println!("time {:?}", time.time());
                     if let TimePoint(tp) = time.time().clone() {
-                        notificator.notify_at(time.delayed(&TimePoint(tp)));
+                        //notificator.notify_at(time.delayed(&TimePoint(tp)));
                         data.swap(&mut data_vec);
                         for tuple in data_vec.drain(..) {
                             // beta part, subscribe beta
@@ -2072,6 +2106,7 @@ impl<G: Scope<Timestamp = TDataTime>> Operators<G> for Stream<G, Record> {
                             data_feedback.session(&time).give(vec![]);
                         }
                     } else {
+                        output.session(&time).give(vec![]);
                         eos_data_flag = true;
                         eos_data_tp = Top;
                     }
@@ -2086,14 +2121,12 @@ impl<G: Scope<Timestamp = TDataTime>> Operators<G> for Stream<G, Record> {
                     if let Some(cap) = cap.as_mut() {
                         //println!("@{tp_tmp} -> {:?}", data.len());
                         output.session(&cap.delayed(&TimePoint(*tp_tmp))).give_iterator(data.drain(..));
-                    } else {
-                        println!("Cap missing {tp_tmp}");
                     }
                 });
 
-                notificator.for_each(&[time_input.frontier(), data_input.frontier()], |time, _| {
+                /*notificator.for_each(&[time_input.frontier(), data_input.frontier()], |time, _| {
                     if let TimePoint(current_tp) = time.time().clone() {
-                        //println!("Noficator tp {:?}", current_tp);
+                        println!("Noficator tp {:?}", current_tp);
                         let has_ts = tp_to_ts.contains_key(&current_tp);
 
                         // never release capability if infinite
@@ -2127,10 +2160,28 @@ impl<G: Scope<Timestamp = TDataTime>> Operators<G> for Stream<G, Record> {
                                 }
                             }
                         }
+                    } else {
+                        println!("''''''''''''''''''''Notificator TOP")
                     }
-                });
+                });*/
 
-                if [data_input.frontier(), time_input.frontier()].iter().all(|f| !f.less_equal(&Top)) {
+                /*if [data_input.frontier(), time_input.frontier()].iter().all(|f| !f.less_equal(&Top)) {
+                    cap = None;
+                }*/
+
+
+
+                //println!("{:?}", [data_input.frontier()].iter().all(|f| f.frontier() == x.borrow()));
+                //println!("{:?}", [time_input.frontier()].iter().all(|f| !f.less_equal(&Top)));
+                let eos_seen = eos_time_flag; // eos_data_flag && eos_time_flag;
+                let data_eos = [data_input.frontier()].iter().all(|f| f.frontier() == top_chain.borrow()) || [data_input.frontier()].iter().all(|f| !f.less_equal(&Top));
+                let time_eos = [time_input.frontier()].iter().all(|f| f.frontier() == top_chain.borrow()) || [time_input.frontier()].iter().all(|f| !f.less_equal(&Top));
+                //println!("Index {:?}    conditions eos data {:?} eos time {:?} data {:?} time {:?}", worker_index, eos_data_flag, eos_time_flag, data_eos, time_eos);
+
+                if eos_seen && data_eos && time_eos {
+                    //println!("\n  data {:?}    time {:?}", eos_data_tp, eos_time_tp);
+                    //println!("-------------------------------------------------------");
+                    //println!("  data {:?}   time {:?}\n", data_input.frontier().frontier(), time_input.frontier().frontier());
                     cap = None;
                 }
             }
@@ -2182,12 +2233,13 @@ impl<G: Scope<Timestamp = TDataTime>> Operators<G> for Stream<G, Record> {
 
                         //output.session(&time).give(Tracer(worker_index, true));
                     } else {
+                        output.session(&time).give(vec![]);
                         end_of_stream = true;
                         end_of_stream_tp = Top;
                     }
                 });
 
-                if [input.frontier()].iter().all(|f| !f.less_equal(&Top)) {
+                if [input.frontier()].iter().all(|f| f.frontier() == Antichain::from_elem(Top).borrow()) {
                     cap = None;
                 }
             }
@@ -2238,6 +2290,7 @@ impl<G: Scope<Timestamp = TDataTime>> Operators<G> for Stream<G, Record> {
 
                         data_feedback.session(&time).give(vec![]);
                     } else {
+                        output.session(&time).give(vec![]);
                         end_of_stream = true;
                         end_of_stream_tp = Top;
                     }
@@ -2290,6 +2343,8 @@ impl<G: Scope<Timestamp = TDataTime>> Operators<G> for Stream<G, Record> {
                         for ts in time_vec.drain(..) {
                             time_table.entry(tp).or_insert_with(|| ts);
                         }
+                    } else {
+                        output.session(&time).give(vec![]);
                     }
                 });
 
@@ -2307,6 +2362,7 @@ impl<G: Scope<Timestamp = TDataTime>> Operators<G> for Stream<G, Record> {
                             }
                         };
                     } else {
+                        output.session(&time).give(vec![]);
                         lhs_eos_tp = Top;
                         lhs_eos = true;
                     }
@@ -2345,6 +2401,7 @@ impl<G: Scope<Timestamp = TDataTime>> Operators<G> for Stream<G, Record> {
                             }
                         };
                     } else {
+                        output.session(&time).give(vec![]);
                         rhs_eos_tp = Top;
                         rhs_eos = true;
                     }
@@ -2431,6 +2488,8 @@ impl<G: Scope<Timestamp = TDataTime>> Operators<G> for Stream<G, Record> {
                                 }
                             }
                         }
+                    } else {
+                        output.session(&time).give(vec![]);
                     }
                 });
 
@@ -2450,6 +2509,7 @@ impl<G: Scope<Timestamp = TDataTime>> Operators<G> for Stream<G, Record> {
                             alpha_control.insert(tp);
                         };
                     } else {
+                        output.session(&time).give(vec![]);
                         lhs_eos_tp = Top;
                         lhs_eos = true;
                     }
@@ -2487,6 +2547,7 @@ impl<G: Scope<Timestamp = TDataTime>> Operators<G> for Stream<G, Record> {
                             }
                         };
                     } else {
+                        output.session(&time).give(vec![]);
                         rhs_eos_tp = Top;
                         rhs_eos = true;
                     }
