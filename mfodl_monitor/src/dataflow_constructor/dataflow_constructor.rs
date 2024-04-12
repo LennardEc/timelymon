@@ -301,9 +301,7 @@ impl<'a, G: Scope<Timestamp = TDataTime>> DataflowConstructor<G> {
             .unary(Pipeline, "False Stream", move |_cap, _info| {
                 move |input, output| {
                     while let Some((time, _data)) = input.next() {
-                        if let Top = time.time() {
-                            output.session(&time).give(vec![]);
-                        }
+                        if let Top = time.time() { output.session(&time).give(vec![]); }
                     }
                 }
             });
