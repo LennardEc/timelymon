@@ -67,7 +67,7 @@ fn verify_results(actual: BTreeMap<usize, Vec<Vec<Constant>>>, mut expected: BTr
     }
 
     for (key, values1) in actual {
-        return if let Some(exp_values1) = expected.get_mut(&key) {
+        if let Some(exp_values1) = expected.get_mut(&key) {
             let mut values = HashSet::with_capacity(values1.len());
             for v in values1 { values.insert(v); }
             let mut exp_values = HashSet::with_capacity(exp_values1.len());
@@ -78,10 +78,14 @@ fn verify_results(actual: BTreeMap<usize, Vec<Vec<Constant>>>, mut expected: BTr
                 return false;
             }
 
-            values.iter().all(|x| if exp_values.contains(x) { true } else {
+            let x = values.iter().all(|x| if exp_values.contains(x) { true } else {
                 println!("Tuple {:?} is not in expected results", x);
                 false
-            })
+            });
+
+            if !x {
+                return false
+            }
         } else {
             println!("Miss matching Keys: ({})", key);
             false

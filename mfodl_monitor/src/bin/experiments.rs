@@ -1,4 +1,5 @@
 #![allow(dead_code)]
+// todo measure time of different stages
 
 extern crate mfodl_monitor;
 extern crate rand;

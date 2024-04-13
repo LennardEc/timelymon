@@ -1,16 +1,15 @@
-extern crate mfodl_monitor;
-extern crate timely;
+// todo use as a tool for randy and dynamic verify
 
-use std::fs::File;
+/*use std::fs::File;
 use std::io::{BufRead, BufReader};
 use std::path::PathBuf;
 use timely::dataflow::operators::{Capture, Probe, UnorderedInput};
 use timely::dataflow::operators::capture::Extract;
-use mfodl_monitor::{create_dataflow, parse_formula};
-use mfodl_monitor::types::{default_options, TDataTime};
-use mfodl_monitor::types::TDataTime::TimePoint;
-use mfodl_monitor::parser::csv_parser::{parse_file_to_segments, parser_extended_wrapper, ParserReturn, Segment};
-use mfodl_monitor::parser::csv_parser::Segment::{Epoch, Seg};
+use ::{create_dataflow, parse_formula};
+use parser::csv_parser::{parse_file_to_segments, parser_extended_wrapper, ParserReturn, Segment};
+use parser::csv_parser::Segment::{Epoch, Seg};
+use types::{default_options, TDataTime};
+use types::TDataTime::TimePoint;
 
 fn main() {
     let num_workers = 6;
@@ -115,11 +114,23 @@ fn main() {
         for r in res.clone() {
             c += r.1.len();
         }
-
-        //println!("WM {wm} length {}", c);
         println!("{c}");
         output_results.push(c);
     }
+}*/
 
-    //println!("{:?}", output_results);
+fn count_ahead(path_to_timely_file: String, path_to_monpoly_file: String, policy: String, worker: usize, path_to_monpoly: String) {
+
+}
+
+fn run_timely() {}
+fn evaluate_timely() {}
+
+fn run_monpoly() {}
+fn evaluate_monpoly() {}
+
+fn aggregate_statistics() {}
+
+fn main() {
+
 }

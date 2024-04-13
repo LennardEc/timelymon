@@ -66,13 +66,7 @@ pub fn parse_file_to_segments(path: PathBuf) -> Vec<Segment> {
     result
 }
 
-/*pub fn parse_line_to_triple(line: String) -> Option<(Formula, usize, usize)> {
-    let result = parse_command(&line);
-    match result {
-        Ok((_a, tri)) => Some(tri),
-        _ => None,
-    }
-}*/
+
 
 pub fn parser_extended_wrapper(line: String) -> ParserReturn {
     let mut res = ParserReturn::Error("".to_string());
@@ -293,95 +287,6 @@ fn ntuple(s: &str) -> IResult<&str, Vec<Constant>, nom::error::Error<&str>> {
     Ok((remaining, args))
 }
 
-/*fn parse_delay_command(s: &str) -> IResult<&str, (Formula, usize, usize), nom::error::Error<&str>> {
-    // annotation
-    let (remaining, _) = multispace0(s)?;
-    let (remaining, _) = digit1(remaining)?;
-    let (remaining, _) = tag("'")(remaining)?;
-    let (remaining, _) = multispace0(remaining)?;
-
-    // command
-    let (remaining, command) = take_until(",")(remaining)?;
-    let (remaining, _) = multispace0(remaining)?;
-
-    //tp
-    let (remaining, _) = char(',')(remaining)?;
-    let (remaining, _) = multispace0(remaining)?;
-    let (remaining, _) = tag("tp")(remaining)?;
-    let (remaining, _) = multispace0(remaining)?;
-    let (remaining, _) = char('=')(remaining)?;
-    let (remaining, _) = multispace0(remaining)?;
-    let (remaining, tp) = digit1(remaining)?;
-    let (remaining, _) = multispace0(remaining)?;
-
-    //ts
-    let (remaining, _) = char(',')(remaining)?;
-    let (remaining, _) = multispace0(remaining)?;
-    let (remaining, _) = tag("ts")(remaining)?;
-    let (remaining, _) = multispace0(remaining)?;
-    let (remaining, _) = char('=')(remaining)?;
-    let (remaining, _) = multispace0(remaining)?;
-    let (remaining, ts) = digit1(remaining)?;
-    let (remaining, _) = multispace0(remaining)?;
-
-    //options
-    let (remaining, _) = char(',')(remaining)?;
-    let (remaining, _) = multispace0(remaining)?;
-    let (remaining, _) = alphanumeric0(remaining)?;
-    let (remaining, _) = multispace0(remaining)?;
-    let (remaining, _) = char('=')(remaining)?;
-    let (remaining, _) = multispace0(remaining)?;
-    let (remaining, opt_args) = opt(complete(tailing_arguments))(remaining)?;
-    let (remaining, _) = multispace0(remaining)?;
-
-    let x = match opt_args {
-        Some(args) => ParserReturn::Data(tp.parse::<usize>().unwrap(), ts.parse::<usize>().unwrap(), build_fact_const(command, args)),
-        None => ParserReturn::Data(tp.parse::<usize>().unwrap(), ts.parse::<usize>().unwrap(), build_fact_const(command, vec![]))
-    };
-
-    Ok((remaining, x))
-}
-named!(parse_delay_command<&str, (Formula, usize, usize)>,
-    ws!(do_parse!(
-        digit >> tag!("'") >>
-        command: take_until!(",") >>
-        char!(',') >>
-        tag!("tp") >>
-        char!('=') >>
-        tp: digit >>
-        char!(',') >>
-        tag!("ts") >>
-        char!('=') >>
-        ts: digit >>
-
-        char!(',') >>
-        alphanumeric >>
-        char!('=') >>
-        args: separated_list_complete!(attr_name, arg) >>
-        (build_fact_const(command, args), tp.parse::<usize>().unwrap(), ts.parse::<usize>().unwrap())
-    ))
-);
-
-named!(parse_command<&str, (Formula, usize, usize)>,
-    ws!(do_parse!(
-        command: take_until!(",") >>
-        char!(',') >>
-        tag!("tp") >>
-        char!('=') >>
-        tp: digit >>
-        char!(',') >>
-        tag!("ts") >>
-        char!('=') >>
-        ts: digit >>
-        char!(',') >>
-        alphanumeric >>
-        char!('=') >>
-        args: separated_list_complete!(attr_name, arg) >>
-        (build_fact_const(command, args), tp.parse::<usize>().unwrap(), ts.parse::<usize>().unwrap())
-    ))
-);*/
-
-
 #[derive(PartialEq, Debug)]
 pub enum ParserReturn {
     Data(usize, usize, Formula),
@@ -412,16 +317,6 @@ fn parse_watermark_extended(s: &str) -> IResult<&str, ParserReturn, nom::error::
     let (remaining, _) = multispace0(remaining)?;
     Ok((remaining, (Watermark(transform_number(sign, watermark)))))
 }
-
-/*named!(parse_delay_command_extended<&str, ParserReturn>,
-    ws!(do_parse!(
-        digit >> tag!("'") >> command: take_until!(",") >>
-        char!(',') >> tag!("tp") >> char!('=') >> tp: digit >>
-        char!(',') >> tag!("ts") >> char!('=') >> ts: digit >>
-        char!(',') >> alphanumeric >> char!('=') >> args: separated_list_complete!(attr_name, arg) >>
-        (ParserReturn::Data(tp.parse::<usize>().unwrap(), ts.parse::<usize>().unwrap(), build_fact_const(command, args)))
-    ))
-);*/
 
 fn parse_command_extended(s: &str) -> IResult<&str, ParserReturn, nom::error::Error<&str>> {
     let (remaining, _) = multispace0(s)?;
@@ -474,15 +369,6 @@ fn tailing_arguments(s: &str) -> IResult<&str, Vec<Constant>, nom::error::Error<
     let (remaining, _) = multispace0(remaining)?;
     Ok((remaining, args))
 }
-
-/*named!(parse_empty_command<&str, ParserReturn>,
-    ws!(do_parse!(
-        opt!(digit) >> opt!(tag!("'")) >> command: take_until!(",") >>
-        char!(',') >> tag!("tp") >> char!('=') >> tp: digit >>
-        char!(',') >> tag!("ts") >> char!('=') >> ts: digit >>
-        (ParserReturn::Data(tp.parse::<usize>().unwrap(), ts.parse::<usize>().unwrap(), CstFact(command.to_string(), vec![])))
-    ))
-);*/
 
 fn transform_number(opt: Option<&str>, num: &str) -> i64 {
     let mut n = num.parse::<i64>().unwrap();

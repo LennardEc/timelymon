@@ -114,9 +114,6 @@ fn main() {
         policy
     };
 
-    //let mut tp_to_ts : HashMap<usize, usize> = HashMap::with_capacity(8);
-
-    // println!("{} {:?}", policy.clone(), path_data.clone());
     let (res, mut tp_to_ts) = if let Some(path_data) = some_path_data {
         let (r, tpts) = execute_from_file(new_policy.clone(), path_data.clone(), options.clone());
         (r, tpts)

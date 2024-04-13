@@ -18,6 +18,7 @@ pub mod parser;
 pub mod timeunits;
 mod operators;
 pub mod types;
+pub mod tools;
 
 pub use dataflow_constructor::dataflow_constructor::create_dataflow;
 pub use dataflow_constructor::evaluation_plan_generator::generate_evaluation_plan;

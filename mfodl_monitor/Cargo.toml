@@ -44,7 +44,7 @@ path = "src/bin/dynamic_verify.rs"
 
 [[bin]]
 name = "count"
-path = "src/bin/count_ahead.rs"
+path = "src/tools/count_ahead.rs"
 
 [[bin]]
 name = "randy"
