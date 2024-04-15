@@ -457,7 +457,7 @@ impl<'a, G: Scope<Timestamp = TDataTime>> DataflowConstructor<G> {
                 let (at, stream) = self.create_stream_from_evaluation_plan(visitor, *e1.clone(), options.clone(), let_stream_map, let_attrs_map);
                 if interval.get_start() == Some(0) && interval.is_infinite() {
                     if options.get_flow_control() == false {
-                        println!("ggggggggggg");
+                        //println!("ggggggggggg");
                         let mut scope = stream.scope();
                         let (loop_handle, loop_stream) = scope.feedback(Top);
                         let (_, output, output_data) = stream
@@ -504,17 +504,6 @@ impl<'a, G: Scope<Timestamp = TDataTime>> DataflowConstructor<G> {
                         (at.clone(), stream.distribute(&mut 0, false, &vec![], &at).
                             eventually(visitor, &self.time_stream.broadcast(),&at, interval, options).1)
                     }
-                    /*println!("Eventually basic");
-                    let mut scope = stream.scope();
-                    options.set_future_flow_control_level(1);
-                    let (loop_handle, loop_stream) = scope.feedback(Top);
-                    let (_, output, _, output_data) = stream
-                        .distribute(&mut 0, false, &vec![], &at)
-                        .data_buffer(&loop_stream, options.get_flow_control_batches())
-                        .eventually(visitor, &self.time_stream.broadcast(),&at, interval, options);
-                    output_data.connect_loop(loop_handle);
-
-                    (at.clone(), output)*/
                 }
             }
             Since(e1, e2, interval) => {

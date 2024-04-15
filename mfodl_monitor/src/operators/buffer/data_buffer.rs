@@ -3,6 +3,7 @@ use std::collections::hash_map::Entry::{Occupied, Vacant};
 use timely::dataflow::{Scope, Stream};
 use timely::dataflow::channels::pact::Pipeline;
 use timely::dataflow::operators::Operator;
+use timely::progress::Antichain;
 use types::{Record, TDataTime};
 use types::TDataTime::{TimePoint, Top};
 
@@ -16,12 +17,12 @@ impl<G: Scope<Timestamp = TDataTime>> DataBuffers<G> for Stream<G, Record> {
         let mut unique_tps = HashSet::new();
         let mut time_points = Vec::new();
         let mut send_data = true;
-        let mut eos_seen = false;
-        let mut eos_tp : TDataTime = TimePoint(0);
+
+        let top_chain = Antichain::from_elem(Top);
 
         let mut tuples_per_tp = HashMap::new();
 
-        let out = self.binary_frontier(&cycle, Pipeline, Pipeline, "Buffer", move | capability, _info| {
+        let out = self.binary_frontier(&cycle, Pipeline, Pipeline, "Data Buffer", move | capability, _info| {
             let mut vector_data = Vec::new();
             let mut vector_loop = Vec::new();
             let mut cap = Some(capability);
@@ -50,8 +51,6 @@ impl<G: Scope<Timestamp = TDataTime>> DataBuffers<G> for Stream<G, Record> {
                             unique_tps.insert(*tp);
                         }
                     } else {
-                        eos_seen = true;
-                        eos_tp = Top;
                         output.session(&time.delayed(&Top)).give(vec![]);
                     }
                 });
@@ -111,7 +110,10 @@ impl<G: Scope<Timestamp = TDataTime>> DataBuffers<G> for Stream<G, Record> {
                     }
                 });
 
-                if stash.is_empty() && [input1.frontier()].iter().all(|f| !f.less_equal(&Top)) {
+                let data_f0 = [input1.frontier()].iter().all(|f| f.frontier() == top_chain.borrow());
+                let data_f1 = [input1.frontier()].iter().all(|f| !f.less_equal(&Top));
+                let data_seen = data_f0 || data_f1;
+                if stash.is_empty() && data_seen {
                     cap = None;
                 }
             }

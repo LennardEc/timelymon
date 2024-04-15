@@ -13,7 +13,7 @@ impl<G: Scope<Timestamp = TDataTime>> TimeBuffers<G> for Stream<G, usize> {
         let mut stash = VecDeque::new();
         let mut send_data = true;
 
-        let out = self.binary_frontier(&cycle, Pipeline, Pipeline, "Buffer", move |_, _info| {
+        let out = self.binary_frontier(&cycle, Pipeline, Pipeline, "Time Buffer", move |_, _info| {
             let mut vector = Vec::new();
             let mut vector1 = Vec::new();
 

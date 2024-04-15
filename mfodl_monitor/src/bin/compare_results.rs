@@ -88,7 +88,7 @@ fn verify_results(actual: BTreeMap<usize, Vec<Vec<Constant>>>, mut expected: BTr
             }
         } else {
             println!("Miss matching Keys: ({})", key);
-            false
+            return false
         }
     }
     println!("Results Verified succesfully");
