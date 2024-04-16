@@ -2,7 +2,7 @@ use std::cmp::max;
 use std::collections::{HashMap, HashSet};
 use std::iter::zip;
 use timely::dataflow::{Scope, Stream};
-use timely::dataflow::operators::Operator;
+use timely::dataflow::operators::{FrontierNotificator, Operator};
 use types::{Record, TDataTime};
 use types::TDataTime::TimePoint;
 use operators::non_temporal_shared_functions::split_keys;
@@ -159,8 +159,6 @@ impl<G: Scope<Timestamp = TDataTime>> RelationalOperators<G> for Stream<G, Recor
 
     fn anti_join(&self, visitor: &mut usize, rhs_stream: &Stream<G, Record>, lhs_attrs: &Vec<String>, rhs_attrs: &Vec<String>, ) -> (Vec<String>, Stream<G, Record>) {
         *visitor = visitor.clone() + 1;
-
-        // todo check that this common_bound works as the previously used find_common_bound_variables
         let (_, lhs_key_indices, rhs_key_indices) = common_bound_variables(lhs_attrs.clone(), rhs_attrs.clone());
 
         let lhs_pact = key_exchange_non_temporal!(lhs_key_indices);
@@ -172,59 +170,77 @@ impl<G: Scope<Timestamp = TDataTime>> RelationalOperators<G> for Stream<G, Recor
         let mut vector1 = Vec::new();
         let mut vector2 = Vec::new();
 
-        let output_stream = self.binary_notify(
-            &rhs_stream,
-            lhs_pact,
-            rhs_pact,
-            "Anti Join",
-            None,
-            move |lhs_input, rhs_input, output, notificator| {
-                lhs_input.for_each(|time, data| {
-                    if let TimePoint(tp) = time.time() {
-                        data.swap(&mut vector1);
-                        for tuple in vector1.drain(..) {
-                            save_tuple(tuple, *tp, &mut lhs_stash);
-                        };
-                        notificator.notify_at(time.delayed(&time.time()));
-                    } else {
-                        output.session(&time).give(vec![]);
-                    }
-                });
-
-                rhs_input.for_each(|time, data| {
-                    if let TimePoint(tp) = time.time() {
-                        data.swap(&mut vector2);
-                        for tuple in vector2.drain(..) {
-                            save_tuple(tuple, *tp, &mut rhs_stash);
+        let output_stream = self.binary_frontier(&rhs_stream, lhs_pact, rhs_pact,
+            "Anti Join", move |_,_| {
+                let mut notificator = FrontierNotificator::new();
+                let mut beta_notificator = FrontierNotificator::new();
+                move |lhs_input, rhs_input, output| {
+                    lhs_input.for_each(|time, data| {
+                        if let TimePoint(tp) = time.time() {
+                            data.swap(&mut vector1);
+                            for tuple in vector1.drain(..) {
+                                save_tuple(tuple, *tp, &mut lhs_stash);
+                            };
+                            notificator.notify_at(time.delayed(&time.time()));
+                        } else {
+                            output.session(&time).give(vec![]);
                         }
-                        notificator.notify_at(time.delayed(&time.time()));
-                    } else {
-                        output.session(&time).give(vec![]);
-                    }
-                });
+                    });
 
-                // todo adapt frontier to be dependent on beta
-                while let Some((cap, _tp)) = notificator.next() {
-                    if let TimePoint(tp) = cap.time() {
-                        let lhs = lhs_stash.remove(&tp).unwrap_or_default();
-                        let rhs = rhs_stash.remove(&tp).unwrap_or_default();
-
-                        if !lhs.is_empty() && !rhs.is_empty() {
-                            for x in anti_join_difference(lhs, rhs, lhs_key_indices.clone(), rhs_key_indices.clone()) {
-                                output.session(&cap).give(x)
+                    rhs_input.for_each(|time, data| {
+                        if let TimePoint(tp) = time.time() {
+                            data.swap(&mut vector2);
+                            for tuple in vector2.drain(..) {
+                                save_tuple(tuple, *tp, &mut rhs_stash);
                             }
-                        } else if rhs.is_empty() {
-                            for x in lhs {
-                                output.session(&cap).give(x)
+                            notificator.notify_at(time.delayed(&time.time()));
+                            beta_notificator.notify_at(time.delayed(&time.time()));
+                        } else {
+                            output.session(&time).give(vec![]);
+                        }
+                    });
+
+                    // for each beta advancement output each a for the same epoch
+                    beta_notificator.for_each(&[rhs_input.frontier()], |cap, _| {
+                        if let TimePoint(tp) = cap.time() {
+                            let lhs = lhs_stash.remove(&tp).unwrap_or_default();
+                            let default_set = HashSet::new();
+                            let rhs = rhs_stash.get(&tp).unwrap_or(&default_set);
+
+                            if !lhs.is_empty() && !rhs.is_empty() {
+                                for x in anti_join_difference(lhs, rhs, lhs_key_indices.clone(), rhs_key_indices.clone()) {
+                                    output.session(&cap).give(x)
+                                }
+                            } else if rhs.is_empty() {
+                                for x in lhs {
+                                    output.session(&cap).give(x)
+                                }
                             }
                         }
-                    }
+                    });
+
+                    notificator.for_each(&[lhs_input.frontier(), rhs_input.frontier()], |cap, _|{
+                        if let TimePoint(tp) = cap.time() {
+                            let lhs = lhs_stash.remove(&tp).unwrap_or_default();
+                            let rhs = rhs_stash.remove(&tp).unwrap_or_default();
+
+                            if !lhs.is_empty() && !rhs.is_empty() {
+                                for x in anti_join_difference(lhs, &rhs, lhs_key_indices.clone(), rhs_key_indices.clone()) {
+                                    output.session(&cap).give(x)
+                                }
+                            } else if rhs.is_empty() {
+                                for x in lhs {
+                                    output.session(&cap).give(x)
+                                }
+                            }
+                        }
+                    });
                 }
-            },
-        );
+            });
 
         (lhs_attrs.clone(), output_stream)
     }
+
 }
 
 fn save_keyed_tuple(key: &Vec<Constant>, non_key: &Vec<Constant>, time: usize, stash: &mut HashMap<usize, HashMap<Vec<Constant>, Vec<Vec<Constant>>>>, ) {
@@ -303,7 +319,7 @@ fn reorder_attributes(tuple: Vec<Constant>, indices: &Vec<usize>) -> Vec<Constan
     keys
 }
 
-fn anti_join_difference(lhs: HashSet<Vec<Constant>>, rhs: HashSet<Vec<Constant>>, lhs_keys: Vec<usize>, rhs_keys: Vec<usize>, ) -> Vec<Vec<Constant>> {
+fn anti_join_difference(lhs: HashSet<Vec<Constant>>, rhs: &HashSet<Vec<Constant>>, lhs_keys: Vec<usize>, rhs_keys: Vec<usize>, ) -> Vec<Vec<Constant>> {
     let mut res: Vec<Vec<Constant>> = Vec::with_capacity(max(lhs.len(), rhs.len()));
 
     let mut rhs_hash_keys = HashSet::with_capacity(rhs.len());

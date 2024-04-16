@@ -143,7 +143,6 @@ impl<G: Scope<Timestamp = TDataTime>> FutureOperators<G> for Stream<G, Record> {
                                 out(process_alpha(tp, &mut time_table, tuple, &mut alphas, interval, false), &mut results, &mut unique_res);
                             }
                         }
-
                         times.push(tp);
                     } else {
                         output.session(&time).give(vec![]);
@@ -321,7 +320,6 @@ impl<G: Scope<Timestamp = TDataTime>> FutureOperators<G> for Stream<G, Record> {
                                 }
                             }
                         }
-
                     }
                 });
 
@@ -499,7 +497,6 @@ impl<G: Scope<Timestamp = TDataTime>> FutureOperators<G> for Stream<G, Record> {
                                 }
                             }
                         };
-
                         if level == 2 || level == 3 {
                             time_feedback.session(&time).give(vec![]);
                         }
@@ -509,9 +506,7 @@ impl<G: Scope<Timestamp = TDataTime>> FutureOperators<G> for Stream<G, Record> {
                 });
 
                 data_input.for_each(|time, data| {
-                    //println!("time {:?}", time.time());
                     if let TimePoint(tp) = time.time().clone() {
-                        //notificator.notify_at(time.delayed(&TimePoint(tp)));
                         data.swap(&mut data_vec);
                         for tuple in data_vec.drain(..) {
                             // beta part, subscribe beta
@@ -700,7 +695,6 @@ impl<G: Scope<Timestamp = TDataTime>> FutureOperators<G> for Stream<G, Record> {
                                 }
                             }
                         }
-
                         data_feedback.session(&time).give(vec![]);
                     } else {
                         output.session(&time).give(vec![]);
