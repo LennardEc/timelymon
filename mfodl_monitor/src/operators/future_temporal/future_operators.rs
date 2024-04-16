@@ -98,11 +98,7 @@ impl<G: Scope<Timestamp = TDataTime>> FutureOperators<G> for Stream<G, Record> {
 
         let mut received = false;
         let mut lowest_tp_ts = 0;
-
-        let mut end_of_stream_lhs = false;
-        let mut end_of_stream_tp_lhs = TimePoint(0);
-        let mut end_of_stream_rhs = false;
-        let mut end_of_stream_tp_rhs = TimePoint(0);
+        let top_chain = Antichain::from_elem(Top);
 
         let output_stream = ternary_frontier(self, rhs_stream, time_stream, "Until", Pipeline, Pipeline, Pipeline,move |capability,_| {
             let mut times : Vec<usize> = Vec::with_capacity(8);
@@ -165,8 +161,6 @@ impl<G: Scope<Timestamp = TDataTime>> FutureOperators<G> for Stream<G, Record> {
                             }
                         };
                     } else {
-                        end_of_stream_lhs = true;
-                        end_of_stream_tp_lhs = Top;
                         output.session(&time).give(vec![]);
                     }
                 });
@@ -182,8 +176,7 @@ impl<G: Scope<Timestamp = TDataTime>> FutureOperators<G> for Stream<G, Record> {
                             }
                         }
                     } else {
-                        end_of_stream_rhs = true;
-                        end_of_stream_tp_rhs = Top;
+                        output.session(&time).give(vec![]);
                     }
                 });
 
@@ -241,8 +234,10 @@ impl<G: Scope<Timestamp = TDataTime>> FutureOperators<G> for Stream<G, Record> {
                     !remove_times.contains(time)
                 });
 
-                if [time_input.frontier(), lhs_input.frontier(), rhs_input.frontier()].iter().all(|f| !f.less_equal(&Top)) {
-                    cap = None
+                let f0 = [time_input.frontier(), lhs_input.frontier(), rhs_input.frontier()].iter().all(|f| !f.less_equal(&Top));
+                let f1 = [time_input.frontier(), lhs_input.frontier(), rhs_input.frontier()].iter().all(|f| f.frontier() == top_chain.borrow());
+                if f0 || f1 {
+                    cap = None;
                 }
             }
         });
@@ -254,8 +249,8 @@ impl<G: Scope<Timestamp = TDataTime>> FutureOperators<G> for Stream<G, Record> {
 
         let mut tp_to_ts : HashMap<usize, usize> = HashMap::with_capacity(8);
         let mut stash : HashMap<usize, Vec<Vec<Constant>>> = HashMap::new();
-        let mut end_of_stream = false;
-        let mut end_of_stream_tp = TimePoint(0);
+
+        let top_chain = Antichain::from_elem(Top);
 
         let output = self.binary_frontier(time_stream, Pipeline, Pipeline, "Next", |capability,_| {
             let mut times : Vec<usize> = Vec::with_capacity(8);
@@ -308,8 +303,6 @@ impl<G: Scope<Timestamp = TDataTime>> FutureOperators<G> for Stream<G, Record> {
                         }
                     } else {
                         output.session(&time).give(vec![]);
-                        end_of_stream = true;
-                        end_of_stream_tp = Top;
                     }
                 });
 
@@ -336,7 +329,9 @@ impl<G: Scope<Timestamp = TDataTime>> FutureOperators<G> for Stream<G, Record> {
                     !remove_times.contains(time)
                 });
 
-                if [data_input.frontier(), time_input.frontier()].iter().all(|f| !f.less_equal(&Top)) {
+                let f0 = [data_input.frontier(), time_input.frontier()].iter().all(|f| !f.less_equal(&Top));
+                let f1 = [data_input.frontier(), time_input.frontier()].iter().all(|f| f.frontier() == top_chain.borrow());
+                if f0 || f1 {
                     cap = None;
                 }
             }
@@ -347,9 +342,7 @@ impl<G: Scope<Timestamp = TDataTime>> FutureOperators<G> for Stream<G, Record> {
 
     fn next_zero_inf(&self, visitor: &mut usize, attrs: &Vec<String>) -> (Vec<String>, Stream<G, Record>) {
         *visitor = visitor.clone() + 1;
-
-        let mut end_of_stream = false;
-        let mut end_of_stream_tp = TimePoint(0);
+        let top_chain = Antichain::from_elem(Top);
 
         let output = self.unary_frontier(Pipeline, "Next_zero_infinity", |capability,_| {
             let mut data_vec = Vec::new();
@@ -369,8 +362,6 @@ impl<G: Scope<Timestamp = TDataTime>> FutureOperators<G> for Stream<G, Record> {
                         }
                     } else {
                         output.session(&time).give(vec![]);
-                        end_of_stream = true;
-                        end_of_stream_tp = Top;
                     }
                 });
 
@@ -393,7 +384,9 @@ impl<G: Scope<Timestamp = TDataTime>> FutureOperators<G> for Stream<G, Record> {
                     }
                 });
 
-                if [data_input.frontier()].iter().all(|f| !f.less_equal(&Top)) {
+                let f0 = [data_input.frontier()].iter().all(|f| !f.less_equal(&Top));
+                let f1 = [data_input.frontier()].iter().all(|f| f.frontier() == top_chain.borrow());
+                if f0 || f1 {
                     cap = None;
                 }
             }
@@ -424,13 +417,6 @@ impl<G: Scope<Timestamp = TDataTime>> FutureOperators<G> for Stream<G, Record> {
         let mut highest_tp_ts = 0;
 
         let mut times = Vec::with_capacity(8);
-
-        let mut eos_data_flag = false;
-        let mut eos_data_tp = TimePoint(0);
-
-        let mut eos_time_flag = false;
-        let mut eos_time_tp = TimePoint(0);
-
         let top_chain = Antichain::from_elem(Top);
 
         let out = if !deduplication {stream_deduplicated_output} else {stream_not_deduplicated_output};
@@ -519,8 +505,6 @@ impl<G: Scope<Timestamp = TDataTime>> FutureOperators<G> for Stream<G, Record> {
                         }
                     } else {
                         output.session(&time).give(vec![]);
-                        eos_time_flag = true;
-                        eos_time_tp = Top;
                     }
                 });
 
@@ -559,8 +543,6 @@ impl<G: Scope<Timestamp = TDataTime>> FutureOperators<G> for Stream<G, Record> {
                         }
                     } else {
                         output.session(&time).give(vec![]);
-                        eos_data_flag = true;
-                        eos_data_tp = Top;
                     }
                 });
 
@@ -618,11 +600,9 @@ impl<G: Scope<Timestamp = TDataTime>> FutureOperators<G> for Stream<G, Record> {
                 });
 
 
-
-                let eos_seen = eos_time_flag; // eos_data_flag && eos_time_flag;
-                let data_eos = [data_input.frontier()].iter().all(|f| f.frontier() == top_chain.borrow()) || [data_input.frontier()].iter().all(|f| !f.less_equal(&Top));
-                let time_eos = [time_input.frontier()].iter().all(|f| f.frontier() == top_chain.borrow()) || [time_input.frontier()].iter().all(|f| !f.less_equal(&Top));
-                    if eos_seen && data_eos && time_eos {
+                let f0 = [data_input.frontier(), time_input.frontier()].iter().all(|f| !f.less_equal(&Top));
+                let f1 = [data_input.frontier(), time_input.frontier()].iter().all(|f| f.frontier() == top_chain.borrow());
+                if f0 || f1 {
                     cap = None;
                 }
             }
@@ -634,12 +614,7 @@ impl<G: Scope<Timestamp = TDataTime>> FutureOperators<G> for Stream<G, Record> {
     fn eventually_zero_inf(&self, visitor: &mut usize, attrs: &Vec<String>) -> (Vec<String>, Stream<G, Record>) {
         *visitor = visitor.clone() + 1;
         // get the common subset and the location of the key variables in the rhs
-        //let worker_index = self.scope().index().clone();
         let mut unique_res : HashMap<Vec<Constant>, usize> = HashMap::with_capacity(8);
-
-        let mut end_of_stream = false;
-        let mut end_of_stream_tp = TimePoint(0);
-
         let mut max_tp = 0;
         let mut max_tp_modified = false;
 
@@ -675,13 +650,12 @@ impl<G: Scope<Timestamp = TDataTime>> FutureOperators<G> for Stream<G, Record> {
                         }
                     } else {
                         output.session(&time).give(vec![]);
-                        end_of_stream = true;
-                        end_of_stream_tp = Top;
                     }
                 });
 
-                let data_eos = [input.frontier()].iter().all(|f| f.frontier() == top_chain.borrow()) || [input.frontier()].iter().all(|f| !f.less_equal(&Top));
-                if data_eos {
+                let f0 = [input.frontier()].iter().all(|f| f.frontier() == top_chain.borrow());
+                let f1 = [input.frontier()].iter().all(|f| !f.less_equal(&Top));
+                if f0 || f1 {
                     cap = None;
                 }
             }
@@ -733,8 +707,9 @@ impl<G: Scope<Timestamp = TDataTime>> FutureOperators<G> for Stream<G, Record> {
                     }
                 });
 
-                let data_eos = [input.frontier()].iter().all(|f| f.frontier() == top_chain.borrow()) || [input.frontier()].iter().all(|f| !f.less_equal(&Top));
-                if data_eos {
+                let f0 = [input.frontier()].iter().all(|f| !f.less_equal(&Top));
+                let f1 = [input.frontier()].iter().all(|f| f.frontier() == top_chain.borrow());
+                if f0 || f1 {
                     cap = None;
                 }
             }
@@ -766,6 +741,7 @@ impl<G: Scope<Timestamp = TDataTime>> FutureOperators<G> for Stream<G, Record> {
         let mut lowest_tp_ts = 0;
 
         let mut alpha_control : HashSet<usize> = HashSet::with_capacity(4);
+        let top_chain = Antichain::from_elem(Top);
 
         let output_stream = ternary_frontier(self, rhs_stream, time_stream, "Negative Until",Pipeline, Pipeline, Pipeline, move |capability, _| {
             let mut cap = Some(capability);
@@ -900,7 +876,9 @@ impl<G: Scope<Timestamp = TDataTime>> FutureOperators<G> for Stream<G, Record> {
                     }
                 });
 
-                if [time_input.frontier(), lhs_input.frontier(), rhs_input.frontier()].iter().all(|f| !f.less_equal(&Top)) {
+                let f0 = [time_input.frontier(), lhs_input.frontier(), rhs_input.frontier()].iter().all(|f| !f.less_equal(&Top));
+                let f1 = [time_input.frontier(), lhs_input.frontier(), rhs_input.frontier()].iter().all(|f| f.frontier() == top_chain.borrow());
+                if f0 || f1 {
                     cap = None;
                 }
             }
