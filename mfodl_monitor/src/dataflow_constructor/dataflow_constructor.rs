@@ -258,11 +258,7 @@ impl<'a, G: Scope<Timestamp = TDataTime>> DataflowConstructor<G> {
                 move |input, output| {
                     while let Some((time, data)) = input.next() {
                         data.iter().for_each(|_| {
-                            if let TDataTime::TimePoint(_) = time.time() {
-                                output.session(&time).give(vec![]);
-                            } else {
-                                output.session(&time).give(vec![]);
-                            };
+                            output.session(&time).give(vec![]);
                         });
                     }
                 }
@@ -1402,6 +1398,24 @@ mod tests {
         let expected = vec![
             (1, vec![vec![Int(2)]]),
             (4, vec![vec![Int(5)]]),
+        ];
+        test_dataflow_unordered(policy, data, times, expected);
+    }
+
+    #[test]
+    fn nested_eventually() {
+        let data = vec![
+            vec!["P(1)"],
+            vec!["P(2)"],
+            vec!["P(3)"]
+        ];
+
+        let times = vec![(0,0), (1,1), (2,2)];
+        let policy = "EVENTUALLY [0,1] EVENTUALLY [0,1] P(x)".to_string();
+        let expected = vec![
+            (0, vec![vec![Int(1)], vec![Int(2)], vec![Int(3)]]),
+            (1, vec![vec![Int(2)], vec![Int(3)]]),
+            (2, vec![vec![Int(3)]]),
         ];
         test_dataflow_unordered(policy, data, times, expected);
     }

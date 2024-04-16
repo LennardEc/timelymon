@@ -93,7 +93,7 @@ impl<G: Scope<Timestamp = TDataTime>> RelationalOperators<G> for Stream<G, Recor
                             rhs_stash.remove(&tp).unwrap_or_default();
                         }
                     }
-                               });
+                });
 
         (new_attrs, output_stream)
     }
