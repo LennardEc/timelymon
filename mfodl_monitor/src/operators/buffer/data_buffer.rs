@@ -55,7 +55,7 @@ impl<G: Scope<Timestamp = TDataTime>> DataBuffers<G> for Stream<G, Record> {
                     }
                 });
 
-                input2.for_each(|_time, data| {
+                input2.for_each(|time, data| {
                     data.swap(&mut vector_loop);
                     if !vector_loop.is_empty() {
                         send_data = true;
@@ -110,10 +110,8 @@ impl<G: Scope<Timestamp = TDataTime>> DataBuffers<G> for Stream<G, Record> {
                     }
                 });
 
-                let data_f0 = [input1.frontier()].iter().all(|f| f.frontier() == top_chain.borrow());
-                let data_f1 = [input1.frontier()].iter().all(|f| !f.less_equal(&Top));
-                let data_seen = data_f0 || data_f1;
-                if stash.is_empty() && data_seen {
+                let f0 = [input1.frontier()].iter().all(|f| f.frontier() == top_chain.borrow() || !f.less_equal(&Top));
+                if stash.is_empty() && f0 {
                     cap = None;
                 }
             }

@@ -342,9 +342,13 @@ impl<G: Scope<Timestamp = TDataTime>> PastOperators<G> for Stream<G, Record> {
                     }
                 });
 
-                let f0 = [data_input.frontier(), time_input.frontier()].iter().all(|f| !f.less_equal(&Top));
-                let f1 = [data_input.frontier(), time_input.frontier()].iter().all(|f| f.frontier() == top_chain.borrow());
-                if f0 || f1 {
+                //println!("^^^^^^^^^ {:?}  {:?}", data_input.frontier().frontier(), time_input.frontier().frontier());
+                //let f0 = [data_input.frontier(), time_input.frontier()].iter().all(|f| !f.less_equal(&Top));
+                //let f1 = [data_input.frontier(), time_input.frontier()].iter().all(|f| f.frontier() == top_chain.borrow());
+                let f2 = [data_input.frontier(), time_input.frontier()].iter().all(|f| f.frontier() == top_chain.borrow() || !f.less_equal(&Top));
+                //println!("f2 {:?}   {:?} {:?}   {:?}", f2, f0, f1, f0 || f1);
+                if f2 {//f0 || f1 {
+                    //println!("PREV CAP NONE ##################################################################################################################");
                     cap = None;
                 }
             }
@@ -378,7 +382,6 @@ impl<G: Scope<Timestamp = TDataTime>> PastOperators<G> for Stream<G, Record> {
 
         let out = if !deduplication {stream_deduplicated_output} else {stream_not_deduplicated_output};
         let (output_stream, output_time, output_data) = binary_advanced_loop_frontier(self, time_stream, "Once", Pipeline, Pipeline, move |capability, _info| {
-            //let mut notificator = FrontierNotificator::new();
             let mut data_vec = Vec::new();
             let mut time_vec = Vec::new();
             let mut cap = Some(capability);
@@ -386,7 +389,6 @@ impl<G: Scope<Timestamp = TDataTime>> PastOperators<G> for Stream<G, Record> {
             move |time_input, data_input, output, time_feedback, data_feedback| {
                 time_input.for_each(|time, data| {
                     if let TimePoint(tp) = time.time().clone() {
-                        //notificator.notify_at(time.delayed(&TimePoint(tp)));
                         times.push(tp);
                         times.sort();
 
@@ -482,7 +484,6 @@ impl<G: Scope<Timestamp = TDataTime>> PastOperators<G> for Stream<G, Record> {
 
                 data_input.for_each(|time, data| {
                     if let TimePoint(tp) = time.time().clone() {
-                        //notificator.notify_at(time.delayed(&TimePoint(tp)));
                         data.swap(&mut data_vec);
                         for tuple in data_vec.drain(..) {
                             let has_tp = unique_beta.contains_key(&tp);
@@ -554,16 +555,17 @@ impl<G: Scope<Timestamp = TDataTime>> PastOperators<G> for Stream<G, Record> {
 
                         results.remove(&tp);
                         unique_res.remove(&tp).unwrap_or_default();
-                        unique_beta.remove(&tp).unwrap_or_default();
                         false
                     } else {
                         true
                     }
                 });
 
-                let f0 = [data_input.frontier(), time_input.frontier()].iter().all(|f| !f.less_equal(&Top));
-                let f1 = [data_input.frontier(), time_input.frontier()].iter().all(|f| f.frontier() == top_chain.borrow());
-                if f0 || f1 {
+                let f0 = [data_input.frontier(), time_input.frontier()].iter().all(|f| !f.less_equal(&Top) || f.frontier() == top_chain.borrow());
+                //println!("{:?}  {:?}", data_input.frontier().frontier(), time_input.frontier().frontier());
+                //println!("@ONCE {:?} {:?}   {:?}", f0, f1, f0 || f1);
+                if f0 {//|| f1 {
+                    //println!("Once CAP NONE ##################################################################################################################");
                     cap = None;
                 }
             }
@@ -687,9 +689,8 @@ impl<G: Scope<Timestamp = TDataTime>> PastOperators<G> for Stream<G, Record> {
                     }
                 });
 
-                let f0 = [data_input.frontier(), time_input.frontier()].iter().all(|f| !f.less_equal(&Top));
-                let f1 = [data_input.frontier(), time_input.frontier()].iter().all(|f| f.frontier() == top_chain.borrow());
-                if f0 || f1 {
+                let f0 = [data_input.frontier(), time_input.frontier()].iter().all(|f| !f.less_equal(&Top) || f.frontier() == top_chain.borrow());
+                if f0 { //|| f1 {
                     cap = None;
                 }
             }
@@ -1330,4 +1331,3 @@ fn anti_temporal_since(frontier_tp : usize, alphas : &mut HashMap<Vec<Constant>,
 
     return res
 }
-

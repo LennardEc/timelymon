@@ -233,9 +233,8 @@ impl<G: Scope<Timestamp = TDataTime>> FutureOperators<G> for Stream<G, Record> {
                     !remove_times.contains(time)
                 });
 
-                let f0 = [time_input.frontier(), lhs_input.frontier(), rhs_input.frontier()].iter().all(|f| !f.less_equal(&Top));
-                let f1 = [time_input.frontier(), lhs_input.frontier(), rhs_input.frontier()].iter().all(|f| f.frontier() == top_chain.borrow());
-                if f0 || f1 {
+                let f0 = [time_input.frontier(), lhs_input.frontier(), rhs_input.frontier()].iter().all(|f| !f.less_equal(&Top) || f.frontier() == top_chain.borrow());
+                if f0 {
                     cap = None;
                 }
             }
@@ -327,9 +326,8 @@ impl<G: Scope<Timestamp = TDataTime>> FutureOperators<G> for Stream<G, Record> {
                     !remove_times.contains(time)
                 });
 
-                let f0 = [data_input.frontier(), time_input.frontier()].iter().all(|f| !f.less_equal(&Top));
-                let f1 = [data_input.frontier(), time_input.frontier()].iter().all(|f| f.frontier() == top_chain.borrow());
-                if f0 || f1 {
+                let f0 = [data_input.frontier(), time_input.frontier()].iter().all(|f| !f.less_equal(&Top) || f.frontier() == top_chain.borrow());
+                if f0 {
                     cap = None;
                 }
             }
@@ -382,9 +380,8 @@ impl<G: Scope<Timestamp = TDataTime>> FutureOperators<G> for Stream<G, Record> {
                     }
                 });
 
-                let f0 = [data_input.frontier()].iter().all(|f| !f.less_equal(&Top));
-                let f1 = [data_input.frontier()].iter().all(|f| f.frontier() == top_chain.borrow());
-                if f0 || f1 {
+                let f0 = [data_input.frontier()].iter().all(|f| !f.less_equal(&Top) || f.frontier() == top_chain.borrow());
+                if f0 {
                     cap = None;
                 }
             }
@@ -428,6 +425,7 @@ impl<G: Scope<Timestamp = TDataTime>> FutureOperators<G> for Stream<G, Record> {
                 time_input.for_each(|time, data| {
                     if let TimePoint(tp) = time.time().clone() {
                         times.push(tp);
+                        times.sort();
                         let mut relevant_tp: HashSet<usize> = HashSet::with_capacity(4);
                         // the betas at the tp also need to know about the new ts/tp
                         relevant_tp.insert(tp);
@@ -595,9 +593,8 @@ impl<G: Scope<Timestamp = TDataTime>> FutureOperators<G> for Stream<G, Record> {
                 });
 
 
-                let f0 = [data_input.frontier(), time_input.frontier()].iter().all(|f| !f.less_equal(&Top));
-                let f1 = [data_input.frontier(), time_input.frontier()].iter().all(|f| f.frontier() == top_chain.borrow());
-                if f0 || f1 {
+                let f0 = [data_input.frontier(), time_input.frontier()].iter().all(|f| !f.less_equal(&Top) || f.frontier() == top_chain.borrow());
+                if f0 {
                     cap = None;
                 }
             }
@@ -648,9 +645,8 @@ impl<G: Scope<Timestamp = TDataTime>> FutureOperators<G> for Stream<G, Record> {
                     }
                 });
 
-                let f0 = [input.frontier()].iter().all(|f| f.frontier() == top_chain.borrow());
-                let f1 = [input.frontier()].iter().all(|f| !f.less_equal(&Top));
-                if f0 || f1 {
+                let f0 = [input.frontier()].iter().all(|f| f.frontier() == top_chain.borrow() || !f.less_equal(&Top));
+                if f0 {
                     cap = None;
                 }
             }
@@ -701,9 +697,8 @@ impl<G: Scope<Timestamp = TDataTime>> FutureOperators<G> for Stream<G, Record> {
                     }
                 });
 
-                let f0 = [input.frontier()].iter().all(|f| !f.less_equal(&Top));
-                let f1 = [input.frontier()].iter().all(|f| f.frontier() == top_chain.borrow());
-                if f0 || f1 {
+                let f0 = [input.frontier()].iter().all(|f| !f.less_equal(&Top) || f.frontier() == top_chain.borrow());
+                if f0 {
                     cap = None;
                 }
             }
@@ -870,9 +865,8 @@ impl<G: Scope<Timestamp = TDataTime>> FutureOperators<G> for Stream<G, Record> {
                     }
                 });
 
-                let f0 = [time_input.frontier(), lhs_input.frontier(), rhs_input.frontier()].iter().all(|f| !f.less_equal(&Top));
-                let f1 = [time_input.frontier(), lhs_input.frontier(), rhs_input.frontier()].iter().all(|f| f.frontier() == top_chain.borrow());
-                if f0 || f1 {
+                let f0 = [time_input.frontier(), lhs_input.frontier(), rhs_input.frontier()].iter().all(|f| !f.less_equal(&Top) || f.frontier() == top_chain.borrow());
+                if f0 {
                     cap = None;
                 }
             }

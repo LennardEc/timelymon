@@ -288,7 +288,7 @@ fn timely_benchmark(worker_num: Vec<i32>, operators: Vec<i32>, free_variables: V
                     let path_to_folder = format!("{PATH_TO_EXPERIMENTS}/Operators_{op}/Free_variables_{fv}/{name}");
 
                     // populate file if either non-existent or empty
-                    /*for worker in worker_num.clone() {
+                    for worker in worker_num.clone() {
                         for t in trace_len.clone() {
                             let mut running_sum = 0;
                             println!("{}", format!("Operators_{op}/Free_variables_{fv}/{name} Worker {worker} trace {t}"));
@@ -328,9 +328,9 @@ fn timely_benchmark(worker_num: Vec<i32>, operators: Vec<i32>, free_variables: V
 
                             result.insert(key.clone(), avg);
                         }
-                    }*/
+                    }
 
-                    for worker in worker_num.clone() {
+                    /*for worker in worker_num.clone() {
                         for t in trace_len.clone() {
                             let mut running_sum = 0;
                             println!("{}", format!("Operators_{op}/Free_variables_{fv}/{name} Worker {worker} trace {t}"));
@@ -371,7 +371,7 @@ fn timely_benchmark(worker_num: Vec<i32>, operators: Vec<i32>, free_variables: V
 
                             result.insert(key.clone(), avg);
                         }
-                    }
+                    }*/
 
                     /*
                     for worker in worker_num.clone() {

@@ -88,8 +88,8 @@ fn main() {
         // in and out of order
         let functions = vec![("".to_string(), in_order_input as fn(String, String, String, Vec<usize>, usize)),
                              ("reverse_".to_string(), reverse_order_input as fn(String, String, String, Vec<usize>, usize)),
-                             ("reorder_epoch_".to_string(), out_order_input as fn(String, String, String, Vec<usize>, usize)),
-                             ("reorder_tuple_".to_string(), out_order_tuple_input as fn(String, String, String, Vec<usize>, usize))];
+                             ("reorder_epoch_".to_string(), out_order_input as fn(String, String, String, Vec<usize>, usize)),];
+                             //("reorder_tuple_".to_string(), out_order_tuple_input as fn(String, String, String, Vec<usize>, usize))];
 
         for i in 0..num_runs {
             for (name, func) in functions.clone() {

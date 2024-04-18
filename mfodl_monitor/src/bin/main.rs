@@ -234,7 +234,7 @@ fn execute_from_stdin(policy: String, options: OperatorOptions) -> (Vec<(usize, 
                                 if options.get_step() == 1 {
                                     input.session(cap.delayed(&TimePoint(tp))).give(val.to_string());
                                 } else {
-                                    input.session(cap.delayed(&TimePoint(tp))).give_iterator(current_segment.clone().into_iter());
+                                    input.session(cap.delayed(&TimePoint(tp))).give_iterator(current_segment.drain(..));
                                 }
 
                                 current_segment.clear();
