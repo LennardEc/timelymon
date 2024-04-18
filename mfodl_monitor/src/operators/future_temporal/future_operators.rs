@@ -78,7 +78,6 @@ impl<G: Scope<Timestamp = TDataTime>> FutureOperators<G> for Stream<G, Record> {
     fn until(self, visitor: &mut usize, rhs_stream: Stream<G, Record>, time_stream: Stream<G, usize>, lhs_attrs: &Vec<String>, rhs_attrs: &Vec<String>, interval: TimeInterval, deduplication: bool,) -> (Vec<String>, Stream<G, Record>) {
         *visitor = visitor.clone() + 1;
         let (_, rhs_index_location) = get_common_variables(lhs_attrs.clone(), rhs_attrs.clone());
-
         let out = if !deduplication {deduplicated_output} else {not_deduplicated_output};
 
         // data structures
@@ -233,8 +232,7 @@ impl<G: Scope<Timestamp = TDataTime>> FutureOperators<G> for Stream<G, Record> {
                     !remove_times.contains(time)
                 });
 
-                let f0 = [time_input.frontier(), lhs_input.frontier(), rhs_input.frontier()].iter().all(|f| !f.less_equal(&Top) || f.frontier() == top_chain.borrow());
-                if f0 {
+                if [time_input.frontier(), lhs_input.frontier(), rhs_input.frontier()].iter().all(|f| !f.less_equal(&Top) || f.frontier() == top_chain.borrow()) {
                     cap = None;
                 }
             }
@@ -326,8 +324,7 @@ impl<G: Scope<Timestamp = TDataTime>> FutureOperators<G> for Stream<G, Record> {
                     !remove_times.contains(time)
                 });
 
-                let f0 = [data_input.frontier(), time_input.frontier()].iter().all(|f| !f.less_equal(&Top) || f.frontier() == top_chain.borrow());
-                if f0 {
+                if [data_input.frontier(), time_input.frontier()].iter().all(|f| !f.less_equal(&Top) || f.frontier() == top_chain.borrow()) {
                     cap = None;
                 }
             }
@@ -380,8 +377,7 @@ impl<G: Scope<Timestamp = TDataTime>> FutureOperators<G> for Stream<G, Record> {
                     }
                 });
 
-                let f0 = [data_input.frontier()].iter().all(|f| !f.less_equal(&Top) || f.frontier() == top_chain.borrow());
-                if f0 {
+                if [data_input.frontier()].iter().all(|f| !f.less_equal(&Top) || f.frontier() == top_chain.borrow()) {
                     cap = None;
                 }
             }
@@ -593,8 +589,7 @@ impl<G: Scope<Timestamp = TDataTime>> FutureOperators<G> for Stream<G, Record> {
                 });
 
 
-                let f0 = [data_input.frontier(), time_input.frontier()].iter().all(|f| !f.less_equal(&Top) || f.frontier() == top_chain.borrow());
-                if f0 {
+                if [data_input.frontier(), time_input.frontier()].iter().all(|f| !f.less_equal(&Top) || f.frontier() == top_chain.borrow()) {
                     cap = None;
                 }
             }
@@ -645,8 +640,7 @@ impl<G: Scope<Timestamp = TDataTime>> FutureOperators<G> for Stream<G, Record> {
                     }
                 });
 
-                let f0 = [input.frontier()].iter().all(|f| f.frontier() == top_chain.borrow() || !f.less_equal(&Top));
-                if f0 {
+                if [input.frontier()].iter().all(|f| f.frontier() == top_chain.borrow() || !f.less_equal(&Top)) {
                     cap = None;
                 }
             }
@@ -697,8 +691,7 @@ impl<G: Scope<Timestamp = TDataTime>> FutureOperators<G> for Stream<G, Record> {
                     }
                 });
 
-                let f0 = [input.frontier()].iter().all(|f| !f.less_equal(&Top) || f.frontier() == top_chain.borrow());
-                if f0 {
+                if [input.frontier()].iter().all(|f| !f.less_equal(&Top) || f.frontier() == top_chain.borrow()) {
                     cap = None;
                 }
             }
@@ -865,8 +858,7 @@ impl<G: Scope<Timestamp = TDataTime>> FutureOperators<G> for Stream<G, Record> {
                     }
                 });
 
-                let f0 = [time_input.frontier(), lhs_input.frontier(), rhs_input.frontier()].iter().all(|f| !f.less_equal(&Top) || f.frontier() == top_chain.borrow());
-                if f0 {
+                if [time_input.frontier(), lhs_input.frontier(), rhs_input.frontier()].iter().all(|f| !f.less_equal(&Top) || f.frontier() == top_chain.borrow()) {
                     cap = None;
                 }
             }

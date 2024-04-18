@@ -55,7 +55,7 @@ impl<G: Scope<Timestamp = TDataTime>> DataBuffers<G> for Stream<G, Record> {
                     }
                 });
 
-                input2.for_each(|time, data| {
+                input2.for_each(|_time, data| {
                     data.swap(&mut vector_loop);
                     if !vector_loop.is_empty() {
                         send_data = true;

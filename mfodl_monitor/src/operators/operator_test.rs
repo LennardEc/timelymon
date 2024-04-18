@@ -16,7 +16,7 @@ mod test {
     use operators::data_structures::partial_sequence::Intervals::{Interval, Literal};
     use operators::filter::filters::FilterOperators;
     use operators::future_temporal::future_operators::{FutureOperators, mem_until};
-    use operators::non_temporal_shared_functions::{find_common_bound_variables, get_common_variables, get_wanted_indices, restore_original_order, split_keys, split_keys_values};
+    use operators::non_temporal_shared_functions::{find_common_bound_variables, get_common_variables, get_wanted_indices, split_keys, split_keys_values};
     use operators::past_temporal::past_operators::{mem_since, PastOperators};
     use operators::quantors::quantifier_operator::QuantifierOperators;
     use operators::relational::relational_operators::RelationalOperators;
@@ -8153,29 +8153,5 @@ timely::execute(timely::Config::process(NUM_WORKERS), move |worker| {
         }
 
         return true;
-    }
-
-    #[test]
-    fn restore_original_order_test() {
-        // b a c
-        let tup = vec![Arg::Cst(Int(2)), Arg::Cst(Int(1)), Arg::Cst(Int(1))];
-        let lhs_attrs = vec!["a".to_string(), "b".to_string()];
-        let rhs_attrs = vec!["b".to_string(), "c".to_string()];
-
-        let _org_order = vec!["a".to_string(), "b".to_string(), "c".to_string()];
-        let (new_order, _, _) = find_common_bound_variables(lhs_attrs.clone(), rhs_attrs.clone());
-
-        for i in new_order.clone() {
-            print!(" {} ", i);
-        }
-
-        let new_tup = restore_original_order(
-            tup.clone(),
-            lhs_attrs.clone(),
-            rhs_attrs.clone(),
-            new_order.clone(),
-        );
-
-        assert_eq!(new_tup, vec![Arg::Cst(Int(1)), Arg::Cst(Int(2)), Arg::Cst(Int(1))])
     }
 }

@@ -252,7 +252,6 @@ impl<G: Scope<Timestamp = TDataTime>> PastOperators<G> for Stream<G, Record> {
                 stash.retain(|_, entries| {
                     !entries.is_empty()
                 });
-
             }
         });
 
@@ -342,13 +341,7 @@ impl<G: Scope<Timestamp = TDataTime>> PastOperators<G> for Stream<G, Record> {
                     }
                 });
 
-                //println!("^^^^^^^^^ {:?}  {:?}", data_input.frontier().frontier(), time_input.frontier().frontier());
-                //let f0 = [data_input.frontier(), time_input.frontier()].iter().all(|f| !f.less_equal(&Top));
-                //let f1 = [data_input.frontier(), time_input.frontier()].iter().all(|f| f.frontier() == top_chain.borrow());
-                let f2 = [data_input.frontier(), time_input.frontier()].iter().all(|f| f.frontier() == top_chain.borrow() || !f.less_equal(&Top));
-                //println!("f2 {:?}   {:?} {:?}   {:?}", f2, f0, f1, f0 || f1);
-                if f2 {//f0 || f1 {
-                    //println!("PREV CAP NONE ##################################################################################################################");
+                if [data_input.frontier(), time_input.frontier()].iter().all(|f| f.frontier() == top_chain.borrow() || !f.less_equal(&Top)) {
                     cap = None;
                 }
             }
@@ -561,11 +554,7 @@ impl<G: Scope<Timestamp = TDataTime>> PastOperators<G> for Stream<G, Record> {
                     }
                 });
 
-                let f0 = [data_input.frontier(), time_input.frontier()].iter().all(|f| !f.less_equal(&Top) || f.frontier() == top_chain.borrow());
-                //println!("{:?}  {:?}", data_input.frontier().frontier(), time_input.frontier().frontier());
-                //println!("@ONCE {:?} {:?}   {:?}", f0, f1, f0 || f1);
-                if f0 {//|| f1 {
-                    //println!("Once CAP NONE ##################################################################################################################");
+                if [data_input.frontier(), time_input.frontier()].iter().all(|f| !f.less_equal(&Top) || f.frontier() == top_chain.borrow()) {
                     cap = None;
                 }
             }
@@ -689,8 +678,7 @@ impl<G: Scope<Timestamp = TDataTime>> PastOperators<G> for Stream<G, Record> {
                     }
                 });
 
-                let f0 = [data_input.frontier(), time_input.frontier()].iter().all(|f| !f.less_equal(&Top) || f.frontier() == top_chain.borrow());
-                if f0 { //|| f1 {
+                if [data_input.frontier(), time_input.frontier()].iter().all(|f| !f.less_equal(&Top) || f.frontier() == top_chain.borrow()) {
                     cap = None;
                 }
             }
