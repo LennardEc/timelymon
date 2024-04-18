@@ -1,4 +1,4 @@
-use parser::formula_syntax_tree::{Arg, Constant};
+use parser::formula_syntax_tree::Constant;
 
 pub fn split_keys<T: Clone>(vec: Vec<T>, key_indices: &Vec<usize>) -> (Vec<T>, Vec<T>) {
     let mut keys = Vec::with_capacity(vec.len());
@@ -108,50 +108,4 @@ pub fn find_common_bound_variables(fst: Vec<String>, snd: Vec<String>, ) -> (Vec
 fn transfer_non_key_attrs_to(attrs: &mut Vec<String>, vec: Vec<String>, key_indices: &Vec<usize>) {
     let (_keys, mut non_keys) = split_keys(vec, key_indices);
     attrs.append(&mut non_keys);
-}
-
-pub fn find_common_bound_variables1(fst: Vec<String>, snd: Vec<String>) -> (Vec<String>, Vec<usize>, Vec<usize>) {
-    let mut lhs_key_indices = Vec::new();
-    let mut rhs_key_indices = Vec::new();
-
-    fst.clone()
-        .into_iter()
-        .enumerate()
-        .for_each(|(i, var_name)| {
-            snd.clone()
-                .into_iter()
-                .enumerate()
-                .for_each(|(j, var_name2)| {
-                    if var_name == var_name2 {
-                        // First columns will be the common ones
-                        lhs_key_indices.push(i);
-                        rhs_key_indices.push(j);
-                    }
-                })
-        });
-
-    let mut keys = Vec::new();
-    let mut non_keys_rhs = vec![];
-
-    let mut non_keys_lhs: Vec<String> = vec![];
-    for (i, &ref key) in fst.clone().iter().enumerate() {
-        if !lhs_key_indices.contains(&i) {
-            non_keys_lhs.push(key.clone())
-        }
-        else {
-            keys.push(key.clone())
-        }
-    }
-
-    for (i, &ref key) in snd.clone().iter().enumerate() {
-        if !rhs_key_indices.contains(&i) {
-            non_keys_rhs.push(key.clone())
-        }
-    }
-
-    let mut tmp_order = non_keys_lhs.clone();
-    tmp_order.append(&mut keys);
-    tmp_order.append(&mut non_keys_rhs);
-
-    (tmp_order, lhs_key_indices, rhs_key_indices)
 }

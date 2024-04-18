@@ -26,7 +26,7 @@ use parser::formula_syntax_tree::*;
 use operators::buffer::time_buffer::TimeBuffers;
 use operators::filter::filters::FilterOperators;
 use operators::future_temporal::future_operators::FutureOperators;
-use operators::non_temporal_shared_functions::{find_common_bound_variables, find_common_bound_variables1, get_wanted_indices};
+use operators::non_temporal_shared_functions::{find_common_bound_variables, get_wanted_indices};
 use operators::past_temporal::past_operators::PastOperators;
 use operators::quantors::quantifier_operator::QuantifierOperators;
 use operators::relational::relational_operators::RelationalOperators;
@@ -775,7 +775,7 @@ fn get_attributes(e: Expr, let_attrs_map: &mut HashMap<(String, Vec<String>), Ve
         Join(e1,e2) => {
             let lhs_attrs = get_attributes(*e1, let_attrs_map);
             let rhs_attrs = get_attributes(*e2, let_attrs_map);
-            let (attrs,_,_) = find_common_bound_variables1(lhs_attrs, rhs_attrs);
+            let (attrs,_,_) = find_common_bound_variables(lhs_attrs, rhs_attrs);
             return attrs
         },
         UnionJoin(e1, e2)
