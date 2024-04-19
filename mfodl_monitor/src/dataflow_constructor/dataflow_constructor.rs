@@ -56,14 +56,10 @@ pub fn create_dataflow<G: Scope<Timestamp = TDataTime>>(policy: Formula, data_st
     let mut visitor = 0;
     let plan = generate_evaluation_plan(&policy.clone());
     let optimized_plan = optimize_evaluation_plan(plan.clone());
-    //println!("Original  plan {:?}", plan);
-    //println!("Optimized plan {:?}", optimized_plan);
     dataflow_constructor.create_stream(&mut visitor, optimized_plan.clone(), options.clone());
 
     if dataflow_constructor.stream_exists(optimized_plan.clone()) {
         let (tmp_str, tmp_stream) = dataflow_constructor.get_stream(optimized_plan.clone());
-        // add exhaust operator to filter all metadata before pushing data to output
-        //println!("OUTPUT {:?}", tmp_str);
         return (tmp_str.clone(), tmp_stream.exhaust(&mut 0, output_time_steam.broadcast(), options));
     }
 
@@ -167,7 +163,6 @@ impl<'a, G: Scope<Timestamp = TDataTime>> DataflowConstructor<G> {
                         while let Some((time, data)) = input.next() {
                             let tp_opt = if let TDataTime::TimePoint(x) = time.time() { Some(x) } else { None };
                             if tp_opt.is_none() {
-                                //println!("Worker index {wi} eos send");
                                 output.session(&time.delayed(&Top)).give(vec![]);
                             }
                             if data.len() == 0 {
@@ -336,7 +331,6 @@ impl<'a, G: Scope<Timestamp = TDataTime>> DataflowConstructor<G> {
                 self.create_value_stream(visitor, var.clone(), *arg)
             }
             Fact(f_name, f_args) => {
-                //let f = Formula::Fact(f_name.clone(), f_args.clone());
                 let new_attrs = get_attributes(plan.clone(), let_attrs_map);
                 for (pred_name, alpha_attrs) in let_stream_map.keys() {
                     if &f_name == pred_name && f_args.len() == alpha_attrs.len() {
@@ -358,7 +352,6 @@ impl<'a, G: Scope<Timestamp = TDataTime>> DataflowConstructor<G> {
             }
             Next(e1, interval) =>{
                 let (at, stream) = self.create_stream_from_evaluation_plan(visitor, *e1.clone(), options, let_stream_map, let_attrs_map);
-                //let attrs = get_attributes(*e1, let_attrs_map);
                 if interval.get_start() == Some(0) && interval.is_infinite() {
                     stream.distribute(&mut 0, true, &at, &vec![]).
                         next_zero_inf(visitor, &at)
@@ -382,7 +375,7 @@ impl<'a, G: Scope<Timestamp = TDataTime>> DataflowConstructor<G> {
                 if interval.get_start() == Some(0) && interval.is_infinite() {
                     if options.get_flow_control() == false {
                         if options.get_advanced_flow_control() {
-                            println!("advanced flow control");
+                            //println!("advanced flow control");
                             let mut scope = stream.scope();
                             options.set_past_flow_control_level(3);
                             let (loop_handle, loop_stream) = scope.feedback(TDataTime::TimePoint(1));
@@ -397,7 +390,7 @@ impl<'a, G: Scope<Timestamp = TDataTime>> DataflowConstructor<G> {
 
                             (at.clone(), output)
                         } else {
-                            println!("basic flow control");
+                            //println!("basic flow control");
                             let mut scope = stream.scope();
                             options.set_past_flow_control_level(2);
                             let (loop_handle, loop_stream) = scope.feedback(TDataTime::TimePoint(1));
@@ -416,7 +409,7 @@ impl<'a, G: Scope<Timestamp = TDataTime>> DataflowConstructor<G> {
                 } else {
                     if options.get_flow_control() == false {
                         if options.get_advanced_flow_control() {
-                            println!("advanced flow control");
+                            //println!("advanced flow control");
                             let mut scope = stream.scope();
                             options.set_past_flow_control_level(3);
                             let (loop_time_handle, loop_time_stream) = scope.feedback(TDataTime::TimePoint(1));
@@ -431,7 +424,7 @@ impl<'a, G: Scope<Timestamp = TDataTime>> DataflowConstructor<G> {
 
                             (at.clone(), output)
                         } else {
-                            println!("basic flow control");
+                            //println!("basic flow control");
                             let mut scope = stream.scope();
                             options.set_past_flow_control_level(1);
                             let (loop_handle, loop_stream) = scope.feedback(TDataTime::TimePoint(1));
@@ -469,7 +462,6 @@ impl<'a, G: Scope<Timestamp = TDataTime>> DataflowConstructor<G> {
                 } else {
                     if options.get_flow_control() == false {
                         if options.get_advanced_flow_control() {
-                            println!("Eventually advanced");
                             let mut scope = stream.scope();
                             options.set_future_flow_control_level(3);
                             let (loop_time_handle, loop_time_stream) = scope.feedback(Top);
@@ -484,7 +476,7 @@ impl<'a, G: Scope<Timestamp = TDataTime>> DataflowConstructor<G> {
 
                             (at.clone(), output)
                         } else {
-                            println!("Eventually basic");
+                            //println!("Eventually basic");
                             let mut scope = stream.scope();
                             options.set_future_flow_control_level(1);
                             let (loop_handle, loop_stream) = scope.feedback(Top);
@@ -562,8 +554,7 @@ impl<'a, G: Scope<Timestamp = TDataTime>> DataflowConstructor<G> {
                 stream.stream_filter_neg(visitor, at.clone(), var, val)
             }
             Error(m) => {
-                eprintln!("{:?}", m);
-                panic!();
+                panic!("{:?}", m);
             }
             _ => panic!("Evaluation operator not recognised: {:?}", plan),
         };
@@ -880,7 +871,6 @@ mod tests {
 
     #[test]
     fn negated_equals() {
-        //let times = vec![(0, 0), (1, 1), (2,2)];
         let policy = "((NOT (NEXT(0,434] (((NOT (42 = 23)) UNTIL[0,312] (ONCE(0,*) (ONCE[0,*) (EVENTUALLY[0,23) ((NOT (ONCE(0,*) ((EXISTS y1. (((NOT ((EVENTUALLY[0,25) P0(y1)) AND P1(y1))) SINCE(0,*) P0(y1)) AND ((NOT P2(y1)) UNTIL[0,178) (y1 = 6)))) AND ((21 = 3) SINCE[0,*) (PREVIOUS[0,*) ((PREVIOUS(0,40) P3()) AND (NOT (15 = 30)))))))) SINCE[0,408] ((EVENTUALLY(0,478] P4()) AND (P3() AND (NOT (15 = 32))))))))) AND (ONCE[0,133] (ONCE[0,425] (NEXT(0,73] P4())))))) SINCE[0,94] (NEXT[0,292) (P5(x1,x3,x4,x2) OR (P6(x4,x3,x1) SINCE[0,*) (P7(x1,x3) SINCE[0,*) P8(x4,x3,x1,x2))))))".to_string();
 
         println!("{:?}", parse_formula(&policy));

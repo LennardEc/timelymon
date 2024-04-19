@@ -79,7 +79,7 @@ pub fn parser_extended_wrapper(line: String) -> ParserReturn {
     return res;
 }
 
-pub fn parse_csv_file_to_vec(path: PathBuf) -> BTreeMap<(usize, usize), Vec<String>> {
+pub fn parse_csv_file_to_btree(path: PathBuf) -> BTreeMap<(usize, usize), Vec<String>> {
     let mut result: BTreeMap<(usize, usize), Vec<String>> = BTreeMap::new();
     match File::open(path.clone()) {
         Ok(f) => {

@@ -17,7 +17,7 @@ use timely::dataflow::operators::{Capture, Probe, UnorderedInput};
 
 use mfodl_monitor::types::{default_options, TDataTime};
 use mfodl_monitor::types::TDataTime::TimePoint;
-use mfodl_monitor::parser::csv_parser::{parse_csv_file_to_vec, parse_delay_csv_file_to_vec, parse_verimon_results, };
+use mfodl_monitor::parser::csv_parser::{parse_csv_file_to_btree, parse_delay_csv_file_to_vec, parse_verimon_results, };
 use mfodl_monitor::parser::formula_syntax_tree::{Arg, Constant};
 
 fn main() {
@@ -212,7 +212,7 @@ fn delay_input(policy: String, path_data: String, path_result: String, workers: 
 
 fn out_order_tuple_input(policy: String, path_data: String, path_result: String, workers: usize) {
     let start = Instant::now();
-    let result = parse_csv_file_to_vec(PathBuf::from(path_data));
+    let result = parse_csv_file_to_btree(PathBuf::from(path_data));
 
     let mut res_hash = HashMap::new();
     result.iter().for_each(|((tp, ts), tuples)| {
@@ -327,7 +327,7 @@ fn out_order_tuple_input(policy: String, path_data: String, path_result: String,
 
 fn out_order_input(policy: String, path_data: String, path_result: String, workers: usize) {
     let start = Instant::now();
-    let result = parse_csv_file_to_vec(PathBuf::from(path_data));
+    let result = parse_csv_file_to_btree(PathBuf::from(path_data));
 
     let mut res_hash = HashMap::new();
     result.iter().for_each(|((tp, ts), tuples)| {
@@ -437,7 +437,7 @@ fn out_order_input(policy: String, path_data: String, path_result: String, worke
 
 fn reverse_order_input(policy: String, path_data: String, path_result: String, workers: usize) {
     let start = Instant::now();
-    let result = parse_csv_file_to_vec(PathBuf::from(path_data));
+    let result = parse_csv_file_to_btree(PathBuf::from(path_data));
 
     let mut times = Vec::new();
     let mut datas = Vec::new();
@@ -544,7 +544,7 @@ fn reverse_order_input(policy: String, path_data: String, path_result: String, w
 
 fn in_order_input(policy: String, path_data: String, path_result: String, workers: usize) {
     let start = Instant::now();
-    let result = parse_csv_file_to_vec(PathBuf::from(path_data));
+    let result = parse_csv_file_to_btree(PathBuf::from(path_data));
 
     println!("Length result: {}", result.len());
 

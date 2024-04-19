@@ -26,8 +26,6 @@ use mfodl_monitor::types::TDataTime::TimePoint;
 
 use mfodl_monitor::parser::csv_parser::{parse_file_to_segments, parser_extended_wrapper, ParserReturn, Segment};
 
-// const MODE_VALS: &[&str] = &["order", "out_of_order"];
-
 #[derive(Debug, StructOpt)]
 #[structopt(
 name = "Timelymon",
