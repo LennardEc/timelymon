@@ -73,32 +73,27 @@ fn main() {
     for formula_name in vec!["Linear", "Star", "Negated_Triangle", "Triangle"] {
         let formula =  load_formula(format!("./data/{}/{}_Formula.txt", formula_name, formula_name));
         println!("{}", formula);
-
-        // delayed
-        let delay_function = vec![("delay_input".to_string(), Delay)];
-        // in and out of order
         let functions = vec![("".to_string(), InOrder), ("reverse_".to_string(), Reverse),
-                             ("reorder_epoch_".to_string(), OooEpoch), ("reorder_tuple_".to_string(), OooTuple)];
+                             ("reorder_epoch_".to_string(), OooEpoch), ("reorder_tuple_".to_string(), OooTuple), ("delay_input".to_string(), Delay)];
 
         for i in 0..num_runs {
             for (name, mode) in functions.clone() {
                 for num in data_specs.clone() {
-                    let path_data = format!("./data/{}/{}{}K{}TS.csv", formula_name, name, num, num);
-                    println!("{}    run {i}", path_data);
-                    let path_result = format!("./data/{}/result_{}K", formula_name, num);
-                    input_function(formula.clone(), path_data.clone(), path_result.clone(), num_workers, mode);
-                }
-            }
-
-            for (_, mode) in delay_function.clone() {
-                for num in data_specs.clone() {
-                    for md in vec![2,5] {
-                        for sd in vec![5, 15, 25] {
-                            let path_data = format!("./data/{}/{}K{}md{}sd_out_of_order.csv", formula_name, num, md, sd);
-                            println!("{}    run {i}", path_data);
-                            let path_result = format!("./data/{}/result_{}K", formula_name, num);
-                            input_function(formula.clone(), path_data.clone(), path_result.clone(), num_workers, mode);
+                    if name == "delay_input" {
+                        for md in vec![2,5] {
+                            for sd in vec![5, 15, 25] {
+                                let path_data = format!("./data/{}/{}K{}md{}sd_out_of_order.csv", formula_name, num, md, sd);
+                                println!("{}    run {i}", path_data);
+                                let path_result = format!("./data/{}/result_{}K", formula_name, num);
+                                input_function(formula.clone(), path_data.clone(), path_result.clone(), num_workers, mode);
+                            }
                         }
+                    } else {
+                        let path_data = format!("./data/{}/{}{}K{}TS.csv", formula_name, name, num, num);
+                        println!("{}    run {i}", path_data);
+                        let path_result = format!("./data/{}/result_{}K", formula_name, num);
+                        input_function(formula.clone(), path_data.clone(), path_result.clone(), num_workers, mode);
+
                     }
                 }
             }
@@ -147,7 +142,7 @@ fn input_function(policy: String, path_data: String, path_result: String, worker
                 datas.push(vec![tmp_data[i].clone()]);
             }
         }
-        InputMode::OooEpoch => {
+        OooEpoch => {
             let mut rng = rand::thread_rng();
             let mut indices : Vec<usize> = (0..times.len()).collect();
             indices.shuffle(&mut rng);
@@ -163,7 +158,7 @@ fn input_function(policy: String, path_data: String, path_result: String, worker
             times = tmp_times;
             datas = tmp_datas;
         }
-        InputMode::Reverse => {
+        Reverse => {
             times.reverse();
             datas.reverse();
         }
@@ -213,7 +208,7 @@ fn input_function(policy: String, path_data: String, path_result: String, worker
 
                 c += send_data.len();
                 input.session(cap.delayed(&TimePoint(next_epoch))).give_iterator(send_data.into_iter());
-                if let InputMode::InOrder = mode {
+                if let InOrder = mode {
                     time_cap = time_cap.delayed(&TimePoint(next_epoch));
                     cap = cap.delayed(&TimePoint(next_epoch));
                 }
@@ -236,71 +231,15 @@ fn input_function(policy: String, path_data: String, path_result: String, worker
     let actual_res: Vec<_> = recv
         .extract().iter().cloned()
         .map(|(time, tuples)| {
-            if let TimePoint(tp) = time {
-                (tp, tuples)
-            } else {
-                (0, tuples)
-            }
+            if let TimePoint(tp) = time { (tp, tuples) } else { (0, tuples) }
         }).collect();
 
-    let verdict = verify_results(build_btree(actual_res.clone()), expected.clone());
-    let verdict1 = verify_results1(build_btree(actual_res), expected);
+    let verdict = verify_results(build_btree(actual_res), expected);
     assert!(verdict);
-    println!("-------------------- Verdict 0 passed");
-    assert!(verdict1);
-    println!("-------------------- Verdict 1 passed");
     println!("-------------------- finsihed -------------------");
 }
 
-
-fn verify_results1(actual: BTreeMap<usize, Vec<Vec<Constant>>>, mut expected: BTreeMap<usize, Vec<Vec<Constant>>>, ) -> bool {
-    if actual.len() != expected.len() {
-        println!(
-            "Unequal length actual {} != expected {}",
-            actual.len(),
-            expected.len()
-        );
-        return false;
-    }
-
-    for (key, mut values) in actual {
-        if let Some(exp_values) = expected.get_mut(&key) {
-            if values.len() != exp_values.len() {
-                println!(
-                    "Unequal number of records at Keys: ({})   actual {} != expected {}",
-                    key,
-                    values.len(),
-                    exp_values.len()
-                );
-
-                println!("Actual: {:?}", values);
-                println!("Expect: {:?}", exp_values);
-
-                return false;
-            }
-
-            values.sort();
-            exp_values.sort();
-
-            for i in 0..values.len() {
-                let act_val = values[i].clone();
-                let exp_val = exp_values[i].clone();
-
-                if act_val != exp_val {
-                    println!("Value miss match at Keys: ({}) and index {}    act {:?}  =  {:?}", key, i, act_val, exp_val);
-                    return false;
-                }
-            }
-        } else {
-            println!("Miss matching Keys: ({})", key);
-            return false;
-        }
-    }
-    println!("Results Verified succesfully");
-    true
-}
-
-fn verify_results(actual: BTreeMap<usize, Vec<Vec<Constant>>>, mut expected: BTreeMap<usize, Vec<Vec<Constant>>>) -> bool {
+pub fn verify_results(actual: BTreeMap<usize, Vec<Vec<Constant>>>, mut expected: BTreeMap<usize, Vec<Vec<Constant>>>) -> bool {
     if actual.len() != expected.len() {
         println!("Unequal length actual {} != expected {}", actual.len(), expected.len());
         return false;
