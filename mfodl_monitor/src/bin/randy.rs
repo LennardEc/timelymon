@@ -6,15 +6,14 @@ extern crate nom;
 use std::fs::{DirBuilder, File};
 use std::io::{BufRead, BufReader, BufWriter, Write};
 use std::path::{Path};
-use mfodl_monitor::parser::csv_parser::{parse_gen_fma_wrapper, parse_timelymon_results, parse_verimon_results, parser_extended_wrapper, ParserReturn};
+use mfodl_monitor::parser::csv_parser::parse_gen_fma_wrapper;
 
 use std::env::{set_current_dir};
-use std::collections::{BTreeMap, HashMap, HashSet};
+use std::collections::HashMap;
 use std::fs;
 use std::process::{Command, Output};
 use std::time::Instant;
-
-use mfodl_monitor::parser::formula_syntax_tree::Constant;
+use mfodl_monitor::tools::shared_functions::{infuse_watermarks, verify_monpoly_result, verify_timely_result};
 
 static PATH_TO_RESULTS: &str = "/Users/krq770/CLionProjects/timelymon/mfodl_monitor/data/Experiments/Results/results.csv";
 static PATH_TO_EXPERIMENTS: &str = "/Users/krq770/CLionProjects/timelymon/mfodl_monitor/data/Experiments";
@@ -28,41 +27,6 @@ static MAX_TS: usize = 500;
 // todo two modes, a fixes n formula experiment and a randomized testing framework
 
 // todo allow user to fix an operation and try to generate those operators fx generate formula with PREVIOUS [0, *)
-
-fn infuse_watermarks(file_name: String) {
-    let file = File::open(file_name.clone());
-    let mut res : String = "".to_string();
-    if let Ok(wf) = file {
-        let mut current_is_set = false;
-        let mut current_tp = 0;
-        for line in BufReader::new(&wf).lines() {
-            let resstr = line.unwrap();
-            match parser_extended_wrapper(resstr.clone()) {
-                ParserReturn::Data(tp, _, _) => {
-                    if current_is_set {
-                        if tp == current_tp {
-                            res.push_str(&format!("{}\n", resstr))
-                        } else {
-                            res.push_str(&format!(">WATERMARK {current_tp}<\n"));
-                            current_tp = tp;
-                            res.push_str(&format!("{}\n", resstr))
-                        }
-                    } else {
-                        current_tp = tp;
-                        current_is_set = true;
-                        res.push_str(&format!("{}\n", resstr))
-                    }
-                }
-                _ => {}
-            }
-        }
-    }
-
-    let file = File::create(format!("wm_{}", file_name));
-    if let Ok(wf) = file {
-        let _ = BufWriter::new(&wf).write_all(res.as_ref());
-    }
-}
 
 fn create_base_data_set(output_name: String, t: i32) {
     // Check the result
@@ -313,7 +277,7 @@ fn timely_benchmark(worker_num: Vec<i32>, operators: Vec<i32>, free_variables: V
                                 running_sum += end;
                                 println!("TimelyMon End {:?}", end);
 
-                                if !verify_timely_result(format!("result_verimon_{name}_{t}")) {
+                                if !verify_timely_result(format!("result_verimon_{name}_{t}"), MAX_TS as i32) {
                                     println!("----------------------------------------------------------------------------- False");
                                     let msg = format!("ERROR in :Operators {op} fv {fv} trace {t}");
                                     panic!("{}", msg)
@@ -495,64 +459,6 @@ fn timely_benchmark(worker_num: Vec<i32>, operators: Vec<i32>, free_variables: V
     }
 }
 
-fn verify_results(actual: BTreeMap<usize, Vec<Vec<Constant>>>, mut expected: BTreeMap<usize, Vec<Vec<Constant>>>) -> bool {
-    if actual.len() != expected.len() {
-        println!("Unequal length actual {} != expected {}", actual.len(), expected.len());
-        return false;
-    }
-
-    for (key, values1) in actual {
-        if let Some(exp_values1) = expected.get_mut(&key) {
-            let mut values = HashSet::with_capacity(values1.len());
-            for v in values1 { values.insert(v); }
-            let mut exp_values = HashSet::with_capacity(exp_values1.len());
-            for v in exp_values1 { exp_values.insert(v.clone()); }
-
-            if values.len() != exp_values.len() {
-                println!("Unequal number of records at Keys: ({})   actual {} != expected {}", key, values.len(), exp_values.len());
-                return false
-            }
-
-            let x = values.iter().all(|x| if exp_values.contains(x) { true } else {
-                println!("Tuple {:?} is not in expected results", x);
-                false
-            });
-
-            if !x {
-                return false
-            }
-        } else {
-            println!("Miss matching Keys: ({})", key);
-            return false
-        }
-    }
-    println!("Results Verified succesfully");
-    true
-}
-
-fn verify_monpoly_result(ver_res: String, mon_res: String) -> bool {
-    let verimon_results = parse_verimon_results(ver_res, (true, MAX_TS));
-    let monpoly_res = parse_verimon_results(mon_res, (true, MAX_TS));
-    // we need to include a amx_tp to force verimon and monpoly to evaluate, if it is included then btree is trace length + 1
-
-    if verimon_results.is_empty() && monpoly_res.is_empty() {
-        return true
-    }
-
-    return verify_results(monpoly_res, verimon_results);
-}
-
-fn verify_timely_result(ver_res: String) -> bool {
-    let verimon_results = parse_verimon_results(ver_res, (true, MAX_TS));
-    let timelymon_res = parse_timelymon_results(format!("res.txt"));
-    // we need to include a amx_tp to force verimon and monpoly to evaluate, if it is included then btree is trace length + 1
-
-    if verimon_results.is_empty() && timelymon_res.is_empty() {
-        return true
-    }
-
-    return verify_results(timelymon_res, verimon_results);
-}
 
 fn main() {
     let operators = vec![1, 5, 10, 15, 20, 25, 30, 35, 40, 45, 50];//,6,7,8,9,10];//, 5, 10, 15]; //4, 5, 10, 15, 20, 25, 30];//, 35, 40, 45 50];//, 10, 20, 30, 40, 50];//, 60, 70, 80, 90, 100];

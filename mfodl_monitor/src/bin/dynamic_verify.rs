@@ -2,15 +2,13 @@ extern crate structopt;
 extern crate clap;
 extern crate mfodl_monitor;
 
-use std::collections::{BTreeMap, HashSet};
 use std::env;
 use std::env::set_current_dir;
 use std::fs::File;
-use std::io::{BufRead, BufReader, BufWriter, Write};
-use std::process::{Command, Output};
+use std::io::{BufRead, Write};
+use std::process::Command;
 use structopt::StructOpt;
-use mfodl_monitor::parser::csv_parser::{parse_timelymon_results, parse_verimon_results, parser_extended_wrapper, ParserReturn};
-use mfodl_monitor::parser::formula_syntax_tree::Constant;
+use mfodl_monitor::tools::shared_functions::{infuse_watermarks, verify_timely_result, write_data_file};
 
 static PATH_TO_DYN: &str = "/Users/krq770/CLionProjects/timelymon/mfodl_monitor/data/Dynamic_Verify";
 static PATH_TO_VERIMON: &str= "/Users/krq770/Desktop/Experiments_Stream_Monitor/monpoly/monpoly";
@@ -98,53 +96,6 @@ fn dynamic_verify(formula: String, worker: usize, t: i32, num_runs: i32, advance
     }
 }
 
-fn verify_timely_result(ver_res: String, t: i32) -> bool {
-    let verimon_results = parse_verimon_results(ver_res, (true, MAX_TS));
-    let timelymon_res = parse_timelymon_results(format!("timely_res_f_{t}.txt"));
-    // we need to include a amx_tp to force verimon and monpoly to evaluate, if it is included then btree is trace length + 1
-
-    if verimon_results.is_empty() && timelymon_res.is_empty() {
-        return true
-    }
-
-    return verify_results(timelymon_res, verimon_results);
-}
-
-fn verify_results(actual: BTreeMap<usize, Vec<Vec<Constant>>>, mut expected: BTreeMap<usize, Vec<Vec<Constant>>>) -> bool {
-    if actual.len() != expected.len() {
-        println!("Unequal length actual {} != expected {}", actual.len(), expected.len());
-        return false;
-    }
-
-    for (key, values1) in actual {
-        if let Some(exp_values1) = expected.get_mut(&key) {
-            let mut values = HashSet::with_capacity(values1.len());
-            for v in values1 { values.insert(v); }
-            let mut exp_values = HashSet::with_capacity(exp_values1.len());
-            for v in exp_values1 { exp_values.insert(v.clone()); }
-
-            if values.len() != exp_values.len() {
-                println!("Unequal number of records at Keys: ({})   actual {} != expected {}", key, values.len(), exp_values.len());
-                return false
-            }
-
-            let x = values.iter().all(|x| if exp_values.contains(x) { true } else {
-                println!("Tuple {:?} is not in expected results", x);
-                false
-            });
-
-            if !x {
-                return false
-            }
-        } else {
-            println!("Miss matching Keys: ({})", key);
-            return false
-        }
-    }
-    println!("Results Verified succesfully");
-    true
-}
-
 fn generate_data(file_name: String, t: i32) {
     match Command::new("java")
         .arg("-cp").arg(PATH_TO_TRACE_GENERATOR).arg("org.example.CsvStreamGenerator")
@@ -199,52 +150,5 @@ fn prepare_signature(str: String) {
         for r in res {
             let _ = wf.write(format!("{}\n", r).as_ref());
         }
-    }
-}
-
-fn write_data_file(out: Output, name: String, format: String, add_max_ts : bool) {
-    let mut output_str = String::from_utf8_lossy(&out.stdout).to_string();
-    if add_max_ts {
-        output_str.push_str(&format!("@{MAX_TS};"));
-    }
-    let new_name = format!("{name}{format}");
-    let file = File::create(new_name);
-    if let Ok(mut wf) = file {
-        let _ = wf.write_all(output_str.as_ref());
-    }
-}
-
-fn infuse_watermarks(file_name: String) {
-    let file = File::open(file_name.clone());
-    let mut res : String = "".to_string();
-    if let Ok(wf) = file {
-        let mut current_is_set = false;
-        let mut current_tp = 0;
-        for line in BufReader::new(&wf).lines() {
-            let resstr = line.unwrap();
-            match parser_extended_wrapper(resstr.clone()) {
-                ParserReturn::Data(tp, _, _) => {
-                    if current_is_set {
-                        if tp == current_tp {
-                            res.push_str(&format!("{}\n", resstr))
-                        } else {
-                            res.push_str(&format!(">WATERMARK {current_tp}<\n"));
-                            current_tp = tp;
-                            res.push_str(&format!("{}\n", resstr))
-                        }
-                    } else {
-                        current_tp = tp;
-                        current_is_set = true;
-                        res.push_str(&format!("{}\n", resstr))
-                    }
-                }
-                _ => {}
-            }
-        }
-    }
-
-    let file = File::create(format!("wm_{}", file_name));
-    if let Ok(wf) = file {
-        let _ = BufWriter::new(&wf).write_all(res.as_ref());
     }
 }

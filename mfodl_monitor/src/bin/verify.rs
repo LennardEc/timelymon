@@ -5,7 +5,7 @@ extern crate rand;
 extern crate timely;
 extern crate structopt;
 
-use std::collections::{BTreeMap, HashSet};
+use std::collections::HashSet;
 use std::env;
 use std::fs::File;
 use std::io::{BufRead, BufReader};
@@ -17,10 +17,10 @@ use structopt::StructOpt;
 use timely::dataflow::operators::capture::Extract;
 use timely::dataflow::operators::{Capture, Probe, UnorderedInput};
 use InputMode::{Delay, InOrder, OooEpoch, OooTuple, Reverse};
-use mfodl_monitor::types::{default_options, Record, TDataTime};
+use mfodl_monitor::types::{default_options, TDataTime};
 use mfodl_monitor::types::TDataTime::TimePoint;
 use mfodl_monitor::parser::csv_parser::{parse_csv_file_to_btree, parse_delay_csv_file_to_vec, parse_verimon_results};
-use mfodl_monitor::parser::formula_syntax_tree::Constant;
+use mfodl_monitor::tools::shared_functions::{build_btree, verify_results};
 
 #[derive(Clone, Copy, PartialEq)]
 enum InputMode {
@@ -39,17 +39,6 @@ fn load_formula(file_name : String) -> String {
         Err(e) => println!("Error {:?}", e),
     }
     result
-}
-
-pub fn build_btree(actual_res: Vec<(usize, Vec<Record>)>) -> BTreeMap<usize, Vec<Vec<Constant>>> {
-    let mut btree_res = BTreeMap::new();
-    actual_res.iter().for_each(|(tp, data)| {
-        let mut tmp_vec = Vec::new();
-        data.iter().for_each(|rec| tmp_vec.push(rec.clone()));
-
-        btree_res.insert(tp.clone(), tmp_vec);
-    });
-    btree_res
 }
 
 #[derive(Debug, StructOpt)]
@@ -93,7 +82,6 @@ fn main() {
                         println!("{}    run {i}", path_data);
                         let path_result = format!("./data/{}/result_{}K", formula_name, num);
                         input_function(formula.clone(), path_data.clone(), path_result.clone(), num_workers, mode);
-
                     }
                 }
             }
@@ -202,18 +190,14 @@ fn input_function(policy: String, path_data: String, path_result: String, worker
 
                 let data = input_data.get(round).unwrap_or(&Vec::new()).clone();
                 let mut send_data = Vec::new();
-                for d in data {
-                    send_data.push(d);
-                }
+                for d in data { send_data.push(d); }
 
                 c += send_data.len();
                 input.session(cap.delayed(&TimePoint(next_epoch))).give_iterator(send_data.into_iter());
                 if let InOrder = mode {
                     time_cap = time_cap.delayed(&TimePoint(next_epoch));
                     cap = cap.delayed(&TimePoint(next_epoch));
-                }
-
-                if Delay == mode || OooTuple == mode {
+                } else if Delay == mode || OooTuple == mode {
                     if c > 500 {
                         worker.step();
                         c = 0;
@@ -228,61 +212,11 @@ fn input_function(policy: String, path_data: String, path_result: String, worker
         }
     }).unwrap();
 
-    let actual_res: Vec<_> = recv
-        .extract().iter().cloned()
+    let actual_res: Vec<_> = recv.extract().iter().cloned()
         .map(|(time, tuples)| {
-            if let TimePoint(tp) = time { (tp, tuples) } else { (0, tuples) }
-        }).collect();
+            if let TimePoint(tp) = time { (tp, tuples) } else { (0, tuples) } }).collect();
 
     let verdict = verify_results(build_btree(actual_res), expected);
     assert!(verdict);
     println!("-------------------- finsihed -------------------");
-}
-
-pub fn verify_results(actual: BTreeMap<usize, Vec<Vec<Constant>>>, mut expected: BTreeMap<usize, Vec<Vec<Constant>>>) -> bool {
-    if actual.len() != expected.len() {
-        println!("Unequal length actual {} != expected {}", actual.len(), expected.len());
-        return false;
-    }
-
-    for (key, values1) in actual {
-        if let Some(exp_values1) = expected.get_mut(&key) {
-            let mut values = HashSet::with_capacity(values1.len());
-            for v in values1 { values.insert(v); }
-            let mut exp_values = HashSet::with_capacity(exp_values1.len());
-            for v in exp_values1 { exp_values.insert(v.clone()); }
-
-            if values.len() != exp_values.len() {
-                println!("Unequal number of records at Keys: ({})   actual {} != expected {}", key, values.len(), exp_values.len());
-                return false
-            }
-
-            let x = values.iter().all(|x| if exp_values.contains(x) { true } else {
-                println!("Tuple {:?} is not in expected results", x);
-                false
-            });
-
-            if !x {
-                return false
-            }
-        } else {
-            println!("Miss matching Keys: ({})", key);
-            return false
-        }
-    }
-    println!("Results Verified succesfully");
-    true
-}
-
-fn print_operator_result(res: BTreeMap<usize, Vec<Vec<Constant>>>) {
-    res.iter().for_each(|(time,  tuples)| {
-        println!("Tp {}: ", time);
-        for tuple in tuples {
-            print!("    ");
-            for v_ in tuple {
-                print!(" {}  ", v_)
-            }
-            println!();
-        }
-    });
 }

@@ -49,6 +49,14 @@ fn main() {
         assert!(verify_results(res1, res2));
         println!("Verified");
     } else {
-        panic!("The first file ({:?}) cannot be accessed", f1)
+        let e0 = Path::exists(f1_path);
+        let e1 = Path::exists(f2_path);
+        if !e0 && !e1 {
+            panic!("Both files ({:?}, {:?}) cannot be accessed", f1, f2)
+        } else if !e0 {
+            panic!("First file ({:?}) cannot be accessed", f1)
+        } else {
+            panic!("Second file ({:?}) cannot be accessed", f2)
+        }
     };
 }

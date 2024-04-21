@@ -103,12 +103,8 @@ fn main() {
         }).unwrap();
 
         // Vector holding a tuple (timepoint, vector with data for each timestamp)
-        let res: Vec<_> = recv
-            .extract()
-            .iter()
-            .cloned()
-            .map(|(time, tuples)| (time, tuples))
-            .collect();
+        let res: Vec<_> = recv.extract().iter().cloned()
+            .map(|(time, tuples)| (time, tuples)).collect();
 
         let mut c = 0;
         for r in res.clone() {
@@ -126,8 +122,12 @@ fn count_ahead(path_to_timely_file: String, path_to_monpoly_file: String, policy
 fn run_timely() {}
 fn evaluate_timely() {}
 
-fn run_monpoly() {}
-fn evaluate_monpoly() {}
+fn run_monpoly() {
+
+}
+fn evaluate_monpoly() {
+
+}
 
 fn aggregate_statistics() {}
 

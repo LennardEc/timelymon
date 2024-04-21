@@ -1,5 +1,12 @@
 use std::collections::{BTreeMap, HashSet};
+use std::fs::File;
+use std::io::{BufRead, BufReader, BufWriter, Write};
+use std::process::Output;
+use parser::csv_parser::{parse_timelymon_results, parse_verimon_results, parser_extended_wrapper, ParserReturn};
 use parser::formula_syntax_tree::Constant;
+use types::Record;
+
+static MAX_TS: usize = 500;
 
 pub fn verify_results(actual: BTreeMap<usize, Vec<Vec<Constant>>>, mut expected: BTreeMap<usize, Vec<Vec<Constant>>>) -> bool {
     if actual.len() != expected.len() {
@@ -34,4 +41,100 @@ pub fn verify_results(actual: BTreeMap<usize, Vec<Vec<Constant>>>, mut expected:
     }
     println!("Results Verified succesfully");
     true
+}
+
+pub fn print_operator_result(res: BTreeMap<usize, Vec<Vec<Constant>>>) {
+    res.iter().for_each(|(time,  tuples)| {
+        println!("Tp {}: ", time);
+        for tuple in tuples {
+            print!("    ");
+            for v_ in tuple {
+                print!(" {}  ", v_)
+            }
+            println!();
+        }
+    });
+}
+
+pub fn build_btree(actual_res: Vec<(usize, Vec<Record>)>) -> BTreeMap<usize, Vec<Vec<Constant>>> {
+    let mut btree_res = BTreeMap::new();
+    actual_res.iter().for_each(|(tp, data)| {
+        let mut tmp_vec = Vec::new();
+        data.iter().for_each(|rec| tmp_vec.push(rec.clone()));
+
+        btree_res.insert(tp.clone(), tmp_vec);
+    });
+    btree_res
+}
+
+pub fn write_data_file(out: Output, name: String, format: String, add_max_ts : bool) {
+    let mut output_str = String::from_utf8_lossy(&out.stdout).to_string();
+    if add_max_ts {
+        output_str.push_str(&format!("@{MAX_TS};"));
+    }
+    let new_name = format!("{name}{format}");
+    let file = File::create(new_name);
+    if let Ok(mut wf) = file {
+        let _ = wf.write_all(output_str.as_ref());
+    }
+}
+
+pub fn infuse_watermarks(file_name: String) {
+    let file = File::open(file_name.clone());
+    let mut res : String = "".to_string();
+    if let Ok(wf) = file {
+        let mut current_is_set = false;
+        let mut current_tp = 0;
+        for line in BufReader::new(&wf).lines() {
+            let resstr = line.unwrap();
+            match parser_extended_wrapper(resstr.clone()) {
+                ParserReturn::Data(tp, _, _) => {
+                    if current_is_set {
+                        if tp == current_tp {
+                            res.push_str(&format!("{}\n", resstr))
+                        } else {
+                            res.push_str(&format!(">WATERMARK {current_tp}<\n"));
+                            current_tp = tp;
+                            res.push_str(&format!("{}\n", resstr))
+                        }
+                    } else {
+                        current_tp = tp;
+                        current_is_set = true;
+                        res.push_str(&format!("{}\n", resstr))
+                    }
+                }
+                _ => {}
+            }
+        }
+    }
+
+    let file = File::create(format!("wm_{}", file_name));
+    if let Ok(wf) = file {
+        let _ = BufWriter::new(&wf).write_all(res.as_ref());
+    }
+}
+
+pub fn verify_timely_result(ver_res: String, t: i32) -> bool {
+    let verimon_results = parse_verimon_results(ver_res, (true, MAX_TS));
+    let timelymon_res = parse_timelymon_results(format!("timely_res_f_{t}.txt"));
+    // we need to include a amx_tp to force verimon and monpoly to evaluate, if it is included then btree is trace length + 1
+
+    if verimon_results.is_empty() && timelymon_res.is_empty() {
+        return true
+    }
+
+    return verify_results(timelymon_res, verimon_results);
+}
+
+
+pub fn verify_monpoly_result(ver_res: String, mon_res: String) -> bool {
+    let verimon_results = parse_verimon_results(ver_res, (true, MAX_TS));
+    let monpoly_res = parse_verimon_results(mon_res, (true, MAX_TS));
+    // we need to include a amx_tp to force verimon and monpoly to evaluate, if it is included then btree is trace length + 1
+
+    if verimon_results.is_empty() && monpoly_res.is_empty() {
+        return true
+    }
+
+    return verify_results(monpoly_res, verimon_results);
 }

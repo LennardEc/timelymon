@@ -19,6 +19,7 @@ use mfodl_monitor::types::{default_options, TDataTime};
 use mfodl_monitor::types::TDataTime::TimePoint;
 use mfodl_monitor::parser::csv_parser::{parse_csv_file_to_btree, parse_delay_csv_file_to_vec, parse_verimon_results, };
 use mfodl_monitor::parser::formula_syntax_tree::{Arg, Constant};
+use mfodl_monitor::tools::shared_functions::verify_results;
 
 fn main() {
     println!("Benchmark:");
@@ -279,7 +280,6 @@ fn out_order_tuple_input(policy: String, path_data: String, path_result: String,
             }
             worker.step();
 
-            //let new_prod = result.len();
             time_input.session(cap.delayed(&TDataTime::Top)).give(0);
             input.session(cap.delayed(&TDataTime::Top)).give("<eos>".parse().unwrap());
             worker.step();
@@ -389,7 +389,6 @@ fn out_order_input(policy: String, path_data: String, path_result: String, worke
                 input.session(cap.delayed(&TimePoint(tp))).give_iterator(send_data.into_iter());
                 worker.step();
             }
-            //let new_prod = times.len();
             time_input.session(cap.delayed(&TDataTime::Top)).give(0);
             input.session(cap.delayed(&TDataTime::Top)).give("<eos>".parse().unwrap());
             worker.step();
@@ -498,7 +497,6 @@ fn reverse_order_input(policy: String, path_data: String, path_result: String, w
                 input.session(cap.delayed(&TimePoint(tp))).give_iterator(send_data.into_iter());
                 worker.step();
             }
-            //let new_prod = times.len();
             time_input.session(cap.delayed(&TDataTime::Top)).give(0);
             input.session(cap.delayed(&TDataTime::Top)).give("<eos>".parse().unwrap());
             worker.step();
@@ -641,8 +639,6 @@ fn in_order_input(policy: String, path_data: String, path_result: String, worker
         btree_res.insert(*tp, tmp_vec);
     });
 
-    //print_operator_result(btree_res.clone());
-    // println!("Result set size {}", btree_res.len());
     let verdict = verify_results(btree_res, expected.clone());
     assert!(verdict);
     println!("-------------------- finsihed -------------------");
@@ -650,64 +646,4 @@ fn in_order_input(policy: String, path_data: String, path_result: String, worker
         "Time elapsed for post-processing and verification: {:?}",
         start_post.elapsed()
     );
-}
-
-fn verify_results(
-    actual: BTreeMap<usize, Vec<Vec<Constant>>>,
-    expected: BTreeMap<usize, Vec<Vec<Constant>>>,
-) -> bool {
-    if actual.len() != expected.len() {
-        println!(
-            "Unequal length actual {} != expected {}",
-            actual.len(),
-            expected.len()
-        );
-        return false;
-    }
-
-    for (key, values) in actual {
-        if let Some(exp_values) = expected.get(&key) {
-            if values.len() != exp_values.len() {
-                println!(
-                    "Unequal number of records at Keys: ({})   actual {} != expected {}",
-                    key.clone(),
-                    values.len(),
-                    exp_values.len()
-                );
-                return false;
-            }
-
-            for i in 0..values.len() {
-                let act_val = values[i].clone();
-                let exp_val = exp_values[i].clone();
-
-                if act_val != exp_val {
-                    println!(
-                        "Value miss match at Keys: ({}) and index {}",
-                        key.clone(),
-                        i
-                    );
-                    return false;
-                }
-            }
-        } else {
-            println!("Miss matching Keys: ({})", key.clone());
-            return false;
-        }
-    }
-    println!("Results Verified succesfully");
-    true
-}
-
-fn print_operator_result(res: BTreeMap<usize, Vec<Vec<Arg>>>) {
-    res.iter().for_each(|(time, tuples)| {
-        println!("Tp {}: ", time);
-        for tuple in tuples {
-            print!("    ");
-            for v_ in tuple {
-                print!(" {}  ", v_)
-            }
-            println!();
-        }
-    });
 }
