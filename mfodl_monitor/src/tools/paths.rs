@@ -1,0 +1,9 @@
+pub static PATH_TO_RESULTS: &str = "/Users/krq770/CLionProjects/timelymon/mfodl_monitor/data/Experiments/Results/results.csv";
+pub static PATH_TO_EXPERIMENTS: &str = "/Users/krq770/CLionProjects/timelymon/mfodl_monitor/data/Experiments";
+pub static PATH_TO_TIMELYMON: &str = "/Users/krq770/CLionProjects/timelymon/mfodl_monitor/target/release/timelymon";
+pub static PATH_TO_FORMULA_GENERATOR: &str = "/Users/krq770/Desktop/Experiments_Stream_Monitor/monpoly/_build/default/tools/gen_fma.exe";
+pub static PATH_TO_VERIMON: &str= "/Users/krq770/Desktop/Experiments_Stream_Monitor/monpoly/monpoly";
+pub static PATH_TO_TRACE_GENERATOR: &str = "/Users/krq770/CLionProjects/timelymon/mfodl_monitor/tools/Generator/Generator.jar";
+pub static PATH_TO_REPLAYER: &str = "/Users/krq770/CLionProjects/timelymon/mfodl_monitor/tools/Replayer/Replayer.jar";
+pub static MAX_TS: usize = 500;
+pub static PATH_TO_DYN: &str = "/Users/krq770/CLionProjects/timelymon/mfodl_monitor/data/Dynamic_Verify";

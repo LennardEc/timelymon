@@ -13,16 +13,9 @@ use std::collections::HashMap;
 use std::fs;
 use std::process::{Command, Output};
 use std::time::Instant;
-use mfodl_monitor::tools::shared_functions::{infuse_watermarks, verify_monpoly_result, verify_timely_result};
+use mfodl_monitor::tools::paths::{MAX_TS, PATH_TO_EXPERIMENTS, PATH_TO_FORMULA_GENERATOR, PATH_TO_REPLAYER, PATH_TO_RESULTS, PATH_TO_TIMELYMON, PATH_TO_TRACE_GENERATOR, PATH_TO_VERIMON};
+use mfodl_monitor::tools::shared_functions::{infuse_watermarks, verify_monpoly_result, verify_timely_result, write_data_file};
 
-static PATH_TO_RESULTS: &str = "/Users/krq770/CLionProjects/timelymon/mfodl_monitor/data/Experiments/Results/results.csv";
-static PATH_TO_EXPERIMENTS: &str = "/Users/krq770/CLionProjects/timelymon/mfodl_monitor/data/Experiments";
-static PATH_TO_TIMELYMON: &str = "/Users/krq770/CLionProjects/timelymon/mfodl_monitor/target/release/timelymon";
-static PATH_TO_FORMULA_GENERATOR: &str = "/Users/krq770/Desktop/Experiments_Stream_Monitor/monpoly/_build/default/tools/gen_fma.exe";
-static PATH_TO_VERIMON: &str= "/Users/krq770/Desktop/Experiments_Stream_Monitor/monpoly/monpoly";
-static PATH_TO_TRACE_GENERATOR: &str = "/Users/krq770/CLionProjects/timelymon/mfodl_monitor/tools/Generator/Generator.jar";
-static PATH_TO_REPLAYER: &str = "/Users/krq770/CLionProjects/timelymon/mfodl_monitor/tools/Replayer/Replayer.jar";
-static MAX_TS: usize = 500;
 
 // todo two modes, a fixes n formula experiment and a randomized testing framework
 
@@ -119,7 +112,6 @@ fn replace_pattern(input: String) -> String {
 
     });
 
-    // Return the final result as a String
     result.into()
 }
 
@@ -134,18 +126,6 @@ fn write_gen_fma_output(sig: String, mfotl: String, name: String) {
     let file = File::create(mfotl_name);
     if let Ok(mut wf) = file {
         let _ = wf.write_all(mfotl.as_ref());
-    }
-}
-
-fn write_data_file(out: Output, name: String, format: String, add_max_ts : bool) {
-    let mut output_str = String::from_utf8_lossy(&out.stdout).to_string();
-    if add_max_ts {
-        output_str.push_str(&format!("@{MAX_TS};"));
-    }
-    let new_name = format!("{name}{format}");
-    let file = File::create(new_name);
-    if let Ok(mut wf) = file {
-        let _ = wf.write_all(output_str.as_ref());
     }
 }
 
@@ -282,9 +262,6 @@ fn timely_benchmark(worker_num: Vec<i32>, operators: Vec<i32>, free_variables: V
                                     let msg = format!("ERROR in :Operators {op} fv {fv} trace {t}");
                                     panic!("{}", msg)
                                 }
-                                //println!("-----------------------------------------------{:?}", verify_result(format!("result_verimon_{name}_{t}")));
-                                //assert!(verify_result(format!("result_verimon_{name}_{t}")));
-
                             }
 
                             let avg = running_sum / runs as u128;

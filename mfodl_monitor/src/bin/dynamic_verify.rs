@@ -8,16 +8,11 @@ use std::fs::File;
 use std::io::{BufRead, Write};
 use std::process::Command;
 use structopt::StructOpt;
+use mfodl_monitor::tools::paths::{PATH_TO_DYN, PATH_TO_REPLAYER, PATH_TO_TIMELYMON, PATH_TO_TRACE_GENERATOR, PATH_TO_VERIMON};
 use mfodl_monitor::tools::shared_functions::{infuse_watermarks, verify_timely_result, write_data_file};
 
-static PATH_TO_DYN: &str = "/Users/krq770/CLionProjects/timelymon/mfodl_monitor/data/Dynamic_Verify";
-static PATH_TO_VERIMON: &str= "/Users/krq770/Desktop/Experiments_Stream_Monitor/monpoly/monpoly";
 static MFOTL_FILE: &str = "f.mfotl";
 static SIG_FILE: &str = "f.sig";
-static PATH_TO_TRACE_GENERATOR: &str = "/Users/krq770/CLionProjects/timelymon/mfodl_monitor/tools/Generator/Generator.jar";
-static PATH_TO_REPLAYER: &str = "/Users/krq770/CLionProjects/timelymon/mfodl_monitor/tools/Replayer/Replayer.jar";
-static MAX_TS: usize = 500;
-static PATH_TO_TIMELYMON: &str = "/Users/krq770/CLionProjects/timelymon/mfodl_monitor/target/release/timelymon";
 
 #[derive(Debug, StructOpt)]
 #[structopt(name = "Dynamic Verify", about = "Given a formula and signature, generate data and a verification set to compare to the tools output")]

@@ -1,24 +1,87 @@
-// todo use as a tool for randy and dynamic verify
+extern crate nom;
+extern crate itertools;
 
-/*use std::fs::File;
+use std::collections::HashMap;
+use std::fs::File;
 use std::io::{BufRead, BufReader};
 use std::path::PathBuf;
+use std::process::Command;
+use itertools::{Itertools};
+use nom::bytes::complete::{tag};
+use nom::character::complete::digit1;
+use nom::IResult;
+use nom::multi::many0;
 use timely::dataflow::operators::{Capture, Probe, UnorderedInput};
 use timely::dataflow::operators::capture::Extract;
 use ::{create_dataflow, parse_formula};
-use parser::csv_parser::{parse_file_to_segments, parser_extended_wrapper, ParserReturn, Segment};
+use parser::csv_parser::{parse_file_to_segments, parse_nested_result, parser_extended_wrapper, ParserReturn, Segment};
 use parser::csv_parser::Segment::{Epoch, Seg};
+use tools::paths::PATH_TO_VERIMON;
 use types::{default_options, TDataTime};
 use types::TDataTime::TimePoint;
 
-fn main() {
-    let num_workers = 6;
-    let path = "./data/Negated_Triangle/50K50TS.csv";
-    let policy = "((Once[0,7] A(a,b)) && B(b,c)) && (~Eventually[0,7] C(c,a))";
+fn count_ahead(path_to_timely_file: String, path_to_monpoly_file: String, path_to_signature: String, policy_file: String, worker: usize) -> Option<(usize, usize, f64)> {
+    println!("Run Monpoly");
+    let monpoly_res = run_monpoly(path_to_signature, policy_file.clone(), path_to_monpoly_file);
 
+    println!("Run Timely");
+    let mut policy = "".to_string();
+    let formula = File::open(policy_file);
+    if let Ok(file) = formula {
+        for f in BufReader::new(file).lines() {
+            policy.push_str(&f.unwrap());
+        }
+    } else {
+        return None;
+    };
+    let timely_res = run_and_evaluate_timely(policy, path_to_timely_file, worker);
+
+    if monpoly_res.is_none() {
+        println!("Error while running Monpoly");
+        return None;
+    }
+
+    if timely_res.is_none() {
+        println!("Error while running Timely");
+        return None;
+    }
+
+    let timely_vals = timely_res.unwrap();
+    let monpoly_vals = evaluate_monpoly(monpoly_res.unwrap());
+
+    aggregate_statistics(timely_vals, monpoly_vals)
+}
+
+
+fn aggregate_statistics(timely_res: Vec<usize>, monpoly_res: Vec<usize>) -> Option<(usize, usize, f64)> {
+    let timely_len = timely_res.len();
+    let mut diff: Vec<isize> = Vec::with_capacity(timely_len);
+
+    if timely_len == monpoly_res.len() {
+        println!("{:?}", timely_res);
+        println!("{:?}", monpoly_res);
+        for i in 0..timely_len {
+            let t_res = timely_res[i] as isize;
+            let m_res = monpoly_res[i] as isize;
+            let d = t_res - m_res;
+            diff.push(d);
+        }
+        let average = (diff.iter().sum::<isize>() / diff.len() as isize) as f64;
+        let maximum = *diff.iter().max().unwrap();
+        diff.pop(); // the last diff is always zero
+        let minimum = *diff.iter().min().unwrap();
+        Some((minimum as usize, maximum as usize, average))
+    } else {
+        println!("Incompatible Lengths timely: {:?}  monpoly: {:?}", timely_len, monpoly_res.len());
+        None
+    }
+
+}
+
+fn run_and_evaluate_timely(policy: String, data_file: String, workers: usize) -> Option<Vec<usize>> {
     let mut watermarks = Vec::new();
     // get lines of watermarks
-    match File::open(path) {
+    match File::open(data_file.clone()) {
         Ok(f) => {
             let file = BufReader::new(&f);
             for (line_count, line) in file.lines().enumerate() {
@@ -31,15 +94,16 @@ fn main() {
                 }
             }
         }
-        Err(e) => {println!("Error: {}", e)}
+        Err(_) => {return None}
     }
 
     let mut output_results : Vec<usize> = Vec::new();
-    let segments = parse_file_to_segments(PathBuf::from(path));
+    let segments = parse_file_to_segments(PathBuf::from(data_file));
 
     for wm in watermarks {
+        let pol = policy.clone();
         let mut counter = 0;
-        let mut relevant_segs : Vec<Segment> = Vec::new();
+        let mut relevant_segs: Vec<Segment> = Vec::new();
         for seg in segments.iter() {
             match seg {
                 Epoch(w) => {
@@ -64,14 +128,14 @@ fn main() {
         let (send, recv) = std::sync::mpsc::channel();
         let send = std::sync::Arc::new(std::sync::Mutex::new(send));
 
-        timely::execute(timely::Config::process(num_workers), move |worker| {
+        timely::execute(timely::Config::process(workers), move |worker| {
             let mut threshold = 0;
             let send = send.lock().unwrap().clone();
             let (mut input, mut cap, mut time_input, mut time_cap,_probe) = worker.dataflow::<TDataTime, _, _>(|scope| {
                 let ((time_input, time_cap), time_stream) = scope.new_unordered_input::<usize>();
                 let ((input, input_cap), stream) = scope.new_unordered_input::<String>();
 
-                let (_attrs, output) = create_dataflow(parse_formula(&policy), stream, time_stream, default_options());
+                let (_attrs, output) = create_dataflow(parse_formula(&pol), stream, time_stream, default_options());
 
                 let probe = output.probe();
                 output.capture_into(send);
@@ -102,35 +166,126 @@ fn main() {
             }
         }).unwrap();
 
-        // Vector holding a tuple (timepoint, vector with data for each timestamp)
         let res: Vec<_> = recv.extract().iter().cloned()
             .map(|(time, tuples)| (time, tuples)).collect();
 
         let mut c = 0;
-        for r in res.clone() {
-            c += r.1.len();
+        for (_, r) in res.clone() {
+            c += r.len();
         }
-        println!("{c}");
         output_results.push(c);
     }
-}*/
 
-fn count_ahead(path_to_timely_file: String, path_to_monpoly_file: String, policy: String, worker: usize, path_to_monpoly: String) {
+    if !output_results.is_empty() {
+        output_results.push(*output_results.last().unwrap())
+    }
 
+    Some(output_results)
 }
 
-fn run_timely() {}
-fn evaluate_timely() {}
-
-fn run_monpoly() {
-
+fn run_monpoly(signature: String, formula: String, data_file: String) -> Option<String> {
+    match Command::new(PATH_TO_VERIMON).arg("-sig")
+        .arg(&format!("{signature}")).arg("-formula")
+        .arg(&format!("{formula}")).arg("-verbose").arg("-log")
+        .arg(&format!("{data_file}")).output() {
+        Ok(x) => {
+            let res = String::from_utf8_lossy(&x.stdout).to_string();
+            Some(res)
+        }
+        _ => None
+    }
 }
-fn evaluate_monpoly() {
+fn evaluate_monpoly(output: String) -> Vec<usize> {
+    let mut total_counter = 0;
+    let mut result_map: HashMap<usize, usize> = HashMap::new();
+    for raw_line in output.split("A") {
+        match parse_result_line(raw_line) {
+            Ok((_, (tp, num))) => {
+                total_counter += num;
+                if !result_map.contains_key(&tp) {
+                    result_map.insert(tp, total_counter);
+                } else {
+                    if let Some(r) = result_map.remove(&tp) {
+                        result_map.insert(tp, r+total_counter);
+                    }
+                }
+            }
+            Err(_) => {}
+        }
+    }
 
+    let mut res = Vec::with_capacity(result_map.len());
+    for (_, num) in result_map.iter().sorted() {
+        res.push(*num);
+    }
+
+    res
 }
 
-fn aggregate_statistics() {}
+fn parse_result_line(input: &str) -> IResult<&str, (usize, usize), nom::error::Error<&str>> {
+    let mut agg = 0;
+    let (remaining, _) = tag("t time point ")(input)?;
+    let (remaining, tp) = digit1(remaining)?;
+    let (remaining, _) = tag(":")(remaining)?;
+    let (remaining, v) = many0(parse_nested_result)(remaining)?;
+    for (_,_, vc) in v {
+        for vcc in vc.clone() {
+            if !vcc.is_empty() {
+                agg += 1;
+            }
+        }
+    }
+    Ok((remaining, (tp.parse::<usize>().unwrap(), agg)))
+}
 
-fn main() {
+#[cfg(test)]
+mod tests {
+    use tools::count_ahead::{count_ahead, evaluate_monpoly, parse_result_line};
 
+    #[test]
+    fn t4() {
+        let path_to_timely_file = "/Users/krq770/CLionProjects/timelymon/mfodl_monitor/data/Linear/50K50TS.csv".to_string();
+        let path_to_monpoly_file = "/Users/krq770/CLionProjects/timelymon/mfodl_monitor/data/Linear/verimon_50K".to_string();
+        let path_to_signature = "/Users/krq770/CLionProjects/timelymon/mfodl_monitor/data/Linear/Linear.sig".to_string();
+        let policy_file = "/Users/krq770/CLionProjects/timelymon/mfodl_monitor/data/Linear/Linear_Formula.txt".to_string();
+
+        count_ahead(path_to_timely_file, path_to_monpoly_file, path_to_signature, policy_file, 6);
+    }
+
+    #[test]
+    fn t3() {
+        let input = "At time point 10:\nAt time point 11:\n@0 (time point 0): ((5943,427917125),(5943,431733222),(5943,800505611),(556594,208713609),(556594,517025485),(556594,688518772),(556594,960763133),(867984,334361633),(867984,406319105),(867984,568184368),(1763596,208156209),(1763596,643101714),(3112968,6430302),(3112968,526820959),(3112968,685909788),(3112968,897962761),(4169698,57653800),(4169698,177186927),(4169698,195915514),(4169698,921382694),(4169698,990081632))\nAt time point 12:\n@0 (time point 100): ((5943,427917125),(5943,431733222))";
+        let x = evaluate_monpoly(input.to_string());
+        println!("{:?}", x)
+    }
+
+    #[test]
+    fn t2() {
+        let input = "At time point 6:\nAt time point 7:\nAt time point 8:\nAt time point 9:\nAt time point 10:\nAt time point 11:\n@0 (time point 0): ((5943,427917125),(5943,431733222))\n@1 (time point 1): ()\n@2 (time point 2): ((5943,427917125),(5943,431733222),(5943,431733222))";
+        let x = input.split("A");
+        for c in x {
+            if !c.is_empty() {
+                println!("{:?}", c);
+            }
+        }
+    }
+
+    #[test]
+    fn t1() {
+        let input = "t time point 11:\n@0 (time point 0): ((5943,427917125),(5943,431733222))\n@1 (time point 1): ()\n@2 (time point 2): ((5943,427917125),(5943,431733222),(5943,431733222))";
+        match parse_result_line(input) {
+            Ok((_remaining, tp)) => {
+                println!("{:?}", tp)
+            }
+            Err(_) => {}
+        }
+
+        let input = "t time point 12:";
+        match parse_result_line(input) {
+            Ok((_remaining, tp)) => {
+                println!("{:?}", tp)
+            }
+            Err(_) => {}
+        }
+    }
 }

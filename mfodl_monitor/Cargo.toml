@@ -43,8 +43,8 @@ name = "dyn_verify"
 path = "src/bin/dynamic_verify.rs"
 
 [[bin]]
-name = "count"
-path = "src/tools/count_ahead.rs"
+name = "count_output"
+path = "src/bin/count_output.rs"
 
 [[bin]]
 name = "randy"

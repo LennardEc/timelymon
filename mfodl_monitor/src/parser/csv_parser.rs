@@ -243,6 +243,24 @@ fn parse_result(s: &str) -> IResult<&str, (usize, usize, Vec<Vec<Constant>>), no
     Ok((remaining, (tp.parse::<usize>().unwrap(), ts.parse::<usize>().unwrap(), vecs)))
 }
 
+pub fn parse_nested_result(s: &str) -> IResult<&str, (usize, usize, Vec<Vec<Vec<Constant>>>), nom::error::Error<&str>> {
+    let (remaining, _) = multispace0(s)?;
+    let (remaining, _) = tag("@")(remaining)?;
+    let (remaining, _) = multispace0(remaining)?;
+    let (remaining, ts) = digit1(remaining)?;
+    let (remaining, _) = multispace0(remaining)?;
+    let (remaining, _) = tag("(time point ")(remaining)?;
+    let (remaining, _) = multispace0(remaining)?;
+    let (remaining, tp) = digit1(remaining)?;
+    let (remaining, _) = multispace0(remaining)?;
+    let (remaining, _) = tag("):")(remaining)?;
+    let (remaining, _) = multispace0(remaining)?;
+    let (remaining, _) = tag("(")(remaining)?;
+    let (remaining, vecs) = separated_list0(tag(","), tuples)(remaining)?;
+    let (remaining, _) = tag(")")(remaining)?;
+    Ok((remaining, (tp.parse::<usize>().unwrap(), ts.parse::<usize>().unwrap(), vecs)))
+}
+
 fn parse_timely_result(s: &str) -> IResult<&str, (usize, Vec<Vec<Constant>>), nom::error::Error<&str>> {
     let (remaining, _) = multispace0(s)?;
     let (remaining, _) = tag("@")(remaining)?;
@@ -276,7 +294,7 @@ fn tuples(input: &str) -> IResult<&str, Vec<Vec<Constant>>> {
     return Ok((str, res));
 }
 
-fn ntuple(s: &str) -> IResult<&str, Vec<Constant>, nom::error::Error<&str>> {
+pub fn ntuple(s: &str) -> IResult<&str, Vec<Constant>, nom::error::Error<&str>> {
     let (remaining, _) = multispace0(s)?;
     let (remaining, _) = tag("(")(remaining)?;
     let (remaining, _) = multispace0(remaining)?;

@@ -1,5 +1,4 @@
 #![allow(dead_code)]
-
 extern crate mfodl_monitor;
 extern crate rand;
 extern crate timely;
@@ -155,7 +154,7 @@ fn input_function(policy: String, path_data: String, path_result: String, worker
 
     let expected = parse_verimon_results(path_result, (false, 0));
     let (send, recv) = std::sync::mpsc::channel();
-    let send = std::sync::Arc::new(::std::sync::Mutex::new(send));
+    let send = std::sync::Arc::new(std::sync::Mutex::new(send));
 
     let input_data: Vec<Vec<String>> = datas.clone().into_iter().map(|data| data.into_iter().collect()).collect();
 
@@ -189,12 +188,12 @@ fn input_function(policy: String, path_data: String, path_result: String, worker
                 }
 
                 let data = input_data.get(round).unwrap_or(&Vec::new()).clone();
-                let mut send_data = Vec::new();
+                let mut send_data = Vec::with_capacity(data.len());
                 for d in data { send_data.push(d); }
 
                 c += send_data.len();
                 input.session(cap.delayed(&TimePoint(next_epoch))).give_iterator(send_data.into_iter());
-                if let InOrder = mode {
+                if InOrder == mode {
                     time_cap = time_cap.delayed(&TimePoint(next_epoch));
                     cap = cap.delayed(&TimePoint(next_epoch));
                 } else if Delay == mode || OooTuple == mode {
