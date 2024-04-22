@@ -20,18 +20,19 @@ use tools::paths::PATH_TO_VERIMON;
 use types::{default_options, TDataTime};
 use types::TDataTime::TimePoint;
 
-fn count_ahead(path_to_timely_file: String, path_to_monpoly_file: String, path_to_signature: String, policy_file: String, worker: usize) -> Option<(usize, usize, f64)> {
+pub fn count_ahead(path_to_timely_file: String, path_to_monpoly_file: String, path_to_signature: String, policy_file: String, worker: usize) -> Option<(usize, usize, f64)> {
     println!("Run Monpoly");
     let monpoly_res = run_monpoly(path_to_signature, policy_file.clone(), path_to_monpoly_file);
 
     println!("Run Timely");
     let mut policy = "".to_string();
-    let formula = File::open(policy_file);
+    let formula = File::open(policy_file.clone());
     if let Ok(file) = formula {
         for f in BufReader::new(file).lines() {
             policy.push_str(&f.unwrap());
         }
     } else {
+        println!("Could not read file {:?}", policy_file);
         return None;
     };
     let timely_res = run_and_evaluate_timely(policy, path_to_timely_file, worker);
@@ -58,8 +59,6 @@ fn aggregate_statistics(timely_res: Vec<usize>, monpoly_res: Vec<usize>) -> Opti
     let mut diff: Vec<isize> = Vec::with_capacity(timely_len);
 
     if timely_len == monpoly_res.len() {
-        println!("{:?}", timely_res);
-        println!("{:?}", monpoly_res);
         for i in 0..timely_len {
             let t_res = timely_res[i] as isize;
             let m_res = monpoly_res[i] as isize;
