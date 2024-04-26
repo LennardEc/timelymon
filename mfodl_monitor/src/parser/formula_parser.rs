@@ -1250,4 +1250,11 @@ mod tests {
         let formula_actual = parse_formula(&input);
         assert_eq!(formula_expected, formula_actual);
     }
+
+    #[test]
+    fn nokia1() {
+        let input = "EXISTS x1. EXISTS db1. select(x1, db1, y1, data) AND (ONCE [0,*) EXISTS x2. EXISTS db2. insert(x2, db2, y2, data))".to_string();
+        let lhs_actual = parse_formula(&input);
+        println!("{:?}", lhs_actual)
+    }
 }

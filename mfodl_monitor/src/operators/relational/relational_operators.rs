@@ -91,6 +91,21 @@ impl<G: Scope<Timestamp = TDataTime>> RelationalOperators<G> for Stream<G, Recor
                         if let TimePoint(tp) = cap.time() {
                             lhs_stash.remove(&tp).unwrap_or_default();
                             rhs_stash.remove(&tp).unwrap_or_default();
+                            /*println!("clean up {:?}", tp);
+                            let mut x = lhs_stash.remove(&tp).unwrap_or_default();
+                            let mut y = rhs_stash.remove(&tp).unwrap_or_default();
+                            let mut xl = 0;
+                            x.retain(|_, n| {
+                                xl += n.len();
+                                false
+                            });
+                            println!("x {:?}", xl);
+                            let mut yl = 0;
+                            y.retain(|_, n| {
+                                yl += n.len();
+                                false
+                            });
+                            println!("y {:?}", yl);*/
                         }
                     }
                 });

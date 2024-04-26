@@ -138,3 +138,17 @@ pub fn verify_monpoly_result(ver_res: String, mon_res: String) -> bool {
 
     return verify_results(monpoly_res, verimon_results);
 }
+
+pub fn load_formula(file_name : String) -> String {
+    let mut result = "".to_string();
+    match File::open(file_name) {
+        Ok(file) => {
+            let f = BufReader::new(&file);
+            for line in f.lines() {
+                result = line.unwrap();
+            }
+        }
+        Err(e) => println!("Error {:?}", e),
+    }
+    result
+}

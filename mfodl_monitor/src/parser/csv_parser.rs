@@ -8,8 +8,8 @@ use std::fs::File;
 use nom::branch::alt;
 use nom::bytes::complete::{tag, tag_no_case, take_until, take_while};
 use nom::character::complete::{alphanumeric0, char, digit1, multispace0};
-use nom::combinator::{complete, opt};
-use nom::multi::separated_list0;
+use nom::combinator::opt;
+use nom::multi::{many0, separated_list0};
 
 use parser::csv_parser::ParserReturn::Watermark;
 use parser::csv_parser::Segment::{Epoch, Seg};
@@ -364,30 +364,20 @@ fn parse_command_extended(s: &str) -> IResult<&str, ParserReturn, nom::error::Er
     let (remaining, ts) = digit1(remaining)?;
     let (remaining, _) = multispace0(remaining)?;
 
-    //options
-    let (remaining, opt_args) = opt(complete(tailing_arguments))(remaining)?;
-    let (remaining, _) = multispace0(remaining)?;
+    let (remaining, has_args) = opt(char(','))(remaining)?;
 
-    let x = match opt_args {
-        Some(args) => ParserReturn::Data(tp.parse::<usize>().unwrap(), ts.parse::<usize>().unwrap(), build_fact_const(command, args)),
-        None => ParserReturn::Data(tp.parse::<usize>().unwrap(), ts.parse::<usize>().unwrap(), build_fact_const(command, vec![]))
-    };
-
-    Ok((remaining, x))
+    if has_args.is_some() {
+        //options
+        let (remaining, _) = multispace0(remaining)?;
+        let (remaining, args) = many0(arguments)(remaining)?;
+        let (remaining, _) = multispace0(remaining)?;
+        let x = ParserReturn::Data(tp.parse::<usize>().unwrap(), ts.parse::<usize>().unwrap(), build_fact_const(command, args));
+        Ok((remaining, x))
+    } else {
+        let x = ParserReturn::Data(tp.parse::<usize>().unwrap(), ts.parse::<usize>().unwrap(), build_fact_const(command, vec![]));
+        Ok((remaining, x))
+    }
 }
-
-fn tailing_arguments(s: &str) -> IResult<&str, Vec<Constant>, nom::error::Error<&str>> {
-    let (remaining, _) = multispace0(s)?;
-    let (remaining, _) = char(',')(remaining)?;
-    let (remaining, _) = multispace0(remaining)?;
-    let (remaining, _) = alphanumeric0(remaining)?;
-    let (remaining, _) = char('=')(remaining)?;
-    let (remaining, _) = multispace0(remaining)?;
-    let (remaining, args) = separated_list0(attr_name, arg)(remaining)?;
-    let (remaining, _) = multispace0(remaining)?;
-    Ok((remaining, args))
-}
-
 fn transform_number(opt: Option<&str>, num: &str) -> i64 {
     let mut n = num.parse::<i64>().unwrap();
     match opt {
@@ -398,15 +388,16 @@ fn transform_number(opt: Option<&str>, num: &str) -> i64 {
     return n.clone();
 }
 
-fn attr_name(s: &str) -> IResult<&str, &str, nom::error::Error<&str>> {
+fn arguments(s: &str) -> IResult<&str, Constant, nom::error::Error<&str>> {
     let (remaining, _) = multispace0(s)?;
-    let (remaining, _) = tag(",")(remaining)?;
+    let (remaining, _) = opt(char(','))(remaining)?;
     let (remaining, _) = multispace0(remaining)?;
-    let (remaining, name) = alphanumeric0(remaining)?;
+    let (remaining, _) = alphanumeric0(remaining)?;
     let (remaining, _) = multispace0(remaining)?;
     let (remaining, _) = tag("=")(remaining)?;
     let (remaining, _) = multispace0(remaining)?;
-    Ok((remaining, name))
+    let (remaining, args) = alt((number, string, unknown))(remaining)?;
+    Ok((remaining, args))
 }
 
 fn arg(s: &str) -> IResult<&str, Constant, nom::error::Error<&str>> {
@@ -443,7 +434,8 @@ fn double_qoutes(s: &str) -> IResult<&str, Constant, nom::error::Error<&str>> {
 
 fn no_qoutes(s: &str) -> IResult<&str, Constant, nom::error::Error<&str>> {
     let (remaining, _) = multispace0(s)?;
-    let (remaining, s) = take_until("\"")(remaining)?;
+    let (remaining, s) = alphanumeric0(remaining)?;
+    //let (remaining, s) = take_until("\"")(remaining)?;
     let (remaining, _) = multispace0(remaining)?;
     Ok((remaining, Str(s.to_string())))
 }
@@ -573,6 +565,13 @@ mod tests {
             ],
             tmp.2
         );
+    }
+
+    #[test]
+    fn t() {
+        let input = "insert, tp = 942110, ts = 1283007599, u = triggers, db = db3, p = 9, d = 154107803";
+        let (t, res) = parser_extended(input).unwrap();
+        println!("t {:?}\nRes: {:?}", t, res);
     }
 
     #[test]

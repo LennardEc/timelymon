@@ -17,6 +17,7 @@ use ::{create_dataflow, parse_formula};
 use parser::csv_parser::{parse_file_to_segments, parse_nested_result, parser_extended_wrapper, ParserReturn, Segment};
 use parser::csv_parser::Segment::{Epoch, Seg};
 use tools::paths::PATH_TO_VERIMON;
+use tools::shared_functions::load_formula;
 use types::{default_options, TDataTime};
 use types::TDataTime::TimePoint;
 
@@ -25,16 +26,7 @@ pub fn count_ahead(path_to_timely_file: String, path_to_monpoly_file: String, pa
     let monpoly_res = run_monpoly(path_to_signature, policy_file.clone(), path_to_monpoly_file);
 
     println!("Run Timely");
-    let mut policy = "".to_string();
-    let formula = File::open(policy_file.clone());
-    if let Ok(file) = formula {
-        for f in BufReader::new(file).lines() {
-            policy.push_str(&f.unwrap());
-        }
-    } else {
-        println!("Could not read file {:?}", policy_file);
-        return None;
-    };
+    let policy = load_formula(policy_file);
     let timely_res = run_and_evaluate_timely(policy, path_to_timely_file, worker);
 
     if monpoly_res.is_none() {

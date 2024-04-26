@@ -6,8 +6,6 @@ extern crate structopt;
 
 use std::collections::HashSet;
 use std::env;
-use std::fs::File;
-use std::io::{BufRead, BufReader};
 
 use mfodl_monitor::{create_dataflow, parse_formula};
 use std::path::PathBuf;
@@ -15,31 +13,15 @@ use rand::prelude::SliceRandom;
 use structopt::StructOpt;
 use timely::dataflow::operators::capture::Extract;
 use timely::dataflow::operators::{Capture, Probe, UnorderedInput};
-use InputMode::{Delay, InOrder, OooEpoch, OooTuple, Reverse};
 use mfodl_monitor::types::{default_options, TDataTime};
 use mfodl_monitor::types::TDataTime::TimePoint;
 use mfodl_monitor::parser::csv_parser::{parse_csv_file_to_btree, parse_delay_csv_file_to_vec, parse_verimon_results};
-use mfodl_monitor::tools::shared_functions::{build_btree, verify_results};
+use mfodl_monitor::tools::shared_functions::{build_btree, load_formula, verify_results};
+use mfodl_monitor::tools::shared_types::InputMode;
+use mfodl_monitor::tools::shared_types::InputMode::{Delay, InOrder, OooEpoch, OooTuple, Reverse};
 
-#[derive(Clone, Copy, PartialEq)]
-enum InputMode {
-    InOrder, OooTuple, OooEpoch, Delay, Reverse
-}
 
-fn load_formula(file_name : String) -> String {
-    let mut result = "".to_string();
-    match File::open(file_name) {
-        Ok(file) => {
-            let f = BufReader::new(&file);
-            for line in f.lines() {
-                result = line.unwrap();
-            }
-        }
-        Err(e) => println!("Error {:?}", e),
-    }
-    result
-}
-
+// todo deprecate or integrate into other cli
 #[derive(Debug, StructOpt)]
 #[structopt(name = "Verify")]
 pub struct ProgArgs {
@@ -59,7 +41,7 @@ fn main() {
     let data_specs = vec![50, 100, 250];
     // Star result is ordered (a,b,c,d) but timely returns (b,c,a,d)
     for formula_name in vec!["Linear", "Star", "Negated_Triangle", "Triangle"] {
-        let formula =  load_formula(format!("./data/{}/{}_Formula.txt", formula_name, formula_name));
+        let formula = load_formula(format!("./data/{}/{}_Formula.txt", formula_name, formula_name));
         println!("{}", formula);
         let functions = vec![("".to_string(), InOrder), ("reverse_".to_string(), Reverse),
                              ("reorder_epoch_".to_string(), OooEpoch), ("reorder_tuple_".to_string(), OooTuple), ("delay_input".to_string(), Delay)];
@@ -151,11 +133,10 @@ fn input_function(policy: String, path_data: String, path_result: String, worker
         }
         _ => {}
     }
-
     let expected = parse_verimon_results(path_result, (false, 0));
+
     let (send, recv) = std::sync::mpsc::channel();
     let send = std::sync::Arc::new(std::sync::Mutex::new(send));
-
     let input_data: Vec<Vec<String>> = datas.clone().into_iter().map(|data| data.into_iter().collect()).collect();
 
     timely::execute(timely::Config::process(workers), move |worker| {

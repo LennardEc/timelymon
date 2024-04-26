@@ -27,10 +27,7 @@ use mfodl_monitor::types::TDataTime::TimePoint;
 use mfodl_monitor::parser::csv_parser::{parse_file_to_segments, parser_extended_wrapper, ParserReturn, Segment};
 
 #[derive(Debug, StructOpt)]
-#[structopt(
-name = "Timelymon",
-about = "Timelymon is a First-Order Monitoring tool which transparently supports parallel workers."
-)]
+#[structopt(name = "Timelymon", about = "Timelymon is a First-Order Monitoring tool which transparently supports parallel workers.")]
 pub struct ProgArgs {
     /// Policy string. Example: "((Once [0, 7] A(x,y)) && B(y,z)) && (~Eventually [0, 7] C(z, x))"
     policy: String,
@@ -189,9 +186,9 @@ fn execute_from_stdin(policy: String, options: OperatorOptions) -> (Vec<(usize, 
     let (tp_send, tp_recv) = std::sync::mpsc::channel();
     let tp_send = std::sync::Arc::new(std::sync::Mutex::new(tp_send));
 
-    let options_ = options.clone();
+    let output_mode = options.get_output_mode();
 
-    timely::execute(timely::Config::process(options.get_workers()), move |worker| {
+    let x = timely::execute(timely::Config::process(options.get_workers()), move |worker| {
         let mut threshold = 0;
         let mut tp_to_ts : HashMap<usize, usize> = HashMap::with_capacity(8);
         let send = send.lock().unwrap().clone();
@@ -276,13 +273,16 @@ fn execute_from_stdin(policy: String, options: OperatorOptions) -> (Vec<(usize, 
             time_input.session(cap.delayed(&TDataTime::Top)).give(0);
             input.session(cap.delayed(&TDataTime::Top)).give("<eos>".parse().unwrap());
 
-            for tp_ts in tp_to_ts {
-                let _ = tp_send.send(tp_ts);
+            if output_mode == 0 {
+                for tp_ts in tp_to_ts {
+                    let _ = tp_send.send(tp_ts);
+                }
             }
         }
-    }).unwrap();
+    });
 
-    if options_.get_output_mode() == 0 {
+    if output_mode == 0 {
+        x.unwrap();
         let mut tp_to_ts = HashMap::with_capacity(8);
         for (tp, ts) in tp_recv.iter() {
             tp_to_ts.entry(tp).or_insert(ts);
@@ -312,10 +312,9 @@ fn execute_from_file(policy: String, path_data: PathBuf, options: OperatorOption
 
     let (tp_send, tp_recv) = std::sync::mpsc::channel();
     let tp_send = std::sync::Arc::new(std::sync::Mutex::new(tp_send));
+    let output_mode = options.get_output_mode();
 
-    let options_ = options.clone();
-
-    timely::execute(timely::Config::process(options.get_workers()), move |worker| {
+    let x = timely::execute(timely::Config::process(options.get_workers()), move |worker| {
         let mut threshold = 0;
         let mut tp_to_ts : HashMap<usize, usize> = HashMap::with_capacity(8);
         let send = send.lock().unwrap().clone();
@@ -362,18 +361,20 @@ fn execute_from_file(policy: String, path_data: PathBuf, options: OperatorOption
                 }
             }
 
-            //let new_prod = max(max_tp, max_wm) + 1;
             time_input.session(cap.delayed(&TDataTime::Top)).give(0);
             input.session(cap.delayed(&TDataTime::Top)).give("<eos>".parse().unwrap());
             worker.step();
 
-            for tp_ts in tp_to_ts {
-                let _ = tp_send.send(tp_ts);
+            if output_mode == 0 {
+                for tp_ts in tp_to_ts {
+                    let _ = tp_send.send(tp_ts);
+                }
             }
         }
-    }).unwrap();
+    });
 
-    if options_.get_output_mode() == 0 {
+    if output_mode == 0 {
+        x.unwrap();
         let mut tp_to_ts = HashMap::with_capacity(8);
         for (tp, ts) in tp_recv.iter() {
             tp_to_ts.entry(tp).or_insert(ts);

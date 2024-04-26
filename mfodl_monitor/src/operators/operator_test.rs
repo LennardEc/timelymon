@@ -4690,6 +4690,72 @@ mod test {
     }
 
     #[test]
+    fn since_test_3() {
+        /*
+        @1 (time point 1): (1,1) (1,100) (2,100)
+        @2 (time point 2): (1,1) (1,100)
+        @3 (time point 3): (1,1) (1,100)
+         */
+
+        let expected = vec![
+            (1, vec![(1, vec![1, 1]), (1, vec![1, 100]), (1, vec![2, 100])], ),
+            (2, vec![(2, vec![1, 1]), (2, vec![1, 100])]),
+            (3, vec![(3, vec![1, 1]), (3, vec![1, 100])]),
+        ];
+
+        let data_lhs = vec![
+            vec![StreamData::M(0, true)],
+            vec![StreamData::D(1, vec![1]), StreamData::D(1, vec![2])],
+            vec![StreamData::D(2, vec![1])],
+            vec![StreamData::D(3, vec![1])],
+            vec![StreamData::D(4, vec![1])],
+            vec![StreamData::D(5, vec![1])],
+        ];
+
+        // betas
+        let data_rhs = vec![
+            vec![
+                StreamData::D(0, vec![1, 1]),
+                StreamData::D(0, vec![1, 100]),
+                StreamData::D(0, vec![2, 100]),
+                StreamData::D(0, vec![3, 100]),
+            ],
+        ];
+
+        let times = vec![(0,0), (1,1), (2,2), (3,3), (4,4), (5,5)];
+
+        let lhs_attrs: Vec<String> = vec!["x".into()];
+        let rhs_attrs: Vec<String> = vec!["x".into(), "y".into()];
+
+        let time_interval = TimeInterval::new(TS::new(1), TS::new(3));
+        for _x in 0..NUMBER_OF_ROUNDS {
+            test_temporal_reordered(
+                0,
+                data_lhs.clone(),
+                data_rhs.clone(),
+                lhs_attrs.clone(),
+                rhs_attrs.clone(),
+                times.clone(),
+                expected.clone(),
+                new_order_shuffle,
+                time_interval.clone(),
+            );
+
+            test_temporal_reordered(
+                0,
+                data_lhs.clone(),
+                data_rhs.clone(),
+                lhs_attrs.clone(),
+                rhs_attrs.clone(),
+                times.clone(),
+                expected.clone(),
+                new_order_reverse,
+                time_interval.clone(),
+            );
+        }
+    }
+
+    #[test]
     fn test_until_1() {
         //alphas
         let data_lhs = vec![
@@ -6982,8 +7048,7 @@ mod test {
 
             let tmp_cap1 = cap_rhs.delayed(&Top);
             rhs_input.session(tmp_cap1).give(vec![]);
-        })
-            .unwrap();
+        }).unwrap();
 
         let mut actual_res: Vec<_> = recv
             .extract()

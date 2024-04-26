@@ -230,7 +230,7 @@ impl OperatorOptions {
             output_file: None,
             output_batch: 1,
             flow_control: false,
-            flow_control_batches: 25,
+            flow_control_batches: 1000,
             advanced_flow_control: true,
             past_flow_control_level: 0,
             future_flow_control_level: 0,
