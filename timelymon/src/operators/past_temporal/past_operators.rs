@@ -566,11 +566,9 @@ impl<G: Scope<Timestamp = TDataTime>> PastOperators<G> for Stream<G, Record> {
     fn once_zero_inf(&self, visitor: &mut usize, time_stream: &Stream<G, usize>, attrs: &Vec<String>, options: OperatorOptions) -> (Vec<String>, Stream<G, Record>, Stream<G, Record>, Stream<G, Record>) {
         *visitor = visitor.clone() + 1;
         // get the common subset and the location of the key variables in the rhs
-        //let worker_index = self.scope().index().clone();
         let mut betas : HashMap<Vec<Constant>, (usize, usize)> = HashMap::new();
         let level = options.get_past_flow_control_level();
         let top_chain = Antichain::from_elem(Top);
-
         let mut max_tp = 0;
 
         let (output, output_time, output_data) = binary_advanced_loop_frontier(&self, &time_stream, "Once Zero Inf",Pipeline, Pipeline, |capability, _| {
@@ -583,27 +581,28 @@ impl<G: Scope<Timestamp = TDataTime>> PastOperators<G> for Stream<G, Record> {
                 time_input.for_each(|time, data| {
                     if let TimePoint(tp) = time.time().clone() {
                         notificator.notify_at(time.delayed(&TimePoint(tp)));
+                        let mut results = HashMap::new();
                         data.swap(&mut time_vec);
                         for _ in time_vec.drain(..) {
                             if tp >= max_tp {
                                 max_tp = tp;
-                                let mut update = Vec::new();
-                                for (key, (low, high)) in betas.iter_mut() {
-                                    if high.clone() < max_tp {
-                                        update.push((key.clone(), (*low, max_tp)));
-                                        if let Some(capas) = cap.as_mut() {
-                                            for v in *high + 1..max_tp + 1 {
-                                                output.session(&capas.delayed(&TimePoint(v))).give(key.clone());
-                                            }
+                                for (key, tup) in betas.iter_mut() {
+                                    if tup.1.clone() < max_tp {
+                                        for v in (tup.1.clone() + 1)..max_tp + 1 {
+                                            results.entry(v).or_insert(Vec::new()).push(key.clone());
                                         }
+                                        tup.1 = max_tp;
                                     }
-                                }
-
-                                for (key, tup) in update {
-                                    betas.insert(key, tup);
                                 }
                             }
                         };
+
+                        if let Some(capas) = cap.as_mut() {
+                            results.retain(|send_tp, v| {
+                                output.session(&capas.delayed(&TimePoint(*send_tp))).give_iterator(v.drain(..));
+                                false
+                            });
+                        }
 
                         if level == 1 || level == 3 {
                             time_feedback.session(&time).give(vec![]);
@@ -620,25 +619,25 @@ impl<G: Scope<Timestamp = TDataTime>> PastOperators<G> for Stream<G, Record> {
                         for tuple in data_vec.drain(..) {
                             if tp > max_tp {
                                 // produce new output for all existing alphas
-                                let mut update = Vec::new();
-                                for (key, (low, high)) in betas.iter_mut() {
-                                    if high.clone() < tp {
-                                        update.push((key.clone(), (*low, tp)));
-                                        if let Some(capas) = cap.as_mut() {
-                                            for v in *high + 1..tp + 1 {
-                                                output.session(&capas.delayed(&TimePoint(v))).give(key.clone());
-                                            }
+                                let mut results = HashMap::new();
+                                for (key, tup) in betas.iter_mut() {
+                                    if tup.1.clone() < tp {
+                                        for v in (tup.1.clone() + 1)..tp + 1 {
+                                            results.entry(v).or_insert(Vec::new()).push(key.clone());
                                         }
+                                        tup.1 = tp;
                                     }
                                 }
 
-                                for (key, tup) in update {
-                                    betas.insert(key, tup);
+                                if let Some(capas) = cap.as_mut() {
+                                    results.retain(|send_tp, v| {
+                                        output.session(&capas.delayed(&TimePoint(*send_tp))).give_iterator(v.drain(..));
+                                        false
+                                    });
                                 }
                             }
 
                             max_tp = max(max_tp, tp);
-
                             if betas.contains_key(&tuple) {
                                 // potentially produce new output for a existing beta
                                 let (current_tp, highest_tp) = *betas.entry(tuple.clone()).or_default();
