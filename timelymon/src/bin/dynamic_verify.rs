@@ -5,7 +5,7 @@ extern crate monitor;
 use std::env;
 use std::env::set_current_dir;
 use std::fs::File;
-use std::io::{BufRead, Write};
+use std::io::Write;
 use std::process::Command;
 use structopt::StructOpt;
 use monitor::tools::paths::{PATH_TO_DYN, PATH_TO_REPLAYER, PATH_TO_TIMELYMON, PATH_TO_TRACE_GENERATOR, PATH_TO_VERIMON};

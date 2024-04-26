@@ -604,6 +604,7 @@ impl<G: Scope<Timestamp = TDataTime>> FutureOperators<G> for Stream<G, Record> {
         let mut unique_res : HashMap<Vec<Constant>, usize> = HashMap::with_capacity(8);
         let mut max_tp = 0;
         let mut max_tp_modified = false;
+        let mut results = HashMap::new();
 
         let top_chain = Antichain::from_elem(Top);
 
@@ -629,15 +630,20 @@ impl<G: Scope<Timestamp = TDataTime>> FutureOperators<G> for Stream<G, Record> {
                                 0..tp + 1
                             };
 
-                            if let Some(cap) = cap.as_mut() {
-                                for v in range {
-                                    output.session(&cap.delayed(&TimePoint(v))).give(tuple.clone());
-                                }
+                            for v in range {
+                                results.entry(v).or_insert(Vec::new()).push(tuple.clone());
                             }
                         }
                     } else {
                         output.session(&time).give(vec![]);
                     }
+                });
+
+                results.retain(|tp, v| {
+                    if let Some(cap) = cap.as_mut() {
+                        output.session(&cap.delayed(&TimePoint(*tp))).give_iterator(v.drain(..));
+                    }
+                    false
                 });
 
                 if [input.frontier()].iter().all(|f| f.frontier() == top_chain.borrow() || !f.less_equal(&Top)) {
@@ -660,6 +666,7 @@ impl<G: Scope<Timestamp = TDataTime>> FutureOperators<G> for Stream<G, Record> {
         let (output, output_data) = unary_simple_loop_frontier(self, "Eventually Zero Inf Flow",Pipeline, |capability, _| {
             let mut data_vec = Vec::new();
             let mut cap = Some(capability);
+            let mut results = HashMap::new();
 
             move |input, output, data_feedback| {
                 input.for_each(|time, data| {
@@ -679,16 +686,21 @@ impl<G: Scope<Timestamp = TDataTime>> FutureOperators<G> for Stream<G, Record> {
                                 0..tp + 1
                             };
 
-                            if let Some(cap) = cap.as_mut() {
-                                for v in range {
-                                    output.session(&cap.delayed(&TimePoint(v))).give(tuple.clone());
-                                }
+                            for v in range {
+                                results.entry(v).or_insert(Vec::new()).push(tuple.clone());
                             }
                         }
                         data_feedback.session(&time).give(vec![]);
                     } else {
                         output.session(&time).give(vec![]);
                     }
+                });
+
+                results.retain(|tp, v| {
+                    if let Some(cap) = cap.as_mut() {
+                        output.session(&cap.delayed(&TimePoint(*tp))).give_iterator(v.drain(..));
+                    }
+                    false
                 });
 
                 if [input.frontier()].iter().all(|f| !f.less_equal(&Top) || f.frontier() == top_chain.borrow()) {
