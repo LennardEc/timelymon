@@ -4,7 +4,7 @@ pub mod filter;
 pub mod non_temporal_shared_functions;
 pub mod operator_templates;
 pub mod relational;
-pub mod quantors;
+pub mod quantifiers;
 pub mod temporal_shared_functions;
 pub mod past_temporal;
 mod data_structures;

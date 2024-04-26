@@ -672,7 +672,7 @@ impl<G: Scope<Timestamp = TDataTime>> PastOperators<G> for Stream<G, Record> {
                 // notify
                 notificator.for_each(&[time_input.frontier(), data_input.frontier()], |time, _| {
                     if let TimePoint(tp) = time.time().clone() {
-                        //println!("BETAS len: {:?}", betas.len());
+                        println!("Clean Up TP {:?}    BETA LEN {:?}", tp, betas.len());
                         if let Some(cap) = cap.as_mut() {
                             cap.downgrade(&TimePoint(tp + 1));
                         }

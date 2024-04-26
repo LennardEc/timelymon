@@ -1,6 +1,6 @@
 extern crate structopt;
 extern crate clap;
-extern crate mfodl_monitor;
+extern crate monitor;
 
 use std::env;
 use std::env::set_current_dir;
@@ -8,8 +8,8 @@ use std::fs::File;
 use std::io::{BufRead, Write};
 use std::process::Command;
 use structopt::StructOpt;
-use mfodl_monitor::tools::paths::{PATH_TO_DYN, PATH_TO_REPLAYER, PATH_TO_TIMELYMON, PATH_TO_TRACE_GENERATOR, PATH_TO_VERIMON};
-use mfodl_monitor::tools::shared_functions::{infuse_watermarks, verify_timely_result, write_data_file};
+use monitor::tools::paths::{PATH_TO_DYN, PATH_TO_REPLAYER, PATH_TO_TIMELYMON, PATH_TO_TRACE_GENERATOR, PATH_TO_VERIMON};
+use monitor::tools::shared_functions::{infuse_watermarks, verify_timely_result, write_data_file};
 
 static MFOTL_FILE: &str = "f.mfotl";
 static SIG_FILE: &str = "f.sig";

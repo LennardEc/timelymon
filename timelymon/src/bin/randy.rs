@@ -1,4 +1,4 @@
-extern crate mfodl_monitor;
+extern crate monitor;
 extern crate timely;
 extern crate clap;
 extern crate nom;
@@ -6,15 +6,15 @@ extern crate nom;
 use std::fs::{DirBuilder, File};
 use std::io::{BufRead, BufReader, BufWriter, Write};
 use std::path::{Path};
-use mfodl_monitor::parser::csv_parser::parse_gen_fma_wrapper;
+use monitor::parser::csv_parser::parse_gen_fma_wrapper;
 
 use std::env::{set_current_dir};
 use std::collections::HashMap;
 use std::fs;
 use std::process::{Command, Output};
 use std::time::Instant;
-use mfodl_monitor::tools::paths::{MAX_TS, PATH_TO_EXPERIMENTS, PATH_TO_FORMULA_GENERATOR, PATH_TO_REPLAYER, PATH_TO_RESULTS, PATH_TO_TIMELYMON, PATH_TO_TRACE_GENERATOR, PATH_TO_VERIMON};
-use mfodl_monitor::tools::shared_functions::{infuse_watermarks, verify_monpoly_result, verify_timely_result, write_data_file};
+use monitor::tools::paths::{MAX_TS, PATH_TO_EXPERIMENTS, PATH_TO_FORMULA_GENERATOR, PATH_TO_REPLAYER, PATH_TO_RESULTS, PATH_TO_TIMELYMON, PATH_TO_TRACE_GENERATOR, PATH_TO_VERIMON};
+use monitor::tools::shared_functions::{infuse_watermarks, verify_monpoly_result, verify_timely_result, write_data_file};
 
 
 // todo two modes, a fixes n formula experiment and a randomized testing framework

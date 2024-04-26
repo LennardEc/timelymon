@@ -1,6 +1,6 @@
 #![allow(dead_code)]
 
-extern crate mfodl_monitor;
+extern crate monitor;
 extern crate rand;
 extern crate structopt;
 extern crate timely;
@@ -13,18 +13,18 @@ use std::io::{BufRead, BufReader, Write};
 use std::{println, writeln};
 use std::cmp::max;
 
-use mfodl_monitor::parser::formula_syntax_tree::{Constant};
-use mfodl_monitor::{create_dataflow, parse_formula};
+use monitor::parser::formula_syntax_tree::{Constant};
+use monitor::{create_dataflow, parse_formula};
 use std::path::PathBuf;
 
 use structopt::StructOpt;
 use timely::dataflow::operators::capture::Extract;
 use timely::dataflow::operators::capture::Capture;
 use timely::dataflow::operators::{Probe, UnorderedInput};
-use mfodl_monitor::types::{OperatorOptions, Record, TDataTime};
-use mfodl_monitor::types::TDataTime::TimePoint;
+use monitor::types::{OperatorOptions, Record, TDataTime};
+use monitor::types::TDataTime::TimePoint;
 
-use mfodl_monitor::parser::csv_parser::{parse_file_to_segments, parser_extended_wrapper, ParserReturn, Segment};
+use monitor::parser::csv_parser::{parse_file_to_segments, parser_extended_wrapper, ParserReturn, Segment};
 
 #[derive(Debug, StructOpt)]
 #[structopt(name = "Timelymon", about = "Timelymon is a First-Order Monitoring tool which transparently supports parallel workers.")]

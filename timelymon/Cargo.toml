@@ -23,7 +23,7 @@ regex = "1.5"
 
 
 [lib]
-name = "mfodl_monitor"
+name = "monitor"
 path = "src/lib.rs"
 
 [[bin]]

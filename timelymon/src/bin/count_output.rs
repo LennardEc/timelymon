@@ -1,9 +1,9 @@
 extern crate structopt;
-extern crate mfodl_monitor;
+extern crate monitor;
 extern crate clap;
 
 use structopt::StructOpt;
-use mfodl_monitor::tools::count_ahead::count_ahead;
+use monitor::tools::count_ahead::count_ahead;
 
 #[derive(Debug, StructOpt)]
 #[structopt(name = "Count ahead", about = "Compare the output for each time point")]

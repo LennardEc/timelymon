@@ -1,15 +1,15 @@
-extern crate mfodl_monitor;
+extern crate monitor;
 extern crate rand;
 extern crate structopt;
 extern crate timely;
 extern crate nom;
 
 use std::{println};
-use mfodl_monitor::tools::shared_functions::verify_results;
+use monitor::tools::shared_functions::verify_results;
 use std::path::{Path};
 
 use structopt::StructOpt;
-use mfodl_monitor::parser::csv_parser::{parse_timelymon_results, parse_verimon_results};
+use monitor::parser::csv_parser::{parse_timelymon_results, parse_verimon_results};
 
 #[derive(Debug, StructOpt)]
 #[structopt(name = "Compare", about = "Compare two result files")]

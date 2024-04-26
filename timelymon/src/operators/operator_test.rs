@@ -18,7 +18,7 @@ mod test {
     use operators::future_temporal::future_operators::{FutureOperators, mem_until};
     use operators::non_temporal_shared_functions::{find_common_bound_variables, get_common_variables, get_wanted_indices, split_keys, split_keys_values};
     use operators::past_temporal::past_operators::{mem_since, PastOperators};
-    use operators::quantors::quantifier_operator::QuantifierOperators;
+    use operators::quantifiers::quantifier_operator::QuantifierOperators;
     use operators::relational::relational_operators::RelationalOperators;
     use operators::support::support_operators::SupportOperators;
     use parser::formula_syntax_tree::Constant::{Int, Str};

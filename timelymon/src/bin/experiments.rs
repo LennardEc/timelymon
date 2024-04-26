@@ -1,13 +1,13 @@
 #![allow(dead_code)]
 // todo measure time of different stages for arbitrary formulas
 
-extern crate mfodl_monitor;
+extern crate monitor;
 extern crate rand;
 extern crate timely;
 
 use std::collections::{HashMap, HashSet};
 
-use mfodl_monitor::{create_dataflow, parse_formula};
+use monitor::{create_dataflow, parse_formula};
 
 use std::path::PathBuf;
 use std::time::Instant;
@@ -15,12 +15,12 @@ use rand::prelude::SliceRandom;
 use timely::dataflow::operators::capture::Extract;
 use timely::dataflow::operators::{Capture, Probe, UnorderedInput};
 
-use mfodl_monitor::types::{default_options, TDataTime};
-use mfodl_monitor::types::TDataTime::TimePoint;
-use mfodl_monitor::parser::csv_parser::{parse_csv_file_to_btree, parse_delay_csv_file_to_vec, parse_verimon_results, };
-use mfodl_monitor::tools::shared_functions::{build_btree, verify_results};
-use mfodl_monitor::tools::shared_types::InputMode;
-use mfodl_monitor::tools::shared_types::InputMode::{Delay, InOrder, OooTuple, OooEpoch, Reverse};
+use monitor::types::{default_options, TDataTime};
+use monitor::types::TDataTime::TimePoint;
+use monitor::parser::csv_parser::{parse_csv_file_to_btree, parse_delay_csv_file_to_vec, parse_verimon_results, };
+use monitor::tools::shared_functions::{build_btree, verify_results};
+use monitor::tools::shared_types::InputMode;
+use monitor::tools::shared_types::InputMode::{Delay, InOrder, OooTuple, OooEpoch, Reverse};
 
 fn main() {
     println!("Benchmark:");

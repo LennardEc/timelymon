@@ -28,7 +28,7 @@ use operators::filter::filters::FilterOperators;
 use operators::future_temporal::future_operators::FutureOperators;
 use operators::non_temporal_shared_functions::{find_common_bound_variables, get_wanted_indices};
 use operators::past_temporal::past_operators::PastOperators;
-use operators::quantors::quantifier_operator::QuantifierOperators;
+use operators::quantifiers::quantifier_operator::QuantifierOperators;
 use operators::relational::relational_operators::RelationalOperators;
 use types::TDataTime::Top;
 use operators::support::support_operators::SupportOperators;
