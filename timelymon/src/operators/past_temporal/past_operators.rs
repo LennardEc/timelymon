@@ -576,12 +576,12 @@ impl<G: Scope<Timestamp = TDataTime>> PastOperators<G> for Stream<G, Record> {
             let mut data_vec = Vec::new();
             let mut time_vec = Vec::new();
             let mut cap = Some(capability);
+            let mut results = HashMap::new();
 
             move |time_input, data_input, output, time_feedback, data_feedback| {
                 time_input.for_each(|time, data| {
                     if let TimePoint(tp) = time.time().clone() {
                         notificator.notify_at(time.delayed(&TimePoint(tp)));
-                        let mut results = HashMap::new();
                         data.swap(&mut time_vec);
                         for _ in time_vec.drain(..) {
                             if tp >= max_tp {
@@ -597,13 +597,6 @@ impl<G: Scope<Timestamp = TDataTime>> PastOperators<G> for Stream<G, Record> {
                             }
                         };
 
-                        if let Some(capas) = cap.as_mut() {
-                            results.retain(|send_tp, v| {
-                                output.session(&capas.delayed(&TimePoint(*send_tp))).give_iterator(v.drain(..));
-                                false
-                            });
-                        }
-
                         if level == 1 || level == 3 {
                             time_feedback.session(&time).give(vec![]);
                         }
@@ -612,6 +605,14 @@ impl<G: Scope<Timestamp = TDataTime>> PastOperators<G> for Stream<G, Record> {
                     }
                 });
 
+                if let Some(capas) = cap.as_mut() {
+                    results.retain(|send_tp, v| {
+                        output.session(&capas.delayed(&TimePoint(*send_tp))).give_iterator(v.drain(..));
+                        false
+                    });
+                }
+
+
                 data_input.for_each(|time, data| {
                     if let TimePoint(tp) = time.time().clone() {
                         notificator.notify_at(time.delayed(&TimePoint(tp)));
@@ -619,7 +620,6 @@ impl<G: Scope<Timestamp = TDataTime>> PastOperators<G> for Stream<G, Record> {
                         for tuple in data_vec.drain(..) {
                             if tp > max_tp {
                                 // produce new output for all existing alphas
-                                let mut results = HashMap::new();
                                 for (key, tup) in betas.iter_mut() {
                                     if tup.1.clone() < tp {
                                         for v in (tup.1.clone() + 1)..tp + 1 {
@@ -628,34 +628,23 @@ impl<G: Scope<Timestamp = TDataTime>> PastOperators<G> for Stream<G, Record> {
                                         tup.1 = tp;
                                     }
                                 }
-
-                                if let Some(capas) = cap.as_mut() {
-                                    results.retain(|send_tp, v| {
-                                        output.session(&capas.delayed(&TimePoint(*send_tp))).give_iterator(v.drain(..));
-                                        false
-                                    });
-                                }
                             }
 
                             max_tp = max(max_tp, tp);
                             if betas.contains_key(&tuple) {
-                                // potentially produce new output for a existing beta
-                                let (current_tp, highest_tp) = *betas.entry(tuple.clone()).or_default();
-                                if tp < current_tp {
-                                    betas.insert(tuple.clone(), (tp, highest_tp));
-                                    if let Some(capas) = cap.as_mut() {
-                                        for v in tp..current_tp {
-                                            output.session(&capas.delayed(&TimePoint(v))).give(tuple.clone());
+                                if let Some(tup) = betas.get_mut(&tuple) {
+                                    if tp < tup.0 {
+                                        for v in tp..tup.0 {
+                                            results.entry(v).or_insert(Vec::new()).push(tuple.clone());
                                         }
+                                        tup.0 = tp;
                                     }
                                 }
                             } else {
                                 // add new beta
                                 betas.insert(tuple.clone(), (tp, max_tp));
-                                if let Some(capas) = cap.as_mut() {
-                                    for v in tp..max_tp + 1 {
-                                        output.session(&capas.delayed(&TimePoint(v))).give(tuple.clone());
-                                    }
+                                for v in tp..max_tp + 1 {
+                                    results.entry(v).or_insert(Vec::new()).push(tuple.clone());
                                 }
                             }
                         }
@@ -667,6 +656,13 @@ impl<G: Scope<Timestamp = TDataTime>> PastOperators<G> for Stream<G, Record> {
                         output.session(&time).give(vec![]);
                     }
                 });
+
+                if let Some(capas) = cap.as_mut() {
+                    results.retain(|send_tp, v| {
+                        output.session(&capas.delayed(&TimePoint(*send_tp))).give_iterator(v.drain(..));
+                        false
+                    });
+                }
 
                 // notify
                 notificator.for_each(&[time_input.frontier(), data_input.frontier()], |time, _| {
