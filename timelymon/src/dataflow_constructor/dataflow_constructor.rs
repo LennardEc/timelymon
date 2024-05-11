@@ -26,6 +26,7 @@ use parser::formula_syntax_tree::*;
 use operators::buffer::time_buffer::TimeBuffers;
 use operators::filter::filters::FilterOperators;
 use operators::future_temporal::future_operators::FutureOperators;
+use operators::merged_operators::merged_operator::TemporalJoin;
 use operators::non_temporal_shared_functions::{find_common_bound_variables, get_wanted_indices};
 use operators::past_temporal::past_operators::PastOperators;
 use operators::quantifiers::quantifier_operator::QuantifierOperators;
@@ -344,6 +345,11 @@ impl<'a, G: Scope<Timestamp = TDataTime>> DataflowConstructor<G> {
                 }
                 let (_, stream) = self.create_base_stream(visitor, &plan);
                 (new_attrs, stream)
+            }
+            MergedJoinProto(e1, e2, timeinterval) => {
+                let (at, lhs) = self.create_stream_from_evaluation_plan(visitor, *e1.clone(), options.clone(), let_stream_map, let_attrs_map);
+                let (at1, rhs) = self.create_stream_from_evaluation_plan(visitor, *e2.clone(), options, let_stream_map, let_attrs_map);
+                (merge_variables_string(at.clone(), at1.clone()), lhs.base_join_once(rhs, self.time_stream.broadcast(), &at, &at1).1)
             }
             Join(e1, e2) => {
                 let (at, lhs) = self.create_stream_from_evaluation_plan(visitor, *e1.clone(), options.clone(), let_stream_map, let_attrs_map);

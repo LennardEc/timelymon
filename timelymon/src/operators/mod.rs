@@ -10,3 +10,5 @@ pub mod past_temporal;
 mod data_structures;
 pub mod future_temporal;
 mod operator_test;
+
+pub mod merged_operators;

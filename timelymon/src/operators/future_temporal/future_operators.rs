@@ -1080,8 +1080,6 @@ fn process_eventually_time_finite(betas : &mut HashMap<usize, HashMap<Vec<Consta
                         let out_of_bounds_low = interval.get_raw_end() > low_ts;
                         let higher = if up_ts >= interval.get_raw_start() {up_ts - interval.get_raw_start()} else {0};
                         let out_of_bounds_higher = interval.get_raw_start() > up_ts;
-
-                        // || instead &&
                         let out_of_bounds_negative = !out_of_bounds_low || !out_of_bounds_higher;
 
                         let zero_ts_satisfied = match obs_seq.zero_ts() {

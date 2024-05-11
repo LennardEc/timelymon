@@ -25,6 +25,8 @@ pub enum Expr {
     Once(Box<Expr>, TimeInterval),
     Eventually(Box<Expr>, TimeInterval),
 
+    MergedJoinProto(Box<Expr>, Box<Expr>, TimeInterval),
+
     Next(Box<Expr>, TimeInterval),
     Prev(Box<Expr>, TimeInterval),
     // This is a table with all columns from the subexpression, but the column
@@ -177,6 +179,8 @@ fn optimize_cases(plan : Expr) -> Expr {
                 (EMPTY, _) | (_, EMPTY) => EMPTY,
                 (FULL, FULL) => FULL,
                 (FULL, expr) | (expr, FULL) => expr,
+                // refine
+                (lhs, Expr::Once(rhs, interval)) => MergedJoinProto(Box::from(lhs), rhs, interval),
                 (lhs, rhs) => { if lhs == rhs { return lhs; }
                     Join(Box::new(lhs), Box::new(rhs))
                 }

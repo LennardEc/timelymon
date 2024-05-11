@@ -66,8 +66,6 @@ pub fn parse_file_to_segments(path: PathBuf) -> Vec<Segment> {
     result
 }
 
-
-
 pub fn parser_extended_wrapper(line: String) -> ParserReturn {
     let mut res = ParserReturn::Error("".to_string());
 
@@ -407,10 +405,12 @@ fn arg(s: &str) -> IResult<&str, Constant, nom::error::Error<&str>> {
 
 fn string(s: &str) -> IResult<&str, Constant, nom::error::Error<&str>> {
     let (remaining, _) = multispace0(s)?;
-    alt((single_qoutes, double_qoutes, no_qoutes))(remaining)
+    // todo rework: one parser that parses everyting between "=" until a " or ' or eol, no matter the number of " or ' in between
+    alt((single_quotes, double_quotes, no_quotes))(remaining)
 }
 
-fn single_qoutes(s: &str) -> IResult<&str, Constant, nom::error::Error<&str>> {
+fn single_quotes(s: &str) -> IResult<&str, Constant, nom::error::Error<&str>> {
+    //println!("single qoutes");
     let (remaining, _) = multispace0(s)?;
     let (remaining, _) = tag("'")(remaining)?;
     let (remaining, _) = multispace0(remaining)?;
@@ -421,7 +421,8 @@ fn single_qoutes(s: &str) -> IResult<&str, Constant, nom::error::Error<&str>> {
     Ok((remaining, Str(s.to_string())))
 }
 
-fn double_qoutes(s: &str) -> IResult<&str, Constant, nom::error::Error<&str>> {
+fn double_quotes(s: &str) -> IResult<&str, Constant, nom::error::Error<&str>> {
+    //println!("double qoutes");
     let (remaining, _) = multispace0(s)?;
     let (remaining, _) = tag("\"")(remaining)?;
     let (remaining, _) = multispace0(remaining)?;
@@ -432,10 +433,10 @@ fn double_qoutes(s: &str) -> IResult<&str, Constant, nom::error::Error<&str>> {
     Ok((remaining, Str(s.to_string())))
 }
 
-fn no_qoutes(s: &str) -> IResult<&str, Constant, nom::error::Error<&str>> {
+fn no_quotes(s: &str) -> IResult<&str, Constant, nom::error::Error<&str>> {
+    //println!("no qoutes");
     let (remaining, _) = multispace0(s)?;
     let (remaining, s) = alphanumeric0(remaining)?;
-    //let (remaining, s) = take_until("\"")(remaining)?;
     let (remaining, _) = multispace0(remaining)?;
     Ok((remaining, Str(s.to_string())))
 }
@@ -472,10 +473,9 @@ fn pure_number(s: &str) -> IResult<&str, Constant, nom::error::Error<&str>> {
 
 #[cfg(test)]
 mod tests {
-    
     use parser::csv_parser::{parse_result, tuples, parse_watermark_extended, parser_extended, ParserReturn};
     use parser::csv_parser::ParserReturn::{Data, Watermark};
-    use parser::formula_syntax_tree::Constant::Int;
+    use parser::formula_syntax_tree::Constant::{Int, Str};
     use parser::formula_syntax_tree::Formula::*;
 
     #[test]
@@ -503,6 +503,22 @@ mod tests {
     fn test_parser_ext1() {
         let t = parser_extended("A, tp=7, ts=7").unwrap();
         assert_eq!(Data(7, 7, CstFact("A".to_string(), vec![])), t.1);
+    }
+
+    #[test]
+    fn test_parser_internal_quotes() {
+        let t = parser_extended("A, tp=7, ts=7, x=\"wicco'o'bot\"").unwrap();
+        assert_eq!(Data(7, 7, CstFact("A".to_string(), vec![Str("wicco'o'bot".to_string())])), t.1);
+
+        let t = parser_extended("A, tp=7, ts=7, x=\"wic'co'o'bo''t\"").unwrap();
+        assert_eq!(Data(7, 7, CstFact("A".to_string(), vec![Str("wic'co'o'bo''t".to_string())])), t.1);
+
+    }
+
+    #[test]
+    fn test_parser_internal_quotes1() {
+        let t = parser_extended("A, tp=7, ts=7, x=\'wicco'o'bot\'").unwrap();
+        assert_eq!(Data(7, 7, CstFact("A".to_string(), vec![Str("wicco'o'bot".to_string())])), t.1);
     }
 
     #[test]
