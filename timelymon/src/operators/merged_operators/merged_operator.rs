@@ -1,5 +1,5 @@
 use std::cmp::max;
-use std::collections::{HashMap, HashSet};
+use std::collections::{HashMap};
 use std::iter::zip;
 use timely::dataflow::{Scope, Stream};
 use timely::dataflow::channels::pact::Pipeline;
@@ -219,10 +219,6 @@ fn common_bound_variables(fst: Vec<String>, snd: Vec<String>, ) -> (Vec<String>,
 fn save_keyed_tuple(key: &Vec<Constant>, non_key: &Vec<Constant>, time: usize, stash: &mut HashMap<usize, HashMap<Vec<Constant>, Vec<Vec<Constant>>>>, ) {
     stash.entry(time).or_insert_with(|| HashMap::with_capacity(16)).entry(key.clone())
         .or_insert_with(|| Vec::with_capacity(8)).push(non_key.clone());
-}
-
-fn save_tuple(tuple: Vec<Constant>, time: usize, stash: &mut HashMap<usize, HashSet<Vec<Constant>>>) {
-    stash.entry(time).or_insert_with(||HashSet::with_capacity(8)).insert(tuple);
 }
 
 fn join_matching_tuples<D: Eq + Clone>(lhs_keys: &Vec<D>, lhs_non_keys: &Vec<D>, key_indices : Vec<usize>, rhs_non_keys: &Vec<D>) -> Vec<D> {

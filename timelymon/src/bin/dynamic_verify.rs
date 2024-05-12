@@ -77,9 +77,7 @@ fn dynamic_verify(formula: String, worker: usize, t: i32, num_runs: i32, advance
             .arg(&format!("wm_f_{t}.csv"))
             .output() {
             Ok(output) => {
-                //println!("status: {}", output.status);
                 println!("{}", String::from_utf8_lossy(&output.stdout));
-                //println!("stderr: {}", String::from_utf8_lossy(&output.stderr));
             }
             Err(_) => {}
         }

@@ -346,7 +346,7 @@ impl<'a, G: Scope<Timestamp = TDataTime>> DataflowConstructor<G> {
                 let (_, stream) = self.create_base_stream(visitor, &plan);
                 (new_attrs, stream)
             }
-            MergedJoinProto(e1, e2, timeinterval) => {
+            MergedJoinProto(e1, e2, _timeinterval) => {
                 let (at, lhs) = self.create_stream_from_evaluation_plan(visitor, *e1.clone(), options.clone(), let_stream_map, let_attrs_map);
                 let (at1, rhs) = self.create_stream_from_evaluation_plan(visitor, *e2.clone(), options, let_stream_map, let_attrs_map);
                 (merge_variables_string(at.clone(), at1.clone()), lhs.base_join_once(rhs, self.time_stream.broadcast(), &at, &at1).1)
@@ -354,7 +354,11 @@ impl<'a, G: Scope<Timestamp = TDataTime>> DataflowConstructor<G> {
             Join(e1, e2) => {
                 let (at, lhs) = self.create_stream_from_evaluation_plan(visitor, *e1.clone(), options.clone(), let_stream_map, let_attrs_map);
                 let (at1, rhs) = self.create_stream_from_evaluation_plan(visitor, *e2.clone(), options, let_stream_map, let_attrs_map);
-                (merge_variables_string(at.clone(), at1.clone()), lhs.join(visitor, &rhs, &at, &at1).1)
+                if at == at1 {
+                    (at.clone(), lhs.join_equal_attrs(visitor, &rhs, &at).1)
+                } else {
+                    (merge_variables_string(at.clone(), at1.clone()), lhs.join(visitor, &rhs, &at, &at1).1)
+                }
             }
             Next(e1, interval) =>{
                 let (at, stream) = self.create_stream_from_evaluation_plan(visitor, *e1.clone(), options, let_stream_map, let_attrs_map);
@@ -1013,6 +1017,31 @@ mod tests {
         ];
 
         test_dataflow(policy, data, times, expected);
+    }
+
+    #[test]
+    fn optimized_join() {
+        let data = vec![
+            vec!["p(4, 3)", "q(4, 3)"],
+            vec!["p(6, 5)", "q(6, 5)"],
+            vec!["p(8, 7)", "q(8, 7)"],
+            vec!["p(5, 3)", "q(5, 3)"],
+        ];
+
+        let times = vec![(0, 0), (1, 1), (2, 2), (3, 3), (4,4)];
+
+        let policy = "p(x,y) AND q(x,y)".to_string();
+
+        println!("{}", parse_formula(&policy));
+
+        let expected = vec![
+            (0, vec![vec![(Int(4)), (Int(3))]]),
+            (1, vec![vec![(Int(6)), (Int(5))]]),
+            (2, vec![vec![(Int(8)), (Int(7))]]),
+            (3, vec![vec![(Int(5)), (Int(3))]]),
+        ];
+
+        test_dataflow(policy, data.clone(), times.clone(), expected);
     }
 
     #[test]

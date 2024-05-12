@@ -20,6 +20,13 @@ pub trait RelationalOperators<G: Scope<Timestamp = TDataTime>> {
         rhs_attrs: &Vec<String>,
     ) -> (Vec<String>, Stream<G, Record>);
 
+    fn join_equal_attrs(
+        &self,
+        visitor: &mut usize,
+        rhs_stream: &Stream<G, Record>,
+        attrs: &Vec<String>
+    ) -> (Vec<String>, Stream<G, Record>);
+
     fn union(
         &self,
         visitor: &mut usize,
@@ -91,26 +98,73 @@ impl<G: Scope<Timestamp = TDataTime>> RelationalOperators<G> for Stream<G, Recor
                         if let TimePoint(tp) = cap.time() {
                             lhs_stash.remove(&tp).unwrap_or_default();
                             rhs_stash.remove(&tp).unwrap_or_default();
-                            /*println!("clean up {:?}", tp);
-                            let mut x = lhs_stash.remove(&tp).unwrap_or_default();
-                            let mut y = rhs_stash.remove(&tp).unwrap_or_default();
-                            let mut xl = 0;
-                            x.retain(|_, n| {
-                                xl += n.len();
-                                false
-                            });
-                            println!("x {:?}", xl);
-                            let mut yl = 0;
-                            y.retain(|_, n| {
-                                yl += n.len();
-                                false
-                            });
-                            println!("y {:?}", yl);*/
                         }
                     }
                 });
 
         (new_attrs, output_stream)
+    }
+
+    fn join_equal_attrs(&self, visitor: &mut usize, rhs_stream: &Stream<G, Record>, attrs: &Vec<String>) -> (Vec<String>, Stream<G, Record>) {
+        *visitor = visitor.clone() + 1;
+        let mut lhs_stash: HashMap<usize, HashSet<Vec<Constant>>> = HashMap::new();
+        let mut rhs_stash: HashMap<usize, HashSet<Vec<Constant>>> = HashMap::new();
+        let mut vector1 = Vec::new();
+        let mut vector2 = Vec::new();
+
+        let keys: Vec<usize> = (0..attrs.len()).collect();
+
+        // Key distribution for internal partition
+        let lhs_pact = key_exchange_non_temporal!(keys);
+        let rhs_pact = key_exchange_non_temporal!(keys);
+
+        let output_stream =
+            self.binary_notify(
+                &rhs_stream, lhs_pact, rhs_pact, "Join", None,
+                move |lhs_input, rhs_input, output, notificator| {
+                    lhs_input.for_each(|time, data| {
+                        if let TimePoint(tp) = time.time() {
+                            data.swap(&mut vector1);
+                            for tuple in vector1.drain(..) {
+                                lhs_stash.entry(*tp).or_insert_with(|| HashSet::new()).insert(tuple.clone());
+                                if let Some(rhs_vals) = rhs_stash.get(tp) {
+                                    if rhs_vals.contains(&tuple) {
+                                        output.session(&time).give(tuple)
+                                    }
+                                }
+                            };
+                            notificator.notify_at(time.delayed(&time.time()));
+                        } else {
+                            output.session(&time).give(vec![]);
+                        }
+                    });
+
+                    rhs_input.for_each(|time, data| {
+                        if let TimePoint(tp) = time.time() {
+                            data.swap(&mut vector2);
+                            for tuple in vector2.drain(..) {
+                                rhs_stash.entry(*tp).or_insert_with(|| HashSet::new()).insert(tuple.clone());
+                                if let Some(lhs_vals) = lhs_stash.get(tp) {
+                                    if lhs_vals.contains(&tuple) {
+                                        output.session(&time).give(tuple)
+                                    }
+                                }
+                            };
+                            notificator.notify_at(time.delayed(&time.time()));
+                        } else {
+                            output.session(&time).give(vec![]);
+                        }
+                    });
+
+                    while let Some((cap, _tp)) = notificator.next() {
+                        if let TimePoint(tp) = cap.time() {
+                            lhs_stash.remove(&tp).unwrap_or_default();
+                            rhs_stash.remove(&tp).unwrap_or_default();
+                        }
+                    }
+                });
+
+        (attrs.clone(), output_stream)
     }
 
     fn union(&self, visitor: &mut usize, rhs_stream: &Stream<G, Record>, lhs_attrs: &Vec<String>, rhs_attrs: &Vec<String>, ) -> (Vec<String>, Stream<G, Record>) {
