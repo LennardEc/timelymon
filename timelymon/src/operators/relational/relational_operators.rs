@@ -47,6 +47,9 @@ pub trait RelationalOperators<G: Scope<Timestamp = TDataTime>> {
 impl<G: Scope<Timestamp = TDataTime>> RelationalOperators<G> for Stream<G, Record> {
     fn join(&self, visitor: &mut usize, rhs_stream: &Stream<G, Record>, lhs_attrs: &Vec<String>, rhs_attrs: &Vec<String>, ) -> (Vec<String>, Stream<G, Record>) {
         *visitor = visitor.clone() + 1;
+
+        println!("join");
+
         let (new_attrs, lhs_key_indices, rhs_key_indices) = common_bound_variables(lhs_attrs.clone(), rhs_attrs.clone());
         // data structures
         let mut lhs_stash = HashMap::new();
@@ -57,6 +60,8 @@ impl<G: Scope<Timestamp = TDataTime>> RelationalOperators<G> for Stream<G, Recor
         // Key distribution for internal partition
         let lhs_pact = key_exchange_non_temporal!(lhs_key_indices);
         let rhs_pact = key_exchange_non_temporal!(rhs_key_indices);
+
+        // todo conserve lhs or rhs
 
         let output_stream =
             self.binary_notify(
@@ -107,6 +112,7 @@ impl<G: Scope<Timestamp = TDataTime>> RelationalOperators<G> for Stream<G, Recor
 
     fn join_equal_attrs(&self, visitor: &mut usize, rhs_stream: &Stream<G, Record>, attrs: &Vec<String>) -> (Vec<String>, Stream<G, Record>) {
         *visitor = visitor.clone() + 1;
+        println!("join eq");
         let mut lhs_stash: HashMap<usize, HashSet<Vec<Constant>>> = HashMap::new();
         let mut rhs_stash: HashMap<usize, HashSet<Vec<Constant>>> = HashMap::new();
         let mut vector1 = Vec::new();
@@ -120,7 +126,7 @@ impl<G: Scope<Timestamp = TDataTime>> RelationalOperators<G> for Stream<G, Recor
 
         let output_stream =
             self.binary_notify(
-                &rhs_stream, lhs_pact, rhs_pact, "Join", None,
+                &rhs_stream, lhs_pact, rhs_pact, "Equal Attributes Join", None,
                 move |lhs_input, rhs_input, output, notificator| {
                     lhs_input.for_each(|time, data| {
                         if let TimePoint(tp) = time.time() {
@@ -341,7 +347,7 @@ fn join_with_original_order(key: Vec<Constant>, non_key: Vec<Constant>, key_indi
     joined_tuples
 }
 
-fn join_matching_tuples<D: Eq + Clone>(lhs_keys: &Vec<D>, lhs_non_keys: &Vec<D>, key_indices : Vec<usize>, rhs_non_keys: &Vec<D>) -> Vec<D> {
+pub fn join_matching_tuples<D: Eq + Clone>(lhs_keys: &Vec<D>, lhs_non_keys: &Vec<D>, key_indices : Vec<usize>, rhs_non_keys: &Vec<D>) -> Vec<D> {
     let length = lhs_keys.len() + lhs_non_keys.len() + rhs_non_keys.len();
     let mut tup = Vec::with_capacity(length);
 

@@ -54,7 +54,7 @@ fn main() {
     prepare_formula(formula.clone());
     prepare_signature(signature);
 
-    let ts = vec![50,100,250];
+    let ts = vec![5];//,100,250];
     for s in ts.clone() {
         println!("Create data set: {s}");
         generate_data("f".to_string(), s);
@@ -77,6 +77,7 @@ fn dynamic_verify(formula: String, worker: usize, t: i32, num_runs: i32, advance
             .arg(&format!("wm_f_{t}.csv"))
             .output() {
             Ok(output) => {
+                println!("{}", String::from_utf8_lossy(&output.stderr));
                 println!("{}", String::from_utf8_lossy(&output.stdout));
             }
             Err(_) => {}
@@ -94,7 +95,7 @@ fn generate_data(file_name: String, t: i32) {
         .arg("-cp").arg(PATH_TO_TRACE_GENERATOR).arg("org.example.CsvStreamGenerator")
         .arg("-sig").arg("f.sig")
         .arg("-x").arg("1.0")
-        .arg("-e").arg("1000")
+        .arg("-e").arg("50")
         .arg(&format!("{t}")).output() {
         Ok(x) => {
             let data_file = format!("{file_name}_{t}");
@@ -121,6 +122,8 @@ fn generate_data(file_name: String, t: i32) {
         .arg(MFOTL_FILE).arg("-verified").arg("-log")
         .arg(&format!("verimon_{file_name}_{t}")).output() {
         Ok(x) => {
+            println!("{}", String::from_utf8_lossy(&x.stderr));
+            //println!("{}", String::from_utf8_lossy(&x.stdout));
             let data_file = format!("result_verimon_{file_name}_{t}");
             write_data_file(x, data_file, "".to_string(), false);
         }

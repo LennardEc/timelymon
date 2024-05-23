@@ -5,6 +5,9 @@ use parser::formula_syntax_tree::*;
 use timeunits::*;
 
 use dataflow_constructor::evaluation_plan_generator::Expr::*;
+use operators::merged_operators::merged_operator::TemporalJoin;
+use types::Temporal;
+use types::Temporal::{EVENTUALLY, ONCE};
 
 #[derive(Debug, PartialEq, Eq, Clone, Ord, PartialOrd, Hash)]
 pub enum Expr {
@@ -26,6 +29,9 @@ pub enum Expr {
     Eventually(Box<Expr>, TimeInterval),
 
     MergedJoinProto(Box<Expr>, Box<Expr>, TimeInterval),
+    TemporalTemporalJoin(Box<Expr>, Box<Expr>, TimeInterval, TimeInterval, Temporal, Temporal),
+    LhsLogic(Box<Expr>, TimeInterval, Temporal),
+    RhsLogic(Box<Expr>, TimeInterval, Temporal),
 
     Next(Box<Expr>, TimeInterval),
     Prev(Box<Expr>, TimeInterval),
@@ -164,6 +170,7 @@ fn optimize_cases(plan : Expr) -> Expr {
                 EMPTY => EMPTY,
                 lhs => Expr::Once(Box::new(lhs), interval)
             }
+            //LhsLogic(Box::from(new_lhs), interval, ONCE)
         }
         Expr::Eventually(lhs, interval) => {
             let new_lhs = optimize_cases(*lhs);
@@ -171,6 +178,7 @@ fn optimize_cases(plan : Expr) -> Expr {
                 EMPTY => EMPTY,
                 lhs => Expr::Eventually(Box::new(lhs), interval)
             }
+            //LhsLogic(Box::from(new_lhs), interval, EVENTUALLY)
         }
         Join(lhs, rhs) => {
             let new_lhs = optimize_cases(*lhs);
@@ -178,9 +186,18 @@ fn optimize_cases(plan : Expr) -> Expr {
             match (new_lhs, new_rhs) {
                 (EMPTY, _) | (_, EMPTY) => EMPTY,
                 (FULL, FULL) => FULL,
+                /*(LhsLogic(lhs, lhs_interval, lhs_t), LhsLogic(rhs, rhs_interval, rhs_t)) => {
+                    let lhs = LhsLogic(lhs, lhs_interval, lhs_t);
+                    let rhs = RhsLogic(rhs, rhs_interval, rhs_t);
+                    Join(Box::from(lhs), Box::from(rhs))
+                },*/
                 (FULL, expr) | (expr, FULL) => expr,
+                (Expr::Once(lhs, lhs_interval), Expr::Once(rhs, rhs_interval )) => TemporalTemporalJoin(lhs, rhs, lhs_interval, rhs_interval, ONCE, ONCE),
+                (Expr::Eventually(lhs, lhs_interval), Expr::Eventually(rhs, rhs_interval )) => TemporalTemporalJoin(lhs, rhs, lhs_interval, rhs_interval, EVENTUALLY, EVENTUALLY),
+                (Expr::Once(lhs, lhs_interval), Expr::Eventually(rhs, rhs_interval )) => TemporalTemporalJoin(lhs, rhs, lhs_interval, rhs_interval, ONCE, EVENTUALLY),
+                (Expr::Eventually(lhs, lhs_interval), Expr::Once(rhs, rhs_interval )) => TemporalTemporalJoin(lhs, rhs, lhs_interval, rhs_interval, EVENTUALLY, ONCE),
                 // refine
-                (lhs, Expr::Once(rhs, interval)) => MergedJoinProto(Box::from(lhs), rhs, interval),
+                //(lhs, Expr::Once(rhs, interval)) => MergedJoinProto(Box::from(lhs), rhs, interval),
                 (lhs, rhs) => { if lhs == rhs { return lhs; }
                     Join(Box::new(lhs), Box::new(rhs))
                 }

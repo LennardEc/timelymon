@@ -35,6 +35,7 @@ use types::TDataTime::Top;
 use operators::support::support_operators::SupportOperators;
 use parser::formula_parser::parse_formula_fact;
 use parser::formula_syntax_tree::Constant::Str;
+use types::Conjunction::JOIN;
 
 type MonitorStream<G> = Stream<G, Record>;
 type DataStream<G> = Stream<G, String>;
@@ -346,6 +347,19 @@ impl<'a, G: Scope<Timestamp = TDataTime>> DataflowConstructor<G> {
                 let (_, stream) = self.create_base_stream(visitor, &plan);
                 (new_attrs, stream)
             }
+            LhsLogic(e1, t, e) => {
+                let (at, lhs) = self.create_stream_from_evaluation_plan(visitor, *e1.clone(), options.clone(), let_stream_map, let_attrs_map);
+                lhs.distribute(&mut 0, false, &at, &vec![]).lhs_logic(self.time_stream.broadcast(), &at, t, e)
+            }
+            RhsLogic(e1, t, e) => {
+                let (at, lhs) = self.create_stream_from_evaluation_plan(visitor, *e1.clone(), options.clone(), let_stream_map, let_attrs_map);
+                lhs.distribute(&mut 0, false, &at, &vec![]).rhs_logic(self.time_stream.broadcast(), &at, t, e)
+            }
+            TemporalTemporalJoin(e1, e2, i1, i2, t1, t2) => {
+                let (at, lhs) = self.create_stream_from_evaluation_plan(visitor, *e1.clone(), options.clone(), let_stream_map, let_attrs_map);
+                let (at1, rhs) = self.create_stream_from_evaluation_plan(visitor, *e2.clone(), options, let_stream_map, let_attrs_map);
+                (merge_variables_string(at.clone(), at1.clone()), lhs.temporal_temporal_connective(rhs, self.time_stream.broadcast(), &at, &at1, i1, i2, t1, t2, JOIN).1)
+            }
             MergedJoinProto(e1, e2, _timeinterval) => {
                 let (at, lhs) = self.create_stream_from_evaluation_plan(visitor, *e1.clone(), options.clone(), let_stream_map, let_attrs_map);
                 let (at1, rhs) = self.create_stream_from_evaluation_plan(visitor, *e2.clone(), options, let_stream_map, let_attrs_map);
@@ -354,11 +368,12 @@ impl<'a, G: Scope<Timestamp = TDataTime>> DataflowConstructor<G> {
             Join(e1, e2) => {
                 let (at, lhs) = self.create_stream_from_evaluation_plan(visitor, *e1.clone(), options.clone(), let_stream_map, let_attrs_map);
                 let (at1, rhs) = self.create_stream_from_evaluation_plan(visitor, *e2.clone(), options, let_stream_map, let_attrs_map);
-                if at == at1 {
+                /*if at == at1 {
                     (at.clone(), lhs.join_equal_attrs(visitor, &rhs, &at).1)
                 } else {
                     (merge_variables_string(at.clone(), at1.clone()), lhs.join(visitor, &rhs, &at, &at1).1)
-                }
+                }*/
+                (merge_variables_string(at.clone(), at1.clone()), lhs.join(visitor, &rhs, &at, &at1).1)
             }
             Next(e1, interval) =>{
                 let (at, stream) = self.create_stream_from_evaluation_plan(visitor, *e1.clone(), options, let_stream_map, let_attrs_map);
@@ -983,6 +998,77 @@ mod tests {
         ];
 
         test_dataflow(policy, data.clone(), times.clone(), expected);
+    }
+
+    #[test]
+    fn merged_ops() {
+        let data = vec![
+            vec!["p(4, 3)", "q(3,6)"],
+            vec!["p(6, 5)", "q(5,7)"],
+            vec!["p(8, 7)", "q(5,5)"],
+            vec!["p(5, 3)", "q(7,7)"],
+        ];
+
+        let times = vec![(0, 0), (1, 1), (2, 2), (3, 3)];
+
+        let policy = "ONCE [0, *) p(x,y)".to_string();
+
+        println!("{}", parse_formula(&policy));
+
+        let expected = vec![
+            (0, vec![vec![(Int(4)), (Int(3))]]),
+            (1, vec![vec![(Int(4)), (Int(3))], vec![Int(6), Int(5)]]),
+            (2, vec![vec![(Int(4)), (Int(3))], vec![Int(6), Int(5)], vec![Int(8), Int(7)]]),
+            (3, vec![vec![(Int(4)), (Int(3))], vec![Int(6), Int(5)], vec![Int(8), Int(7)], vec![Int(5), Int(3)]]),
+        ];
+
+        test_dataflow_unordered(policy, data.clone(), times.clone(), expected);
+
+        let data = vec![
+            vec!["p(4, 3)", "q(3,6)"],
+            vec!["p(6, 5)", "q(5,7)"],
+            vec!["p(8, 7)", "q(5,5)"],
+            vec!["p(5, 3)", "q(7,7)"],
+        ];
+
+        let times = vec![(0, 0), (1, 1), (2, 2), (3, 3)];
+
+        let policy = "EVENTUALLY [0, *) q(y,z)".to_string();
+
+        println!("{}", parse_formula(&policy));
+
+        let expected = vec![
+            (0, vec![vec![Int(7), Int(7)], vec![Int(5), Int(5)], vec![Int(5), Int(7)], vec![Int(3), Int(6)]]),
+            (1, vec![vec![Int(7), Int(7)], vec![Int(5), Int(5)], vec![Int(5), Int(7)]]),
+            (2, vec![vec![Int(7), Int(7)], vec![Int(5), Int(5)]]),
+            (3, vec![vec![Int(7), Int(7)]]),
+        ];
+
+        test_dataflow_unordered(policy, data.clone(), times.clone(), expected);
+
+
+
+        let data = vec![
+            vec!["p(4, 3)", "q(3,6)"],
+            vec!["p(6, 5)", "q(5,7)"],
+            vec!["p(8, 7)", "q(5,5)"],
+            vec!["p(5, 3)", "q(7,7)"],
+        ];
+
+        let times = vec![(0, 0), (1, 1), (2, 2), (3, 3)];
+
+        let policy = "ONCE [0, *) p(x,y) AND EVENTUALLY [0, *) q(y,z)".to_string();
+
+        println!("{}", parse_formula(&policy));
+
+        let expected = vec![
+            (0, vec![vec![Int(4), Int(3), Int(6)]]),
+            (1, vec![vec![Int(6), Int(5), Int(5)], vec![Int(6), Int(5), Int(7)]]),
+            (2, vec![vec![Int(8), Int(7), Int(7)], vec![Int(6), Int(5), Int(5)]]),
+            (3, vec![vec![Int(8), Int(7), Int(7)]])
+        ];
+
+        test_dataflow_unordered(policy, data.clone(), times.clone(), expected);
     }
 
     #[test]

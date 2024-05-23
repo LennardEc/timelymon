@@ -391,6 +391,7 @@ impl<G: Scope<Timestamp = TDataTime>> FutureOperators<G> for Stream<G, Record> {
         let mut obs_seq = ObservationSequence::init();
         let deduplication = options.get_deduplication();
         let level = options.get_future_flow_control_level();
+        let top_chain = Antichain::from_elem(Top);
         // tp -> ts mapping
         let mut tp_to_ts: HashMap<usize, usize> = HashMap::with_capacity(8);
         let mut ts_to_tp: HashMap<usize, (usize, usize)> = HashMap::with_capacity(8);
@@ -408,7 +409,6 @@ impl<G: Scope<Timestamp = TDataTime>> FutureOperators<G> for Stream<G, Record> {
         let mut highest_tp_ts = 0;
 
         let mut times = Vec::with_capacity(8);
-        let top_chain = Antichain::from_elem(Top);
 
         let out = if !deduplication {stream_deduplicated_output} else {stream_not_deduplicated_output};
 

@@ -341,3 +341,15 @@ impl OperatorOptions {
         self.output_file = output_file;
     }
 }
+
+pub enum Conjunction {
+    JOIN,
+    ANTIJOIN,
+    UNION
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Hash)]
+pub enum Temporal {
+    ONCE,
+    EVENTUALLY
+}

@@ -384,7 +384,6 @@ impl<G: Scope<Timestamp = TDataTime>> PastOperators<G> for Stream<G, Record> {
                     if let TimePoint(tp) = time.time().clone() {
                         times.push(tp);
                         times.sort();
-
                         let mut relevant_tp: HashSet<usize> = HashSet::with_capacity(4);
                         // the betas at the tp also need to know about the new ts/tp
                         relevant_tp.insert(tp);
