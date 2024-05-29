@@ -123,9 +123,9 @@ pub fn infuse_watermarks(file_name: String) {
     }
 }
 
-pub fn verify_timely_result(ver_res: String, t: i32) -> bool {
+pub fn verify_timely_result(ver_res: String, trace_length: usize, t: i32) -> bool {
     let verimon_results = parse_verimon_results(ver_res, (true, MAX_TS));
-    let timelymon_res = parse_timelymon_results(format!("timely_res_f_{t}.txt"));
+    let timelymon_res = parse_timelymon_results(format!("timely_res_f_{trace_length}.txt"));
     // we need to include a amx_tp to force verimon and monpoly to evaluate, if it is included then btree is trace length + 1
 
     if verimon_results.is_empty() && timelymon_res.is_empty() {

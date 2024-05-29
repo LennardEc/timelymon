@@ -155,6 +155,7 @@ impl<G: Scope<Timestamp = TDataTime>> FutureOperators<G> for Stream<G, Record> {
                             if time_table.get(&tp).is_some() {
                                 out(process_alpha(tp, &mut time_table, tuple, &mut alphas, interval, false), &mut results, &mut unique_res);
                             } else {
+                                // todo integrate directly
                                 alpha_queue.entry(tp).or_insert_with(|| Vec::new()).push(tuple);
                             }
                         };
@@ -184,7 +185,7 @@ impl<G: Scope<Timestamp = TDataTime>> FutureOperators<G> for Stream<G, Record> {
                     }
                 });
 
-                let frontiers = &[time_input.frontier(), lhs_input.frontier(), rhs_input.frontier()];
+                /*let frontiers = &[time_input.frontier(), lhs_input.frontier(), rhs_input.frontier()];
                 let mut remove_times : HashSet<usize> = HashSet::new();
                 times.iter().for_each(|time| {
                     if frontiers.iter().all(|f| !f.less_equal(&TimePoint(*time))) {
@@ -230,7 +231,7 @@ impl<G: Scope<Timestamp = TDataTime>> FutureOperators<G> for Stream<G, Record> {
 
                 times.retain(|time| {
                     !remove_times.contains(time)
-                });
+                });*/
 
                 if [time_input.frontier(), lhs_input.frontier(), rhs_input.frontier()].iter().all(|f| !f.less_equal(&Top) || f.frontier() == top_chain.borrow()) {
                     cap = None;

@@ -30,6 +30,11 @@ path = "src/lib.rs"
 name = "experiments"
 path = "src/bin/experiments.rs"
 
+
+[[bin]]
+name = "rv24"
+path = "src/bin/rv24.rs"
+
 [[bin]]
 name = "timelymon"
 path = "src/bin/main.rs"

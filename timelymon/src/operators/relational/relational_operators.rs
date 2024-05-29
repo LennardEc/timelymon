@@ -48,8 +48,6 @@ impl<G: Scope<Timestamp = TDataTime>> RelationalOperators<G> for Stream<G, Recor
     fn join(&self, visitor: &mut usize, rhs_stream: &Stream<G, Record>, lhs_attrs: &Vec<String>, rhs_attrs: &Vec<String>, ) -> (Vec<String>, Stream<G, Record>) {
         *visitor = visitor.clone() + 1;
 
-        println!("join");
-
         let (new_attrs, lhs_key_indices, rhs_key_indices) = common_bound_variables(lhs_attrs.clone(), rhs_attrs.clone());
         // data structures
         let mut lhs_stash = HashMap::new();

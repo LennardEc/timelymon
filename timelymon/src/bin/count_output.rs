@@ -16,7 +16,7 @@ pub struct ProgArgs {
 
     policy_file: String,
 
-    #[structopt(short, long, default_value = "1")]
+    #[structopt(short, long, default_value = "6")]
     workers: usize,
 }
 

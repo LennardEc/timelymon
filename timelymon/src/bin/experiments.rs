@@ -24,7 +24,7 @@ use monitor::tools::shared_types::InputMode::{Delay, InOrder, OooTuple, OooEpoch
 
 fn main() {
     println!("Benchmark:");
-    let policy = "((ONCE [0, 7] A(x,y)) AND B(y,z)) AND ( NOT EVENTUALLY [0, 7] C(z, x))".to_string();
+    let policy = "B(x,y) SINCE [0, 50] ((ONCE[0,50] A(y,z)) AND C(z,x))".to_string();
 
     let functions = vec![
         ("in_order".to_string(), InOrder),

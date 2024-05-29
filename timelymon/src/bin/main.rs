@@ -232,7 +232,7 @@ fn execute_from_stdin(policy: String, options: OperatorOptions) -> (Vec<(usize, 
                                     input.session(cap.delayed(&TimePoint(tp))).give_iterator(current_segment.drain(..));
                                 }
 
-                                current_segment.clear();
+                                //current_segment.clear();
                                 current = tp;
                                 current_segment.push(val.to_string());
                                 worker.step();
@@ -252,12 +252,12 @@ fn execute_from_stdin(policy: String, options: OperatorOptions) -> (Vec<(usize, 
                     }
                     ParserReturn::Watermark(wm) => {
                         threshold = threshold + current_segment.len();
-                        input.session(cap.delayed(&TimePoint(current))).give_iterator(current_segment.clone().into_iter());
+                        input.session(cap.delayed(&TimePoint(current))).give_iterator(current_segment.drain(..));
                         let t = if wm < 0 { 0 } else { wm as usize };
                         cap.downgrade(&TimePoint(t));
                         time_cap.downgrade(&TimePoint(t));
                         worker.step();
-                        current_segment.clear();
+                        //current_segment.clear();
                     }
                     ParserReturn::Error(s) => {
                         println!("Parser Error: {}", s);
@@ -269,6 +269,8 @@ fn execute_from_stdin(policy: String, options: OperatorOptions) -> (Vec<(usize, 
                     threshold = 0;
                 }
             }
+
+            worker.step();
 
             time_input.session(cap.delayed(&TDataTime::Top)).give(0);
             input.session(cap.delayed(&TDataTime::Top)).give("<eos>".parse().unwrap());

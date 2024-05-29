@@ -8,7 +8,7 @@ use std::fs::File;
 use std::io::Write;
 use std::process::Command;
 use structopt::StructOpt;
-use monitor::tools::paths::{PATH_TO_DYN, PATH_TO_REPLAYER, PATH_TO_TIMELYMON, PATH_TO_TRACE_GENERATOR, PATH_TO_VERIMON};
+use monitor::tools::paths::{MAX_TS, PATH_TO_DYN, PATH_TO_REPLAYER, PATH_TO_TIMELYMON, PATH_TO_TRACE_GENERATOR, PATH_TO_VERIMON};
 use monitor::tools::shared_functions::{infuse_watermarks, verify_timely_result, write_data_file};
 
 static MFOTL_FILE: &str = "f.mfotl";
@@ -83,7 +83,7 @@ fn dynamic_verify(formula: String, worker: usize, t: i32, num_runs: i32, advance
             Err(_) => {}
         }
 
-        if !verify_timely_result(format!("result_verimon_f_{t}"), t) {
+        if !verify_timely_result(format!("result_verimon_f_{t}"), t as usize, MAX_TS as i32) {
             println!("----------------------------------------------------------------------------- False");
             panic!();
         }

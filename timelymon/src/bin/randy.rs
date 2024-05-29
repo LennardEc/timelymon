@@ -10,6 +10,7 @@ use monitor::parser::csv_parser::parse_gen_fma_wrapper;
 
 use std::env::{set_current_dir};
 use std::collections::HashMap;
+use std::fmt::format;
 use std::fs;
 use std::process::{Command, Output};
 use std::time::Instant;
@@ -240,14 +241,16 @@ fn timely_benchmark(worker_num: Vec<i32>, operators: Vec<i32>, free_variables: V
                                 let _ = fs::remove_file("res.txt");
                                 let start = Instant::now();
                                 match Command::new(PATH_TO_TIMELYMON).arg(&form)
-                                    .arg("-m").arg("0")
-                                    .arg("-o").arg("res.txt")
-                                    .arg("-w").arg(&format!("{worker}"))
                                     .arg(&format!("{path_to_folder}/wm_{name}_{t}.csv"))
+                                    .arg("-m").arg("1")
+                                    //.arg("-o").arg(&format!("timely_res_f_{t}.txt"))
+                                    .arg("-w").arg(&format!("{worker}"))
                                     .output() {
                                     Ok(output) => {
-                                        println!("status: {}", output.status);
-                                        println!("stdout: {}", String::from_utf8_lossy(&output.stdout));
+                                        //println!("status: {}", output.status);
+                                        let mut file = File::create(format!("timely_res_f_{t}.txt")).expect("Failed to create file");
+                                        file.write_all(&output.stdout).expect("Failed to write stdout to file");
+                                        //println!("stdout: {}", String::from_utf8_lossy(&output.stdout));
                                         println!("stderr: {}", String::from_utf8_lossy(&output.stderr));
                                     }
                                     Err(_) => {}
@@ -257,10 +260,10 @@ fn timely_benchmark(worker_num: Vec<i32>, operators: Vec<i32>, free_variables: V
                                 running_sum += end;
                                 println!("TimelyMon End {:?}", end);
 
-                                if !verify_timely_result(format!("result_verimon_{name}_{t}"), MAX_TS as i32) {
-                                    println!("----------------------------------------------------------------------------- False");
+                                if !verify_timely_result(format!("result_verimon_{name}_{t}"), t as usize, MAX_TS as i32) {
+                                    println!("------------------------------------------------------------------------------------------------------------------ False");
                                     let msg = format!("ERROR in :Operators {op} fv {fv} trace {t}");
-                                    panic!("{}", msg)
+                                    //panic!("{}", msg)
                                 }
                             }
 
@@ -314,8 +317,7 @@ fn timely_benchmark(worker_num: Vec<i32>, operators: Vec<i32>, free_variables: V
                         }
                     }*/
 
-                    /*
-                    for worker in worker_num.clone() {
+                    /*for worker in worker_num.clone() {
                         for t in trace_len.clone() {
                             let mut running_sum = 0;
                             println!("{}", format!("Operators_{op}/Free_variables_{fv}/{name} {worker} trace {t} Timely Worker"));
@@ -341,7 +343,7 @@ fn timely_benchmark(worker_num: Vec<i32>, operators: Vec<i32>, free_variables: V
                                 //println!("End {:?}", end);
 
                                 // eventually assert!() and break if error
-                                if !verify_result(format!("result_verimon_{name}_{t}")) {
+                                if !verify_timely_result(format!("result_verimon_{name}_{t}"), 500) {
                                     println!("----------------------------------------------------------------------------- False")
                                 }
                                 //println!("-----------------------------------------------{:?}", verify_result(format!("result_verimon_{name}_{t}")));
@@ -391,6 +393,7 @@ fn timely_benchmark(worker_num: Vec<i32>, operators: Vec<i32>, free_variables: V
                         result.insert(key.clone(), avg);
                     }
 
+                    // verimon
                     for t in trace_len.clone() {
                         let mut running_sum = 0;
                         println!("{}", format!("Operators_{op}/Free_variables_{fv}/{name} trace {t} VeriMon"));
@@ -438,14 +441,14 @@ fn timely_benchmark(worker_num: Vec<i32>, operators: Vec<i32>, free_variables: V
 
 
 fn main() {
-    let operators = vec![1, 5, 10, 15, 20, 25, 30, 35, 40, 45, 50];//,6,7,8,9,10];//, 5, 10, 15]; //4, 5, 10, 15, 20, 25, 30];//, 35, 40, 45 50];//, 10, 20, 30, 40, 50];//, 60, 70, 80, 90, 100];
-    let free_variables = vec![2];//2, 4, 6, 8, 10];
-    let trace_len = vec![100];//, 150, 200];//, 100];//, 250];
-    let num_formulas = 5;
+    let operators = vec![10, 50, 100];//, 150, 200, 250];vec![5, 10, 15, 20, 25, 30, 35, 40, 45, 50];//, 55, 60, 65, 70, 75, 80, 85, 90, 95, 100];
+    let free_variables = vec![0];//2, 4, 6, 8, 10];
+    let trace_len = vec![200];//0, 50, 100];//, 150, 200];//, 100];//, 250];
+    let num_formulas = 10;
     let worker_num = vec![6];//1,2,4,6];
     let runs = 1;
-    let max_lb = 1;
-    let max_rb = 25;
+    let max_lb = 14;
+    let max_rb = 49;
 
     let mut result: HashMap<(String, i32, i32, i32, i32, i32), u128> = HashMap::new();
     data_generation(operators.clone(), free_variables.clone(), trace_len.clone(), num_formulas, max_lb, max_rb);

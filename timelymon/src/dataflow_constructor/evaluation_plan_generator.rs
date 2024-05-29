@@ -192,11 +192,11 @@ fn optimize_cases(plan : Expr) -> Expr {
                     Join(Box::from(lhs), Box::from(rhs))
                 },*/
                 (FULL, expr) | (expr, FULL) => expr,
-                (Expr::Once(lhs, lhs_interval), Expr::Once(rhs, rhs_interval )) => TemporalTemporalJoin(lhs, rhs, lhs_interval, rhs_interval, ONCE, ONCE),
+                /*(Expr::Once(lhs, lhs_interval), Expr::Once(rhs, rhs_interval )) => TemporalTemporalJoin(lhs, rhs, lhs_interval, rhs_interval, ONCE, ONCE),
                 (Expr::Eventually(lhs, lhs_interval), Expr::Eventually(rhs, rhs_interval )) => TemporalTemporalJoin(lhs, rhs, lhs_interval, rhs_interval, EVENTUALLY, EVENTUALLY),
                 (Expr::Once(lhs, lhs_interval), Expr::Eventually(rhs, rhs_interval )) => TemporalTemporalJoin(lhs, rhs, lhs_interval, rhs_interval, ONCE, EVENTUALLY),
                 (Expr::Eventually(lhs, lhs_interval), Expr::Once(rhs, rhs_interval )) => TemporalTemporalJoin(lhs, rhs, lhs_interval, rhs_interval, EVENTUALLY, ONCE),
-                // refine
+                */ // refine
                 //(lhs, Expr::Once(rhs, interval)) => MergedJoinProto(Box::from(lhs), rhs, interval),
                 (lhs, rhs) => { if lhs == rhs { return lhs; }
                     Join(Box::new(lhs), Box::new(rhs))

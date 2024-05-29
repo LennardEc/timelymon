@@ -2,8 +2,10 @@ extern crate nom;
 extern crate itertools;
 
 use std::collections::HashMap;
+use std::fmt::format;
 use std::fs::File;
 use std::io::{BufRead, BufReader};
+use std::ops::Add;
 use std::path::PathBuf;
 use std::process::Command;
 use itertools::{Itertools};
@@ -50,10 +52,15 @@ fn aggregate_statistics(timely_res: Vec<usize>, monpoly_res: Vec<usize>) -> Opti
     let timely_len = timely_res.len();
     let mut diff: Vec<isize> = Vec::with_capacity(timely_len);
 
+    //let mut timely_out = "{".to_string();
+    //let mut monpoly_out = "{".to_string();
+
     if timely_len == monpoly_res.len() {
         for i in 0..timely_len {
             let t_res = timely_res[i] as isize;
+            //timely_out = timely_out.add(&format!(" ({},{}) ", i, t_res));
             let m_res = monpoly_res[i] as isize;
+            //monpoly_out = monpoly_out.add(&format!(" ({},{}) ", i, m_res));
             let d = t_res - m_res;
             diff.push(d);
         }
@@ -61,6 +68,12 @@ fn aggregate_statistics(timely_res: Vec<usize>, monpoly_res: Vec<usize>) -> Opti
         let maximum = *diff.iter().max().unwrap();
         diff.pop(); // the last diff is always zero
         let minimum = *diff.iter().min().unwrap();
+
+        /*timely_out = timely_out.add("};");
+        monpoly_out = monpoly_out.add("};");
+        println!("{:?}", timely_out.clone());
+        println!("{:?}", monpoly_out.clone());*/
+
         Some((minimum as usize, maximum as usize, average))
     } else {
         println!("Incompatible Lengths timely: {:?}  monpoly: {:?}", timely_len, monpoly_res.len());
@@ -180,6 +193,8 @@ fn run_monpoly(signature: String, formula: String, data_file: String) -> Option<
         .arg(&format!("{formula}")).arg("-verbose").arg("-log")
         .arg(&format!("{data_file}")).output() {
         Ok(x) => {
+            println!("{}", x.status);
+            println!("{}",  String::from_utf8_lossy(&x.stderr).to_string());
             let res = String::from_utf8_lossy(&x.stdout).to_string();
             Some(res)
         }
@@ -235,8 +250,8 @@ mod tests {
 
     #[test]
     fn t4() {
-        let path_to_timely_file = "/Users/krq770/CLionProjects/timelymon/mfodl_monitor/data/Linear/50K50TS.csv".to_string();
-        let path_to_monpoly_file = "/Users/krq770/CLionProjects/timelymon/mfodl_monitor/data/Linear/verimon_50K".to_string();
+        let path_to_timely_file = "/Users/krq770/CLionProjects/timelymon/mfodl_monitor/data/Linear/250K250TS.csv".to_string();
+        let path_to_monpoly_file = "/Users/krq770/CLionProjects/timelymon/mfodl_monitor/data/Linear/verimon_250K".to_string();
         let path_to_signature = "/Users/krq770/CLionProjects/timelymon/mfodl_monitor/data/Linear/Linear.sig".to_string();
         let policy_file = "/Users/krq770/CLionProjects/timelymon/mfodl_monitor/data/Linear/Linear_Formula.txt".to_string();
 
