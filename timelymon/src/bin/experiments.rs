@@ -18,6 +18,7 @@ use timely::dataflow::operators::{Capture, Probe, UnorderedInput};
 use monitor::types::{default_options, TDataTime};
 use monitor::types::TDataTime::TimePoint;
 use monitor::parser::csv_parser::{parse_csv_file_to_btree, parse_delay_csv_file_to_vec, parse_verimon_results, };
+use monitor::parser::formula_parser::parse_formula_fact;
 use monitor::tools::shared_functions::{build_btree, verify_results};
 use monitor::tools::shared_types::InputMode;
 use monitor::tools::shared_types::InputMode::{Delay, InOrder, OooTuple, OooEpoch, Reverse};
@@ -197,7 +198,7 @@ fn measure_function(policy: String, path_data: String, path_result: String, work
 
                 let data = input_data.get(round).unwrap_or(&Vec::new()).clone();
                 let mut send_data = Vec::with_capacity(data.len());
-                for d in data { send_data.push(parse_formula(&d)); }
+                for d in data { send_data.push(parse_formula_fact(&d)); }
 
                 c += send_data.len();
                 input.session(cap.delayed(&TimePoint(next_epoch))).give_iterator(send_data.into_iter());

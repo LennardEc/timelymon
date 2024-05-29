@@ -20,6 +20,7 @@ use timely::dataflow::operators::{Capture, Probe, UnorderedInput};
 use monitor::types::{default_options, TDataTime};
 use monitor::types::TDataTime::TimePoint;
 use monitor::parser::csv_parser::{parse_csv_file_to_btree, parse_delay_csv_file_to_vec,};
+use monitor::parser::formula_parser::parse_formula_fact;
 use monitor::tools::paths::PATH_TO_VERIMON;
 use monitor::tools::shared_types::InputMode;
 use monitor::tools::shared_types::InputMode::{Delay, InOrder, OooTuple, OooEpoch, Reverse};
@@ -202,7 +203,7 @@ fn measure_function(policy: String, path_data: String, workers: usize, mode: Inp
     for ds in datas {
         let mut tmp = Vec::new();
         for d in ds {
-            tmp.push(parse_formula(&d));
+            tmp.push(parse_formula_fact(&d));
         }
         input_data.push(tmp);
     }

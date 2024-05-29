@@ -1703,7 +1703,7 @@ mod tests {
         let input_data: Vec<Vec<Formula>> = datas
             .clone()
             .into_iter()
-            .map(|data| data.into_iter().map(|d| parse_formula(d)).collect())
+            .map(|data| data.into_iter().map(|d| parse_formula_fact(d)).collect())
             .collect();
 
         timely::execute(timely::Config::process(NUM_WORKERS), move |worker| {
@@ -1828,7 +1828,7 @@ mod tests {
         let input_data: Vec<Vec<Formula>> = datas
             .clone()
             .into_iter()
-            .map(|data| data.into_iter().map(|d| parse_formula(d)).collect())
+            .map(|data| data.into_iter().map(|d| parse_formula_fact(d)).collect())
             .collect();
 
         timely::execute(timely::Config::process(NUM_WORKERS), move |worker| {
@@ -2306,7 +2306,7 @@ mod tests {
         let input_data: Vec<Vec<Formula>> = datas
             .clone()
             .into_iter()
-            .map(|data| data.into_iter().map(|d| parse_formula(&d)).collect())
+            .map(|data| data.into_iter().map(|d| parse_formula_fact(&d)).collect())
             .collect();
 
         //let graph = build_dependency_graph(&parse_formula(&policy));
