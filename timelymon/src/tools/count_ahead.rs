@@ -16,6 +16,7 @@ use nom::multi::many0;
 use timely::dataflow::operators::{Capture, Probe, UnorderedInput};
 use timely::dataflow::operators::capture::Extract;
 use ::{create_dataflow, parse_formula};
+use Formula;
 use parser::csv_parser::{parse_file_to_segments, parse_nested_result, parser_extended_wrapper, ParserReturn, Segment};
 use parser::csv_parser::Segment::{Epoch, Seg};
 use tools::paths::PATH_TO_VERIMON;
@@ -137,7 +138,7 @@ fn run_and_evaluate_timely(policy: String, data_file: String, workers: usize) ->
             let send = send.lock().unwrap().clone();
             let (mut input, mut cap, mut time_input, mut time_cap,_probe) = worker.dataflow::<TDataTime, _, _>(|scope| {
                 let ((time_input, time_cap), time_stream) = scope.new_unordered_input::<usize>();
-                let ((input, input_cap), stream) = scope.new_unordered_input::<String>();
+                let ((input, input_cap), stream) = scope.new_unordered_input::<Formula>();
 
                 let (_attrs, output) = create_dataflow(parse_formula(&pol), stream, time_stream, default_options());
 
@@ -165,7 +166,7 @@ fn run_and_evaluate_timely(policy: String, data_file: String, workers: usize) ->
                 }
 
                 time_input.session(cap.delayed(&TDataTime::Top)).give(0);
-                input.session(cap.delayed(&TDataTime::Top)).give("<eos>".parse().unwrap());
+                input.session(cap.delayed(&TDataTime::Top)).give(Formula::VALUE);
                 worker.step();
             }
         }).unwrap();

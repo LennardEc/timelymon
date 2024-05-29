@@ -14,7 +14,7 @@ use std::{println, writeln};
 use std::cmp::max;
 
 use monitor::parser::formula_syntax_tree::{Constant};
-use monitor::{create_dataflow, parse_formula};
+use monitor::{create_dataflow, Formula, parse_formula};
 use std::path::PathBuf;
 
 use structopt::StructOpt;
@@ -195,7 +195,7 @@ fn execute_from_stdin(policy: String, options: OperatorOptions) -> (Vec<(usize, 
         let tp_send = tp_send.lock().unwrap().clone();
         let (mut input, mut cap, mut time_input, mut time_cap,_probe) = worker.dataflow::<TDataTime, _, _>(|scope| {
             let ((time_input, time_cap), time_stream) = scope.new_unordered_input::<usize>();
-            let ((input, input_cap), stream) = scope.new_unordered_input::<String>();
+            let ((input, input_cap), stream) = scope.new_unordered_input::<Formula>();
 
             let (_attrs, output) = create_dataflow(parse_formula(&policy), stream, time_stream, options.clone());
 
@@ -217,24 +217,24 @@ fn execute_from_stdin(policy: String, options: OperatorOptions) -> (Vec<(usize, 
                         if current_is_set {
                             if tp == current {
                                 if options.get_step() == 1 {
-                                    input.session(cap.delayed(&TimePoint(tp))).give(val.to_string());
+                                    input.session(cap.delayed(&TimePoint(tp))).give(val);
                                     worker.step();
                                 } else {
-                                    current_segment.push(val.to_string())
+                                    current_segment.push(val)
                                 }
                             } else {
                                 time_input.session(time_cap.delayed(&TimePoint(tp))).give(ts);
                                 threshold = threshold + current_segment.len();
 
                                 if options.get_step() == 1 {
-                                    input.session(cap.delayed(&TimePoint(tp))).give(val.to_string());
+                                    input.session(cap.delayed(&TimePoint(tp))).give(val.clone());
                                 } else {
                                     input.session(cap.delayed(&TimePoint(tp))).give_iterator(current_segment.drain(..));
                                 }
 
                                 //current_segment.clear();
                                 current = tp;
-                                current_segment.push(val.to_string());
+                                current_segment.push(val.clone());
                                 worker.step();
                             }
                         } else {
@@ -243,10 +243,10 @@ fn execute_from_stdin(policy: String, options: OperatorOptions) -> (Vec<(usize, 
                             time_input.session(time_cap.delayed(&TimePoint(current))).give(ts);
 
                             if options.get_step() == 1 {
-                                input.session(cap.delayed(&TimePoint(tp))).give(val.to_string());
+                                input.session(cap.delayed(&TimePoint(tp))).give(val);
                                 worker.step();
                             } else {
-                                current_segment.push(val.to_string())
+                                current_segment.push(val)
                             }
                         }
                     }
@@ -273,7 +273,7 @@ fn execute_from_stdin(policy: String, options: OperatorOptions) -> (Vec<(usize, 
             worker.step();
 
             time_input.session(cap.delayed(&TDataTime::Top)).give(0);
-            input.session(cap.delayed(&TDataTime::Top)).give("<eos>".parse().unwrap());
+            input.session(cap.delayed(&TDataTime::Top)).give(Formula::VALUE);
 
             if output_mode == 0 {
                 for tp_ts in tp_to_ts {
@@ -324,7 +324,7 @@ fn execute_from_file(policy: String, path_data: PathBuf, options: OperatorOption
 
         let (mut input, mut cap, mut time_input, mut time_cap,_probe) = worker.dataflow::<TDataTime, _, _>(|scope| {
             let ((time_input, time_cap), time_stream) = scope.new_unordered_input::<usize>();
-            let ((input, input_cap), stream) = scope.new_unordered_input::<String>();
+            let ((input, input_cap), stream) = scope.new_unordered_input::<Formula>();
 
             let (_attrs, output) = create_dataflow(parse_formula(&policy), stream, time_stream, options.clone());
 
@@ -364,7 +364,7 @@ fn execute_from_file(policy: String, path_data: PathBuf, options: OperatorOption
             }
 
             time_input.session(cap.delayed(&TDataTime::Top)).give(0);
-            input.session(cap.delayed(&TDataTime::Top)).give("<eos>".parse().unwrap());
+            input.session(cap.delayed(&TDataTime::Top)).give(Formula::VALUE);
             worker.step();
 
             if output_mode == 0 {

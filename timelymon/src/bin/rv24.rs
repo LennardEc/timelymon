@@ -5,24 +5,22 @@ extern crate monitor;
 extern crate rand;
 extern crate timely;
 
-use std::collections::{HashMap, HashSet};
+use std::collections::{HashSet};
 use std::fs::File;
 use std::io::Write;
 
-use monitor::{create_dataflow, parse_formula};
+use monitor::{create_dataflow, Formula, parse_formula};
 
 use std::path::PathBuf;
 use std::process::Command;
 use std::time::Instant;
 use rand::prelude::SliceRandom;
-use timely::dataflow::operators::capture::Extract;
 use timely::dataflow::operators::{Capture, Probe, UnorderedInput};
 
 use monitor::types::{default_options, TDataTime};
 use monitor::types::TDataTime::TimePoint;
-use monitor::parser::csv_parser::{parse_csv_file_to_btree, parse_delay_csv_file_to_vec, parse_verimon_results, };
+use monitor::parser::csv_parser::{parse_csv_file_to_btree, parse_delay_csv_file_to_vec,};
 use monitor::tools::paths::PATH_TO_VERIMON;
-use monitor::tools::shared_functions::{build_btree, verify_results};
 use monitor::tools::shared_types::InputMode;
 use monitor::tools::shared_types::InputMode::{Delay, InOrder, OooTuple, OooEpoch, Reverse};
 
@@ -200,13 +198,20 @@ fn measure_function(policy: String, path_data: String, workers: usize, mode: Inp
     }
     let (send, recv) = std::sync::mpsc::channel();
     let send = std::sync::Arc::new(std::sync::Mutex::new(send));
-    let input_data: Vec<Vec<String>> = datas.clone().into_iter().map(|data| data.into_iter().collect()).collect();
+    let mut input_data = Vec::new();
+    for ds in datas {
+        let mut tmp = Vec::new();
+        for d in ds {
+            tmp.push(parse_formula(&d));
+        }
+        input_data.push(tmp);
+    }
 
     timely::execute(timely::Config::process(workers), move |worker| {
         let send = send.lock().unwrap().clone();
         let (mut input, mut cap, mut time_input, mut time_cap,_probe) = worker.dataflow::<TDataTime, _, _>(|scope| {
             let ((time_input, time_cap), time_stream) = scope.new_unordered_input::<usize>();
-            let ((input, input_cap), stream) = scope.new_unordered_input::<String>();
+            let ((input, input_cap), stream) = scope.new_unordered_input::<Formula>();
 
             let (_attrs, output) = create_dataflow(parse_formula(&policy), stream, time_stream, default_options());
 
@@ -250,7 +255,7 @@ fn measure_function(policy: String, path_data: String, workers: usize, mode: Inp
                 }
             }
             time_input.session(cap.delayed(&TDataTime::Top)).give(0);
-            input.session(cap.delayed(&TDataTime::Top)).give("<eos>".parse().unwrap());
+            input.session(cap.delayed(&TDataTime::Top)).give(Formula::VALUE);
             worker.step();
         }
     }).unwrap();

@@ -38,11 +38,11 @@ use parser::formula_syntax_tree::Constant::Str;
 use types::Conjunction::JOIN;
 
 type MonitorStream<G> = Stream<G, Record>;
-type DataStream<G> = Stream<G, String>;
+type DataStream<G> = Stream<G, Formula>;
 type TimeStream<G> = Stream<G, usize>;
 
 struct DataflowConstructor<G: Scope<Timestamp = TDataTime>> {
-    data_stream: Stream<G, String>,
+    data_stream: Stream<G, Formula>,
     stream_map: HashMap<Expr, (Vec<String>, MonitorStream<G>)>,
     time_stream: Stream<G, usize>
 }
@@ -83,7 +83,7 @@ impl<'a, G: Scope<Timestamp = TDataTime>> DataflowConstructor<G> {
             if !simple_mode {
                 self.data_stream.unary_frontier(exchange, "Base Stream", move |_cap, _info| {
                     let mut notifier = FrontierNotificator::new();
-                    let mut stash: HashMap<usize, HashSet<String>> = HashMap::new();
+                    let mut stash: HashMap<usize, HashSet<Formula>> = HashMap::new();
                     move |input, output| {
                         while let Some((time, data)) = input.next() {
                             let tp_opt = if let TDataTime::TimePoint(x) = time.time() { Some(x) } else { None };
@@ -98,7 +98,7 @@ impl<'a, G: Scope<Timestamp = TDataTime>> DataflowConstructor<G> {
                             let f_vars_args_copy = f_vars_args.clone();
 
                             data.iter().for_each(|d| {
-                                match parse_formula_fact(&d) {
+                                match d.clone() {
                                     Formula::Fact(name, vec) => {
                                         if vec.is_empty() && name == name_copy {
                                             output.session(&time).give(vec![]);
@@ -160,7 +160,7 @@ impl<'a, G: Scope<Timestamp = TDataTime>> DataflowConstructor<G> {
             } else {
                 self.data_stream.unary_frontier(exchange, "Base Stream", move |_cap, _info| {
                     let mut notifier = FrontierNotificator::new();
-                    let mut stash: HashMap<usize, HashSet<String>> = HashMap::new();
+                    let mut stash: HashMap<usize, HashSet<Formula>> = HashMap::new();
                     move |input, output| {
                         while let Some((time, data)) = input.next() {
                             let tp_opt = if let TDataTime::TimePoint(x) = time.time() { Some(x) } else { None };
@@ -173,7 +173,7 @@ impl<'a, G: Scope<Timestamp = TDataTime>> DataflowConstructor<G> {
                             let name_copy = f_name.clone();
 
                             data.iter().for_each(|d| {
-                                match parse_formula_fact(&d) {
+                                match d.clone() {
                                     Formula::Fact(name, vec) => {
                                         if vec.is_empty() && name == name_copy {
                                             output.session(&time).give(vec![]);
@@ -1421,7 +1421,7 @@ mod tests {
         let data = vec![
             vec!["a()", "b()", "c(1,1)"],
             vec!["a()", "b()", "c(2,2)"],
-            vec![""],
+            vec!["d()"],
             vec!["a()", "b()"],
             vec!["c(3,3)"],
         ];
@@ -1700,10 +1700,10 @@ mod tests {
         let (send, recv) = std::sync::mpsc::channel();
         let send = std::sync::Arc::new(std::sync::Mutex::new(send));
 
-        let input_data: Vec<Vec<String>> = datas
+        let input_data: Vec<Vec<Formula>> = datas
             .clone()
             .into_iter()
-            .map(|data| data.into_iter().map(|d| d.to_string()).collect())
+            .map(|data| data.into_iter().map(|d| parse_formula(d)).collect())
             .collect();
 
         timely::execute(timely::Config::process(NUM_WORKERS), move |worker| {
@@ -1711,7 +1711,7 @@ mod tests {
 
             let (mut input, mut time_input, probe) = worker.dataflow::<TDataTime, _, _>(|scope| {
                 let (time_input, time_stream) = scope.new_input::<usize>();
-                let (input, stream) = scope.new_input::<String>();
+                let (input, stream) = scope.new_input::<Formula>();
 
                 let options = default_options();
                 let (_attrs, output) = create_dataflow(parse_formula(&policy), stream, time_stream, options);
@@ -1825,17 +1825,17 @@ mod tests {
         let (send, recv) = std::sync::mpsc::channel();
         let send = std::sync::Arc::new(std::sync::Mutex::new(send));
 
-        let input_data: Vec<Vec<String>> = datas
+        let input_data: Vec<Vec<Formula>> = datas
             .clone()
             .into_iter()
-            .map(|data| data.into_iter().map(|d| d.to_string()).collect())
+            .map(|data| data.into_iter().map(|d| parse_formula(d)).collect())
             .collect();
 
         timely::execute(timely::Config::process(NUM_WORKERS), move |worker| {
             let send = send.lock().unwrap().clone();
             let (mut input, cap, mut time_input, time_cap, _probe) = worker.dataflow::<TDataTime, _, _>(|scope| {
                 let ((time_input, time_cap), time_stream) = scope.new_unordered_input::<usize>();
-                let ((input, input_cap), stream) = scope.new_unordered_input::<String>();
+                let ((input, input_cap), stream) = scope.new_unordered_input::<Formula>();
                 let options = default_options();
                 let (_attrs, output) = create_dataflow(parse_formula(&policy), stream, time_stream, options);
 
@@ -1855,7 +1855,7 @@ mod tests {
                 }
                 worker.step();
             }
-            input.session(cap.delayed(&Top)).give("<eos>".parse().unwrap());
+            input.session(cap.delayed(&Top)).give(Formula::VALUE);
             time_input.session(time_cap.delayed(&Top)).give(0);
             worker.step();
         }).unwrap();
@@ -2303,10 +2303,10 @@ mod tests {
         let (send, recv) = std::sync::mpsc::channel();
         let send = std::sync::Arc::new(std::sync::Mutex::new(send));
 
-        let input_data: Vec<Vec<String>> = datas
+        let input_data: Vec<Vec<Formula>> = datas
             .clone()
             .into_iter()
-            .map(|data| data.into_iter().map(|d| d.to_string()).collect())
+            .map(|data| data.into_iter().map(|d| parse_formula(&d)).collect())
             .collect();
 
         //let graph = build_dependency_graph(&parse_formula(&policy));
@@ -2315,7 +2315,7 @@ mod tests {
             let send = send.lock().unwrap().clone();
             let (mut input, cap, mut time_input, time_cap, _probe) = worker.dataflow::<TDataTime, _, _>(|scope| {
                 let ((time_input, time_cap), time_stream) = scope.new_unordered_input::<usize>();
-                let ((input, input_cap), stream) = scope.new_unordered_input::<String>();
+                let ((input, input_cap), stream) = scope.new_unordered_input::<Formula>();
                 let options = default_options();
                 let (_attrs, output) = create_dataflow(parse_formula(&policy), stream, time_stream, options);
 
@@ -2334,7 +2334,7 @@ mod tests {
                     worker.step();
                 }
                 time_input.session(time_cap.delayed(&Top)).give(0);
-                input.session(cap.delayed(&Top)).give("<eos>".parse().unwrap());
+                input.session(cap.delayed(&Top)).give(Formula::VALUE);
             }
 
         }).unwrap();

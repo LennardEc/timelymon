@@ -7,7 +7,7 @@ extern crate timely;
 
 use std::collections::{HashMap, HashSet};
 
-use monitor::{create_dataflow, parse_formula};
+use monitor::{create_dataflow, Formula, parse_formula};
 
 use std::path::PathBuf;
 use std::time::Instant;
@@ -170,7 +170,7 @@ fn measure_function(policy: String, path_data: String, path_result: String, work
         let send = send.lock().unwrap().clone();
         let (mut input, mut cap, mut time_input, mut time_cap,_probe) = worker.dataflow::<TDataTime, _, _>(|scope| {
             let ((time_input, time_cap), time_stream) = scope.new_unordered_input::<usize>();
-            let ((input, input_cap), stream) = scope.new_unordered_input::<String>();
+            let ((input, input_cap), stream) = scope.new_unordered_input::<Formula>();
 
             let (_attrs, output) = create_dataflow(parse_formula(&policy), stream, time_stream, default_options());
 
@@ -197,7 +197,7 @@ fn measure_function(policy: String, path_data: String, path_result: String, work
 
                 let data = input_data.get(round).unwrap_or(&Vec::new()).clone();
                 let mut send_data = Vec::with_capacity(data.len());
-                for d in data { send_data.push(d); }
+                for d in data { send_data.push(parse_formula(&d)); }
 
                 c += send_data.len();
                 input.session(cap.delayed(&TimePoint(next_epoch))).give_iterator(send_data.into_iter());
@@ -214,7 +214,7 @@ fn measure_function(policy: String, path_data: String, path_result: String, work
                 }
             }
             time_input.session(cap.delayed(&TDataTime::Top)).give(0);
-            input.session(cap.delayed(&TDataTime::Top)).give("<eos>".parse().unwrap());
+            input.session(cap.delayed(&TDataTime::Top)).give(Formula::VALUE);
             worker.step();
         }
     }).unwrap();

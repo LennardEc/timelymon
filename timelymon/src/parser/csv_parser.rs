@@ -17,7 +17,7 @@ use parser::formula_syntax_tree::Constant::{Int, Str};
 
 pub enum Segment {
     Epoch(i64),
-    Seg(usize, usize, Vec<String>)
+    Seg(usize, usize, Vec<Formula>)
 }
 
 //TODO use indicies to reduce copying/memory footprint
@@ -35,7 +35,7 @@ pub fn parse_file_to_segments(path: PathBuf) -> Vec<Segment> {
                 ParserReturn::Data(tp, ts, val) => {
                     if current_is_set {
                         if tp == current_tp {
-                            current_segment.push(val.to_string())
+                            current_segment.push(val)
                         } else {
                             if !current_segment.is_empty() {
                                 result.push(Seg(current_tp, current_ts, current_segment.clone()));
@@ -43,13 +43,13 @@ pub fn parse_file_to_segments(path: PathBuf) -> Vec<Segment> {
                             }
                             current_tp = tp;
                             current_ts = ts;
-                            current_segment.push( val.to_string())
+                            current_segment.push( val)
                         }
                     } else {
                         current_tp = tp;
                         current_ts = ts;
                         current_is_set = true;
-                        current_segment.push(val.to_string())
+                        current_segment.push(val)
                     }
                 }
                 Watermark(wm) => {
