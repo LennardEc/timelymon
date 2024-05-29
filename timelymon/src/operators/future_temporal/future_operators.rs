@@ -100,15 +100,16 @@ impl<G: Scope<Timestamp = TDataTime>> FutureOperators<G> for Stream<G, Record> {
         let top_chain = Antichain::from_elem(Top);
 
         let output_stream = ternary_frontier(self, rhs_stream, time_stream, "Until", Pipeline, Pipeline, Pipeline,move |capability,_| {
-            let mut times : Vec<usize> = Vec::with_capacity(8);
             let mut time_vec = Vec::new();
             let mut lhs_vec = Vec::new();
             let mut rhs_vec = Vec::new();
             let mut cap = Some(capability);
+            let mut notificator = FrontierNotificator::new();
 
             move |time_input, lhs_input,  rhs_input, output| {
                 time_input.for_each(|time, data| {
                     if let TimePoint(tp) = time.time().clone() {
+                        notificator.notify_at(time.delayed(&TimePoint(tp)));
                         data.swap(&mut time_vec);
                         for ts in time_vec.drain(..) {
                             time_table.entry(tp).or_insert_with(|| ts);
@@ -142,7 +143,6 @@ impl<G: Scope<Timestamp = TDataTime>> FutureOperators<G> for Stream<G, Record> {
                                 out(process_alpha(tp, &mut time_table, tuple, &mut alphas, interval, false), &mut results, &mut unique_res);
                             }
                         }
-                        times.push(tp);
                     } else {
                         output.session(&time).give(vec![]);
                     }
@@ -150,6 +150,7 @@ impl<G: Scope<Timestamp = TDataTime>> FutureOperators<G> for Stream<G, Record> {
 
                 lhs_input.for_each(|time, data| {
                     if let TimePoint(tp) = time.time().clone() {
+                        notificator.notify_at(time.delayed(&TimePoint(tp)));
                         data.swap(&mut lhs_vec);
                         for tuple in lhs_vec.drain(..) {
                             if time_table.get(&tp).is_some() {
@@ -166,6 +167,7 @@ impl<G: Scope<Timestamp = TDataTime>> FutureOperators<G> for Stream<G, Record> {
 
                 rhs_input.for_each(|time, data| {
                     if let TimePoint(tp) = time.time().clone() {
+                        notificator.notify_at(time.delayed(&TimePoint(tp)));
                         data.swap(&mut rhs_vec);
                         for tuple in rhs_vec.drain(..) {
                             if time_table.get(&tp).is_some() {
@@ -185,11 +187,8 @@ impl<G: Scope<Timestamp = TDataTime>> FutureOperators<G> for Stream<G, Record> {
                     }
                 });
 
-                /*let frontiers = &[time_input.frontier(), lhs_input.frontier(), rhs_input.frontier()];
-                let mut remove_times : HashSet<usize> = HashSet::new();
-                times.iter().for_each(|time| {
-                    if frontiers.iter().all(|f| !f.less_equal(&TimePoint(*time))) {
-                        let current_tp = time.clone();
+                notificator.for_each(&[time_input.frontier(), lhs_input.frontier(), rhs_input.frontier()], |tp, _| {
+                    if let TimePoint(current_tp) = tp.time().clone() {
                         let has_ts = time_table.contains_key(&current_tp);
 
                         alphas.iter_mut().for_each(|(_, ds)| {
@@ -207,12 +206,11 @@ impl<G: Scope<Timestamp = TDataTime>> FutureOperators<G> for Stream<G, Record> {
                                 let mut to_remove = Vec::new();
 
                                 if let Some((_low, up)) = ts_to_tp.get_mut(&cut_off) {
-                                    let range : Vec<usize> = (lowest_tp_ts..(*up+1)).collect();
+                                    let range: Vec<usize> = (lowest_tp_ts..(*up + 1)).collect();
                                     to_remove = range;
                                 }
 
                                 for t in to_remove {
-                                    remove_times.insert(t);
                                     if let Some(cap) = cap.as_mut() {
                                         cap.downgrade(&TimePoint(t));
                                         lowest_tp_ts = t;
@@ -228,10 +226,6 @@ impl<G: Scope<Timestamp = TDataTime>> FutureOperators<G> for Stream<G, Record> {
                         }
                     }
                 });
-
-                times.retain(|time| {
-                    !remove_times.contains(time)
-                });*/
 
                 if [time_input.frontier(), lhs_input.frontier(), rhs_input.frontier()].iter().all(|f| !f.less_equal(&Top) || f.frontier() == top_chain.borrow()) {
                     cap = None;

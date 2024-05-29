@@ -32,9 +32,9 @@ fn main() {
     println!("Benchmark:");
     let policys = [//("Triangle_past", "B(x,y) SINCE [0, 45] ((ONCE[0,45] A(y,z)) AND C(z,x))".to_string())];//,
                                   //("Star_past", "B(x,y) SINCE [0, 45] ((ONCE[0,45] A(x,z)) AND C(x,y))".to_string())];//,
-                                  //("Triangle_future", "B(x,y) UNTIL [0, 45] ((EVENTUALLY[0,45] A(y,z)) AND C(z,x))".to_string()),
+                                  ("Triangle_future", "B(x,y) UNTIL [0, 45] ((EVENTUALLY[0,45] A(y,z)) AND C(z,x))".to_string()),
                                   //("Star_future", "B(x,y) UNTIL [0, 45] ((EVENTUALLY[0,45] A(x,z)) AND C(x,y))".to_string())
-        ("Linear", "((ONCE[0,7] A(a,b)) AND B(b,c)) AND (EVENTUALLY [0,7] C(c,d))".to_string())
+        //("Linear", "((ONCE[0,7] A(a,b)) AND B(b,c)) AND (EVENTUALLY [0,7] C(c,d))".to_string())
         //("Negated_Triangle", "((ONCE[0,7] A(a,b)) AND B(b,c)) AND (NOT EVENTUALLY[0,7] C(c,a))".to_string())
     ];
 
