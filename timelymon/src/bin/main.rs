@@ -257,7 +257,6 @@ fn execute_from_stdin(policy: String, options: OperatorOptions) -> (Vec<(usize, 
                         cap.downgrade(&TimePoint(t));
                         time_cap.downgrade(&TimePoint(t));
                         worker.step();
-                        //current_segment.clear();
                     }
                     ParserReturn::Error(s) => {
                         println!("Parser Error: {}", s);
@@ -341,7 +340,6 @@ fn execute_from_file(policy: String, path_data: PathBuf, options: OperatorOption
             for segs in segments {
                 match segs {
                     Segment::Epoch(wm) => {
-                        //println!("Watermark {:?}", wm);
                         let t = if wm < 0 { 0 } else { wm as usize };
                         time_cap.downgrade(&TimePoint(t));
                         cap.downgrade(&TimePoint(t));
@@ -363,9 +361,9 @@ fn execute_from_file(policy: String, path_data: PathBuf, options: OperatorOption
                 }
             }
 
+            worker.step();
             time_input.session(cap.delayed(&TDataTime::Top)).give(0);
             input.session(cap.delayed(&TDataTime::Top)).give(Formula::VALUE);
-            worker.step();
 
             if output_mode == 0 {
                 for tp_ts in tp_to_ts {

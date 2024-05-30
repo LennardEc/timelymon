@@ -31,7 +31,7 @@ use operators::non_temporal_shared_functions::{find_common_bound_variables, get_
 use operators::past_temporal::past_operators::PastOperators;
 use operators::quantifiers::quantifier_operator::QuantifierOperators;
 use operators::relational::relational_operators::RelationalOperators;
-use types::TDataTime::Top;
+use types::TDataTime::{TimePoint, Top};
 use operators::support::support_operators::SupportOperators;
 use parser::formula_parser::parse_formula_fact;
 use parser::formula_syntax_tree::Constant::Str;
@@ -85,8 +85,9 @@ impl<'a, G: Scope<Timestamp = TDataTime>> DataflowConstructor<G> {
                     let mut notifier = FrontierNotificator::new();
                     let mut stash: HashMap<usize, HashSet<Formula>> = HashMap::new();
                     move |input, output| {
-                        while let Some((time, data)) = input.next() {
-                            let tp_opt = if let TDataTime::TimePoint(x) = time.time() { Some(x) } else { None };
+                        input.for_each(|time, data| {
+                            notifier.notify_at(time.delayed(&time));
+                            let tp_opt = if let TimePoint(x) = time.time() { Some(x) } else { None };
                             if tp_opt.is_none() {
                                 output.session(&time.delayed(&Top)).give(vec![]);
                             }
@@ -148,10 +149,10 @@ impl<'a, G: Scope<Timestamp = TDataTime>> DataflowConstructor<G> {
                                     _ => {}
                                 };
                             });
-                        }
+                        });
 
                         notifier.for_each(&[input.frontier()], |time, _inf| {
-                            if let TDataTime::TimePoint(tp) = time.time() {
+                            if let TimePoint(tp) = time.time() {
                                 stash.remove(&tp);
                             }
                         });
@@ -163,7 +164,8 @@ impl<'a, G: Scope<Timestamp = TDataTime>> DataflowConstructor<G> {
                     let mut stash: HashMap<usize, HashSet<Formula>> = HashMap::new();
                     move |input, output| {
                         while let Some((time, data)) = input.next() {
-                            let tp_opt = if let TDataTime::TimePoint(x) = time.time() { Some(x) } else { None };
+                            notifier.notify_at(time.delayed(&time));
+                            let tp_opt = if let TimePoint(x) = time.time() { Some(x) } else { None };
                             if tp_opt.is_none() {
                                 output.session(&time.delayed(&Top)).give(vec![]);
                             }
@@ -215,14 +217,13 @@ impl<'a, G: Scope<Timestamp = TDataTime>> DataflowConstructor<G> {
                         }
 
                         notifier.for_each(&[input.frontier()], |time, _inf| {
-                            if let TDataTime::TimePoint(tp) = time.time() {
+                            if let TimePoint(tp) = time.time() {
                                 stash.remove(&tp);
                             }
                         });
                     }
                 })
             };
-
 
         self.stream_map.insert(f.clone(), (f_vars.clone(), output.clone()));
 

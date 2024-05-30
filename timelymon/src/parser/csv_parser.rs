@@ -3,7 +3,7 @@ use std::collections::{BTreeMap, HashSet};
 use std::io::{BufRead, BufReader};
 use std::path::PathBuf;
 
-use parser::formula_syntax_tree::{Formula, Constant, build_fact_const};
+use parser::formula_syntax_tree::{Formula, Constant, Arg, build_fact_args};
 use std::fs::File;
 use nom::branch::alt;
 use nom::bytes::complete::{tag, tag_no_case, take_until, take_while};
@@ -20,7 +20,6 @@ pub enum Segment {
     Seg(usize, usize, Vec<Formula>)
 }
 
-//TODO use indicies to reduce copying/memory footprint
 pub fn parse_file_to_segments(path: PathBuf) -> Vec<Segment> {
     let mut result : Vec<Segment> = Vec::with_capacity(1000);
     let mut current_is_set = false;
@@ -161,7 +160,7 @@ pub fn parse_verimon_results(path: String, (flag, max_ts) : (bool, usize)) -> BT
         let file = BufReader::new(&f);
         for line in file.lines() {
             let l = line.unwrap();
-            match parse_result(&l) {
+            match parse_result_cst(&l) {
                 Ok((_a, (tp, ts, mut vec))) => {
                     //println!("tp {} and ts {} length {}", tp.clone(), ts.clone(), vec.len());
 
@@ -225,7 +224,23 @@ fn parse_gen_fma(s: &str) -> IResult<&str, (String, String), nom::error::Error<&
     Ok((remaining, (sig.to_string(), formula.to_string())))
 }
 
-fn parse_result(s: &str) -> IResult<&str, (usize, usize, Vec<Vec<Constant>>), nom::error::Error<&str>> {
+fn parse_result_cst(s: &str) -> IResult<&str, (usize, usize, Vec<Vec<Constant>>), nom::error::Error<&str>> {
+    let (remaining, _) = multispace0(s)?;
+    let (remaining, _) = tag("@")(remaining)?;
+    let (remaining, _) = multispace0(remaining)?;
+    let (remaining, ts) = digit1(remaining)?;
+    let (remaining, _) = multispace0(remaining)?;
+    let (remaining, _) = tag("(time point ")(remaining)?;
+    let (remaining, _) = multispace0(remaining)?;
+    let (remaining, tp) = digit1(remaining)?;
+    let (remaining, _) = multispace0(remaining)?;
+    let (remaining, _) = tag("): ")(remaining)?;
+    let (remaining, _) = multispace0(remaining)?;
+    let (remaining, vecs) = tuples_cst(remaining)?;
+    Ok((remaining, (tp.parse::<usize>().unwrap(), ts.parse::<usize>().unwrap(), vecs)))
+}
+
+fn parse_result(s: &str) -> IResult<&str, (usize, usize, Vec<Vec<Arg>>), nom::error::Error<&str>> {
     let (remaining, _) = multispace0(s)?;
     let (remaining, _) = tag("@")(remaining)?;
     let (remaining, _) = multispace0(remaining)?;
@@ -241,7 +256,7 @@ fn parse_result(s: &str) -> IResult<&str, (usize, usize, Vec<Vec<Constant>>), no
     Ok((remaining, (tp.parse::<usize>().unwrap(), ts.parse::<usize>().unwrap(), vecs)))
 }
 
-pub fn parse_nested_result(s: &str) -> IResult<&str, (usize, usize, Vec<Vec<Vec<Constant>>>), nom::error::Error<&str>> {
+pub fn parse_nested_result(s: &str) -> IResult<&str, (usize, usize, Vec<Vec<Vec<Arg>>>), nom::error::Error<&str>> {
     let (remaining, _) = multispace0(s)?;
     let (remaining, _) = tag("@")(remaining)?;
     let (remaining, _) = multispace0(remaining)?;
@@ -271,11 +286,28 @@ fn parse_timely_result(s: &str) -> IResult<&str, (usize, Vec<Vec<Constant>>), no
     let (remaining, _) = multispace0(remaining)?;
     let (remaining, _) = tag("): ")(remaining)?;
     let (remaining, _) = multispace0(remaining)?;
-    let (remaining, vecs) = tuples(remaining)?;
+    let (remaining, vecs) = tuples_cst(remaining)?;
     Ok((remaining, (tp.parse::<usize>().unwrap(), vecs)))
 }
 
-fn tuples(input: &str) -> IResult<&str, Vec<Vec<Constant>>> {
+fn tuples_cst(input: &str) -> IResult<&str, Vec<Vec<Constant>>> {
+    let mut res = Vec::with_capacity(2);
+    let mut str = input;
+    // repeat calling tuple
+    loop {
+        match ntuple_cst(str) {
+            Ok((st, r)) => {
+                res.push(r);
+                str = st;
+            }
+            _ => break,
+        }
+    }
+
+    return Ok((str, res));
+}
+
+fn tuples(input: &str) -> IResult<&str, Vec<Vec<Arg>>> {
     let mut res = Vec::with_capacity(2);
     let mut str = input;
     // repeat calling tuple
@@ -292,7 +324,18 @@ fn tuples(input: &str) -> IResult<&str, Vec<Vec<Constant>>> {
     return Ok((str, res));
 }
 
-pub fn ntuple(s: &str) -> IResult<&str, Vec<Constant>, nom::error::Error<&str>> {
+pub fn ntuple_cst(s: &str) -> IResult<&str, Vec<Constant>, nom::error::Error<&str>> {
+    let (remaining, _) = multispace0(s)?;
+    let (remaining, _) = tag("(")(remaining)?;
+    let (remaining, _) = multispace0(remaining)?;
+    let (remaining, args) = separated_list0(tag(","), arg_cst)(remaining)?;
+    let (remaining, _) = multispace0(remaining)?;
+    let (remaining, _) = tag(")")(remaining)?;
+    let (remaining, _) = multispace0(remaining)?;
+    Ok((remaining, args))
+}
+
+pub fn ntuple(s: &str) -> IResult<&str, Vec<Arg>, nom::error::Error<&str>> {
     let (remaining, _) = multispace0(s)?;
     let (remaining, _) = tag("(")(remaining)?;
     let (remaining, _) = multispace0(remaining)?;
@@ -369,10 +412,10 @@ fn parse_command_extended(s: &str) -> IResult<&str, ParserReturn, nom::error::Er
         let (remaining, _) = multispace0(remaining)?;
         let (remaining, args) = many0(arguments)(remaining)?;
         let (remaining, _) = multispace0(remaining)?;
-        let x = ParserReturn::Data(tp.parse::<usize>().unwrap(), ts.parse::<usize>().unwrap(), build_fact_const(command, args));
+        let x = ParserReturn::Data(tp.parse::<usize>().unwrap(), ts.parse::<usize>().unwrap(), build_fact_args(command, args));
         Ok((remaining, x))
     } else {
-        let x = ParserReturn::Data(tp.parse::<usize>().unwrap(), ts.parse::<usize>().unwrap(), build_fact_const(command, vec![]));
+        let x = ParserReturn::Data(tp.parse::<usize>().unwrap(), ts.parse::<usize>().unwrap(), build_fact_args(command, vec![]));
         Ok((remaining, x))
     }
 }
@@ -386,7 +429,7 @@ fn transform_number(opt: Option<&str>, num: &str) -> i64 {
     return n.clone();
 }
 
-fn arguments(s: &str) -> IResult<&str, Constant, nom::error::Error<&str>> {
+fn arguments(s: &str) -> IResult<&str, Arg, nom::error::Error<&str>> {
     let (remaining, _) = multispace0(s)?;
     let (remaining, _) = opt(char(','))(remaining)?;
     let (remaining, _) = multispace0(remaining)?;
@@ -395,12 +438,19 @@ fn arguments(s: &str) -> IResult<&str, Constant, nom::error::Error<&str>> {
     let (remaining, _) = tag("=")(remaining)?;
     let (remaining, _) = multispace0(remaining)?;
     let (remaining, args) = alt((number, string, unknown))(remaining)?;
-    Ok((remaining, args))
+    Ok((remaining, Arg::Cst(args)))
 }
 
-fn arg(s: &str) -> IResult<&str, Constant, nom::error::Error<&str>> {
+fn arg_cst(s: &str) -> IResult<&str, Constant, nom::error::Error<&str>> {
     let (remaining, _) = multispace0(s)?;
-    alt((number, string, unknown))(remaining)
+    let (remaining, cst) = alt((number, string, unknown))(remaining)?;
+    Ok((remaining, cst))
+}
+
+fn arg(s: &str) -> IResult<&str, Arg, nom::error::Error<&str>> {
+    let (remaining, _) = multispace0(s)?;
+    let (remaining, cst) = alt((number, string, unknown))(remaining)?;
+    Ok((remaining, Arg::Cst(cst)))
 }
 
 fn string(s: &str) -> IResult<&str, Constant, nom::error::Error<&str>> {
@@ -473,17 +523,19 @@ fn pure_number(s: &str) -> IResult<&str, Constant, nom::error::Error<&str>> {
 
 #[cfg(test)]
 mod tests {
-    use parser::csv_parser::{parse_result, tuples, parse_watermark_extended, parser_extended, ParserReturn};
+    use parser::csv_parser::{parse_result, tuples, parse_watermark_extended, parser_extended, ParserReturn, tuples_cst, parse_result_cst};
     use parser::csv_parser::ParserReturn::{Data, Watermark};
+    use parser::formula_syntax_tree::Arg::Cst;
+    use parser::formula_syntax_tree::Constant;
     use parser::formula_syntax_tree::Constant::{Int, Str};
     use parser::formula_syntax_tree::Formula::*;
 
     #[test]
     fn test_parser_ext() {
         let t = parser_extended("A, tp=7, ts=7, x0=111613425, x1=2").unwrap();
-        assert_eq!(Data(7,7, CstFact("A".to_string(), vec![(Int(111613425)), (Int(2))])), t.1);
+        assert_eq!(Data(7,7, Fact("A".to_string(), vec![(Cst(Int(111613425))), (Cst(Int(2)))])), t.1);
         let t1 = parser_extended("11'B, tp=11, ts=11, x0=789708455, x1=1").unwrap();
-        assert_eq!(Data(11,11, CstFact("B".to_string(), vec![(Int(789708455)), (Int(1))])), t1.1);
+        assert_eq!(Data(11,11, Fact("B".to_string(), vec![(Cst(Int(789708455))), (Cst(Int(1)))])), t1.1);
         let mut t2 = parser_extended("12'>WATERMARK 6<").unwrap();
         assert_eq!(Watermark(6), t2.1);
         t2 = parser_extended("12'>WATERMARK -6<").unwrap();
@@ -502,37 +554,37 @@ mod tests {
     #[test]
     fn test_parser_ext1() {
         let t = parser_extended("A, tp=7, ts=7").unwrap();
-        assert_eq!(Data(7, 7, CstFact("A".to_string(), vec![])), t.1);
+        assert_eq!(Data(7, 7, Fact("A".to_string(), vec![])), t.1);
     }
 
     #[test]
     fn test_parser_internal_quotes() {
         let t = parser_extended("A, tp=7, ts=7, x=\"wicco'o'bot\"").unwrap();
-        assert_eq!(Data(7, 7, CstFact("A".to_string(), vec![Str("wicco'o'bot".to_string())])), t.1);
+        assert_eq!(Data(7, 7, Fact("A".to_string(), vec![Cst(Str("wicco'o'bot".to_string()))])), t.1);
 
         let t = parser_extended("A, tp=7, ts=7, x=\"wic'co'o'bo''t\"").unwrap();
-        assert_eq!(Data(7, 7, CstFact("A".to_string(), vec![Str("wic'co'o'bo''t".to_string())])), t.1);
+        assert_eq!(Data(7, 7, Fact("A".to_string(), vec![Cst(Str("wic'co'o'bo''t".to_string()))])), t.1);
 
     }
 
     #[test]
     fn test_parser_internal_quotes1() {
         let t = parser_extended("A, tp=7, ts=7, x=\'wicco'o'bot\'").unwrap();
-        assert_eq!(Data(7, 7, CstFact("A".to_string(), vec![Str("wicco'o'bot".to_string())])), t.1);
+        assert_eq!(Data(7, 7, Fact("A".to_string(), vec![Cst(Str("wicco'o'bot".to_string()))])), t.1);
     }
 
     #[test]
     fn tuple_test() {
-        let tmp = tuples("(1,2,3)").unwrap().1;
+        let tmp = tuples_cst("(1,2,3)").unwrap().1;
         assert_eq!(vec![Int(1), (Int(2)), (Int(3))], tmp[0]);
 
-        let tmp = tuples("(10,20,30)").unwrap().1;
+        let tmp = tuples_cst("(10,20,30)").unwrap().1;
         assert_eq!(vec![(Int(10)), (Int(20)), (Int(30))], tmp[0]);
     }
 
     #[test]
     fn tuples_test() {
-        let tmp = tuples("(1,2,3) (10,20,30)").unwrap().1;
+        let tmp = tuples_cst("(1,2,3) (10,20,30)").unwrap().1;
         assert_eq!(
             vec![
                 vec![(Int(1)), (Int(2)), (Int(3))],
@@ -541,7 +593,7 @@ mod tests {
             tmp
         );
 
-        let tmp = tuples("(4,626199108,3) (8,177376714,1)").unwrap().1;
+        let tmp = tuples_cst("(4,626199108,3) (8,177376714,1)").unwrap().1;
         assert_eq!(
             vec![
                 vec![(Int(4)), (Int(626199108)), (Int(3))],
@@ -553,7 +605,7 @@ mod tests {
 
     #[test]
     fn parse_result_test() {
-        let tmp = parse_result("@1 (time point 1): (4,626199108,3) (8,177376714,1)")
+        let tmp = parse_result_cst("@1 (time point 1): (4,626199108,3) (8,177376714,1)")
             .unwrap()
             .1;
         assert_eq!(tmp.0, 1);
@@ -569,7 +621,7 @@ mod tests {
 
     #[test]
     fn parse_result_test1() {
-        let tmp = parse_result("@1 (time point 1): (Int(4),Int(626199108),Int(3)) (Int(8),Int(177376714),Int(1))")
+        let tmp = parse_result_cst("@1 (time point 1): (Int(4),Int(626199108),Int(3)) (Int(8),Int(177376714),Int(1))")
             .unwrap()
             .1;
         assert_eq!(tmp.0, 1);
