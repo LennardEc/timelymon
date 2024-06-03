@@ -19,11 +19,13 @@ use operators::temporal_shared_functions::{process_interval, process_literal};
 use timeunits::TimeInterval;
 use types::Temporal::{EVENTUALLY, ONCE};
 
+
 pub trait TemporalJoin<G: Scope<Timestamp = TDataTime>> {
     fn temporal_temporal_connective(self, data_stream: Stream<G, Record>, time_stream: Stream<G, usize>, lhs_attrs: &Vec<String>, rhs_attrs: &Vec<String>, lhs_interval: TimeInterval, rhs_interval: TimeInterval, lhs_temporal: Temporal, rhs_temporal: Temporal, conjunction: Conjunction) -> (Vec<String>, Stream<G, Record>);
     fn lhs_logic(self, time_stream: Stream<G, usize>, lhs_attrs: &Vec<String>, lhs_interval: TimeInterval, lhs_temporal: Temporal) -> (Vec<String>, Stream<G, Record>);
     fn rhs_logic(self, time_stream: Stream<G, usize>, lhs_attrs: &Vec<String>, lhs_interval: TimeInterval, lhs_temporal: Temporal) -> (Vec<String>, Stream<G, Record>);
     fn base_join_once(self, data_stream: Stream<G, Record>, cycle: Stream<G, usize>, lhs_attrs: &Vec<String>, rhs_attrs: &Vec<String>) -> (Vec<String>, Stream<G, Record>);
+    fn temporal_base_join(self, data_stream: Stream<G, Record>, time_stream: Stream<G, usize>, lhs_attrs: &Vec<String>, rhs_attrs: &Vec<String>, interval: TimeInterval, temporal: Temporal) -> (Vec<String>, Stream<G, Record>);
 }
 
 impl<G: Scope<Timestamp = TDataTime>> TemporalJoin<G> for Stream<G, Record> {
@@ -706,6 +708,198 @@ impl<G: Scope<Timestamp = TDataTime>> TemporalJoin<G> for Stream<G, Record> {
                 });
 
                 if [rhs_input.frontier(), rhs_input.frontier(), time_input.frontier()].iter().all(|f| !f.less_equal(&Top) || f.frontier() == top_chain.borrow()) {
+                    cap = None;
+                }
+            }
+        });
+
+        (new_attrs, output_stream)
+    }
+
+    fn temporal_base_join(self, data_stream: Stream<G, Record>, time_stream: Stream<G, usize>, lhs_attrs: &Vec<String>, rhs_attrs: &Vec<String>, interval: TimeInterval, temporal: Temporal) -> (Vec<String>, Stream<G, Record>) {
+        println!("temporal base join");
+        let (new_attrs, lhs_key_indices, rhs_key_indices) = common_bound_variables(lhs_attrs.clone(), rhs_attrs.clone());
+        let mut obs_seq = ObservationSequence::init();
+        let top_chain = Antichain::from_elem(Top);
+
+        let process_time = if temporal == ONCE {includes_past} else {includes_future};
+
+        let lhs_fn_relevant_tps = if temporal == ONCE {once_compute_relevant_tp} else {eventually_compute_relevant_tp};
+        let lhs_fn_process_time = if temporal == ONCE {once_process_time} else {eventually_process_time};
+        // bundle data_input functions of both operators
+        let lhs_fn_process_data = if temporal == ONCE {once_fn_process_data} else {eventually_fn_process_data};
+
+        let between = if temporal == ONCE {once_between} else {eventually_between};
+        let key_range = if temporal == ONCE {find_relevant_key_range_once} else {find_relevant_key_range_eventually};
+
+
+        // Sub_key -> usize -> key -> (usize, usize, usize, bool)
+        let mut temporal_stash : HashMap<usize, HashMap<Vec<Constant>, HashMap<Vec<Constant>, (usize, usize, usize, bool)>>>  = HashMap::new();
+        let mut base_stash : HashMap<usize, HashMap<Vec<Constant>, Vec<Vec<Constant>>>> = HashMap::new();
+
+        let mut tp_to_ts: HashMap<usize, usize> = HashMap::with_capacity(8);
+        let mut ts_to_tp: HashMap<usize, (usize, usize)> = HashMap::with_capacity(8);
+
+        let mut received = false;
+        let mut lowest_tp_ts = 0;
+        let mut highest_tp_ts = 0;
+
+        let mut results = HashMap::new();
+
+        let lhs_pact = key_exchange_non_temporal!(lhs_key_indices.clone());
+        let rhs_pact = key_exchange_non_temporal!(rhs_key_indices.clone());
+
+        let output_stream = ternary_frontier( self, data_stream, time_stream, "Temporal_Base_Connective", lhs_pact, rhs_pact, Pipeline, move |capability, _| {
+            let mut time_vec = Vec::new();
+            let mut lhs_vec = Vec::new();
+            let mut rhs_vec = Vec::new();
+            let mut cap = Some(capability);
+            let mut notificator = FrontierNotificator::new();
+
+            move |time_input, lhs_input, rhs_input, output| {
+                time_input.for_each(|time, data| {
+                    if let TimePoint(tp) = time.time().clone() {
+                        notificator.notify_at(time.delayed(&TimePoint(tp)));
+                        let mut relevant_tp_rhs = HashSet::with_capacity(4);
+
+                        data.swap(&mut time_vec);
+                        for ts in time_vec.drain(..) {
+                            // update obs
+                            process_time(&mut tp_to_ts, &mut ts_to_tp, &mut obs_seq, tp, ts, &mut received, &mut lowest_tp_ts, &mut highest_tp_ts);
+
+                            // compute relevant tps
+                            relevant_tp_rhs = lhs_fn_relevant_tps(interval, ts, highest_tp_ts, &mut obs_seq);
+                        }
+                        let rhs_res = lhs_fn_process_time(&mut temporal_stash, &mut obs_seq, highest_tp_ts, relevant_tp_rhs, interval);
+
+                        // given new ts update the structures
+                        // attempt join
+                        for (tps, vals) in rhs_res {
+                            if let Some(tp_base_stash) = base_stash.get(&tps) {
+                                let mut res = Vec::new();
+                                for val in vals {
+                                    let (tmp_key, tmp_non_key) = split_keys(val, &lhs_key_indices);
+                                    if let Some(key_base_stash) = tp_base_stash.get(&tmp_key) {
+                                        for base_key in key_base_stash {
+                                            let mut join_tup = tmp_non_key.clone();
+                                            join_tup.append(&mut base_key.clone());
+                                            res.push(join_tup);
+                                        }
+                                    }
+                                }
+                                results.entry(tp).or_insert_with(|| Vec::new()).append(&mut res);
+                            }
+                        }
+                    } else {
+                        output.session(&time).give(vec![]);
+                    }
+                });
+
+                lhs_input.for_each(|time, data| {
+                    if let TimePoint(tp) = time.time().clone() {
+                        notificator.notify_at(time.delayed(&TimePoint(tp)));
+                        data.swap(&mut lhs_vec);
+                        let mut lhs_res = HashMap::new();
+                        // process rhs
+                        for lhs_tup in lhs_vec.drain(..) {
+                            for tmp_tp in lhs_fn_process_data(lhs_tup.clone(), lhs_key_indices.clone(), tp, highest_tp_ts, interval, &mut temporal_stash, &mut obs_seq) {
+                                lhs_res.entry(tmp_tp).or_insert_with(|| HashSet::new()).insert(lhs_tup.clone());
+                            }
+                        }
+
+                        // join
+                        for (tps, vals) in lhs_res {
+                            if let Some(tp_base_stash) = base_stash.get(&tps) {
+                                let mut res = Vec::new();
+                                for val in vals {
+                                    let (tmp_key, tmp_non_key) = split_keys(val, &lhs_key_indices);
+                                    if let Some(key_base_stash) = tp_base_stash.get(&tmp_key) {
+                                        for base_key in key_base_stash {
+                                            let mut join_tup = tmp_non_key.clone();
+                                            join_tup.append(&mut base_key.clone());
+                                            res.push(join_tup);
+                                        }
+                                    }
+                                }
+                                results.entry(tp).or_insert_with(|| Vec::new()).append(&mut res);
+                            }
+                        }
+                    }
+                });
+
+                rhs_input.for_each(|time, data| {
+                    if let TimePoint(tp) = time.time().clone() {
+                        notificator.notify_at(time.delayed(&TimePoint(tp)));
+                        data.swap(&mut rhs_vec);
+                        // process rhs
+                        for rhs_tup in rhs_vec.drain(..) {
+                            let (key, non_key) = split_keys(rhs_tup.clone(), &rhs_key_indices);
+                            save_keyed_tuple(&key, &non_key, tp, &mut base_stash);
+                            // get relevant
+                            // todo since there is an interval it has to go back to the earliest to hit all, key range is not returning a range
+                            let k : Vec<&usize> = temporal_stash.keys().collect();
+                            if let Some(relevant_tp) = key_range(k, tp) {
+                                if let Some(tp_tmp_stash) = temporal_stash.get(&relevant_tp) {
+                                    if let Some(keys_tmp_stash) = tp_tmp_stash.get(&key) {
+                                        let mut res = Vec::new();
+                                        for (tmp_key, tup) in keys_tmp_stash.iter() {
+                                            //println!("{:?} -> {:?}", tmp_key, tup);
+                                            if tup.3 && between(tup.1, tup.2, tp, interval.is_infinite()) {
+                                                let mut join_tup = tmp_key.clone();
+                                                join_tup.append(&mut non_key.clone());
+                                                res.push(join_tup);
+                                            }
+                                        }
+                                        results.entry(tp).or_insert_with(|| Vec::new()).append(&mut res);
+                                    }
+                                }
+                            }
+                        }
+
+                        for (tps, xs) in temporal_stash.clone() {
+                            println!("{:?}", tps);
+                            for (sub_key, key) in xs.clone() {
+                                println!("   {:?}", sub_key);
+                                for (full_key, tup) in key.clone() {
+                                    println!("     {:?} -> {:?}", full_key, tup);
+                                }
+                            }
+                        }
+                    } else {
+                        output.session(&time).give(vec![]);
+                    }
+                });
+
+                if let Some(capas) = cap.as_mut() {
+                    results.retain(|send_tp, v| {
+                        output.session(&capas.delayed(&TimePoint(*send_tp))).give_iterator(v.drain(..));
+                        false
+                    });
+                }
+
+                notificator.for_each(&[time_input.frontier(), rhs_input.frontier()], |time, _| {
+                    if let TimePoint(tp) = time.time().clone() {
+                        // connective dictates clean up
+                        match temporal {
+                            ONCE => {
+                                once_clean_up(&mut tp_to_ts, tp, &mut temporal_stash, interval);
+                                base_stash.remove(&tp);
+
+                                if let Some(cap) = cap.as_mut() {
+                                    cap.downgrade(&TimePoint(tp + 1));
+                                }
+                            }
+                            EVENTUALLY => {
+                                let has_ts = tp_to_ts.contains_key(&tp);
+                                if !interval.is_infinite() && has_ts {
+                                   // eventually_clean_up(&mut tp_to_ts, &mut ts_to_tp, tp, lowest_tp_ts, &mut lhs_stash, lhs_interval)
+                                }
+                            }
+                        }
+                    }
+                });
+
+                if [lhs_input.frontier(), rhs_input.frontier(), time_input.frontier()].iter().all(|f| !f.less_equal(&Top) || f.frontier() == top_chain.borrow()) {
                     cap = None;
                 }
             }

@@ -39,13 +39,14 @@ fn main() {
 
     let functions : Vec<(String, InputMode)> = vec![
         ("Timely_in_order".to_string(), InOrder),
-        ("Timely_reverse".to_string(), Reverse),
-        ("Timely_out_order".to_string(), OooEpoch),
-        ("Timely_out_order_tuple".to_string(), OooTuple),
-        ("Timely_delay".to_string(), Delay)];
+        //("Timely_reverse".to_string(), Reverse),
+        //("Timely_out_order".to_string(), OooEpoch),
+        //("Timely_out_order_tuple".to_string(), OooTuple),
+        ("Timely_delay".to_string(), Delay)
+        ];
 
-    let data_specs = vec![250]; //vec![50, 100, 150, 200, 250, 300, 350, 400, 450, 500];
-    let num_workers = vec![1, 2, 4, 6];
+    let data_specs = vec![50, 100, 150, 200, 250, 300, 350, 400, 450, 500];
+    let num_workers = vec![1, 6];
     let num_runs = 3;
 
     let mut res = Vec::new();
@@ -104,7 +105,7 @@ fn main() {
 
 
             // verimon
-            let mut time_per_run = Vec::new();
+            /*let mut time_per_run = Vec::new();
             for _ in 0..num_runs {
                 let full_time = Instant::now();
                 measure_function_monpoly(
@@ -119,7 +120,7 @@ fn main() {
                 tmp_time += t;
             }
             tmp_time /= num_runs;
-            res.push((policy_name.to_string(),data, "VeriMon".to_string(), 1, tmp_time as usize));
+            res.push((policy_name.to_string(),data, "VeriMon".to_string(), 1, tmp_time as usize));*/
         }
     }
 

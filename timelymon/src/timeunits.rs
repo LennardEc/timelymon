@@ -9,7 +9,17 @@ pub struct TimeInterval {
 
 impl TimeInterval {
     pub fn new(start: TS, end: TS) -> TimeInterval {
-        TimeInterval { start, end }
+        match (start, end) {
+            (FINITE(a), FINITE(b)) => {
+                if b >= a {
+                    TimeInterval { start, end }
+                } else {
+                    panic!("Lower bound of the interval is higher than upper bound [{:?}, {:?})", a,b)
+                }
+            }
+            (INFINITY, _) => panic!("Lower bound cannot be infinite"),
+            _ => TimeInterval { start, end }
+        }
     }
 
     pub fn get_start(self) -> Option<usize> {

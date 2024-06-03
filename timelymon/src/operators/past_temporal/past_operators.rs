@@ -11,7 +11,7 @@ use operators::data_structures::observation_sequence::InfinityIntervalsReturn::L
 use operators::data_structures::partial_sequence::{contains, PartialSequence, SatisfactionDs};
 use operators::non_temporal_shared_functions::{get_common_variables, split_keys_values};
 use operators::operator_templates::{binary_advanced_loop_frontier, ternary_frontier};
-use operators::temporal_shared_functions::{deduplicated_output, not_deduplicated_output, process_alpha, process_beta, process_interval, process_literal, stream_deduplicated_output, stream_not_deduplicated_output};
+use operators::temporal_shared_functions::{deduplicated_output, not_deduplicated_output, process_alpha, process_beta, process_interval, process_literal, store_alpha, stream_deduplicated_output, stream_not_deduplicated_output};
 use parser::formula_syntax_tree::Constant;
 use timeunits::TimeInterval;
 
@@ -93,25 +93,19 @@ impl<G: Scope<Timestamp = TDataTime>> PastOperators<G> for Stream<G, Record> {
         let mut unique_beta : HashMap<usize, HashSet<Vec<Constant>>> = HashMap::with_capacity(8);
         let mut unique_res : HashMap<usize, HashSet<Vec<Constant>>> = HashMap::with_capacity(8);
 
-        let mut times : Vec<usize> = Vec::with_capacity(8);
-
         let output_stream = ternary_frontier(self, rhs_stream, time_stream, "Since", Pipeline, Pipeline, Pipeline, move |_, _| {
             let mut time_vec = Vec::new();
             let mut lhs_vec = Vec::new();
             let mut rhs_vec = Vec::new();
+            let mut notificator = FrontierNotificator::new();
 
             move |time_input, lhs_input,  rhs_input, output| {
                 time_input.for_each(|time, data| {
                     if let TimePoint(tp) = time.time().clone() {
+                        notificator.notify_at(time.delayed(&TimePoint(tp)));
                         data.swap(&mut time_vec);
                         for tfv in time_vec.drain(..) {
                             time_table.entry(tp).or_insert_with(|| tfv);
-                        }
-
-                        if let Some(val) = alpha_queue.get_mut(&tp) {
-                            for tuple in val.drain(..) {
-                                out(process_alpha(tp, &mut time_table, tuple, &mut alphas, interval, true), &mut results, &mut unique_res);
-                            }
                         }
 
                         if let Some(val) = beta_queue.get_mut(&tp) {
@@ -120,7 +114,12 @@ impl<G: Scope<Timestamp = TDataTime>> PastOperators<G> for Stream<G, Record> {
                             }
                         }
 
-                        times.push(tp);
+                        if let Some(val) = alpha_queue.get_mut(&tp) {
+                            for tuple in val.drain(..) {
+                                out(process_alpha(tuple, &mut alphas, &mut time_table, interval), &mut results, &mut unique_res);
+                            }
+                        }
+
                         results.iter_mut().for_each(|(tp_tmp, data)| {
                             if tp_tmp >= &tp {
                                 output.session(&time.delayed(&TimePoint(*tp_tmp))).give_iterator(data.drain(..));
@@ -133,12 +132,15 @@ impl<G: Scope<Timestamp = TDataTime>> PastOperators<G> for Stream<G, Record> {
 
                 lhs_input.for_each(|time, data| {
                     if let TimePoint(tp) = time.time().clone() {
+                        notificator.notify_at(time.delayed(&TimePoint(tp)));
                         data.swap(&mut lhs_vec);
                         for tuple in lhs_vec.drain(..) {
                             // todo try to deduct from context if we can output without knowing the ts
                             if time_table.get(&tp).is_some() {
-                                out(process_alpha(tp, &mut time_table, tuple, &mut alphas, interval, true), &mut results, &mut unique_res);
+                                store_alpha(tp, tuple.clone(), &mut alphas, true);
+                                out(process_alpha(tuple, &mut alphas, &mut time_table, interval), &mut results, &mut unique_res);
                             } else {
+                                store_alpha(tp, tuple.clone(), &mut alphas, true);
                                 alpha_queue.entry(tp).or_insert_with(|| Vec::new()).push(tuple);
                             }
                         };
@@ -156,6 +158,7 @@ impl<G: Scope<Timestamp = TDataTime>> PastOperators<G> for Stream<G, Record> {
 
                 rhs_input.for_each(|time, data| {
                     if let TimePoint(tp) = time.time().clone() {
+                        notificator.notify_at(time.delayed(&TimePoint(tp)));
                         data.swap(&mut rhs_vec);
                         for tuple in rhs_vec.drain(..) {
                             if time_table.get(&tp).is_some() {
@@ -175,12 +178,10 @@ impl<G: Scope<Timestamp = TDataTime>> PastOperators<G> for Stream<G, Record> {
                     }
                 });
 
-                let frontiers = &[time_input.frontier(), lhs_input.frontier(), rhs_input.frontier()];
-                times.retain(|time| {
-                    if frontiers.iter().all(|f| !f.less_equal(&TimePoint(*time))) {
-                        let tp = time.clone();
+                notificator.for_each(&[time_input.frontier(), lhs_input.frontier(), rhs_input.frontier()], |time, _| {
+                    if let TimePoint(tp) = time.time().clone() {
                         alphas.iter_mut().for_each(|(_, ds)| {
-                            ds.safe_remove_subscriber(&mut time_table, interval, tp);
+                           ds.safe_remove_subscriber(&mut time_table, interval, tp);
                         });
 
                         results.remove(&tp);
@@ -188,9 +189,6 @@ impl<G: Scope<Timestamp = TDataTime>> PastOperators<G> for Stream<G, Record> {
                         unique_beta.remove(&tp).unwrap_or_default();
                         beta_queue.remove(&tp).unwrap_or_default();
                         alpha_queue.remove(&tp).unwrap_or_default();
-                        false
-                    } else {
-                        true
                     }
                 });
             }
@@ -800,6 +798,8 @@ pub fn mem_since(beta_ts: usize, alpha_ts: usize, time_interval: TimeInterval) -
     let mut a = 0;
     let mut is_right_infinite = false;
     let mut b = 0;
+
+    println!("B: {beta_ts}  A: {alpha_ts}");
 
     match time_interval.get_start() {
         None => is_left_infinite = true,

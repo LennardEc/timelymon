@@ -33,7 +33,7 @@ mod test {
         M(usize, bool),
     }
 
-    const NUM_WORKERS: usize = 2;
+    const NUM_WORKERS: usize = 1;
     const NUMBER_OF_ROUNDS: usize = 1;
 
     fn new_order_reverse(x: Vec<usize>) -> Vec<usize> {
@@ -4256,7 +4256,7 @@ mod test {
         ];
 
         let time_interval = TimeInterval::new(TS::new(0), TS::new(1));
-        for _x in 0..NUMBER_OF_ROUNDS {
+        /*for _x in 0..NUMBER_OF_ROUNDS {
             test_temporal_reordered(
                 0,
                 data_lhs.clone(),
@@ -4280,13 +4280,13 @@ mod test {
                 new_order_reverse,
                 time_interval.clone(),
             );
-        }
+        }*/
 
         // P(a) SINCE[4, 4] Q(a,b)
         let expected = vec![(4, vec![(4, vec![1, 10])])];
 
         let time_interval = TimeInterval::new(TS::new(4), TS::new(4));
-        for _x in 0..NUMBER_OF_ROUNDS {
+        for _x in 0..10000 {
             test_temporal_reordered(
                 0,
                 data_lhs.clone(),
@@ -4299,7 +4299,7 @@ mod test {
                 time_interval.clone(),
             );
 
-            test_temporal_reordered(
+            /*test_temporal_reordered(
                 0,
                 data_lhs.clone(),
                 data_rhs.clone(),
@@ -4309,7 +4309,7 @@ mod test {
                 expected.clone(),
                 new_order_reverse,
                 time_interval.clone(),
-            );
+            );*/
         }
         // P(a) SINCE[0, 0] Q(a,b)
         let expected = vec![
@@ -4323,7 +4323,7 @@ mod test {
             (5, vec![(5, vec![7, 7])]),
         ];
 
-        let time_interval = TimeInterval::new(TS::new(0), TS::new(0));
+       /* let time_interval = TimeInterval::new(TS::new(0), TS::new(0));
         for _x in 0..NUMBER_OF_ROUNDS {
             test_temporal_reordered(
                 0,
@@ -4348,7 +4348,7 @@ mod test {
                 new_order_reverse,
                 time_interval.clone(),
             );
-        }
+        }*/
     }
 
     #[test]

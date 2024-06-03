@@ -28,6 +28,7 @@ pub enum Expr {
     Once(Box<Expr>, TimeInterval),
     Eventually(Box<Expr>, TimeInterval),
 
+    TemporalBaseJoin(Box<Expr>, Box<Expr>, TimeInterval, Temporal),
     MergedJoinProto(Box<Expr>, Box<Expr>, TimeInterval),
     TemporalTemporalJoin(Box<Expr>, Box<Expr>, TimeInterval, TimeInterval, Temporal, Temporal),
     LhsLogic(Box<Expr>, TimeInterval, Temporal),
@@ -186,6 +187,12 @@ fn optimize_cases(plan : Expr) -> Expr {
             match (new_lhs, new_rhs) {
                 (EMPTY, _) | (_, EMPTY) => EMPTY,
                 (FULL, FULL) => FULL,
+                (Expr::Eventually(lhs, interval), base) => {
+                    TemporalBaseJoin(Box::from(Expr::Eventually(lhs, interval)), Box::from(base), interval, EVENTUALLY)
+                }
+                (Expr::Once(lhs, interval), base) => {
+                    TemporalBaseJoin(Box::from(Expr::Once(lhs, interval)), Box::from(base), interval, ONCE)
+                }
                 /*(LhsLogic(lhs, lhs_interval, lhs_t), LhsLogic(rhs, rhs_interval, rhs_t)) => {
                     let lhs = LhsLogic(lhs, lhs_interval, lhs_t);
                     let rhs = RhsLogic(rhs, rhs_interval, rhs_t);

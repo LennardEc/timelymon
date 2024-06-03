@@ -109,6 +109,8 @@ fn main() {
         policy
     };
 
+    // todo check if formula is monitorable
+
     let (res, mut tp_to_ts) = if let Some(path_data) = some_path_data {
         let (r, tpts) = execute_from_file(new_policy.clone(), path_data.clone(), options.clone());
         (r, tpts)
@@ -220,22 +222,20 @@ fn execute_from_stdin(policy: String, options: OperatorOptions) -> (Vec<(usize, 
                                     input.session(cap.delayed(&TimePoint(tp))).give(val);
                                     worker.step();
                                 } else {
-                                    current_segment.push(val)
+                                    input.session(cap.delayed(&TimePoint(tp))).give(val);
+                                    threshold += 1;
                                 }
                             } else {
                                 time_input.session(time_cap.delayed(&TimePoint(tp))).give(ts);
-                                threshold = threshold + current_segment.len();
 
                                 if options.get_step() == 1 {
                                     input.session(cap.delayed(&TimePoint(tp))).give(val.clone());
-                                } else {
-                                    input.session(cap.delayed(&TimePoint(tp))).give_iterator(current_segment.drain(..));
                                 }
 
-                                //current_segment.clear();
                                 current = tp;
-                                current_segment.push(val.clone());
                                 worker.step();
+                                threshold += 1;
+                                input.session(cap.delayed(&TimePoint(tp))).give(val);
                             }
                         } else {
                             current = tp;
@@ -246,7 +246,8 @@ fn execute_from_stdin(policy: String, options: OperatorOptions) -> (Vec<(usize, 
                                 input.session(cap.delayed(&TimePoint(tp))).give(val);
                                 worker.step();
                             } else {
-                                current_segment.push(val)
+                                input.session(cap.delayed(&TimePoint(tp))).give(val);
+                                threshold += 1;
                             }
                         }
                     }

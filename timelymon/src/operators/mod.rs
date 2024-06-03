@@ -9,6 +9,7 @@ pub mod temporal_shared_functions;
 pub mod past_temporal;
 mod data_structures;
 pub mod future_temporal;
+pub mod source;
 mod operator_test;
 
 pub mod merged_operators;

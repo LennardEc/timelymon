@@ -11,7 +11,7 @@ use operators::data_structures::observation_sequence::InfinityIntervalsReturn::L
 use operators::data_structures::partial_sequence::{contains, PartialSequence, SatisfactionDs};
 use operators::non_temporal_shared_functions::{get_common_variables, split_keys_values};
 use operators::operator_templates::{binary_advanced_loop_frontier, ternary_frontier, unary_simple_loop_frontier};
-use operators::temporal_shared_functions::{deduplicated_output, not_deduplicated_output, process_alpha, process_beta, process_interval, process_literal, stream_deduplicated_output, stream_not_deduplicated_output};
+use operators::temporal_shared_functions::{deduplicated_output, not_deduplicated_output, process_alpha, process_beta, process_interval, process_literal, store_alpha, stream_deduplicated_output, stream_not_deduplicated_output};
 use parser::formula_syntax_tree::Constant;
 use timeunits::TimeInterval;
 
@@ -140,7 +140,8 @@ impl<G: Scope<Timestamp = TDataTime>> FutureOperators<G> for Stream<G, Record> {
 
                         if let Some(val) = alpha_queue.get_mut(&tp) {
                             for tuple in val.drain(..) {
-                                out(process_alpha(tp, &mut time_table, tuple, &mut alphas, interval, false), &mut results, &mut unique_res);
+                                out(process_alpha(tuple, &mut alphas, &mut time_table, interval), &mut results, &mut unique_res);
+                                //out(process_alpha(tp, &mut time_table, tuple, &mut alphas, interval, false), &mut results, &mut unique_res);
                             }
                         }
                     } else {
@@ -154,9 +155,12 @@ impl<G: Scope<Timestamp = TDataTime>> FutureOperators<G> for Stream<G, Record> {
                         data.swap(&mut lhs_vec);
                         for tuple in lhs_vec.drain(..) {
                             if time_table.get(&tp).is_some() {
-                                out(process_alpha(tp, &mut time_table, tuple, &mut alphas, interval, false), &mut results, &mut unique_res);
+                                store_alpha(tp, tuple.clone(), &mut alphas, false);
+                                out(process_alpha(tuple, &mut alphas, &mut time_table, interval), &mut results, &mut unique_res);
+                                //out(process_alpha(tp, &mut time_table, tuple, &mut alphas, interval, false), &mut results, &mut unique_res);
                             } else {
                                 // todo integrate directly
+                                store_alpha(tp, tuple.clone(), &mut alphas, false);
                                 alpha_queue.entry(tp).or_insert_with(|| Vec::new()).push(tuple);
                             }
                         };
@@ -880,6 +884,8 @@ pub fn mem_until(beta_ts: usize, alpha_ts: usize, time_interval: TimeInterval) -
     let mut a = 0;
     let mut is_right_infinite = false;
     let mut b = 0;
+
+    println!("B: {beta_ts}  A: {alpha_ts}");
 
     match time_interval.get_start() {
         None => is_left_infinite = true,

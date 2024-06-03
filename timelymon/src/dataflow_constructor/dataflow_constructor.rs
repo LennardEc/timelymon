@@ -31,6 +31,8 @@ use operators::non_temporal_shared_functions::{find_common_bound_variables, get_
 use operators::past_temporal::past_operators::PastOperators;
 use operators::quantifiers::quantifier_operator::QuantifierOperators;
 use operators::relational::relational_operators::RelationalOperators;
+use operators::source::source::extract_base_blue_prints;
+use operators::source::source::SourceBase;
 use types::TDataTime::{TimePoint, Top};
 use operators::support::support_operators::SupportOperators;
 use parser::formula_parser::parse_formula_fact;
@@ -44,20 +46,25 @@ type TimeStream<G> = Stream<G, usize>;
 struct DataflowConstructor<G: Scope<Timestamp = TDataTime>> {
     data_stream: Stream<G, Formula>,
     stream_map: HashMap<Expr, (Vec<String>, MonitorStream<G>)>,
-    time_stream: Stream<G, usize>
+    time_stream: Stream<G, usize>,
+    source_op: Stream<G, Record>
 }
 
 pub fn create_dataflow<G: Scope<Timestamp = TDataTime>>(policy: Formula, data_stream: DataStream<G>, time_stream: TimeStream<G>, options: OperatorOptions) -> (Vec<String>, MonitorStream<G>) {
+    let plan = generate_evaluation_plan(&policy.clone());
+    let optimized_plan = optimize_evaluation_plan(plan.clone());
+    println!("{:?}", optimized_plan);
+
+    let blue_prints = extract_base_blue_prints(optimized_plan.clone());
+    let source_op = SourceBase::source_base(&data_stream, blue_prints);
     let output_time_steam = time_stream.clone();
     let mut dataflow_constructor = DataflowConstructor {
         data_stream,
         stream_map: HashMap::new(),
-        time_stream
+        time_stream,
+        source_op,
     };
-
-    let mut visitor = 0;
-    let plan = generate_evaluation_plan(&policy.clone());
-    let optimized_plan = optimize_evaluation_plan(plan.clone());
+    let mut visitor = 1;
     dataflow_constructor.create_stream(&mut visitor, optimized_plan.clone(), options.clone());
 
     if dataflow_constructor.stream_exists(optimized_plan.clone()) {
@@ -163,7 +170,7 @@ impl<'a, G: Scope<Timestamp = TDataTime>> DataflowConstructor<G> {
                     let mut notifier = FrontierNotificator::new();
                     let mut stash: HashMap<usize, HashSet<Formula>> = HashMap::new();
                     move |input, output| {
-                        while let Some((time, data)) = input.next() {
+                        input.for_each(|time, data| {
                             notifier.notify_at(time.delayed(&time));
                             let tp_opt = if let TimePoint(x) = time.time() { Some(x) } else { None };
                             if tp_opt.is_none() {
@@ -214,7 +221,7 @@ impl<'a, G: Scope<Timestamp = TDataTime>> DataflowConstructor<G> {
                                     _ => {}
                                 };
                             });
-                        }
+                        });
 
                         notifier.for_each(&[input.frontier()], |time, _inf| {
                             if let TimePoint(tp) = time.time() {
@@ -279,11 +286,12 @@ impl<'a, G: Scope<Timestamp = TDataTime>> DataflowConstructor<G> {
                 move |input, output| {
                     while let Some((time, data)) = input.next() {
                         data.iter().for_each(|_| {
-                            if let TDataTime::TimePoint(_) = time.time() {
+                            output.session(&time).give(vec![val.clone()]);
+                            /*if let TimePoint(_) = time.time() {
                                 output.session(&time).give(vec![val.clone()]);
                             } else {
                                 output.session(&time).give(vec![]);
-                            };
+                            };*/
                         });
                     }
                 }
@@ -333,9 +341,9 @@ impl<'a, G: Scope<Timestamp = TDataTime>> DataflowConstructor<G> {
             Equals(var, arg) => {
                 self.create_value_stream(visitor, var.clone(), *arg)
             }
-            Fact(f_name, f_args) => {
+            Fact(_f_name, _f_args) => {
                 let new_attrs = get_attributes(plan.clone(), let_attrs_map);
-                for (pred_name, alpha_attrs) in let_stream_map.keys() {
+                /*for (pred_name, alpha_attrs) in let_stream_map.keys() {
                     if &f_name == pred_name && f_args.len() == alpha_attrs.len() {
                         let let_stream = let_stream_map.get(&(pred_name.clone(), alpha_attrs.clone())).unwrap().clone();
 
@@ -344,7 +352,7 @@ impl<'a, G: Scope<Timestamp = TDataTime>> DataflowConstructor<G> {
 
                         return (new_attrs, stream);
                     }
-                }
+                }*/
                 let (_, stream) = self.create_base_stream(visitor, &plan);
                 (new_attrs, stream)
             }
@@ -355,6 +363,14 @@ impl<'a, G: Scope<Timestamp = TDataTime>> DataflowConstructor<G> {
             RhsLogic(e1, t, e) => {
                 let (at, lhs) = self.create_stream_from_evaluation_plan(visitor, *e1.clone(), options.clone(), let_stream_map, let_attrs_map);
                 lhs.distribute(&mut 0, false, &at, &vec![]).rhs_logic(self.time_stream.broadcast(), &at, t, e)
+            }
+            TemporalBaseJoin(lhs, base, interval, t) => {
+                let (at, temp_stream) = self.create_stream_from_evaluation_plan(visitor, *lhs.clone(), options.clone(), let_stream_map, let_attrs_map);
+                let (at1, base_stream) = self.create_stream_from_evaluation_plan(visitor, *base.clone(), options, let_stream_map, let_attrs_map);
+                let stream = temp_stream.
+                    //distribute(&mut 0, false, &at, &vec![]).
+                    temporal_base_join(base_stream, self.time_stream.broadcast(), &at, &at1, interval, t).1;
+                (merge_variables_string(at.clone(), at1.clone()), stream)
             }
             TemporalTemporalJoin(e1, e2, i1, i2, t1, t2) => {
                 let (at, lhs) = self.create_stream_from_evaluation_plan(visitor, *e1.clone(), options.clone(), let_stream_map, let_attrs_map);
@@ -617,7 +633,7 @@ fn fv(args : Vec<Arg>) -> Vec<String> {
 
 
 //True for Predicate without constants and without duplicates
-fn is_simple_mode(args : Vec<Arg>) -> bool {
+pub fn is_simple_mode(args : Vec<Arg>) -> bool {
     let mut duplicates = HashSet::with_capacity(args.len());
     let mut no_duplicate = true;
     let mut no_constant = true;
@@ -638,7 +654,7 @@ fn is_simple_mode(args : Vec<Arg>) -> bool {
     return no_duplicate && no_constant
 }
 
-fn new_split_fact(f: &Expr) -> (String, Vec<Arg>) {
+pub fn new_split_fact(f: &Expr) -> (String, Vec<Arg>) {
     let mut name = String::new();
     let mut args = Vec::new();
 
@@ -661,7 +677,7 @@ fn new_split_fact(f: &Expr) -> (String, Vec<Arg>) {
 //                      None => x := Some d
 //                      | Some v => if v=d then Some G else None
 
-fn match_vars(ts : Vec<Arg>, ds : Vec<Arg>) -> Option<HashMap<Arg, Arg>> {
+pub fn match_vars(ts : Vec<Arg>, ds : Vec<Arg>) -> Option<HashMap<Arg, Arg>> {
     let mut tmp : HashMap<Arg, Arg> = HashMap::with_capacity(ds.len());
     return match match_vars_internal_iter(ts, ds, &mut tmp) {
         None => None,

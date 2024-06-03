@@ -1,4 +1,5 @@
 use std::collections::{HashMap, HashSet};
+use itertools::Itertools;
 use types::Record;
 use operators::data_structures::partial_sequence::{PartialSequence, SatisfactionDs};
 use operators::future_temporal::future_operators::mem_until;
@@ -35,6 +36,8 @@ pub fn compute_alpha_satisfactions(alpha_ds: &mut PartialSequence, time_table: &
         alpha_ds.output()
     };
 
+    println!("{:?}", out);
+
     let fun = if alpha_ds.since_or_until {mem_since} else {mem_until};
     let mut new_res = Vec::with_capacity(out.len());
 
@@ -42,9 +45,17 @@ pub fn compute_alpha_satisfactions(alpha_ds: &mut PartialSequence, time_table: &
         if vals.len() > 0 {
             let beta_ts = *time_table.get(&bound).unwrap_or(&0);
             for i in vals[0]..vals[1] + 1 {
-                let alpha_ts = *time_table.get(&i).unwrap_or(&0);
+                print!(" {i} ");
+                // if default use obsseq to potentially approximate
+                let alpha_ts = *time_table.get(&i).unwrap_or_else( || {println!("  Default hit");&0});
+                for (tp_, ts_) in time_table.clone().iter().sorted() {
+                    println!("{:?} -> {:?}", tp_, ts_);
+                }
                 if fun(beta_ts, alpha_ts, time_interval) {
+                    println!("   true");
                     new_res.push((i, valuation.clone()));
+                } else {
+                    println!("   false");
                 }
             }
         }
@@ -94,12 +105,34 @@ pub fn process_beta(
     return satisfied;
 }
 
+// split process alpha into process and store, also for beta
 
-// for since and until
-pub fn process_alpha(tp: usize, tp_to_ts: &mut HashMap<usize, usize>, tuple: Vec<Constant>, alphas: &mut HashMap<Vec<Constant>, PartialSequence>, interval: TimeInterval, mode : bool, ) -> Vec<(usize, Vec<Constant>)> {
+pub fn store_alpha(tp: usize, tuple: Vec<Constant>, alphas: &mut HashMap<Vec<Constant>, PartialSequence>, mode: bool) {
     // insert alpha tuple in data structure either by create a new entry or updating an existing one
     // also update all betas subscribed to the index entry or create an entry
+    if !alphas.contains_key(&tuple) {
+        let mut ds = PartialSequence::empty(mode);
+        ds.insert(tp);
+        alphas.insert(tuple.clone(), ds);
+    } else {
+        alphas.entry(tuple.clone()).or_default().insert(tp);
+    }
+}
+
+pub fn process_alpha(tuple: Vec<Constant>, alphas: &mut HashMap<Vec<Constant>, PartialSequence>, tp_to_ts: &mut HashMap<usize, usize>, interval: TimeInterval) -> Vec<(usize, Vec<Constant>)> {
+    let alpha_ds = alphas.entry(tuple).or_default();
+    let mut subs_length = 0;
+    alpha_ds.subscriber.iter().for_each(|(_k,v)| subs_length += v.len());
+    let mut res = Vec::with_capacity(subs_length);
+    res.append(&mut compute_alpha_satisfactions(alpha_ds, &tp_to_ts, interval, false, vec![]));
+    return res;
+}
+
+
+// for since and until
+/*pub fn process_alpha(tp: usize, tp_to_ts: &mut HashMap<usize, usize>, tuple: Vec<Constant>, alphas: &mut HashMap<Vec<Constant>, PartialSequence>, interval: TimeInterval, mode : bool, ) -> Vec<(usize, Vec<Constant>)> {
     // insert alpha tuple in data structure either by create a new entry or updating an existing one
+    // also update all betas subscribed to the index entry or create an entry
     if !alphas.contains_key(&tuple) {
         let mut ds = PartialSequence::empty(mode);
         ds.insert(tp);
@@ -114,7 +147,7 @@ pub fn process_alpha(tp: usize, tp_to_ts: &mut HashMap<usize, usize>, tuple: Vec
     let mut res = Vec::with_capacity(subs_length);
     res.append(&mut compute_alpha_satisfactions(alpha_ds, &tp_to_ts, interval, false, vec![]));
     return res;
-}
+}*/
 
 pub fn stream_deduplicated_output(vals : Vec<usize>, tuple: Vec<Constant>, results : &mut HashMap<usize, Vec<Record>>, unique_res : &mut HashMap<usize, HashSet<Vec<Constant>>>) {
     for tp_tmp in vals {
