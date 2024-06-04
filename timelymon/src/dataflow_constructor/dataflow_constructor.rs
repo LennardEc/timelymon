@@ -356,16 +356,11 @@ impl<'a, G: Scope<Timestamp = TDataTime>> DataflowConstructor<G> {
                         return (new_attrs, stream);
                     }
                 }*/
-                //&self.source_op;
-                //let (_, stream) = self.create_base_stream(visitor, &plan);
-                //(new_attrs, self.source_op.clone())
                 if let Some(output_id) = self.expr_to_base.get(&plan) {
                     (new_attrs, self.source_handles[*output_id].clone())
                 } else {
                     panic!("Output stream for {:?} is missing", plan)
                 }
-
-                //(new_attrs, stream)
             }
             LhsLogic(e1, t, e) => {
                 let (at, lhs) = self.create_stream_from_evaluation_plan(visitor, *e1.clone(), options.clone(), let_stream_map, let_attrs_map);

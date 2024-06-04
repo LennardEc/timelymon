@@ -36,7 +36,6 @@ impl<G: Scope<Timestamp = TDataTime>> SourceBase<G> for Stream<G, Formula> {
         for (i, blue) in blue_print.iter().enumerate() {
             if let Expr::Fact(name, args) = blue.clone() {
                 expr_to_output.insert(blue.clone(), i);
-                //println!("{:?} -> {:?}", name, blue);
                 let simple = is_simple_mode(args.clone());
                 blue_prints.entry(name).or_insert_with(|| Vec::new()).push((simple, blue.clone(), 0, i));
             }
@@ -65,18 +64,15 @@ impl<G: Scope<Timestamp = TDataTime>> SourceBase<G> for Stream<G, Formula> {
                         match d.clone() {
                             Formula::Fact(name, vec) => {
                                 if let Some(blue_print) = blue_prints.get_mut(&name) {
-                                    //println!("  {:?}", blue_print);
                                     for blue_print_tuple in blue_print {
                                         let (_, args) = new_split_fact(&blue_print_tuple.1);
                                         if vec.is_empty()  {
                                             blue_print_tuple.2 += 1;
-                                            //println!("out");
                                             outputs[blue_print_tuple.3].session(&time).give(vec![]);
                                             break;
                                         }
 
                                         if blue_print_tuple.0 {
-                                            //println!("simple mode");
                                             // simple mode
                                             if let Some(tp) = tp_opt {
                                                 let mut tmp = Vec::with_capacity(vec.len());
@@ -99,7 +95,6 @@ impl<G: Scope<Timestamp = TDataTime>> SourceBase<G> for Stream<G, Formula> {
                                                     tmp1.insert(d.clone());
                                                     stash.insert(*tp, tmp1);
                                                     blue_print_tuple.2 += 1;
-                                                    //println!("out");
                                                     outputs[blue_print_tuple.3].session(&time).give(tmp);
                                                     break;
                                                 }
@@ -127,7 +122,6 @@ impl<G: Scope<Timestamp = TDataTime>> SourceBase<G> for Stream<G, Formula> {
                                                         if !stash.entry(*tp).or_default().contains(d) {
                                                             stash.entry(*tp).or_default().insert(d.clone());
                                                             blue_print_tuple.2 += 1;
-                                                            //println!("out");
                                                             outputs[blue_print_tuple.3].session(&time).give(new_vars);
                                                             break;
                                                         } else {
@@ -138,7 +132,6 @@ impl<G: Scope<Timestamp = TDataTime>> SourceBase<G> for Stream<G, Formula> {
                                                         tmp.insert(d.clone());
                                                         stash.insert(*tp, tmp);
                                                         blue_print_tuple.2 += 1;
-                                                        //println!("out");
                                                         outputs[blue_print_tuple.3].session(&time).give(new_vars);
                                                         break;
                                                     }
@@ -147,7 +140,6 @@ impl<G: Scope<Timestamp = TDataTime>> SourceBase<G> for Stream<G, Formula> {
                                         }
                                     }
                                 }
-                                //println!("");
                             }
                             _ => {}
                         }
