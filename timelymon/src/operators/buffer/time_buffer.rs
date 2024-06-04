@@ -20,7 +20,9 @@ impl<G: Scope<Timestamp = TDataTime>> TimeBuffers<G> for Stream<G, usize> {
             move |input1, input2, output| {
                 input1.for_each(|time, data| {
                     data.swap(&mut vector);
-                    stash.push_back((time.retain(), vector.clone()));
+                    if let TDataTime::TimePoint(_) = time.time() {
+                        stash.push_back((time.retain(), vector.clone()));
+                    }
                 });
 
                 input2.for_each(|_time, data| {

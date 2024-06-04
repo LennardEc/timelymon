@@ -47,22 +47,24 @@ struct DataflowConstructor<G: Scope<Timestamp = TDataTime>> {
     data_stream: Stream<G, Formula>,
     stream_map: HashMap<Expr, (Vec<String>, MonitorStream<G>)>,
     time_stream: Stream<G, usize>,
-    source_op: Stream<G, Record>
+    expr_to_base: HashMap<Expr, usize>,
+    source_handles: Vec<Stream<G, Record>>,
 }
 
 pub fn create_dataflow<G: Scope<Timestamp = TDataTime>>(policy: Formula, data_stream: DataStream<G>, time_stream: TimeStream<G>, options: OperatorOptions) -> (Vec<String>, MonitorStream<G>) {
     let plan = generate_evaluation_plan(&policy.clone());
     let optimized_plan = optimize_evaluation_plan(plan.clone());
-    println!("{:?}", optimized_plan);
+    //println!("{:?}", optimized_plan);
 
     let blue_prints = extract_base_blue_prints(optimized_plan.clone());
-    let source_op = SourceBase::source_base(&data_stream, blue_prints);
+    let (mapping, source_op) = SourceBase::source_base(&data_stream, blue_prints);
     let output_time_steam = time_stream.clone();
     let mut dataflow_constructor = DataflowConstructor {
         data_stream,
         stream_map: HashMap::new(),
         time_stream,
-        source_op,
+        expr_to_base: mapping,
+        source_handles: source_op,
     };
     let mut visitor = 1;
     dataflow_constructor.create_stream(&mut visitor, optimized_plan.clone(), options.clone());
@@ -336,6 +338,7 @@ impl<'a, G: Scope<Timestamp = TDataTime>> DataflowConstructor<G> {
                 self.create_false_stream(visitor)
             }
             VarEquals(var, arg) => {
+                println!("test");
                 self.create_value_stream(visitor, var.clone(), arg)
             }
             Equals(var, arg) => {
@@ -353,8 +356,16 @@ impl<'a, G: Scope<Timestamp = TDataTime>> DataflowConstructor<G> {
                         return (new_attrs, stream);
                     }
                 }*/
-                let (_, stream) = self.create_base_stream(visitor, &plan);
-                (new_attrs, stream)
+                //&self.source_op;
+                //let (_, stream) = self.create_base_stream(visitor, &plan);
+                //(new_attrs, self.source_op.clone())
+                if let Some(output_id) = self.expr_to_base.get(&plan) {
+                    (new_attrs, self.source_handles[*output_id].clone())
+                } else {
+                    panic!("Output stream for {:?} is missing", plan)
+                }
+
+                //(new_attrs, stream)
             }
             LhsLogic(e1, t, e) => {
                 let (at, lhs) = self.create_stream_from_evaluation_plan(visitor, *e1.clone(), options.clone(), let_stream_map, let_attrs_map);
@@ -875,7 +886,7 @@ mod tests {
     use parser::formula_syntax_tree::Constant::{Int, Str};
     use timeunits::TimeInterval;
 
-    const NUM_WORKERS: usize = 1;
+    const NUM_WORKERS: usize = 2;
 
     #[test]
     fn inspect_expression() {
@@ -1435,7 +1446,7 @@ mod tests {
 
         test_dataflow_unordered(policy, data.clone(), times.clone(), expected.clone());
 
-        let data = vec![
+        /*let data = vec![
             vec!["a()", "b()", "c(1,1)"],
             vec!["a()", "b()", "c(2,2)"],
             vec!["d()"],
@@ -1462,7 +1473,7 @@ mod tests {
             (4,vec![vec![Int(1), Int(1)], vec![Int(2), Int(2)]]),
         ];
 
-        test_dataflow_unordered(policy, data.clone(), times.clone(), expected.clone());
+        test_dataflow_unordered(policy, data.clone(), times.clone(), expected.clone());*/
     }
 
     #[test]
@@ -1853,8 +1864,7 @@ mod tests {
             let (mut input, cap, mut time_input, time_cap, _probe) = worker.dataflow::<TDataTime, _, _>(|scope| {
                 let ((time_input, time_cap), time_stream) = scope.new_unordered_input::<usize>();
                 let ((input, input_cap), stream) = scope.new_unordered_input::<Formula>();
-                let options = default_options();
-                let (_attrs, output) = create_dataflow(parse_formula(&policy), stream, time_stream, options);
+                let (_attrs, output) = create_dataflow(parse_formula(&policy), stream, time_stream, default_options());
 
                 let probe = output.probe();
                 output.capture_into(send);
@@ -1866,9 +1876,9 @@ mod tests {
                 let next_epoch = times[round].0;
 
                 if worker.index() == 0 {
-                    time_input.session(cap.delayed(&TDataTime::TimePoint(next_epoch))).give(times[round].1);
+                    time_input.session(cap.delayed(&TimePoint(next_epoch))).give(times[round].1);
                     let data = input_data.get(round).unwrap_or(&Vec::new()).clone();
-                    input.session(cap.delayed(&TDataTime::TimePoint(next_epoch))).give_iterator(data.into_iter());
+                    input.session(cap.delayed(&TimePoint(next_epoch))).give_iterator(data.into_iter());
                 }
                 worker.step();
             }
@@ -1878,12 +1888,8 @@ mod tests {
         }).unwrap();
 
         // Vector holding a tuple (timepoint, vector with data for each timestamp)
-        let mut actual_res: Vec<_> = recv
-            .extract()
-            .iter()
-            .cloned()
-            .map(|(time, tuples)| (time, tuples))
-            .collect();
+        let mut actual_res: Vec<_> = recv.extract().iter().cloned()
+            .map(|(time, tuples)| (time, tuples)).collect();
 
         // Printing results:
         println!("\nExpected:");

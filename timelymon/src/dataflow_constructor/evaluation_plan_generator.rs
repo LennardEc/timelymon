@@ -190,9 +190,9 @@ fn optimize_cases(plan : Expr) -> Expr {
                 (Expr::Eventually(lhs, interval), base) => {
                     TemporalBaseJoin(Box::from(Expr::Eventually(lhs, interval)), Box::from(base), interval, EVENTUALLY)
                 }
-                (Expr::Once(lhs, interval), base) => {
+                /*(Expr::Once(lhs, interval), base) => {
                     TemporalBaseJoin(Box::from(Expr::Once(lhs, interval)), Box::from(base), interval, ONCE)
-                }
+                }*/
                 /*(LhsLogic(lhs, lhs_interval, lhs_t), LhsLogic(rhs, rhs_interval, rhs_t)) => {
                     let lhs = LhsLogic(lhs, lhs_interval, lhs_t);
                     let rhs = RhsLogic(rhs, rhs_interval, rhs_t);

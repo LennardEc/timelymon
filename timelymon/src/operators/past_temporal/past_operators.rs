@@ -799,7 +799,7 @@ pub fn mem_since(beta_ts: usize, alpha_ts: usize, time_interval: TimeInterval) -
     let mut is_right_infinite = false;
     let mut b = 0;
 
-    println!("B: {beta_ts}  A: {alpha_ts}");
+    //println!("B: {beta_ts}  A: {alpha_ts}");
 
     match time_interval.get_start() {
         None => is_left_infinite = true,

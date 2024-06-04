@@ -36,7 +36,7 @@ pub fn compute_alpha_satisfactions(alpha_ds: &mut PartialSequence, time_table: &
         alpha_ds.output()
     };
 
-    println!("{:?}", out);
+    //println!("{:?}", out);
 
     let fun = if alpha_ds.since_or_until {mem_since} else {mem_until};
     let mut new_res = Vec::with_capacity(out.len());
@@ -45,17 +45,17 @@ pub fn compute_alpha_satisfactions(alpha_ds: &mut PartialSequence, time_table: &
         if vals.len() > 0 {
             let beta_ts = *time_table.get(&bound).unwrap_or(&0);
             for i in vals[0]..vals[1] + 1 {
-                print!(" {i} ");
+                //print!(" {i} ");
                 // if default use obsseq to potentially approximate
                 let alpha_ts = *time_table.get(&i).unwrap_or_else( || {println!("  Default hit");&0});
-                for (tp_, ts_) in time_table.clone().iter().sorted() {
+                /*for (tp_, ts_) in time_table.clone().iter().sorted() {
                     println!("{:?} -> {:?}", tp_, ts_);
-                }
+                }*/
                 if fun(beta_ts, alpha_ts, time_interval) {
-                    println!("   true");
+                    //println!("   true");
                     new_res.push((i, valuation.clone()));
                 } else {
-                    println!("   false");
+                    //println!("   false");
                 }
             }
         }

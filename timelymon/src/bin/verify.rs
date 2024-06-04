@@ -54,14 +54,14 @@ fn main() {
                         for md in vec![2,5] {
                             for sd in vec![5, 15, 25] {
                                 let path_data = format!("./data/{}/{}K{}md{}sd_out_of_order.csv", formula_name, num, md, sd);
-                                println!("{}    run {i}", path_data);
+                                println!("{}    run {:?}/{num_runs}", path_data, i+1);
                                 let path_result = format!("./data/{}/result_{}K", formula_name, num);
                                 input_function(formula.clone(), path_data.clone(), path_result.clone(), num_workers, mode);
                             }
                         }
                     } else {
                         let path_data = format!("./data/{}/{}{}K{}TS.csv", formula_name, name, num, num);
-                        println!("{}    run {i}", path_data);
+                        println!("{}    run {:?}/{num_runs}", path_data, i+1);
                         let path_result = format!("./data/{}/result_{}K", formula_name, num);
                         input_function(formula.clone(), path_data.clone(), path_result.clone(), num_workers, mode);
                     }

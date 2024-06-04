@@ -49,6 +49,8 @@ pub struct Subscriber {
 pub struct PartialSequence {
     pub(crate) satisfactions: Vec<Intervals>,
     pub(crate) since_or_until: bool,
+    // reconsider mapping
+    // consider overlap
     pub(crate) subscriber: HashMap<Vec<Constant>, Vec<(usize, usize)>>,
 }
 
@@ -315,7 +317,7 @@ impl SatisfactionDs for PartialSequence {
                     res.push((sub_rec.clone(), result_range, sub.0));
                 }
             }
-        }else {
+        } else {
             for (sub_rec, subs) in self.subscriber.iter_mut() {
                 for sub in subs {
                     let b = if self.since_or_until {sub.0 + 1} else {if sub.0 > 1 { sub.0 - 1 } else { 0 }};
