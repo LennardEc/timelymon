@@ -369,19 +369,17 @@ impl<G: Scope<Timestamp = TDataTime>> PastOperators<G> for Stream<G, Record> {
         let mut received = false;
         let mut highest_tp_ts = 0;
 
-        let mut times : Vec<usize> = Vec::with_capacity(8);
-
         let out = if !deduplication {stream_deduplicated_output} else {stream_not_deduplicated_output};
         let (output_stream, output_time, output_data) = binary_advanced_loop_frontier(self, time_stream, "Once", Pipeline, Pipeline, move |capability, _info| {
             let mut data_vec = Vec::new();
             let mut time_vec = Vec::new();
+            let mut notifier = FrontierNotificator::new();
             let mut cap = Some(capability);
 
             move |time_input, data_input, output, time_feedback, data_feedback| {
                 time_input.for_each(|time, data| {
                     if let TimePoint(tp) = time.time().clone() {
-                        times.push(tp);
-                        times.sort();
+                        notifier.notify_at(time.delayed(&TimePoint(tp)));
                         let mut relevant_tp: HashSet<usize> = HashSet::with_capacity(4);
                         // the betas at the tp also need to know about the new ts/tp
                         relevant_tp.insert(tp);
@@ -474,6 +472,7 @@ impl<G: Scope<Timestamp = TDataTime>> PastOperators<G> for Stream<G, Record> {
 
                 data_input.for_each(|time, data| {
                     if let TimePoint(tp) = time.time().clone() {
+                        notifier.notify_at(time.delayed(&TimePoint(tp)));
                         data.swap(&mut data_vec);
                         for tuple in data_vec.drain(..) {
                             let has_tp = unique_beta.contains_key(&tp);
@@ -519,16 +518,15 @@ impl<G: Scope<Timestamp = TDataTime>> PastOperators<G> for Stream<G, Record> {
                     }
                 });
 
-                let frontiers = &[time_input.frontier(), data_input.frontier()];
-                times.retain(|tp| {
-                    if frontiers.iter().all(|f| !f.less_equal(&TimePoint(*tp))) {
+                notifier.for_each(&[time_input.frontier(), data_input.frontier()], |time, _| {
+                    if let TimePoint(tp) = time.time() {
                         if let Some(cap) = cap.as_mut() {
                             cap.downgrade(&TimePoint(tp + 1));
                         }
 
                         // no clean up if infinite
                         if !interval.is_infinite() {
-                            if let Some(frontier_ts) = tp_to_ts.get(&tp) {
+                            if let Some(frontier_ts) = tp_to_ts.get(tp) {
                                 // compute highest tp
                                 let highest_ts = *frontier_ts;
                                 new_beta.retain(|k, _v| {
@@ -543,11 +541,8 @@ impl<G: Scope<Timestamp = TDataTime>> PastOperators<G> for Stream<G, Record> {
                             }
                         }
 
-                        results.remove(&tp);
-                        unique_res.remove(&tp).unwrap_or_default();
-                        false
-                    } else {
-                        true
+                        results.remove(tp);
+                        unique_res.remove(tp).unwrap_or_default();
                     }
                 });
 

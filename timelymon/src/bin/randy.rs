@@ -441,7 +441,7 @@ fn timely_benchmark(worker_num: Vec<i32>, operators: Vec<i32>, free_variables: V
 
 
 fn main() {
-    let operators = vec![10, 50, 100];//, 150, 200, 250];vec![5, 10, 15, 20, 25, 30, 35, 40, 45, 50];//, 55, 60, 65, 70, 75, 80, 85, 90, 95, 100];
+    let operators = vec![10, 50, 100, 150, 200, 250];//, 150, 200, 250];vec![5, 10, 15, 20, 25, 30, 35, 40, 45, 50];//, 55, 60, 65, 70, 75, 80, 85, 90, 95, 100];
     let free_variables = vec![0];//2, 4, 6, 8, 10];
     let trace_len = vec![200];//0, 50, 100];//, 150, 200];//, 100];//, 250];
     let num_formulas = 10;

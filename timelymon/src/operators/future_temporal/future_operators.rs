@@ -407,20 +407,18 @@ impl<G: Scope<Timestamp = TDataTime>> FutureOperators<G> for Stream<G, Record> {
         let mut lowest_tp_ts = 0;
         let mut highest_tp_ts = 0;
 
-        let mut times = Vec::with_capacity(8);
-
         let out = if !deduplication {stream_deduplicated_output} else {stream_not_deduplicated_output};
 
         let (output_stream, output_time, output_data) = binary_advanced_loop_frontier(self, time_stream, "Eventually", Pipeline, Pipeline,  move |capability, _info| {
             let mut data_vec = Vec::new();
             let mut time_vec = Vec::new();
+            let mut notifier = FrontierNotificator::new();
             let mut cap = Some(capability);
 
             move |time_input, data_input, output, time_feedback, data_feedback| {
                 time_input.for_each(|time, data| {
                     if let TimePoint(tp) = time.time().clone() {
-                        times.push(tp);
-                        times.sort();
+                        notifier.notify_at(time.delayed(&TimePoint(tp)));
                         let mut relevant_tp: HashSet<usize> = HashSet::with_capacity(4);
                         // the betas at the tp also need to know about the new ts/tp
                         relevant_tp.insert(tp);
@@ -500,6 +498,7 @@ impl<G: Scope<Timestamp = TDataTime>> FutureOperators<G> for Stream<G, Record> {
 
                 data_input.for_each(|time, data| {
                     if let TimePoint(tp) = time.time().clone() {
+                        notifier.notify_at(time.delayed(&TimePoint(tp)));
                         data.swap(&mut data_vec);
                         for tuple in data_vec.drain(..) {
                             // beta part, subscribe beta
@@ -545,17 +544,16 @@ impl<G: Scope<Timestamp = TDataTime>> FutureOperators<G> for Stream<G, Record> {
                     }
                 });
 
-                let frontiers = &[time_input.frontier(), data_input.frontier()];
-                times.retain(|current_tp| {
-                    if frontiers.iter().all(|f| !f.less_equal(&TimePoint(*current_tp))) {
-                        let has_ts = tp_to_ts.contains_key(&current_tp);
+                notifier.for_each(&[time_input.frontier(), data_input.frontier()], |time, _| {
+                    if let TimePoint(tp) = time.time() {
+                        let has_ts = tp_to_ts.contains_key(tp);
 
                         // never release capability if infinite
                         if !interval.is_infinite() && has_ts {
                             let b = interval.get_raw_end();
 
                             // get the ts of the frontier tp
-                            let current_ts = *tp_to_ts.entry(*current_tp).or_default();
+                            let current_ts = *tp_to_ts.entry(*tp).or_default();
 
                             // get all tps for this ts and below
                             if !(b > current_ts) {
@@ -581,9 +579,6 @@ impl<G: Scope<Timestamp = TDataTime>> FutureOperators<G> for Stream<G, Record> {
                                 }
                             }
                         }
-                        false
-                    } else {
-                        true
                     }
                 });
 
