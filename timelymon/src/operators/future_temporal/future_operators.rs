@@ -50,6 +50,15 @@ pub trait FutureOperators<G: Scope<Timestamp = TDataTime>> {
         options: OperatorOptions,
     ) -> (Vec<String>, Stream<G, Record>, Stream<G, Record>, Stream<G, Record>);
 
+    fn eventually_a_inf(
+        &self,
+        visitor: &mut usize,
+        time_stream: &Stream<G, usize>,
+        attrs: &Vec<String>,
+        interval: TimeInterval,
+        options: OperatorOptions,
+    ) -> (Vec<String>, Stream<G, Record>, Stream<G, Record>, Stream<G, Record>);
+
     fn eventually_zero_inf(
         &self,
         visitor: &mut usize,
@@ -447,47 +456,28 @@ impl<G: Scope<Timestamp = TDataTime>> FutureOperators<G> for Stream<G, Record> {
                             }
 
                             let lower = interval.get_raw_start() + ts;
-                            if interval.is_infinite() {
-                                match obs_seq.associated_upper_bound_ts(lower) {
-                                    Literal(a) => { for i in a..highest_tp_ts + 1 { relevant_tp.insert(i); } }
-                                    InfinityIntervalsReturn::Interval(a, _) => { for i in a..highest_tp_ts + 1 { relevant_tp.insert(i); } }
-                                    _ => {}
-                                };
-                            } else {
-                                let upper = interval.get_raw_end() + ts;
-                                match obs_seq.associated_interval_ts_exact(lower, upper) {
-                                    Literal(a) => {
-                                        for i in a..highest_tp_ts + 1 { relevant_tp.insert(i); }
-                                    }
-                                    InfinityIntervalsReturn::Interval(a, b) => {
-                                        for i in a..b + 1 { relevant_tp.insert(i); }
-                                    }
-                                    _ => {}
-                                };
+                            let upper = interval.get_raw_end() + ts;
+                            match obs_seq.associated_interval_ts_exact(lower, upper) {
+                                Literal(a) => {
+                                    for i in a..highest_tp_ts + 1 { relevant_tp.insert(i); }
+                                }
+                                InfinityIntervalsReturn::Interval(a, b) => {
+                                    for i in a..b + 1 { relevant_tp.insert(i); }
+                                }
+                                _ => {}
+                            };
+                        }
+
+                        for (rec, range) in process_eventually_time_finite(&mut new_beta, &mut obs_seq, interval, relevant_tp) {
+                            if !range.is_empty() {
+                                let mut vals = Vec::with_capacity(range.len());
+                                for x in range {
+                                    vals.push(x);
+                                }
+                                out(vals, rec, &mut results, &mut unique_res);
                             }
                         }
 
-                        if interval.is_infinite() {
-                            for (rec, range) in process_eventually_time_infinite(&mut new_beta, &mut obs_seq, interval, relevant_tp) {
-                                if !range.is_empty() {
-                                    let mut vals = Vec::with_capacity(range.len());
-                                    for x in range {
-                                        vals.push(x);
-                                    }
-                                    out(vals, rec, &mut results, &mut unique_res);
-                                }
-                            }
-                        } else {
-                            for (rec, range) in process_eventually_time_finite(&mut new_beta, &mut obs_seq, interval, relevant_tp) {
-                                if !range.is_empty() {
-                                    let mut vals = Vec::with_capacity(range.len());
-                                    for x in range {
-                                        vals.push(x);
-                                    }
-                                    out(vals, rec, &mut results, &mut unique_res);
-                                }
-                            }
-                        };
                         if level == 2 || level == 3 {
                             time_feedback.session(&time).give(vec![]);
                         }
@@ -509,18 +499,10 @@ impl<G: Scope<Timestamp = TDataTime>> FutureOperators<G> for Stream<G, Record> {
 
                             if !is_contained {
                                 unique_beta.entry(tp).or_insert_with(|| HashSet::new()).insert(tuple.clone());
-                                if interval.is_infinite() {
-                                    // infinite interval
-                                    let vals = process_eventually_data_infinite(tuple.clone(), tp, interval, &mut new_beta, &mut obs_seq);
-                                    if !vals.is_empty() {
-                                        out(vals, tuple, &mut results, &mut unique_res);
-                                    }
-                                } else {
-                                    // finite interval
-                                    let vals = process_eventually_data_finite(tuple.clone(), tp, interval, &mut new_beta, &mut obs_seq);
-                                    if !vals.is_empty() {
-                                        out(vals, tuple, &mut results, &mut unique_res);
-                                    }
+                                // finite interval
+                                let vals = process_eventually_data_finite(tuple.clone(), tp, interval, &mut new_beta, &mut obs_seq);
+                                if !vals.is_empty() {
+                                    out(vals, tuple, &mut results, &mut unique_res);
                                 }
                             }
                         };
@@ -546,10 +528,8 @@ impl<G: Scope<Timestamp = TDataTime>> FutureOperators<G> for Stream<G, Record> {
 
                 notifier.for_each(&[time_input.frontier(), data_input.frontier()], |time, _| {
                     if let TimePoint(tp) = time.time() {
-                        let has_ts = tp_to_ts.contains_key(tp);
-
                         // never release capability if infinite
-                        if !interval.is_infinite() && has_ts {
+                        if tp_to_ts.contains_key(tp) {
                             let b = interval.get_raw_end();
 
                             // get the ts of the frontier tp
@@ -579,6 +559,183 @@ impl<G: Scope<Timestamp = TDataTime>> FutureOperators<G> for Stream<G, Record> {
                                 }
                             }
                         }
+                    }
+                });
+
+
+                if [data_input.frontier(), time_input.frontier()].iter().all(|f| !f.less_equal(&Top) || f.frontier() == top_chain.borrow()) {
+                    cap = None;
+                }
+            }
+        });
+
+        (attrs.clone(), output_stream, output_time, output_data)
+    }
+
+    fn eventually_a_inf(&self, visitor: &mut usize, time_stream: &Stream<G, usize>, attrs: &Vec<String>, interval: TimeInterval, options: OperatorOptions) -> (Vec<String>, Stream<G, Record>, Stream<G, Record>, Stream<G, Record>) {
+        *visitor = visitor.clone() + 1;
+        // get the common subset and the location of the key variables in the rhs
+        // data structures
+        let mut obs_seq = ObservationSequence::init();
+        let deduplication = options.get_deduplication();
+        let level = options.get_future_flow_control_level();
+        let top_chain = Antichain::from_elem(Top);
+        // tp -> ts mapping
+        let mut tp_to_ts: HashMap<usize, usize> = HashMap::with_capacity(8);
+        let mut ts_to_tp: HashMap<usize, (usize, usize)> = HashMap::with_capacity(8);
+        // Result: save time together with data, in each iteration iterate of each non empty entrance and send data
+        let mut results: HashMap<usize, Vec<Record>> = HashMap::with_capacity(8);
+
+        // beta tp, beta ts, upper bound, lower bound, produced
+        // tuple -> Vec<(beta_tp : usize, lower_bound_output : usize, upper_bound_output : usize)>
+        let mut new_beta : HashMap<usize, HashMap<Vec<Constant>, (usize, usize, usize, bool)>> = HashMap::with_capacity(8);
+        let mut unique_beta : HashMap<usize, HashSet<Vec<Constant>>> = HashMap::with_capacity(8);
+        let mut unique_res : HashMap<usize, HashSet<Vec<Constant>>> = HashMap::with_capacity(8);
+
+        let mut received = false;
+        let mut lowest_tp_ts = 0;
+        let mut highest_tp_ts = 0;
+
+        let out = if !deduplication {stream_deduplicated_output} else {stream_not_deduplicated_output};
+
+        let (output_stream, output_time, output_data) = binary_advanced_loop_frontier(self, time_stream, "Eventually", Pipeline, Pipeline,  move |capability, _info| {
+            let mut data_vec = Vec::new();
+            let mut time_vec = Vec::new();
+            let mut notifier = FrontierNotificator::new();
+            let mut cap = Some(capability);
+
+            move |time_input, data_input, output, time_feedback, data_feedback| {
+                time_input.for_each(|time, data| {
+                    if let TimePoint(tp) = time.time().clone() {
+                        notifier.notify_at(time.delayed(&TimePoint(tp)));
+                        let mut relevant_tp: HashSet<usize> = HashSet::with_capacity(4);
+                        // the betas at the tp also need to know about the new ts/tp
+                        relevant_tp.insert(tp);
+                        data.swap(&mut time_vec);
+                        for ts in time_vec.drain(..) {
+                            tp_to_ts.entry(tp).or_insert_with(|| ts);
+                            obs_seq.insert(tp, ts);
+                            if !received {
+                                lowest_tp_ts = tp;
+                                highest_tp_ts = tp;
+                                received = true;
+
+                                ts_to_tp.entry(ts).or_insert_with(|| (tp, tp));
+                            } else {
+                                lowest_tp_ts = min(lowest_tp_ts, tp);
+                                highest_tp_ts = max(highest_tp_ts, tp);
+
+                                if ts_to_tp.contains_key(&ts) {
+                                    if let Some(tup) = ts_to_tp.get_mut(&ts) {
+                                        tup.0 = min(tup.0, tp);
+                                        tup.1 = max(tup.1, tp);
+                                    }
+                                } else {
+                                    ts_to_tp.entry(ts).or_insert_with(|| (tp, tp));
+                                }
+                            }
+
+                            let lower = interval.get_raw_start() + ts;
+                            match obs_seq.associated_upper_bound_ts(lower) {
+                                Literal(a) => { for i in a..highest_tp_ts + 1 { relevant_tp.insert(i); } }
+                                InfinityIntervalsReturn::Interval(a, _) => { for i in a..highest_tp_ts + 1 { relevant_tp.insert(i); } }
+                                _ => {}
+                            };
+                        }
+
+                        for (rec, range) in process_eventually_time_infinite(&mut new_beta, &mut obs_seq, interval, relevant_tp) {
+                            if !range.is_empty() {
+                                let mut vals = Vec::with_capacity(range.len());
+                                for x in range {
+                                    vals.push(x);
+                                }
+                                out(vals, rec, &mut results, &mut unique_res);
+                            }
+                        }
+
+                        if level == 2 || level == 3 {
+                            time_feedback.session(&time).give(vec![]);
+                        }
+                    } else {
+                        output.session(&time).give(vec![]);
+                    }
+                });
+
+                data_input.for_each(|time, data| {
+                    if let TimePoint(tp) = time.time().clone() {
+                        notifier.notify_at(time.delayed(&TimePoint(tp)));
+                        data.swap(&mut data_vec);
+                        for tuple in data_vec.drain(..) {
+                            // beta part, subscribe beta
+                            let has_tp = unique_beta.contains_key(&tp);
+                            let is_contained = if has_tp {
+                                unique_beta.entry(tp).or_insert_with(|| HashSet::new()).contains(&tuple)
+                            } else { false };
+
+                            if !is_contained {
+                                unique_beta.entry(tp).or_insert_with(|| HashSet::new()).insert(tuple.clone());
+                                // infinite interval
+                                let vals = process_eventually_data_infinite(tuple.clone(), tp, interval, &mut new_beta, &mut obs_seq);
+                                if !vals.is_empty() {
+                                    out(vals, tuple, &mut results, &mut unique_res);
+                                }
+                            }
+                        };
+
+                        if level == 1 || level == 3 {
+                            data_feedback.session(&time).give(vec![]);
+                        }
+                    } else {
+                        output.session(&time).give(vec![]);
+                    }
+                });
+
+                results.retain(|_,d| {
+                    !d.is_empty()
+                });
+
+                // send result at respective time point
+                results.iter_mut().for_each(|(tp_tmp, data)| {
+                    if let Some(cap) = cap.as_mut() {
+                        output.session(&cap.delayed(&TimePoint(*tp_tmp))).give_iterator(data.drain(..));
+                    }
+                });
+
+                notifier.for_each(&[time_input.frontier(), data_input.frontier()], |time, _| {
+                    if let TimePoint(tp) = time.time() {
+                        let has_ts = tp_to_ts.contains_key(tp);
+
+                        // never release capability if infinite
+                        /*if !interval.is_infinite() && has_ts {
+                            let b = interval.get_raw_end();
+
+                            // get the ts of the frontier tp
+                            let current_ts = *tp_to_ts.entry(*tp).or_default();
+
+                            // get all tps for this ts and below
+                            if !(b > current_ts) {
+                                let cut_off = current_ts - b;
+                                let mut to_remove = Vec::new();
+
+                                if let Some((_low, up)) = ts_to_tp.get_mut(&cut_off) {
+                                    let range: Vec<usize> = (lowest_tp_ts..(*up + 1)).collect();
+                                    to_remove = range;
+                                }
+
+                                for t in to_remove {
+                                    if let Some(cap) = cap.as_mut() {
+                                        cap.downgrade(&TimePoint(t + 1));
+                                        lowest_tp_ts = t + 1;
+                                    }
+
+                                    new_beta.remove(&t);
+                                    unique_res.remove(&t).unwrap_or_default();
+                                    unique_beta.remove(&t).unwrap_or_default();
+                                    results.remove(&t);
+                                    obs_seq.clean_up(t, *tp_to_ts.entry(t).or_default());
+                                }
+                            }
+                        }*/
                     }
                 });
 

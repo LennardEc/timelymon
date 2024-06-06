@@ -7613,16 +7613,30 @@ mod test {
 
                     let output = match join_var {
                         0 => {
-                            lhs_stream
-                                .distribute(&mut 0, true, &lhs_attrs, &vec![])
-                                .once(&mut 0, &time_stream.broadcast(), &lhs_attrs, time_interval, default_options()).1
-                                .exhaust(&mut 0, time_stream.broadcast(),default_options())
+                            if time_interval.is_infinite() {
+                                lhs_stream
+                                    .distribute(&mut 0, true, &lhs_attrs, &vec![])
+                                    .once_a_inf(&mut 0, &time_stream.broadcast(), &lhs_attrs, time_interval, default_options()).1
+                                    .exhaust(&mut 0, time_stream.broadcast(), default_options())
+                            } else {
+                                lhs_stream
+                                    .distribute(&mut 0, true, &lhs_attrs, &vec![])
+                                    .once(&mut 0, &time_stream.broadcast(), &lhs_attrs, time_interval, default_options()).1
+                                    .exhaust(&mut 0, time_stream.broadcast(), default_options())
+                            }
                         }
                         1 => {
-                            lhs_stream
-                                .distribute(&mut 0, true, &lhs_attrs, &vec![])
-                                .eventually(&mut 0, &time_stream.broadcast(), &lhs_attrs, time_interval, default_options()).1
-                                .exhaust(&mut 0, time_stream.broadcast(),default_options())
+                            if time_interval.is_infinite() {
+                                lhs_stream
+                                    .distribute(&mut 0, true, &lhs_attrs, &vec![])
+                                    .eventually_a_inf(&mut 0, &time_stream.broadcast(), &lhs_attrs, time_interval, default_options()).1
+                                    .exhaust(&mut 0, time_stream.broadcast(), default_options())
+                            } else {
+                                lhs_stream
+                                    .distribute(&mut 0, true, &lhs_attrs, &vec![])
+                                    .eventually(&mut 0, &time_stream.broadcast(), &lhs_attrs, time_interval, default_options()).1
+                                    .exhaust(&mut 0, time_stream.broadcast(), default_options())
+                            }
                         }
                         _ => panic!(),
                     };

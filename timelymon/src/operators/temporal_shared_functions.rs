@@ -44,6 +44,11 @@ pub fn compute_alpha_satisfactions(alpha_ds: &mut PartialSequence, time_table: &
     out.iter().for_each(|(valuation, vals, bound)| {
         if vals.len() > 0 {
             let beta_ts = *time_table.get(&bound).unwrap_or(&0);
+
+            // create vector here and store all tps for a valuation instead
+            // vec<(Valuation, Vec<usize>)>
+
+
             for i in vals[0]..vals[1] + 1 {
                 //print!(" {i} ");
                 // if default use obsseq to potentially approximate

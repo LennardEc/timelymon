@@ -1,7 +1,7 @@
 #![allow(dead_code)]
 
 use std::collections::{HashMap, HashSet};
-use std::iter::zip;
+use std::iter::{zip};
 
 use timely::dataflow::channels::pact::{Exchange, Pipeline};
 use timely::dataflow::operators::{Feedback, Map};
@@ -463,10 +463,18 @@ impl<'a, G: Scope<Timestamp = TDataTime>> DataflowConstructor<G> {
                             let (loop_time_handle, loop_time_stream) = scope.feedback(TDataTime::TimePoint(1));
                             let (loop_data_handle, loop_data_stream) = scope.feedback(TDataTime::TimePoint(1));
                             let buffer_input_stream = &self.time_stream.broadcast().time_buffer(&loop_time_stream);
-                            let (_, output, output_time, output_data) = stream
-                                .distribute(&mut 0, false, &vec![], &at)
-                                .data_buffer(&loop_data_stream, options.get_flow_control_batches())
-                                .once(&mut 0, buffer_input_stream, &at, interval, options);
+                            let (_, output, output_time, output_data) =
+                                if interval.is_infinite() {
+                                    stream
+                                        .distribute(&mut 0, false, &vec![], &at)
+                                        .data_buffer(&loop_data_stream, options.get_flow_control_batches())
+                                        .once_a_inf(&mut 0, buffer_input_stream, &at, interval, options)
+                                } else {
+                                    stream
+                                        .distribute(&mut 0, false, &vec![], &at)
+                                        .data_buffer(&loop_data_stream, options.get_flow_control_batches())
+                                        .once(&mut 0, buffer_input_stream, &at, interval, options)
+                                };
                             output_time.connect_loop(loop_time_handle);
                             output_data.connect_loop(loop_data_handle);
 
@@ -477,16 +485,28 @@ impl<'a, G: Scope<Timestamp = TDataTime>> DataflowConstructor<G> {
                             options.set_past_flow_control_level(1);
                             let (loop_handle, loop_stream) = scope.feedback(TDataTime::TimePoint(1));
                             let buffer_input_stream = &self.time_stream.broadcast().time_buffer(&loop_stream);
-                            let (_, output, output_time, _) = stream
-                                .distribute(&mut 0, false, &vec![], &at)
-                                .once(&mut 0, buffer_input_stream, &at, interval, options);
+                            let (_, output, output_time, _) =
+                                if interval.is_infinite() {
+                                    stream
+                                        .distribute(&mut 0, false, &vec![], &at)
+                                        .once_a_inf(&mut 0, buffer_input_stream, &at, interval, options)
+                                } else {
+                                    stream
+                                        .distribute(&mut 0, false, &vec![], &at)
+                                        .once(&mut 0, buffer_input_stream, &at, interval, options)
+                                };
                             output_time.connect_loop(loop_handle);
 
                             (at.clone(), output)
                         }
                     } else {
-                        (at.clone(), stream.distribute(&mut 0, false, &vec![], &at).
-                            once(visitor, &self.time_stream.broadcast(),&at, interval, options).1)
+                        if interval.is_infinite() {
+                            (at.clone(), stream.distribute(&mut 0, false, &vec![], &at).
+                                once_a_inf(visitor, &self.time_stream.broadcast(), &at, interval, options).1)
+                        } else {
+                            (at.clone(), stream.distribute(&mut 0, false, &vec![], &at).
+                                once(visitor, &self.time_stream.broadcast(), &at, interval, options).1)
+                        }
                     }
                 }
             }
@@ -494,7 +514,6 @@ impl<'a, G: Scope<Timestamp = TDataTime>> DataflowConstructor<G> {
                 let (at, stream) = self.create_stream_from_evaluation_plan(visitor, *e1.clone(), options.clone(), let_stream_map, let_attrs_map);
                 if interval.get_start() == Some(0) && interval.is_infinite() {
                     if options.get_flow_control() == false {
-                        //println!("ggggggggggg");
                         let mut scope = stream.scope();
                         let (loop_handle, loop_stream) = scope.feedback(Top);
                         let (_, output, output_data) = stream
@@ -515,10 +534,18 @@ impl<'a, G: Scope<Timestamp = TDataTime>> DataflowConstructor<G> {
                             let (loop_time_handle, loop_time_stream) = scope.feedback(Top);
                             let (loop_data_handle, loop_data_stream) = scope.feedback(Top);
                             let buffer_input_stream = &self.time_stream.broadcast().time_buffer(&loop_time_stream);
-                            let (_, output, output_time, output_data) = stream
-                                .distribute(&mut 0, false, &vec![], &at)
-                                .data_buffer(&loop_data_stream, options.get_flow_control_batches())
-                                .eventually(visitor, &buffer_input_stream,&at, interval, options);
+                            let (_, output, output_time, output_data) =
+                                if interval.is_infinite() {
+                                    stream
+                                        .distribute(&mut 0, false, &vec![], &at)
+                                        .data_buffer(&loop_data_stream, options.get_flow_control_batches())
+                                        .eventually_a_inf(visitor, &buffer_input_stream,&at, interval, options)
+                                } else {
+                                    stream
+                                        .distribute(&mut 0, false, &vec![], &at)
+                                        .data_buffer(&loop_data_stream, options.get_flow_control_batches())
+                                        .eventually(visitor, &buffer_input_stream,&at, interval, options)
+                                };
                             output_time.connect_loop(loop_time_handle);
                             output_data.connect_loop(loop_data_handle);
 
@@ -528,17 +555,30 @@ impl<'a, G: Scope<Timestamp = TDataTime>> DataflowConstructor<G> {
                             let mut scope = stream.scope();
                             options.set_future_flow_control_level(1);
                             let (loop_handle, loop_stream) = scope.feedback(Top);
-                            let (_, output, _, output_data) = stream
-                                .distribute(&mut 0, false, &vec![], &at)
-                                .data_buffer(&loop_stream, options.get_flow_control_batches())
-                                .eventually(visitor, &self.time_stream.broadcast(),&at, interval, options);
+                            let (_, output, _, output_data) =
+                                if interval.is_infinite() {
+                                    stream
+                                        .distribute(&mut 0, false, &vec![], &at)
+                                        .data_buffer(&loop_stream, options.get_flow_control_batches())
+                                        .eventually_a_inf(visitor, &self.time_stream.broadcast(), &at, interval, options)
+                                } else {
+                                    stream
+                                        .distribute(&mut 0, false, &vec![], &at)
+                                        .data_buffer(&loop_stream, options.get_flow_control_batches())
+                                        .eventually(visitor, &self.time_stream.broadcast(), &at, interval, options)
+                                };
                             output_data.connect_loop(loop_handle);
 
                             (at.clone(), output)
                         }
                     } else {
-                        (at.clone(), stream.distribute(&mut 0, false, &vec![], &at).
-                            eventually(visitor, &self.time_stream.broadcast(),&at, interval, options).1)
+                        if interval.is_infinite() {
+                            (at.clone(), stream.distribute(&mut 0, false, &vec![], &at).
+                                eventually_a_inf(visitor, &self.time_stream.broadcast(), &at, interval, options).1)
+                        } else {
+                            (at.clone(), stream.distribute(&mut 0, false, &vec![], &at).
+                                eventually(visitor, &self.time_stream.broadcast(), &at, interval, options).1)
+                        }
                     }
                 }
             }
