@@ -1148,6 +1148,119 @@ mod test {
     }
 
     #[test]
+    fn test_unary_eventually_interval_one_inf_deduplication() {
+        // betas
+        let data_rhs = vec![
+            vec![
+                StreamData::D(0, vec![1, 10]),
+                StreamData::D(0, vec![3, 10]),
+                StreamData::D(0, vec![4, 10]),
+                StreamData::D(0, vec![2, 100])
+            ],
+            vec![StreamData::M(1, true)],
+            vec![StreamData::D(2, vec![2, 100]), StreamData::D(2, vec![5, 5])],
+            vec![StreamData::D(3, vec![5, 5]), StreamData::D(3, vec![6, 6])],
+            vec![StreamData::D(4, vec![6, 6])],
+            vec![StreamData::D(5, vec![7, 7])],
+        ];
+
+        let expected = vec![
+            (0, vec![(0, vec![2, 100]), (0, vec![5,5]), (0, vec![6,6]), (0, vec![7,7])]),
+            (1, vec![(1, vec![2, 100]), (1, vec![5,5]), (1, vec![6,6]), (1, vec![7,7])]),
+            (2, vec![(2, vec![5,5]), (2, vec![6,6]), (2, vec![7,7])]),
+            (3, vec![(3, vec![6,6]), (3, vec![7,7])]),
+            (4, vec![(4, vec![7,7])]),
+        ];
+
+        let times = vec![(0,0), (1,1), (2,2), (3,3), (4,4), (5,5)];
+
+        let rhs_attrs: Vec<String> = vec!["x".into(), "y".into()];
+
+        let time_interval = TimeInterval::new(TS::new(1), TS::INFINITY);
+        for _x in 0..NUMBER_OF_ROUNDS {
+            test_unary_once_eventually(
+                1,
+                data_rhs.clone(),
+                rhs_attrs.clone(),
+                times.clone(),
+                expected.clone(),
+                new_order_shuffle,
+                time_interval.clone(),
+            );
+
+            test_unary_once_eventually(
+                1,
+                data_rhs.clone(),
+                rhs_attrs.clone(),
+                times.clone(),
+                expected.clone(),
+                new_order_reverse,
+                time_interval.clone(),
+            );
+        }
+
+        let expected = vec![
+            (0, vec![(0, vec![1, 10]), (0, vec![2, 100]), (0, vec![3, 10]), (0, vec![4, 10]), (0, vec![5,5]), (0, vec![6,6]), (0, vec![7,7])]),
+            (1, vec![(1, vec![2, 100]), (1, vec![5,5]), (1, vec![6,6]), (1, vec![7,7])]),
+            (2, vec![(2, vec![2, 100]), (2, vec![5,5]), (2, vec![6,6]), (2, vec![7,7])]),
+            (3, vec![(3, vec![5,5]), (3, vec![6,6]), (3, vec![7,7])]),
+            (4, vec![(4, vec![6,6]), (4, vec![7,7])]),
+            (5, vec![(5, vec![7,7])]),
+        ];
+
+        let time_interval = TimeInterval::new(TS::new(0), TS::INFINITY);
+        for _x in 0..NUMBER_OF_ROUNDS {
+            test_unary_once_eventually(
+                1,
+                data_rhs.clone(),
+                rhs_attrs.clone(),
+                times.clone(),
+                expected.clone(),
+                new_order_shuffle,
+                time_interval.clone(),
+            );
+
+            test_unary_once_eventually(
+                1,
+                data_rhs.clone(),
+                rhs_attrs.clone(),
+                times.clone(),
+                expected.clone(),
+                new_order_reverse,
+                time_interval.clone(),
+            );
+        }
+
+        let expected = vec![
+            (0, vec![(0, vec![6,6]), (0, vec![7,7])]),
+            (1, vec![(1, vec![7,7])]),
+        ];
+
+        let time_interval = TimeInterval::new(TS::new(4), TS::INFINITY);
+        for _x in 0..NUMBER_OF_ROUNDS {
+            test_unary_once_eventually(
+                1,
+                data_rhs.clone(),
+                rhs_attrs.clone(),
+                times.clone(),
+                expected.clone(),
+                new_order_shuffle,
+                time_interval.clone(),
+            );
+
+            test_unary_once_eventually(
+                1,
+                data_rhs.clone(),
+                rhs_attrs.clone(),
+                times.clone(),
+                expected.clone(),
+                new_order_reverse,
+                time_interval.clone(),
+            );
+        }
+    }
+
+    #[test]
     fn next_test() {
         let data_lhs = vec![
             vec![StreamData::M(0,true)],

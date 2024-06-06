@@ -553,7 +553,7 @@ impl<G: Scope<Timestamp = TDataTime>> PastOperators<G> for Stream<G, Record> {
                             highest_tp_ts = max(highest_tp_ts, tp);
                         }
 
-                        for (rec, range) in process_once_time_infinite(&mut new_beta, &mut obs_seq, interval, highest_tp_ts, tp) {
+                        for (rec, range) in process_once_time_infinite(&mut new_beta, &mut obs_seq, interval, highest_tp_ts) {
                             if !range.is_empty() {
                                 let mut vals = Vec::with_capacity(range.len());
                                 for x in range {
@@ -962,7 +962,7 @@ fn prev_predecessor(tuple : Vec<Constant>, tp : usize, current : usize, stash: &
     result
 }
 
-fn process_once_time_infinite(betas : &mut HashMap<Vec<Constant>, (usize, usize, usize, bool)>, obs_seq : &mut ObservationSequence, interval: TimeInterval, highest_tp: usize, tp: usize) -> HashMap<Vec<Constant>, HashSet<usize>> {
+fn process_once_time_infinite(betas : &mut HashMap<Vec<Constant>, (usize, usize, usize, bool)>, obs_seq : &mut ObservationSequence, interval: TimeInterval, highest_tp: usize) -> HashMap<Vec<Constant>, HashSet<usize>> {
     let mut res : HashMap<Vec<Constant>, HashSet<usize>> = HashMap::with_capacity(8);
     for (rec, val) in betas.iter_mut() {
         let beta_tp = val.0;
