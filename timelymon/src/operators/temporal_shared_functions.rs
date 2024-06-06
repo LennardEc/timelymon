@@ -171,6 +171,12 @@ pub fn stream_not_deduplicated_output(vals : Vec<usize>, tuple: Vec<Constant>, r
     }
 }
 
+pub fn stream_out(vals : Vec<usize>, tuple: Vec<Constant>, results : &mut HashMap<usize, Vec<Record>>) {
+    for tp_tmp in vals {
+        results.entry(tp_tmp).or_insert(Vec::new()).push(tuple.clone());
+    }
+}
+
 pub fn process_interval(val : &mut (usize,usize,usize,bool), lower: usize, upper: usize) -> Vec<usize> {
     return if val.3 {
         let left_interval = if val.1 > lower {

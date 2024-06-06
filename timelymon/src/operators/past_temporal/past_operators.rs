@@ -11,7 +11,7 @@ use operators::data_structures::observation_sequence::InfinityIntervalsReturn::L
 use operators::data_structures::partial_sequence::{contains, PartialSequence, SatisfactionDs};
 use operators::non_temporal_shared_functions::{get_common_variables, split_keys_values};
 use operators::operator_templates::{binary_advanced_loop_frontier, ternary_frontier};
-use operators::temporal_shared_functions::{deduplicated_output, not_deduplicated_output, process_alpha, process_beta, process_interval, process_literal, store_alpha, stream_deduplicated_output, stream_not_deduplicated_output};
+use operators::temporal_shared_functions::{deduplicated_output, not_deduplicated_output, process_alpha, process_beta, process_interval, process_literal, store_alpha, stream_deduplicated_output, stream_not_deduplicated_output, stream_out};
 use parser::formula_syntax_tree::Constant;
 use timeunits::TimeInterval;
 
@@ -520,7 +520,6 @@ impl<G: Scope<Timestamp = TDataTime>> PastOperators<G> for Stream<G, Record> {
         // get the common subset and the location of the key variables in the rhs
         // data structures
         let mut obs_seq = ObservationSequence::init();
-        let deduplication = options.get_deduplication();
         let level = options.get_past_flow_control_level();
         let top_chain = Antichain::from_elem(Top);
         // tp -> ts mapping
@@ -531,12 +530,11 @@ impl<G: Scope<Timestamp = TDataTime>> PastOperators<G> for Stream<G, Record> {
         // beta tp, beta ts, upper bound, lower bound, produced
         // tuple -> Vec<(beta_tp : usize, lower_bound_output : usize, upper_bound_output : usize)>
         let mut new_beta : HashMap<Vec<Constant>, (usize, usize, usize, bool)> = HashMap::with_capacity(8);
-        let mut unique_res : HashMap<usize, HashSet<Vec<Constant>>> = HashMap::with_capacity(8);
 
         //let mut received = false;
         let mut highest_tp_ts = 0;
 
-        let out = if !deduplication {stream_deduplicated_output} else {stream_not_deduplicated_output};
+        let out = stream_out;
         let (output_stream, output_time, output_data) = binary_advanced_loop_frontier(self, time_stream, "Once", Pipeline, Pipeline, move |capability, _info| {
             let mut data_vec = Vec::new();
             let mut time_vec = Vec::new();
@@ -553,12 +551,6 @@ impl<G: Scope<Timestamp = TDataTime>> PastOperators<G> for Stream<G, Record> {
                             tp_to_ts.entry(tp).or_insert_with(|| ts);
                             obs_seq.insert(tp, ts);
                             highest_tp_ts = max(highest_tp_ts, tp);
-                            /*if !received {
-                                highest_tp_ts = tp;
-                                received = true;
-                            } else {
-                                highest_tp_ts = max(highest_tp_ts, tp);
-                            }*/
                         }
 
                         for (rec, range) in process_once_time_infinite(&mut new_beta, &mut obs_seq, interval, highest_tp_ts, tp) {
@@ -567,7 +559,7 @@ impl<G: Scope<Timestamp = TDataTime>> PastOperators<G> for Stream<G, Record> {
                                 for x in range {
                                     vals.push(x);
                                 }
-                                out(vals, rec, &mut results, &mut unique_res);
+                                out(vals, rec, &mut results);
                             }
                         }
 
@@ -593,7 +585,7 @@ impl<G: Scope<Timestamp = TDataTime>> PastOperators<G> for Stream<G, Record> {
                                     if let Some(beta) = new_beta.get_mut(&tuple) {
                                         if let Some((low, vals)) = process_once_data_infinite_addition(tp, beta.1, interval, &mut obs_seq) {
                                             if !vals.is_empty() {
-                                                out(vals, tuple, &mut results, &mut unique_res);
+                                                out(vals, tuple, &mut results);
                                             }
                                             beta.1 = low
                                         }
@@ -603,14 +595,14 @@ impl<G: Scope<Timestamp = TDataTime>> PastOperators<G> for Stream<G, Record> {
                                     new_beta.remove(&tuple);
                                     let vals = process_once_data_infinite(tuple.clone(), tp, highest_tp_ts, interval, &mut new_beta, &mut obs_seq);
                                     if !vals.is_empty() {
-                                        out(vals, tuple, &mut results, &mut unique_res);
+                                        out(vals, tuple, &mut results);
                                     }
                                 }
                             } else {
                                 // enter new one
                                 let vals = process_once_data_infinite(tuple.clone(), tp, highest_tp_ts, interval,&mut new_beta, &mut obs_seq);
                                 if !vals.is_empty() {
-                                    out(vals, tuple, &mut results, &mut unique_res);
+                                    out(vals, tuple, &mut results);
                                 }
                             }
                         };
@@ -639,9 +631,7 @@ impl<G: Scope<Timestamp = TDataTime>> PastOperators<G> for Stream<G, Record> {
                         if let Some(cap) = cap.as_mut() {
                             cap.downgrade(&TimePoint(tp + 1));
                         }
-
                         results.remove(tp);
-                        unique_res.remove(tp).unwrap_or_default();
                     }
                 });
 
