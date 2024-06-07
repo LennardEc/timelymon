@@ -588,10 +588,6 @@ impl<G: Scope<Timestamp = TDataTime>> FutureOperators<G> for Stream<G, Record> {
         // beta tp, beta ts, upper bound, lower bound, produced
         // tuple -> Vec<(beta_tp : usize, lower_bound_output : usize, upper_bound_output : usize)>
         let mut new_beta : HashMap<Vec<Constant>, (usize, usize, usize, bool)> = HashMap::with_capacity(8);
-
-        //let mut lowest_tp_ts = 0;
-        //let mut highest_tp_ts = 0;
-
         let out = stream_out;
 
         let (output_stream, output_time, output_data) = binary_advanced_loop_frontier(self, time_stream, "Eventually", Pipeline, Pipeline,  move |capability, _info| {
@@ -607,9 +603,6 @@ impl<G: Scope<Timestamp = TDataTime>> FutureOperators<G> for Stream<G, Record> {
                         for ts in time_vec.drain(..) {
                             tp_to_ts.entry(tp).or_insert_with(|| ts);
                             obs_seq.insert(tp, ts);
-
-                            //lowest_tp_ts = min(lowest_tp_ts, tp);
-                            //highest_tp_ts = max(highest_tp_ts, tp);
                             ts_to_tp.entry(ts).or_insert_with(|| (tp, tp));
                         }
 

@@ -238,9 +238,9 @@ fn execute_from_stdin(policy: String, options: OperatorOptions) -> (Vec<(usize, 
                                 input.session(cap.delayed(&TimePoint(tp))).give(val);
                             }
                         } else {
+                            time_input.session(time_cap.delayed(&TimePoint(current))).give(ts);
                             current = tp;
                             current_is_set = true;
-                            time_input.session(time_cap.delayed(&TimePoint(current))).give(ts);
 
                             if options.get_step() == 1 {
                                 input.session(cap.delayed(&TimePoint(tp))).give(val);
@@ -347,9 +347,9 @@ fn execute_from_file(policy: String, path_data: PathBuf, options: OperatorOption
                         worker.step();
                     }
                     Segment::Seg(tp, ts, val) => {
+                        time_input.session(time_cap.delayed(&TimePoint(tp))).give(ts);
                         tp_to_ts.entry(tp).or_insert(ts);
                         max_tp = max(max_tp, tp);
-                        time_input.session(time_cap.delayed(&TimePoint(tp))).give(ts);
                         threshold = threshold + val.len();
                         input.session(cap.delayed(&TimePoint(tp))).give_iterator(val.into_iter());
                         worker.step();
