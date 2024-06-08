@@ -397,26 +397,22 @@ impl<G: Scope<Timestamp = TDataTime>> FutureOperators<G> for Stream<G, Record> {
         // get the common subset and the location of the key variables in the rhs
         // data structures
         let mut obs_seq = ObservationSequence::init();
-        let deduplication = options.get_deduplication();
         let level = options.get_future_flow_control_level();
         let top_chain = Antichain::from_elem(Top);
         // tp -> ts mapping
         let mut tp_to_ts: HashMap<usize, usize> = HashMap::with_capacity(8);
         let mut ts_to_tp: HashMap<usize, (usize, usize)> = HashMap::with_capacity(8);
         // Result: save time together with data, in each iteration iterate of each non empty entrance and send data
-        let mut results: HashMap<usize, Vec<Record>> = HashMap::with_capacity(8);
-
+        let mut results: HashMap<usize, (HashSet<Record>, Vec<Record>)> = HashMap::with_capacity(8);
         // beta tp, beta ts, upper bound, lower bound, produced
         // tuple -> Vec<(beta_tp : usize, lower_bound_output : usize, upper_bound_output : usize)>
-        let mut new_beta : HashMap<usize, HashMap<Vec<Constant>, (usize, usize, usize, bool)>> = HashMap::with_capacity(8);
-        let mut unique_beta : HashMap<usize, HashSet<Vec<Constant>>> = HashMap::with_capacity(8);
-        let mut unique_res : HashMap<usize, HashSet<Vec<Constant>>> = HashMap::with_capacity(8);
+        let mut betas: HashMap<usize, HashMap<Vec<Constant>, (usize, usize, usize, bool)>> = HashMap::with_capacity(8);
 
         let mut received = false;
         let mut lowest_tp_ts = 0;
         let mut highest_tp_ts = 0;
 
-        let out = if !deduplication {stream_deduplicated_output} else {stream_not_deduplicated_output};
+        let out = if !options.get_deduplication() {stream_deduplicated_output} else {stream_not_deduplicated_output};
 
         let (output_stream, output_time, output_data) = binary_advanced_loop_frontier(self, time_stream, "Eventually", Pipeline, Pipeline,  move |capability, _info| {
             let mut data_vec = Vec::new();
@@ -468,13 +464,13 @@ impl<G: Scope<Timestamp = TDataTime>> FutureOperators<G> for Stream<G, Record> {
                             };
                         }
 
-                        for (rec, range) in process_eventually_time_finite(&mut new_beta, &mut obs_seq, interval, relevant_tp) {
+                        for (rec, range) in process_eventually_time_finite(&mut betas, &mut obs_seq, interval, relevant_tp) {
                             if !range.is_empty() {
                                 let mut vals = Vec::with_capacity(range.len());
                                 for x in range {
                                     vals.push(x);
                                 }
-                                out(vals, rec, &mut results, &mut unique_res);
+                                out(vals, rec, &mut results);
                             }
                         }
 
@@ -492,17 +488,11 @@ impl<G: Scope<Timestamp = TDataTime>> FutureOperators<G> for Stream<G, Record> {
                         data.swap(&mut data_vec);
                         for tuple in data_vec.drain(..) {
                             // beta part, subscribe beta
-                            let has_tp = unique_beta.contains_key(&tp);
-                            let is_contained = if has_tp {
-                                unique_beta.entry(tp).or_insert_with(|| HashSet::new()).contains(&tuple)
-                            } else { false };
-
-                            if !is_contained {
-                                unique_beta.entry(tp).or_insert_with(|| HashSet::new()).insert(tuple.clone());
+                            if !betas.entry(tp).or_insert_with(|| HashMap::new()).contains_key(&tuple) {
                                 // finite interval
-                                let vals = process_eventually_data_finite(tuple.clone(), tp, interval, &mut new_beta, &mut obs_seq);
+                                let vals = process_eventually_data_finite(tuple.clone(), tp, interval, &mut betas, &mut obs_seq);
                                 if !vals.is_empty() {
-                                    out(vals, tuple, &mut results, &mut unique_res);
+                                    out(vals, tuple, &mut results);
                                 }
                             }
                         };
@@ -515,14 +505,10 @@ impl<G: Scope<Timestamp = TDataTime>> FutureOperators<G> for Stream<G, Record> {
                     }
                 });
 
-                results.retain(|_,d| {
-                    !d.is_empty()
-                });
-
                 // send result at respective time point
                 results.iter_mut().for_each(|(tp_tmp, data)| {
                     if let Some(cap) = cap.as_mut() {
-                        output.session(&cap.delayed(&TimePoint(*tp_tmp))).give_iterator(data.drain(..));
+                        output.session(&cap.delayed(&TimePoint(*tp_tmp))).give_iterator(data.1.drain(..));
                     }
                 });
 
@@ -551,9 +537,7 @@ impl<G: Scope<Timestamp = TDataTime>> FutureOperators<G> for Stream<G, Record> {
                                         lowest_tp_ts = t + 1;
                                     }
 
-                                    new_beta.remove(&t);
-                                    unique_res.remove(&t).unwrap_or_default();
-                                    unique_beta.remove(&t).unwrap_or_default();
+                                    betas.remove(&t);
                                     results.remove(&t);
                                     obs_seq.clean_up(t, *tp_to_ts.entry(t).or_default());
                                 }

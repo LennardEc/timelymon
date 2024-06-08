@@ -1,7 +1,6 @@
 use std::cmp::{max, min};
 use std::collections::{HashMap, HashSet};
 use std::iter::zip;
-use itertools::Itertools;
 use timely::dataflow::{Scope, Stream};
 use timely::dataflow::channels::pact::Pipeline;
 use timely::dataflow::operators::{FrontierNotificator, Operator};

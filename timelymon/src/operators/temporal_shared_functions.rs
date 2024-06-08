@@ -1,5 +1,4 @@
 use std::collections::{HashMap, HashSet};
-use itertools::Itertools;
 use types::Record;
 use operators::data_structures::partial_sequence::{PartialSequence, SatisfactionDs};
 use operators::future_temporal::future_operators::mem_until;
@@ -154,20 +153,23 @@ pub fn process_alpha(tuple: Vec<Constant>, alphas: &mut HashMap<Vec<Constant>, P
     return res;
 }*/
 
-pub fn stream_deduplicated_output(vals : Vec<usize>, tuple: Vec<Constant>, results : &mut HashMap<usize, Vec<Record>>, unique_res : &mut HashMap<usize, HashSet<Vec<Constant>>>) {
+pub fn stream_deduplicated_output(vals : Vec<usize>, tuple: Vec<Constant>, results : &mut HashMap<usize, (HashSet<Record>, Vec<Record>)>) {
     for tp_tmp in vals {
-        let has_tp = unique_res.contains_key(&tp_tmp);
-        let is_in_set = if has_tp { unique_res.entry(tp_tmp).or_default().contains(&tuple) } else { false };
-        if !is_in_set {
-            results.entry(tp_tmp).or_insert(Vec::new()).push(tuple.clone());
-            unique_res.entry(tp_tmp).or_default().insert(tuple.clone());
+        if let Some(res) = results.get_mut(&tp_tmp) {
+            if res.0.insert(tuple.clone()) {
+                res.1.push(tuple.clone())
+            }
+        } else {
+            let tmp = results.entry(tp_tmp).or_insert((HashSet::new(), Vec::new()));
+            tmp.0.insert(tuple.clone());
+            tmp.1.push(tuple.clone());
         }
     }
 }
 
-pub fn stream_not_deduplicated_output(vals : Vec<usize>, tuple: Vec<Constant>, results : &mut HashMap<usize, Vec<Record>>, _unique_res : &mut HashMap<usize, HashSet<Vec<Constant>>>) {
+pub fn stream_not_deduplicated_output(vals : Vec<usize>, tuple: Vec<Constant>, results : &mut HashMap<usize, (HashSet<Record>, Vec<Record>)>) {
     for tp_tmp in vals {
-        results.entry(tp_tmp).or_insert(Vec::new()).push(tuple.clone());
+        results.entry(tp_tmp).or_insert((HashSet::new(), Vec::new())).1.push(tuple.clone());
     }
 }
 

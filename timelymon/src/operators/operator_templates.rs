@@ -129,7 +129,7 @@ pub fn ternary_frontier<B, L, G, P1, P2, P3>(
     output_stream
 }
 
-pub fn binary_simple_loop_frontier<B, L, G, P1, P2>(
+/*pub fn binary_simple_loop_frontier<B, L, G, P1, P2>(
     lhs_stream : Stream<G, Record>, time_stream: Stream<G, usize>, name: &str,
     lhs_pact : P1, time_pact: P2, constructor: B) -> (Stream<G, Record>, Stream<G, Record>)
     where
@@ -162,7 +162,7 @@ pub fn binary_simple_loop_frontier<B, L, G, P1, P2>(
         }
     });
     (output_stream, loop_output_stream)
-}
+}*/
 
 pub fn unary_simple_loop_frontier<B, L, G, P1>(lhs_stream : &Stream<G, Record>, name: &str, lhs_pact : P1, constructor: B) -> (Stream<G, Record>, Stream<G, Record>)
     where
@@ -195,7 +195,7 @@ pub fn unary_simple_loop_frontier<B, L, G, P1>(lhs_stream : &Stream<G, Record>, 
 }
 
 
-pub fn unary_frontier_n_out<B, L, G, P1>(lhs_stream : &Stream<G, Formula>, n_outs: usize, name: &str, lhs_pact : P1, constructor: B) -> (Vec<Stream<G, Record>>)
+pub fn unary_frontier_n_out<B, L, G, P1>(lhs_stream : &Stream<G, Formula>, n_outs: usize, name: &str, lhs_pact : P1, constructor: B) -> Vec<Stream<G, Record>>
     where
         G: Scope<Timestamp = TDataTime>,
         B: FnOnce(Capability<TDataTime>, OperatorInfo) -> L,

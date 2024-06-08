@@ -2,10 +2,8 @@ extern crate nom;
 extern crate itertools;
 
 use std::collections::HashMap;
-use std::fmt::format;
 use std::fs::File;
 use std::io::{BufRead, BufReader};
-use std::ops::Add;
 use std::path::PathBuf;
 use std::process::Command;
 use itertools::{Itertools};

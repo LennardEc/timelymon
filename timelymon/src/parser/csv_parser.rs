@@ -240,7 +240,7 @@ fn parse_result_cst(s: &str) -> IResult<&str, (usize, usize, Vec<Vec<Constant>>)
     Ok((remaining, (tp.parse::<usize>().unwrap(), ts.parse::<usize>().unwrap(), vecs)))
 }
 
-fn parse_result(s: &str) -> IResult<&str, (usize, usize, Vec<Vec<Arg>>), nom::error::Error<&str>> {
+/*fn parse_result(s: &str) -> IResult<&str, (usize, usize, Vec<Vec<Arg>>), nom::error::Error<&str>> {
     let (remaining, _) = multispace0(s)?;
     let (remaining, _) = tag("@")(remaining)?;
     let (remaining, _) = multispace0(remaining)?;
@@ -254,7 +254,7 @@ fn parse_result(s: &str) -> IResult<&str, (usize, usize, Vec<Vec<Arg>>), nom::er
     let (remaining, _) = multispace0(remaining)?;
     let (remaining, vecs) = tuples(remaining)?;
     Ok((remaining, (tp.parse::<usize>().unwrap(), ts.parse::<usize>().unwrap(), vecs)))
-}
+}*/
 
 pub fn parse_nested_result(s: &str) -> IResult<&str, (usize, usize, Vec<Vec<Vec<Arg>>>), nom::error::Error<&str>> {
     let (remaining, _) = multispace0(s)?;
@@ -523,10 +523,9 @@ fn pure_number(s: &str) -> IResult<&str, Constant, nom::error::Error<&str>> {
 
 #[cfg(test)]
 mod tests {
-    use parser::csv_parser::{parse_result, tuples, parse_watermark_extended, parser_extended, ParserReturn, tuples_cst, parse_result_cst};
+    use parser::csv_parser::{parse_watermark_extended, parser_extended, ParserReturn, tuples_cst, parse_result_cst};
     use parser::csv_parser::ParserReturn::{Data, Watermark};
     use parser::formula_syntax_tree::Arg::Cst;
-    use parser::formula_syntax_tree::Constant;
     use parser::formula_syntax_tree::Constant::{Int, Str};
     use parser::formula_syntax_tree::Formula::*;
 

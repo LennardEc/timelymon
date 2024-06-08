@@ -5,9 +5,8 @@ use parser::formula_syntax_tree::*;
 use timeunits::*;
 
 use dataflow_constructor::evaluation_plan_generator::Expr::*;
-use operators::merged_operators::merged_operator::TemporalJoin;
 use types::Temporal;
-use types::Temporal::{EVENTUALLY, ONCE};
+use types::Temporal::{EVENTUALLY};
 
 #[derive(Debug, PartialEq, Eq, Clone, Ord, PartialOrd, Hash)]
 pub enum Expr {

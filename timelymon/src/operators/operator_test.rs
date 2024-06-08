@@ -4591,74 +4591,6 @@ mod test {
         ];
 
         let time_interval = TimeInterval::new(TS::new(0), TS::new(1));
-        /*for _x in 0..NUMBER_OF_ROUNDS {
-            test_temporal_reordered(
-                0,
-                data_lhs.clone(),
-                data_rhs.clone(),
-                lhs_attrs.clone(),
-                rhs_attrs.clone(),
-                times.clone(),
-                expected.clone(),
-                new_order_shuffle,
-                time_interval.clone(),
-            );
-
-            test_temporal_reordered(
-                0,
-                data_lhs.clone(),
-                data_rhs.clone(),
-                lhs_attrs.clone(),
-                rhs_attrs.clone(),
-                times.clone(),
-                expected.clone(),
-                new_order_reverse,
-                time_interval.clone(),
-            );
-        }*/
-
-        // P(a) SINCE[4, 4] Q(a,b)
-        let expected = vec![(4, vec![(4, vec![1, 10])])];
-
-        let time_interval = TimeInterval::new(TS::new(4), TS::new(4));
-        for _x in 0..10000 {
-            test_temporal_reordered(
-                0,
-                data_lhs.clone(),
-                data_rhs.clone(),
-                lhs_attrs.clone(),
-                rhs_attrs.clone(),
-                times.clone(),
-                expected.clone(),
-                new_order_shuffle,
-                time_interval.clone(),
-            );
-
-            /*test_temporal_reordered(
-                0,
-                data_lhs.clone(),
-                data_rhs.clone(),
-                lhs_attrs.clone(),
-                rhs_attrs.clone(),
-                times.clone(),
-                expected.clone(),
-                new_order_reverse,
-                time_interval.clone(),
-            );*/
-        }
-        // P(a) SINCE[0, 0] Q(a,b)
-        let expected = vec![
-            (
-                0,
-                vec![(0, vec![1, 10]), (0, vec![3, 10]), (0, vec![4, 10])],
-            ),
-            (2, vec![(2, vec![2, 100])]),
-            (3, vec![(3, vec![5, 5])]),
-            (4, vec![(4, vec![6, 6])]),
-            (5, vec![(5, vec![7, 7])]),
-        ];
-
-       /* let time_interval = TimeInterval::new(TS::new(0), TS::new(0));
         for _x in 0..NUMBER_OF_ROUNDS {
             test_temporal_reordered(
                 0,
@@ -4683,7 +4615,75 @@ mod test {
                 new_order_reverse,
                 time_interval.clone(),
             );
-        }*/
+        }
+
+        // P(a) SINCE[4, 4] Q(a,b)
+        let expected = vec![(4, vec![(4, vec![1, 10])])];
+
+        let time_interval = TimeInterval::new(TS::new(4), TS::new(4));
+        for _x in 0..10000 {
+            test_temporal_reordered(
+                0,
+                data_lhs.clone(),
+                data_rhs.clone(),
+                lhs_attrs.clone(),
+                rhs_attrs.clone(),
+                times.clone(),
+                expected.clone(),
+                new_order_shuffle,
+                time_interval.clone(),
+            );
+
+            test_temporal_reordered(
+                0,
+                data_lhs.clone(),
+                data_rhs.clone(),
+                lhs_attrs.clone(),
+                rhs_attrs.clone(),
+                times.clone(),
+                expected.clone(),
+                new_order_reverse,
+                time_interval.clone(),
+            );
+        }
+        // P(a) SINCE[0, 0] Q(a,b)
+        let expected = vec![
+            (
+                0,
+                vec![(0, vec![1, 10]), (0, vec![3, 10]), (0, vec![4, 10])],
+            ),
+            (2, vec![(2, vec![2, 100])]),
+            (3, vec![(3, vec![5, 5])]),
+            (4, vec![(4, vec![6, 6])]),
+            (5, vec![(5, vec![7, 7])]),
+        ];
+
+       let time_interval = TimeInterval::new(TS::new(0), TS::new(0));
+        for _x in 0..NUMBER_OF_ROUNDS {
+            test_temporal_reordered(
+                0,
+                data_lhs.clone(),
+                data_rhs.clone(),
+                lhs_attrs.clone(),
+                rhs_attrs.clone(),
+                times.clone(),
+                expected.clone(),
+                new_order_shuffle,
+                time_interval.clone(),
+            );
+
+            test_temporal_reordered(
+                0,
+                data_lhs.clone(),
+                data_rhs.clone(),
+                lhs_attrs.clone(),
+                rhs_attrs.clone(),
+                times.clone(),
+                expected.clone(),
+                new_order_reverse,
+                time_interval.clone(),
+            );
+        }
     }
 
     #[test]
