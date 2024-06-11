@@ -1,68 +1,16 @@
-use std::cmp::{max, Ordering};
+use std::cmp::{max};
 use std::collections::BTreeSet;
 use std::ops::Range;
 use rand::Rng;
 use operators::data_structures::observation_sequence::{InfinityIntervalsReturn, ObservationSequence, TimeSeq};
 use operators::data_structures::observation_sequence::InfinityIntervalsReturn::{Interval, Literal};
 use timeunits::TimeInterval;
+use types::Sat;
 
 pub trait OverlapFreeSequencesPast {
     fn new(time_interval: TimeInterval) -> Self;
     fn insert(self: &mut Self, tp:usize, time_interval: TimeInterval, obs_seq: &mut ObservationSequence) -> Vec<Range<usize>>;
     fn update(self: &mut Self, relevant_tp: Vec<usize>) -> Vec<usize>;
-}
-
-#[derive(Hash, Eq, Clone, Debug)]
-pub struct Sat {
-    tp: usize,
-    lowest: usize,
-    highest: usize,
-    init: bool
-}
-
-impl Sat {
-    fn new(tup: (usize, usize, usize, bool)) -> Sat {
-        Sat {
-            tp: tup.0,
-            lowest: tup.1,
-            highest: tup.2,
-            init: tup.3,
-        }
-    }
-}
-
-impl PartialEq<Self> for Sat {
-    fn eq(&self, other: &Self) -> bool {
-        &self.tp == &other.tp
-    }
-}
-
-impl PartialOrd<Self> for Sat {
-    fn partial_cmp(&self, other: &Self) -> Option<Ordering> {
-        let self_tp = &self.tp;
-        let other_tp = &other.tp;
-        if self_tp > other_tp {
-            Some(Ordering::Greater)
-        } else if self_tp < other_tp {
-            Some(Ordering::Less)
-        } else {
-            Some(Ordering::Equal)
-        }
-    }
-}
-
-impl Ord for Sat {
-    fn cmp(&self, other: &Self) -> Ordering {
-        let self_tp = &self.tp;
-        let other_tp = &other.tp;
-        if self_tp > other_tp {
-            Ordering::Greater
-        } else if self_tp < other_tp {
-            Ordering::Less
-        } else {
-            Ordering::Equal
-        }
-    }
 }
 
 #[derive(Hash, Eq, Clone, Debug, PartialEq, PartialOrd, Ord)]
@@ -407,7 +355,6 @@ mod test {
     use itertools::Itertools;
     use operators::data_structures::overlap_free_sequence::{Sat, range, BetaSatisfaction, OverlapFreeSequencesPast, once_insert_0_b};
     use timeunits::TimeInterval;
-    use TS;
     use TS::FINITE;
 
     #[test]
