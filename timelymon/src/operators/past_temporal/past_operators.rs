@@ -381,7 +381,6 @@ impl<G: Scope<Timestamp = TDataTime>> PastOperators<G> for Stream<G, Record> {
         *visitor = visitor.clone() + 1;
         // get the common subset and the location of the key variables in the rhs
         // data structures
-        let mut obs_seq = ObservationSequence::init();
         let level = options.get_past_flow_control_level();
         let top_chain = Antichain::from_elem(Top);
         // tp -> ts mapping
@@ -391,6 +390,7 @@ impl<G: Scope<Timestamp = TDataTime>> PastOperators<G> for Stream<G, Record> {
         // beta tp, beta ts, upper bound, lower bound, produced
         // tuple -> Vec<(beta_tp : usize, lower_bound_output : usize, upper_bound_output : usize)>
         let mut betas: HashMap<usize, HashMap<Vec<Constant>, (usize, usize, usize, bool)>> = HashMap::with_capacity(8);
+        let mut obs_seq = ObservationSequence::init();
 
         let out = if !options.get_deduplication() {stream_deduplicated_output} else {stream_not_deduplicated_output};
         let (output_stream, output_time, output_data) = binary_advanced_loop_frontier(self, time_stream, "Once", Pipeline, Pipeline, move |capability, _info| {
