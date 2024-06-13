@@ -42,7 +42,7 @@ fn main() {
         //("Timely_reverse".to_string(), Reverse),
         //("Timely_out_order".to_string(), OooEpoch),
         //("Timely_out_order_tuple".to_string(), OooTuple),
-        ("Timely_delay".to_string(), Delay)
+        //("Timely_delay".to_string(), Delay)
         ];
 
     let data_specs = vec![50, 100, 150, 200, 250, 300, 350, 400, 450, 500];

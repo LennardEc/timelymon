@@ -470,10 +470,17 @@ impl<'a, G: Scope<Timestamp = TDataTime>> DataflowConstructor<G> {
                                         .data_buffer(&loop_data_stream, options.get_flow_control_batches())
                                         .once_a_inf(&mut 0, buffer_input_stream, &at, interval, options)
                                 } else {
-                                    stream
-                                        .distribute(&mut 0, false, &vec![], &at)
-                                        .data_buffer(&loop_data_stream, options.get_flow_control_batches())
-                                        .once(&mut 0, buffer_input_stream, &at, interval, options)
+                                    if interval.get_raw_start() == 0 {
+                                        stream
+                                            .distribute(&mut 0, false, &vec![], &at)
+                                            .data_buffer(&loop_data_stream, options.get_flow_control_batches())
+                                            .once_0_b(&mut 0, buffer_input_stream, &at, interval, options)
+                                    } else {
+                                        stream
+                                            .distribute(&mut 0, false, &vec![], &at)
+                                            .data_buffer(&loop_data_stream, options.get_flow_control_batches())
+                                            .once(&mut 0, buffer_input_stream, &at, interval, options)
+                                    }
                                 };
                             output_time.connect_loop(loop_time_handle);
                             output_data.connect_loop(loop_data_handle);
@@ -491,9 +498,15 @@ impl<'a, G: Scope<Timestamp = TDataTime>> DataflowConstructor<G> {
                                         .distribute(&mut 0, false, &vec![], &at)
                                         .once_a_inf(&mut 0, buffer_input_stream, &at, interval, options)
                                 } else {
-                                    stream
-                                        .distribute(&mut 0, false, &vec![], &at)
-                                        .once(&mut 0, buffer_input_stream, &at, interval, options)
+                                    if interval.get_raw_start() == 0 {
+                                        stream
+                                            .distribute(&mut 0, false, &vec![], &at)
+                                            .once_0_b(&mut 0, buffer_input_stream, &at, interval, options)
+                                    } else {
+                                        stream
+                                            .distribute(&mut 0, false, &vec![], &at)
+                                            .once(&mut 0, buffer_input_stream, &at, interval, options)
+                                    }
                                 };
                             output_time.connect_loop(loop_handle);
 
@@ -504,8 +517,13 @@ impl<'a, G: Scope<Timestamp = TDataTime>> DataflowConstructor<G> {
                             (at.clone(), stream.distribute(&mut 0, false, &vec![], &at).
                                 once_a_inf(visitor, &self.time_stream.broadcast(), &at, interval, options).1)
                         } else {
-                            (at.clone(), stream.distribute(&mut 0, false, &vec![], &at).
-                                once(visitor, &self.time_stream.broadcast(), &at, interval, options).1)
+                            if interval.get_raw_start() == 0 {
+                                (at.clone(), stream.distribute(&mut 0, false, &vec![], &at).
+                                    once_0_b(visitor, &self.time_stream.broadcast(), &at, interval, options).1)
+                            } else {
+                                (at.clone(), stream.distribute(&mut 0, false, &vec![], &at).
+                                    once(visitor, &self.time_stream.broadcast(), &at, interval, options).1)
+                            }
                         }
                     }
                 }

@@ -1,4 +1,5 @@
 use std::collections::{HashMap, HashSet};
+use std::ops::Range;
 use types::Record;
 use operators::data_structures::partial_sequence::{PartialSequence, SatisfactionDs};
 use operators::future_temporal::future_operators::mem_until;
@@ -176,6 +177,14 @@ pub fn stream_not_deduplicated_output(vals : Vec<usize>, tuple: Vec<Constant>, r
 pub fn stream_out(vals : Vec<usize>, tuple: Vec<Constant>, results : &mut HashMap<usize, Vec<Record>>) {
     for tp_tmp in vals {
         results.entry(tp_tmp).or_insert(Vec::new()).push(tuple.clone());
+    }
+}
+
+pub fn stream_out_range(vals : Vec<Range<usize>>, tuple: Vec<Constant>, results : &mut HashMap<usize, Vec<Record>>) {
+    for tp_tmp in vals {
+        for tp in tp_tmp {
+            results.entry(tp).or_insert(Vec::new()).push(tuple.clone());
+        }
     }
 }
 

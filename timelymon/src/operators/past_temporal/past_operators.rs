@@ -8,10 +8,11 @@ use types::{OperatorOptions, Record, TDataTime};
 use types::TDataTime::{TimePoint, Top};
 use operators::data_structures::observation_sequence::{InfinityIntervalsReturn, ObservationSequence, TimeSeq};
 use operators::data_structures::observation_sequence::InfinityIntervalsReturn::Literal;
+use operators::data_structures::overlap_free_sequence::{init_overlap_free_past, OverlapFreeSequencesPast};
 use operators::data_structures::partial_sequence::{contains, PartialSequence, SatisfactionDs};
 use operators::non_temporal_shared_functions::{get_common_variables, split_keys_values};
 use operators::operator_templates::{binary_advanced_loop_frontier, ternary_frontier};
-use operators::temporal_shared_functions::{deduplicated_output, not_deduplicated_output, process_alpha, process_beta, process_interval, process_literal, store_alpha, stream_deduplicated_output, stream_not_deduplicated_output, stream_out};
+use operators::temporal_shared_functions::{deduplicated_output, not_deduplicated_output, process_alpha, process_beta, process_interval, process_literal, store_alpha, stream_deduplicated_output, stream_not_deduplicated_output, stream_out, stream_out_range};
 use parser::formula_syntax_tree::Constant;
 use timeunits::TimeInterval;
 
@@ -392,6 +393,8 @@ impl<G: Scope<Timestamp = TDataTime>> PastOperators<G> for Stream<G, Record> {
         let mut betas: HashMap<usize, HashMap<Vec<Constant>, (usize, usize, usize, bool)>> = HashMap::with_capacity(8);
         let mut obs_seq = ObservationSequence::init();
 
+        println!("ONCE");
+
         let out = if !options.get_deduplication() {stream_deduplicated_output} else {stream_not_deduplicated_output};
         let (output_stream, output_time, output_data) = binary_advanced_loop_frontier(self, time_stream, "Once", Pipeline, Pipeline, move |capability, _info| {
             let mut data_vec = Vec::new();
@@ -517,7 +520,7 @@ impl<G: Scope<Timestamp = TDataTime>> PastOperators<G> for Stream<G, Record> {
 
         (attrs.clone(), output_stream, output_time, output_data)
     }
-
+/*
     fn once_0_b(&self, visitor: &mut usize, time_stream: &Stream<G, usize>, attrs: &Vec<String>, interval: TimeInterval, options: OperatorOptions) -> (Vec<String>, Stream<G, Record>, Stream<G, Record>, Stream<G, Record>) {
         // (b, l, u, true) and received (u, _, _, _) remove the first one
         // (b, l, l', true) and received (u > l', _, _, _) once the first one advanced remove it
@@ -654,6 +657,162 @@ impl<G: Scope<Timestamp = TDataTime>> PastOperators<G> for Stream<G, Record> {
                                     true
                                 }
                             });
+                        }
+
+                        results.remove(tp);
+                    }
+                });
+
+                if [data_input.frontier(), time_input.frontier()].iter().all(|f| !f.less_equal(&Top) || f.frontier() == top_chain.borrow()) {
+                    cap = None;
+                }
+            }
+        });
+
+        (attrs.clone(), output_stream, output_time, output_data)
+    }
+*/
+
+    fn once_0_b(&self, visitor: &mut usize, time_stream: &Stream<G, usize>, attrs: &Vec<String>, interval: TimeInterval, options: OperatorOptions) -> (Vec<String>, Stream<G, Record>, Stream<G, Record>, Stream<G, Record>) {
+        *visitor = visitor.clone() + 1;
+        let mut obs_seq = ObservationSequence::init();
+        let level = options.get_past_flow_control_level();
+        let top_chain = Antichain::from_elem(Top);
+        // Result: save time together with data, in each iteration iterate of each non empty entrance and send data
+        let mut results: HashMap<usize, Vec<Record>> = HashMap::with_capacity(8);
+        // beta tp, beta ts, upper bound, lower bound, produced
+        // tuple -> Vec<(beta_tp : usize, lower_bound_output : usize, upper_bound_output : usize)>
+        let mut betas: HashMap<Vec<Constant>, Box<dyn OverlapFreeSequencesPast>> = HashMap::with_capacity(8);
+
+        println!("ONCE 0 b");
+
+        let out = stream_out_range;
+        let (output_stream, output_time, output_data) = binary_advanced_loop_frontier(self, time_stream, "Once", Pipeline, Pipeline, move |capability, _info| {
+            let mut data_vec = Vec::new();
+            let mut time_vec = Vec::new();
+            let mut notifier = FrontierNotificator::new();
+            let mut cap = Some(capability);
+
+            move |time_input, data_input, output, time_feedback, data_feedback| {
+                time_input.for_each(|time, data| {
+                    if let TimePoint(tp) = time.time().clone() {
+                        notifier.notify_at(time.delayed(&TimePoint(tp)));
+                        // the betas at the tp also need to know about the new ts/tp
+                        let mut relevant_range= 0..0;
+                        data.swap(&mut time_vec);
+                        for ts in time_vec.drain(..) {
+                            obs_seq.insert(tp, ts);
+
+                            let a = interval.get_raw_start();
+                            let lower = if a > ts { None } else { Some(ts - a) };
+                            let b = interval.get_raw_end();
+                            let upper = if b > ts { None } else { Some(ts - b) };
+
+                            relevant_range = if lower.is_some() && upper.is_some() {
+                                match obs_seq.associated_interval_ts_exact(upper.unwrap(), lower.unwrap()) {
+                                    Literal(a) => {
+                                        a..a+1
+                                    }
+                                    InfinityIntervalsReturn::Interval(a, b) => {
+                                         a..b+1
+                                    }
+                                    _ => {0..0}
+                                }
+                            } else if lower.is_some() {
+                                match obs_seq.associated_upper_bound_ts(lower.unwrap()) {
+                                    Literal(a) => {
+                                        0..a+1
+                                    }
+                                    InfinityIntervalsReturn::Interval(a, b) => {
+                                        a..b+1
+                                    }
+                                    _ => {0..0}
+                                }
+                            } else {
+                                0..0
+                            };
+                        }
+
+                        //println!("TP {tp}");
+                        for (beta, beta_sats) in betas.iter_mut() {
+                            //println!("  {:?}", beta);
+                            let res = beta_sats.update(interval, &mut obs_seq, relevant_range.clone());
+                            //println!("Update Out: {:?}", res);
+                            out(res, beta.clone(), &mut results);
+                        }
+
+                        if level == 1 || level == 3 {
+                            time_feedback.session(&time).give(vec![]);
+                        }
+                    } else {
+                        output.session(&time).give(vec![]);
+                    }
+                });
+
+                data_input.for_each(|time, data| {
+                    if let TimePoint(tp) = time.time().clone() {
+                        notifier.notify_at(time.delayed(&TimePoint(tp)));
+                        data.swap(&mut data_vec);
+                        for tuple in data_vec.drain(..) {
+                            //println!("\nTuple: {:?}", tuple);
+                            let vals = if betas.contains_key(&tuple) {
+                                if let Some(beta_sats) = betas.get_mut(&tuple) {
+                                    beta_sats.insert(tp, interval, &mut obs_seq)
+                                } else {
+                                    vec![]
+                                }
+                            } else {
+                                let mut beta_sats = init_overlap_free_past(interval);
+                                let res = beta_sats.insert(tp, interval, &mut obs_seq);
+                                betas.insert(tuple.clone(), Box::new(beta_sats));
+                                res
+                            };
+
+                            //println!("Insert out: {:?}", vals);
+                            out(vals, tuple, &mut results);
+                        };
+
+                        if level == 2 || level == 3 {
+                            data_feedback.session(&time).give(vec![]);
+                        }
+                    } else {
+                        output.session(&time).give(vec![]);
+                    }
+                });
+
+                results.retain(|_,d| {
+                    !d.is_empty()
+                });
+
+                // send result at respective time point
+                results.iter_mut().for_each(|(tp_tmp, data)| {
+                    if let Some(cap) = cap.as_mut() {
+                        output.session(&cap.delayed(&TimePoint(*tp_tmp))).give_iterator(data.drain(..));
+                    }
+                });
+
+                notifier.for_each(&[time_input.frontier(), data_input.frontier()], |time, _| {
+                    if let TimePoint(tp) = time.time() {
+                        if let Some(cap) = cap.as_mut() {
+                            cap.downgrade(&TimePoint(tp + 1));
+                        }
+
+                        if let Literal(highest_ts) =  obs_seq.associated_interval_tp(*tp) {
+                            // compute highest tp
+
+                            /*betas.iter().for_each(|(_, beta)| {
+
+                            });
+
+                            betas.retain(|k, _v| {
+                                // the output is the problem
+                                if let Some(beta_ts) =  obs_seq.associated_interval_tp(*tp) {
+                                    let beta_high = beta_ts + interval.get_raw_end();
+                                    !(highest_ts > beta_high)
+                                } else {
+                                    true
+                                }
+                            });*/
                         }
 
                         results.remove(tp);
