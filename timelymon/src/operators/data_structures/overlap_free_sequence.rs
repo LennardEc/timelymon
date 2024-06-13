@@ -1,12 +1,15 @@
-use std::cmp::{max, Ordering};
+use std::cmp::{max, min, Ordering};
 use std::collections::BTreeSet;
+use std::hash::Hash;
 use std::ops::Range;
 use itertools::rev;
 use nom::number::complete::u8;
 use rand::Rng;
+use regex::escape;
 use operators::data_structures::observation_sequence::{InfinityIntervalsReturn, ObservationSequence, TimeSeq};
 use operators::data_structures::observation_sequence::InfinityIntervalsReturn::{Interval, Literal};
 use operators::data_structures::partial_sequence::slide_upper_bound;
+use operators::operator_templates::unary_simple_loop_frontier;
 use operators::temporal_shared_functions::process_interval;
 use timeunits::TimeInterval;
 use types::Sat;
@@ -24,6 +27,8 @@ pub struct BetaSatisfaction {
     process_data: fn(usize, TimeInterval, &mut ObservationSequence) -> Range<usize>,
     process_time: fn(&mut BetaSatisfaction, TimeInterval, &mut ObservationSequence, Range<usize>) -> Vec<Range<usize>>,
     insert_data: fn(&mut BetaSatisfaction, usize, usize, usize, bool) -> Vec<Range<usize>>,
+    min_tp: Option<usize>,
+    max_tp: Option<usize>,
 }
 
 impl OverlapFreeSequencesPast for BetaSatisfaction {
@@ -37,6 +42,8 @@ impl OverlapFreeSequencesPast for BetaSatisfaction {
             process_data: fn_data_process,
             process_time: fn_time_process,
             insert_data: fn_insert,
+            min_tp: None,
+            max_tp: None
         }
     }
 
@@ -52,13 +59,20 @@ impl OverlapFreeSequencesPast for BetaSatisfaction {
     }
 
     fn update(self: &mut Self, time_interval: TimeInterval, obs_seq: &mut ObservationSequence, relevant_tp: Range<usize>) -> Vec<Range<usize>> {
-        let (lower, upper) = range(relevant_tp.end, relevant_tp.start, &self.satisfactions);
+        //println!("Update Function: {:?} {:?} \n{:?}", relevant_tp.start, relevant_tp.end, &self.satisfactions);
+        let (lower, upper) = range(relevant_tp.start, relevant_tp.end, &self.satisfactions, self.min_tp, self.max_tp);
         if lower.is_none() && upper.is_none() {
+            //println!("is none");
             return vec![0..0]
         } else {
             let lower_ind = lower.unwrap();
             let upper_ind = upper.unwrap();
-            (self.process_time)(self, time_interval, obs_seq, lower_ind..upper_ind)
+            //println!("Relevant TP: {:?}", relevant_tp);
+            /*for i in relevant_tp {
+                println!("     tp: {i}");
+            }
+            println!("      Indicies {:?}", lower_ind..upper_ind+1);*/
+            (self.process_time)(self, time_interval, obs_seq, lower_ind..upper_ind+1)
         }
     }
 }
@@ -129,6 +143,9 @@ fn once_insert_0_b_handle_pred(betas: &mut BetaSatisfaction, tp: usize, lowest: 
         if output {
             range = pred.highest+1..highest+1;
         }
+
+        betas.min_tp = min_tp(betas.min_tp, pred.tp);
+        betas.max_tp = max_tp(betas.max_tp, pred.tp);
         pred.highest = max(pred.highest, highest);
     }
 
@@ -205,6 +222,8 @@ fn once_insert_0_b_handle_succ(betas: &mut BetaSatisfaction, tp: usize, lowest: 
         succ.lowest = lowest;
     }
 
+    betas.min_tp = min_tp(betas.min_tp, succ.tp);
+    betas.max_tp = max_tp(betas.max_tp, succ.tp);
     betas.satisfactions[index] = succ;
     ranges
 }
@@ -213,6 +232,8 @@ fn once_insert_0_b(betas: &mut BetaSatisfaction, tp: usize, lowest: usize, highe
     if betas.satisfactions.is_empty() {
         // case 1 trivial insert
         betas.timepoints.insert(tp);
+        betas.min_tp = Some(tp);
+        betas.max_tp = Some(tp);
         betas.satisfactions.push(Sat::new((tp, lowest, highest, init)));
         vec![lowest..highest+1]
     } else {
@@ -242,9 +263,9 @@ fn once_insert_0_b(betas: &mut BetaSatisfaction, tp: usize, lowest: usize, highe
                 } else {
                     opt_pred.unwrap()+1
                 };
+                betas.min_tp = min_tp(betas.min_tp, tp);
+                betas.max_tp = max_tp(betas.max_tp, tp);
                 betas.satisfactions.insert(index, Sat::new((tp, lowest, highest, init)));
-
-                //res
                 vec![lowest..highest+1]
             } else if pred_overlap && !succ_overlap {
                 //println!("       has pred");
@@ -317,51 +338,123 @@ fn process_time_once_0_b(betas: &mut BetaSatisfaction, time_interval: TimeInterv
         return vec![0..0]
     }
 
+    let number_of_updates = pending_updates.len()-1;
+    let mut update_counter = 0;
+
+    //println!("    Pending updates: {:?}", pending_updates);
+
+    // pending updates are consecutive
     let mut results = Vec::new();
     let mut off_set = 0isize;
-    let mut running_index = 0;
     let mut remove = false;
-    while !pending_updates.is_empty() {
-        let (beta_index, new_highest) = pending_updates[running_index];
-        let adjusted_beta_index = (beta_index as isize + off_set) as usize;
+    let mut remove_stack = Vec::new();
+    while number_of_updates >= update_counter {
+        let (beta_index, new_highest) = pending_updates[update_counter];
+        let adjusted_beta_index = (beta_index as isize - off_set) as usize;
 
-        // might be out of bounds after modifying the vector
-        let beta = betas.satisfactions.get(adjusted_beta_index).unwrap();
+        // might be out of bounds after modifying the vector add check
+        //println!("Adj Beta index {:?}, {:?}", adjusted_beta_index, off_set);
+        let beta = betas.satisfactions.get(adjusted_beta_index).unwrap().clone();
+        //println!("    Beta before: {:?}", beta);
         let mut new_beta = beta.clone();
 
+        let mut over_extends = false;
+        let mut beta_update = false;
         if let Some(succ) = betas.satisfactions.get(adjusted_beta_index+1) {
             let overlap = new_highest >= succ.lowest || new_highest+1 == succ.lowest;
             if !overlap {
+                //println!("          Case 1");
                 // case 1 no overlap output data adjust new_highest
-                results.push(beta.highest+1..new_highest+1);
+                results.push(new_beta.highest+1..new_highest+1);
                 new_beta.highest = new_highest;
-                betas.satisfactions[adjusted_beta_index] = new_beta;
+                beta_update = true;
+                update_counter += 1;
             } else {
-                let over_extends = new_highest > succ.highest;
+                over_extends = new_highest > succ.highest;
                 if !over_extends {
+                    //println!("          Case 1");
                     // case 2 overlap with next in betas.satisfactions[beta_index+1]
-                    results.push(beta.highest+1..succ.lowest);
-                    off_set = -1;
+                    results.push(new_beta.highest+1..succ.lowest);
                     new_beta.tp = succ.tp;
                     new_beta.highest = succ.highest;
-                    betas.satisfactions[adjusted_beta_index] = new_beta;
-                } else {
-                    // case 3 overlaps with multiple following betas
-
+                    remove = true;
+                    beta_update = true;
+                    off_set += 1;
+                    update_counter += 2;
                 }
             }
         } else {
-            results.push(beta.highest+1..new_highest+1);
+            //println!("          Case 4");
+            results.push(new_beta.highest+1..new_highest+1);
             new_beta.highest = new_highest;
-            betas.satisfactions[adjusted_beta_index] = new_beta;
+            beta_update = true;
+            update_counter += 1;
+            //println!("          new beta: {:?}", new_beta);
+        }
+
+        if beta_update {
+            betas.satisfactions[adjusted_beta_index] = new_beta.clone();
         }
 
         if remove {
             betas.satisfactions.remove(adjusted_beta_index);
         }
-    }
 
-    todo!()
+        // handle over extension case
+        if over_extends {
+            //println!("          Case 3");
+            //println!("Results {:?}", results);
+            // case 3 overlaps with multiple following betas
+            let i = adjusted_beta_index+1;
+            loop {
+                if let Some(next_succ) = betas.satisfactions.get(i) {
+                    let overlap = new_highest >= next_succ.lowest || new_highest+1 == next_succ.lowest;
+                    let higher = new_highest > next_succ.highest;
+
+                    if !overlap {
+                        update_counter += 1;
+                        break
+                    } else if overlap && !higher {
+                        remove_stack.push(betas.satisfactions.remove(i));
+                        update_counter += 1;
+                        break
+                    } else {
+                        remove_stack.push(betas.satisfactions.remove(i));
+                        update_counter += 1;
+                    }
+                } else {
+                    update_counter += 1;
+                    break
+                }
+            }
+
+            //off_set += if remove_stack.len() > 0 {remove_stack.len() as isize - 1isize} else {0isize};
+            for elem in remove_stack.drain(..) {
+                off_set += 1;
+                //println!("Beta {:?}", new_beta);
+                //println!("Elem {:?}", elem);
+                //println!("Range {:?}", new_beta.highest+1..elem.lowest);
+                results.push(new_beta.highest+1..elem.lowest);
+                new_beta.tp = elem.tp;
+                new_beta.highest = elem.highest;
+            }
+
+            //println!("new highest {new_highest}");
+            //println!("New beta {:?}", new_beta);
+
+            if new_highest > new_beta.highest {
+                //println!("Final Range {:?}", new_beta.highest + 1..new_highest + 1);
+
+                results.push(new_beta.highest + 1..new_highest + 1);
+            }
+            new_beta.highest = max(new_highest, new_beta.highest);
+
+            //println!("    Beta after: {:?}", new_beta);
+            betas.satisfactions[adjusted_beta_index] = new_beta.clone();
+            over_extends = false;
+        }
+    }
+    results
 }
 
 
@@ -395,23 +488,36 @@ fn handle_once_time_0_b(beta_tp: usize, obs_seq : &mut ObservationSequence, inte
 
 
 
-fn range(lower: usize, upper: usize, betas: &Vec<Sat>) -> (Option<usize>, Option<usize>) {
+fn range(lower: usize, upper: usize, betas: &Vec<Sat>, min_opt: Option<usize>, max_opt: Option<usize>) -> (Option<usize>, Option<usize>) {
     if betas.is_empty() {
         return (None, None)
+    }
+
+    if min_opt.is_some() && max_opt.is_some() {
+        if (upper < min_opt.unwrap()) || (lower > max_opt.unwrap()) {
+            return (None, None)
+        }
     }
 
     let lower_index = match betas.binary_search_by(|x| { if x.tp < lower { Ordering::Less } else { Ordering::Greater } }) {
         Ok(idx) | Err(idx) => idx
     };
+    //println!("   lower index {:?}", lower_index);
 
     // Binary search for the upper bound
     let upper_index = match betas.binary_search_by(|x| { if x.tp > upper { Ordering::Greater } else { Ordering::Less } }) {
         Ok(idx) | Err(idx) => idx
     };
+    //println!("   upper index {:?}", upper_index);
 
     // Check if indices are within bounds and valid
-    if lower_index < betas.len() && upper_index > 0 && lower_index < upper_index {
-        (Some(lower_index), Some(upper_index - 1))
+    if lower_index < betas.len() && upper_index >= 0 && lower_index <= upper_index {
+        if lower_index == upper_index {
+            (Some(lower_index), Some(upper_index))
+        } else {
+            (Some(lower_index), Some(upper_index-1))
+        }
+
     } else {
         (None, None)
     }
@@ -477,14 +583,233 @@ fn compare_sat(tup : &Sat, time_point : usize) -> i8 {
     }
 }
 
+fn max_tp(opt: Option<usize>, tp: usize) -> Option<usize> {
+    match opt {
+        None => {Some(tp)}
+        Some(x) => {Some(max(x, tp))}
+    }
+}
+
+fn min_tp(opt: Option<usize>, tp: usize) -> Option<usize> {
+    match opt {
+        None => {Some(tp)}
+        Some(x) => {Some(min(x, tp))}
+    }
+}
+
 
 #[cfg(test)]
 mod test {
     use std::ops::Range;
     use itertools::Itertools;
-    use operators::data_structures::overlap_free_sequence::{Sat, find_neighbours, BetaSatisfaction, OverlapFreeSequencesPast, once_insert_0_b, range};
+    use operators::data_structures::observation_sequence::{InfinityIntervalsReturn, ObservationSequence, TimeSeq};
+    use operators::data_structures::observation_sequence::InfinityIntervalsReturn::Literal;
+    use operators::data_structures::overlap_free_sequence::{Sat, find_neighbours, BetaSatisfaction, OverlapFreeSequencesPast, once_insert_0_b, range, process_time_once_0_b};
     use timeunits::TimeInterval;
     use TS::FINITE;
+
+    #[test]
+    fn property_0_update_0_b() {
+        let mut data = vec![
+            Sat::new((0, 0, 0, true)),
+            Sat::new((3, 3, 3, true)),
+            Sat::new((6, 6, 6, true)),
+        ];
+
+        let expected_state = vec![
+            Sat::new((0, 0, 1, true)),
+            Sat::new((3, 3, 4, true)),
+            Sat::new((6, 6, 7, true)),
+        ];
+        let expected_output = vec![1usize,4usize,7usize];
+
+        let mut time = Vec::new();
+        for i in 0..8 {
+            time.push((i,i));
+        }
+
+        for perm in time.iter().permutations(time.len()) {
+            let interval = TimeInterval::new(FINITE(0), FINITE(1));
+            let mut betas = BetaSatisfaction::new(interval);
+            let mut obs_seq = ObservationSequence::init();
+            for d in data.clone() {
+                once_insert_0_b(&mut betas, d.tp, d.lowest, d.highest, d.init);
+            }
+
+            let mut output = Vec::new();
+            for (tps, tss) in perm.into_iter() {
+                let tp = tps.clone();
+                let ts = tss.clone();
+                obs_seq.insert(tp, ts);
+
+                let a = interval.get_raw_start();
+                let lower = if a > ts { None } else { Some(ts - a) };
+                let b = interval.get_raw_end();
+                let upper = if b > ts { None } else { Some(ts - b) };
+
+                let range = if lower.is_some() && upper.is_some() {
+                    match obs_seq.associated_interval_ts_exact(upper.unwrap(), lower.unwrap()) {
+                        Literal(a) => { a..a+1 }
+                        InfinityIntervalsReturn::Interval(a, b) => {
+                            a..b+1
+                        }
+                        _ => {0..0}
+                    }
+                } else if lower.is_some() {
+                    match obs_seq.associated_upper_bound_ts(lower.unwrap()) {
+                        Literal(a) => {
+                            0..a+1
+                        }
+                        InfinityIntervalsReturn::Interval(a, b) => {
+                            a..b+1
+                        }
+                        _ => {0..0}
+                    }
+                } else {
+                    0..0
+                };
+                let res = betas.update(interval, &mut obs_seq, range);
+                flatten(res, &mut output);
+            }
+            assert_eq!(process_res(&mut output), expected_output);
+            assert_eq!(expected_state, betas.satisfactions);
+        }
+    }
+
+    #[test]
+    fn update_0_b_over_extended() {
+        let mut data = vec![
+            Sat::new((0, 0, 0, true)),
+            Sat::new((2, 2, 2, true)),
+            Sat::new((4, 4, 4, true))
+        ];
+
+        let expected_state = vec![
+            Sat::new((4, 0, 5, true))
+        ];
+        let expected_output = vec![1usize,3usize,5usize];
+
+        let interval = TimeInterval::new(FINITE(0), FINITE(5));
+        let mut betas = BetaSatisfaction::new(interval);
+        for d in data.clone() {
+            once_insert_0_b(&mut betas, d.tp, d.lowest, d.highest, d.init);
+        }
+
+        let mut obs_seq = ObservationSequence::init();
+        for i in 0..5 {
+            obs_seq.insert(i,i);
+        }
+
+        let tp = 5;
+        let ts = 5;
+        obs_seq.insert(tp, ts);
+
+        let a = interval.get_raw_start();
+        let lower = if a > ts { None } else { Some(ts - a) };
+        let b = interval.get_raw_end();
+        let upper = if b > ts { None } else { Some(ts - b) };
+
+        let range = if lower.is_some() && upper.is_some() {
+            match obs_seq.associated_interval_ts_exact(upper.unwrap(), lower.unwrap()) {
+                Literal(a) => { a..a+1 }
+                InfinityIntervalsReturn::Interval(a, b) => {
+                    a..b+1
+                }
+                _ => {0..0}
+            }
+        } else if lower.is_some() {
+            match obs_seq.associated_upper_bound_ts(lower.unwrap()) {
+                Literal(a) => {
+                    0..a+1
+                }
+                InfinityIntervalsReturn::Interval(a, b) => {
+                    a..b+1
+                }
+                _ => {0..0}
+            }
+        } else {
+            0..0
+        };
+
+        let mut output = Vec::new();
+        let res = betas.update(interval, &mut obs_seq, range);
+        flatten(res, &mut output);
+        assert_eq!(process_res(&mut output), expected_output);
+        assert_eq!(expected_state, betas.satisfactions);
+    }
+
+
+    #[test]
+    fn property_1_update_0_b() {
+        let mut data = vec![
+            Sat::new((0, 0, 0, true)),
+            Sat::new((2, 2, 2, true)),
+            Sat::new((4, 4, 4, true))
+        ];
+
+        let expected_state = vec![
+            Sat::new((4, 0, 5, true))
+        ];
+        let expected_output = vec![1usize,3usize,5usize];
+
+        let mut time = Vec::new();
+        for i in 0..6 {
+            time.push((i,i));
+        }
+
+        let mut c = 0;
+        for perm in time.iter().permutations(time.len()) {
+            let interval = TimeInterval::new(FINITE(0), FINITE(4));
+            let mut betas = BetaSatisfaction::new(interval);
+            let mut obs_seq = ObservationSequence::init();
+            for d in data.clone() {
+                once_insert_0_b(&mut betas, d.tp, d.lowest, d.highest, d.init);
+            }
+
+            let mut output = Vec::new();
+            for (tps, tss) in perm.clone().into_iter() {
+                //println!("tp : {tps}");
+                let tp = tps.clone();
+                let ts = tss.clone();
+                obs_seq.insert(tp, ts);
+
+                let a = interval.get_raw_start();
+                let lower = if a > ts { None } else { Some(ts - a) };
+                let b = interval.get_raw_end();
+                let upper = if b > ts { None } else { Some(ts - b) };
+
+                let range = if lower.is_some() && upper.is_some() {
+                    match obs_seq.associated_interval_ts_exact(upper.unwrap(), lower.unwrap()) {
+                        Literal(a) => { a..a+1 }
+                        InfinityIntervalsReturn::Interval(a, b) => {
+                            a..b+1
+                        }
+                        _ => {0..0}
+                    }
+                } else if lower.is_some() {
+                    match obs_seq.associated_upper_bound_ts(lower.unwrap()) {
+                        Literal(a) => {
+                            0..a+1
+                        }
+                        InfinityIntervalsReturn::Interval(a, b) => {
+                            a..b+1
+                        }
+                        _ => {0..0}
+                    }
+                } else {
+                    0..0
+                };
+
+                //println!("Relevant time points {:?}", range);
+                let res = betas.update(interval, &mut obs_seq, range);
+                flatten(res, &mut output);
+            }
+            assert_eq!(expected_state, betas.satisfactions);
+            assert_eq!(process_res(&mut output), expected_output);
+            println!("-----------------{c}");
+            c+=1;
+        }
+    }
 
     #[test]
     fn test_find_neighbours() {
@@ -504,17 +829,21 @@ mod test {
     #[test]
     fn test_find_range() {
         let v = Vec::from([Sat::new((0, 0, 0, false)), Sat::new((2, 2, 2, false))]);
-        assert_eq!((Some(0), Some(0)), range(0, 1, &v));
-        assert_eq!((Some(1), Some(1)), range(2, 3, &v));
+        assert_eq!((Some(0), Some(0)), range(0, 1, &v, Some(0), Some(2)));
+        assert_eq!((Some(1), Some(1)), range(2, 3, &v, Some(0), Some(2)));
 
         let v = Vec::from([Sat::new((0, 0, 0, false)), Sat::new((2, 2, 2, false)), Sat::new((5, 5, 5, false))]);
-        assert_eq!((Some(1), Some(1)), range(2, 3, &v));
-        assert_eq!((Some(1), Some(2)), range(2, 6, &v));
-        assert_eq!((None, None), range(6, 7, &v));
+        assert_eq!((Some(1), Some(1)), range(2, 3, &v, Some(0), Some(5)));
+        assert_eq!((Some(1), Some(2)), range(2, 6, &v, Some(0), Some(5)));
+        assert_eq!((None, None), range(6, 7, &v, Some(0), Some(5)));
 
         let v = Vec::from([Sat::new((2, 2, 2, false)), Sat::new((5, 5, 5, false))]);
-        assert_eq!((None, None), range(1, 1, &v));
-        assert_eq!((None, None), range(0, 1, &v));
+        assert_eq!((None, None), range(1, 1, &v, Some(2), Some(5)));
+        assert_eq!((None, None), range(0, 1, &v, Some(2), Some(5)));
+
+        let v = vec![Sat::new((0, 0, 0, true)), Sat::new((3, 3, 3, true)), Sat::new((6, 6, 6, true)), ];
+        assert_eq!((Some(0), Some(0)), range(0, 1, &v, Some(0), Some(6)));
+        assert_eq!((Some(1), Some(1)), range(3, 4, &v, Some(0), Some(6)));
     }
 
     #[test]

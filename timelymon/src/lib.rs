@@ -10,6 +10,7 @@ extern crate itertools;
 extern crate clap;
 extern crate rustyline;
 extern crate structopt;
+extern crate regex;
 
 #[macro_use]
 mod constants;
