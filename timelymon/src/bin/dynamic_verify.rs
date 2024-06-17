@@ -35,7 +35,7 @@ pub struct ProgArgs {
     advanced_flow_control_off: usize,
 
     ///Number of runs
-    #[structopt(short, long, default_value = "1")]
+    #[structopt(short, long, default_value = "10")]
     runs: usize,
 }
 

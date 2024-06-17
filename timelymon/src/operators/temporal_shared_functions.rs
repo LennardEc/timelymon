@@ -188,6 +188,17 @@ pub fn stream_out_range(vals : Vec<Range<usize>>, tuple: Vec<Constant>, results 
     }
 }
 
+pub fn stream_out_range1(vals : Vec<Range<usize>>, tuple: Vec<Constant>, results : &mut HashMap<usize, Vec<Record>>, f: String) {
+    for tp_tmp in vals {
+        for tp in tp_tmp {
+            if tp == 3 {
+                println!("{:?}", f);
+            }
+            results.entry(tp).or_insert(Vec::new()).push(tuple.clone());
+        }
+    }
+}
+
 pub fn process_interval(val : &mut (usize,usize,usize,bool), lower: usize, upper: usize) -> Vec<usize> {
     return if val.3 {
         let left_interval = if val.1 > lower {

@@ -8158,7 +8158,7 @@ mod test {
                     let (lhs_input, lhs_stream) = scope.new_unordered_input::<Record>();
                     let output = lhs_stream
                         .distribute(&mut 0, true, &lhs_attrs, &vec![])
-                        .once_zero_inf(&mut 0, &time_stream.broadcast(), &lhs_attrs, default_options()).1
+                        .once_0_inf(&mut 0, &time_stream.broadcast(), &lhs_attrs, default_options()).1
                         .exhaust(&mut 0, time_stream.broadcast(), default_options());
                     let probe = output.probe();
                     output.capture_into(send);

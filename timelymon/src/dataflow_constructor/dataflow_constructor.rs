@@ -432,7 +432,7 @@ impl<'a, G: Scope<Timestamp = TDataTime>> DataflowConstructor<G> {
                             let (_, output, output_time, output_data) = stream
                                 .distribute(&mut 0, false, &vec![], &at)
                                 .data_buffer(&loop_stream1, options.get_flow_control_batches())
-                                .once_zero_inf(visitor, buffer_input_stream, &at, options);
+                                .once_0_inf(visitor, buffer_input_stream, &at, options);
                             output_time.connect_loop(loop_handle);
                             output_data.connect_loop(loop_handle1);
 
@@ -441,18 +441,18 @@ impl<'a, G: Scope<Timestamp = TDataTime>> DataflowConstructor<G> {
                             //println!("basic flow control");
                             let mut scope = stream.scope();
                             options.set_past_flow_control_level(2);
-                            let (loop_handle, loop_stream) = scope.feedback(TDataTime::TimePoint(1));
+                            let (loop_handle, loop_stream) = scope.feedback(TimePoint(1));
                             let (_, output, _, output_data) = stream
                                 .distribute(&mut 0, false, &vec![], &at)
                                 .data_buffer(&loop_stream, options.get_flow_control_batches())
-                                .once_zero_inf(visitor, &self.time_stream.broadcast(), &at, options);
+                                .once_0_inf(visitor, &self.time_stream.broadcast(), &at, options);
                             output_data.connect_loop(loop_handle);
 
                             (at.clone(), output)
                         }
                     } else {
                         (at.clone(), stream.distribute(&mut 0, false, &vec![], &at).
-                            once_zero_inf(visitor, &self.time_stream.broadcast(), &at, options).1)
+                            once_0_inf(visitor, &self.time_stream.broadcast(), &at, options).1)
                     }
                 } else {
                     if options.get_flow_control() == false {
