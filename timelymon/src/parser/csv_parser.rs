@@ -195,7 +195,7 @@ pub fn parse_timelymon_results(path: String) -> BTreeMap<usize, Vec<Vec<Constant
                         .append(&mut vec);
                 }
                 _ => {
-                    println!("-------------------- error  while parsing timelymon result file ------------------")
+                    //println!("-------------------- error  while parsing timelymon result file ------------------")
                 }
             }
         }

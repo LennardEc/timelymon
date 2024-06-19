@@ -115,7 +115,7 @@ impl<G: Scope<Timestamp = TDataTime>> SupportOperators<G> for Stream<G, Record> 
             },
             2 => { // continues file write
                 let batch_size = options.get_output_batch();
-                let mut stash : Vec<(usize, Vec<Constant>)> = Vec::with_capacity(8);
+                let mut stash : HashMap<usize, Vec<Record>> = HashMap::with_capacity(8);
                 let mut out_stash : String = "".to_string();
                 let mut counter = 0;
                 let mut tp_to_ts = HashMap::with_capacity(8);
@@ -126,37 +126,54 @@ impl<G: Scope<Timestamp = TDataTime>> SupportOperators<G> for Stream<G, Record> 
                             for rec in vector2.drain(..) {
                                 tp_to_ts.entry(*tp).or_insert(rec);
                             }
-                        }
-
-                        if !stash.is_empty() {
-                            stash.retain(|(tp, arg)| {
+                        } else {
+                            stash.retain(|tp, args| {
                                 if let Some(ts) = tp_to_ts.get(tp) {
-                                    println!("@{ts} (time point {}): {}", tp, format_record(arg.clone()));
+                                    for arg in args.into_iter() {
+                                        out_stash.push_str(&format!("@{} (time point {}): {}\n", ts, tp, format_record(arg.clone())));
+                                    }
                                     false
                                 } else {
                                     true
                                 }
                             });
+
+                            println!("{}", out_stash);
+                            out_stash = "".to_string();
                         }
                     });
 
                     data_input.for_each(|time, data| {
                         if let TimePoint(tp) = time.time() {
                             data.swap(&mut vector1);
-                            for rec in vector1.drain(..) {
-
-                                if let Some(ts) = tp_to_ts.get(tp) {
+                            if let Some(ts) = tp_to_ts.get(tp) {
+                                for rec in vector1.drain(..) {
                                     counter += 1;
-                                    out_stash.push_str(&format!("@{} (time point {}): {}\n", ts, time.time(), format_record(rec)));
-                                    if counter >= batch_size {
-                                        println!("{}", out_stash);
-                                        counter = 0;
-                                        out_stash = "".to_string();
-                                    }
-                                } else {
-                                    stash.push((*tp, rec))
+                                    out_stash.push_str(&format!("@{} (time point {}): {}\n", ts, tp, format_record(rec)));
                                 }
+                            } else {
+                                stash.entry(*tp).or_insert_with(|| Vec::new()).append(&mut vector1)
                             }
+
+                            if counter >= 10000 {
+                                println!("{}", out_stash);
+                                counter = 0;
+                                out_stash = "".to_string();
+                            }
+                        } else {
+                            stash.retain(|tp, args| {
+                                if let Some(ts) = tp_to_ts.get(tp) {
+                                    for arg in args.into_iter() {
+                                        out_stash.push_str(&format!("@{} (time point {}): {}\n", ts, tp, format_record(arg.clone())));
+                                    }
+                                    false
+                                } else {
+                                    true
+                                }
+                            });
+
+                            println!("{}", out_stash);
+                            out_stash = "".to_string();
                         }
                     });
                 })

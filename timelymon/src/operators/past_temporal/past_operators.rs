@@ -1,5 +1,6 @@
 use std::cmp::max;
 use std::collections::{HashMap, HashSet};
+use std::ops::Range;
 use timely::dataflow::{Scope, Stream};
 use timely::dataflow::channels::pact::Pipeline;
 use timely::dataflow::operators::{FrontierNotificator, Operator};
@@ -548,7 +549,7 @@ impl<G: Scope<Timestamp = TDataTime>> PastOperators<G> for Stream<G, Record> {
                     if let TimePoint(tp) = time.time().clone() {
                         notifier.notify_at(time.delayed(&TimePoint(tp)));
                         // the betas at the tp also need to know about the new ts/tp
-                        let mut relevant_range= 0..0;
+                        let mut relevant_range_opt : Option<Range<usize>> = None;
                         data.swap(&mut time_vec);
                         for ts in time_vec.drain(..) {
                             obs_seq.insert(tp, ts);
@@ -557,38 +558,14 @@ impl<G: Scope<Timestamp = TDataTime>> PastOperators<G> for Stream<G, Record> {
                             let lower = if a > ts { None } else { Some(ts - a) };
                             let b = interval.get_raw_end();
                             let upper = if b > ts { None } else { Some(ts - b) };
-
-                            relevant_range = if lower.is_some() && upper.is_some() {
-                                match obs_seq.associated_interval_ts_exact(upper.unwrap(), lower.unwrap()) {
-                                    Literal(a) => {
-                                        a..a+1
-                                    }
-                                    InfinityIntervalsReturn::Interval(a, b) => {
-                                         a..b+1
-                                    }
-                                    _ => {0..0}
-                                }
-                            } else if lower.is_some() {
-                                match obs_seq.associated_upper_bound_ts(lower.unwrap()) {
-                                    Literal(a) => {
-                                        0..a+1
-                                    }
-                                    InfinityIntervalsReturn::Interval(a, b) => {
-                                        a..b+1
-                                    }
-                                    _ => {0..0}
-                                }
-                            } else {
-                                0..0
-                            };
+                            relevant_range_opt = once_relevant_range_0_b(lower, upper, &mut obs_seq);
                         }
 
-                        //println!("TP {tp}");
-                        for (beta, beta_sats) in betas.iter_mut() {
-                            //println!("  {:?}", beta);
-                            let res = beta_sats.update(interval, &mut obs_seq, relevant_range.clone());
-                            //println!("Update Out: {:?}", res);
-                            out(res, beta.clone(), &mut results);
+                        if let Some(relevant_range) = relevant_range_opt {
+                            for (beta, beta_sats) in betas.iter_mut() {
+                                let res = beta_sats.update(interval, &mut obs_seq, relevant_range.clone());
+                                out(res, beta.clone(), &mut results);
+                            }
                         }
 
                         if level == 1 || level == 3 {
@@ -604,7 +581,6 @@ impl<G: Scope<Timestamp = TDataTime>> PastOperators<G> for Stream<G, Record> {
                         notifier.notify_at(time.delayed(&TimePoint(tp)));
                         data.swap(&mut data_vec);
                         for tuple in data_vec.drain(..) {
-                            //println!("\nTuple: {:?}", tuple);
                             let vals = if betas.contains_key(&tuple) {
                                 if let Some(beta_sats) = betas.get_mut(&tuple) {
                                     beta_sats.insert(tp, interval, &mut obs_seq)
@@ -618,7 +594,6 @@ impl<G: Scope<Timestamp = TDataTime>> PastOperators<G> for Stream<G, Record> {
                                 res
                             };
 
-                            //println!("Insert out: {:?}", vals);
                             out(vals, tuple, &mut results);
                         };
 
@@ -1047,6 +1022,33 @@ impl<G: Scope<Timestamp = TDataTime>> PastOperators<G> for Stream<G, Record> {
         (rhs_attrs.clone(), output_stream)
     }
 }
+
+fn once_relevant_range_0_b(lower: Option<usize>, upper: Option<usize>, obs_seq: &mut ObservationSequence) -> Option<Range<usize>> {
+    if lower.is_some() && upper.is_some() {
+        match obs_seq.associated_interval_ts_exact(upper.unwrap(), lower.unwrap()) {
+            Literal(a) => {
+                Some(a..a+1)
+            }
+            InfinityIntervalsReturn::Interval(a, b) => {
+                Some(a..b+1)
+            }
+            _ => {None}
+        }
+    } else if lower.is_some() {
+        match obs_seq.associated_upper_bound_ts(lower.unwrap()) {
+            Literal(a) => {
+                Some(0..a+1)
+            }
+            InfinityIntervalsReturn::Interval(a, b) => {
+                Some(a..b+1)
+            }
+            _ => {None}
+        }
+    } else {
+        None
+    }
+}
+
 
 pub fn mem_since(beta_ts: usize, alpha_ts: usize, time_interval: TimeInterval) -> bool {
     let mut is_left_infinite = false;

@@ -228,7 +228,7 @@ impl OperatorOptions {
             step: 1000,
             output_mode: 1,
             output_file: None,
-            output_batch: 1,
+            output_batch: 1000,
             flow_control: false,
             flow_control_batches: 1000,
             advanced_flow_control: true,
