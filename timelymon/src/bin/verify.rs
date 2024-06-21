@@ -78,8 +78,8 @@ fn main() {
     env::set_var("RUST_BACKTRACE", "1");
     let num_runs = ProgArgs::from_args().n_runs;
     let num_workers = ProgArgs::from_args().worker;
-    let data_specs = vec![50];//, 100, 250];
-    let formulas = vec!["Linear"];//, "Star", "Negated_Triangle", "Triangle"];
+    let data_specs = vec![50, 100, 250];
+    let formulas = vec!["Linear", "Star", "Negated_Triangle", "Triangle"];
     let intervals = vec![("[0,25]", "[0,25]"), ("[2,25]", "[0,25]")];
 
 
