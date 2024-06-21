@@ -29,15 +29,13 @@ pub fn range(lower: usize, upper: usize, betas: &Vec<Sat0>, min_opt: Option<usiz
     let lower_index = match betas.binary_search_by(|x| { if x.tp < lower { Ordering::Less } else { Ordering::Greater } }) {
         Ok(idx) | Err(idx) => idx
     };
-//println!("   lower index {:?}", lower_index);
 
-// Binary search for the upper bound
+    // Binary search for the upper bound
     let upper_index = match betas.binary_search_by(|x| { if x.tp > upper { Ordering::Greater } else { Ordering::Less } }) {
         Ok(idx) | Err(idx) => idx
     };
-//println!("   upper index {:?}", upper_index);
 
-// Check if indices are within bounds and valid
+    // Check if indices are within bounds and valid
     if lower_index < betas.len() && upper_index >= 0 && lower_index <= upper_index {
         if lower_index == upper_index {
             (Some(lower_index), Some(upper_index))
@@ -64,15 +62,14 @@ pub fn range_a_b(lower: usize, upper: usize, betas: &Vec<SatA>, min_opt: Option<
     let lower_index = match betas.binary_search_by(|x| { if x.tp < lower { Ordering::Less } else { Ordering::Greater } }) {
         Ok(idx) | Err(idx) => idx
     };
-//println!("   lower index {:?}", lower_index);
 
-// Binary search for the upper bound
+    // Binary search for the upper bound
     let upper_index = match betas.binary_search_by(|x| { if x.tp > upper { Ordering::Greater } else { Ordering::Less } }) {
         Ok(idx) | Err(idx) => idx
     };
-//println!("   upper index {:?}", upper_index);
+    //println!("   upper index {:?}", upper_index);
 
-// Check if indices are within bounds and valid
+    // Check if indices are within bounds and valid
     if lower_index < betas.len() && upper_index >= 0 && lower_index <= upper_index {
         if lower_index == upper_index {
             (Some(lower_index), Some(upper_index))
@@ -114,7 +111,7 @@ pub fn find_neighbours(v: &Vec<Sat0>, tp: usize) -> (Option<usize>, Option<usize
 pub fn find_index_sat0(tmp : &Vec<Sat0>, k: usize) -> Option<usize> {
     let mut start = 0i64;
     let mut end = (tmp.len() - 1) as i64;
-// Traverse the search space
+    // Traverse the search space
     while start <= end {
         let mid = (start + end) / 2;
         // If k is found
@@ -177,7 +174,7 @@ pub fn find_neighbours_a_b(v: &Vec<SatA>, tp: usize) -> (Option<usize>, Option<u
 pub fn find_index_satA(tmp : &Vec<SatA>, k: usize) -> Option<usize> {
     let mut start = 0i64;
     let mut end = (tmp.len() - 1) as i64;
-// Traverse the search space
+    // Traverse the search space
     while start <= end {
         let mid = (start + end) / 2;
         // If k is found

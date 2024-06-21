@@ -71,7 +71,7 @@ pub trait PastOperators<G: Scope<Timestamp = TDataTime>> {
         options: OperatorOptions
     ) -> (Vec<String>, Stream<G, Record>, Stream<G, Record>, Stream<G, Record>);
 
-    fn once_a_inf(
+    fn once_infinite(
         &self,
         visitor: &mut usize,
         time_stream: &Stream<G, usize>,
@@ -533,7 +533,7 @@ impl<G: Scope<Timestamp = TDataTime>> PastOperators<G> for Stream<G, Record> {
 
         let mut results: HashMap<usize, Vec<Record>> = HashMap::with_capacity(8);
         let mut betas: HashMap<Vec<Constant>, Box<dyn OverlapFreeSequencesPast>> = HashMap::with_capacity(8);
-        println!("ONCE Finite\n   [{:?},{:?}]", interval.get_raw_start(), interval.get_raw_end());
+        println!("ONCE Infinite\n   [{:?},*)", interval.get_raw_start());
 
         let once_relevant_range = if interval.get_raw_start() == 0 { once_relevant_range_0_b } else { once_relevant_range_a_b };
         let out = stream_out_range;
@@ -558,15 +558,11 @@ impl<G: Scope<Timestamp = TDataTime>> PastOperators<G> for Stream<G, Record> {
                             let lower = if a > ts { None } else { Some(ts - a) };
                             let b = interval.get_raw_end();
                             let upper = if b > ts { None } else { Some(ts - b) };
-                            //println!("@{ts}");
                             relevant_range_opt = once_relevant_range(lower, upper, &mut obs_seq, tp);
                         }
 
                         if let Some(relevant_range) = relevant_range_opt {
                             for (beta, beta_sats) in betas.iter_mut() {
-                                //println!("\n@{tp} Tuple {:?}", beta);
-                                //println!("OBS_SEQ: {:?}", obs_seq.observations);
-                                //println!("Relevant Range: {:?}", relevant_range);
                                 let res = beta_sats.update(interval, &mut obs_seq, relevant_range.clone());
                                 if !res.is_empty() {
                                     out(res, beta.clone(), &mut results);
@@ -587,7 +583,6 @@ impl<G: Scope<Timestamp = TDataTime>> PastOperators<G> for Stream<G, Record> {
                         notifier.notify_at(time.delayed(&TimePoint(tp)));
                         data.swap(&mut data_vec);
                         for tuple in data_vec.drain(..) {
-                            //println!("\nInsert Tuple {:?}", tuple);
                             let vals = if betas.contains_key(&tuple) {
                                 if let Some(beta_sats) = betas.get_mut(&tuple) {
                                     beta_sats.insert(tp, interval, &mut obs_seq)
@@ -632,13 +627,6 @@ impl<G: Scope<Timestamp = TDataTime>> PastOperators<G> for Stream<G, Record> {
                         }
 
                         // clean up when frontier ts + interval > then beta_ts+ highest
-                        /*if let Literal(frontier_ts) = obs_seq.associated_interval_tp(*tp) {
-                            betas.retain(|b, beta| {
-                                println!("Beta: {:?}", b);
-                                beta.clean_up(frontier_ts)
-                            });
-                        }*/
-
                         results.remove(tp);
                     }
                 });
@@ -652,7 +640,7 @@ impl<G: Scope<Timestamp = TDataTime>> PastOperators<G> for Stream<G, Record> {
         (attrs.clone(), output_stream, output_time, output_data)
     }
 
-    fn once_a_inf(&self, visitor: &mut usize, time_stream: &Stream<G, usize>, attrs: &Vec<String>, interval: TimeInterval, options: OperatorOptions) -> (Vec<String>, Stream<G, Record>, Stream<G, Record>, Stream<G, Record>) {
+    fn once_infinite(&self, visitor: &mut usize, time_stream: &Stream<G, usize>, attrs: &Vec<String>, interval: TimeInterval, options: OperatorOptions) -> (Vec<String>, Stream<G, Record>, Stream<G, Record>, Stream<G, Record>) {
         *visitor = visitor.clone() + 1;
         // get the common subset and the location of the key variables in the rhs
         // data structures
