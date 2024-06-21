@@ -29,7 +29,6 @@ pub fn update_variant_0_b(betas: &mut BetaSatisfaction, time_interval: TimeInter
     }
 }
 
-
 fn once_insert_0_b_handle_pred(betas: &mut BetaSatisfaction, tp: usize, lowest: usize, highest: usize, index: usize, output: bool, is_succ: bool) -> Range<usize> {
     let mut range = 0..0usize;
     let mut overlap = false;
@@ -330,4 +329,3 @@ fn handle_once_time_0_b(beta_tp: usize, obs_seq : &mut ObservationSequence, inte
         _ => None
     }
 }
-
