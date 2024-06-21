@@ -302,6 +302,8 @@ pub trait TimeSeq {
     fn associated_interval_tp(&mut self, time_point : usize) -> InfinityIntervalsReturn;
     fn associated_interval_ts_exact(&mut self, lower_ts : usize, upper_ts : usize) -> InfinityIntervalsReturn;
     fn associated_interval_ts_inexact(&mut self, lower_ts: usize, upper_ts: usize) -> InfinityIntervalsReturn;
+    fn associated_interval_ts_exact_connected(&mut self, lower_ts : usize, upper_ts : usize, tp: usize) -> (bool, InfinityIntervalsReturn);
+    fn associated_interval_ts_inexact_connected(&mut self, lower_ts: usize, upper_ts: usize, tp: usize) -> (bool, InfinityIntervalsReturn);
     fn associated_lower_bound_ts(&mut self, ts: usize) -> InfinityIntervalsReturn;
     fn associated_upper_bound_ts(&mut self, ts: usize) -> InfinityIntervalsReturn;
     fn zero_ts(&mut self) -> Option<usize>;
@@ -509,13 +511,13 @@ impl TimeSeq for ObservationSequence {
         let opt_ind_lower = find_index(&self.observations, lower_ts, false);
         let opt_ind_upper = find_index(&self.observations, upper_ts, false);
         let ind_lower = match opt_ind_lower { None => 0, Some(x) => x };
-        let ind_upper = match opt_ind_upper {None => if len > 0 {self.observations.len()-1} else {0}, Some(x) => x};
+        let ind_upper = match opt_ind_upper {None => if len > 0 {len-1} else {0}, Some(x) => x};
         //println!("ind_lower {}", ind_lower);
         //println!("ind_upper {}", ind_upper);
         let new_ind_lower = search_lowest(&self.observations, ind_lower, lower_ts, upper_ts, true);
         let new_ind_upper = search_highest(&self.observations, ind_upper, lower_ts, upper_ts);
 
-        if ind_upper == ind_lower && ind_upper+1 == self.observations.len() {
+        if ind_upper == ind_lower && ind_upper+1 == len {
             return Empty
         }
 
@@ -606,6 +608,64 @@ impl TimeSeq for ObservationSequence {
         } else {
             Empty
         }
+    }
+
+    fn associated_interval_ts_exact_connected(&mut self, lower_ts: usize, upper_ts: usize, tp: usize) -> (bool, InfinityIntervalsReturn) {
+        /*let len = self.observations.len();
+
+        let opt_ind_lower = find_index(&self.observations, lower_ts, false);
+        let opt_ind_upper = find_index(&self.observations, upper_ts, false);
+        let ind_lower = match opt_ind_lower { None => 0, Some(x) => x };
+        let ind_upper = match opt_ind_upper {None => if len > 0 {len-1} else {0}, Some(x) => x};
+        //println!("ind_lower {}", ind_lower);
+        //println!("ind_upper {}", ind_upper);
+        let new_ind_lower = search_lowest(&self.observations, ind_lower, lower_ts, upper_ts, true);
+        let new_ind_upper = search_highest(&self.observations, ind_upper, lower_ts, upper_ts);
+
+        if ind_upper == ind_lower && ind_upper+1 == len {
+            return Empty
+        }
+
+        if new_ind_lower.is_some() && new_ind_upper.is_some() {
+            //println!("{:?}", self.observations);
+            //println!("Both index exist: {}  {}", new_ind_lower.unwrap(), new_ind_upper.unwrap());
+            let (lower_bound_tp, _lower_bound_ts) = match self.observations[new_ind_lower.unwrap()] {
+                Literal(a, b) => (a, b),
+                _ => {(0,0)} // never reached
+            };
+            let (upper_bound_tp, _upper_bound_ts) = match self.observations[new_ind_upper.unwrap()] {
+                Literal(a, b) => (a, b),
+                _ => {(0,0)} // never reached
+            };
+
+            if lower_bound_tp != upper_bound_tp {
+                InfinityIntervalsReturn::Interval(lower_bound_tp, upper_bound_tp)
+            } else {
+                InfinityIntervalsReturn::Literal(lower_bound_tp)
+            }
+        } else if new_ind_lower.is_some() && new_ind_upper.is_none() {
+            //println!("Only lower: {}", new_ind_lower.unwrap());
+            match self.observations[new_ind_lower.unwrap()] {
+                Literal(a, _) => InfinityIntervalsReturn::Literal(a),
+                Interval(a, b, _, _) => InfinityIntervalsReturn::Interval(a, b),
+                InfInterval(_, _) => Empty
+            }
+        } else if new_ind_lower.is_none() && new_ind_upper.is_some() {
+            //println!("Only upper: {}", new_ind_upper.unwrap());
+            match self.observations[new_ind_upper.unwrap()] {
+                Literal(a, _) => InfinityIntervalsReturn::Literal(a),
+                Interval(a, b, _, _) => InfinityIntervalsReturn::Interval(a, b),
+                InfInterval(_, _) => Empty
+            }
+        } else {
+            Empty
+        }
+*/
+        (true, Empty)
+    }
+
+    fn associated_interval_ts_inexact_connected(&mut self, lower_ts: usize, upper_ts: usize, tp: usize) -> (bool, InfinityIntervalsReturn) {
+        todo!()
     }
 
     fn associated_lower_bound_ts(&mut self, ts: usize) -> InfinityIntervalsReturn {

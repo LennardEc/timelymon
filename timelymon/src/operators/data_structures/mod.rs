@@ -1,3 +1,3 @@
 pub mod observation_sequence;
 pub mod partial_sequence;
-pub mod overlap_free_sequence;
+pub mod overlap_free_sequences;

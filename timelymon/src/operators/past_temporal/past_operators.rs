@@ -9,13 +9,12 @@ use types::{OperatorOptions, Record, TDataTime};
 use types::TDataTime::{TimePoint, Top};
 use operators::data_structures::observation_sequence::{InfinityIntervalsReturn, ObservationSequence, TimeSeq};
 use operators::data_structures::observation_sequence::InfinityIntervalsReturn::Literal;
-use operators::data_structures::overlap_free_sequence::{init_overlap_free_past, OverlapFreeSequencesPast};
+use operators::data_structures::overlap_free_sequences::past::overlap_free_sequence::{init_overlap_free_past, OverlapFreeSequencesPast};
 use operators::data_structures::partial_sequence::{contains, PartialSequence, SatisfactionDs};
 use operators::non_temporal_shared_functions::{get_common_variables, split_keys_values};
 use operators::operator_templates::{binary_advanced_loop_frontier, ternary_frontier};
-use operators::temporal_shared_functions::{deduplicated_output, not_deduplicated_output, process_alpha, process_beta, process_interval, process_literal, store_alpha, stream_deduplicated_output, stream_not_deduplicated_output, stream_out, stream_out_range, stream_out_range1};
+use operators::temporal_shared_functions::{deduplicated_output, not_deduplicated_output, process_alpha, process_beta, process_interval, process_literal, store_alpha, stream_deduplicated_output, stream_not_deduplicated_output, stream_out, stream_out_range};
 use parser::formula_syntax_tree::Constant;
-use parser::formula_syntax_tree::Constant::Int;
 use timeunits::TimeInterval;
 use TS;
 
@@ -63,7 +62,7 @@ pub trait PastOperators<G: Scope<Timestamp = TDataTime>> {
         options: OperatorOptions
     ) -> (Vec<String>, Stream<G, Record>, Stream<G, Record>, Stream<G, Record>);
 
-    fn once_0_b(
+    fn once_finite(
         &self,
         visitor: &mut usize,
         time_stream: &Stream<G, usize>,
@@ -444,6 +443,8 @@ impl<G: Scope<Timestamp = TDataTime>> PastOperators<G> for Stream<G, Record> {
                             }
                         }
 
+                        println!("tp {:?}\nrelevant tp {:?}", tp, relevant_tp);
+
                         for (rec, range) in process_once_time_a_finite(&mut betas, &mut obs_seq, interval, relevant_tp) {
                             if !range.is_empty() {
                                 let mut sats = Vec::with_capacity(range.len());
@@ -524,20 +525,19 @@ impl<G: Scope<Timestamp = TDataTime>> PastOperators<G> for Stream<G, Record> {
         (attrs.clone(), output_stream, output_time, output_data)
     }
 
-    fn once_0_b(&self, visitor: &mut usize, time_stream: &Stream<G, usize>, attrs: &Vec<String>, interval: TimeInterval, options: OperatorOptions) -> (Vec<String>, Stream<G, Record>, Stream<G, Record>, Stream<G, Record>) {
+    fn once_finite(&self, visitor: &mut usize, time_stream: &Stream<G, usize>, attrs: &Vec<String>, interval: TimeInterval, options: OperatorOptions) -> (Vec<String>, Stream<G, Record>, Stream<G, Record>, Stream<G, Record>) {
         *visitor = visitor.clone() + 1;
         let mut obs_seq = ObservationSequence::init();
         let level = options.get_past_flow_control_level();
         let top_chain = Antichain::from_elem(Top);
-        // Result: save time together with data, in each iteration iterate of each non empty entrance and send data
+
         let mut results: HashMap<usize, Vec<Record>> = HashMap::with_capacity(8);
-        // beta tp, beta ts, upper bound, lower bound, produced
-        // tuple -> Vec<(beta_tp : usize, lower_bound_output : usize, upper_bound_output : usize)>
         let mut betas: HashMap<Vec<Constant>, Box<dyn OverlapFreeSequencesPast>> = HashMap::with_capacity(8);
+        println!("ONCE Finite\n   [{:?},{:?}]", interval.get_raw_start(), interval.get_raw_end());
 
-        println!("ONCE 0 b");
-
+        let once_relevant_range = if interval.get_raw_start() == 0 { once_relevant_range_0_b } else { once_relevant_range_a_b };
         let out = stream_out_range;
+
         let (output_stream, output_time, output_data) = binary_advanced_loop_frontier(self, time_stream, "Once", Pipeline, Pipeline, move |capability, _info| {
             let mut data_vec = Vec::new();
             let mut time_vec = Vec::new();
@@ -558,13 +558,19 @@ impl<G: Scope<Timestamp = TDataTime>> PastOperators<G> for Stream<G, Record> {
                             let lower = if a > ts { None } else { Some(ts - a) };
                             let b = interval.get_raw_end();
                             let upper = if b > ts { None } else { Some(ts - b) };
-                            relevant_range_opt = once_relevant_range_0_b(lower, upper, &mut obs_seq);
+                            //println!("@{ts}");
+                            relevant_range_opt = once_relevant_range(lower, upper, &mut obs_seq, tp);
                         }
 
                         if let Some(relevant_range) = relevant_range_opt {
                             for (beta, beta_sats) in betas.iter_mut() {
+                                //println!("\n@{tp} Tuple {:?}", beta);
+                                //println!("OBS_SEQ: {:?}", obs_seq.observations);
+                                //println!("Relevant Range: {:?}", relevant_range);
                                 let res = beta_sats.update(interval, &mut obs_seq, relevant_range.clone());
-                                out(res, beta.clone(), &mut results);
+                                if !res.is_empty() {
+                                    out(res, beta.clone(), &mut results);
+                                }
                             }
                         }
 
@@ -581,6 +587,7 @@ impl<G: Scope<Timestamp = TDataTime>> PastOperators<G> for Stream<G, Record> {
                         notifier.notify_at(time.delayed(&TimePoint(tp)));
                         data.swap(&mut data_vec);
                         for tuple in data_vec.drain(..) {
+                            //println!("\n\nTuple {:?}", tuple);
                             let vals = if betas.contains_key(&tuple) {
                                 if let Some(beta_sats) = betas.get_mut(&tuple) {
                                     beta_sats.insert(tp, interval, &mut obs_seq)
@@ -594,7 +601,9 @@ impl<G: Scope<Timestamp = TDataTime>> PastOperators<G> for Stream<G, Record> {
                                 res
                             };
 
-                            out(vals, tuple, &mut results);
+                            if !vals.is_empty() {
+                                out(vals, tuple, &mut results);
+                            }
                         };
 
                         if level == 2 || level == 3 {
@@ -787,38 +796,23 @@ impl<G: Scope<Timestamp = TDataTime>> PastOperators<G> for Stream<G, Record> {
         let out = stream_out_range;
         let mut max_tp = 0;
 
-        let mut c = 0;
-        let worker = self.scope().index();
-
         let (output, output_time, output_data) = binary_advanced_loop_frontier(&self, &time_stream, "Once Zero Inf",Pipeline, Pipeline, |capability, _| {
             let mut notificator = FrontierNotificator::new();
             let mut data_vec = Vec::new();
-            let mut time_vec = Vec::new();
             let mut cap = Some(capability);
 
             move |time_input, data_input, output, time_feedback, data_feedback| {
                 time_input.for_each(|time, data| {
                     if let TimePoint(tp) = time.time().clone() {
                         notificator.notify_at(time.delayed(&TimePoint(tp)));
-                        data.swap(&mut time_vec);
-                        for _ in time_vec.drain(..) {
-                                //println!("tp {:?}", tp);
-
-                                /*println!("----------------------------------------------");
-                                for (b,_) in betas.iter_mut() {
-                                    println!("{:?}", b);
-                                }
-                                println!("----------------------------------------------");*/
+                        if tp > max_tp {
                             max_tp = max(max_tp, tp);
                             for (tuple, beta) in betas.iter_mut() {
                                 beta.set_max_tp(max_tp);
-                                let res = beta.update(interval, &mut obs_seq, 0..max_tp+1);
+                                let res = beta.update(interval, &mut obs_seq, 0..max_tp + 1);
                                 out(res, tuple.clone(), &mut results);
                             }
-                        };
-
-                        //println!("Worker {worker}. Is inside Update {:?} @{tp}", betas.contains_key(&vec![Int(665429171), Int(665429171)]));
-
+                        }
 
                         if level == 1 || level == 3 {
                             time_feedback.session(&time).give(vec![]);
@@ -833,27 +827,26 @@ impl<G: Scope<Timestamp = TDataTime>> PastOperators<G> for Stream<G, Record> {
                         notificator.notify_at(time.delayed(&TimePoint(tp)));
                         data.swap(&mut data_vec);
                         // produce new output for all existing alphas
-                        for (tuple, beta) in betas.iter_mut() {
-                            beta.set_max_tp(tp);
-                            let res = beta.update(interval, &mut obs_seq, 0..tp+1);
-                            out(res, tuple.clone(), &mut results);
-                        }
-                        max_tp = max(max_tp, tp);
 
-                        //let mut st = "".to_string();
-                        c += data_vec.len();
+                        /*if tp >= max_tp {
+                            max_tp = max(max_tp, tp);
+                            for (tuple, beta) in betas.iter_mut() {
+                                beta.set_max_tp(max_tp);
+                                let res = beta.update(interval, &mut obs_seq, 0..tp + 1);
+                                out(res, tuple.clone(), &mut results);
+                            }
+                        }*/
+
+                        max_tp = max(max_tp, tp);
                         for tuple in data_vec.drain(..) {
                             let vals = if betas.contains_key(&tuple) {
                                 if let Some(beta) = betas.get_mut(&tuple) {
-                                    //st = format!("-----------------------------------------------INSERT EXISTS IF {tp} {max_tp}");
                                     beta.set_max_tp(max_tp);
                                     beta.insert(tp, interval, &mut obs_seq)
                                 } else {
-                                    //st = "INSERT EXISTS ELSE".to_string();
                                     vec![]
                                 }
                             } else {
-                                //st = "INSERT NEW".to_string();
                                 let mut beta = init_overlap_free_past(interval);
                                 beta.set_max_tp(max_tp);
                                 let res = beta.insert(tp, interval, &mut obs_seq);
@@ -861,12 +854,8 @@ impl<G: Scope<Timestamp = TDataTime>> PastOperators<G> for Stream<G, Record> {
                                 res
                             };
 
-                            //println!("Insert out: {:?}", vals);
                             out(vals, tuple, &mut results);
                         }
-
-                        //println!("Worker {worker}. Is inside Insert {:?} @{tp}", betas.contains_key(&vec![Int(665429171), Int(665429171)]));
-
 
                         if level == 2 || level == 3 {
                             data_feedback.session(&time).give(vec![]);
@@ -894,13 +883,6 @@ impl<G: Scope<Timestamp = TDataTime>> PastOperators<G> for Stream<G, Record> {
                 });
 
                 if [data_input.frontier(), time_input.frontier()].iter().all(|f| !f.less_equal(&Top) || f.frontier() == top_chain.borrow()) {
-                    /*println!("Counter: {c}");
-                    println!("----------------------------------------------");
-                    for (b,_) in betas.iter_mut() {
-                        println!("{:?}", b);
-                    }
-                    println!("----------------------------------------------");*/
-                    println!("{:?}", betas.contains_key(&vec![Int(665429171), Int(665429171)]));
                     cap = None;
                 }
             }
@@ -1023,7 +1005,45 @@ impl<G: Scope<Timestamp = TDataTime>> PastOperators<G> for Stream<G, Record> {
     }
 }
 
-fn once_relevant_range_0_b(lower: Option<usize>, upper: Option<usize>, obs_seq: &mut ObservationSequence) -> Option<Range<usize>> {
+fn once_relevant_range_a_b(lower: Option<usize>, upper: Option<usize>, obs_seq: &mut ObservationSequence, tp: usize) -> Option<Range<usize>> {
+    //println!("Lower {:?}    Upper {:?}", lower, upper);
+    let mut range = Some(tp..tp);
+    if lower.is_some() && upper.is_some() {
+        match obs_seq.associated_interval_ts_exact(upper.unwrap(), lower.unwrap()) {
+            Literal(a) => {
+                range = Some(build_range(a..a+1, tp))
+            }
+            InfinityIntervalsReturn::Interval(a, b) => {
+                range = Some(build_range(a..b+1, tp))
+            }
+            _ => {}
+        }
+    } else if lower.is_some() {
+        match obs_seq.associated_upper_bound_ts(lower.unwrap()) {
+            Literal(a) => {
+                range = Some(build_range(0..a+1, tp))
+            }
+            InfinityIntervalsReturn::Interval(a, b) => {
+                range = Some(build_range(a..b+1, tp))
+            }
+            _ => {}
+        }
+    };
+
+    range
+}
+
+fn build_range(range: Range<usize>, tp: usize) -> Range<usize> {
+    if tp < range.end {
+        tp..range.end
+    } else if tp > range.end {
+        range.start..tp+1
+    } else {
+        range
+    }
+}
+
+fn once_relevant_range_0_b(lower: Option<usize>, upper: Option<usize>, obs_seq: &mut ObservationSequence, _tp: usize) -> Option<Range<usize>> {
     if lower.is_some() && upper.is_some() {
         match obs_seq.associated_interval_ts_exact(upper.unwrap(), lower.unwrap()) {
             Literal(a) => {
