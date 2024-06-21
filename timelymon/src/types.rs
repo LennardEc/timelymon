@@ -427,11 +427,21 @@ impl SatA {
             init: tup.3,
         }
     }
+
+    pub fn init(tup: (usize, usize, usize, usize, bool)) -> SatA {
+        SatA {
+            prev_tp: tup.0,
+            tp: tup.1,
+            lowest: tup.2,
+            highest: tup.3,
+            init: tup.4,
+        }
+    }
 }
 
 impl PartialEq<Self> for SatA {
     fn eq(&self, other: &Self) -> bool {
-        &self.tp == &other.tp
+        &self.tp == &other.tp && &self.prev_tp == &other.prev_tp
     }
 }
 

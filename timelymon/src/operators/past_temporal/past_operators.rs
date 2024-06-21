@@ -587,7 +587,7 @@ impl<G: Scope<Timestamp = TDataTime>> PastOperators<G> for Stream<G, Record> {
                         notifier.notify_at(time.delayed(&TimePoint(tp)));
                         data.swap(&mut data_vec);
                         for tuple in data_vec.drain(..) {
-                            //println!("\n\nTuple {:?}", tuple);
+                            //println!("\nInsert Tuple {:?}", tuple);
                             let vals = if betas.contains_key(&tuple) {
                                 if let Some(beta_sats) = betas.get_mut(&tuple) {
                                     beta_sats.insert(tp, interval, &mut obs_seq)

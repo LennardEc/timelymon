@@ -30,18 +30,18 @@ fn process_data_once_0_inf(tp: usize, highest: Option<usize>, _interval: TimeInt
 
 pub fn once_insert_0_inf(betas: &mut BetaSatisfaction, tp: usize, lowest: usize, highest: usize, init: bool) -> Vec<Range<usize>> {
     //println!("   Before: {:?}", betas.satisfactions);
-    let x = if betas.satisfactions_sat_a.is_empty() {
+    let x = if betas.satisfactions_sat_0.is_empty() {
         //println!("     Case base");
         //println!("        {:?}", (tp, lowest, highest, init));
         betas.timepoints.insert(tp);
         betas.min_tp = min_tp(betas.min_tp, tp);
         betas.max_tp = max_tp(betas.max_tp, tp);
-        betas.satisfactions_sat_a.push(Sat0::new((tp, lowest, highest, init)));
+        betas.satisfactions_sat_0.push(Sat0::new((tp, lowest, highest, init)));
         vec![lowest..highest+1]
     } else {
         let mut result = Vec::new();
         if !betas.timepoints.contains(&tp) {
-            if let Some(beta) = betas.satisfactions_sat_a.get_mut(0) {
+            if let Some(beta) = betas.satisfactions_sat_0.get_mut(0) {
                 let new_lower = beta.lowest > lowest;
                 let new_upper = beta.highest < highest;
 
@@ -74,7 +74,7 @@ pub fn process_time_once_0_inf(betas: &mut BetaSatisfaction, _time_interval: Tim
     let mut res = Vec::new();
     if let Some(max) = betas.max_tp {
         //println!("    Max {:?}", max);
-        if let Some(beta) = betas.satisfactions_sat_a.get_mut(0) {
+        if let Some(beta) = betas.satisfactions_sat_0.get_mut(0) {
             res.push(beta.highest+1..(max+1));
             beta.highest = max;
         }

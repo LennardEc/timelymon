@@ -863,7 +863,7 @@ mod test {
         }*/
 
         let time_interval = TimeInterval::new(TS::new(0), TS::new(7));
-        /*for _x in 0..NUMBER_OF_ROUNDS {
+        for _x in 0..NUMBER_OF_ROUNDS {
             test_unary_once_eventually(
                 0,
                 data_rhs.clone(),
@@ -883,7 +883,7 @@ mod test {
                 new_order_reverse,
                 time_interval.clone(),
             );
-        }*/
+        }
 
         let expected = vec![
             (1, vec![(1, vec![1, 1]), (1, vec![3, 3])]),

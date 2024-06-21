@@ -38,8 +38,8 @@ impl Default for BetaSatisfaction {
 #[derive(Hash, Eq, Clone, Debug, PartialEq, PartialOrd, Ord)]
 pub struct BetaSatisfaction {
     pub(crate) timepoints: BTreeSet<usize>,
-    pub(crate) satisfactions_sat_a: Vec<Sat0>,
-    satisfactions_sat_0: Vec<SatA>,
+    pub(crate) satisfactions_sat_a: Vec<SatA>,
+    pub(crate) satisfactions_sat_0: Vec<Sat0>,
     pub(crate) parked: Vec<SatA>,
     insert_variant: fn(&mut BetaSatisfaction, usize, TimeInterval, &mut ObservationSequence) -> Vec<Range<usize>>,
     pub(crate) process_time: fn(&mut BetaSatisfaction, TimeInterval, &mut ObservationSequence, Range<usize>) -> Vec<Range<usize>>,
@@ -158,7 +158,7 @@ mod test {
     use operators::data_structures::observation_sequence::{InfinityIntervalsReturn, ObservationSequence, TimeSeq};
     use operators::data_structures::observation_sequence::InfinityIntervalsReturn::Literal;
     use operators::data_structures::overlap_free_sequences::past::overlap_free_sequence::{init_overlap_free_past, OverlapFreeSequencesPast};
-    use operators::data_structures::overlap_free_sequences::past::shared_funcionalities::{find_neighbours, range};
+    use operators::data_structures::overlap_free_sequences::past::shared_funcionalities::{find_neighbours, range, range_a_b};
     use operators::data_structures::overlap_free_sequences::past::variant_0_b::once_insert_0_b;
     use operators::data_structures::overlap_free_sequences::past::variant_0_inf::once_insert_0_inf;
     use operators::data_structures::overlap_free_sequences::past::variant_a_b::once_insert_a_b;
@@ -242,7 +242,7 @@ mod test {
                 flatten(res, &mut output);
             }
             assert_eq!(process_res(&mut output), expected_output);
-            assert_eq!(expected_state, betas.satisfactions_sat_a);
+            assert_eq!(expected_state, betas.satisfactions_sat_0);
             println!("-----------------{c}");
             c+=1;
         }
@@ -297,7 +297,7 @@ mod test {
                 flatten(res, &mut output);
             }
             assert_eq!(process_res(&mut output), expected_output);
-            assert_eq!(expected_state, betas.satisfactions_sat_a);
+            assert_eq!(expected_state, betas.satisfactions_sat_0);
             println!("-----------------{c}");
             c+=1;
         }
@@ -367,7 +367,7 @@ mod test {
                 flatten(res, &mut output);
             }
             assert_eq!(process_res(&mut output), expected_output);
-            assert_eq!(expected_state, betas.satisfactions_sat_a);
+            assert_eq!(expected_state, betas.satisfactions_sat_0);
         }
     }
 
@@ -430,7 +430,7 @@ mod test {
         let res = betas.update(interval, &mut obs_seq, range);
         flatten(res, &mut output);
         assert_eq!(process_res(&mut output), expected_output);
-        assert_eq!(expected_state, betas.satisfactions_sat_a);
+        assert_eq!(expected_state, betas.satisfactions_sat_0);
     }
 
 
@@ -499,7 +499,7 @@ mod test {
                 let res = betas.update(interval, &mut obs_seq, range);
                 flatten(res, &mut output);
             }
-            assert_eq!(expected_state, betas.satisfactions_sat_a);
+            assert_eq!(expected_state, betas.satisfactions_sat_0);
             assert_eq!(process_res(&mut output), expected_output);
             println!("-----------------{c}");
             c+=1;
@@ -542,6 +542,38 @@ mod test {
     }
 
     #[test]
+    fn test_find_range_a_b() {
+        let v = Vec::from([SatA::init((0, 0, 0, 0, false)), SatA::init((2, 2, 2, 2, false))]);
+        assert_eq!((Some(0), Some(0)), range_a_b(0, 1, &v, Some(0), Some(2)));
+        assert_eq!((Some(1), Some(1)), range_a_b(2, 3, &v, Some(0), Some(2)));
+
+        let v = Vec::from([SatA::init((0, 0, 0, 0, false)), SatA::init((2, 2, 2, 2, false)), SatA::init((5, 5, 5, 5, false))]);
+        assert_eq!((Some(1), Some(1)), range_a_b(2, 3, &v, Some(0), Some(5)));
+        assert_eq!((Some(1), Some(2)), range_a_b(2, 6, &v, Some(0), Some(5)));
+        assert_eq!((None, None), range_a_b(6, 7, &v, Some(0), Some(5)));
+
+        let v = Vec::from([SatA::new((2, 2, 2, false)), SatA::new((5, 5, 5, false))]);
+        assert_eq!((None, None), range_a_b(1, 1, &v, Some(2), Some(5)));
+        assert_eq!((None, None), range_a_b(0, 1, &v, Some(2), Some(5)));
+
+        let v = vec![SatA::new((0, 0, 0, true)), SatA::new((3, 3, 3, true)), SatA::new((6, 6, 6, true)), ];
+        assert_eq!((Some(0), Some(0)), range_a_b(0, 1, &v, Some(0), Some(6)));
+        assert_eq!((Some(1), Some(1)), range_a_b(3, 4, &v, Some(0), Some(6)));
+
+
+        let v = vec![SatA::init((0, 2, 4, 5, true))];
+        assert_eq!((Some(0), Some(0)), range_a_b(0, 1, &v, Some(0), Some(6)));
+        assert_eq!((None, None), range_a_b(3, 4, &v, Some(0), Some(6)));
+
+
+        let v = vec![SatA::init((0, 5, 0, 0, true))];
+        assert_eq!((Some(0), Some(0)), range_a_b(0, 3, &v, Some(0), Some(6)));
+        assert_eq!((Some(0), Some(0)), range_a_b(5, 6, &v, Some(0), Some(6)));
+        assert_eq!((Some(0), Some(0)), range_a_b(3, 3, &v, Some(0), Some(6)));
+        assert_eq!((Some(0), Some(0)), range_a_b(0, 5, &v, Some(0), Some(6)));
+    }
+
+    #[test]
     fn property_1_insert_0_b() {
         let mut data = vec![
             Sat0::new((0, 0, 2, true)),
@@ -567,7 +599,7 @@ mod test {
             }
 
             assert_eq!(process_res(&mut output), expected_output);
-            assert_eq!(expected_state, betas.satisfactions_sat_a);
+            assert_eq!(expected_state, betas.satisfactions_sat_0);
 
             println!("---------------------------- iteration {c} \n\n");
             c+=1;
@@ -590,16 +622,16 @@ mod test {
             let mut betas = init_overlap_free_past(TimeInterval::new(FINITE(0), FINITE(2)));
             let mut output = Vec::new();
             for d in perm {
-                println!("State before insert: {:?}", betas.satisfactions_sat_a);
-                println!("Attempted update:    {:?}", d);
+                //println!("State before insert: {:?}", betas.satisfactions_sat_0);
+                //println!("Attempted update:    {:?}", d);
                 let res = once_insert_0_b(&mut betas, d.tp, d.lowest, d.highest, d.init);
-                println!("State after insert:  {:?}", betas.satisfactions_sat_a);
-                println!("   Result of update: {:?}\n", materialize_range(res.clone()));
+                //println!("State after insert:  {:?}", betas.satisfactions_sat_0);
+                //println!("   Result of update: {:?}\n", materialize_range(res.clone()));
                 flatten(res, &mut output);
             }
 
             assert_eq!(process_res(&mut output), expected_output);
-            assert_eq!(expected_state, betas.satisfactions_sat_a);
+            assert_eq!(expected_state, betas.satisfactions_sat_0);
 
             println!("---------------------------- iteration {c} \n\n");
             c+=1;
@@ -634,7 +666,7 @@ mod test {
             }
 
             assert_eq!(process_res(&mut output), expected_output);
-            assert_eq!(expected_state, betas.satisfactions_sat_a);
+            assert_eq!(expected_state, betas.satisfactions_sat_0);
 
             println!("---------------------------- iteration {c} \n\n");
             c+=1;
@@ -672,7 +704,10 @@ mod test {
             Sat0::new((3, 0, 0, false)),
         ];
 
-        let expected_state = vec![Sat0::new((2, 0, 4, true))];
+        let mut x = SatA::new((2, 0, 4, true));
+        x.prev_tp = 0;
+
+        let expected_state = vec![x];
         let expected_parking = vec![SatA::new((1, 0, 0, false)), SatA::new((3, 0, 0, false))];
         let expected_output = vec![0usize,1usize,2usize,3usize,4usize];
 
@@ -681,15 +716,16 @@ mod test {
             let mut betas = init_overlap_free_past(TimeInterval::new(FINITE(1), FINITE(2)));
             let mut output = Vec::new();
             for d in perm {
-                println!("State before insert: {:?}", betas.satisfactions_sat_a);
-                println!("Attempted update:    {:?}", d);
+                //println!("State before insert: {:?}", betas.satisfactions_sat_a);
+                //println!("Attempted update:    {:?}", d);
                 let res = once_insert_a_b(&mut betas, d.tp, d.lowest, d.highest, d.init);
-                println!("State after insert:  {:?}", betas.satisfactions_sat_a);
-                println!("   Result of update: {:?}\n", materialize_range(res.clone()));
+                //println!("State after insert:  {:?}", betas.satisfactions_sat_a);
+                //println!("   Result of update: {:?}\n", materialize_range(res.clone()));
                 flatten(res, &mut output);
             }
 
             assert_eq!(process_res(&mut output), expected_output);
+            //println!("Result state {:?}", betas.satisfactions_sat_a);
             assert_eq!(expected_state, betas.satisfactions_sat_a);
             assert_eq!(expected_parking, betas.parked);
 
@@ -706,7 +742,7 @@ mod test {
             Sat0::new((3, 5, 5, true)),
         ];
 
-        let expected_state = vec![Sat0::new((3, 1, 8, true))];
+        let expected_state = vec![SatA::init((0, 3, 1, 8, true))];
         let expected_output = vec![1usize,2usize,3usize,4usize,5usize,6usize,7usize,8usize];
 
         let mut c = 1;
@@ -741,7 +777,13 @@ mod test {
             Sat0::new((7, 7, 9, true))
         ];
 
-        let expected_state = vec![Sat0::new((3, 0, 4, true)), Sat0::new((7, 6, 9, true))];
+        let mut x = SatA::new((3, 0, 4, true));
+        x.prev_tp = 0;
+
+        let mut x1 = SatA::new((7, 6, 9, true));
+        x1.prev_tp = 6;
+
+        let expected_state = vec![x, x1];
         let expected_output = vec![0usize,1usize,2usize,3usize,4usize,6usize,7usize,8usize,9usize];
 
         let mut c = 1;
@@ -774,9 +816,9 @@ mod test {
         ];
 
         let expected_state = vec![
-            Sat0::new((0, 1, 1, true)),
-            Sat0::new((3, 4, 4, true)),
-            Sat0::new((6, 7, 7, true)),
+            SatA::new((0, 1, 1, true)),
+            SatA::new((3, 4, 4, true)),
+            SatA::new((6, 7, 7, true)),
         ];
         let expected_output = vec![1usize,4usize,7usize];
 
@@ -848,9 +890,9 @@ mod test {
         ];
 
         let expected_state = vec![
-            Sat0::new((0, 1, 1, true)),
-            Sat0::new((2, 3, 3, true)),
-            Sat0::new((4, 5, 5, true))
+            SatA::new((0, 1, 1, true)),
+            SatA::new((2, 3, 3, true)),
+            SatA::new((4, 5, 5, true))
         ];
         let expected_output = vec![1usize,3usize,5usize];
 

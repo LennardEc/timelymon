@@ -147,7 +147,7 @@ fn compare_sat0(tup : &Sat0, time_point : usize) -> i8 {
 }
 
 
-pub fn find_neighbours_a_b(v: &Vec<Sat0>, tp: usize) -> (Option<usize>, Option<usize>){
+pub fn find_neighbours_a_b(v: &Vec<SatA>, tp: usize) -> (Option<usize>, Option<usize>){
     if v.len() == 1 {
         // only one element decide if its the pred or succ of tp
         if v[0].tp > tp {
@@ -156,7 +156,7 @@ pub fn find_neighbours_a_b(v: &Vec<Sat0>, tp: usize) -> (Option<usize>, Option<u
             (Some(0), None)
         }
     } else {
-        let index = find_index_sat0(v, tp);
+        let index = find_index_satA(v, tp);
         if index.is_none() {
             (Some(v.len()-1), None)
         } else {
@@ -198,13 +198,13 @@ pub fn find_index_satA(tmp : &Vec<SatA>, k: usize) -> Option<usize> {
     return Some((end + 1) as usize);
 }
 
-
-
 fn compare_satA(tup : &SatA, time_point : usize) -> i8 {
     let tup_tp = tup.tp;
+    let prev_tp = tup.prev_tp;
+
     if time_point > tup_tp {
         1
-    } else if time_point < tup_tp {
+    } else if time_point < prev_tp {
         -1
     } else {
         0

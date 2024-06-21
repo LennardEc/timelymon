@@ -13,10 +13,11 @@ use rand::prelude::SliceRandom;
 use structopt::StructOpt;
 use timely::dataflow::operators::capture::Extract;
 use timely::dataflow::operators::{Capture, Probe, UnorderedInput};
-use monitor::types::{default_options, TDataTime};
+use monitor::types::{default_options, SatA, TDataTime};
 use monitor::types::TDataTime::TimePoint;
 use monitor::parser::csv_parser::{parse_csv_file_to_btree, parse_delay_csv_file_to_vec, parse_verimon_results};
 use monitor::parser::formula_parser::parse_formula_fact;
+use monitor::timeunits::TimeInterval;
 use monitor::tools::shared_functions::{build_btree, load_formula, verify_results};
 use monitor::tools::shared_types::InputMode;
 use monitor::tools::shared_types::InputMode::{Delay, InOrder, OooEpoch, OooTuple, Reverse};
@@ -35,35 +36,74 @@ pub struct ProgArgs {
 
 }
 
+fn linear(interval: String) -> String {
+    format!("((ONCE {:?} A(a,b)) AND B(b,c)) AND (EVENTUALLY {:?} C(c,d))", interval, interval)
+}
+
+fn neg_triangle(interval: String) -> String {
+    format!("((ONCE{:?} A(a,b)) AND B(b,c)) AND (NOT EVENTUALLY {:?} C(c,a))", interval, interval)
+}
+
+fn triangle(interval: String) -> String {
+    format!("((ONCE{:?} A(a,b)) AND B(b,c)) AND (EVENTUALLY {:?} C(c,a))", interval, interval)
+}
+
+fn star(interval: String) -> String {
+    format!("((ONCE{:?} A(a,b)) AND B(a,c)) AND EVENTUALLY{:?} C(a,d)", interval, interval)
+}
+
+fn get_formula(name: &str, interval: String) -> String {
+    match name {
+        "Linear" => linear(interval),
+        "Star" => star(interval),
+        "Negated_Triangle" => neg_triangle(interval),
+        "Triangle" => triangle(interval),
+        _ => linear(interval)
+    }
+}
+
+
+
+
+
 fn main() {
     env::set_var("RUST_BACKTRACE", "1");
     let num_runs = ProgArgs::from_args().n_runs;
     let num_workers = ProgArgs::from_args().worker;
     let data_specs = vec![50, 100, 250];
-    // Star result is ordered (a,b,c,d) but timely returns (b,c,a,d)
-    for formula_name in vec!["Linear", "Star", "Negated_Triangle", "Triangle"] {
-        let formula = load_formula(format!("./data/{}/{}_Formula.txt", formula_name, formula_name));
-        println!("{}", formula);
-        let functions = vec![("".to_string(), InOrder), ("reverse_".to_string(), Reverse),
-                             ("reorder_epoch_".to_string(), OooEpoch), ("reorder_tuple_".to_string(), OooTuple), ("delay_input".to_string(), Delay)];
+    let formulas = vec!["Linear", "Star", "Negated_Triangle", "Triangle"];
+    let intervals = vec!["[0,7]", "[1,7]"];
 
-        for i in 0..num_runs {
-            for (name, mode) in functions.clone() {
-                for num in data_specs.clone() {
-                    if name == "delay_input" {
-                        for md in vec![2,5] {
-                            for sd in vec![5, 15, 25] {
-                                let path_data = format!("./data/{}/{}K{}md{}sd_out_of_order.csv", formula_name, num, md, sd);
-                                println!("{}    run {:?}/{num_runs}", path_data, i+1);
-                                let path_result = format!("./data/{}/result_{}K", formula_name, num);
-                                input_function(formula.clone(), path_data.clone(), path_result.clone(), num_workers, mode);
+
+    // create verification sets with verimon
+
+
+
+    // todo add intervals
+    for formula_name in formulas {
+        for interval in intervals {
+            let formula = get_formula(formula_name, interval.to_string());
+            println!("{}", formula);
+            let functions = vec![("".to_string(), InOrder), ("reverse_".to_string(), Reverse), ("reorder_epoch_".to_string(), OooEpoch), ("reorder_tuple_".to_string(), OooTuple), ("delay_input".to_string(), Delay)];
+
+            for i in 0..num_runs {
+                for (name, mode) in functions.clone() {
+                    for num in data_specs.clone() {
+                        if name == "delay_input" {
+                            for md in vec![2, 5] {
+                                for sd in vec![5, 15, 25] {
+                                    let path_data = format!("./data/{}/{}K{}md{}sd_out_of_order.csv", formula_name, num, md, sd);
+                                    println!("{}    run {:?}/{num_runs}", path_data, i + 1);
+                                    let path_result = format!("./data/{}/result_{}K", formula_name, num);
+                                    input_function(formula.clone(), path_data.clone(), path_result.clone(), num_workers, mode);
+                                }
                             }
+                        } else {
+                            let path_data = format!("./data/{}/{}{}K{}TS.csv", formula_name, name, num, num);
+                            println!("{}    run {:?}/{num_runs}", path_data, i + 1);
+                            let path_result = format!("./data/{}/result_{}K", formula_name, num);
+                            input_function(formula.clone(), path_data.clone(), path_result.clone(), num_workers, mode);
                         }
-                    } else {
-                        let path_data = format!("./data/{}/{}{}K{}TS.csv", formula_name, name, num, num);
-                        println!("{}    run {:?}/{num_runs}", path_data, i+1);
-                        let path_result = format!("./data/{}/result_{}K", formula_name, num);
-                        input_function(formula.clone(), path_data.clone(), path_result.clone(), num_workers, mode);
                     }
                 }
             }

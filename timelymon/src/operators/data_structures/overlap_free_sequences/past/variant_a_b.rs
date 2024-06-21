@@ -5,10 +5,11 @@ use operators::data_structures::observation_sequence::{ObservationSequence, Time
 use operators::data_structures::observation_sequence::InfinityIntervalsReturn::{Interval, Literal};
 use operators::data_structures::overlap_free_sequences::past::overlap_free_sequence::BetaSatisfaction;
 use operators::data_structures::overlap_free_sequences::past::shared_funcionalities::{find_index_satA, find_neighbours_a_b, max_tp, min_tp, range, range_a_b};
+use operators::data_structures::partial_sequence::safe_to_remove_sub;
 use timeunits::TimeInterval;
 use types::{Sat0, SatA};
 
-fn peek_lowest_active_tp(betas: &mut BetaSatisfaction, lower: usize, higher: usize) -> Option<Vec<usize>> {
+/*fn peek_lowest_active_tp(betas: &mut BetaSatisfaction, lower: usize, higher: usize) -> Option<Vec<usize>> {
     let mut res = None;
     if let Some(lowest_active_beta) = betas.satisfactions_sat_a.get(0) {
         let lowest_tp = lowest_active_beta.tp;
@@ -33,14 +34,14 @@ fn peek_lowest_active_tp(betas: &mut BetaSatisfaction, lower: usize, higher: usi
         }
     }
     res
-}
+}*/
 
 pub fn insert_variant_a_b(betas: &mut BetaSatisfaction, tp: usize, time_interval: TimeInterval, obs_seq: &mut ObservationSequence) -> Vec<Range<usize>> {
-    println!("Insert");
+    //println!("Insert");
     if !betas.timepoints.contains(&tp) {
-        println!(" Insert");
+        //println!(" Insert");
         // call process_data_function
-        println!(" OBS_Seq {:?}", obs_seq.observations);
+        //println!(" OBS_Seq {:?}", obs_seq.observations);
         let tmp_sats_opt = process_data_once_a_b(tp, time_interval, obs_seq);
         //println!(" {:?}", tmp_sats_opt);
         // pass result to insertion
@@ -57,17 +58,17 @@ pub fn insert_variant_a_b(betas: &mut BetaSatisfaction, tp: usize, time_interval
     }
 }
 pub fn update_variant_a_b(betas: &mut BetaSatisfaction, time_interval: TimeInterval, obs_seq: &mut ObservationSequence, relevant_tp: Range<usize>) -> Vec<Range<usize>> {
-    println!("Update Function: {:?} {:?}\n{:?}\n{:?}\n{:?}{:?}", relevant_tp.start, relevant_tp.end, betas.min_tp, betas.max_tp, &betas.satisfactions_sat_a, &betas.parked);
-    let (lower_sats, upper_sats) = range(relevant_tp.start, relevant_tp.end, &betas.satisfactions_sat_a, betas.min_tp, betas.max_tp);
+    //println!("Update Function: {:?} {:?}\n{:?}\n{:?}\n{:?}{:?}", relevant_tp.start, relevant_tp.end, betas.min_tp, betas.max_tp, &betas.satisfactions_sat_a, &betas.parked);
+    let (lower_sats, upper_sats) = range_a_b(relevant_tp.start, relevant_tp.end, &betas.satisfactions_sat_a, betas.min_tp, betas.max_tp);
     let (lower_park, upper_park) = range_a_b(relevant_tp.start, relevant_tp.end, &betas.parked, betas.min_tp, betas.max_tp);
-    let has_liabilties = peek_lowest_active_tp(betas, relevant_tp.start, relevant_tp.end);
-    println!("Sats: {:?}  {:?}\nPark: {:?}  {:?}", lower_sats, upper_sats, lower_park, upper_park);
+    //let has_liabilties = peek_lowest_active_tp(betas, relevant_tp.start, relevant_tp.end);
+    //println!("Sats: {:?}  {:?}\nPark: {:?}  {:?}", lower_sats, upper_sats, lower_park, upper_park);
     if lower_sats.is_none() && upper_sats.is_none() && lower_park.is_none() && upper_park.is_none() {
-        println!("    is none");
+        //println!("    is none");
         return vec![0..0]
     } else if lower_sats.is_some() && upper_sats.is_some() && lower_park.is_none() && upper_park.is_none() {
         // no parked values
-        println!("    Update");
+        //println!("    Update");
         let lower_ind = lower_sats.unwrap();
         let upper_ind = upper_sats.unwrap();
         //println!("Relevant TP: {:?}", relevant_tp);
@@ -76,7 +77,7 @@ pub fn update_variant_a_b(betas: &mut BetaSatisfaction, time_interval: TimeInter
         //println!("{:?}", self.satisfactions);
         x
     } else if lower_sats.is_none() && upper_sats.is_none() && lower_park.is_some() && upper_park.is_some() {
-        println!("    Unpark");
+        //println!("    Unpark");
         let mut res = Vec::new();
         let lower_parked_ind = lower_park.unwrap();
         let upper_parked_ind = upper_park.unwrap();
@@ -86,7 +87,7 @@ pub fn update_variant_a_b(betas: &mut BetaSatisfaction, time_interval: TimeInter
         }
         res
     } else {
-        println!("    Unpark AND Update");
+        //println!("    Unpark AND Update");
         let mut res = Vec::new();
         let lower_ind = lower_sats.unwrap();
         let upper_ind = upper_sats.unwrap();
@@ -102,7 +103,7 @@ pub fn update_variant_a_b(betas: &mut BetaSatisfaction, time_interval: TimeInter
             let mut tmp = (betas.insert_data)(betas, sats_tp, sats_range.start, sats_range.end, true);
             res.append(&mut tmp);
         }
-
+        //println!("Res {:?}", res);
         res
     }
 }
@@ -151,7 +152,7 @@ fn once_insert_a_b_handle_succ(betas: &mut BetaSatisfaction, tp: usize, lowest: 
     let beta_length = betas.satisfactions_sat_a.len();
     let mut succ = betas.satisfactions_sat_a.get(index).unwrap().clone();
     if highest > succ.highest {
-        println!("case 1");
+        //println!("    case 1");
         let has_next = index <= beta_length-1;
         let initial_range = lowest..succ.lowest;
         //println!("       intital range {:?}", initial_range);
@@ -177,6 +178,7 @@ fn once_insert_a_b_handle_succ(betas: &mut BetaSatisfaction, tp: usize, lowest: 
                 }
             }
 
+            succ.prev_tp = min(succ.prev_tp, tp);
             succ.lowest = lowest;
             //println!("          succ: {:?}", succ);
             let mut right_bound = succ.highest.clone();
@@ -198,33 +200,35 @@ fn once_insert_a_b_handle_succ(betas: &mut BetaSatisfaction, tp: usize, lowest: 
                 succ.highest = max(succ.highest, highest);
             }
         } else {
-            println!("case 2");
+            //println!("       case 2");
             // add end range
             succ.lowest = lowest;
+            succ.prev_tp = min(succ.prev_tp, tp);
             let end_range = succ.highest+1..highest+1;
             succ.highest = highest;
             ranges.push(end_range);
         }
     } else {
-        println!("case 3");
+        //println!("      case 3");
         // initial range
         ranges.push(lowest..succ.lowest);
-        succ.lowest = lowest;
+        succ.prev_tp = min(succ.prev_tp, tp);
+        succ.lowest = min(succ.lowest, lowest);
     }
 
     betas.min_tp = min_tp(betas.min_tp, tp);
     betas.max_tp = max_tp(betas.max_tp, succ.tp);
     betas.satisfactions_sat_a[index] = succ;
-    println!("Min {:?}   Max {:?}", betas.min_tp, betas.max_tp);
+    //println!("Min {:?}   Max {:?}", betas.min_tp, betas.max_tp);
     ranges
 }
 pub fn once_insert_a_b(betas: &mut BetaSatisfaction, tp: usize, lowest: usize, highest: usize, init: bool) -> Vec<Range<usize>> {
-    println!("  INSERT ONCE A B");
-    println!("   Attempted update {:?}",(tp, lowest, highest, init));
-    println!("   State before insert: {:?}", betas.satisfactions_sat_a);
+    //println!("  INSERT ONCE A B");
+    //println!("   Attempted update {:?}",(tp, lowest, highest, init));
+    //println!("   State before insert: {:?}", betas.satisfactions_sat_a);
     //park or insert
     if !init {
-        println!("    Park");
+        //println!("    Park");
         //println!("     Before: {:?}", betas.parked);
         park_a_b(betas, tp, lowest, highest, init);
         //println!("     After:  {:?}", betas.parked);
@@ -233,11 +237,11 @@ pub fn once_insert_a_b(betas: &mut BetaSatisfaction, tp: usize, lowest: usize, h
 
     if betas.satisfactions_sat_a.is_empty() {
         // case 1 trivial insert
-        println!("    Case 1");
+        //println!("    Case 1");
         betas.timepoints.insert(tp);
         betas.min_tp = min_tp(betas.min_tp, tp);
         betas.max_tp = max_tp(betas.max_tp, tp);
-        betas.satisfactions_sat_a.push(Sat0::new((tp, lowest, highest, init)));
+        betas.satisfactions_sat_a.push(SatA::new((tp, lowest, highest, init)));
 
         return if init {
             vec![lowest..highest+1]
@@ -274,7 +278,7 @@ pub fn once_insert_a_b(betas: &mut BetaSatisfaction, tp: usize, lowest: usize, h
     //println!("     Case (pred: {:?}, succ {:?})", has_pred, has_succ);
     return if !pred_overlap && !succ_overlap {
         // trivial insert no overlap
-        println!("    Case 2");
+        //println!("    Case 2");
         let index = if has_succ {
             opt_succ.unwrap()
         } else {
@@ -282,22 +286,22 @@ pub fn once_insert_a_b(betas: &mut BetaSatisfaction, tp: usize, lowest: usize, h
         };
         betas.min_tp = min_tp(betas.min_tp, tp);
         betas.max_tp = max_tp(betas.max_tp, tp);
-        betas.satisfactions_sat_a.insert(index, Sat0::new((tp, lowest, highest, init)));
+        betas.satisfactions_sat_a.insert(index, SatA::new((tp, lowest, highest, init)));
         if init {
             vec![lowest..highest+1]
         } else {
             vec![]
         }
     } else if pred_overlap && !succ_overlap {
-        println!("       has pred");
+        //println!("       has pred");
         let res = once_insert_a_b_handle_pred(betas, tp, lowest, highest, opt_pred.unwrap(), true, false);
         vec![res]
     } else if !pred_overlap && succ_overlap {
-        println!("       has succ");
+        //println!("       has succ");
         let res = once_insert_a_b_handle_succ(betas, tp, lowest, highest, opt_succ.unwrap());
         res
     } else {
-        println!("       has both");
+        //println!("       has both");
         let res = once_insert_a_b_handle_succ(betas, tp, lowest, highest, opt_succ.unwrap());
         // get elem at opt_succ and pass those values to pred
         let sat = betas.satisfactions_sat_a.get(opt_succ.unwrap()).unwrap();
@@ -331,6 +335,10 @@ fn process_data_once_a_b(tp: usize, interval: TimeInterval, obs_seq : &mut Obser
         _ => { None }
     }
 }
+
+
+
+
 fn process_unpark_once_a_b(betas: &mut BetaSatisfaction, time_interval: TimeInterval, obs_seq: &mut ObservationSequence, range: Range<usize>) -> Vec<(usize, Range<usize>)> {
     // println!("  UPDATE Park");
     let mut pending_updates = Vec::new();
@@ -352,21 +360,24 @@ fn process_unpark_once_a_b(betas: &mut BetaSatisfaction, time_interval: TimeInte
     pending_updates
 }
 pub fn process_time_once_a_b(betas: &mut BetaSatisfaction, time_interval: TimeInterval, obs_seq: &mut ObservationSequence, range: Range<usize>) -> Vec<Range<usize>> {
-    println!("  UPDATE RANGE {:?}", range);
+    //println!("  UPDATE RANGE {:?}", range);
     let mut pending_updates = Vec::new();
 
-    /*println!("       betas timepoints {:?}", betas.timepoints);
-    println!("       Range {:?}", range);
-    for x in betas.timepoints.range((Included(range.start), Excluded(range.end))) {
-        println!("          x {:?}", x);
-    }*/
-
     for index in range {
-        if let Some(new_upper) = handle_once_time_a_b(betas.satisfactions_sat_a[index].tp, obs_seq, time_interval) {
-            pending_updates.push((index, new_upper));
+        let sat = betas.satisfactions_sat_a[index].clone();
+        if sat.prev_tp == sat.tp {
+            if let Some(new_upper) = handle_once_time_a_b(betas.satisfactions_sat_a[index].tp, obs_seq, time_interval) {
+                pending_updates.push((index, new_upper));
+            }
+        } else {
+            println!("prev {:?}   tp {:?}", sat.prev_tp, sat.tp);
+            if let Some(new_upper) = handle_once_time_a_b_2(sat, obs_seq, time_interval) {
+                println!("     {:?}", new_upper);
+                pending_updates.push((index, new_upper));
+            }
         }
     }
-    println!("   Pending updates {:?}", pending_updates);
+    //println!("   Pending updates {:?}", pending_updates);
 
     if pending_updates.is_empty() {
         return vec![0..0]
@@ -420,17 +431,21 @@ pub fn process_time_once_a_b(betas: &mut BetaSatisfaction, time_interval: TimeIn
                 }
             }
         } else {
-            println!("          Case 4");
+            println!("   Case 4 {:?}", new_beta);
+            println!("    New low  {:?}", new_lowest..new_beta.lowest);
             results.push(new_lowest..new_beta.lowest);
+            println!("    New high {:?}", new_beta.highest+1..new_highest+1);
             results.push(new_beta.highest+1..new_highest+1);
             new_beta.lowest = min(new_beta.lowest, new_lowest);
             new_beta.highest = new_highest;
             beta_update = true;
             update_counter += 1;
+            println!("   Case 4 {:?}", new_beta);
             //println!("          new beta: {:?}", new_beta);
         }
 
         if beta_update {
+            println!("         update");
             betas.max_tp = max_tp(betas.max_tp, max(new_beta.highest, new_highest));
             betas.satisfactions_sat_a[adjusted_beta_index] = new_beta.clone();
         }
@@ -526,5 +541,20 @@ fn handle_once_time_a_b(beta_tp: usize, obs_seq : &mut ObservationSequence, inte
             }
         }
         _ => None
+    }
+}
+
+fn handle_once_time_a_b_2(beta: SatA, obs_seq : &mut ObservationSequence, interval: TimeInterval) -> Option<Range<usize>> {
+    let lower_range = handle_once_time_a_b(beta.prev_tp, obs_seq, interval);
+    let upper_range = handle_once_time_a_b(beta.tp, obs_seq, interval);
+
+    println!("  lower {:?}   upper {:?}", lower_range, upper_range);
+    match (lower_range.clone(), upper_range.clone()) {
+        (None, None) => None,
+        (Some(_), None) => lower_range,
+        (None, Some(_)) => upper_range,
+        (Some(i), Some(j)) => {
+            Some(i.start..j.end)
+        },
     }
 }
