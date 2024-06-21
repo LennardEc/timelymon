@@ -5,20 +5,23 @@ extern crate timely;
 extern crate structopt;
 
 use std::collections::HashSet;
-use std::env;
+use std::{env, fs};
+use std::fs::File;
+use std::io::Write;
 
 use monitor::{create_dataflow, Formula, parse_formula};
 use std::path::PathBuf;
+use std::process::Command;
 use rand::prelude::SliceRandom;
 use structopt::StructOpt;
 use timely::dataflow::operators::capture::Extract;
 use timely::dataflow::operators::{Capture, Probe, UnorderedInput};
-use monitor::types::{default_options, SatA, TDataTime};
+use monitor::types::{default_options, TDataTime};
 use monitor::types::TDataTime::TimePoint;
 use monitor::parser::csv_parser::{parse_csv_file_to_btree, parse_delay_csv_file_to_vec, parse_verimon_results};
 use monitor::parser::formula_parser::parse_formula_fact;
-use monitor::timeunits::TimeInterval;
-use monitor::tools::shared_functions::{build_btree, load_formula, verify_results};
+use monitor::tools::paths::PATH_TO_VERIMON;
+use monitor::tools::shared_functions::{build_btree, verify_results, write_data_file};
 use monitor::tools::shared_types::InputMode;
 use monitor::tools::shared_types::InputMode::{Delay, InOrder, OooEpoch, OooTuple, Reverse};
 
@@ -36,53 +39,80 @@ pub struct ProgArgs {
 
 }
 
-fn linear(interval: String) -> String {
-    format!("((ONCE {:?} A(a,b)) AND B(b,c)) AND (EVENTUALLY {:?} C(c,d))", interval, interval)
+fn linear(interval: String, interval1: String) -> String {
+    format!("((ONCE {} A(a,b)) AND B(b,c)) AND (EVENTUALLY {} C(c,d))", &interval, &interval1)
 }
 
-fn neg_triangle(interval: String) -> String {
-    format!("((ONCE{:?} A(a,b)) AND B(b,c)) AND (NOT EVENTUALLY {:?} C(c,a))", interval, interval)
+fn neg_triangle(interval: String, interval1: String) -> String {
+    format!("((ONCE {} A(a,b)) AND B(b,c)) AND (NOT EVENTUALLY {} C(c,a))", &interval, &interval1)
 }
 
-fn triangle(interval: String) -> String {
-    format!("((ONCE{:?} A(a,b)) AND B(b,c)) AND (EVENTUALLY {:?} C(c,a))", interval, interval)
+fn triangle(interval: String, interval1: String) -> String {
+    format!("((ONCE {} A(a,b)) AND B(b,c)) AND (EVENTUALLY {} C(c,a))", &interval, &interval1)
 }
 
-fn star(interval: String) -> String {
-    format!("((ONCE{:?} A(a,b)) AND B(a,c)) AND EVENTUALLY{:?} C(a,d)", interval, interval)
+fn star(interval: String, interval1: String) -> String {
+    format!("((ONCE {} A(a,b)) AND B(a,c)) AND EVENTUALLY {} C(a,d)", &interval, &interval1)
 }
 
-fn get_formula(name: &str, interval: String) -> String {
+fn get_formula(name: &str, interval: String, interval1: String) -> String {
     match name {
-        "Linear" => linear(interval),
-        "Star" => star(interval),
-        "Negated_Triangle" => neg_triangle(interval),
-        "Triangle" => triangle(interval),
-        _ => linear(interval)
+        "Linear" => linear(interval, interval1),
+        "Star" => star(interval, interval1),
+        "Negated_Triangle" => neg_triangle(interval, interval1),
+        "Triangle" => triangle(interval, interval1),
+        _ => linear(interval, interval1)
     }
 }
 
-
-
+fn prepare_formula(file_path: String, str: String) {
+    if let Ok(mut wf) = File::create(file_path) {
+        let _ = wf.write_all(str.as_ref());
+    } else {
+        println!("file error");
+    }
+}
 
 
 fn main() {
     env::set_var("RUST_BACKTRACE", "1");
     let num_runs = ProgArgs::from_args().n_runs;
     let num_workers = ProgArgs::from_args().worker;
-    let data_specs = vec![50, 100, 250];
-    let formulas = vec!["Linear", "Star", "Negated_Triangle", "Triangle"];
-    let intervals = vec!["[0,7]", "[1,7]"];
+    let data_specs = vec![50];//, 100, 250];
+    let formulas = vec!["Linear"];//, "Star", "Negated_Triangle", "Triangle"];
+    let intervals = vec![("[0,25]", "[0,25]"), ("[2,25]", "[0,25]")];
 
 
     // create verification sets with verimon
+    for formula in formulas.clone() {
+        for interval in intervals.clone() {
+            let form = get_formula(formula, interval.0.to_string(), interval.1.to_string());
+            let path_data = format!("./data/{}/Formula.mfotl", formula.to_string());
+            let sig = format!("./data/{}/sig.sig", formula);
+            let form_name = format!("./data/{}/Formula.mfotl", formula);
+            let _ = prepare_formula(path_data, form.clone());
+            for data in data_specs.clone() {
+                println!(" Generate Verify Set:\n  Size {:?} Formula {:?}", data, form);
+                // call verimon, write to result_{data}K
+                match Command::new(PATH_TO_VERIMON).arg("-sig")
+                    .arg(sig.clone()).arg("-formula")
+                    .arg(form_name.clone()).arg("-verified").arg("-log")
+                    .arg(&format!("./data/{formula}/verimon_{data}K")).output() {
+                    Ok(x) => {
+                        println!("{}", String::from_utf8_lossy(&x.stderr));
+                        //println!("{}", String::from_utf8_lossy(&x.stdout));
+                        let data_file = format!("./data/{formula}/result_{data}K{}", interval.0);
+                        write_data_file(x, data_file, "".to_string(), false);
+                    }
+                    Err(_) => {}
+                }
+            }
+        }
+    }
 
-
-
-    // todo add intervals
-    for formula_name in formulas {
-        for interval in intervals {
-            let formula = get_formula(formula_name, interval.to_string());
+    for formula_name in formulas.clone() {
+        for interval in intervals.clone() {
+            let formula = get_formula(formula_name, interval.0.to_string(), interval.1.to_string());
             println!("{}", formula);
             let functions = vec![("".to_string(), InOrder), ("reverse_".to_string(), Reverse), ("reorder_epoch_".to_string(), OooEpoch), ("reorder_tuple_".to_string(), OooTuple), ("delay_input".to_string(), Delay)];
 
@@ -94,15 +124,35 @@ fn main() {
                                 for sd in vec![5, 15, 25] {
                                     let path_data = format!("./data/{}/{}K{}md{}sd_out_of_order.csv", formula_name, num, md, sd);
                                     println!("{}    run {:?}/{num_runs}", path_data, i + 1);
-                                    let path_result = format!("./data/{}/result_{}K", formula_name, num);
+                                    let path_result = format!("./data/{}/result_{}K{}", formula_name, num, interval.0);
                                     input_function(formula.clone(), path_data.clone(), path_result.clone(), num_workers, mode);
                                 }
                             }
                         } else {
                             let path_data = format!("./data/{}/{}{}K{}TS.csv", formula_name, name, num, num);
                             println!("{}    run {:?}/{num_runs}", path_data, i + 1);
-                            let path_result = format!("./data/{}/result_{}K", formula_name, num);
+                            let path_result = format!("./data/{}/result_{}K{}", formula_name, num, interval.0);
                             input_function(formula.clone(), path_data.clone(), path_result.clone(), num_workers, mode);
+                        }
+                    }
+                }
+            }
+        }
+    }
+
+    for formula in formulas.clone() {
+        let path = format!("./data/{}", formula);
+        if let Ok(x) = fs::read_dir(path) {
+            for entry in x {
+                if let Ok(entry) = entry {
+                    let file_name = entry.file_name();
+                    let file_name_str = file_name.to_string_lossy();
+
+                    if file_name_str.starts_with("result_") {
+                        let file_path = entry.path();
+                        if file_path.is_file() {
+                            let _ = fs::remove_file(file_path);
+                            println!("Removed file: {}", file_name_str);
                         }
                     }
                 }

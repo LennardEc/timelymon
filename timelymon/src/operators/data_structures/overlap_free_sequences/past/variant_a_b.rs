@@ -410,7 +410,7 @@ pub fn process_time_once_a_b(betas: &mut BetaSatisfaction, time_interval: TimeIn
         if let Some(succ) = betas.satisfactions_sat_a.get(adjusted_beta_index+1) {
             let overlap = new_highest >= succ.lowest || new_highest+1 == succ.lowest;
             if !overlap {
-                println!("          Case 1 NO overlap");
+                //println!("          Case 1 NO overlap");
                 // case 1 no overlap output data adjust new_highest
                 results.push(new_beta.highest+1..new_highest+1);
                 new_beta.highest = new_highest;
@@ -419,7 +419,7 @@ pub fn process_time_once_a_b(betas: &mut BetaSatisfaction, time_interval: TimeIn
             } else {
                 over_extends = new_highest > succ.highest;
                 if !over_extends {
-                    println!("          Case 1 Extended");
+                    //println!("          Case 1 Extended");
                     // case 2 overlap with next in betas.satisfactions[beta_index+1]
                     results.push(new_beta.highest+1..succ.lowest);
                     new_beta.tp = succ.tp;
@@ -431,21 +431,21 @@ pub fn process_time_once_a_b(betas: &mut BetaSatisfaction, time_interval: TimeIn
                 }
             }
         } else {
-            println!("   Case 4 {:?}", new_beta);
-            println!("    New low  {:?}", new_lowest..new_beta.lowest);
+            //println!("   Case 4 {:?}", new_beta);
+            //println!("    New low  {:?}", new_lowest..new_beta.lowest);
             results.push(new_lowest..new_beta.lowest);
-            println!("    New high {:?}", new_beta.highest+1..new_highest+1);
+            //println!("    New high {:?}", new_beta.highest+1..new_highest+1);
             results.push(new_beta.highest+1..new_highest+1);
             new_beta.lowest = min(new_beta.lowest, new_lowest);
             new_beta.highest = new_highest;
             beta_update = true;
             update_counter += 1;
-            println!("   Case 4 {:?}", new_beta);
+            //println!("   Case 4 {:?}", new_beta);
             //println!("          new beta: {:?}", new_beta);
         }
 
         if beta_update {
-            println!("         update");
+            //println!("         update");
             betas.max_tp = max_tp(betas.max_tp, max(new_beta.highest, new_highest));
             betas.satisfactions_sat_a[adjusted_beta_index] = new_beta.clone();
         }
@@ -456,7 +456,7 @@ pub fn process_time_once_a_b(betas: &mut BetaSatisfaction, time_interval: TimeIn
 
         // handle over extension case
         if over_extends {
-            println!("          Case 3");
+            //println!("          Case 3");
             //println!("Results {:?}", results);
             // case 3 overlaps with multiple following betas
             let i = adjusted_beta_index+1;
