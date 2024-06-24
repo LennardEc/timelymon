@@ -13,3 +13,4 @@ pub mod source;
 mod operator_test;
 
 pub mod merged_operators;
+mod test_infrastructure;
