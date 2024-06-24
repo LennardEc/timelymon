@@ -5,9 +5,9 @@ use std::ops::Range;
 use operators::data_structures::observation_sequence::{ObservationSequence, TimeSeq};
 use operators::data_structures::overlap_free_sequences::past::shared_funcionalities::max_tp;
 use operators::data_structures::overlap_free_sequences::past::variant_0_b::{insert_variant_0_b, once_insert_0_b, process_time_once_0_b, update_variant_0_b};
-use operators::data_structures::overlap_free_sequences::past::variant_0_inf::{insert_variant_0_inf, once_insert_0_inf, process_time_once_0_inf};
+use operators::data_structures::overlap_free_sequences::past::variant_0_inf::{insert_variant_0_inf, once_insert_0_inf, process_time_once_0_inf, update_variant_0_inf};
 use operators::data_structures::overlap_free_sequences::past::variant_a_b::{insert_variant_a_b, once_insert_a_b, process_time_once_a_b, update_variant_a_b};
-use operators::data_structures::overlap_free_sequences::past::variant_a_inf::{insert_variant_a_inf, once_insert_a_inf, process_time_once_a_inf};
+use operators::data_structures::overlap_free_sequences::past::variant_a_inf::{insert_variant_a_inf, once_insert_a_inf, process_time_once_a_inf, update_variant_a_inf};
 use timeunits::TimeInterval;
 use types::{SatA, Sat0};
 
@@ -62,10 +62,10 @@ pub fn init_overlap_free_past(interval: TimeInterval) -> BetaSatisfaction {
         if interval.get_raw_start() == 0 { process_time_once_0_b } else { process_time_once_a_b }
     };
 
-    let fn_update_variant = if interval.get_raw_start() == 0 {
-        update_variant_0_b
+    let fn_update_variant = if interval.is_infinite() {
+        if interval.get_raw_start() == 0 { update_variant_0_inf  } else { update_variant_a_inf }
     } else {
-        update_variant_a_b
+        if interval.get_raw_start() == 0 { update_variant_0_b } else { update_variant_a_b }
     };
 
     let fn_insert = if interval.is_infinite() {
@@ -73,6 +73,7 @@ pub fn init_overlap_free_past(interval: TimeInterval) -> BetaSatisfaction {
     } else {
         if interval.get_raw_start() == 0 { once_insert_0_b } else { once_insert_a_b }
     };
+
     BetaSatisfaction {
         timepoints: BTreeSet::new(),
         satisfactions_sat_a: Vec::new(),

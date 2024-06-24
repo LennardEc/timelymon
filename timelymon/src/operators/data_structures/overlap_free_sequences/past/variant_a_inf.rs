@@ -16,6 +16,46 @@ pub fn insert_variant_a_inf(betas: &mut BetaSatisfaction, tp: usize, time_interv
     }
 }
 
+pub fn update_variant_a_inf(betas: &mut BetaSatisfaction, time_interval: TimeInterval, obs_seq: &mut ObservationSequence, relevant_tp: Range<usize>) -> Vec<Range<usize>> {
+    /*let (lower_sats, upper_sats) = range_a_b(relevant_tp.start, relevant_tp.end, &betas.satisfactions_sat_a, betas.min_tp, betas.max_tp);
+    let (lower_park, upper_park) = range_a_b(relevant_tp.start, relevant_tp.end, &betas.parked, betas.min_tp, betas.max_tp);
+    if lower_sats.is_none() && upper_sats.is_none() && lower_park.is_none() && upper_park.is_none() {
+        return vec![0..0]
+    } else if lower_sats.is_some() && upper_sats.is_some() && lower_park.is_none() && upper_park.is_none() {
+        // no parked values
+        let lower_ind = lower_sats.unwrap();
+        let upper_ind = upper_sats.unwrap();
+        (betas.process_time)(betas, time_interval, obs_seq, lower_ind..upper_ind+1)
+    } else if lower_sats.is_none() && upper_sats.is_none() && lower_park.is_some() && upper_park.is_some() {
+
+        let mut res = Vec::new();
+        let lower_parked_ind = lower_park.unwrap();
+        let upper_parked_ind = upper_park.unwrap();
+        for (sats_tp, sats_range) in process_unpark_once_a_b(betas, time_interval, obs_seq, lower_parked_ind..upper_parked_ind+1) {
+            let mut tmp = (betas.insert_data)(betas, sats_tp, sats_range.start, sats_range.end, true);
+            res.append(&mut tmp);
+        }
+        res
+    } else {
+        let mut res = Vec::new();
+        let lower_ind = lower_sats.unwrap();
+        let upper_ind = upper_sats.unwrap();
+        let mut x = (betas.process_time)(betas, time_interval, obs_seq, lower_ind..upper_ind+1);
+        res.append(&mut x);
+
+        // parked values
+        let lower_parked_ind = lower_park.unwrap();
+        let upper_parked_ind = upper_park.unwrap();
+        for (sats_tp, sats_range) in process_unpark_once_a_b(betas, time_interval, obs_seq, lower_parked_ind..upper_parked_ind+1) {
+            let mut tmp = (betas.insert_data)(betas, sats_tp, sats_range.start, sats_range.end, true);
+            res.append(&mut tmp);
+        }
+        res
+    }*/
+    todo!()
+}
+
+
 
 pub fn once_insert_a_inf(betas: &mut BetaSatisfaction, tp: usize, lowest: usize, highest: usize, init: bool) -> Vec<Range<usize>> {
     todo!()

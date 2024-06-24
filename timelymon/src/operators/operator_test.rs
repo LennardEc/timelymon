@@ -7951,7 +7951,7 @@ mod test {
                             if time_interval.is_infinite() {
                                 lhs_stream
                                     .distribute(&mut 0, true, &lhs_attrs, &vec![])
-                                    .once_a_inf(&mut 0, &time_stream.broadcast(), &lhs_attrs, time_interval, default_options()).1
+                                    .once_infinite(&mut 0, &time_stream.broadcast(), &lhs_attrs, time_interval, default_options()).1
                                     .exhaust(&mut 0, time_stream.broadcast(), default_options())
                             } else {
                                 lhs_stream
@@ -8159,7 +8159,7 @@ mod test {
                     let (lhs_input, lhs_stream) = scope.new_unordered_input::<Record>();
                     let output = lhs_stream
                         .distribute(&mut 0, true, &lhs_attrs, &vec![])
-                        .once_0_inf(&mut 0, &time_stream.broadcast(), &lhs_attrs, default_options()).1
+                        .once_infinite(&mut 0, &time_stream.broadcast(), &lhs_attrs, TimeInterval::new(TS::FINITE(0), TS::INFINITY), default_options()).1
                         .exhaust(&mut 0, time_stream.broadcast(), default_options());
                     let probe = output.probe();
                     output.capture_into(send);
@@ -8232,10 +8232,6 @@ mod test {
         //print_operator_result_t(&expected_res);
         println!("\nActual:");
         //print_operator_result_t(&actual_res);
-
-        if actual_res.len() > lhs_length {
-            actual_res.remove(actual_res.len()-1);
-        }
 
         assert_eq!(expected_res, actual_res);
     }
@@ -8373,7 +8369,7 @@ mod test {
 
         let (send, recv) = std::sync::mpsc::channel();
         let send = std::sync::Arc::new(std::sync::Mutex::new(send));
-timely::execute(timely::Config::process(NUM_WORKERS), move |worker| {
+        timely::execute(timely::Config::process(NUM_WORKERS), move |worker| {
             let send = send.lock().unwrap().clone();
             let ((mut lhs_input, cap_lhs), (mut time_input, time_cap), _probe) = worker
                 .dataflow::<TDataTime, _, _>(|scope| {

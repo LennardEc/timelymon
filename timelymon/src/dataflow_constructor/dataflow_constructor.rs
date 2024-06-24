@@ -432,7 +432,7 @@ impl<'a, G: Scope<Timestamp = TDataTime>> DataflowConstructor<G> {
                             let (_, output, output_time, output_data) = stream
                                 .distribute(&mut 0, false, &vec![], &at)
                                 .data_buffer(&loop_stream1, options.get_flow_control_batches())
-                                .once_0_inf(visitor, buffer_input_stream, &at, options);
+                                .once_infinite(visitor, buffer_input_stream, &at, interval, options);
                             output_time.connect_loop(loop_handle);
                             output_data.connect_loop(loop_handle1);
 
@@ -445,14 +445,14 @@ impl<'a, G: Scope<Timestamp = TDataTime>> DataflowConstructor<G> {
                             let (_, output, _, output_data) = stream
                                 .distribute(&mut 0, false, &vec![], &at)
                                 .data_buffer(&loop_stream, options.get_flow_control_batches())
-                                .once_0_inf(visitor, &self.time_stream.broadcast(), &at, options);
+                                .once_infinite(visitor, &self.time_stream.broadcast(), &at, interval, options);
                             output_data.connect_loop(loop_handle);
 
                             (at.clone(), output)
                         }
                     } else {
                         (at.clone(), stream.distribute(&mut 0, false, &vec![], &at).
-                            once_0_inf(visitor, &self.time_stream.broadcast(), &at, options).1)
+                            once_infinite(visitor, &self.time_stream.broadcast(), &at, interval, options).1)
                     }
                 } else {
                     if options.get_flow_control() == false {
@@ -468,7 +468,7 @@ impl<'a, G: Scope<Timestamp = TDataTime>> DataflowConstructor<G> {
                                     stream
                                         .distribute(&mut 0, false, &vec![], &at)
                                         .data_buffer(&loop_data_stream, options.get_flow_control_batches())
-                                        .once_a_inf(&mut 0, buffer_input_stream, &at, interval, options)
+                                        .once_infinite(&mut 0, buffer_input_stream, &at, interval, options)
                                 } else {
                                     /*if interval.get_raw_start() == 0 {
                                         stream
@@ -501,7 +501,7 @@ impl<'a, G: Scope<Timestamp = TDataTime>> DataflowConstructor<G> {
                                 if interval.is_infinite() {
                                     stream
                                         .distribute(&mut 0, false, &vec![], &at)
-                                        .once_a_inf(&mut 0, buffer_input_stream, &at, interval, options)
+                                        .once_infinite(&mut 0, buffer_input_stream, &at, interval, options)
                                 } else {
                                     /*if interval.get_raw_start() == 0 {
                                         stream
@@ -523,7 +523,7 @@ impl<'a, G: Scope<Timestamp = TDataTime>> DataflowConstructor<G> {
                     } else {
                         if interval.is_infinite() {
                             (at.clone(), stream.distribute(&mut 0, false, &vec![], &at).
-                                once_a_inf(visitor, &self.time_stream.broadcast(), &at, interval, options).1)
+                                once_infinite(visitor, &self.time_stream.broadcast(), &at, interval, options).1)
                         } else {
                             /*if interval.get_raw_start() == 0 {
                                 (at.clone(), stream.distribute(&mut 0, false, &vec![], &at).

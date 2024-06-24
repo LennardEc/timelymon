@@ -533,7 +533,7 @@ impl<G: Scope<Timestamp = TDataTime>> PastOperators<G> for Stream<G, Record> {
 
         let mut results: HashMap<usize, Vec<Record>> = HashMap::with_capacity(8);
         let mut betas: HashMap<Vec<Constant>, Box<dyn OverlapFreeSequencesPast>> = HashMap::with_capacity(8);
-        println!("ONCE Infinite\n   [{:?},*)", interval.get_raw_start());
+        println!("ONCE finite\n   [{:?},{:?})", interval.get_raw_start(), interval.get_raw_end());
 
         let once_relevant_range = if interval.get_raw_start() == 0 { once_relevant_range_0_b } else { once_relevant_range_a_b };
         let out = stream_out_range;
@@ -647,89 +647,44 @@ impl<G: Scope<Timestamp = TDataTime>> PastOperators<G> for Stream<G, Record> {
         let mut obs_seq = ObservationSequence::init();
         let level = options.get_past_flow_control_level();
         let top_chain = Antichain::from_elem(Top);
-        // tp -> ts mapping
-        let mut tp_to_ts: HashMap<usize, usize> = HashMap::with_capacity(8);
         // Result: save time together with data, in each iteration iterate of each non empty entrance and send data
         let mut results: HashMap<usize, Vec<Record>> = HashMap::with_capacity(8);
+        let mut betas: HashMap<Vec<Constant>, Box<dyn OverlapFreeSequencesPast>> = HashMap::with_capacity(8);
+        println!("ONCE infinite\n   [{:?},*)", interval.get_raw_start());
 
-        // beta tp, beta ts, upper bound, lower bound, produced
-        // tuple -> Vec<(beta_tp : usize, lower_bound_output : usize, upper_bound_output : usize)>
-        let mut new_beta : HashMap<Vec<Constant>, (usize, usize, usize, bool)> = HashMap::with_capacity(8);
-
-        //let mut received = false;
-        let mut highest_tp_ts = 0;
-
-        let out = stream_out;
+        let out = stream_out_range;
         let (output_stream, output_time, output_data) = binary_advanced_loop_frontier(self, time_stream, "Once", Pipeline, Pipeline, move |capability, _info| {
             let mut data_vec = Vec::new();
             let mut time_vec = Vec::new();
             let mut notifier = FrontierNotificator::new();
             let mut cap = Some(capability);
 
+            let mut highest_tp = 0;
+
             move |time_input, data_input, output, time_feedback, data_feedback| {
-                time_input.for_each(|time, data| {
-                    if let TimePoint(tp) = time.time().clone() {
-                        notifier.notify_at(time.delayed(&TimePoint(tp)));
-                        // the betas at the tp also need to know about the new ts/tp
-                        data.swap(&mut time_vec);
-                        for ts in time_vec.drain(..) {
-                            tp_to_ts.entry(tp).or_insert_with(|| ts);
-                            obs_seq.insert(tp, ts);
-                            highest_tp_ts = max(highest_tp_ts, tp);
-                        }
-
-                        for (rec, range) in process_once_time_infinite(&mut new_beta, &mut obs_seq, interval, highest_tp_ts) {
-                            if !range.is_empty() {
-                                let mut vals = Vec::with_capacity(range.len());
-                                for x in range {
-                                    vals.push(x);
-                                }
-                                out(vals, rec, &mut results);
-                            }
-                        }
-
-                        if level == 1 || level == 3 {
-                            time_feedback.session(&time).give(vec![]);
-                        }
-                    } else {
-                        output.session(&time).give(vec![]);
-                    }
-                });
-
                 data_input.for_each(|time, data| {
                     if let TimePoint(tp) = time.time().clone() {
                         notifier.notify_at(time.delayed(&TimePoint(tp)));
+                        highest_tp = max(highest_tp, tp);
                         data.swap(&mut data_vec);
                         for tuple in data_vec.drain(..) {
-                            if new_beta.contains_key(&tuple) {
-                                let tup = new_beta.get(&tuple).unwrap();
-                                let initialized = tup.3;
-                                let relevant = tup.0 > tp;
-
-                                if initialized && relevant {
-                                    if let Some(beta) = new_beta.get_mut(&tuple) {
-                                        if let Some((low, vals)) = process_once_data_infinite_addition(tp, beta.1, interval, &mut obs_seq) {
-                                            if !vals.is_empty() {
-                                                out(vals, tuple, &mut results);
-                                            }
-                                            beta.1 = low
-                                        }
-                                        beta.0 = tp;
-                                    }
-                                } else if relevant {
-                                    new_beta.remove(&tuple);
-                                    let vals = process_once_data_infinite(tuple.clone(), tp, highest_tp_ts, interval, &mut new_beta, &mut obs_seq);
-                                    if !vals.is_empty() {
-                                        out(vals, tuple, &mut results);
-                                    }
+                            //println!("\n{:?}", tuple);
+                            let res = if betas.contains_key(&tuple) {
+                                if let Some(beta) = betas.get_mut(&tuple) {
+                                    beta.set_max_tp(highest_tp);
+                                    beta.insert(tp, interval, &mut obs_seq)
+                                } else {
+                                    vec![]
                                 }
                             } else {
-                                // enter new one
-                                let vals = process_once_data_infinite(tuple.clone(), tp, highest_tp_ts, interval,&mut new_beta, &mut obs_seq);
-                                if !vals.is_empty() {
-                                    out(vals, tuple, &mut results);
-                                }
-                            }
+                                let mut beta = init_overlap_free_past(interval);
+                                beta.set_max_tp(highest_tp);
+                                let x = beta.insert(tp, interval, &mut obs_seq);
+                                betas.insert(tuple.clone(), Box::new(beta));
+                                x
+                            };
+
+                            out(res, tuple, &mut results);
                         };
 
                         if level == 2 || level == 3 {
@@ -740,8 +695,35 @@ impl<G: Scope<Timestamp = TDataTime>> PastOperators<G> for Stream<G, Record> {
                     }
                 });
 
-                results.retain(|_,d| {
-                    !d.is_empty()
+                time_input.for_each(|time, data| {
+                    if let TimePoint(tp) = time.time().clone() {
+                        //println!("----------------------- {:?}", tp);
+                        highest_tp = max(highest_tp, tp);
+                        notifier.notify_at(time.delayed(&TimePoint(tp)));
+                        // the betas at the tp also need to know about the new ts/tp
+                        data.swap(&mut time_vec);
+                        for ts in time_vec.drain(..) {
+                            if interval.get_raw_start() != 0 {
+                                obs_seq.insert(tp, ts);
+                            }
+                        }
+
+                        for (tuple, beta) in betas.iter_mut() {
+                            //println!("\nUpdate {:?}", tuple);
+                            beta.set_max_tp(highest_tp);
+                            //println!("  Update max");
+                            let res = beta.update(interval, &mut obs_seq, 0..0);
+                            //println!("  Res {:?}", res);
+                            out(res, tuple.clone(), &mut results);
+                        }
+
+
+                        if level == 1 || level == 3 {
+                            time_feedback.session(&time).give(vec![]);
+                        }
+                    } else {
+                        output.session(&time).give(vec![]);
+                    }
                 });
 
                 // send result at respective time point
@@ -1063,8 +1045,6 @@ pub fn mem_since(beta_ts: usize, alpha_ts: usize, time_interval: TimeInterval) -
     let mut a = 0;
     let mut is_right_infinite = false;
     let mut b = 0;
-
-    //println!("B: {beta_ts}  A: {alpha_ts}");
 
     match time_interval.get_start() {
         None => is_left_infinite = true,
