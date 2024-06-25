@@ -80,7 +80,7 @@ fn main() {
     let num_workers = ProgArgs::from_args().worker;
     let data_specs = vec![100];//50, 100, 250];
     let formulas = vec!["Linear", "Star", "Negated_Triangle", "Triangle"];
-    let intervals = vec![("[0,*)", "[0,7]")];//, ("[2,25]", "[0,25]")];
+    let intervals = vec![("[0,15)", "[0,7)"), ("[4,15)", "[0,7]"), ("[0,*)", "[0,7)"), ("[4,*)", "[0,7]")];
 
 
     // create verification sets with verimon
