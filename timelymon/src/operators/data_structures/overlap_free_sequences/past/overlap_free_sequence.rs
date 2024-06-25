@@ -3,6 +3,7 @@ use std::collections::BTreeSet;
 use std::hash::Hash;
 use std::ops::Range;
 use operators::data_structures::observation_sequence::{ObservationSequence, TimeSeq};
+use operators::data_structures::observation_sequence::InfinityIntervalsReturn::Literal;
 use operators::data_structures::overlap_free_sequences::past::shared_funcionalities::max_tp;
 use operators::data_structures::overlap_free_sequences::past::variant_0_b::{insert_variant_0_b, once_insert_0_b, process_time_once_0_b, update_variant_0_b};
 use operators::data_structures::overlap_free_sequences::past::variant_0_inf::{insert_variant_0_inf, once_insert_0_inf, process_time_once_0_inf, update_variant_0_inf};
@@ -14,7 +15,7 @@ use types::{SatA, Sat0};
 pub trait OverlapFreeSequencesPast {
     fn insert(self: &mut Self, tp:usize, time_interval: TimeInterval, obs_seq: &mut ObservationSequence) -> Vec<Range<usize>>;
     fn update(self: &mut Self, time_interval: TimeInterval, obs_seq: &mut ObservationSequence, relevant_tp: Range<usize>) -> Vec<Range<usize>>;
-    fn clean_up(self: &mut Self, frontier_tp: usize) -> bool;
+    fn clean_up(self: &mut Self, frontier_tp: usize, interval: TimeInterval, obs_seq: &mut ObservationSequence) -> bool;
     fn set_max_tp(self: &mut Self, max_tp: usize);
 }
 
@@ -97,8 +98,8 @@ impl OverlapFreeSequencesPast for BetaSatisfaction {
         (self.update_variant)(self, time_interval, obs_seq, relevant_tp)
     }
 
-    fn clean_up(self: &mut Self, frontier_tp: usize) -> bool {
-        if self.satisfactions_sat_a.is_empty() {
+    fn clean_up(self: &mut Self, frontier_tp: usize, interval: TimeInterval, obs_seq: &mut ObservationSequence) -> bool {
+        /*if self.satisfactions_sat_a.is_empty() {
             return false
         }
 
@@ -142,14 +143,50 @@ impl OverlapFreeSequencesPast for BetaSatisfaction {
             let x = self.satisfactions_sat_a.remove(0);
             println!("   removed {:?}", x);
         }
-        println!(" {:?}", self.satisfactions_sat_a);
+        println!(" {:?}", self.satisfactions_sat_a);*/
+        if interval.is_infinite() {
+            if interval.get_raw_start() == 0 {
+                clean_up_0_infinite(self, frontier_tp)
+            } else {
+                clean_up_a_infinite(self, frontier_tp, interval, obs_seq)
+            }
+        } else {
+            true
+        }
 
-        true
     }
 
     fn set_max_tp(self: &mut Self, max_tps: usize) {
         self.max_tp = max_tp(self.max_tp, max_tps);
     }
+}
+
+fn clean_up_a_infinite(betas: &mut BetaSatisfaction, frontier_tp: usize, interval: TimeInterval, obs_seq: &mut ObservationSequence) -> bool {
+    if let Some(beta) = betas.satisfactions_sat_0.get_mut(0) {
+        println!("Beta tp {:?}", beta.tp);
+        if let Literal(beta_ts) = obs_seq.associated_interval_tp(beta.tp) {
+            println!("  Beta ts {:?}", beta_ts);
+            let lower_ts = beta_ts + interval.get_raw_start();
+            println!("  Lowest ts {:?}", lower_ts);
+            if let Literal(start_tp) = obs_seq.associated_interval_ts_exact(lower_ts, lower_ts) {
+                println!("    Start tp {:?}", start_tp);
+                if obs_seq.start_of_sequence(start_tp) {
+                    println!("      Start of Sequence");
+                    beta.tp = frontier_tp;
+                    beta.lowest = frontier_tp;
+                }
+            }
+        }
+    }
+    true
+}
+
+fn clean_up_0_infinite(betas: &mut BetaSatisfaction, frontier_tp: usize,) -> bool {
+    if let Some(beta) = betas.satisfactions_sat_0.get_mut(0) {
+        beta.tp = frontier_tp;
+        beta.lowest = frontier_tp;
+    }
+    true
 }
 
 #[cfg(test)]

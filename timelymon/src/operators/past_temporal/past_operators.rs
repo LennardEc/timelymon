@@ -1,6 +1,8 @@
 use std::cmp::max;
 use std::collections::{HashMap, HashSet};
+use std::convert::TryInto;
 use std::ops::Range;
+use nom::combinator::fail;
 use timely::dataflow::{Scope, Stream};
 use timely::dataflow::channels::pact::Pipeline;
 use timely::dataflow::operators::{FrontierNotificator, Operator};
@@ -447,16 +449,11 @@ impl<G: Scope<Timestamp = TDataTime>> PastOperators<G> for Stream<G, Record> {
                     }
                 });
 
-                results.retain(|_,d| {
-                    !d.is_empty()
-                });
-
-                // send result at respective time point
-                results.iter_mut().for_each(|(tp_tmp, data)| {
-                    if let Some(cap) = cap.as_mut() {
-                        output.session(&cap.delayed(&TimePoint(*tp_tmp))).give_iterator(data.drain(..));
-                    }
-                });
+                if let Some(cap) = cap.as_mut() {
+                    results.drain().for_each(|(tp_tmp, mut data)| {
+                        output.session(&cap.delayed(&TimePoint(tp_tmp))).give_iterator(data.drain(..));
+                    })
+                }
 
                 notifier.for_each(&[time_input.frontier(), data_input.frontier()], |time, _| {
                     if let TimePoint(tp) = time.time() {
@@ -564,19 +561,37 @@ impl<G: Scope<Timestamp = TDataTime>> PastOperators<G> for Stream<G, Record> {
                     }
                 });
 
+                if let Some(cap) = cap.as_mut() {
+                    results.drain().for_each(|(tp_tmp, mut data)| {
+                        if &TimePoint(tp_tmp) >= cap.time() {
+                            output.session(&cap.delayed(&TimePoint(tp_tmp))).give_iterator(data.drain(..));
+                        }
+                    })
+                }
+
+                /*results.retain(|_, d| {
+                    !d.is_empty()
+                });
+
                 // send result at respective time point
                 results.iter_mut().for_each(|(tp_tmp, data)| {
                     if let Some(cap) = cap.as_mut() {
                         output.session(&cap.delayed(&TimePoint(*tp_tmp))).give_iterator(data.drain(..));
                     }
-                });
+                });*/
 
                 notifier.for_each(&[time_input.frontier(), data_input.frontier()], |time, _| {
                     if let TimePoint(tp) = time.time() {
                         if let Some(cap) = cap.as_mut() {
-                            cap.downgrade(&TimePoint(tp + 1));
+                            cap.downgrade(&TimePoint(tp+1));
                         }
+
+                        betas.iter_mut().for_each(|(_, beta)| {
+                            //beta.clean_up(*tp, interval, &mut obs_seq);
+                        });
+
                         results.remove(tp);
+                        //obs_seq clean_up
                     }
                 });
 
