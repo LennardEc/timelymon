@@ -1,11 +1,10 @@
-
 #[cfg(test)]
 mod test {
     use timely::dataflow::operators::{Broadcast, Capture, Probe, UnorderedInput};
     use timely::dataflow::operators::capture::Extract;
     use operators::past_temporal::past_operators::PastOperators;
     use operators::support::support_operators::SupportOperators;
-    use operators::test_infrastructure::{new_order_reverse, new_order_shuffle, NUM_WORKERS, NUMBER_OF_ROUNDS, permutations, sort_operator_result, StreamData};
+    use operators::test_infrastructure::{new_order_reverse, new_order_shuffle, NUM_WORKERS, NUMBER_OF_ROUNDS, permutations, print_operator_result_t, sort_operator_result, StreamData};
     use parser::formula_syntax_tree::Constant::Int;
     use timeunits::TimeInterval;
     use TS;
@@ -1278,14 +1277,7 @@ mod test {
         assert_eq!(expected_res, actual_res);
     }
 
-    fn test_unary_once(
-        data_lhs: Vec<Vec<StreamData>>,
-        lhs_attrs: Vec<String>,
-        times: Vec<(usize, usize)>,
-        expected: Vec<(usize, Vec<(usize, Vec<i32>)>)>,
-        new_order: fn(Vec<usize>) -> Vec<usize>,
-        time_interval: TimeInterval,
-    ) {
+    fn test_unary_once(data_lhs: Vec<Vec<StreamData>>, lhs_attrs: Vec<String>, times: Vec<(usize, usize)>, expected: Vec<(usize, Vec<(usize, Vec<i32>)>)>, new_order: fn(Vec<usize>) -> Vec<usize>, time_interval: TimeInterval, ) {
         let (send, recv) = std::sync::mpsc::channel();
         let send = std::sync::Arc::new(std::sync::Mutex::new(send));
         timely::execute(timely::Config::process(NUM_WORKERS), move |worker| {

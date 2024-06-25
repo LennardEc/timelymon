@@ -163,6 +163,7 @@ mod test {
     use operators::data_structures::overlap_free_sequences::past::variant_0_b::once_insert_0_b;
     use operators::data_structures::overlap_free_sequences::past::variant_0_inf::once_insert_0_inf;
     use operators::data_structures::overlap_free_sequences::past::variant_a_b::once_insert_a_b;
+    use operators::data_structures::overlap_free_sequences::past::variant_a_inf::once_insert_a_inf;
     use timeunits::TimeInterval;
     use TS::{FINITE, INFINITY};
     use types::{Sat0, SatA};
@@ -190,6 +191,105 @@ mod test {
         assert_eq!(false, betas2.clean_up(7));
         assert_eq!(betas2.satisfactions, betas.satisfactions);
     }*/
+
+    #[test]
+    fn property_0_insert_a_inf() {
+        let mut data = vec![
+            Sat0::new((0, 0, 0, false)),
+            Sat0::new((3, 0, 0, false)),
+            Sat0::new((6, 0, 0, false)),
+        ];
+
+        let expected_state = vec![
+            Sat0::new((0, 0, 0, false)),
+        ];
+        let expected_output = vec![];
+
+        let mut time = Vec::new();
+        for i in 0..8 {
+            time.push((i,i));
+        }
+        let mut c = 0;
+        for perm in time.iter().permutations(time.len()) {
+            let interval = TimeInterval::new(FINITE(1), INFINITY);
+            let mut betas = init_overlap_free_past(interval);
+            let mut obs_seq = ObservationSequence::init();
+            let mut v = Vec::new();
+            for d in data.clone() {
+                //println!("Before {:?}", betas.satisfactions);
+                let x = once_insert_a_inf(&mut betas, d.tp, d.lowest, d.highest, d.init);
+                //println!("  X {:?}", x);
+                flatten(x, &mut v);
+                //println!("  Out {:?}", v);
+                //println!("After {:?}", betas.satisfactions);
+            }
+            //println!("{:?}", betas.satisfactions);
+
+            let mut output = Vec::new();
+            assert_eq!(process_res(&mut output), expected_output);
+            assert_eq!(expected_state, betas.satisfactions_sat_0);
+            println!("-----------------{c}");
+            c+=1;
+        }
+    }
+
+    #[test]
+    fn property_0_update_a_inf() {
+        let mut data = vec![
+            Sat0::new((0, 0, 0, false)),
+            Sat0::new((3, 0, 0, false)),
+            Sat0::new((6, 0, 0, false)),
+        ];
+
+        let expected_state = vec![
+            Sat0::new((0, 0, 0, false)),
+        ];
+        let expected_output = vec![1usize, 2usize, 3usize, 4usize, 5usize, 6usize, 7usize];
+
+        let mut time = Vec::new();
+        for i in 0..8 {
+            time.push((i,i));
+        }
+        let mut c = 0;
+        for perm in time.iter().permutations(time.len()) {
+            let interval = TimeInterval::new(FINITE(1), INFINITY);
+            let mut betas = init_overlap_free_past(interval);
+            let mut obs_seq = ObservationSequence::init();
+            let mut v = Vec::new();
+            for d in data.clone() {
+                //println!("Before {:?}", betas.satisfactions);
+                let x = once_insert_a_inf(&mut betas, d.tp, d.lowest, d.highest, d.init);
+                //println!("  X {:?}", x);
+                flatten(x, &mut v);
+                //println!("  Out {:?}", v);
+                //println!("After {:?}", betas.satisfactions);
+            }
+            //println!("{:?}", betas.satisfactions);
+
+            let mut output = Vec::new();
+            for (tps, tss) in perm.into_iter() {
+                let tp = tps.clone();
+                let ts = tss.clone();
+                betas.set_max_tp(tp);
+                obs_seq.insert(tp, ts);
+
+                let a = interval.get_raw_start();
+                let lower = if a > ts { None } else { Some(ts - a) };
+                let b = interval.get_raw_end();
+                let upper = if b > ts { None } else { Some(ts - b) };
+
+                let range = 0..tp+1;
+                //println!("TP {tp}");
+                let res = betas.update(interval, &mut obs_seq, range);
+                //println!("Res {:?}", res);
+                flatten(res, &mut output);
+            }
+            assert_eq!(process_res(&mut output), expected_output);
+            assert_eq!(expected_state, betas.satisfactions_sat_0);
+            println!("-----------------{c}");
+            c+=1;
+        }
+    }
 
     #[test]
     fn property_0_update_0_inf() {

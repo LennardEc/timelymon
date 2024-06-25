@@ -662,39 +662,6 @@ impl<G: Scope<Timestamp = TDataTime>> PastOperators<G> for Stream<G, Record> {
             let mut highest_tp = 0;
 
             move |time_input, data_input, output, time_feedback, data_feedback| {
-                data_input.for_each(|time, data| {
-                    if let TimePoint(tp) = time.time().clone() {
-                        notifier.notify_at(time.delayed(&TimePoint(tp)));
-                        highest_tp = max(highest_tp, tp);
-                        data.swap(&mut data_vec);
-                        for tuple in data_vec.drain(..) {
-                            //println!("\n{:?}", tuple);
-                            let res = if betas.contains_key(&tuple) {
-                                if let Some(beta) = betas.get_mut(&tuple) {
-                                    beta.set_max_tp(highest_tp);
-                                    beta.insert(tp, interval, &mut obs_seq)
-                                } else {
-                                    vec![]
-                                }
-                            } else {
-                                let mut beta = init_overlap_free_past(interval);
-                                beta.set_max_tp(highest_tp);
-                                let x = beta.insert(tp, interval, &mut obs_seq);
-                                betas.insert(tuple.clone(), Box::new(beta));
-                                x
-                            };
-
-                            out(res, tuple, &mut results);
-                        };
-
-                        if level == 2 || level == 3 {
-                            data_feedback.session(&time).give(vec![]);
-                        }
-                    } else {
-                        output.session(&time).give(vec![]);
-                    }
-                });
-
                 time_input.for_each(|time, data| {
                     if let TimePoint(tp) = time.time().clone() {
                         //println!("----------------------- {:?}", tp);
@@ -720,6 +687,39 @@ impl<G: Scope<Timestamp = TDataTime>> PastOperators<G> for Stream<G, Record> {
 
                         if level == 1 || level == 3 {
                             time_feedback.session(&time).give(vec![]);
+                        }
+                    } else {
+                        output.session(&time).give(vec![]);
+                    }
+                });
+
+                data_input.for_each(|time, data| {
+                    if let TimePoint(tp) = time.time().clone() {
+                        notifier.notify_at(time.delayed(&TimePoint(tp)));
+                        highest_tp = max(highest_tp, tp);
+                        data.swap(&mut data_vec);
+                        for tuple in data_vec.drain(..) {
+                            //println!("\nInsert {:?}", tuple);
+                            let res = if betas.contains_key(&tuple) {
+                                if let Some(beta) = betas.get_mut(&tuple) {
+                                    beta.set_max_tp(highest_tp);
+                                    beta.insert(tp, interval, &mut obs_seq)
+                                } else {
+                                    vec![]
+                                }
+                            } else {
+                                let mut beta = init_overlap_free_past(interval);
+                                beta.set_max_tp(highest_tp);
+                                let x = beta.insert(tp, interval, &mut obs_seq);
+                                betas.insert(tuple.clone(), Box::new(beta));
+                                x
+                            };
+
+                            out(res, tuple, &mut results);
+                        };
+
+                        if level == 2 || level == 3 {
+                            data_feedback.session(&time).give(vec![]);
                         }
                     } else {
                         output.session(&time).give(vec![]);
