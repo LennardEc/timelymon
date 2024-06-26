@@ -81,14 +81,14 @@ fn once_insert_a_b_handle_pred(betas: &mut BetaSatisfaction, tp: usize, lowest: 
     let mut overlap = false;
     if let Some(pred) = betas.satisfactions_sat_a.get_mut(index) {
         overlap = pred.highest >= lowest || pred.highest+1 == lowest;
-        pred.tp = max(tp, pred.tp);
+        pred.highest_tp = max(tp, pred.highest_tp);
 
         if output {
             range = pred.highest+1..highest+1;
         }
 
         betas.min_tp = min_tp(betas.min_tp, tp);
-        betas.max_tp = max_tp(betas.max_tp, pred.tp);
+        betas.max_tp = max_tp(betas.max_tp, pred.highest_tp);
         pred.highest = max(pred.highest, highest);
     }
 
@@ -128,7 +128,7 @@ fn once_insert_a_b_handle_succ(betas: &mut BetaSatisfaction, tp: usize, lowest: 
                 }
             }
 
-            succ.prev_tp = min(succ.prev_tp, tp);
+            succ.lowest_tp = min(succ.lowest_tp, tp);
             succ.lowest = lowest;
             let mut right_bound = succ.highest.clone();
             // incrementally update succ until all changes are incorporated
@@ -136,7 +136,7 @@ fn once_insert_a_b_handle_succ(betas: &mut BetaSatisfaction, tp: usize, lowest: 
                 let gap_range = succ.highest+1..elem.lowest;
                 ranges.push(gap_range);
 
-                succ.tp = elem.tp;
+                succ.highest_tp = elem.highest_tp;
                 succ.highest = elem.highest;
                 right_bound = elem.highest;
             }
@@ -149,7 +149,7 @@ fn once_insert_a_b_handle_succ(betas: &mut BetaSatisfaction, tp: usize, lowest: 
         } else {
             // add end range
             succ.lowest = lowest;
-            succ.prev_tp = min(succ.prev_tp, tp);
+            succ.lowest_tp = min(succ.lowest_tp, tp);
             let end_range = succ.highest+1..highest+1;
             succ.highest = highest;
             ranges.push(end_range);
@@ -157,12 +157,12 @@ fn once_insert_a_b_handle_succ(betas: &mut BetaSatisfaction, tp: usize, lowest: 
     } else {
         // initial range
         ranges.push(lowest..succ.lowest);
-        succ.prev_tp = min(succ.prev_tp, tp);
+        succ.lowest_tp = min(succ.lowest_tp, tp);
         succ.lowest = min(succ.lowest, lowest);
     }
 
     betas.min_tp = min_tp(betas.min_tp, tp);
-    betas.max_tp = max_tp(betas.max_tp, succ.tp);
+    betas.max_tp = max_tp(betas.max_tp, succ.highest_tp);
     betas.satisfactions_sat_a[index] = succ;
     ranges
 }
@@ -233,7 +233,7 @@ pub fn once_insert_a_b(betas: &mut BetaSatisfaction, tp: usize, lowest: usize, h
         let res = once_insert_a_b_handle_succ(betas, tp, lowest, highest, opt_succ.unwrap());
         // get elem at opt_succ and pass those values to pred
         let sat = betas.satisfactions_sat_a.get(opt_succ.unwrap()).unwrap();
-        once_insert_a_b_handle_pred(betas, sat.tp, sat.lowest, sat.highest, opt_pred.unwrap(), false, true);
+        once_insert_a_b_handle_pred(betas, sat.highest_tp, sat.lowest, sat.highest, opt_pred.unwrap(), false, true);
         res
     };
 }
@@ -268,8 +268,8 @@ fn process_unpark_once_a_b(betas: &mut BetaSatisfaction, time_interval: TimeInte
     let mut pending_updates = Vec::new();
     let mut to_remove = Vec::new();
     for index in range {
-        if let Some(new_upper) = handle_once_time_a_b(betas.parked[index].tp, obs_seq, time_interval) {
-            pending_updates.push((betas.parked[index].tp, new_upper));
+        if let Some(new_upper) = handle_once_time_a_b(betas.parked[index].highest_tp, obs_seq, time_interval) {
+            pending_updates.push((betas.parked[index].highest_tp, new_upper));
             to_remove.push(index);
         }
     }
@@ -287,8 +287,8 @@ pub fn process_time_once_a_b(betas: &mut BetaSatisfaction, time_interval: TimeIn
 
     for index in range {
         let sat = betas.satisfactions_sat_a[index].clone();
-        if sat.prev_tp == sat.tp {
-            if let Some(new_upper) = handle_once_time_a_b(betas.satisfactions_sat_a[index].tp, obs_seq, time_interval) {
+        if sat.lowest_tp == sat.highest_tp {
+            if let Some(new_upper) = handle_once_time_a_b(betas.satisfactions_sat_a[index].highest_tp, obs_seq, time_interval) {
                 pending_updates.push((index, new_upper));
             }
         } else {
@@ -335,7 +335,7 @@ pub fn process_time_once_a_b(betas: &mut BetaSatisfaction, time_interval: TimeIn
                 if !over_extends {
                     // case 2 overlap with next in betas.satisfactions[beta_index+1]
                     results.push(new_beta.highest+1..succ.lowest);
-                    new_beta.tp = succ.tp;
+                    new_beta.highest_tp = succ.highest_tp;
                     new_beta.highest = succ.highest;
                     remove = true;
                     beta_update = true;
@@ -390,7 +390,7 @@ pub fn process_time_once_a_b(betas: &mut BetaSatisfaction, time_interval: TimeIn
             for elem in remove_stack.drain(..) {
                 off_set += 1;
                 results.push(new_beta.highest+1..elem.lowest);
-                new_beta.tp = elem.tp;
+                new_beta.highest_tp = elem.highest_tp;
                 new_beta.highest = elem.highest;
             }
 
@@ -441,8 +441,8 @@ fn handle_once_time_a_b(beta_tp: usize, obs_seq : &mut ObservationSequence, inte
 }
 
 fn handle_once_time_a_b_2(beta: SatA, obs_seq : &mut ObservationSequence, interval: TimeInterval) -> Option<Range<usize>> {
-    let lower_range = handle_once_time_a_b(beta.prev_tp, obs_seq, interval);
-    let upper_range = handle_once_time_a_b(beta.tp, obs_seq, interval);
+    let lower_range = handle_once_time_a_b(beta.lowest_tp, obs_seq, interval);
+    let upper_range = handle_once_time_a_b(beta.highest_tp, obs_seq, interval);
     match (lower_range.clone(), upper_range.clone()) {
         (None, None) => None,
         (Some(_), None) => lower_range,

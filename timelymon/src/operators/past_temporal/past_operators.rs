@@ -15,7 +15,7 @@ use operators::data_structures::overlap_free_sequences::past::overlap_free_seque
 use operators::data_structures::partial_sequence::{contains, PartialSequence, SatisfactionDs};
 use operators::non_temporal_shared_functions::{get_common_variables, split_keys_values};
 use operators::operator_templates::{binary_advanced_loop_frontier, ternary_frontier};
-use operators::temporal_shared_functions::{deduplicated_output, not_deduplicated_output, process_alpha, process_beta, process_interval, process_literal, store_alpha, stream_deduplicated_output, stream_not_deduplicated_output, stream_out, stream_out_range};
+use operators::temporal_shared_functions::{deduplicated_output, not_deduplicated_output, process_alpha, process_beta, store_alpha, stream_out_range};
 use parser::formula_syntax_tree::Constant;
 use timeunits::TimeInterval;
 use TS;
@@ -568,17 +568,6 @@ impl<G: Scope<Timestamp = TDataTime>> PastOperators<G> for Stream<G, Record> {
                         }
                     })
                 }
-
-                /*results.retain(|_, d| {
-                    !d.is_empty()
-                });
-
-                // send result at respective time point
-                results.iter_mut().for_each(|(tp_tmp, data)| {
-                    if let Some(cap) = cap.as_mut() {
-                        output.session(&cap.delayed(&TimePoint(*tp_tmp))).give_iterator(data.drain(..));
-                    }
-                });*/
 
                 notifier.for_each(&[time_input.frontier(), data_input.frontier()], |time, _| {
                     if let TimePoint(tp) = time.time() {

@@ -153,7 +153,6 @@ impl OverlapFreeSequencesPast for BetaSatisfaction {
         } else {
             true
         }
-
     }
 
     fn set_max_tp(self: &mut Self, max_tps: usize) {
@@ -843,7 +842,7 @@ mod test {
         ];
 
         let mut x = SatA::new((2, 0, 4, true));
-        x.prev_tp = 0;
+        x.lowest_tp = 0;
 
         let expected_state = vec![x];
         let expected_parking = vec![SatA::new((1, 0, 0, false)), SatA::new((3, 0, 0, false))];
@@ -916,10 +915,10 @@ mod test {
         ];
 
         let mut x = SatA::new((3, 0, 4, true));
-        x.prev_tp = 0;
+        x.lowest_tp = 0;
 
         let mut x1 = SatA::new((7, 6, 9, true));
-        x1.prev_tp = 6;
+        x1.lowest_tp = 6;
 
         let expected_state = vec![x, x1];
         let expected_output = vec![0usize,1usize,2usize,3usize,4usize,6usize,7usize,8usize,9usize];

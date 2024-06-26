@@ -410,8 +410,8 @@ impl Ord for Sat0 {
 
 #[derive(Hash, Eq, Clone, Debug)]
 pub struct SatA {
-    pub(crate) prev_tp: usize,
-    pub(crate) tp: usize,
+    pub(crate) lowest_tp: usize,
+    pub(crate) highest_tp: usize,
     pub(crate) lowest: usize,
     pub(crate) highest: usize,
     pub(crate) init: bool
@@ -420,8 +420,8 @@ pub struct SatA {
 impl SatA {
     pub fn new(tup: (usize, usize, usize, bool)) -> SatA {
         SatA {
-            prev_tp: tup.0,
-            tp: tup.0,
+            lowest_tp: tup.0,
+            highest_tp: tup.0,
             lowest: tup.1,
             highest: tup.2,
             init: tup.3,
@@ -430,8 +430,8 @@ impl SatA {
 
     pub fn init(tup: (usize, usize, usize, usize, bool)) -> SatA {
         SatA {
-            prev_tp: tup.0,
-            tp: tup.1,
+            lowest_tp: tup.0,
+            highest_tp: tup.1,
             lowest: tup.2,
             highest: tup.3,
             init: tup.4,
@@ -441,14 +441,14 @@ impl SatA {
 
 impl PartialEq<Self> for SatA {
     fn eq(&self, other: &Self) -> bool {
-        &self.tp == &other.tp && &self.prev_tp == &other.prev_tp
+        &self.highest_tp == &other.highest_tp && &self.lowest_tp == &other.lowest_tp
     }
 }
 
 impl PartialOrd<Self> for SatA {
     fn partial_cmp(&self, other: &Self) -> Option<Ordering> {
-        let self_tp = &self.tp;
-        let other_tp = &other.tp;
+        let self_tp = &self.highest_tp;
+        let other_tp = &other.highest_tp;
         if self_tp > other_tp {
             Some(Ordering::Greater)
         } else if self_tp < other_tp {
@@ -461,8 +461,8 @@ impl PartialOrd<Self> for SatA {
 
 impl Ord for SatA {
     fn cmp(&self, other: &Self) -> Ordering {
-        let self_tp = &self.tp;
-        let other_tp = &other.tp;
+        let self_tp = &self.highest_tp;
+        let other_tp = &other.highest_tp;
         if self_tp > other_tp {
             Ordering::Greater
         } else if self_tp < other_tp {
