@@ -539,7 +539,7 @@ impl<G: Scope<Timestamp = TDataTime>> FutureOperators<G> for Stream<G, Record> {
 
                                     betas.remove(&t);
                                     results.remove(&t);
-                                    obs_seq.clean_up(t, *tp_to_ts.entry(t).or_default());
+                                    obs_seq.clean_up(t);
                                 }
                             }
                         }

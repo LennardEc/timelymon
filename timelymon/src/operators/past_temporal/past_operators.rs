@@ -460,9 +460,6 @@ impl<G: Scope<Timestamp = TDataTime>> PastOperators<G> for Stream<G, Record> {
                         if let Some(cap) = cap.as_mut() {
                             cap.downgrade(&TimePoint(tp + 1));
                         }
-
-                        // clean up when frontier ts + interval > then beta_ts+ highest
-                        results.remove(tp);
                     }
                 });
 
@@ -563,24 +560,15 @@ impl<G: Scope<Timestamp = TDataTime>> PastOperators<G> for Stream<G, Record> {
 
                 if let Some(cap) = cap.as_mut() {
                     results.drain().for_each(|(tp_tmp, mut data)| {
-                        if &TimePoint(tp_tmp) >= cap.time() {
-                            output.session(&cap.delayed(&TimePoint(tp_tmp))).give_iterator(data.drain(..));
-                        }
+                        output.session(&cap.delayed(&TimePoint(tp_tmp))).give_iterator(data.drain(..));
                     })
                 }
 
                 notifier.for_each(&[time_input.frontier(), data_input.frontier()], |time, _| {
                     if let TimePoint(tp) = time.time() {
                         if let Some(cap) = cap.as_mut() {
-                            cap.downgrade(&TimePoint(tp+1));
+                           cap.downgrade(&TimePoint(*tp));
                         }
-
-                        betas.iter_mut().for_each(|(_, beta)| {
-                            //beta.clean_up(*tp, interval, &mut obs_seq);
-                        });
-
-                        results.remove(tp);
-                        //obs_seq clean_up
                     }
                 });
 

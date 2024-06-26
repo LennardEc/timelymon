@@ -162,19 +162,25 @@ impl OverlapFreeSequencesPast for BetaSatisfaction {
 
 fn clean_up_a_infinite(betas: &mut BetaSatisfaction, frontier_tp: usize, interval: TimeInterval, obs_seq: &mut ObservationSequence) -> bool {
     if let Some(beta) = betas.satisfactions_sat_0.get_mut(0) {
-        println!("Beta tp {:?}", beta.tp);
+        //println!("Beta tp {:?}", beta.tp);
         if let Literal(beta_ts) = obs_seq.associated_interval_tp(beta.tp) {
-            println!("  Beta ts {:?}", beta_ts);
+            //println!("  Beta ts {:?}", beta_ts);
             let lower_ts = beta_ts + interval.get_raw_start();
-            println!("  Lowest ts {:?}", lower_ts);
+            //println!("  Lowest ts {:?}", lower_ts);
             if let Literal(start_tp) = obs_seq.associated_interval_ts_exact(lower_ts, lower_ts) {
-                println!("    Start tp {:?}", start_tp);
+                //println!("    Start tp {:?}", start_tp);
                 if obs_seq.start_of_sequence(start_tp) {
-                    println!("      Start of Sequence");
+                    //println!("      Start of Sequence");
                     beta.tp = frontier_tp;
                     beta.lowest = frontier_tp;
+                } else {
+                    //println!("      Not start of a sequence --------------------------------------------------------------")
                 }
+            } else {
+                //println!("  No Lowest --------------------------------------------------------------");
             }
+        } else {
+            //println!("  No TS --------------------------------------------------------------");
         }
     }
     true
