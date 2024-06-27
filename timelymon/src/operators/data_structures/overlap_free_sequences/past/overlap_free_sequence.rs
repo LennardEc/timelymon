@@ -15,6 +15,7 @@ use types::{SatA, Sat0};
 pub trait OverlapFreeSequencesPast {
     fn insert(self: &mut Self, tp:usize, time_interval: TimeInterval, obs_seq: &mut ObservationSequence) -> Vec<Range<usize>>;
     fn update(self: &mut Self, time_interval: TimeInterval, obs_seq: &mut ObservationSequence, relevant_tp: Range<usize>) -> Vec<Range<usize>>;
+    fn is_relevant(self: &mut Self, tp: usize) -> bool;
     fn clean_up(self: &mut Self, frontier_tp: usize, interval: TimeInterval, obs_seq: &mut ObservationSequence) -> bool;
     fn set_max_tp(self: &mut Self, max_tp: usize);
 }
@@ -96,6 +97,15 @@ impl OverlapFreeSequencesPast for BetaSatisfaction {
 
     fn update(self: &mut Self, time_interval: TimeInterval, obs_seq: &mut ObservationSequence, relevant_tp: Range<usize>) -> Vec<Range<usize>> {
         (self.update_variant)(self, time_interval, obs_seq, relevant_tp)
+    }
+
+    fn is_relevant(self: &mut Self, tp: usize) -> bool {
+        let r1 = if let Some(maximum) = self.max_tp {
+            tp > maximum
+        } else {
+            true
+        };
+        r1
     }
 
     fn clean_up(self: &mut Self, frontier_tp: usize, interval: TimeInterval, obs_seq: &mut ObservationSequence) -> bool {

@@ -14,14 +14,14 @@ pub fn insert_variant_0_b(betas: &mut BetaSatisfaction, tp: usize, time_interval
         // pass result to insertion
         (betas.insert_data)(betas, tp, tmp_sats.start, tmp_sats.end, !tmp_sats.is_empty())
     } else {
-        vec![0..0]
+        vec![]
     }
 }
 
 pub fn update_variant_0_b(betas: &mut BetaSatisfaction, time_interval: TimeInterval, obs_seq: &mut ObservationSequence, relevant_tp: Range<usize>) -> Vec<Range<usize>> {
     let (lower, upper) = range(relevant_tp.start, relevant_tp.end, &betas.satisfactions_sat_0, betas.min_tp, betas.max_tp);
     if lower.is_none() && upper.is_none() {
-        return vec![0..0]
+        return vec![]
     } else {
         let lower_ind = lower.unwrap();
         let upper_ind = upper.unwrap();
@@ -204,7 +204,7 @@ pub fn process_time_once_0_b(betas: &mut BetaSatisfaction, time_interval: TimeIn
     }
 
     if pending_updates.is_empty() {
-        return vec![0..0]
+        return vec![]
     }
 
     let number_of_updates = pending_updates.len()-1;

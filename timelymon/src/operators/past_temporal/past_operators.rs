@@ -403,8 +403,11 @@ impl<G: Scope<Timestamp = TDataTime>> PastOperators<G> for Stream<G, Record> {
 
                         if let Some(relevant_range) = relevant_range_opt {
                             for (beta, beta_sats) in betas.iter_mut() {
+                                //println!("Update {:?}", beta);
                                 let res = beta_sats.update(interval, &mut obs_seq, relevant_range.clone());
+
                                 if !res.is_empty() {
+                                    //println!("  Res {:?}", res);
                                     out(res, beta.clone(), &mut results);
                                 }
                             }

@@ -21,7 +21,7 @@ pub fn insert_variant_a_b(betas: &mut BetaSatisfaction, tp: usize, time_interval
         (betas.insert_data)(betas, tp, start, end, init)
 
     } else {
-        vec![0..0]
+        vec![]
     }
 }
 
@@ -29,7 +29,7 @@ pub fn update_variant_a_b(betas: &mut BetaSatisfaction, time_interval: TimeInter
     let (lower_sats, upper_sats) = range_a_b(relevant_tp.start, relevant_tp.end, &betas.satisfactions_sat_a, betas.min_tp, betas.max_tp);
     let (lower_park, upper_park) = range_a_b(relevant_tp.start, relevant_tp.end, &betas.parked, betas.min_tp, betas.max_tp);
     if lower_sats.is_none() && upper_sats.is_none() && lower_park.is_none() && upper_park.is_none() {
-        return vec![0..0]
+        return vec![]
     } else if lower_sats.is_some() && upper_sats.is_some() && lower_park.is_none() && upper_park.is_none() {
         // no parked values
         let lower_ind = lower_sats.unwrap();
@@ -299,7 +299,7 @@ pub fn process_time_once_a_b(betas: &mut BetaSatisfaction, time_interval: TimeIn
     }
 
     if pending_updates.is_empty() {
-        return vec![0..0]
+        return vec![]
     }
 
     let number_of_updates = pending_updates.len()-1;

@@ -24,7 +24,7 @@ pub fn insert_variant_a_inf(betas: &mut BetaSatisfaction, tp: usize, time_interv
         //println!("   Out: {:?}", x);
         //x
     } else {
-        vec![0..0]
+        vec![]
     }
 }
 

@@ -15,7 +15,7 @@ pub fn insert_variant_0_inf(betas: &mut BetaSatisfaction, tp: usize, _time_inter
         // pass result to insertion
         (betas.insert_data)(betas, tp, tmp_sats.start, tmp_sats.end, !tmp_sats.is_empty())
     } else {
-        vec![0..0]
+        vec![]
     }
 }
 pub fn process_time_once_0_inf(betas: &mut BetaSatisfaction, _time_interval: TimeInterval, _obs_seq: &mut ObservationSequence, _range: Range<usize>) -> Vec<Range<usize>> {
