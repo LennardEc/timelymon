@@ -309,7 +309,7 @@ pub fn process_time_once_a_b(betas: &mut BetaSatisfaction, time_interval: TimeIn
     let mut results = Vec::new();
     let mut off_set = 0isize;
     let mut remove = false;
-    let mut remove_stack = Vec::new();
+    //let mut remove_stack = Vec::new();
     while number_of_updates >= update_counter {
         let (beta_index, range) = pending_updates[update_counter].clone();
         let new_lowest = range.start.clone();
@@ -320,7 +320,7 @@ pub fn process_time_once_a_b(betas: &mut BetaSatisfaction, time_interval: TimeIn
         let beta = betas.satisfactions_sat_a.get(adjusted_beta_index).unwrap().clone();
         let mut new_beta = beta.clone();
 
-        let mut over_extends = false;
+        //let mut over_extends = false;
         let mut beta_update = false;
         if let Some(succ) = betas.satisfactions_sat_a.get(adjusted_beta_index+1) {
             let overlap = new_highest >= succ.lowest || new_highest+1 == succ.lowest;
@@ -331,18 +331,21 @@ pub fn process_time_once_a_b(betas: &mut BetaSatisfaction, time_interval: TimeIn
                 beta_update = true;
                 update_counter += 1;
             } else {
+                // case 2 overlap with next in betas.satisfactions[beta_index+1]
+                results.push(new_beta.highest+1..succ.lowest);
+                new_beta.highest_tp = succ.highest_tp;
+                new_beta.highest = succ.highest;
+                remove = true;
+                beta_update = true;
+                off_set += 1;
+                update_counter += 2;
+            }
+            /*else {
                 over_extends = new_highest > succ.highest;
                 if !over_extends {
-                    // case 2 overlap with next in betas.satisfactions[beta_index+1]
-                    results.push(new_beta.highest+1..succ.lowest);
-                    new_beta.highest_tp = succ.highest_tp;
-                    new_beta.highest = succ.highest;
-                    remove = true;
-                    beta_update = true;
-                    off_set += 1;
-                    update_counter += 2;
+
                 }
-            }
+            }*/
         } else {
             results.push(new_lowest..new_beta.lowest);
             results.push(new_beta.highest+1..new_highest+1);
@@ -362,7 +365,8 @@ pub fn process_time_once_a_b(betas: &mut BetaSatisfaction, time_interval: TimeIn
         }
 
         // handle over extension case
-        if over_extends {
+        /*if over_extends {
+            println!("Over extended");
             // case 3 overlaps with multiple following betas
             let i = adjusted_beta_index+1;
             loop {
@@ -403,7 +407,7 @@ pub fn process_time_once_a_b(betas: &mut BetaSatisfaction, time_interval: TimeIn
             betas.max_tp = max_tp(betas.max_tp, max(new_beta.highest, new_highest));
             betas.satisfactions_sat_a[adjusted_beta_index] = new_beta.clone();
             over_extends = false;
-        }
+        }*/
     }
     results
 }

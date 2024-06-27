@@ -1,8 +1,6 @@
 use std::cmp::max;
 use std::collections::{HashMap, HashSet};
-use std::convert::TryInto;
 use std::ops::Range;
-use nom::combinator::fail;
 use timely::dataflow::{Scope, Stream};
 use timely::dataflow::channels::pact::Pipeline;
 use timely::dataflow::operators::{FrontierNotificator, Operator};
@@ -405,9 +403,8 @@ impl<G: Scope<Timestamp = TDataTime>> PastOperators<G> for Stream<G, Record> {
                             for (beta, beta_sats) in betas.iter_mut() {
                                 //println!("Update {:?}", beta);
                                 let res = beta_sats.update(interval, &mut obs_seq, relevant_range.clone());
-
+                                //println!("  Res {:?}", res);
                                 if !res.is_empty() {
-                                    //println!("  Res {:?}", res);
                                     out(res, beta.clone(), &mut results);
                                 }
                             }
@@ -461,7 +458,7 @@ impl<G: Scope<Timestamp = TDataTime>> PastOperators<G> for Stream<G, Record> {
                 notifier.for_each(&[time_input.frontier(), data_input.frontier()], |time, _| {
                     if let TimePoint(tp) = time.time() {
                         if let Some(cap) = cap.as_mut() {
-                            cap.downgrade(&TimePoint(tp + 1));
+                            cap.downgrade(&TimePoint(*tp));
                         }
                     }
                 });
@@ -511,12 +508,14 @@ impl<G: Scope<Timestamp = TDataTime>> PastOperators<G> for Stream<G, Record> {
                         }
 
                         for (tuple, beta) in betas.iter_mut() {
-                            //println!("\nUpdate {:?}", tuple);
-                            beta.set_max_tp(highest_tp);
-                            //println!("  Update max");
-                            let res = beta.update(interval, &mut obs_seq, 0..0);
-                            //println!("  Res {:?}", res);
-                            out(res, tuple.clone(), &mut results);
+                            if beta.relevant(tp) {
+                                //println!("\nUpdate {:?}", tuple);
+                                beta.set_max_tp(highest_tp);
+                                //println!("  Update max");
+                                let res = beta.update(interval, &mut obs_seq, 0..0);
+                                //println!("  Res {:?}", res);
+                                out(res, tuple.clone(), &mut results);
+                            }
                         }
 
 

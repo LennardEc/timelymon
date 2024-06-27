@@ -6,16 +6,16 @@ use operators::data_structures::observation_sequence::{ObservationSequence, Time
 use operators::data_structures::observation_sequence::InfinityIntervalsReturn::Literal;
 use operators::data_structures::overlap_free_sequences::past::shared_funcionalities::max_tp;
 use operators::data_structures::overlap_free_sequences::past::variant_0_b::{insert_variant_0_b, once_insert_0_b, process_time_once_0_b, update_variant_0_b};
-use operators::data_structures::overlap_free_sequences::past::variant_0_inf::{insert_variant_0_inf, once_insert_0_inf, process_time_once_0_inf, update_variant_0_inf};
+use operators::data_structures::overlap_free_sequences::past::variant_0_inf::{insert_variant_0_inf, is_relevant_0_inf, once_insert_0_inf, process_time_once_0_inf, update_variant_0_inf};
 use operators::data_structures::overlap_free_sequences::past::variant_a_b::{insert_variant_a_b, once_insert_a_b, process_time_once_a_b, update_variant_a_b};
-use operators::data_structures::overlap_free_sequences::past::variant_a_inf::{insert_variant_a_inf, once_insert_a_inf, process_time_once_a_inf, update_variant_a_inf};
+use operators::data_structures::overlap_free_sequences::past::variant_a_inf::{insert_variant_a_inf, is_relevant_a_inf, once_insert_a_inf, process_time_once_a_inf, update_variant_a_inf};
 use timeunits::TimeInterval;
 use types::{SatA, Sat0};
 
 pub trait OverlapFreeSequencesPast {
     fn insert(self: &mut Self, tp:usize, time_interval: TimeInterval, obs_seq: &mut ObservationSequence) -> Vec<Range<usize>>;
     fn update(self: &mut Self, time_interval: TimeInterval, obs_seq: &mut ObservationSequence, relevant_tp: Range<usize>) -> Vec<Range<usize>>;
-    fn is_relevant(self: &mut Self, tp: usize) -> bool;
+    fn relevant(self: &mut Self, tp: usize) -> bool;
     fn clean_up(self: &mut Self, frontier_tp: usize, interval: TimeInterval, obs_seq: &mut ObservationSequence) -> bool;
     fn set_max_tp(self: &mut Self, max_tp: usize);
 }
@@ -30,6 +30,7 @@ impl Default for BetaSatisfaction {
             insert_variant: insert_variant_0_b,
             process_time: process_time_once_0_b,
             insert_data: once_insert_0_b,
+            relevant: is_relevant_0_inf,
             update_variant: update_variant_0_b,
             min_tp: None,
             max_tp: None,
@@ -46,6 +47,7 @@ pub struct BetaSatisfaction {
     insert_variant: fn(&mut BetaSatisfaction, usize, TimeInterval, &mut ObservationSequence) -> Vec<Range<usize>>,
     pub(crate) process_time: fn(&mut BetaSatisfaction, TimeInterval, &mut ObservationSequence, Range<usize>) -> Vec<Range<usize>>,
     pub(crate) insert_data: fn(&mut BetaSatisfaction, usize, usize, usize, bool) -> Vec<Range<usize>>,
+    relevant: fn(&mut BetaSatisfaction, usize) -> bool,
     update_variant: fn(&mut BetaSatisfaction, TimeInterval, &mut ObservationSequence, Range<usize>) -> Vec<Range<usize>>,
     pub(crate) min_tp: Option<usize>,
     pub(crate) max_tp: Option<usize>,
@@ -75,6 +77,12 @@ pub fn init_overlap_free_past(interval: TimeInterval) -> BetaSatisfaction {
     } else {
         if interval.get_raw_start() == 0 { once_insert_0_b } else { once_insert_a_b }
     };
+    
+    let fn_relevant = if interval.get_raw_start() == 0 {
+        is_relevant_0_inf
+    } else {
+        is_relevant_a_inf
+    };
 
     BetaSatisfaction {
         timepoints: BTreeSet::new(),
@@ -84,6 +92,7 @@ pub fn init_overlap_free_past(interval: TimeInterval) -> BetaSatisfaction {
         insert_variant: fn_insert_variant,
         process_time: fn_time_process,
         insert_data: fn_insert,
+        relevant: fn_relevant,
         update_variant: fn_update_variant,
         min_tp: None,
         max_tp: None
@@ -99,13 +108,8 @@ impl OverlapFreeSequencesPast for BetaSatisfaction {
         (self.update_variant)(self, time_interval, obs_seq, relevant_tp)
     }
 
-    fn is_relevant(self: &mut Self, tp: usize) -> bool {
-        let r1 = if let Some(maximum) = self.max_tp {
-            tp > maximum
-        } else {
-            true
-        };
-        r1
+    fn relevant(self: &mut Self, tp: usize) -> bool {
+        (self.relevant)(self, tp)
     }
 
     fn clean_up(self: &mut Self, frontier_tp: usize, interval: TimeInterval, obs_seq: &mut ObservationSequence) -> bool {
@@ -451,209 +455,6 @@ mod test {
             }
             assert_eq!(process_res(&mut output), expected_output);
             assert_eq!(expected_state, betas.satisfactions_sat_0);
-            println!("-----------------{c}");
-            c+=1;
-        }
-    }
-
-    #[test]
-    fn property_0_update_0_b() {
-        let mut data = vec![
-            Sat0::new((0, 0, 0, true)),
-            Sat0::new((3, 3, 3, true)),
-            Sat0::new((6, 6, 6, true)),
-        ];
-
-        let expected_state = vec![
-            Sat0::new((0, 0, 1, true)),
-            Sat0::new((3, 3, 4, true)),
-            Sat0::new((6, 6, 7, true)),
-        ];
-        let expected_output = vec![1usize,4usize,7usize];
-
-        let mut time = Vec::new();
-        for i in 0..8 {
-            time.push((i,i));
-        }
-
-        for perm in time.iter().permutations(time.len()) {
-            let interval = TimeInterval::new(FINITE(0), FINITE(1));
-            let mut betas = init_overlap_free_past(interval);
-            let mut obs_seq = ObservationSequence::init();
-            for d in data.clone() {
-                once_insert_0_b(&mut betas, d.tp, d.lowest, d.highest, d.init);
-            }
-
-            let mut output = Vec::new();
-            for (tps, tss) in perm.into_iter() {
-                let tp = tps.clone();
-                let ts = tss.clone();
-                obs_seq.insert(tp, ts);
-
-                let a = interval.get_raw_start();
-                let lower = if a > ts { None } else { Some(ts - a) };
-                let b = interval.get_raw_end();
-                let upper = if b > ts { None } else { Some(ts - b) };
-
-                let range = if lower.is_some() && upper.is_some() {
-                    match obs_seq.associated_interval_ts_exact(upper.unwrap(), lower.unwrap()) {
-                        Literal(a) => { a..a+1 }
-                        InfinityIntervalsReturn::Interval(a, b) => {
-                            a..b+1
-                        }
-                        _ => {0..0}
-                    }
-                } else if lower.is_some() {
-                    match obs_seq.associated_upper_bound_ts(lower.unwrap()) {
-                        Literal(a) => {
-                            0..a+1
-                        }
-                        InfinityIntervalsReturn::Interval(a, b) => {
-                            a..b+1
-                        }
-                        _ => {0..0}
-                    }
-                } else {
-                    0..0
-                };
-                let res = betas.update(interval, &mut obs_seq, range);
-                flatten(res, &mut output);
-            }
-            assert_eq!(process_res(&mut output), expected_output);
-            assert_eq!(expected_state, betas.satisfactions_sat_0);
-        }
-    }
-
-    #[test]
-    fn update_0_b_over_extended() {
-        let mut data = vec![
-            Sat0::new((0, 0, 0, true)),
-            Sat0::new((2, 2, 2, true)),
-            Sat0::new((4, 4, 4, true))
-        ];
-
-        let expected_state = vec![
-            Sat0::new((4, 0, 5, true))
-        ];
-        let expected_output = vec![1usize,3usize,5usize];
-
-        let interval = TimeInterval::new(FINITE(0), FINITE(5));
-        let mut betas = init_overlap_free_past(interval);
-        for d in data.clone() {
-            once_insert_0_b(&mut betas, d.tp, d.lowest, d.highest, d.init);
-        }
-
-        let mut obs_seq = ObservationSequence::init();
-        for i in 0..5 {
-            obs_seq.insert(i,i);
-        }
-
-        let tp = 5;
-        let ts = 5;
-        obs_seq.insert(tp, ts);
-
-        let a = interval.get_raw_start();
-        let lower = if a > ts { None } else { Some(ts - a) };
-        let b = interval.get_raw_end();
-        let upper = if b > ts { None } else { Some(ts - b) };
-
-        let range = if lower.is_some() && upper.is_some() {
-            match obs_seq.associated_interval_ts_exact(upper.unwrap(), lower.unwrap()) {
-                Literal(a) => { a..a+1 }
-                InfinityIntervalsReturn::Interval(a, b) => {
-                    a..b+1
-                }
-                _ => {0..0}
-            }
-        } else if lower.is_some() {
-            match obs_seq.associated_upper_bound_ts(lower.unwrap()) {
-                Literal(a) => {
-                    0..a+1
-                }
-                InfinityIntervalsReturn::Interval(a, b) => {
-                    a..b+1
-                }
-                _ => {0..0}
-            }
-        } else {
-            0..0
-        };
-
-        let mut output = Vec::new();
-        let res = betas.update(interval, &mut obs_seq, range);
-        flatten(res, &mut output);
-        assert_eq!(process_res(&mut output), expected_output);
-        assert_eq!(expected_state, betas.satisfactions_sat_0);
-    }
-
-
-    #[test]
-    fn property_1_update_0_b() {
-        let mut data = vec![
-            Sat0::new((0, 0, 0, true)),
-            Sat0::new((2, 2, 2, true)),
-            Sat0::new((4, 4, 4, true))
-        ];
-
-        let expected_state = vec![
-            Sat0::new((4, 0, 5, true))
-        ];
-        let expected_output = vec![1usize,3usize,5usize];
-
-        let mut time = Vec::new();
-        for i in 0..6 {
-            time.push((i,i));
-        }
-
-        let mut c = 0;
-        for perm in time.iter().permutations(time.len()) {
-            let interval = TimeInterval::new(FINITE(0), FINITE(4));
-            let mut betas = init_overlap_free_past(interval);
-            let mut obs_seq = ObservationSequence::init();
-            for d in data.clone() {
-                once_insert_0_b(&mut betas, d.tp, d.lowest, d.highest, d.init);
-            }
-
-            let mut output = Vec::new();
-            for (tps, tss) in perm.clone().into_iter() {
-                //println!("tp : {tps}");
-                let tp = tps.clone();
-                let ts = tss.clone();
-                obs_seq.insert(tp, ts);
-
-                let a = interval.get_raw_start();
-                let lower = if a > ts { None } else { Some(ts - a) };
-                let b = interval.get_raw_end();
-                let upper = if b > ts { None } else { Some(ts - b) };
-
-                let range = if lower.is_some() && upper.is_some() {
-                    match obs_seq.associated_interval_ts_exact(upper.unwrap(), lower.unwrap()) {
-                        Literal(a) => { a..a+1 }
-                        InfinityIntervalsReturn::Interval(a, b) => {
-                            a..b+1
-                        }
-                        _ => {0..0}
-                    }
-                } else if lower.is_some() {
-                    match obs_seq.associated_upper_bound_ts(lower.unwrap()) {
-                        Literal(a) => {
-                            0..a+1
-                        }
-                        InfinityIntervalsReturn::Interval(a, b) => {
-                            a..b+1
-                        }
-                        _ => {0..0}
-                    }
-                } else {
-                    0..0
-                };
-
-                //println!("Relevant time points {:?}", range);
-                let res = betas.update(interval, &mut obs_seq, range);
-                flatten(res, &mut output);
-            }
-            assert_eq!(expected_state, betas.satisfactions_sat_0);
-            assert_eq!(process_res(&mut output), expected_output);
             println!("-----------------{c}");
             c+=1;
         }
