@@ -1,6 +1,7 @@
 use std::cmp::max;
 use std::collections::{HashMap, HashSet};
 use std::ops::Range;
+use nom::sequence::tuple;
 use timely::dataflow::{Scope, Stream};
 use timely::dataflow::channels::pact::Pipeline;
 use timely::dataflow::operators::{FrontierNotificator, Operator};
@@ -15,6 +16,7 @@ use operators::non_temporal_shared_functions::{get_common_variables, split_keys_
 use operators::operator_templates::{binary_advanced_loop_frontier, ternary_frontier};
 use operators::temporal_shared_functions::{deduplicated_output, not_deduplicated_output, process_alpha, process_beta, store_alpha, stream_out_range};
 use parser::formula_syntax_tree::Constant;
+use parser::formula_syntax_tree::Constant::Int;
 use timeunits::TimeInterval;
 use TS;
 
@@ -372,6 +374,7 @@ impl<G: Scope<Timestamp = TDataTime>> PastOperators<G> for Stream<G, Record> {
         let mut results: HashMap<usize, Vec<Record>> = HashMap::with_capacity(8);
         let mut betas: HashMap<Vec<Constant>, Box<dyn OverlapFreeSequencesPast>> = HashMap::with_capacity(8);
         println!("ONCE finite\n   [{:?},{:?})", interval.get_raw_start(), interval.get_raw_end());
+        let index = self.scope().index();
 
         let once_relevant_range = if interval.get_raw_start() == 0 { once_relevant_range_0_b } else { once_relevant_range_a_b };
         let out = stream_out_range;
@@ -401,7 +404,7 @@ impl<G: Scope<Timestamp = TDataTime>> PastOperators<G> for Stream<G, Record> {
 
                         if let Some(relevant_range) = relevant_range_opt {
                             for (beta, beta_sats) in betas.iter_mut() {
-                                //println!("Update {:?}", beta);
+                                //println!("\n@{index} Update {:?}", beta);
                                 let res = beta_sats.update(interval, &mut obs_seq, relevant_range.clone());
                                 //println!("  Res {:?}", res);
                                 if !res.is_empty() {
@@ -423,6 +426,10 @@ impl<G: Scope<Timestamp = TDataTime>> PastOperators<G> for Stream<G, Record> {
                         notifier.notify_at(time.delayed(&TimePoint(tp)));
                         data.swap(&mut data_vec);
                         for tuple in data_vec.drain(..) {
+                            /*let is = tuple.clone() == vec![Int(1), Int(1)];
+                            if is {
+                                println!("\n@{index} Insert {:?}", tuple);
+                            }*/
                             let vals = if betas.contains_key(&tuple) {
                                 if let Some(beta_sats) = betas.get_mut(&tuple) {
                                     beta_sats.insert(tp, interval, &mut obs_seq)
@@ -435,6 +442,10 @@ impl<G: Scope<Timestamp = TDataTime>> PastOperators<G> for Stream<G, Record> {
                                 betas.insert(tuple.clone(), Box::new(beta_sats));
                                 res
                             };
+
+                            /*if is {
+                                println!("  Res {:?}", vals);
+                            }*/
 
                             if !vals.is_empty() {
                                 out(vals, tuple, &mut results);

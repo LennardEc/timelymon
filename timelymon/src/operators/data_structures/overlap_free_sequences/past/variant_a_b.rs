@@ -322,7 +322,7 @@ pub fn process_time_once_a_b(betas: &mut BetaSatisfaction, time_interval: TimeIn
 
         //let mut over_extends = false;
         let mut beta_update = false;
-        if let Some(succ) = betas.satisfactions_sat_a.get(adjusted_beta_index+1) {
+        if let Some(succ) = betas.satisfactions_sat_a.get_mut(adjusted_beta_index+1) {
             let overlap = new_highest >= succ.lowest || new_highest+1 == succ.lowest;
             if !overlap {
                 // case 1 no overlap output data adjust new_highest
@@ -333,10 +333,12 @@ pub fn process_time_once_a_b(betas: &mut BetaSatisfaction, time_interval: TimeIn
             } else {
                 // case 2 overlap with next in betas.satisfactions[beta_index+1]
                 results.push(new_beta.highest+1..succ.lowest);
-                new_beta.highest_tp = succ.highest_tp;
-                new_beta.highest = succ.highest;
+                //new_beta.highest_tp = succ.highest_tp;
+                //new_beta.highest = succ.highest;
+                succ.lowest = new_beta.lowest;
+                succ.lowest_tp = new_beta.lowest_tp;
                 remove = true;
-                beta_update = true;
+                //beta_update = true;
                 off_set += 1;
                 update_counter += 2;
             }

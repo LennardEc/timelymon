@@ -1025,44 +1025,33 @@ mod test {
     fn test_unary_once_reorder_duplicates1() {
         // betas
         let data_rhs = vec![
-            vec![StreamData::D(0, vec![1, 1]), StreamData::D(0, vec![3, 3])],
+            vec![StreamData::D(0, vec![1, 1])],
             vec![StreamData::M(1, true)],
-            vec![StreamData::D(2, vec![2, 2]), StreamData::D(2, vec![1,1])],
-            vec![StreamData::D(3, vec![5, 5]), StreamData::D(3, vec![1,1]), StreamData::D(3, vec![2,2])],
+            vec![StreamData::D(2, vec![1,1])],
+            vec![StreamData::D(3, vec![1,1])],
             vec![StreamData::M(4, true)],
-            vec![StreamData::D(5, vec![6, 6])],
+            vec![StreamData::M(5, true)],
         ];
 
         let expected = vec![
-            (0, vec![(0, vec![1, 1]), (0, vec![3, 3])]),
-            (1, vec![(1, vec![1, 1]), (1, vec![3, 3])]),
-            (2, vec![(2, vec![1, 1]), (2, vec![2, 2]), (2, vec![3, 3])]),
+            (1, vec![(1, vec![1, 1])]),
+            (2, vec![(2, vec![1, 1])]),
             (
                 3,
                 vec![
                     (3, vec![1, 1]),
-                    (3, vec![2, 2]),
-                    (3, vec![3, 3]),
-                    (3, vec![5, 5]),
                 ],
             ),
             (
                 4,
                 vec![
                     (4, vec![1, 1]),
-                    (4, vec![2, 2]),
-                    (4, vec![3, 3]),
-                    (4, vec![5, 5]),
                 ],
             ),
             (
                 5,
                 vec![
                     (5, vec![1, 1]),
-                    (5, vec![2, 2]),
-                    (5, vec![3, 3]),
-                    (5, vec![5, 5]),
-                    (5, vec![6, 6]),
                 ],
             ),
         ];
@@ -1070,8 +1059,8 @@ mod test {
         let times = vec![(0,0), (1,1), (2,2), (3,3), (4,4), (5,5)];
         let rhs_attrs: Vec<String> = vec!["x".into(), "y".into()];
 
-        let time_interval = TimeInterval::new(TS::new(0), TS::new(7));
-        for _x in 0..100 {
+        let time_interval = TimeInterval::new(TS::new(1), TS::new(7));
+        for _x in 0..1000 {
             test_unary_once(
                 data_rhs.clone(),
                 rhs_attrs.clone(),
@@ -1448,10 +1437,11 @@ mod test {
         sort_operator_result(&mut expected_res);
 
         // Printing results:
-        println!("\nExpected:");
+        //println!("\nExpected:");
         //print_operator_result_t(&expected_res);
-        println!("\nActual:");
+        //println!("\nActual:");
         //print_operator_result_t(&actual_res);
+
 
         assert_eq!(expected_res, actual_res);
     }

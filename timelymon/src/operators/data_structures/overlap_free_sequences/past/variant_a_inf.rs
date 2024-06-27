@@ -18,11 +18,7 @@ pub fn insert_variant_a_inf(betas: &mut BetaSatisfaction, tp: usize, time_interv
             (0, 0, false)
         };
 
-        //println!("  {:?}", (tp, start, end, init));
         (betas.insert_data)(betas, tp, start, end, init)
-        //println!("  After Betas: {:?}", betas.satisfactions_sat_0);
-        //println!("   Out: {:?}", x);
-        //x
     } else {
         vec![]
     }
@@ -188,18 +184,5 @@ pub fn process_time_once_a_inf(betas: &mut BetaSatisfaction, time_interval: Time
 }
 
 pub fn is_relevant_a_inf(_beta: &mut BetaSatisfaction, _tp: usize) -> bool {
-    /*let r1 = if let Some(maximum) = beta.max_tp {
-        tp > maximum
-    } else {
-        true
-    };
-
-    let r = if let Some(minimum) = beta.min_tp {
-        tp >= minimum
-    } else {
-        true
-    };
-
-    r1 || r*/
     true
 }
