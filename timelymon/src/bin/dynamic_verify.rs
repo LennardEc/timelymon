@@ -54,7 +54,7 @@ fn main() {
     prepare_formula(formula.clone());
     prepare_signature(signature);
 
-    let ts = vec![250];
+    let ts = vec![50];
     for s in ts.clone() {
         println!("Create data set: {s}");
         generate_data("f".to_string(), s);

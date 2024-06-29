@@ -374,7 +374,6 @@ impl<G: Scope<Timestamp = TDataTime>> PastOperators<G> for Stream<G, Record> {
         let mut results: HashMap<usize, Vec<Record>> = HashMap::with_capacity(8);
         let mut betas: HashMap<Vec<Constant>, Box<dyn OverlapFreeSequencesPast>> = HashMap::with_capacity(8);
         println!("ONCE finite\n   [{:?},{:?})", interval.get_raw_start(), interval.get_raw_end());
-        let index = self.scope().index();
 
         let once_relevant_range = if interval.get_raw_start() == 0 { once_relevant_range_0_b } else { once_relevant_range_a_b };
         let out = stream_out_range;
@@ -442,10 +441,6 @@ impl<G: Scope<Timestamp = TDataTime>> PastOperators<G> for Stream<G, Record> {
                                 betas.insert(tuple.clone(), Box::new(beta_sats));
                                 res
                             };
-
-                            /*if is {
-                                println!("  Res {:?}", vals);
-                            }*/
 
                             if !vals.is_empty() {
                                 out(vals, tuple, &mut results);

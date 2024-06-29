@@ -160,6 +160,7 @@ impl OverlapFreeSequencesPast for BetaSatisfaction {
         println!(" {:?}", self.satisfactions_sat_a);*/
         if interval.is_infinite() {
             if interval.get_raw_start() == 0 {
+                //println!("cl");
                 clean_up_0_infinite(self, frontier_tp)
             } else {
                 clean_up_a_infinite(self, frontier_tp, interval, obs_seq)
@@ -185,10 +186,12 @@ fn clean_up_a_infinite(betas: &mut BetaSatisfaction, frontier_tp: usize, interva
                 //println!("    Start tp {:?}", start_tp);
                 if obs_seq.start_of_sequence(start_tp) {
                     //println!("      Start of Sequence");
-                    beta.tp = frontier_tp;
-                    beta.lowest = frontier_tp;
+                    //println!("\n@{frontier_tp} Beta: {:?}", beta);
+                    //beta.tp = frontier_tp;
+                    //beta.lowest = frontier_tp;
+                    //println!("@{frontier_tp} Beta: {:?}\n", beta);
                 } else {
-                    //println!("      Not start of a sequence --------------------------------------------------------------")
+                   // println!("      Not start of a sequence --------------------------------------------------------------")
                 }
             } else {
                 //println!("  No Lowest --------------------------------------------------------------");
