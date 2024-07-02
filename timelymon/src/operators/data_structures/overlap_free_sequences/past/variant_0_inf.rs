@@ -3,8 +3,8 @@ use std::ops::Range;
 use operators::data_structures::observation_sequence::ObservationSequence;
 use operators::data_structures::overlap_free_sequences::past::overlap_free_sequence::BetaSatisfaction;
 use operators::data_structures::overlap_free_sequences::past::shared_funcionalities::{max_tp, min_tp};
+use operators::data_structures::overlap_free_sequences::types::Sat0;
 use timeunits::TimeInterval;
-use types::Sat0;
 
 pub fn insert_variant_0_inf(betas: &mut BetaSatisfaction, tp: usize, _time_interval: TimeInterval, _obs_seq: &mut ObservationSequence) -> Vec<Range<usize>> {
     //println!("Insert");

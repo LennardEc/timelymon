@@ -1,5 +1,5 @@
 use std::cmp::{max, min, Ordering};
-use types::{Sat0, SatA};
+use operators::data_structures::overlap_free_sequences::types::{Sat0, SatA};
 
 pub fn max_tp(opt: Option<usize>, tp: usize) -> Option<usize> {
     match opt {

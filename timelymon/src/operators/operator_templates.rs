@@ -271,3 +271,50 @@ pub fn binary_advanced_loop_frontier<B, L, G, P1, P2>(
     });
     (output_stream, loop_output_stream, loop_output_stream1)
 }
+
+pub fn ternary_frontier_flow_control<B, L, G, P1, P2, P3>(
+    lhs_stream : Stream<G, Record>, rhs_stream : Stream<G, Record>, time_stream: Stream<G, usize>, name: &str,
+    lhs_pact : P1, rhs_pact : P2, time_pact: P3, constructor: B) -> (Stream<G, Record>, Stream<G, Record>, Stream<G, Record>, Stream<G, Record>)
+    where
+        G: Scope<Timestamp = TDataTime>,
+        B: FnOnce(Capability<TDataTime>, OperatorInfo) -> L,
+        L: FnMut(&mut FrontieredInputHandle<G::Timestamp, usize, P3::Puller>,
+            &mut FrontieredInputHandle<G::Timestamp, Record, P1::Puller>,
+            &mut FrontieredInputHandle<G::Timestamp, Record, P2::Puller>,
+            &mut OutputHandle<G::Timestamp, Record, Tee<G::Timestamp, Record>>,
+            &mut OutputHandle<G::Timestamp, Record, Tee<G::Timestamp, Record>>,
+            &mut OutputHandle<G::Timestamp, Record, Tee<G::Timestamp, Record>>,
+            &mut OutputHandle<G::Timestamp, Record, Tee<G::Timestamp, Record>>,
+        )+'static,
+        P1: ParallelizationContract<TDataTime, Record>,
+        P2: ParallelizationContract<TDataTime, Record>,
+        P3: ParallelizationContract<TDataTime, usize> {
+    let scope = time_stream.scope();
+    let mut builder = OperatorBuilder::new(name.to_owned(), scope.clone());
+    let operator_info = builder.operator_info();
+
+    let mut time_input = builder.new_input(&time_stream, time_pact);
+    let mut lhs_input = builder.new_input(&lhs_stream, lhs_pact);
+    let mut rhs_input = builder.new_input(&rhs_stream, rhs_pact);
+    let (mut output_wrapper, output_stream) = builder.new_output();
+    let (mut loop_output_wrapper_alpha, loop_output_alpha) = builder.new_output();
+    let (mut loop_putput_wrapper_beta, loop_output_beta) = builder.new_output();
+    let (mut loop_output_wrapper_time, loop_output_time) = builder.new_output();
+
+    builder.build(move |mut capability| {
+        let capability_1 = capability.pop().unwrap();
+
+        let mut logic = constructor(capability_1, operator_info);
+        move |frontiers| {
+            let mut time_handle = FrontieredInputHandle::new(&mut time_input, &frontiers[0]);
+            let mut lhs_handle = FrontieredInputHandle::new(&mut lhs_input, &frontiers[1]);
+            let mut rhs_handle = FrontieredInputHandle::new(&mut rhs_input, &frontiers[2]);
+            let mut output_handle = output_wrapper.activate();
+            let mut alpha_handle = loop_output_wrapper_alpha.activate();
+            let mut beta_handle = loop_putput_wrapper_beta.activate();
+            let mut times_handle = loop_output_wrapper_time.activate();
+            logic(&mut time_handle, &mut lhs_handle, &mut rhs_handle, &mut output_handle, &mut alpha_handle, &mut beta_handle, &mut times_handle);
+        }
+    });
+    (output_stream, loop_output_alpha, loop_output_beta, loop_output_time)
+}

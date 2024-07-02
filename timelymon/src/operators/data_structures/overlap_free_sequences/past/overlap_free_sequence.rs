@@ -1,4 +1,3 @@
-use std::cmp::{Ordering};
 use std::collections::BTreeSet;
 use std::hash::Hash;
 use std::ops::Range;
@@ -9,8 +8,8 @@ use operators::data_structures::overlap_free_sequences::past::variant_0_b::{inse
 use operators::data_structures::overlap_free_sequences::past::variant_0_inf::{insert_variant_0_inf, is_relevant_0_inf, once_insert_0_inf, process_time_once_0_inf, update_variant_0_inf};
 use operators::data_structures::overlap_free_sequences::past::variant_a_b::{insert_variant_a_b, once_insert_a_b, process_time_once_a_b, update_variant_a_b};
 use operators::data_structures::overlap_free_sequences::past::variant_a_inf::{insert_variant_a_inf, is_relevant_a_inf, once_insert_a_inf, process_time_once_a_inf, update_variant_a_inf};
+use operators::data_structures::overlap_free_sequences::types::{Sat0, SatA};
 use timeunits::TimeInterval;
-use types::{SatA, Sat0};
 
 pub trait OverlapFreeSequencesPast {
     fn insert(self: &mut Self, tp:usize, time_interval: TimeInterval, obs_seq: &mut ObservationSequence) -> Vec<Range<usize>>;
@@ -223,9 +222,9 @@ mod test {
     use operators::data_structures::overlap_free_sequences::past::variant_0_inf::once_insert_0_inf;
     use operators::data_structures::overlap_free_sequences::past::variant_a_b::once_insert_a_b;
     use operators::data_structures::overlap_free_sequences::past::variant_a_inf::once_insert_a_inf;
+    use operators::data_structures::overlap_free_sequences::types::{Sat0, SatA};
     use timeunits::TimeInterval;
     use TS::{FINITE, INFINITY};
-    use types::{Sat0, SatA};
 
     /*#[test]
     fn clean_up_test() {

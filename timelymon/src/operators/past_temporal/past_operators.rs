@@ -13,7 +13,7 @@ use operators::data_structures::observation_sequence::InfinityIntervalsReturn::L
 use operators::data_structures::overlap_free_sequences::past::overlap_free_sequence::{init_overlap_free_past, OverlapFreeSequencesPast};
 use operators::data_structures::partial_sequence::{contains, PartialSequence, SatisfactionDs};
 use operators::non_temporal_shared_functions::{get_common_variables, split_keys_values};
-use operators::operator_templates::{binary_advanced_loop_frontier, ternary_frontier};
+use operators::operator_templates::{binary_advanced_loop_frontier, ternary_frontier, ternary_frontier_flow_control};
 use operators::temporal_shared_functions::{deduplicated_output, not_deduplicated_output, process_alpha, process_beta, store_alpha, stream_out_range};
 use parser::formula_syntax_tree::Constant;
 use parser::formula_syntax_tree::Constant::Int;
@@ -32,13 +32,15 @@ pub trait PastOperators<G: Scope<Timestamp = TDataTime>> {
         deduplication: bool,
     ) -> (Vec<String>, Stream<G, Record>);
 
-    fn since_0_inf(
+    fn since_finite(
         self,
         visitor: &mut usize,
         rhs_stream: Stream<G, Record>,
+        time_stream: Stream<G, usize>,
         lhs_attrs: &Vec<String>,
-        rhs_attrs: &Vec<String>
-    ) -> (Vec<String>, Stream<G, Record>);
+        rhs_attrs: &Vec<String>,
+        interval: TimeInterval
+    ) -> (Vec<String>, Stream<G, Record>, Stream<G, Record>, Stream<G, Record>, Stream<G, Record>);
 
     fn prev(
         &self,
@@ -211,8 +213,94 @@ impl<G: Scope<Timestamp = TDataTime>> PastOperators<G> for Stream<G, Record> {
         (rhs_attrs.clone(), output_stream)
     }
 
-    fn since_0_inf(self, visitor: &mut usize, rhs_stream: Stream<G, Record>, lhs_attrs: &Vec<String>, rhs_attrs: &Vec<String>) -> (Vec<String>, Stream<G, Record>) {
-        todo!()
+    fn since_finite(self, visitor: &mut usize, rhs_stream: Stream<G, Record>, time_stream: Stream<G, usize>, lhs_attrs: &Vec<String>, rhs_attrs: &Vec<String>, interval: TimeInterval,) -> (Vec<String>, Stream<G, Record>, Stream<G, Record>, Stream<G, Record>, Stream<G, Record>) {
+        // update visitor
+        *visitor = visitor.clone() + 1;
+        // get the common subset and the location of the key variables in the rhs
+        let (_, rhs_index_location) = get_common_variables(lhs_attrs.clone(), rhs_attrs.clone());
+
+        // data structures
+        // alpha_tuple -> SatisfactionDs
+        let mut alphas: HashMap<Vec<Constant>, PartialSequence> = HashMap::with_capacity(8);
+        let mut obs_seq = ObservationSequence::init();
+        let mut results: HashMap<usize, Vec<Record>> = HashMap::with_capacity(8);
+
+        let out = stream_out_range;
+        let (output_stream, alpha_feedback, beta_feedback, time_feedback) = ternary_frontier_flow_control(self, rhs_stream, time_stream, "Since", Pipeline, Pipeline, Pipeline, move |_, _| {
+            let mut time_vec = Vec::new();
+            let mut lhs_vec = Vec::new();
+            let mut rhs_vec = Vec::new();
+            let mut notificator = FrontierNotificator::new();
+
+            move |time_input, lhs_input,  rhs_input, output, alpha_output, beta_output, time_output| {
+                time_input.for_each(|time, data| {
+                    if let TimePoint(tp) = time.time().clone() {
+                        notificator.notify_at(time.delayed(&TimePoint(tp)));
+                        data.swap(&mut time_vec);
+                        for ts in time_vec.drain(..) {
+                            obs_seq.insert(tp, ts);
+                        }
+
+                        for (_, alpha) in alphas.iter_mut() {
+                            //if alpha.contains(tp) {
+                                // compute relevant beta
+                                // let res = alpha.update();
+                                // out(res, results)
+                            //}
+                        }
+
+                        time_output.session(&time).give(vec![]);
+                    } else {
+                        output.session(&time).give(vec![]);
+                    }
+                });
+
+                lhs_input.for_each(|time, data| {
+                    if let TimePoint(tp) = time.time().clone() {
+                        notificator.notify_at(time.delayed(&TimePoint(tp)));
+                        data.swap(&mut lhs_vec);
+                        for tuple in lhs_vec.drain(..) {
+                            // new process alpha
+                        };
+
+                        alpha_output.session(&time).give(vec![]);
+                    } else {
+                        output.session(&time).give(vec![]);
+                    }
+                });
+
+
+                rhs_input.for_each(|time, data| {
+                    if let TimePoint(tp) = time.time().clone() {
+                        notificator.notify_at(time.delayed(&TimePoint(tp)));
+                        data.swap(&mut rhs_vec);
+                        for tuple in rhs_vec.drain(..) {
+                            // new process beta
+                        };
+
+                        beta_output.session(&time).give(vec![]);
+                    } else {
+                        output.session(&time).give(vec![]);
+                    }
+                });
+
+                results.drain().for_each(|_k| {
+
+                });
+
+                notificator.for_each(&[time_input.frontier(), lhs_input.frontier(), rhs_input.frontier()], |time, _| {
+                    if let TimePoint(tp) = time.time().clone() {
+                        /*alphas.iter_mut().for_each(|(_, ds)| {
+                            ds.safe_remove_subscriber(&mut time_table, interval, tp);
+                        });
+
+                        results.remove(&tp);*/
+                    }
+                });
+            }
+        });
+
+        (rhs_attrs.clone(), output_stream, alpha_feedback, beta_feedback, time_feedback)
     }
 
     fn prev(&self, visitor: &mut usize, time_stream: &Stream<G, usize>, attrs: &Vec<String>, interval : TimeInterval) -> (Vec<String>, Stream<G, Record>) {

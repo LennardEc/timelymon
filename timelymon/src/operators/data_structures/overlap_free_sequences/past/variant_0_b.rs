@@ -4,8 +4,8 @@ use operators::data_structures::observation_sequence::{ObservationSequence, Time
 use operators::data_structures::observation_sequence::InfinityIntervalsReturn::{Interval, Literal};
 use operators::data_structures::overlap_free_sequences::past::overlap_free_sequence::BetaSatisfaction;
 use operators::data_structures::overlap_free_sequences::past::shared_funcionalities::{find_neighbours, max_tp, min_tp, range};
+use operators::data_structures::overlap_free_sequences::types::Sat0;
 use timeunits::TimeInterval;
-use types::Sat0;
 
 pub fn insert_variant_0_b(betas: &mut BetaSatisfaction, tp: usize, time_interval: TimeInterval, obs_seq: &mut ObservationSequence) -> Vec<Range<usize>> {
     if !betas.timepoints.contains(&tp) {
