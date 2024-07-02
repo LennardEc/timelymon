@@ -378,7 +378,7 @@ impl SatisfactionDs for PartialSequence {
     }
 }
 
-pub(crate) fn contains(satisfactions: Vec<Intervals>, tp : usize) -> bool{
+pub(crate) fn contains(satisfactions: Vec<Intervals>, tp : usize) -> bool {
     if satisfactions.is_empty() {
         return false
     }

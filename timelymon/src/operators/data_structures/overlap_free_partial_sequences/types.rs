@@ -22,3 +22,37 @@ impl SAT {
         }
     }
 }
+
+impl PartialEq<Self> for SAT {
+    fn eq(&self, other: &Self) -> bool {
+        &self.tp == &other.tp
+    }
+}
+
+impl PartialOrd<Self> for SAT {
+    fn partial_cmp(&self, other: &Self) -> Option<Ordering> {
+        let self_tp = &self.tp;
+        let other_tp = &other.tp;
+        if self_tp > other_tp {
+            Some(Ordering::Greater)
+        } else if self_tp < other_tp {
+            Some(Ordering::Less)
+        } else {
+            Some(Ordering::Equal)
+        }
+    }
+}
+
+impl Ord for SAT {
+    fn cmp(&self, other: &Self) -> Ordering {
+        let self_tp = &self.tp;
+        let other_tp = &other.tp;
+        if self_tp > other_tp {
+            Ordering::Greater
+        } else if self_tp < other_tp {
+            Ordering::Less
+        } else {
+            Ordering::Equal
+        }
+    }
+}
