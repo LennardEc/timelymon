@@ -3,7 +3,7 @@ use std::hash::Hash;
 use std::ops::Range;
 use operators::data_structures::observation_sequence::{ObservationSequence, TimeSeq};
 use operators::data_structures::observation_sequence::InfinityIntervalsReturn::Literal;
-use operators::data_structures::overlap_free_sequences::past::shared_funcionalities::max_tp;
+use operators::data_structures::overlap_free_sequences::past::shared_functionalities::max_tp;
 use operators::data_structures::overlap_free_sequences::past::variant_0_b::{insert_variant_0_b, once_insert_0_b, process_time_once_0_b, update_variant_0_b};
 use operators::data_structures::overlap_free_sequences::past::variant_0_inf::{insert_variant_0_inf, is_relevant_0_inf, once_insert_0_inf, process_time_once_0_inf, update_variant_0_inf};
 use operators::data_structures::overlap_free_sequences::past::variant_a_b::{insert_variant_a_b, once_insert_a_b, process_time_once_a_b, update_variant_a_b};
@@ -217,7 +217,7 @@ mod test {
     use operators::data_structures::observation_sequence::{InfinityIntervalsReturn, ObservationSequence, TimeSeq};
     use operators::data_structures::observation_sequence::InfinityIntervalsReturn::Literal;
     use operators::data_structures::overlap_free_sequences::past::overlap_free_sequence::{init_overlap_free_past, OverlapFreeSequencesPast};
-    use operators::data_structures::overlap_free_sequences::past::shared_funcionalities::{find_neighbours, range, range_a_b};
+    use operators::data_structures::overlap_free_sequences::past::shared_functionalities::{find_neighbours, range, range_a_b};
     use operators::data_structures::overlap_free_sequences::past::variant_0_b::once_insert_0_b;
     use operators::data_structures::overlap_free_sequences::past::variant_0_inf::once_insert_0_inf;
     use operators::data_structures::overlap_free_sequences::past::variant_a_b::once_insert_a_b;

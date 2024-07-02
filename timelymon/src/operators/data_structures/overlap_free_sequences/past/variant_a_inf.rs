@@ -3,7 +3,7 @@ use std::ops::Range;
 use operators::data_structures::observation_sequence::{InfinityIntervalsReturn, ObservationSequence, TimeSeq};
 use operators::data_structures::observation_sequence::InfinityIntervalsReturn::Literal;
 use operators::data_structures::overlap_free_sequences::past::overlap_free_sequence::BetaSatisfaction;
-use operators::data_structures::overlap_free_sequences::past::shared_funcionalities::{max_tp, min_tp};
+use operators::data_structures::overlap_free_sequences::past::shared_functionalities::{max_tp, min_tp};
 use operators::data_structures::overlap_free_sequences::types::Sat0;
 use timeunits::TimeInterval;
 
