@@ -10,7 +10,7 @@ mod test {
     use parser::formula_syntax_tree::Constant::Int;
     use timeunits::TimeInterval;
     use TS;
-    use types::{default_options, Record, TDataTime};
+    use types::{default_options, Valuation, TDataTime};
     use types::TDataTime::{TimePoint, Top};
 
     #[test]
@@ -979,8 +979,8 @@ mod test {
             let ((mut lhs_input, cap_lhs), (mut rhs_input, cap_rhs), (mut time_input, cap_time), _probe) = worker
                 .dataflow::<TDataTime, _, _>(|scope| {
                     let (time_input, time_stream) = scope.new_unordered_input::<usize>();
-                    let (lhs_input, lhs_stream) = scope.new_unordered_input::<Record>();
-                    let (rhs_input, rhs_stream) = scope.new_unordered_input::<Record>();
+                    let (lhs_input, lhs_stream) = scope.new_unordered_input::<Valuation>();
+                    let (rhs_input, rhs_stream) = scope.new_unordered_input::<Valuation>();
 
                     let output = lhs_stream
                         .distribute(&mut 0, true, &lhs_attrs, &rhs_attrs)
@@ -1091,8 +1091,8 @@ mod test {
             let ((mut lhs_input, cap_lhs), (mut rhs_input, cap_rhs), (mut time_input, cap_time), _probe) = worker
                 .dataflow::<TDataTime, _, _>(|scope| {
                     let (time_input, time_stream) = scope.new_unordered_input::<usize>();
-                    let (lhs_input, lhs_stream) = scope.new_unordered_input::<Record>();
-                    let (rhs_input, rhs_stream) = scope.new_unordered_input::<Record>();
+                    let (lhs_input, lhs_stream) = scope.new_unordered_input::<Valuation>();
+                    let (rhs_input, rhs_stream) = scope.new_unordered_input::<Valuation>();
 
                     let output = lhs_stream
                             .distribute(&mut 0, true, &lhs_attrs, &rhs_attrs).until(

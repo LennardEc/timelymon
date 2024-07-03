@@ -1,6 +1,6 @@
 use timely::dataflow::{Scope, Stream};
 use timely::dataflow::operators::{Map, Filter};
-use types::{Record, TDataTime};
+use types::{Valuation, TDataTime};
 use parser::formula_syntax_tree::{Arg, Constant};
 
 pub trait FilterOperators<G: Scope<Timestamp = TDataTime>> {
@@ -10,7 +10,7 @@ pub trait FilterOperators<G: Scope<Timestamp = TDataTime>> {
         attrs: Vec<String>,
         var: String,
         val: Arg,
-    ) -> (Vec<String>, Stream<G, Record>);
+    ) -> (Vec<String>, Stream<G, Valuation>);
 
     fn stream_filter_neg(
         &self,
@@ -18,7 +18,7 @@ pub trait FilterOperators<G: Scope<Timestamp = TDataTime>> {
         attrs: Vec<String>,
         var: String,
         val: Arg,
-    ) -> (Vec<String>, Stream<G, Record>);
+    ) -> (Vec<String>, Stream<G, Valuation>);
 
     fn equality(
         &self,
@@ -26,11 +26,11 @@ pub trait FilterOperators<G: Scope<Timestamp = TDataTime>> {
         attrs: &Vec<String>,
         target: &String,
         new_attr: &String,
-    ) -> (Vec<String>, Stream<G, Record>);
+    ) -> (Vec<String>, Stream<G, Valuation>);
 }
 
-impl<G: Scope<Timestamp = TDataTime>> FilterOperators<G> for Stream<G, Record> {
-    fn stream_filter(&self, visitor: &mut usize, attrs: Vec<String>, var: String, val: Arg, ) -> (Vec<String>, Stream<G, Record>) {
+impl<G: Scope<Timestamp = TDataTime>> FilterOperators<G> for Stream<G, Valuation> {
+    fn stream_filter(&self, visitor: &mut usize, attrs: Vec<String>, var: String, val: Arg, ) -> (Vec<String>, Stream<G, Valuation>) {
         *visitor = visitor.clone() + 1;
 
         let lhs_indices = get_var_indices(&attrs, var);
@@ -47,7 +47,7 @@ impl<G: Scope<Timestamp = TDataTime>> FilterOperators<G> for Stream<G, Record> {
         (attrs, output)
     }
 
-    fn stream_filter_neg(&self, visitor: &mut usize, attrs: Vec<String>, var: String, val: Arg, ) -> (Vec<String>, Stream<G, Record>) {
+    fn stream_filter_neg(&self, visitor: &mut usize, attrs: Vec<String>, var: String, val: Arg, ) -> (Vec<String>, Stream<G, Valuation>) {
         *visitor = visitor.clone() + 1;
 
         let lhs_indices = get_var_indices(&attrs, var);
@@ -64,7 +64,7 @@ impl<G: Scope<Timestamp = TDataTime>> FilterOperators<G> for Stream<G, Record> {
         (attrs, output)
     }
 
-    fn equality(&self, visitor: &mut usize, attrs: &Vec<String>, target: &String, new_attr: &String, ) -> (Vec<String>, Stream<G, Record>) {
+    fn equality(&self, visitor: &mut usize, attrs: &Vec<String>, target: &String, new_attr: &String, ) -> (Vec<String>, Stream<G, Valuation>) {
         *visitor = visitor.clone() + 1;
 
         let mut target_index = 0;

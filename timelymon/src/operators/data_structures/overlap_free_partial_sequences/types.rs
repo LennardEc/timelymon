@@ -1,18 +1,18 @@
 use std::cmp::Ordering;
 
 #[derive(Hash, Eq, Clone, Debug)]
-pub struct SAT {
+pub struct Sat {
     pub(crate) tp: usize,
-    pub(crate) lowest_seq: usize,
+    pub(crate) lowest_seq: usize, // maybe
     pub(crate) lowest_out: usize,
     pub(crate) highest_seq: usize,
     pub(crate) highest_out: usize,
     pub(crate) init: bool
 }
 
-impl SAT {
-    pub fn new(tup: (usize, usize, usize, usize, usize, bool)) -> SAT {
-        SAT {
+impl Sat {
+    pub fn new(tup: (usize, usize, usize, usize, usize, bool)) -> Sat {
+        Sat {
             tp: tup.0,
             lowest_seq: tup.1,
             lowest_out: tup.2,
@@ -23,13 +23,13 @@ impl SAT {
     }
 }
 
-impl PartialEq<Self> for SAT {
+impl PartialEq<Self> for Sat {
     fn eq(&self, other: &Self) -> bool {
         &self.tp == &other.tp
     }
 }
 
-impl PartialOrd<Self> for SAT {
+impl PartialOrd<Self> for Sat {
     fn partial_cmp(&self, other: &Self) -> Option<Ordering> {
         let self_tp = &self.tp;
         let other_tp = &other.tp;
@@ -43,7 +43,7 @@ impl PartialOrd<Self> for SAT {
     }
 }
 
-impl Ord for SAT {
+impl Ord for Sat {
     fn cmp(&self, other: &Self) -> Ordering {
         let self_tp = &self.tp;
         let other_tp = &other.tp;

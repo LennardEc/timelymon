@@ -1,6 +1,6 @@
 use timely::dataflow::{Scope, Stream};
 use timely::dataflow::operators::{Map};
-use types::{Record, TDataTime};
+use types::{Valuation, TDataTime};
 use operators::non_temporal_shared_functions::get_wanted_indices;
 use parser::formula_syntax_tree::Constant;
 
@@ -10,11 +10,11 @@ pub trait QuantifierOperators<G: Scope<Timestamp = TDataTime>> {
         visitor: &mut usize,
         attrs: &Vec<String>,
         wanted_attrs: &Vec<String>,
-    ) -> (Vec<String>, Stream<G, Record>);
+    ) -> (Vec<String>, Stream<G, Valuation>);
 }
 
-impl<G: Scope<Timestamp = TDataTime>> QuantifierOperators<G> for Stream<G, Record> {
-    fn projection(&self, visitor: &mut usize, attrs: &Vec<String>, unwanted_vars: &Vec<String>, ) -> (Vec<String>, Stream<G, Record>) {
+impl<G: Scope<Timestamp = TDataTime>> QuantifierOperators<G> for Stream<G, Valuation> {
+    fn projection(&self, visitor: &mut usize, attrs: &Vec<String>, unwanted_vars: &Vec<String>, ) -> (Vec<String>, Stream<G, Valuation>) {
         *visitor = visitor.clone() + 1;
         let (indices, new_attrs) = get_wanted_indices(&attrs, &unwanted_vars);
         let stream = self.map(move |tuple| {

@@ -6,7 +6,7 @@ mod test {
     use operators::quantifiers::quantifier_operator::QuantifierOperators;
     use operators::test_infrastructure::{NUM_WORKERS, print_operator_result_t, sort_operator_result};
     use parser::formula_syntax_tree::Constant::Int;
-    use types::{Record, TDataTime};
+    use types::{Valuation, TDataTime};
     use types::TDataTime::TimePoint;
 
     #[test]
@@ -75,7 +75,7 @@ mod test {
             let send = send.lock().unwrap().clone();
 
             let (mut input, probe) = worker.dataflow::<TDataTime, _, _>(|scope| {
-                let (input, stream) = scope.new_input::<Record>();
+                let (input, stream) = scope.new_input::<Valuation>();
                 let (_attrs, output) = stream.projection(&mut 0, &attrs, &unwanted_attrs);
 
                 let probe = output.probe();

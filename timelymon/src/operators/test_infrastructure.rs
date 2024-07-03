@@ -2,7 +2,7 @@ use rand::prelude::SliceRandom;
 use operators::data_structures::partial_sequence::Intervals;
 use operators::data_structures::partial_sequence::Intervals::{Interval, Literal};
 use parser::formula_syntax_tree::Arg;
-use types::{Record, TDataTime};
+use types::{Valuation, TDataTime};
 
 #[derive(Abomonation, Clone, Debug, PartialEq, Eq, PartialOrd, Ord)]
 pub enum StreamData { D(usize, Vec<i32>), M(usize, bool)}
@@ -81,14 +81,14 @@ pub fn print_vec(vec1: Vec<Intervals>) {
     println!("]")
 }
 
-pub fn sort_operator_result(res: &mut Vec<(TDataTime, Vec<Record>)>) {
+pub fn sort_operator_result(res: &mut Vec<(TDataTime, Vec<Valuation>)>) {
     res.sort();
     for (_ts, tuples) in res.iter_mut() {
         tuples.sort();
     }
 }
 
-pub fn print_operator_result(res: &Vec<(usize, Vec<Record>)>) {
+pub fn print_operator_result(res: &Vec<(usize, Vec<Valuation>)>) {
     res.iter().for_each(|(time, tuples)| {
         println!("Tp {}: ", time.to_string());
         for tuple in tuples {
@@ -100,7 +100,7 @@ pub fn print_operator_result(res: &Vec<(usize, Vec<Record>)>) {
     });
 }
 
-pub fn print_operator_result_t(res: &Vec<(TDataTime, Vec<Record>)>) {
+pub fn print_operator_result_t(res: &Vec<(TDataTime, Vec<Valuation>)>) {
     res.iter().for_each(|(time, tuples)| {
         println!("Tp {:?}: ", time);
         for tuple in tuples {

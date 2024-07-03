@@ -8,7 +8,7 @@ mod test {
     use parser::formula_syntax_tree::Constant::Int;
     use timeunits::TimeInterval;
     use TS;
-    use types::{default_options, Record, TDataTime};
+    use types::{default_options, Valuation, TDataTime};
     use types::TDataTime::{TimePoint, Top};
 
     #[test]
@@ -1004,7 +1004,7 @@ mod test {
             let ((mut lhs_input, cap_lhs), (mut time_input, cap_time), _probe) = worker
                 .dataflow::<TDataTime, _, _>(|scope| {
                     let (time_input, time_stream) = scope.new_unordered_input::<usize>();
-                    let (lhs_input, lhs_stream) = scope.new_unordered_input::<Record>();
+                    let (lhs_input, lhs_stream) = scope.new_unordered_input::<Valuation>();
 
                     let output =
                             if time_interval.is_infinite() {
@@ -1111,7 +1111,7 @@ mod test {
             let ((mut lhs_input, cap_lhs), (mut time_input, cap_time), _probe) = worker
                 .dataflow::<TDataTime, _, _>(|scope| {
                     let (time_input, time_stream) = scope.new_unordered_input::<usize>();
-                    let (lhs_input, lhs_stream) = scope.new_unordered_input::<Record>();
+                    let (lhs_input, lhs_stream) = scope.new_unordered_input::<Valuation>();
                     let output = lhs_stream
                         .distribute(&mut 0, true, &lhs_attrs, &vec![])
                         .eventually_zero_inf(&mut 0, &lhs_attrs).1

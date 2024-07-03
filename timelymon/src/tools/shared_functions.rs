@@ -4,7 +4,7 @@ use std::io::{BufRead, BufReader, BufWriter, Write};
 use std::process::Output;
 use parser::csv_parser::{parse_timelymon_results, parse_verimon_results, parser_extended_wrapper, ParserReturn};
 use parser::formula_syntax_tree::Constant;
-use types::Record;
+use types::Valuation;
 
 static MAX_TS: usize = 500;
 
@@ -73,7 +73,7 @@ pub fn print_operator_result(res: BTreeMap<usize, Vec<Vec<Constant>>>) {
     });
 }
 
-pub fn build_btree(actual_res: Vec<(usize, Vec<Record>)>) -> BTreeMap<usize, Vec<Vec<Constant>>> {
+pub fn build_btree(actual_res: Vec<(usize, Vec<Valuation>)>) -> BTreeMap<usize, Vec<Vec<Constant>>> {
     let mut btree_res = BTreeMap::new();
     actual_res.iter().for_each(|(tp, data)| {
         let mut tmp_vec = Vec::new();

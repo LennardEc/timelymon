@@ -8,7 +8,7 @@ mod test {
     use operators::test_infrastructure::{NUM_WORKERS, print_operator_result_t, sort_operator_result};
     use parser::formula_syntax_tree::Arg;
     use parser::formula_syntax_tree::Constant::{Int, Str};
-    use types::{Record, TDataTime};
+    use types::{Valuation, TDataTime};
     use types::TDataTime::TimePoint;
 
     #[test]
@@ -352,8 +352,8 @@ mod test {
             let send = send.lock().unwrap().clone();
 
             let (mut lhs_input, mut rhs_input, probe) = worker.dataflow::<TDataTime, _, _>(|scope| {
-                let (lhs_input, lhs_stream) = scope.new_input::<Record>();
-                let (rhs_input, rhs_stream) = scope.new_input::<Record>();
+                let (lhs_input, lhs_stream) = scope.new_input::<Valuation>();
+                let (rhs_input, rhs_stream) = scope.new_input::<Valuation>();
 
                 let (_attr, output) = match join_var {
                     0 => lhs_stream.join(&mut 0, &rhs_stream, &lhs_attrs, &rhs_attrs),
@@ -446,8 +446,8 @@ mod test {
             let send = send.lock().unwrap().clone();
 
             let (mut lhs_input, mut rhs_input, probe) = worker.dataflow::<TDataTime, _, _>(|scope| {
-                let (lhs_input, lhs_stream) = scope.new_input::<Record>();
-                let (rhs_input, rhs_stream) = scope.new_input::<Record>();
+                let (lhs_input, lhs_stream) = scope.new_input::<Valuation>();
+                let (rhs_input, rhs_stream) = scope.new_input::<Valuation>();
 
                 let (_attr, output) = match join_var {
                     0 => lhs_stream.join(&mut 0, &rhs_stream, &lhs_attrs, &rhs_attrs),

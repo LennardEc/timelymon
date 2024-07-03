@@ -1,0 +1,170 @@
+#![allow(dead_code)]
+use operators::data_structures::partial_sequence::{compare, find_index_neg};
+use types::Intervals;
+use types::Intervals::{Interval, Literal};
+
+pub trait ReducedSatisfactionDs {
+    fn empty(since_or_until : bool) -> Self;
+    fn clone(self: &mut Self) -> Self;
+    fn insert(self: &mut Self, time_point : usize);
+    fn clean_up(self: &mut Self, time_point: usize);
+    fn contains(self: &mut Self, tp: usize) -> bool;
+}
+
+#[derive(Default, Clone)]
+pub struct ReducedPartialSequence {
+    pub(crate) satisfactions: Vec<Intervals>,
+}
+impl ReducedSatisfactionDs for ReducedPartialSequence {
+    fn empty(mode: bool) -> Self {
+        ReducedPartialSequence {
+            satisfactions: Vec::with_capacity(8),
+        }
+    }
+
+    fn clone(self: &mut Self) -> Self {
+        ReducedPartialSequence {
+            satisfactions: self.satisfactions.clone()
+        }
+    }
+
+    fn insert(&mut self, time_point: usize) {
+        // add directly if empty
+        if self.satisfactions.is_empty() {
+            self.satisfactions.push(Literal(time_point as u64));
+            return;
+        }
+
+        let length = self.satisfactions.len() - 1;
+
+        let prev_max = &&self.satisfactions[length];
+        let max_elem = compare(prev_max, time_point);
+        // if new tp is bigger than prev max
+        // and new tp is prev_max+1 merge
+        // else append literal at the end
+        if max_elem == 1 {
+            let new_elem = match prev_max {
+                Literal(a) => {
+                    if *a == (time_point - 1) as u64 {
+                        Interval(*a, time_point as u64)
+                    } else {
+                        Literal(time_point as u64)
+                    }
+                }
+                Interval(a, b) => {
+                    if *b == (time_point - 1) as u64 {
+                        Interval(*a, time_point as u64)
+                    } else {
+                        Literal(time_point as u64)
+                    }
+                }
+            };
+            match new_elem {
+                Literal(_) => self.satisfactions.push(Literal(time_point as u64)),
+                Interval(_, _) => self.satisfactions[length] = new_elem,
+            }
+            return;
+        }
+
+        let prev_min = &&self.satisfactions[0];
+        let min_elem = compare(prev_min, time_point);
+        // if new tp is smaller than curr_min
+        // and new tp is prev_min-1 then merge
+        // else insert literal
+        if min_elem == -1 {
+            let new_elem = match prev_min {
+                Literal(a) => {
+                    if *a == (time_point + 1) as u64 {
+                        Interval(time_point as u64, *a)
+                    } else {
+                        Literal(time_point as u64)
+                    }
+                }
+                Interval(a, b) => {
+                    if *a == (time_point + 1) as u64 {
+                        Interval(time_point as u64, *b)
+                    } else {
+                        Literal(time_point as u64)
+                    }
+                }
+            };
+            match new_elem {
+                Literal(_) => self.satisfactions.insert(0, Literal(time_point as u64)),
+                Interval(_, _) => self.satisfactions[0] = new_elem,
+            }
+            return;
+        }
+
+        // function fails for a number smaller than the current minimum but the case should be handled above [hopefully :)]
+
+        // find the index where to enter new_i
+        // case 1 no connection to left right insert literal
+        // case 2 left connection merge new tp with new_i
+        // case 3 left and right connection merge into new_i+1 and remove new_i-1
+        // case 4 no connect add at new index
+
+        // all index should be in the interval (0, n)
+        //let index = find_index(self.satisfactions.clone(), time_point);
+        let index = match find_index_neg(&self.satisfactions, time_point) {
+            None => 0,
+            Some(a) => a,
+        };
+
+        // element already exists
+        if index == 0 {
+            return;
+        }
+
+        let left_connect = compare(&self.satisfactions[index - 1], time_point - 1) == 0;
+        let right_connect = compare(&self.satisfactions[index], time_point + 1) == 0;
+
+        if left_connect && right_connect {
+            let left_border = match &self.satisfactions[index - 1] {
+                Literal(a) => *a,
+                Interval(a, _) => *a,
+            };
+            let right_border = match &self.satisfactions[index] {
+                Literal(a) => *a,
+                Interval(_, a) => *a,
+            };
+            self.satisfactions[index] = Interval(left_border, right_border);
+            self.satisfactions.remove(index - 1);
+        } else if left_connect {
+            let new_elem = match &self.satisfactions[index - 1] {
+                Literal(a) => Interval(*a, time_point as u64),
+                Interval(a, _) => Interval(*a, time_point as u64),
+            };
+            self.satisfactions[index - 1] = new_elem;
+        } else if right_connect {
+            let new_elem = match &self.satisfactions[index] {
+                Literal(a) => Interval(time_point as u64, *a),
+                Interval(_, b) => Interval(time_point as u64, *b),
+            };
+            self.satisfactions[index] = new_elem;
+        } else {
+            self.satisfactions.insert(index, Literal(time_point as u64));
+        }
+    }
+
+    fn clean_up(self: &mut Self, time_point: usize) {
+        // function called only called on SatisfactionsDs used to store all alpha satisfactions
+        // remove everything to the left of including time_point like sliding (but always left)
+        let mut tmp_ds = ReducedPartialSequence::empty(true);
+        tmp_ds.satisfactions = self.satisfactions.clone();
+        tmp_ds.slide_bound(time_point);
+        self.satisfactions = tmp_ds.satisfactions;
+    }
+
+    fn contains(self: &mut Self, tp: usize) -> bool {
+        if let Some(index) = find_index_neg(&self.satisfactions, tp) {
+            if index == self.satisfactions.len() {
+                false
+            } else {
+                match self.satisfactions[index] {
+                    Literal(a) => {tp == a as usize }
+                    Interval(a, b) => {tp >= a as usize && tp <= b as usize}
+                }
+            }
+        } else { false }
+    }
+}

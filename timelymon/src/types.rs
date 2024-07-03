@@ -6,6 +6,7 @@ use timely::progress::{PathSummary, Timestamp};
 use timely::progress::timestamp::Refines;
 use types::TDataTime::TimePoint;
 use parser::formula_syntax_tree::Constant;
+use types::Intervals::{Interval, Literal};
 
 #[derive(Abomonation, Clone, Debug, PartialEq, Eq, PartialOrd, Ord, Hash)]
 pub enum FlowValues {
@@ -180,7 +181,7 @@ pub enum TimeFlowValues {
     EOS
 }
 
-pub type Record = Vec<Constant>;
+pub type Valuation = Vec<Constant>;
 
 pub struct Profiling {
     pub(crate) op_name: String,
@@ -352,4 +353,23 @@ pub enum Conjunction {
 pub enum Temporal {
     ONCE,
     EVENTUALLY
+}
+
+#[derive(Hash, Eq, Clone, Debug, PartialEq, PartialOrd, Ord, Abomonation, Copy)]
+pub enum Intervals {
+    Literal(u64),
+    Interval(u64, u64),
+}
+
+impl fmt::Display for Intervals {
+    fn fmt(&self, f: &mut Formatter<'_>) -> fmt::Result {
+        write!(
+            f,
+            "{}",
+            match self {
+                Literal(i) => i.to_string(),
+                Interval(a, b) => format!("({}, {})", a.to_string(), b.to_string()).to_string(),
+            }
+        )
+    }
 }

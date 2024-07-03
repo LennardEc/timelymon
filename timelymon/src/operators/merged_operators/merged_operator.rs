@@ -8,7 +8,7 @@ use timely::progress::Antichain;
 use timely::dataflow::channels::pact::Exchange;
 use operators::operator_templates::ternary_frontier;
 use parser::formula_syntax_tree::Constant;
-use types::{Conjunction, Record, TDataTime, Temporal};
+use types::{Conjunction, Valuation, TDataTime, Temporal};
 use types::TDataTime::{TimePoint, Top};
 use constants::calculate_hash;
 use operators::data_structures::observation_sequence::{InfinityIntervalsReturn, ObservationSequence, TimeSeq};
@@ -20,15 +20,15 @@ use types::Temporal::{EVENTUALLY, ONCE};
 
 
 pub trait TemporalJoin<G: Scope<Timestamp = TDataTime>> {
-    fn temporal_temporal_connective(self, data_stream: Stream<G, Record>, time_stream: Stream<G, usize>, lhs_attrs: &Vec<String>, rhs_attrs: &Vec<String>, lhs_interval: TimeInterval, rhs_interval: TimeInterval, lhs_temporal: Temporal, rhs_temporal: Temporal, conjunction: Conjunction) -> (Vec<String>, Stream<G, Record>);
-    fn lhs_logic(self, time_stream: Stream<G, usize>, lhs_attrs: &Vec<String>, lhs_interval: TimeInterval, lhs_temporal: Temporal) -> (Vec<String>, Stream<G, Record>);
-    fn rhs_logic(self, time_stream: Stream<G, usize>, lhs_attrs: &Vec<String>, lhs_interval: TimeInterval, lhs_temporal: Temporal) -> (Vec<String>, Stream<G, Record>);
-    fn base_join_once(self, data_stream: Stream<G, Record>, cycle: Stream<G, usize>, lhs_attrs: &Vec<String>, rhs_attrs: &Vec<String>) -> (Vec<String>, Stream<G, Record>);
-    fn temporal_base_join(self, data_stream: Stream<G, Record>, time_stream: Stream<G, usize>, lhs_attrs: &Vec<String>, rhs_attrs: &Vec<String>, interval: TimeInterval, temporal: Temporal) -> (Vec<String>, Stream<G, Record>);
+    fn temporal_temporal_connective(self, data_stream: Stream<G, Valuation>, time_stream: Stream<G, usize>, lhs_attrs: &Vec<String>, rhs_attrs: &Vec<String>, lhs_interval: TimeInterval, rhs_interval: TimeInterval, lhs_temporal: Temporal, rhs_temporal: Temporal, conjunction: Conjunction) -> (Vec<String>, Stream<G, Valuation>);
+    fn lhs_logic(self, time_stream: Stream<G, usize>, lhs_attrs: &Vec<String>, lhs_interval: TimeInterval, lhs_temporal: Temporal) -> (Vec<String>, Stream<G, Valuation>);
+    fn rhs_logic(self, time_stream: Stream<G, usize>, lhs_attrs: &Vec<String>, lhs_interval: TimeInterval, lhs_temporal: Temporal) -> (Vec<String>, Stream<G, Valuation>);
+    fn base_join_once(self, data_stream: Stream<G, Valuation>, cycle: Stream<G, usize>, lhs_attrs: &Vec<String>, rhs_attrs: &Vec<String>) -> (Vec<String>, Stream<G, Valuation>);
+    fn temporal_base_join(self, data_stream: Stream<G, Valuation>, time_stream: Stream<G, usize>, lhs_attrs: &Vec<String>, rhs_attrs: &Vec<String>, interval: TimeInterval, temporal: Temporal) -> (Vec<String>, Stream<G, Valuation>);
 }
 
-impl<G: Scope<Timestamp = TDataTime>> TemporalJoin<G> for Stream<G, Record> {
-    fn temporal_temporal_connective(self, data_stream: Stream<G, Record>, time_stream: Stream<G, usize>, lhs_attrs: &Vec<String>, rhs_attrs: &Vec<String>, lhs_interval: TimeInterval, rhs_interval: TimeInterval, lhs_temporal: Temporal, rhs_temporal: Temporal, conjunction: Conjunction) -> (Vec<String>, Stream<G, Record>) {
+impl<G: Scope<Timestamp = TDataTime>> TemporalJoin<G> for Stream<G, Valuation> {
+    fn temporal_temporal_connective(self, data_stream: Stream<G, Valuation>, time_stream: Stream<G, usize>, lhs_attrs: &Vec<String>, rhs_attrs: &Vec<String>, lhs_interval: TimeInterval, rhs_interval: TimeInterval, lhs_temporal: Temporal, rhs_temporal: Temporal, conjunction: Conjunction) -> (Vec<String>, Stream<G, Valuation>) {
         println!("Temp Temp");
         let top_chain = Antichain::from_elem(Top);
         let mut obs_seq = ObservationSequence::init();
@@ -59,7 +59,7 @@ impl<G: Scope<Timestamp = TDataTime>> TemporalJoin<G> for Stream<G, Record> {
         let mut lowest_tp_ts = 0;
         let mut highest_tp_ts = 0;
 
-        let mut results: HashMap<usize, Vec<Record>> = HashMap::with_capacity(8);
+        let mut results: HashMap<usize, Vec<Valuation>> = HashMap::with_capacity(8);
 
         let output_stream = ternary_frontier(self, data_stream, time_stream, "base_join_once", Pipeline, Pipeline, Pipeline, move |capability, _| {
             let mut time_vec = Vec::new();
@@ -270,7 +270,7 @@ impl<G: Scope<Timestamp = TDataTime>> TemporalJoin<G> for Stream<G, Record> {
         (new_attrs, output_stream)
     }
 
-    fn lhs_logic(self, time_stream: Stream<G, usize>, lhs_attrs: &Vec<String>, lhs_interval: TimeInterval, lhs_temporal: Temporal) -> (Vec<String>, Stream<G, Record>) {
+    fn lhs_logic(self, time_stream: Stream<G, usize>, lhs_attrs: &Vec<String>, lhs_interval: TimeInterval, lhs_temporal: Temporal) -> (Vec<String>, Stream<G, Valuation>) {
         println!("LHS logic");
         let top_chain = Antichain::from_elem(Top);
         let mut obs_seq = ObservationSequence::init();
@@ -300,7 +300,7 @@ impl<G: Scope<Timestamp = TDataTime>> TemporalJoin<G> for Stream<G, Record> {
 
         let mut lhs_stash_count = 0;
 
-        let mut results: HashMap<usize, Vec<Record>> = HashMap::with_capacity(8);
+        let mut results: HashMap<usize, Vec<Valuation>> = HashMap::with_capacity(8);
 
         let output_stream = self.binary_frontier(&time_stream, Pipeline, Pipeline, "base_join_once", move |capability, _| {
             let mut time_vec = Vec::new();
@@ -413,7 +413,7 @@ impl<G: Scope<Timestamp = TDataTime>> TemporalJoin<G> for Stream<G, Record> {
         (new_attrs, output_stream)
     }
 
-    fn rhs_logic(self, time_stream: Stream<G, usize>, lhs_attrs: &Vec<String>, rhs_interval: TimeInterval, rhs_temporal: Temporal) -> (Vec<String>, Stream<G, Record>) {
+    fn rhs_logic(self, time_stream: Stream<G, usize>, lhs_attrs: &Vec<String>, rhs_interval: TimeInterval, rhs_temporal: Temporal) -> (Vec<String>, Stream<G, Valuation>) {
         println!("rhs logic");
         let top_chain = Antichain::from_elem(Top);
         let mut obs_seq = ObservationSequence::init();
@@ -439,7 +439,7 @@ impl<G: Scope<Timestamp = TDataTime>> TemporalJoin<G> for Stream<G, Record> {
 
         let mut rhs_stash_count = 0;
 
-        let mut results: HashMap<usize, Vec<Record>> = HashMap::with_capacity(8);
+        let mut results: HashMap<usize, Vec<Valuation>> = HashMap::with_capacity(8);
 
         let output_stream = self.binary_frontier( &time_stream, Pipeline, Pipeline, "rhs_logic", move |capability, _| {
             let mut time_vec = Vec::new();
@@ -544,7 +544,7 @@ impl<G: Scope<Timestamp = TDataTime>> TemporalJoin<G> for Stream<G, Record> {
         (new_attrs, output_stream)
     }
 
-    fn base_join_once(self, data_stream: Stream<G, Record>, time_stream: Stream<G, usize>, lhs_attrs: &Vec<String>, rhs_attrs: &Vec<String>) -> (Vec<String>, Stream<G, Record>) {
+    fn base_join_once(self, data_stream: Stream<G, Valuation>, time_stream: Stream<G, usize>, lhs_attrs: &Vec<String>, rhs_attrs: &Vec<String>) -> (Vec<String>, Stream<G, Valuation>) {
         let (new_attrs, lhs_key_indices, rhs_key_indices) = common_bound_variables(lhs_attrs.clone(), rhs_attrs.clone());
         let mut max_tp = 0;
         let top_chain = Antichain::from_elem(Top);
@@ -715,7 +715,7 @@ impl<G: Scope<Timestamp = TDataTime>> TemporalJoin<G> for Stream<G, Record> {
         (new_attrs, output_stream)
     }
 
-    fn temporal_base_join(self, data_stream: Stream<G, Record>, time_stream: Stream<G, usize>, lhs_attrs: &Vec<String>, rhs_attrs: &Vec<String>, interval: TimeInterval, temporal: Temporal) -> (Vec<String>, Stream<G, Record>) {
+    fn temporal_base_join(self, data_stream: Stream<G, Valuation>, time_stream: Stream<G, usize>, lhs_attrs: &Vec<String>, rhs_attrs: &Vec<String>, interval: TimeInterval, temporal: Temporal) -> (Vec<String>, Stream<G, Valuation>) {
         println!("temporal base join");
         let (new_attrs, lhs_key_indices, rhs_key_indices) = common_bound_variables(lhs_attrs.clone(), rhs_attrs.clone());
         let mut obs_seq = ObservationSequence::init();
@@ -1578,7 +1578,7 @@ fn process_eventually_time_finite_join(betas : &mut HashMap<usize, HashMap<Vec<C
 }
 
 // todo consider infinite
-fn join_operation(stash: &mut HashMap<usize, HashMap<Vec<Constant>, HashMap<Vec<Constant>, (usize, usize, usize, bool)>>>, table: HashMap<usize, HashSet<Vec<Constant>>>, result: &mut HashMap<usize, Vec<Record>>, table_key_indices: Vec<usize>, stash_temporal: Temporal, interval: TimeInterval, stash_is_lhs: bool) {
+fn join_operation(stash: &mut HashMap<usize, HashMap<Vec<Constant>, HashMap<Vec<Constant>, (usize, usize, usize, bool)>>>, table: HashMap<usize, HashSet<Vec<Constant>>>, result: &mut HashMap<usize, Vec<Valuation>>, table_key_indices: Vec<usize>, stash_temporal: Temporal, interval: TimeInterval, stash_is_lhs: bool) {
     let between = if stash_temporal == ONCE {once_between} else {eventually_between};
     let key_range = if stash_temporal == ONCE {find_relevant_key_range_once} else {find_relevant_key_range_eventually};
 

@@ -3,7 +3,7 @@ use std::collections::{HashMap, HashSet};
 use std::iter::zip;
 use timely::dataflow::{Scope, Stream};
 use timely::dataflow::operators::{FrontierNotificator, Operator};
-use types::{Record, TDataTime};
+use types::{Valuation, TDataTime};
 use types::TDataTime::TimePoint;
 use operators::non_temporal_shared_functions::split_keys;
 use parser::formula_syntax_tree::Constant;
@@ -15,37 +15,37 @@ pub trait RelationalOperators<G: Scope<Timestamp = TDataTime>> {
     fn join(
         &self,
         visitor: &mut usize,
-        rhs_stream: &Stream<G, Record>,
+        rhs_stream: &Stream<G, Valuation>,
         lhs_attrs: &Vec<String>,
         rhs_attrs: &Vec<String>,
-    ) -> (Vec<String>, Stream<G, Record>);
+    ) -> (Vec<String>, Stream<G, Valuation>);
 
     fn join_equal_attrs(
         &self,
         visitor: &mut usize,
-        rhs_stream: &Stream<G, Record>,
+        rhs_stream: &Stream<G, Valuation>,
         attrs: &Vec<String>
-    ) -> (Vec<String>, Stream<G, Record>);
+    ) -> (Vec<String>, Stream<G, Valuation>);
 
     fn union(
         &self,
         visitor: &mut usize,
-        rhs_stream: &Stream<G, Record>,
+        rhs_stream: &Stream<G, Valuation>,
         lhs_attrs: &Vec<String>,
         rhs_attrs: &Vec<String>,
-    ) -> (Vec<String>, Stream<G, Record>);
+    ) -> (Vec<String>, Stream<G, Valuation>);
 
     fn anti_join(
         &self,
         visitor: &mut usize,
-        rhs_stream: &Stream<G, Record>,
+        rhs_stream: &Stream<G, Valuation>,
         lhs_attrs: &Vec<String>,
         rhs_attrs: &Vec<String>,
-    ) -> (Vec<String>, Stream<G, Record>);
+    ) -> (Vec<String>, Stream<G, Valuation>);
 }
 
-impl<G: Scope<Timestamp = TDataTime>> RelationalOperators<G> for Stream<G, Record> {
-    fn join(&self, visitor: &mut usize, rhs_stream: &Stream<G, Record>, lhs_attrs: &Vec<String>, rhs_attrs: &Vec<String>, ) -> (Vec<String>, Stream<G, Record>) {
+impl<G: Scope<Timestamp = TDataTime>> RelationalOperators<G> for Stream<G, Valuation> {
+    fn join(&self, visitor: &mut usize, rhs_stream: &Stream<G, Valuation>, lhs_attrs: &Vec<String>, rhs_attrs: &Vec<String>, ) -> (Vec<String>, Stream<G, Valuation>) {
         *visitor = visitor.clone() + 1;
 
         let (new_attrs, lhs_key_indices, rhs_key_indices) = common_bound_variables(lhs_attrs.clone(), rhs_attrs.clone());
@@ -108,7 +108,7 @@ impl<G: Scope<Timestamp = TDataTime>> RelationalOperators<G> for Stream<G, Recor
         (new_attrs, output_stream)
     }
 
-    fn join_equal_attrs(&self, visitor: &mut usize, rhs_stream: &Stream<G, Record>, attrs: &Vec<String>) -> (Vec<String>, Stream<G, Record>) {
+    fn join_equal_attrs(&self, visitor: &mut usize, rhs_stream: &Stream<G, Valuation>, attrs: &Vec<String>) -> (Vec<String>, Stream<G, Valuation>) {
         *visitor = visitor.clone() + 1;
         println!("join eq");
         let mut lhs_stash: HashMap<usize, HashSet<Vec<Constant>>> = HashMap::new();
@@ -171,7 +171,7 @@ impl<G: Scope<Timestamp = TDataTime>> RelationalOperators<G> for Stream<G, Recor
         (attrs.clone(), output_stream)
     }
 
-    fn union(&self, visitor: &mut usize, rhs_stream: &Stream<G, Record>, lhs_attrs: &Vec<String>, rhs_attrs: &Vec<String>, ) -> (Vec<String>, Stream<G, Record>) {
+    fn union(&self, visitor: &mut usize, rhs_stream: &Stream<G, Valuation>, lhs_attrs: &Vec<String>, rhs_attrs: &Vec<String>, ) -> (Vec<String>, Stream<G, Valuation>) {
         *visitor = visitor.clone() + 1;
         let (_new_attr_order, lhs_key_indices, rhs_key_indices) = common_bound_variables(lhs_attrs.clone(), rhs_attrs.clone());
         let is_equal_key = lhs_attrs == rhs_attrs;
@@ -230,7 +230,7 @@ impl<G: Scope<Timestamp = TDataTime>> RelationalOperators<G> for Stream<G, Recor
         (lhs_attrs.clone(), output_stream)
     }
 
-    fn anti_join(&self, visitor: &mut usize, rhs_stream: &Stream<G, Record>, lhs_attrs: &Vec<String>, rhs_attrs: &Vec<String>, ) -> (Vec<String>, Stream<G, Record>) {
+    fn anti_join(&self, visitor: &mut usize, rhs_stream: &Stream<G, Valuation>, lhs_attrs: &Vec<String>, rhs_attrs: &Vec<String>, ) -> (Vec<String>, Stream<G, Valuation>) {
         *visitor = visitor.clone() + 1;
         let (_, lhs_key_indices, rhs_key_indices) = common_bound_variables(lhs_attrs.clone(), rhs_attrs.clone());
 

@@ -21,7 +21,7 @@ use structopt::StructOpt;
 use timely::dataflow::operators::capture::Extract;
 use timely::dataflow::operators::capture::Capture;
 use timely::dataflow::operators::{Probe, UnorderedInput};
-use monitor::types::{OperatorOptions, Record, TDataTime};
+use monitor::types::{OperatorOptions, Valuation, TDataTime};
 use monitor::types::TDataTime::TimePoint;
 
 use monitor::parser::csv_parser::{parse_file_to_segments, parser_extended_wrapper, ParserReturn, Segment};
@@ -181,7 +181,7 @@ fn main() {
     }
 }
 
-fn execute_from_stdin(policy: String, options: OperatorOptions) -> (Vec<(usize, Vec<Record>)>, HashMap<usize, usize>) {
+fn execute_from_stdin(policy: String, options: OperatorOptions) -> (Vec<(usize, Vec<Valuation>)>, HashMap<usize, usize>) {
     let (send, recv) = std::sync::mpsc::channel();
     let send = std::sync::Arc::new(std::sync::Mutex::new(send));
 
@@ -308,7 +308,7 @@ fn execute_from_stdin(policy: String, options: OperatorOptions) -> (Vec<(usize, 
     return (vec![], HashMap::new());
 }
 
-fn execute_from_file(policy: String, path_data: PathBuf, options: OperatorOptions) -> (Vec<(usize, Vec<Record>)>, HashMap<usize, usize>) {
+fn execute_from_file(policy: String, path_data: PathBuf, options: OperatorOptions) -> (Vec<(usize, Vec<Valuation>)>, HashMap<usize, usize>) {
     let (send, recv) = std::sync::mpsc::channel();
     let send = std::sync::Arc::new(std::sync::Mutex::new(send));
 

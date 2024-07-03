@@ -1,22 +1,22 @@
 use std::cmp::max;
 use std::collections::{HashMap, HashSet};
 use std::ops::Range;
-use nom::sequence::tuple;
+use itertools::Itertools;
 use timely::dataflow::{Scope, Stream};
 use timely::dataflow::channels::pact::Pipeline;
 use timely::dataflow::operators::{FrontierNotificator, Operator};
 use timely::progress::Antichain;
-use types::{OperatorOptions, Record, TDataTime};
+use types::{OperatorOptions, Valuation, TDataTime};
 use types::TDataTime::{TimePoint, Top};
 use operators::data_structures::observation_sequence::{InfinityIntervalsReturn, ObservationSequence, TimeSeq};
 use operators::data_structures::observation_sequence::InfinityIntervalsReturn::Literal;
+use operators::data_structures::overlap_free_partial_sequences::past::overlap_free_partial_sequence::{init_overlap_free_partial_past, OverlapFreePartialSequencesPast};
 use operators::data_structures::overlap_free_sequences::past::overlap_free_sequence::{init_overlap_free_past, OverlapFreeSequencesPast};
 use operators::data_structures::partial_sequence::{contains, PartialSequence, SatisfactionDs};
 use operators::non_temporal_shared_functions::{get_common_variables, split_keys_values};
 use operators::operator_templates::{binary_advanced_loop_frontier, ternary_frontier, ternary_frontier_flow_control};
 use operators::temporal_shared_functions::{deduplicated_output, not_deduplicated_output, process_alpha, process_beta, store_alpha, stream_out_range};
 use parser::formula_syntax_tree::Constant;
-use parser::formula_syntax_tree::Constant::Int;
 use timeunits::TimeInterval;
 use TS;
 
@@ -24,23 +24,23 @@ pub trait PastOperators<G: Scope<Timestamp = TDataTime>> {
     fn since(
         self,
         visitor: &mut usize,
-        rhs_stream: Stream<G, Record>,
+        rhs_stream: Stream<G, Valuation>,
         time_stream: Stream<G, usize>,
         lhs_attrs: &Vec<String>,
         rhs_attrs: &Vec<String>,
         interval: TimeInterval,
         deduplication: bool,
-    ) -> (Vec<String>, Stream<G, Record>);
+    ) -> (Vec<String>, Stream<G, Valuation>);
 
     fn since_finite(
         self,
         visitor: &mut usize,
-        rhs_stream: Stream<G, Record>,
+        rhs_stream: Stream<G, Valuation>,
         time_stream: Stream<G, usize>,
         lhs_attrs: &Vec<String>,
         rhs_attrs: &Vec<String>,
         interval: TimeInterval
-    ) -> (Vec<String>, Stream<G, Record>, Stream<G, Record>, Stream<G, Record>, Stream<G, Record>);
+    ) -> (Vec<String>, Stream<G, Valuation>, Stream<G, Valuation>, Stream<G, Valuation>, Stream<G, Valuation>);
 
     fn prev(
         &self,
@@ -48,14 +48,14 @@ pub trait PastOperators<G: Scope<Timestamp = TDataTime>> {
         time_stream: &Stream<G, usize>,
         attrs: &Vec<String>,
         interval : TimeInterval
-    ) -> (Vec<String>, Stream<G, Record>);
+    ) -> (Vec<String>, Stream<G, Valuation>);
 
     fn prev_zero_inf(
         &self,
         visitor: &mut usize,
         time_stream: &Stream<G, usize>,
         attrs: &Vec<String>,
-    ) -> (Vec<String>, Stream<G, Record>);
+    ) -> (Vec<String>, Stream<G, Valuation>);
 
     fn once_finite(
         &self,
@@ -64,7 +64,7 @@ pub trait PastOperators<G: Scope<Timestamp = TDataTime>> {
         attrs: &Vec<String>,
         interval: TimeInterval,
         options: OperatorOptions
-    ) -> (Vec<String>, Stream<G, Record>, Stream<G, Record>, Stream<G, Record>);
+    ) -> (Vec<String>, Stream<G, Valuation>, Stream<G, Valuation>, Stream<G, Valuation>);
 
     fn once_infinite(
         &self,
@@ -73,22 +73,22 @@ pub trait PastOperators<G: Scope<Timestamp = TDataTime>> {
         attrs: &Vec<String>,
         interval: TimeInterval,
         options: OperatorOptions
-    ) -> (Vec<String>, Stream<G, Record>, Stream<G, Record>, Stream<G, Record>);
+    ) -> (Vec<String>, Stream<G, Valuation>, Stream<G, Valuation>, Stream<G, Valuation>);
 
     fn neg_since(
         self,
         visitor: &mut usize,
-        rhs_stream: Stream<G, Record>,
+        rhs_stream: Stream<G, Valuation>,
         time_stream: Stream<G, usize>,
         lhs_attrs: &Vec<String>,
         rhs_attrs: &Vec<String>,
         interval: TimeInterval,
         deduplication: bool,
-    ) -> (Vec<String>, Stream<G, Record>);
+    ) -> (Vec<String>, Stream<G, Valuation>);
 }
 
-impl<G: Scope<Timestamp = TDataTime>> PastOperators<G> for Stream<G, Record> {
-    fn since(self, visitor: &mut usize, rhs_stream: Stream<G, Record>, time_stream: Stream<G, usize>, lhs_attrs: &Vec<String>, rhs_attrs: &Vec<String>, interval: TimeInterval, deduplication: bool,) -> (Vec<String>, Stream<G, Record>) {
+impl<G: Scope<Timestamp = TDataTime>> PastOperators<G> for Stream<G, Valuation> {
+    fn since(self, visitor: &mut usize, rhs_stream: Stream<G, Valuation>, time_stream: Stream<G, usize>, lhs_attrs: &Vec<String>, rhs_attrs: &Vec<String>, interval: TimeInterval, deduplication: bool,) -> (Vec<String>, Stream<G, Valuation>) {
         // update visitor
         *visitor = visitor.clone() + 1;
         // get the common subset and the location of the key variables in the rhs
@@ -101,7 +101,7 @@ impl<G: Scope<Timestamp = TDataTime>> PastOperators<G> for Stream<G, Record> {
         // tp -> ts mapping
         let mut time_table: HashMap<usize, usize> = HashMap::with_capacity(8);
         // Result: save time together with data, in each iteration iterate of each non empty entrance and send data
-        let mut results: HashMap<usize, Vec<Record>> = HashMap::with_capacity(8);
+        let mut results: HashMap<usize, Vec<Valuation>> = HashMap::with_capacity(8);
 
         let mut alpha_queue : HashMap<usize, Vec<Vec<Constant>>> = HashMap::with_capacity(8);
         let mut beta_queue : HashMap<usize, Vec<Vec<Constant>>> = HashMap::with_capacity(8);
@@ -213,7 +213,7 @@ impl<G: Scope<Timestamp = TDataTime>> PastOperators<G> for Stream<G, Record> {
         (rhs_attrs.clone(), output_stream)
     }
 
-    fn since_finite(self, visitor: &mut usize, rhs_stream: Stream<G, Record>, time_stream: Stream<G, usize>, lhs_attrs: &Vec<String>, rhs_attrs: &Vec<String>, interval: TimeInterval,) -> (Vec<String>, Stream<G, Record>, Stream<G, Record>, Stream<G, Record>, Stream<G, Record>) {
+    fn since_finite(self, visitor: &mut usize, rhs_stream: Stream<G, Valuation>, time_stream: Stream<G, usize>, lhs_attrs: &Vec<String>, rhs_attrs: &Vec<String>, interval: TimeInterval,) -> (Vec<String>, Stream<G, Valuation>, Stream<G, Valuation>, Stream<G, Valuation>, Stream<G, Valuation>) {
         // update visitor
         *visitor = visitor.clone() + 1;
         // get the common subset and the location of the key variables in the rhs
@@ -221,16 +221,17 @@ impl<G: Scope<Timestamp = TDataTime>> PastOperators<G> for Stream<G, Record> {
 
         // data structures
         // alpha_tuple -> SatisfactionDs
-        let mut alphas: HashMap<Vec<Constant>, PartialSequence> = HashMap::with_capacity(8);
+        let mut alphas: HashMap<Vec<Constant>, Box<dyn OverlapFreePartialSequencesPast>> = HashMap::with_capacity(8);
         let mut obs_seq = ObservationSequence::init();
-        let mut results: HashMap<usize, Vec<Record>> = HashMap::with_capacity(8);
+        let mut results: HashMap<usize, Vec<Valuation>> = HashMap::with_capacity(8);
 
         let out = stream_out_range;
-        let (output_stream, alpha_feedback, beta_feedback, time_feedback) = ternary_frontier_flow_control(self, rhs_stream, time_stream, "Since", Pipeline, Pipeline, Pipeline, move |_, _| {
+        let (output_stream, alpha_feedback, beta_feedback, time_feedback) = ternary_frontier_flow_control(self, rhs_stream, time_stream, "Since", Pipeline, Pipeline, Pipeline, move |capability, _| {
             let mut time_vec = Vec::new();
             let mut lhs_vec = Vec::new();
             let mut rhs_vec = Vec::new();
             let mut notificator = FrontierNotificator::new();
+            let mut capas = Some(capability);
 
             move |time_input, lhs_input,  rhs_input, output, alpha_output, beta_output, time_output| {
                 time_input.for_each(|time, data| {
@@ -242,11 +243,15 @@ impl<G: Scope<Timestamp = TDataTime>> PastOperators<G> for Stream<G, Record> {
                         }
 
                         for (_, alpha) in alphas.iter_mut() {
-                            //if alpha.contains(tp) {
+                            if alpha.contains_tp(tp) { // refine condition or remove
                                 // compute relevant beta
-                                // let res = alpha.update();
+                                for (tup, vals) in alpha.update(interval, &mut obs_seq, tp..tp+1) {
+                                    if !vals.is_empty() {
+                                        out(vals, tup, &mut results);
+                                    }
+                                }
                                 // out(res, results)
-                            //}
+                            }
                         }
 
                         time_output.session(&time).give(vec![]);
@@ -261,6 +266,21 @@ impl<G: Scope<Timestamp = TDataTime>> PastOperators<G> for Stream<G, Record> {
                         data.swap(&mut lhs_vec);
                         for tuple in lhs_vec.drain(..) {
                             // new process alpha
+                            if alphas.contains_key(&tuple) {
+                                // attempt update
+                                if let Some(pseq) = alphas.get_mut(&tuple) {
+                                    for (tup, vals) in pseq.insert_alpha(tp, interval, &mut obs_seq) {
+                                        if !vals.is_empty() {
+                                            out(vals, tup, &mut results);
+                                        }
+                                    }
+                                }
+                            } else {
+                                // create ds entry and done
+                                let pseq = init_overlap_free_partial_past(interval);
+                                pseq.insert_empty_alpha(tp);
+                                alphas.insert(tuple, Box::new(pseq));
+                            }
                         };
 
                         alpha_output.session(&time).give(vec![]);
@@ -276,6 +296,21 @@ impl<G: Scope<Timestamp = TDataTime>> PastOperators<G> for Stream<G, Record> {
                         data.swap(&mut rhs_vec);
                         for tuple in rhs_vec.drain(..) {
                             // new process beta
+                            let key_assignments = split_keys_values(tuple.clone(), rhs_index_location.clone());
+                            let mut result = Vec::new();
+                            if alphas.contains_key(&key_assignments) {
+                                if let Some(pseq) = alphas.get_mut(&key_assignments) {
+                                    result = pseq.insert_beta(tuple.clone(), tp, interval, &mut obs_seq);
+                                }
+                            } else {
+                                let pseq = init_overlap_free_partial_past(interval);
+                                result = pseq.insert_beta(tuple.clone(), tp, interval, &mut obs_seq);
+                                alphas.insert(key_assignments, Box::new(pseq));
+                            }
+
+                            if !result.is_empty() {
+                                out(result, tuple, &mut results);
+                            }
                         };
 
                         beta_output.session(&time).give(vec![]);
@@ -284,9 +319,11 @@ impl<G: Scope<Timestamp = TDataTime>> PastOperators<G> for Stream<G, Record> {
                     }
                 });
 
-                results.drain().for_each(|_k| {
-
-                });
+                if let Some(cap) = capas.as_mut() {
+                    results.drain().for_each(|(tp, mut data)| {
+                        output.session(&cap.delayed(&TimePoint(tp))).give_iterator(data.drain(..));
+                    });
+                }
 
                 notificator.for_each(&[time_input.frontier(), lhs_input.frontier(), rhs_input.frontier()], |time, _| {
                     if let TimePoint(tp) = time.time().clone() {
@@ -303,7 +340,7 @@ impl<G: Scope<Timestamp = TDataTime>> PastOperators<G> for Stream<G, Record> {
         (rhs_attrs.clone(), output_stream, alpha_feedback, beta_feedback, time_feedback)
     }
 
-    fn prev(&self, visitor: &mut usize, time_stream: &Stream<G, usize>, attrs: &Vec<String>, interval : TimeInterval) -> (Vec<String>, Stream<G, Record>) {
+    fn prev(&self, visitor: &mut usize, time_stream: &Stream<G, usize>, attrs: &Vec<String>, interval : TimeInterval) -> (Vec<String>, Stream<G, Valuation>) {
         *visitor = visitor.clone() + 1;
 
         let mut tp_to_ts : HashMap<usize, usize> = HashMap::new();
@@ -362,7 +399,7 @@ impl<G: Scope<Timestamp = TDataTime>> PastOperators<G> for Stream<G, Record> {
         (attrs.clone(), output)
     }
 
-    fn prev_zero_inf(&self, visitor: &mut usize, time_stream: &Stream<G, usize>, attrs: &Vec<String>) -> (Vec<String>, Stream<G, Record>) {
+    fn prev_zero_inf(&self, visitor: &mut usize, time_stream: &Stream<G, usize>, attrs: &Vec<String>) -> (Vec<String>, Stream<G, Valuation>) {
         *visitor = visitor.clone() + 1;
         let mut max_tp = 0;
         let mut stash : HashMap<usize, Vec<Vec<Constant>>> = HashMap::new();
@@ -453,13 +490,13 @@ impl<G: Scope<Timestamp = TDataTime>> PastOperators<G> for Stream<G, Record> {
         (attrs.clone(), output)
     }
 
-    fn once_finite(&self, visitor: &mut usize, time_stream: &Stream<G, usize>, attrs: &Vec<String>, interval: TimeInterval, options: OperatorOptions) -> (Vec<String>, Stream<G, Record>, Stream<G, Record>, Stream<G, Record>) {
+    fn once_finite(&self, visitor: &mut usize, time_stream: &Stream<G, usize>, attrs: &Vec<String>, interval: TimeInterval, options: OperatorOptions) -> (Vec<String>, Stream<G, Valuation>, Stream<G, Valuation>, Stream<G, Valuation>) {
         *visitor = visitor.clone() + 1;
         let mut obs_seq = ObservationSequence::init();
         let level = options.get_past_flow_control_level();
         let top_chain = Antichain::from_elem(Top);
 
-        let mut results: HashMap<usize, Vec<Record>> = HashMap::with_capacity(8);
+        let mut results: HashMap<usize, Vec<Valuation>> = HashMap::with_capacity(8);
         let mut betas: HashMap<Vec<Constant>, Box<dyn OverlapFreeSequencesPast>> = HashMap::with_capacity(8);
         println!("ONCE finite\n   [{:?},{:?})", interval.get_raw_start(), interval.get_raw_end());
 
@@ -566,7 +603,7 @@ impl<G: Scope<Timestamp = TDataTime>> PastOperators<G> for Stream<G, Record> {
         (attrs.clone(), output_stream, output_time, output_data)
     }
 
-    fn once_infinite(&self, visitor: &mut usize, time_stream: &Stream<G, usize>, attrs: &Vec<String>, interval: TimeInterval, options: OperatorOptions) -> (Vec<String>, Stream<G, Record>, Stream<G, Record>, Stream<G, Record>) {
+    fn once_infinite(&self, visitor: &mut usize, time_stream: &Stream<G, usize>, attrs: &Vec<String>, interval: TimeInterval, options: OperatorOptions) -> (Vec<String>, Stream<G, Valuation>, Stream<G, Valuation>, Stream<G, Valuation>) {
         *visitor = visitor.clone() + 1;
         // get the common subset and the location of the key variables in the rhs
         // data structures
@@ -574,7 +611,7 @@ impl<G: Scope<Timestamp = TDataTime>> PastOperators<G> for Stream<G, Record> {
         let level = options.get_past_flow_control_level();
         let top_chain = Antichain::from_elem(Top);
         // Result: save time together with data, in each iteration iterate of each non empty entrance and send data
-        let mut results: HashMap<usize, Vec<Record>> = HashMap::with_capacity(8);
+        let mut results: HashMap<usize, Vec<Valuation>> = HashMap::with_capacity(8);
         let mut betas: HashMap<Vec<Constant>, Box<dyn OverlapFreeSequencesPast>> = HashMap::with_capacity(8);
         println!("ONCE infinite\n   [{:?},*)", interval.get_raw_start());
 
@@ -677,7 +714,7 @@ impl<G: Scope<Timestamp = TDataTime>> PastOperators<G> for Stream<G, Record> {
         (attrs.clone(), output_stream, output_time, output_data)
     }
 
-    fn neg_since(self, visitor: &mut usize, rhs_stream: Stream<G, Record>, time_stream: Stream<G, usize>, lhs_attrs: &Vec<String>, rhs_attrs: &Vec<String>, interval: TimeInterval, deduplication: bool) -> (Vec<String>, Stream<G, Record>) {
+    fn neg_since(self, visitor: &mut usize, rhs_stream: Stream<G, Valuation>, time_stream: Stream<G, usize>, lhs_attrs: &Vec<String>, rhs_attrs: &Vec<String>, interval: TimeInterval, deduplication: bool) -> (Vec<String>, Stream<G, Valuation>) {
         // update visitor
         *visitor = visitor.clone() + 1;
         // get the common subset and the location of the key variables in the rhs
@@ -690,7 +727,7 @@ impl<G: Scope<Timestamp = TDataTime>> PastOperators<G> for Stream<G, Record> {
         // tp -> ts mapping
         let mut time_table: HashMap<usize, usize> = HashMap::with_capacity(8);
         // Result: save time together with data, in each iteration iterate of each non empty entrance and send data
-        let mut results: HashMap<usize, Vec<Record>> = HashMap::with_capacity(8);
+        let mut results: HashMap<usize, Vec<Valuation>> = HashMap::with_capacity(8);
         let mode = true;
 
         let mut unique_beta : HashMap<usize, HashSet<Vec<Constant>>> = HashMap::with_capacity(8);
@@ -886,8 +923,8 @@ pub fn mem_since(beta_ts: usize, alpha_ts: usize, time_interval: TimeInterval) -
     return false
 }
 
-fn prev_successor(tp : usize, current : usize, stash: &mut HashMap<usize, Vec<Vec<Constant>>>, tp_to_ts: &mut HashMap<usize, usize>, time_interval: TimeInterval) -> Vec<Record> {
-    let mut result : Vec<Record> = Vec::new();
+fn prev_successor(tp : usize, current : usize, stash: &mut HashMap<usize, Vec<Vec<Constant>>>, tp_to_ts: &mut HashMap<usize, usize>, time_interval: TimeInterval) -> Vec<Valuation> {
+    let mut result : Vec<Valuation> = Vec::new();
     if tp > 0 {
         if !tp_to_ts.contains_key(&tp) {
             if let Some(stashed_tuples) = stash.get_mut(&(tp-1)) {
@@ -903,7 +940,7 @@ fn prev_successor(tp : usize, current : usize, stash: &mut HashMap<usize, Vec<Ve
     result
 }
 
-fn prev_empty_stash(stash: &mut HashMap<usize, Vec<Vec<Constant>>>, tp_to_ts: &mut HashMap<usize, usize>, time_interval: TimeInterval) -> Vec<(usize, Record)> {
+fn prev_empty_stash(stash: &mut HashMap<usize, Vec<Vec<Constant>>>, tp_to_ts: &mut HashMap<usize, usize>, time_interval: TimeInterval) -> Vec<(usize, Valuation)> {
     let mut result = Vec::new();
     stash.iter_mut().for_each(|(k_tp, v_tuple)| {
         let exists = tp_to_ts.contains_key(k_tp);
@@ -926,8 +963,8 @@ fn prev_empty_stash(stash: &mut HashMap<usize, Vec<Vec<Constant>>>, tp_to_ts: &m
     result
 }
 
-fn prev_predecessor(tuple : Vec<Constant>, tp : usize, current : usize, stash: &mut HashMap<usize, Vec<Vec<Constant>>>, tp_to_ts: &mut HashMap<usize, usize>, time_interval: TimeInterval) -> Vec<Record> {
-    let mut result : Vec<Record> = Vec::new();
+fn prev_predecessor(tuple : Vec<Constant>, tp : usize, current : usize, stash: &mut HashMap<usize, Vec<Vec<Constant>>>, tp_to_ts: &mut HashMap<usize, usize>, time_interval: TimeInterval) -> Vec<Valuation> {
+    let mut result : Vec<Valuation> = Vec::new();
     if tp_to_ts.contains_key(&(tp+1)) {
         let next = *tp_to_ts.get(&(tp+1)).unwrap_or(&0);
         if mem_since(current, next, time_interval) {

@@ -1,6 +1,6 @@
 use std::collections::{HashMap, HashSet};
 use std::ops::Range;
-use types::Record;
+use types::Valuation;
 use operators::data_structures::partial_sequence::{PartialSequence, SatisfactionDs};
 use operators::future_temporal::future_operators::mem_until;
 use operators::non_temporal_shared_functions::split_keys_values;
@@ -8,7 +8,7 @@ use operators::past_temporal::past_operators::mem_since;
 use parser::formula_syntax_tree::Constant;
 use timeunits::TimeInterval;
 
-pub fn deduplicated_output(vals : Vec<(usize, Vec<Constant>)>, results : &mut HashMap<usize, Vec<Record>>, unique_res : &mut HashMap<usize, HashSet<Vec<Constant>>>) {
+pub fn deduplicated_output(vals : Vec<(usize, Vec<Constant>)>, results : &mut HashMap<usize, Vec<Valuation>>, unique_res : &mut HashMap<usize, HashSet<Vec<Constant>>>) {
     for (tp_tmp, sat) in vals {
         let has_tp = unique_res.contains_key(&tp_tmp);
         let is_in_set = if has_tp { unique_res.entry(tp_tmp).or_default().contains(&sat) } else { false };
@@ -21,7 +21,7 @@ pub fn deduplicated_output(vals : Vec<(usize, Vec<Constant>)>, results : &mut Ha
     }
 }
 
-pub fn not_deduplicated_output(vals : Vec<(usize, Vec<Constant>)>, results : &mut HashMap<usize, Vec<Record>>, _unique_res : &mut HashMap<usize, HashSet<Vec<Constant>>>) {
+pub fn not_deduplicated_output(vals : Vec<(usize, Vec<Constant>)>, results : &mut HashMap<usize, Vec<Valuation>>, _unique_res : &mut HashMap<usize, HashSet<Vec<Constant>>>) {
     for (tp_tmp, sat) in vals {
         results.entry(tp_tmp)
             .or_insert(Vec::new())
@@ -154,7 +154,7 @@ pub fn process_alpha(tuple: Vec<Constant>, alphas: &mut HashMap<Vec<Constant>, P
     return res;
 }*/
 
-pub fn stream_deduplicated_output(vals : Vec<usize>, tuple: Vec<Constant>, results : &mut HashMap<usize, (HashSet<Record>, Vec<Record>)>) {
+pub fn stream_deduplicated_output(vals : Vec<usize>, tuple: Vec<Constant>, results : &mut HashMap<usize, (HashSet<Valuation>, Vec<Valuation>)>) {
     for tp_tmp in vals {
         if let Some(res) = results.get_mut(&tp_tmp) {
             if res.0.insert(tuple.clone()) {
@@ -168,19 +168,19 @@ pub fn stream_deduplicated_output(vals : Vec<usize>, tuple: Vec<Constant>, resul
     }
 }
 
-pub fn stream_not_deduplicated_output(vals : Vec<usize>, tuple: Vec<Constant>, results : &mut HashMap<usize, (HashSet<Record>, Vec<Record>)>) {
+pub fn stream_not_deduplicated_output(vals : Vec<usize>, tuple: Vec<Constant>, results : &mut HashMap<usize, (HashSet<Valuation>, Vec<Valuation>)>) {
     for tp_tmp in vals {
         results.entry(tp_tmp).or_insert((HashSet::new(), Vec::new())).1.push(tuple.clone());
     }
 }
 
-pub fn stream_out(vals : Vec<usize>, tuple: Vec<Constant>, results : &mut HashMap<usize, Vec<Record>>) {
+pub fn stream_out(vals : Vec<usize>, tuple: Vec<Constant>, results : &mut HashMap<usize, Vec<Valuation>>) {
     for tp_tmp in vals {
         results.entry(tp_tmp).or_insert(Vec::new()).push(tuple.clone());
     }
 }
 
-pub fn stream_out_range(vals : Vec<Range<usize>>, tuple: Vec<Constant>, results : &mut HashMap<usize, Vec<Record>>) {
+pub fn stream_out_range(vals : Vec<Range<usize>>, tuple: Vec<Constant>, results : &mut HashMap<usize, Vec<Valuation>>) {
     for tp_tmp in vals {
         for tp in tp_tmp {
             results.entry(tp).or_insert(Vec::new()).push(tuple.clone());
@@ -188,7 +188,7 @@ pub fn stream_out_range(vals : Vec<Range<usize>>, tuple: Vec<Constant>, results 
     }
 }
 
-pub fn stream_out_range1(vals : Vec<Range<usize>>, tuple: Vec<Constant>, results : &mut HashMap<usize, Vec<Record>>, f: String) {
+pub fn stream_out_range1(vals : Vec<Range<usize>>, tuple: Vec<Constant>, results : &mut HashMap<usize, Vec<Valuation>>, f: String) {
     for tp_tmp in vals {
         for tp in tp_tmp {
             if tp == 3 {

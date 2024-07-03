@@ -4,7 +4,7 @@ use timely::dataflow::{Scope, Stream};
 use timely::dataflow::channels::pact::Pipeline;
 use timely::dataflow::operators::{FrontierNotificator, Operator};
 use timely::progress::Antichain;
-use types::{OperatorOptions, Record, TDataTime};
+use types::{OperatorOptions, Valuation, TDataTime};
 use types::TDataTime::{TimePoint, Top};
 use operators::data_structures::observation_sequence::{InfinityIntervalsReturn, ObservationSequence, TimeSeq};
 use operators::data_structures::observation_sequence::InfinityIntervalsReturn::Literal;
@@ -19,13 +19,13 @@ pub trait FutureOperators<G: Scope<Timestamp = TDataTime>> {
     fn until(
         self,
         visitor: &mut usize,
-        rhs_stream: Stream<G, Record>,
+        rhs_stream: Stream<G, Valuation>,
         time_stream: Stream<G, usize>,
         lhs_attrs: &Vec<String>,
         rhs_attrs: &Vec<String>,
         interval: TimeInterval,
         deduplication: bool,
-    ) -> (Vec<String>, Stream<G, Record>);
+    ) -> (Vec<String>, Stream<G, Valuation>);
 
     fn next(
         &self,
@@ -33,13 +33,13 @@ pub trait FutureOperators<G: Scope<Timestamp = TDataTime>> {
         time_stream: &Stream<G, usize>,
         attrs: &Vec<String>,
         interval : TimeInterval
-    ) -> (Vec<String>, Stream<G, Record>);
+    ) -> (Vec<String>, Stream<G, Valuation>);
 
     fn next_zero_inf(
         &self,
         visitor: &mut usize,
         attrs: &Vec<String>
-    ) -> (Vec<String>, Stream<G, Record>);
+    ) -> (Vec<String>, Stream<G, Valuation>);
 
     fn eventually(
         &self,
@@ -48,7 +48,7 @@ pub trait FutureOperators<G: Scope<Timestamp = TDataTime>> {
         attrs: &Vec<String>,
         interval: TimeInterval,
         options: OperatorOptions,
-    ) -> (Vec<String>, Stream<G, Record>, Stream<G, Record>, Stream<G, Record>);
+    ) -> (Vec<String>, Stream<G, Valuation>, Stream<G, Valuation>, Stream<G, Valuation>);
 
     fn eventually_a_inf(
         &self,
@@ -57,34 +57,34 @@ pub trait FutureOperators<G: Scope<Timestamp = TDataTime>> {
         attrs: &Vec<String>,
         interval: TimeInterval,
         options: OperatorOptions,
-    ) -> (Vec<String>, Stream<G, Record>, Stream<G, Record>, Stream<G, Record>);
+    ) -> (Vec<String>, Stream<G, Valuation>, Stream<G, Valuation>, Stream<G, Valuation>);
 
     fn eventually_zero_inf(
         &self,
         visitor: &mut usize,
         attrs: &Vec<String>
-    ) -> (Vec<String>, Stream<G, Record>);
+    ) -> (Vec<String>, Stream<G, Valuation>);
 
     fn eventually_zero_inf_flow_control(
         &self, visitor:
         &mut usize,
         attrs: &Vec<String>
-    ) -> (Vec<String>, Stream<G, Record>, Stream<G, Record>);
+    ) -> (Vec<String>, Stream<G, Valuation>, Stream<G, Valuation>);
 
     fn neg_until(
         self,
         visitor: &mut usize,
-        rhs_stream: Stream<G, Record>,
+        rhs_stream: Stream<G, Valuation>,
         time_stream: Stream<G, usize>,
         lhs_attrs: &Vec<String>,
         rhs_attrs: &Vec<String>,
         interval: TimeInterval,
         deduplication: bool,
-    ) -> (Vec<String>, Stream<G, Record>);
+    ) -> (Vec<String>, Stream<G, Valuation>);
 }
 
-impl<G: Scope<Timestamp = TDataTime>> FutureOperators<G> for Stream<G, Record> {
-    fn until(self, visitor: &mut usize, rhs_stream: Stream<G, Record>, time_stream: Stream<G, usize>, lhs_attrs: &Vec<String>, rhs_attrs: &Vec<String>, interval: TimeInterval, deduplication: bool,) -> (Vec<String>, Stream<G, Record>) {
+impl<G: Scope<Timestamp = TDataTime>> FutureOperators<G> for Stream<G, Valuation> {
+    fn until(self, visitor: &mut usize, rhs_stream: Stream<G, Valuation>, time_stream: Stream<G, usize>, lhs_attrs: &Vec<String>, rhs_attrs: &Vec<String>, interval: TimeInterval, deduplication: bool,) -> (Vec<String>, Stream<G, Valuation>) {
         *visitor = visitor.clone() + 1;
         let (_, rhs_index_location) = get_common_variables(lhs_attrs.clone(), rhs_attrs.clone());
         let out = if !deduplication {deduplicated_output} else {not_deduplicated_output};
@@ -96,7 +96,7 @@ impl<G: Scope<Timestamp = TDataTime>> FutureOperators<G> for Stream<G, Record> {
         let mut time_table: HashMap<usize, usize> = HashMap::with_capacity(8);
         let mut ts_to_tp: HashMap<usize, (usize, usize)> = HashMap::with_capacity(8);
         // Result: safe time together with data, in each iteration iterate of each non empty entrance and send data
-        let mut results: HashMap<usize, Vec<Record>> = HashMap::with_capacity(8);
+        let mut results: HashMap<usize, Vec<Valuation>> = HashMap::with_capacity(8);
 
         let mut unique_beta : HashMap<usize, HashSet<Vec<Constant>>> = HashMap::with_capacity(8);
         let mut unique_res : HashMap<usize, HashSet<Vec<Constant>>> = HashMap::new();
@@ -248,7 +248,7 @@ impl<G: Scope<Timestamp = TDataTime>> FutureOperators<G> for Stream<G, Record> {
 
         (rhs_attrs.clone(), output_stream)
     }
-    fn next(&self, visitor: &mut usize, time_stream: &Stream<G, usize>, attrs: &Vec<String>, interval : TimeInterval) -> (Vec<String>, Stream<G, Record>) {
+    fn next(&self, visitor: &mut usize, time_stream: &Stream<G, usize>, attrs: &Vec<String>, interval : TimeInterval) -> (Vec<String>, Stream<G, Valuation>) {
         *visitor = visitor.clone() + 1;
 
         let mut tp_to_ts : HashMap<usize, usize> = HashMap::with_capacity(8);
@@ -341,7 +341,7 @@ impl<G: Scope<Timestamp = TDataTime>> FutureOperators<G> for Stream<G, Record> {
         (attrs.clone(), output)
     }
 
-    fn next_zero_inf(&self, visitor: &mut usize, attrs: &Vec<String>) -> (Vec<String>, Stream<G, Record>) {
+    fn next_zero_inf(&self, visitor: &mut usize, attrs: &Vec<String>) -> (Vec<String>, Stream<G, Valuation>) {
         *visitor = visitor.clone() + 1;
         let top_chain = Antichain::from_elem(Top);
 
@@ -392,7 +392,7 @@ impl<G: Scope<Timestamp = TDataTime>> FutureOperators<G> for Stream<G, Record> {
         });
         (attrs.clone(), output)
     }
-    fn eventually(&self, visitor: &mut usize, time_stream: &Stream<G, usize>, attrs: &Vec<String>, interval: TimeInterval, options: OperatorOptions) -> (Vec<String>, Stream<G, Record>, Stream<G, Record>, Stream<G, Record>) {
+    fn eventually(&self, visitor: &mut usize, time_stream: &Stream<G, usize>, attrs: &Vec<String>, interval: TimeInterval, options: OperatorOptions) -> (Vec<String>, Stream<G, Valuation>, Stream<G, Valuation>, Stream<G, Valuation>) {
         *visitor = visitor.clone() + 1;
         // get the common subset and the location of the key variables in the rhs
         // data structures
@@ -403,7 +403,7 @@ impl<G: Scope<Timestamp = TDataTime>> FutureOperators<G> for Stream<G, Record> {
         let mut tp_to_ts: HashMap<usize, usize> = HashMap::with_capacity(8);
         let mut ts_to_tp: HashMap<usize, (usize, usize)> = HashMap::with_capacity(8);
         // Result: save time together with data, in each iteration iterate of each non empty entrance and send data
-        let mut results: HashMap<usize, (HashSet<Record>, Vec<Record>)> = HashMap::with_capacity(8);
+        let mut results: HashMap<usize, (HashSet<Valuation>, Vec<Valuation>)> = HashMap::with_capacity(8);
         // beta tp, beta ts, upper bound, lower bound, produced
         // tuple -> Vec<(beta_tp : usize, lower_bound_output : usize, upper_bound_output : usize)>
         let mut betas: HashMap<usize, HashMap<Vec<Constant>, (usize, usize, usize, bool)>> = HashMap::with_capacity(8);
@@ -556,7 +556,7 @@ impl<G: Scope<Timestamp = TDataTime>> FutureOperators<G> for Stream<G, Record> {
         (attrs.clone(), output_stream, output_time, output_data)
     }
 
-    fn eventually_a_inf(&self, visitor: &mut usize, time_stream: &Stream<G, usize>, attrs: &Vec<String>, interval: TimeInterval, options: OperatorOptions) -> (Vec<String>, Stream<G, Record>, Stream<G, Record>, Stream<G, Record>) {
+    fn eventually_a_inf(&self, visitor: &mut usize, time_stream: &Stream<G, usize>, attrs: &Vec<String>, interval: TimeInterval, options: OperatorOptions) -> (Vec<String>, Stream<G, Valuation>, Stream<G, Valuation>, Stream<G, Valuation>) {
         *visitor = visitor.clone() + 1;
         // get the common subset and the location of the key variables in the rhs
         // data structures
@@ -567,7 +567,7 @@ impl<G: Scope<Timestamp = TDataTime>> FutureOperators<G> for Stream<G, Record> {
         let mut tp_to_ts: HashMap<usize, usize> = HashMap::with_capacity(8);
         let mut ts_to_tp: HashMap<usize, (usize, usize)> = HashMap::with_capacity(8);
         // Result: save time together with data, in each iteration iterate of each non empty entrance and send data
-        let mut results: HashMap<usize, Vec<Record>> = HashMap::with_capacity(8);
+        let mut results: HashMap<usize, Vec<Valuation>> = HashMap::with_capacity(8);
 
         // beta tp, beta ts, upper bound, lower bound, produced
         // tuple -> Vec<(beta_tp : usize, lower_bound_output : usize, upper_bound_output : usize)>
@@ -671,7 +671,7 @@ impl<G: Scope<Timestamp = TDataTime>> FutureOperators<G> for Stream<G, Record> {
         (attrs.clone(), output_stream, output_time, output_data)
     }
 
-    fn eventually_zero_inf(&self, visitor: &mut usize, attrs: &Vec<String>) -> (Vec<String>, Stream<G, Record>) {
+    fn eventually_zero_inf(&self, visitor: &mut usize, attrs: &Vec<String>) -> (Vec<String>, Stream<G, Valuation>) {
         *visitor = visitor.clone() + 1;
         // get the common subset and the location of the key variables in the rhs
         let mut unique_res : HashMap<Vec<Constant>, usize> = HashMap::with_capacity(8);
@@ -727,7 +727,7 @@ impl<G: Scope<Timestamp = TDataTime>> FutureOperators<G> for Stream<G, Record> {
         (attrs.clone(), output)
     }
 
-    fn eventually_zero_inf_flow_control(&self, visitor: &mut usize, attrs: &Vec<String>) -> (Vec<String>, Stream<G, Record>, Stream<G, Record>) {
+    fn eventually_zero_inf_flow_control(&self, visitor: &mut usize, attrs: &Vec<String>) -> (Vec<String>, Stream<G, Valuation>, Stream<G, Valuation>) {
         *visitor = visitor.clone() + 1;
         // get the common subset and the location of the key variables in the rhs
         let mut unique_res : HashMap<Vec<Constant>, usize> = HashMap::with_capacity(8);
@@ -784,7 +784,7 @@ impl<G: Scope<Timestamp = TDataTime>> FutureOperators<G> for Stream<G, Record> {
         (attrs.clone(), output, output_data)
     }
 
-    fn neg_until(self, visitor: &mut usize, rhs_stream: Stream<G, Record>, time_stream: Stream<G, usize>, lhs_attrs: &Vec<String>, rhs_attrs: &Vec<String>, interval: TimeInterval, deduplication: bool) -> (Vec<String>, Stream<G, Record>) {
+    fn neg_until(self, visitor: &mut usize, rhs_stream: Stream<G, Valuation>, time_stream: Stream<G, usize>, lhs_attrs: &Vec<String>, rhs_attrs: &Vec<String>, interval: TimeInterval, deduplication: bool) -> (Vec<String>, Stream<G, Valuation>) {
         // update visitor
         *visitor = visitor.clone() + 1;
         // get the common subset and the location of the key variables in the rhs
@@ -798,7 +798,7 @@ impl<G: Scope<Timestamp = TDataTime>> FutureOperators<G> for Stream<G, Record> {
         let mut time_table: HashMap<usize, usize> = HashMap::with_capacity(8);
         let mut ts_to_tp: HashMap<usize, (usize, usize)> = HashMap::with_capacity(8);
         // Result: save time together with data, in each iteration iterate of each non empty entrance and send data
-        let mut results: HashMap<usize, Vec<Record>> = HashMap::with_capacity(8);
+        let mut results: HashMap<usize, Vec<Valuation>> = HashMap::with_capacity(8);
         let mode = false;
 
         let mut unique_beta : HashMap<usize, HashSet<Vec<Constant>>> = HashMap::with_capacity(8);
@@ -1020,8 +1020,8 @@ fn anti_temporal_until(frontier: usize, alphas : &mut HashMap<Vec<Constant>, (Pa
     return res
 }
 
-fn next_predecessor(tp : usize, current : usize, stash: &mut HashMap<usize, Vec<Vec<Constant>>>, tp_to_ts: &mut HashMap<usize, usize>, time_interval: TimeInterval) -> Vec<Record> {
-    let mut result : Vec<Record> = Vec::new();
+fn next_predecessor(tp : usize, current : usize, stash: &mut HashMap<usize, Vec<Vec<Constant>>>, tp_to_ts: &mut HashMap<usize, usize>, time_interval: TimeInterval) -> Vec<Valuation> {
+    let mut result : Vec<Valuation> = Vec::new();
     if let Some(next) = tp_to_ts.get(&(tp+1)) {
         if let Some(stashed_tuples) = stash.get_mut(&(tp+1)) {
             for tup in stashed_tuples.drain(..) {
@@ -1034,7 +1034,7 @@ fn next_predecessor(tp : usize, current : usize, stash: &mut HashMap<usize, Vec<
     result
 }
 
-fn next_empty_stash(stash: &mut HashMap<usize, Vec<Vec<Constant>>>, tp_to_ts: &mut HashMap<usize, usize>, time_interval: TimeInterval) -> Vec<(usize, Record)> {
+fn next_empty_stash(stash: &mut HashMap<usize, Vec<Vec<Constant>>>, tp_to_ts: &mut HashMap<usize, usize>, time_interval: TimeInterval) -> Vec<(usize, Valuation)> {
     let mut result = Vec::new();
     stash.iter_mut().for_each(|(k_tp, v_tuple)| {
         let positive = *k_tp > 0;
@@ -1058,8 +1058,8 @@ fn next_empty_stash(stash: &mut HashMap<usize, Vec<Vec<Constant>>>, tp_to_ts: &m
     result
 }
 
-fn next_successor(tuple: Vec<Constant>, tp : usize, current : usize, stash: &mut HashMap<usize, Vec<Vec<Constant>>>, tp_to_ts: &mut HashMap<usize, usize>, time_interval: TimeInterval) -> Vec<Record> {
-    let mut result : Vec<Record> = Vec::new();
+fn next_successor(tuple: Vec<Constant>, tp : usize, current : usize, stash: &mut HashMap<usize, Vec<Vec<Constant>>>, tp_to_ts: &mut HashMap<usize, usize>, time_interval: TimeInterval) -> Vec<Valuation> {
+    let mut result : Vec<Valuation> = Vec::new();
     if tp > 0 {
         if tp_to_ts.contains_key(&(tp-1)) {
             let previous = *tp_to_ts.get(&(tp-1)).unwrap_or(&0);

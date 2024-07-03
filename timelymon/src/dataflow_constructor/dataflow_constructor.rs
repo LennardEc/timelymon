@@ -14,7 +14,7 @@ use parse_formula;
 
 use constants::calculate_hash;
 use dataflow_constructor::evaluation_plan_generator::{generate_evaluation_plan, optimize_evaluation_plan};
-use types::{OperatorOptions, Record as Record, TDataTime};
+use types::{OperatorOptions, Valuation as Record, TDataTime};
 
 use dataflow_constructor::evaluation_plan_generator::Expr::*;
 use dataflow_constructor::evaluation_plan_generator::*;
@@ -39,7 +39,7 @@ use parser::formula_parser::parse_formula_fact;
 use parser::formula_syntax_tree::Constant::Str;
 use types::Conjunction::JOIN;
 
-type MonitorStream<G> = Stream<G, Record>;
+type MonitorStream<G> = Stream<G, Valuation>;
 type DataStream<G> = Stream<G, Formula>;
 type TimeStream<G> = Stream<G, usize>;
 
@@ -48,7 +48,7 @@ struct DataflowConstructor<G: Scope<Timestamp = TDataTime>> {
     stream_map: HashMap<Expr, (Vec<String>, MonitorStream<G>)>,
     time_stream: Stream<G, usize>,
     expr_to_base: HashMap<Expr, usize>,
-    source_handles: Vec<Stream<G, Record>>,
+    source_handles: Vec<Stream<G, Valuation>>,
 }
 
 pub fn create_dataflow<G: Scope<Timestamp = TDataTime>>(policy: Formula, data_stream: DataStream<G>, time_stream: TimeStream<G>, options: OperatorOptions) -> (Vec<String>, MonitorStream<G>) {
@@ -1734,7 +1734,7 @@ mod tests {
         policy: String,
         datas: Vec<Vec<&str>>,
         times: Vec<(usize, usize)>,
-        mut expected: Vec<(usize, Vec<Record>)>,
+        mut expected: Vec<(usize, Vec<Valuation>)>,
     ) {
         let (send, recv) = std::sync::mpsc::channel();
         let send = std::sync::Arc::new(std::sync::Mutex::new(send));
@@ -1800,8 +1800,8 @@ mod tests {
     }
 
     fn set_equality(
-        res: &mut Vec<(usize, Vec<Record>)>,
-        res1: &mut Vec<(TDataTime, Vec<Record>)>,
+        res: &mut Vec<(usize, Vec<Valuation>)>,
+        res1: &mut Vec<(TDataTime, Vec<Valuation>)>,
     ) -> bool {
         if res.len() != res1.len() {
             return false;
@@ -1815,8 +1815,8 @@ mod tests {
             let (tmp_tp1, tmp_res1) = res1[i].clone();
             let (is_lhs, tp_lhs) = if let TDataTime::TimePoint(tmp) = tmp_tp1 { (true, tmp) } else { (false, 0) };
 
-            let set1: HashSet<Record> = tmp_res.clone().into_iter().collect();
-            let set2: HashSet<Record> = tmp_res1.clone().into_iter().collect();
+            let set1: HashSet<Valuation> = tmp_res.clone().into_iter().collect();
+            let set2: HashSet<Valuation> = tmp_res1.clone().into_iter().collect();
 
             if set1 != set2 || !is_lhs || tmp_tp != tp_lhs {
                 return false
@@ -1826,7 +1826,7 @@ mod tests {
         return true;
     }
 
-    fn print_operator_result(res: &Vec<(TDataTime, Vec<Record>)>) {
+    fn print_operator_result(res: &Vec<(TDataTime, Vec<Valuation>)>) {
         res.iter().for_each(|(time, tuples)| {
             if let TDataTime::TimePoint(x) = time {
                 println!("Tp {}: ", x.to_string());
@@ -1842,7 +1842,7 @@ mod tests {
         });
     }
 
-    fn print_operator_result_exp(res: &Vec<(usize, Vec<Record>)>) {
+    fn print_operator_result_exp(res: &Vec<(usize, Vec<Valuation>)>) {
         res.iter().for_each(|(time, tuples)| {
             println!("Tp {}: ", time.to_string());
             for tuple in tuples {
@@ -1859,7 +1859,7 @@ mod tests {
         policy: String,
         datas: Vec<Vec<&str>>,
         times: Vec<(usize, usize)>,
-        mut expected: Vec<(usize, Vec<Record>)>,
+        mut expected: Vec<(usize, Vec<Valuation>)>,
     ) {
         let (send, recv) = std::sync::mpsc::channel();
         let send = std::sync::Arc::new(std::sync::Mutex::new(send));

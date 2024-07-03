@@ -6,6 +6,7 @@ use std::fmt::Formatter;
 use operators::data_structures::partial_sequence::Intervals::{Interval, Literal};
 use parser::formula_syntax_tree::{Constant};
 use timeunits::TimeInterval;
+use types::Intervals;
 
 pub trait SatisfactionDs {
     fn empty(since_or_until : bool) -> Self;
@@ -18,25 +19,6 @@ pub trait SatisfactionDs {
     fn clean_up(self: &mut Self, time_point: usize);
     fn safe_remove_subscriber(self: &mut Self, tp_to_ts: &mut HashMap<usize, usize>, interval: TimeInterval, gap_tp: usize);
     fn contains(self: &mut Self, tp: usize) -> bool;
-}
-
-#[derive(Hash, Eq, Clone, Debug, PartialEq, PartialOrd, Ord, Abomonation, Copy)]
-pub enum Intervals {
-    Literal(u64),
-    Interval(u64, u64),
-}
-
-impl fmt::Display for Intervals {
-    fn fmt(&self, f: &mut Formatter<'_>) -> fmt::Result {
-        write!(
-            f,
-            "{}",
-            match self {
-                Literal(i) => i.to_string(),
-                Interval(a, b) => format!("({}, {})", a.to_string(), b.to_string()).to_string(),
-            }
-        )
-    }
 }
 
 #[derive(Hash, Eq, Clone, Debug, PartialEq, PartialOrd, Ord, Abomonation)]

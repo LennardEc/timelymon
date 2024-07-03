@@ -4,20 +4,20 @@ use timely::dataflow::channels::pact::Pipeline;
 use timely::dataflow::operators::{Exchange, Filter, Operator};
 use constants::calculate_hash;
 use operators::non_temporal_shared_functions::{find_common_bound_variables, split_keys_ref};
-use types::{OperatorOptions, Record, TDataTime};
+use types::{OperatorOptions, Valuation, TDataTime};
 use types::TDataTime::TimePoint;
 use parser::formula_syntax_tree::Constant;
 use timely::dataflow::operators::Map;
 
 pub trait SupportOperators<G: Scope<Timestamp = TDataTime>> {
-    fn distribute(&self, visitor: &mut usize, side: bool, lhs_attrs: &Vec<String>, rhs_attrs: &Vec<String>) -> Stream<G, Record>;
+    fn distribute(&self, visitor: &mut usize, side: bool, lhs_attrs: &Vec<String>, rhs_attrs: &Vec<String>) -> Stream<G, Valuation>;
 
-    fn exhaust(&self, visitor: &mut usize, time_stream: Stream<G, usize>, options: OperatorOptions) -> Stream<G, Record>;
+    fn exhaust(&self, visitor: &mut usize, time_stream: Stream<G, usize>, options: OperatorOptions) -> Stream<G, Valuation>;
 }
 
-impl<G: Scope<Timestamp = TDataTime>> SupportOperators<G> for Stream<G, Record> {
+impl<G: Scope<Timestamp = TDataTime>> SupportOperators<G> for Stream<G, Valuation> {
     // // has to be used before temporal operators to ensure that each worker receives all necessary metadata
-    fn distribute(&self, visitor: &mut usize, side: bool, lhs_attrs: &Vec<String>, rhs_attrs: &Vec<String>) -> Stream<G, Record> {
+    fn distribute(&self, visitor: &mut usize, side: bool, lhs_attrs: &Vec<String>, rhs_attrs: &Vec<String>) -> Stream<G, Valuation> {
         *visitor = visitor.clone() + 1;
         let peers = self.scope().peers() as u64;
         let (_, lhs_key_indices, rhs_key_indices) =
@@ -56,7 +56,7 @@ impl<G: Scope<Timestamp = TDataTime>> SupportOperators<G> for Stream<G, Record> 
         output
     }
 
-    fn exhaust(&self, visitor: &mut usize, time_stream: Stream<G, usize>, options: OperatorOptions) -> Stream<G, Record> {
+    fn exhaust(&self, visitor: &mut usize, time_stream: Stream<G, usize>, options: OperatorOptions) -> Stream<G, Valuation> {
         *visitor = visitor.clone() + 1;
         let mut vector1 = Vec::new();
         let mut vector2 = Vec::new();
@@ -115,7 +115,7 @@ impl<G: Scope<Timestamp = TDataTime>> SupportOperators<G> for Stream<G, Record> 
             },
             2 => { // continues file write
                 let batch_size = options.get_output_batch();
-                let mut stash : HashMap<usize, Vec<Record>> = HashMap::with_capacity(8);
+                let mut stash : HashMap<usize, Vec<Valuation>> = HashMap::with_capacity(8);
                 let mut out_stash : String = "".to_string();
                 let mut counter = 0;
                 let mut tp_to_ts = HashMap::with_capacity(8);
