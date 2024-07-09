@@ -25,6 +25,7 @@ pub fn parse_file_to_segments(path: PathBuf) -> Vec<Segment> {
     let mut current_is_set = false;
     let mut current_tp = 0;
     let mut current_ts = 0;
+    let mut last_is_wm = false;
 
     if let Ok(f) = File::open(path.clone()) {
         let mut current_segment = Vec::with_capacity(1000);
@@ -50,17 +51,21 @@ pub fn parse_file_to_segments(path: PathBuf) -> Vec<Segment> {
                         current_is_set = true;
                         current_segment.push(val)
                     }
+                    last_is_wm = false;
                 }
                 Watermark(wm) => {
                     result.push(Seg(current_tp, current_ts, current_segment.clone()));
                     result.push(Epoch(wm));
                     current_segment.clear();
+                    last_is_wm = true;
                 }
                 _ => {}
             }
         }
 
-        result.push(Seg(current_tp, current_ts, current_segment));
+        if !last_is_wm {
+            result.push(Seg(current_tp, current_ts, current_segment));
+        }
     }
     result
 }
