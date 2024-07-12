@@ -79,165 +79,6 @@ pub fn create_dataflow<G: Scope<Timestamp = TDataTime>>(policy: Formula, data_st
 
 
 impl<'a, G: Scope<Timestamp = TDataTime>> DataflowConstructor<G> {
-    fn create_base_stream(&mut self, visitor: &mut usize, f: &Expr) -> (Vec<String>, MonitorStream<G>) {
-        *visitor = visitor.clone() + 1;
-        let (f_name, args) = new_split_fact(f);
-        let exchange = Exchange::new(move |event| calculate_hash(event));
-
-        let simple_mode = is_simple_mode(args.clone());
-        let f_vars = fv(args.clone());
-        let f_vars_args: Vec<Arg> = args.clone();
-
-        let output =
-            if !simple_mode {
-                self.data_stream.unary_frontier(exchange, "Base Stream", move |_cap, _info| {
-                    let mut notifier = FrontierNotificator::new();
-                    let mut stash: HashMap<usize, HashSet<Formula>> = HashMap::new();
-                    move |input, output| {
-                        input.for_each(|time, data| {
-                            notifier.notify_at(time.delayed(&time));
-                            let tp_opt = if let TimePoint(x) = time.time() { Some(x) } else { None };
-                            if tp_opt.is_none() {
-                                output.session(&time.delayed(&Top)).give(vec![]);
-                            }
-                            if data.len() == 0 {
-                                return;
-                            }
-
-                            let name_copy = f_name.clone();
-                            let f_vars_args_copy = f_vars_args.clone();
-
-                            data.iter().for_each(|d| {
-                                match d.clone() {
-                                    Formula::Fact(name, vec) => {
-                                        if vec.is_empty() && name == name_copy {
-                                            output.session(&time).give(vec![]);
-                                        } else {
-                                            if name == name_copy {
-                                                if let Some(mapping) = match_vars(f_vars_args_copy.clone(), vec.clone()) {
-                                                    let mut duplicates : HashSet<Arg> = HashSet::new();
-                                                    let mut new_vars: Vec<Constant> = Vec::with_capacity(vec.len());
-                                                    for arg in &f_vars_args_copy {
-                                                        match arg {
-                                                            Cst(_) => {
-                                                                //ignore
-                                                            }
-                                                            Var(_v) => {
-                                                                if let Some(res) = mapping.get(arg) {
-                                                                    match res {
-                                                                        Cst(x) => {
-                                                                            if !duplicates.contains(arg) {
-                                                                                new_vars.push(x.clone());
-                                                                                duplicates.insert(arg.clone());
-                                                                            }
-                                                                        }
-                                                                        _ => {}
-                                                                    }
-                                                                }
-                                                            }
-                                                        }
-                                                    }
-
-                                                    if let Some(tp) = tp_opt {
-                                                        if stash.contains_key(&tp) {
-                                                            if !stash.entry(*tp).or_default().contains(d) {
-                                                                stash.entry(*tp).or_default().insert(d.clone());
-                                                                output.session(&time).give(new_vars);
-                                                            }
-                                                        } else {
-                                                            let mut tmp = HashSet::with_capacity(8);
-                                                            tmp.insert(d.clone());
-                                                            stash.insert(*tp, tmp);
-                                                            output.session(&time).give(new_vars);
-                                                        }
-                                                    }
-                                                }
-                                            }
-                                        }
-                                    }
-                                    _ => {}
-                                };
-                            });
-                        });
-
-                        notifier.for_each(&[input.frontier()], |time, _inf| {
-                            if let TimePoint(tp) = time.time() {
-                                stash.remove(&tp);
-                            }
-                        });
-                    }
-                })
-            } else {
-                self.data_stream.unary_frontier(exchange, "Base Stream", move |_cap, _info| {
-                    let mut notifier = FrontierNotificator::new();
-                    let mut stash: HashMap<usize, HashSet<Formula>> = HashMap::new();
-                    move |input, output| {
-                        input.for_each(|time, data| {
-                            notifier.notify_at(time.delayed(&time));
-                            let tp_opt = if let TimePoint(x) = time.time() { Some(x) } else { None };
-                            if tp_opt.is_none() {
-                                output.session(&time.delayed(&Top)).give(vec![]);
-                            }
-                            if data.len() == 0 {
-                                return;
-                            }
-                            let name_copy = f_name.clone();
-
-                            data.iter().for_each(|d| {
-                                match d.clone() {
-                                    Formula::Fact(name, vec) => {
-                                        if vec.is_empty() && name == name_copy {
-                                            output.session(&time).give(vec![]);
-                                        } else {
-                                            if name == name_copy {
-                                                if let Some(tp) = tp_opt {
-                                                    if stash.contains_key(&tp) {
-                                                        if !stash.entry(*tp).or_default().contains(d) {
-                                                            stash.entry(*tp).or_default().insert(d.clone());
-                                                            let mut tmp = Vec::with_capacity(vec.len());
-                                                            for v in vec {
-                                                                match v {
-                                                                    Cst(x) => { tmp.push(x) }
-                                                                    Var(_) => {}
-                                                                }
-                                                            }
-                                                            output.session(&time).give(tmp);
-                                                        }
-                                                    } else {
-                                                        let mut tmp = HashSet::with_capacity(8);
-                                                        tmp.insert(d.clone());
-                                                        stash.insert(*tp, tmp);
-                                                        let mut tmp = Vec::with_capacity(vec.len());
-                                                        for v in vec {
-                                                            match v {
-                                                                Cst(x) => { tmp.push(x) }
-                                                                Var(_) => {}
-                                                            }
-                                                        }
-                                                        output.session(&time).give(tmp);
-                                                    }
-                                                }
-                                            }
-                                        }
-                                    }
-                                    _ => {}
-                                };
-                            });
-                        });
-
-                        notifier.for_each(&[input.frontier()], |time, _inf| {
-                            if let TimePoint(tp) = time.time() {
-                                stash.remove(&tp);
-                            }
-                        });
-                    }
-                })
-            };
-
-        self.stream_map.insert(f.clone(), (f_vars.clone(), output.clone()));
-
-        (f_vars, output)
-    }
     fn create_let_stream(&mut self, visitor: &mut usize, f: &Expr, pred_args: &mut Vec<Arg>, alpha_attrs: &Vec<String>, stream: MonitorStream<G>) -> MonitorStream<G> {
         *visitor = visitor.clone() + 1;
         let (_, mut f_args) = new_split_fact(f);
@@ -361,9 +202,6 @@ impl<'a, G: Scope<Timestamp = TDataTime>> DataflowConstructor<G> {
                 } else {
                     panic!("Output stream for {:?} is missing", plan)
                 }
-
-                /*let (_, stream) = self.create_base_stream(visitor, &plan);
-                (new_attrs, stream)*/
             }
             LhsLogic(e1, t, e) => {
                 let (at, lhs) = self.create_stream_from_evaluation_plan(visitor, *e1.clone(), options.clone(), let_stream_map, let_attrs_map);
@@ -394,12 +232,11 @@ impl<'a, G: Scope<Timestamp = TDataTime>> DataflowConstructor<G> {
             Join(e1, e2) => {
                 let (at, lhs) = self.create_stream_from_evaluation_plan(visitor, *e1.clone(), options.clone(), let_stream_map, let_attrs_map);
                 let (at1, rhs) = self.create_stream_from_evaluation_plan(visitor, *e2.clone(), options, let_stream_map, let_attrs_map);
-                /*if at == at1 {
+                if at == at1 {
                     (at.clone(), lhs.join_equal_attrs(visitor, &rhs, &at).1)
                 } else {
                     (merge_variables_string(at.clone(), at1.clone()), lhs.join(visitor, &rhs, &at, &at1).1)
-                }*/
-                (merge_variables_string(at.clone(), at1.clone()), lhs.join(visitor, &rhs, &at, &at1).1)
+                }
             }
             Next(e1, interval) =>{
                 let (at, stream) = self.create_stream_from_evaluation_plan(visitor, *e1.clone(), options, let_stream_map, let_attrs_map);
