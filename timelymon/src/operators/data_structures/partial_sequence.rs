@@ -1,8 +1,6 @@
 #![allow(dead_code)]
 
 use std::collections::HashMap;
-use std::fmt;
-use std::fmt::Formatter;
 use operators::data_structures::partial_sequence::Intervals::{Interval, Literal};
 use parser::formula_syntax_tree::{Constant};
 use timeunits::TimeInterval;

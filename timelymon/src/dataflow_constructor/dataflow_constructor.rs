@@ -14,7 +14,7 @@ use parse_formula;
 
 use constants::calculate_hash;
 use dataflow_constructor::evaluation_plan_generator::{generate_evaluation_plan, optimize_evaluation_plan};
-use types::{OperatorOptions, Valuation as Record, TDataTime};
+use types::{OperatorOptions, TDataTime, Valuation};
 
 use dataflow_constructor::evaluation_plan_generator::Expr::*;
 use dataflow_constructor::evaluation_plan_generator::*;
@@ -361,6 +361,9 @@ impl<'a, G: Scope<Timestamp = TDataTime>> DataflowConstructor<G> {
                 } else {
                     panic!("Output stream for {:?} is missing", plan)
                 }
+
+                /*let (_, stream) = self.create_base_stream(visitor, &plan);
+                (new_attrs, stream)*/
             }
             LhsLogic(e1, t, e) => {
                 let (at, lhs) = self.create_stream_from_evaluation_plan(visitor, *e1.clone(), options.clone(), let_stream_map, let_attrs_map);

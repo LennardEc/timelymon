@@ -83,10 +83,19 @@ fn aggregate_statistics(timely_res: Vec<usize>, monpoly_res: Vec<usize>) -> Opti
 
 fn run_and_evaluate_timely(policy: String, data_file: String, workers: usize) -> Option<Vec<usize>> {
     let mut watermarks = Vec::new();
+
+    let segments = parse_file_to_segments(PathBuf::from(data_file.clone()));
+    let last_is_not_wm = match segments.last() {
+        Some(seg) => {
+            match seg { Epoch(_) => false, Seg(_, _, _) => true, }
+        } _ => false
+    };
+
     // get lines of watermarks
     match File::open(data_file.clone()) {
         Ok(f) => {
             let file = BufReader::new(&f);
+            let mut c = 0;
             for (line_count, line) in file.lines().enumerate() {
                 let l = line.unwrap();
                 match parser_extended_wrapper(l) {
@@ -95,13 +104,17 @@ fn run_and_evaluate_timely(policy: String, data_file: String, workers: usize) ->
                     }
                     _ => {}
                 }
+                c += 1;
+            }
+
+            if last_is_not_wm {
+                watermarks.push(c+1)
             }
         }
         Err(_) => {return None}
     }
 
     let mut output_results : Vec<usize> = Vec::new();
-    let segments = parse_file_to_segments(PathBuf::from(data_file));
 
     for wm in watermarks {
         let pol = policy.clone();
@@ -179,7 +192,7 @@ fn run_and_evaluate_timely(policy: String, data_file: String, workers: usize) ->
         output_results.push(c);
     }
 
-    if !output_results.is_empty() {
+    if !output_results.is_empty() && last_is_not_wm {
         output_results.push(*output_results.last().unwrap())
     }
 

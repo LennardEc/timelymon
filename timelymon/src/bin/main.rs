@@ -212,12 +212,37 @@ fn execute_from_stdin(policy: String, options: OperatorOptions) -> (Vec<(usize, 
             let mut current_is_set = false;
 
             let mut current_segment = Vec::with_capacity(options.get_step());
-            for line in io::stdin().lines() {
-                match parser_extended_wrapper(line.unwrap()) {
-                    ParserReturn::Data(tp, ts, val) => {
-                        tp_to_ts.entry(tp).or_insert(ts);
-                        if current_is_set {
-                            if tp == current {
+            for line_res in io::stdin().lines() {
+                if let Ok(line) = line_res {
+                    match parser_extended_wrapper(line) {
+                        ParserReturn::Data(tp, ts, val) => {
+                            tp_to_ts.entry(tp).or_insert(ts);
+                            if current_is_set {
+                                if tp == current {
+                                    if options.get_step() == 1 {
+                                        input.session(cap.delayed(&TimePoint(tp))).give(val);
+                                        worker.step();
+                                    } else {
+                                        input.session(cap.delayed(&TimePoint(tp))).give(val);
+                                        threshold += 1;
+                                    }
+                                } else {
+                                    time_input.session(time_cap.delayed(&TimePoint(tp))).give(ts);
+
+                                    if options.get_step() == 1 {
+                                        input.session(cap.delayed(&TimePoint(tp))).give(val.clone());
+                                    }
+
+                                    current = tp;
+                                    worker.step();
+                                    threshold += 1;
+                                    input.session(cap.delayed(&TimePoint(tp))).give(val);
+                                }
+                            } else {
+                                time_input.session(time_cap.delayed(&TimePoint(current))).give(ts);
+                                current = tp;
+                                current_is_set = true;
+
                                 if options.get_step() == 1 {
                                     input.session(cap.delayed(&TimePoint(tp))).give(val);
                                     worker.step();
@@ -225,42 +250,19 @@ fn execute_from_stdin(policy: String, options: OperatorOptions) -> (Vec<(usize, 
                                     input.session(cap.delayed(&TimePoint(tp))).give(val);
                                     threshold += 1;
                                 }
-                            } else {
-                                time_input.session(time_cap.delayed(&TimePoint(tp))).give(ts);
-
-                                if options.get_step() == 1 {
-                                    input.session(cap.delayed(&TimePoint(tp))).give(val.clone());
-                                }
-
-                                current = tp;
-                                worker.step();
-                                threshold += 1;
-                                input.session(cap.delayed(&TimePoint(tp))).give(val);
-                            }
-                        } else {
-                            time_input.session(time_cap.delayed(&TimePoint(current))).give(ts);
-                            current = tp;
-                            current_is_set = true;
-
-                            if options.get_step() == 1 {
-                                input.session(cap.delayed(&TimePoint(tp))).give(val);
-                                worker.step();
-                            } else {
-                                input.session(cap.delayed(&TimePoint(tp))).give(val);
-                                threshold += 1;
                             }
                         }
-                    }
-                    ParserReturn::Watermark(wm) => {
-                        threshold = threshold + current_segment.len();
-                        input.session(cap.delayed(&TimePoint(current))).give_iterator(current_segment.drain(..));
-                        let t = if wm < 0 { 0 } else { wm as usize };
-                        cap.downgrade(&TimePoint(t));
-                        time_cap.downgrade(&TimePoint(t));
-                        worker.step();
-                    }
-                    ParserReturn::Error(s) => {
-                        println!("Parser Error: {}", s);
+                        ParserReturn::Watermark(wm) => {
+                            threshold = threshold + current_segment.len();
+                            input.session(cap.delayed(&TimePoint(current))).give_iterator(current_segment.drain(..));
+                            let t = if wm < 0 { 0 } else { wm as usize };
+                            cap.downgrade(&TimePoint(t));
+                            time_cap.downgrade(&TimePoint(t));
+                            worker.step();
+                        }
+                        ParserReturn::Error(s) => {
+                            println!("Parser Error: {}", s);
+                        }
                     }
                 }
 
@@ -269,7 +271,6 @@ fn execute_from_stdin(policy: String, options: OperatorOptions) -> (Vec<(usize, 
                     threshold = 0;
                 }
             }
-
             worker.step();
 
             time_input.session(cap.delayed(&TDataTime::Top)).give(0);

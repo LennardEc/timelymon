@@ -361,7 +361,7 @@ pub enum Intervals {
     Interval(u64, u64),
 }
 
-impl fmt::Display for Intervals {
+impl Display for Intervals {
     fn fmt(&self, f: &mut Formatter<'_>) -> fmt::Result {
         write!(
             f,
