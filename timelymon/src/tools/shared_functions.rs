@@ -24,21 +24,14 @@ pub fn verify_results(actual: BTreeMap<usize, Vec<Vec<Constant>>>, mut expected:
             if values.len() != exp_values.len() {
                 println!("Unequal number of records at Keys: ({})   actual {} != expected {}", key, values.len(), exp_values.len());
                 let mut hits = 0;
-                /*for v in values.clone() {
+                for v in values.clone() {
                     if exp_values.contains(&v) {
                         hits += 1;
                     } else {
                         println!("{:?}",v);
                     }
                 }
-                println!("{:?}/{:?}", hits, values.len());*/
-                for v in exp_values.clone() {
-                    if values.contains(&v) {
-                        hits += 1;
-                    } else {
-                        println!("{:?}",v);
-                    }
-                }
+                println!("{:?}/{:?}", hits, values.len());
 
                 return false;
             }

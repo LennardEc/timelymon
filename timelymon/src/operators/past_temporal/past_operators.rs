@@ -1,7 +1,6 @@
 use std::cmp::max;
 use std::collections::{HashMap, HashSet};
 use std::ops::Range;
-use itertools::Itertools;
 use timely::dataflow::{Scope, Stream};
 use timely::dataflow::channels::pact::Pipeline;
 use timely::dataflow::operators::{FrontierNotificator, Operator};
@@ -18,7 +17,6 @@ use operators::operator_templates::{binary_advanced_loop_frontier, ternary_front
 use operators::temporal_shared_functions::{deduplicated_output, not_deduplicated_output, process_alpha, process_beta, store_alpha, stream_out_range};
 use parser::formula_syntax_tree::Constant;
 use timeunits::TimeInterval;
-use TS;
 
 pub trait PastOperators<G: Scope<Timestamp = TDataTime>> {
     fn since(
@@ -277,7 +275,7 @@ impl<G: Scope<Timestamp = TDataTime>> PastOperators<G> for Stream<G, Valuation> 
                                 }
                             } else {
                                 // create ds entry and done
-                                let pseq = init_overlap_free_partial_past(interval);
+                                let mut pseq = init_overlap_free_partial_past(interval);
                                 pseq.insert_empty_alpha(tp);
                                 alphas.insert(tuple, Box::new(pseq));
                             }
@@ -303,7 +301,7 @@ impl<G: Scope<Timestamp = TDataTime>> PastOperators<G> for Stream<G, Valuation> 
                                     result = pseq.insert_beta(tuple.clone(), tp, interval, &mut obs_seq);
                                 }
                             } else {
-                                let pseq = init_overlap_free_partial_past(interval);
+                                let mut pseq = init_overlap_free_partial_past(interval);
                                 result = pseq.insert_beta(tuple.clone(), tp, interval, &mut obs_seq);
                                 alphas.insert(key_assignments, Box::new(pseq));
                             }

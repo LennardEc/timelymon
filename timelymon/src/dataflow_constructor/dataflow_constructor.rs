@@ -3,16 +3,13 @@
 use std::collections::{HashMap, HashSet};
 use std::iter::{zip};
 
-use timely::dataflow::channels::pact::{Exchange, Pipeline};
+use timely::dataflow::channels::pact::{Pipeline};
 use timely::dataflow::operators::{Feedback, Map};
 use timely::dataflow::operators::ConnectLoop;
 use timely::dataflow::operators::{Broadcast, Operator};
-use timely::dataflow::operators::FrontierNotificator;
 use timely::dataflow::{Stream, Scope};
 
 use parse_formula;
-
-use constants::calculate_hash;
 use dataflow_constructor::evaluation_plan_generator::{generate_evaluation_plan, optimize_evaluation_plan};
 use types::{OperatorOptions, TDataTime, Valuation};
 

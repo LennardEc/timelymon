@@ -19,6 +19,7 @@ pub trait OverlapFreePartialSequencesPast {
     fn contains_tp(self: &mut Self, tp: usize) -> bool;
 }
 
+#[derive(Eq, PartialEq, Clone, Debug, Hash, Ord, PartialOrd)]
 pub struct Sats {
     pub(crate) timepoints: BTreeSet<usize>,
     pub(crate) beta_satisfactions_sat: Vec<Sat>,

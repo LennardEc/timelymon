@@ -11,7 +11,7 @@ pub trait ReducedSatisfactionDs {
     fn contains(self: &mut Self, tp: usize) -> bool;
 }
 
-#[derive(Default, Clone)]
+#[derive(Hash, Default, Clone, Eq, PartialEq, PartialOrd, Ord, Debug)]
 pub struct ReducedPartialSequence {
     pub(crate) satisfactions: Vec<Intervals>,
 }
@@ -151,7 +151,7 @@ impl ReducedSatisfactionDs for ReducedPartialSequence {
         // remove everything to the left of including time_point like sliding (but always left)
         let mut tmp_ds = ReducedPartialSequence::empty(true);
         tmp_ds.satisfactions = self.satisfactions.clone();
-        tmp_ds.slide_bound(time_point);
+        //tmp_ds.slide_bound(time_point);
         self.satisfactions = tmp_ds.satisfactions;
     }
 
