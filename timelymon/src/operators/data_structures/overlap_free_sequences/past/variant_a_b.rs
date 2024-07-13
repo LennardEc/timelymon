@@ -3,8 +3,9 @@ use std::ops::Range;
 use operators::data_structures::observation_sequence::{ObservationSequence, TimeSeq};
 use operators::data_structures::observation_sequence::InfinityIntervalsReturn::{Interval, Literal};
 use operators::data_structures::overlap_free_sequences::past::overlap_free_sequence::BetaSatisfaction;
-use operators::data_structures::overlap_free_sequences::past::shared_functionalities::{find_index_satA, find_neighbours_a_b, max_tp, min_tp, range_a_b};
+use operators::data_structures::overlap_free_sequences::past::shared_functionalities::{find_index_satA, find_neighbours_a_b, range_a_b};
 use operators::data_structures::overlap_free_sequences::types::SatA;
+use operators::data_structures::shared_functionalities::{max_tp, min_tp};
 use timeunits::TimeInterval;
 
 pub fn insert_variant_a_b(betas: &mut BetaSatisfaction, tp: usize, time_interval: TimeInterval, obs_seq: &mut ObservationSequence) -> Vec<Range<usize>> {

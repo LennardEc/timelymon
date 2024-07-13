@@ -32,7 +32,6 @@ use operators::source::source::extract_base_blue_prints;
 use operators::source::source::SourceBase;
 use types::TDataTime::{TimePoint, Top};
 use operators::support::support_operators::SupportOperators;
-use parser::formula_parser::parse_formula_fact;
 use parser::formula_syntax_tree::Constant::Str;
 use types::Conjunction::JOIN;
 
@@ -729,6 +728,7 @@ mod tests {
     use timely::dataflow::operators::{Probe, UnorderedInput};
 
     use ::{TS};
+    use parser::formula_parser::parse_formula_fact;
     use types::default_options;
 
     use parser::formula_syntax_tree::Constant::{Int, Str};

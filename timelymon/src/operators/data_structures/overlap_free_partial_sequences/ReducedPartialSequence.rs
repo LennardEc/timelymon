@@ -6,7 +6,8 @@ use types::Intervals::{Interval, Literal};
 pub trait ReducedSatisfactionDs {
     fn empty(since_or_until : bool) -> Self;
     fn clone(self: &mut Self) -> Self;
-    fn insert(self: &mut Self, time_point : usize);
+    fn insert(self: &mut Self, time_point : usize) -> Option<Intervals>;
+    fn get(self: &mut Self, time_point : usize) -> Option<Intervals>;
     fn clean_up(self: &mut Self, time_point: usize);
     fn contains(self: &mut Self, tp: usize) -> bool;
 }
@@ -28,11 +29,12 @@ impl ReducedSatisfactionDs for ReducedPartialSequence {
         }
     }
 
-    fn insert(&mut self, time_point: usize) {
+    fn insert(&mut self, time_point: usize) -> Option<Intervals> {
         // add directly if empty
         if self.satisfactions.is_empty() {
-            self.satisfactions.push(Literal(time_point as u64));
-            return;
+            let tmp = Literal(time_point as u64);
+            self.satisfactions.push(tmp);
+            return Some(tmp);
         }
 
         let length = self.satisfactions.len() - 1;
@@ -59,11 +61,18 @@ impl ReducedSatisfactionDs for ReducedPartialSequence {
                     }
                 }
             };
-            match new_elem {
-                Literal(_) => self.satisfactions.push(Literal(time_point as u64)),
-                Interval(_, _) => self.satisfactions[length] = new_elem,
-            }
-            return;
+            let tmp = match new_elem {
+                Literal(_) => {
+                    let tmp = Literal(time_point as u64);
+                    self.satisfactions.push(tmp);
+                    tmp
+                },
+                Interval(_, _) => {
+                    self.satisfactions[length] = new_elem;
+                    new_elem
+                },
+            };
+            return Some(tmp);
         }
 
         let prev_min = &&self.satisfactions[0];
@@ -88,11 +97,18 @@ impl ReducedSatisfactionDs for ReducedPartialSequence {
                     }
                 }
             };
-            match new_elem {
-                Literal(_) => self.satisfactions.insert(0, Literal(time_point as u64)),
-                Interval(_, _) => self.satisfactions[0] = new_elem,
-            }
-            return;
+            let tmp = match new_elem {
+                Literal(_) => {
+                    let tmp = Literal(time_point as u64);
+                    self.satisfactions.insert(0, tmp);
+                    tmp
+                },
+                Interval(_, _) => {
+                    self.satisfactions[0] = new_elem;
+                    new_elem
+                },
+            };
+            return Some(tmp);
         }
 
         // function fails for a number smaller than the current minimum but the case should be handled above [hopefully :)]
@@ -112,7 +128,7 @@ impl ReducedSatisfactionDs for ReducedPartialSequence {
 
         // element already exists
         if index == 0 {
-            return;
+            return None;
         }
 
         let left_connect = compare(&self.satisfactions[index - 1], time_point - 1) == 0;
@@ -127,23 +143,52 @@ impl ReducedSatisfactionDs for ReducedPartialSequence {
                 Literal(a) => *a,
                 Interval(_, a) => *a,
             };
-            self.satisfactions[index] = Interval(left_border, right_border);
+            let tmp = Interval(left_border, right_border);
+            self.satisfactions[index] = tmp;
             self.satisfactions.remove(index - 1);
+            return Some(tmp);
         } else if left_connect {
             let new_elem = match &self.satisfactions[index - 1] {
                 Literal(a) => Interval(*a, time_point as u64),
                 Interval(a, _) => Interval(*a, time_point as u64),
             };
             self.satisfactions[index - 1] = new_elem;
+            return Some(new_elem);
         } else if right_connect {
             let new_elem = match &self.satisfactions[index] {
                 Literal(a) => Interval(time_point as u64, *a),
                 Interval(_, b) => Interval(time_point as u64, *b),
             };
             self.satisfactions[index] = new_elem;
+            return Some(new_elem)
         } else {
-            self.satisfactions.insert(index, Literal(time_point as u64));
+            let tmp = Literal(time_point as u64);
+            self.satisfactions.insert(index, tmp);
+            return Some(tmp);
         }
+    }
+
+    fn get(self: &mut Self, tp: usize) -> Option<Intervals> {
+        if let Some(index) = find_index_neg(&self.satisfactions, tp) {
+            if index == self.satisfactions.len() {
+                None
+            } else {
+                let mut res = None;
+                match self.satisfactions[index] {
+                    Literal(a) => {
+                        if tp == a as usize {
+                            res = Some(Literal(a));
+                        }
+                    }
+                    Interval(a, b) => {
+                        if tp >= a as usize && tp <= b as usize {
+                            res = Some(Interval(a, b))
+                        }
+                    }
+                }
+                res
+            }
+        } else { None }
     }
 
     fn clean_up(self: &mut Self, time_point: usize) {

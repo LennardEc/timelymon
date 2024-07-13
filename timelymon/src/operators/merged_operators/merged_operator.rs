@@ -28,7 +28,7 @@ pub trait TemporalJoin<G: Scope<Timestamp = TDataTime>> {
 }
 
 impl<G: Scope<Timestamp = TDataTime>> TemporalJoin<G> for Stream<G, Valuation> {
-    fn temporal_temporal_connective(self, data_stream: Stream<G, Valuation>, time_stream: Stream<G, usize>, lhs_attrs: &Vec<String>, rhs_attrs: &Vec<String>, lhs_interval: TimeInterval, rhs_interval: TimeInterval, lhs_temporal: Temporal, rhs_temporal: Temporal, conjunction: Conjunction) -> (Vec<String>, Stream<G, Valuation>) {
+    fn temporal_temporal_connective(self, data_stream: Stream<G, Valuation>, time_stream: Stream<G, usize>, lhs_attrs: &Vec<String>, rhs_attrs: &Vec<String>, lhs_interval: TimeInterval, rhs_interval: TimeInterval, lhs_temporal: Temporal, rhs_temporal: Temporal, _conjunction: Conjunction) -> (Vec<String>, Stream<G, Valuation>) {
         println!("Temp Temp");
         let top_chain = Antichain::from_elem(Top);
         let mut obs_seq = ObservationSequence::init();
@@ -175,7 +175,7 @@ impl<G: Scope<Timestamp = TDataTime>> TemporalJoin<G> for Stream<G, Valuation> {
                 }
 
                 notificator.for_each(&[time_input.frontier(), lhs_input.frontier(), rhs_input.frontier()], |time, _| {
-                    if let TimePoint(tp) = time.time().clone() {
+                    if let TimePoint(_tp) = time.time().clone() {
                         /*match (lhs_temporal, rhs_temporal) {
                             (ONCE, ONCE) => {
                                 // downgrade on step
@@ -529,7 +529,7 @@ impl<G: Scope<Timestamp = TDataTime>> TemporalJoin<G> for Stream<G, Valuation> {
                 }
 
                 notificator.for_each(&[time_input.frontier(), rhs_input.frontier()], |time, _| {
-                    if let TimePoint(tp) = time.time().clone() {
+                    if let TimePoint(_tp) = time.time().clone() {
 
                     }
                 });

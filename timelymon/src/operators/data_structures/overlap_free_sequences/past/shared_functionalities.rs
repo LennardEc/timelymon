@@ -1,19 +1,5 @@
-use std::cmp::{max, min, Ordering};
+use std::cmp::{Ordering};
 use operators::data_structures::overlap_free_sequences::types::{Sat0, SatA};
-
-pub fn max_tp(opt: Option<usize>, tp: usize) -> Option<usize> {
-    match opt {
-        None => {Some(tp)}
-        Some(x) => {Some(max(x, tp))}
-    }
-}
-
-pub fn min_tp(opt: Option<usize>, tp: usize) -> Option<usize> {
-    match opt {
-        None => {Some(tp)}
-        Some(x) => {Some(min(x, tp))}
-    }
-}
 
 pub fn range(lower: usize, upper: usize, betas: &Vec<Sat0>, min_opt: Option<usize>, max_opt: Option<usize>) -> (Option<usize>, Option<usize>) {
     if betas.is_empty() {
