@@ -49,6 +49,9 @@ pub fn compare_subscriber(subs : &Subscriber, time_point : usize) -> i8 {
 
 
 pub fn find_index_neg(tmp : &Vec<Intervals>, k: usize) -> Option<usize> {
+    if tmp.len() == 0 {
+        return None
+    }
     let mut start = 0i64;
     let mut end = (tmp.len() - 1) as i64;
     // Traverse the search space

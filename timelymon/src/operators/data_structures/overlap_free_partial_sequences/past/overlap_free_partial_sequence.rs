@@ -113,5 +113,9 @@ impl OverlapFreePartialSequencesPast for BetaAlphaSequence {
 }
 
 pub fn init_overlap_free_partial_past(interval: TimeInterval) -> BetaAlphaSequence {
-    todo!()
+    BetaAlphaSequence {
+        satisfactions: ReducedPartialSequence::empty(true),
+        subscribers: HashMap::new(),
+        interval,
+    }
 }
