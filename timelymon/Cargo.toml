@@ -17,6 +17,7 @@ itertools = "0.11.0"
 clap = { version = "4.4.2", features = ["derive"] }
 structopt = "0.3.5"
 regex = "1.5"
+num-format = "0.4"
 
 [patch.crates-io]
 #timely = { git = 'https://github.com/rafaelcgs10/timely-dataflow' }
@@ -58,6 +59,10 @@ path = "src/bin/randy.rs"
 [[bin]]
 name = "compare"
 path = "src/bin/compare_results.rs"
+
+[[bin]]
+name = "log_analyzer"
+path = "src/bin/log_analyzer.rs"
 
 [features]
 simplify_formulas = []
