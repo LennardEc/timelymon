@@ -223,6 +223,8 @@ impl<G: Scope<Timestamp = TDataTime>> PastOperators<G> for Stream<G, Valuation> 
         let mut obs_seq = ObservationSequence::init();
         let mut results: HashMap<usize, Vec<Valuation>> = HashMap::with_capacity(8);
 
+        let relevant_range = if interval.get_raw_start() == 0 { relevant_range_0_b } else { relevant_range_a_b };
+
         let out = stream_out_range;
         let (output_stream, alpha_feedback, beta_feedback, time_feedback) = ternary_frontier_flow_control(self, rhs_stream, time_stream, "Since", Pipeline, Pipeline, Pipeline, move |capability, _| {
             let mut time_vec = Vec::new();
@@ -236,19 +238,26 @@ impl<G: Scope<Timestamp = TDataTime>> PastOperators<G> for Stream<G, Valuation> 
                     if let TimePoint(tp) = time.time().clone() {
                         notificator.notify_at(time.delayed(&TimePoint(tp)));
                         data.swap(&mut time_vec);
+                        let mut relevant_range_opt : Option<Range<usize>> = None;
+                        let mut ts_ = 0;
                         for ts in time_vec.drain(..) {
+                            ts_ = ts;
                             obs_seq.insert(tp, ts);
+
+                            let a = interval.get_raw_start();
+                            let lower = if a > ts { None } else { Some(ts - a) };
+                            let b = interval.get_raw_end();
+                            let upper = if b > ts { None } else { Some(ts - b) };
+                            relevant_range_opt = relevant_range(lower, upper, &mut obs_seq, tp);
                         }
 
-                        for (_, alpha) in alphas.iter_mut() {
-                            if alpha.contains_tp(tp) { // refine condition or remove
-                                // compute relevant beta
-                                for (tup, vals) in alpha.update(interval, &mut obs_seq, tp..tp+1) {
+                        if let Some(relevant_range) = relevant_range_opt {
+                            for (_, alpha) in alphas.iter_mut() {
+                                for (tup, vals) in alpha.insert_time(interval, &mut obs_seq, relevant_range.clone()) {
                                     if !vals.is_empty() {
                                         out(vals, tup, &mut results);
                                     }
                                 }
-                                // out(res, results)
                             }
                         }
 
@@ -498,7 +507,7 @@ impl<G: Scope<Timestamp = TDataTime>> PastOperators<G> for Stream<G, Valuation> 
         let mut betas: HashMap<Vec<Constant>, Box<dyn OverlapFreeSequencesPast>> = HashMap::with_capacity(8);
         println!("ONCE finite\n   [{:?},{:?})", interval.get_raw_start(), interval.get_raw_end());
 
-        let once_relevant_range = if interval.get_raw_start() == 0 { once_relevant_range_0_b } else { once_relevant_range_a_b };
+        let once_relevant_range = if interval.get_raw_start() == 0 { relevant_range_0_b } else { relevant_range_a_b };
         let out = stream_out_range;
 
         let (output_stream, output_time, output_data) = binary_advanced_loop_frontier(self, time_stream, "Once", Pipeline, Pipeline, move |capability, _info| {
@@ -827,7 +836,7 @@ impl<G: Scope<Timestamp = TDataTime>> PastOperators<G> for Stream<G, Valuation> 
     }
 }
 
-fn once_relevant_range_a_b(lower: Option<usize>, upper: Option<usize>, obs_seq: &mut ObservationSequence, tp: usize) -> Option<Range<usize>> {
+fn relevant_range_a_b(lower: Option<usize>, upper: Option<usize>, obs_seq: &mut ObservationSequence, tp: usize) -> Option<Range<usize>> {
     //println!("Lower {:?}    Upper {:?}", lower, upper);
     let mut range = Some(tp..tp);
     if lower.is_some() && upper.is_some() {
@@ -865,7 +874,7 @@ fn build_range(range: Range<usize>, tp: usize) -> Range<usize> {
     }
 }
 
-fn once_relevant_range_0_b(lower: Option<usize>, upper: Option<usize>, obs_seq: &mut ObservationSequence, _tp: usize) -> Option<Range<usize>> {
+fn relevant_range_0_b(lower: Option<usize>, upper: Option<usize>, obs_seq: &mut ObservationSequence, _tp: usize) -> Option<Range<usize>> {
     if lower.is_some() && upper.is_some() {
         match obs_seq.associated_interval_ts_exact(upper.unwrap(), lower.unwrap()) {
             Literal(a) => {

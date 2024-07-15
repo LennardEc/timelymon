@@ -381,24 +381,15 @@ fn insert_alpha_sats_update(sats: &mut Sats, lower_ind: usize, upper_ind: usize,
 }
 
 fn insert_alpha_sats_update_simple(sats: &mut Sats, new_interval: Intervals, interval: TimeInterval, obs_seq: &mut ObservationSequence) -> Vec<Range<usize>> {
-    let mut res = Vec::with_capacity(2);
+    let mut res = Vec::new();
     if let Some(sat) = sats.beta_satisfactions_sat.get_mut(0) {
-        let (lower, upper) = match new_interval {
-            Literal(a) => {(a as usize,a as usize)}
-            Interval(a, b) => {(a as usize,b as usize)}
+        let upper = match new_interval {
+            Literal(a) => {a as usize}
+            Interval(_a, b) => {b as usize}
         };
-        let new_lower = sat.lowest_seq > lower;
-        let new_upper = sat.highest_seq < upper;
 
-        if new_lower {
-            sat.lowest_seq = lower;
-        }
-
-        if new_upper {
+        if sat.highest_seq < upper {
             sat.highest_seq = upper;
-        }
-
-        if new_lower || new_upper {
             if let Some(new_up) = insert_alpha_compute_sat(obs_seq, interval, sat.tp) {
                 if new_up > sat.highest_out {
                     res.push(sat.highest_out + 1..new_up + 1);
@@ -458,8 +449,29 @@ fn insert_alpha_compute_sat(obs_seq: &mut ObservationSequence, interval: TimeInt
 }
 
 
-pub fn update_time_variant() {
+pub fn update_time_variant(beta_alpha: &mut BetaAlphaSequence, interval: TimeInterval, obs_seq: &mut ObservationSequence, relevant_range: Range<usize>) -> Vec<(Valuation, Vec<Range<usize>>)> {
+    let mut result = Vec::new();
+    for (valuation, sats) in beta_alpha.subscribers.iter_mut() {
+        if sats.beta_satisfactions_sat.len() > 0 {
+            result.push((valuation.clone(), update_time_sats(sats, interval, obs_seq, &relevant_range)));
+        }
+    }
+    result
+}
 
+fn update_time_sats(sats: &mut Sats, interval: TimeInterval, obs_seq: &mut ObservationSequence, relevant_range: &Range<usize>) -> Vec<Range<usize>> {
+    let range_opt = sats.relevant_sats_0_b(Interval(relevant_range.start as u64, relevant_range.end as u64));
+    if range_opt.is_none() {
+        return vec![]
+    }
+
+    let (lower, upper) = range_opt.unwrap();
+    if sats.beta_satisfactions_sat.len() == 1 {
+
+    }
+
+
+    todo!()
 }
 
 fn init_sat(tp: usize, lowest_seq: usize, lowest_out: usize, highest_seq: usize, highest_out: usize) -> Sat {

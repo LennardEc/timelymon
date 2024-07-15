@@ -13,7 +13,7 @@ pub trait OverlapFreePartialSequencesPast {
     fn insert_alpha(self: &mut Self, tp:usize, time_interval: TimeInterval, obs_seq: &mut ObservationSequence) -> Vec<(Valuation, Vec<Range<usize>>)>;
     fn insert_empty_beta(self: &mut Self, tp:usize);
     fn insert_beta(self: &mut Self, tuple: Valuation, tp:usize, time_interval: TimeInterval, obs_seq: &mut ObservationSequence) -> Vec<Range<usize>>;
-    fn update(self: &mut Self, time_interval: TimeInterval, obs_seq: &mut ObservationSequence, relevant_tp: Range<usize>) -> Vec<(Valuation, Vec<Range<usize>>)>;
+    fn insert_time(self: &mut Self, time_interval: TimeInterval, obs_seq: &mut ObservationSequence, relevant_range: Range<usize>) -> Vec<(Valuation, Vec<Range<usize>>)>;
     fn relevant(self: &mut Self, tp: usize) -> bool;
     fn clean_up(self: &mut Self, frontier_tp: usize, interval: TimeInterval, obs_seq: &mut ObservationSequence) -> bool;
     fn set_max_tp(self: &mut Self, max_tp: usize);
@@ -91,7 +91,7 @@ impl OverlapFreePartialSequencesPast for BetaAlphaSequence {
         todo!()
     }
 
-    fn update(self: &mut Self, time_interval: TimeInterval, obs_seq: &mut ObservationSequence, relevant_tp: Range<usize>) -> Vec<(Valuation, Vec<Range<usize>>)> {
+    fn insert_time(self: &mut Self, time_interval: TimeInterval, obs_seq: &mut ObservationSequence, relevant_range: Range<usize>) -> Vec<(Valuation, Vec<Range<usize>>)> {
         todo!()
     }
 

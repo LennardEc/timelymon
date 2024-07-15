@@ -1,5 +1,5 @@
 use nom::{IResult};
-use std::collections::{BTreeMap, HashSet};
+use std::collections::{BTreeMap, HashMap, HashSet};
 use std::io::{BufRead, BufReader};
 use std::path::PathBuf;
 
@@ -159,8 +159,8 @@ pub fn parse_delay_csv_file_to_vec(path: String) -> (usize, Vec<(usize, usize, V
     (tps.len(), agg_res)
 }
 
-pub fn parse_verimon_results(path: String, (flag, max_ts) : (bool, usize)) -> BTreeMap<usize, Vec<Vec<Constant>>> {
-    let mut result: BTreeMap<usize, Vec<Vec<Constant>>> = BTreeMap::new();
+pub fn parse_verimon_results(path: String, (flag, max_ts) : (bool, usize)) -> HashMap<usize, Vec<Vec<Constant>>> {
+    let mut result: HashMap<usize, Vec<Vec<Constant>>> = HashMap::new();
     if let Ok(f) = File::open(path) {
         let file = BufReader::new(&f);
         for line in file.lines() {
@@ -185,8 +185,8 @@ pub fn parse_verimon_results(path: String, (flag, max_ts) : (bool, usize)) -> BT
     result
 }
 
-pub fn parse_timelymon_results(path: String) -> BTreeMap<usize, Vec<Vec<Constant>>> {
-    let mut result: BTreeMap<usize, Vec<Vec<Constant>>> = BTreeMap::new();
+pub fn parse_timelymon_results(path: String) -> HashMap<usize, Vec<Vec<Constant>>> {
+    let mut result: HashMap<usize, Vec<Vec<Constant>>> = HashMap::new();
     if let Ok(f) = File::open(path) {
         let file = BufReader::new(&f);
         for line in file.lines() {

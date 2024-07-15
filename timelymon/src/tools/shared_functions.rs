@@ -1,20 +1,21 @@
-use std::collections::{BTreeMap, HashSet};
+use std::collections::{BTreeMap, HashMap, HashSet};
 use std::fs::File;
 use std::io::{BufRead, BufReader, BufWriter, Write};
 use std::process::Output;
+use itertools::Itertools;
 use parser::csv_parser::{parse_timelymon_results, parse_verimon_results, parser_extended_wrapper, ParserReturn};
 use parser::formula_syntax_tree::Constant;
 use types::Valuation;
 
 static MAX_TS: usize = 500;
 
-pub fn verify_results(actual: BTreeMap<usize, Vec<Vec<Constant>>>, mut expected: BTreeMap<usize, Vec<Vec<Constant>>>) -> bool {
+pub fn verify_results(actual: HashMap<usize, Vec<Vec<Constant>>>, mut expected: HashMap<usize, Vec<Vec<Constant>>>) -> bool {
     if actual.len() != expected.len() {
         println!("Unequal length actual {} != expected {}", actual.len(), expected.len());
         return false;
     }
 
-    for (key, values1) in actual {
+    for (key, values1) in actual.iter().sorted() {
         if let Some(exp_values1) = expected.get_mut(&key) {
             let mut values = HashSet::with_capacity(values1.len());
             for v in values1 { values.insert(v); }
@@ -25,7 +26,7 @@ pub fn verify_results(actual: BTreeMap<usize, Vec<Vec<Constant>>>, mut expected:
                 println!("Unequal number of records at Keys: ({})   actual {} != expected {}", key, values.len(), exp_values.len());
                 let mut hits = 0;
                 for v in values.clone() {
-                    if exp_values.contains(&v) {
+                    if exp_values.contains(v) {
                         hits += 1;
                     } else {
                         println!("{:?}",v);
@@ -36,7 +37,7 @@ pub fn verify_results(actual: BTreeMap<usize, Vec<Vec<Constant>>>, mut expected:
                 return false;
             }
 
-            let x = values.iter().all(|x| if exp_values.contains(x) { true } else {
+            let x = values.into_iter().all(|x| if exp_values.contains(x) { true } else {
                 println!("Tuple {:?} is not in expected results", x);
                 false
             });
@@ -66,8 +67,8 @@ pub fn print_operator_result(res: BTreeMap<usize, Vec<Vec<Constant>>>) {
     });
 }
 
-pub fn build_btree(actual_res: Vec<(usize, Vec<Valuation>)>) -> BTreeMap<usize, Vec<Vec<Constant>>> {
-    let mut btree_res = BTreeMap::new();
+pub fn build_btree(actual_res: Vec<(usize, Vec<Valuation>)>) -> HashMap<usize, Vec<Vec<Constant>>> {
+    let mut btree_res = HashMap::new();
     actual_res.iter().for_each(|(tp, data)| {
         let mut tmp_vec = Vec::new();
         data.iter().for_each(|rec| tmp_vec.push(rec.clone()));
