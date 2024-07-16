@@ -10,7 +10,6 @@ use monitor::parser::csv_parser::parse_gen_fma_wrapper;
 
 use std::env::{set_current_dir};
 use std::collections::HashMap;
-use std::fmt::format;
 use std::fs;
 use std::process::{Command, Output};
 use std::time::Instant;
@@ -484,7 +483,7 @@ fn results_to_csv(result: &mut HashMap<(String, i32, i32, i32, i32, i32), u128>)
 
 #[cfg(test)]
 mod tests {
-    use replace_pattern;
+    use crate::replace_pattern;
 
     #[test]
     fn t1() {
