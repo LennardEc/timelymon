@@ -1,12 +1,12 @@
 use std::collections::{HashMap, HashSet};
 use std::ops::Range;
-use types::Valuation;
-use operators::data_structures::partial_sequence::{PartialSequence, SatisfactionDs};
-use operators::future_temporal::future_operators::mem_until;
-use operators::non_temporal_shared_functions::split_keys_values;
-use operators::past_temporal::past_operators::mem_since;
-use parser::formula_syntax_tree::Constant;
-use timeunits::TimeInterval;
+use crate::types::Valuation;
+use crate::operators::data_structures::partial_sequence::{PartialSequence, SatisfactionDs};
+use crate::operators::future_temporal::future_operators::mem_until;
+use crate::operators::non_temporal_shared_functions::split_keys_values;
+use crate::operators::past_temporal::past_operators::mem_since;
+use crate::parser::formula_syntax_tree::Constant;
+use crate::timeunits::TimeInterval;
 
 pub fn deduplicated_output(vals : Vec<(usize, Vec<Constant>)>, results : &mut HashMap<usize, Vec<Valuation>>, unique_res : &mut HashMap<usize, HashSet<Vec<Constant>>>) {
     for (tp_tmp, sat) in vals {

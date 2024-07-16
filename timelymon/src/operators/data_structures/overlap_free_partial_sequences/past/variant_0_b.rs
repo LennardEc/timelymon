@@ -1,15 +1,15 @@
 use std::cmp::{max, min};
 use std::collections::BTreeSet;
 use std::ops::Range;
-use operators::data_structures::observation_sequence::{InfinityIntervalsReturn, ObservationSequence, TimeSeq};
-use operators::data_structures::overlap_free_partial_sequences::past::overlap_free_partial_sequence::{BetaAlphaSequence, Sats, SearchableSats};
-use operators::data_structures::overlap_free_partial_sequences::past::shared_functionalities::find_neighbours_sat;
-use operators::data_structures::overlap_free_partial_sequences::ReducedPartialSequence::ReducedSatisfactionDs;
-use operators::data_structures::overlap_free_partial_sequences::types::Sat;
-use operators::data_structures::shared_functionalities::{max_tp, min_tp};
-use timeunits::TimeInterval;
-use types::{Intervals, Valuation};
-use types::Intervals::{Interval, Literal};
+use crate::operators::data_structures::observation_sequence::{InfinityIntervalsReturn, ObservationSequence, TimeSeq};
+use crate::operators::data_structures::overlap_free_partial_sequences::past::overlap_free_partial_sequence::{BetaAlphaSequence, Sats, SearchableSats};
+use crate::operators::data_structures::overlap_free_partial_sequences::past::shared_functionalities::find_neighbours_sat;
+use crate::operators::data_structures::overlap_free_partial_sequences::ReducedPartialSequence::ReducedSatisfactionDs;
+use crate::operators::data_structures::overlap_free_partial_sequences::types::Sat;
+use crate::operators::data_structures::shared_functionalities::{max_tp, min_tp};
+use crate::timeunits::TimeInterval;
+use crate::types::{Intervals, Valuation};
+use crate::types::Intervals::{Interval, Literal};
 
 // insert beta
 // beta, time point,
@@ -590,16 +590,16 @@ fn init_sat(tp: usize, lowest_seq: usize, lowest_out: usize, highest_seq: usize,
 mod test {
     use std::ops::Range;
     use itertools::Itertools;
-    use operators::data_structures::observation_sequence::{ObservationSequence, TimeSeq};
-    use operators::data_structures::overlap_free_partial_sequences::past::overlap_free_partial_sequence::{init_overlap_free_partial_past};
-    use operators::data_structures::overlap_free_partial_sequences::past::shared_functionalities::find_neighbours_sat;
-    use operators::data_structures::overlap_free_partial_sequences::past::variant_0_b::{init_sat, insert_alpha_variant, insert_beta_variant, update_time_variant};
-    use operators::data_structures::overlap_free_partial_sequences::ReducedPartialSequence::ReducedSatisfactionDs;
-    use operators::past_temporal::past_operators::relevant_range_0_b;
-    use parser::formula_syntax_tree::Constant::Int;
-    use timeunits::TimeInterval;
-    use TS;
-    use types::Valuation;
+    use crate::operators::data_structures::observation_sequence::{ObservationSequence, TimeSeq};
+    use crate::operators::data_structures::overlap_free_partial_sequences::past::overlap_free_partial_sequence::{init_overlap_free_partial_past};
+    use crate::operators::data_structures::overlap_free_partial_sequences::past::shared_functionalities::find_neighbours_sat;
+    use crate::operators::data_structures::overlap_free_partial_sequences::past::variant_0_b::{init_sat, insert_alpha_variant, insert_beta_variant, update_time_variant};
+    use crate::operators::data_structures::overlap_free_partial_sequences::ReducedPartialSequence::ReducedSatisfactionDs;
+    use crate::operators::past_temporal::past_operators::relevant_range_0_b;
+    use crate::parser::formula_syntax_tree::Constant::Int;
+    use crate::timeunits::TimeInterval;
+    use crate::TS;
+    use crate::types::Valuation;
 
     #[test]
     fn update_time() {

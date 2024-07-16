@@ -3,13 +3,13 @@ mod test {
     use std::cmp::max;
     use timely::dataflow::operators::{Capture, Input, Probe};
     use timely::dataflow::operators::capture::Extract;
-    use operators::non_temporal_shared_functions::{find_common_bound_variables, get_common_variables, split_keys, split_keys_values};
-    use operators::relational::relational_operators::RelationalOperators;
-    use operators::test_infrastructure::{NUM_WORKERS, print_operator_result_t, sort_operator_result};
-    use parser::formula_syntax_tree::Arg;
-    use parser::formula_syntax_tree::Constant::{Int, Str};
-    use types::{Valuation, TDataTime};
-    use types::TDataTime::TimePoint;
+    use crate::operators::non_temporal_shared_functions::{find_common_bound_variables, get_common_variables, split_keys, split_keys_values};
+    use crate::operators::relational::relational_operators::RelationalOperators;
+    use crate::operators::test_infrastructure::{NUM_WORKERS, print_operator_result_t, sort_operator_result};
+    use crate::parser::formula_syntax_tree::Arg;
+    use crate::parser::formula_syntax_tree::Constant::{Int, Str};
+    use crate::types::{Valuation, TDataTime};
+    use crate::types::TDataTime::TimePoint;
 
     #[test]
     fn join_test() {

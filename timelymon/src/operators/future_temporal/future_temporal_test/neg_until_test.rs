@@ -3,14 +3,14 @@ mod test {
     use std::cmp::max;
     use timely::dataflow::operators::{Broadcast, Capture, Probe, UnorderedInput};
     use timely::dataflow::operators::capture::Extract;
-    use operators::future_temporal::future_operators::FutureOperators;
-    use operators::support::support_operators::SupportOperators;
-    use operators::test_infrastructure::{NUM_WORKERS, permutations, sort_operator_result, StreamData};
-    use parser::formula_syntax_tree::Constant::Int;
-    use timeunits::TimeInterval;
-    use TS;
-    use types::{default_options, Valuation, TDataTime};
-    use types::TDataTime::{TimePoint, Top};
+    use crate::operators::future_temporal::future_operators::FutureOperators;
+    use crate::operators::support::support_operators::SupportOperators;
+    use crate::operators::test_infrastructure::{NUM_WORKERS, permutations, sort_operator_result, StreamData};
+    use crate::parser::formula_syntax_tree::Constant::Int;
+    use crate::timeunits::TimeInterval;
+    use crate::TS;
+    use crate::types::{default_options, Valuation, TDataTime};
+    use crate::types::TDataTime::{TimePoint, Top};
 
     #[test]
     fn test_neg_until_property_test() {

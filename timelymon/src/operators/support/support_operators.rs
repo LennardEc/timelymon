@@ -2,11 +2,11 @@ use std::collections::HashMap;
 use timely::dataflow::{Scope, Stream};
 use timely::dataflow::channels::pact::Pipeline;
 use timely::dataflow::operators::{Exchange, Filter, Operator};
-use constants::calculate_hash;
-use operators::non_temporal_shared_functions::{find_common_bound_variables, split_keys_ref};
-use types::{OperatorOptions, Valuation, TDataTime};
-use types::TDataTime::TimePoint;
-use parser::formula_syntax_tree::Constant;
+use crate::constants::calculate_hash;
+use crate::operators::non_temporal_shared_functions::{find_common_bound_variables, split_keys_ref};
+use crate::types::{OperatorOptions, Valuation, TDataTime};
+use crate::types::TDataTime::TimePoint;
+use crate::parser::formula_syntax_tree::Constant;
 use timely::dataflow::operators::Map;
 
 pub trait SupportOperators<G: Scope<Timestamp = TDataTime>> {

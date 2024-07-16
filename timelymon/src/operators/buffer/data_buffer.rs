@@ -4,8 +4,8 @@ use timely::dataflow::{Scope, Stream};
 use timely::dataflow::channels::pact::Pipeline;
 use timely::dataflow::operators::Operator;
 use timely::progress::Antichain;
-use types::{Valuation, TDataTime};
-use types::TDataTime::{TimePoint, Top};
+use crate::types::{Valuation, TDataTime};
+use crate::types::TDataTime::{TimePoint, Top};
 
 pub trait DataBuffers<G: Scope<Timestamp = TDataTime>> {
     fn data_buffer(&self, cycle: &Stream<G, Valuation>, batch_size: usize) -> Stream<G, Valuation>;

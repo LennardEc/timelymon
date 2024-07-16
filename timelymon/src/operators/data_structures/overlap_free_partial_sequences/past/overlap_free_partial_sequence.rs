@@ -1,13 +1,13 @@
 use std::cmp::Ordering;
 use std::collections::{BTreeSet, HashMap};
 use std::ops::Range;
-use operators::data_structures::observation_sequence::ObservationSequence;
-use operators::data_structures::overlap_free_partial_sequences::past::variant_0_b::{insert_alpha_variant, insert_beta_variant, update_time_variant};
-use operators::data_structures::overlap_free_partial_sequences::ReducedPartialSequence::{ReducedPartialSequence, ReducedSatisfactionDs};
-use operators::data_structures::overlap_free_partial_sequences::types::Sat;
-use parser::formula_syntax_tree::Constant;
-use timeunits::TimeInterval;
-use types::{Intervals, Valuation};
+use crate::operators::data_structures::observation_sequence::ObservationSequence;
+use crate::operators::data_structures::overlap_free_partial_sequences::past::variant_0_b::{insert_alpha_variant, insert_beta_variant, update_time_variant};
+use crate::operators::data_structures::overlap_free_partial_sequences::ReducedPartialSequence::{ReducedPartialSequence, ReducedSatisfactionDs};
+use crate::operators::data_structures::overlap_free_partial_sequences::types::Sat;
+use crate::parser::formula_syntax_tree::Constant;
+use crate::timeunits::TimeInterval;
+use crate::types::{Intervals, Valuation};
 
 pub trait OverlapFreePartialSequencesPast {
     fn insert_alpha(self: &mut Self, tp:usize, obs_seq: &mut ObservationSequence) -> Vec<(Valuation, Vec<Range<usize>>)>;

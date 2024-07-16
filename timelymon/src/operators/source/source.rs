@@ -2,15 +2,15 @@ use std::collections::{HashMap, HashSet};
 use timely::dataflow::{Scope, Stream};
 use timely::dataflow::channels::pact::{Exchange};
 use timely::dataflow::operators::{FrontierNotificator};
-use ::{Expr};
-use constants::calculate_hash;
-use dataflow_constructor::dataflow_constructor::{is_simple_mode, match_vars, new_split_fact};
-use Formula;
-use operators::operator_templates::unary_frontier_n_out;
-use parser::formula_syntax_tree::{Arg, Constant};
-use parser::formula_syntax_tree::Arg::{Cst, Var};
-use types::{Valuation, TDataTime};
-use types::TDataTime::{TimePoint};
+use crate::{Expr};
+use crate::constants::calculate_hash;
+use crate::dataflow_constructor::dataflow_constructor::{is_simple_mode, match_vars, new_split_fact};
+use crate::Formula;
+use crate::operators::operator_templates::unary_frontier_n_out;
+use crate::parser::formula_syntax_tree::{Arg, Constant};
+use crate::parser::formula_syntax_tree::Arg::{Cst, Var};
+use crate::types::{Valuation, TDataTime};
+use crate::types::TDataTime::{TimePoint};
 
 pub trait SourceBase<G: Scope<Timestamp = TDataTime>> {
     fn source_base(&self, blue_prints: Vec<Expr>) -> (HashMap<Expr, usize>, Vec<Stream<G, Valuation>>);

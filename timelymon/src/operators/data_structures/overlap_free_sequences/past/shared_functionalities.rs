@@ -1,5 +1,5 @@
 use std::cmp::{Ordering};
-use operators::data_structures::overlap_free_sequences::types::{Sat0, SatA};
+use crate::operators::data_structures::overlap_free_sequences::types::{Sat0, SatA};
 
 pub fn range(lower: usize, upper: usize, betas: &Vec<Sat0>, min_opt: Option<usize>, max_opt: Option<usize>) -> (Option<usize>, Option<usize>) {
     if betas.is_empty() {

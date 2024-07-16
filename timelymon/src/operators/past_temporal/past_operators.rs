@@ -5,18 +5,18 @@ use timely::dataflow::{Scope, Stream};
 use timely::dataflow::channels::pact::Pipeline;
 use timely::dataflow::operators::{FrontierNotificator, Operator};
 use timely::progress::Antichain;
-use types::{OperatorOptions, Valuation, TDataTime};
-use types::TDataTime::{TimePoint, Top};
-use operators::data_structures::observation_sequence::{InfinityIntervalsReturn, ObservationSequence, TimeSeq};
-use operators::data_structures::observation_sequence::InfinityIntervalsReturn::Literal;
-use operators::data_structures::overlap_free_partial_sequences::past::overlap_free_partial_sequence::{init_overlap_free_partial_past, OverlapFreePartialSequencesPast};
-use operators::data_structures::overlap_free_sequences::past::overlap_free_sequence::{init_overlap_free_past, OverlapFreeSequencesPast};
-use operators::data_structures::partial_sequence::{contains, PartialSequence, SatisfactionDs};
-use operators::non_temporal_shared_functions::{get_common_variables, split_keys_values};
-use operators::operator_templates::{binary_advanced_loop_frontier, ternary_frontier, ternary_frontier_flow_control};
-use operators::temporal_shared_functions::{deduplicated_output, not_deduplicated_output, process_alpha, process_beta, store_alpha, stream_out_range};
-use parser::formula_syntax_tree::Constant;
-use timeunits::TimeInterval;
+use crate::types::{OperatorOptions, Valuation, TDataTime};
+use crate::types::TDataTime::{TimePoint, Top};
+use crate::operators::data_structures::observation_sequence::{InfinityIntervalsReturn, ObservationSequence, TimeSeq};
+use crate::operators::data_structures::observation_sequence::InfinityIntervalsReturn::Literal;
+use crate::operators::data_structures::overlap_free_partial_sequences::past::overlap_free_partial_sequence::{init_overlap_free_partial_past, OverlapFreePartialSequencesPast};
+use crate::operators::data_structures::overlap_free_sequences::past::overlap_free_sequence::{init_overlap_free_past, OverlapFreeSequencesPast};
+use crate::operators::data_structures::partial_sequence::{contains, PartialSequence, SatisfactionDs};
+use crate::operators::non_temporal_shared_functions::{get_common_variables, split_keys_values};
+use crate::operators::operator_templates::{binary_advanced_loop_frontier, ternary_frontier, ternary_frontier_flow_control};
+use crate::operators::temporal_shared_functions::{deduplicated_output, not_deduplicated_output, process_alpha, process_beta, store_alpha, stream_out_range};
+use crate::parser::formula_syntax_tree::Constant;
+use crate::timeunits::TimeInterval;
 
 pub trait PastOperators<G: Scope<Timestamp = TDataTime>> {
     fn since(

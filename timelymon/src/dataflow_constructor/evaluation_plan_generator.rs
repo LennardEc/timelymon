@@ -1,12 +1,12 @@
 use std::fmt;
 
-use parser::formula_syntax_tree::Formula::*;
-use parser::formula_syntax_tree::*;
-use timeunits::*;
+use crate::parser::formula_syntax_tree::Formula::*;
+use crate::parser::formula_syntax_tree::*;
+use crate::timeunits::*;
 
-use dataflow_constructor::evaluation_plan_generator::Expr::*;
-use types::Temporal;
-use types::Temporal::{EVENTUALLY};
+use crate::dataflow_constructor::evaluation_plan_generator::Expr::*;
+use crate::types::Temporal;
+use crate::types::Temporal::{EVENTUALLY};
 
 #[derive(Debug, PartialEq, Eq, Clone, Ord, PartialOrd, Hash)]
 pub enum Expr {
@@ -527,13 +527,13 @@ pub fn build_assignment(f: Formula) -> Expr {
 
 #[cfg(test)]
 mod tests {
-    use constants::test_formula;
-    use parse_formula;
+    use crate::constants::test_formula;
+    use crate::parse_formula;
     use super::*;
-    use parser::formula_syntax_tree;
-    use timeunits::TS;
-    use parser::formula_syntax_tree::Arg::Cst;
-    use parser::formula_syntax_tree::Constant::{Int};
+    use crate::parser::formula_syntax_tree;
+    use crate::timeunits::TS;
+    use crate::parser::formula_syntax_tree::Arg::Cst;
+    use crate::parser::formula_syntax_tree::Constant::{Int};
 
     fn test_bool_formula(f: Formula, expected: Expr) {
         let actual = generate_evaluation_plan(&f);

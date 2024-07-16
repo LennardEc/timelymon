@@ -1,4 +1,4 @@
-use operators::data_structures::overlap_free_partial_sequences::types::Sat;
+use crate::operators::data_structures::overlap_free_partial_sequences::types::Sat;
 
 pub fn find_neighbours_sat(v: &Vec<Sat>, tp: usize) -> (Option<usize>, Option<usize>){
     if v.len() == 1 {

@@ -1,7 +1,7 @@
 #![allow(dead_code)]
-use operators::data_structures::partial_sequence::{compare, find_index_neg};
-use types::Intervals;
-use types::Intervals::{Interval, Literal};
+use crate::operators::data_structures::partial_sequence::{compare, find_index_neg};
+use crate::types::Intervals;
+use crate::types::Intervals::{Interval, Literal};
 
 pub trait ReducedSatisfactionDs {
     fn empty(since_or_until : bool) -> Self;

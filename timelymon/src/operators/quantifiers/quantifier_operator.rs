@@ -1,8 +1,8 @@
 use timely::dataflow::{Scope, Stream};
 use timely::dataflow::operators::{Map};
-use types::{Valuation, TDataTime};
-use operators::non_temporal_shared_functions::get_wanted_indices;
-use parser::formula_syntax_tree::Constant;
+use crate::types::{Valuation, TDataTime};
+use crate::operators::non_temporal_shared_functions::get_wanted_indices;
+use crate::parser::formula_syntax_tree::Constant;
 
 pub trait QuantifierOperators<G: Scope<Timestamp = TDataTime>> {
     fn projection(

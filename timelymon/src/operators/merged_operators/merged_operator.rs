@@ -6,17 +6,17 @@ use timely::dataflow::channels::pact::Pipeline;
 use timely::dataflow::operators::{FrontierNotificator, Operator};
 use timely::progress::Antichain;
 use timely::dataflow::channels::pact::Exchange;
-use operators::operator_templates::ternary_frontier;
-use parser::formula_syntax_tree::Constant;
-use types::{Conjunction, Valuation, TDataTime, Temporal};
-use types::TDataTime::{TimePoint, Top};
-use constants::calculate_hash;
-use operators::data_structures::observation_sequence::{InfinityIntervalsReturn, ObservationSequence, TimeSeq};
-use operators::data_structures::observation_sequence::InfinityIntervalsReturn::Literal;
-use operators::non_temporal_shared_functions::{split_keys, split_keys_ref};
-use operators::temporal_shared_functions::{process_interval, process_literal};
-use timeunits::TimeInterval;
-use types::Temporal::{EVENTUALLY, ONCE};
+use crate::operators::operator_templates::ternary_frontier;
+use crate::parser::formula_syntax_tree::Constant;
+use crate::types::{Conjunction, Valuation, TDataTime, Temporal};
+use crate::types::TDataTime::{TimePoint, Top};
+use crate::constants::calculate_hash;
+use crate::operators::data_structures::observation_sequence::{InfinityIntervalsReturn, ObservationSequence, TimeSeq};
+use crate::operators::data_structures::observation_sequence::InfinityIntervalsReturn::Literal;
+use crate::operators::non_temporal_shared_functions::{split_keys, split_keys_ref};
+use crate::operators::temporal_shared_functions::{process_interval, process_literal};
+use crate::timeunits::TimeInterval;
+use crate::types::Temporal::{EVENTUALLY, ONCE};
 
 
 pub trait TemporalJoin<G: Scope<Timestamp = TDataTime>> {
@@ -2274,7 +2274,7 @@ fn eventually_clean_up_time(lhs_interval: TimeInterval, rhs_interval: TimeInterv
 
 #[cfg(test)]
 mod tests {
-    use operators::merged_operators::merged_operator::{eventually_between, find_relevant_key_range_eventually, find_relevant_key_range_once, once_between};
+    use crate::operators::merged_operators::merged_operator::{eventually_between, find_relevant_key_range_eventually, find_relevant_key_range_once, once_between};
 
     #[test]
     fn find_relevant_once() {

@@ -1,8 +1,8 @@
 use rand::prelude::SliceRandom;
-use types::Intervals;
-use parser::formula_syntax_tree::Arg;
-use types::{Valuation, TDataTime};
-use types::Intervals::{Interval, Literal};
+use crate::types::Intervals;
+use crate::parser::formula_syntax_tree::Arg;
+use crate::types::{Valuation, TDataTime};
+use crate::types::Intervals::{Interval, Literal};
 
 #[derive(Abomonation, Clone, Debug, PartialEq, Eq, PartialOrd, Ord)]
 pub enum StreamData { D(usize, Vec<i32>), M(usize, bool)}

@@ -3,7 +3,7 @@ use std::collections::{BTreeMap, HashMap, HashSet};
 use std::io::{BufRead, BufReader};
 use std::path::PathBuf;
 
-use parser::formula_syntax_tree::{Formula, Constant, Arg, build_fact_args};
+use crate::parser::formula_syntax_tree::{Formula, Constant, Arg, build_fact_args};
 use std::fs::File;
 use nom::branch::alt;
 use nom::bytes::complete::{tag, tag_no_case, take_until, take_while};
@@ -11,9 +11,9 @@ use nom::character::complete::{alphanumeric0, char, digit1, multispace0};
 use nom::combinator::opt;
 use nom::multi::{many0, separated_list0};
 
-use parser::csv_parser::ParserReturn::Watermark;
-use parser::csv_parser::Segment::{Epoch, Seg};
-use parser::formula_syntax_tree::Constant::{Int, Str};
+use crate::parser::csv_parser::ParserReturn::Watermark;
+use crate::parser::csv_parser::Segment::{Epoch, Seg};
+use crate::parser::formula_syntax_tree::Constant::{Int, Str};
 
 pub enum Segment {
     Epoch(i64),
@@ -528,11 +528,11 @@ fn pure_number(s: &str) -> IResult<&str, Constant, nom::error::Error<&str>> {
 
 #[cfg(test)]
 mod tests {
-    use parser::csv_parser::{parse_watermark_extended, parser_extended, ParserReturn, tuples_cst, parse_result_cst};
-    use parser::csv_parser::ParserReturn::{Data, Watermark};
-    use parser::formula_syntax_tree::Arg::Cst;
-    use parser::formula_syntax_tree::Constant::{Int, Str};
-    use parser::formula_syntax_tree::Formula::*;
+    use crate::parser::csv_parser::{parse_watermark_extended, parser_extended, ParserReturn, tuples_cst, parse_result_cst};
+    use crate::parser::csv_parser::ParserReturn::{Data, Watermark};
+    use crate::parser::formula_syntax_tree::Arg::Cst;
+    use crate::parser::formula_syntax_tree::Constant::{Int, Str};
+    use crate::parser::formula_syntax_tree::Formula::*;
 
     #[test]
     fn test_parser_ext() {

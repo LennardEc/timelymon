@@ -1,7 +1,7 @@
 use timely::dataflow::{Scope, Stream};
 use timely::dataflow::operators::{Map, Filter};
-use types::{Valuation, TDataTime};
-use parser::formula_syntax_tree::{Arg, Constant};
+use crate::types::{Valuation, TDataTime};
+use crate::parser::formula_syntax_tree::{Arg, Constant};
 
 pub trait FilterOperators<G: Scope<Timestamp = TDataTime>> {
     fn stream_filter(

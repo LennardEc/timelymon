@@ -3,9 +3,9 @@ use std::fs::File;
 use std::io::{BufRead, BufReader, BufWriter, Write};
 use std::process::Output;
 use itertools::Itertools;
-use parser::csv_parser::{parse_timelymon_results, parse_verimon_results, parser_extended_wrapper, ParserReturn};
-use parser::formula_syntax_tree::Constant;
-use types::Valuation;
+use crate::parser::csv_parser::{parse_timelymon_results, parse_verimon_results, parser_extended_wrapper, ParserReturn};
+use crate::parser::formula_syntax_tree::Constant;
+use crate::types::Valuation;
 
 static MAX_TS: usize = 500;
 

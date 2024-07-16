@@ -1,5 +1,5 @@
 use std::fmt;
-use timeunits::TS::*;
+use crate::timeunits::TS::*;
 
 #[derive(Debug, Copy, Clone, PartialEq, Eq, Hash, PartialOrd, Ord, Abomonation)]
 pub struct TimeInterval {

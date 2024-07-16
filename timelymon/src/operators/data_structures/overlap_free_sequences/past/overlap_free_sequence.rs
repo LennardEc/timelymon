@@ -1,15 +1,15 @@
 use std::collections::BTreeSet;
 use std::hash::Hash;
 use std::ops::Range;
-use operators::data_structures::observation_sequence::{ObservationSequence, TimeSeq};
-use operators::data_structures::observation_sequence::InfinityIntervalsReturn::Literal;
-use operators::data_structures::overlap_free_sequences::past::variant_0_b::{insert_variant_0_b, once_insert_0_b, process_time_once_0_b, update_variant_0_b};
-use operators::data_structures::overlap_free_sequences::past::variant_0_inf::{insert_variant_0_inf, is_relevant_0_inf, once_insert_0_inf, process_time_once_0_inf, update_variant_0_inf};
-use operators::data_structures::overlap_free_sequences::past::variant_a_b::{insert_variant_a_b, once_insert_a_b, process_time_once_a_b, update_variant_a_b};
-use operators::data_structures::overlap_free_sequences::past::variant_a_inf::{insert_variant_a_inf, is_relevant_a_inf, once_insert_a_inf, process_time_once_a_inf, update_variant_a_inf};
-use operators::data_structures::overlap_free_sequences::types::{Sat0, SatA};
-use operators::data_structures::shared_functionalities::max_tp;
-use timeunits::TimeInterval;
+use crate::operators::data_structures::observation_sequence::{ObservationSequence, TimeSeq};
+use crate::operators::data_structures::observation_sequence::InfinityIntervalsReturn::Literal;
+use crate::operators::data_structures::overlap_free_sequences::past::variant_0_b::{insert_variant_0_b, once_insert_0_b, process_time_once_0_b, update_variant_0_b};
+use crate::operators::data_structures::overlap_free_sequences::past::variant_0_inf::{insert_variant_0_inf, is_relevant_0_inf, once_insert_0_inf, process_time_once_0_inf, update_variant_0_inf};
+use crate::operators::data_structures::overlap_free_sequences::past::variant_a_b::{insert_variant_a_b, once_insert_a_b, process_time_once_a_b, update_variant_a_b};
+use crate::operators::data_structures::overlap_free_sequences::past::variant_a_inf::{insert_variant_a_inf, is_relevant_a_inf, once_insert_a_inf, process_time_once_a_inf, update_variant_a_inf};
+use crate::operators::data_structures::overlap_free_sequences::types::{Sat0, SatA};
+use crate::operators::data_structures::shared_functionalities::max_tp;
+use crate::timeunits::TimeInterval;
 
 pub trait OverlapFreeSequencesPast {
     fn insert(self: &mut Self, tp:usize, time_interval: TimeInterval, obs_seq: &mut ObservationSequence) -> Vec<Range<usize>>;
@@ -214,17 +214,17 @@ fn clean_up_0_infinite(betas: &mut BetaSatisfaction, frontier_tp: usize,) -> boo
 mod test {
     use std::ops::Range;
     use itertools::Itertools;
-    use operators::data_structures::observation_sequence::{InfinityIntervalsReturn, ObservationSequence, TimeSeq};
-    use operators::data_structures::observation_sequence::InfinityIntervalsReturn::Literal;
-    use operators::data_structures::overlap_free_sequences::past::overlap_free_sequence::{init_overlap_free_past, OverlapFreeSequencesPast};
-    use operators::data_structures::overlap_free_sequences::past::shared_functionalities::{find_neighbours, range, range_a_b};
-    use operators::data_structures::overlap_free_sequences::past::variant_0_b::once_insert_0_b;
-    use operators::data_structures::overlap_free_sequences::past::variant_0_inf::once_insert_0_inf;
-    use operators::data_structures::overlap_free_sequences::past::variant_a_b::once_insert_a_b;
-    use operators::data_structures::overlap_free_sequences::past::variant_a_inf::once_insert_a_inf;
-    use operators::data_structures::overlap_free_sequences::types::{Sat0, SatA};
-    use timeunits::TimeInterval;
-    use TS::{FINITE, INFINITY};
+    use crate::operators::data_structures::observation_sequence::{InfinityIntervalsReturn, ObservationSequence, TimeSeq};
+    use crate::operators::data_structures::observation_sequence::InfinityIntervalsReturn::Literal;
+    use crate::operators::data_structures::overlap_free_sequences::past::overlap_free_sequence::{init_overlap_free_past, OverlapFreeSequencesPast};
+    use crate::operators::data_structures::overlap_free_sequences::past::shared_functionalities::{find_neighbours, range, range_a_b};
+    use crate::operators::data_structures::overlap_free_sequences::past::variant_0_b::once_insert_0_b;
+    use crate::operators::data_structures::overlap_free_sequences::past::variant_0_inf::once_insert_0_inf;
+    use crate::operators::data_structures::overlap_free_sequences::past::variant_a_b::once_insert_a_b;
+    use crate::operators::data_structures::overlap_free_sequences::past::variant_a_inf::once_insert_a_inf;
+    use crate::operators::data_structures::overlap_free_sequences::types::{Sat0, SatA};
+    use crate::timeunits::TimeInterval;
+    use crate::TS::{FINITE, INFINITY};
 
     /*#[test]
     fn clean_up_test() {

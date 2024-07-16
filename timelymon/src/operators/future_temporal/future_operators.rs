@@ -4,16 +4,16 @@ use timely::dataflow::{Scope, Stream};
 use timely::dataflow::channels::pact::Pipeline;
 use timely::dataflow::operators::{FrontierNotificator, Operator};
 use timely::progress::Antichain;
-use types::{OperatorOptions, Valuation, TDataTime};
-use types::TDataTime::{TimePoint, Top};
-use operators::data_structures::observation_sequence::{InfinityIntervalsReturn, ObservationSequence, TimeSeq};
-use operators::data_structures::observation_sequence::InfinityIntervalsReturn::Literal;
-use operators::data_structures::partial_sequence::{contains, PartialSequence, SatisfactionDs};
-use operators::non_temporal_shared_functions::{get_common_variables, split_keys_values};
-use operators::operator_templates::{binary_advanced_loop_frontier, ternary_frontier, unary_simple_loop_frontier};
-use operators::temporal_shared_functions::{deduplicated_output, not_deduplicated_output, process_alpha, process_beta, process_interval, process_literal, store_alpha, stream_deduplicated_output, stream_not_deduplicated_output, stream_out};
-use parser::formula_syntax_tree::Constant;
-use timeunits::TimeInterval;
+use crate::types::{OperatorOptions, Valuation, TDataTime};
+use crate::types::TDataTime::{TimePoint, Top};
+use crate::operators::data_structures::observation_sequence::{InfinityIntervalsReturn, ObservationSequence, TimeSeq};
+use crate::operators::data_structures::observation_sequence::InfinityIntervalsReturn::Literal;
+use crate::operators::data_structures::partial_sequence::{contains, PartialSequence, SatisfactionDs};
+use crate::operators::non_temporal_shared_functions::{get_common_variables, split_keys_values};
+use crate::operators::operator_templates::{binary_advanced_loop_frontier, ternary_frontier, unary_simple_loop_frontier};
+use crate::operators::temporal_shared_functions::{deduplicated_output, not_deduplicated_output, process_alpha, process_beta, process_interval, process_literal, store_alpha, stream_deduplicated_output, stream_not_deduplicated_output, stream_out};
+use crate::parser::formula_syntax_tree::Constant;
+use crate::timeunits::TimeInterval;
 
 pub trait FutureOperators<G: Scope<Timestamp = TDataTime>> {
     fn until(
@@ -113,7 +113,7 @@ impl<G: Scope<Timestamp = TDataTime>> FutureOperators<G> for Stream<G, Valuation
             let mut lhs_vec = Vec::new();
             let mut rhs_vec = Vec::new();
             let mut cap = Some(capability);
-            let mut notificator = FrontierNotificator::new();
+            let mut notificator : FrontierNotificator<TDataTime> = FrontierNotificator::new();
 
             move |time_input, lhs_input,  rhs_input, output| {
                 time_input.for_each(|time, data| {

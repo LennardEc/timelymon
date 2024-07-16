@@ -2,7 +2,7 @@ use std::collections::VecDeque;
 use timely::dataflow::{Scope, Stream};
 use timely::dataflow::channels::pact::Pipeline;
 use timely::dataflow::operators::Operator;
-use types::{Valuation, TDataTime};
+use crate::types::{Valuation, TDataTime};
 
 pub trait TimeBuffers<G: Scope<Timestamp = TDataTime>> {
     fn time_buffer(&self, cycle: &Stream<G, Valuation>) -> Stream<G, usize>;

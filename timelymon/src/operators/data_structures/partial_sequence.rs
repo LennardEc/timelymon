@@ -1,10 +1,10 @@
 #![allow(dead_code)]
 
 use std::collections::HashMap;
-use operators::data_structures::partial_sequence::Intervals::{Interval, Literal};
-use parser::formula_syntax_tree::{Constant};
-use timeunits::TimeInterval;
-use types::Intervals;
+use crate::operators::data_structures::partial_sequence::Intervals::{Interval, Literal};
+use crate::parser::formula_syntax_tree::{Constant};
+use crate::timeunits::TimeInterval;
+use crate::types::Intervals;
 
 pub trait SatisfactionDs {
     fn empty(since_or_until : bool) -> Self;
@@ -595,11 +595,11 @@ mod test_ds {
     use std::vec;
 
     extern crate itertools;
-    use operators::data_structures::partial_sequence::test_ds::itertools::Itertools;
-    use operators::data_structures::partial_sequence::{Intervals, PartialSequence, SatisfactionDs};
-    use operators::data_structures::partial_sequence::Intervals::{Interval, Literal};
-    use parser::formula_syntax_tree::{Constant};
-    use parser::formula_syntax_tree::Constant::Int;
+    use crate::operators::data_structures::partial_sequence::test_ds::itertools::Itertools;
+    use crate::operators::data_structures::partial_sequence::{Intervals, PartialSequence, SatisfactionDs};
+    use crate::operators::data_structures::partial_sequence::Intervals::{Interval, Literal};
+    use crate::parser::formula_syntax_tree::{Constant};
+    use crate::parser::formula_syntax_tree::Constant::Int;
 
     fn interval_eq(int1: Intervals, int2: Intervals) -> bool {
         let res = match int1 {

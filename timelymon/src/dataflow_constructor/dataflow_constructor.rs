@@ -9,31 +9,31 @@ use timely::dataflow::operators::ConnectLoop;
 use timely::dataflow::operators::{Broadcast, Operator};
 use timely::dataflow::{Stream, Scope};
 
-use parse_formula;
-use dataflow_constructor::evaluation_plan_generator::{generate_evaluation_plan, optimize_evaluation_plan};
-use types::{OperatorOptions, TDataTime, Valuation};
+use crate::parse_formula;
+use crate::dataflow_constructor::evaluation_plan_generator::{generate_evaluation_plan, optimize_evaluation_plan};
+use crate::types::{OperatorOptions, TDataTime, Valuation};
 
-use dataflow_constructor::evaluation_plan_generator::Expr::*;
-use dataflow_constructor::evaluation_plan_generator::*;
-use operators::buffer::data_buffer::DataBuffers;
+use crate::dataflow_constructor::evaluation_plan_generator::Expr::*;
+use crate::dataflow_constructor::evaluation_plan_generator::*;
+use crate::operators::buffer::data_buffer::DataBuffers;
 
-use parser::formula_syntax_tree::Arg::*;
-use parser::formula_syntax_tree::*;
+use crate::parser::formula_syntax_tree::Arg::*;
+use crate::parser::formula_syntax_tree::*;
 
-use operators::buffer::time_buffer::TimeBuffers;
-use operators::filter::filters::FilterOperators;
-use operators::future_temporal::future_operators::FutureOperators;
-use operators::merged_operators::merged_operator::TemporalJoin;
-use operators::non_temporal_shared_functions::{find_common_bound_variables, get_wanted_indices};
-use operators::past_temporal::past_operators::PastOperators;
-use operators::quantifiers::quantifier_operator::QuantifierOperators;
-use operators::relational::relational_operators::RelationalOperators;
-use operators::source::source::extract_base_blue_prints;
-use operators::source::source::SourceBase;
-use types::TDataTime::{TimePoint, Top};
-use operators::support::support_operators::SupportOperators;
-use parser::formula_syntax_tree::Constant::Str;
-use types::Conjunction::JOIN;
+use crate::operators::buffer::time_buffer::TimeBuffers;
+use crate::operators::filter::filters::FilterOperators;
+use crate::operators::future_temporal::future_operators::FutureOperators;
+use crate::operators::merged_operators::merged_operator::TemporalJoin;
+use crate::operators::non_temporal_shared_functions::{find_common_bound_variables, get_wanted_indices};
+use crate::operators::past_temporal::past_operators::PastOperators;
+use crate::operators::quantifiers::quantifier_operator::QuantifierOperators;
+use crate::operators::relational::relational_operators::RelationalOperators;
+use crate::operators::source::source::extract_base_blue_prints;
+use crate::operators::source::source::SourceBase;
+use crate::types::TDataTime::{TimePoint, Top};
+use crate::operators::support::support_operators::SupportOperators;
+use crate::parser::formula_syntax_tree::Constant::Str;
+use crate::types::Conjunction::JOIN;
 
 type MonitorStream<G> = Stream<G, Valuation>;
 type DataStream<G> = Stream<G, Formula>;
@@ -734,12 +734,12 @@ mod tests {
     use timely::dataflow::operators::Input;
     use timely::dataflow::operators::{Probe, UnorderedInput};
 
-    use ::{TS};
-    use parser::formula_parser::parse_formula_fact;
-    use types::default_options;
+    use crate::{TS};
+    use crate::parser::formula_parser::parse_formula_fact;
+    use crate::types::default_options;
 
-    use parser::formula_syntax_tree::Constant::{Int, Str};
-    use timeunits::TimeInterval;
+    use crate::parser::formula_syntax_tree::Constant::{Int, Str};
+    use crate::timeunits::TimeInterval;
 
     const NUM_WORKERS: usize = 2;
 

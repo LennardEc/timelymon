@@ -2,11 +2,11 @@
 mod test {
     use timely::dataflow::operators::{Capture, Input, Probe};
     use timely::dataflow::operators::capture::Extract;
-    use operators::filter::filters::FilterOperators;
-    use operators::test_infrastructure::{print_operator_result_t, sort_operator_result};
-    use parser::formula_syntax_tree::Constant::Int;
-    use types::{Valuation, TDataTime};
-    use types::TDataTime::TimePoint;
+    use crate::operators::filter::filters::FilterOperators;
+    use crate::operators::test_infrastructure::{print_operator_result_t, sort_operator_result};
+    use crate::parser::formula_syntax_tree::Constant::Int;
+    use crate::types::{Valuation, TDataTime};
+    use crate::types::TDataTime::TimePoint;
 
     #[test]
     fn test_equality() {

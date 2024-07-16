@@ -13,14 +13,14 @@ use nom::IResult;
 use nom::multi::many0;
 use timely::dataflow::operators::{Capture, Probe, UnorderedInput};
 use timely::dataflow::operators::capture::Extract;
-use ::{create_dataflow, parse_formula};
-use Formula;
-use parser::csv_parser::{parse_file_to_segments, parse_nested_result, parser_extended_wrapper, ParserReturn, Segment};
-use parser::csv_parser::Segment::{Epoch, Seg};
-use tools::paths::PATH_TO_VERIMON;
-use tools::shared_functions::load_formula;
-use types::{default_options, TDataTime};
-use types::TDataTime::TimePoint;
+use crate::{create_dataflow, parse_formula};
+use crate::Formula;
+use crate::parser::csv_parser::{parse_file_to_segments, parse_nested_result, parser_extended_wrapper, ParserReturn, Segment};
+use crate::parser::csv_parser::Segment::{Epoch, Seg};
+use crate::tools::paths::PATH_TO_VERIMON;
+use crate::tools::shared_functions::load_formula;
+use crate::types::{default_options, TDataTime};
+use crate::types::TDataTime::TimePoint;
 
 pub fn count_ahead(path_to_timely_file: String, path_to_monpoly_file: String, path_to_signature: String, policy_file: String, worker: usize) -> Option<(usize, usize, f64)> {
     println!("Run Monpoly");
@@ -258,7 +258,7 @@ fn parse_result_line(input: &str) -> IResult<&str, (usize, usize), nom::error::E
 
 #[cfg(test)]
 mod tests {
-    use tools::count_ahead::{count_ahead, evaluate_monpoly, parse_result_line};
+    use crate::tools::count_ahead::{count_ahead, evaluate_monpoly, parse_result_line};
 
     #[test]
     fn t4() {

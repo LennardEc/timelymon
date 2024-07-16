@@ -9,12 +9,12 @@ use nom::combinator::{opt};
 
 use nom::multi::{separated_list0, separated_list1};
 use nom::sequence::delimited;
-use Formula::{VALUE};
+use crate::Formula::{VALUE};
 
-use parser::formula_syntax_tree::*;
-use parser::formula_parser::Constant::{Str, Int};
-use timeunits::TimeInterval;
-use TS;
+use crate::parser::formula_syntax_tree::*;
+use crate::parser::formula_parser::Constant::{Str, Int};
+use crate::timeunits::TimeInterval;
+use crate::TS;
 
 /// formula       --> iff
 /// iff           --> implication '<->' implication
@@ -567,15 +567,15 @@ fn inf_interval(s: &str) -> IResult<&str, TimeInterval, nom::error::Error<&str>>
 
 #[cfg(test)]
 mod tests {
-    use constants::{default_start_time, TEST_FACT, test_formula};
-    use parse_formula;
-    use parser::formula_syntax_tree::Arg::{Cst, Var};
+    use crate::constants::{default_start_time, TEST_FACT, test_formula};
+    use crate::parse_formula;
+    use crate::parser::formula_syntax_tree::Arg::{Cst, Var};
     
-    use parser::formula_syntax_tree::*;
-    use parser::formula_syntax_tree::Constant::{Int, Str};
-    use parser::formula_parser::{fin_interval, inf_interval, interval};
+    use crate::parser::formula_syntax_tree::*;
+    use crate::parser::formula_syntax_tree::Constant::{Int, Str};
+    use crate::parser::formula_parser::{fin_interval, inf_interval, interval};
 
-    use timeunits::{TimeInterval, TS};
+    use crate::timeunits::{TimeInterval, TS};
 
     #[test]
     fn inf_interval_test() {

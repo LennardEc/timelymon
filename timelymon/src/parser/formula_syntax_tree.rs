@@ -1,11 +1,11 @@
 use std::fmt;
 
-use constants::CONJ_NEG_ERROR;
-use parser::formula_syntax_tree::Formula::*;
+use crate::constants::CONJ_NEG_ERROR;
+use crate::parser::formula_syntax_tree::Formula::*;
 use std::collections::{BTreeSet, HashSet};
-use parser::formula_syntax_tree::Constant::{Int, Str};
+use crate::parser::formula_syntax_tree::Constant::{Int, Str};
 
-use timeunits::*;
+use crate::timeunits::*;
 
 #[derive(Hash, Eq, Clone, Debug, PartialEq, Ord, PartialOrd, Abomonation)]
 pub enum Formula {
@@ -531,8 +531,8 @@ pub fn build_prev(rhs: Formula, interval: TimeInterval) -> Formula {
 
 #[cfg(test)]
 mod tests {
-    use parse_formula;
-    use parser::formula_syntax_tree::{Arg, free_variables_original_order, merge_variables};
+    use crate::parse_formula;
+    use crate::parser::formula_syntax_tree::{Arg, free_variables_original_order, merge_variables};
 
     #[test]
     fn test_merge_variables() {

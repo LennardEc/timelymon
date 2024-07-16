@@ -3,12 +3,12 @@ use std::collections::{HashMap, HashSet};
 use std::iter::zip;
 use timely::dataflow::{Scope, Stream};
 use timely::dataflow::operators::{FrontierNotificator, Operator};
-use types::{Valuation, TDataTime};
-use types::TDataTime::TimePoint;
-use operators::non_temporal_shared_functions::split_keys;
-use parser::formula_syntax_tree::Constant;
-use operators::non_temporal_shared_functions::split_keys_ref;
-use constants::calculate_hash;
+use crate::types::{Valuation, TDataTime};
+use crate::types::TDataTime::TimePoint;
+use crate::operators::non_temporal_shared_functions::split_keys;
+use crate::parser::formula_syntax_tree::Constant;
+use crate::operators::non_temporal_shared_functions::split_keys_ref;
+use crate::constants::calculate_hash;
 use timely::dataflow::channels::pact::Exchange;
 
 pub trait RelationalOperators<G: Scope<Timestamp = TDataTime>> {

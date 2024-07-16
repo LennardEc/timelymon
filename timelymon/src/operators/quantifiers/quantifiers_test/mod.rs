@@ -2,12 +2,12 @@
 mod test {
     use timely::dataflow::operators::{Capture, Input, Probe};
     use timely::dataflow::operators::capture::Extract;
-    use operators::non_temporal_shared_functions::get_wanted_indices;
-    use operators::quantifiers::quantifier_operator::QuantifierOperators;
-    use operators::test_infrastructure::{NUM_WORKERS, print_operator_result_t, sort_operator_result};
-    use parser::formula_syntax_tree::Constant::Int;
-    use types::{Valuation, TDataTime};
-    use types::TDataTime::TimePoint;
+    use crate::operators::non_temporal_shared_functions::get_wanted_indices;
+    use crate::operators::quantifiers::quantifier_operator::QuantifierOperators;
+    use crate::operators::test_infrastructure::{NUM_WORKERS, print_operator_result_t, sort_operator_result};
+    use crate::parser::formula_syntax_tree::Constant::Int;
+    use crate::types::{Valuation, TDataTime};
+    use crate::types::TDataTime::TimePoint;
 
     #[test]
     fn get_wanted_indices_test() {

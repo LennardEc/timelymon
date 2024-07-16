@@ -4,9 +4,9 @@ use timely::order::TotalOrder;
 use timely::PartialOrder;
 use timely::progress::{PathSummary, Timestamp};
 use timely::progress::timestamp::Refines;
-use types::TDataTime::TimePoint;
-use parser::formula_syntax_tree::Constant;
-use types::Intervals::{Interval, Literal};
+use crate::types::TDataTime::TimePoint;
+use crate::parser::formula_syntax_tree::Constant;
+use crate::types::Intervals::{Interval, Literal};
 
 #[derive(Abomonation, Clone, Debug, PartialEq, Eq, PartialOrd, Ord, Hash)]
 pub enum FlowValues {

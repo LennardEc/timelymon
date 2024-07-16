@@ -2,6 +2,8 @@
 name = "timelymon"
 version = "0.3.0"
 authors = ["galinapeycheva <galinap@ethz.ch>", "Dmitriy Traytel <traytel@di.ku.dk>", "Lennard Reese <lere@di.ku.dk>", "Rafael Castro <rasi@di.ku.dk>"]
+edition = "2021"
+rust-version = "1.79.0"
 
 [dependencies]
 nom = "7.1.3"
