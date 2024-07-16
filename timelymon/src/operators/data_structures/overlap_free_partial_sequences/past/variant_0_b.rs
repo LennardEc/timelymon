@@ -468,7 +468,6 @@ fn update_time_sats(sats: &mut Sats, interval: TimeInterval, obs_seq: &mut Obser
         return vec![]
     }
 
-
     if sats.beta_satisfactions_sat.len() == 1 {
         return if let Some(sat) = sats.beta_satisfactions_sat.get_mut(0) {
             //println!("      Single update");
@@ -549,6 +548,7 @@ fn update_time_sats(sats: &mut Sats, interval: TimeInterval, obs_seq: &mut Obser
 
 fn time_update_single(sat: &mut Sat, interval: TimeInterval, obs_seq: &mut ObservationSequence) -> Vec<Range<usize>> {
     let mut result = Vec::new();
+    //println!("\n{:?}", sat);
     // todo compute relevancy
     if sat.highest_seq > sat.highest_out {
         if let Some(new_up) = insert_alpha_compute_sat(obs_seq, interval, sat.tp) {
@@ -558,10 +558,12 @@ fn time_update_single(sat: &mut Sat, interval: TimeInterval, obs_seq: &mut Obser
             }
         }
     }
+    //println!("{:?}\n", sat);
     result
 }
 
 fn time_update_multiple(sats: &mut Sats, new_interval: Intervals, interval: TimeInterval, obs_seq: &mut ObservationSequence, index: usize) -> Option<usize> {
+    //println!("multiple");
     let mut res = None;
     if let Some(sat) = sats.beta_satisfactions_sat.get_mut(index) {
         let upper = match new_interval {

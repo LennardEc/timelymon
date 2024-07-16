@@ -228,7 +228,6 @@ impl<G: Scope<Timestamp = TDataTime>> PastOperators<G> for Stream<G, Valuation> 
 
         let top_chain = Antichain::from_elem(Top);
         let level = options.get_past_flow_control_level();
-
         let relevant_range = if interval.get_raw_start() == 0 { relevant_range_0_b } else { relevant_range_a_b };
 
         let out = stream_out_range;
@@ -357,7 +356,6 @@ impl<G: Scope<Timestamp = TDataTime>> PastOperators<G> for Stream<G, Valuation> 
                         /*alphas.iter_mut().for_each(|(_, ds)| {
                             ds.safe_remove_subscriber(&mut time_table, interval, tp);
                         });
-
                         results.remove(&tp);*/
                     }
                 });
