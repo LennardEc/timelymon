@@ -398,10 +398,18 @@ impl<'a, G: Scope<Timestamp = TDataTime>> DataflowConstructor<G> {
                 let (at, lhs) = self.create_stream_from_evaluation_plan(visitor, *e1.clone(), options.clone(), let_stream_map, let_attrs_map);
                 let (at1, rhs) = self.create_stream_from_evaluation_plan(visitor, *e2.clone(), options.clone(), let_stream_map, let_attrs_map);
 
-                lhs.distribute(&mut 0, true, &at, &at1).since(visitor,
-                    rhs.distribute(&mut 0, false, &at, &at1),
-                    self.time_stream.broadcast().clone(), &at, &at1, interval, options.get_deduplication()
-                )
+                if interval.get_raw_start() == 0 && !interval.is_infinite() {
+                    println!("Since finite");
+                    let x = lhs.distribute(&mut 0, true, &at, &at1).since_finite(visitor,
+                                                                  rhs.distribute(&mut 0, false, &at, &at1),
+                                                                         self.time_stream.broadcast().clone(), &at, &at1, interval, options
+                    );
+                    (x.0, x.1)
+                } else {
+                    lhs.distribute(&mut 0, true, &at, &at1).since(visitor,
+                          rhs.distribute(&mut 0, false, &at, &at1), self.time_stream.broadcast().clone(), &at, &at1, interval, options.get_deduplication()
+                    )
+                }
             }
             Until(e1, e2, interval) => {
                 let (at, lhs) = self.create_stream_from_evaluation_plan(visitor, *e1.clone(), options.clone(), let_stream_map, let_attrs_map);

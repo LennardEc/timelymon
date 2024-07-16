@@ -37,7 +37,8 @@ pub trait PastOperators<G: Scope<Timestamp = TDataTime>> {
         time_stream: Stream<G, usize>,
         lhs_attrs: &Vec<String>,
         rhs_attrs: &Vec<String>,
-        interval: TimeInterval
+        interval: TimeInterval,
+        options: OperatorOptions
     ) -> (Vec<String>, Stream<G, Valuation>, Stream<G, Valuation>, Stream<G, Valuation>, Stream<G, Valuation>);
 
     fn prev(
@@ -211,17 +212,22 @@ impl<G: Scope<Timestamp = TDataTime>> PastOperators<G> for Stream<G, Valuation> 
         (rhs_attrs.clone(), output_stream)
     }
 
-    fn since_finite(self, visitor: &mut usize, rhs_stream: Stream<G, Valuation>, time_stream: Stream<G, usize>, lhs_attrs: &Vec<String>, rhs_attrs: &Vec<String>, interval: TimeInterval,) -> (Vec<String>, Stream<G, Valuation>, Stream<G, Valuation>, Stream<G, Valuation>, Stream<G, Valuation>) {
+    fn since_finite(self, visitor: &mut usize, rhs_stream: Stream<G, Valuation>, time_stream: Stream<G, usize>, lhs_attrs: &Vec<String>, rhs_attrs: &Vec<String>, interval: TimeInterval, options: OperatorOptions) -> (Vec<String>, Stream<G, Valuation>, Stream<G, Valuation>, Stream<G, Valuation>, Stream<G, Valuation>) {
         // update visitor
         *visitor = visitor.clone() + 1;
         // get the common subset and the location of the key variables in the rhs
         let (_, rhs_index_location) = get_common_variables(lhs_attrs.clone(), rhs_attrs.clone());
+
+        println!("  Since finite ");
 
         // data structures
         // alpha_tuple -> SatisfactionDs
         let mut alphas: HashMap<Vec<Constant>, Box<dyn OverlapFreePartialSequencesPast>> = HashMap::with_capacity(8);
         let mut obs_seq = ObservationSequence::init();
         let mut results: HashMap<usize, Vec<Valuation>> = HashMap::with_capacity(8);
+
+        let top_chain = Antichain::from_elem(Top);
+        let level = options.get_past_flow_control_level();
 
         let relevant_range = if interval.get_raw_start() == 0 { relevant_range_0_b } else { relevant_range_a_b };
 
@@ -231,7 +237,7 @@ impl<G: Scope<Timestamp = TDataTime>> PastOperators<G> for Stream<G, Valuation> 
             let mut lhs_vec = Vec::new();
             let mut rhs_vec = Vec::new();
             let mut notificator = FrontierNotificator::new();
-            let mut capas = Some(capability);
+            let mut cap = Some(capability);
 
             move |time_input, lhs_input,  rhs_input, output, alpha_output, beta_output, time_output| {
                 time_input.for_each(|time, data| {
@@ -253,7 +259,7 @@ impl<G: Scope<Timestamp = TDataTime>> PastOperators<G> for Stream<G, Valuation> 
 
                         if let Some(relevant_range) = relevant_range_opt {
                             for (_, alpha) in alphas.iter_mut() {
-                                for (tup, vals) in alpha.insert_time(interval, &mut obs_seq, relevant_range.clone()) {
+                                for (tup, vals) in alpha.insert_time(&mut obs_seq, relevant_range.clone()) {
                                     if !vals.is_empty() {
                                         out(vals, tup, &mut results);
                                     }
@@ -261,7 +267,9 @@ impl<G: Scope<Timestamp = TDataTime>> PastOperators<G> for Stream<G, Valuation> 
                             }
                         }
 
-                        time_output.session(&time).give(vec![]);
+                        if level == 1 || level == 3 {
+                            time_output.session(&time).give(vec![]);
+                        }
                     } else {
                         output.session(&time).give(vec![]);
                     }
@@ -276,7 +284,7 @@ impl<G: Scope<Timestamp = TDataTime>> PastOperators<G> for Stream<G, Valuation> 
                             if alphas.contains_key(&tuple) {
                                 // attempt update
                                 if let Some(pseq) = alphas.get_mut(&tuple) {
-                                    for (tup, vals) in pseq.insert_alpha(tp, interval, &mut obs_seq) {
+                                    for (tup, vals) in pseq.insert_alpha(tp, &mut obs_seq) {
                                         if !vals.is_empty() {
                                             out(vals, tup, &mut results);
                                         }
@@ -285,12 +293,14 @@ impl<G: Scope<Timestamp = TDataTime>> PastOperators<G> for Stream<G, Valuation> 
                             } else {
                                 // create ds entry and done
                                 let mut pseq = init_overlap_free_partial_past(interval);
-                                pseq.insert_empty_alpha(tp);
+                                pseq.insert_alpha(tp, &mut obs_seq);
                                 alphas.insert(tuple, Box::new(pseq));
                             }
                         };
 
-                        alpha_output.session(&time).give(vec![]);
+                        if level == 2 || level == 3 {
+                            alpha_output.session(&time).give(vec![]);
+                        }
                     } else {
                         output.session(&time).give(vec![]);
                     }
@@ -302,33 +312,40 @@ impl<G: Scope<Timestamp = TDataTime>> PastOperators<G> for Stream<G, Valuation> 
                         notificator.notify_at(time.delayed(&TimePoint(tp)));
                         data.swap(&mut rhs_vec);
                         for tuple in rhs_vec.drain(..) {
+
                             // new process beta
                             let key_assignments = split_keys_values(tuple.clone(), rhs_index_location.clone());
-                            let mut result = Vec::new();
+                            let mut result = None;
                             if alphas.contains_key(&key_assignments) {
                                 if let Some(pseq) = alphas.get_mut(&key_assignments) {
-                                    result = pseq.insert_beta(tuple.clone(), tp, interval, &mut obs_seq);
+                                    let res = pseq.insert_beta(tuple, tp, &mut obs_seq);
+                                    result = Some(res);
                                 }
                             } else {
                                 let mut pseq = init_overlap_free_partial_past(interval);
-                                result = pseq.insert_beta(tuple.clone(), tp, interval, &mut obs_seq);
+                                let res = pseq.insert_beta(tuple, tp, &mut obs_seq);
+                                result = Some(res);
                                 alphas.insert(key_assignments, Box::new(pseq));
                             }
 
-                            if !result.is_empty() {
-                                out(result, tuple, &mut results);
+                            if let Some(res) = result {
+                                out(res.1, res.0, &mut results);
                             }
                         };
 
-                        beta_output.session(&time).give(vec![]);
+                        if level == 2 || level == 3 {
+                            beta_output.session(&time).give(vec![]);
+                        }
                     } else {
                         output.session(&time).give(vec![]);
                     }
                 });
 
-                if let Some(cap) = capas.as_mut() {
-                    results.drain().for_each(|(tp, mut data)| {
-                        output.session(&cap.delayed(&TimePoint(tp))).give_iterator(data.drain(..));
+                if let Some(capas) = cap.as_mut() {
+                    println!("    Capas {:?}", capas.time());
+                    results.drain().for_each(|(tp_tmp, mut data)| {
+                        println!("     tp {:?}", tp_tmp);
+                        output.session(&capas.delayed(&TimePoint(tp_tmp))).give_iterator(data.drain(..));
                     });
                 }
 
@@ -341,6 +358,10 @@ impl<G: Scope<Timestamp = TDataTime>> PastOperators<G> for Stream<G, Valuation> 
                         results.remove(&tp);*/
                     }
                 });
+
+                if [lhs_input.frontier(), rhs_input.frontier(), time_input.frontier()].iter().all(|f| !f.less_equal(&Top) || f.frontier() == top_chain.borrow()) {
+                    cap = None;
+                }
             }
         });
 
@@ -874,7 +895,7 @@ fn build_range(range: Range<usize>, tp: usize) -> Range<usize> {
     }
 }
 
-fn relevant_range_0_b(lower: Option<usize>, upper: Option<usize>, obs_seq: &mut ObservationSequence, _tp: usize) -> Option<Range<usize>> {
+pub fn relevant_range_0_b(lower: Option<usize>, upper: Option<usize>, obs_seq: &mut ObservationSequence, _tp: usize) -> Option<Range<usize>> {
     if lower.is_some() && upper.is_some() {
         match obs_seq.associated_interval_ts_exact(upper.unwrap(), lower.unwrap()) {
             Literal(a) => {

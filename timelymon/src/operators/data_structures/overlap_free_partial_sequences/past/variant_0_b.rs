@@ -449,29 +449,131 @@ fn insert_alpha_compute_sat(obs_seq: &mut ObservationSequence, interval: TimeInt
 }
 
 
-pub fn update_time_variant(beta_alpha: &mut BetaAlphaSequence, interval: TimeInterval, obs_seq: &mut ObservationSequence, relevant_range: Range<usize>) -> Vec<(Valuation, Vec<Range<usize>>)> {
+pub fn update_time_variant(beta_alpha: &mut BetaAlphaSequence, obs_seq: &mut ObservationSequence, relevant_range: Range<usize>) -> Vec<(Valuation, Vec<Range<usize>>)> {
     let mut result = Vec::new();
     for (valuation, sats) in beta_alpha.subscribers.iter_mut() {
         if sats.beta_satisfactions_sat.len() > 0 {
-            result.push((valuation.clone(), update_time_sats(sats, interval, obs_seq, &relevant_range)));
+            result.push((valuation.clone(), update_time_sats(sats, beta_alpha.interval, obs_seq, &relevant_range)));
         }
     }
     result
 }
 
 fn update_time_sats(sats: &mut Sats, interval: TimeInterval, obs_seq: &mut ObservationSequence, relevant_range: &Range<usize>) -> Vec<Range<usize>> {
-    let range_opt = sats.relevant_sats_0_b(Interval(relevant_range.start as u64, relevant_range.end as u64));
+    let new_interval = Interval(relevant_range.start as u64, relevant_range.end as u64);
+    let range_opt = sats.relevant_sats_0_b(new_interval);
     if range_opt.is_none() {
         return vec![]
     }
 
-    let (lower, upper) = range_opt.unwrap();
-    if sats.beta_satisfactions_sat.len() == 1 {
 
+    if sats.beta_satisfactions_sat.len() == 1 {
+        return if let Some(sat) = sats.beta_satisfactions_sat.get_mut(0) {
+            time_update_single(sat, interval, obs_seq, relevant_range)
+        } else {
+            vec![]
+        }
     }
 
+    let (lower_ind, upper_ind) = range_opt.unwrap();
+    let mut pending_updates = Vec::with_capacity((lower_ind..upper_ind).len());
+    for index in lower_ind..upper_ind+1 {
+        if let Some(new_upper) = time_update_multiple(sats, new_interval, interval, obs_seq, index) {
+            pending_updates.push((index, new_upper));
+        }
+    }
 
-    todo!()
+    if pending_updates.is_empty() {
+        return vec![]
+    }
+
+    let number_of_updates = pending_updates.len()-1;
+    let mut update_counter = 0;
+
+    // pending updates are consecutive
+    let mut results = Vec::new();
+    let mut off_set = 0isize;
+    let mut remove = false;
+    while number_of_updates >= update_counter {
+        let (beta_index, new_highest) = pending_updates[update_counter];
+        let adjusted_beta_index = (beta_index as isize - off_set) as usize;
+
+        // might be out of bounds after modifying the vector add check
+        let beta = sats.beta_satisfactions_sat.get(adjusted_beta_index).unwrap().clone();
+        //println!("Beta: {:?}", beta);
+        let mut new_beta = beta.clone();
+
+        //let mut over_extends = false;
+        let mut beta_update = false;
+        if let Some(succ) = sats.beta_satisfactions_sat.get_mut(adjusted_beta_index + 1) {
+            let overlap = new_highest >= succ.lowest_out || new_highest + 1 == succ.lowest_out;
+            if !overlap {
+                //println!("    No overlap");
+                // case 1 no overlap output data adjust new_highest
+                results.push(new_beta.highest_out + 1..new_highest + 1);
+                new_beta.highest_out = new_highest;
+                beta_update = true;
+                update_counter += 1;
+            } else {
+                //println!("    Overlap");
+                //over_extends = new_highest > succ.highest;
+                results.push(new_beta.highest_out + 1..succ.lowest_out);
+                succ.lowest_out = beta.lowest_out;
+                succ.lowest_seq = min(succ.lowest_seq, beta.lowest_seq);
+                remove = true;
+                off_set += 1;
+                update_counter += 2;
+            }
+        } else {
+            results.push(new_beta.highest_out + 1..new_highest + 1);
+            new_beta.highest_out = new_highest;
+            beta_update = true;
+            update_counter += 1;
+        }
+
+        if beta_update {
+            sats.max_tp = max_tp(sats.max_tp, max(new_beta.highest_out, new_highest));
+            sats.beta_satisfactions_sat[adjusted_beta_index] = new_beta.clone();
+        }
+
+        if remove {
+            sats.beta_satisfactions_sat.remove(adjusted_beta_index);
+        }
+    }
+
+    results
+}
+
+fn time_update_single(sat: &mut Sat, interval: TimeInterval, obs_seq: &mut ObservationSequence, relevant_range: &Range<usize>) -> Vec<Range<usize>> {
+    let mut result = Vec::new();
+    if relevant_range.start >= sat.tp && relevant_range.end > sat.highest_seq {
+        if let Some(new_up) = insert_alpha_compute_sat(obs_seq, interval, sat.tp) {
+            if new_up > sat.highest_out {
+                result.push(sat.highest_out+1..new_up+1);
+                sat.highest_out = new_up;
+            }
+        }
+    }
+    result
+}
+
+fn time_update_multiple(sats: &mut Sats, new_interval: Intervals, interval: TimeInterval, obs_seq: &mut ObservationSequence, index: usize) -> Option<usize> {
+    let mut res = None;
+    if let Some(sat) = sats.beta_satisfactions_sat.get_mut(index) {
+        let upper = match new_interval {
+            Literal(a) => {a as usize}
+            Interval(_a, b) => {b as usize}
+        };
+
+        if sat.highest_out < upper {
+            if let Some(new_up) = insert_alpha_compute_sat(obs_seq, interval, sat.tp) {
+                if new_up > sat.highest_out {
+                    res = Some(new_up);
+                }
+            }
+        }
+    }
+    res
 }
 
 fn init_sat(tp: usize, lowest_seq: usize, lowest_out: usize, highest_seq: usize, highest_out: usize) -> Sat {
@@ -485,12 +587,58 @@ mod test {
     use operators::data_structures::observation_sequence::{ObservationSequence, TimeSeq};
     use operators::data_structures::overlap_free_partial_sequences::past::overlap_free_partial_sequence::{init_overlap_free_partial_past};
     use operators::data_structures::overlap_free_partial_sequences::past::shared_functionalities::find_neighbours_sat;
-    use operators::data_structures::overlap_free_partial_sequences::past::variant_0_b::{init_sat, insert_alpha_variant, insert_beta_variant};
+    use operators::data_structures::overlap_free_partial_sequences::past::variant_0_b::{init_sat, insert_alpha_variant, insert_beta_variant, update_time_variant};
     use operators::data_structures::overlap_free_partial_sequences::ReducedPartialSequence::ReducedSatisfactionDs;
+    use operators::past_temporal::past_operators::relevant_range_0_b;
     use parser::formula_syntax_tree::Constant::Int;
     use timeunits::TimeInterval;
     use TS;
     use types::Valuation;
+
+    #[test]
+    fn update_time() {
+        let data = vec![0,1,2,3,4];
+        let expected_state = vec![init_sat(0, 0, 0, 4, 4)];
+        let expected_output = vec![1usize,2usize,3usize,4usize];
+        let interval = TimeInterval::new(TS::FINITE(0), TS::FINITE(4));
+
+        let mut c = 1;
+        for perm in data.iter().permutations(data.len()) {
+            let mut obs_seq = ObservationSequence::init();
+            let mut betas = init_overlap_free_partial_past(interval);
+            let _ = insert_beta_variant(&mut betas, vec![Int(0)], 0usize, &mut obs_seq);
+            for d in perm.clone() {
+                let i = *d as usize;
+                let _ = insert_alpha_variant(&mut betas, i, &mut obs_seq);
+            }
+
+            let mut output = Vec::new();
+            for d in perm {
+                let i = *d as usize;
+                let ts = i;
+                let tp = i;
+                println!(" Insert {i}");
+                let _ = obs_seq.insert(i, i);
+
+                let a = interval.get_raw_start();
+                let lower = if a > ts { None } else { Some(ts - a) };
+                let b = interval.get_raw_end();
+                let upper = if b > ts { None } else { Some(ts - b) };
+
+                if let Some(relevant_range) = relevant_range_0_b(lower, upper, &mut obs_seq, tp) {
+                    let res = update_time_variant(&mut betas, &mut obs_seq, relevant_range);
+                    flatten_inner(res, &mut output);
+                }
+            }
+
+            assert_eq!(process_res(&mut output), expected_output);
+            println!("{:?}", betas.subscribers.get(&vec![Int(0)]).unwrap().beta_satisfactions_sat);
+            assert_eq!(expected_state, betas.subscribers.get(&vec![Int(0)]).unwrap().beta_satisfactions_sat);
+
+            println!("---------------------------- iteration {c} \n\n");
+            c+=1;
+        }
+    }
 
     #[test]
     fn update_alpha_single() {

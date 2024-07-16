@@ -2,6 +2,7 @@ use std::cmp::Ordering;
 use std::collections::{BTreeSet, HashMap};
 use std::ops::Range;
 use operators::data_structures::observation_sequence::ObservationSequence;
+use operators::data_structures::overlap_free_partial_sequences::past::variant_0_b::{insert_alpha_variant, insert_beta_variant, update_time_variant};
 use operators::data_structures::overlap_free_partial_sequences::ReducedPartialSequence::{ReducedPartialSequence, ReducedSatisfactionDs};
 use operators::data_structures::overlap_free_partial_sequences::types::Sat;
 use parser::formula_syntax_tree::Constant;
@@ -9,11 +10,9 @@ use timeunits::TimeInterval;
 use types::{Intervals, Valuation};
 
 pub trait OverlapFreePartialSequencesPast {
-    fn insert_empty_alpha(self: &mut Self, tp:usize);
-    fn insert_alpha(self: &mut Self, tp:usize, time_interval: TimeInterval, obs_seq: &mut ObservationSequence) -> Vec<(Valuation, Vec<Range<usize>>)>;
-    fn insert_empty_beta(self: &mut Self, tp:usize);
-    fn insert_beta(self: &mut Self, tuple: Valuation, tp:usize, time_interval: TimeInterval, obs_seq: &mut ObservationSequence) -> Vec<Range<usize>>;
-    fn insert_time(self: &mut Self, time_interval: TimeInterval, obs_seq: &mut ObservationSequence, relevant_range: Range<usize>) -> Vec<(Valuation, Vec<Range<usize>>)>;
+    fn insert_alpha(self: &mut Self, tp:usize, obs_seq: &mut ObservationSequence) -> Vec<(Valuation, Vec<Range<usize>>)>;
+    fn insert_beta(self: &mut Self, tuple: Valuation, tp:usize, obs_seq: &mut ObservationSequence) -> (Valuation, Vec<Range<usize>>);
+    fn insert_time(self: &mut Self, obs_seq: &mut ObservationSequence, relevant_range: Range<usize>) -> Vec<(Valuation, Vec<Range<usize>>)>;
     fn relevant(self: &mut Self, tp: usize) -> bool;
     fn clean_up(self: &mut Self, frontier_tp: usize, interval: TimeInterval, obs_seq: &mut ObservationSequence) -> bool;
     fn set_max_tp(self: &mut Self, max_tp: usize);
@@ -66,33 +65,22 @@ pub struct BetaAlphaSequence {
     pub(crate) subscribers: HashMap<Vec<Constant>, Sats>,
     pub(crate) interval: TimeInterval,
 
-
-    /*insert_variant: fn(&mut BetaAlphaSequence, usize, TimeInterval, &mut ObservationSequence) -> Vec<Range<usize>>,
-    pub(crate) process_time: fn(&mut BetaAlphaSequence, TimeInterval, &mut ObservationSequence, Range<usize>) -> Vec<Range<usize>>,
-    pub(crate) insert_data: fn(&mut BetaAlphaSequence, usize, usize, usize, bool) -> Vec<Range<usize>>,
-    relevant: fn(&mut BetaAlphaSequence, usize) -> bool,
-    update_variant: fn(&mut BetaAlphaSequence, TimeInterval, &mut ObservationSequence, Range<usize>) -> Vec<Range<usize>>,*/
+    beta_variant: fn(&mut BetaAlphaSequence, Valuation, usize, &mut ObservationSequence) -> (Valuation, Vec<Range<usize>>),
+    alpha_vairant: fn(&mut BetaAlphaSequence, usize, &mut ObservationSequence) -> Vec<(Valuation, Vec<Range<usize>>)>,
+    time_variant: fn(&mut BetaAlphaSequence, &mut ObservationSequence, Range<usize>) -> Vec<(Valuation, Vec<Range<usize>>)>,
 }
 
 impl OverlapFreePartialSequencesPast for BetaAlphaSequence {
-    fn insert_empty_alpha(self: &mut Self, tp: usize) {
-        todo!()
+    fn insert_alpha(self: &mut Self, tp: usize, obs_seq: &mut ObservationSequence) -> Vec<(Valuation, Vec<Range<usize>>)> {
+        (self.alpha_vairant)(self, tp, obs_seq)
     }
 
-    fn insert_alpha(self: &mut Self, tp: usize, time_interval: TimeInterval, obs_seq: &mut ObservationSequence) -> Vec<(Valuation, Vec<Range<usize>>)> {
-        todo!()
+    fn insert_beta(self: &mut Self, tuple: Valuation, tp: usize, obs_seq: &mut ObservationSequence) -> (Valuation, Vec<Range<usize>>) {
+        (self.beta_variant)(self, tuple, tp, obs_seq)
     }
 
-    fn insert_empty_beta(self: &mut Self, tp: usize) {
-        todo!()
-    }
-
-    fn insert_beta(self: &mut Self, tuple: Valuation, tp: usize, time_interval: TimeInterval, obs_seq: &mut ObservationSequence) -> Vec<Range<usize>> {
-        todo!()
-    }
-
-    fn insert_time(self: &mut Self, time_interval: TimeInterval, obs_seq: &mut ObservationSequence, relevant_range: Range<usize>) -> Vec<(Valuation, Vec<Range<usize>>)> {
-        todo!()
+    fn insert_time(self: &mut Self, obs_seq: &mut ObservationSequence, relevant_range: Range<usize>) -> Vec<(Valuation, Vec<Range<usize>>)> {
+        (self.time_variant)(self, obs_seq, relevant_range)
     }
 
     fn relevant(self: &mut Self, tp: usize) -> bool {
@@ -117,5 +105,9 @@ pub fn init_overlap_free_partial_past(interval: TimeInterval) -> BetaAlphaSequen
         satisfactions: ReducedPartialSequence::empty(true),
         subscribers: HashMap::new(),
         interval,
+
+        beta_variant: insert_beta_variant,
+        alpha_vairant: insert_alpha_variant,
+        time_variant: update_time_variant,
     }
 }

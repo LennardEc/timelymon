@@ -11,6 +11,7 @@ extern crate clap;
 extern crate rustyline;
 extern crate structopt;
 extern crate regex;
+extern crate num_format;
 
 #[macro_use]
 mod constants;
