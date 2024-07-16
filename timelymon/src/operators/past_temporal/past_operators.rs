@@ -39,7 +39,7 @@ pub trait PastOperators<G: Scope<Timestamp = TDataTime>> {
         rhs_attrs: &Vec<String>,
         interval: TimeInterval,
         options: OperatorOptions
-    ) -> (Vec<String>, Stream<G, Valuation>, Stream<G, Valuation>, Stream<G, Valuation>, Stream<G, Valuation>);
+    ) -> (Vec<String>, Stream<G, Valuation>);//, Stream<G, Valuation>, Stream<G, Valuation>, Stream<G, Valuation>);
 
     fn prev(
         &self,
@@ -212,7 +212,7 @@ impl<G: Scope<Timestamp = TDataTime>> PastOperators<G> for Stream<G, Valuation> 
         (rhs_attrs.clone(), output_stream)
     }
 
-    fn since_finite(self, visitor: &mut usize, rhs_stream: Stream<G, Valuation>, time_stream: Stream<G, usize>, lhs_attrs: &Vec<String>, rhs_attrs: &Vec<String>, interval: TimeInterval, options: OperatorOptions) -> (Vec<String>, Stream<G, Valuation>, Stream<G, Valuation>, Stream<G, Valuation>, Stream<G, Valuation>) {
+    fn since_finite(self, visitor: &mut usize, rhs_stream: Stream<G, Valuation>, time_stream: Stream<G, usize>, lhs_attrs: &Vec<String>, rhs_attrs: &Vec<String>, interval: TimeInterval, options: OperatorOptions) -> (Vec<String>, Stream<G, Valuation>) {//}, Stream<G, Valuation>, Stream<G, Valuation>, Stream<G, Valuation>) {
         // update visitor
         *visitor = visitor.clone() + 1;
         // get the common subset and the location of the key variables in the rhs
@@ -232,24 +232,21 @@ impl<G: Scope<Timestamp = TDataTime>> PastOperators<G> for Stream<G, Valuation> 
         let relevant_range = if interval.get_raw_start() == 0 { relevant_range_0_b } else { relevant_range_a_b };
 
         let out = stream_out_range;
-        let (output_stream, alpha_feedback, beta_feedback, time_feedback) = ternary_frontier_flow_control(self, rhs_stream, time_stream, "Since", Pipeline, Pipeline, Pipeline, move |capability, _| {
+        let output_stream = ternary_frontier(self, rhs_stream, time_stream, "Since", Pipeline, Pipeline, Pipeline, move |capability, _| {
             let mut time_vec = Vec::new();
             let mut lhs_vec = Vec::new();
             let mut rhs_vec = Vec::new();
             let mut notificator = FrontierNotificator::new();
             let mut cap = Some(capability);
 
-            move |time_input, lhs_input,  rhs_input, output, alpha_output, beta_output, time_output| {
+            move |time_input, lhs_input,  rhs_input, output| {//, alpha_output, beta_output, time_output| {
                 time_input.for_each(|time, data| {
                     if let TimePoint(tp) = time.time().clone() {
-                        if let Some(capas) = cap.as_mut() {
-                            notificator.notify_at(capas.delayed(&TimePoint(tp)));
-                        }
+                        notificator.notify_at(time.delayed(&TimePoint(tp)));
                         data.swap(&mut time_vec);
                         let mut relevant_range_opt : Option<Range<usize>> = None;
-                        let mut ts_ = 0;
                         for ts in time_vec.drain(..) {
-                            ts_ = ts;
+                            //println!("@{tp} Time {ts}");
                             obs_seq.insert(tp, ts);
                             let a = interval.get_raw_start();
                             let lower = if a > ts { None } else { Some(ts - a) };
@@ -269,7 +266,7 @@ impl<G: Scope<Timestamp = TDataTime>> PastOperators<G> for Stream<G, Valuation> 
                         }
 
                         if level == 1 || level == 3 {
-                            time_output.session(&time).give(vec![]);
+                            //time_output.session(&time).give(vec![]);
                         }
                     } else {
                         output.session(&time).give(vec![]);
@@ -281,6 +278,7 @@ impl<G: Scope<Timestamp = TDataTime>> PastOperators<G> for Stream<G, Valuation> 
                         notificator.notify_at(time.delayed(&TimePoint(tp)));
                         data.swap(&mut lhs_vec);
                         for tuple in lhs_vec.drain(..) {
+                            //println!("@{tp} Alpha: {:?}", tuple);
                             // new process alpha
                             if alphas.contains_key(&tuple) {
                                 // attempt update
@@ -294,13 +292,17 @@ impl<G: Scope<Timestamp = TDataTime>> PastOperators<G> for Stream<G, Valuation> 
                             } else {
                                 // create ds entry and done
                                 let mut pseq = init_overlap_free_partial_past(interval);
-                                pseq.insert_alpha(tp, &mut obs_seq);
+                                for (tup, vals) in pseq.insert_alpha(tp, &mut obs_seq) {
+                                    if !vals.is_empty() {
+                                        out(vals, tup, &mut results);
+                                    }
+                                }
                                 alphas.insert(tuple, Box::new(pseq));
                             }
                         };
 
                         if level == 2 || level == 3 {
-                            alpha_output.session(&time).give(vec![]);
+                            //alpha_output.session(&time).give(vec![]);
                         }
                     } else {
                         output.session(&time).give(vec![]);
@@ -313,7 +315,7 @@ impl<G: Scope<Timestamp = TDataTime>> PastOperators<G> for Stream<G, Valuation> 
                         notificator.notify_at(time.delayed(&TimePoint(tp)));
                         data.swap(&mut rhs_vec);
                         for tuple in rhs_vec.drain(..) {
-
+                            //println!("@{tp} Beta: {:?}", tuple);
                             // new process beta
                             let key_assignments = split_keys_values(tuple.clone(), rhs_index_location.clone());
                             let mut result = None;
@@ -335,7 +337,7 @@ impl<G: Scope<Timestamp = TDataTime>> PastOperators<G> for Stream<G, Valuation> 
                         };
 
                         if level == 2 || level == 3 {
-                            beta_output.session(&time).give(vec![]);
+                            //beta_output.session(&time).give(vec![]);
                         }
                     } else {
                         output.session(&time).give(vec![]);
@@ -344,11 +346,9 @@ impl<G: Scope<Timestamp = TDataTime>> PastOperators<G> for Stream<G, Valuation> 
 
 
                 if let Some(capas) = cap.as_mut() {
-                    //println!("    Capas {:?}", capas.time());
                     results.drain().for_each(|(tp_tmp, mut data)| {
-                        println!("     tp {:?}", tp_tmp);
-                        let new_cap = &capas.delayed(&Top);
-                        //let x = output.session(new_cap);//.give_iterator(data.drain(..));
+                        let new_cap = &capas.delayed(&TimePoint(tp_tmp));
+                        output.session(new_cap).give_iterator(data.drain(..));
                     });
                 }
 
@@ -368,7 +368,7 @@ impl<G: Scope<Timestamp = TDataTime>> PastOperators<G> for Stream<G, Valuation> 
             }
         });
 
-        (rhs_attrs.clone(), output_stream, alpha_feedback, beta_feedback, time_feedback)
+        (rhs_attrs.clone(), output_stream)//, alpha_feedback, beta_feedback, time_feedback)
     }
 
     fn prev(&self, visitor: &mut usize, time_stream: &Stream<G, usize>, attrs: &Vec<String>, interval : TimeInterval) -> (Vec<String>, Stream<G, Valuation>) {

@@ -66,13 +66,13 @@ pub struct BetaAlphaSequence {
     pub(crate) interval: TimeInterval,
 
     beta_variant: fn(&mut BetaAlphaSequence, Valuation, usize, &mut ObservationSequence) -> (Valuation, Vec<Range<usize>>),
-    alpha_vairant: fn(&mut BetaAlphaSequence, usize, &mut ObservationSequence) -> Vec<(Valuation, Vec<Range<usize>>)>,
+    alpha_variant: fn(&mut BetaAlphaSequence, usize, &mut ObservationSequence) -> Vec<(Valuation, Vec<Range<usize>>)>,
     time_variant: fn(&mut BetaAlphaSequence, &mut ObservationSequence, Range<usize>) -> Vec<(Valuation, Vec<Range<usize>>)>,
 }
 
 impl OverlapFreePartialSequencesPast for BetaAlphaSequence {
     fn insert_alpha(self: &mut Self, tp: usize, obs_seq: &mut ObservationSequence) -> Vec<(Valuation, Vec<Range<usize>>)> {
-        (self.alpha_vairant)(self, tp, obs_seq)
+        (self.alpha_variant)(self, tp, obs_seq)
     }
 
     fn insert_beta(self: &mut Self, tuple: Valuation, tp: usize, obs_seq: &mut ObservationSequence) -> (Valuation, Vec<Range<usize>>) {
@@ -107,7 +107,7 @@ pub fn init_overlap_free_partial_past(interval: TimeInterval) -> BetaAlphaSequen
         interval,
 
         beta_variant: insert_beta_variant,
-        alpha_vairant: insert_alpha_variant,
+        alpha_variant: insert_alpha_variant,
         time_variant: update_time_variant,
     }
 }

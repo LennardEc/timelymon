@@ -179,10 +179,18 @@ impl ReducedSatisfactionDs for ReducedPartialSequence {
                         if tp == a as usize {
                             res = Some(Literal(a));
                         }
+
+                        if tp+1 == a as usize {
+                            res = Some(Interval(tp as u64, a))
+                        }
                     }
                     Interval(a, b) => {
                         if tp >= a as usize && tp <= b as usize {
                             res = Some(Interval(a, b))
+                        }
+
+                        if tp + 1 == a as usize {
+                            res = Some(Interval(tp as u64, b))
                         }
                     }
                 }
