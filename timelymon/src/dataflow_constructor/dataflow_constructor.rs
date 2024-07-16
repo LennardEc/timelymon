@@ -400,10 +400,9 @@ impl<'a, G: Scope<Timestamp = TDataTime>> DataflowConstructor<G> {
 
                 if interval.get_raw_start() == 0 && !interval.is_infinite() {
                     println!("Since finite");
-                    let x = lhs.distribute(&mut 0, true, &at, &at1).since_finite(visitor,
-                                                                  rhs.distribute(&mut 0, false, &at, &at1),
-                                                                         self.time_stream.broadcast().clone(), &at, &at1, interval, options
-                    );
+                    let x = lhs.distribute(&mut 0, true, &at, &at1)
+                        .since_finite(visitor, rhs.distribute(&mut 0, false, &at, &at1),
+                                self.time_stream.broadcast(), &at, &at1, interval, options);
                     (x.0, x.1)
                 } else {
                     lhs.distribute(&mut 0, true, &at, &at1).since(visitor,

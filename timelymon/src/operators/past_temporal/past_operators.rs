@@ -242,14 +242,15 @@ impl<G: Scope<Timestamp = TDataTime>> PastOperators<G> for Stream<G, Valuation> 
             move |time_input, lhs_input,  rhs_input, output, alpha_output, beta_output, time_output| {
                 time_input.for_each(|time, data| {
                     if let TimePoint(tp) = time.time().clone() {
-                        notificator.notify_at(time.delayed(&TimePoint(tp)));
+                        if let Some(capas) = cap.as_mut() {
+                            notificator.notify_at(capas.delayed(&TimePoint(tp)));
+                        }
                         data.swap(&mut time_vec);
                         let mut relevant_range_opt : Option<Range<usize>> = None;
                         let mut ts_ = 0;
                         for ts in time_vec.drain(..) {
                             ts_ = ts;
                             obs_seq.insert(tp, ts);
-
                             let a = interval.get_raw_start();
                             let lower = if a > ts { None } else { Some(ts - a) };
                             let b = interval.get_raw_end();
@@ -341,11 +342,13 @@ impl<G: Scope<Timestamp = TDataTime>> PastOperators<G> for Stream<G, Valuation> 
                     }
                 });
 
+
                 if let Some(capas) = cap.as_mut() {
-                    println!("    Capas {:?}", capas.time());
+                    //println!("    Capas {:?}", capas.time());
                     results.drain().for_each(|(tp_tmp, mut data)| {
                         println!("     tp {:?}", tp_tmp);
-                        output.session(&capas.delayed(&TimePoint(tp_tmp))).give_iterator(data.drain(..));
+                        let new_cap = &capas.delayed(&Top);
+                        //let x = output.session(new_cap);//.give_iterator(data.drain(..));
                     });
                 }
 

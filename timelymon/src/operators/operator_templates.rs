@@ -303,7 +303,6 @@ pub fn ternary_frontier_flow_control<B, L, G, P1, P2, P3>(
 
     builder.build(move |mut capability| {
         let capability_1 = capability.pop().unwrap();
-
         let mut logic = constructor(capability_1, operator_info);
         move |frontiers| {
             let mut time_handle = FrontieredInputHandle::new(&mut time_input, &frontiers[0]);
