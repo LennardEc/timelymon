@@ -98,6 +98,7 @@ impl<G: Scope<Timestamp = TDataTime>> DataBuffers<G> for Stream<G, Valuation> {
                                     caps.downgrade(&TimePoint(tp+1));
                                     retain_val = false;
                                     unique_tps.remove(tp);
+                                    tuples_per_tp.remove(tp);
                                 }
                             }
                             retain_val
