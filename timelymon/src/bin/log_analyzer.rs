@@ -17,6 +17,7 @@ use itertools::Itertools;
 use structopt::StructOpt;
 use monitor::parser::csv_parser::{parser_extended_wrapper, ParserReturn};
 use num_format::{Locale, ToFormattedString};
+use monitor::Formula;
 
 
 #[derive(Debug, StructOpt)]
@@ -30,6 +31,8 @@ fn main() {
     let path = ProgArgs::from_args().path;
 
     let mut events_per_timepoint: HashMap<usize, usize> = HashMap::new();
+    let mut types_of_events: HashMap<String, usize> = HashMap::new();
+
     if let Ok(f) = File::open(path) {
         for line_res in BufReader::new(f).lines() {
             if let Ok(line) = line_res {
@@ -42,6 +45,19 @@ fn main() {
                             }
                             Vacant(entry) => { entry.insert(1); }
                         }
+
+                        match val {
+                            Formula::Fact(name, _) => {
+                                match types_of_events.entry(name) {
+                                    Occupied(mut entry) => {
+                                        let value = entry.get_mut();
+                                        *value += 1;
+                                    }
+                                    Vacant(entry) => { entry.insert(1); }
+                                }
+                            }
+                            _ => {}
+                        }
                     }
                     _ => {}
                 }
@@ -49,10 +65,10 @@ fn main() {
         }
     }
 
-    stats_events_per_timepoints(events_per_timepoint);
+    stats_events_per_timepoints(events_per_timepoint, types_of_events);
 }
 
-fn stats_events_per_timepoints(events_per_timepoints: HashMap<usize, usize>) {
+fn stats_events_per_timepoints(events_per_timepoints: HashMap<usize, usize>, types_of_events: HashMap<String, usize>) {
     if events_per_timepoints.len() == 0 {
         return;
     }
@@ -80,9 +96,15 @@ fn stats_events_per_timepoints(events_per_timepoints: HashMap<usize, usize>) {
     let avg = sum as f64 / events_per_timepoints.len() as f64;
 
     println!("Events per Timepoint:");
-    println!(" Total Number of Events        {:?}", sum.to_formatted_string(&Locale::de));
-    println!(" Number of Timepoints          {:?}", events_per_timepoints.len().to_formatted_string(&Locale::de));
+    println!(" Total Number of Events        {}", sum.to_formatted_string(&Locale::de));
+    println!(" Number of Timepoints          {}", events_per_timepoints.len().to_formatted_string(&Locale::de));
     println!(" Average Events per Timepoint  {:?}", avg);
-    println!(" Maximum Events per Timepoint @{:?} {:?}", max_tp, max_val.to_formatted_string(&Locale::de));
-    println!(" Minimum Events per Timepoint @{:?} {:?}", min_tp, min_val.to_formatted_string(&Locale::de));
+    println!(" Maximum Events per Timepoint  {} (@{:?})", max_val.to_formatted_string(&Locale::de), max_tp);
+    println!(" Minimum Events per Timepoint  {} (@{:?})", min_val.to_formatted_string(&Locale::de), min_tp);
+
+
+    println!("\n\nEvent distribution:");
+    for (name, count) in types_of_events.iter().sorted() {
+        println!(" Event: {name}\n   Count: {count}\n   Percentage: {:.3}%", (*count as f64 / sum as f64)*100.0);
+    }
 }
