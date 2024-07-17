@@ -606,26 +606,9 @@ fn time_update_multiple(sats: &mut Sats, new_interval: Intervals, interval: Time
     res
 }
 
-fn init_sat(tp: usize, lowest_seq: usize, lowest_out: usize, highest_seq: usize, highest_out: usize) -> Sat {
-    Sat { tp, lowest_seq, lowest_out, highest_seq, highest_out, init: true}
-}
-
 pub fn clean_up(beta_alpha: &mut BetaAlphaSequence, frontier_tp: usize, _obs_seq: &mut ObservationSequence) -> bool {
-    //println!("\nFrontier @{frontier_tp}\n{:?}", beta_alpha.satisfactions.satisfactions);
-    /*for (_, subs) in beta_alpha.subscribers.iter_mut() {
-        //println!("\nBefore {:?}", subs.beta_satisfactions_sat);
-        subs.beta_satisfactions_sat.retain(|sat| {
-            if !(sat.highest_seq < frontier_tp) {
-                false
-            } else {
-                true
-            }
-        });
-        //println!("After {:?}\n", subs.beta_satisfactions_sat);
-    }*/
-
+    //maybe at ts based clean_up
     beta_alpha.subscribers.retain(|_, subs| {
-        //println!("\nBefore {:?}", subs.beta_satisfactions_sat);
         subs.beta_satisfactions_sat.retain(|sat| {
             if !(sat.highest_seq < frontier_tp) {
                 false
@@ -634,12 +617,8 @@ pub fn clean_up(beta_alpha: &mut BetaAlphaSequence, frontier_tp: usize, _obs_seq
             }
         });
         !subs.beta_satisfactions_sat.is_empty()
-        //println!("After {:?}\n", subs.beta_satisfactions_sat);
     });
-
     beta_alpha.subscribers.is_empty() && beta_alpha.satisfactions.satisfactions.is_empty()
-
-
 
     /*if let InfinityIntervalsReturn::Literal(frontier_ts) = obs_seq.associated_interval_tp(frontier_tp) {
         let mut continue_retain = true;
@@ -667,6 +646,10 @@ pub fn clean_up(beta_alpha: &mut BetaAlphaSequence, frontier_tp: usize, _obs_seq
             });
         }
     }*/
+}
+
+fn init_sat(tp: usize, lowest_seq: usize, lowest_out: usize, highest_seq: usize, highest_out: usize) -> Sat {
+    Sat { tp, lowest_seq, lowest_out, highest_seq, highest_out, init: true}
 }
 
 #[cfg(test)]

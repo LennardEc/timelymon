@@ -55,13 +55,41 @@ fn star(interval: String, interval1: String) -> String {
     format!("((ONCE {} A(a,b)) AND B(a,c)) AND EVENTUALLY {} C(a,d)", &interval, &interval1)
 }
 
-fn get_formula(name: &str, interval: String, interval1: String) -> String {
-    match name {
-        "Linear" => linear(interval, interval1),
-        "Star" => star(interval, interval1),
-        "Negated_Triangle" => neg_triangle(interval, interval1),
-        "Triangle" => triangle(interval, interval1),
-        _ => linear(interval, interval1)
+
+fn since_linear(interval: String, interval1: String) -> String {
+    format!("EXISTS b. (EXISTS a. A(a,b) SINCE {} B(b,c)) SINCE {} C(c,d)", &interval, &interval1)
+}
+
+fn since_neg_triangle(interval: String, interval1: String) -> String {
+    format!("EXISTS b. (EXISTS a. A(a,b) SINCE {} B(b,c)) SINCE {} C(c,a)", &interval, &interval1)
+}
+
+fn since_triangle(interval: String, interval1: String) -> String {
+    format!("EXISTS b. ((EXISTS a. EXISTS b. A(a,b)) SINCE {} B(b,c)) SINCE {} C(c,a)", &interval, &interval1)
+}
+
+fn since_star(interval: String, interval1: String) -> String {
+    format!("EXISTS b. (EXISTS a. A(a,b) SINCE {} B(b,c)) SINCE {} C(c,d)", &interval, &interval1)
+}
+
+
+fn get_formula(name: &str, interval: String, interval1: String, is_since: bool) -> String {
+    if is_since {
+        match name {
+            "Linear" => since_linear(interval, interval1),
+            "Star" => since_star(interval, interval1),
+            "Negated_Triangle" => since_neg_triangle(interval, interval1),
+            "Triangle" => since_triangle(interval, interval1),
+            _ => since_linear(interval, interval1)
+        }
+    } else {
+        match name {
+            "Linear" => linear(interval, interval1),
+            "Star" => star(interval, interval1),
+            "Negated_Triangle" => neg_triangle(interval, interval1),
+            "Triangle" => triangle(interval, interval1),
+            _ => linear(interval, interval1)
+        }
     }
 }
 
@@ -79,8 +107,9 @@ fn main() {
     let num_runs = ProgArgs::from_args().n_runs;
     let num_workers = ProgArgs::from_args().worker;
     let data_specs = vec![50];//, 100];//, 250];
+    let is_since = true;
     let formulas = vec!["Linear", "Star", "Negated_Triangle", "Triangle"];
-    let intervals = vec![("[0,7)", "[0,7]"), ("[1,7)", "[1,7]"), ("[0,*)", "[0,7)"), ("[1,*)", "[1,7]")];
+    let intervals = vec![("[0,50]", "[0,50]")];//, ("[1,7)", "[1,7]"), ("[0,*)", "[0,7)"), ("[1,*)", "[1,7]")];
         //vec![("[1,*)", "[0,1)"), ("[0,*)", "[0,1)"), ("[5,*)", "[0,1)")];//
     //vec![("[1,*)", "[0,7)"), ("[2,*)", "[0,7]"), ("[3,*)", "[0,7)"), ("[4,*)", "[0,7]")];
         //vec![("[0,15)", "[0,7)"), ("[4,15)", "[0,7]"), ("[0,*)", "[0,7)"), ("[4,*)", "[0,7]")];
@@ -89,7 +118,7 @@ fn main() {
     // create verification sets with verimon
     for formula in formulas.clone() {
         for interval in intervals.clone() {
-            let form = get_formula(formula, interval.0.to_string(), interval.1.to_string());
+            let form = get_formula(formula, interval.0.to_string(), interval.1.to_string(), is_since);
             let path_data = format!("./data/{}/Formula.mfotl", formula.to_string());
             let sig = format!("./data/{}/sig.sig", formula);
             let form_name = format!("./data/{}/Formula.mfotl", formula);
@@ -115,9 +144,9 @@ fn main() {
 
     for formula_name in formulas.clone() {
         for interval in intervals.clone() {
-            let formula = get_formula(formula_name, interval.0.to_string(), interval.1.to_string());
+            let formula = get_formula(formula_name, interval.0.to_string(), interval.1.to_string(), is_since);
             println!("{}", formula);
-            let functions = vec![("reorder_epoch_".to_string(), OooEpoch)];//vec![("".to_string(), InOrder), ("reverse_".to_string(), Reverse), ("reorder_epoch_".to_string(), OooEpoch), ("reorder_tuple_".to_string(), OooTuple), ("delay_input".to_string(), Delay)];
+            let functions = vec![("".to_string(), InOrder), ("reverse_".to_string(), Reverse), ("reorder_epoch_".to_string(), OooEpoch), ("reorder_tuple_".to_string(), OooTuple), ("delay_input".to_string(), Delay)];
 
             for i in 0..num_runs {
                 for (name, mode) in functions.clone() {
@@ -286,11 +315,15 @@ fn input_function(policy: String, path_data: String, path_result: String, worker
         }
     }).unwrap();
 
+    let mut c = 0;
     let actual_res: Vec<_> = recv.extract().iter().cloned()
         .map(|(time, tuples)| {
-            if let TimePoint(tp) = time { (tp, tuples) } else { (0, tuples) } }).collect();
+            if let TimePoint(tp) = time { c += tuples.len(); (tp, tuples) } else { (0, tuples) } }).collect();
 
-    let verdict = verify_results(build_btree(actual_res), expected);
+    let tree = build_btree(actual_res);
+    let l = tree.len();
+    let verdict = verify_results(tree, expected);
     assert!(verdict);
+    println!("---- Number of Time points {:?} ---- tuples {:?}", l, c);
     println!("-------------------- finsihed -------------------");
 }

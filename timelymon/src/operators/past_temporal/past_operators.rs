@@ -218,7 +218,7 @@ impl<G: Scope<Timestamp = TDataTime>> PastOperators<G> for Stream<G, Valuation> 
         // get the common subset and the location of the key variables in the rhs
         let (_, rhs_index_location) = get_common_variables(lhs_attrs.clone(), rhs_attrs.clone());
 
-        println!("  Since finite ");
+        println!("Since finite ");
 
         // data structures
         // alpha_tuple -> SatisfactionDs
