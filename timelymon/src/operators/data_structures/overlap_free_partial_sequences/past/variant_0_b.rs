@@ -368,6 +368,7 @@ fn insert_alpha_sats_update(sats: &mut Sats, lower_ind: usize, upper_ind: usize,
                 update_counter += 2;
             }
         } else {
+            //println!("    Other");
             results.push(new_beta.highest_out+1..new_highest+1);
             new_beta.highest_out = new_highest;
             beta_update = true;
@@ -494,7 +495,7 @@ fn update_time_sats(sats: &mut Sats, interval: TimeInterval, obs_seq: &mut Obser
 
     if sats.beta_satisfactions_sat.len() == 1 {
         return if let Some(sat) = sats.beta_satisfactions_sat.get_mut(0) {
-            //println!("      Single update");
+            //println!("      Time Single update");
             time_update_single(sat, interval, obs_seq)
         } else {
             vec![]
@@ -534,14 +535,14 @@ fn update_time_sats(sats: &mut Sats, interval: TimeInterval, obs_seq: &mut Obser
         if let Some(succ) = sats.beta_satisfactions_sat.get_mut(adjusted_beta_index + 1) {
             let overlap = new_highest >= succ.lowest_out || new_highest + 1 == succ.lowest_out;
             if !overlap {
-                //println!("    No overlap");
+                //println!("    Time No overlap");
                 // case 1 no overlap output data adjust new_highest
                 results.push(new_beta.highest_out + 1..new_highest + 1);
                 new_beta.highest_out = new_highest;
                 beta_update = true;
                 update_counter += 1;
             } else {
-                //println!("    Overlap");
+                //println!("    Time Overlap");
                 //over_extends = new_highest > succ.highest;
                 results.push(new_beta.highest_out + 1..succ.lowest_out);
                 succ.lowest_out = beta.lowest_out;
@@ -551,6 +552,7 @@ fn update_time_sats(sats: &mut Sats, interval: TimeInterval, obs_seq: &mut Obser
                 update_counter += 2;
             }
         } else {
+            //println!("    Time Other");
             results.push(new_beta.highest_out + 1..new_highest + 1);
             new_beta.highest_out = new_highest;
             beta_update = true;
