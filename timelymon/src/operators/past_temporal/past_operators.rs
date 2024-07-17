@@ -353,10 +353,13 @@ impl<G: Scope<Timestamp = TDataTime>> PastOperators<G> for Stream<G, Valuation> 
 
                 notificator.for_each(&[time_input.frontier(), lhs_input.frontier(), rhs_input.frontier()], |time, _| {
                     if let TimePoint(tp) = time.time().clone() {
-                        /*alphas.iter_mut().for_each(|(_, ds)| {
-                            ds.safe_remove_subscriber(&mut time_table, interval, tp);
+                        alphas.retain(|_, alpha| {
+                            !alpha.clean_up(tp, &mut obs_seq)
                         });
-                        results.remove(&tp);*/
+
+                        if let Some(capas) = cap.as_mut() {
+                            capas.downgrade(&TimePoint(tp));
+                        }
                     }
                 });
 

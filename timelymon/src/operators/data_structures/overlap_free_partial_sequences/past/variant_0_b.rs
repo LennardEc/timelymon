@@ -22,7 +22,7 @@ pub fn insert_beta_variant(beta_alpha: &mut BetaAlphaSequence, valuation: Valuat
         }
     }
 
-    //println!("PSeq: {:?}", beta_alpha.satisfactions.satisfactions);
+    //println!("  PSeq: {:?}", beta_alpha.satisfactions.satisfactions);
     // find relevant partial sequence
     let relevant_seq = insert_beta_relevant_sequence(beta_alpha, tp);
     //println!("  Relevant Seq {:?}", relevant_seq);
@@ -33,7 +33,7 @@ pub fn insert_beta_variant(beta_alpha: &mut BetaAlphaSequence, valuation: Valuat
 
     // insert into sats
     let x = insert_into_sats(beta_alpha, valuation, sat);
-    //println!("{:?} -> {:?}", x.0, x.1);
+    //println!("  {:?} -> {:?}\n", x.0, x.1);
     x
 }
 
@@ -293,23 +293,29 @@ pub fn insert_alpha_variant(beta_alpha: &mut BetaAlphaSequence, tp: usize, obs_s
     }
 
     let new_interval = new_interval_op.unwrap();
-    let mut res = Vec::with_capacity(4);
+    let mut result = Vec::with_capacity(4);
+    //println!("  {:?}", beta_alpha.satisfactions.satisfactions);
+    //println!("  Interval {:?}", new_interval);
     for (valuation, sats) in beta_alpha.subscribers.iter_mut() {
         // find relevant entries
         if sats.beta_satisfactions_sat.len() > 0 {
             if let Some((lower, upper)) = sats.relevant_sats_0_b(new_interval) {
                 // perform the update
-                res.push((valuation.clone(), insert_alpha_sats_update(sats, lower, upper, new_interval, beta_alpha.interval, obs_seq)));
+                let res = insert_alpha_sats_update(sats, lower, upper, new_interval, beta_alpha.interval, obs_seq);
+                if !res.is_empty() {
+                    result.push((valuation.clone(), res));
+                }
             }
         }
     }
-
-    res
+    //println!("  Result: {:?}\n", result);
+    result
 }
 
 fn insert_alpha_sats_update(sats: &mut Sats, lower_ind: usize, upper_ind: usize, new_interval: Intervals, interval: TimeInterval, obs_seq: &mut ObservationSequence) -> Vec<Range<usize>> {
     if sats.beta_satisfactions_sat.len() == 1 {
-       return insert_alpha_sats_update_simple(sats, new_interval, interval, obs_seq)
+        //println!("    Simple case");
+        return insert_alpha_sats_update_simple(sats, new_interval, interval, obs_seq)
     }
 
     let mut pending_updates = Vec::with_capacity((lower_ind..upper_ind).len());
@@ -383,17 +389,28 @@ fn insert_alpha_sats_update(sats: &mut Sats, lower_ind: usize, upper_ind: usize,
 fn insert_alpha_sats_update_simple(sats: &mut Sats, new_interval: Intervals, interval: TimeInterval, obs_seq: &mut ObservationSequence) -> Vec<Range<usize>> {
     let mut res = Vec::new();
     if let Some(sat) = sats.beta_satisfactions_sat.get_mut(0) {
-        let upper = match new_interval {
-            Literal(a) => {a as usize}
-            Interval(_a, b) => {b as usize}
+        //println!("     Sat: {:?}", sat);
+        //println!("     Interval: {:?}", new_interval);
+        let (lower, upper) = match new_interval {
+            Literal(a) => {(a as usize, a as usize)}
+            Interval(a, b) => {(a as usize, b as usize)}
         };
+        //println!("     upper: {:?}", upper);
 
-        if sat.highest_seq < upper {
+        //println!("     {:?} < {:?} => {:?}", sat.highest_seq, upper, sat.highest_seq < upper);
+        let connects = sat.lowest_seq >= lower || sat.lowest_seq+1 == lower;
+        //println!("     {:?} >= {:?} || {:?} == {:?}  ==> {:?}", sat.lowest_seq, lower, sat.lowest_seq+1, lower, connects);
+        if sat.highest_seq < upper && connects {
             sat.highest_seq = upper;
             if let Some(new_up) = insert_alpha_compute_sat(obs_seq, interval, sat.tp) {
                 if new_up > sat.highest_out {
-                    res.push(sat.highest_out + 1..new_up + 1);
-                    sat.highest_out = new_up;
+                    if new_up > sat.highest_seq {
+                        res.push(sat.highest_out + 1..sat.highest_seq + 1);
+                        sat.highest_out = sat.highest_seq;
+                    } else {
+                        res.push(sat.highest_out + 1..new_up + 1);
+                        sat.highest_out = new_up;
+                    }
                 }
             }
         }
@@ -404,16 +421,18 @@ fn insert_alpha_sats_update_simple(sats: &mut Sats, new_interval: Intervals, int
 fn insert_alpha_sats_update_multiple(sats: &mut Sats, new_interval: Intervals, interval: TimeInterval, obs_seq: &mut ObservationSequence, index: usize) -> Option<usize> {
     let mut res = None;
     if let Some(sat) = sats.beta_satisfactions_sat.get_mut(index) {
-        let upper = match new_interval {
-            Literal(a) => {a as usize}
-            Interval(_a, b) => {b as usize}
+        let (lower, upper) = match new_interval {
+            Literal(a) => {(a as usize, a as usize)}
+            Interval(a, b) => {(a as usize, b as usize)}
         };
 
-        if sat.highest_seq < upper {
+        let connects = sat.lowest_seq >= lower || sat.lowest_seq+1 == lower;
+        if sat.highest_seq < upper && connects {
             sat.highest_seq = upper;
             if let Some(new_up) = insert_alpha_compute_sat(obs_seq, interval, sat.tp) {
                 if new_up > sat.highest_out {
-                    res = Some(new_up);
+                    let up = if new_up > sat.highest_seq { sat.highest_seq } else { new_up };
+                    res = Some(up);
                 }
             }
         }
@@ -451,12 +470,17 @@ fn insert_alpha_compute_sat(obs_seq: &mut ObservationSequence, interval: TimeInt
 
 pub fn update_time_variant(beta_alpha: &mut BetaAlphaSequence, obs_seq: &mut ObservationSequence, relevant_range: Range<usize>) -> Vec<(Valuation, Vec<Range<usize>>)> {
     let mut result = Vec::new();
-    for (valuation, sats) in beta_alpha.subscribers.iter_mut() {
-        //println!("  Valuation: {:?}", valuation);
-        if sats.beta_satisfactions_sat.len() > 0 {
-            result.push((valuation.clone(), update_time_sats(sats, beta_alpha.interval, obs_seq, &relevant_range)));
+    if beta_alpha.satisfactions.satisfactions.len() > 0 {
+        for (valuation, sats) in beta_alpha.subscribers.iter_mut() {
+            if sats.beta_satisfactions_sat.len() > 0 {
+                let res = update_time_sats(sats, beta_alpha.interval, obs_seq, &relevant_range);
+                if !res.is_empty() {
+                    result.push((valuation.clone(), res));
+                }
+            }
         }
     }
+    //println!("  Result {:?}\n", result);
     result
 }
 
@@ -584,6 +608,65 @@ fn time_update_multiple(sats: &mut Sats, new_interval: Intervals, interval: Time
 
 fn init_sat(tp: usize, lowest_seq: usize, lowest_out: usize, highest_seq: usize, highest_out: usize) -> Sat {
     Sat { tp, lowest_seq, lowest_out, highest_seq, highest_out, init: true}
+}
+
+pub fn clean_up(beta_alpha: &mut BetaAlphaSequence, frontier_tp: usize, _obs_seq: &mut ObservationSequence) -> bool {
+    //println!("\nFrontier @{frontier_tp}\n{:?}", beta_alpha.satisfactions.satisfactions);
+    /*for (_, subs) in beta_alpha.subscribers.iter_mut() {
+        //println!("\nBefore {:?}", subs.beta_satisfactions_sat);
+        subs.beta_satisfactions_sat.retain(|sat| {
+            if !(sat.highest_seq < frontier_tp) {
+                false
+            } else {
+                true
+            }
+        });
+        //println!("After {:?}\n", subs.beta_satisfactions_sat);
+    }*/
+
+    beta_alpha.subscribers.retain(|_, subs| {
+        //println!("\nBefore {:?}", subs.beta_satisfactions_sat);
+        subs.beta_satisfactions_sat.retain(|sat| {
+            if !(sat.highest_seq < frontier_tp) {
+                false
+            } else {
+                true
+            }
+        });
+        !subs.beta_satisfactions_sat.is_empty()
+        //println!("After {:?}\n", subs.beta_satisfactions_sat);
+    });
+
+    beta_alpha.subscribers.is_empty() && beta_alpha.satisfactions.satisfactions.is_empty()
+
+
+
+    /*if let InfinityIntervalsReturn::Literal(frontier_ts) = obs_seq.associated_interval_tp(frontier_tp) {
+        let mut continue_retain = true;
+        let mut is_out_dated = false;
+        for (_, subs) in beta_alpha.subscribers.iter_mut() {
+            println!("Before {:?}\n", subs.beta_satisfactions_sat);
+            subs.beta_satisfactions_sat.retain(|sat| {
+                if continue_retain {
+                    if let InfinityIntervalsReturn::Literal(sat_ts) = obs_seq.associated_interval_tp(sat.tp) {
+                        is_out_dated = sat_ts + beta_alpha.interval.get_raw_end() < frontier_ts;
+                        //println!("is out dated {:?}", is_out_dated)
+                    }
+
+                    if is_out_dated {
+                        //println!("Removed {:?}\n", sat);
+                        is_out_dated = false;
+                        false
+                    } else {
+                        continue_retain = false;
+                        true
+                    }
+                } else {
+                    true
+                }
+            });
+        }
+    }*/
 }
 
 #[cfg(test)]

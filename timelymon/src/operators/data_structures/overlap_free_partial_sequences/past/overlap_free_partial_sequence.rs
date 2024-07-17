@@ -2,7 +2,7 @@ use std::cmp::Ordering;
 use std::collections::{BTreeSet, HashMap};
 use std::ops::Range;
 use crate::operators::data_structures::observation_sequence::ObservationSequence;
-use crate::operators::data_structures::overlap_free_partial_sequences::past::variant_0_b::{insert_alpha_variant, insert_beta_variant, update_time_variant};
+use crate::operators::data_structures::overlap_free_partial_sequences::past::variant_0_b::{clean_up, insert_alpha_variant, insert_beta_variant, update_time_variant};
 use crate::operators::data_structures::overlap_free_partial_sequences::ReducedPartialSequence::{ReducedPartialSequence, ReducedSatisfactionDs};
 use crate::operators::data_structures::overlap_free_partial_sequences::types::Sat;
 use crate::parser::formula_syntax_tree::Constant;
@@ -14,7 +14,7 @@ pub trait OverlapFreePartialSequencesPast {
     fn insert_beta(self: &mut Self, tuple: Valuation, tp:usize, obs_seq: &mut ObservationSequence) -> (Valuation, Vec<Range<usize>>);
     fn insert_time(self: &mut Self, obs_seq: &mut ObservationSequence, relevant_range: Range<usize>) -> Vec<(Valuation, Vec<Range<usize>>)>;
     fn relevant(self: &mut Self, tp: usize) -> bool;
-    fn clean_up(self: &mut Self, frontier_tp: usize, interval: TimeInterval, obs_seq: &mut ObservationSequence) -> bool;
+    fn clean_up(self: &mut Self, frontier_tp: usize, obs_seq: &mut ObservationSequence) -> bool;
     fn set_max_tp(self: &mut Self, max_tp: usize);
     fn contains_tp(self: &mut Self, tp: usize) -> bool;
 }
@@ -68,6 +68,8 @@ pub struct BetaAlphaSequence {
     beta_variant: fn(&mut BetaAlphaSequence, Valuation, usize, &mut ObservationSequence) -> (Valuation, Vec<Range<usize>>),
     alpha_variant: fn(&mut BetaAlphaSequence, usize, &mut ObservationSequence) -> Vec<(Valuation, Vec<Range<usize>>)>,
     time_variant: fn(&mut BetaAlphaSequence, &mut ObservationSequence, Range<usize>) -> Vec<(Valuation, Vec<Range<usize>>)>,
+
+    clean_up: fn(&mut BetaAlphaSequence, usize, &mut ObservationSequence) -> bool,
 }
 
 impl OverlapFreePartialSequencesPast for BetaAlphaSequence {
@@ -87,8 +89,8 @@ impl OverlapFreePartialSequencesPast for BetaAlphaSequence {
         todo!()
     }
 
-    fn clean_up(self: &mut Self, frontier_tp: usize, interval: TimeInterval, obs_seq: &mut ObservationSequence) -> bool {
-        todo!()
+    fn clean_up(self: &mut Self, frontier_tp: usize, obs_seq: &mut ObservationSequence) -> bool{
+        (self.clean_up)(self, frontier_tp, obs_seq)
     }
 
     fn set_max_tp(self: &mut Self, max_tp: usize) {
@@ -109,5 +111,7 @@ pub fn init_overlap_free_partial_past(interval: TimeInterval) -> BetaAlphaSequen
         beta_variant: insert_beta_variant,
         alpha_variant: insert_alpha_variant,
         time_variant: update_time_variant,
+
+        clean_up: clean_up
     }
 }
