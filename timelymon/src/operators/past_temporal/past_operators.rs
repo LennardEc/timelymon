@@ -14,7 +14,7 @@ use crate::operators::data_structures::overlap_free_sequences::past::overlap_fre
 use crate::operators::data_structures::partial_sequence::{contains, PartialSequence, SatisfactionDs};
 use crate::operators::non_temporal_shared_functions::{get_common_variables, split_keys_values};
 use crate::operators::operator_templates::{binary_advanced_loop_frontier, ternary_frontier};
-use crate::operators::temporal_shared_functions::{deduplicated_output, not_deduplicated_output, process_alpha, process_beta, store_alpha, stream_out_range};
+use crate::operators::temporal_shared_functions::{deduplicated_output, not_deduplicated_output, stream_out_range};
 use crate::parser::formula_syntax_tree::Constant;
 use crate::timeunits::TimeInterval;
 
