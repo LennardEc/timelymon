@@ -231,11 +231,20 @@ mod test {
                     let (lhs_input, lhs_stream) = scope.new_unordered_input::<Valuation>();
                     let (rhs_input, rhs_stream) = scope.new_unordered_input::<Valuation>();
 
-                    let output = lhs_stream
-                        .distribute(&mut 0, true, &lhs_attrs, &rhs_attrs)
-                        .since(&mut 0, rhs_stream.distribute(&mut 0, false, &lhs_attrs, &rhs_attrs),
-                               time_stream.broadcast(), &lhs_attrs, &rhs_attrs, time_interval, false).1
-                        .exhaust(&mut 0, time_stream.broadcast(), default_options());
+                    let output = if time_interval.is_infinite() {
+                        lhs_stream
+                            .distribute(&mut 0, true, &lhs_attrs, &rhs_attrs)
+                            .since_infinite(&mut 0, rhs_stream.distribute(&mut 0, false, &lhs_attrs, &rhs_attrs),
+                                          time_stream.broadcast(), &lhs_attrs, &rhs_attrs, time_interval, default_options()).1
+                            .exhaust(&mut 0, time_stream.broadcast(), default_options())
+                    } else {
+                        lhs_stream
+                            .distribute(&mut 0, true, &lhs_attrs, &rhs_attrs)
+                            .since_finite(&mut 0, rhs_stream.distribute(&mut 0, false, &lhs_attrs, &rhs_attrs),
+                                          time_stream.broadcast(), &lhs_attrs, &rhs_attrs, time_interval, default_options()).1
+                            .exhaust(&mut 0, time_stream.broadcast(), default_options())
+                    };
+
 
                     let probe = output.probe();
                     output.capture_into(send);
@@ -369,7 +378,6 @@ mod test {
         let time_interval = TimeInterval::new(TS::new(1), TS::new(1));
         for _x in 0..NUMBER_OF_ROUNDS {
             test_temporal_reordered(
-                0,
                 data_lhs.clone(),
                 data_rhs.clone(),
                 lhs_attrs.clone(),
@@ -381,7 +389,6 @@ mod test {
             );
 
             test_temporal_reordered(
-                0,
                 data_lhs.clone(),
                 data_rhs.clone(),
                 lhs_attrs.clone(),
@@ -404,7 +411,6 @@ mod test {
         let time_interval = TimeInterval::new(TS::new(0), TS::new(0));
         for _x in 0..NUMBER_OF_ROUNDS {
             test_temporal_reordered(
-                0,
                 data_lhs.clone(),
                 data_rhs.clone(),
                 lhs_attrs.clone(),
@@ -416,7 +422,6 @@ mod test {
             );
 
             test_temporal_reordered(
-                0,
                 data_lhs.clone(),
                 data_rhs.clone(),
                 lhs_attrs.clone(),
@@ -435,7 +440,6 @@ mod test {
         let time_interval = TimeInterval::new(TS::new(5), TS::new(5));
         for _x in 0..NUMBER_OF_ROUNDS {
             test_temporal_reordered(
-                0,
                 data_lhs.clone(),
                 data_rhs.clone(),
                 lhs_attrs.clone(),
@@ -447,7 +451,6 @@ mod test {
             );
 
             test_temporal_reordered(
-                0,
                 data_lhs.clone(),
                 data_rhs.clone(),
                 lhs_attrs.clone(),
@@ -524,7 +527,6 @@ mod test {
         let time_interval = TimeInterval::new(TS::new(0), TS::new(7));
         for _x in 0..NUMBER_OF_ROUNDS {
             test_temporal_reordered(
-                0,
                 data_lhs.clone(),
                 data_rhs.clone(),
                 lhs_attrs.clone(),
@@ -536,7 +538,6 @@ mod test {
             );
 
             test_temporal_reordered(
-                0,
                 data_lhs.clone(),
                 data_rhs.clone(),
                 lhs_attrs.clone(),
@@ -575,7 +576,6 @@ mod test {
         let time_interval = TimeInterval::new(TS::new(1), TS::new(7));
         for _x in 0..NUMBER_OF_ROUNDS {
             test_temporal_reordered(
-                0,
                 data_lhs.clone(),
                 data_rhs.clone(),
                 lhs_attrs.clone(),
@@ -587,7 +587,6 @@ mod test {
             );
 
             test_temporal_reordered(
-                0,
                 data_lhs.clone(),
                 data_rhs.clone(),
                 lhs_attrs.clone(),
@@ -607,7 +606,6 @@ mod test {
         let time_interval = TimeInterval::new(TS::new(4), TS::new(7));
         for _x in 0..NUMBER_OF_ROUNDS {
             test_temporal_reordered(
-                0,
                 data_lhs.clone(),
                 data_rhs.clone(),
                 lhs_attrs.clone(),
@@ -619,7 +617,6 @@ mod test {
             );
 
             test_temporal_reordered(
-                0,
                 data_lhs.clone(),
                 data_rhs.clone(),
                 lhs_attrs.clone(),
@@ -730,7 +727,6 @@ mod test {
         let time_interval = TimeInterval::new(TS::new(0), TS::INFINITY);
         for _x in 0..NUMBER_OF_ROUNDS {
             test_temporal_reordered(
-                0,
                 data_lhs.clone(),
                 data_rhs.clone(),
                 lhs_attrs.clone(),
@@ -742,7 +738,6 @@ mod test {
             );
 
             test_temporal_reordered(
-                0,
                 data_lhs.clone(),
                 data_rhs.clone(),
                 lhs_attrs.clone(),
@@ -841,7 +836,6 @@ mod test {
         let time_interval = TimeInterval::new(TS::new(0), TS::INFINITY);
         for _x in 0..NUMBER_OF_ROUNDS {
             test_temporal_reordered(
-                0,
                 data_lhs.clone(),
                 data_rhs.clone(),
                 lhs_attrs.clone(),
@@ -853,7 +847,6 @@ mod test {
             );
 
             test_temporal_reordered(
-                0,
                 data_lhs.clone(),
                 data_rhs.clone(),
                 lhs_attrs.clone(),
@@ -876,7 +869,6 @@ mod test {
         let time_interval = TimeInterval::new(TS::new(1), TS::INFINITY);
         for _x in 0..NUMBER_OF_ROUNDS {
             test_temporal_reordered(
-                0,
                 data_lhs.clone(),
                 data_rhs.clone(),
                 lhs_attrs.clone(),
@@ -888,7 +880,6 @@ mod test {
             );
 
             test_temporal_reordered(
-                0,
                 data_lhs.clone(),
                 data_rhs.clone(),
                 lhs_attrs.clone(),
@@ -909,7 +900,6 @@ mod test {
         let time_interval = TimeInterval::new(TS::new(2), TS::new(3));
         for _x in 0..NUMBER_OF_ROUNDS {
             test_temporal_reordered(
-                0,
                 data_lhs.clone(),
                 data_rhs.clone(),
                 lhs_attrs.clone(),
@@ -921,7 +911,6 @@ mod test {
             );
 
             test_temporal_reordered(
-                0,
                 data_lhs.clone(),
                 data_rhs.clone(),
                 lhs_attrs.clone(),
@@ -1000,7 +989,6 @@ mod test {
 
         for _x in 0..NUMBER_OF_ROUNDS {
             test_temporal_reordered(
-                0,
                 data_lhs.clone(),
                 data_rhs.clone(),
                 lhs_attrs.clone(),
@@ -1011,7 +999,6 @@ mod test {
                 time_interval.clone(),
             );
             test_temporal_reordered(
-                0,
                 data_lhs.clone(),
                 data_rhs.clone(),
                 lhs_attrs.clone(),
@@ -1033,7 +1020,6 @@ mod test {
         let time_interval = TimeInterval::new(TS::new(2), TS::new(4));
         for _x in 0..NUMBER_OF_ROUNDS {
             test_temporal_reordered(
-                0,
                 data_lhs.clone(),
                 data_rhs.clone(),
                 lhs_attrs.clone(),
@@ -1044,7 +1030,6 @@ mod test {
                 time_interval.clone(),
             );
             test_temporal_reordered(
-                0,
                 data_lhs.clone(),
                 data_rhs.clone(),
                 lhs_attrs.clone(),
@@ -1062,7 +1047,6 @@ mod test {
         let time_interval = TimeInterval::new(TS::new(6), TS::new(7));
         for _x in 0..NUMBER_OF_ROUNDS {
             test_temporal_reordered(
-                0,
                 data_lhs.clone(),
                 data_rhs.clone(),
                 lhs_attrs.clone(),
@@ -1073,7 +1057,6 @@ mod test {
                 time_interval.clone(),
             );
             test_temporal_reordered(
-                0,
                 data_lhs.clone(),
                 data_rhs.clone(),
                 lhs_attrs.clone(),
@@ -1162,7 +1145,6 @@ mod test {
         let time_interval = TimeInterval::new(TS::new(0), TS::new(1));
         for _x in 0..NUMBER_OF_ROUNDS {
             test_temporal_reordered(
-                0,
                 data_lhs.clone(),
                 data_rhs.clone(),
                 lhs_attrs.clone(),
@@ -1174,7 +1156,6 @@ mod test {
             );
 
             test_temporal_reordered(
-                0,
                 data_lhs.clone(),
                 data_rhs.clone(),
                 lhs_attrs.clone(),
@@ -1190,9 +1171,8 @@ mod test {
         let expected = vec![(4, vec![(4, vec![1, 10])])];
 
         let time_interval = TimeInterval::new(TS::new(4), TS::new(4));
-        for _x in 0..10000 {
+        for _x in 0..NUMBER_OF_ROUNDS {
             test_temporal_reordered(
-                0,
                 data_lhs.clone(),
                 data_rhs.clone(),
                 lhs_attrs.clone(),
@@ -1204,7 +1184,6 @@ mod test {
             );
 
             test_temporal_reordered(
-                0,
                 data_lhs.clone(),
                 data_rhs.clone(),
                 lhs_attrs.clone(),
@@ -1230,7 +1209,6 @@ mod test {
         let time_interval = TimeInterval::new(TS::new(0), TS::new(0));
         for _x in 0..NUMBER_OF_ROUNDS {
             test_temporal_reordered(
-                0,
                 data_lhs.clone(),
                 data_rhs.clone(),
                 lhs_attrs.clone(),
@@ -1242,7 +1220,6 @@ mod test {
             );
 
             test_temporal_reordered(
-                0,
                 data_lhs.clone(),
                 data_rhs.clone(),
                 lhs_attrs.clone(),
@@ -1331,7 +1308,6 @@ mod test {
 
         for _x in 0..NUMBER_OF_ROUNDS {
             test_temporal_reordered(
-                0,
                 data_lhs.clone(),
                 data_rhs.clone(),
                 lhs_attrs.clone(),
@@ -1343,7 +1319,6 @@ mod test {
             );
 
             test_temporal_reordered(
-                0,
                 data_lhs.clone(),
                 data_rhs.clone(),
                 lhs_attrs.clone(),
@@ -1409,7 +1384,6 @@ mod test {
         let time_interval = TimeInterval::new(TS::new(0), TS::INFINITY);
         for _x in 0..NUMBER_OF_ROUNDS {
             test_temporal_reordered(
-                0,
                 data_lhs.clone(),
                 data_rhs.clone(),
                 lhs_attrs.clone(),
@@ -1421,7 +1395,6 @@ mod test {
             );
 
             test_temporal_reordered(
-                0,
                 data_lhs.clone(),
                 data_rhs.clone(),
                 lhs_attrs.clone(),
@@ -1497,7 +1470,6 @@ mod test {
         let time_interval = TimeInterval::new(TS::new(0), TS::INFINITY);
         for _x in 0..NUMBER_OF_ROUNDS {
             test_temporal_reordered(
-                0,
                 data_lhs.clone(),
                 data_rhs.clone(),
                 lhs_attrs.clone(),
@@ -1509,7 +1481,6 @@ mod test {
             );
 
             test_temporal_reordered(
-                0,
                 data_lhs.clone(),
                 data_rhs.clone(),
                 lhs_attrs.clone(),
@@ -1568,7 +1539,6 @@ mod test {
         let time_interval = TimeInterval::new(TS::new(1), TS::new(3));
         for _x in 0..NUMBER_OF_ROUNDS {
             test_temporal_reordered(
-                0,
                 data_lhs.clone(),
                 data_rhs.clone(),
                 lhs_attrs.clone(),
@@ -1580,7 +1550,6 @@ mod test {
             );
 
             test_temporal_reordered(
-                0,
                 data_lhs.clone(),
                 data_rhs.clone(),
                 lhs_attrs.clone(),
@@ -1634,7 +1603,6 @@ mod test {
         let time_interval = TimeInterval::new(TS::new(1), TS::new(3));
         for _x in 0..NUMBER_OF_ROUNDS {
             test_temporal_reordered(
-                0,
                 data_lhs.clone(),
                 data_rhs.clone(),
                 lhs_attrs.clone(),
@@ -1646,7 +1614,6 @@ mod test {
             );
 
             test_temporal_reordered(
-                0,
                 data_lhs.clone(),
                 data_rhs.clone(),
                 lhs_attrs.clone(),
@@ -1828,7 +1795,6 @@ mod test {
 
 
     fn test_temporal_reordered(
-        join_var: i32,
         data_lhs: Vec<Vec<StreamData>>,
         data_rhs: Vec<Vec<StreamData>>,
         lhs_attrs: Vec<String>,
@@ -1849,17 +1815,31 @@ mod test {
                     let (lhs_input, lhs_stream) = scope.new_unordered_input::<Valuation>();
                     let (rhs_input, rhs_stream) = scope.new_unordered_input::<Valuation>();
 
-                    let output = lhs_stream
-                                .distribute(&mut 0, true, &lhs_attrs, &rhs_attrs)
-                                .since_finite(
-                                    &mut 0,
-                                    rhs_stream.distribute(&mut 0, false, &lhs_attrs, &rhs_attrs),
-                                    time_stream.broadcast(),
-                                    &lhs_attrs,
-                                    &rhs_attrs,
-                                    time_interval,
-                                    default_options()).1
-                                .exhaust(&mut 0, time_stream.broadcast(),default_options());
+                    let output = if time_interval.is_infinite() {
+                        lhs_stream
+                            .distribute(&mut 0, true, &lhs_attrs, &rhs_attrs)
+                            .since_infinite(
+                                &mut 0,
+                                rhs_stream.distribute(&mut 0, false, &lhs_attrs, &rhs_attrs),
+                                time_stream.broadcast(),
+                                &lhs_attrs,
+                                &rhs_attrs,
+                                time_interval,
+                                default_options()).1
+                            .exhaust(&mut 0, time_stream.broadcast(),default_options())
+                    } else {
+                        lhs_stream
+                            .distribute(&mut 0, true, &lhs_attrs, &rhs_attrs)
+                            .since_finite(
+                                &mut 0,
+                                rhs_stream.distribute(&mut 0, false, &lhs_attrs, &rhs_attrs),
+                                time_stream.broadcast(),
+                                &lhs_attrs,
+                                &rhs_attrs,
+                                time_interval,
+                                default_options()).1
+                            .exhaust(&mut 0, time_stream.broadcast(),default_options())
+                    };
 
                     let probe = output.probe();
                     output.capture_into(send);

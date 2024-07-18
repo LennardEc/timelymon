@@ -19,17 +19,6 @@ use crate::parser::formula_syntax_tree::Constant;
 use crate::timeunits::TimeInterval;
 
 pub trait PastOperators<G: Scope<Timestamp = TDataTime>> {
-    fn since(
-        self,
-        visitor: &mut usize,
-        rhs_stream: Stream<G, Valuation>,
-        time_stream: Stream<G, usize>,
-        lhs_attrs: &Vec<String>,
-        rhs_attrs: &Vec<String>,
-        interval: TimeInterval,
-        deduplication: bool,
-    ) -> (Vec<String>, Stream<G, Valuation>);
-
     fn since_finite(
         self,
         visitor: &mut usize,
@@ -98,131 +87,6 @@ pub trait PastOperators<G: Scope<Timestamp = TDataTime>> {
 }
 
 impl<G: Scope<Timestamp = TDataTime>> PastOperators<G> for Stream<G, Valuation> {
-    fn since(self, visitor: &mut usize, rhs_stream: Stream<G, Valuation>, time_stream: Stream<G, usize>, lhs_attrs: &Vec<String>, rhs_attrs: &Vec<String>, interval: TimeInterval, deduplication: bool,) -> (Vec<String>, Stream<G, Valuation>) {
-        // update visitor
-        *visitor = visitor.clone() + 1;
-        // get the common subset and the location of the key variables in the rhs
-        let (_, rhs_index_location) = get_common_variables(lhs_attrs.clone(), rhs_attrs.clone());
-
-        let out = if !deduplication {deduplicated_output} else {not_deduplicated_output};
-        // data structures
-        // alpha_tuple -> SatisfactionDs
-        let mut alphas: HashMap<Vec<Constant>, PartialSequence> = HashMap::with_capacity(8);
-        // tp -> ts mapping
-        let mut time_table: HashMap<usize, usize> = HashMap::with_capacity(8);
-        // Result: save time together with data, in each iteration iterate of each non empty entrance and send data
-        let mut results: HashMap<usize, Vec<Valuation>> = HashMap::with_capacity(8);
-
-        let mut alpha_queue : HashMap<usize, Vec<Vec<Constant>>> = HashMap::with_capacity(8);
-        let mut beta_queue : HashMap<usize, Vec<Vec<Constant>>> = HashMap::with_capacity(8);
-
-        let mut unique_beta : HashMap<usize, HashSet<Vec<Constant>>> = HashMap::with_capacity(8);
-        let mut unique_res : HashMap<usize, HashSet<Vec<Constant>>> = HashMap::with_capacity(8);
-
-        let output_stream = ternary_frontier(self, rhs_stream, time_stream, "Since", Pipeline, Pipeline, Pipeline, move |_, _| {
-            let mut time_vec = Vec::new();
-            let mut lhs_vec = Vec::new();
-            let mut rhs_vec = Vec::new();
-            let mut notificator = FrontierNotificator::new();
-
-            move |time_input, lhs_input,  rhs_input, output| {
-                time_input.for_each(|time, data| {
-                    if let TimePoint(tp) = time.time().clone() {
-                        notificator.notify_at(time.delayed(&TimePoint(tp)));
-                        data.swap(&mut time_vec);
-                        for tfv in time_vec.drain(..) {
-                            time_table.entry(tp).or_insert_with(|| tfv);
-                        }
-
-                        if let Some(val) = beta_queue.get_mut(&tp) {
-                            for tuple in val.drain(..) {
-                                out(process_beta(tp, &mut time_table, tuple, rhs_index_location.clone(), &mut alphas, interval, true, &mut unique_beta), &mut results, &mut unique_res);
-                            }
-                        }
-
-                        if let Some(val) = alpha_queue.get_mut(&tp) {
-                            for tuple in val.drain(..) {
-                                out(process_alpha(tuple, &mut alphas, &mut time_table, interval), &mut results, &mut unique_res);
-                            }
-                        }
-
-                        results.iter_mut().for_each(|(tp_tmp, data)| {
-                            if tp_tmp >= &tp {
-                                output.session(&time.delayed(&TimePoint(*tp_tmp))).give_iterator(data.drain(..));
-                            }
-                        });
-                    } else {
-                        output.session(&time).give(vec![]);
-                    }
-                });
-
-                lhs_input.for_each(|time, data| {
-                    if let TimePoint(tp) = time.time().clone() {
-                        notificator.notify_at(time.delayed(&TimePoint(tp)));
-                        data.swap(&mut lhs_vec);
-                        for tuple in lhs_vec.drain(..) {
-                            // todo try to deduct from context if we can output without knowing the ts
-                            if time_table.get(&tp).is_some() {
-                                store_alpha(tp, tuple.clone(), &mut alphas, true);
-                                out(process_alpha(tuple, &mut alphas, &mut time_table, interval), &mut results, &mut unique_res);
-                            } else {
-                                store_alpha(tp, tuple.clone(), &mut alphas, true);
-                                alpha_queue.entry(tp).or_insert_with(|| Vec::new()).push(tuple);
-                            }
-                        };
-
-                        results.iter_mut().for_each(|(tp_tmp, data)| {
-                            if tp_tmp >= &tp {
-                                output.session(&time.delayed(&TimePoint(*tp_tmp))).give_iterator(data.drain(..));
-                            }
-                        });
-                    } else {
-                        output.session(&time).give(vec![]);
-                    }
-                });
-
-
-                rhs_input.for_each(|time, data| {
-                    if let TimePoint(tp) = time.time().clone() {
-                        notificator.notify_at(time.delayed(&TimePoint(tp)));
-                        data.swap(&mut rhs_vec);
-                        for tuple in rhs_vec.drain(..) {
-                            if time_table.get(&tp).is_some() {
-                                out(process_beta(tp, &mut time_table, tuple, rhs_index_location.clone(), &mut alphas, interval, true, &mut unique_beta), &mut results, &mut unique_res);
-                            } else {
-                                beta_queue.entry(tp).or_insert_with(|| Vec::new()).push(tuple);
-                            }
-                        };
-
-                        results.iter_mut().for_each(|(tp_tmp, data)| {
-                            if tp_tmp >= &tp {
-                                output.session(&time.delayed(&TimePoint(*tp_tmp))).give_iterator(data.drain(..));
-                            }
-                        });
-                    } else {
-                        output.session(&time).give(vec![]);
-                    }
-                });
-
-                notificator.for_each(&[time_input.frontier(), lhs_input.frontier(), rhs_input.frontier()], |time, _| {
-                    if let TimePoint(tp) = time.time().clone() {
-                        alphas.iter_mut().for_each(|(_, ds)| {
-                           ds.safe_remove_subscriber(&mut time_table, interval, tp);
-                        });
-
-                        results.remove(&tp);
-                        unique_res.remove(&tp).unwrap_or_default();
-                        unique_beta.remove(&tp).unwrap_or_default();
-                        beta_queue.remove(&tp).unwrap_or_default();
-                        alpha_queue.remove(&tp).unwrap_or_default();
-                    }
-                });
-            }
-        });
-
-        (rhs_attrs.clone(), output_stream)
-    }
-
     fn since_finite(self, visitor: &mut usize, rhs_stream: Stream<G, Valuation>, time_stream: Stream<G, usize>, lhs_attrs: &Vec<String>, rhs_attrs: &Vec<String>, interval: TimeInterval, options: OperatorOptions) -> (Vec<String>, Stream<G, Valuation>) {//}, Stream<G, Valuation>, Stream<G, Valuation>, Stream<G, Valuation>) {
         // update visitor
         *visitor = visitor.clone() + 1;
@@ -389,7 +253,7 @@ impl<G: Scope<Timestamp = TDataTime>> PastOperators<G> for Stream<G, Valuation> 
         // get the common subset and the location of the key variables in the rhs
         let (_, rhs_index_location) = get_common_variables(lhs_attrs.clone(), rhs_attrs.clone());
 
-        println!("Since infinite");
+        //println!("Since infinite");
 
         // data structures
         // alpha_tuple -> SatisfactionDs
