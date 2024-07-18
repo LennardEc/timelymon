@@ -13,7 +13,7 @@ use crate::operators::data_structures::overlap_free_partial_sequences::past::ove
 use crate::operators::data_structures::overlap_free_sequences::past::overlap_free_sequence::{init_overlap_free_past, OverlapFreeSequencesPast};
 use crate::operators::data_structures::partial_sequence::{contains, PartialSequence, SatisfactionDs};
 use crate::operators::non_temporal_shared_functions::{get_common_variables, split_keys_values};
-use crate::operators::operator_templates::{binary_advanced_loop_frontier, ternary_frontier, ternary_frontier_flow_control};
+use crate::operators::operator_templates::{binary_advanced_loop_frontier, ternary_frontier};
 use crate::operators::temporal_shared_functions::{deduplicated_output, not_deduplicated_output, process_alpha, process_beta, store_alpha, stream_out_range};
 use crate::parser::formula_syntax_tree::Constant;
 use crate::timeunits::TimeInterval;
@@ -31,6 +31,17 @@ pub trait PastOperators<G: Scope<Timestamp = TDataTime>> {
     ) -> (Vec<String>, Stream<G, Valuation>);
 
     fn since_finite(
+        self,
+        visitor: &mut usize,
+        rhs_stream: Stream<G, Valuation>,
+        time_stream: Stream<G, usize>,
+        lhs_attrs: &Vec<String>,
+        rhs_attrs: &Vec<String>,
+        interval: TimeInterval,
+        options: OperatorOptions
+    ) -> (Vec<String>, Stream<G, Valuation>);//, Stream<G, Valuation>, Stream<G, Valuation>, Stream<G, Valuation>);
+
+    fn since_infinite(
         self,
         visitor: &mut usize,
         rhs_stream: Stream<G, Valuation>,
@@ -370,6 +381,166 @@ impl<G: Scope<Timestamp = TDataTime>> PastOperators<G> for Stream<G, Valuation> 
         });
 
         (rhs_attrs.clone(), output_stream)//, alpha_feedback, beta_feedback, time_feedback)
+    }
+
+    fn since_infinite(self, visitor: &mut usize, rhs_stream: Stream<G, Valuation>, time_stream: Stream<G, usize>, lhs_attrs: &Vec<String>, rhs_attrs: &Vec<String>, interval: TimeInterval, options: OperatorOptions) -> (Vec<String>, Stream<G, Valuation>) {
+        // update visitor
+        *visitor = visitor.clone() + 1;
+        // get the common subset and the location of the key variables in the rhs
+        let (_, rhs_index_location) = get_common_variables(lhs_attrs.clone(), rhs_attrs.clone());
+
+        println!("Since infinite");
+
+        // data structures
+        // alpha_tuple -> SatisfactionDs
+        let mut alphas: HashMap<Vec<Constant>, Box<dyn OverlapFreePartialSequencesPast>> = HashMap::with_capacity(8);
+        let mut obs_seq = ObservationSequence::init();
+        let mut results: HashMap<usize, Vec<Valuation>> = HashMap::with_capacity(8);
+
+        let top_chain = Antichain::from_elem(Top);
+        let level = options.get_past_flow_control_level();
+        let relevant_range = if interval.get_raw_start() == 0 { relevant_range_0_b } else { relevant_range_a_b };
+
+        let out = stream_out_range;
+        let output_stream = ternary_frontier(self, rhs_stream, time_stream, "Since", Pipeline, Pipeline, Pipeline, move |capability, _| {
+            //let mut time_vec = Vec::new();
+            let mut lhs_vec = Vec::new();
+            let mut rhs_vec = Vec::new();
+            let mut notificator = FrontierNotificator::new();
+            let mut cap = Some(capability);
+
+            move |time_input, lhs_input,  rhs_input, output| {//, alpha_output, beta_output, time_output| {
+                time_input.for_each(|time, data| {
+                    if let TimePoint(_tp) = time.time().clone() {
+                        /*notificator.notify_at(time.delayed(&TimePoint(tp)));
+                        data.swap(&mut time_vec);
+                        let mut relevant_range_opt : Option<Range<usize>> = None;
+                        for ts in time_vec.drain(..) {
+                            //println!("@{tp} Time {ts}");
+                            obs_seq.insert(tp, ts);
+                            let a = interval.get_raw_start();
+                            let lower = if a > ts { None } else { Some(ts - a) };
+                            let b = interval.get_raw_end();
+                            let upper = if b > ts { None } else { Some(ts - b) };
+                            relevant_range_opt = relevant_range(lower, upper, &mut obs_seq, tp);
+                        }
+
+                        if let Some(relevant_range) = relevant_range_opt {
+                            for (_, alpha) in alphas.iter_mut() {
+                                for (tup, vals) in alpha.insert_time(&mut obs_seq, relevant_range.clone()) {
+                                    if !vals.is_empty() {
+                                        out(vals, tup, &mut results);
+                                    }
+                                }
+                            }
+                        }
+
+                        if level == 1 || level == 3 {
+                            //time_output.session(&time).give(vec![]);
+                        }*/
+                    } else {
+                        output.session(&time).give(vec![]);
+                    }
+                });
+
+                lhs_input.for_each(|time, data| {
+                    if let TimePoint(tp) = time.time().clone() {
+                        notificator.notify_at(time.delayed(&TimePoint(tp)));
+                        data.swap(&mut lhs_vec);
+                        for tuple in lhs_vec.drain(..) {
+                            //println!("\n@{tp} Alpha: {:?}", tuple);
+                            // new process alpha
+                            if alphas.contains_key(&tuple) {
+                                // attempt update
+                                if let Some(pseq) = alphas.get_mut(&tuple) {
+                                    for (tup, vals) in pseq.insert_alpha(tp, &mut obs_seq) {
+                                        if !vals.is_empty() {
+                                            out(vals, tup, &mut results);
+                                        }
+                                    }
+                                }
+                            } else {
+                                // create ds entry and done
+                                let mut pseq = init_overlap_free_partial_past(interval);
+                                for (tup, vals) in pseq.insert_alpha(tp, &mut obs_seq) {
+                                    if !vals.is_empty() {
+                                        out(vals, tup, &mut results);
+                                    }
+                                }
+                                alphas.insert(tuple, Box::new(pseq));
+                            }
+                        };
+
+                        if level == 2 || level == 3 {
+                            //alpha_output.session(&time).give(vec![]);
+                        }
+                    } else {
+                        output.session(&time).give(vec![]);
+                    }
+                });
+
+
+                rhs_input.for_each(|time, data| {
+                    if let TimePoint(tp) = time.time().clone() {
+                        notificator.notify_at(time.delayed(&TimePoint(tp)));
+                        data.swap(&mut rhs_vec);
+                        for tuple in rhs_vec.drain(..) {
+                            //println!("\n@{tp} Beta: {:?}", tuple);
+                            // new process beta
+                            let key_assignments = split_keys_values(tuple.clone(), rhs_index_location.clone());
+                            let mut result = None;
+                            if alphas.contains_key(&key_assignments) {
+                                if let Some(pseq) = alphas.get_mut(&key_assignments) {
+                                    let res = pseq.insert_beta(tuple, tp, &mut obs_seq);
+                                    result = Some(res);
+                                }
+                            } else {
+                                let mut pseq = init_overlap_free_partial_past(interval);
+                                let res = pseq.insert_beta(tuple, tp, &mut obs_seq);
+                                result = Some(res);
+                                alphas.insert(key_assignments, Box::new(pseq));
+                            }
+
+                            if let Some(res) = result {
+                                out(res.1, res.0, &mut results);
+                            }
+                        };
+
+                        if level == 2 || level == 3 {
+                            //beta_output.session(&time).give(vec![]);
+                        }
+                    } else {
+                        output.session(&time).give(vec![]);
+                    }
+                });
+
+
+                if let Some(capas) = cap.as_mut() {
+                    results.drain().for_each(|(tp_tmp, mut data)| {
+                        let new_cap = &capas.delayed(&TimePoint(tp_tmp));
+                        output.session(new_cap).give_iterator(data.drain(..));
+                    });
+                }
+
+                notificator.for_each(&[time_input.frontier(), lhs_input.frontier(), rhs_input.frontier()], |time, _| {
+                    if let TimePoint(tp) = time.time().clone() {
+                        alphas.retain(|_, alpha| {
+                            !alpha.clean_up(tp, &mut obs_seq)
+                        });
+
+                        if let Some(capas) = cap.as_mut() {
+                            capas.downgrade(&TimePoint(tp));
+                        }
+                    }
+                });
+
+                if [lhs_input.frontier(), rhs_input.frontier(), time_input.frontier()].iter().all(|f| !f.less_equal(&Top) || f.frontier() == top_chain.borrow()) {
+                    cap = None;
+                }
+            }
+        });
+
+        (rhs_attrs.clone(), output_stream)
     }
 
     fn prev(&self, visitor: &mut usize, time_stream: &Stream<G, usize>, attrs: &Vec<String>, interval : TimeInterval) -> (Vec<String>, Stream<G, Valuation>) {

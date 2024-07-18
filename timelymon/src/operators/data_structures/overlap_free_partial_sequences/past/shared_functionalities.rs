@@ -1,4 +1,8 @@
+use crate::operators::data_structures::overlap_free_partial_sequences::past::overlap_free_partial_sequence::BetaAlphaSequence;
+use crate::operators::data_structures::overlap_free_partial_sequences::reduced_partial_sequence::ReducedSatisfactionDs;
 use crate::operators::data_structures::overlap_free_partial_sequences::types::Sat;
+use crate::types::Intervals;
+use crate::types::Intervals::{Interval, Literal};
 
 pub fn find_neighbours_sat(v: &Vec<Sat>, tp: usize) -> (Option<usize>, Option<usize>){
     if v.len() == 1 {
@@ -60,4 +64,32 @@ fn compare_sat(tup : &Sat, time_point : usize) -> i8 {
     } else {
         0
     }
+}
+
+pub fn insert_beta_relevant_sequence(beta_alpha: &mut BetaAlphaSequence, tp: usize) -> Intervals {
+    match beta_alpha.satisfactions.get(tp) {
+        None => Literal(tp as u64),
+        Some(intervals) => match intervals {
+            Literal(a) => {
+                //println!("    Literal {a}");
+                if a + 1 == tp as u64 {
+                    Interval(tp as u64, a)
+                } else {
+                    Literal(tp as u64)
+                }
+            }
+            Interval(a, b) => {
+                //println!("    Interval {:?}", (a,b));
+                if tp+1 < a as usize || tp >= b as usize {
+                    Literal(tp as u64)
+                } else {
+                    Interval(tp as u64, b)
+                }
+            }
+        }
+    }
+}
+
+pub fn init_sat(tp: usize, lowest_seq: usize, lowest_out: usize, highest_seq: usize, highest_out: usize) -> Sat {
+    Sat { tp, lowest_seq, lowest_out, highest_seq, highest_out, init: true}
 }

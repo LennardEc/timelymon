@@ -54,7 +54,7 @@ fn main() {
     prepare_formula(formula.clone());
     prepare_signature(signature);
 
-    let ts = vec![50];
+    let ts = vec![5];
     for s in ts.clone() {
         println!("Create data set: {s}");
         generate_data("f".to_string(), s);
@@ -95,7 +95,7 @@ fn generate_data(file_name: String, t: i32) {
         .arg("-cp").arg(PATH_TO_TRACE_GENERATOR).arg("org.example.CsvStreamGenerator")
         .arg("-sig").arg("f.sig")
         .arg("-x").arg("1.0")
-        .arg("-e").arg("1000")
+        .arg("-e").arg("50")
         .arg(&format!("{t}")).output() {
         Ok(x) => {
             let data_file = format!("{file_name}_{t}");

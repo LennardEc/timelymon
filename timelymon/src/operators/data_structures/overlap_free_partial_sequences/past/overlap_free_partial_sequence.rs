@@ -2,8 +2,8 @@ use std::cmp::Ordering;
 use std::collections::{BTreeSet, HashMap};
 use std::ops::Range;
 use crate::operators::data_structures::observation_sequence::ObservationSequence;
-use crate::operators::data_structures::overlap_free_partial_sequences::past::variant_0_b::{clean_up, insert_alpha_variant, insert_beta_variant, update_time_variant};
-use crate::operators::data_structures::overlap_free_partial_sequences::ReducedPartialSequence::{ReducedPartialSequence, ReducedSatisfactionDs};
+use crate::operators::data_structures::overlap_free_partial_sequences::past::{variant_0_b, variant_0_inf};
+use crate::operators::data_structures::overlap_free_partial_sequences::reduced_partial_sequence::{ReducedPartialSequence, ReducedSatisfactionDs};
 use crate::operators::data_structures::overlap_free_partial_sequences::types::Sat;
 use crate::parser::formula_syntax_tree::Constant;
 use crate::timeunits::TimeInterval;
@@ -103,14 +103,39 @@ impl OverlapFreePartialSequencesPast for BetaAlphaSequence {
 }
 
 pub fn init_overlap_free_partial_past(interval: TimeInterval) -> BetaAlphaSequence {
+    let beta_variant = if interval.is_infinite() {
+        variant_0_inf::insert_beta_variant
+    } else {
+        variant_0_b::insert_beta_variant
+    };
+
+    let alpha_variant = if interval.is_infinite() {
+        variant_0_inf::insert_alpha_variant
+    } else {
+        variant_0_b::insert_alpha_variant
+    };
+
+    let time_variant = if interval.is_infinite() {
+        variant_0_inf::update_time_variant
+    } else {
+        variant_0_b::update_time_variant
+    };
+
+    let clean_up = if interval.is_infinite() {
+        variant_0_inf::clean_up
+    } else {
+        variant_0_b::clean_up
+    };
+
+
     BetaAlphaSequence {
         satisfactions: ReducedPartialSequence::empty(true),
         subscribers: HashMap::new(),
         interval,
 
-        beta_variant: insert_beta_variant,
-        alpha_variant: insert_alpha_variant,
-        time_variant: update_time_variant,
+        beta_variant: beta_variant,
+        alpha_variant: alpha_variant,
+        time_variant: time_variant,
 
         clean_up: clean_up
     }

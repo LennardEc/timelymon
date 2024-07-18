@@ -3,7 +3,7 @@ use std::ops::Range;
 use crate::operators::data_structures::observation_sequence::{ObservationSequence, TimeSeq};
 use crate::operators::data_structures::observation_sequence::InfinityIntervalsReturn::{Interval, Literal};
 use crate::operators::data_structures::overlap_free_sequences::past::overlap_free_sequence::BetaSatisfaction;
-use crate::operators::data_structures::overlap_free_sequences::past::shared_functionalities::{find_index_satA, find_neighbours_a_b, range_a_b};
+use crate::operators::data_structures::overlap_free_sequences::past::shared_functionalities::{find_index_sat_a, find_neighbours_a_b, range_a_b};
 use crate::operators::data_structures::overlap_free_sequences::types::SatA;
 use crate::operators::data_structures::shared_functionalities::{max_tp, min_tp};
 use crate::timeunits::TimeInterval;
@@ -69,7 +69,7 @@ fn park_a_b(betas: &mut BetaSatisfaction, tp: usize, lowest: usize, highest: usi
         betas.parked.push(SatA::new((tp, lowest, highest, init)));
     } else {
         // find index and insert sorted
-        let index = find_index_satA(&betas.parked, tp).unwrap();
+        let index = find_index_sat_a(&betas.parked, tp).unwrap();
         betas.parked.insert(index, SatA::new((tp, lowest, highest, init)));
     }
 

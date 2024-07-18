@@ -1,3 +1,3 @@
 pub mod types;
 pub mod past;
-pub mod ReducedPartialSequence;
+pub mod reduced_partial_sequence;

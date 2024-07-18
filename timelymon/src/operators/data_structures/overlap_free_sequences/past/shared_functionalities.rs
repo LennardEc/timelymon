@@ -139,7 +139,7 @@ pub fn find_neighbours_a_b(v: &Vec<SatA>, tp: usize) -> (Option<usize>, Option<u
             (Some(0), None)
         }
     } else {
-        let index = find_index_satA(v, tp);
+        let index = find_index_sat_a(v, tp);
         if index.is_none() {
             (Some(v.len()-1), None)
         } else {
@@ -157,7 +157,7 @@ pub fn find_neighbours_a_b(v: &Vec<SatA>, tp: usize) -> (Option<usize>, Option<u
 
 
 
-pub fn find_index_satA(tmp : &Vec<SatA>, k: usize) -> Option<usize> {
+pub fn find_index_sat_a(tmp : &Vec<SatA>, k: usize) -> Option<usize> {
     let mut start = 0i64;
     let mut end = (tmp.len() - 1) as i64;
     // Traverse the search space
@@ -168,7 +168,7 @@ pub fn find_index_satA(tmp : &Vec<SatA>, k: usize) -> Option<usize> {
             return None;
         }
 
-        let comp = compare_satA(&tmp[mid as usize], k);
+        let comp = compare_sat_a(&tmp[mid as usize], k);
 
         if comp == 0 {
             return Some(mid as usize);
@@ -181,7 +181,7 @@ pub fn find_index_satA(tmp : &Vec<SatA>, k: usize) -> Option<usize> {
     return Some((end + 1) as usize);
 }
 
-fn compare_satA(tup : &SatA, time_point : usize) -> i8 {
+fn compare_sat_a(tup : &SatA, time_point : usize) -> i8 {
     let tup_tp = tup.highest_tp;
     let prev_tp = tup.lowest_tp;
 

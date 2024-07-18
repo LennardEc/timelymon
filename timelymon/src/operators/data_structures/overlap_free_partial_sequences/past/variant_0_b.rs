@@ -3,8 +3,8 @@ use std::collections::BTreeSet;
 use std::ops::Range;
 use crate::operators::data_structures::observation_sequence::{InfinityIntervalsReturn, ObservationSequence, TimeSeq};
 use crate::operators::data_structures::overlap_free_partial_sequences::past::overlap_free_partial_sequence::{BetaAlphaSequence, Sats, SearchableSats};
-use crate::operators::data_structures::overlap_free_partial_sequences::past::shared_functionalities::find_neighbours_sat;
-use crate::operators::data_structures::overlap_free_partial_sequences::ReducedPartialSequence::ReducedSatisfactionDs;
+use crate::operators::data_structures::overlap_free_partial_sequences::past::shared_functionalities::{find_neighbours_sat, init_sat, insert_beta_relevant_sequence};
+use crate::operators::data_structures::overlap_free_partial_sequences::reduced_partial_sequence::ReducedSatisfactionDs;
 use crate::operators::data_structures::overlap_free_partial_sequences::types::Sat;
 use crate::operators::data_structures::shared_functionalities::{max_tp, min_tp};
 use crate::timeunits::TimeInterval;
@@ -35,30 +35,6 @@ pub fn insert_beta_variant(beta_alpha: &mut BetaAlphaSequence, valuation: Valuat
     let x = insert_into_sats(beta_alpha, valuation, sat);
     //println!("  {:?} -> {:?}\n", x.0, x.1);
     x
-}
-
-fn insert_beta_relevant_sequence(beta_alpha: &mut BetaAlphaSequence, tp: usize) -> Intervals {
-    match beta_alpha.satisfactions.get(tp) {
-        None => Literal(tp as u64),
-        Some(intervals) => match intervals {
-            Literal(a) => {
-                //println!("    Literal {a}");
-                if a + 1 == tp as u64 {
-                    Interval(tp as u64, a)
-                } else {
-                    Literal(tp as u64)
-                }
-            }
-            Interval(a, b) => {
-                //println!("    Interval {:?}", (a,b));
-                if tp+1 < a as usize || tp >= b as usize {
-                    Literal(tp as u64)
-                } else {
-                    Interval(tp as u64, b)
-                }
-            }
-        }
-    }
 }
 
 fn insert_beta_compute_sat(relevant_seq: Intervals, obs_seq: &mut ObservationSequence, interval: TimeInterval, tp: usize) -> Sat {
@@ -650,19 +626,15 @@ pub fn clean_up(beta_alpha: &mut BetaAlphaSequence, frontier_tp: usize, _obs_seq
     }*/
 }
 
-fn init_sat(tp: usize, lowest_seq: usize, lowest_out: usize, highest_seq: usize, highest_out: usize) -> Sat {
-    Sat { tp, lowest_seq, lowest_out, highest_seq, highest_out, init: true}
-}
-
 #[cfg(test)]
 mod test {
     use std::ops::Range;
     use itertools::Itertools;
     use crate::operators::data_structures::observation_sequence::{ObservationSequence, TimeSeq};
     use crate::operators::data_structures::overlap_free_partial_sequences::past::overlap_free_partial_sequence::{init_overlap_free_partial_past};
-    use crate::operators::data_structures::overlap_free_partial_sequences::past::shared_functionalities::find_neighbours_sat;
-    use crate::operators::data_structures::overlap_free_partial_sequences::past::variant_0_b::{init_sat, insert_alpha_variant, insert_beta_variant, update_time_variant};
-    use crate::operators::data_structures::overlap_free_partial_sequences::ReducedPartialSequence::ReducedSatisfactionDs;
+    use crate::operators::data_structures::overlap_free_partial_sequences::past::shared_functionalities::{find_neighbours_sat, init_sat};
+    use crate::operators::data_structures::overlap_free_partial_sequences::past::variant_0_b::{insert_alpha_variant, insert_beta_variant, update_time_variant};
+    use crate::operators::data_structures::overlap_free_partial_sequences::reduced_partial_sequence::ReducedSatisfactionDs;
     use crate::operators::past_temporal::past_operators::relevant_range_0_b;
     use crate::parser::formula_syntax_tree::Constant::Int;
     use crate::timeunits::TimeInterval;
