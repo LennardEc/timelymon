@@ -90,6 +90,10 @@ pub fn insert_beta_relevant_sequence(beta_alpha: &mut BetaAlphaSequence, tp: usi
     }
 }
 
-pub fn init_sat(tp: usize, lowest_seq: usize, lowest_out: usize, highest_seq: usize, highest_out: usize) -> Sat {
+pub fn init_sat_0(tp: usize, lowest_seq: usize, lowest_out: usize, highest_seq: usize, highest_out: usize) -> Sat {
     Sat { tp, lowest_seq, lowest_out, highest_seq, highest_out, init: true}
+}
+
+pub fn init_sat_a(tp: usize, lowest_seq: usize, lowest_out: usize, highest_seq: usize, highest_out: usize, init: bool) -> Sat {
+    Sat { tp, lowest_seq, lowest_out, highest_seq, highest_out, init}
 }

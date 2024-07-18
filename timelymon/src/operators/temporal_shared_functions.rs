@@ -133,27 +133,6 @@ pub fn process_alpha(tuple: Vec<Constant>, alphas: &mut HashMap<Vec<Constant>, P
     return res;
 }
 
-
-// for since and until
-/*pub fn process_alpha(tp: usize, tp_to_ts: &mut HashMap<usize, usize>, tuple: Vec<Constant>, alphas: &mut HashMap<Vec<Constant>, PartialSequence>, interval: TimeInterval, mode : bool, ) -> Vec<(usize, Vec<Constant>)> {
-    // insert alpha tuple in data structure either by create a new entry or updating an existing one
-    // also update all betas subscribed to the index entry or create an entry
-    if !alphas.contains_key(&tuple) {
-        let mut ds = PartialSequence::empty(mode);
-        ds.insert(tp);
-        alphas.insert(tuple.clone(), ds);
-    } else {
-        alphas.entry(tuple.clone()).or_default().insert(tp);
-    }
-
-    let alpha_ds = alphas.entry(tuple).or_default();
-    let mut subs_length = 0;
-    alpha_ds.subscriber.iter().for_each(|(_k,v)| subs_length += v.len());
-    let mut res = Vec::with_capacity(subs_length);
-    res.append(&mut compute_alpha_satisfactions(alpha_ds, &tp_to_ts, interval, false, vec![]));
-    return res;
-}*/
-
 pub fn stream_deduplicated_output(vals : Vec<usize>, tuple: Vec<Constant>, results : &mut HashMap<usize, (HashSet<Valuation>, Vec<Valuation>)>) {
     for tp_tmp in vals {
         if let Some(res) = results.get_mut(&tp_tmp) {

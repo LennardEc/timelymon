@@ -3,7 +3,7 @@ use std::collections::BTreeSet;
 use std::ops::Range;
 use crate::operators::data_structures::observation_sequence::{ObservationSequence};
 use crate::operators::data_structures::overlap_free_partial_sequences::past::overlap_free_partial_sequence::{BetaAlphaSequence, Sats, SearchableSats};
-use crate::operators::data_structures::overlap_free_partial_sequences::past::shared_functionalities::{find_neighbours_sat, init_sat, insert_beta_relevant_sequence};
+use crate::operators::data_structures::overlap_free_partial_sequences::past::shared_functionalities::{find_neighbours_sat, init_sat_0, insert_beta_relevant_sequence};
 use crate::operators::data_structures::overlap_free_partial_sequences::reduced_partial_sequence::ReducedSatisfactionDs;
 use crate::operators::data_structures::overlap_free_partial_sequences::types::Sat;
 use crate::operators::data_structures::shared_functionalities::{max_tp, min_tp};
@@ -29,10 +29,10 @@ pub fn insert_beta_variant(beta_alpha: &mut BetaAlphaSequence, valuation: Valuat
     // compute satisfactions
     let sat = match relevant_seq {
         Interval(seq_low, seq_up) => {
-            init_sat(tp, seq_low as usize, seq_low as usize, seq_up as usize, seq_up as usize)
+            init_sat_0(tp, seq_low as usize, seq_low as usize, seq_up as usize, seq_up as usize)
         }
         Literal(a) => {
-            init_sat(tp, tp, a as usize, tp, a as usize)
+            init_sat_0(tp, tp, a as usize, tp, a as usize)
         }
     };
     //println!("  Sat: {:?}", sat);

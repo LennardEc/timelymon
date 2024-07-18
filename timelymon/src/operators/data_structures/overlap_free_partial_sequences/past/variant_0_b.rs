@@ -3,7 +3,7 @@ use std::collections::BTreeSet;
 use std::ops::Range;
 use crate::operators::data_structures::observation_sequence::{InfinityIntervalsReturn, ObservationSequence, TimeSeq};
 use crate::operators::data_structures::overlap_free_partial_sequences::past::overlap_free_partial_sequence::{BetaAlphaSequence, Sats, SearchableSats};
-use crate::operators::data_structures::overlap_free_partial_sequences::past::shared_functionalities::{find_neighbours_sat, init_sat, insert_beta_relevant_sequence};
+use crate::operators::data_structures::overlap_free_partial_sequences::past::shared_functionalities::{find_neighbours_sat, init_sat_0, insert_beta_relevant_sequence};
 use crate::operators::data_structures::overlap_free_partial_sequences::reduced_partial_sequence::ReducedSatisfactionDs;
 use crate::operators::data_structures::overlap_free_partial_sequences::types::Sat;
 use crate::operators::data_structures::shared_functionalities::{max_tp, min_tp};
@@ -50,13 +50,13 @@ fn insert_beta_compute_sat(relevant_seq: Intervals, obs_seq: &mut ObservationSeq
                     //println!("      Case Literal [{:?},{:?}]", lower_bound_ts, upper_bound_ts);
                     match obs_seq.associated_interval_ts_exact(lower_bound_ts, upper_bound_ts) {
                         InfinityIntervalsReturn::Literal(b) => {
-                            init_sat(tp, seq_low as usize, b, seq_up as usize, min(seq_up as usize, b))
+                            init_sat_0(tp, seq_low as usize, b, seq_up as usize, min(seq_up as usize, b))
                         }
                         InfinityIntervalsReturn::Interval(a, b) => {
-                            init_sat(tp, seq_low as usize, a, seq_up as usize, min(seq_up as usize, b))
+                            init_sat_0(tp, seq_low as usize, a, seq_up as usize, min(seq_up as usize, b))
                         }
                         _ => {
-                            init_sat(tp, seq_low as usize, tp, seq_up as usize, tp)
+                            init_sat_0(tp, seq_low as usize, tp, seq_up as usize, tp)
                         }
                     }
                 }
@@ -66,24 +66,24 @@ fn insert_beta_compute_sat(relevant_seq: Intervals, obs_seq: &mut ObservationSeq
                     //println!("      Case Interval [{:?},{:?}]", snd_lower_bound_ts, fst_upper_bound_ts);
                     match obs_seq.associated_interval_ts_inexact(snd_lower_bound_ts, fst_upper_bound_ts) {
                         InfinityIntervalsReturn::Literal(b) => {
-                            init_sat(tp, seq_low as usize, b, seq_up as usize, min(seq_up as usize, b))
+                            init_sat_0(tp, seq_low as usize, b, seq_up as usize, min(seq_up as usize, b))
                         }
                         InfinityIntervalsReturn::Interval(a, b) => {
-                            init_sat(tp, seq_low as usize, a, seq_up as usize, min(seq_up as usize, b))
+                            init_sat_0(tp, seq_low as usize, a, seq_up as usize, min(seq_up as usize, b))
                         }
                         _ => {
-                            init_sat(tp, seq_low as usize, tp, seq_up as usize, tp)
+                            init_sat_0(tp, seq_low as usize, tp, seq_up as usize, tp)
                         }
                     }
                 }
                 _ => {
-                    init_sat(tp, tp, tp, seq_up as usize, tp)
+                    init_sat_0(tp, tp, tp, seq_up as usize, tp)
                 }
             }
         }
         Literal(_) => {
             //println!("      Literal");
-            init_sat(tp, tp, tp, tp, tp)
+            init_sat_0(tp, tp, tp, tp, tp)
         }
     }
 }
@@ -632,7 +632,7 @@ mod test {
     use itertools::Itertools;
     use crate::operators::data_structures::observation_sequence::{ObservationSequence, TimeSeq};
     use crate::operators::data_structures::overlap_free_partial_sequences::past::overlap_free_partial_sequence::{init_overlap_free_partial_past};
-    use crate::operators::data_structures::overlap_free_partial_sequences::past::shared_functionalities::{find_neighbours_sat, init_sat};
+    use crate::operators::data_structures::overlap_free_partial_sequences::past::shared_functionalities::{find_neighbours_sat, init_sat_0};
     use crate::operators::data_structures::overlap_free_partial_sequences::past::variant_0_b::{insert_alpha_variant, insert_beta_variant, update_time_variant};
     use crate::operators::data_structures::overlap_free_partial_sequences::reduced_partial_sequence::ReducedSatisfactionDs;
     use crate::operators::past_temporal::past_operators::relevant_range_0_b;
@@ -644,7 +644,7 @@ mod test {
     #[test]
     fn update_time() {
         let data = vec![0,1,2,3,4];
-        let expected_state = vec![init_sat(0, 0, 0, 4, 4)];
+        let expected_state = vec![init_sat_0(0, 0, 0, 4, 4)];
         let expected_output = vec![1usize,2usize,3usize,4usize];
         let interval = TimeInterval::new(TS::FINITE(0), TS::FINITE(4));
 
@@ -689,7 +689,7 @@ mod test {
     #[test]
     fn update_alpha_single() {
         let data = vec![0,1,2,3,4];
-        let expected_state = vec![init_sat(0, 0, 0, 4, 4)];
+        let expected_state = vec![init_sat_0(0, 0, 0, 4, 4)];
         let expected_output = vec![1usize,2usize,3usize,4usize];
         let interval = TimeInterval::new(TS::FINITE(0), TS::FINITE(4));
 
@@ -720,7 +720,7 @@ mod test {
     #[test]
     fn update_alpha_multiple() {
         let data = vec![1,2,3,4,5];
-        let expected_state = vec![init_sat(5, 1, 1, 5, 5)];
+        let expected_state = vec![init_sat_0(5, 1, 1, 5, 5)];
         let expected_output = vec![2usize,4usize];
         let interval = TimeInterval::new(TS::FINITE(0), TS::FINITE(1));
 
@@ -753,7 +753,7 @@ mod test {
     #[test]
     fn update_alpha_multiple_no_time() {
         let data = vec![1,2,3,4,5];
-        let expected_state = vec![init_sat(1, 1, 1, 5, 1), init_sat(3,3,3,5,3), init_sat(5,5,5,5,5)];
+        let expected_state = vec![init_sat_0(1, 1, 1, 5, 1), init_sat_0(3, 3, 3, 5, 3), init_sat_0(5, 5, 5, 5, 5)];
         let expected_output : Vec<usize> = vec![];
         let interval = TimeInterval::new(TS::FINITE(0), TS::FINITE(1));
 
@@ -785,9 +785,9 @@ mod test {
     #[test]
     fn find_neighbor() {
         let x = vec![
-            init_sat(1,1,1,1,1),
-            init_sat(3,3,3,3,3),
-            init_sat(5,5,5,5,5),
+            init_sat_0(1, 1, 1, 1, 1),
+            init_sat_0(3, 3, 3, 3, 3),
+            init_sat_0(5, 5, 5, 5, 5),
         ];
 
         assert_eq!((None, Some(0)), find_neighbours_sat(&x, 0));
@@ -795,8 +795,8 @@ mod test {
         assert_eq!((Some(2), None), find_neighbours_sat(&x, 6));
 
         let x = vec![
-            init_sat(5,5,0,5,5),
-            init_sat(6,6,6,6,6),
+            init_sat_0(5, 5, 0, 5, 5),
+            init_sat_0(6, 6, 6, 6, 6),
         ];
 
         assert_eq!((None, Some(0)), find_neighbours_sat(&x, 1));
@@ -805,7 +805,7 @@ mod test {
     #[test]
     fn insert_with_complete_information() {
         let data = vec![1,3,5,5];
-        let expected_state = vec![init_sat(5, 1, 1, 8, 8)];
+        let expected_state = vec![init_sat_0(5, 1, 1, 8, 8)];
         let expected_output = vec![1usize,2usize,3usize,4usize,5usize,6usize,7usize,8usize];
 
         let mut c = 1;
@@ -837,7 +837,7 @@ mod test {
     #[test]
     fn insert_without_complete_information() {
         let data = vec![1,3,5,5];
-        let expected_state = vec![init_sat(1, 1, 1, 1, 1), init_sat(3,3,3,3,3), init_sat(5,5,5,5,5)];
+        let expected_state = vec![init_sat_0(1, 1, 1, 1, 1), init_sat_0(3, 3, 3, 3, 3), init_sat_0(5, 5, 5, 5, 5)];
         let expected_output = vec![1usize,3usize,5usize];
 
         let mut c = 1;
@@ -863,7 +863,7 @@ mod test {
     #[test]
     fn insert_with_incomplete_information() {
         let data = vec![1,3,5,5];
-        let expected_state = vec![init_sat(5, 1, 1, 5, 5)];
+        let expected_state = vec![init_sat_0(5, 1, 1, 5, 5)];
         let expected_output = vec![1usize,2usize,3usize,4usize,5usize];
 
         let mut c = 1;
@@ -895,7 +895,7 @@ mod test {
     #[test]
     fn insert_pred_and_succ() {
         let data = vec![1,5];
-        let expected_state = vec![init_sat(5,1,1,8,8)];
+        let expected_state = vec![init_sat_0(5, 1, 1, 8, 8)];
         let expected_output = vec![1usize,2usize,8usize];
 
         let mut c = 1;
@@ -924,7 +924,7 @@ mod test {
     #[test]
     fn insert_pred_and_succ_bordering() {
         let data = vec![1,3,5];
-        let expected_state = vec![init_sat(5,1,1,6,6)];
+        let expected_state = vec![init_sat_0(5, 1, 1, 6, 6)];
         let expected_output = vec![1usize,2usize,3usize,4usize,5usize,6usize];
 
         let mut c = 1;
