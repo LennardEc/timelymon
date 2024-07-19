@@ -2,9 +2,9 @@ use std::cmp::Ordering;
 use std::collections::{BTreeSet, HashMap};
 use std::ops::Range;
 use crate::operators::data_structures::observation_sequence::ObservationSequence;
-use crate::operators::data_structures::overlap_free_partial_sequences::past::{variant_0_b, variant_0_inf};
+use crate::operators::data_structures::overlap_free_partial_sequences::past::{variant_0_b, variant_0_inf, variant_a_b};
 use crate::operators::data_structures::overlap_free_partial_sequences::reduced_partial_sequence::{ReducedPartialSequence, ReducedSatisfactionDs};
-use crate::operators::data_structures::overlap_free_partial_sequences::types::Sat;
+use crate::operators::data_structures::overlap_free_partial_sequences::types::{Sat_0, Sat_a};
 use crate::parser::formula_syntax_tree::Constant;
 use crate::timeunits::TimeInterval;
 use crate::types::{Intervals, Valuation};
@@ -26,30 +26,31 @@ pub trait SearchableSats {
 #[derive(Eq, PartialEq, Clone, Debug, Hash, Ord, PartialOrd)]
 pub struct Sats {
     pub(crate) timepoints: BTreeSet<usize>,
-    pub(crate) beta_satisfactions_sat: Vec<Sat>,
-    pub(crate) parked: Vec<Sat>,
+    pub(crate) beta_satisfactions_sat_0: Vec<Sat_0>,
+    pub(crate) beta_satisfactions_sat_a: Vec<Sat_a>,
+    pub(crate) parked: Vec<Sat_a>,
     pub(crate) min_tp: Option<usize>,
     pub(crate) max_tp: Option<usize>,
 }
 
 impl SearchableSats for Sats {
     fn relevant_sats_0_b(self: &mut Self, intervals: Intervals) -> Option<(usize, usize)> {
-        if self.beta_satisfactions_sat.is_empty() {
+        if self.beta_satisfactions_sat_0.is_empty() {
             return None
         }
 
         match intervals {
             Intervals::Literal(lower) => {
-                match self.beta_satisfactions_sat.binary_search_by(|x| { if x.tp < lower as usize { Ordering::Less } else { Ordering::Greater } }) {
+                match self.beta_satisfactions_sat_0.binary_search_by(|x| { if x.tp < lower as usize { Ordering::Less } else { Ordering::Greater } }) {
                    Ok(idx) | Err(idx) => Some((idx, idx))
                 }
             }
             Intervals::Interval(lower, upper) => {
-                let lower_index = match self.beta_satisfactions_sat.binary_search_by(|x| { if x.tp < lower as usize { Ordering::Less } else { Ordering::Greater } }) {
+                let lower_index = match self.beta_satisfactions_sat_0.binary_search_by(|x| { if x.tp < lower as usize { Ordering::Less } else { Ordering::Greater } }) {
                     Ok(idx) | Err(idx) => idx
                 };
 
-                let upper_index = match self.beta_satisfactions_sat.binary_search_by(|x| { if x.tp > upper as usize { Ordering::Greater } else { Ordering::Less } }) {
+                let upper_index = match self.beta_satisfactions_sat_0.binary_search_by(|x| { if x.tp > upper as usize { Ordering::Greater } else { Ordering::Less } }) {
                     Ok(idx) | Err(idx) => idx
                 };
                 Some((lower_index, upper_index))
@@ -106,7 +107,11 @@ pub fn init_overlap_free_partial_past(interval: TimeInterval) -> BetaAlphaSequen
     let beta_variant = if interval.is_infinite() {
         variant_0_inf::insert_beta_variant
     } else {
-        variant_0_b::insert_beta_variant
+        if interval.get_raw_start() == 0 {
+            variant_0_b::insert_beta_variant
+        } else {
+            variant_a_b::insert_beta_variant
+        }
     };
 
     let alpha_variant = if interval.is_infinite() {
