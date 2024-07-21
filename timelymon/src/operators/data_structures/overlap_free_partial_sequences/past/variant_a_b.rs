@@ -2,7 +2,7 @@ use std::cmp::{max, min};
 use std::collections::BTreeSet;
 use std::ops::Range;
 use crate::operators::data_structures::observation_sequence::{InfinityIntervalsReturn, ObservationSequence, TimeSeq};
-use crate::operators::data_structures::overlap_free_partial_sequences::past::overlap_free_partial_sequence::{BetaAlphaSequence, Sats};
+use crate::operators::data_structures::overlap_free_partial_sequences::past::overlap_free_partial_sequence::{BetaAlphaSequence, Sats, SearchableSats};
 use crate::operators::data_structures::overlap_free_partial_sequences::past::shared_functionalities::{find_index_sat_a, find_neighbours_sat_a, init_sat_a, insert_beta_relevant_sequence};
 use crate::operators::data_structures::overlap_free_partial_sequences::reduced_partial_sequence::ReducedSatisfactionDs;
 use crate::operators::data_structures::overlap_free_partial_sequences::types::{Sat_a};
@@ -317,6 +317,349 @@ fn insert_handle_succ(betas: &mut Sats, sat: Sat_a, index: usize) -> Vec<Range<u
     betas.beta_satisfactions_sat_a[index] = succ;
     ranges
 }
+
+
+
+
+pub fn insert_alpha_variant(beta_alpha: &mut BetaAlphaSequence, tp: usize, obs_seq: &mut ObservationSequence) -> Vec<(Valuation, Vec<Range<usize>>)> {
+    let new_interval_op = beta_alpha.satisfactions.insert(tp);
+    if new_interval_op.is_none() {
+        return vec![]
+    }
+
+    let new_interval = new_interval_op.unwrap();
+    let mut result = Vec::with_capacity(4);
+    //println!("  {:?}", beta_alpha.satisfactions.satisfactions);
+    //println!("  Interval {:?}", new_interval);
+    for (valuation, sats) in beta_alpha.subscribers.iter_mut() {
+        // find relevant entries
+        if sats.beta_satisfactions_sat_a.len() > 0 || sats.parked.len() > 0 {
+            // perform the update
+            let res = insert_alpha_sats_update(sats,new_interval, beta_alpha.interval, obs_seq);
+            if !res.is_empty() {
+                result.push((valuation.clone(), res));
+            }
+        }
+    }
+    //println!("  Result: {:?}\n", result);
+    result
+}
+
+fn insert_alpha_sats_update(sats: &mut Sats, new_interval: Intervals, interval: TimeInterval, obs_seq: &mut ObservationSequence) -> Vec<Range<usize>> {
+    // perform the update
+    let ind_a_op = sats.relevant_sats_a_b(new_interval);
+    let park_a_op = sats.relevant_sats_parked(new_interval);
+    if ind_a_op.is_none() && park_a_op.is_none() {
+        return vec![];
+    }
+
+    if ind_a_op.is_some() && sats.beta_satisfactions_sat_a.len() == 1 && sats.parked.is_empty() {
+        //println!("    Simple case");
+        return insert_alpha_sats_update_simple(sats, new_interval, interval, obs_seq);
+    }
+
+    if park_a_op.is_some() && sats.beta_satisfactions_sat_a.is_empty() && sats.parked.len() > 0 {
+        let mut res = Vec::new();
+        let (lower_ind, upper_ind) = park_a_op.unwrap();
+        for sat in insert_alpha_sats_unpark(sats, lower_ind, upper_ind, new_interval, interval, obs_seq) {
+            res.append(&mut insert_into_satisfactions(sats, sat));
+        }
+        return res;
+    }
+
+    let mut res = Vec::new();
+    if park_a_op.is_some() && sats.parked.len() > 0 {
+        let (lower_ind, upper_ind) = park_a_op.unwrap();
+        for sat in insert_alpha_sats_unpark(sats, lower_ind, upper_ind, new_interval, interval, obs_seq) {
+            res.append(&mut insert_into_satisfactions(sats, sat));
+        }
+    }
+
+    if ind_a_op.is_none() {
+        return res;
+    }
+
+    let (lower_ind, upper_ind) = if park_a_op.is_none() {
+        ind_a_op.unwrap()
+    } else {
+        match sats.relevant_sats_a_b(new_interval) {
+            None => {(1,0)}
+            Some(res) => {res}
+        }
+    };
+    let mut pending_updates = Vec::with_capacity((lower_ind..upper_ind).len());
+    for index in lower_ind..upper_ind+1 {
+        let sat = sats.beta_satisfactions_sat_a.get(index).unwrap();
+        if sat.prev_tp == sat.current_tp {
+            if let Some((new_lower, new_upper)) = insert_alpha_sats_update_multiple(sats, new_interval, interval, obs_seq, index) {
+                pending_updates.push((index, new_lower, new_upper));
+            }
+        } else {
+
+        }
+
+    }
+
+    if pending_updates.is_empty() {
+        return res
+    }
+
+    let number_of_updates = pending_updates.len()-1;
+    let mut update_counter = 0;
+
+    // pending updates are consecutive
+    let mut results = Vec::new();
+    let mut off_set = 0isize;
+    let mut remove = false;
+
+    while number_of_updates >= update_counter {
+        let (beta_index, new_lowest, new_highest) = pending_updates[update_counter];
+        let adjusted_beta_index = (beta_index as isize - off_set) as usize;
+
+        // might be out of bounds after modifying the vector add check
+        let beta = sats.beta_satisfactions_sat_a.get(adjusted_beta_index).unwrap().clone();
+        //println!("Beta: {:?}", beta);
+        let mut new_beta = beta.clone();
+
+        //let mut over_extends = false;
+        let mut beta_update = false;
+        if let Some(succ) = sats.beta_satisfactions_sat_a.get_mut(adjusted_beta_index+1) {
+            let overlap = new_highest >= succ.lowest_out || new_highest+1 == succ.lowest_out;
+            if !overlap {
+                //println!("    No overlap");
+                // case 1 no overlap output data adjust new_highest
+                results.push(new_beta.highest_out+1..new_highest+1);
+                new_beta.highest_out = new_highest;
+                beta_update = true;
+                update_counter += 1;
+            } else {
+                //println!("    Overlap");
+                //over_extends = new_highest > succ.highest;
+                results.push(new_beta.highest_out+1..succ.lowest_out);
+                succ.lowest_out = beta.lowest_out;
+                succ.lowest_seq = min(succ.lowest_seq, beta.lowest_seq);
+                remove = true;
+                off_set += 1;
+                update_counter += 2;
+            }
+        } else {
+            //println!("    Other");
+            // todo new lowest
+            results.push(new_beta.highest_out+1..new_highest+1);
+            new_beta.highest_out = new_highest;
+            beta_update = true;
+            update_counter += 1;
+        }
+
+        if beta_update {
+            sats.max_tp = max_tp(sats.max_tp, max(new_beta.highest_out, new_highest));
+            sats.beta_satisfactions_sat_a[adjusted_beta_index] = new_beta.clone();
+        }
+
+        if remove {
+            sats.beta_satisfactions_sat_a.remove(adjusted_beta_index);
+        }
+    }
+    results
+}
+
+fn insert_alpha_sats_unpark(sats: &mut Sats, lower: usize, upper: usize, new_interval: Intervals, interval: TimeInterval, obs_seq: &mut ObservationSequence) -> Vec<Sat_a> {
+    let mut pending_updates = Vec::new();
+    let mut to_remove : Vec<usize> = Vec::new();
+    for index in lower..upper+1 {
+        if let Some(sat) = sats.parked.get_mut(index) {
+            //println!("     Sat: {:?}", sat);
+            //println!("     Interval: {:?}", new_interval);
+            let (lower, upper) = match new_interval {
+                Literal(a) => { (a as usize, a as usize) }
+                Interval(a, b) => { (a as usize, b as usize) }
+            };
+
+            let connects = (sat.lowest_seq >= lower || sat.lowest_seq+1 == lower) && sat.highest_seq < upper;
+            //println!("     {:?} >= {:?} || {:?} == {:?}  ==> {:?}", sat.lowest_seq, lower, sat.lowest_seq+1, lower, connects);
+            if connects {
+                sat.highest_seq = upper;
+                if let Some((new_low, new_up)) = insert_alpha_compute_sat(obs_seq, interval, sat.current_tp) {
+                    if new_up > sat.highest_out {
+                        if new_up > sat.highest_seq {
+                            sat.highest_out = sat.highest_seq;
+                        } else {
+                            sat.highest_out = new_up;
+                        }
+                    }
+
+                    if new_low < sat.lowest_out {
+                        sat.lowest_out = new_low;
+                    }
+                }
+            }
+        }
+    }
+
+    let mut offset = 0;
+    for index in to_remove {
+        let new_sat = sats.parked.remove(index-offset);
+        pending_updates.push(new_sat);
+        offset += 1;
+    }
+
+    pending_updates
+}
+
+fn insert_alpha_sats_update_simple(sats: &mut Sats, new_interval: Intervals, interval: TimeInterval, obs_seq: &mut ObservationSequence) -> Vec<Range<usize>> {
+    let mut res = Vec::new();
+    if let Some(sat) = sats.beta_satisfactions_sat_a.get_mut(0) {
+        //println!("     Sat: {:?}", sat);
+        //println!("     Interval: {:?}", new_interval);
+        let (lower, upper) = match new_interval {
+            Literal(a) => {(a as usize, a as usize)}
+            Interval(a, b) => {(a as usize, b as usize)}
+        };
+        //println!("     upper: {:?}", upper);
+
+        //println!("     {:?} < {:?} => {:?}", sat.highest_seq, upper, sat.highest_seq < upper);
+        let connects = sat.lowest_seq >= lower || sat.lowest_seq+1 == lower;
+        //println!("     {:?} >= {:?} || {:?} == {:?}  ==> {:?}", sat.lowest_seq, lower, sat.lowest_seq+1, lower, connects);
+        if sat.highest_seq < upper && connects {
+            sat.highest_seq = upper;
+            if let Some((new_low, new_up)) = insert_alpha_compute_sat(obs_seq, interval, sat.current_tp) {
+                if new_up > sat.highest_out {
+                    if new_up > sat.highest_seq {
+                        res.push(sat.highest_out + 1..sat.highest_seq + 1);
+                        sat.highest_out = sat.highest_seq;
+                    } else {
+                        res.push(sat.highest_out + 1..new_up + 1);
+                        sat.highest_out = new_up;
+                    }
+                }
+
+                if new_low < sat.lowest_out {
+                    res.push(new_low..sat.lowest_out);
+                    sat.lowest_out = new_low;
+                }
+            }
+        }
+    }
+    return res
+}
+
+fn insert_alpha_sats_update_multiple(sats: &mut Sats, new_interval: Intervals, interval: TimeInterval, obs_seq: &mut ObservationSequence, index: usize) -> Option<(usize, usize)> {
+    let mut lower_op = None;
+    let mut upper_op = None;
+    if let Some(sat) = sats.beta_satisfactions_sat_a.get_mut(index) {
+        let (lower, upper) = match new_interval {
+            Literal(a) => {(a as usize, a as usize)}
+            Interval(a, b) => {(a as usize, b as usize)}
+        };
+
+        let connects = sat.lowest_seq >= lower || sat.lowest_seq+1 == lower;
+        if sat.highest_seq < upper && connects {
+            sat.highest_seq = upper;
+            if let Some((new_low, new_up)) = insert_alpha_compute_sat(obs_seq, interval, sat.current_tp) {
+                if new_low == new_up {
+
+                } else {
+
+                }
+
+
+                if new_up > sat.highest_out {
+                    if new_up > sat.highest_seq {
+                        sat.highest_out = sat.highest_seq;
+                        upper_op = Some(sat.highest_seq);
+                    } else {
+                        sat.highest_out = new_up;
+                        upper_op = Some(new_up);
+                    }
+                }
+
+                if new_low < sat.lowest_out {
+                    sat.lowest_out = new_low;
+                    lower_op = Some(new_low);
+                }
+            }
+        }
+    }
+
+    match (lower_op, upper_op) {
+        (Some(low), Some(up)) => Some((low, up)),
+        (None, Some(up)) => Some((up, up)),
+        (Some(low), None) => Some((low, low)),
+        (None, None) => None,
+    }
+}
+
+fn insert_alpha_sats_update_multiple_2(sats: &mut Sats, new_interval: Intervals, interval: TimeInterval, obs_seq: &mut ObservationSequence, index: usize) -> Option<(usize, usize)> {
+    let mut lower_op = None;
+    let mut upper_op = None;
+    if let Some(sat) = sats.beta_satisfactions_sat_a.get_mut(index) {
+        let (lower, upper) = match new_interval {
+            Literal(a) => {(a as usize, a as usize)}
+            Interval(a, b) => {(a as usize, b as usize)}
+        };
+
+        let connects = sat.lowest_seq >= lower || sat.lowest_seq+1 == lower;
+        if sat.highest_seq < upper && connects {
+            sat.highest_seq = upper;
+            if let Some((new_low, new_up)) = insert_alpha_compute_sat(obs_seq, interval, sat.current_tp) {
+                if new_up > sat.highest_out {
+                    if new_up > sat.highest_seq {
+                        sat.highest_out = sat.highest_seq;
+                        upper_op = Some(sat.highest_seq);
+                    } else {
+                        sat.highest_out = new_up;
+                        upper_op = Some(new_up);
+                    }
+                }
+
+                if new_low < sat.lowest_out {
+                    sat.lowest_out = new_low;
+                    lower_op = Some(new_low);
+                }
+            }
+
+            if let Some((new_low, new_up)) = insert_alpha_compute_sat(obs_seq, interval, sat.prev_tp) {
+
+            }
+        }
+    }
+
+    match (lower_op, upper_op) {
+        (Some(low), Some(up)) => Some((low, up)),
+        (None, Some(up)) => Some((up, up)),
+        (Some(low), None) => Some((low, low)),
+        (None, None) => None,
+    }
+}
+
+fn insert_alpha_compute_sat(obs_seq: &mut ObservationSequence, interval: TimeInterval, tp: usize) -> Option<(usize, usize)> {
+    //println!("\nFunc: insert_alpha_compute_sat");
+    //println!("   Obs_seq: {:?}", obs_seq.observations);
+    match obs_seq.associated_interval_tp(tp) {
+        InfinityIntervalsReturn::Literal(beta_ts) => {
+            let lower_bound_ts = beta_ts + interval.get_raw_start();
+            let upper_bound_ts = beta_ts + interval.get_raw_end();
+            match obs_seq.associated_interval_ts_exact(lower_bound_ts, upper_bound_ts) {
+                InfinityIntervalsReturn::Literal(b) => { Some((b,b)) }
+                InfinityIntervalsReturn::Interval(a, b) => { Some((a,b)) }
+                _ => { None }
+            }
+        }
+        InfinityIntervalsReturn::Interval(low_ts, up_ts) => {
+            let snd_lower_bound_ts = up_ts + interval.get_raw_start();
+            let fst_upper_bound_ts = low_ts + interval.get_raw_end();
+            //println!("      Case Interval [{:?},{:?}]", snd_lower_bound_ts, fst_upper_bound_ts);
+            match obs_seq.associated_interval_ts_inexact(snd_lower_bound_ts, fst_upper_bound_ts) {
+                InfinityIntervalsReturn::Literal(b) => { Some((b,b)) }
+                InfinityIntervalsReturn::Interval(a, b) => { Some((a,b)) }
+                _ => { None }
+            }
+        }
+        _ => { None }
+    }
+}
+
+
 
 
 #[cfg(test)]

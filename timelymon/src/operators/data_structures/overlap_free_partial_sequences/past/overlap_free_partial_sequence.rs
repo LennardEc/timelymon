@@ -21,6 +21,8 @@ pub trait OverlapFreePartialSequencesPast {
 
 pub trait SearchableSats {
     fn relevant_sats_0_b(self: &mut Self, intervals: Intervals) -> Option<(usize, usize)>;
+    fn relevant_sats_a_b(self: &mut Self, intervals: Intervals) -> Option<(usize, usize)>;
+    fn relevant_sats_parked(self: &mut Self, intervals: Intervals) -> Option<(usize, usize)>;
 }
 
 #[derive(Eq, PartialEq, Clone, Debug, Hash, Ord, PartialOrd)]
@@ -51,6 +53,54 @@ impl SearchableSats for Sats {
                 };
 
                 let upper_index = match self.beta_satisfactions_sat_0.binary_search_by(|x| { if x.tp > upper as usize { Ordering::Greater } else { Ordering::Less } }) {
+                    Ok(idx) | Err(idx) => idx
+                };
+                Some((lower_index, upper_index))
+            }
+        }
+    }
+
+    fn relevant_sats_a_b(self: &mut Self, intervals: Intervals) -> Option<(usize, usize)> {
+        if self.beta_satisfactions_sat_a.is_empty() {
+            return None
+        }
+
+        match intervals {
+            Intervals::Literal(lower) => {
+                match self.beta_satisfactions_sat_a.binary_search_by(|x| { if x.current_tp < lower as usize { Ordering::Less } else { Ordering::Greater } }) {
+                    Ok(idx) | Err(idx) => Some((idx, idx))
+                }
+            }
+            Intervals::Interval(lower, upper) => {
+                let lower_index = match self.beta_satisfactions_sat_a.binary_search_by(|x| { if x.current_tp < lower as usize { Ordering::Less } else { Ordering::Greater } }) {
+                    Ok(idx) | Err(idx) => idx
+                };
+
+                let upper_index = match self.beta_satisfactions_sat_a.binary_search_by(|x| { if x.current_tp > upper as usize { Ordering::Greater } else { Ordering::Less } }) {
+                    Ok(idx) | Err(idx) => idx
+                };
+                Some((lower_index, upper_index))
+            }
+        }
+    }
+
+    fn relevant_sats_parked(self: &mut Self, intervals: Intervals) -> Option<(usize, usize)> {
+        if self.parked.is_empty() {
+            return None
+        }
+
+        match intervals {
+            Intervals::Literal(lower) => {
+                match self.parked.binary_search_by(|x| { if x.current_tp < lower as usize { Ordering::Less } else { Ordering::Greater } }) {
+                    Ok(idx) | Err(idx) => Some((idx, idx))
+                }
+            }
+            Intervals::Interval(lower, upper) => {
+                let lower_index = match self.parked.binary_search_by(|x| { if x.current_tp < lower as usize { Ordering::Less } else { Ordering::Greater } }) {
+                    Ok(idx) | Err(idx) => idx
+                };
+
+                let upper_index = match self.parked.binary_search_by(|x| { if x.current_tp > upper as usize { Ordering::Greater } else { Ordering::Less } }) {
                     Ok(idx) | Err(idx) => idx
                 };
                 Some((lower_index, upper_index))

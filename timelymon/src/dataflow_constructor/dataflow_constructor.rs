@@ -126,11 +126,6 @@ impl<'a, G: Scope<Timestamp = TDataTime>> DataflowConstructor<G> {
                     while let Some((time, data)) = input.next() {
                         data.iter().for_each(|_| {
                             output.session(&time).give(vec![val.clone()]);
-                            /*if let TimePoint(_) = time.time() {
-                                output.session(&time).give(vec![val.clone()]);
-                            } else {
-                                output.session(&time).give(vec![]);
-                            };*/
                         });
                     }
                 }
@@ -175,7 +170,6 @@ impl<'a, G: Scope<Timestamp = TDataTime>> DataflowConstructor<G> {
                 self.create_false_stream(visitor)
             }
             VarEquals(var, arg) => {
-                println!("test");
                 self.create_value_stream(visitor, var.clone(), arg)
             }
             Equals(var, arg) => {

@@ -343,12 +343,6 @@ pub fn process_time_once_a_b(betas: &mut BetaSatisfaction, time_interval: TimeIn
                 off_set += 1;
                 update_counter += 2;
             }
-            /*else {
-                over_extends = new_highest > succ.highest;
-                if !over_extends {
-
-                }
-            }*/
         } else {
             results.push(new_lowest..new_beta.lowest);
             results.push(new_beta.highest+1..new_highest+1);
@@ -366,51 +360,6 @@ pub fn process_time_once_a_b(betas: &mut BetaSatisfaction, time_interval: TimeIn
         if remove {
             betas.satisfactions_sat_a.remove(adjusted_beta_index);
         }
-
-        // handle over extension case
-        /*if over_extends {
-            println!("Over extended");
-            // case 3 overlaps with multiple following betas
-            let i = adjusted_beta_index+1;
-            loop {
-                if let Some(next_succ) = betas.satisfactions_sat_a.get(i) {
-                    let overlap = new_highest >= next_succ.lowest || new_highest+1 == next_succ.lowest;
-                    let higher = new_highest > next_succ.highest;
-
-                    if !overlap {
-                        update_counter += 1;
-                        break
-                    } else if overlap && !higher {
-                        remove_stack.push(betas.satisfactions_sat_a.remove(i));
-                        update_counter += 1;
-                        break
-                    } else {
-                        remove_stack.push(betas.satisfactions_sat_a.remove(i));
-                        update_counter += 1;
-                    }
-                } else {
-                    update_counter += 1;
-                    break
-                }
-            }
-
-            for elem in remove_stack.drain(..) {
-                off_set += 1;
-                results.push(new_beta.highest+1..elem.lowest);
-                new_beta.highest_tp = elem.highest_tp;
-                new_beta.highest = elem.highest;
-            }
-
-            if new_highest > new_beta.highest {
-                results.push(new_beta.highest + 1..new_highest+1);
-            }
-            new_beta.highest = max(new_highest, new_beta.highest);
-
-            betas.min_tp = min_tp(betas.min_tp, min(new_beta.lowest, new_lowest));
-            betas.max_tp = max_tp(betas.max_tp, max(new_beta.highest, new_highest));
-            betas.satisfactions_sat_a[adjusted_beta_index] = new_beta.clone();
-            over_extends = false;
-        }*/
     }
     results
 }
