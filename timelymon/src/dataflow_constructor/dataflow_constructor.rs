@@ -431,7 +431,11 @@ impl<'a, G: Scope<Timestamp = TDataTime>> DataflowConstructor<G> {
             UnionJoin(e1, e2) => {
                 let (at, lhs) = self.create_stream_from_evaluation_plan(visitor, *e1.clone(), options.clone(), let_stream_map, let_attrs_map);
                 let (at1, rhs) = self.create_stream_from_evaluation_plan(visitor, *e2.clone(), options.clone(), let_stream_map, let_attrs_map);
-                (at.clone(), lhs.union(visitor, &rhs, &at, &at1).1)
+                if at == at1 {
+                    (at.clone(), lhs.union_equal_attrs(visitor, &rhs, &at).1)
+                } else {
+                    (at.clone(), lhs.union(visitor, &rhs, &at, &at1).1)
+                }
             }
             Antijoin(e1, e2) => {
                 let (at, lhs) = self.create_stream_from_evaluation_plan(visitor, *e1.clone(), options.clone(), let_stream_map, let_attrs_map);

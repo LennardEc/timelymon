@@ -35,6 +35,13 @@ pub trait RelationalOperators<G: Scope<Timestamp = TDataTime>> {
         rhs_attrs: &Vec<String>,
     ) -> (Vec<String>, Stream<G, Valuation>);
 
+    fn union_equal_attrs(
+        &self,
+        visitor: &mut usize,
+        rhs_stream: &Stream<G, Valuation>,
+        attrs: &Vec<String>
+    ) -> (Vec<String>, Stream<G, Valuation>);
+
     fn anti_join(
         &self,
         visitor: &mut usize,
@@ -228,6 +235,63 @@ impl<G: Scope<Timestamp = TDataTime>> RelationalOperators<G> for Stream<G, Valua
             );
 
         (lhs_attrs.clone(), output_stream)
+    }
+
+    fn union_equal_attrs(&self, visitor: &mut usize, rhs_stream: &Stream<G, Valuation>, attrs: &Vec<String>) -> (Vec<String>, Stream<G, Valuation>) {
+        *visitor = visitor.clone() + 1;
+        let keys: Vec<usize> = (0..attrs.len()).collect();
+
+        let mut acc_data = HashMap::new();
+        let lhs_pact = key_exchange_non_temporal!(keys);
+        let rhs_pact = key_exchange_non_temporal!(keys);
+        let mut vector1 = Vec::new();
+        let mut vector2 = Vec::new();
+
+        let output_stream =
+            self.binary_notify(
+                &rhs_stream, lhs_pact, rhs_pact, "Union", None,
+                move |lhs_input, rhs_input, output, notificator| {
+                    lhs_input.for_each(|time, data| {
+                        if let TimePoint(tp) = time.time() {
+                            data.swap(&mut vector1);
+                            for tuple in vector1.drain(..) {
+                                let entry = acc_data.entry(*tp).or_insert_with(|| HashSet::with_capacity(4));
+                                if !entry.contains(&tuple) {
+                                    output.session(&time).give(tuple.clone());
+                                    entry.insert(tuple);
+                                }
+                            };
+                            notificator.notify_at(time.delayed(&time.time()));
+                        } else {
+                            output.session(&time).give(vec![]);
+                        }
+                    });
+
+                    rhs_input.for_each(|time, data| {
+                        if let TimePoint(tp) = time.time() {
+                            data.swap(&mut vector2);
+                            for tuple in vector2.drain(..) {
+                                let entry = acc_data.entry(*tp).or_insert_with(|| HashSet::with_capacity(4));
+                                if !entry.contains(&tuple) {
+                                    output.session(&time).give(tuple.clone());
+                                    entry.insert(tuple);
+                                }
+                            };
+                            notificator.notify_at(time.delayed(&time.time()));
+                        } else {
+                            output.session(&time).give(vec![]);
+                        }
+                    });
+
+                    while let Some((cap, _tp)) = notificator.next() {
+                        if let TimePoint(tp) = cap.time() {
+                            acc_data.remove(&tp).unwrap_or_default();
+                        }
+                    }
+                },
+            );
+
+        (attrs.clone(), output_stream)
     }
 
     fn anti_join(&self, visitor: &mut usize, rhs_stream: &Stream<G, Valuation>, lhs_attrs: &Vec<String>, rhs_attrs: &Vec<String>, ) -> (Vec<String>, Stream<G, Valuation>) {
