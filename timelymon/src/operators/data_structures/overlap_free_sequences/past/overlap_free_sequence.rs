@@ -5,7 +5,7 @@ use crate::operators::data_structures::observation_sequence::{ObservationSequenc
 use crate::operators::data_structures::observation_sequence::InfinityIntervalsReturn::Literal;
 use crate::operators::data_structures::overlap_free_sequences::past::variant_0_b::{insert_variant_0_b, once_insert_0_b, process_time_once_0_b, update_variant_0_b};
 use crate::operators::data_structures::overlap_free_sequences::past::variant_0_inf::{insert_variant_0_inf, is_relevant_0_inf, once_insert_0_inf, process_time_once_0_inf, update_variant_0_inf};
-use crate::operators::data_structures::overlap_free_sequences::past::variant_a_b::{insert_variant_a_b, once_insert_a_b, process_time_once_a_b, update_variant_a_b};
+use crate::operators::data_structures::overlap_free_sequences::past::variant_a_b::{insert_variant_a_b, is_relevant_a_b, once_insert_a_b, process_time_once_a_b, update_variant_a_b};
 use crate::operators::data_structures::overlap_free_sequences::past::variant_a_inf::{insert_variant_a_inf, is_relevant_a_inf, once_insert_a_inf, process_time_once_a_inf, update_variant_a_inf};
 use crate::operators::data_structures::overlap_free_sequences::types::{Sat0, SatA};
 use crate::operators::data_structures::shared_functionalities::max_tp;
@@ -19,13 +19,11 @@ pub trait OverlapFreeSequencesPast {
     fn set_max_tp(self: &mut Self, max_tp: usize);
 }
 
-impl Default for BetaSatisfaction {
+impl Default for BetaSatisfaction0 {
     fn default() -> Self {
-        BetaSatisfaction {
+        BetaSatisfaction0 {
             timepoints: BTreeSet::new(),
-            satisfactions_sat_a: Vec::new(),
             satisfactions_sat_0: Vec::new(),
-            parked: Vec::new(),
             insert_variant: insert_variant_0_b,
             process_time: process_time_once_0_b,
             insert_data: once_insert_0_b,
@@ -37,7 +35,24 @@ impl Default for BetaSatisfaction {
     }
 }
 
-#[derive(Hash, Eq, Clone, Debug, PartialEq, PartialOrd, Ord)]
+impl Default for BetaSatisfactionA {
+    fn default() -> Self {
+        BetaSatisfactionA {
+            timepoints: BTreeSet::new(),
+            satisfactions_sat_a: vec![],
+            parked: vec![],
+            insert_variant: insert_variant_a_b,
+            process_time: process_time_once_a_b,
+            insert_data: once_insert_a_b,
+            relevant: is_relevant_a_b,
+            update_variant: update_variant_a_b,
+            min_tp: None,
+            max_tp: None,
+        }
+    }
+}
+
+/*#[derive(Hash, Eq, Clone, Debug, PartialEq, PartialOrd, Ord)]
 pub struct BetaSatisfaction {
     pub(crate) timepoints: BTreeSet<usize>,
     pub(crate) satisfactions_sat_a: Vec<SatA>,
@@ -50,55 +65,99 @@ pub struct BetaSatisfaction {
     update_variant: fn(&mut BetaSatisfaction, TimeInterval, &mut ObservationSequence, Range<usize>) -> Vec<Range<usize>>,
     pub(crate) min_tp: Option<usize>,
     pub(crate) max_tp: Option<usize>,
-}
+}*/
 
-pub fn init_overlap_free_past(interval: TimeInterval) -> BetaSatisfaction {
-    let fn_insert_variant = if interval.is_infinite() {
-        if interval.get_raw_start() == 0 { insert_variant_0_inf } else { insert_variant_a_inf }
-    } else {
-        if interval.get_raw_start() == 0 { insert_variant_0_b } else { insert_variant_a_b }
-    };
+pub fn init_overlap_free_past(interval: TimeInterval) -> Box<dyn OverlapFreeSequencesPast> {
+    let is_infinite = interval.is_infinite();
+    let based_0 = interval.get_raw_start() == 0;
 
-    let fn_time_process = if interval.is_infinite() {
-        if interval.get_raw_start() == 0 { process_time_once_0_inf } else { process_time_once_a_inf }
+    if !based_0 && ! is_infinite {
+        Box::new(BetaSatisfactionA {
+            timepoints: BTreeSet::new(),
+            satisfactions_sat_a: Vec::new(),
+            parked: Vec::new(),
+            insert_variant: insert_variant_a_b,
+            process_time: process_time_once_a_b,
+            insert_data: once_insert_a_b,
+            relevant: is_relevant_a_b,
+            update_variant: update_variant_a_b,
+            min_tp: None,
+            max_tp: None
+        })
     } else {
-        if interval.get_raw_start() == 0 { process_time_once_0_b } else { process_time_once_a_b }
-    };
+        let fn_insert_variant = if interval.is_infinite() {
+            if interval.get_raw_start() == 0 { insert_variant_0_inf } else { insert_variant_a_inf }
+        } else {
+            insert_variant_0_b
+        };
 
-    let fn_update_variant = if interval.is_infinite() {
-        if interval.get_raw_start() == 0 { update_variant_0_inf  } else { update_variant_a_inf }
-    } else {
-        if interval.get_raw_start() == 0 { update_variant_0_b } else { update_variant_a_b }
-    };
+        let fn_time_process = if interval.is_infinite() {
+            if interval.get_raw_start() == 0 { process_time_once_0_inf } else { process_time_once_a_inf }
+        } else {
+            process_time_once_0_b
+        };
 
-    let fn_insert = if interval.is_infinite() {
-        if interval.get_raw_start() == 0 { once_insert_0_inf } else { once_insert_a_inf }
-    } else {
-        if interval.get_raw_start() == 0 { once_insert_0_b } else { once_insert_a_b }
-    };
-    
-    let fn_relevant = if interval.get_raw_start() == 0 {
-        is_relevant_0_inf
-    } else {
-        is_relevant_a_inf
-    };
+        let fn_update_variant = if interval.is_infinite() {
+            if interval.get_raw_start() == 0 { update_variant_0_inf  } else { update_variant_a_inf }
+        } else {
+            update_variant_0_b
+        };
 
-    BetaSatisfaction {
-        timepoints: BTreeSet::new(),
-        satisfactions_sat_a: Vec::new(),
-        satisfactions_sat_0: Vec::new(),
-        parked: Vec::new(),
-        insert_variant: fn_insert_variant,
-        process_time: fn_time_process,
-        insert_data: fn_insert,
-        relevant: fn_relevant,
-        update_variant: fn_update_variant,
-        min_tp: None,
-        max_tp: None
+        let fn_insert = if interval.is_infinite() {
+            if interval.get_raw_start() == 0 { once_insert_0_inf } else { once_insert_a_inf }
+        } else {
+            once_insert_0_b
+        };
+
+        let fn_relevant = if interval.get_raw_start() == 0 {
+            is_relevant_0_inf
+        } else {
+            is_relevant_a_inf
+        };
+
+        Box::new(BetaSatisfaction0 {
+            timepoints: BTreeSet::new(),
+            satisfactions_sat_0: Vec::new(),
+            insert_variant: fn_insert_variant,
+            process_time: fn_time_process,
+            insert_data: fn_insert,
+            relevant: fn_relevant,
+            update_variant: fn_update_variant,
+            min_tp: None,
+            max_tp: None
+        })
     }
 }
 
-impl OverlapFreeSequencesPast for BetaSatisfaction {
+#[derive(Hash, Eq, Clone, Debug, PartialEq, PartialOrd, Ord)]
+pub struct BetaSatisfaction0 {
+    pub(crate) timepoints: BTreeSet<usize>,
+    pub(crate) satisfactions_sat_0: Vec<Sat0>,
+    insert_variant: fn(&mut BetaSatisfaction0, usize, TimeInterval, &mut ObservationSequence) -> Vec<Range<usize>>,
+    pub(crate) process_time: fn(&mut BetaSatisfaction0, TimeInterval, &mut ObservationSequence, Range<usize>) -> Vec<Range<usize>>,
+    pub(crate) insert_data: fn(&mut BetaSatisfaction0, usize, usize, usize, bool) -> Vec<Range<usize>>,
+    relevant: fn(&mut BetaSatisfaction0, usize) -> bool,
+    update_variant: fn(&mut BetaSatisfaction0, TimeInterval, &mut ObservationSequence, Range<usize>) -> Vec<Range<usize>>,
+    pub(crate) min_tp: Option<usize>,
+    pub(crate) max_tp: Option<usize>,
+}
+
+#[derive(Hash, Eq, Clone, Debug, PartialEq, PartialOrd, Ord)]
+pub struct BetaSatisfactionA {
+    pub(crate) timepoints: BTreeSet<usize>,
+    pub(crate) satisfactions_sat_a: Vec<SatA>,
+    pub(crate) parked: Vec<SatA>,
+    insert_variant: fn(&mut BetaSatisfactionA, usize, TimeInterval, &mut ObservationSequence) -> Vec<Range<usize>>,
+    pub(crate) process_time: fn(&mut BetaSatisfactionA, TimeInterval, &mut ObservationSequence, Range<usize>) -> Vec<Range<usize>>,
+    pub(crate) insert_data: fn(&mut BetaSatisfactionA, usize, usize, usize, bool) -> Vec<Range<usize>>,
+    relevant: fn(&mut BetaSatisfactionA, usize) -> bool,
+    update_variant: fn(&mut BetaSatisfactionA, TimeInterval, &mut ObservationSequence, Range<usize>) -> Vec<Range<usize>>,
+    pub(crate) min_tp: Option<usize>,
+    pub(crate) max_tp: Option<usize>,
+}
+
+
+impl OverlapFreeSequencesPast for BetaSatisfaction0 {
     fn insert(self: &mut Self, tp: usize, time_interval: TimeInterval, obs_seq: &mut ObservationSequence) -> Vec<Range<usize>> {
         (self.insert_variant)(self, tp, time_interval, obs_seq)
     }
@@ -112,51 +171,6 @@ impl OverlapFreeSequencesPast for BetaSatisfaction {
     }
 
     fn clean_up(self: &mut Self, frontier_tp: usize, interval: TimeInterval, obs_seq: &mut ObservationSequence) -> bool {
-        /*if self.satisfactions_sat_a.is_empty() {
-            return false
-        }
-
-        // remove all
-        if let Some(max_tp) = self.max_tp {
-            if frontier_tp >= max_tp {
-                return false
-            }
-        } else {
-            return false
-        }
-
-        // keep all
-        if let Some(min_tp) = self.min_tp {
-            if frontier_tp < min_tp {
-                return true
-            }
-        } else {
-            return true
-        }
-
-        //find index
-        let index = match self.satisfactions_sat_a.binary_search_by(|x| { if x.tp > frontier_tp { Ordering::Greater } else { Ordering::Less } }) {
-            Ok(idx) | Err(idx) => idx
-        };
-
-        println!("index {index}");
-
-        /*if index > 0 && index < self.satisfactions.len() {
-            if let Some(beta) = self.satisfactions.get_mut(index) {
-                if beta.tp < frontier_tp {
-                    beta.lowest = frontier_tp;
-                    beta.highest = frontier_tp;
-                    beta.tp = frontier_tp;
-                }
-            }
-        }*/
-        println!(" Frontier TP {:?}", frontier_tp);
-        println!(" {:?}", self.satisfactions_sat_a);
-        for _ in 0..index {
-            let x = self.satisfactions_sat_a.remove(0);
-            println!("   removed {:?}", x);
-        }
-        println!(" {:?}", self.satisfactions_sat_a);*/
         if interval.is_infinite() {
             if interval.get_raw_start() == 0 {
                 //println!("cl");
@@ -174,7 +188,39 @@ impl OverlapFreeSequencesPast for BetaSatisfaction {
     }
 }
 
-fn clean_up_a_infinite(betas: &mut BetaSatisfaction, frontier_tp: usize, interval: TimeInterval, obs_seq: &mut ObservationSequence) -> bool {
+impl OverlapFreeSequencesPast for BetaSatisfactionA {
+    fn insert(self: &mut Self, tp: usize, time_interval: TimeInterval, obs_seq: &mut ObservationSequence) -> Vec<Range<usize>> {
+        (self.insert_variant)(self, tp, time_interval, obs_seq)
+    }
+
+    fn update(self: &mut Self, time_interval: TimeInterval, obs_seq: &mut ObservationSequence, relevant_tp: Range<usize>) -> Vec<Range<usize>> {
+        (self.update_variant)(self, time_interval, obs_seq, relevant_tp)
+    }
+
+    fn relevant(self: &mut Self, tp: usize) -> bool {
+        (self.relevant)(self, tp)
+    }
+
+    fn clean_up(self: &mut Self, frontier_tp: usize, interval: TimeInterval, obs_seq: &mut ObservationSequence) -> bool {
+        /*if interval.is_infinite() {
+            if interval.get_raw_start() == 0 {
+                //println!("cl");
+                clean_up_0_infinite(self, frontier_tp)
+            } else {
+                clean_up_a_infinite(self, frontier_tp, interval, obs_seq)
+            }
+        } else {
+            true
+        }*/
+        todo!()
+    }
+
+    fn set_max_tp(self: &mut Self, max_tps: usize) {
+        self.max_tp = max_tp(self.max_tp, max_tps);
+    }
+}
+
+fn clean_up_a_infinite(betas: &mut BetaSatisfaction0, frontier_tp: usize, interval: TimeInterval, obs_seq: &mut ObservationSequence) -> bool {
     if let Some(beta) = betas.satisfactions_sat_0.get_mut(0) {
         //println!("Beta tp {:?}", beta.tp);
         if let Literal(beta_ts) = obs_seq.associated_interval_tp(beta.tp) {
@@ -202,7 +248,7 @@ fn clean_up_a_infinite(betas: &mut BetaSatisfaction, frontier_tp: usize, interva
     true
 }
 
-fn clean_up_0_infinite(betas: &mut BetaSatisfaction, frontier_tp: usize,) -> bool {
+fn clean_up_0_infinite(betas: &mut BetaSatisfaction0, frontier_tp: usize,) -> bool {
     if let Some(beta) = betas.satisfactions_sat_0.get_mut(0) {
         beta.tp = frontier_tp;
         beta.lowest = frontier_tp;
@@ -212,19 +258,79 @@ fn clean_up_0_infinite(betas: &mut BetaSatisfaction, frontier_tp: usize,) -> boo
 
 #[cfg(test)]
 mod test {
-    use std::ops::Range;
+    use std::collections::BTreeSet;
+    use std::ops::{Range};
     use itertools::Itertools;
     use crate::operators::data_structures::observation_sequence::{InfinityIntervalsReturn, ObservationSequence, TimeSeq};
     use crate::operators::data_structures::observation_sequence::InfinityIntervalsReturn::Literal;
-    use crate::operators::data_structures::overlap_free_sequences::past::overlap_free_sequence::{init_overlap_free_past, OverlapFreeSequencesPast};
+    use crate::operators::data_structures::overlap_free_sequences::past::overlap_free_sequence::{BetaSatisfaction0, BetaSatisfactionA, OverlapFreeSequencesPast};
     use crate::operators::data_structures::overlap_free_sequences::past::shared_functionalities::{find_neighbours, range, range_a_b};
-    use crate::operators::data_structures::overlap_free_sequences::past::variant_0_b::once_insert_0_b;
-    use crate::operators::data_structures::overlap_free_sequences::past::variant_0_inf::once_insert_0_inf;
-    use crate::operators::data_structures::overlap_free_sequences::past::variant_a_b::once_insert_a_b;
-    use crate::operators::data_structures::overlap_free_sequences::past::variant_a_inf::once_insert_a_inf;
+    use crate::operators::data_structures::overlap_free_sequences::past::variant_0_b::{insert_variant_0_b, once_insert_0_b, process_time_once_0_b, update_variant_0_b};
+    use crate::operators::data_structures::overlap_free_sequences::past::variant_0_inf::{insert_variant_0_inf, is_relevant_0_inf, once_insert_0_inf, process_time_once_0_inf, update_variant_0_inf};
+    use crate::operators::data_structures::overlap_free_sequences::past::variant_a_b::{insert_variant_a_b, is_relevant_a_b, once_insert_a_b, process_time_once_a_b, update_variant_a_b};
+    use crate::operators::data_structures::overlap_free_sequences::past::variant_a_inf::{insert_variant_a_inf, is_relevant_a_inf, once_insert_a_inf, process_time_once_a_inf, update_variant_a_inf};
     use crate::operators::data_structures::overlap_free_sequences::types::{Sat0, SatA};
     use crate::timeunits::TimeInterval;
     use crate::TS::{FINITE, INFINITY};
+
+    fn init_overlap_free_past0(interval: TimeInterval) -> BetaSatisfaction0 {
+        let fn_insert_variant = if interval.is_infinite() {
+            if interval.get_raw_start() == 0 { insert_variant_0_inf } else { insert_variant_a_inf }
+        } else {
+            insert_variant_0_b
+        };
+
+        let fn_time_process = if interval.is_infinite() {
+            if interval.get_raw_start() == 0 { process_time_once_0_inf } else { process_time_once_a_inf }
+        } else {
+            process_time_once_0_b
+        };
+
+        let fn_update_variant = if interval.is_infinite() {
+            if interval.get_raw_start() == 0 { update_variant_0_inf  } else { update_variant_a_inf }
+        } else {
+            update_variant_0_b
+        };
+
+        let fn_insert = if interval.is_infinite() {
+            if interval.get_raw_start() == 0 { once_insert_0_inf } else { once_insert_a_inf }
+        } else {
+            once_insert_0_b
+        };
+
+        let fn_relevant = if interval.get_raw_start() == 0 {
+            is_relevant_0_inf
+        } else {
+            is_relevant_a_inf
+        };
+
+        BetaSatisfaction0 {
+            timepoints: BTreeSet::new(),
+            satisfactions_sat_0: Vec::new(),
+            insert_variant: fn_insert_variant,
+            process_time: fn_time_process,
+            insert_data: fn_insert,
+            relevant: fn_relevant,
+            update_variant: fn_update_variant,
+            min_tp: None,
+            max_tp: None
+        }
+    }
+
+    fn init_overlap_free_pastA(interval: TimeInterval) -> BetaSatisfactionA {
+        BetaSatisfactionA {
+            timepoints: BTreeSet::new(),
+            satisfactions_sat_a: Vec::new(),
+            parked: Vec::new(),
+            insert_variant: insert_variant_a_b,
+            process_time: process_time_once_a_b,
+            insert_data: once_insert_a_b,
+            relevant: is_relevant_a_b,
+            update_variant: update_variant_a_b,
+            min_tp: None,
+            max_tp: None
+        }
+    }
 
     /*#[test]
     fn clean_up_test() {
@@ -270,7 +376,7 @@ mod test {
         let mut c = 0;
         for perm in time.iter().permutations(time.len()) {
             let interval = TimeInterval::new(FINITE(1), INFINITY);
-            let mut betas = init_overlap_free_past(interval);
+            let mut betas = init_overlap_free_past0(interval);
             let mut obs_seq = ObservationSequence::init();
             let mut v = Vec::new();
             for d in data.clone() {
@@ -311,7 +417,7 @@ mod test {
         let mut c = 0;
         for perm in time.iter().permutations(time.len()) {
             let interval = TimeInterval::new(FINITE(1), INFINITY);
-            let mut betas = init_overlap_free_past(interval);
+            let mut betas = init_overlap_free_past0(interval);
             let mut obs_seq = ObservationSequence::init();
             let mut v = Vec::new();
             for d in data.clone() {
@@ -369,7 +475,7 @@ mod test {
         let mut c = 0;
         for perm in time.iter().permutations(time.len()) {
             let interval = TimeInterval::new(FINITE(0), INFINITY);
-            let mut betas = init_overlap_free_past(interval);
+            let mut betas = init_overlap_free_past0(interval);
             let mut obs_seq = ObservationSequence::init();
             let mut v = Vec::new();
             for d in data.clone() {
@@ -425,7 +531,7 @@ mod test {
         let mut c = 0;
         for perm in time.iter().permutations(time.len()) {
             let interval = TimeInterval::new(FINITE(0), INFINITY);
-            let mut betas = init_overlap_free_past(interval);
+            let mut betas = init_overlap_free_past0(interval);
             let mut obs_seq = ObservationSequence::init();
             let mut v = Vec::new();
             for d in data.clone() {
@@ -543,13 +649,13 @@ mod test {
 
         let mut c = 1;
         for perm in data.iter().permutations(data.len()) {
-            let mut betas = init_overlap_free_past(TimeInterval::new(FINITE(0), FINITE(2)));
+            let mut betas = init_overlap_free_past0(TimeInterval::new(FINITE(0), FINITE(2)));
             let mut output = Vec::new();
             for d in perm {
-                println!("State before insert: {:?}", betas.satisfactions_sat_a);
+                println!("State before insert: {:?}", betas.satisfactions_sat_0);
                 println!("Attempted update:    {:?}", d);
                 let res = once_insert_0_b(&mut betas, d.tp, d.lowest, d.highest, d.init);
-                println!("State after insert:  {:?}", betas.satisfactions_sat_a);
+                println!("State after insert:  {:?}", betas.satisfactions_sat_0);
                 println!("   Result of update: {:?}\n", materialize_range(res.clone()));
                 flatten(res, &mut output);
             }
@@ -575,7 +681,7 @@ mod test {
 
         let mut c = 1;
         for perm in data.iter().permutations(data.len()) {
-            let mut betas = init_overlap_free_past(TimeInterval::new(FINITE(0), FINITE(2)));
+            let mut betas = init_overlap_free_past0(TimeInterval::new(FINITE(0), FINITE(2)));
             let mut output = Vec::new();
             for d in perm {
                 //println!("State before insert: {:?}", betas.satisfactions_sat_0);
@@ -610,13 +716,13 @@ mod test {
 
         let mut c = 1;
         for perm in data.iter().permutations(data.len()) {
-            let mut betas = init_overlap_free_past(TimeInterval::new(FINITE(0), FINITE(2)));
+            let mut betas = init_overlap_free_past0(TimeInterval::new(FINITE(0), FINITE(2)));
             let mut output = Vec::new();
             for d in perm {
-                println!("State before insert: {:?}", betas.satisfactions_sat_a);
+                println!("State before insert: {:?}", betas.satisfactions_sat_0);
                 println!("Attempted update:    {:?}", d);
                 let res = once_insert_0_b(&mut betas, d.tp, d.lowest, d.highest, d.init);
-                println!("State after insert:  {:?}", betas.satisfactions_sat_a);
+                println!("State after insert:  {:?}", betas.satisfactions_sat_0);
                 println!("   Result of update: {:?}\n", materialize_range(res.clone()));
                 flatten(res, &mut output);
             }
@@ -641,7 +747,7 @@ mod test {
         let expected_state = vec![SatA::new((0, 0, 0, false)), SatA::new((1, 0, 0, false)), SatA::new((2, 0, 0, false)), SatA::new((3, 0, 0, false))];
 
         for perm in data.iter().permutations(data.len()) {
-            let mut betas = init_overlap_free_past(TimeInterval::new(FINITE(1), FINITE(2)));
+            let mut betas = init_overlap_free_pastA(TimeInterval::new(FINITE(1), FINITE(2)));
             for d in perm {
                 once_insert_a_b(&mut betas, d.tp, d.lowest, d.highest, d.init);
             }
@@ -669,7 +775,7 @@ mod test {
 
         let mut c = 1;
         for perm in data.iter().permutations(data.len()) {
-            let mut betas = init_overlap_free_past(TimeInterval::new(FINITE(1), FINITE(2)));
+            let mut betas = init_overlap_free_pastA(TimeInterval::new(FINITE(1), FINITE(2)));
             let mut output = Vec::new();
             for d in perm {
                 //println!("State before insert: {:?}", betas.satisfactions_sat_a);
@@ -703,7 +809,7 @@ mod test {
 
         let mut c = 1;
         for perm in data.iter().permutations(data.len()) {
-            let mut betas = init_overlap_free_past(TimeInterval::new(FINITE(1), FINITE(2)));
+            let mut betas = init_overlap_free_pastA(TimeInterval::new(FINITE(1), FINITE(2)));
             let mut output = Vec::new();
             for d in perm {
                 println!("State before insert: {:?}", betas.satisfactions_sat_a);
@@ -744,7 +850,7 @@ mod test {
 
         let mut c = 1;
         for perm in data.iter().permutations(data.len()) {
-            let mut betas = init_overlap_free_past(TimeInterval::new(FINITE(1), FINITE(2)));
+            let mut betas = init_overlap_free_pastA(TimeInterval::new(FINITE(1), FINITE(2)));
             let mut output = Vec::new();
             for d in perm {
                 println!("State before insert: {:?}", betas.satisfactions_sat_a);
@@ -786,7 +892,7 @@ mod test {
         let mut c = 1;
         for perm in time.iter().permutations(time.len()) {
             let interval = TimeInterval::new(FINITE(1), FINITE(1));
-            let mut betas = init_overlap_free_past(interval);
+            let mut betas = init_overlap_free_pastA(interval);
             let mut obs_seq = ObservationSequence::init();
             for d in data.clone() {
                 once_insert_a_b(&mut betas, d.tp, d.lowest, d.highest, d.init);
@@ -860,7 +966,7 @@ mod test {
         let mut c = 0;
         for perm in time.iter().permutations(time.len()) {
             let interval = TimeInterval::new(FINITE(1), FINITE(1));
-            let mut betas = init_overlap_free_past(interval);
+            let mut betas = init_overlap_free_pastA(interval);
             let mut obs_seq = ObservationSequence::init();
             for d in data.clone() {
                 once_insert_a_b(&mut betas, d.tp, d.lowest, d.highest, d.init);

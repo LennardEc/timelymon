@@ -630,7 +630,7 @@ impl<G: Scope<Timestamp = TDataTime>> PastOperators<G> for Stream<G, Valuation> 
                             } else {
                                 let mut beta_sats = init_overlap_free_past(interval);
                                 let res = beta_sats.insert(tp, interval, &mut obs_seq);
-                                betas.insert(tuple.clone(), Box::new(beta_sats));
+                                betas.insert(tuple.clone(), beta_sats);
                                 res
                             };
 
@@ -743,7 +743,7 @@ impl<G: Scope<Timestamp = TDataTime>> PastOperators<G> for Stream<G, Valuation> 
                                 let mut beta = init_overlap_free_past(interval);
                                 beta.set_max_tp(highest_tp);
                                 let x = beta.insert(tp, interval, &mut obs_seq);
-                                betas.insert(tuple.clone(), Box::new(beta));
+                                betas.insert(tuple.clone(), beta);
                                 x
                             };
 

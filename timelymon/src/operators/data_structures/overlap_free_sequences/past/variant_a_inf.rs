@@ -2,12 +2,12 @@ use std::cmp::{min};
 use std::ops::Range;
 use crate::operators::data_structures::observation_sequence::{InfinityIntervalsReturn, ObservationSequence, TimeSeq};
 use crate::operators::data_structures::observation_sequence::InfinityIntervalsReturn::Literal;
-use crate::operators::data_structures::overlap_free_sequences::past::overlap_free_sequence::BetaSatisfaction;
+use crate::operators::data_structures::overlap_free_sequences::past::overlap_free_sequence::BetaSatisfaction0;
 use crate::operators::data_structures::overlap_free_sequences::types::Sat0;
 use crate::operators::data_structures::shared_functionalities::{max_tp, min_tp};
 use crate::timeunits::TimeInterval;
 
-pub fn insert_variant_a_inf(betas: &mut BetaSatisfaction, tp: usize, time_interval: TimeInterval, obs_seq: &mut ObservationSequence) -> Vec<Range<usize>> {
+pub fn insert_variant_a_inf(betas: &mut BetaSatisfaction0, tp: usize, time_interval: TimeInterval, obs_seq: &mut ObservationSequence) -> Vec<Range<usize>> {
     if !betas.timepoints.contains(&tp) {
         // call process_data_function
         let tmp_sats_opt = process_data_once_a_inf(tp, betas.max_tp, time_interval, obs_seq);
@@ -24,11 +24,11 @@ pub fn insert_variant_a_inf(betas: &mut BetaSatisfaction, tp: usize, time_interv
     }
 }
 
-pub fn update_variant_a_inf(betas: &mut BetaSatisfaction, time_interval: TimeInterval, obs_seq: &mut ObservationSequence, _relevant_tp: Range<usize>) -> Vec<Range<usize>> {
+pub fn update_variant_a_inf(betas: &mut BetaSatisfaction0, time_interval: TimeInterval, obs_seq: &mut ObservationSequence, _relevant_tp: Range<usize>) -> Vec<Range<usize>> {
     (betas.process_time)(betas, time_interval, obs_seq, 0..0)
 }
 
-pub fn once_insert_a_inf(betas: &mut BetaSatisfaction, tp: usize, lowest: usize, highest: usize, init: bool) -> Vec<Range<usize>> {
+pub fn once_insert_a_inf(betas: &mut BetaSatisfaction0, tp: usize, lowest: usize, highest: usize, init: bool) -> Vec<Range<usize>> {
     //println!("  Before Betas: {:?}", betas.satisfactions_sat_0);
     // if tp smaller
     if betas.satisfactions_sat_0.is_empty() {
@@ -148,7 +148,7 @@ fn process_data_once_a_inf(tp: usize, highest: Option<usize>, interval: TimeInte
     }
 }
 
-pub fn process_time_once_a_inf(betas: &mut BetaSatisfaction, time_interval: TimeInterval, obs_seq: &mut ObservationSequence, _range: Range<usize>) -> Vec<Range<usize>> {
+pub fn process_time_once_a_inf(betas: &mut BetaSatisfaction0, time_interval: TimeInterval, obs_seq: &mut ObservationSequence, _range: Range<usize>) -> Vec<Range<usize>> {
     //println!("    Process Time");
     let mut res = Vec::new();
     if let Some(beta) = betas.satisfactions_sat_0.get_mut(0) {
@@ -183,6 +183,6 @@ pub fn process_time_once_a_inf(betas: &mut BetaSatisfaction, time_interval: Time
     res
 }
 
-pub fn is_relevant_a_inf(_beta: &mut BetaSatisfaction, _tp: usize) -> bool {
+pub fn is_relevant_a_inf(_beta: &mut BetaSatisfaction0, _tp: usize) -> bool {
     true
 }
