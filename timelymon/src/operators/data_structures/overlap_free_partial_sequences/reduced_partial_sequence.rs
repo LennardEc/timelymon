@@ -38,7 +38,6 @@ impl ReducedSatisfactionDs for ReducedPartialSequence {
         }
 
         let length = self.satisfactions.len() - 1;
-
         let prev_max = &&self.satisfactions[length];
         let max_elem = compare(prev_max, time_point);
         // if new tp is bigger than prev max
@@ -131,8 +130,17 @@ impl ReducedSatisfactionDs for ReducedPartialSequence {
             return None;
         }
 
+        let succ = match self.satisfactions[index] {
+            Literal(a) => a == time_point as u64,
+            Interval(a, b) => time_point as u64 <= b && time_point as u64 >= a
+        };
+
+        if succ {
+            return None;
+        }
+
         let left_connect = compare(&self.satisfactions[index - 1], time_point - 1) == 0;
-        let right_connect = compare(&self.satisfactions[index], time_point + 1) == 0;
+        let right_connect = compare(&self.satisfactions[index], time_point+1) == 0;
 
         if left_connect && right_connect {
             let left_border = match &self.satisfactions[index - 1] {
@@ -219,5 +227,28 @@ impl ReducedSatisfactionDs for ReducedPartialSequence {
                 }
             }
         } else { false }
+    }
+}
+
+
+#[cfg(test)]
+mod test {
+    use crate::operators::data_structures::overlap_free_partial_sequences::reduced_partial_sequence::{ReducedPartialSequence, ReducedSatisfactionDs};
+
+    #[test]
+    fn dedup() {
+        let mut p = ReducedPartialSequence::empty(true);
+        p.insert(0);
+        for _ in 0..10 {
+            p.insert(2);
+        }
+        println!("{:?}", p.satisfactions);
+
+        let mut p = ReducedPartialSequence::empty(true);
+        p.insert(2);
+        for _ in 0..10 {
+            p.insert(0);
+        }
+        println!("{:?}", p.satisfactions);
     }
 }

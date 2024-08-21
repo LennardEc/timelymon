@@ -167,7 +167,11 @@ pub fn init_overlap_free_partial_past(interval: TimeInterval) -> BetaAlphaSequen
     let alpha_variant = if interval.is_infinite() {
         variant_0_inf::insert_alpha_variant
     } else {
-        variant_0_b::insert_alpha_variant
+        if interval.get_raw_start() == 0 {
+            variant_0_b::insert_alpha_variant
+        } else {
+            variant_a_b::insert_alpha_variant
+        }
     };
 
     let time_variant = if interval.is_infinite() {
