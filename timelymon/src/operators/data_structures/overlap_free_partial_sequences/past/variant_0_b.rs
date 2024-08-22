@@ -22,7 +22,7 @@ pub fn insert_beta_variant(beta_alpha: &mut BetaAlphaSequence, valuation: Valuat
         }
     }
 
-    //println!("  PSeq: {:?}", beta_alpha.satisfactions.satisfactions);
+    println!("  PSeq: {:?}", beta_alpha.satisfactions.satisfactions);
     // find relevant partial sequence
     let relevant_seq = insert_beta_relevant_sequence(beta_alpha, tp);
     //println!("  Relevant Seq {:?}", relevant_seq);
