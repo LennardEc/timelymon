@@ -334,12 +334,9 @@ pub fn process_time_once_a_b(betas: &mut BetaSatisfactionA, time_interval: TimeI
             } else {
                 // case 2 overlap with next in betas.satisfactions[beta_index+1]
                 results.push(new_beta.highest+1..succ.lowest);
-                //new_beta.highest_tp = succ.highest_tp;
-                //new_beta.highest = succ.highest;
                 succ.lowest = new_beta.lowest;
                 succ.lowest_tp = new_beta.lowest_tp;
                 remove = true;
-                //beta_update = true;
                 off_set += 1;
                 update_counter += 2;
             }
