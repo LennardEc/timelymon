@@ -103,7 +103,7 @@ impl<G: Scope<Timestamp = TDataTime>> PastOperators<G> for Stream<G, Valuation> 
 
         let top_chain = Antichain::from_elem(Top);
         let level = options.get_past_flow_control_level();
-        let relevant_range = if interval.get_raw_start() == 0 { relevant_range_0_b } else { relevant_range_a_b };
+        let relevant_range = if interval.get_raw_start() == 0 { relevant_range_0_b } else { relevant_range_since_a_b };
 
         let out = stream_out_range;
         let output_stream = ternary_frontier(self, rhs_stream, time_stream, "Since", Pipeline, Pipeline, Pipeline, move |capability, _| {
@@ -124,14 +124,16 @@ impl<G: Scope<Timestamp = TDataTime>> PastOperators<G> for Stream<G, Valuation> 
                             obs_seq.insert(tp, ts);
                             let a = interval.get_raw_start();
                             let lower = if a > ts { None } else { Some(ts - a) };
+                            //println!("LOWER {:?}     {ts} - {a}", lower);
                             let b = interval.get_raw_end();
                             let upper = if b > ts { None } else { Some(ts - b) };
+                            //println!("UPPER {:?}     {ts} - {b}", upper);
                             relevant_range_opt = relevant_range(lower, upper, &mut obs_seq, tp);
                         }
 
                         if let Some(relevant_range) = relevant_range_opt {
                             for (_, alpha) in alphas.iter_mut() {
-                                for (tup, vals) in alpha.insert_time(&mut obs_seq, relevant_range.clone()) {
+                                for (tup, vals) in alpha.insert_time(&mut obs_seq, relevant_range.clone(), tp) {
                                     if !vals.is_empty() {
                                         out(vals, tup, &mut results);
                                     }
@@ -897,7 +899,7 @@ impl<G: Scope<Timestamp = TDataTime>> PastOperators<G> for Stream<G, Valuation> 
 }
 
 fn relevant_range_a_b(lower: Option<usize>, upper: Option<usize>, obs_seq: &mut ObservationSequence, tp: usize) -> Option<Range<usize>> {
-    //println!("Lower {:?}    Upper {:?}", lower, upper);
+    //println!("------Tp {tp}   Lower {:?}    Upper {:?}", lower, upper);
     let mut range = Some(tp..tp);
     if lower.is_some() && upper.is_some() {
         match obs_seq.associated_interval_ts_exact(upper.unwrap(), lower.unwrap()) {
@@ -920,7 +922,35 @@ fn relevant_range_a_b(lower: Option<usize>, upper: Option<usize>, obs_seq: &mut 
             _ => {}
         }
     };
+    //println!("------Range {:?}", range);
+    range
+}
 
+fn relevant_range_since_a_b(lower: Option<usize>, upper: Option<usize>, obs_seq: &mut ObservationSequence, tp: usize) -> Option<Range<usize>> {
+    //println!("------Tp {tp}   Lower {:?}    Upper {:?}", lower, upper);
+    let mut range = Some(0..tp);
+    if lower.is_some() && upper.is_some() {
+        match obs_seq.associated_interval_ts_exact(upper.unwrap(), lower.unwrap()) {
+            Literal(a) => {
+                range = Some(build_range(a..a+1, tp))
+            }
+            InfinityIntervalsReturn::Interval(a, b) => {
+                range = Some(build_range(a..b+1, tp))
+            }
+            _ => {}
+        }
+    } else if lower.is_some() {
+        match obs_seq.associated_upper_bound_ts(lower.unwrap()) {
+            Literal(a) => {
+                range = Some(build_range(0..a+1, tp))
+            }
+            InfinityIntervalsReturn::Interval(a, b) => {
+                range = Some(build_range(a..b+1, tp))
+            }
+            _ => {}
+        }
+    };
+    //println!("------Range {:?}", range);
     range
 }
 
@@ -928,7 +958,7 @@ fn build_range(range: Range<usize>, tp: usize) -> Range<usize> {
     if tp < range.end {
         tp..range.end
     } else if tp > range.end {
-        range.start..tp+1
+        range.start..tp
     } else {
         range
     }

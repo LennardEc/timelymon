@@ -4,7 +4,7 @@ mod test {
     use timely::dataflow::operators::capture::Extract;
     use crate::operators::future_temporal::future_operators::FutureOperators;
     use crate::operators::support::support_operators::SupportOperators;
-    use crate::operators::test_infrastructure::{new_order_reverse, new_order_shuffle, NUM_WORKERS, NUMBER_OF_ROUNDS, permutations, sort_operator_result, StreamData};
+    use crate::operators::test_infrastructure::{new_order_reverse, new_order_shuffle, NUM_WORKERS, NUMBER_OF_ROUNDS, permutations, print_operator_result_t, sort_operator_result, StreamData};
     use crate::parser::formula_syntax_tree::Constant::Int;
     use crate::timeunits::TimeInterval;
     use crate::TS;
@@ -994,6 +994,82 @@ mod test {
         }
     }
 
+    #[test]
+    fn cut_off() {
+        let data_rhs = vec![
+            vec![StreamData::M(10, true)],
+            vec![StreamData::D(11, vec![7, 7])],
+            vec![StreamData::M(12, true)],
+            vec![StreamData::D(13, vec![7, 7])],
+            vec![StreamData::M(14, true)],
+            vec![StreamData::D(15, vec![7, 7])],
+        ];
+
+        let expected = vec![
+            (10, vec![(10, vec![7,7])]),
+            (11, vec![(11, vec![7,7])]),
+            (12, vec![(12, vec![7,7])]),
+            (13, vec![(13, vec![7,7])]),
+            (14, vec![(14, vec![7,7])]),
+            (15, vec![(15, vec![7,7])])
+        ];
+
+        let times = vec![(10,10), (11,11), (12,12), (13,13), (14,14), (15,15)];
+
+        let vecs = &[0, 1, 2, 3, 4, 5];
+        let permuts1 = permutations(vecs);
+
+        let lhs_attrs: Vec<String> = vec!["x".into(), "y".into()];
+        for rhs in permuts1.clone() {
+            test_unary_eventually_special(
+                data_rhs.clone(),
+                lhs_attrs.clone(),
+                times.clone(),
+                expected.clone(),
+                rhs.clone(),
+            );
+        }
+    }
+
+    #[test]
+    fn eventually_unary_test_cut_off() {
+        let data_rhs = vec![
+            vec![StreamData::M(10, true)],
+            vec![StreamData::M(11, true)],
+            vec![StreamData::D(12, vec![1, 1])]
+        ];
+
+        let expected = vec![
+            (10, vec![(10, vec![1, 1])]),
+            (11, vec![(11, vec![1, 1])]),
+            (12, vec![(12, vec![1, 1])])
+        ];
+
+        let times = vec![(10,10), (11,11), (12,12)];
+        let rhs_attrs: Vec<String> = vec!["x".into(), "y".into()];
+
+        let time_interval = TimeInterval::new(TS::new(0), TS::new(7));
+        for _x in 0..NUMBER_OF_ROUNDS {
+            test_unary_eventually(
+                data_rhs.clone(),
+                rhs_attrs.clone(),
+                times.clone(),
+                expected.clone(),
+                new_order_shuffle,
+                time_interval.clone(),
+            );
+
+            test_unary_eventually(
+                data_rhs.clone(),
+                rhs_attrs.clone(),
+                times.clone(),
+                expected.clone(),
+                new_order_reverse,
+                time_interval.clone(),
+            );
+        }
+    }
+
 
     fn test_unary_eventually(data_lhs: Vec<Vec<StreamData>>, lhs_attrs: Vec<String>, times: Vec<(usize, usize)>, expected: Vec<(usize, Vec<(usize, Vec<i32>)>)>, new_order: fn(Vec<usize>) -> Vec<usize>, time_interval: TimeInterval, ) {
         let (send, recv) = std::sync::mpsc::channel();
@@ -1044,7 +1120,6 @@ mod test {
                         let prod = org_tp.clone();
                         time_input.session(cap_time.delayed(&TimePoint(org_tp))).give(org_ts);
                         let tmp_cap = cap_lhs.delayed(&TimePoint(prod));
-
 
                         data_lhs.get(new_index).unwrap().iter().for_each(|data| {
                             match data.clone() {
@@ -1132,6 +1207,7 @@ mod test {
                         let new_index = new_order_lhs[round];
                         let org_tp = times[new_index].0;
                         let prod = org_tp.clone();
+                        println!("Prod {:?}", prod);
                         let tmp_cap = cap_lhs.delayed(&TimePoint(prod));
                         data_lhs.get(new_index).unwrap().iter().for_each(|data| {
                             match data.clone() {
@@ -1182,11 +1258,10 @@ mod test {
         sort_operator_result(&mut expected_res);
 
         // Printing results:
-        //println!("\nExpected:");
-        //print_operator_result_t(&expected_res);
-        //println!("\nActual:");
-        //print_operator_result_t(&actual_res);
+        println!("\nExpected:");
+        print_operator_result_t(&expected_res);
+        println!("\nActual:");
+        print_operator_result_t(&actual_res);
         assert_eq!(expected_res, actual_res);
     }
-
 }

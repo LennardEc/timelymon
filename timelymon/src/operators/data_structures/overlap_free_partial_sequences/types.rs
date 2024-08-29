@@ -59,7 +59,7 @@ pub struct Sat_a {
 
 impl PartialEq<Self> for Sat_a {
     fn eq(&self, other: &Self) -> bool {
-        &self.current_tp == &other.current_tp
+        &self.current_tp == &other.current_tp && &self.prev_tp == &other.prev_tp && &self.lowest_seq == &other.lowest_seq && &self.lowest_out == &other.lowest_out && &self.highest_out == &other.highest_out && &self.highest_seq == &other.highest_seq && &self.init == &other.init
     }
 }
 

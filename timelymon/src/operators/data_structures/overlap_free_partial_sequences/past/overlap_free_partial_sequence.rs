@@ -1,6 +1,7 @@
 use std::cmp::Ordering;
 use std::collections::{BTreeSet, HashMap};
 use std::ops::Range;
+use num_format::Locale::lo;
 use crate::operators::data_structures::observation_sequence::ObservationSequence;
 use crate::operators::data_structures::overlap_free_partial_sequences::past::{variant_0_b, variant_0_inf, variant_a_b};
 use crate::operators::data_structures::overlap_free_partial_sequences::reduced_partial_sequence::{ReducedPartialSequence, ReducedSatisfactionDs};
@@ -12,7 +13,7 @@ use crate::types::{Intervals, Valuation};
 pub trait OverlapFreePartialSequencesPast {
     fn insert_alpha(self: &mut Self, tp:usize, obs_seq: &mut ObservationSequence) -> Vec<(Valuation, Vec<Range<usize>>)>;
     fn insert_beta(self: &mut Self, tuple: Valuation, tp:usize, obs_seq: &mut ObservationSequence) -> (Valuation, Vec<Range<usize>>);
-    fn insert_time(self: &mut Self, obs_seq: &mut ObservationSequence, relevant_range: Range<usize>) -> Vec<(Valuation, Vec<Range<usize>>)>;
+    fn insert_time(self: &mut Self, obs_seq: &mut ObservationSequence, relevant_range: Range<usize>, tp: usize) -> Vec<(Valuation, Vec<Range<usize>>)>;
     fn relevant(self: &mut Self, tp: usize) -> bool;
     fn clean_up(self: &mut Self, frontier_tp: usize, obs_seq: &mut ObservationSequence) -> bool;
     fn set_max_tp(self: &mut Self, max_tp: usize);
@@ -61,6 +62,7 @@ impl SearchableSats for Sats {
     }
 
     fn relevant_sats_a_b(self: &mut Self, intervals: Intervals) -> Option<(usize, usize)> {
+        //println!("RELEVANT SATS A: {:?}", intervals);
         if self.beta_satisfactions_sat_a.is_empty() {
             return None
         }
@@ -85,18 +87,23 @@ impl SearchableSats for Sats {
     }
 
     fn relevant_sats_parked(self: &mut Self, intervals: Intervals) -> Option<(usize, usize)> {
+        //println!("RELEVANT SATS PARKED: {:?}", intervals);
         if self.parked.is_empty() {
             return None
         }
 
         match intervals {
             Intervals::Literal(lower) => {
-                match self.parked.binary_search_by(|x| { if x.current_tp < lower as usize { Ordering::Less } else { Ordering::Greater } }) {
+                //println!("Literal");
+                let lower = if lower > 0 { (lower-1) as usize } else { lower as usize };
+                match self.parked.binary_search_by(|x| { if x.current_tp < lower { Ordering::Less } else { Ordering::Greater } }) {
                     Ok(idx) | Err(idx) => Some((idx, idx))
                 }
             }
             Intervals::Interval(lower, upper) => {
-                let lower_index = match self.parked.binary_search_by(|x| { if x.current_tp < lower as usize { Ordering::Less } else { Ordering::Greater } }) {
+                //println!("Interval");
+                let lower = if lower > 0 { (lower-1) as usize } else { lower as usize };
+                let lower_index = match self.parked.binary_search_by(|x| { if x.current_tp < lower { Ordering::Less } else { Ordering::Greater } }) {
                     Ok(idx) | Err(idx) => idx
                 };
 
@@ -118,7 +125,7 @@ pub struct BetaAlphaSequence {
 
     beta_variant: fn(&mut BetaAlphaSequence, Valuation, usize, &mut ObservationSequence) -> (Valuation, Vec<Range<usize>>),
     alpha_variant: fn(&mut BetaAlphaSequence, usize, &mut ObservationSequence) -> Vec<(Valuation, Vec<Range<usize>>)>,
-    time_variant: fn(&mut BetaAlphaSequence, &mut ObservationSequence, Range<usize>) -> Vec<(Valuation, Vec<Range<usize>>)>,
+    time_variant: fn(&mut BetaAlphaSequence, &mut ObservationSequence, Range<usize>, usize) -> Vec<(Valuation, Vec<Range<usize>>)>,
 
     clean_up: fn(&mut BetaAlphaSequence, usize, &mut ObservationSequence) -> bool,
 }
@@ -132,8 +139,8 @@ impl OverlapFreePartialSequencesPast for BetaAlphaSequence {
         (self.beta_variant)(self, tuple, tp, obs_seq)
     }
 
-    fn insert_time(self: &mut Self, obs_seq: &mut ObservationSequence, relevant_range: Range<usize>) -> Vec<(Valuation, Vec<Range<usize>>)> {
-        (self.time_variant)(self, obs_seq, relevant_range)
+    fn insert_time(self: &mut Self, obs_seq: &mut ObservationSequence, relevant_range: Range<usize>, tp: usize) -> Vec<(Valuation, Vec<Range<usize>>)> {
+        (self.time_variant)(self, obs_seq, relevant_range, tp)
     }
 
     fn relevant(self: &mut Self, tp: usize) -> bool {

@@ -369,7 +369,7 @@ fn insert_alpha_sats_update_multiple(sats: &mut Sats, new_interval: Intervals, i
     res
 }
 
-pub fn update_time_variant(_beta_alpha: &mut BetaAlphaSequence, _obs_seq: &mut ObservationSequence, _relevant_range: Range<usize>) -> Vec<(Valuation, Vec<Range<usize>>)> {vec![]}
+pub fn update_time_variant(_beta_alpha: &mut BetaAlphaSequence, _obs_seq: &mut ObservationSequence, _relevant_range: Range<usize>, _tp: usize) -> Vec<(Valuation, Vec<Range<usize>>)> {vec![]}
 
 pub fn clean_up(beta_alpha: &mut BetaAlphaSequence, frontier_tp: usize, _obs_seq: &mut ObservationSequence) -> bool {
     beta_alpha.subscribers.retain(|_, subs| {

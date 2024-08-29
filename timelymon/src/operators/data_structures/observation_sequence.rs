@@ -44,7 +44,7 @@ fn search_lower_bound(tmp : &Vec<InfinityIntervals>, k: usize, lower_ts : usize)
         for i in k..tmp.len() {
             //println!("elem {:?}  ts {} == {}",&tmp[i], lower_ts, compare_ts(&tmp[i], lower_ts) == 0);
             let comp = compare_ts(&tmp[i], lower_ts);
-            if comp == 0 || comp == -1{
+            if comp == 0 || comp == -1 {
                 //println!("tmp[i] == {:?}", tmp[i].clone());
                 match tmp[i] {
                     Literal(_, tmp_ts) => {

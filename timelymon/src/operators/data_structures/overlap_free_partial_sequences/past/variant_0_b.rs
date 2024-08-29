@@ -446,7 +446,7 @@ fn insert_alpha_compute_sat(obs_seq: &mut ObservationSequence, interval: TimeInt
 }
 
 
-pub fn update_time_variant(beta_alpha: &mut BetaAlphaSequence, obs_seq: &mut ObservationSequence, relevant_range: Range<usize>) -> Vec<(Valuation, Vec<Range<usize>>)> {
+pub fn update_time_variant(beta_alpha: &mut BetaAlphaSequence, obs_seq: &mut ObservationSequence, relevant_range: Range<usize>, _tp: usize) -> Vec<(Valuation, Vec<Range<usize>>)> {
     let mut result = Vec::new();
     if beta_alpha.satisfactions.satisfactions.len() > 0 {
         for (valuation, sats) in beta_alpha.subscribers.iter_mut() {
@@ -673,7 +673,7 @@ mod test {
                 let upper = if b > ts { None } else { Some(ts - b) };
 
                 if let Some(relevant_range) = relevant_range_0_b(lower, upper, &mut obs_seq, tp) {
-                    let res = update_time_variant(&mut betas, &mut obs_seq, relevant_range);
+                    let res = update_time_variant(&mut betas, &mut obs_seq, relevant_range, tp);
                     flatten_inner(res, &mut output);
                 }
             }
