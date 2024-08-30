@@ -35,7 +35,7 @@ pub fn insert_beta_variant(beta_alpha: &mut BetaAlphaSequence, valuation: Valuat
 
     // insert into sats
     let x = insert_into_sats(beta_alpha, valuation.clone(), sat);
-    //println!("{:?} -> {:?}", x.0, x.1);
+    //println!("{:?} -> {:?}\n", x.0, x.1);
     //println!("{:?}\n{:?}", beta_alpha.subscribers.get(&valuation), beta_alpha.satisfactions.satisfactions);
     x
 }
@@ -43,6 +43,7 @@ pub fn insert_beta_variant(beta_alpha: &mut BetaAlphaSequence, valuation: Valuat
 fn insert_beta_compute_sat(relevant_seq: Intervals, obs_seq: &mut ObservationSequence, interval: TimeInterval, tp: usize) -> Sat_a {
     //println!("  Func: insert_beta_compute_sat");
     //println!("   Obs_seq: {:?}", obs_seq.observations);
+
     match relevant_seq {
         Interval(seq_low, seq_up) => {
             //println!("      Interval");
@@ -54,11 +55,22 @@ fn insert_beta_compute_sat(relevant_seq: Intervals, obs_seq: &mut ObservationSeq
                     match obs_seq.associated_interval_ts_exact(lower_bound_ts, upper_bound_ts) {
                         InfinityIntervalsReturn::Literal(b) => {
                             //println!("        1 -> {:?}", b);
-                            init_sat_a(tp, seq_low as usize, b, seq_up as usize, min(seq_up as usize, b), true)
+                            if b <= seq_up as usize {
+                                init_sat_a(tp, seq_low as usize, b, seq_up as usize, b, true)
+                            } else {
+                                init_sat_a(tp, seq_low as usize, tp, seq_up as usize, tp, false)
+                            }
                         }
                         InfinityIntervalsReturn::Interval(a, b) => {
                             //println!("        2");
-                            init_sat_a(tp, seq_low as usize, a, seq_up as usize, min(seq_up as usize, b), true)
+                            let seq_up = seq_up as usize;
+                            if a <= seq_up && b <= seq_up {
+                                init_sat_a(tp, seq_low as usize, a, seq_up, b, true)
+                            } else if a <= seq_up && b > seq_up {
+                                init_sat_a(tp, seq_low as usize, a, seq_up, a, true)
+                            } else {
+                                init_sat_a(tp, seq_low as usize, tp, seq_up, tp, false)
+                            }
                         }
                         _ => {
                             //println!("        3");
@@ -73,11 +85,22 @@ fn insert_beta_compute_sat(relevant_seq: Intervals, obs_seq: &mut ObservationSeq
                     match obs_seq.associated_interval_ts_inexact(snd_lower_bound_ts, fst_upper_bound_ts) {
                         InfinityIntervalsReturn::Literal(b) => {
                             //println!("        1 -> {:?}", b);
-                            init_sat_a(tp, seq_low as usize, b, seq_up as usize, min(seq_up as usize, b), true)
+                            if b <= seq_up as usize {
+                                init_sat_a(tp, seq_low as usize, b, seq_up as usize, b, true)
+                            } else {
+                                init_sat_a(tp, seq_low as usize, tp, seq_up as usize, tp, false)
+                            }
                         }
                         InfinityIntervalsReturn::Interval(a, b) => {
                             //println!("        2");
-                            init_sat_a(tp, seq_low as usize, a, seq_up as usize, min(seq_up as usize, b), true)
+                            let seq_up = seq_up as usize;
+                            if a <= seq_up && b <= seq_up {
+                                init_sat_a(tp, seq_low as usize, a, seq_up, b, true)
+                            } else if a <= seq_up && b > seq_up {
+                                init_sat_a(tp, seq_low as usize, a, seq_up, a, true)
+                            } else {
+                                init_sat_a(tp, seq_low as usize, tp, seq_up, tp, false)
+                            }
                         }
                         _ => {
                             //println!("        3");
@@ -516,20 +539,16 @@ fn insert_alpha_sats_unpark(sats: &mut Sats, lower: usize, upper: usize, new_int
                         if new_low <= sat.highest_seq {
                             if new_low > sat.lowest_out {
                                 sat.lowest_out = new_low;
+                                sat.highest_out = new_low;
                                 sat.init = true;
                             }
-
-                            /*if new_low < sat.lowest_out && new_low > sat.current_tp {
-                                sat.lowest_out = new_low;
-                                sat.init = true;
-                            }*/
                         }
 
                         if new_up <= sat.highest_seq {
                             sat.highest_out = new_up;
-                            sat.init = true;
-                        } else {
-                            sat.highest_out = sat.highest_seq;
+                            if !sat.init {
+                                sat.lowest_out = new_up;
+                            }
                             sat.init = true;
                         }
                     }
@@ -596,6 +615,8 @@ fn insert_alpha_sats_update_simple(sats: &mut Sats, new_interval: Intervals, int
                 }
             }
         }
+
+        //println!("     {:?}", sat);
     }
     return res
 }
@@ -715,12 +736,12 @@ fn insert_alpha_compute_sat(obs_seq: &mut ObservationSequence, interval: TimeInt
 
 
 pub fn update_time_variant(beta_alpha: &mut BetaAlphaSequence, obs_seq: &mut ObservationSequence, relevant_range: Range<usize>, tp: usize) -> Vec<(Valuation, Vec<Range<usize>>)> {
-    //println!("\nTime update Variant {:?}", tp);
+    println!("\nTime update Variant {:?}", tp);
     let mut result = Vec::new();
     if beta_alpha.satisfactions.satisfactions.len() > 0 {
         let new_interval_op = beta_alpha.satisfactions.get(tp);
         for (valuation, sats) in beta_alpha.subscribers.iter_mut() {
-            /*println!(" {:?} -> Sats: {:?}", valuation, sats);
+            /*println!(" \nBefore {:?} -> Sats: {:?}", valuation, sats);
             println!(" New Interval  {:?}", new_interval_op);
             println!(" Obsseq: {:?}", obs_seq.observations);*/
             if !sats.beta_satisfactions_sat_a.is_empty() || !sats.parked.is_empty(){
@@ -729,9 +750,10 @@ pub fn update_time_variant(beta_alpha: &mut BetaAlphaSequence, obs_seq: &mut Obs
                     result.push((valuation.clone(), res));
                 }
             }
+            //println!(" After {:?} -> Sats: {:?}", valuation, sats);
         }
     }
-    //println!("{:?}\n", result);
+    println!("{:?}\n", result);
     result
 }
 
@@ -750,13 +772,13 @@ fn update_time_sats(sats: &mut Sats, new_interval_op: Option<Intervals>, interva
             insert all parked; perform curr==prev and curr!=prev updates
     */
 
-    //println!("  Update Time Sats");
+    println!("  Update Time Sats");
 
     //println!("    sats {:?}", sats.beta_satisfactions_sat);
-    //println!("  Range {:?}", relevant_range);
+    //println!("    Range {:?}", relevant_range);
 
     if new_interval_op.is_none() {
-        //println!("   Early exit");
+        println!("   Early exit");
         return vec![]
     }
 
@@ -767,12 +789,12 @@ fn update_time_sats(sats: &mut Sats, new_interval_op: Option<Intervals>, interva
     let range_opt = sats.relevant_sats_a_b(relevant_interval);
     let parked_opt = sats.relevant_sats_parked(relevant_interval);
     if range_opt.is_none() && parked_opt.is_none() {
-        //println!("   Base case");
+        println!("   Base case");
         return vec![]
     }
 
     if sats.beta_satisfactions_sat_a.is_empty() && parked_opt.is_some() && sats.parked.len() > 0 {
-        //println!("   Unpark");
+        println!("   Unpark");
         let mut res = Vec::new();
         let (lower_ind, upper_ind) = parked_opt.unwrap();
         //println!("   Parked op {:?}..{:?}", lower_ind, upper_ind);
@@ -781,12 +803,12 @@ fn update_time_sats(sats: &mut Sats, new_interval_op: Option<Intervals>, interva
             //println!("    sat {:?}", sat);
             res.append(&mut insert_into_satisfactions(sats, sat));
         }
-        //println!("   Res {:?}", res);
+        println!("   Res {:?}", res);
         return res
     }
 
     if sats.beta_satisfactions_sat_a.len() == 1 && sats.parked.is_empty() {
-        //println!("   Simple update");
+        println!("   Simple update");
         return time_update(sats, interval, obs_seq, 0 )
     }
 
@@ -899,11 +921,11 @@ fn update_time_sats(sats: &mut Sats, new_interval_op: Option<Intervals>, interva
 fn time_update(sats: &mut Sats, interval: TimeInterval, obs_seq: &mut ObservationSequence, index: usize) -> Vec<Range<usize>> {
     let mut result = Vec::new();
     if let Some(sat) = sats.beta_satisfactions_sat_a.get_mut(index) {
-        //println!("    Before Sat: {:?}", sat);
+        println!("    Before Sat: {:?}", sat);
         if sat.prev_tp == sat.current_tp {
-            //println!("       1");
+            println!("       1");
             if let Some((new_low, new_up)) = insert_alpha_compute_sat(obs_seq, interval, sat.current_tp) {
-                //println!("         New low {new_low}     New up {new_up}");
+                println!("         New low {new_low}     New up {new_up}");
                 if new_low < sat.lowest_out {
                     result.push(new_low..sat.lowest_out);
                     sat.lowest_out = new_low;
@@ -919,9 +941,9 @@ fn time_update(sats: &mut Sats, interval: TimeInterval, obs_seq: &mut Observatio
                     }
                 }
             }
-            //println!("    After Sat: {:?}", sat);
+            println!("    After Sat: {:?}", sat);
         } else {
-            //println!("       2");
+            println!("       2");
             // handle prev tp and current tp
             let prev_opt = insert_alpha_compute_sat(obs_seq, interval, sat.prev_tp);
             let curr_opt = insert_alpha_compute_sat(obs_seq, interval, sat.current_tp);
@@ -959,7 +981,7 @@ fn time_update(sats: &mut Sats, interval: TimeInterval, obs_seq: &mut Observatio
                 }
                 (Some((new_low, new_up)), None) |
                 (None, Some((new_low, new_up))) => {
-                    //println!("       3");
+                    println!("       3");
                     if new_low <= sat.highest_seq && new_low < sat.lowest_out {
                         result.push(new_low..sat.lowest_out);
                         sat.lowest_out = new_low;

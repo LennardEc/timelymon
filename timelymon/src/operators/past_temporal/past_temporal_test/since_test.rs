@@ -758,6 +758,68 @@ mod test {
     }
 
     #[test]
+    fn reorder_once_since1() {
+        //alphas
+        let data_lhs = vec![
+            vec![StreamData::D(0, vec![])],
+            vec![StreamData::D(1, vec![])],
+            vec![StreamData::D(2, vec![])],
+            vec![StreamData::D(3, vec![])],
+            vec![StreamData::D(4, vec![])],
+            vec![StreamData::D(5, vec![])],
+        ];
+
+        // betas
+        let data_rhs = vec![
+            vec![StreamData::D(0, vec![1, 1])],//, StreamData::D(0, vec![3, 3])],
+            vec![StreamData::M(1, true)],
+            vec![StreamData::M(2, true)],
+            vec![StreamData::M(3, true)],
+            vec![StreamData::M(4, true)],
+            vec![StreamData::M(5, true)],
+            /*vec![StreamData::D(2, vec![2, 2])],
+            vec![StreamData::D(3, vec![5, 5])],
+            vec![StreamData::M(4, true)],
+            vec![StreamData::D(5, vec![6, 6])],*/
+        ];
+
+        let times = vec![(0,0), (1,1), (2,2), (3,3), (4,4), (5,5)];
+
+        let lhs_attrs: Vec<String> = vec![];
+        let rhs_attrs: Vec<String> = vec!["x".into(), "y".into()];
+        let expected = vec![
+            (4, vec![(4, vec![1, 1])]),//, (4, vec![3, 3])]),
+            (5, vec![(5, vec![1, 1])])//, (5, vec![3, 3])]),
+        ];
+
+        let time_interval = TimeInterval::new(TS::new(4), TS::new(7));
+        for x in 0..NUMBER_OF_ROUNDS {
+            println!("                {x}");
+            test_temporal_reordered(
+                data_lhs.clone(),
+                data_rhs.clone(),
+                lhs_attrs.clone(),
+                rhs_attrs.clone(),
+                times.clone(),
+                expected.clone(),
+                new_order_shuffle,
+                time_interval.clone(),
+            );
+
+            test_temporal_reordered(
+                data_lhs.clone(),
+                data_rhs.clone(),
+                lhs_attrs.clone(),
+                rhs_attrs.clone(),
+                times.clone(),
+                expected.clone(),
+                new_order_reverse,
+                time_interval.clone(),
+            );
+        }
+    }
+
+    #[test]
     fn mult_worker_since() {
         //alphas
         let data_lhs = vec![
