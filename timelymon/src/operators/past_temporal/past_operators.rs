@@ -255,7 +255,7 @@ impl<G: Scope<Timestamp = TDataTime>> PastOperators<G> for Stream<G, Valuation> 
         // get the common subset and the location of the key variables in the rhs
         let (_, rhs_index_location) = get_common_variables(lhs_attrs.clone(), rhs_attrs.clone());
 
-        //println!("Since infinite");
+        println!("Since infinite");
 
         // data structures
         // alpha_tuple -> SatisfactionDs
@@ -269,7 +269,7 @@ impl<G: Scope<Timestamp = TDataTime>> PastOperators<G> for Stream<G, Valuation> 
 
         let out = stream_out_range;
         let output_stream = ternary_frontier(self, rhs_stream, time_stream, "Since", Pipeline, Pipeline, Pipeline, move |capability, _| {
-            //let mut time_vec = Vec::new();
+            let mut time_vec = Vec::new();
             let mut lhs_vec = Vec::new();
             let mut rhs_vec = Vec::new();
             let mut notificator = FrontierNotificator::new();
@@ -277,8 +277,8 @@ impl<G: Scope<Timestamp = TDataTime>> PastOperators<G> for Stream<G, Valuation> 
 
             move |time_input, lhs_input,  rhs_input, output| {//, alpha_output, beta_output, time_output| {
                 time_input.for_each(|time, data| {
-                    if let TimePoint(_tp) = time.time().clone() {
-                        /*notificator.notify_at(time.delayed(&TimePoint(tp)));
+                    if let TimePoint(tp) = time.time().clone() {
+                        notificator.notify_at(time.delayed(&TimePoint(tp)));
                         data.swap(&mut time_vec);
                         let mut relevant_range_opt : Option<Range<usize>> = None;
                         for ts in time_vec.drain(..) {
@@ -291,11 +291,13 @@ impl<G: Scope<Timestamp = TDataTime>> PastOperators<G> for Stream<G, Valuation> 
                             relevant_range_opt = relevant_range(lower, upper, &mut obs_seq, tp);
                         }
 
-                        if let Some(relevant_range) = relevant_range_opt {
-                            for (_, alpha) in alphas.iter_mut() {
-                                for (tup, vals) in alpha.insert_time(&mut obs_seq, relevant_range.clone()) {
-                                    if !vals.is_empty() {
-                                        out(vals, tup, &mut results);
+                        if interval.get_raw_start() != 0 {
+                            if let Some(relevant_range) = relevant_range_opt {
+                                for (_, alpha) in alphas.iter_mut() {
+                                    for (tup, vals) in alpha.insert_time(&mut obs_seq, relevant_range.clone(), tp) {
+                                        if !vals.is_empty() {
+                                            out(vals, tup, &mut results);
+                                        }
                                     }
                                 }
                             }
@@ -303,7 +305,7 @@ impl<G: Scope<Timestamp = TDataTime>> PastOperators<G> for Stream<G, Valuation> 
 
                         if level == 1 || level == 3 {
                             //time_output.session(&time).give(vec![]);
-                        }*/
+                        }
                     } else {
                         output.session(&time).give(vec![]);
                     }

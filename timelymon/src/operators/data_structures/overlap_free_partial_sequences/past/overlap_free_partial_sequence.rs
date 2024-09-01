@@ -3,7 +3,7 @@ use std::collections::{BTreeSet, HashMap};
 use std::ops::Range;
 use num_format::Locale::lo;
 use crate::operators::data_structures::observation_sequence::ObservationSequence;
-use crate::operators::data_structures::overlap_free_partial_sequences::past::{variant_0_b, variant_0_inf, variant_a_b};
+use crate::operators::data_structures::overlap_free_partial_sequences::past::{variant_0_b, variant_0_inf, variant_a_b, variant_a_inf};
 use crate::operators::data_structures::overlap_free_partial_sequences::reduced_partial_sequence::{ReducedPartialSequence, ReducedSatisfactionDs};
 use crate::operators::data_structures::overlap_free_partial_sequences::types::{Sat_0, Sat_a};
 use crate::parser::formula_syntax_tree::Constant;
@@ -162,7 +162,11 @@ impl OverlapFreePartialSequencesPast for BetaAlphaSequence {
 
 pub fn init_overlap_free_partial_past(interval: TimeInterval) -> BetaAlphaSequence {
     let beta_variant = if interval.is_infinite() {
-        variant_0_inf::insert_beta_variant
+        if interval.get_raw_start() == 0 {
+            variant_0_inf::insert_beta_variant
+        } else {
+            variant_a_inf::insert_beta_variant
+        }
     } else {
         if interval.get_raw_start() == 0 {
             variant_0_b::insert_beta_variant
@@ -172,7 +176,11 @@ pub fn init_overlap_free_partial_past(interval: TimeInterval) -> BetaAlphaSequen
     };
 
     let alpha_variant = if interval.is_infinite() {
-        variant_0_inf::insert_alpha_variant
+        if interval.get_raw_start() == 0 {
+            variant_0_inf::insert_alpha_variant
+        } else {
+            variant_a_inf::insert_alpha_variant
+        }
     } else {
         if interval.get_raw_start() == 0 {
             variant_0_b::insert_alpha_variant
@@ -182,7 +190,11 @@ pub fn init_overlap_free_partial_past(interval: TimeInterval) -> BetaAlphaSequen
     };
 
     let time_variant = if interval.is_infinite() {
-        variant_0_inf::update_time_variant
+        if interval.get_raw_start() == 0 {
+            variant_0_inf::update_time_variant
+        } else {
+            variant_a_inf::update_time_variant
+        }
     } else {
         if interval.get_raw_start() == 0 {
             variant_0_b::update_time_variant
