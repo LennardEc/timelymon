@@ -23,7 +23,9 @@ pub trait OverlapFreePartialSequencesPast {
 pub trait SearchableSats {
     fn relevant_sats_0_b(self: &mut Self, intervals: Intervals) -> Option<(usize, usize)>;
     fn relevant_sats_a_b(self: &mut Self, intervals: Intervals) -> Option<(usize, usize)>;
-    fn relevant_sats_parked(self: &mut Self, intervals: Intervals) -> Option<(usize, usize)>;
+    fn relevant_sats_a_inf(self: &mut Self, intervals: Intervals) -> Option<(usize, usize)>;
+    fn relevant_sats_parked_a_b(self: &mut Self, intervals: Intervals) -> Option<(usize, usize)>;
+    fn relevant_sats_parked_a_inf(self: &mut Self, intervals: Intervals) -> Option<(usize, usize)>;
 }
 
 #[derive(Eq, PartialEq, Clone, Debug, Hash, Ord, PartialOrd)]
@@ -86,7 +88,28 @@ impl SearchableSats for Sats {
         }
     }
 
-    fn relevant_sats_parked(self: &mut Self, intervals: Intervals) -> Option<(usize, usize)> {
+    fn relevant_sats_a_inf(self: &mut Self, intervals: Intervals) -> Option<(usize, usize)> {
+        //println!("RELEVANT SATS A: {:?}", intervals);
+        if self.beta_satisfactions_sat_a.is_empty() {
+            return None
+        }
+
+        match intervals {
+            Intervals::Literal(lower) => {
+                match self.beta_satisfactions_sat_a.binary_search_by(|x| { if x.current_tp < lower as usize { Ordering::Less } else { Ordering::Greater } }) {
+                    Ok(idx) | Err(idx) => Some((idx, self.beta_satisfactions_sat_a.len()))
+                }
+            }
+            Intervals::Interval(lower, upper) => {
+                let lower_index = match self.beta_satisfactions_sat_a.binary_search_by(|x| { if x.current_tp < lower as usize { Ordering::Less } else { Ordering::Greater } }) {
+                    Ok(idx) | Err(idx) => idx
+                };
+                Some((lower_index, self.beta_satisfactions_sat_a.len()))
+            }
+        }
+    }
+
+    fn relevant_sats_parked_a_b(self: &mut Self, intervals: Intervals) -> Option<(usize, usize)> {
         //println!("RELEVANT SATS PARKED: {:?}", intervals);
         if self.parked.is_empty() {
             return None
@@ -111,6 +134,31 @@ impl SearchableSats for Sats {
                     Ok(idx) | Err(idx) => idx
                 };
                 Some((lower_index, upper_index))
+            }
+        }
+    }
+
+    fn relevant_sats_parked_a_inf(self: &mut Self, intervals: Intervals) -> Option<(usize, usize)> {
+        //println!("RELEVANT SATS PARKED: {:?}", intervals);
+        if self.parked.is_empty() {
+            return None
+        }
+
+        match intervals {
+            Intervals::Literal(lower) => {
+                //println!("Literal");
+                let lower = if lower > 0 { (lower-1) as usize } else { lower as usize };
+                match self.parked.binary_search_by(|x| { if x.current_tp < lower { Ordering::Less } else { Ordering::Greater } }) {
+                    Ok(idx) | Err(idx) => Some((idx, self.parked.len()))
+                }
+            }
+            Intervals::Interval(lower, upper) => {
+                //println!("Interval");
+                let lower = if lower > 0 { (lower-1) as usize } else { lower as usize };
+                let lower_index = match self.parked.binary_search_by(|x| { if x.current_tp < lower { Ordering::Less } else { Ordering::Greater } }) {
+                    Ok(idx) | Err(idx) => idx
+                };
+                Some((lower_index, self.parked.len()))
             }
         }
     }

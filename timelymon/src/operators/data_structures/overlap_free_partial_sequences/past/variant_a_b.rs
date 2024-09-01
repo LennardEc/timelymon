@@ -394,7 +394,7 @@ fn insert_alpha_sats_update(sats: &mut Sats, new_interval: Intervals, interval: 
         }
     };
     let ind_a_op = sats.relevant_sats_a_b(new_interval_ind);
-    let park_a_op = sats.relevant_sats_parked(new_interval_ind);
+    let park_a_op = sats.relevant_sats_parked_a_b(new_interval_ind);
     if ind_a_op.is_none() && park_a_op.is_none() {
         return vec![];
     }
@@ -809,7 +809,7 @@ fn update_time_sats(sats: &mut Sats, new_interval_op: Option<Intervals>, interva
     let relevant_interval = Interval(relevant_range.start as u64, relevant_range.end as u64);
     let new_interval = new_interval_op.unwrap();
     let range_opt = sats.relevant_sats_a_b(relevant_interval);
-    let parked_opt = sats.relevant_sats_parked(relevant_interval);
+    let parked_opt = sats.relevant_sats_parked_a_b(relevant_interval);
     if range_opt.is_none() && parked_opt.is_none() {
         //println!("   Base case");
         return vec![]
