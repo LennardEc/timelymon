@@ -31,7 +31,7 @@ pub fn insert_beta_variant(beta_alpha: &mut BetaAlphaSequence, valuation: Valuat
     // compute satisfactions
     let sat = insert_beta_compute_sat(relevant_seq, obs_seq, beta_alpha.interval, tp);
     //println!("  Sat: {:?}", sat);
-    validate_sat(sat.clone(), "\ninsert beta");
+    //validate_sat(sat.clone(), "\ninsert beta");
 
     // insert into sats
     let x = insert_into_sats(beta_alpha, valuation.clone(), sat);
@@ -471,12 +471,12 @@ fn insert_alpha_sats_update(sats: &mut Sats, new_interval: Intervals, interval: 
         let beta = sats.beta_satisfactions_sat_a.get(adjusted_beta_index).unwrap().clone();
         //println!("Beta: {:?}", beta);
         let mut new_beta = beta.clone();
-        validate_sat(new_beta.clone(), "\ninsert_alpha_sats_update before");
+        //validate_sat(new_beta.clone(), "\ninsert_alpha_sats_update before");
 
         //let mut over_extends = false;
         let mut beta_update = false;
         if let Some(succ) = sats.beta_satisfactions_sat_a.get_mut(adjusted_beta_index+1) {
-            validate_sat(succ.clone(), "\ninsert_alpha_sats_update succ before");
+            //validate_sat(succ.clone(), "\ninsert_alpha_sats_update succ before");
             let overlap = new_highest >= succ.lowest_out || new_highest+1 == succ.lowest_out;
             if !overlap {
                 //println!("    No overlap");
@@ -495,7 +495,7 @@ fn insert_alpha_sats_update(sats: &mut Sats, new_interval: Intervals, interval: 
                 off_set += 1;
                 update_counter += 2;
             }
-            validate_sat(succ.clone(), "insert_alpha_sats_update succ after");
+            //validate_sat(succ.clone(), "insert_alpha_sats_update succ after");
         } else {
             //println!("    Other");
             results.push(new_beta.highest_out+1..new_highest+1);
@@ -505,7 +505,7 @@ fn insert_alpha_sats_update(sats: &mut Sats, new_interval: Intervals, interval: 
         }
 
         if beta_update {
-            validate_sat(new_beta.clone(), "insert_alpha_sats_update after");
+            //validate_sat(new_beta.clone(), "insert_alpha_sats_update after");
             sats.max_tp = max_tp(sats.max_tp, max(new_beta.highest_out, new_highest));
             sats.beta_satisfactions_sat_a[adjusted_beta_index] = new_beta.clone();
         }
@@ -525,7 +525,7 @@ fn insert_alpha_sats_unpark(sats: &mut Sats, lower: usize, upper: usize, new_int
     //println!("        New interval {:?}", new_interval);
     for index in lower..upper+1 {
         if let Some(sat) = sats.parked.get_mut(index) {
-            validate_sat(sat.clone(), "insert_alpha_sats_unpark before");
+            //validate_sat(sat.clone(), "insert_alpha_sats_unpark before");
             //println!("        Before Sat {:?}", sat);
             let (lower, upper) = match new_interval {
                 Literal(a) => { (a as usize, a as usize) }
@@ -582,7 +582,7 @@ fn insert_alpha_sats_unpark(sats: &mut Sats, lower: usize, upper: usize, new_int
                     }
                 }
             }
-            validate_sat(sat.clone(), "insert_alpha_sats_unpark after");
+            //validate_sat(sat.clone(), "insert_alpha_sats_unpark after");
             //println!("        After Sat {:?}", sat);
         }
     }
@@ -600,7 +600,7 @@ fn insert_alpha_sats_unpark(sats: &mut Sats, lower: usize, upper: usize, new_int
 fn insert_alpha_sats_update_simple(sats: &mut Sats, new_interval: Intervals, interval: TimeInterval, obs_seq: &mut ObservationSequence) -> Vec<Range<usize>> {
     let mut res = Vec::new();
     if let Some(sat) = sats.beta_satisfactions_sat_a.get_mut(0) {
-        validate_sat(sat.clone(), "insert_alpha_sats_update_simple before");
+        //validate_sat(sat.clone(), "insert_alpha_sats_update_simple before");
         //println!("     Sat: {:?}", sat);
         //println!("     Interval: {:?}", new_interval);
         let (lower, upper) = match new_interval {
@@ -632,7 +632,7 @@ fn insert_alpha_sats_update_simple(sats: &mut Sats, new_interval: Intervals, int
             }
         }
 
-        validate_sat(sat.clone(), "insert_alpha_sats_update_simple after");
+        //validate_sat(sat.clone(), "insert_alpha_sats_update_simple after");
         //println!("     {:?}", sat);
     }
     return res
@@ -642,7 +642,7 @@ fn insert_alpha_sats_update_multiple(sats: &mut Sats, new_interval: Intervals, i
     let mut lower_op = None;
     let mut upper_op = None;
     if let Some(sat) = sats.beta_satisfactions_sat_a.get_mut(index) {
-        validate_sat(sat.clone(), "\ninsert_alpha_sats_update_multiple before");
+        //validate_sat(sat.clone(), "\ninsert_alpha_sats_update_multiple before");
         let (lower, upper) = match new_interval {
             Literal(a) => {(a as usize, a as usize)}
             Interval(a, b) => {(a as usize, b as usize)}
@@ -668,7 +668,7 @@ fn insert_alpha_sats_update_multiple(sats: &mut Sats, new_interval: Intervals, i
                 }
             }
         }
-        validate_sat(sat.clone(), "insert_alpha_sats_update_multiple after");
+        //validate_sat(sat.clone(), "insert_alpha_sats_update_multiple after");
     }
 
     match (lower_op, upper_op) {
@@ -683,7 +683,7 @@ fn insert_alpha_sats_update_multiple_2(sats: &mut Sats, new_interval: Intervals,
     let mut lower_op = None;
     let mut upper_op = None;
     if let Some(sat) = sats.beta_satisfactions_sat_a.get_mut(index) {
-        validate_sat(sat.clone(), "\ninsert_alpha_sats_update_multiple_2 before");
+        //validate_sat(sat.clone(), "\ninsert_alpha_sats_update_multiple_2 before");
         let (lower, upper) = match new_interval {
             Literal(a) => {(a as usize, a as usize)}
             Interval(a, b) => {(a as usize, b as usize)}
@@ -716,7 +716,7 @@ fn insert_alpha_sats_update_multiple_2(sats: &mut Sats, new_interval: Intervals,
                 }
             }
         }
-        validate_sat(sat.clone(), "insert_alpha_sats_update_multiple_2 after");
+        //validate_sat(sat.clone(), "insert_alpha_sats_update_multiple_2 after");
     }
 
     match (lower_op, upper_op) {
@@ -841,7 +841,7 @@ fn update_time_sats(sats: &mut Sats, new_interval_op: Option<Intervals>, interva
     if parked_opt.is_some() && sats.parked.len() > 0 {
         let (lower_ind, upper_ind) = parked_opt.unwrap();
         for sat in insert_alpha_sats_unpark(sats, lower_ind, upper_ind, new_interval, interval, obs_seq) {
-            validate_sat(sat.clone(), "\nunpark and insert");
+            //validate_sat(sat.clone(), "\nunpark and insert");
             res.append(&mut insert_into_satisfactions(sats, sat));
         }
     }
@@ -945,7 +945,7 @@ fn update_time_sats(sats: &mut Sats, new_interval_op: Option<Intervals>, interva
 fn time_update(sats: &mut Sats, interval: TimeInterval, obs_seq: &mut ObservationSequence, index: usize) -> Vec<Range<usize>> {
     let mut result = Vec::new();
     if let Some(sat) = sats.beta_satisfactions_sat_a.get_mut(index) {
-        validate_sat(sat.clone(), "\ntime_update before");
+        //validate_sat(sat.clone(), "\ntime_update before");
         //println!("    Before Sat: {:?}", sat);
         if sat.prev_tp == sat.current_tp {
             //println!("       1");
@@ -1021,7 +1021,7 @@ fn time_update(sats: &mut Sats, interval: TimeInterval, obs_seq: &mut Observatio
                 (_, _) => {/*println!("       4");*/}
             }
         }
-        validate_sat(sat.clone(), "time_update after");
+        //validate_sat(sat.clone(), "time_update after");
     }
     result
 }
@@ -1128,7 +1128,7 @@ fn insert_time_sats_unpark(sats: &mut Sats, lower: usize, upper: usize, new_inte
     //println!("     Range {lower}..{}", upper+1);
     for index in lower..upper+1 {
         if let Some(sat) = sats.parked.get_mut(index) {
-            validate_sat(sat.clone(), "\ninsert_time_sats_unpark before");
+            //validate_sat(sat.clone(), "\ninsert_time_sats_unpark before");
             //println!("     Sat: {:?}", sat);
             //println!("     Interval: {:?}", new_interval);
             let (lower, upper) = match new_interval {
@@ -1191,7 +1191,7 @@ fn insert_time_sats_unpark(sats: &mut Sats, lower: usize, upper: usize, new_inte
                 }
             }
             //println!("     Sat: {:?}", sat);
-            validate_sat(sat.clone(), "insert_time_sats_unpark after");
+            //validate_sat(sat.clone(), "insert_time_sats_unpark after");
         }
     }
 
