@@ -21,7 +21,7 @@ use monitor::types::TDataTime::TimePoint;
 use monitor::parser::csv_parser::{parse_csv_file_to_btree, parse_delay_csv_file_to_vec, parse_verimon_results};
 use monitor::parser::formula_parser::parse_formula_fact;
 use monitor::tools::paths::PATH_TO_VERIMON;
-use monitor::tools::shared_functions::{build_btree, verify_results, write_data_file};
+use monitor::tools::shared_functions::{build_btree, print_operator_result, verify_results, write_data_file};
 use monitor::tools::shared_types::InputMode;
 use monitor::tools::shared_types::InputMode::{Delay, InOrder, OooEpoch, OooTuple, Reverse};
 
@@ -57,7 +57,8 @@ fn star(interval: String, interval1: String) -> String {
 
 
 fn since_linear(interval: String, interval1: String) -> String {
-    format!("EXISTS b. (EXISTS a. A(a,b) SINCE {} B(b,c)) SINCE {} C(c,d)", &interval, &interval1)
+    //format!("EXISTS b. (EXISTS a. A(a,b) SINCE {} B(b,c)) SINCE {} C(c,d)", &interval, &interval1)
+    format!("EXISTS b. (EXISTS a. A(a,b) SINCE {} B(b,c))", &interval)
 }
 
 fn since_neg_triangle(interval: String, interval1: String) -> String {
@@ -107,9 +108,9 @@ fn main() {
     let num_runs = ProgArgs::from_args().n_runs;
     let num_workers = ProgArgs::from_args().worker;
     let data_specs = vec![50];//, 100];//, 250];
-    let is_since = false;
-    let formulas = vec!["Negated_Triangle", "Linear", "Star", "Triangle"];
-    let intervals = vec![("[1,51)", "[1,51)"), ("[1,7)", "[1,7]"), ("[0,*)", "[0,7)"), ("[1,*)", "[1,7]")];
+    let is_since = true;
+    let formulas = vec!["Linear"];//, "Negated_Triangle", "Star", "Triangle"];
+    let intervals = vec![("[1,7)", "[25,51)")];//, ("[2,7)", "[4,7]"), ("[3,4]", "[7,7]")];//, ("[1,*)", "[1,7]")];
         //vec![("[1,*)", "[0,1)"), ("[0,*)", "[0,1)"), ("[5,*)", "[0,1)")];//
     //vec![("[1,*)", "[0,7)"), ("[2,*)", "[0,7]"), ("[3,*)", "[0,7)"), ("[4,*)", "[0,7]")];
         //vec![("[0,15)", "[0,7)"), ("[4,15)", "[0,7]"), ("[0,*)", "[0,7)"), ("[4,*)", "[0,7]")];
@@ -146,7 +147,7 @@ fn main() {
         for interval in intervals.clone() {
             let formula = get_formula(formula_name, interval.0.to_string(), interval.1.to_string(), is_since);
             println!("{}", formula);
-            let functions = vec![("".to_string(), InOrder), ("reverse_".to_string(), Reverse), ("reorder_epoch_".to_string(), OooEpoch), ("reorder_tuple_".to_string(), OooTuple), ("delay_input".to_string(), Delay)];
+            let functions = vec![("reorder_epoch_".to_string(), OooEpoch)];// vec![("".to_string(), InOrder), ("reverse_".to_string(), Reverse), ("reorder_epoch_".to_string(), OooEpoch), ("reorder_tuple_".to_string(), OooTuple), ("delay_input".to_string(), Delay)];
 
             for i in 0..num_runs {
                 for (name, mode) in functions.clone() {
@@ -322,6 +323,9 @@ fn input_function(policy: String, path_data: String, path_result: String, worker
 
     let tree = build_btree(actual_res);
     let l = tree.len();
+    /*print_operator_result(tree.clone());
+    println!("Expected:");
+    print_operator_result(expected.clone());*/
     let verdict = verify_results(tree, expected);
     assert!(verdict);
     println!("---- Number of Time points {:?} ---- tuples {:?}", l, c);

@@ -7,7 +7,9 @@ pub trait ReducedSatisfactionDs {
     fn empty(since_or_until : bool) -> Self;
     fn clone(self: &mut Self) -> Self;
     fn insert(self: &mut Self, time_point : usize) -> Option<Intervals>;
-    fn get(self: &mut Self, time_point : usize) -> Option<Intervals>;
+    fn get_seq(self: &mut Self, time_point : usize) -> Option<Intervals>;
+    // cutoff at tp but do not connect
+    fn get(self: &mut Self, tp: usize) -> Option<Intervals>;
     fn clean_up(self: &mut Self, time_point: usize);
     fn contains(self: &mut Self, tp: usize) -> bool;
 }
@@ -176,7 +178,8 @@ impl ReducedSatisfactionDs for ReducedPartialSequence {
         }
     }
 
-    fn get(self: &mut Self, tp: usize) -> Option<Intervals> {
+    // cutoff at tp
+    fn get_seq(self: &mut Self, tp: usize) -> Option<Intervals> {
         if let Some(index) = find_index_neg(&self.satisfactions, tp) {
             if index == self.satisfactions.len() {
                 None
@@ -184,6 +187,7 @@ impl ReducedSatisfactionDs for ReducedPartialSequence {
                 let mut res = None;
                 match self.satisfactions[index] {
                     Literal(a) => {
+                        println!("     Get Literal: {a}");
                         if tp == a as usize {
                             res = Some(Literal(a));
                         }
@@ -193,6 +197,7 @@ impl ReducedSatisfactionDs for ReducedPartialSequence {
                         }
                     }
                     Interval(a, b) => {
+                        println!("     Get Interval: {a}  {b}");
                         if tp >= a as usize && tp <= b as usize {
                             res = Some(Interval(a, b))
                         }
@@ -200,6 +205,28 @@ impl ReducedSatisfactionDs for ReducedPartialSequence {
                         if tp + 1 == a as usize {
                             res = Some(Interval(tp as u64, b))
                         }
+                    }
+                }
+                res
+            }
+        } else { None }
+    }
+
+    // cutoff at tp but do not connect
+    fn get(self: &mut Self, tp: usize) -> Option<Intervals> {
+        if let Some(index) = find_index_neg(&self.satisfactions, tp) {
+            if index == self.satisfactions.len() {
+                None
+            } else {
+                let mut res = None;
+                match self.satisfactions[index] {
+                    Literal(a) => {
+                        //println!("     Get Literal: {a}");
+                        res = Some(Literal(a));
+                    }
+                    Interval(a, b) => {
+                        //println!("     Get Interval: {a}  {b}");
+                        res = Some(Interval(a, b))
                     }
                 }
                 res

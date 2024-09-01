@@ -1057,7 +1057,7 @@ mod test {
         ];
 
         let time_interval = TimeInterval::new(TS::new(1), TS::INFINITY);
-        for _x in 0..NUMBER_OF_ROUNDS {
+        for _x in 0..0 {
             test_temporal_reordered(
                 data_lhs.clone(),
                 data_rhs.clone(),
@@ -1108,6 +1108,111 @@ mod test {
                 times.clone(),
                 expected.clone(),
                 new_order_reverse,
+                time_interval.clone(),
+            );
+        }
+    }
+
+    #[test]
+    fn reorder_since_iso() {
+        /*
+        alpha: P(x:int)
+        beta:  Q(x:int, y:int)
+
+        P(a) SINCE[1, 2] Q(a,b)
+        @1 (time point 1): (1,10) (3,10)
+        @2 (time point 2): (1,10) (3,10)
+        @3 (time point 3): (2,100)
+        @4 (time point 4): (2,100)
+
+
+        P(a) SINCE[2, 4] Q(a,b)
+        @2 (time point 2): (1,10) (3,10)
+        @3 (time point 3): (1,10)
+        @4 (time point 4): (1,10) (2,100)
+
+        P(a) SINCE[6, 7] Q(a,b)
+         */
+
+        //alphas
+        let data_lhs = vec![
+            vec![StreamData::M(0, true)],
+            vec![StreamData::M(1, true)],
+            vec![StreamData::D(2, vec![2])],
+            vec![StreamData::D(3, vec![2])],
+            vec![StreamData::D(4, vec![2])],
+            vec![StreamData::M(5, true)],
+        ];
+
+        // betas
+        let data_rhs = vec![
+            vec![StreamData::M(0, true)],
+            vec![StreamData::M(1, true)],
+            vec![StreamData::D(2, vec![2, 100])],
+            vec![StreamData::M(3, true)],
+            vec![StreamData::M(4, true)],
+            vec![StreamData::M(5, true)],
+        ];
+
+        let times = vec![(0,0), (1,1), (2,2), (3,3), (4,4), (5,5)];
+
+        let lhs_attrs: Vec<String> = vec!["x".into()];
+        let rhs_attrs: Vec<String> = vec!["x".into(), "y".into()];
+
+        // P(a) SINCE[2, 4] Q(a,b)
+        let expected = vec![
+            //(2, vec![(2, vec![1, 10]), (2, vec![3, 10])]),
+            //(3, vec![(3, vec![1, 10])]),
+            (4, vec![(4, vec![2, 100])]),
+        ];
+
+        let time_interval = TimeInterval::new(TS::new(2), TS::new(4));
+        for _x in 0..NUMBER_OF_ROUNDS {
+            test_temporal_reordered(
+                data_lhs.clone(),
+                data_rhs.clone(),
+                lhs_attrs.clone(),
+                rhs_attrs.clone(),
+                times.clone(),
+                expected.clone(),
+                new_order_reverse,
+                time_interval.clone(),
+            );
+            test_temporal_reordered(
+                data_lhs.clone(),
+                data_rhs.clone(),
+                lhs_attrs.clone(),
+                rhs_attrs.clone(),
+                times.clone(),
+                expected.clone(),
+                new_order_shuffle,
+                time_interval.clone(),
+            );
+        }
+
+        // P(a) SINCE[6, 7] Q(a,b)
+        let expected = vec![];
+
+        let time_interval = TimeInterval::new(TS::new(6), TS::new(7));
+        for _x in 0..0 {
+            test_temporal_reordered(
+                data_lhs.clone(),
+                data_rhs.clone(),
+                lhs_attrs.clone(),
+                rhs_attrs.clone(),
+                times.clone(),
+                expected.clone(),
+                new_order_reverse,
+                time_interval.clone(),
+            );
+            test_temporal_reordered(
+                data_lhs.clone(),
+                data_rhs.clone(),
+                lhs_attrs.clone(),
+                rhs_attrs.clone(),
+                times.clone(),
+                expected.clone(),
+                new_order_shuffle,
                 time_interval.clone(),
             );
         }

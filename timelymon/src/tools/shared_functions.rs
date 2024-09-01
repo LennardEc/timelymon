@@ -29,10 +29,23 @@ pub fn verify_results(actual: HashMap<usize, Vec<Vec<Constant>>>, mut expected: 
                     if exp_values.contains(v) {
                         hits += 1;
                     } else {
-                        println!("{:?}",v);
+                        match v[0].clone() {
+                            Constant::Int(x) => {println!("{:?}", x);}
+                            Constant::Str(x) => {println!("{:?}", x);}
+                        }
                     }
                 }
                 println!("{:?}/{:?}", hits, values.len());
+
+                println!("Missing: ");
+                for v in exp_values.clone() {
+                    if !values.contains(&v) {
+                        match v[0].clone() {
+                            Constant::Int(x) => {println!("{:?}", x);}
+                            Constant::Str(x) => {println!("{:?}", x);}
+                        }
+                    }
+                }
 
                 return false;
             }
@@ -54,8 +67,8 @@ pub fn verify_results(actual: HashMap<usize, Vec<Vec<Constant>>>, mut expected: 
     true
 }
 
-pub fn print_operator_result(res: BTreeMap<usize, Vec<Vec<Constant>>>) {
-    res.iter().for_each(|(time,  tuples)| {
+pub fn print_operator_result(res: HashMap<usize, Vec<Vec<Constant>>>) {
+    res.iter().sorted().for_each(|(time,  tuples)| {
         println!("Tp {}: ", time);
         for tuple in tuples {
             print!("    ");

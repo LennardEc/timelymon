@@ -94,7 +94,7 @@ pub fn find_neighbours_sat_a(v: &Vec<Sat_a>, tp: usize) -> (Option<usize>, Optio
 
 
 pub fn insert_beta_relevant_sequence(beta_alpha: &mut BetaAlphaSequence, tp: usize) -> Intervals {
-    match beta_alpha.satisfactions.get(tp) {
+    match beta_alpha.satisfactions.get_seq(tp) {
         None => Literal(tp as u64),
         Some(intervals) => match intervals {
             Literal(a) => {
