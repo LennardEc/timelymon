@@ -1194,7 +1194,7 @@ mod test {
         let expected = vec![];
 
         let time_interval = TimeInterval::new(TS::new(6), TS::new(7));
-        for _x in 0..0 {
+        for _x in 0..NUMBER_OF_ROUNDS {
             test_temporal_reordered(
                 data_lhs.clone(),
                 data_rhs.clone(),

@@ -187,7 +187,7 @@ impl ReducedSatisfactionDs for ReducedPartialSequence {
                 let mut res = None;
                 match self.satisfactions[index] {
                     Literal(a) => {
-                        println!("     Get Literal: {a}");
+                        //println!("     Get Literal: {a}");
                         if tp == a as usize {
                             res = Some(Literal(a));
                         }
@@ -197,7 +197,7 @@ impl ReducedSatisfactionDs for ReducedPartialSequence {
                         }
                     }
                     Interval(a, b) => {
-                        println!("     Get Interval: {a}  {b}");
+                        //println!("     Get Interval: {a}  {b}");
                         if tp >= a as usize && tp <= b as usize {
                             res = Some(Interval(a, b))
                         }

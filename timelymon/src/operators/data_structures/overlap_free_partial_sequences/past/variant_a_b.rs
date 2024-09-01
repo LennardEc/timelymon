@@ -354,7 +354,7 @@ fn insert_handle_succ(betas: &mut Sats, sat: Sat_a, index: usize) -> Vec<Range<u
 
 
 pub fn insert_alpha_variant(beta_alpha: &mut BetaAlphaSequence, tp: usize, obs_seq: &mut ObservationSequence) -> Vec<(Valuation, Vec<Range<usize>>)> {
-    println!("\nAlpha Insert {:?}", tp);
+    //println!("\nAlpha Insert {:?}", tp);
     let new_interval_op = beta_alpha.satisfactions.insert(tp);
     //println!("{:?}", beta_alpha.satisfactions);
     //println!(" !PSEQ {:?}", beta_alpha.satisfactions);
@@ -365,11 +365,11 @@ pub fn insert_alpha_variant(beta_alpha: &mut BetaAlphaSequence, tp: usize, obs_s
     let new_interval = new_interval_op.unwrap();
     let mut result = Vec::with_capacity(4);
     //println!("  {:?}", beta_alpha.satisfactions.satisfactions);
-    println!("  Interval {:?}", new_interval);
+    //println!("  Interval {:?}", new_interval);
     for (valuation, sats) in beta_alpha.subscribers.iter_mut() {
         // find relevant entries
         if !sats.beta_satisfactions_sat_a.is_empty() || !sats.parked.is_empty() {
-            println!("   {:?}", valuation);
+            //println!("   {:?}", valuation);
             // perform the update
             let res = insert_alpha_sats_update(sats, new_interval, beta_alpha.interval, obs_seq);
             if !res.is_empty() {
@@ -377,12 +377,12 @@ pub fn insert_alpha_variant(beta_alpha: &mut BetaAlphaSequence, tp: usize, obs_s
             }
         }
     }
-    println!("ALPHA Result: {:?}\n", result);
+    //println!("ALPHA Result: {:?}\n", result);
     result
 }
 
 fn insert_alpha_sats_update(sats: &mut Sats, new_interval: Intervals, interval: TimeInterval, obs_seq: &mut ObservationSequence) -> Vec<Range<usize>> {
-    println!("  Before alpha update: {:?}", sats);
+    //println!("  Before alpha update: {:?}", sats);
     // perform the update
     let new_interval_ind = match new_interval {
         Literal(a) => {
@@ -412,7 +412,7 @@ fn insert_alpha_sats_update(sats: &mut Sats, new_interval: Intervals, interval: 
         for sat in insert_alpha_sats_unpark(sats, lower_ind, upper_ind, new_interval, interval, obs_seq) {
             res.append(&mut insert_into_satisfactions(sats, sat));
         }
-        println!("     After alpha update: {:?}", sats);
+        //println!("     After alpha update: {:?}", sats);
         return res;
     }
 
@@ -514,7 +514,7 @@ fn insert_alpha_sats_update(sats: &mut Sats, new_interval: Intervals, interval: 
             sats.beta_satisfactions_sat_a.remove(adjusted_beta_index);
         }
     }
-    println!("  After alpha update: {:?}\n", sats);
+    //println!("  After alpha update: {:?}\n", sats);
     results
 }
 
@@ -538,6 +538,10 @@ fn insert_alpha_sats_unpark(sats: &mut Sats, lower: usize, upper: usize, new_int
                 sat.highest_seq = upper;
                 if let Some((new_low, new_up)) = insert_alpha_compute_sat(obs_seq, interval, sat.current_tp) {
                     //println!("           New {new_low}  {new_up}");
+                    if sat.highest_seq < new_low {
+                        break
+                    }
+
                     if new_low == new_up {
                         //println!("             Equal");
                         if new_up <= sat.highest_seq {
@@ -556,23 +560,22 @@ fn insert_alpha_sats_unpark(sats: &mut Sats, lower: usize, upper: usize, new_int
                         }
 
                         if new_up <= sat.highest_seq {
+                            //println!("          new up <= highest seq {} {}", new_up, sat.highest_seq);
                             sat.highest_out = new_up;
                             if !sat.init {
                                 sat.lowest_out = new_up;
                             }
                             sat.init = true;
+                        } else {
+                            if sat.highest_seq > sat.highest_out {
+                                sat.highest_out = sat.highest_seq;
+                                if !sat.init {
+                                    sat.lowest_out = sat.highest_seq;
+                                }
+                                sat.init = true;
+                            }
                         }
                     }
-
-                    /*if new_up > sat.highest_out {
-                        if new_up > sat.highest_seq {
-                            sat.highest_out = sat.highest_seq;
-                            sat.init = true;
-                        } else {
-                            sat.highest_out = new_up;
-                            sat.init = true;
-                        }
-                    }*/
 
                     if sat.init {
                         to_remove.push(index);
@@ -754,7 +757,7 @@ fn insert_alpha_compute_sat(obs_seq: &mut ObservationSequence, interval: TimeInt
 
 
 pub fn update_time_variant(beta_alpha: &mut BetaAlphaSequence, obs_seq: &mut ObservationSequence, relevant_range: Range<usize>, tp: usize) -> Vec<(Valuation, Vec<Range<usize>>)> {
-    println!("\nTime update Variant {:?}", tp);
+    //println!("\nTime update Variant {:?}", tp);
     let mut result = Vec::new();
     if beta_alpha.satisfactions.satisfactions.len() > 0 {
         let new_interval_op = beta_alpha.satisfactions.get(tp);
@@ -772,7 +775,7 @@ pub fn update_time_variant(beta_alpha: &mut BetaAlphaSequence, obs_seq: &mut Obs
             //println!(" After {:?} -> Sats: {:?}", valuation, sats);
         }
     }
-    println!("{:?}\n", result);
+    //println!("{:?}\n", result);
     result
 }
 
@@ -1141,6 +1144,10 @@ fn insert_time_sats_unpark(sats: &mut Sats, lower: usize, upper: usize, new_inte
                 if let Some((new_low, new_up)) = insert_alpha_compute_sat(obs_seq, interval, sat.current_tp) {
                     sat.highest_seq = upper;
                     //println!("      new_low {new_low}\n      new_up {new_up}");
+                    if sat.highest_seq < new_low {
+                        break
+                    }
+
                     if new_low == new_up {
                         //println!("        Equal");
                         if new_up <= sat.highest_seq {
