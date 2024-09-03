@@ -2390,10 +2390,10 @@ mod test {
         sort_operator_result(&mut expected_res);
 
         // Printing results:
-        println!("\nExpected:");
+        /*println!("\nExpected:");
         print_operator_result_t(&expected_res);
         println!("\nActual:");
-        print_operator_result_t(&actual_res);
+        print_operator_result_t(&actual_res);*/
 
         assert_eq!(expected_res, actual_res);
     }

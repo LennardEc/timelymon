@@ -109,8 +109,8 @@ fn main() {
     let num_workers = ProgArgs::from_args().worker;
     let data_specs = vec![50];//, 100];//, 250];
     let is_since = true;
-    let formulas = vec!["Linear"];//, "Negated_Triangle", "Star", "Triangle"];
-    let intervals = vec![("[1,*)", "[25,51)"), ("[2,*)", "[4,7]"), ("[3,*]", "[7,7]")];//, ("[1,*)", "[1,7]")];
+    let formulas = vec!["Linear", "Negated_Triangle", "Star", "Triangle"];
+    let intervals = vec![("[1,*)", "[25,51)"), ("[2,*)", "[4,7]"), ("[3,*)", "[7,7]")];//, ("[1,*)", "[1,7]")];
         //vec![("[1,*)", "[0,1)"), ("[0,*)", "[0,1)"), ("[5,*)", "[0,1)")];//
     //vec![("[1,*)", "[0,7)"), ("[2,*)", "[0,7]"), ("[3,*)", "[0,7)"), ("[4,*)", "[0,7]")];
         //vec![("[0,15)", "[0,7)"), ("[4,15)", "[0,7]"), ("[0,*)", "[0,7)"), ("[4,*)", "[0,7]")];
@@ -147,7 +147,7 @@ fn main() {
         for interval in intervals.clone() {
             let formula = get_formula(formula_name, interval.0.to_string(), interval.1.to_string(), is_since);
             println!("{}", formula);
-            let functions = vec![("reorder_epoch_".to_string(), OooEpoch)]; vec![("".to_string(), InOrder), ("reverse_".to_string(), Reverse), ("reorder_epoch_".to_string(), OooEpoch), ("reorder_tuple_".to_string(), OooTuple), ("delay_input".to_string(), Delay)];
+            let functions = vec![("".to_string(), InOrder), ("reverse_".to_string(), Reverse), ("reorder_epoch_".to_string(), OooEpoch), ("reorder_tuple_".to_string(), OooTuple), ("delay_input".to_string(), Delay)];
 
             for i in 0..num_runs {
                 for (name, mode) in functions.clone() {
