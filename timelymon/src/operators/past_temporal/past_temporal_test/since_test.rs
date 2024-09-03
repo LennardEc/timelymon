@@ -1526,6 +1526,34 @@ mod test {
             );
         }
 
+        let expected = vec![(4, vec![(4, vec![1, 10])]), (5, vec![(5, vec![1, 10])])];
+
+        let time_interval = TimeInterval::new(TS::new(4), TS::INFINITY);
+        for _x in 0..NUMBER_OF_ROUNDS {
+            test_temporal_reordered(
+                data_lhs.clone(),
+                data_rhs.clone(),
+                lhs_attrs.clone(),
+                rhs_attrs.clone(),
+                times.clone(),
+                expected.clone(),
+                new_order_shuffle,
+                time_interval.clone(),
+            );
+
+            test_temporal_reordered(
+                data_lhs.clone(),
+                data_rhs.clone(),
+                lhs_attrs.clone(),
+                rhs_attrs.clone(),
+                times.clone(),
+                expected.clone(),
+                new_order_reverse,
+                time_interval.clone(),
+            );
+        }
+
+
         // P(a) SINCE[4, 4] Q(a,b)
         let expected = vec![(4, vec![(4, vec![1, 10])])];
 

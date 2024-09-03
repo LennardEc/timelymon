@@ -609,18 +609,39 @@ impl TimeSeq for ObservationSequence {
     }
 
     fn associated_lower_bound_ts(&mut self, ts: usize) -> InfinityIntervalsReturn {
+        //todo fix this function to be as early as possible
         let opt_ind = find_index(&self.observations, ts, false);
         let ind = match opt_ind { None => 0, Some(x) => x };
-        //println!("Ind {}", ind);
+        println!("Ind {} -> {:?}", ind, self.observations[ind]);
+
+        match self.observations[ind] {
+            Literal(tp, a) => {
+                if a == ts {
+                     return InfinityIntervalsReturn::Literal(tp)
+                }
+            }
+            Interval(tp, _, a, _) => {
+                if ind > 0 && a > 0 && a == ts && tp > 0 {
+                    return InfinityIntervalsReturn::Literal(tp - 1)
+                }
+            }
+            _ => { }
+        }
+
         let new_ind = search_lower_bound(&self.observations, ind, ts);
 
         if new_ind.is_some() {
             //println!("New ind {}", new_ind.unwrap());
             match self.observations[new_ind.unwrap()] {
                 Literal(a, _) => InfinityIntervalsReturn::Literal(a),
+                Interval(a, _, _, _) => {
+                    if new_ind.unwrap() > 0 && a > 0 {
+                        InfinityIntervalsReturn::Literal(a-1)
+                    } else {
+                        Empty
+                    }
+                },
                 _ => Empty
-                /*Interval(a, b, _, _) => InfinityIntervalsReturn::Interval(a, b),
-                InfInterval(_, _) => Empty*/
             }
         } else {
             Empty
@@ -935,6 +956,12 @@ mod test_ds {
         obs.observations = intervals.clone();
 
         assert_eq!(InfinityIntervalsReturn::Interval(1,3), obs.associated_interval_ts_exact(1, 1));
+
+        let intervals = vec![Interval(0, 0, 0, 1), Literal(1, 1), Literal(2, 2), Literal(3, 3), Interval(4, 4, 3, 5), Literal(5, 5), Literal(6, 6), Literal(7, 7), Literal(8, 8), Literal(9, 9), Literal(10, 10), Literal(11, 11), Interval(12, 12, 11, 13), Literal(13, 13), Interval(14, 15, 13, 16), Literal(16, 16), Literal(17, 17), Literal(18, 18), Literal(19, 19), Literal(20, 20), Literal(21, 21), Interval(22, 26, 21, 27), Literal(27, 27), Literal(28, 28), Literal(29, 29), Literal(30, 30), Literal(31, 31), Interval(32, 32, 31, 33), Literal(33, 33), Interval(34, 35, 33, 36), Literal(36, 36), Literal(37, 37), Interval(38, 38, 37, 39), Literal(39, 39), Literal(40, 40), Interval(41, 41, 40, 42), Literal(42, 42), Literal(43, 43), Literal(44, 44), Interval(45, 45, 44, 46), Literal(46, 46), Literal(47, 47), Literal(48, 48), Literal(49, 49), InfInterval(50, 49)];
+        let mut obs = ObservationSequence::init();
+        obs.observations = intervals.clone();
+        assert_eq!(InfinityIntervalsReturn::Literal(3), obs.associated_upper_bound_ts(3));
+
     }
 
     #[test]
