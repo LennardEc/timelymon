@@ -609,10 +609,9 @@ impl TimeSeq for ObservationSequence {
     }
 
     fn associated_lower_bound_ts(&mut self, ts: usize) -> InfinityIntervalsReturn {
-        //todo fix this function to be as early as possible
         let opt_ind = find_index(&self.observations, ts, false);
         let ind = match opt_ind { None => 0, Some(x) => x };
-        println!("Ind {} -> {:?}", ind, self.observations[ind]);
+        //println!("Ind {} -> {:?}", ind, self.observations[ind]);
 
         match self.observations[ind] {
             Literal(tp, a) => {
