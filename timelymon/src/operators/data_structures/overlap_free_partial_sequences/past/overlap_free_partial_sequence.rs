@@ -1,11 +1,10 @@
 use std::cmp::Ordering;
 use std::collections::{BTreeSet, HashMap};
 use std::ops::Range;
-use num_format::Locale::{fa, lo};
 use crate::operators::data_structures::observation_sequence::ObservationSequence;
 use crate::operators::data_structures::overlap_free_partial_sequences::past::{variant_0_b, variant_0_inf, variant_a_b, variant_a_inf};
 use crate::operators::data_structures::overlap_free_partial_sequences::reduced_partial_sequence::{ReducedPartialSequence, ReducedSatisfactionDs};
-use crate::operators::data_structures::overlap_free_partial_sequences::types::{Sat_0, Sat_a};
+use crate::operators::data_structures::overlap_free_partial_sequences::types::{Sat0, SatA};
 use crate::parser::formula_syntax_tree::Constant;
 use crate::timeunits::TimeInterval;
 use crate::types::{Intervals, Valuation};
@@ -31,9 +30,9 @@ pub trait SearchableSats {
 #[derive(Eq, PartialEq, Clone, Debug, Hash, Ord, PartialOrd)]
 pub struct Sats {
     pub(crate) timepoints: BTreeSet<usize>,
-    pub(crate) beta_satisfactions_sat_0: Vec<Sat_0>,
-    pub(crate) beta_satisfactions_sat_a: Vec<Sat_a>,
-    pub(crate) parked: Vec<Sat_a>,
+    pub(crate) beta_satisfactions_sat_0: Vec<Sat0>,
+    pub(crate) beta_satisfactions_sat_a: Vec<SatA>,
+    pub(crate) parked: Vec<SatA>,
     pub(crate) min_tp: Option<usize>,
     pub(crate) max_tp: Option<usize>,
 }

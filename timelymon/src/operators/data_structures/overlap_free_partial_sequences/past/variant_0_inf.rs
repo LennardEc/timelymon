@@ -5,7 +5,7 @@ use crate::operators::data_structures::observation_sequence::{ObservationSequenc
 use crate::operators::data_structures::overlap_free_partial_sequences::past::overlap_free_partial_sequence::{BetaAlphaSequence, Sats, SearchableSats};
 use crate::operators::data_structures::overlap_free_partial_sequences::past::shared_functionalities::{find_neighbours_sat_0, init_sat_0, insert_beta_relevant_sequence};
 use crate::operators::data_structures::overlap_free_partial_sequences::reduced_partial_sequence::ReducedSatisfactionDs;
-use crate::operators::data_structures::overlap_free_partial_sequences::types::Sat_0;
+use crate::operators::data_structures::overlap_free_partial_sequences::types::Sat0;
 use crate::operators::data_structures::shared_functionalities::{max_tp, min_tp};
 use crate::types::{Intervals, Valuation};
 use crate::types::Intervals::{Interval, Literal};
@@ -43,7 +43,7 @@ pub fn insert_beta_variant(beta_alpha: &mut BetaAlphaSequence, valuation: Valuat
     x
 }
 
-fn insert_into_sats(beta_alpha: &mut BetaAlphaSequence, valuation: Valuation, sat: Sat_0) -> (Valuation, Vec<Range<usize>>) {
+fn insert_into_sats(beta_alpha: &mut BetaAlphaSequence, valuation: Valuation, sat: Sat0) -> (Valuation, Vec<Range<usize>>) {
     if let Some(sats) = beta_alpha.subscribers.get_mut(&valuation) {
         sats.timepoints.insert(sat.tp);
         sats.min_tp = min_tp(sats.min_tp, sat.tp);
@@ -65,7 +65,7 @@ fn insert_into_sats(beta_alpha: &mut BetaAlphaSequence, valuation: Valuation, sa
     }
 }
 
-fn insert_into_satisfactions(sats: &mut Sats, sat: Sat_0) -> Vec<Range<usize>> {
+fn insert_into_satisfactions(sats: &mut Sats, sat: Sat0) -> Vec<Range<usize>> {
     if sats.beta_satisfactions_sat_0.is_empty() {
         let res = sat.lowest_out..sat.highest_out+1;
         sats.beta_satisfactions_sat_0.push(sat);
@@ -114,7 +114,7 @@ fn insert_into_satisfactions(sats: &mut Sats, sat: Sat_0) -> Vec<Range<usize>> {
     }
 }
 
-fn insert_handle_pred(betas: &mut Sats, sat: Sat_0, index: usize, output: bool, is_succ: bool) -> Range<usize> {
+fn insert_handle_pred(betas: &mut Sats, sat: Sat0, index: usize, output: bool, is_succ: bool) -> Range<usize> {
     let mut range = 0..0usize;
     let mut overlap = false;
     if let Some(pred) = betas.beta_satisfactions_sat_0.get_mut(index) {
@@ -141,7 +141,7 @@ fn insert_handle_pred(betas: &mut Sats, sat: Sat_0, index: usize, output: bool, 
     range
 }
 
-fn insert_handle_succ(betas: &mut Sats, sat: Sat_0, index: usize) -> Vec<Range<usize>> {
+fn insert_handle_succ(betas: &mut Sats, sat: Sat0, index: usize) -> Vec<Range<usize>> {
     let mut ranges = Vec::new();
     let beta_length = betas.beta_satisfactions_sat_0.len();
     let mut succ = betas.beta_satisfactions_sat_0.get(index).unwrap().clone();

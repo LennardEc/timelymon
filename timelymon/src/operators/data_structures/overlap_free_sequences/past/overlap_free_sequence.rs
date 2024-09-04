@@ -377,7 +377,7 @@ mod test {
         for perm in time.iter().permutations(time.len()) {
             let interval = TimeInterval::new(FINITE(1), INFINITY);
             let mut betas = init_overlap_free_past0(interval);
-            let mut obs_seq = ObservationSequence::init();
+            let obs_seq = ObservationSequence::init();
             let mut v = Vec::new();
             for d in data.clone() {
                 //println!("Before {:?}", betas.satisfactions);
@@ -399,7 +399,7 @@ mod test {
 
     #[test]
     fn property_0_update_a_inf() {
-        let mut data = vec![
+        let data = vec![
             Sat0::new((0, 0, 0, false)),
             Sat0::new((3, 0, 0, false)),
             Sat0::new((6, 0, 0, false)),
