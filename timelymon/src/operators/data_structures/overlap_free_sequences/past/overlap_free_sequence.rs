@@ -264,7 +264,7 @@ mod test {
     use crate::operators::data_structures::observation_sequence::{InfinityIntervalsReturn, ObservationSequence, TimeSeq};
     use crate::operators::data_structures::observation_sequence::InfinityIntervalsReturn::Literal;
     use crate::operators::data_structures::overlap_free_sequences::past::overlap_free_sequence::{BetaSatisfaction0, BetaSatisfactionA, OverlapFreeSequencesPast};
-    use crate::operators::data_structures::overlap_free_sequences::past::shared_functionalities::{find_neighbours, range, range_a_b};
+    use crate::operators::data_structures::overlap_free_sequences::past::shared_functionalities::{find_neighbours, range_0_b, range_a_b};
     use crate::operators::data_structures::overlap_free_sequences::past::variant_0_b::{insert_variant_0_b, once_insert_0_b, process_time_once_0_b, update_variant_0_b};
     use crate::operators::data_structures::overlap_free_sequences::past::variant_0_inf::{insert_variant_0_inf, is_relevant_0_inf, once_insert_0_inf, process_time_once_0_inf, update_variant_0_inf};
     use crate::operators::data_structures::overlap_free_sequences::past::variant_a_b::{insert_variant_a_b, is_relevant_a_b, once_insert_a_b, process_time_once_a_b, update_variant_a_b};
@@ -586,21 +586,21 @@ mod test {
     #[test]
     fn test_find_range() {
         let v = Vec::from([Sat0::new((0, 0, 0, false)), Sat0::new((2, 2, 2, false))]);
-        assert_eq!((Some(0), Some(0)), range(0, 1, &v, Some(0), Some(2)));
-        assert_eq!((Some(1), Some(1)), range(2, 3, &v, Some(0), Some(2)));
+        assert_eq!((Some(0), Some(0)), range_0_b(0, 1, &v, Some(0), Some(2)));
+        assert_eq!((Some(1), Some(1)), range_0_b(2, 3, &v, Some(0), Some(2)));
 
         let v = Vec::from([Sat0::new((0, 0, 0, false)), Sat0::new((2, 2, 2, false)), Sat0::new((5, 5, 5, false))]);
-        assert_eq!((Some(1), Some(1)), range(2, 3, &v, Some(0), Some(5)));
-        assert_eq!((Some(1), Some(2)), range(2, 6, &v, Some(0), Some(5)));
-        assert_eq!((None, None), range(6, 7, &v, Some(0), Some(5)));
+        assert_eq!((Some(1), Some(1)), range_0_b(2, 3, &v, Some(0), Some(5)));
+        assert_eq!((Some(1), Some(2)), range_0_b(2, 6, &v, Some(0), Some(5)));
+        assert_eq!((None, None), range_0_b(6, 7, &v, Some(0), Some(5)));
 
         let v = Vec::from([Sat0::new((2, 2, 2, false)), Sat0::new((5, 5, 5, false))]);
-        assert_eq!((None, None), range(1, 1, &v, Some(2), Some(5)));
-        assert_eq!((None, None), range(0, 1, &v, Some(2), Some(5)));
+        assert_eq!((None, None), range_0_b(1, 1, &v, Some(2), Some(5)));
+        assert_eq!((None, None), range_0_b(0, 1, &v, Some(2), Some(5)));
 
         let v = vec![Sat0::new((0, 0, 0, true)), Sat0::new((3, 3, 3, true)), Sat0::new((6, 6, 6, true)), ];
-        assert_eq!((Some(0), Some(0)), range(0, 1, &v, Some(0), Some(6)));
-        assert_eq!((Some(1), Some(1)), range(3, 4, &v, Some(0), Some(6)));
+        assert_eq!((Some(0), Some(0)), range_0_b(0, 1, &v, Some(0), Some(6)));
+        assert_eq!((Some(1), Some(1)), range_0_b(3, 4, &v, Some(0), Some(6)));
     }
 
     #[test]

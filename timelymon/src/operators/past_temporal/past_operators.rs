@@ -1,6 +1,7 @@
 use std::cmp::max;
 use std::collections::{HashMap, HashSet};
 use std::ops::Range;
+use num_format::Locale::ti;
 use timely::dataflow::{Scope, Stream};
 use timely::dataflow::channels::pact::Pipeline;
 use timely::dataflow::operators::{FrontierNotificator, Operator};
@@ -582,6 +583,7 @@ impl<G: Scope<Timestamp = TDataTime>> PastOperators<G> for Stream<G, Valuation> 
 
             move |time_input, data_input, output, time_feedback, data_feedback| {
                 time_input.for_each(|time, data| {
+                    //println!("\nTime {:?}", time.time());
                     if let TimePoint(tp) = time.time().clone() {
                         notifier.notify_at(time.delayed(&TimePoint(tp)));
                         // the betas at the tp also need to know about the new ts/tp
@@ -599,7 +601,7 @@ impl<G: Scope<Timestamp = TDataTime>> PastOperators<G> for Stream<G, Valuation> 
 
                         if let Some(relevant_range) = relevant_range_opt {
                             for (beta, beta_sats) in betas.iter_mut() {
-                                //println!("\n@{index} Update {:?}", beta);
+                                //println!("  Update {:?}", beta);
                                 let res = beta_sats.update(interval, &mut obs_seq, relevant_range.clone());
                                 //println!("  Res {:?}", res);
                                 if !res.is_empty() {
@@ -614,6 +616,7 @@ impl<G: Scope<Timestamp = TDataTime>> PastOperators<G> for Stream<G, Valuation> 
                     } else {
                         output.session(&time).give(vec![]);
                     }
+                    //println!("");
                 });
 
                 data_input.for_each(|time, data| {
@@ -621,6 +624,7 @@ impl<G: Scope<Timestamp = TDataTime>> PastOperators<G> for Stream<G, Valuation> 
                         notifier.notify_at(time.delayed(&TimePoint(tp)));
                         data.swap(&mut data_vec);
                         for tuple in data_vec.drain(..) {
+                            //println!("@{tp} DATA {:?}", tuple);
                             /*let is = tuple.clone() == vec![Int(1), Int(1)];
                             if is {
                                 println!("\n@{index} Insert {:?}", tuple);
@@ -966,18 +970,23 @@ fn build_range(range: Range<usize>, tp: usize) -> Range<usize> {
     }
 }
 
-pub fn relevant_range_0_b(lower: Option<usize>, upper: Option<usize>, obs_seq: &mut ObservationSequence, _tp: usize) -> Option<Range<usize>> {
+pub fn relevant_range_0_b(lower: Option<usize>, upper: Option<usize>, obs_seq: &mut ObservationSequence, tp: usize) -> Option<Range<usize>> {
+    //println!(" relevant_range_0_b   {tp}   {:?}  {:?}", lower, upper);
     if lower.is_some() && upper.is_some() {
+        //println!("  both\n  Obs: {:?}", obs_seq.observations);
         match obs_seq.associated_interval_ts_exact(upper.unwrap(), lower.unwrap()) {
             Literal(a) => {
+                //println!("   a {a}");
                 Some(a..a+1)
             }
             InfinityIntervalsReturn::Interval(a, b) => {
+                //println!("   a {a}  b {b}");
                 Some(a..b+1)
             }
             _ => {None}
         }
     } else if lower.is_some() {
+        //println!("  single\n  Obs: {:?}", obs_seq.observations);
         match obs_seq.associated_upper_bound_ts(lower.unwrap()) {
             Literal(a) => {
                 Some(0..a+1)

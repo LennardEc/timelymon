@@ -1,9 +1,10 @@
 use std::cmp::max;
 use std::ops::Range;
+use num_format::Locale::lo;
 use crate::operators::data_structures::observation_sequence::{ObservationSequence, TimeSeq};
 use crate::operators::data_structures::observation_sequence::InfinityIntervalsReturn::{Interval, Literal};
 use crate::operators::data_structures::overlap_free_sequences::past::overlap_free_sequence::BetaSatisfaction0;
-use crate::operators::data_structures::overlap_free_sequences::past::shared_functionalities::{find_neighbours, range};
+use crate::operators::data_structures::overlap_free_sequences::past::shared_functionalities::{find_neighbours, range_0_b};
 use crate::operators::data_structures::overlap_free_sequences::types::Sat0;
 use crate::operators::data_structures::shared_functionalities::{max_tp, min_tp};
 use crate::timeunits::TimeInterval;
@@ -20,12 +21,15 @@ pub fn insert_variant_0_b(betas: &mut BetaSatisfaction0, tp: usize, time_interva
 }
 
 pub fn update_variant_0_b(betas: &mut BetaSatisfaction0, time_interval: TimeInterval, obs_seq: &mut ObservationSequence, relevant_tp: Range<usize>) -> Vec<Range<usize>> {
-    let (lower, upper) = range(relevant_tp.start, relevant_tp.end, &betas.satisfactions_sat_0, betas.min_tp, betas.max_tp);
+    //println!("   Relevant tp {:?}", relevant_tp);
+    let (lower, upper) = range_0_b(relevant_tp.start, relevant_tp.end, &betas.satisfactions_sat_0, betas.min_tp, betas.max_tp);
+    //println!("   low {:?}   upper {:?}", lower, upper);
     if lower.is_none() && upper.is_none() {
         return vec![]
     } else {
         let lower_ind = lower.unwrap();
         let upper_ind = upper.unwrap();
+        //println!("   process data");
         (betas.process_time)(betas, time_interval, obs_seq, lower_ind..upper_ind+1)
     }
 }
@@ -180,8 +184,10 @@ pub fn once_insert_0_b(betas: &mut BetaSatisfaction0, tp: usize, lowest: usize, 
 }
 
 fn process_data_once_0_b(tp: usize, interval: TimeInterval, obs_seq : &mut ObservationSequence) -> Range<usize> {
+    //println!("  @{tp} -> {:?}", obs_seq.observations);
     return match obs_seq.associated_interval_tp(tp) {
         Literal(beta_ts) => {
+            //println!("    Lit beta_ts {beta_ts}");
             let lower_bound_ts = beta_ts + interval.get_raw_start();
             let upper_bound_ts = beta_ts + interval.get_raw_end();
             match obs_seq.associated_interval_ts_exact(lower_bound_ts, upper_bound_ts) {
@@ -191,6 +197,7 @@ fn process_data_once_0_b(tp: usize, interval: TimeInterval, obs_seq : &mut Obser
         }
         // compute two intervals and get the ts of the overlapping interval and query for tps given the timepoints
         Interval(low_ts, up_ts) => {
+            //println!("    Int low up  {low_ts} {up_ts}");
             let snd_lower_bound_ts = up_ts + interval.get_raw_start();
             let fst_upper_bound_ts = low_ts + interval.get_raw_end();
             // the interval upper bound is not certain hence it cannot include the literal to the right
@@ -272,8 +279,10 @@ pub fn process_time_once_0_b(betas: &mut BetaSatisfaction0, time_interval: TimeI
 
 // the function returns None or B (the newest highest output, given that we can update sat and merge or ouput
 fn handle_once_time_0_b(beta_tp: usize, obs_seq : &mut ObservationSequence, interval: TimeInterval) -> Option<usize> {
+    //println!("  @{beta_tp} -> {:?}", obs_seq.observations);
     match obs_seq.associated_interval_tp(beta_tp) {
         Literal(beta_ts) => {
+            //println!("    Lit beta_ts {beta_ts}");
             let lower_bound_ts = beta_ts + interval.get_raw_start();
             let upper_bound_ts = beta_ts + interval.get_raw_end();
             match obs_seq.associated_interval_ts_exact(lower_bound_ts, upper_bound_ts) {
@@ -282,6 +291,7 @@ fn handle_once_time_0_b(beta_tp: usize, obs_seq : &mut ObservationSequence, inte
             }
         }
         Interval(low_ts, up_ts) => {
+            //println!("    Int low up  {low_ts} {up_ts}");
             let snd_lower_bound_ts = up_ts + interval.get_raw_start();
             let fst_upper_bound_ts = low_ts + interval.get_raw_end();
             match obs_seq.associated_interval_ts_inexact(snd_lower_bound_ts, fst_upper_bound_ts) {

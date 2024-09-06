@@ -1,13 +1,20 @@
 use std::cmp::{Ordering};
 use crate::operators::data_structures::overlap_free_sequences::types::{Sat0, SatA};
 
-pub fn range(lower: usize, upper: usize, betas: &Vec<Sat0>, min_opt: Option<usize>, max_opt: Option<usize>) -> (Option<usize>, Option<usize>) {
+
+// todo test function range_0_b and range_a_b
+pub fn range_0_b(lower: usize, upper: usize, betas: &Vec<Sat0>, min_opt: Option<usize>, max_opt: Option<usize>) -> (Option<usize>, Option<usize>) {
     if betas.is_empty() {
+        //println!("  is empty");
         return (None, None)
     }
 
+    /*println!("  Lower {:?}  Upper {:?}", lower, upper);
+    println!("  Min {:?}    Max {:?}", min_opt, max_opt);*/
+
     if min_opt.is_some() && max_opt.is_some() {
         if (upper < min_opt.unwrap()) || (lower > max_opt.unwrap()) {
+            //println!("  out of range");
             return (None, None)
         }
     }
@@ -28,7 +35,6 @@ pub fn range(lower: usize, upper: usize, betas: &Vec<Sat0>, min_opt: Option<usiz
         } else {
             (Some(lower_index), Some(upper_index-1))
         }
-
     } else {
         (None, None)
     }
