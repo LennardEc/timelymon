@@ -14,7 +14,7 @@ use crate::types::Intervals::{Interval, Literal};
 // insert beta
 // beta, time point,
 pub fn insert_beta_variant(beta_alpha: &mut BetaAlphaSequence, valuation: Valuation, tp: usize, obs_seq: &mut ObservationSequence) -> (Valuation, Vec<Range<usize>>) {
-    //println!("Func: Insert Beta Variant with {:?}", tp);
+    //println!("Beta @{:?}  {:?}", tp, valuation);
     // deduplicate here
     if let Some(sats) = beta_alpha.subscribers.get(&valuation) {
         if sats.timepoints.contains(&tp) {
@@ -274,6 +274,7 @@ pub fn insert_alpha_variant(beta_alpha: &mut BetaAlphaSequence, tp: usize, obs_s
     //println!("  {:?}", beta_alpha.satisfactions.satisfactions);
     //println!("  Interval {:?}", new_interval);
     for (valuation, sats) in beta_alpha.subscribers.iter_mut() {
+        //println!("Alpha {:?}", valuation);
         // find relevant entries
         if sats.beta_satisfactions_sat_0.len() > 0 {
             if let Some((lower, upper)) = sats.relevant_sats_0_b(new_interval) {
@@ -450,6 +451,7 @@ pub fn update_time_variant(beta_alpha: &mut BetaAlphaSequence, obs_seq: &mut Obs
     let mut result = Vec::new();
     if beta_alpha.satisfactions.satisfactions.len() > 0 {
         for (valuation, sats) in beta_alpha.subscribers.iter_mut() {
+            //println!("Time {:?}", valuation);
             if sats.beta_satisfactions_sat_0.len() > 0 {
                 let res = update_time_sats(sats, beta_alpha.interval, obs_seq, &relevant_range);
                 if !res.is_empty() {
@@ -463,7 +465,7 @@ pub fn update_time_variant(beta_alpha: &mut BetaAlphaSequence, obs_seq: &mut Obs
 }
 
 fn update_time_sats(sats: &mut Sats, interval: TimeInterval, obs_seq: &mut ObservationSequence, relevant_range: &Range<usize>) -> Vec<Range<usize>> {
-    //println!("    sats {:?}", sats.beta_satisfactions_sat);
+    //println!("    sats {:?}", sats);
     let new_interval = Interval(relevant_range.start as u64, relevant_range.end as u64);
     let range_opt = sats.relevant_sats_0_b(new_interval);
     if range_opt.is_none() {
@@ -552,12 +554,17 @@ fn update_time_sats(sats: &mut Sats, interval: TimeInterval, obs_seq: &mut Obser
 fn time_update_single(sat: &mut Sat0, interval: TimeInterval, obs_seq: &mut ObservationSequence) -> Vec<Range<usize>> {
     let mut result = Vec::new();
     //println!("\n{:?}", sat);
-    // todo compute relevancy
     if sat.highest_seq > sat.highest_out {
         if let Some(new_up) = insert_alpha_compute_sat(obs_seq, interval, sat.tp) {
             if new_up > sat.highest_out {
-                result.push(sat.highest_out+1..new_up+1);
-                sat.highest_out = new_up;
+                //println!("       new up {new_up}");
+                if new_up > sat.highest_seq {
+                    result.push(sat.highest_out+1..sat.highest_seq+1);
+                    sat.highest_out = sat.highest_seq;
+                } else {
+                    result.push(sat.highest_out+1..new_up+1);
+                    sat.highest_out = new_up;
+                }
             }
         }
     }
