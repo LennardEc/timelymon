@@ -358,7 +358,7 @@ mod test {
 
     #[test]
     fn property_0_insert_a_inf() {
-        let mut data = vec![
+        let data = vec![
             Sat0::new((0, 0, 0, false)),
             Sat0::new((3, 0, 0, false)),
             Sat0::new((6, 0, 0, false)),
@@ -374,10 +374,10 @@ mod test {
             time.push((i,i));
         }
         let mut c = 0;
-        for perm in time.iter().permutations(time.len()) {
+        for _ in time.iter().permutations(time.len()) {
             let interval = TimeInterval::new(FINITE(1), INFINITY);
             let mut betas = init_overlap_free_past0(interval);
-            let obs_seq = ObservationSequence::init();
+            //let obs_seq = ObservationSequence::init();
             let mut v = Vec::new();
             for d in data.clone() {
                 //println!("Before {:?}", betas.satisfactions);
@@ -437,10 +437,10 @@ mod test {
                 betas.set_max_tp(tp);
                 obs_seq.insert(tp, ts);
 
-                let a = interval.get_raw_start();
+                /*let a = interval.get_raw_start();
                 let lower = if a > ts { None } else { Some(ts - a) };
                 let b = interval.get_raw_end();
-                let upper = if b > ts { None } else { Some(ts - b) };
+                let upper = if b > ts { None } else { Some(ts - b) };*/
 
                 let range = 0..tp+1;
                 //println!("TP {tp}");
@@ -457,7 +457,7 @@ mod test {
 
     #[test]
     fn property_0_update_0_inf() {
-        let mut data = vec![
+        let data = vec![
             Sat0::new((0, 0, 0, true)),
             Sat0::new((3, 3, 3, true)),
             Sat0::new((6, 6, 6, true)),
@@ -495,10 +495,10 @@ mod test {
                 betas.set_max_tp(tp);
                 obs_seq.insert(tp, ts);
 
-                let a = interval.get_raw_start();
+                /*let a = interval.get_raw_start();
                 let lower = if a > ts { None } else { Some(ts - a) };
                 let b = interval.get_raw_end();
-                let upper = if b > ts { None } else { Some(ts - b) };
+                let upper = if b > ts { None } else { Some(ts - b) };*/
 
                 let range = 0..tp+1;
                 //println!("TP {tp}");
@@ -515,7 +515,7 @@ mod test {
 
     #[test]
     fn property_1_update_0_inf() {
-        let mut data = vec![
+        let data = vec![
             Sat0::new((0, 0, 0, true)),
         ];
 
@@ -551,10 +551,10 @@ mod test {
                 betas.set_max_tp(tp);
                 obs_seq.insert(tp, ts);
 
-                let a = interval.get_raw_start();
+                /*let a = interval.get_raw_start();
                 let lower = if a > ts { None } else { Some(ts - a) };
                 let b = interval.get_raw_end();
-                let upper = if b > ts { None } else { Some(ts - b) };
+                let upper = if b > ts { None } else { Some(ts - b) };*/
 
                 let range = 0..tp+1;
                 //println!("TP {tp}");
@@ -637,7 +637,7 @@ mod test {
 
     #[test]
     fn property_1_insert_0_b() {
-        let mut data = vec![
+        let data = vec![
             Sat0::new((0, 0, 2, true)),
             Sat0::new((1, 1, 1, true)),
             Sat0::new((2, 2, 4, true)),
@@ -670,7 +670,7 @@ mod test {
 
     #[test]
     fn property_2_insert_0_b() {
-        let mut data = vec![
+        let data = vec![
             Sat0::new((0, 0, 8, true)),
             Sat0::new((2, 2, 4, true)),
             Sat0::new((3, 3, 3, true)),
@@ -702,7 +702,7 @@ mod test {
 
     #[test]
     fn property_3_insert_0_b() {
-        let mut data = vec![
+        let data = vec![
             Sat0::new((0, 0, 1, true)),
             Sat0::new((2, 2, 4, true)),
             Sat0::new((3, 3, 3, true)),
@@ -737,7 +737,7 @@ mod test {
 
     #[test]
     fn parking() {
-        let mut data = vec![
+        let data = vec![
             Sat0::new((0, 0, 0, false)),
             Sat0::new((1, 0, 0, false)),
             Sat0::new((2, 0, 0, false)),
@@ -759,7 +759,7 @@ mod test {
 
     #[test]
     fn property_1_insert_a_b() {
-        let mut data = vec![
+        let data = vec![
             Sat0::new((0, 0, 2, true)),
             Sat0::new((1, 0, 0, false)),
             Sat0::new((2, 2, 4, true)),
@@ -798,7 +798,7 @@ mod test {
 
     #[test]
     fn property_2_insert_a_b() {
-        let mut data = vec![
+        let data = vec![
             Sat0::new((0, 1, 8, true)),
             Sat0::new((2, 4, 4, true)),
             Sat0::new((3, 5, 5, true)),
@@ -830,7 +830,7 @@ mod test {
 
     #[test]
     fn property_3_insert_a_b() {
-        let mut data = vec![
+        let data = vec![
             Sat0::new((0, 0, 1, true)),
             Sat0::new((2, 2, 4, true)),
             Sat0::new((3, 3, 3, true)),
@@ -871,7 +871,7 @@ mod test {
 
     #[test]
     fn property_0_update_a_b() {
-        let mut data = vec![
+        let data = vec![
             Sat0::new((0, 0, 0, false)),
             Sat0::new((3, 0, 0, false)),
             Sat0::new((6, 0, 0, false)),
@@ -889,7 +889,6 @@ mod test {
             time.push((i,i));
         }
 
-        let mut c = 1;
         for perm in time.iter().permutations(time.len()) {
             let interval = TimeInterval::new(FINITE(1), FINITE(1));
             let mut betas = init_overlap_free_pastA(interval);
@@ -939,13 +938,13 @@ mod test {
             assert_eq!(expected_state, betas.satisfactions_sat_a);
 
             //println!("---------------------------- iteration {c} \n");
-            c+=1;
+            //c+=1;
         }
     }
 
     #[test]
     fn property_1_update_a_b() {
-        let mut data = vec![
+        let data = vec![
             Sat0::new((0, 0, 0, false)),
             Sat0::new((2, 0, 0, false)),
             Sat0::new((4, 0, 0, false))

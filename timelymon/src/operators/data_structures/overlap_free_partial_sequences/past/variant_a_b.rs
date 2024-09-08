@@ -464,7 +464,7 @@ fn insert_alpha_sats_update(sats: &mut Sats, new_interval: Intervals, interval: 
     let mut remove = false;
 
     while number_of_updates >= update_counter {
-        let (beta_index, new_lowest, new_highest) = pending_updates[update_counter];
+        let (beta_index, _new_lowest, new_highest) = pending_updates[update_counter];
         let adjusted_beta_index = (beta_index as isize - off_set) as usize;
 
         // might be out of bounds after modifying the vector add check
@@ -1357,7 +1357,7 @@ mod test {
             let mut obs_seq = ObservationSequence::init();
             let mut betas = init_overlap_free_partial_past(interval);
             for i in 0..9 { betas.satisfactions.insert(i); obs_seq.insert(i,i)}
-            let res = insert_beta_variant(&mut betas, vec![Int(0)], 3usize, &mut obs_seq);
+            let _ = insert_beta_variant(&mut betas, vec![Int(0)], 3usize, &mut obs_seq);
 
             let mut output = Vec::new();
             for d in perm {

@@ -240,7 +240,7 @@ impl OverlapFreePartialSequencesPast for BetaAlphaSequence {
         (self.time_variant)(self, obs_seq, relevant_range, tp)
     }
 
-    fn relevant(self: &mut Self, tp: usize) -> bool {
+    fn relevant(self: &mut Self, _tp: usize) -> bool {
         todo!()
     }
 
@@ -248,7 +248,7 @@ impl OverlapFreePartialSequencesPast for BetaAlphaSequence {
         (self.clean_up)(self, frontier_tp, obs_seq)
     }
 
-    fn set_max_tp(self: &mut Self, max_tp: usize) {
+    fn set_max_tp(self: &mut Self, _max_tp: usize) {
         todo!()
     }
 

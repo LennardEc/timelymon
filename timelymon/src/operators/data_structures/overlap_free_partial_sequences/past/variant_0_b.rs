@@ -39,7 +39,7 @@ pub fn insert_beta_variant(beta_alpha: &mut BetaAlphaSequence, valuation: Valuat
 
 fn insert_beta_compute_sat(relevant_seq: Intervals, obs_seq: &mut ObservationSequence, interval: TimeInterval, tp: usize) -> Sat0 {
     //println!("\nFunc: insert_beta_compute_sat");
-    //println!("   Obs_seq: {:?}", obs_seq.observations);
+    //println!("   Obs_seq: {:?}\n   Interval {:?}", obs_seq.observations, interval);
     match relevant_seq {
         Interval(seq_low, seq_up) => {
             //println!("      Interval");
@@ -50,12 +50,15 @@ fn insert_beta_compute_sat(relevant_seq: Intervals, obs_seq: &mut ObservationSeq
                     //println!("      Case Literal [{:?},{:?}]", lower_bound_ts, upper_bound_ts);
                     match obs_seq.associated_interval_ts_exact(lower_bound_ts, upper_bound_ts) {
                         InfinityIntervalsReturn::Literal(b) => {
-                            init_sat_0(tp, seq_low as usize, b, seq_up as usize, min(seq_up as usize, b))
+                            //println!("        1");
+                            init_sat_0(tp, seq_low as usize, tp, seq_up as usize, min(seq_up as usize, b))
                         }
-                        InfinityIntervalsReturn::Interval(a, b) => {
-                            init_sat_0(tp, seq_low as usize, a, seq_up as usize, min(seq_up as usize, b))
+                        InfinityIntervalsReturn::Interval(_a, b) => {
+                            //println!("        2");
+                            init_sat_0(tp, seq_low as usize, tp, seq_up as usize, min(seq_up as usize, b))
                         }
                         _ => {
+                            //println!("        3");
                             init_sat_0(tp, seq_low as usize, tp, seq_up as usize, tp)
                         }
                     }
@@ -66,12 +69,15 @@ fn insert_beta_compute_sat(relevant_seq: Intervals, obs_seq: &mut ObservationSeq
                     //println!("      Case Interval [{:?},{:?}]", snd_lower_bound_ts, fst_upper_bound_ts);
                     match obs_seq.associated_interval_ts_inexact(snd_lower_bound_ts, fst_upper_bound_ts) {
                         InfinityIntervalsReturn::Literal(b) => {
-                            init_sat_0(tp, seq_low as usize, b, seq_up as usize, min(seq_up as usize, b))
+                            //println!("        1");
+                            init_sat_0(tp, seq_low as usize, tp, seq_up as usize, min(seq_up as usize, b))
                         }
-                        InfinityIntervalsReturn::Interval(a, b) => {
-                            init_sat_0(tp, seq_low as usize, a, seq_up as usize, min(seq_up as usize, b))
+                        InfinityIntervalsReturn::Interval(_a, b) => {
+                            //println!("        2");
+                            init_sat_0(tp, seq_low as usize, tp, seq_up as usize, min(seq_up as usize, b))
                         }
                         _ => {
+                            //println!("        3");
                             init_sat_0(tp, seq_low as usize, tp, seq_up as usize, tp)
                         }
                     }
@@ -912,7 +918,7 @@ mod test {
             let mut obs_seq = ObservationSequence::init();
             let mut betas = init_overlap_free_partial_past(interval);
             for i in 0..9 { betas.satisfactions.insert(i); obs_seq.insert(i,i)}
-            let res = insert_beta_variant(&mut betas, vec![Int(0)], 3usize, &mut obs_seq);
+            let _ = insert_beta_variant(&mut betas, vec![Int(0)], 3usize, &mut obs_seq);
 
             let mut output = Vec::new();
             for d in perm {
