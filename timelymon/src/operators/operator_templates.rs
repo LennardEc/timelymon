@@ -92,18 +92,18 @@ impl<G: Scope, D1: timely::Data> OperatorsWithSummary<G, D1> for Stream<G, D1> {
     }
 }
 
-pub fn ternary_frontier<B, L, G, P1, P2, P3>(
-    lhs_stream : Stream<G, Valuation>, rhs_stream : Stream<G, Valuation>, time_stream: Stream<G, usize>, name: &str,
-    lhs_pact : P1, rhs_pact : P2, time_pact: P3, constructor: B) -> Stream<G, Valuation>
+pub fn ternary_frontier<Data: 'static + Clone, B, L, G, P1, P2, P3>(
+    lhs_stream : Stream<G, Data>, rhs_stream : Stream<G, Data>, time_stream: Stream<G, usize>, name: &str,
+    lhs_pact : P1, rhs_pact : P2, time_pact: P3, constructor: B) -> Stream<G, Data>
     where
         G: Scope<Timestamp = TDataTime>,
         B: FnOnce(Capability<TDataTime>, OperatorInfo) -> L,
         L: FnMut(&mut FrontieredInputHandle<G::Timestamp, usize, P3::Puller>,
-            &mut FrontieredInputHandle<G::Timestamp, Valuation, P1::Puller>,
-            &mut FrontieredInputHandle<G::Timestamp, Valuation, P2::Puller>,
-            &mut OutputHandle<G::Timestamp, Valuation, Tee<G::Timestamp, Valuation>>)+'static,
-        P1: ParallelizationContract<TDataTime, Valuation>,
-        P2: ParallelizationContract<TDataTime, Valuation>,
+            &mut FrontieredInputHandle<G::Timestamp, Data, P1::Puller>,
+            &mut FrontieredInputHandle<G::Timestamp, Data, P2::Puller>,
+            &mut OutputHandle<G::Timestamp, Data, Tee<G::Timestamp, Data>>)+'static,
+        P1: ParallelizationContract<TDataTime, Data>,
+        P2: ParallelizationContract<TDataTime, Data>,
         P3: ParallelizationContract<TDataTime, usize> {
     let scope = time_stream.scope();
     let mut builder = OperatorBuilder::new(name.to_owned(), scope.clone());
@@ -164,15 +164,15 @@ pub fn ternary_frontier<B, L, G, P1, P2, P3>(
     (output_stream, loop_output_stream)
 }*/
 
-pub fn unary_simple_loop_frontier<B, L, G, P1>(lhs_stream : &Stream<G, Valuation>, name: &str, lhs_pact : P1, constructor: B) -> (Stream<G, Valuation>, Stream<G, Valuation>)
+pub fn unary_simple_loop_frontier<Data: 'static + Clone, B, L, G, P1>(lhs_stream : &Stream<G, Data>, name: &str, lhs_pact : P1, constructor: B) -> (Stream<G, Data>, Stream<G, Data>)
     where
         G: Scope<Timestamp = TDataTime>,
         B: FnOnce(Capability<TDataTime>, OperatorInfo) -> L,
         L: FnMut(
-            &mut FrontieredInputHandle<G::Timestamp, Valuation, P1::Puller>,
-            &mut OutputHandle<G::Timestamp, Valuation, Tee<G::Timestamp, Valuation>>,
-            &mut OutputHandle<G::Timestamp, Valuation, Tee<G::Timestamp, Valuation>>)+'static,
-        P1: ParallelizationContract<TDataTime, Valuation> {
+            &mut FrontieredInputHandle<G::Timestamp, Data, P1::Puller>,
+            &mut OutputHandle<G::Timestamp, Data, Tee<G::Timestamp, Data>>,
+            &mut OutputHandle<G::Timestamp, Data, Tee<G::Timestamp, Data>>)+'static,
+        P1: ParallelizationContract<TDataTime, Data> {
     let scope = lhs_stream.scope();
     let mut builder = OperatorBuilder::new(name.to_owned(), scope.clone());
     let operator_info = builder.operator_info();
@@ -195,13 +195,13 @@ pub fn unary_simple_loop_frontier<B, L, G, P1>(lhs_stream : &Stream<G, Valuation
 }
 
 
-pub fn unary_frontier_n_out<B, L, G, P1>(lhs_stream : &Stream<G, Formula>, n_outs: usize, name: &str, lhs_pact : P1, constructor: B) -> Vec<Stream<G, Valuation>>
+pub fn unary_frontier_n_out<Data: 'static + Clone, B, L, G, P1>(lhs_stream : &Stream<G, Formula>, n_outs: usize, name: &str, lhs_pact : P1, constructor: B) -> Vec<Stream<G, Data>>
     where
         G: Scope<Timestamp = TDataTime>,
         B: FnOnce(Capability<TDataTime>, OperatorInfo) -> L,
         L: FnMut(
             &mut FrontieredInputHandle<G::Timestamp, Formula, P1::Puller>,
-            Vec<OutputHandle<G::Timestamp, Valuation, Tee<G::Timestamp, Valuation>>>)+'static,
+            Vec<OutputHandle<G::Timestamp, Data, Tee<G::Timestamp, Data>>>)+'static,
         P1: ParallelizationContract<TDataTime, Formula> {
     let scope = lhs_stream.scope();
     let mut builder = OperatorBuilder::new(name.to_owned(), scope.clone());
@@ -234,18 +234,18 @@ pub fn unary_frontier_n_out<B, L, G, P1>(lhs_stream : &Stream<G, Formula>, n_out
 }
 
 
-pub fn binary_advanced_loop_frontier<B, L, G, P1, P2>(
-    lhs_stream : &Stream<G, Valuation>, time_stream: &Stream<G, usize>, name: &str,
-    lhs_pact : P1, time_pact: P2, constructor: B) -> (Stream<G, Valuation>, Stream<G, Valuation>, Stream<G, Valuation>)
+pub fn binary_advanced_loop_frontier<Data: 'static + Clone, B, L, G, P1, P2>(
+    lhs_stream : &Stream<G, Data>, time_stream: &Stream<G, usize>, name: &str,
+    lhs_pact : P1, time_pact: P2, constructor: B) -> (Stream<G, Data>, Stream<G, Data>, Stream<G, Data>)
     where
         G: Scope<Timestamp = TDataTime>,
         B: FnOnce(Capability<TDataTime>, OperatorInfo) -> L,
         L: FnMut(&mut FrontieredInputHandle<G::Timestamp, usize, P2::Puller>,
-            &mut FrontieredInputHandle<G::Timestamp, Valuation, P1::Puller>,
-            &mut OutputHandle<G::Timestamp, Valuation, Tee<G::Timestamp, Valuation>>,
-            &mut OutputHandle<G::Timestamp, Valuation, Tee<G::Timestamp, Valuation>>,
-            &mut OutputHandle<G::Timestamp, Valuation, Tee<G::Timestamp, Valuation>>)+'static,
-        P1: ParallelizationContract<TDataTime, Valuation>,
+            &mut FrontieredInputHandle<G::Timestamp, Data, P1::Puller>,
+            &mut OutputHandle<G::Timestamp, Data, Tee<G::Timestamp, Data>>,
+            &mut OutputHandle<G::Timestamp, Data, Tee<G::Timestamp, Data>>,
+            &mut OutputHandle<G::Timestamp, Data, Tee<G::Timestamp, Data>>)+'static,
+        P1: ParallelizationContract<TDataTime, Data>,
         P2: ParallelizationContract<TDataTime, usize> {
     let scope = time_stream.scope();
     let mut builder = OperatorBuilder::new(name.to_owned(), scope.clone());
@@ -272,22 +272,22 @@ pub fn binary_advanced_loop_frontier<B, L, G, P1, P2>(
     (output_stream, loop_output_stream, loop_output_stream1)
 }
 
-pub fn ternary_frontier_flow_control<B, L, G, P1, P2, P3>(
-    lhs_stream : Stream<G, Valuation>, rhs_stream : Stream<G, Valuation>, time_stream: Stream<G, usize>, name: &str,
-    lhs_pact : P1, rhs_pact : P2, time_pact: P3, constructor: B) -> (Stream<G, Valuation>, Stream<G, Valuation>, Stream<G, Valuation>, Stream<G, Valuation>)
+pub fn ternary_frontier_flow_control<Data: 'static + Clone, B, L, G, P1, P2, P3>(
+    lhs_stream : Stream<G, Data>, rhs_stream : Stream<G, Data>, time_stream: Stream<G, usize>, name: &str,
+    lhs_pact : P1, rhs_pact : P2, time_pact: P3, constructor: B) -> (Stream<G, Data>, Stream<G, Data>, Stream<G, Data>, Stream<G, Data>)
     where
         G: Scope<Timestamp = TDataTime>,
         B: FnOnce(Capability<TDataTime>, OperatorInfo) -> L,
         L: FnMut(&mut FrontieredInputHandle<G::Timestamp, usize, P3::Puller>,
-            &mut FrontieredInputHandle<G::Timestamp, Valuation, P1::Puller>,
-            &mut FrontieredInputHandle<G::Timestamp, Valuation, P2::Puller>,
-            &mut OutputHandle<G::Timestamp, Valuation, Tee<G::Timestamp, Valuation>>,
-            &mut OutputHandle<G::Timestamp, Valuation, Tee<G::Timestamp, Valuation>>,
-            &mut OutputHandle<G::Timestamp, Valuation, Tee<G::Timestamp, Valuation>>,
-            &mut OutputHandle<G::Timestamp, Valuation, Tee<G::Timestamp, Valuation>>,
+            &mut FrontieredInputHandle<G::Timestamp, Data, P1::Puller>,
+            &mut FrontieredInputHandle<G::Timestamp, Data, P2::Puller>,
+            &mut OutputHandle<G::Timestamp, Data, Tee<G::Timestamp, Data>>,
+            &mut OutputHandle<G::Timestamp, Data, Tee<G::Timestamp, Data>>,
+            &mut OutputHandle<G::Timestamp, Data, Tee<G::Timestamp, Data>>,
+            &mut OutputHandle<G::Timestamp, Data, Tee<G::Timestamp, Data>>,
         )+'static,
-        P1: ParallelizationContract<TDataTime, Valuation>,
-        P2: ParallelizationContract<TDataTime, Valuation>,
+        P1: ParallelizationContract<TDataTime, Data>,
+        P2: ParallelizationContract<TDataTime, Data>,
         P3: ParallelizationContract<TDataTime, usize> {
     let scope = time_stream.scope();
     let mut builder = OperatorBuilder::new(name.to_owned(), scope.clone());
