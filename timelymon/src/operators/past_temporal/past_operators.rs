@@ -93,7 +93,7 @@ impl<G: Scope<Timestamp = TDataTime>> PastOperators<G> for Stream<G, Valuation> 
         // get the common subset and the location of the key variables in the rhs
         let (_, rhs_index_location) = get_common_variables(lhs_attrs.clone(), rhs_attrs.clone());
 
-        //println!("Since finite ");
+        println!("Since finite ");
 
         // data structures
         // alpha_tuple -> SatisfactionDs
@@ -353,7 +353,6 @@ impl<G: Scope<Timestamp = TDataTime>> PastOperators<G> for Stream<G, Valuation> 
                         notificator.notify_at(time.delayed(&TimePoint(tp)));
                         data.swap(&mut rhs_vec);
                         for tuple in rhs_vec.drain(..) {
-                            //println!("\n@{tp} Beta: {:?}", tuple);
                             // new process beta
                             let key_assignments = split_keys_values(tuple.clone(), rhs_index_location.clone());
                             let mut result = None;
@@ -582,7 +581,6 @@ impl<G: Scope<Timestamp = TDataTime>> PastOperators<G> for Stream<G, Valuation> 
 
             move |time_input, data_input, output, time_feedback, data_feedback| {
                 time_input.for_each(|time, data| {
-                    //println!("\nTime {:?}", time.time());
                     if let TimePoint(tp) = time.time().clone() {
                         notifier.notify_at(time.delayed(&TimePoint(tp)));
                         // the betas at the tp also need to know about the new ts/tp
@@ -600,10 +598,13 @@ impl<G: Scope<Timestamp = TDataTime>> PastOperators<G> for Stream<G, Valuation> 
 
                         if let Some(relevant_range) = relevant_range_opt {
                             for (beta, beta_sats) in betas.iter_mut() {
-                                //println!("  Update {:?}", beta);
+                                //dbg!(format!("\n@{:?} Time: {:?}\nRelevant Range {:?}\nOBS: {:?}", tp, beta, relevant_range, obs_seq.observations).to_string());
+                                /*println!("\n@{:?} Time: {:?}", tp, beta);
+                                println!("Relevant Range {:?}", relevant_range);
+                                println!("OBS: {:?}", obs_seq.observations);*/
                                 let res = beta_sats.update(interval, &mut obs_seq, relevant_range.clone());
-                                //println!("  Res {:?}", res);
                                 if !res.is_empty() {
+                                    //println!("Res: {:?}", res);
                                     out(res, beta.clone(), &mut results);
                                 }
                             }
@@ -615,7 +616,6 @@ impl<G: Scope<Timestamp = TDataTime>> PastOperators<G> for Stream<G, Valuation> 
                     } else {
                         output.session(&time).give(vec![]);
                     }
-                    //println!("");
                 });
 
                 data_input.for_each(|time, data| {
@@ -623,11 +623,9 @@ impl<G: Scope<Timestamp = TDataTime>> PastOperators<G> for Stream<G, Valuation> 
                         notifier.notify_at(time.delayed(&TimePoint(tp)));
                         data.swap(&mut data_vec);
                         for tuple in data_vec.drain(..) {
-                            //println!("@{tp} DATA {:?}", tuple);
-                            /*let is = tuple.clone() == vec![Int(1), Int(1)];
-                            if is {
-                                println!("\n@{index} Insert {:?}", tuple);
-                            }*/
+                            //dbg!(format!("\n@{tp} Beta: {:?}", tuple).to_string());
+                            //println!("\n@{tp} Beta: {:?}\nObs {:?}", tuple, obs_seq.observations);
+                            //println!("\n@{tp} Beta: {:?}", tuple);
                             let vals = if betas.contains_key(&tuple) {
                                 if let Some(beta_sats) = betas.get_mut(&tuple) {
                                     beta_sats.insert(tp, interval, &mut obs_seq)
@@ -642,6 +640,7 @@ impl<G: Scope<Timestamp = TDataTime>> PastOperators<G> for Stream<G, Valuation> 
                             };
 
                             if !vals.is_empty() {
+                                //println!("  Vals {:?}", vals);
                                 out(vals, tuple, &mut results);
                             }
                         };
@@ -655,9 +654,14 @@ impl<G: Scope<Timestamp = TDataTime>> PastOperators<G> for Stream<G, Valuation> 
                 });
 
                 if let Some(cap) = cap.as_mut() {
-                    results.drain().for_each(|(tp_tmp, mut data)| {
-                        output.session(&cap.delayed(&TimePoint(tp_tmp))).give_iterator(data.drain(..));
-                    })
+                    //if let TimePoint(curr_tp) = cap.time() {
+                        results.drain().for_each(|(tp_tmp, mut data)| {
+                            //println!("  @{tp_tmp}  {:?}", data);
+                            //if tp_tmp >= *curr_tp {
+                                output.session(&cap.delayed(&TimePoint(tp_tmp))).give_iterator(data.drain(..));
+                            //}
+                        })
+                    //}
                 }
 
                 notifier.for_each(&[time_input.frontier(), data_input.frontier()], |time, _| {
@@ -714,7 +718,7 @@ impl<G: Scope<Timestamp = TDataTime>> PastOperators<G> for Stream<G, Valuation> 
 
                         for (tuple, beta) in betas.iter_mut() {
                             if beta.relevant(tp) {
-                                //println!("\nUpdate {:?}", tuple);
+                                //println!("\n@{tp} Time {:?}", tuple);
                                 beta.set_max_tp(highest_tp);
                                 //println!("  Update max");
                                 let res = beta.update(interval, &mut obs_seq, 0..0);
@@ -738,7 +742,7 @@ impl<G: Scope<Timestamp = TDataTime>> PastOperators<G> for Stream<G, Valuation> 
                         highest_tp = max(highest_tp, tp);
                         data.swap(&mut data_vec);
                         for tuple in data_vec.drain(..) {
-                            //println!("\nInsert {:?}", tuple);
+                            //println!("\n@{tp} Beta {:?}", tuple);
                             let res = if betas.contains_key(&tuple) {
                                 if let Some(beta) = betas.get_mut(&tuple) {
                                     beta.set_max_tp(highest_tp);

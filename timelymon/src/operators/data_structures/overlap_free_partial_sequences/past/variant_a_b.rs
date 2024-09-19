@@ -810,6 +810,8 @@ fn update_time_sats(sats: &mut Sats, new_interval_op: Option<Intervals>, interva
     let new_interval = new_interval_op.unwrap();
     let range_opt = sats.relevant_sats_a_b(relevant_interval);
     let parked_opt = sats.relevant_sats_parked_a_b(relevant_interval);
+    println!("   range opt {:?}", range_opt);
+    println!("   parke opt {:?}", parked_opt);
     if range_opt.is_none() && parked_opt.is_none() {
         //println!("   Base case");
         return vec![]
@@ -866,7 +868,8 @@ fn update_time_sats(sats: &mut Sats, new_interval_op: Option<Intervals>, interva
         return vec![]
     }
 
-    //println!("  Pending updates {:?}", pending_updates);
+    println!("  Pending updates {:?}", pending_updates);
+    println!("   Sats {:?}", sats.beta_satisfactions_sat_a);
 
     let number_of_updates = pending_updates.len()-1;
     let mut update_counter = 0;
@@ -917,7 +920,7 @@ fn update_time_sats(sats: &mut Sats, new_interval_op: Option<Intervals>, interva
                 update_counter += 2;
             }
         } else {
-            //println!("    Time Other");
+            println!("    Time Other");
             if new_lowest < new_beta.lowest_out {
                 results.push(new_lowest..new_beta.lowest_out);
                 new_beta.lowest_out = new_lowest;
@@ -938,6 +941,8 @@ fn update_time_sats(sats: &mut Sats, new_interval_op: Option<Intervals>, interva
             sats.beta_satisfactions_sat_a.remove(adjusted_beta_index);
         }
     }
+
+    println!("   After {:?}", sats.beta_satisfactions_sat_a);
 
     results
 }

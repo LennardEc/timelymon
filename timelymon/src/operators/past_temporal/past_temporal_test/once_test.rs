@@ -4,12 +4,56 @@ mod test {
     use timely::dataflow::operators::capture::Extract;
     use crate::operators::past_temporal::past_operators::PastOperators;
     use crate::operators::support::support_operators::SupportOperators;
-    use crate::operators::test_infrastructure::{new_order_reverse, new_order_shuffle, NUM_WORKERS, NUMBER_OF_ROUNDS, permutations, sort_operator_result, StreamData};
+    use crate::operators::test_infrastructure::{new_order_reverse, new_order_shuffle, NUM_WORKERS, NUMBER_OF_ROUNDS, permutations, print_operator_result_t, sort_operator_result, StreamData};
     use crate::parser::formula_syntax_tree::Constant::Int;
     use crate::timeunits::TimeInterval;
     use crate::TS;
     use crate::types::{default_options, Valuation, TDataTime};
     use crate::types::TDataTime::{TimePoint, Top};
+
+    #[test]
+    fn special_test() {
+        let data_rhs = vec![
+            vec![StreamData::D(0, vec![1])], vec![StreamData::M(1, true)], vec![StreamData::M(2, true)],
+            vec![StreamData::M(3, true)], vec![StreamData::D(4, vec![1])], vec![StreamData::D(5, vec![1])],
+            vec![StreamData::M(6, true)], vec![StreamData::M(7, true)], vec![StreamData::D(8, vec![1])],
+            vec![StreamData::M(9, true)], vec![StreamData::M(10, true)], vec![StreamData::D(11, vec![1])],
+            vec![StreamData::D(12, vec![1])], vec![StreamData::M(13, true)], vec![StreamData::D(14, vec![1])],
+            vec![StreamData::M(15, true)], vec![StreamData::M(16, true)], vec![StreamData::M(17, true)],
+            vec![StreamData::D(18, vec![1])], vec![StreamData::M(19, true)], vec![StreamData::M(20, true)],
+            vec![StreamData::M(21, true)], vec![StreamData::M(22, true)], vec![StreamData::M(23, true)],
+            vec![StreamData::M(24, true)], vec![StreamData::M(25, true)], vec![StreamData::M(26, true)],
+            vec![StreamData::M(27, true)], vec![StreamData::M(28, true)], vec![StreamData::M(29, true)],
+            vec![StreamData::M(30, true)], vec![StreamData::M(31, true)], vec![StreamData::M(32, true)],
+            vec![StreamData::D(33, vec![1])], vec![StreamData::M(34, true)], vec![StreamData::D(35, vec![1])],
+            vec![StreamData::M(36, true)], vec![StreamData::M(37, true)], vec![StreamData::M(38, true)],
+            vec![StreamData::M(39, true)], vec![StreamData::M(40, true)], vec![StreamData::M(41, true)],
+            vec![StreamData::M(42, true)], vec![StreamData::M(43, true)], vec![StreamData::M(44, true)],
+            vec![StreamData::D(45, vec![1])], vec![StreamData::M(46, true)], vec![StreamData::M(47, true)],
+            vec![StreamData::D(48, vec![1])], vec![StreamData::M(49, true)]
+        ];
+
+        let mut expected = vec![];
+        for r in vec![(0..25), (33..42), (45..50)] {
+            for x in r {
+                expected.push((x, vec![(x, vec![1])]))
+            }
+        }
+
+        let mut times : Vec<(usize, usize)> = vec![];
+        for x in 0..50usize { times.push((x,x)) }
+
+        let attrs: Vec<String> = vec!["x".into()];
+        let interval = TimeInterval::new(TS::FINITE(0), TS::FINITE(6));
+        fn order(x: Vec<usize>) -> Vec<usize> {vec![
+            22, 45, 8, 47, 19, 44, 6, 5, 7, 36, 46, 28, 34, 17, 33, 25, 4, 16, 21, 38, 31, 48, 10, 18, 11, 35, 40, 43, 24, 1, 20,
+            41, 3, 42, 39, 37, 15, 49, 32, 23, 9, 12, 30, 0, 29, 27, 14, 26, 13, 2
+        ]}
+
+        for _ in 0..NUMBER_OF_ROUNDS {
+            test_unary_once(data_rhs.clone(), attrs.clone(), times.clone(), expected.clone(), order.clone(), interval);
+        }
+    }
 
     #[test]
     fn property_once_special() {
@@ -1436,11 +1480,10 @@ mod test {
         sort_operator_result(&mut expected_res);
 
         // Printing results:
-        //println!("\nExpected:");
-        //print_operator_result_t(&expected_res);
-        //println!("\nActual:");
-        //print_operator_result_t(&actual_res);
-
+        println!("\nExpected:");
+        print_operator_result_t(&expected_res);
+        println!("\nActual:");
+        print_operator_result_t(&actual_res);
 
         assert_eq!(expected_res, actual_res);
     }

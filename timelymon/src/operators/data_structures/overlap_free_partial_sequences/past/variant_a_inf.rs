@@ -64,7 +64,7 @@ fn insert_beta_compute_sat(relevant_seq: Intervals, obs_seq: &mut ObservationSeq
                                 init_sat_a(tp, seq_low as usize, b, seq_up as usize, seq_up as usize, true)
                             }
                         }
-                        InfinityIntervalsReturn::Interval(a, b) => {
+                        InfinityIntervalsReturn::Interval(a, _b) => {
                             /*println!("        2");
                             println!("          low {}\n          up {}", seq_low, seq_up);
                             println!("          a {}\n          b {}", a, b);
@@ -95,7 +95,7 @@ fn insert_beta_compute_sat(relevant_seq: Intervals, obs_seq: &mut ObservationSeq
                                 init_sat_a(tp, seq_low as usize, b, seq_up as usize, seq_up as usize, true)
                             }
                         }
-                        InfinityIntervalsReturn::Interval(a, b) => {
+                        InfinityIntervalsReturn::Interval(a, _b) => {
                             //println!("        2 -> {:?} {:?}", a, b);
                             init_sat_a(tp, seq_low as usize, a, seq_up as usize, seq_up as usize, true)
                         }

@@ -6,7 +6,7 @@ use timely::dataflow::operators::generic::{FrontieredInputHandle, OperatorInfo, 
 use timely::dataflow::operators::generic::builder_rc::OperatorBuilder;
 use timely::progress::{Antichain, Timestamp};
 use crate::Formula;
-use crate::types::{Valuation, TDataTime};
+use crate::types::{TDataTime};
 
 pub trait OperatorsWithSummary<G, D1> where G: Scope, D1: timely::Data {
     fn binary_frontier_sum<D2, D3, B, L, P1, P2>(&self, other: &Stream<G, D2>, pact1: P1, pact2: P2, name: &str, summary_time: <G::Timestamp as Timestamp>::Summary, summary_data: <G::Timestamp as Timestamp>::Summary, constructor: B) -> Stream<G, D3>

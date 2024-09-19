@@ -218,23 +218,21 @@ impl ReducedSatisfactionDs for ReducedPartialSequence {
             if index == self.satisfactions.len() {
                 None
             } else {
-                let mut res = None;
                 match self.satisfactions[index] {
                     Literal(a) => {
                         //println!("     Get Literal: {a}");
-                        res = Some(Literal(a));
+                        Some(Literal(a))
                     }
                     Interval(a, b) => {
                         //println!("     Get Interval: {a}  {b}");
-                        res = Some(Interval(a, b))
+                        Some(Interval(a, b))
                     }
                 }
-                res
             }
         } else { None }
     }
 
-    fn clean_up(self: &mut Self, time_point: usize) {
+    fn clean_up(self: &mut Self, _time_point: usize) {
         // function called only called on SatisfactionsDs used to store all alpha satisfactions
         // remove everything to the left of including time_point like sliding (but always left)
         let mut tmp_ds = ReducedPartialSequence::empty(true);

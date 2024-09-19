@@ -21,7 +21,6 @@ pub fn verify_results(actual: HashMap<usize, Vec<Vec<Constant>>>, mut expected: 
             for v in values1 { values.insert(v); }
             let mut exp_values = HashSet::with_capacity(exp_values1.len());
             for v in exp_values1 { exp_values.insert(v.clone()); }
-
             if values.len() != exp_values.len() {
                 println!("Unequal number of records at Keys: ({})   actual {} != expected {}", key, values.len(), exp_values.len());
                 let mut hits = 0;
@@ -29,10 +28,7 @@ pub fn verify_results(actual: HashMap<usize, Vec<Vec<Constant>>>, mut expected: 
                     if exp_values.contains(v) {
                         hits += 1;
                     } else {
-                        match v[0].clone() {
-                            Constant::Int(x) => {println!("{:?}", x);}
-                            Constant::Str(x) => {println!("{:?}", x);}
-                        }
+                        println!("{:?}", v);
                     }
                 }
                 println!("{:?}/{:?}", hits, values.len());
@@ -40,10 +36,7 @@ pub fn verify_results(actual: HashMap<usize, Vec<Vec<Constant>>>, mut expected: 
                 println!("Missing: ");
                 for v in exp_values.clone() {
                     if !values.contains(&v) {
-                        match v[0].clone() {
-                            Constant::Int(x) => {println!("{:?}", x);}
-                            Constant::Str(x) => {println!("{:?}", x);}
-                        }
+                        println!("{:?}", v);
                     }
                 }
 

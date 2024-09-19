@@ -50,27 +50,53 @@ pub fn range_a_b(lower: usize, upper: usize, betas: &Vec<SatA>, min_opt: Option<
             return (None, None)
         }
     }
+    //println!("l {lower} u {upper} min {:?} max {:?}  \nrange_a_b -> {:?}", min_opt, max_opt, betas);
 
-    let lower_index = match betas.binary_search_by(|x| { if x.highest_tp < lower { Ordering::Less } else { Ordering::Greater } }) {
-        Ok(idx) | Err(idx) => idx
-    };
+    let mut lower_ind_opt = None;
+    let mut upper_ind_opt = None;
 
-    // Binary search for the upper bound
-    let upper_index = match betas.binary_search_by(|x| { if x.highest_tp > upper { Ordering::Greater } else { Ordering::Less } }) {
-        Ok(idx) | Err(idx) => idx
-    };
-    //println!("   upper index {:?}", upper_index);
-
-    // Check if indices are within bounds and valid
-    if lower_index < betas.len() && upper_index >= 0 && lower_index <= upper_index {
-        if lower_index == upper_index {
-            (Some(lower_index), Some(upper_index))
-        } else {
-            (Some(lower_index), Some(upper_index-1))
+    //println!("Lower {:?}", lower);
+    for (index, x) in betas.iter().enumerate() {
+        //println!(" x {:?}", x);
+        //println!(" index {:?}", index);
+        if x.lowest_tp >= lower || x.highest_tp >= lower  {
+            lower_ind_opt = Some(index);
+            break
         }
+    }
 
-    } else {
-        (None, None)
+    //println!("\n\nUpper {:?}", upper);
+    for (index, x) in betas.iter().enumerate().rev() {
+        //println!(" x {:?}", x);
+        //println!(" index {:?}", index);
+        if upper >= x.highest_tp || upper >= x.lowest_tp {
+            //if upper >= x.highest_tp || upper >= x.lowest_tp {
+                upper_ind_opt = Some(index);
+            /*} else {
+                let ind = if index > 0 { Some(index - 1) } else { None };
+                upper_ind_opt = ind;
+            }*/
+            break
+        }
+    }
+
+    //println!("lower {:?}", lower_ind_opt);
+    //println!("upper {:?}", upper_ind_opt);
+
+    match (lower_ind_opt, upper_ind_opt) {
+        (None, None) => (None, None),
+        (None, x) => (x, x),
+        (x, None) => (x, x),
+        (x, y) => {
+            let lower_index = x.unwrap();
+            let upper_index = y.unwrap();
+
+            if lower_index < betas.len() && upper_index >= 0 && lower_index <= upper_index {
+                (Some(lower_index), Some(upper_index))
+            } else {
+                (None, None)
+            }
+        }
     }
 }
 
@@ -197,5 +223,81 @@ fn compare_sat_a(tup : &SatA, time_point : usize) -> i8 {
         -1
     } else {
         0
+    }
+}
+
+#[cfg(test)]
+mod test {
+    use crate::operators::data_structures::overlap_free_sequences::past::shared_functionalities::range_a_b;
+    use crate::operators::data_structures::overlap_free_sequences::types::SatA;
+
+    #[test]
+    fn e() {
+        //l 1 u 8 min Some(0) max Some(48) range_a_b ->
+        // [SatA { lowest_tp: 0, highest_tp: 1, lowest: 1, highest: 7, init: true }, SatA { lowest_tp: 9, highest_tp: 23, lowest: 10, highest: 30, init: true }, SatA { lowest_tp: 30, highest_tp: 44, lowest: 32, highest: 48, init: true }]
+        let lower = 1usize;
+        let upper = 8usize;
+
+        let min = Some(0usize);
+        let max = Some(48usize);
+
+        let betas = vec![
+            SatA { lowest_tp: 0, highest_tp: 1, lowest: 1, highest: 7, init: true },
+            SatA { lowest_tp: 9, highest_tp: 23, lowest: 10, highest: 30, init: true },
+            SatA { lowest_tp: 30, highest_tp: 44, lowest: 32, highest: 48, init: true }
+        ];
+
+        let x = range_a_b(lower, upper, &betas, min, max);
+        assert_eq!((Some(0), Some(0)), x)
+    }
+
+    #[test]
+    fn e1() {
+        //l 4
+        // u 11
+
+        // min Some(4)
+        // max Some(39)
+
+        // range_a_b -> [SatA { lowest_tp: 4, highest_tp: 4, lowest: 5, highest: 9, init: true }, SatA { lowest_tp: 11, highest_tp: 12, lowest: 13, highest: 19, init: true }, SatA { lowest_tp: 32, highest_tp: 32, lowest: 33, highest: 39, init: true }]
+        let lower = 4usize;
+        let upper = 11usize;
+
+        let min = Some(4usize);
+        let max = Some(39usize);
+
+        let betas = vec![
+            SatA { lowest_tp: 4, highest_tp: 4, lowest: 5, highest: 9, init: true },
+            SatA { lowest_tp: 11, highest_tp: 12, lowest: 13, highest: 19, init: true },
+            SatA { lowest_tp: 32, highest_tp: 32, lowest: 33, highest: 39, init: true }
+        ];
+
+        let x = range_a_b(lower, upper, &betas, min, max);
+        assert_eq!((Some(0), Some(1)), x)
+    }
+
+    #[test]
+    fn e2() {
+        //l 4
+        // u 11
+
+        // min Some(4)
+        // max Some(39)
+
+        // range_a_b -> [SatA { lowest_tp: 4, highest_tp: 4, lowest: 5, highest: 9, init: true }, SatA { lowest_tp: 11, highest_tp: 12, lowest: 13, highest: 19, init: true }, SatA { lowest_tp: 32, highest_tp: 32, lowest: 33, highest: 39, init: true }]
+        let lower = 11usize;
+        let upper = 11usize;
+
+        let min = Some(4usize);
+        let max = Some(39usize);
+
+        let betas = vec![
+            SatA { lowest_tp: 4, highest_tp: 4, lowest: 5, highest: 9, init: true },
+            SatA { lowest_tp: 11, highest_tp: 12, lowest: 13, highest: 19, init: true },
+            SatA { lowest_tp: 32, highest_tp: 32, lowest: 33, highest: 39, init: true }
+        ];
+
+        let x = range_a_b(lower, upper, &betas, min, max);
+        assert_eq!((Some(1), Some(1)), x)
     }
 }
