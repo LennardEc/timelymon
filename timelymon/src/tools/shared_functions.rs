@@ -12,6 +12,19 @@ static MAX_TS: usize = 500;
 pub fn verify_results(actual: HashMap<usize, Vec<Vec<Constant>>>, mut expected: HashMap<usize, Vec<Vec<Constant>>>) -> bool {
     if actual.len() != expected.len() {
         println!("Unequal length actual {} != expected {}", actual.len(), expected.len());
+        let mut act_keys : Vec<&usize> = actual.keys().collect();
+        act_keys.iter().sorted();
+
+        let mut exp_keys : Vec<&usize> = expected.keys().collect();
+        exp_keys.iter().sorted();
+
+        for exp in exp_keys {
+            if !act_keys.contains(&exp) {
+                println!("Missing {:?}", exp)
+            }
+        }
+
+        //println!("{:?}", actual.iter().sorted());
         return false;
     }
 

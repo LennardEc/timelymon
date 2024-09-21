@@ -599,6 +599,8 @@ impl<G: Scope<Timestamp = TDataTime>> PastOperators<G> for Stream<G, Valuation> 
                         if let Some(relevant_range) = relevant_range_opt {
                             for (beta, beta_sats) in betas.iter_mut() {
                                 //dbg!(format!("\n@{:?} Time: {:?}\nRelevant Range {:?}\nOBS: {:?}", tp, beta, relevant_range, obs_seq.observations).to_string());
+                                //println!("\n\n@{:?} Time: {:?}", tp, beta);
+                                //println!("OBS: {:?}", obs_seq.observations);
                                 /*println!("\n@{:?} Time: {:?}", tp, beta);
                                 println!("Relevant Range {:?}", relevant_range);
                                 println!("OBS: {:?}", obs_seq.observations);*/
@@ -625,7 +627,8 @@ impl<G: Scope<Timestamp = TDataTime>> PastOperators<G> for Stream<G, Valuation> 
                         for tuple in data_vec.drain(..) {
                             //dbg!(format!("\n@{tp} Beta: {:?}", tuple).to_string());
                             //println!("\n@{tp} Beta: {:?}\nObs {:?}", tuple, obs_seq.observations);
-                            //println!("\n@{tp} Beta: {:?}", tuple);
+                            //println!("\n\n@{tp} Beta: {:?}", tuple);
+                            //println!("OBS: {:?}", obs_seq.observations);
                             let vals = if betas.contains_key(&tuple) {
                                 if let Some(beta_sats) = betas.get_mut(&tuple) {
                                     beta_sats.insert(tp, interval, &mut obs_seq)
@@ -654,14 +657,9 @@ impl<G: Scope<Timestamp = TDataTime>> PastOperators<G> for Stream<G, Valuation> 
                 });
 
                 if let Some(cap) = cap.as_mut() {
-                    //if let TimePoint(curr_tp) = cap.time() {
-                        results.drain().for_each(|(tp_tmp, mut data)| {
-                            //println!("  @{tp_tmp}  {:?}", data);
-                            //if tp_tmp >= *curr_tp {
-                                output.session(&cap.delayed(&TimePoint(tp_tmp))).give_iterator(data.drain(..));
-                            //}
-                        })
-                    //}
+                    results.drain().for_each(|(tp_tmp, mut data)| {
+                        output.session(&cap.delayed(&TimePoint(tp_tmp))).give_iterator(data.drain(..));
+                    })
                 }
 
                 notifier.for_each(&[time_input.frontier(), data_input.frontier()], |time, _| {
@@ -669,6 +667,14 @@ impl<G: Scope<Timestamp = TDataTime>> PastOperators<G> for Stream<G, Valuation> 
                         if let Some(cap) = cap.as_mut() {
                             cap.downgrade(&TimePoint(*tp));
                         }
+
+                        betas.retain(|_, beta| {
+                            !beta.clean_up(*tp, interval, &mut obs_seq)
+                        });
+                    } else {
+                        // purge state
+                        /*betas.clear();
+                        results.clear();*/
                     }
                 });
 
@@ -691,7 +697,7 @@ impl<G: Scope<Timestamp = TDataTime>> PastOperators<G> for Stream<G, Valuation> 
         // Result: save time together with data, in each iteration iterate of each non empty entrance and send data
         let mut results: HashMap<usize, Vec<Valuation>> = HashMap::with_capacity(8);
         let mut betas: HashMap<Vec<Constant>, Box<dyn OverlapFreeSequencesPast>> = HashMap::with_capacity(8);
-        println!("ONCE infinite\n   [{:?},*)", interval.get_raw_start());
+        //println!("ONCE infinite\n   [{:?},*)", interval.get_raw_start());
 
         let out = stream_out_range;
         let (output_stream, output_time, output_data) = binary_advanced_loop_frontier(self, time_stream, "Once", Pipeline, Pipeline, move |capability, _info| {

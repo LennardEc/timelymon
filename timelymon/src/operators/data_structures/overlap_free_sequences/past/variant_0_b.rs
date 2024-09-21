@@ -15,6 +15,7 @@ pub fn insert_variant_0_b(betas: &mut BetaSatisfaction0, tp: usize, time_interva
         // call process_data_function
         let tmp_sats = process_data_once_0_b(tp, time_interval, obs_seq);
         // pass result to insertion
+        //(betas.insert_data)(betas, tp, tmp_sats.start, tmp_sats.end, true)
         let x = (betas.insert_data)(betas, tp, tmp_sats.start, tmp_sats.end, true);
         //println!("After: {:?}", betas.satisfactions_sat_0);
         x
@@ -219,82 +220,88 @@ pub fn process_time_once_0_b(betas: &mut BetaSatisfaction0, time_interval: TimeI
         }
     }
 
-    //println!(" updates: {:?}", pending_updates_raw);
-    //println!(" Before:  {:?}", betas.satisfactions_sat_0);
+    //println!(" On entering Insert\n    {:?}", betas.satisfactions_sat_0);
+    //println!("  updates\n    {:?}", pending_updates_raw);
 
     if pending_updates_raw.is_empty() {
         return vec![]
     }
 
-    let mut off_set = 0isize;
+    let mut off_set_decompressed = 0isize;
     let mut pending_updates_decompress = collect_compressed_intervals(pending_updates_raw);
     let mut pending_updates = Vec::with_capacity(pending_updates_decompress.len());
-    //println!(" Before decompression updates: {:?}", pending_updates_decompress);
+    //println!(" Before decompression updates\n    {:?}", pending_updates_decompress);
     let mut decompression_results = Vec::new();
     for ind in 0..pending_updates_decompress.len() {
         if let Compressed(indicies, new_highest) = pending_updates_decompress[ind].clone() {
+            let final_ind = if indicies.start < off_set_decompressed as usize {0} else {indicies.start - off_set_decompressed as usize};
             let mut remove_stack = Vec::new();
             for _ in indicies.start..indicies.end {
-                remove_stack.push(betas.satisfactions_sat_0.remove(indicies.start));
-                off_set += 1;
+                remove_stack.push(betas.satisfactions_sat_0.remove(final_ind));
+                off_set_decompressed += 1;
             }
 
-            //println!("  Remove stack {:?}", remove_stack);
-            let index_adjusted_raw = (indicies.end as isize - off_set);
-            let index_adjusted = if index_adjusted_raw < 0 { 0usize } else { index_adjusted_raw as usize };
-            if let Some(succ) = betas.satisfactions_sat_0.get_mut(index_adjusted) {
+            //println!("  Remove stack\n    {:?}", remove_stack);
+            //let index_adjusted_raw = (indicies.end as isize - off_set_decompressed);
+            //let index_adjusted = if index_adjusted_raw < 0 { 0usize } else { index_adjusted_raw as usize };
+            if let Some(succ) = betas.satisfactions_sat_0.get_mut(final_ind) {
                 //println!("   Succ {:?}", succ);
                 let mut first = remove_stack[0].clone();
                 for sat in remove_stack.iter().skip(1) {
                     //merge following updates into temporary collector first
-                    decompression_results.push(first.highest+1..sat.lowest+1);
+                    decompression_results.push(first.highest+1..sat.lowest);
                     first.tp = sat.tp;
                     first.highest = sat.highest;
                 }
 
                 // merge first into the highest element with the same new highest
-                decompression_results.push(first.highest+1..succ.lowest+1);
+                decompression_results.push(first.highest+1..succ.lowest);
                 succ.lowest = first.lowest;
             }
 
-            //pending_updates.push((ind, new_highest));
+            pending_updates.push((final_ind, new_highest));
         } else {
             if let Uncompressed(index, new_highest) = pending_updates_decompress[ind].clone() {
-                pending_updates.push((index, new_highest));
+                let new_index = if off_set_decompressed == 0 { index } else {
+                    if index < off_set_decompressed as usize { 0 } else { index - off_set_decompressed as usize }
+                };
+                pending_updates.push((new_index, new_highest));
             }
         }
     }
 
-    //println!(" Decompressed results: {:?}", decompression_results);
-    //println!(" After decompression updates: {:?}", betas.satisfactions_sat_0);
-
+    //println!(" Decompressed results\n    {:?}", decompression_results);
+    //println!(" After decompression updates\n    {:?}", betas.satisfactions_sat_0);
 
     if pending_updates.is_empty() {
         return decompression_results
     }
 
+    //println!(" Final pending updates\n    {:?}", pending_updates);
+
     let number_of_updates = pending_updates.len()-1;
     let mut update_counter = 0;
 
+    //println!(" \nInner loop");
+
     // pending updates are consecutive
+    let mut off_set = 0isize;
     let mut results = Vec::new();
     let mut remove = false;
     while number_of_updates >= update_counter {
+        //println!(" Before interation\n    {:?}", betas.satisfactions_sat_0);
         let (beta_index, new_highest) = pending_updates[update_counter];
-        //println!("  Beta index {:?}   off set {:?}", beta_index, off_set);
+        //println!(" Beta index {:?}\n    off set {:?}", beta_index, off_set);
         let adjusted_beta_index_raw = (beta_index as isize - off_set);
         let adjusted_beta_index = if adjusted_beta_index_raw < 0 { 0usize } else { adjusted_beta_index_raw as usize };
 
         // might be out of bounds after modifying the vector add check
-        //println!(" adjusted {:?}", adjusted_beta_index);
-        //println!(" betas:   {:?}", betas.satisfactions_sat_0);
-        let beta = betas.satisfactions_sat_0.get(adjusted_beta_index).unwrap().clone();
-        let mut new_beta = beta.clone();
-        //println!(" Beta Update High {new_highest} {:?}", new_beta);
+        //println!("   adjusted\n    {:?}", adjusted_beta_index);
+
+        let mut new_beta = betas.satisfactions_sat_0.get(adjusted_beta_index).unwrap().clone();
+
+        //println!("   Beta Update High {new_highest}\n    {:?}", new_beta);
         //println!(" Loop Before:  {:?}", betas.satisfactions_sat_0);
-
-        // loop as long as the newest_high is equal
-
 
         //let mut over_extends = false;
         let mut beta_update = false;
@@ -321,7 +328,15 @@ pub fn process_time_once_0_b(betas: &mut BetaSatisfaction0, time_interval: TimeI
                 }
                 remove = true;
                 off_set += 1;
-                update_counter += 2;
+                if let Some((_, next_highest)) = pending_updates.get(update_counter+1) {
+                    if *next_highest > succ.highest {
+                        update_counter += 1;
+                    } else {
+                        update_counter += 2;
+                    }
+                } else {
+                    update_counter += 2;
+                }
                 //println!("    After Succ {:?}", succ);
             }
         } else {
@@ -341,12 +356,14 @@ pub fn process_time_once_0_b(betas: &mut BetaSatisfaction0, time_interval: TimeI
         if remove {
             //println!("    Removed {adjusted_beta_index}");
             betas.satisfactions_sat_0.remove(adjusted_beta_index);
+            remove = false;
         }
 
-        //println!(" Loop After:  {:?}", betas.satisfactions_sat_0);
+        //println!(" After interation\n    {:?}", betas.satisfactions_sat_0);
+        //println!("------------------");
     }
 
-    //println!(" Final After:  {:?}", betas.satisfactions_sat_0);
+    //println!(" Final After\n    {:?}", betas.satisfactions_sat_0);
     results.append(&mut decompression_results);
     //println!("Res: {:?}", results);
     results

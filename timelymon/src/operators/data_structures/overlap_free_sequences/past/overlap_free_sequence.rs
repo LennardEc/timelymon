@@ -179,7 +179,7 @@ impl OverlapFreeSequencesPast for BetaSatisfaction0 {
                 clean_up_a_infinite(self, frontier_tp, interval, obs_seq)
             }
         } else {
-            true
+            clean_up_0_b(self, frontier_tp, interval, obs_seq)
         }
     }
 
@@ -202,16 +202,7 @@ impl OverlapFreeSequencesPast for BetaSatisfactionA {
     }
 
     fn clean_up(self: &mut Self, frontier_tp: usize, interval: TimeInterval, obs_seq: &mut ObservationSequence) -> bool {
-        /*if interval.is_infinite() {
-            if interval.get_raw_start() == 0 {
-                //println!("cl");
-                clean_up_0_infinite(self, frontier_tp)
-            } else {
-                clean_up_a_infinite(self, frontier_tp, interval, obs_seq)
-            }
-        } else {
-            true
-        }*/
+        //clean_up_a_b(self, frontier_tp, interval, &mut obs_seq);
         todo!()
     }
 
@@ -254,6 +245,34 @@ fn clean_up_0_infinite(betas: &mut BetaSatisfaction0, frontier_tp: usize,) -> bo
         beta.lowest = frontier_tp;
     }
     true
+}
+
+fn clean_up_0_b(betas: &mut BetaSatisfaction0, frontier_tp: usize, interval: TimeInterval, obs_seq: &mut ObservationSequence) -> bool {
+    let mut remove = false;
+    if let Some(beta) = betas.satisfactions_sat_0.get(0) {
+        if beta.tp <= frontier_tp {
+            if let Literal(beta_ts) = obs_seq.associated_interval_tp(beta.tp) {
+                let max_relevant_ts = beta_ts + interval.get_raw_end();
+                let relevant_tp = beta.highest+1;
+                if let Literal(upper_ts) = obs_seq.associated_interval_tp(relevant_tp) {
+                    if max_relevant_ts < upper_ts {
+                        remove = true;
+                    }
+                }
+            }
+        }
+    }
+
+    if remove {
+        //println!("Removed");
+        let _ = betas.satisfactions_sat_0.remove(0);
+    }
+
+    betas.satisfactions_sat_0.is_empty()
+}
+
+fn clean_up_a_b(betas: &mut BetaSatisfactionA, frontier_tp: usize, interval: TimeInterval, obs_seq: &mut ObservationSequence) -> bool {
+    todo!()
 }
 
 #[cfg(test)]
