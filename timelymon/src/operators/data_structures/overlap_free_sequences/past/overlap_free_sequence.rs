@@ -272,7 +272,44 @@ fn clean_up_0_b(betas: &mut BetaSatisfaction0, frontier_tp: usize, interval: Tim
 }
 
 fn clean_up_a_b(betas: &mut BetaSatisfactionA, frontier_tp: usize, interval: TimeInterval, obs_seq: &mut ObservationSequence) -> bool {
-    todo!()
+    let mut remove_upper = false;
+    let mut remove_lower = false;
+    if let Some(beta) = betas.satisfactions_sat_a.get(0) {
+        let equal = beta.lowest_tp == beta.highest_tp;
+        if equal && beta.highest_tp <= frontier_tp {
+            if let Literal(beta_ts) = obs_seq.associated_interval_tp(beta.highest_tp) {
+                let max_relevant_ts = beta_ts + interval.get_raw_end();
+                let min_relevant_ts = beta_ts + interval.get_raw_start();
+
+                let relevant_upper_tp = beta.highest+1;
+                let relevant_lower_tp = if beta.lowest > 0 { beta.lowest-1 } else { 0 };
+
+                if let Literal(upper_ts) = obs_seq.associated_interval_tp(relevant_upper_tp) {
+                    if max_relevant_ts < upper_ts {
+                        remove_upper = true;
+                    }
+                }
+
+                if let Literal(lower_ts) = obs_seq.associated_interval_tp(relevant_lower_tp) {
+                    if lower_ts < min_relevant_ts {
+                        remove_lower = true;
+                    }
+                }
+            }
+        }
+
+        if false {
+            // handle the case that for {low_tp, high_tp, lower, upper}
+            //   max_relevant_ts < upper_ts
+        }
+    }
+
+    if remove_lower && remove_upper {
+        //println!("Removed");
+        let _ = betas.satisfactions_sat_a.remove(0);
+    }
+
+    betas.satisfactions_sat_a.is_empty()
 }
 
 #[cfg(test)]
