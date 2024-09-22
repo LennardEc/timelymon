@@ -14,10 +14,10 @@ pub fn insert_variant_0_b(betas: &mut BetaSatisfaction0, tp: usize, time_interva
         // call process_data_function
         let tmp_sats = process_data_once_0_b(tp, time_interval, obs_seq);
         // pass result to insertion
-        //(betas.insert_data)(betas, tp, tmp_sats.start, tmp_sats.end, true)
-        let x = (betas.insert_data)(betas, tp, tmp_sats.start, tmp_sats.end, true);
+        (betas.insert_data)(betas, tp, tmp_sats.start, tmp_sats.end, true)
+        /*let x = (betas.insert_data)(betas, tp, tmp_sats.start, tmp_sats.end, true);
         //println!("After: {:?}", betas.satisfactions_sat_0);
-        x
+        x*/
     } else {
         //println!("Duplicate: {:?}", betas.satisfactions_sat_0);
         vec![]
