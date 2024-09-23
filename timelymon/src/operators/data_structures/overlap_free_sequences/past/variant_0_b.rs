@@ -4,8 +4,8 @@ use crate::operators::data_structures::observation_sequence::{ObservationSequenc
 use crate::operators::data_structures::observation_sequence::InfinityIntervalsReturn::{Interval, Literal};
 use crate::operators::data_structures::overlap_free_sequences::past::overlap_free_sequence::BetaSatisfaction0;
 use crate::operators::data_structures::overlap_free_sequences::past::shared_functionalities::{find_neighbours, range_0_b};
-use crate::operators::data_structures::overlap_free_sequences::past::variant_0_b::CompressedUpdate::{Compressed, Uncompressed};
-use crate::operators::data_structures::overlap_free_sequences::types::Sat0;
+use crate::operators::data_structures::overlap_free_sequences::types::CompressedUpdateVariant0b::{Compressed, Uncompressed};
+use crate::operators::data_structures::overlap_free_sequences::types::{CompressedUpdateVariant0b, Sat0};
 use crate::operators::data_structures::shared_functionalities::{max_tp, min_tp};
 use crate::timeunits::TimeInterval;
 
@@ -204,12 +204,6 @@ pub fn once_insert_0_b(betas: &mut BetaSatisfaction0, tp: usize, lowest: usize, 
     }
 }
 
-#[derive(Clone, Debug)]
-enum CompressedUpdate {
-    Uncompressed(usize, usize),
-    Compressed(Range<usize>, usize)
-}
-
 
 pub fn process_time_once_0_b(betas: &mut BetaSatisfaction0, time_interval: TimeInterval, obs_seq: &mut ObservationSequence, range: Range<usize>) -> Vec<Range<usize>> {
     let mut pending_updates_raw = Vec::new();
@@ -227,7 +221,7 @@ pub fn process_time_once_0_b(betas: &mut BetaSatisfaction0, time_interval: TimeI
     }
 
     let mut off_set_decompressed = 0isize;
-    let mut pending_updates_decompress = collect_compressed_intervals(pending_updates_raw);
+    let pending_updates_decompress = collect_compressed_intervals(pending_updates_raw);
     let mut pending_updates = Vec::with_capacity(pending_updates_decompress.len());
     //println!(" Before decompression updates\n    {:?}", pending_updates_decompress);
     let mut decompression_results = Vec::new();
@@ -291,7 +285,7 @@ pub fn process_time_once_0_b(betas: &mut BetaSatisfaction0, time_interval: TimeI
         //println!(" Before interation\n    {:?}", betas.satisfactions_sat_0);
         let (beta_index, new_highest) = pending_updates[update_counter];
         //println!(" Beta index {:?}\n    off set {:?}", beta_index, off_set);
-        let adjusted_beta_index_raw = (beta_index as isize - off_set);
+        let adjusted_beta_index_raw = beta_index as isize - off_set;
         let adjusted_beta_index = if adjusted_beta_index_raw < 0 { 0usize } else { adjusted_beta_index_raw as usize };
 
         // might be out of bounds after modifying the vector add check
@@ -368,7 +362,7 @@ pub fn process_time_once_0_b(betas: &mut BetaSatisfaction0, time_interval: TimeI
     results
 }
 
-fn collect_compressed_intervals(input: Vec<(usize, usize)>) -> Vec<CompressedUpdate> {
+fn collect_compressed_intervals(input: Vec<(usize, usize)>) -> Vec<CompressedUpdateVariant0b> {
     let mut compressed = Vec::new();
     if input.is_empty() {
         return vec![]; // Return an empty vector if the input is empty.
