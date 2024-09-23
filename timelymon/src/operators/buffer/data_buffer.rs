@@ -1,18 +1,19 @@
 use std::collections::{HashMap, HashSet, VecDeque};
 use std::collections::hash_map::Entry::{Occupied, Vacant};
-use timely::dataflow::{Scope, Stream};
+use timely::dataflow::Scope;
 use timely::dataflow::channels::pact::Pipeline;
 use timely::dataflow::operators::Operator;
 use timely::progress::Antichain;
-use crate::types::{Valuation, TDataTime};
+use crate::dataflow_constructor::dataflow_constructor::MonitorStream;
+use crate::types::{TDataTime};
 use crate::types::TDataTime::{TimePoint, Top};
 
 pub trait DataBuffers<G: Scope<Timestamp = TDataTime>> {
-    fn data_buffer(&self, cycle: &Stream<G, Valuation>, batch_size: usize) -> Stream<G, Valuation>;
+    fn data_buffer(&self, cycle: &MonitorStream<G>, batch_size: usize) -> MonitorStream<G>;
 }
 
-impl<G: Scope<Timestamp = TDataTime>> DataBuffers<G> for Stream<G, Valuation> {
-    fn data_buffer(&self, cycle: &Stream<G, Valuation>, batch_size: usize) -> Stream<G, Valuation> {
+impl<G: Scope<Timestamp = TDataTime>> DataBuffers<G> for MonitorStream<G> {
+    fn data_buffer(&self, cycle: &MonitorStream<G>, batch_size: usize) -> MonitorStream<G> {
         let mut stash = VecDeque::new();
         let mut unique_tps = HashSet::new();
         let mut time_points = Vec::new();
