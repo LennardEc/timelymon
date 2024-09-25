@@ -211,7 +211,7 @@ impl OverlapFreeSequencesPast for BetaSatisfactionA {
     }
 }
 
-fn clean_up_a_infinite(betas: &mut BetaSatisfaction0, frontier_tp: usize, interval: TimeInterval, obs_seq: &mut ObservationSequence) -> bool {
+fn clean_up_a_infinite(betas: &mut BetaSatisfaction0, _frontier_tp: usize, interval: TimeInterval, obs_seq: &mut ObservationSequence) -> bool {
     if let Some(beta) = betas.satisfactions_sat_0.get_mut(0) {
         //println!("Beta tp {:?}", beta.tp);
         if let Literal(beta_ts) = obs_seq.associated_interval_tp(beta.tp) {
@@ -413,7 +413,7 @@ mod test {
         }
     }
 
-    fn init_overlap_free_pastA(interval: TimeInterval) -> BetaSatisfactionA {
+    fn init_overlap_free_pastA(_interval: TimeInterval) -> BetaSatisfactionA {
         BetaSatisfactionA {
             timepoints: BTreeSet::new(),
             satisfactions_sat_a: Vec::new(),

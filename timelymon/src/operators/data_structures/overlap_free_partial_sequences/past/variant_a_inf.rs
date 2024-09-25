@@ -1251,7 +1251,6 @@ mod test {
         let data = vec![1,3,5,5];
         let expected_state = vec![init_sat_a(1, 1, 3, 4,4, true)];
         let expected_output = vec![3usize,4usize];
-        let expected_parked = vec![init_sat_a(3,3, 3, 4,3,false), init_sat_a(5,5,5,5,5, false)];
 
         let mut c = 1;
         for perm in data.iter().permutations(data.len()) {
@@ -1294,7 +1293,7 @@ mod test {
             let mut obs_seq = ObservationSequence::init();
             let mut betas = init_overlap_free_partial_past(interval);
             for i in 0..9 { betas.satisfactions.insert(i); obs_seq.insert(i,i)}
-            let res = insert_beta_variant(&mut betas, vec![Int(0)], 3usize, &mut obs_seq);
+            let _ = insert_beta_variant(&mut betas, vec![Int(0)], 3usize, &mut obs_seq);
 
             let mut output = Vec::new();
             for d in perm {

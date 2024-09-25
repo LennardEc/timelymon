@@ -19,7 +19,7 @@ pub struct ReducedPartialSequence {
     pub(crate) satisfactions: Vec<Intervals>,
 }
 impl ReducedSatisfactionDs for ReducedPartialSequence {
-    fn empty(mode: bool) -> Self {
+    fn empty(_mode: bool) -> Self {
         ReducedPartialSequence {
             satisfactions: Vec::with_capacity(8),
         }

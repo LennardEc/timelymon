@@ -23,7 +23,6 @@ use crate::parser::formula_syntax_tree::*;
 use crate::operators::buffer::time_buffer::TimeBuffers;
 use crate::operators::filter::filters::FilterOperators;
 use crate::operators::future_temporal::future_operators::FutureOperators;
-use crate::operators::merged_operators::merged_operator::TemporalJoin;
 use crate::operators::non_temporal_shared_functions::{find_common_bound_variables, get_wanted_indices};
 use crate::operators::past_temporal::past_operators::PastOperators;
 use crate::operators::quantifiers::quantifier_operator::QuantifierOperators;
@@ -33,11 +32,10 @@ use crate::operators::source::source::SourceBase;
 use crate::types::TDataTime::{TimePoint, Top};
 use crate::operators::support::support_operators::SupportOperators;
 use crate::parser::formula_syntax_tree::Constant::Str;
-use crate::types::Conjunction::JOIN;
 
-type MonitorStream<G> = Stream<G, Valuation>;
+pub type MonitorStream<G> = Stream<G, Valuation>;
 type DataStream<G> = Stream<G, Formula>;
-type TimeStream<G> = Stream<G, usize>;
+pub type TimeStream<G> = Stream<G, usize>;
 
 struct DataflowConstructor<G: Scope<Timestamp = TDataTime>> {
     data_stream: Stream<G, Formula>,
@@ -49,7 +47,8 @@ struct DataflowConstructor<G: Scope<Timestamp = TDataTime>> {
 
 pub fn create_dataflow<G: Scope<Timestamp = TDataTime>>(policy: Formula, data_stream: DataStream<G>, time_stream: TimeStream<G>, options: OperatorOptions) -> (Vec<String>, MonitorStream<G>) {
     let plan = generate_evaluation_plan(&policy.clone());
-    let optimized_plan = optimize_evaluation_plan(plan.clone());
+    let optimized_plan = plan;//optimize_evaluation_plan(plan.clone());
+    //println!("Optim: {:?}", optimized_plan);
 
     let blue_prints = extract_base_blue_prints(optimized_plan.clone());
     let (mapping, source_op) = SourceBase::source_base(&data_stream, blue_prints);
@@ -193,7 +192,7 @@ impl<'a, G: Scope<Timestamp = TDataTime>> DataflowConstructor<G> {
                     panic!("Output stream for {:?} is missing", plan)
                 }
             }
-            LhsLogic(e1, t, e) => {
+            /*LhsLogic(e1, t, e) => {
                 let (at, lhs) = self.create_stream_from_evaluation_plan(visitor, *e1.clone(), options.clone(), let_stream_map, let_attrs_map);
                 lhs.distribute(&mut 0, false, &at, &vec![]).lhs_logic(self.time_stream.broadcast(), &at, t, e)
             }
@@ -218,7 +217,7 @@ impl<'a, G: Scope<Timestamp = TDataTime>> DataflowConstructor<G> {
                 let (at, lhs) = self.create_stream_from_evaluation_plan(visitor, *e1.clone(), options.clone(), let_stream_map, let_attrs_map);
                 let (at1, rhs) = self.create_stream_from_evaluation_plan(visitor, *e2.clone(), options, let_stream_map, let_attrs_map);
                 (merge_variables_string(at.clone(), at1.clone()), lhs.base_join_once(rhs, self.time_stream.broadcast(), &at, &at1).1)
-            }
+            }*/
             Join(e1, e2) => {
                 let (at, lhs) = self.create_stream_from_evaluation_plan(visitor, *e1.clone(), options.clone(), let_stream_map, let_attrs_map);
                 let (at1, rhs) = self.create_stream_from_evaluation_plan(visitor, *e2.clone(), options, let_stream_map, let_attrs_map);

@@ -20,7 +20,8 @@ pub fn verify_results(actual: HashMap<usize, Vec<Vec<Constant>>>, mut expected: 
 
         for act_key in expected.keys().into_iter().sorted() {
             if !actual.contains_key(act_key) {
-                println!(" Missing {:?}", act_key)
+                println!(" Missing {:?}", act_key);
+                println!("{:?}", expected.clone().get_mut(act_key));
             }
         }
         return false;

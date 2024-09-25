@@ -779,7 +779,7 @@ pub fn update_time_variant(beta_alpha: &mut BetaAlphaSequence, obs_seq: &mut Obs
     result
 }
 
-fn update_time_sats(sats: &mut Sats, new_interval_op: Option<Intervals>, interval: TimeInterval, obs_seq: &mut ObservationSequence, relevant_range: &Range<usize>, tp: usize) -> Vec<Range<usize>> {
+fn update_time_sats(sats: &mut Sats, new_interval_op: Option<Intervals>, interval: TimeInterval, obs_seq: &mut ObservationSequence, relevant_range: &Range<usize>, _tp: usize) -> Vec<Range<usize>> {
     /*
         1. sats empty and parked empty
             return empty vec
@@ -1319,7 +1319,6 @@ mod test {
         let data = vec![1,3,5,5];
         let expected_state = vec![init_sat_a(1, 1, 3, 4,4, true)];
         let expected_output = vec![3usize,4usize];
-        let expected_parked = vec![init_sat_a(3,3, 3, 4,3,false), init_sat_a(5,5,5,5,5, false)];
 
         let mut c = 1;
         for perm in data.iter().permutations(data.len()) {

@@ -45,7 +45,7 @@ mod test {
 
         let attrs: Vec<String> = vec!["x".into()];
         let interval = TimeInterval::new(TS::FINITE(0), TS::FINITE(6));
-        fn order(x: Vec<usize>) -> Vec<usize> {vec![
+        fn order(_x: Vec<usize>) -> Vec<usize> {vec![
             22, 45, 8, 47, 19, 44, 6, 5, 7, 36, 46, 28, 34, 17, 33, 25, 4, 16, 21, 38, 31, 48, 10, 18, 11, 35, 40, 43, 24, 1, 20,
             41, 3, 42, 39, 37, 15, 49, 32, 23, 9, 12, 30, 0, 29, 27, 14, 26, 13, 2
         ]}

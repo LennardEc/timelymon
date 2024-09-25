@@ -5,8 +5,6 @@ use crate::parser::formula_syntax_tree::*;
 use crate::timeunits::*;
 
 use crate::dataflow_constructor::evaluation_plan_generator::Expr::*;
-use crate::types::Temporal;
-use crate::types::Temporal::{EVENTUALLY};
 
 #[derive(Debug, PartialEq, Eq, Clone, Ord, PartialOrd, Hash)]
 pub enum Expr {
@@ -27,11 +25,11 @@ pub enum Expr {
     Once(Box<Expr>, TimeInterval),
     Eventually(Box<Expr>, TimeInterval),
 
-    TemporalBaseJoin(Box<Expr>, Box<Expr>, TimeInterval, Temporal),
+    /*TemporalBaseJoin(Box<Expr>, Box<Expr>, TimeInterval, Temporal),
     MergedJoinProto(Box<Expr>, Box<Expr>, TimeInterval),
     TemporalTemporalJoin(Box<Expr>, Box<Expr>, TimeInterval, TimeInterval, Temporal, Temporal),
     LhsLogic(Box<Expr>, TimeInterval, Temporal),
-    RhsLogic(Box<Expr>, TimeInterval, Temporal),
+    RhsLogic(Box<Expr>, TimeInterval, Temporal),*/
 
     Next(Box<Expr>, TimeInterval),
     Prev(Box<Expr>, TimeInterval),
@@ -186,9 +184,9 @@ fn optimize_cases(plan : Expr) -> Expr {
             match (new_lhs, new_rhs) {
                 (EMPTY, _) | (_, EMPTY) => EMPTY,
                 (FULL, FULL) => FULL,
-                (Expr::Eventually(lhs, interval), base) => {
+                /*(Expr::Eventually(lhs, interval), base) => {
                     TemporalBaseJoin(Box::from(Expr::Eventually(lhs, interval)), Box::from(base), interval, EVENTUALLY)
-                }
+                }*/
                 /*(Expr::Once(lhs, interval), base) => {
                     TemporalBaseJoin(Box::from(Expr::Once(lhs, interval)), Box::from(base), interval, ONCE)
                 }*/

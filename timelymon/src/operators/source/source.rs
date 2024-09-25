@@ -183,16 +183,16 @@ fn extract_base(plan: Expr, x: &mut Vec<Expr>) {
             extract_base(*rhs, x)
         }
 
-        Expr::Not(lhs) | Expr::Once(lhs, _) | Expr::LhsLogic(lhs, _, _) | Expr::RhsLogic(lhs, _, _)
+        Expr::Not(lhs) | Expr::Once(lhs, _) //| Expr::LhsLogic(lhs, _, _) | Expr::RhsLogic(lhs, _, _)
         | Expr::Eventually(lhs, _) | Expr::Next(lhs, _) | Expr::Prev(lhs, _) => {
             extract_base(*lhs, x)
         }
 
-        Expr::TemporalBaseJoin(lhs, rhs, _, _) | Expr::MergedJoinProto(lhs, rhs, _) |
+        /*Expr::TemporalBaseJoin(lhs, rhs, _, _) | Expr::MergedJoinProto(lhs, rhs, _) |
         Expr::TemporalTemporalJoin(lhs, rhs, _, _, _, _) => {
             extract_base(*lhs, x);
             extract_base(*rhs, x)
-        }
+        }*/
 
         Expr::Project(_, lhs) | Expr::Extend(_, _, lhs) |
         Expr::Filter(_, _, lhs) | Expr::NegFilter(_, _, lhs) => {

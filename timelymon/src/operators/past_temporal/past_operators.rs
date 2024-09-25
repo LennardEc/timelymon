@@ -971,7 +971,7 @@ fn build_range(range: Range<usize>, tp: usize) -> Range<usize> {
     }
 }
 
-pub fn relevant_range_0_b(lower: Option<usize>, upper: Option<usize>, obs_seq: &mut ObservationSequence, tp: usize) -> Option<Range<usize>> {
+pub fn relevant_range_0_b(lower: Option<usize>, upper: Option<usize>, obs_seq: &mut ObservationSequence, _tp: usize) -> Option<Range<usize>> {
     //println!(" relevant_range_0_b   {tp}   {:?}  {:?}", lower, upper);
     if lower.is_some() && upper.is_some() {
         //println!("  both\n  Obs: {:?}", obs_seq.observations);
