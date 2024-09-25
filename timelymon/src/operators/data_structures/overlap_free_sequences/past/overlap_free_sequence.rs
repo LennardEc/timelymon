@@ -202,8 +202,8 @@ impl OverlapFreeSequencesPast for BetaSatisfactionA {
     }
 
     fn clean_up(self: &mut Self, frontier_tp: usize, interval: TimeInterval, obs_seq: &mut ObservationSequence) -> bool {
-        //clean_up_a_b(self, frontier_tp, interval, &mut obs_seq);
-        todo!()
+        //println!(" {:?}", self);
+        clean_up_a_b(self, frontier_tp, interval, obs_seq)
     }
 
     fn set_max_tp(self: &mut Self, max_tps: usize) {
@@ -272,44 +272,84 @@ fn clean_up_0_b(betas: &mut BetaSatisfaction0, frontier_tp: usize, interval: Tim
 }
 
 fn clean_up_a_b(betas: &mut BetaSatisfactionA, frontier_tp: usize, interval: TimeInterval, obs_seq: &mut ObservationSequence) -> bool {
+    if betas.satisfactions_sat_a.is_empty() && betas.parked.is_empty() {
+        return true
+    }
+
+    if betas.satisfactions_sat_a.is_empty() && !betas.parked.is_empty() {
+        return false
+    }
+
     let mut remove_upper = false;
     let mut remove_lower = false;
-    if let Some(beta) = betas.satisfactions_sat_a.get(0) {
-        let equal = beta.lowest_tp == beta.highest_tp;
-        if equal && beta.highest_tp <= frontier_tp {
-            if let Literal(beta_ts) = obs_seq.associated_interval_tp(beta.highest_tp) {
-                let max_relevant_ts = beta_ts + interval.get_raw_end();
-                let min_relevant_ts = beta_ts + interval.get_raw_start();
 
-                let relevant_upper_tp = beta.highest+1;
-                let relevant_lower_tp = if beta.lowest > 0 { beta.lowest-1 } else { 0 };
+    let beta =  betas.satisfactions_sat_a.get_mut(0).unwrap();
+    let equal = beta.lowest_tp == beta.highest_tp;
+    let smaller = beta.lowest_tp <= frontier_tp || (beta.lowest_tp <= frontier_tp && beta.highest_tp <= frontier_tp);
 
-                if let Literal(upper_ts) = obs_seq.associated_interval_tp(relevant_upper_tp) {
-                    if max_relevant_ts < upper_ts {
-                        remove_upper = true;
-                    }
+    let not_equal = beta.lowest_tp < beta.highest_tp;
+    let in_between = beta.lowest_tp <= frontier_tp && beta.highest_tp > frontier_tp;
+
+    return if equal && smaller {
+        if let Literal(beta_ts) = obs_seq.associated_interval_tp(beta.highest_tp) {
+            let max_relevant_ts = beta_ts + interval.get_raw_end();
+            let min_relevant_ts = beta_ts + interval.get_raw_start();
+
+            let relevant_upper_tp = beta.highest+1;
+            let relevant_lower_tp = if beta.lowest > 0 { beta.lowest-1 } else { 0 };
+
+            if let Literal(upper_ts) = obs_seq.associated_interval_tp(relevant_upper_tp) {
+                if max_relevant_ts < upper_ts {
+                    remove_upper = true;
                 }
+            }
 
-                if let Literal(lower_ts) = obs_seq.associated_interval_tp(relevant_lower_tp) {
-                    if lower_ts < min_relevant_ts {
-                        remove_lower = true;
-                    }
+            if let Literal(lower_ts) = obs_seq.associated_interval_tp(relevant_lower_tp) {
+                if lower_ts < min_relevant_ts {
+                    remove_lower = true;
                 }
+            }
+
+            if remove_lower && remove_upper {
+                //println!("Remove");
+                let _ = betas.satisfactions_sat_a.remove(0);
+            }
+
+        }
+
+        betas.satisfactions_sat_a.is_empty() && betas.parked.is_empty()
+    } else if not_equal && in_between {
+        // handle the case that for {low_tp, high_tp, lower, upper}
+        //   max_relevant_ts < upper_ts
+        if let Literal(beta_ts) = obs_seq.associated_interval_tp(beta.lowest_tp) {
+            let max_relevant_ts = beta_ts + interval.get_raw_end();
+            let min_relevant_ts = beta_ts + interval.get_raw_start();
+
+            let relevant_upper_tp = beta.highest+1;
+            let relevant_lower_tp = if beta.lowest > 0 { beta.lowest-1 } else { 0 };
+
+            if let Literal(upper_ts) = obs_seq.associated_interval_tp(relevant_upper_tp) {
+                if max_relevant_ts < upper_ts {
+                    remove_upper = true;
+                }
+            }
+
+            if let Literal(lower_ts) = obs_seq.associated_interval_tp(relevant_lower_tp) {
+                if lower_ts < min_relevant_ts {
+                    remove_lower = true;
+                }
+            }
+
+            if remove_lower && remove_upper {
+                //println!("Modified");
+                beta.lowest_tp = beta.highest_tp;
             }
         }
 
-        if false {
-            // handle the case that for {low_tp, high_tp, lower, upper}
-            //   max_relevant_ts < upper_ts
-        }
+        betas.satisfactions_sat_a.is_empty() && betas.parked.is_empty()
+    } else {
+        betas.satisfactions_sat_a.is_empty() && betas.parked.is_empty()
     }
-
-    if remove_lower && remove_upper {
-        //println!("Removed");
-        let _ = betas.satisfactions_sat_a.remove(0);
-    }
-
-    betas.satisfactions_sat_a.is_empty()
 }
 
 #[cfg(test)]
@@ -678,10 +718,9 @@ mod test {
         assert_eq!((Some(0), Some(0)), range_a_b(0, 1, &v, Some(0), Some(6)));
         assert_eq!((Some(1), Some(1)), range_a_b(3, 4, &v, Some(0), Some(6)));
 
-
         let v = vec![SatA::init((0, 2, 4, 5, true))];
         assert_eq!((Some(0), Some(0)), range_a_b(0, 1, &v, Some(0), Some(6)));
-        assert_eq!((None, None), range_a_b(3, 4, &v, Some(0), Some(6)));
+        assert_eq!((Some(0), Some(0)), range_a_b(3, 4, &v, Some(0), Some(6)));
 
 
         let v = vec![SatA::init((0, 5, 0, 0, true))];
