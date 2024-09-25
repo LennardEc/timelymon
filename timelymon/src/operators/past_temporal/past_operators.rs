@@ -598,12 +598,8 @@ impl<G: Scope<Timestamp = TDataTime>> PastOperators<G> for Stream<G, Valuation> 
 
                         if let Some(relevant_range) = relevant_range_opt {
                             for (beta, beta_sats) in betas.iter_mut() {
-                                //dbg!(format!("\n@{:?} Time: {:?}\nRelevant Range {:?}\nOBS: {:?}", tp, beta, relevant_range, obs_seq.observations).to_string());
                                 //println!("\n\n@{:?} Time: {:?}", tp, beta);
                                 //println!("OBS: {:?}", obs_seq.observations);
-                                /*println!("\n@{:?} Time: {:?}", tp, beta);
-                                println!("Relevant Range {:?}", relevant_range);
-                                println!("OBS: {:?}", obs_seq.observations);*/
                                 let res = beta_sats.update(interval, &mut obs_seq, relevant_range.clone());
                                 if !res.is_empty() {
                                     //println!("Res: {:?}", res);
@@ -625,8 +621,6 @@ impl<G: Scope<Timestamp = TDataTime>> PastOperators<G> for Stream<G, Valuation> 
                         notifier.notify_at(time.delayed(&TimePoint(tp)));
                         data.swap(&mut data_vec);
                         for tuple in data_vec.drain(..) {
-                            //dbg!(format!("\n@{tp} Beta: {:?}", tuple).to_string());
-                            //println!("\n@{tp} Beta: {:?}\nObs {:?}", tuple, obs_seq.observations);
                             //println!("\n\n@{tp} Beta: {:?}", tuple);
                             //println!("OBS: {:?}", obs_seq.observations);
                             let vals = if betas.contains_key(&tuple) {
@@ -668,13 +662,9 @@ impl<G: Scope<Timestamp = TDataTime>> PastOperators<G> for Stream<G, Valuation> 
                             cap.downgrade(&TimePoint(*tp));
                         }
 
-                        betas.retain(|_, beta| {
+                        /*betas.retain(|_, beta| {
                             !beta.clean_up(*tp, interval, &mut obs_seq)
-                        });
-                    } else {
-                        // purge state
-                        /*betas.clear();
-                        results.clear();*/
+                        });*/
                     }
                 });
 
