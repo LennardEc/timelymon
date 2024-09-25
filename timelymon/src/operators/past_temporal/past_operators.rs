@@ -5,6 +5,7 @@ use timely::dataflow::{Scope, Stream};
 use timely::dataflow::channels::pact::Pipeline;
 use timely::dataflow::operators::{FrontierNotificator, Operator};
 use timely::progress::Antichain;
+use crate::dataflow_constructor::dataflow_constructor::{MonitorStream, TimeStream};
 use crate::types::{OperatorOptions, Valuation, TDataTime};
 use crate::types::TDataTime::{TimePoint, Top};
 use crate::operators::data_structures::observation_sequence::{InfinityIntervalsReturn, ObservationSequence, TimeSeq};
@@ -22,72 +23,72 @@ pub trait PastOperators<G: Scope<Timestamp = TDataTime>> {
     fn since_finite(
         self,
         visitor: &mut usize,
-        rhs_stream: Stream<G, Valuation>,
-        time_stream: Stream<G, usize>,
+        rhs_stream: MonitorStream<G>,
+        time_stream: TimeStream<G>,
         lhs_attrs: &Vec<String>,
         rhs_attrs: &Vec<String>,
         interval: TimeInterval,
         options: OperatorOptions
-    ) -> (Vec<String>, Stream<G, Valuation>);//, Stream<G, Valuation>, Stream<G, Valuation>, Stream<G, Valuation>);
+    ) -> (Vec<String>, MonitorStream<G>);//, Stream<G, Valuation>, Stream<G, Valuation>, Stream<G, Valuation>);
 
     fn since_infinite(
         self,
         visitor: &mut usize,
-        rhs_stream: Stream<G, Valuation>,
-        time_stream: Stream<G, usize>,
+        rhs_stream: MonitorStream<G>,
+        time_stream: TimeStream<G>,
         lhs_attrs: &Vec<String>,
         rhs_attrs: &Vec<String>,
         interval: TimeInterval,
         options: OperatorOptions
-    ) -> (Vec<String>, Stream<G, Valuation>);//, Stream<G, Valuation>, Stream<G, Valuation>, Stream<G, Valuation>);
+    ) -> (Vec<String>, MonitorStream<G>);//, Stream<G, Valuation>, Stream<G, Valuation>, Stream<G, Valuation>);
 
     fn prev(
         &self,
         visitor: &mut usize,
-        time_stream: &Stream<G, usize>,
+        time_stream: &TimeStream<G>,
         attrs: &Vec<String>,
         interval : TimeInterval
-    ) -> (Vec<String>, Stream<G, Valuation>);
+    ) -> (Vec<String>, MonitorStream<G>);
 
     fn prev_zero_inf(
         &self,
         visitor: &mut usize,
-        time_stream: &Stream<G, usize>,
+        time_stream: &TimeStream<G>,
         attrs: &Vec<String>,
-    ) -> (Vec<String>, Stream<G, Valuation>);
+    ) -> (Vec<String>, MonitorStream<G>);
 
     fn once_finite(
         &self,
         visitor: &mut usize,
-        time_stream: &Stream<G, usize>,
+        time_stream: &TimeStream<G>,
         attrs: &Vec<String>,
         interval: TimeInterval,
         options: OperatorOptions
-    ) -> (Vec<String>, Stream<G, Valuation>, Stream<G, Valuation>, Stream<G, Valuation>);
+    ) -> (Vec<String>, MonitorStream<G>, MonitorStream<G>, MonitorStream<G>);
 
     fn once_infinite(
         &self,
         visitor: &mut usize,
-        time_stream: &Stream<G, usize>,
+        time_stream: &TimeStream<G>,
         attrs: &Vec<String>,
         interval: TimeInterval,
         options: OperatorOptions
-    ) -> (Vec<String>, Stream<G, Valuation>, Stream<G, Valuation>, Stream<G, Valuation>);
+    ) -> (Vec<String>, MonitorStream<G>, MonitorStream<G>, MonitorStream<G>);
 
     fn neg_since(
         self,
         visitor: &mut usize,
-        rhs_stream: Stream<G, Valuation>,
-        time_stream: Stream<G, usize>,
+        rhs_stream: MonitorStream<G>,
+        time_stream: TimeStream<G>,
         lhs_attrs: &Vec<String>,
         rhs_attrs: &Vec<String>,
         interval: TimeInterval,
         deduplication: bool,
-    ) -> (Vec<String>, Stream<G, Valuation>);
+    ) -> (Vec<String>, MonitorStream<G>);
 }
 
-impl<G: Scope<Timestamp = TDataTime>> PastOperators<G> for Stream<G, Valuation> {
-    fn since_finite(self, visitor: &mut usize, rhs_stream: Stream<G, Valuation>, time_stream: Stream<G, usize>, lhs_attrs: &Vec<String>, rhs_attrs: &Vec<String>, interval: TimeInterval, options: OperatorOptions) -> (Vec<String>, Stream<G, Valuation>) {//}, Stream<G, Valuation>, Stream<G, Valuation>, Stream<G, Valuation>) {
+impl<G: Scope<Timestamp = TDataTime>> PastOperators<G> for MonitorStream<G> {
+    fn since_finite(self, visitor: &mut usize, rhs_stream: MonitorStream<G>, time_stream: TimeStream<G>, lhs_attrs: &Vec<String>, rhs_attrs: &Vec<String>, interval: TimeInterval, options: OperatorOptions) -> (Vec<String>, MonitorStream<G>) {//}, Stream<G, Valuation>, Stream<G, Valuation>, Stream<G, Valuation>) {
         // update visitor
         *visitor = visitor.clone() + 1;
         // get the common subset and the location of the key variables in the rhs
@@ -249,7 +250,7 @@ impl<G: Scope<Timestamp = TDataTime>> PastOperators<G> for Stream<G, Valuation> 
         (rhs_attrs.clone(), output_stream)//, alpha_feedback, beta_feedback, time_feedback)
     }
 
-    fn since_infinite(self, visitor: &mut usize, rhs_stream: Stream<G, Valuation>, time_stream: Stream<G, usize>, lhs_attrs: &Vec<String>, rhs_attrs: &Vec<String>, interval: TimeInterval, options: OperatorOptions) -> (Vec<String>, Stream<G, Valuation>) {
+    fn since_infinite(self, visitor: &mut usize, rhs_stream: MonitorStream<G>, time_stream: TimeStream<G>, lhs_attrs: &Vec<String>, rhs_attrs: &Vec<String>, interval: TimeInterval, options: OperatorOptions) -> (Vec<String>, MonitorStream<G>) {
         // update visitor
         *visitor = visitor.clone() + 1;
         // get the common subset and the location of the key variables in the rhs
@@ -410,7 +411,7 @@ impl<G: Scope<Timestamp = TDataTime>> PastOperators<G> for Stream<G, Valuation> 
         (rhs_attrs.clone(), output_stream)
     }
 
-    fn prev(&self, visitor: &mut usize, time_stream: &Stream<G, usize>, attrs: &Vec<String>, interval : TimeInterval) -> (Vec<String>, Stream<G, Valuation>) {
+    fn prev(&self, visitor: &mut usize, time_stream: &TimeStream<G>, attrs: &Vec<String>, interval : TimeInterval) -> (Vec<String>, MonitorStream<G>) {
         *visitor = visitor.clone() + 1;
 
         let mut tp_to_ts : HashMap<usize, usize> = HashMap::new();
@@ -469,7 +470,7 @@ impl<G: Scope<Timestamp = TDataTime>> PastOperators<G> for Stream<G, Valuation> 
         (attrs.clone(), output)
     }
 
-    fn prev_zero_inf(&self, visitor: &mut usize, time_stream: &Stream<G, usize>, attrs: &Vec<String>) -> (Vec<String>, Stream<G, Valuation>) {
+    fn prev_zero_inf(&self, visitor: &mut usize, time_stream: &TimeStream<G>, attrs: &Vec<String>) -> (Vec<String>, MonitorStream<G>) {
         *visitor = visitor.clone() + 1;
         let mut max_tp = 0;
         let mut stash : HashMap<usize, Vec<Vec<Constant>>> = HashMap::new();
@@ -560,7 +561,7 @@ impl<G: Scope<Timestamp = TDataTime>> PastOperators<G> for Stream<G, Valuation> 
         (attrs.clone(), output)
     }
 
-    fn once_finite(&self, visitor: &mut usize, time_stream: &Stream<G, usize>, attrs: &Vec<String>, interval: TimeInterval, options: OperatorOptions) -> (Vec<String>, Stream<G, Valuation>, Stream<G, Valuation>, Stream<G, Valuation>) {
+    fn once_finite(&self, visitor: &mut usize, time_stream: &TimeStream<G>, attrs: &Vec<String>, interval: TimeInterval, options: OperatorOptions) -> (Vec<String>, MonitorStream<G>, MonitorStream<G>, MonitorStream<G>) {
         *visitor = visitor.clone() + 1;
         let mut obs_seq = ObservationSequence::init();
         let level = options.get_past_flow_control_level();
@@ -677,7 +678,7 @@ impl<G: Scope<Timestamp = TDataTime>> PastOperators<G> for Stream<G, Valuation> 
         (attrs.clone(), output_stream, output_time, output_data)
     }
 
-    fn once_infinite(&self, visitor: &mut usize, time_stream: &Stream<G, usize>, attrs: &Vec<String>, interval: TimeInterval, options: OperatorOptions) -> (Vec<String>, Stream<G, Valuation>, Stream<G, Valuation>, Stream<G, Valuation>) {
+    fn once_infinite(&self, visitor: &mut usize, time_stream: &TimeStream<G>, attrs: &Vec<String>, interval: TimeInterval, options: OperatorOptions) -> (Vec<String>, MonitorStream<G>, MonitorStream<G>, MonitorStream<G>) {
         *visitor = visitor.clone() + 1;
         // get the common subset and the location of the key variables in the rhs
         // data structures
@@ -790,7 +791,7 @@ impl<G: Scope<Timestamp = TDataTime>> PastOperators<G> for Stream<G, Valuation> 
         (attrs.clone(), output_stream, output_time, output_data)
     }
 
-    fn neg_since(self, visitor: &mut usize, rhs_stream: Stream<G, Valuation>, time_stream: Stream<G, usize>, lhs_attrs: &Vec<String>, rhs_attrs: &Vec<String>, interval: TimeInterval, deduplication: bool) -> (Vec<String>, Stream<G, Valuation>) {
+    fn neg_since(self, visitor: &mut usize, rhs_stream: MonitorStream<G>, time_stream: TimeStream<G>, lhs_attrs: &Vec<String>, rhs_attrs: &Vec<String>, interval: TimeInterval, deduplication: bool) -> (Vec<String>, MonitorStream<G>) {
         // update visitor
         *visitor = visitor.clone() + 1;
         // get the common subset and the location of the key variables in the rhs
