@@ -47,10 +47,12 @@ fn linear(interval: String, interval1: String) -> String {
 
 fn neg_triangle(interval: String, interval1: String) -> String {
     format!("((ONCE {} A(a,b)) AND B(b,c)) AND (NOT ONCE {} C(c,a))", &interval, &interval1)
+    //format!("ONCE {} C(c,a)", &interval1)
 }
 
 fn triangle(interval: String, interval1: String) -> String {
     format!("((ONCE {} A(a,b)) AND B(b,c)) AND (ONCE {} C(c,a))", &interval, &interval1)
+    //format!("(ONCE {} C(c,a))", &interval1)
 }
 
 fn star(interval: String, interval1: String) -> String {
@@ -59,12 +61,12 @@ fn star(interval: String, interval1: String) -> String {
 
 
 fn since_linear(interval: String, interval1: String) -> String {
-    //format!("EXISTS b. (EXISTS a. A(a,b) SINCE {} B(b,c)) SINCE {} C(c,d)", &interval, &interval1)
-    format!("EXISTS b. (EXISTS a. A(a,b) SINCE {} B(b,c))", &interval)
+    format!("EXISTS b. (EXISTS a. A(a,b) SINCE {} B(b,c)) SINCE {} C(c,d)", &interval, &interval1)
 }
 
 fn since_neg_triangle(interval: String, interval1: String) -> String {
-    format!("EXISTS b. (EXISTS a. A(a,b) SINCE {} B(b,c)) SINCE {} C(c,a)", &interval, &interval1)
+    //format!("EXISTS b. (EXISTS a. A(a,b) SINCE {} B(b,c)) SINCE {} C(c,a)", &interval, &interval1)
+    format!("(TRUE SINCE {} C(c,a))", &interval1)
 }
 
 fn since_triangle(interval: String, interval1: String) -> String {
@@ -114,9 +116,12 @@ fn main() {
         0 => false,
         _ => true
     };
-    let formulas = vec!["Linear", "Negated_Triangle", "Star", "Triangle"];
-    let intervals = vec![("[0,15)", "[0,7)"), ("[1,*)", "[25,51)"), ("[2,*)", "[4,7]"), ("[3,*)", "[0,1000)"), ("[1,*)", "[1,7]"), ("[4,15)", "[0,7]"), ("[0,*)", "[0,7)"), ("[4,*)", "[0,7]")];
-
+    let formulas = vec!["Negated_Triangle", "Star", "Triangle", "Linear"];//, "Negated_Triangle",];
+    let intervals = vec![("[4,7)", "[4,7)"), ("[1,10]", "[1,10]"),  ("[1,2)", "[1,4]"), ("[34, 50]", "[12,50]")];
+        vec![("[0,10]", "[0,10]"), ("[0,7)", "[0,7)"), ("[0,0]", "[0,0]"), ("[0, 50]", "[0,50]")];
+        vec![("[0,14)", "[0,7)"), ("[1,*)", "[25,51)"), ("[2,*)", "[4,7]"), ("[3,*)", "[0,1000)"), ("[10,*)", "[1,7]"), ("[4,15)", "[0,7]"), ("[0,*)", "[0,7)"), ("[4,*)", "[0,7]")];
+    // vec![("[4,7]", "[4,7]"), ("[1,*)", "[25,51)"), ("[3,*)", "[1,1000)"), ("[1,*)", "[1,7]"), ("[4,15)", "[3,7]"), ("[0,*)", "[4,7)"), ("[4,*)", "[1,7]")];
+    //vec![("[1,*)", "[1,*)"), ("[2,*)", "[2,*)"), ("[3,*)", "[4,*)"), ("[11,*)", "[11,*)"), ("[33,*)", "[33,*)")];
 
     // create verification sets with verimon
     for formula in formulas.clone() {
@@ -136,7 +141,7 @@ fn main() {
                     Ok(x) => {
                         println!("{}", String::from_utf8_lossy(&x.stderr));
                         //println!("{}", String::from_utf8_lossy(&x.stdout));
-                        let data_file = format!("./data/{formula}/result_{data}K{}", interval.0);
+                        let data_file = format!("./data/{formula}/result_{data}K{}{}", interval.0, interval.1);
                         write_data_file(x, data_file, "".to_string(), false);
                     }
                     Err(_) => {}
@@ -149,7 +154,13 @@ fn main() {
         for interval in intervals.clone() {
             let formula = get_formula(formula_name, interval.0.to_string(), interval.1.to_string(), is_since);
             println!("{}", formula);
-            let functions = vec![("".to_string(), InOrder), ("reverse_".to_string(), Reverse), ("reorder_epoch_".to_string(), OooEpoch), ("reorder_tuple_".to_string(), OooTuple), ("delay_input".to_string(), Delay)];
+            let functions = vec![
+                ("".to_string(), InOrder),
+                ("reverse_".to_string(), Reverse),
+                ("reorder_epoch_".to_string(), OooEpoch),
+                ("reorder_tuple_".to_string(), OooTuple),
+                ("delay_input".to_string(), Delay)
+            ];
             for i in 0..num_runs {
                 for (name, mode) in functions.clone() {
                     for num in data_specs.clone() {
@@ -158,14 +169,14 @@ fn main() {
                                 for sd in vec![5, 15, 25] {
                                     let path_data = format!("./data/{}/{}K{}md{}sd_out_of_order.csv", formula_name, num, md, sd);
                                     println!("{}    run {:?}/{num_runs}", path_data, i + 1);
-                                    let path_result = format!("./data/{}/result_{}K{}", formula_name, num, interval.0);
+                                    let path_result = format!("./data/{}/result_{}K{}{}", formula_name, num, interval.0, interval.1);
                                     input_function(formula.clone(), path_data.clone(), path_result.clone(), num_workers, mode);
                                 }
                             }
                         } else {
                             let path_data = format!("./data/{}/{}{}K{}TS.csv", formula_name, name, num, num);
                             println!("{}    run {:?}/{num_runs}", path_data, i + 1);
-                            let path_result = format!("./data/{}/result_{}K{}", formula_name, num, interval.0);
+                            let path_result = format!("./data/{}/result_{}K{}{}", formula_name, num, interval.0, interval.1);
                             input_function(formula.clone(), path_data.clone(), path_result.clone(), num_workers, mode);
                         }
                     }
@@ -229,6 +240,11 @@ fn input_function(policy: String, path_data: String, path_result: String, worker
             let mut indices : Vec<usize> = (0..tmp_time.len()).collect();
             indices.shuffle(&mut rng);
 
+            /*let mut file = File::create("/Users/krq770/CLionProjects/timelymon/timelymon/order.txt").unwrap();
+            let x = format!("{:?}", indices);
+            let y = x.as_str();
+            let _ = writeln!(file, "{}", y);*/
+
             times.clear();
             datas.clear();
             for i in indices {
@@ -240,12 +256,19 @@ fn input_function(policy: String, path_data: String, path_result: String, worker
             let mut rng = rand::thread_rng();
             let mut indices : Vec<usize> = (0..times.len()).collect();
             indices.shuffle(&mut rng);
-
+            //let indices : Vec<usize> = vec![7, 5, 36, 21, 38, 31, 48, 22, 3, 47, 16, 45, 18, 49, 1, 30, 8, 11, 2, 43, 17, 14, 35, 15, 23, 9, 32, 10, 46, 39, 6, 12, 42, 27, 25, 0, 20, 40, 24, 44, 34, 37, 33, 19, 28, 26, 41, 29, 4, 13];
             let mut tmp_times = Vec::with_capacity(times.len());
+            //let mut tmp_times_tp = Vec::with_capacity(times.len());
             let mut tmp_datas = Vec::with_capacity(datas.len());
+
+            let mut file = File::create("/Users/krq770/CLionProjects/timelymon/timelymon/order.txt").unwrap();
+            let x = format!("{:?}", indices);
+            let y = x.as_str();
+            let _ = writeln!(file, "{}", y);
 
             for i in indices {
                 tmp_times.push(times[i]);
+                //tmp_times_tp.push(format!("{}", times[i].0));
                 tmp_datas.push(datas[i].clone());
             }
 
@@ -324,7 +347,8 @@ fn input_function(policy: String, path_data: String, path_result: String, worker
 
     let tree = build_btree(actual_res);
     let l = tree.len();
-    /*print_operator_result(tree.clone());
+    /*println!("Actual:");
+    print_operator_result(tree.clone());
     println!("Expected:");
     print_operator_result(expected.clone());*/
     let verdict = verify_results(tree, expected);
