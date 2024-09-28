@@ -4,7 +4,7 @@ use crate::operators::data_structures::overlap_free_partial_sequences::types::{S
 use crate::types::Intervals;
 use crate::types::Intervals::{Interval, Literal};
 
-pub fn find_neighbours_sat_0(v: &Vec<Sat0>, tp: usize) -> (Option<usize>, Option<usize>){
+pub fn find_neighbours_sat_0(v: &Vec<Sat0>, tp: usize) -> (Option<usize>, Option<usize>) {
     if v.len() == 1 {
         // only one element decide if its the pred or succ of tp
         if v[0].lowest_out > tp {
@@ -56,10 +56,10 @@ pub fn find_index_sat_0(tmp : &Vec<Sat0>, k: usize) -> Option<usize> {
 
 fn compare_sat_0(tup : &Sat0, time_point : usize) -> i8 {
     let tup_tp = tup.tp;
-    let prev_tp = tup.lowest_out;
+    let lowest_tp = tup.lowest_out;
     if time_point > tup_tp {
         1
-    } else if time_point < prev_tp {
+    } else if time_point < lowest_tp {
         -1
     } else {
         0

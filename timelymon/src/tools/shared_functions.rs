@@ -1,6 +1,7 @@
 use std::collections::{HashMap, HashSet};
 use std::fs::File;
 use std::io::{BufRead, BufReader, BufWriter, Write};
+use std::iter::zip;
 use std::process::Output;
 use itertools::Itertools;
 use crate::parser::csv_parser::{parse_timelymon_results, parse_verimon_results, parser_extended_wrapper, ParserReturn};
@@ -26,6 +27,45 @@ pub fn verify_results(actual: HashMap<usize, Vec<Vec<Constant>>>, mut expected: 
         }
         return false;
     }
+
+    let mut actual_tups = 0;
+    for (_, values1) in actual.iter().sorted() {
+        actual_tups += values1.len();
+    }
+
+    let mut expected_tups = 0;
+    for (_, values1) in expected.iter().sorted() {
+        expected_tups += values1.len();
+    }
+
+    if actual_tups != expected_tups {
+        println!("Different number of tuples actual {:?} != expected {:?}", actual_tups, expected_tups);
+        let mut res = Vec::new();
+        for ((tp, act), (_, exp)) in zip(actual.iter().sorted(), expected.iter().sorted()) {
+            if act.len() != exp.len() {
+                res.push((act.clone(), exp.clone()));
+                println!("@{tp} -> actual {} != expected {}", act.len(), exp.len())
+            }
+        }
+
+        if res.len() > 0 {
+            let (act, exp) = res[0].clone();
+            let mut exp_set = HashSet::new();
+            for ex in exp { exp_set.insert(ex); }
+
+            for ac in act {
+                if !exp_set.remove(&ac) {
+                    println!("duplicate {:?}", ac);
+                }
+            }
+
+        }
+
+        return false
+    }
+
+
+
 
     for (key, values1) in actual.iter().sorted() {
         if let Some(exp_values1) = expected.get_mut(&key) {
