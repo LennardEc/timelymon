@@ -1,7 +1,7 @@
 use std::cmp::max;
 use std::collections::{HashMap, HashSet};
 use std::ops::Range;
-use timely::dataflow::{Scope, Stream};
+use timely::dataflow::Scope;
 use timely::dataflow::channels::pact::Pipeline;
 use timely::dataflow::operators::{FrontierNotificator, Operator};
 use timely::progress::Antichain;
@@ -94,7 +94,7 @@ impl<G: Scope<Timestamp = TDataTime>> PastOperators<G> for MonitorStream<G> {
         // get the common subset and the location of the key variables in the rhs
         let (_, rhs_index_location) = get_common_variables(lhs_attrs.clone(), rhs_attrs.clone());
 
-        println!("Since finite ");
+        println!("Since finite {:?}", interval);
 
         // data structures
         // alpha_tuple -> SatisfactionDs
@@ -133,9 +133,11 @@ impl<G: Scope<Timestamp = TDataTime>> PastOperators<G> for MonitorStream<G> {
                         }
 
                         if let Some(relevant_range) = relevant_range_opt {
-                            for (_, alpha) in alphas.iter_mut() {
+                            for (name, alpha) in alphas.iter_mut() {
+                                println!("\n\n@{:?} Time: {:?}", tp, name);
                                 for (tup, vals) in alpha.insert_time(&mut obs_seq, relevant_range.clone(), tp) {
                                     if !vals.is_empty() {
+                                        println!("Vals: {:?}", vals);
                                         out(vals, tup, &mut results);
                                     }
                                 }
@@ -155,13 +157,14 @@ impl<G: Scope<Timestamp = TDataTime>> PastOperators<G> for MonitorStream<G> {
                         notificator.notify_at(time.delayed(&TimePoint(tp)));
                         data.swap(&mut lhs_vec);
                         for tuple in lhs_vec.drain(..) {
-                            //println!("@{tp} Alpha: {:?}", tuple);
+                            println!("\n\n@{tp} Alpha: {:?}", tuple);
                             // new process alpha
                             if alphas.contains_key(&tuple) {
                                 // attempt update
                                 if let Some(pseq) = alphas.get_mut(&tuple) {
                                     for (tup, vals) in pseq.insert_alpha(tp, &mut obs_seq) {
                                         if !vals.is_empty() {
+                                            println!("Vals: {:?}", vals);
                                             out(vals, tup, &mut results);
                                         }
                                     }
@@ -171,6 +174,7 @@ impl<G: Scope<Timestamp = TDataTime>> PastOperators<G> for MonitorStream<G> {
                                 let mut pseq = init_overlap_free_partial_past(interval);
                                 for (tup, vals) in pseq.insert_alpha(tp, &mut obs_seq) {
                                     if !vals.is_empty() {
+                                        println!("Vals: {:?}", vals);
                                         out(vals, tup, &mut results);
                                     }
                                 }
@@ -192,7 +196,7 @@ impl<G: Scope<Timestamp = TDataTime>> PastOperators<G> for MonitorStream<G> {
                         notificator.notify_at(time.delayed(&TimePoint(tp)));
                         data.swap(&mut rhs_vec);
                         for tuple in rhs_vec.drain(..) {
-                            //println!("@{tp} Beta: {:?}", tuple);
+                            println!("\n\n@{tp} Beta: {:?}", tuple);
                             // new process beta
                             let key_assignments = split_keys_values(tuple.clone(), rhs_index_location.clone());
                             let mut result = None;
@@ -209,6 +213,7 @@ impl<G: Scope<Timestamp = TDataTime>> PastOperators<G> for MonitorStream<G> {
                             }
 
                             if let Some(res) = result {
+                                println!("Vals: {:?}", res.1);
                                 out(res.1, res.0, &mut results);
                             }
                         };
@@ -256,7 +261,7 @@ impl<G: Scope<Timestamp = TDataTime>> PastOperators<G> for MonitorStream<G> {
         // get the common subset and the location of the key variables in the rhs
         let (_, rhs_index_location) = get_common_variables(lhs_attrs.clone(), rhs_attrs.clone());
 
-        //println!("Since infinite");
+        println!("Since infinite");
 
         // data structures
         // alpha_tuple -> SatisfactionDs
@@ -294,9 +299,11 @@ impl<G: Scope<Timestamp = TDataTime>> PastOperators<G> for MonitorStream<G> {
 
                         if interval.get_raw_start() != 0 {
                             if let Some(relevant_range) = relevant_range_opt {
-                                for (_, alpha) in alphas.iter_mut() {
+                                for (name, alpha) in alphas.iter_mut() {
+                                    println!("\n\n@{:?} Time: {:?}", tp, name);
                                     for (tup, vals) in alpha.insert_time(&mut obs_seq, relevant_range.clone(), tp) {
                                         if !vals.is_empty() {
+                                            println!("Vals: {:?}", vals);
                                             out(vals, tup, &mut results);
                                         }
                                     }
@@ -317,13 +324,14 @@ impl<G: Scope<Timestamp = TDataTime>> PastOperators<G> for MonitorStream<G> {
                         notificator.notify_at(time.delayed(&TimePoint(tp)));
                         data.swap(&mut lhs_vec);
                         for tuple in lhs_vec.drain(..) {
-                            //println!("\n@{tp} Alpha: {:?}", tuple);
+                            println!("\n\n@{tp} Alpha: {:?}", tuple);
                             // new process alpha
                             if alphas.contains_key(&tuple) {
                                 // attempt update
                                 if let Some(pseq) = alphas.get_mut(&tuple) {
                                     for (tup, vals) in pseq.insert_alpha(tp, &mut obs_seq) {
                                         if !vals.is_empty() {
+                                            println!("Vals: {:?}", vals);
                                             out(vals, tup, &mut results);
                                         }
                                     }
@@ -333,6 +341,7 @@ impl<G: Scope<Timestamp = TDataTime>> PastOperators<G> for MonitorStream<G> {
                                 let mut pseq = init_overlap_free_partial_past(interval);
                                 for (tup, vals) in pseq.insert_alpha(tp, &mut obs_seq) {
                                     if !vals.is_empty() {
+                                        println!("Vals: {:?}", vals);
                                         out(vals, tup, &mut results);
                                     }
                                 }
@@ -355,6 +364,7 @@ impl<G: Scope<Timestamp = TDataTime>> PastOperators<G> for MonitorStream<G> {
                         data.swap(&mut rhs_vec);
                         for tuple in rhs_vec.drain(..) {
                             // new process beta
+                            println!("\n\n@{tp} Beta: {:?}", tuple);
                             let key_assignments = split_keys_values(tuple.clone(), rhs_index_location.clone());
                             let mut result = None;
                             if alphas.contains_key(&key_assignments) {
@@ -370,6 +380,7 @@ impl<G: Scope<Timestamp = TDataTime>> PastOperators<G> for MonitorStream<G> {
                             }
 
                             if let Some(res) = result {
+                                println!("Vals: {:?}", res.1);
                                 out(res.1, res.0, &mut results);
                             }
                         };
