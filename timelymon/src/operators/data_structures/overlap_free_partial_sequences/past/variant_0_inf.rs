@@ -228,7 +228,7 @@ pub fn insert_alpha_variant(beta_alpha: &mut BetaAlphaSequence, tp: usize, _obs_
 
     let new_interval = new_interval_op.unwrap();
     let mut result = Vec::with_capacity(4);
-    println!("  {:?}", beta_alpha.satisfactions.satisfactions);
+    //println!("  {:?}", beta_alpha.satisfactions.satisfactions);
     //println!("  Interval {:?}", new_interval);
     for (valuation, sats) in beta_alpha.subscribers.iter_mut() {
         // find relevant entries
