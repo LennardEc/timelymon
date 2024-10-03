@@ -364,7 +364,7 @@ impl<G: Scope<Timestamp = TDataTime>> PastOperators<G> for MonitorStream<G> {
                         data.swap(&mut rhs_vec);
                         for tuple in rhs_vec.drain(..) {
                             // new process beta
-                            //println!("\n\n@{tp} Beta: {:?}", tuple);
+                            println!("\n\n@{tp} Beta: {:?}", tuple);
                             let key_assignments = split_keys_values(tuple.clone(), rhs_index_location.clone());
                             let mut result = None;
                             if alphas.contains_key(&key_assignments) {
@@ -380,7 +380,7 @@ impl<G: Scope<Timestamp = TDataTime>> PastOperators<G> for MonitorStream<G> {
                             }
 
                             if let Some(res) = result {
-                                //println!("Vals: {:?}", res.1);
+                                println!("Vals: {:?}", res.1);
                                 out(res.1, res.0, &mut results);
                             }
                         };

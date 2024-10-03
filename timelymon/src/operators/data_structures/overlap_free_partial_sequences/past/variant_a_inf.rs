@@ -333,7 +333,9 @@ fn insert_handle_succ(betas: &mut Sats, sat: SatA, index: usize) -> Vec<Range<us
         // initial range
         ranges.push(sat.lowest_out..succ.lowest_out);
         succ.prev_tp = sat.prev_tp;
-        succ.lowest_out = sat.lowest_out;
+        //succ.lowest_out = sat.lowest_out;
+        succ.lowest_out = min(succ.lowest_out, sat.lowest_out);
+        succ.lowest_out = min(succ.lowest_out, sat.lowest_out);
         succ.lowest_seq = min(succ.lowest_seq, sat.lowest_seq);
         succ.highest_seq = max(succ.highest_seq, sat.highest_seq);
     }

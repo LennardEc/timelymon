@@ -27,6 +27,18 @@ pub trait SearchableSats {
     fn relevant_sats_parked_a_inf(self: &mut Self, intervals: Intervals) -> Option<(usize, usize)>;
 }
 
+pub trait SearchableSats0 {
+    fn relevant_sats_0_b(self: &mut Self, intervals: Intervals) -> Option<(usize, usize)>;
+}
+
+pub trait SearchableSatsA {
+    fn relevant_sats_a_b(self: &mut Self, intervals: Intervals) -> Option<(usize, usize)>;
+    fn relevant_sats_a_inf(self: &mut Self, intervals: Intervals) -> Option<(usize, usize)>;
+    fn relevant_sats_parked_a_b(self: &mut Self, intervals: Intervals) -> Option<(usize, usize)>;
+    fn relevant_sats_parked_a_inf(self: &mut Self, intervals: Intervals) -> Option<(usize, usize)>;
+}
+
+
 #[derive(Eq, PartialEq, Clone, Debug, Hash, Ord, PartialOrd)]
 pub struct Sats {
     pub(crate) timepoints: BTreeSet<usize>,
@@ -36,6 +48,203 @@ pub struct Sats {
     pub(crate) min_tp: Option<usize>,
     pub(crate) max_tp: Option<usize>,
 }
+
+
+#[derive(Eq, PartialEq, Clone, Debug, Hash, Ord, PartialOrd)]
+pub struct Sats0 {
+    pub(crate) timepoints: BTreeSet<usize>,
+    pub(crate) beta_satisfactions_sat_0: Vec<Sat0>,
+    pub(crate) min_tp: Option<usize>,
+    pub(crate) max_tp: Option<usize>,
+}
+
+#[derive(Eq, PartialEq, Clone, Debug, Hash, Ord, PartialOrd)]
+pub struct SatsA {
+    pub(crate) timepoints: BTreeSet<usize>,
+    pub(crate) beta_satisfactions_sat_a: Vec<SatA>,
+    pub(crate) parked: Vec<SatA>,
+    pub(crate) min_tp: Option<usize>,
+    pub(crate) max_tp: Option<usize>,
+}
+
+impl SearchableSats0 for Sats0 {
+    fn relevant_sats_0_b(self: &mut Self, intervals: Intervals) -> Option<(usize, usize)> {
+        if self.beta_satisfactions_sat_0.is_empty() {
+            return None
+        }
+
+        match intervals {
+            Intervals::Literal(lower) => {
+                match self.beta_satisfactions_sat_0.binary_search_by(|x| { if x.tp < lower as usize { Ordering::Less } else { Ordering::Greater } }) {
+                    Ok(idx) | Err(idx) => Some((idx, idx))
+                }
+            }
+            Intervals::Interval(lower, upper) => {
+                let lower_index = match self.beta_satisfactions_sat_0.binary_search_by(|x| { if x.tp < lower as usize { Ordering::Less } else { Ordering::Greater } }) {
+                    Ok(idx) | Err(idx) => idx
+                };
+
+                let upper_index = match self.beta_satisfactions_sat_0.binary_search_by(|x| { if x.tp > upper as usize { Ordering::Greater } else { Ordering::Less } }) {
+                    Ok(idx) | Err(idx) => idx
+                };
+                Some((lower_index, upper_index))
+            }
+        }
+    }
+}
+
+impl SearchableSatsA for SatsA {
+    fn relevant_sats_a_b(self: &mut Self, intervals: Intervals) -> Option<(usize, usize)> {
+        //println!("RELEVANT SATS A: {:?}", intervals);
+        if self.beta_satisfactions_sat_a.is_empty() {
+            return None
+        }
+
+        match intervals {
+            Intervals::Literal(lower) => {
+                match self.beta_satisfactions_sat_a.binary_search_by(|x| { if x.current_tp < lower as usize { Ordering::Less } else { Ordering::Greater } }) {
+                    Ok(idx) | Err(idx) => Some((idx, idx))
+                }
+            }
+            Intervals::Interval(lower, upper) => {
+                let lower_index = match self.beta_satisfactions_sat_a.binary_search_by(|x| { if x.current_tp < lower as usize { Ordering::Less } else { Ordering::Greater } }) {
+                    Ok(idx) | Err(idx) => idx
+                };
+
+                let upper_index = match self.beta_satisfactions_sat_a.binary_search_by(|x| { if x.current_tp > upper as usize { Ordering::Greater } else { Ordering::Less } }) {
+                    Ok(idx) | Err(idx) => idx
+                };
+                Some((lower_index, upper_index))
+            }
+        }
+    }
+
+    fn relevant_sats_a_inf(self: &mut Self, intervals: Intervals) -> Option<(usize, usize)> {
+        //println!("RELEVANT SATS A: {:?}", intervals);
+        if self.beta_satisfactions_sat_a.is_empty() {
+            return None
+        }
+
+        //println!("relevant_sats_a_inf");
+
+        let mut lower_op = None;
+        match intervals {
+            Intervals::Literal(lower) => {
+                //println!("  Lit Lower {:?}", lower);
+                for (ind, p) in self.beta_satisfactions_sat_a.iter().enumerate() {
+                    //println!("   Index {:?} -> {:?}", ind, p);
+                    let connect_tp = p.current_tp >= lower as usize || p.current_tp+1 == lower as usize;
+                    let connect_seq = p.highest_seq >= lower as usize || p.highest_seq+1 == lower as usize;
+                    //println!("    connect_tp {:?}   connect_seq {:?}", connect_tp, connect_seq);
+                    if connect_tp || connect_seq {
+                        //println!("     ind {ind}");
+                        lower_op = Some(ind);
+                        break
+                    }
+                }
+            }
+            Intervals::Interval(lower, _upper) => {
+                //println!("  Int Lower {:?}", lower);
+                for (ind, p) in self.beta_satisfactions_sat_a.iter().enumerate() {
+                    //println!("   Index {:?} -> {:?}", ind, p);
+                    let connect_tp = p.current_tp >= lower as usize || p.current_tp+1 == lower as usize;
+                    let connect_seq = p.highest_seq >= lower as usize || p.highest_seq+1 == lower as usize;
+                    //println!("    connect_tp {:?}   connect_seq {:?}", connect_tp, connect_seq);
+                    if connect_tp || connect_seq {
+                        //println!("     ind {ind}");
+                        lower_op = Some(ind);
+                        break
+                    }
+                }
+            }
+        }
+
+
+        match lower_op {
+            None => None,
+            Some(l_id) => {
+                //println!("Some({:?})", (l_id, self.beta_satisfactions_sat_a.len()));
+                Some((l_id, self.beta_satisfactions_sat_a.len()))
+            }
+        }
+    }
+
+    fn relevant_sats_parked_a_b(self: &mut Self, intervals: Intervals) -> Option<(usize, usize)> {
+        //println!("RELEVANT SATS PARKED: {:?}", intervals);
+        if self.parked.is_empty() {
+            return None
+        }
+
+        match intervals {
+            Intervals::Literal(lower) => {
+                //println!("Literal");
+                let lower = if lower > 0 { (lower-1) as usize } else { lower as usize };
+                match self.parked.binary_search_by(|x| { if x.current_tp < lower { Ordering::Less } else { Ordering::Greater } }) {
+                    Ok(idx) | Err(idx) => Some((idx, idx))
+                }
+            }
+            Intervals::Interval(lower, upper) => {
+                //println!("Interval");
+                let lower = if lower > 0 { (lower-1) as usize } else { lower as usize };
+                let lower_index = match self.parked.binary_search_by(|x| { if x.current_tp < lower { Ordering::Less } else { Ordering::Greater } }) {
+                    Ok(idx) | Err(idx) => idx
+                };
+
+                let upper_index = match self.parked.binary_search_by(|x| { if x.current_tp > upper as usize { Ordering::Greater } else { Ordering::Less } }) {
+                    Ok(idx) | Err(idx) => idx
+                };
+                Some((lower_index, upper_index))
+            }
+        }
+    }
+
+    fn relevant_sats_parked_a_inf(self: &mut Self, intervals: Intervals) -> Option<(usize, usize)> {
+        if self.parked.is_empty() {
+            return None
+        }
+
+        //println!("relevant_sats_parked_a_inf");
+
+        let mut lower_op = None;
+        match intervals {
+            Intervals::Literal(lower) => {
+                //println!("  Lit Lower {:?}", lower);
+                for (ind, p) in self.parked.iter().enumerate() {
+                    //println!("   Index {:?} -> {:?}", ind, p);
+                    let connect_tp = p.current_tp >= lower as usize || p.current_tp+1 == lower as usize;
+                    let connect_seq = p.highest_seq >= lower as usize || p.highest_seq+1 == lower as usize;
+                    //println!("    connect_tp {:?}   connect_seq {:?}", connect_tp, connect_seq);
+                    if connect_tp || connect_seq {
+                        //println!("     ind {ind}");
+                        lower_op = Some(ind);
+                        break
+                    }
+                }
+            }
+            Intervals::Interval(lower, _upper) => {
+                //println!("  Int Lower {:?}", lower);
+                for (ind, p) in self.parked.iter().enumerate() {
+                    //println!("   Index {:?} -> {:?}", ind, p);
+                    let connect_tp = p.current_tp >= lower as usize || p.current_tp+1 == lower as usize;
+                    let connect_seq = p.highest_seq >= lower as usize || p.highest_seq+1 == lower as usize;
+                    //println!("    connect_tp {:?}   connect_seq {:?}", connect_tp, connect_seq);
+                    if connect_tp || connect_seq {
+                        lower_op = Some(ind);
+                        break
+                    }
+                }
+            }
+        }
+
+        match lower_op {
+            None => None,
+            Some(l_id) => {
+                Some((l_id, self.parked.len()))
+            }
+        }
+    }
+}
+
 
 impl SearchableSats for Sats {
     fn relevant_sats_0_b(self: &mut Self, intervals: Intervals) -> Option<(usize, usize)> {
