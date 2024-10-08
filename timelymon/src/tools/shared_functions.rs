@@ -59,13 +59,23 @@ pub fn verify_results(actual: HashMap<usize, Vec<Vec<Constant>>>, mut expected: 
                 }
             }
 
+            for act_key in actual.keys().into_iter().sorted() {
+                if !expected.contains_key(act_key) {
+                    println!(" Too much {:?}", act_key)
+                }
+            }
+
+            for act_key in expected.keys().into_iter().sorted() {
+                if !actual.contains_key(act_key) {
+                    println!(" Missing {:?}", act_key);
+                    println!("{:?}", expected.clone().get_mut(act_key));
+                }
+            }
+
         }
 
         //return false
     }
-
-
-
 
     for (key, values1) in actual.iter().sorted() {
         if let Some(exp_values1) = expected.get_mut(&key) {

@@ -67,15 +67,42 @@ fn compare_sat_0(tup : &Sat0, time_point : usize) -> i8 {
 }
 
 
+// assumptions
+//  v is not empty
+//  the sat with tp will be unparked and hence have prev_tp==current_tp
 pub fn find_neighbours_sat_a(v: &Vec<SatA>, tp: usize) -> (Option<usize>, Option<usize>){
     if v.len() == 1 {
-        // only one element decide if its the pred or succ of tp
-        if v[0].lowest_out > tp {
-            (None, Some(0))
+        //println!(" Find case 1  with {tp}");
+        //println!("    Sat {:?}", v[0]);
+        /*let pred = tp > v[0].prev_tp;// || (tp > v[0].prev_tp && tp < v[0].current_tp);
+        //let succ = tp > v[0].current_tp;
+
+        if pred {
+            (Some(0), None)
         } else {
+            (None, Some(0))
+        }*/
+
+        //since the sat at
+        // only one element decide if its the pred or succ of tp
+        //println!("    Sat {:?}", v[0]);
+        if v[0].lowest_out > tp {
+            //println!("   1");
+            (None, Some(0))
+            /*if v[0].current_tp < tp {
+                println!("   1.1");
+                (Some(0), None)
+            } else {
+                println!("   1.2");
+                (None, Some(0))
+            }*/
+        } else {
+            //println!("   2");
             (Some(0), None)
         }
+
     } else {
+        //println!(" Find case 2 with {tp}");
         let index = find_index_sat_a(v, tp);
         if index.is_none() {
             (Some(v.len()-1), None)
