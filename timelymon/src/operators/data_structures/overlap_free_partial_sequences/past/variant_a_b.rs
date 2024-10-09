@@ -255,38 +255,53 @@ fn insert_into_satisfactions(sats: &mut Sats, sat: SatA) -> Vec<Range<usize>> {
             };
         }
 
-
         return res
     }
 
-    // in case the new satisfaction was merged with the successor notify pred
     let (opt_pred, opt_succ) = find_neighbours_sat_a(&sats.beta_satisfactions_sat_a, sat.current_tp);
-    //println!(" opt pred {:?}", opt_pred);
-    //println!(" opt succ {:?}", opt_succ);
-    //println!(" => Sat {:?}", sat);
-    let has_pred = opt_pred.is_some();
-    let pred_overlap = if has_pred {
-        //println!("  => Pred {:?}", sats.beta_satisfactions_sat_a.get(opt_pred.unwrap()).unwrap());
-        let pred = sats.beta_satisfactions_sat_a.get(opt_pred.unwrap()).unwrap();
-        let highest = pred.highest_out;
-        //(pred.prev_tp >= sat.prev_tp && sat.current_tp <= pred.current_tp);
-        //(pred.current_tp < sat.prev_tp) &&
-        highest >= sat.lowest_out || highest+1 == sat.lowest_out
-    } else { false };
+    let (pred_overlap, in_between_pred, succ_overlap, in_between_succ) = match (opt_pred, opt_succ) {
+        (Some(pred_ind), Some(succ_ind)) => {
+            let pred = sats.beta_satisfactions_sat_a.get(pred_ind).unwrap();
+            let highest = pred.highest_out;
+            let pred_overlap = highest >= sat.lowest_out || highest+1 == sat.lowest_out;
+            let in_between_pred = (pred.prev_tp != pred.current_tp) && (pred.prev_tp < sat.prev_tp && sat.current_tp < pred.current_tp);
 
+            let succ = sats.beta_satisfactions_sat_a.get(succ_ind).unwrap();
+            let lowest = succ.lowest_out;
+            let succ_overlap = sat.highest_out >= lowest || sat.highest_out+1 >= lowest;
+            let in_between_succ = (succ.prev_tp != succ.current_tp) && (succ.prev_tp < sat.prev_tp && sat.current_tp < succ.current_tp);
+            (pred_overlap, in_between_pred, succ_overlap, in_between_succ)
+        }
+        (None, Some(succ_ind)) => {
+            let succ = sats.beta_satisfactions_sat_a.get(succ_ind).unwrap();
+            let lowest = succ.lowest_out;
+            let succ_overlap = sat.highest_out >= lowest || sat.highest_out+1 >= lowest;
+            let in_between_succ = (succ.prev_tp != succ.current_tp) && (succ.prev_tp < sat.prev_tp && sat.current_tp < succ.current_tp);
+            (false, false, succ_overlap, in_between_succ)
+        }
+        (Some(pred_ind), None) => {
+            let pred = sats.beta_satisfactions_sat_a.get(pred_ind).unwrap();
+            let highest = pred.highest_out;
+            let pred_overlap = highest >= sat.lowest_out || highest+1 == sat.lowest_out;
+            let in_between_pred = (pred.prev_tp != pred.current_tp) && (pred.prev_tp < sat.prev_tp && sat.current_tp < pred.current_tp);
+            (pred_overlap, in_between_pred, false, false)
+        }
+        (None, None) => (false, false, false, false)
+    };
 
-    let has_succ = opt_succ.is_some();
-    let succ_overlap = if has_succ {
-        //println!("  => Succ {:?}", sats.beta_satisfactions_sat_a.get(opt_succ.unwrap()).unwrap());
-        let succ = sats.beta_satisfactions_sat_a.get(opt_succ.unwrap()).unwrap();
-        let lowest = succ.lowest_out;
-        (sat.current_tp < succ.prev_tp) && (sat.highest_out >= lowest || sat.highest_out+1 >= lowest)
-    } else { false };
+    if in_between_pred {
+        let res = insert_handle_pred(sats, sat, opt_pred.unwrap(), true, false);
+        return vec![res]
+    }
+
+    if in_between_succ {
+        return insert_handle_succ(sats, sat,opt_succ.unwrap())
+    }
 
     return if !pred_overlap && !succ_overlap {
         //println!("            Trival");
         // trivial insert no overlap
-        let index = if has_succ {
+        let index = if opt_succ.is_some() {
             opt_succ.unwrap()
         } else {
             opt_pred.unwrap()+1
@@ -978,7 +993,6 @@ fn update_time_sats(sats: &mut Sats, new_interval_op: Option<Intervals>, interva
         return time_update(sats, interval, obs_seq, 0 )
     }
 
-
     //println!("   unpark and insert");
     //unpark and insert
     let mut res = Vec::new();
@@ -1212,7 +1226,7 @@ fn time_update_vals(sats: &mut Sats, interval: TimeInterval, obs_seq: &mut Obser
                 (_,_) => None
             }
         } else {
-           // println!("     Case 2");
+            //println!("     Case 2");
             // handle prev tp and current tp
             let prev_opt = insert_alpha_compute_sat(obs_seq, interval, sat.prev_tp);
             let curr_opt = insert_alpha_compute_sat(obs_seq, interval, sat.current_tp);
