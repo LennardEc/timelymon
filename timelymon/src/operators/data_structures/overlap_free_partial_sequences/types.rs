@@ -3,7 +3,7 @@ use std::cmp::Ordering;
 #[derive(Hash, Eq, Clone, Debug)]
 pub struct Sat0 {
     pub(crate) tp: usize,
-    pub(crate) lowest_seq: usize, // maybe
+    pub(crate) lowest_seq: usize,
     pub(crate) lowest_out: usize,
     pub(crate) highest_seq: usize,
     pub(crate) highest_out: usize,

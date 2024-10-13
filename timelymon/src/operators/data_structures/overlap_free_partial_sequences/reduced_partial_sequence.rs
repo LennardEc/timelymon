@@ -150,8 +150,8 @@ impl ReducedSatisfactionDs for ReducedPartialSequence {
                 Interval(a, _) => *a,
             };
             let right_border = match &self.satisfactions[index] {
-                Literal(a) => *a,
-                Interval(_, a) => *a,
+                Literal(b) => *b,
+                Interval(_, b) => *b,
             };
             let tmp = Interval(left_border, right_border);
             self.satisfactions[index] = tmp;

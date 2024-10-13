@@ -10,6 +10,8 @@ use crate::parser::formula_syntax_tree::build_fact_int;
 use crate::parser::formula_syntax_tree::Constant::Str;
 
 
+
+
 pub fn default_start_time() -> TS {
     TS::new(0)
 }
@@ -38,6 +40,13 @@ macro_rules! key_exchange_non_temporal {
         let is = $indices.clone();
         Exchange::new(move |rec: &Valuation| calculate_hash(&split_keys_ref(rec, &is)))
     }};
+}
+
+pub const DEBUGPRINT: bool = false;
+pub fn dprintln(s: String) {
+    if DEBUGPRINT {
+        println!("{}", s)
+    }
 }
 
 pub const TEST_FACT: &'static str = "p(\'foo\')";

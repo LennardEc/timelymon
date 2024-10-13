@@ -1,5 +1,7 @@
 use std::cmp::Ordering;
 use std::collections::{BTreeSet, HashMap};
+use std::fmt;
+use std::fmt::{Debug, Display, Formatter};
 use std::ops::Range;
 use crate::operators::data_structures::observation_sequence::ObservationSequence;
 use crate::operators::data_structures::overlap_free_partial_sequences::past::{variant_0_b, variant_0_inf, variant_a_b, variant_a_inf};
@@ -47,6 +49,25 @@ pub struct Sats {
     pub(crate) parked: Vec<SatA>,
     pub(crate) min_tp: Option<usize>,
     pub(crate) max_tp: Option<usize>,
+}
+
+impl Display for Sats {
+    fn fmt(&self, f: &mut Formatter<'_>) -> fmt::Result {
+        let str_tps = format!("{:?}", self.timepoints);
+        let mut beta_sat_a = "Sat_a\n".to_string();
+        for sat in self.beta_satisfactions_sat_a.clone() {
+            beta_sat_a.push_str(&format!("{:?}\n", sat));
+        }
+        beta_sat_a.pop();
+
+        let mut parked = "Parked\n".to_string();
+        for sat in self.parked.clone() {
+            parked.push_str(&format!("{:?}\n", sat));
+        }
+        parked.pop();
+
+        write!(f, "{}", format!("{}\n{}\n{}", str_tps, beta_sat_a, parked))
+    }
 }
 
 

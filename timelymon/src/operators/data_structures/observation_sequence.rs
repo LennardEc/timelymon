@@ -185,7 +185,7 @@ fn search_highest(tmp : &Vec<InfinityIntervals>, k: usize, lower_ts : usize, upp
                 if last_literal_set {
                     break;
                 }
-            }else { break }
+            } else { break }
         }
     } else {
         // If k is not a literal then there is one literal to the right of k > 0

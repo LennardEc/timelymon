@@ -5,6 +5,7 @@ use timely::dataflow::Scope;
 use timely::dataflow::channels::pact::Pipeline;
 use timely::dataflow::operators::{FrontierNotificator, Operator};
 use timely::progress::Antichain;
+use crate::constants::dprintln;
 use crate::dataflow_constructor::dataflow_constructor::{MonitorStream, TimeStream};
 use crate::types::{OperatorOptions, Valuation, TDataTime};
 use crate::types::TDataTime::{TimePoint, Top};
@@ -134,10 +135,10 @@ impl<G: Scope<Timestamp = TDataTime>> PastOperators<G> for MonitorStream<G> {
 
                         if let Some(relevant_range) = relevant_range_opt {
                             for (name, alpha) in alphas.iter_mut() {
-                                println!("\n\n@{:?} Time: {:?}", tp, name);
+                                dprintln(format!("\n\n@{:?} Time: {:?}", tp, name));
                                 for (tup, vals) in alpha.insert_time(&mut obs_seq, relevant_range.clone(), tp) {
                                     if !vals.is_empty() {
-                                        println!("Vals: {:?}", vals);
+                                        dprintln(format!("Time Vals: {:?}", vals));
                                         out(vals, tup, &mut results);
                                     }
                                 }
@@ -157,14 +158,14 @@ impl<G: Scope<Timestamp = TDataTime>> PastOperators<G> for MonitorStream<G> {
                         notificator.notify_at(time.delayed(&TimePoint(tp)));
                         data.swap(&mut lhs_vec);
                         for tuple in lhs_vec.drain(..) {
-                            println!("\n\n@{tp} Alpha: {:?}", tuple);
+                            dprintln(format!("\n\n@{tp} Alpha: {:?}", tuple));
                             // new process alpha
                             if alphas.contains_key(&tuple) {
                                 // attempt update
                                 if let Some(pseq) = alphas.get_mut(&tuple) {
                                     for (tup, vals) in pseq.insert_alpha(tp, &mut obs_seq) {
                                         if !vals.is_empty() {
-                                            println!("Vals: {:?}", vals);
+                                            dprintln(format!("Alpha Vals: {:?}", vals));
                                             out(vals, tup, &mut results);
                                         }
                                     }
@@ -174,7 +175,7 @@ impl<G: Scope<Timestamp = TDataTime>> PastOperators<G> for MonitorStream<G> {
                                 let mut pseq = init_overlap_free_partial_past(interval);
                                 for (tup, vals) in pseq.insert_alpha(tp, &mut obs_seq) {
                                     if !vals.is_empty() {
-                                        println!("Vals: {:?}", vals);
+                                        dprintln(format!("Alpha Vals: {:?}", vals));
                                         out(vals, tup, &mut results);
                                     }
                                 }
@@ -196,7 +197,7 @@ impl<G: Scope<Timestamp = TDataTime>> PastOperators<G> for MonitorStream<G> {
                         notificator.notify_at(time.delayed(&TimePoint(tp)));
                         data.swap(&mut rhs_vec);
                         for tuple in rhs_vec.drain(..) {
-                            println!("\n\n@{tp} Beta: {:?}", tuple);
+                            dprintln(format!("\n\n@{tp} Beta: {:?}", tuple));
                             // new process beta
                             let key_assignments = split_keys_values(tuple.clone(), rhs_index_location.clone());
                             let mut result = None;
@@ -213,7 +214,7 @@ impl<G: Scope<Timestamp = TDataTime>> PastOperators<G> for MonitorStream<G> {
                             }
 
                             if let Some(res) = result {
-                                println!("Vals: {:?}", res.1);
+                                dprintln(format!("Beta Vals: {:?}", res.1));
                                 out(res.1, res.0, &mut results);
                             }
                         };

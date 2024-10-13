@@ -112,13 +112,16 @@ fn main() {
     let num_runs = ProgArgs::from_args().n_runs;
     let num_workers = ProgArgs::from_args().worker;
     let data_specs = vec![50];//, 100];//, 250];
-    let is_since = match ProgArgs::from_args().since {
+    let is_since = true; match ProgArgs::from_args().since {
         0 => false,
         _ => true
     };
-    let formulas = vec!["Negated_Triangle", "Star", "Triangle", "Linear"];//, "Negated_Triangle",];
-    let intervals = vec![("[4,7)", "[4,7)"), ("[1,10]", "[1,10]"),  ("[1,2)", "[1,4]"), ("[34, 50]", "[12,50]"), ("[0,10]", "[0,10]"), ("[0,7)", "[0,7)"), ("[0,0]", "[0,0]"), ("[0, 50]", "[0,50]")];
-        vec![("[0,14)", "[0,7)"), ("[1,*)", "[25,51)"), ("[2,*)", "[4,7]"), ("[3,*)", "[0,1000)"), ("[10,*)", "[1,7]"), ("[4,15)", "[0,7]"), ("[0,*)", "[0,7)"), ("[4,*)", "[0,7]")];
+    let formulas = vec!["Negated_Triangle"];//, "Star", "Triangle", "Linear"];
+    let intervals = vec![("[1,5)", "[1,5)"), ("[11,12)", "[11,12)"), ("[2,10)", "[2,10)"), ("[3,13)", "[4,13)"), ("[33,34)", "[33,50)")];
+        vec![("[11,12)", "[11,12)")];vec![("[1,5)", "[1,5)")];//, ("[2,10)", "[2,10)"), ("[3,13)", "[4,13)"), ("[33,34)", "[33,50)")];// ("[11,12)", "[11,12)"), ("[33,34)", "[33,50)")];
+        vec![("[1,*)", "[1,*)"), ("[2,*)", "[2,*)"), ("[3,*)", "[4,*)"), ("[11,*)", "[11,*)"), ("[33,*)", "[33,*)")];vec![("[0,*)", "[0,*)")]; vec![("[0,10]", "[0,10]"), ("[0,7)", "[0,7)"), ("[0,0]", "[0,0]"), ("[0, 50]", "[0,50]")];//, ("[4,7)", "[4,7)"), ("[1,10]", "[1,10]"), ("[1,2)", "[1,4]"), ("[34, 50]", "[12,50]")];
+    //, ("[0,10]", "[0,10]"), ("[0,7)", "[0,7)"), ("[0,0]", "[0,0]"), ("[0, 50]", "[0,50]")];
+        //vec![("[0,14)", "[0,7)"), ("[1,*)", "[25,51)"), ("[2,*)", "[4,7]"), ("[3,*)", "[0,1000)"), ("[10,*)", "[1,7]"), ("[4,15)", "[0,7]"), ("[0,*)", "[0,7)"), ("[4,*)", "[0,7]")];
     // vec![("[4,7]", "[4,7]"), ("[1,*)", "[25,51)"), ("[3,*)", "[1,1000)"), ("[1,*)", "[1,7]"), ("[4,15)", "[3,7]"), ("[0,*)", "[4,7)"), ("[4,*)", "[1,7]")];
     //vec![("[1,*)", "[1,*)"), ("[2,*)", "[2,*)"), ("[3,*)", "[4,*)"), ("[11,*)", "[11,*)"), ("[33,*)", "[33,*)")];
 
@@ -154,11 +157,11 @@ fn main() {
             let formula = get_formula(formula_name, interval.0.to_string(), interval.1.to_string(), is_since);
             println!("{}", formula);
             let functions = vec![
-                ("".to_string(), InOrder),
-                ("reverse_".to_string(), Reverse),
+                //("".to_string(), InOrder),
+                //("reverse_".to_string(), Reverse),
                 ("reorder_epoch_".to_string(), OooEpoch),
-                ("reorder_tuple_".to_string(), OooTuple),
-                ("delay_input".to_string(), Delay)
+                //("reorder_tuple_".to_string(), OooTuple),
+                //("delay_input".to_string(), Delay)
             ];
             for i in 0..num_runs {
                 for (name, mode) in functions.clone() {
@@ -239,10 +242,10 @@ fn input_function(policy: String, path_data: String, path_result: String, worker
             let mut indices : Vec<usize> = (0..tmp_time.len()).collect();
             indices.shuffle(&mut rng);
 
-            /*let mut file = File::create("/Users/krq770/CLionProjects/timelymon/timelymon/order.txt").unwrap();
+            let mut file = File::create("/Users/krq770/CLionProjects/timelymon/timelymon/order.txt").unwrap();
             let x = format!("{:?}", indices);
             let y = x.as_str();
-            let _ = writeln!(file, "{}", y);*/
+            let _ = writeln!(file, "{}", y);
 
             times.clear();
             datas.clear();
@@ -255,7 +258,8 @@ fn input_function(policy: String, path_data: String, path_result: String, worker
             let mut rng = rand::thread_rng();
             let mut indices : Vec<usize> = (0..times.len()).collect();
             indices.shuffle(&mut rng);
-            //let indices : Vec<usize> = vec![7, 5, 36, 21, 38, 31, 48, 22, 3, 47, 16, 45, 18, 49, 1, 30, 8, 11, 2, 43, 17, 14, 35, 15, 23, 9, 32, 10, 46, 39, 6, 12, 42, 27, 25, 0, 20, 40, 24, 44, 34, 37, 33, 19, 28, 26, 41, 29, 4, 13];
+            //let indices = vec![24, 44, 11, 35, 36, 19, 14, 30, 12, 45, 41, 46, 5, 33, 21, 31, 42, 40, 23, 37, 4, 32, 38, 27, 6, 13, 22, 9, 26, 10, 0, 3, 43, 15, 8, 16, 1, 47, 34, 28, 17, 39, 49, 29, 25, 48, 20, 7, 2, 18];
+
             let mut tmp_times = Vec::with_capacity(times.len());
             //let mut tmp_times_tp = Vec::with_capacity(times.len());
             let mut tmp_datas = Vec::with_capacity(datas.len());
@@ -346,9 +350,9 @@ fn input_function(policy: String, path_data: String, path_result: String, worker
 
     let tree = build_btree(actual_res);
     let l = tree.len();
-    /*println!("Actual:");
-    print_operator_result(tree.clone());
-    println!("Expected:");
+    //println!("Actual:");
+    //print_operator_result(tree.clone());
+    /*println!("Expected:");
     print_operator_result(expected.clone());*/
     let verdict = verify_results(tree, expected);
     assert!(verdict);
