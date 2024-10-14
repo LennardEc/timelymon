@@ -302,7 +302,7 @@ fn insert_into_satisfactions(sats: &mut Sats, sat: SatA) -> Vec<Range<usize>> {
 
     if in_between_pred {
         dprintln("      is between pred".to_string());
-        return insert_handle_pred(sats, sat, opt_pred.unwrap(), true, false)
+        return insert_handle_pred_simple(sats, sat, opt_pred.unwrap(), true, false)
     }
 
     if in_between_succ {
@@ -324,7 +324,7 @@ fn insert_into_satisfactions(sats: &mut Sats, sat: SatA) -> Vec<Range<usize>> {
         res
     } else if pred_overlap && !succ_overlap {
         dprintln("            Pred".to_string());
-        return insert_handle_pred(sats, sat, opt_pred.unwrap(), true, false)
+        return insert_handle_pred_simple(sats, sat, opt_pred.unwrap(), true, false)
     } else if !pred_overlap && succ_overlap {
         dprintln("            Succ".to_string());
         insert_handle_succ(sats, sat,opt_succ.unwrap())
@@ -333,32 +333,40 @@ fn insert_into_satisfactions(sats: &mut Sats, sat: SatA) -> Vec<Range<usize>> {
         let mut res = insert_handle_succ(sats, sat, opt_succ.unwrap());
         // get elem at opt_succ and pass those values to pred
 
-        if let Some(pred) = sats.beta_satisfactions_sat_a.get(opt_pred.unwrap()) {
-            let mut tmp_res = res.clone();
-            for r in tmp_res.iter_mut() {
-                if r.start <= pred.highest_out {
-                    r.start = pred.highest_out+1;
-                }
-            }
-            res = tmp_res;
-        }
+        let curr_elem = sats.beta_satisfactions_sat_a.get(opt_succ.unwrap()).unwrap();
+        let pred_elem = sats.beta_satisfactions_sat_a.get(opt_pred.unwrap()).unwrap();
+        let over_reaches_pred = pred_elem.lowest_out < curr_elem.lowest_out;
 
-        let sat_a = sats.beta_satisfactions_sat_a.get(opt_succ.unwrap()).unwrap().clone();
-        insert_handle_pred(sats, sat_a, opt_pred.unwrap(), false, true);
-        res
+        if over_reaches_pred {
+            dprintln("             pred complex".to_string());
+            println!("gggg");
+            return vec![]
+        } else {
+            dprintln("             pred simple".to_string());
+            if let Some(pred) = sats.beta_satisfactions_sat_a.get(opt_pred.unwrap()) {
+                let mut tmp_res = res.clone();
+                for r in tmp_res.iter_mut() {
+                    if r.start <= pred.highest_out {
+                        r.start = pred.highest_out + 1;
+                    }
+                }
+                res = tmp_res;
+            }
+
+            let sat_a = sats.beta_satisfactions_sat_a.get(opt_succ.unwrap()).unwrap().clone();
+            insert_handle_pred_simple(sats, sat_a, opt_pred.unwrap(), false, true);
+            res
+        }
     };
 }
 
-// assumption element at index exists
-fn insert_handle_pred(betas: &mut Sats, sat: SatA, index: usize, output: bool, is_succ: bool) -> Vec<Range<usize>> {
+
+fn insert_handle_pred_simple(betas: &mut Sats, sat: SatA, index: usize, output: bool, is_succ: bool) -> Vec<Range<usize>> {
     let mut res = vec![];
     let mut overlap = false;
     if let Some(pred) = betas.beta_satisfactions_sat_a.get_mut(index) {
         dprintln(format!("   Sat {:?}", sat));
         dprintln(format!("   pred {:?}", pred));
-
-        //Sat SatA { prev_tp: 40, current_tp: 40, lowest_seq: 40, lowest_out: 47, highest_seq: 49, highest_out: 49, init: true }
-        //pred SatA { prev_tp: 39, current_tp: 39, lowest_seq: 39, lowest_out: 49, highest_seq: 49, highest_out: 49, init: true }
         overlap = pred.current_tp >= sat.current_tp
             || pred.current_tp+1 == sat.current_tp
             || pred.highest_out >= sat.lowest_out
@@ -370,10 +378,6 @@ fn insert_handle_pred(betas: &mut Sats, sat: SatA, index: usize, output: bool, i
             res.push(pred.highest_out+1..sat.highest_out+1);
         }
 
-        if sat.lowest_out < pred.lowest_out {
-            res.push(sat.lowest_out..pred.lowest_out);
-        }
-
         pred.prev_tp = min(sat.prev_tp, pred.prev_tp);
         pred.current_tp = max(sat.current_tp, pred.current_tp);
 
@@ -382,12 +386,88 @@ fn insert_handle_pred(betas: &mut Sats, sat: SatA, index: usize, output: bool, i
 
         pred.lowest_out = min(pred.lowest_out, sat.lowest_out);
         pred.highest_out = max(pred.highest_out, sat.highest_out);
+        dprintln(format!("   After pred {:?}", pred));
     }
 
     if overlap && index+1 < betas.beta_satisfactions_sat_a.len() && is_succ {
         betas.beta_satisfactions_sat_a.remove(index+1);
     }
+    dprintln(format!("   res {:?}", res));
+    res
+}
 
+
+// assumption element at index exists
+fn insert_handle_pred_complex(betas: &mut Sats, sat: SatA, index: usize, output: bool, is_succ: bool) -> Vec<Range<usize>> {
+    // todo remove all preds that are reached by sat.lowest_out
+    let mut res = vec![];
+    let mut overlap = false;
+    let mut pred = betas.beta_satisfactions_sat_a.get(index).unwrap().clone();
+        dprintln(format!("   Sat {:?}", sat));
+        dprintln(format!("   pred {:?}", pred));
+
+        if pred.lowest_out > sat.lowest_out && index > 0 {
+            let loop_ind = index-1;
+            let mut remove_stack = Vec::new();
+            loop {
+                if let Some(pred_pred) = betas.beta_satisfactions_sat_a.get(loop_ind).clone() {
+                    if sat.lowest_out <= pred_pred.highest_out && (pred_pred.highest_seq >= sat.lowest_seq || pred_pred.highest_seq == sat.lowest_seq) {
+                        remove_stack.push(betas.beta_satisfactions_sat_a.remove(loop_ind))
+                    } else {
+                        break
+                    }
+                }
+            }
+
+            overlap = pred.current_tp >= sat.current_tp
+                || pred.current_tp+1 == sat.current_tp
+                || pred.highest_out >= sat.lowest_out
+                || pred.highest_out+1 == sat.lowest_out;
+
+            if remove_stack.is_empty() {
+                pred.prev_tp = min(sat.prev_tp, pred.prev_tp);
+                pred.current_tp = max(sat.current_tp, pred.current_tp);
+
+                pred.lowest_seq = min(pred.lowest_seq, sat.lowest_seq);
+                pred.highest_seq = max(pred.highest_seq, sat.highest_seq);
+
+                pred.lowest_out = min(pred.lowest_out, sat.lowest_out);
+                pred.highest_out = max(pred.highest_out, sat.highest_out);
+            } else {
+                let mut base_elem = remove_stack[0].clone();
+                for elem in remove_stack.iter().skip(1) {
+                    res.push(base_elem.highest_out+1..elem.lowest_out);
+                    base_elem.prev_tp = min(base_elem.prev_tp, elem.prev_tp);
+                    base_elem.current_tp = max(base_elem.current_tp, elem.current_tp);
+                    base_elem.lowest_seq = min(base_elem.lowest_seq, elem.lowest_seq);
+                    base_elem.highest_seq = max(base_elem.highest_seq, elem.highest_seq);
+                    base_elem.lowest_out = min(base_elem.lowest_out, elem.lowest_out);
+                    base_elem.highest_out = max(base_elem.highest_out, elem.highest_out);
+                }
+
+                res.push(base_elem.highest_out+1..sat.lowest_out);
+
+                pred.prev_tp = min(pred.prev_tp, sat.prev_tp);
+                pred.current_tp = max(pred.current_tp, sat.current_tp);
+                pred.lowest_seq = min(pred.lowest_seq, sat.lowest_seq);
+                pred.highest_seq = max(pred.highest_seq, sat.highest_seq);
+                pred.lowest_out = min(pred.lowest_out, sat.lowest_out);
+                pred.highest_out = max(pred.highest_out, sat.highest_out);
+
+                pred.prev_tp = min(pred.prev_tp, base_elem.prev_tp);
+                pred.current_tp = max(pred.current_tp, base_elem.current_tp);
+                pred.lowest_seq = min(pred.lowest_seq, base_elem.lowest_seq);
+                pred.highest_seq = max(pred.highest_seq, base_elem.highest_seq);
+                pred.lowest_out = min(pred.lowest_out, base_elem.lowest_out);
+                pred.highest_out = max(pred.highest_out, base_elem.highest_out);
+            }
+
+    }
+
+    if overlap && index+1 < betas.beta_satisfactions_sat_a.len() && is_succ {
+        betas.beta_satisfactions_sat_a.remove(index+1);
+    }
+    dprintln(format!("   res {:?}", res));
     res
 }
 
@@ -463,7 +543,12 @@ fn insert_handle_succ(betas: &mut Sats, sat: SatA, index: usize) -> Vec<Range<us
         }
     } else {
         dprintln("     Case 2".to_string());
+        //Sat  SatA { prev_tp: 35, current_tp: 35, lowest_seq: 35, lowest_out: 37, highest_seq: 49, highest_out: 44, init: true }
+        //Succ SatA { prev_tp: 39, current_tp: 46, lowest_seq: 39, lowest_out: 44, highest_seq: 49, highest_out: 49, init: true }
+
+        // =>  SatA { prev_tp: 35, current_tp: 46, lowest_seq: 35, lowest_out: 37, highest_seq: 49, highest_out: 49, init: true }
         // extends a single succ to the left
+        dprintln(format!("     low {} .. succ.low {}", sat.lowest_out, succ.lowest_out));
         ranges.push(sat.lowest_out..succ.lowest_out);
         succ.prev_tp     = min(succ.prev_tp, sat.prev_tp);
         succ.current_tp  = max(succ.current_tp, sat.current_tp);
@@ -471,6 +556,7 @@ fn insert_handle_succ(betas: &mut Sats, sat: SatA, index: usize) -> Vec<Range<us
         succ.lowest_seq  = min(succ.lowest_seq, sat.lowest_seq);
         succ.highest_seq = max(succ.highest_seq, sat.highest_seq);
         succ.highest_out = max(succ.highest_out, sat.highest_out);
+        dprintln(format!("        After Succ {:?}", succ));
     }
 
     betas.beta_satisfactions_sat_a[index] = succ;
