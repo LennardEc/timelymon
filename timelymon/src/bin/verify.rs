@@ -159,8 +159,8 @@ fn main() {
             let functions = vec![
                 //("".to_string(), InOrder),
                 //("reverse_".to_string(), Reverse),
-                ("reorder_epoch_".to_string(), OooEpoch),
-                //("reorder_tuple_".to_string(), OooTuple),
+                //("reorder_epoch_".to_string(), OooEpoch),
+                ("reorder_tuple_".to_string(), OooTuple),
                 //("delay_input".to_string(), Delay)
             ];
             for i in 0..num_runs {
@@ -258,8 +258,7 @@ fn input_function(policy: String, path_data: String, path_result: String, worker
             let mut rng = rand::thread_rng();
             let mut indices : Vec<usize> = (0..times.len()).collect();
             indices.shuffle(&mut rng);
-            //let indices = vec![24, 44, 11, 35, 36, 19, 14, 30, 12, 45, 41, 46, 5, 33, 21, 31, 42, 40, 23, 37, 4, 32, 38, 27, 6, 13, 22, 9, 26, 10, 0, 3, 43, 15, 8, 16, 1, 47, 34, 28, 17, 39, 49, 29, 25, 48, 20, 7, 2, 18];
-
+            //let indices = vec![16, 3, 18, 31, 25, 30, 19, 49, 42, 13, 26, 22, 6, 36, 4, 24, 8, 32, 5, 34, 41, 37, 10, 35, 44, 1, 27, 39, 43, 0, 45, 28, 17, 7, 9, 33, 14, 20, 47, 40, 11, 46, 15, 21, 12, 29, 48, 38, 2, 23];
             let mut tmp_times = Vec::with_capacity(times.len());
             //let mut tmp_times_tp = Vec::with_capacity(times.len());
             let mut tmp_datas = Vec::with_capacity(datas.len());
