@@ -7,7 +7,7 @@ use crate::operators::data_structures::overlap_free_sequences::past::variant_0_b
 use crate::operators::data_structures::overlap_free_sequences::past::variant_0_inf::{insert_variant_0_inf, is_relevant_0_inf, once_insert_0_inf, process_time_once_0_inf, update_variant_0_inf};
 use crate::operators::data_structures::overlap_free_sequences::past::variant_a_b::{insert_variant_a_b, is_relevant_a_b, once_insert_a_b, process_time_once_a_b, update_variant_a_b};
 use crate::operators::data_structures::overlap_free_sequences::past::variant_a_inf::{insert_variant_a_inf, is_relevant_a_inf, once_insert_a_inf, process_time_once_a_inf, update_variant_a_inf};
-use crate::operators::data_structures::overlap_free_sequences::types::{Sat0, SatA};
+use crate::operators::data_structures::overlap_free_sequences::types::{FutureSat0, PastSat0, SatA};
 use crate::operators::data_structures::shared_functionalities::max_tp;
 use crate::timeunits::TimeInterval;
 
@@ -132,7 +132,7 @@ pub fn init_overlap_free_past(interval: TimeInterval) -> Box<dyn OverlapFreeSequ
 #[derive(Hash, Eq, Clone, Debug, PartialEq, PartialOrd, Ord)]
 pub struct BetaSatisfaction0 {
     pub(crate) timepoints: BTreeSet<usize>,
-    pub(crate) satisfactions_sat_0: Vec<Sat0>,
+    pub(crate) satisfactions_sat_0: Vec<PastSat0>,
     insert_variant: fn(&mut BetaSatisfaction0, usize, TimeInterval, &mut ObservationSequence) -> Vec<Range<usize>>,
     pub(crate) process_time: fn(&mut BetaSatisfaction0, TimeInterval, &mut ObservationSequence, Range<usize>) -> Vec<Range<usize>>,
     pub(crate) insert_data: fn(&mut BetaSatisfaction0, usize, usize, usize, bool) -> Vec<Range<usize>>,
@@ -365,7 +365,7 @@ mod test {
     use crate::operators::data_structures::overlap_free_sequences::past::variant_0_inf::{insert_variant_0_inf, is_relevant_0_inf, once_insert_0_inf, process_time_once_0_inf, update_variant_0_inf};
     use crate::operators::data_structures::overlap_free_sequences::past::variant_a_b::{insert_variant_a_b, is_relevant_a_b, once_insert_a_b, process_time_once_a_b, update_variant_a_b};
     use crate::operators::data_structures::overlap_free_sequences::past::variant_a_inf::{insert_variant_a_inf, is_relevant_a_inf, once_insert_a_inf, process_time_once_a_inf, update_variant_a_inf};
-    use crate::operators::data_structures::overlap_free_sequences::types::{Sat0, SatA};
+    use crate::operators::data_structures::overlap_free_sequences::types::{PastSat0, SatA};
     use crate::timeunits::TimeInterval;
     use crate::TS::{FINITE, INFINITY};
 
@@ -455,13 +455,13 @@ mod test {
     #[test]
     fn property_0_insert_a_inf() {
         let data = vec![
-            Sat0::new((0, 0, 0, false)),
-            Sat0::new((3, 0, 0, false)),
-            Sat0::new((6, 0, 0, false)),
+            PastSat0::new((0, 0, 0, false)),
+            PastSat0::new((3, 0, 0, false)),
+            PastSat0::new((6, 0, 0, false)),
         ];
 
         let expected_state = vec![
-            Sat0::new((0, 0, 0, false)),
+            PastSat0::new((0, 0, 0, false)),
         ];
         let expected_output = vec![];
 
@@ -496,13 +496,13 @@ mod test {
     #[test]
     fn property_0_update_a_inf() {
         let data = vec![
-            Sat0::new((0, 0, 0, false)),
-            Sat0::new((3, 0, 0, false)),
-            Sat0::new((6, 0, 0, false)),
+            PastSat0::new((0, 0, 0, false)),
+            PastSat0::new((3, 0, 0, false)),
+            PastSat0::new((6, 0, 0, false)),
         ];
 
         let expected_state = vec![
-            Sat0::new((0, 0, 0, false)),
+            PastSat0::new((0, 0, 0, false)),
         ];
         let expected_output = vec![1usize, 2usize, 3usize, 4usize, 5usize, 6usize, 7usize];
 
@@ -554,13 +554,13 @@ mod test {
     #[test]
     fn property_0_update_0_inf() {
         let data = vec![
-            Sat0::new((0, 0, 0, true)),
-            Sat0::new((3, 3, 3, true)),
-            Sat0::new((6, 6, 6, true)),
+            PastSat0::new((0, 0, 0, true)),
+            PastSat0::new((3, 3, 3, true)),
+            PastSat0::new((6, 6, 6, true)),
         ];
 
         let expected_state = vec![
-            Sat0::new((0, 0, 7, true)),
+            PastSat0::new((0, 0, 7, true)),
         ];
         let expected_output = vec![7usize];
 
@@ -612,11 +612,11 @@ mod test {
     #[test]
     fn property_1_update_0_inf() {
         let data = vec![
-            Sat0::new((0, 0, 0, true)),
+            PastSat0::new((0, 0, 0, true)),
         ];
 
         let expected_state = vec![
-            Sat0::new((0, 0, 7, true)),
+            PastSat0::new((0, 0, 7, true)),
         ];
         let expected_output = vec![1usize, 2usize, 3usize, 4usize, 5usize, 6usize, 7usize];
 
@@ -666,35 +666,35 @@ mod test {
 
     #[test]
     fn test_find_neighbours() {
-        let v = Vec::from([Sat0::new((0, 0, 0, false)), Sat0::new((2, 2, 2, false))]);
+        let v = Vec::from([PastSat0::new((0, 0, 0, false)), PastSat0::new((2, 2, 2, false))]);
         assert_eq!((Some(0), Some(1)), find_neighbours(&v, 1));
         assert_eq!((Some(1), None), find_neighbours(&v, 3));
 
-        let v = Vec::from([Sat0::new((0, 0, 0, false)), Sat0::new((2, 2, 2, false)), Sat0::new((5, 5, 5, false))]);
+        let v = Vec::from([PastSat0::new((0, 0, 0, false)), PastSat0::new((2, 2, 2, false)), PastSat0::new((5, 5, 5, false))]);
         assert_eq!((Some(1), Some(2)), find_neighbours(&v, 3));
         assert_eq!((Some(2), None), find_neighbours(&v, 6));
 
-        let v = Vec::from([Sat0::new((2, 2, 2, false)), Sat0::new((5, 5, 5, false))]);
+        let v = Vec::from([PastSat0::new((2, 2, 2, false)), PastSat0::new((5, 5, 5, false))]);
         assert_eq!((None, Some(0)), find_neighbours(&v, 1));
         assert_eq!((None, Some(0)), find_neighbours(&v, 0));
     }
 
     #[test]
     fn test_find_range() {
-        let v = Vec::from([Sat0::new((0, 0, 0, false)), Sat0::new((2, 2, 2, false))]);
+        let v = Vec::from([PastSat0::new((0, 0, 0, false)), PastSat0::new((2, 2, 2, false))]);
         assert_eq!((Some(0), Some(0)), range_0_b(0, 1, &v, Some(0), Some(2)));
         assert_eq!((Some(1), Some(1)), range_0_b(2, 3, &v, Some(0), Some(2)));
 
-        let v = Vec::from([Sat0::new((0, 0, 0, false)), Sat0::new((2, 2, 2, false)), Sat0::new((5, 5, 5, false))]);
+        let v = Vec::from([PastSat0::new((0, 0, 0, false)), PastSat0::new((2, 2, 2, false)), PastSat0::new((5, 5, 5, false))]);
         assert_eq!((Some(1), Some(1)), range_0_b(2, 3, &v, Some(0), Some(5)));
         assert_eq!((Some(1), Some(2)), range_0_b(2, 6, &v, Some(0), Some(5)));
         assert_eq!((None, None), range_0_b(6, 7, &v, Some(0), Some(5)));
 
-        let v = Vec::from([Sat0::new((2, 2, 2, false)), Sat0::new((5, 5, 5, false))]);
+        let v = Vec::from([PastSat0::new((2, 2, 2, false)), PastSat0::new((5, 5, 5, false))]);
         assert_eq!((None, None), range_0_b(1, 1, &v, Some(2), Some(5)));
         assert_eq!((None, None), range_0_b(0, 1, &v, Some(2), Some(5)));
 
-        let v = vec![Sat0::new((0, 0, 0, true)), Sat0::new((3, 3, 3, true)), Sat0::new((6, 6, 6, true)), ];
+        let v = vec![PastSat0::new((0, 0, 0, true)), PastSat0::new((3, 3, 3, true)), PastSat0::new((6, 6, 6, true)), ];
         assert_eq!((Some(0), Some(0)), range_0_b(0, 1, &v, Some(0), Some(6)));
         assert_eq!((Some(1), Some(1)), range_0_b(3, 4, &v, Some(0), Some(6)));
     }
@@ -733,13 +733,13 @@ mod test {
     #[test]
     fn property_1_insert_0_b() {
         let data = vec![
-            Sat0::new((0, 0, 2, true)),
-            Sat0::new((1, 1, 1, true)),
-            Sat0::new((2, 2, 4, true)),
-            Sat0::new((3, 3, 3, true)),
+            PastSat0::new((0, 0, 2, true)),
+            PastSat0::new((1, 1, 1, true)),
+            PastSat0::new((2, 2, 4, true)),
+            PastSat0::new((3, 3, 3, true)),
         ];
 
-        let expected_state = vec![Sat0::new((3, 0, 4, true))];
+        let expected_state = vec![PastSat0::new((3, 0, 4, true))];
         let expected_output = vec![0usize,1usize,2usize,3usize,4usize];
 
         let mut c = 1;
@@ -766,12 +766,12 @@ mod test {
     #[test]
     fn property_2_insert_0_b() {
         let data = vec![
-            Sat0::new((0, 0, 8, true)),
-            Sat0::new((2, 2, 4, true)),
-            Sat0::new((3, 3, 3, true)),
+            PastSat0::new((0, 0, 8, true)),
+            PastSat0::new((2, 2, 4, true)),
+            PastSat0::new((3, 3, 3, true)),
         ];
 
-        let expected_state = vec![Sat0::new((3, 0, 10, true))];
+        let expected_state = vec![PastSat0::new((3, 0, 10, true))];
         let expected_output = vec![0usize,1usize,2usize,3usize,4usize,5usize,6usize,7usize,8usize];
 
         let mut c = 1;
@@ -798,15 +798,15 @@ mod test {
     #[test]
     fn property_3_insert_0_b() {
         let data = vec![
-            Sat0::new((0, 0, 1, true)),
-            Sat0::new((2, 2, 4, true)),
-            Sat0::new((3, 3, 3, true)),
+            PastSat0::new((0, 0, 1, true)),
+            PastSat0::new((2, 2, 4, true)),
+            PastSat0::new((3, 3, 3, true)),
 
-            Sat0::new((6, 6, 7, true)),
-            Sat0::new((7, 7, 9, true))
+            PastSat0::new((6, 6, 7, true)),
+            PastSat0::new((7, 7, 9, true))
         ];
 
-        let expected_state = vec![Sat0::new((3, 0, 4, true)), Sat0::new((7, 6, 9, true))];
+        let expected_state = vec![PastSat0::new((3, 0, 4, true)), PastSat0::new((7, 6, 9, true))];
         let expected_output = vec![0usize,1usize,2usize,3usize,4usize,6usize,7usize,8usize,9usize];
 
         let mut c = 1;
@@ -833,10 +833,10 @@ mod test {
     #[test]
     fn parking() {
         let data = vec![
-            Sat0::new((0, 0, 0, false)),
-            Sat0::new((1, 0, 0, false)),
-            Sat0::new((2, 0, 0, false)),
-            Sat0::new((3, 0, 0, false)),
+            PastSat0::new((0, 0, 0, false)),
+            PastSat0::new((1, 0, 0, false)),
+            PastSat0::new((2, 0, 0, false)),
+            PastSat0::new((3, 0, 0, false)),
         ];
 
         let expected_state = vec![SatA::new((0, 0, 0, false)), SatA::new((1, 0, 0, false)), SatA::new((2, 0, 0, false)), SatA::new((3, 0, 0, false))];
@@ -855,10 +855,10 @@ mod test {
     #[test]
     fn property_1_insert_a_b() {
         let data = vec![
-            Sat0::new((0, 0, 2, true)),
-            Sat0::new((1, 0, 0, false)),
-            Sat0::new((2, 2, 4, true)),
-            Sat0::new((3, 0, 0, false)),
+            PastSat0::new((0, 0, 2, true)),
+            PastSat0::new((1, 0, 0, false)),
+            PastSat0::new((2, 2, 4, true)),
+            PastSat0::new((3, 0, 0, false)),
         ];
 
         let mut x = SatA::new((2, 0, 4, true));
@@ -894,9 +894,9 @@ mod test {
     #[test]
     fn property_2_insert_a_b() {
         let data = vec![
-            Sat0::new((0, 1, 8, true)),
-            Sat0::new((2, 4, 4, true)),
-            Sat0::new((3, 5, 5, true)),
+            PastSat0::new((0, 1, 8, true)),
+            PastSat0::new((2, 4, 4, true)),
+            PastSat0::new((3, 5, 5, true)),
         ];
 
         let expected_state = vec![SatA::init((0, 3, 1, 8, true))];
@@ -926,12 +926,12 @@ mod test {
     #[test]
     fn property_3_insert_a_b() {
         let data = vec![
-            Sat0::new((0, 0, 1, true)),
-            Sat0::new((2, 2, 4, true)),
-            Sat0::new((3, 3, 3, true)),
+            PastSat0::new((0, 0, 1, true)),
+            PastSat0::new((2, 2, 4, true)),
+            PastSat0::new((3, 3, 3, true)),
 
-            Sat0::new((6, 6, 7, true)),
-            Sat0::new((7, 7, 9, true))
+            PastSat0::new((6, 6, 7, true)),
+            PastSat0::new((7, 7, 9, true))
         ];
 
         let mut x = SatA::new((3, 0, 4, true));
@@ -967,9 +967,9 @@ mod test {
     #[test]
     fn property_0_update_a_b() {
         let data = vec![
-            Sat0::new((0, 0, 0, false)),
-            Sat0::new((3, 0, 0, false)),
-            Sat0::new((6, 0, 0, false)),
+            PastSat0::new((0, 0, 0, false)),
+            PastSat0::new((3, 0, 0, false)),
+            PastSat0::new((6, 0, 0, false)),
         ];
 
         let expected_state = vec![
@@ -1040,9 +1040,9 @@ mod test {
     #[test]
     fn property_1_update_a_b() {
         let data = vec![
-            Sat0::new((0, 0, 0, false)),
-            Sat0::new((2, 0, 0, false)),
-            Sat0::new((4, 0, 0, false))
+            PastSat0::new((0, 0, 0, false)),
+            PastSat0::new((2, 0, 0, false)),
+            PastSat0::new((4, 0, 0, false))
         ];
 
         let expected_state = vec![

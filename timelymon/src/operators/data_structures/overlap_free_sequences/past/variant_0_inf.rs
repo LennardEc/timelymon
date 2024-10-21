@@ -2,7 +2,7 @@ use std::cmp::{max, min};
 use std::ops::Range;
 use crate::operators::data_structures::observation_sequence::ObservationSequence;
 use crate::operators::data_structures::overlap_free_sequences::past::overlap_free_sequence::BetaSatisfaction0;
-use crate::operators::data_structures::overlap_free_sequences::types::Sat0;
+use crate::operators::data_structures::overlap_free_sequences::types::PastSat0;
 use crate::operators::data_structures::shared_functionalities::{max_tp, min_tp};
 use crate::timeunits::TimeInterval;
 
@@ -50,7 +50,7 @@ pub fn once_insert_0_inf(betas: &mut BetaSatisfaction0, tp: usize, lowest: usize
         betas.timepoints.insert(tp);
         betas.min_tp = min_tp(betas.min_tp, tp);
         betas.max_tp = max_tp(betas.max_tp, tp);
-        betas.satisfactions_sat_0.push(Sat0::new((tp, lowest, highest, init)));
+        betas.satisfactions_sat_0.push(PastSat0::new((tp, lowest, highest, init)));
         //println!(" Base Case");
         return vec![lowest..highest + 1]
     }

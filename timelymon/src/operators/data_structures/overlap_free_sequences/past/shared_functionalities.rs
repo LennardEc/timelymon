@@ -1,9 +1,9 @@
 use std::cmp::{Ordering};
-use crate::operators::data_structures::overlap_free_sequences::types::{Sat0, SatA};
+use crate::operators::data_structures::overlap_free_sequences::types::{PastSat0, SatA};
 
 
 // todo test function range_0_b and range_a_b
-pub fn range_0_b(lower: usize, upper: usize, betas: &Vec<Sat0>, min_opt: Option<usize>, max_opt: Option<usize>) -> (Option<usize>, Option<usize>) {
+pub fn range_0_b(lower: usize, upper: usize, betas: &Vec<PastSat0>, min_opt: Option<usize>, max_opt: Option<usize>) -> (Option<usize>, Option<usize>) {
     if betas.is_empty() {
         //println!("  is empty");
         return (None, None)
@@ -101,7 +101,7 @@ pub fn range_a_b(lower: usize, upper: usize, betas: &Vec<SatA>, min_opt: Option<
 }
 
 
-pub fn find_neighbours(v: &Vec<Sat0>, tp: usize) -> (Option<usize>, Option<usize>){
+pub fn find_neighbours(v: &Vec<PastSat0>, tp: usize) -> (Option<usize>, Option<usize>){
     if v.len() == 1 {
         // only one element decide if its the pred or succ of tp
         if v[0].lowest > tp {
@@ -126,7 +126,7 @@ pub fn find_neighbours(v: &Vec<Sat0>, tp: usize) -> (Option<usize>, Option<usize
     }
 }
 
-pub fn find_index_sat0(tmp : &Vec<Sat0>, k: usize) -> Option<usize> {
+pub fn find_index_sat0(tmp : &Vec<PastSat0>, k: usize) -> Option<usize> {
     let mut start = 0i64;
     let mut end = (tmp.len() - 1) as i64;
     // Traverse the search space
@@ -150,7 +150,7 @@ pub fn find_index_sat0(tmp : &Vec<Sat0>, k: usize) -> Option<usize> {
     return Some((end + 1) as usize);
 }
 
-fn compare_sat0(tup : &Sat0, time_point : usize) -> i8 {
+fn compare_sat0(tup : &PastSat0, time_point : usize) -> i8 {
     let tup_tp = tup.tp;
     if time_point > tup_tp {
         1

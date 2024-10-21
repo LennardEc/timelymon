@@ -1,32 +1,31 @@
 use std::cmp::Ordering;
 use std::ops::Range;
 
+
 #[derive(Hash, Eq, Clone, Debug)]
-pub struct Sat0 {
+pub struct FutureSat0 {
     pub(crate) tp: usize,
     pub(crate) lowest: usize,
-    pub(crate) highest: usize,
-    pub(crate) init: bool
+    pub(crate) highest: usize
 }
 
-impl Sat0 {
-    pub fn new(tup: (usize, usize, usize, bool)) -> Sat0 {
-        Sat0 {
+impl FutureSat0 {
+    pub fn new(tup: (usize, usize, usize)) -> FutureSat0 {
+        FutureSat0 {
             tp: tup.0,
             lowest: tup.1,
-            highest: tup.2,
-            init: tup.3,
+            highest: tup.2
         }
     }
 }
 
-impl PartialEq<Self> for Sat0 {
+impl PartialEq<Self> for FutureSat0 {
     fn eq(&self, other: &Self) -> bool {
         &self.tp == &other.tp
     }
 }
 
-impl PartialOrd<Self> for Sat0 {
+impl PartialOrd<Self> for FutureSat0 {
     fn partial_cmp(&self, other: &Self) -> Option<Ordering> {
         let self_tp = &self.tp;
         let other_tp = &other.tp;
@@ -40,7 +39,62 @@ impl PartialOrd<Self> for Sat0 {
     }
 }
 
-impl Ord for Sat0 {
+impl Ord for FutureSat0 {
+    fn cmp(&self, other: &Self) -> Ordering {
+        let self_tp = &self.tp;
+        let other_tp = &other.tp;
+        if self_tp > other_tp {
+            Ordering::Greater
+        } else if self_tp < other_tp {
+            Ordering::Less
+        } else {
+            Ordering::Equal
+        }
+    }
+}
+
+
+
+#[derive(Hash, Eq, Clone, Debug)]
+pub struct PastSat0 {
+    pub(crate) tp: usize,
+    pub(crate) lowest: usize,
+    pub(crate) highest: usize,
+    pub(crate) init: bool // should be removed
+}
+
+impl PastSat0 {
+    pub fn new(tup: (usize, usize, usize, bool)) -> PastSat0 {
+        PastSat0 {
+            tp: tup.0,
+            lowest: tup.1,
+            highest: tup.2,
+            init: tup.3,
+        }
+    }
+}
+
+impl PartialEq<Self> for PastSat0 {
+    fn eq(&self, other: &Self) -> bool {
+        &self.tp == &other.tp
+    }
+}
+
+impl PartialOrd<Self> for PastSat0 {
+    fn partial_cmp(&self, other: &Self) -> Option<Ordering> {
+        let self_tp = &self.tp;
+        let other_tp = &other.tp;
+        if self_tp > other_tp {
+            Some(Ordering::Greater)
+        } else if self_tp < other_tp {
+            Some(Ordering::Less)
+        } else {
+            Some(Ordering::Equal)
+        }
+    }
+}
+
+impl Ord for PastSat0 {
     fn cmp(&self, other: &Self) -> Ordering {
         let self_tp = &self.tp;
         let other_tp = &other.tp;

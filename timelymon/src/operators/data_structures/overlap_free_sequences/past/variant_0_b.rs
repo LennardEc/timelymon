@@ -5,7 +5,7 @@ use crate::operators::data_structures::observation_sequence::InfinityIntervalsRe
 use crate::operators::data_structures::overlap_free_sequences::past::overlap_free_sequence::BetaSatisfaction0;
 use crate::operators::data_structures::overlap_free_sequences::past::shared_functionalities::{find_neighbours, range_0_b};
 use crate::operators::data_structures::overlap_free_sequences::types::CompressedUpdateVariant0b::{Compressed, Uncompressed};
-use crate::operators::data_structures::overlap_free_sequences::types::{CompressedUpdateVariant0b, Sat0};
+use crate::operators::data_structures::overlap_free_sequences::types::{CompressedUpdateVariant0b, PastSat0};
 use crate::operators::data_structures::shared_functionalities::{max_tp, min_tp};
 use crate::timeunits::TimeInterval;
 
@@ -140,7 +140,7 @@ pub fn once_insert_0_b(betas: &mut BetaSatisfaction0, tp: usize, lowest: usize, 
         betas.timepoints.insert(tp);
         betas.min_tp = Some(tp);
         betas.max_tp = Some(tp);
-        betas.satisfactions_sat_0.push(Sat0::new((tp, lowest, highest, init)));
+        betas.satisfactions_sat_0.push(PastSat0::new((tp, lowest, highest, init)));
         return vec![lowest..highest+1]
     }
 
@@ -174,7 +174,7 @@ pub fn once_insert_0_b(betas: &mut BetaSatisfaction0, tp: usize, lowest: usize, 
         };
         betas.min_tp = min_tp(betas.min_tp, tp);
         betas.max_tp = max_tp(betas.max_tp, tp);
-        betas.satisfactions_sat_0.insert(index, Sat0::new((tp, lowest, highest, init)));
+        betas.satisfactions_sat_0.insert(index, PastSat0::new((tp, lowest, highest, init)));
         vec![lowest..highest+1]
     } else if pred_overlap && !succ_overlap {
         //println!("Insert 3");
