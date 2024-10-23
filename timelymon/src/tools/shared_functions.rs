@@ -61,7 +61,8 @@ pub fn verify_results(actual: HashMap<usize, Vec<Vec<Constant>>>, mut expected: 
 
             for act_key in actual.keys().into_iter().sorted() {
                 if !expected.contains_key(act_key) {
-                    println!(" Too much {:?}", act_key)
+                    println!(" Too much {:?}", act_key);
+                    println!("  {:?}", actual.get(act_key))
                 }
             }
 
@@ -74,7 +75,7 @@ pub fn verify_results(actual: HashMap<usize, Vec<Vec<Constant>>>, mut expected: 
 
         }
 
-        //return false
+        return false
     }
 
     for (key, values1) in actual.iter().sorted() {

@@ -46,7 +46,7 @@ impl Ord for Sat0 {
 
 
 
-#[derive(Hash, Eq, Clone, Debug)]
+#[derive(Hash, Eq, Clone, Debug, Copy)]
 pub struct SatA {
     pub(crate) prev_tp: usize,
     pub(crate) current_tp: usize,
