@@ -1,6 +1,5 @@
 use std::cmp::{max, min};
-use std::collections::{BTreeSet, HashSet};
-use std::fmt::format;
+use std::collections::{BTreeSet};
 use std::ops::Range;
 use crate::constants::dprintln;
 use crate::operators::data_structures::observation_sequence::{InfinityIntervalsReturn, ObservationSequence, TimeSeq};
@@ -333,7 +332,7 @@ fn insert_into_satisfactions(sats: &mut Sats, sat: SatA) -> Vec<Range<usize>> {
         let over_reaches_pred = pred_elem.lowest_out > sat.lowest_out;
         if over_reaches_pred {
             dprintln(" complex pred".to_string());
-            insert_handle_pred_complex(sats, sat, opt_pred.unwrap())
+            insert_handle_pred_complex(sats, sat, opt_pred.unwrap(), true)
         } else {
             insert_handle_pred_simple(sats, sat, opt_pred.unwrap(), true, false)
         }
@@ -353,15 +352,16 @@ fn insert_into_satisfactions(sats: &mut Sats, sat: SatA) -> Vec<Range<usize>> {
 
         if over_reaches_pred {
             dprintln("             pred complex Both".to_string());
-            println!("    pred complex Both");
-            println!("\n   curr {:?}", curr_elem);
-            println!("   pred {:?}", pred_elem);
-            println!("   res  {:?}\n", res);
+            dprintln(format!("    pred complex Both"));
+            dprintln(format!("\n   curr {:?}", curr_elem));
+            dprintln(format!("   pred {:?}", pred_elem));
+            dprintln(format!("   res  {:?}\n", res));
 
-            let mut pred_res = insert_handle_pred_complex(sats, curr_elem.clone(), opt_pred.unwrap());
+            let mut pred_res = insert_handle_pred_complex(sats, curr_elem.clone(), opt_pred.unwrap(), false);
             //panic!("pred complex Both");
+            dprintln(format!(" upper range {:?}", upper_range));
             pred_res.push(upper_range);
-            println!("  pred res {:?}", pred_res);
+            dprintln(format!("  pred res {:?}", pred_res));
             //process_ouput
             return pred_res
         } else {
@@ -418,7 +418,7 @@ fn insert_handle_pred_simple(betas: &mut Sats, sat: SatA, index: usize, output: 
 
 
 // assumption element at index exists
-fn insert_handle_pred_complex(betas: &mut Sats, sat: SatA, index: usize) -> Vec<Range<usize>> {
+fn insert_handle_pred_complex(betas: &mut Sats, sat: SatA, index: usize, no_succ: bool) -> Vec<Range<usize>> {
     // todo remove all preds that are reached by sat.lowest_out
     let mut res = vec![];
     let mut pred = betas.beta_satisfactions_sat_a.get(index).unwrap().clone();
@@ -426,6 +426,10 @@ fn insert_handle_pred_complex(betas: &mut Sats, sat: SatA, index: usize) -> Vec<
     dprintln(format!("   pred {:?}", pred));
 
     dprintln(format!("   Index {:?}", index));
+
+    if sat.highest_out > pred.highest_out && no_succ {
+        res.push(pred.highest_out+1 .. sat.highest_out+1)
+    }
 
     if pred.lowest_out > sat.lowest_out && index > 0 {
         let mut loop_ind = index-1;
@@ -485,11 +489,18 @@ fn insert_handle_pred_complex(betas: &mut Sats, sat: SatA, index: usize) -> Vec<
         dprintln(format!("    Betas before {:?}", betas.beta_satisfactions_sat_a));
         betas.beta_satisfactions_sat_a[(index-offset)] = pred;
         dprintln(format!("    After {:?}", betas.beta_satisfactions_sat_a));
+    } else {
+        dprintln(format!("   Zero pred "));
+        if pred.lowest_out > sat.lowest_out {
+            //handle case with index 0
+            if sat.lowest_out < pred.lowest_out {
+                res.push(sat.lowest_out..pred.lowest_out);
+            }
+            merge_elems(&mut pred, &sat);
+            betas.beta_satisfactions_sat_a[index] = pred;
+        }
     }
 
-    /*if overlap && index+1 < betas.beta_satisfactions_sat_a.len() && is_succ {
-        betas.beta_satisfactions_sat_a.remove(index+1);
-    }*/
     dprintln(format!("   res {:?}", res));
     res
 }
