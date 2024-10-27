@@ -1,5 +1,5 @@
 use std::cmp::{max, min};
-use std::collections::BTreeSet;
+use std::collections::{BTreeSet, HashSet};
 use std::fmt::format;
 use std::ops::Range;
 use crate::constants::dprintln;
@@ -204,6 +204,9 @@ fn single_insert(sats: &mut Sats, sat: SatA) -> Vec<Range<usize>> {
         dprintln("  Case 1".to_string());
         return if prev_connects {
             dprintln("  Case 1.1".to_string());
+            if sat.lowest_out < curr.lowest_out {
+                res.push(sat.lowest_out..curr.lowest_out);
+            }
             res.push(curr.highest_out+1..sat.highest_out+1);
             curr.prev_tp     = min(curr.prev_tp, sat.prev_tp);
             curr.current_tp  = max(curr.current_tp, sat.current_tp);
@@ -329,45 +332,38 @@ fn insert_into_satisfactions(sats: &mut Sats, sat: SatA) -> Vec<Range<usize>> {
         let pred_elem = sats.beta_satisfactions_sat_a.get(opt_pred.unwrap()).unwrap();
         let over_reaches_pred = pred_elem.lowest_out > sat.lowest_out;
         if over_reaches_pred {
-            println!(" complex pred");
+            dprintln(" complex pred".to_string());
             insert_handle_pred_complex(sats, sat, opt_pred.unwrap())
         } else {
             insert_handle_pred_simple(sats, sat, opt_pred.unwrap(), true, false)
         }
     } else if !pred_overlap && succ_overlap {
         dprintln("            Succ".to_string());
-        // todo try to consolidate
-        if opt_succ.unwrap() > 1 {
-            let pred_elem = sats.beta_satisfactions_sat_a.get(opt_succ.unwrap()-1).unwrap();
-            let over_reaches_pred = pred_elem.lowest_out > sat.lowest_out;
-
-            if over_reaches_pred {
-                println!("             succ complex");
-                let x = insert_handle_pred_complex(sats, sat, opt_pred.unwrap());
-                let y = insert_handle_succ(sats, sat,opt_succ.unwrap());
-
-                println!("  {:?}\n  {:?}", x, y);
-                return y
-            }
-        }
-
         insert_handle_succ(sats, sat,opt_succ.unwrap())
     } else {
         dprintln("            Both".to_string());
+        let succ_elem = sats.beta_satisfactions_sat_a.get(opt_succ.unwrap()).unwrap().clone();
         let mut res = insert_handle_succ(sats, sat, opt_succ.unwrap());
         // get elem at opt_succ and pass those values to pred
 
         let curr_elem = sats.beta_satisfactions_sat_a.get(opt_succ.unwrap()).unwrap();
         let pred_elem = sats.beta_satisfactions_sat_a.get(opt_pred.unwrap()).unwrap();
         let over_reaches_pred = pred_elem.lowest_out > curr_elem.lowest_out;
+        let upper_range = pred_elem.highest_out+1..succ_elem.lowest_out;
 
         if over_reaches_pred {
-            dprintln("             pred complex".to_string());
-            println!("             pred complex");
+            dprintln("             pred complex Both".to_string());
+            println!("    pred complex Both");
             println!("\n   curr {:?}", curr_elem);
             println!("   pred {:?}", pred_elem);
             println!("   res  {:?}\n", res);
-            return res
+
+            let mut pred_res = insert_handle_pred_complex(sats, curr_elem.clone(), opt_pred.unwrap());
+            //panic!("pred complex Both");
+            pred_res.push(upper_range);
+            println!("  pred res {:?}", pred_res);
+            //process_ouput
+            return pred_res
         } else {
             dprintln("             pred simple".to_string());
 
@@ -436,7 +432,7 @@ fn insert_handle_pred_complex(betas: &mut Sats, sat: SatA, index: usize) -> Vec<
         let mut offset = 0;
         let mut remove_stack = Vec::new();
         loop {
-            println!("  loop ind {:?}", loop_ind);
+            dprintln(format!("  loop ind {:?}", loop_ind));
             if let Some(pred_pred) = betas.beta_satisfactions_sat_a.get(loop_ind).clone() {
                 dprintln(format!("     @{loop_ind} pred pred {:?}", pred_pred));
                 dprintln(format!("       sat.low {:?} <= pred_pred.high_out {:?} && (pred_pred.highest_seq {:?} >= sat.lowest_seq {:?} || pred_pred.highest_seq {:?} == sat.lowest_seq {:?})", sat.lowest_out, pred_pred.highest_out, pred_pred.highest_seq, sat.lowest_seq, pred_pred.highest_seq, sat.lowest_seq));
