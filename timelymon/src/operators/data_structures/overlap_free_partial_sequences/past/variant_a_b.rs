@@ -24,9 +24,9 @@ pub fn insert_beta_variant(beta_alpha: &mut BetaAlphaSequence, valuation: Valuat
         }
     }
 
-    if beta_alpha.subscribers.get(&valuation).is_some() {
+    /*if beta_alpha.subscribers.get(&valuation).is_some() {
         dprintln(format!("  Before {}", beta_alpha.subscribers.get(&valuation).unwrap()));
-    }
+    }*/
     dprintln(format!("  PSeq: {:?}", beta_alpha.satisfactions.satisfactions));
     // find relevant partial sequence
     let relevant_seq = insert_beta_relevant_sequence(beta_alpha, tp);
@@ -207,12 +207,7 @@ fn single_insert(sats: &mut Sats, sat: SatA) -> Vec<Range<usize>> {
                 res.push(sat.lowest_out..curr.lowest_out);
             }
             res.push(curr.highest_out+1..sat.highest_out+1);
-            curr.prev_tp     = min(curr.prev_tp, sat.prev_tp);
-            curr.current_tp  = max(curr.current_tp, sat.current_tp);
-            curr.lowest_seq  = min(curr.lowest_seq, sat.lowest_seq);
-            curr.highest_seq = max(curr.highest_seq, sat.highest_seq);
-            curr.lowest_out  = min(curr.lowest_out, sat.lowest_out);
-            curr.highest_out = max(curr.highest_out, sat.highest_out);
+            merge_elems(curr, &sat);
             dprintln(format!("       Curr {:?}", curr));
             dprintln(format!("       res {:?}", res));
             res
@@ -234,12 +229,7 @@ fn single_insert(sats: &mut Sats, sat: SatA) -> Vec<Range<usize>> {
             if sat.highest_out > curr.highest_out {
                 res.push(curr.highest_out+1..sat.highest_out+1);
             }
-            curr.prev_tp     = min(curr.prev_tp, sat.prev_tp);
-            curr.current_tp  = max(curr.current_tp, sat.current_tp);
-            curr.lowest_seq  = min(curr.lowest_seq, sat.lowest_seq);
-            curr.highest_seq = max(curr.highest_seq, sat.highest_seq);
-            curr.lowest_out  = min(curr.lowest_out, sat.lowest_out);
-            curr.highest_out = max(curr.highest_out, sat.highest_out);
+            merge_elems(curr, &sat);
             dprintln(format!("       Curr {:?}", curr));
             dprintln(format!("       res {:?}", res));
             res
