@@ -162,8 +162,6 @@ fn insert_into_satisfactions(sats: &mut Sats, sat: Sat0) -> Vec<Range<usize>> {
         let mut res = insert_handle_succ(sats, sat, opt_succ.unwrap());
         //println!(" Res {:?}", res);
         // get elem at opt_succ and pass those values to pred
-
-        // todo
         if let Some(pred) = sats.beta_satisfactions_sat_0.get(opt_pred.unwrap()) {
             let mut tmp_res = res.clone();
             for r in tmp_res.iter_mut() {
@@ -173,7 +171,6 @@ fn insert_into_satisfactions(sats: &mut Sats, sat: Sat0) -> Vec<Range<usize>> {
             }
             res = tmp_res;
         }
-
 
         let sat = sats.beta_satisfactions_sat_0.get(opt_succ.unwrap()).unwrap().clone();
         insert_handle_pred(sats, sat, opt_pred.unwrap(), false, true);
@@ -275,7 +272,6 @@ fn insert_handle_succ(betas: &mut Sats, sat: Sat0, index: usize) -> Vec<Range<us
         //println!("    Succ {:?}", succ);
         // initial range
         ranges.push(sat.tp..succ.lowest_out);
-        // todo
         succ.lowest_out = min(succ.lowest_out, sat.lowest_out);
         succ.lowest_seq = min(succ.lowest_seq, sat.lowest_seq);
         succ.highest_seq = max(succ.highest_seq, sat.highest_seq);

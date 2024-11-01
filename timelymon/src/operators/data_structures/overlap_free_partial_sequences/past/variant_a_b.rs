@@ -35,7 +35,6 @@ pub fn insert_beta_variant(beta_alpha: &mut BetaAlphaSequence, valuation: Valuat
     // compute satisfactions
     let sat = insert_beta_compute_sat(relevant_seq, obs_seq, beta_alpha.interval, tp);
     dprintln(format!("  Sat: {:?}", sat));
-    //validate_sat(sat.clone(), "\ninsert beta");
 
     // insert into sats
     let x = insert_into_sats(beta_alpha, valuation.clone(), sat);
@@ -65,9 +64,6 @@ fn insert_beta_compute_sat(relevant_seq: Intervals, obs_seq: &mut ObservationSeq
                             }
                         }
                         InfinityIntervalsReturn::Interval(a, b) => {
-                            /*println!("        2");
-                            println!("          low {}\n          up {}", seq_low, seq_up);
-                            println!("          a {}\n          b {}", a, b);*/
                             let seq_up = seq_up as usize;
                             if a <= seq_up && b <= seq_up {
                                 //println!("        2.1");
@@ -373,7 +369,6 @@ fn insert_into_satisfactions(sats: &mut Sats, sat: SatA) -> Vec<Range<usize>> {
     };
 }
 
-
 fn insert_handle_pred_simple(betas: &mut Sats, sat: SatA, index: usize, output: bool, is_succ: bool) -> Vec<Range<usize>> {
     let mut res = vec![];
     let mut overlap = false;
@@ -406,10 +401,7 @@ fn insert_handle_pred_simple(betas: &mut Sats, sat: SatA, index: usize, output: 
     res
 }
 
-
-// assumption element at index exists
 fn insert_handle_pred_complex(betas: &mut Sats, sat: SatA, index: usize, no_succ: bool) -> Vec<Range<usize>> {
-    // todo remove all preds that are reached by sat.lowest_out
     let mut res = vec![];
     let mut pred = betas.beta_satisfactions_sat_a.get(index).unwrap().clone();
     dprintln(format!("   Sat {:?}", sat));
@@ -1548,7 +1540,6 @@ fn insert_time_sats_unpark(sats: &mut Sats, lower: usize, upper: usize, new_inte
 
     pending_updates
 }
-
 
 fn merge_ranges(ranges: Vec<Range<usize>>) -> Vec<Range<usize>> {
     //println!("Merge ranges {:?}", ranges);
