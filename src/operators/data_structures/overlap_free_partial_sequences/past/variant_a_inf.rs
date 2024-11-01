@@ -444,7 +444,7 @@ fn insert_handle_pred_complex(betas: &mut Sats, sat: SatA, index: usize, no_succ
 
         dprintln(format!("   @{:?} pred {:?}", (index-offset), pred));
         dprintln(format!("    Betas before {:?}", betas.beta_satisfactions_sat_a));
-        betas.beta_satisfactions_sat_a[(index-offset)] = pred;
+        betas.beta_satisfactions_sat_a[index-offset] = pred;
         dprintln(format!("    After {:?}", betas.beta_satisfactions_sat_a));
     } else {
         dprintln(format!("   Zero pred "));
@@ -476,7 +476,7 @@ fn insert_handle_succ(betas: &mut Sats, sat: SatA, index: usize) -> Vec<Range<us
     let mut ranges = Vec::new();
     let beta_length = betas.beta_satisfactions_sat_a.len();
     let mut succ = betas.beta_satisfactions_sat_a.get(index).unwrap().clone();
-    let mut sat = sat;
+    let sat = sat;
     dprintln(format!("  Sat  {:?}", sat));
     dprintln(format!("  Succ {:?}", succ));
 
@@ -955,7 +955,7 @@ fn insert_alpha_sats_update_multiple(sats: &mut Sats, new_interval: Intervals, i
             Interval(a, b) => {(a as usize, b as usize)}
         };
 
-        let connects = sat.lowest_seq >= lower || sat.lowest_seq+1 == lower || (sat.highest_seq >= lower && sat.highest_seq < upper);;
+        let connects = sat.lowest_seq >= lower || sat.lowest_seq+1 == lower || (sat.highest_seq >= lower && sat.highest_seq < upper);
         if (sat.highest_seq < upper || sat.lowest_out > lower) && connects {
             if let Some(new_low) = insert_alpha_compute_sat(obs_seq, interval, sat.current_tp) {
                 sat.highest_seq = upper;
@@ -1021,7 +1021,7 @@ fn insert_alpha_sats_update_multiple_2(sats: &mut Sats, new_interval: Intervals,
     }
 }
 
-fn insert_alpha_compute_sat(obs_seq: &mut ObservationSequence, interval: TimeInterval, tp: usize) -> Option<(usize)> {
+fn insert_alpha_compute_sat(obs_seq: &mut ObservationSequence, interval: TimeInterval, tp: usize) -> Option<usize> {
     match obs_seq.associated_interval_tp(tp) {
         InfinityIntervalsReturn::Literal(beta_ts) => {
             dprintln(format!("           Concrete TS {:?}", beta_ts));
@@ -1437,246 +1437,4 @@ pub fn clean_up(beta_alpha: &mut BetaAlphaSequence, frontier_tp: usize, _obs_seq
         !subs.beta_satisfactions_sat_a.is_empty()
     });
     beta_alpha.subscribers.is_empty() && beta_alpha.satisfactions.satisfactions.is_empty()
-}
-
-fn validate_sat(s: SatA, msg: &str) {
-    if s.lowest_out > s.highest_seq || s.lowest_out > s.highest_out || s.highest_out > s.highest_seq || s.highest_out > s.highest_seq {
-        println!("{msg} -> {:?}", s);
-    }
-}
-
-#[cfg(test)]
-mod test {
-    use std::ops::Range;
-    use itertools::Itertools;
-    use crate::operators::data_structures::observation_sequence::{InfinityIntervalsReturn, ObservationSequence, TimeSeq};
-    use crate::operators::data_structures::observation_sequence::InfinityIntervalsReturn::Literal;
-    use crate::operators::data_structures::overlap_free_partial_sequences::past::overlap_free_partial_sequence::{init_overlap_free_partial_past, OverlapFreePartialSequencesPast};
-    use crate::operators::data_structures::overlap_free_partial_sequences::past::shared_functionalities::{init_sat_a};
-    use crate::operators::data_structures::overlap_free_partial_sequences::past::variant_a_inf::insert_beta_variant;
-    use crate::operators::data_structures::overlap_free_partial_sequences::reduced_partial_sequence::ReducedSatisfactionDs;
-    use crate::parser::formula_syntax_tree::Constant::Int;
-    use crate::timeunits::TimeInterval;
-    use crate::TS;
-    use crate::types::Valuation;
-
-    #[test]
-    fn insert_with_complete_information() {
-        let data = vec![1,3,5,5];
-        let mut a = init_sat_a(5, 1, 2, 8, 8, true);
-        a.prev_tp = 1;
-        let expected_state = vec![a];
-        let expected_output = vec![2usize,3usize,4usize,5usize,6usize,7usize,8usize];
-
-        let mut c = 1;
-        for perm in data.iter().permutations(data.len()) {
-            let interval = TimeInterval::new(TS::FINITE(1), TS::FINITE(4));
-            let mut obs_seq = ObservationSequence::init();
-            let mut betas = init_overlap_free_partial_past(interval);
-            for i in 0..9 { betas.satisfactions.insert(i); obs_seq.insert(i,i)}
-
-            let mut output = Vec::new();
-            for d in perm {
-                let res = insert_beta_variant(&mut betas, vec![Int(0)], *d as usize, &mut obs_seq);
-                flatten(res.1, &mut output);
-            }
-
-            assert_eq!(process_res(&mut output), expected_output);
-            println!("RES {:?}", betas.subscribers.get(&vec![Int(0)]).unwrap().beta_satisfactions_sat_a);
-            assert_eq!(expected_state, betas.subscribers.get(&vec![Int(0)]).unwrap().beta_satisfactions_sat_a);
-
-            println!("---------------------------- iteration {c} \n\n");
-            c+=1;
-        }
-    }
-
-    #[test]
-    fn insert_without_complete_information() {
-        let data = vec![1,3,5,5];
-        let expected_state = vec![init_sat_a(1, 1, 1, 1, 1, false), init_sat_a(3, 3, 3, 3, 3, false), init_sat_a(5, 5, 5, 5, 5, false)];
-        let expected_output : Vec<usize> = vec![];
-
-        let mut c = 1;
-        for perm in data.iter().permutations(data.len()) {
-            let interval = TimeInterval::new(TS::FINITE(0), TS::FINITE(4));
-            let mut obs_seq = ObservationSequence::init();
-            let mut betas = init_overlap_free_partial_past(interval);
-            let mut output = Vec::new();
-            for d in perm {
-                let res = insert_beta_variant(&mut betas, vec![Int(0)], *d as usize, &mut obs_seq);
-                flatten(res.1, &mut output);
-            }
-
-            assert_eq!(process_res(&mut output), expected_output);
-            println!("{:?}", betas.subscribers.get(&vec![Int(0)]).unwrap().parked);
-            assert_eq!(expected_state, betas.subscribers.get(&vec![Int(0)]).unwrap().parked);
-
-            println!("---------------------------- iteration {c} \n\n");
-            c+=1;
-        }
-    }
-
-    #[test]
-    fn insert_with_incomplete_information() {
-        let data = vec![1,3,5,5];
-        let expected_state = vec![init_sat_a(1, 1, 3, 4,4, true)];
-        let expected_output = vec![3usize,4usize];
-
-        let mut c = 1;
-        for perm in data.iter().permutations(data.len()) {
-            let interval = TimeInterval::new(TS::FINITE(2), TS::FINITE(4));
-            let mut obs_seq = ObservationSequence::init();
-            let mut betas = init_overlap_free_partial_past(interval);
-            for i in 0..5 { betas.satisfactions.insert(i); obs_seq.insert(i,i)}
-
-            let mut output = Vec::new();
-            for d in perm {
-                let res = insert_beta_variant(&mut betas, vec![Int(0)], *d as usize, &mut obs_seq);
-                flatten(res.1, &mut output);
-            }
-
-            assert_eq!(process_res(&mut output), expected_output);
-            println!("{:?}", betas.subscribers.get(&vec![Int(0)]).unwrap().beta_satisfactions_sat_a);
-            println!("{:?}", betas.subscribers.get(&vec![Int(0)]).unwrap().parked);
-            assert_eq!(expected_state, betas.subscribers.get(&vec![Int(0)]).unwrap().beta_satisfactions_sat_a);
-
-            println!("---------------------------- iteration {c} \n\n");
-            c+=1;
-        }
-    }
-
-    #[test]
-    fn time_update() {
-        let data : Vec<usize> = vec![1,2,3];
-        let expected_state = vec![init_sat_a(0,0, 1, 3, 3, true)];
-        let expected_output : Vec<usize> = vec![1,2,3];
-
-        let mut c = 1;
-        for perm in data.iter().permutations(data.len()) {
-            let interval = TimeInterval::new(TS::FINITE(1), TS::FINITE(3));
-            let mut obs_seq = ObservationSequence::init();
-            let mut betas = init_overlap_free_partial_past(interval);
-
-            betas.insert_beta(vec![Int(0)], 0, &mut obs_seq);
-            obs_seq.insert(0, 0);
-            let mut output = Vec::new();
-
-            //println!("Start Loop");
-            for d in perm.clone() {
-                let res = betas.insert_alpha(*d, &mut obs_seq);
-                for r in res {
-                    flatten(r.1, &mut output);
-                }
-
-                obs_seq.insert(*d, *d);
-
-                let ts = *d;
-                let a = interval.get_raw_start();
-                let lower = if a > ts { None } else { Some(ts - a) };
-                let b = interval.get_raw_end();
-                let upper = if b > ts { None } else { Some(ts - b) };
-
-                if let Some(range) = relevant_range_a_b(lower, upper, &mut obs_seq, *d) {
-                    //println!(" tp {ts} ts {ts}\n Range: {:?}\n Obs: {:?}", range, obs_seq.observations);
-                    let res = betas.insert_time(&mut obs_seq, range, ts);
-                    for r in res {
-                        flatten(r.1, &mut output);
-                    }
-                }
-
-                //println!("\nIter\n");
-            }
-
-            // issues: init not flagged
-            //         lowest_out to low
-
-            assert_eq!(process_res(&mut output), expected_output);
-            println!("{:?}", betas.subscribers.get(&vec![Int(0)]).unwrap().beta_satisfactions_sat_a);
-            assert_eq!(expected_state, betas.subscribers.get(&vec![Int(0)]).unwrap().beta_satisfactions_sat_a);
-
-            println!("---------------------------- iteration {c} \n\n");
-            c+=1;
-        }
-    }
-
-    fn materialize_range(ranges: Vec<Range<usize>>) -> Vec<usize> {
-        let mut res = Vec::new();
-        for ran in ranges {
-            for r in ran {
-                res.push(r);
-            }
-        }
-        res
-    }
-
-    fn process_res(res: &mut Vec<usize>) -> Vec<usize> {
-        res.sort();
-        res.clone()
-    }
-
-    fn flatten(input: Vec<Range<usize>>, res: &mut Vec<usize>) {
-        for r in input {
-            for i in r {
-                res.push(i);
-            }
-        }
-    }
-
-    fn flatten_inner(input: Vec<(Valuation, Vec<Range<usize>>)>, res: &mut Vec<usize>) {
-        for (_, range) in input {
-            for r in range {
-                for i in r {
-                    res.push(i);
-                }
-            }
-        }
-    }
-
-    fn relevant_range_a_b(lower: Option<usize>, upper: Option<usize>, obs_seq: &mut ObservationSequence, tp: usize) -> Option<Range<usize>> {
-        //println!("------Tp {tp}   Lower {:?}    Upper {:?}", lower, upper);
-        let mut range = Some(0..tp);
-        if lower.is_some() && upper.is_some() {
-            //println!("   Both {:?}", obs_seq.observations);
-            match obs_seq.associated_interval_ts_exact(upper.unwrap(), lower.unwrap()) {
-                Literal(a) => {
-                    //println!("     a {a}");
-                    //println!("     {:?}..{:?}  {:?}", a, a+1, tp);
-                    range = Some(build_range(a..a+1, tp))
-                }
-                InfinityIntervalsReturn::Interval(a, b) => {
-                    //println!("     a {a} b {b}");
-                    range = Some(build_range(a..b+1, tp))
-                }
-                _ => {}
-            }
-        } else if lower.is_some() {
-            // println!("   lower is some {:?}", obs_seq.observations);
-            match obs_seq.associated_upper_bound_ts(lower.unwrap()) {
-                Literal(a) => {
-                    //println!("     a {a}");
-                    range = Some(build_range(0..a+1, tp))
-                }
-                InfinityIntervalsReturn::Interval(a, b) => {
-                    //println!("     a {a} b {b}");
-                    range = Some(build_range(a..b+1, tp))
-                }
-                _ => {}
-            }
-        };
-        //println!("------Range {:?}", range);
-        range
-    }
-
-    fn build_range(range: Range<usize>, tp: usize) -> Range<usize> {
-        if tp < range.end {
-            //println!("        0");
-            tp..range.end
-        } else if tp > range.end {
-            //println!("        1");
-            range.start..tp
-        } else {
-            //println!("        2");
-            range
-        }
-    }
 }

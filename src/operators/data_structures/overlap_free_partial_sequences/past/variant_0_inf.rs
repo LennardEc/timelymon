@@ -373,7 +373,6 @@ fn insert_alpha_sats_update_multiple(sats: &mut Sats, new_interval: Intervals, i
 pub fn update_time_variant(_beta_alpha: &mut BetaAlphaSequence, _obs_seq: &mut ObservationSequence, _relevant_range: Range<usize>, _tp: usize) -> Vec<(Valuation, Vec<Range<usize>>)> {vec![]}
 
 pub fn clean_up(beta_alpha: &mut BetaAlphaSequence, frontier_tp: usize, _obs_seq: &mut ObservationSequence) -> bool {
-    let intervals = beta_alpha.satisfactions.contains(frontier_tp);
     println!("  {:?}", beta_alpha.satisfactions.satisfactions);
     beta_alpha.subscribers.retain(|_, subs| {
         subs.beta_satisfactions_sat_0.retain(|sat| {

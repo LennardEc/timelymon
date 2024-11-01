@@ -7,7 +7,7 @@ use crate::operators::data_structures::overlap_free_sequences::past::variant_0_b
 use crate::operators::data_structures::overlap_free_sequences::past::variant_0_inf::{insert_variant_0_inf, is_relevant_0_inf, once_insert_0_inf, process_time_once_0_inf, update_variant_0_inf};
 use crate::operators::data_structures::overlap_free_sequences::past::variant_a_b::{insert_variant_a_b, is_relevant_a_b, once_insert_a_b, process_time_once_a_b, update_variant_a_b};
 use crate::operators::data_structures::overlap_free_sequences::past::variant_a_inf::{insert_variant_a_inf, is_relevant_a_inf, once_insert_a_inf, process_time_once_a_inf, update_variant_a_inf};
-use crate::operators::data_structures::overlap_free_sequences::types::{FutureSat0, PastSat0, SatA};
+use crate::operators::data_structures::overlap_free_sequences::types::{PastSat0, SatA};
 use crate::operators::data_structures::shared_functionalities::max_tp;
 use crate::timeunits::TimeInterval;
 
@@ -413,7 +413,7 @@ mod test {
         }
     }
 
-    fn init_overlap_free_pastA(_interval: TimeInterval) -> BetaSatisfactionA {
+    fn init_overlap_free_past_a(_interval: TimeInterval) -> BetaSatisfactionA {
         BetaSatisfactionA {
             timepoints: BTreeSet::new(),
             satisfactions_sat_a: Vec::new(),
@@ -842,7 +842,7 @@ mod test {
         let expected_state = vec![SatA::new((0, 0, 0, false)), SatA::new((1, 0, 0, false)), SatA::new((2, 0, 0, false)), SatA::new((3, 0, 0, false))];
 
         for perm in data.iter().permutations(data.len()) {
-            let mut betas = init_overlap_free_pastA(TimeInterval::new(FINITE(1), FINITE(2)));
+            let mut betas = init_overlap_free_past_a(TimeInterval::new(FINITE(1), FINITE(2)));
             for d in perm {
                 once_insert_a_b(&mut betas, d.tp, d.lowest, d.highest, d.init);
             }
@@ -870,7 +870,7 @@ mod test {
 
         let mut c = 1;
         for perm in data.iter().permutations(data.len()) {
-            let mut betas = init_overlap_free_pastA(TimeInterval::new(FINITE(1), FINITE(2)));
+            let mut betas = init_overlap_free_past_a(TimeInterval::new(FINITE(1), FINITE(2)));
             let mut output = Vec::new();
             for d in perm {
                 //println!("State before insert: {:?}", betas.satisfactions_sat_a);
@@ -904,7 +904,7 @@ mod test {
 
         let mut c = 1;
         for perm in data.iter().permutations(data.len()) {
-            let mut betas = init_overlap_free_pastA(TimeInterval::new(FINITE(1), FINITE(2)));
+            let mut betas = init_overlap_free_past_a(TimeInterval::new(FINITE(1), FINITE(2)));
             let mut output = Vec::new();
             for d in perm {
                 println!("State before insert: {:?}", betas.satisfactions_sat_a);
@@ -945,7 +945,7 @@ mod test {
 
         let mut c = 1;
         for perm in data.iter().permutations(data.len()) {
-            let mut betas = init_overlap_free_pastA(TimeInterval::new(FINITE(1), FINITE(2)));
+            let mut betas = init_overlap_free_past_a(TimeInterval::new(FINITE(1), FINITE(2)));
             let mut output = Vec::new();
             for d in perm {
                 println!("State before insert: {:?}", betas.satisfactions_sat_a);
@@ -986,7 +986,7 @@ mod test {
 
         for perm in time.iter().permutations(time.len()) {
             let interval = TimeInterval::new(FINITE(1), FINITE(1));
-            let mut betas = init_overlap_free_pastA(interval);
+            let mut betas = init_overlap_free_past_a(interval);
             let mut obs_seq = ObservationSequence::init();
             for d in data.clone() {
                 once_insert_a_b(&mut betas, d.tp, d.lowest, d.highest, d.init);
@@ -1060,7 +1060,7 @@ mod test {
         let mut c = 0;
         for perm in time.iter().permutations(time.len()) {
             let interval = TimeInterval::new(FINITE(1), FINITE(1));
-            let mut betas = init_overlap_free_pastA(interval);
+            let mut betas = init_overlap_free_past_a(interval);
             let mut obs_seq = ObservationSequence::init();
             for d in data.clone() {
                 once_insert_a_b(&mut betas, d.tp, d.lowest, d.highest, d.init);
