@@ -24,9 +24,11 @@ pub fn insert_beta_variant(beta_alpha: &mut BetaAlphaSequence, valuation: Valuat
         }
     }
 
-    /*if beta_alpha.subscribers.get(&valuation).is_some() {
-        dprintln(format!("  Before {}", beta_alpha.subscribers.get(&valuation).unwrap()));
-    }*/
+    if beta_alpha.subscribers.get(&valuation).is_some() {
+        dprintln(format!("  Before {}\n", beta_alpha.subscribers.get(&valuation).unwrap()));
+    } else {
+        dprintln(format!("  No Before"));
+    }
     dprintln(format!("  PSeq: {:?}", beta_alpha.satisfactions.satisfactions));
     // find relevant partial sequence
     let relevant_seq = insert_beta_relevant_sequence(beta_alpha, tp);

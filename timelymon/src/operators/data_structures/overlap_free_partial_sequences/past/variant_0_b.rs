@@ -676,22 +676,17 @@ pub fn clean_up(beta_alpha: &mut BetaAlphaSequence, frontier_tp: usize, obs_seq:
         subs.beta_satisfactions_sat_0.retain(|sat| {
             let final_length = if let InfinityIntervalsReturn::Literal(beta_ts) = obs_seq.associated_interval_tp(sat.tp) {
                 let highest = beta_ts + beta_alpha.interval.get_raw_end();
-                if let InfinityIntervalsReturn::Literal(one_up_ts) = obs_seq.associated_interval_tp(sat.highest_out+1) {
-                    if highest < one_up_ts {
-                        true
-                    } else { false }
+                if let InfinityIntervalsReturn::Literal(one_up_ts) = obs_seq.associated_interval_tp(frontier_tp) {
+                    highest < one_up_ts
                 } else { false }
             } else {false};
 
-            let gap = sat.highest_seq < frontier_tp;
-            if final_length || gap {
-                false
-            } else {
-                true
-            }
+
+            !(final_length && sat.tp == sat.lowest_out)
         });
         !subs.beta_satisfactions_sat_0.is_empty()
     });
+
     beta_alpha.subscribers.is_empty() && beta_alpha.satisfactions.satisfactions.is_empty()
 }
 

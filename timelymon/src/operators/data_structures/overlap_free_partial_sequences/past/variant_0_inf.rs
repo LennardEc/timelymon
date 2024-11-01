@@ -228,8 +228,6 @@ pub fn insert_alpha_variant(beta_alpha: &mut BetaAlphaSequence, tp: usize, _obs_
 
     let new_interval = new_interval_op.unwrap();
     let mut result = Vec::with_capacity(4);
-    //println!("  {:?}", beta_alpha.satisfactions.satisfactions);
-    //println!("  Interval {:?}", new_interval);
     for (valuation, sats) in beta_alpha.subscribers.iter_mut() {
         // find relevant entries
         if sats.beta_satisfactions_sat_0.len() > 0 {
@@ -242,7 +240,6 @@ pub fn insert_alpha_variant(beta_alpha: &mut BetaAlphaSequence, tp: usize, _obs_
             }
         }
     }
-    //println!("  Result: {:?}\n", result);
     result
 }
 
@@ -324,25 +321,18 @@ fn insert_alpha_sats_update(sats: &mut Sats, lower_ind: usize, upper_ind: usize,
             sats.beta_satisfactions_sat_0.remove(adjusted_beta_index);
         }
     }
-
-    //println!("  After {:?}", sats.beta_satisfactions_sat_0);
     results
 }
 
 fn insert_alpha_sats_update_simple(sats: &mut Sats, new_interval: Intervals) -> Vec<Range<usize>> {
     let mut res = Vec::new();
     if let Some(sat) = sats.beta_satisfactions_sat_0.get_mut(0) {
-        //println!("     Sat: {:?}", sat);
-        //println!("     Interval: {:?}", new_interval);
         let (lower, upper) = match new_interval {
             Literal(a) => {(a as usize, a as usize)}
             Interval(a, b) => {(a as usize, b as usize)}
         };
-        //println!("     upper: {:?}", upper);
 
-        //println!("     {:?} < {:?} => {:?}", sat.highest_seq, upper, sat.highest_seq < upper);
         let connects = sat.lowest_seq >= lower || sat.lowest_seq+1 == lower;
-        //println!("     {:?} >= {:?} || {:?} == {:?}  ==> {:?}", sat.lowest_seq, lower, sat.lowest_seq+1, lower, connects);
         if sat.highest_seq < upper && connects {
             sat.highest_seq = upper;
             if upper > sat.highest_out {
@@ -356,8 +346,6 @@ fn insert_alpha_sats_update_simple(sats: &mut Sats, new_interval: Intervals) -> 
             }
         }
     }
-
-    //println!("  After {:?}", sats.beta_satisfactions_sat_0);
     return res
 }
 
@@ -385,9 +373,15 @@ fn insert_alpha_sats_update_multiple(sats: &mut Sats, new_interval: Intervals, i
 pub fn update_time_variant(_beta_alpha: &mut BetaAlphaSequence, _obs_seq: &mut ObservationSequence, _relevant_range: Range<usize>, _tp: usize) -> Vec<(Valuation, Vec<Range<usize>>)> {vec![]}
 
 pub fn clean_up(beta_alpha: &mut BetaAlphaSequence, frontier_tp: usize, _obs_seq: &mut ObservationSequence) -> bool {
+    let intervals = beta_alpha.satisfactions.contains(frontier_tp);
+    println!("  {:?}", beta_alpha.satisfactions.satisfactions);
     beta_alpha.subscribers.retain(|_, subs| {
         subs.beta_satisfactions_sat_0.retain(|sat| {
-            if !(sat.highest_seq < frontier_tp) {
+            if sat.highest_seq < frontier_tp {
+                println!("Sat {:?}", sat);
+                println!("  {:?}", beta_alpha.satisfactions.satisfactions);
+                println!("  high_seq {} < frontier_tp {}", sat.highest_seq, frontier_tp);
+                println!(" Removed");
                 false
             } else {
                 true
