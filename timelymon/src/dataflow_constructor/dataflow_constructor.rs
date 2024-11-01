@@ -388,19 +388,110 @@ impl<'a, G: Scope<Timestamp = TDataTime>> DataflowConstructor<G> {
                 }
             }
             Since(e1, e2, interval) => {
-                let (at, lhs) = self.create_stream_from_evaluation_plan(visitor, *e1.clone(), options.clone(), let_stream_map, let_attrs_map);
-                let (at1, rhs) = self.create_stream_from_evaluation_plan(visitor, *e2.clone(), options.clone(), let_stream_map, let_attrs_map);
+                let (at, alpha_stream) = self.create_stream_from_evaluation_plan(visitor, *e1.clone(), options.clone(), let_stream_map, let_attrs_map);
+                let (at1, beta_stream) = self.create_stream_from_evaluation_plan(visitor, *e2.clone(), options.clone(), let_stream_map, let_attrs_map);
 
                 if interval.is_infinite() {
-                    let x = lhs.distribute(&mut 0, true, &at, &at1)
-                        .since_infinite(visitor, rhs.distribute(&mut 0, false, &at, &at1),
-                                        self.time_stream.broadcast(), &at, &at1, interval, options);
-                    (x.0, x.1)
+                    if options.get_flow_control() == false {
+                        if options.get_advanced_flow_control() {
+                            options.set_past_flow_control_level(3);
+
+                            let (loop_time_handle, loop_time_stream) = self.time_stream.scope().feedback(TimePoint(1));
+                            let (loop_alpha_handle, loop_alpha_stream) = alpha_stream.scope().feedback(TimePoint(1));
+                            let (loop_beta_handle, loop_beta_stream) = beta_stream.scope().feedback(TimePoint(1));
+                            let buffer_input_stream = self.time_stream.broadcast().time_buffer(&loop_time_stream);
+
+
+                            let (_, output, alpha_output, beta_output, time_output) = alpha_stream
+                                .distribute(&mut 0, true, &at, &at1)
+                                .data_buffer(&loop_alpha_stream, options.get_flow_control_batches())
+                                .since_infinite(visitor,
+                                              beta_stream
+                                                  .distribute(&mut 0, false, &at, &at1)
+                                                  .data_buffer(&loop_beta_stream, options.get_flow_control_batches()),
+                                              buffer_input_stream, &at, &at1, interval, options);
+
+                            time_output.connect_loop(loop_time_handle);
+                            beta_output.connect_loop(loop_beta_handle);
+                            alpha_output.connect_loop(loop_alpha_handle);
+
+                            (at.clone(), output)
+                        } else {
+                            options.set_past_flow_control_level(1);
+
+                            let (loop_time_handle, loop_time_stream) = self.time_stream.scope().feedback(TimePoint(1));
+                            let (loop_alpha_handle, loop_alpha_stream) = alpha_stream.scope().feedback(TimePoint(1));
+                            let buffer_input_stream = self.time_stream.broadcast().time_buffer(&loop_time_stream);
+
+                            let (_, output, alpha_output, _beta_output, time_output) = alpha_stream
+                                .distribute(&mut 0, true, &at, &at1)
+                                .data_buffer(&loop_alpha_stream, options.get_flow_control_batches())
+                                .since_infinite(visitor, beta_stream.distribute(&mut 0, false, &at, &at1),
+                                              buffer_input_stream, &at, &at1, interval, options);
+
+                            time_output.connect_loop(loop_time_handle);
+                            alpha_output.connect_loop(loop_alpha_handle);
+
+                            (at.clone(), output)
+                        }
+                    } else {
+                        let (_, output, _,_,_) = alpha_stream.distribute(&mut 0, true, &at, &at1)
+                            .since_infinite(visitor, beta_stream.distribute(&mut 0, false, &at, &at1),
+                                          self.time_stream.broadcast(), &at, &at1, interval, options);
+                        (at.clone(), output)
+                    }
                 } else {
-                    let x = lhs.distribute(&mut 0, true, &at, &at1)
-                        .since_finite(visitor, rhs.distribute(&mut 0, false, &at, &at1),
-                                      self.time_stream.broadcast(), &at, &at1, interval, options);
-                    (x.0, x.1)
+                    if options.get_flow_control() == false {
+                        if options.get_advanced_flow_control() {
+                            println!("Case 1");
+                            options.set_past_flow_control_level(3);
+
+                            let (loop_time_handle, loop_time_stream) = self.time_stream.scope().feedback(TimePoint(1));
+                            let (loop_alpha_handle, loop_alpha_stream) = alpha_stream.scope().feedback(TimePoint(1));
+                            let (loop_beta_handle, loop_beta_stream) = beta_stream.scope().feedback(TimePoint(1));
+                            let buffer_input_stream = self.time_stream.broadcast().time_buffer(&loop_time_stream);
+
+
+                            let (_, output, alpha_output, beta_output, time_output) = alpha_stream
+                                .distribute(&mut 0, true, &at, &at1)
+                                .data_buffer(&loop_alpha_stream, options.get_flow_control_batches())
+                                .since_finite(visitor,
+                                              beta_stream
+                                                           .distribute(&mut 0, false, &at, &at1)
+                                                           .data_buffer(&loop_beta_stream, options.get_flow_control_batches()),
+                                              buffer_input_stream, &at, &at1, interval, options);
+
+                            time_output.connect_loop(loop_time_handle);
+                            beta_output.connect_loop(loop_beta_handle);
+                            alpha_output.connect_loop(loop_alpha_handle);
+
+                            (at.clone(), output)
+                        } else {
+                            println!("Case 2");
+                            options.set_past_flow_control_level(1);
+
+                            let (loop_time_handle, loop_time_stream) = self.time_stream.scope().feedback(TimePoint(1));
+                            let (loop_alpha_handle, loop_alpha_stream) = alpha_stream.scope().feedback(TimePoint(1));
+                            let buffer_input_stream = self.time_stream.broadcast().time_buffer(&loop_time_stream);
+
+                            let (_, output, alpha_output, _beta_output, time_output) = alpha_stream
+                                .distribute(&mut 0, true, &at, &at1)
+                                .data_buffer(&loop_alpha_stream, options.get_flow_control_batches())
+                                .since_finite(visitor, beta_stream.distribute(&mut 0, false, &at, &at1),
+                                              buffer_input_stream, &at, &at1, interval, options);
+
+                            time_output.connect_loop(loop_time_handle);
+                            alpha_output.connect_loop(loop_alpha_handle);
+
+                            (at.clone(), output)
+                        }
+                    } else {
+                        println!("Case 3");
+                        let (_, output, _,_,_) = alpha_stream.distribute(&mut 0, true, &at, &at1)
+                            .since_finite(visitor, beta_stream.distribute(&mut 0, false, &at, &at1),
+                                          self.time_stream.broadcast(), &at, &at1, interval, options);
+                        (at.clone(), output)
+                    }
                 }
             }
             Until(e1, e2, interval) => {
@@ -530,14 +621,6 @@ pub fn new_split_fact(f: &Expr) -> (String, Vec<Arg>) {
 
     (name, args)
 }
-
-// match [] [] = Some (|x| none)
-// match (Cst c # ts) (d # ds) = if c=d then match ts ds else None
-// match (Var x # ts) (d # ds) = case match ts ds of None =>
-//          None
-//          | Some G => case G x of
-//                      None => x := Some d
-//                      | Some v => if v=d then Some G else None
 
 pub fn match_vars(ts : Vec<Arg>, ds : Vec<Arg>) -> Option<HashMap<Arg, Arg>> {
     let mut tmp : HashMap<Arg, Arg> = HashMap::with_capacity(ds.len());

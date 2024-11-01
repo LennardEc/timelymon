@@ -15,7 +15,7 @@ use crate::operators::data_structures::overlap_free_partial_sequences::past::ove
 use crate::operators::data_structures::overlap_free_sequences::past::overlap_free_sequence::{init_overlap_free_past, OverlapFreeSequencesPast};
 use crate::operators::data_structures::partial_sequence::{contains, PartialSequence, SatisfactionDs};
 use crate::operators::non_temporal_shared_functions::{get_common_variables, split_keys_values};
-use crate::operators::operator_templates::{binary_advanced_loop_frontier, ternary_frontier};
+use crate::operators::operator_templates::{binary_advanced_loop_frontier, ternary_frontier, ternary_frontier_flow_control};
 use crate::operators::temporal_shared_functions::{deduplicated_output, not_deduplicated_output, stream_out_range};
 use crate::parser::formula_syntax_tree::Constant;
 use crate::timeunits::TimeInterval;
@@ -30,7 +30,7 @@ pub trait PastOperators<G: Scope<Timestamp = TDataTime>> {
         rhs_attrs: &Vec<String>,
         interval: TimeInterval,
         options: OperatorOptions
-    ) -> (Vec<String>, MonitorStream<G>);//, Stream<G, Valuation>, Stream<G, Valuation>, Stream<G, Valuation>);
+    ) -> (Vec<String>, MonitorStream<G>, MonitorStream<G>, MonitorStream<G>, MonitorStream<G>);
 
     fn since_infinite(
         self,
@@ -41,7 +41,7 @@ pub trait PastOperators<G: Scope<Timestamp = TDataTime>> {
         rhs_attrs: &Vec<String>,
         interval: TimeInterval,
         options: OperatorOptions
-    ) -> (Vec<String>, MonitorStream<G>);//, Stream<G, Valuation>, Stream<G, Valuation>, Stream<G, Valuation>);
+    ) -> (Vec<String>, MonitorStream<G>, MonitorStream<G>, MonitorStream<G>, MonitorStream<G>);
 
     fn prev(
         &self,
@@ -89,7 +89,7 @@ pub trait PastOperators<G: Scope<Timestamp = TDataTime>> {
 }
 
 impl<G: Scope<Timestamp = TDataTime>> PastOperators<G> for MonitorStream<G> {
-    fn since_finite(self, visitor: &mut usize, rhs_stream: MonitorStream<G>, time_stream: TimeStream<G>, lhs_attrs: &Vec<String>, rhs_attrs: &Vec<String>, interval: TimeInterval, options: OperatorOptions) -> (Vec<String>, MonitorStream<G>) {//}, Stream<G, Valuation>, Stream<G, Valuation>, Stream<G, Valuation>) {
+    fn since_finite(self, visitor: &mut usize, rhs_stream: MonitorStream<G>, time_stream: TimeStream<G>, lhs_attrs: &Vec<String>, rhs_attrs: &Vec<String>, interval: TimeInterval, options: OperatorOptions) -> (Vec<String>, MonitorStream<G>, MonitorStream<G>, MonitorStream<G>, MonitorStream<G>) {
         // update visitor
         *visitor = visitor.clone() + 1;
         // get the common subset and the location of the key variables in the rhs
@@ -108,14 +108,14 @@ impl<G: Scope<Timestamp = TDataTime>> PastOperators<G> for MonitorStream<G> {
         let relevant_range = if interval.get_raw_start() == 0 { relevant_range_0_b } else { relevant_range_since_a_b };
 
         let out = stream_out_range;
-        let output_stream = ternary_frontier(self, rhs_stream, time_stream, "Since", Pipeline, Pipeline, Pipeline, move |capability, _| {
+        let (output_stream, alpha_feedback, beta_feedback, time_feedback) = ternary_frontier_flow_control(self, rhs_stream, time_stream, "Since", Pipeline, Pipeline, Pipeline, move |capability, _| {
             let mut time_vec = Vec::new();
             let mut lhs_vec = Vec::new();
             let mut rhs_vec = Vec::new();
             let mut notificator = FrontierNotificator::new();
             let mut cap = Some(capability);
 
-            move |time_input, lhs_input,  rhs_input, output| {//, alpha_output, beta_output, time_output| {
+            move |time_input, lhs_input,  rhs_input, output, alpha_output, beta_output, time_output| {
                 time_input.for_each(|time, data| {
                     if let TimePoint(tp) = time.time().clone() {
                         notificator.notify_at(time.delayed(&TimePoint(tp)));
@@ -146,7 +146,7 @@ impl<G: Scope<Timestamp = TDataTime>> PastOperators<G> for MonitorStream<G> {
                         }
 
                         if level == 1 || level == 3 {
-                            //time_output.session(&time).give(vec![]);
+                            time_output.session(&time).give(vec![]);
                         }
                     } else {
                         output.session(&time).give(vec![]);
@@ -183,8 +183,8 @@ impl<G: Scope<Timestamp = TDataTime>> PastOperators<G> for MonitorStream<G> {
                             }
                         };
 
-                        if level == 2 || level == 3 {
-                            //alpha_output.session(&time).give(vec![]);
+                        if level == 1 || level == 3 {
+                            alpha_output.session(&time).give(vec![]);
                         }
                     } else {
                         output.session(&time).give(vec![]);
@@ -197,6 +197,7 @@ impl<G: Scope<Timestamp = TDataTime>> PastOperators<G> for MonitorStream<G> {
                         notificator.notify_at(time.delayed(&TimePoint(tp)));
                         data.swap(&mut rhs_vec);
                         for tuple in rhs_vec.drain(..) {
+                           // println!("\n\n@{tp} Beta: {:?}", tuple);
                             dprintln(format!("\n\n@{tp} Beta: {:?}", tuple));
                             // new process beta
                             let key_assignments = split_keys_values(tuple.clone(), rhs_index_location.clone());
@@ -219,14 +220,13 @@ impl<G: Scope<Timestamp = TDataTime>> PastOperators<G> for MonitorStream<G> {
                             }
                         };
 
-                        if level == 2 || level == 3 {
-                            //beta_output.session(&time).give(vec![]);
+                        if level == 3 {
+                            beta_output.session(&time).give(vec![]);
                         }
                     } else {
                         output.session(&time).give(vec![]);
                     }
                 });
-
 
                 if let Some(capas) = cap.as_mut() {
                     results.drain().for_each(|(tp_tmp, mut data)| {
@@ -253,10 +253,10 @@ impl<G: Scope<Timestamp = TDataTime>> PastOperators<G> for MonitorStream<G> {
             }
         });
 
-        (rhs_attrs.clone(), output_stream)//, alpha_feedback, beta_feedback, time_feedback)
+        (rhs_attrs.clone(), output_stream, alpha_feedback, beta_feedback, time_feedback)
     }
 
-    fn since_infinite(self, visitor: &mut usize, rhs_stream: MonitorStream<G>, time_stream: TimeStream<G>, lhs_attrs: &Vec<String>, rhs_attrs: &Vec<String>, interval: TimeInterval, options: OperatorOptions) -> (Vec<String>, MonitorStream<G>) {
+    fn since_infinite(self, visitor: &mut usize, rhs_stream: MonitorStream<G>, time_stream: TimeStream<G>, lhs_attrs: &Vec<String>, rhs_attrs: &Vec<String>, interval: TimeInterval, options: OperatorOptions) -> (Vec<String>, MonitorStream<G>, MonitorStream<G>, MonitorStream<G>, MonitorStream<G>) {
         // update visitor
         *visitor = visitor.clone() + 1;
         // get the common subset and the location of the key variables in the rhs
@@ -275,14 +275,14 @@ impl<G: Scope<Timestamp = TDataTime>> PastOperators<G> for MonitorStream<G> {
         let relevant_range = if interval.get_raw_start() == 0 { relevant_range_0_b } else { relevant_range_a_b };
 
         let out = stream_out_range;
-        let output_stream = ternary_frontier(self, rhs_stream, time_stream, "Since", Pipeline, Pipeline, Pipeline, move |capability, _| {
+        let (output_stream, alpha_feedback, beta_feedback, time_feedback) = ternary_frontier_flow_control(self, rhs_stream, time_stream, "Since", Pipeline, Pipeline, Pipeline, move |capability, _| {
             let mut time_vec = Vec::new();
             let mut lhs_vec = Vec::new();
             let mut rhs_vec = Vec::new();
             let mut notificator = FrontierNotificator::new();
             let mut cap = Some(capability);
 
-            move |time_input, lhs_input,  rhs_input, output| {//, alpha_output, beta_output, time_output| {
+            move |time_input, lhs_input,  rhs_input, output, alpha_output, beta_output, time_output| {
                 time_input.for_each(|time, data| {
                     if let TimePoint(tp) = time.time().clone() {
                         notificator.notify_at(time.delayed(&TimePoint(tp)));
@@ -313,7 +313,7 @@ impl<G: Scope<Timestamp = TDataTime>> PastOperators<G> for MonitorStream<G> {
                         }
 
                         if level == 1 || level == 3 {
-                            //time_output.session(&time).give(vec![]);
+                            time_output.session(&time).give(vec![]);
                         }
                     } else {
                         output.session(&time).give(vec![]);
@@ -350,8 +350,8 @@ impl<G: Scope<Timestamp = TDataTime>> PastOperators<G> for MonitorStream<G> {
                             }
                         };
 
-                        if level == 2 || level == 3 {
-                            //alpha_output.session(&time).give(vec![]);
+                        if level == 1 || level == 3 {
+                            alpha_output.session(&time).give(vec![]);
                         }
                     } else {
                         output.session(&time).give(vec![]);
@@ -386,8 +386,8 @@ impl<G: Scope<Timestamp = TDataTime>> PastOperators<G> for MonitorStream<G> {
                             }
                         };
 
-                        if level == 2 || level == 3 {
-                            //beta_output.session(&time).give(vec![]);
+                        if level == 3 {
+                            beta_output.session(&time).give(vec![]);
                         }
                     } else {
                         output.session(&time).give(vec![]);
@@ -420,7 +420,7 @@ impl<G: Scope<Timestamp = TDataTime>> PastOperators<G> for MonitorStream<G> {
             }
         });
 
-        (rhs_attrs.clone(), output_stream)
+        (rhs_attrs.clone(), output_stream, alpha_feedback, beta_feedback, time_feedback)
     }
 
     fn prev(&self, visitor: &mut usize, time_stream: &TimeStream<G>, attrs: &Vec<String>, interval : TimeInterval) -> (Vec<String>, MonitorStream<G>) {
