@@ -1,16 +1,11 @@
 use std::cmp::{Ordering};
 use crate::operators::data_structures::overlap_free_sequences::types::{PastSat0, SatA};
 
-
-// todo test function range_0_b and range_a_b
 pub fn range_0_b(lower: usize, upper: usize, betas: &Vec<PastSat0>, min_opt: Option<usize>, max_opt: Option<usize>) -> (Option<usize>, Option<usize>) {
     if betas.is_empty() {
         //println!("  is empty");
         return (None, None)
     }
-
-    /*println!("  Lower {:?}  Upper {:?}", lower, upper);
-    println!("  Min {:?}    Max {:?}", min_opt, max_opt);*/
 
     if min_opt.is_some() && max_opt.is_some() {
         if (upper < min_opt.unwrap()) || (lower > max_opt.unwrap()) {
@@ -50,38 +45,23 @@ pub fn range_a_b(lower: usize, upper: usize, betas: &Vec<SatA>, min_opt: Option<
             return (None, None)
         }
     }
-    //println!("l {lower} u {upper} min {:?} max {:?}  \nrange_a_b -> {:?}", min_opt, max_opt, betas);
 
     let mut lower_ind_opt = None;
     let mut upper_ind_opt = None;
 
-    //println!("Lower {:?}", lower);
     for (index, x) in betas.iter().enumerate() {
-        //println!(" x {:?}", x);
-        //println!(" index {:?}", index);
         if x.lowest_tp >= lower || x.highest_tp >= lower  {
             lower_ind_opt = Some(index);
             break
         }
     }
 
-    //println!("\n\nUpper {:?}", upper);
     for (index, x) in betas.iter().enumerate().rev() {
-        //println!(" x {:?}", x);
-        //println!(" index {:?}", index);
         if upper >= x.highest_tp || upper >= x.lowest_tp {
-            //if upper >= x.highest_tp || upper >= x.lowest_tp {
-                upper_ind_opt = Some(index);
-            /*} else {
-                let ind = if index > 0 { Some(index - 1) } else { None };
-                upper_ind_opt = ind;
-            }*/
+            upper_ind_opt = Some(index);
             break
         }
     }
-
-    //println!("lower {:?}", lower_ind_opt);
-    //println!("upper {:?}", upper_ind_opt);
 
     match (lower_ind_opt, upper_ind_opt) {
         (None, None) => (None, None),
