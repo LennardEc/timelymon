@@ -670,11 +670,21 @@ fn time_update_multiple(sats: &mut Sats, new_interval: Intervals, interval: Time
     res
 }
 
-pub fn clean_up(beta_alpha: &mut BetaAlphaSequence, frontier_tp: usize, _obs_seq: &mut ObservationSequence) -> bool {
+pub fn clean_up(beta_alpha: &mut BetaAlphaSequence, frontier_tp: usize, obs_seq: &mut ObservationSequence) -> bool {
     //maybe at ts based clean_up
     beta_alpha.subscribers.retain(|_, subs| {
         subs.beta_satisfactions_sat_0.retain(|sat| {
-            if !(sat.highest_seq < frontier_tp) {
+            let final_length = if let InfinityIntervalsReturn::Literal(beta_ts) = obs_seq.associated_interval_tp(sat.tp) {
+                let highest = beta_ts + beta_alpha.interval.get_raw_end();
+                if let InfinityIntervalsReturn::Literal(one_up_ts) = obs_seq.associated_interval_tp(sat.highest_out+1) {
+                    if highest < one_up_ts {
+                        true
+                    } else { false }
+                } else { false }
+            } else {false};
+
+            let gap = sat.highest_seq < frontier_tp;
+            if final_length || gap {
                 false
             } else {
                 true
@@ -683,33 +693,6 @@ pub fn clean_up(beta_alpha: &mut BetaAlphaSequence, frontier_tp: usize, _obs_seq
         !subs.beta_satisfactions_sat_0.is_empty()
     });
     beta_alpha.subscribers.is_empty() && beta_alpha.satisfactions.satisfactions.is_empty()
-
-    /*if let InfinityIntervalsReturn::Literal(frontier_ts) = obs_seq.associated_interval_tp(frontier_tp) {
-        let mut continue_retain = true;
-        let mut is_out_dated = false;
-        for (_, subs) in beta_alpha.subscribers.iter_mut() {
-            println!("Before {:?}\n", subs.beta_satisfactions_sat);
-            subs.beta_satisfactions_sat.retain(|sat| {
-                if continue_retain {
-                    if let InfinityIntervalsReturn::Literal(sat_ts) = obs_seq.associated_interval_tp(sat.tp) {
-                        is_out_dated = sat_ts + beta_alpha.interval.get_raw_end() < frontier_ts;
-                        //println!("is out dated {:?}", is_out_dated)
-                    }
-
-                    if is_out_dated {
-                        //println!("Removed {:?}\n", sat);
-                        is_out_dated = false;
-                        false
-                    } else {
-                        continue_retain = false;
-                        true
-                    }
-                } else {
-                    true
-                }
-            });
-        }
-    }*/
 }
 
 #[cfg(test)]

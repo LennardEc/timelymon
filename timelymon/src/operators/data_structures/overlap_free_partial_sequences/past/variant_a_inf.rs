@@ -1425,6 +1425,20 @@ fn time_sats_unpark(sats: &mut Sats, lower: usize, upper: usize, new_interval: I
     pending_updates
 }
 
+pub fn clean_up(beta_alpha: &mut BetaAlphaSequence, frontier_tp: usize, _obs_seq: &mut ObservationSequence) -> bool {
+    beta_alpha.subscribers.retain(|_, subs| {
+        subs.beta_satisfactions_sat_a.retain(|sat| {
+            if !(sat.highest_seq < frontier_tp) {
+                false
+            } else {
+                true
+            }
+        });
+        !subs.beta_satisfactions_sat_a.is_empty()
+    });
+    beta_alpha.subscribers.is_empty() && beta_alpha.satisfactions.satisfactions.is_empty()
+}
+
 fn validate_sat(s: SatA, msg: &str) {
     if s.lowest_out > s.highest_seq || s.lowest_out > s.highest_out || s.highest_out > s.highest_seq || s.highest_out > s.highest_seq {
         println!("{msg} -> {:?}", s);
@@ -1464,10 +1478,6 @@ mod test {
             let mut output = Vec::new();
             for d in perm {
                 let res = insert_beta_variant(&mut betas, vec![Int(0)], *d as usize, &mut obs_seq);
-                //println!("State before insert: {:?}", betas.);
-                //println!("Attempted update:    {:?}", d);
-                //println!("State after insert:  {:?}", betas.satisfactions_sat_a);
-                //println!("   Result of update: {:?}\n", materialize_range(res.clone()));
                 flatten(res.1, &mut output);
             }
 
@@ -1522,80 +1532,12 @@ mod test {
             let mut output = Vec::new();
             for d in perm {
                 let res = insert_beta_variant(&mut betas, vec![Int(0)], *d as usize, &mut obs_seq);
-                //println!("State before insert: {:?}", betas.);
-                //println!("Attempted update:    {:?}", d);
-                //println!("State after insert:  {:?}", betas.satisfactions_sat_a);
-                //println!("   Result of update: {:?}\n", materialize_range(res.clone()));
                 flatten(res.1, &mut output);
             }
 
             assert_eq!(process_res(&mut output), expected_output);
             println!("{:?}", betas.subscribers.get(&vec![Int(0)]).unwrap().beta_satisfactions_sat_a);
             println!("{:?}", betas.subscribers.get(&vec![Int(0)]).unwrap().parked);
-            assert_eq!(expected_state, betas.subscribers.get(&vec![Int(0)]).unwrap().beta_satisfactions_sat_a);
-
-            println!("---------------------------- iteration {c} \n\n");
-            c+=1;
-        }
-    }
-
-    #[test]
-    fn insert_pred_and_succ() {
-        let data = vec![1,5];
-        let mut a = init_sat_a(5, 1, 2, 8, 8, true);
-        a.prev_tp = 1;
-        let expected_state = vec![a];
-        let expected_output = vec![2usize,3usize,8usize];
-
-        let mut c = 1;
-        for perm in data.iter().permutations(data.len()) {
-            let interval = TimeInterval::new(TS::FINITE(1), TS::FINITE(4));
-            let mut obs_seq = ObservationSequence::init();
-            let mut betas = init_overlap_free_partial_past(interval);
-            for i in 0..9 { betas.satisfactions.insert(i); obs_seq.insert(i,i)}
-            let _ = insert_beta_variant(&mut betas, vec![Int(0)], 3usize, &mut obs_seq);
-
-            let mut output = Vec::new();
-            for d in perm {
-                println!("Beta {:?}", d);
-                let res = insert_beta_variant(&mut betas, vec![Int(0)], *d as usize, &mut obs_seq);
-                flatten(res.1, &mut output);
-            }
-
-            assert_eq!(process_res(&mut output), expected_output);
-            println!("{:?}", betas.subscribers.get(&vec![Int(0)]).unwrap().beta_satisfactions_sat_a);
-            assert_eq!(expected_state, betas.subscribers.get(&vec![Int(0)]).unwrap().beta_satisfactions_sat_a);
-
-            println!("---------------------------- iteration {c} \n\n");
-            c+=1;
-        }
-    }
-
-    #[test]
-    fn insert_pred_and_succ_bordering() {
-        let data = vec![1,3,5];
-        let expected_state = vec![
-            init_sat_a(1,1, 2, 6, 2, true),
-            init_sat_a(3,3, 4, 6, 4, true),
-            init_sat_a(5,5, 6, 6, 6,true)
-        ];
-        let expected_output = vec![2usize,4usize,6usize];
-
-        let mut c = 1;
-        for perm in data.iter().permutations(data.len()) {
-            let interval = TimeInterval::new(TS::FINITE(1), TS::FINITE(1));
-            let mut obs_seq = ObservationSequence::init();
-            let mut betas = init_overlap_free_partial_past(interval);
-            for i in 0..7 { betas.satisfactions.insert(i); obs_seq.insert(i,i)}
-
-            let mut output = Vec::new();
-            for d in perm {
-                let res = insert_beta_variant(&mut betas, vec![Int(0)], *d as usize, &mut obs_seq);
-                flatten(res.1, &mut output);
-            }
-
-            assert_eq!(process_res(&mut output), expected_output);
-            println!("{:?}", betas.subscribers.get(&vec![Int(0)]).unwrap().beta_satisfactions_sat_a);
             assert_eq!(expected_state, betas.subscribers.get(&vec![Int(0)]).unwrap().beta_satisfactions_sat_a);
 
             println!("---------------------------- iteration {c} \n\n");

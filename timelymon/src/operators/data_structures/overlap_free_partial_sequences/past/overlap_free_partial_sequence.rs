@@ -531,9 +531,17 @@ pub fn init_overlap_free_partial_past(interval: TimeInterval) -> BetaAlphaSequen
     };
 
     let clean_up = if interval.is_infinite() {
-        variant_0_inf::clean_up
+        if interval.get_raw_start() == 0 {
+            variant_0_inf::clean_up
+        } else {
+            variant_a_inf::clean_up
+        }
     } else {
-        variant_0_b::clean_up
+        if interval.get_raw_start() == 0 {
+            variant_0_b::clean_up
+        } else {
+            variant_a_b::clean_up
+        }
     };
 
 

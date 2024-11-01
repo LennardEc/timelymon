@@ -1526,8 +1526,6 @@ fn insert_time_sats_unpark(sats: &mut Sats, lower: usize, upper: usize, new_inte
                     }
                 }
             }
-            //println!("     Sat: {:?}", sat);
-            //validate_sat(sat.clone(), "insert_time_sats_unpark after");
         }
     }
 
@@ -1643,6 +1641,31 @@ fn time_sats_unpark(sats: &mut Sats, lower: usize, upper: usize, new_interval: I
     }
 
     pending_updates
+}
+
+pub fn clean_up(beta_alpha: &mut BetaAlphaSequence, frontier_tp: usize, obs_seq: &mut ObservationSequence) -> bool {
+    //maybe at ts based clean_up
+    beta_alpha.subscribers.retain(|_, subs| {
+        subs.beta_satisfactions_sat_a.retain(|sat| {
+            let final_length = if let InfinityIntervalsReturn::Literal(beta_ts) = obs_seq.associated_interval_tp(sat.current_tp) {
+                let highest = beta_ts + beta_alpha.interval.get_raw_end();
+                if let InfinityIntervalsReturn::Literal(one_up_ts) = obs_seq.associated_interval_tp(sat.highest_out+1) {
+                    if highest < one_up_ts {
+                        true
+                    } else { false }
+                } else { false }
+            } else {false};
+
+            let gap = sat.highest_seq < frontier_tp;
+            if final_length || gap {
+                false
+            } else {
+                true
+            }
+        });
+        !subs.beta_satisfactions_sat_a.is_empty()
+    });
+    beta_alpha.subscribers.is_empty() && beta_alpha.satisfactions.satisfactions.is_empty()
 }
 
 fn validate_sat(s: SatA, msg: &str) {
