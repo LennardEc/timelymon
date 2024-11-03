@@ -70,6 +70,6 @@ simplify_formulas = []
 optimise_evaluation = []
 
 [profile.release]
-lto = false
+#lto = true
 #opt-level = 3
 debug = true

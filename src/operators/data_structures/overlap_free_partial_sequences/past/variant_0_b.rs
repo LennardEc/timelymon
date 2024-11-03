@@ -670,7 +670,7 @@ fn time_update_multiple(sats: &mut Sats, new_interval: Intervals, interval: Time
     res
 }
 
-pub fn clean_up(beta_alpha: &mut BetaAlphaSequence, frontier_tp: usize, obs_seq: &mut ObservationSequence) -> bool {
+/*pub fn clean_up(beta_alpha: &mut BetaAlphaSequence, frontier_tp: usize, obs_seq: &mut ObservationSequence) -> bool {
     //maybe at ts based clean_up
     beta_alpha.subscribers.retain(|_, subs| {
         subs.beta_satisfactions_sat_0.retain(|sat| {
@@ -688,4 +688,32 @@ pub fn clean_up(beta_alpha: &mut BetaAlphaSequence, frontier_tp: usize, obs_seq:
     });
 
     beta_alpha.subscribers.is_empty() && beta_alpha.satisfactions.satisfactions.is_empty()
+}*/
+
+pub fn clean_up(beta_alpha: &mut BetaAlphaSequence, frontier_tp: usize, obs_seq: &mut ObservationSequence) -> bool {
+    beta_alpha.subscribers.retain(|_, betas| {
+        let mut remove = false;
+        if let Some(beta) = betas.beta_satisfactions_sat_0.get(0) {
+            if beta.tp <= frontier_tp {
+                if let InfinityIntervalsReturn::Literal(beta_ts) = obs_seq.associated_interval_tp(beta.tp) {
+                    let max_relevant_ts = beta_ts + beta_alpha.interval.get_raw_end();
+                    let relevant_tp = beta.highest_out+1;
+                    if let InfinityIntervalsReturn::Literal(upper_ts) = obs_seq.associated_interval_tp(relevant_tp) {
+                        if max_relevant_ts < upper_ts {
+                            remove = true;
+                        }
+                    }
+                }
+            }
+        }
+
+        if remove {
+            println!("Removed");
+            let _ = betas.beta_satisfactions_sat_0.remove(0);
+        }
+
+        betas.beta_satisfactions_sat_0.is_empty()
+    });
+
+    beta_alpha.subscribers.is_empty()
 }

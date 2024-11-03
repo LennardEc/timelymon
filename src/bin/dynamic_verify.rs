@@ -95,7 +95,7 @@ fn generate_data(file_name: String, t: i32) {
         .arg("-cp").arg(PATH_TO_TRACE_GENERATOR).arg("org.example.CsvStreamGenerator")
         .arg("-sig").arg("f.sig")
         .arg("-x").arg("1.0")
-        .arg("-e").arg("50")
+        .arg("-e").arg("10")
         .arg(&format!("{t}")).output() {
         Ok(x) => {
             let data_file = format!("{file_name}_{t}");

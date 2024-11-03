@@ -786,8 +786,6 @@ impl<G: Scope<Timestamp = TDataTime>> PastOperators<G> for MonitorStream<G> {
                            cap.downgrade(&TimePoint(*tp));
                         }
                     }
-
-                    //todo clean up
                 });
 
                 if [data_input.frontier(), time_input.frontier()].iter().all(|f| !f.less_equal(&Top) || f.frontier() == top_chain.borrow()) {

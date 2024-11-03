@@ -66,12 +66,10 @@ pub fn once_insert_0_inf(betas: &mut BetaSatisfaction0, tp: usize, lowest: usize
         let new_upper = beta.highest < highest;
 
         if new_lower {
-            //println!("  New lower:");
             result.push(lowest..beta.lowest);
         }
 
         if new_upper {
-            //println!("  New upper:");
             result.push(beta.highest+1..highest+1);
         }
 

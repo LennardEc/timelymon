@@ -29,7 +29,6 @@ pub fn update_variant_a_inf(betas: &mut BetaSatisfaction0, time_interval: TimeIn
 }
 
 pub fn once_insert_a_inf(betas: &mut BetaSatisfaction0, tp: usize, lowest: usize, highest: usize, init: bool) -> Vec<Range<usize>> {
-    //println!("  Before Betas: {:?}", betas.satisfactions_sat_0);
     // if tp smaller
     if betas.satisfactions_sat_0.is_empty() {
         betas.timepoints.insert(tp);
@@ -95,8 +94,6 @@ pub fn once_insert_a_inf(betas: &mut BetaSatisfaction0, tp: usize, lowest: usize
             return result
         }
     }
-    //println!("  After Betas:  {:?}", betas.satisfactions_sat_0);
-    //println!("  Insert out: {:?}", result);
     result
 }
 
@@ -149,16 +146,12 @@ fn process_data_once_a_inf(tp: usize, highest: Option<usize>, interval: TimeInte
 }
 
 pub fn process_time_once_a_inf(betas: &mut BetaSatisfaction0, time_interval: TimeInterval, obs_seq: &mut ObservationSequence, _range: Range<usize>) -> Vec<Range<usize>> {
-    //println!("    Process Time");
     let mut res = Vec::new();
     if let Some(beta) = betas.satisfactions_sat_0.get_mut(0) {
         if let Some(new_out) = process_data_once_a_inf(beta.tp, betas.max_tp, time_interval, obs_seq) {
-            //println!("    Beta: {:?}", beta);
-            //println!("    New out: {:?}", new_out);
             if beta.init {
                 let new_lower = new_out.start < beta.lowest;
                 let new_upper = new_out.end > beta.highest;
-                //println!("       New lower {new_lower}\n       New upper {new_upper}");
 
                 if new_lower {
                     let start_range = new_out.start..beta.lowest;
@@ -177,7 +170,6 @@ pub fn process_time_once_a_inf(betas: &mut BetaSatisfaction0, time_interval: Tim
                 beta.init = true;
                 res.push(new_out.start..new_out.end+1)
             }
-            //println!("    Beta: {:?}", beta);
         }
     }
     res
