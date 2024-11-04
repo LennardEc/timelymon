@@ -10,22 +10,15 @@ use crate::operators::data_structures::shared_functionalities::{max_tp, min_tp};
 use crate::types::{Intervals, Valuation};
 use crate::types::Intervals::{Interval, Literal};
 
-// insert beta
-// beta, time point,
 pub fn insert_beta_variant(beta_alpha: &mut BetaAlphaSequence0, valuation: Valuation, tp: usize, _obs_seq: &mut ObservationSequence) -> (Valuation, Vec<Range<usize>>) {
-    //println!("Func: Insert Beta Variant with {:?}", tp);
     // deduplicate here
     if let Some(sats) = beta_alpha.subscribers.get(&valuation) {
         if sats.timepoints.contains(&tp) {
             return (valuation, vec![0..0])
         }
     }
-
-    //println!("  Before {:?}", beta_alpha.subscribers.get(&valuation));
-    //println!("  PSeq: {:?}", beta_alpha.satisfactions.satisfactions);
     // find relevant partial sequence
     let relevant_seq = insert_beta_relevant_sequence(&beta_alpha.satisfactions, tp);
-    //println!("  Relevant Seq {:?}", relevant_seq);
 
     // compute satisfactions
     let sat = match relevant_seq {
@@ -36,12 +29,9 @@ pub fn insert_beta_variant(beta_alpha: &mut BetaAlphaSequence0, valuation: Valua
             init_sat_0(tp, tp, a as usize, tp, a as usize)
         }
     };
-    //println!("  Sat: {:?}", sat);
 
     // insert into sats
-    let x = insert_into_sats(beta_alpha, valuation, sat);
-    //println!("  {:?} -> {:?}\n", x.0, x.1);
-    x
+    insert_into_sats(beta_alpha, valuation, sat)
 }
 
 fn insert_into_sats(beta_alpha: &mut BetaAlphaSequence0, valuation: Valuation, sat: Sat0) -> (Valuation, Vec<Range<usize>>) {
@@ -66,7 +56,6 @@ fn insert_into_sats(beta_alpha: &mut BetaAlphaSequence0, valuation: Valuation, s
 
 fn insert_into_satisfactions(sats: &mut Sats0, sat: Sat0) -> Vec<Range<usize>> {
     if sats.beta_satisfactions_sat_0.is_empty() {
-        //println!("Empty case");
         let res = sat.lowest_out..sat.highest_out+1;
         sats.beta_satisfactions_sat_0.push(sat);
         vec![res]
@@ -86,7 +75,6 @@ fn insert_into_satisfactions(sats: &mut Sats0, sat: Sat0) -> Vec<Range<usize>> {
         } else { false };
 
         if !pred_overlap && !succ_overlap {
-            //println!("Insert 2");
             // trivial insert no overlap
             let index = if has_succ {
                 opt_succ.unwrap()
@@ -97,14 +85,10 @@ fn insert_into_satisfactions(sats: &mut Sats0, sat: Sat0) -> Vec<Range<usize>> {
             sats.beta_satisfactions_sat_0.insert(index, sat);
             vec![res]
         } else if pred_overlap && !succ_overlap {
-            //println!("Insert 3");
-            let res = insert_handle_pred(sats, sat, opt_pred.unwrap(), true, false);
-            vec![res]
+            vec![insert_handle_pred(sats, sat, opt_pred.unwrap(), true, false)]
         } else if !pred_overlap && succ_overlap {
-            //println!("Insert 4");
             insert_handle_succ(sats, sat, opt_succ.unwrap())
         } else {
-            //println!("Insert 5");
             let res = insert_handle_succ(sats, sat, opt_succ.unwrap());
             // get elem at opt_succ and pass those values to pred
             let sat = sats.beta_satisfactions_sat_0.get(opt_succ.unwrap()).unwrap().clone();
@@ -146,7 +130,6 @@ fn insert_handle_succ(betas: &mut Sats0, sat: Sat0, index: usize) -> Vec<Range<u
     let beta_length = betas.beta_satisfactions_sat_0.len();
     let mut succ = betas.beta_satisfactions_sat_0.get(index).unwrap().clone();
     if sat.highest_out > succ.highest_out {
-        //println!("  Case 1");
         let has_next = index <= beta_length-1;
         let initial_range = sat.lowest_out..succ.lowest_out;
         ranges.push(initial_range);
@@ -202,7 +185,6 @@ fn insert_handle_succ(betas: &mut Sats0, sat: Sat0, index: usize) -> Vec<Range<u
             succ.highest_seq = max(succ.highest_seq, sat.highest_seq);
         }
     } else {
-        //println!("  Case 2");
         // initial range
         ranges.push(sat.tp..succ.lowest_out);
         succ.lowest_out = min(succ.lowest_out, sat.lowest_out);
@@ -217,7 +199,6 @@ fn insert_handle_succ(betas: &mut Sats0, sat: Sat0, index: usize) -> Vec<Range<u
 }
 
 
-// insert alpha
 pub fn insert_alpha_variant(beta_alpha: &mut BetaAlphaSequence0, tp: usize, _obs_seq: &mut ObservationSequence) -> Vec<(Valuation, Vec<Range<usize>>)> {
     let new_interval_op = beta_alpha.satisfactions.insert(tp);
     if new_interval_op.is_none() {
@@ -242,9 +223,7 @@ pub fn insert_alpha_variant(beta_alpha: &mut BetaAlphaSequence0, tp: usize, _obs
 }
 
 fn insert_alpha_sats_update(sats: &mut Sats0, lower_ind: usize, upper_ind: usize, new_interval: Intervals) -> Vec<Range<usize>> {
-    //println!("  Before {:?}", sats.beta_satisfactions_sat_0);
     if sats.beta_satisfactions_sat_0.len() == 1 {
-        //println!("    Simple case");
         return insert_alpha_sats_update_simple(sats, new_interval)
     }
 
@@ -255,13 +234,9 @@ fn insert_alpha_sats_update(sats: &mut Sats0, lower_ind: usize, upper_ind: usize
         }
     }
 
-    //println!("   Updates {:?}", pending_updates);
-
     if pending_updates.is_empty() {
         return vec![]
     }
-
-    //println!("   Updates {:?}", pending_updates);
 
     let number_of_updates = pending_updates.len()-1;
     let mut update_counter = 0;
@@ -277,24 +252,18 @@ fn insert_alpha_sats_update(sats: &mut Sats0, lower_ind: usize, upper_ind: usize
 
         // might be out of bounds after modifying the vector add check
         let beta = sats.beta_satisfactions_sat_0.get(adjusted_beta_index).unwrap().clone();
-        //println!("Beta: {:?}", beta);
         let mut new_beta = beta.clone();
 
-        //let mut over_extends = false;
         let mut beta_update = false;
         if let Some(succ) = sats.beta_satisfactions_sat_0.get_mut(adjusted_beta_index+1) {
             let overlap = new_highest >= succ.lowest_out || new_highest+1 == succ.lowest_out;
             if !overlap {
-                //println!("    No overlap");
                 // case 1 no overlap output data adjust new_highest
                 results.push(new_beta.highest_out+1..new_highest+1);
                 new_beta.highest_out = new_highest;
                 beta_update = true;
                 update_counter += 1;
             } else {
-                //println!("    Overlap");
-                //println!("Succ {:?}", succ);
-                //over_extends = new_highest > succ.highest;
                 results.push(new_beta.highest_out+1..succ.lowest_out);
                 succ.lowest_out = beta.lowest_out;
                 succ.lowest_seq = min(succ.lowest_seq, beta.lowest_seq);
@@ -303,7 +272,6 @@ fn insert_alpha_sats_update(sats: &mut Sats0, lower_ind: usize, upper_ind: usize
                 update_counter += 2;
             }
         } else {
-            //println!("    Other");
             results.push(new_beta.highest_out+1..new_highest+1);
             new_beta.highest_out = new_highest;
             beta_update = true;
@@ -364,7 +332,6 @@ fn insert_alpha_sats_update_multiple(sats: &mut Sats0, new_interval: Intervals, 
             }
         }
     }
-    //println!("  After {:?}", sats.beta_satisfactions_sat_0);
     res
 }
 

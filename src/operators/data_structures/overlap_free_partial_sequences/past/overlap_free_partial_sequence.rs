@@ -19,14 +19,6 @@ pub trait OverlapFreePartialSequencesPast {
     fn contains_tp(self: &mut Self, tp: usize) -> bool;
 }
 
-pub trait SearchableSats {
-    fn relevant_sats_0_b(self: &mut Self, intervals: Intervals) -> Option<(usize, usize)>;
-    fn relevant_sats_a_b(self: &mut Self, intervals: Intervals) -> Option<(usize, usize)>;
-    fn relevant_sats_a_inf(self: &mut Self, intervals: Intervals) -> Option<(usize, usize)>;
-    fn relevant_sats_parked_a_b(self: &mut Self, intervals: Intervals) -> Option<(usize, usize)>;
-    fn relevant_sats_parked_a_inf(self: &mut Self, intervals: Intervals) -> Option<(usize, usize)>;
-}
-
 pub trait SearchableSats0 {
     fn relevant_sats_0_b(self: &mut Self, intervals: Intervals) -> Option<(usize, usize)>;
 }
@@ -367,7 +359,6 @@ pub fn init_overlap_free_partial_past(interval: TimeInterval) -> Box<dyn Overlap
                 satisfactions: ReducedPartialSequence::empty(true),
                 subscribers: HashMap::new(),
                 interval,
-
                 beta_variant: variant_a_inf::insert_beta_variant,
                 alpha_variant: variant_a_inf::insert_alpha_variant,
                 time_variant: variant_a_inf::update_time_variant,
