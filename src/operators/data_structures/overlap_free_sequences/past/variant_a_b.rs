@@ -11,9 +11,7 @@ use crate::timeunits::TimeInterval;
 
 pub fn insert_variant_a_b(betas: &mut BetaSatisfactionA, tp: usize, time_interval: TimeInterval, obs_seq: &mut ObservationSequence) -> Vec<Range<usize>> {
     if !betas.timepoints.contains(&tp) {
-        // call process_data_function
         let tmp_sats_opt = process_data_once_a_b(tp, time_interval, obs_seq);
-        // pass result to insertion
         let (start, end, init) = if let Some(range) = tmp_sats_opt {
             (range.start, range.end, true)
         } else {
@@ -163,7 +161,6 @@ fn once_insert_a_b_handle_succ(betas: &mut BetaSatisfactionA, tp: usize, lowest:
 
     betas.min_tp = min_tp(betas.min_tp, tp);
     betas.max_tp = max_tp(betas.max_tp, succ.highest_tp);
-    //println!("   Succ {:?}", succ);
     betas.satisfactions_sat_a[index] = succ;
     ranges
 }
@@ -181,7 +178,6 @@ pub fn once_insert_a_b(betas: &mut BetaSatisfactionA, tp: usize, lowest: usize, 
         betas.min_tp = min_tp(betas.min_tp, tp);
         betas.max_tp = max_tp(betas.max_tp, tp);
         betas.satisfactions_sat_a.push(SatA::new((tp, lowest, highest, init)));
-        //println!("   After {:?}", betas.satisfactions_sat_a);
         return if init {
             vec![lowest..highest+1]
         } else {
@@ -203,7 +199,6 @@ pub fn once_insert_a_b(betas: &mut BetaSatisfactionA, tp: usize, lowest: usize, 
         beta.highest >= lowest || beta.highest+1 == lowest
     } else { false };
 
-
     let has_succ = opt_succ.is_some();
     let succ_overlap = if has_succ {
         let beta = betas.satisfactions_sat_a.get(opt_succ.unwrap()).unwrap();
@@ -220,20 +215,16 @@ pub fn once_insert_a_b(betas: &mut BetaSatisfactionA, tp: usize, lowest: usize, 
         betas.min_tp = min_tp(betas.min_tp, tp);
         betas.max_tp = max_tp(betas.max_tp, tp);
         betas.satisfactions_sat_a.insert(index, SatA::new((tp, lowest, highest, init)));
-        //println!("   After {:?}", betas.satisfactions_sat_a);
         if init {
             vec![lowest..highest+1]
         } else {
             vec![]
         }
     } else if pred_overlap && !succ_overlap {
-        //println!("   case 2");
         vec![once_insert_a_b_handle_pred(betas, tp, lowest, highest, opt_pred.unwrap(), true, false)]
     } else if !pred_overlap && succ_overlap {
-        //println!("   case 3");
         once_insert_a_b_handle_succ(betas, tp, lowest, highest, opt_succ.unwrap())
     } else {
-        //println!("   case 4");
         let mut res = once_insert_a_b_handle_succ(betas, tp, lowest, highest, opt_succ.unwrap());
         // get elem at opt_succ and pass those values to pred
         let sat = betas.satisfactions_sat_a.get(opt_succ.unwrap()).unwrap();
@@ -373,14 +364,11 @@ pub fn process_time_once_a_b(betas: &mut BetaSatisfactionA, time_interval: TimeI
         let new_highest = range.end.clone();
         let adjusted_beta_index = (beta_index as isize - off_set) as usize;
 
-        // might be out of bounds after modifying the vector add check
         let mut new_beta = betas.satisfactions_sat_a.get(adjusted_beta_index).unwrap().clone();
         let mut beta_update = false;
         if let Some(succ) = betas.satisfactions_sat_a.get_mut(adjusted_beta_index+1) {
             let overlap = new_highest >= succ.lowest || new_highest+1 == succ.lowest;
             if !overlap {
-                //println!("     1");
-                // case 1 no overlap output data adjust new_highest
                 results.push(new_beta.highest+1..new_highest+1);
 
                 if new_lowest < new_beta.lowest {
@@ -392,8 +380,6 @@ pub fn process_time_once_a_b(betas: &mut BetaSatisfactionA, time_interval: TimeI
                 beta_update = true;
                 update_counter += 1;
             } else {
-                //println!("     2");
-                // case 2 overlap with next in betas.satisfactions[beta_index+1]
                 results.push(new_beta.highest+1..succ.lowest);
 
                 if new_lowest < new_beta.lowest {
@@ -420,7 +406,6 @@ pub fn process_time_once_a_b(betas: &mut BetaSatisfactionA, time_interval: TimeI
                 }
             }
         } else {
-            //println!("     3");
             results.push(new_lowest..new_beta.lowest);
             results.push(new_beta.highest+1..new_highest+1);
             new_beta.lowest = min(new_beta.lowest, new_lowest);

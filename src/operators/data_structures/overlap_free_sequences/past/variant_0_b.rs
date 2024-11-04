@@ -11,9 +11,7 @@ use crate::timeunits::TimeInterval;
 
 pub fn insert_variant_0_b(betas: &mut BetaSatisfaction0, tp: usize, time_interval: TimeInterval, obs_seq: &mut ObservationSequence) -> Vec<Range<usize>> {
     if !betas.timepoints.contains(&tp) {
-        // call process_data_function
         let tmp_sats = process_data_once_0_b(tp, time_interval, obs_seq);
-        // pass result to insertion
         (betas.insert_data)(betas, tp, tmp_sats.start, tmp_sats.end, true)
     } else {
         vec![]
@@ -21,7 +19,6 @@ pub fn insert_variant_0_b(betas: &mut BetaSatisfaction0, tp: usize, time_interva
 }
 
 pub fn update_variant_0_b(betas: &mut BetaSatisfaction0, time_interval: TimeInterval, obs_seq: &mut ObservationSequence, relevant_tp: Range<usize>) -> Vec<Range<usize>> {
-println!("   Relevant tp {:?}", relevant_tp);
     let (lower, upper) = range_0_b(relevant_tp.start, relevant_tp.end, &betas.satisfactions_sat_0, betas.min_tp, betas.max_tp);
     if lower.is_none() && upper.is_none() {
         return vec![]
@@ -59,7 +56,6 @@ fn once_insert_0_b_handle_succ(betas: &mut BetaSatisfaction0, tp: usize, lowest:
     let beta_length = betas.satisfactions_sat_0.len();
     let mut succ = betas.satisfactions_sat_0.get(index).unwrap().clone();
     if highest > succ.highest {
-        //println!("  Case 1");
         let has_next = index <= beta_length-1;
         let initial_range = tp..succ.lowest;
         ranges.push(initial_range);
@@ -109,7 +105,6 @@ fn once_insert_0_b_handle_succ(betas: &mut BetaSatisfaction0, tp: usize, lowest:
             ranges.push(end_range);
         }
     } else {
-        //println!("  Case 2");
         if lowest < succ.lowest {
             ranges.push(tp..succ.lowest);
             succ.lowest = lowest;
@@ -164,11 +159,8 @@ pub fn once_insert_0_b(betas: &mut BetaSatisfaction0, tp: usize, lowest: usize, 
         betas.satisfactions_sat_0.insert(index, PastSat0::new((tp, lowest, highest, init)));
         vec![lowest..highest+1]
     } else if pred_overlap && !succ_overlap {
-        //println!("Insert 3");
-        let res = once_insert_0_b_handle_pred(betas, tp, lowest, highest, opt_pred.unwrap(), true, false);
-        vec![res]
+        vec![once_insert_0_b_handle_pred(betas, tp, lowest, highest, opt_pred.unwrap(), true, false)]
     } else if !pred_overlap && succ_overlap {
-        //println!("Insert 4");
         once_insert_0_b_handle_succ(betas, tp, lowest, highest, opt_succ.unwrap())
     } else {
         let mut res = once_insert_0_b_handle_succ(betas, tp, lowest, highest, opt_succ.unwrap());
@@ -258,18 +250,16 @@ pub fn process_time_once_0_b(betas: &mut BetaSatisfaction0, time_interval: TimeI
         let adjusted_beta_index = if adjusted_beta_index_raw < 0 { 0usize } else { adjusted_beta_index_raw as usize };
 
         let mut new_beta = betas.satisfactions_sat_0.get(adjusted_beta_index).unwrap().clone();
-
         let mut beta_update = false;
+
         if let Some(succ) = betas.satisfactions_sat_0.get_mut(adjusted_beta_index+1) {
             let overlap = new_highest >= succ.lowest || new_highest+1 == succ.lowest;
             if !overlap {
-                //println!("    No overlap");
                 results.push(new_beta.highest+1..new_highest+1);
                 new_beta.highest = new_highest;
                 beta_update = true;
                 update_counter += 1;
             } else {
-                //println!("    Overlap");
                 results.push(new_beta.highest+1..succ.lowest);
                 succ.lowest = new_beta.lowest;
 
@@ -290,7 +280,6 @@ pub fn process_time_once_0_b(betas: &mut BetaSatisfaction0, time_interval: TimeI
                 }
             }
         } else {
-            //println!("    No succ");
             results.push(new_beta.highest+1..new_highest+1);
             new_beta.highest = new_highest;
             beta_update = true;
@@ -351,13 +340,9 @@ fn collect_compressed_intervals(input: Vec<(usize, usize)>) -> Vec<CompressedUpd
     res
 }
 
-
-// the function returns None or B (the newest highest output, given that we can update sat and merge or ouput)
 fn handle_once_time_0_b(beta_tp: usize, obs_seq : &mut ObservationSequence, interval: TimeInterval) -> Option<usize> {
-    //println!("  @{beta_tp} -> {:?}", obs_seq.observations);
     match obs_seq.associated_interval_tp(beta_tp) {
         Literal(beta_ts) => {
-            //println!("    Lit beta_ts {beta_ts}");
             let lower_bound_ts = beta_ts + interval.get_raw_start();
             let upper_bound_ts = beta_ts + interval.get_raw_end();
             match obs_seq.associated_interval_ts_exact(lower_bound_ts, upper_bound_ts) {
@@ -366,7 +351,6 @@ fn handle_once_time_0_b(beta_tp: usize, obs_seq : &mut ObservationSequence, inte
             }
         }
         Interval(low_ts, up_ts) => {
-            //println!("    Int low up  {low_ts} {up_ts}");
             let snd_lower_bound_ts = up_ts + interval.get_raw_start();
             let fst_upper_bound_ts = low_ts + interval.get_raw_end();
             match obs_seq.associated_interval_ts_inexact(snd_lower_bound_ts, fst_upper_bound_ts) {
@@ -379,10 +363,8 @@ fn handle_once_time_0_b(beta_tp: usize, obs_seq : &mut ObservationSequence, inte
 }
 
 fn process_data_once_0_b(tp: usize, interval: TimeInterval, obs_seq : &mut ObservationSequence) -> Range<usize> {
-    //println!("  @{tp} -> {:?}", obs_seq.observations);
     return match obs_seq.associated_interval_tp(tp) {
         Literal(beta_ts) => {
-            //println!("    Lit beta_ts {beta_ts}");
             let lower_bound_ts = if beta_ts >= interval.get_raw_end() { beta_ts - interval.get_raw_end() } else { 0 };
             let upper_bound_ts = if beta_ts >= interval.get_raw_start() { beta_ts - interval.get_raw_start() } else { 0 };
             match obs_seq.associated_interval_ts_exact(lower_bound_ts, upper_bound_ts) {
@@ -392,7 +374,6 @@ fn process_data_once_0_b(tp: usize, interval: TimeInterval, obs_seq : &mut Obser
         }
         // compute two intervals and get the ts of the overlapping interval and query for tps given the timepoints
         Interval(low_ts, up_ts) => {
-            //println!("    Int low up  {low_ts} {up_ts}");
             let snd_lower_bound_ts = up_ts + interval.get_raw_start();
             let fst_upper_bound_ts = low_ts + interval.get_raw_end();
             // the interval upper bound is not certain hence it cannot include the literal to the right

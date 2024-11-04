@@ -8,9 +8,7 @@ use crate::timeunits::TimeInterval;
 
 pub fn insert_variant_0_inf(betas: &mut BetaSatisfaction0, tp: usize, _time_interval: TimeInterval, _obs_seq: &mut ObservationSequence) -> Vec<Range<usize>> {
     if !betas.timepoints.contains(&tp) {
-        // call process_data_function
         let tmp_sats = process_data_once_0_inf(tp, betas.max_tp);
-        // pass result to insertion
         (betas.insert_data)(betas, tp, tmp_sats.start, tmp_sats.end, !tmp_sats.is_empty())
     } else {
         vec![]
@@ -45,13 +43,11 @@ fn process_data_once_0_inf(tp: usize, highest: Option<usize>) -> Range<usize> {
 }
 
 pub fn once_insert_0_inf(betas: &mut BetaSatisfaction0, tp: usize, lowest: usize, highest: usize, init: bool) -> Vec<Range<usize>> {
-    //println!("Insert");
     if betas.satisfactions_sat_0.is_empty() {
         betas.timepoints.insert(tp);
         betas.min_tp = min_tp(betas.min_tp, tp);
         betas.max_tp = max_tp(betas.max_tp, tp);
         betas.satisfactions_sat_0.push(PastSat0::new((tp, lowest, highest, init)));
-        //println!(" Base Case");
         return vec![lowest..highest + 1]
     }
 
