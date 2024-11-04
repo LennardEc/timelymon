@@ -44,7 +44,8 @@ impl<G: Scope<Timestamp = TDataTime>> SupportOperators<G> for Stream<G, Valuatio
                     if !data.is_empty() || !side {
                         let k1 = split_keys_ref(&data, &key_indices);
                         let hash = calculate_hash(&k1);
-                        hash..hash + 1
+                        let index = hash % peers;
+                        index..index + 1
                     } else {
                         0..peers
                     };

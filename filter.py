@@ -12,8 +12,8 @@ def filter_lines(input_file, output_file):
                     prefix, values = line.split('(')
                     values = values.rstrip(')')  # Remove the trailing ')'
                     x0, x1 = map(int, values.split(','))  # Split and convert to integers
-                    # [Int(1000001), Int(1000023)]
-                    if x0 == 1000001 and x1 == 1000023:
+                    # [Int(1000001), Int(1000005)]
+                    if x0 == 1000001 and x1 == 1000005:
                         # Write the line to the output file if conditions are met
                         outfile.write(line + '\n')
                 except (ValueError, IndexError):
@@ -39,8 +39,8 @@ def filter_lines_csv(input_file, output_file):
                     x1 = parts[4].split('=')[1].strip()
                     #x2 = parts[5].split('=')[1].strip()
                     
-                    # duplicate [Int(1000001), Int(1000307)] 
-                    if x0 == '1000001' and x1 == '1000023':
+                    # duplicate [Int(1000001), Int(1000004)]
+                    if x0 == '1000001' and x1 == '1000005':
                         # Write the line to the output file if conditions are met
                         outfile.write(line)
                 except IndexError:
@@ -54,6 +54,6 @@ input_file = "data/Negated_Triangle/Bverimon_50K"
 output_file = "data/Negated_Triangle/verimon_50K"
 filter_lines(input_file, output_file)
 
-input_file = "data/Negated_Triangle/B50K50TS.csv"
-output_file = "data/Negated_Triangle/50K50TS.csv"
+input_file = "data/Negated_Triangle/Breorder_tuple_50K50TS.csv"
+output_file = "data/Negated_Triangle/reorder_tuple_50K50TS.csv"
 filter_lines_csv(input_file, output_file)

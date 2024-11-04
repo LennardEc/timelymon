@@ -443,7 +443,7 @@ impl<'a, G: Scope<Timestamp = TDataTime>> DataflowConstructor<G> {
                 } else {
                     if options.get_flow_control() == false {
                         if options.get_advanced_flow_control() {
-                            println!("Case 1");
+                            //println!("Case 1");
                             options.set_past_flow_control_level(3);
 
                             let (loop_time_handle, loop_time_stream) = self.time_stream.scope().feedback(TimePoint(1));
@@ -467,7 +467,7 @@ impl<'a, G: Scope<Timestamp = TDataTime>> DataflowConstructor<G> {
 
                             (at1.clone(), output)
                         } else {
-                            println!("Case 2");
+                            //println!("Case 2");
                             options.set_past_flow_control_level(1);
 
                             let (loop_time_handle, loop_time_stream) = self.time_stream.scope().feedback(TimePoint(1));
@@ -486,7 +486,7 @@ impl<'a, G: Scope<Timestamp = TDataTime>> DataflowConstructor<G> {
                             (at1.clone(), output)
                         }
                     } else {
-                        println!("Case 3");
+                        //println!("Case 3");
                         let (_, output, _,_,_) = alpha_stream.distribute(&mut 0, true, &at, &at1)
                             .since_finite(visitor, beta_stream.distribute(&mut 0, false, &at, &at1),
                                           self.time_stream.broadcast(), &at, &at1, interval, options);

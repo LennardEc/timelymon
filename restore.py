@@ -10,6 +10,6 @@ input_file = "data/Negated_Triangle/Bverimon_50K"
 output_file = "data/Negated_Triangle/verimon_50K"
 filter_lines(input_file, output_file)
 
-input_file = "data/Negated_Triangle/B50K50TS.csv"
-output_file = "data/Negated_Triangle/50K50TS.csv"
+input_file = "data/Negated_Triangle/Breorder_tuple_50K50TS.csv"
+output_file = "data/Negated_Triangle/reorder_tuple_50K50TS.csv"
 filter_lines(input_file, output_file)

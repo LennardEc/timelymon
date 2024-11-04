@@ -55,7 +55,7 @@ impl Display for Sats {
     fn fmt(&self, f: &mut Formatter<'_>) -> fmt::Result {
         let str_tps = format!("{:?}", self.timepoints);
         let mut beta_sat_a = "Sat_a\n".to_string();
-        for sat in self.beta_satisfactions_sat_a.clone() {
+        for sat in self.beta_satisfactions_sat_0.clone() {
             beta_sat_a.push_str(&format!("{:?}\n", sat));
         }
         beta_sat_a.pop();
