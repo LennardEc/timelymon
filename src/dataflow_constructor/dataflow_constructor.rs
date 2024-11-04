@@ -415,7 +415,7 @@ impl<'a, G: Scope<Timestamp = TDataTime>> DataflowConstructor<G> {
                             beta_output.connect_loop(loop_beta_handle);
                             alpha_output.connect_loop(loop_alpha_handle);
 
-                            (at.clone(), output)
+                            (at1.clone(), output)
                         } else {
                             options.set_past_flow_control_level(1);
 
@@ -432,13 +432,13 @@ impl<'a, G: Scope<Timestamp = TDataTime>> DataflowConstructor<G> {
                             time_output.connect_loop(loop_time_handle);
                             alpha_output.connect_loop(loop_alpha_handle);
 
-                            (at.clone(), output)
+                            (at1.clone(), output)
                         }
                     } else {
                         let (_, output, _,_,_) = alpha_stream.distribute(&mut 0, true, &at, &at1)
                             .since_infinite(visitor, beta_stream.distribute(&mut 0, false, &at, &at1),
                                           self.time_stream.broadcast(), &at, &at1, interval, options);
-                        (at.clone(), output)
+                        (at1.clone(), output)
                     }
                 } else {
                     if options.get_flow_control() == false {
@@ -465,7 +465,7 @@ impl<'a, G: Scope<Timestamp = TDataTime>> DataflowConstructor<G> {
                             beta_output.connect_loop(loop_beta_handle);
                             alpha_output.connect_loop(loop_alpha_handle);
 
-                            (at.clone(), output)
+                            (at1.clone(), output)
                         } else {
                             println!("Case 2");
                             options.set_past_flow_control_level(1);
@@ -483,14 +483,14 @@ impl<'a, G: Scope<Timestamp = TDataTime>> DataflowConstructor<G> {
                             time_output.connect_loop(loop_time_handle);
                             alpha_output.connect_loop(loop_alpha_handle);
 
-                            (at.clone(), output)
+                            (at1.clone(), output)
                         }
                     } else {
                         println!("Case 3");
                         let (_, output, _,_,_) = alpha_stream.distribute(&mut 0, true, &at, &at1)
                             .since_finite(visitor, beta_stream.distribute(&mut 0, false, &at, &at1),
                                           self.time_stream.broadcast(), &at, &at1, interval, options);
-                        (at.clone(), output)
+                        (at1.clone(), output)
                     }
                 }
             }

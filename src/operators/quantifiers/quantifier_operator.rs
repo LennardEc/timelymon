@@ -26,7 +26,6 @@ impl<G: Scope<Timestamp = TDataTime>> QuantifierOperators<G> for Stream<G, Valua
 
 fn get_wanted_values(tuple: Vec<Constant>, indices: &Vec<usize>) -> Vec<Constant> {
     let mut wanted_values = Vec::with_capacity(indices.len());
-
     indices.iter().for_each(|&i| {
         if let Some(value) = tuple.get(i) {
             wanted_values.push(value.clone());
