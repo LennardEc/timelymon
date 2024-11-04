@@ -1,5 +1,4 @@
-use crate::operators::data_structures::overlap_free_partial_sequences::past::overlap_free_partial_sequence::BetaAlphaSequence;
-use crate::operators::data_structures::overlap_free_partial_sequences::reduced_partial_sequence::ReducedSatisfactionDs;
+use crate::operators::data_structures::overlap_free_partial_sequences::reduced_partial_sequence::{ReducedPartialSequence, ReducedSatisfactionDs};
 use crate::operators::data_structures::overlap_free_partial_sequences::types::{Sat0, SatA};
 use crate::types::Intervals;
 use crate::types::Intervals::{Interval, Literal};
@@ -120,8 +119,8 @@ pub fn find_neighbours_sat_a(v: &Vec<SatA>, tp: usize) -> (Option<usize>, Option
 }
 
 
-pub fn insert_beta_relevant_sequence(beta_alpha: &mut BetaAlphaSequence, tp: usize) -> Intervals {
-    match beta_alpha.satisfactions.get_seq(tp) {
+pub fn insert_beta_relevant_sequence(beta_alpha: &ReducedPartialSequence, tp: usize) -> Intervals {
+    match beta_alpha.get_seq(tp) {
         None => Literal(tp as u64),
         Some(intervals) => match intervals {
             Literal(a) => {

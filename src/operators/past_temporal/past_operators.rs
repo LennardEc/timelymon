@@ -176,7 +176,7 @@ impl<G: Scope<Timestamp = TDataTime>> PastOperators<G> for MonitorStream<G> {
                                         out(vals, tup, &mut results);
                                     }
                                 }
-                                alphas.insert(tuple, Box::new(pseq));
+                                alphas.insert(tuple, pseq);
                             }
                         };
 
@@ -207,7 +207,7 @@ impl<G: Scope<Timestamp = TDataTime>> PastOperators<G> for MonitorStream<G> {
                                 let mut pseq = init_overlap_free_partial_past(interval);
                                 let res = pseq.insert_beta(tuple, tp, &mut obs_seq);
                                 result = Some(res);
-                                alphas.insert(key_assignments, Box::new(pseq));
+                                alphas.insert(key_assignments, pseq);
                             }
 
                             if let Some(res) = result {
@@ -342,7 +342,7 @@ impl<G: Scope<Timestamp = TDataTime>> PastOperators<G> for MonitorStream<G> {
                                         out(vals, tup, &mut results);
                                     }
                                 }
-                                alphas.insert(tuple, Box::new(pseq));
+                                alphas.insert(tuple, pseq);
                             }
                         };
 
@@ -373,7 +373,7 @@ impl<G: Scope<Timestamp = TDataTime>> PastOperators<G> for MonitorStream<G> {
                                 let mut pseq = init_overlap_free_partial_past(interval);
                                 let res = pseq.insert_beta(tuple, tp, &mut obs_seq);
                                 result = Some(res);
-                                alphas.insert(key_assignments, Box::new(pseq));
+                                alphas.insert(key_assignments, pseq);
                             }
 
                             if let Some(res) = result {

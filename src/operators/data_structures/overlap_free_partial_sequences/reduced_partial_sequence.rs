@@ -7,7 +7,7 @@ pub trait ReducedSatisfactionDs {
     fn empty(since_or_until : bool) -> Self;
     fn clone(self: &mut Self) -> Self;
     fn insert(self: &mut Self, time_point : usize) -> Option<Intervals>;
-    fn get_seq(self: &mut Self, time_point : usize) -> Option<Intervals>;
+    fn get_seq(self: &Self, time_point : usize) -> Option<Intervals>;
     // cutoff at tp but do not connect
     fn get(self: &mut Self, tp: usize) -> Option<Intervals>;
     fn clean_up(self: &mut Self, time_point: usize);
@@ -179,7 +179,7 @@ impl ReducedSatisfactionDs for ReducedPartialSequence {
     }
 
     // cutoff at tp
-    fn get_seq(self: &mut Self, tp: usize) -> Option<Intervals> {
+    fn get_seq(self: &Self, tp: usize) -> Option<Intervals> {
         if let Some(index) = find_index_neg(&self.satisfactions, tp) {
             if index == self.satisfactions.len() {
                 None
