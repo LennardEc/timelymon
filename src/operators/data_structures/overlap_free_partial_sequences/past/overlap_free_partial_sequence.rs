@@ -354,7 +354,7 @@ pub fn init_overlap_free_partial_past(interval: TimeInterval) -> Box<dyn Overlap
         };
         Box::new(abs0)
     } else {
-        let absA = if is_infinite {
+        let abs_a = if is_infinite {
             BetaAlphaSequenceA {
                 satisfactions: ReducedPartialSequence::empty(true),
                 subscribers: HashMap::new(),
@@ -376,6 +376,6 @@ pub fn init_overlap_free_partial_past(interval: TimeInterval) -> Box<dyn Overlap
                 clean_up: variant_a_b::clean_up,
             }
         };
-        Box::new(absA)
+        Box::new(abs_a)
     }
 }

@@ -1,7 +1,6 @@
 use std::cmp::{max, min};
 use std::collections::BTreeSet;
 use std::ops::Range;
-use crate::constants::dprintln;
 use crate::operators::data_structures::observation_sequence::{InfinityIntervalsReturn, ObservationSequence, TimeSeq};
 use crate::operators::data_structures::overlap_free_partial_sequences::past::overlap_free_partial_sequence::{BetaAlphaSequenceA, SatsA, SearchableSatsA};
 use crate::operators::data_structures::overlap_free_partial_sequences::past::shared_functionalities::{find_index_sat_a, find_neighbours_sat_a, init_sat_a, insert_beta_relevant_sequence};
@@ -867,7 +866,7 @@ fn insert_alpha_compute_sat(obs_seq: &mut ObservationSequence, interval: TimeInt
                 _ => { None }
             }
         }
-        InfinityIntervalsReturn::Interval(low_ts, up_ts) => {
+        InfinityIntervalsReturn::Interval(_low_ts, up_ts) => {
             let snd_lower_bound_ts = up_ts + interval.get_raw_start();
             match obs_seq.associated_lower_bound_ts(snd_lower_bound_ts) {
                 InfinityIntervalsReturn::Literal(b) => { Some(b) }
