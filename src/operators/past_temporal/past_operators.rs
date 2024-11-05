@@ -575,7 +575,7 @@ impl<G: Scope<Timestamp = TDataTime>> PastOperators<G> for MonitorStream<G> {
 
         let mut results: HashMap<usize, Vec<Valuation>> = HashMap::with_capacity(8);
         let mut betas: HashMap<Vec<Constant>, Box<dyn OverlapFreeSequencesPast>> = HashMap::with_capacity(8);
-        println!("ONCE finite\n   [{:?},{:?})", interval.get_raw_start(), interval.get_raw_end());
+        //println!("ONCE finite\n   [{:?},{:?})", interval.get_raw_start(), interval.get_raw_end());
 
         let once_relevant_range = if interval.get_raw_start() == 0 { relevant_range_0_b } else { relevant_range_a_b };
         let out = stream_out_range;
@@ -594,6 +594,7 @@ impl<G: Scope<Timestamp = TDataTime>> PastOperators<G> for MonitorStream<G> {
                         let mut relevant_range_opt : Option<Range<usize>> = None;
                         data.swap(&mut time_vec);
                         for ts in time_vec.drain(..) {
+                            //println!("\n@{tp} Time");
                             obs_seq.insert(tp, ts);
 
                             let a = interval.get_raw_start();
@@ -669,9 +670,9 @@ impl<G: Scope<Timestamp = TDataTime>> PastOperators<G> for MonitorStream<G> {
                             cap.downgrade(&TimePoint(*tp));
                         }
 
-                        betas.retain(|_, beta| {
+                        /*betas.retain(|_, beta| {
                             !beta.clean_up(*tp, interval, &mut obs_seq)
-                        });
+                        });*/
                     }
                 });
 
@@ -708,7 +709,7 @@ impl<G: Scope<Timestamp = TDataTime>> PastOperators<G> for MonitorStream<G> {
             move |time_input, data_input, output, time_feedback, data_feedback| {
                 time_input.for_each(|time, data| {
                     if let TimePoint(tp) = time.time().clone() {
-                        //println!("----------------------- {:?}", tp);
+                        //println!("\n@{tp} Time");
                         highest_tp = max(highest_tp, tp);
                         notifier.notify_at(time.delayed(&TimePoint(tp)));
                         // the betas at the tp also need to know about the new ts/tp

@@ -52,21 +52,6 @@ impl Default for BetaSatisfactionA {
     }
 }
 
-/*#[derive(Hash, Eq, Clone, Debug, PartialEq, PartialOrd, Ord)]
-pub struct BetaSatisfaction {
-    pub(crate) timepoints: BTreeSet<usize>,
-    pub(crate) satisfactions_sat_a: Vec<SatA>,
-    pub(crate) satisfactions_sat_0: Vec<Sat0>,
-    pub(crate) parked: Vec<SatA>,
-    insert_variant: fn(&mut BetaSatisfaction, usize, TimeInterval, &mut ObservationSequence) -> Vec<Range<usize>>,
-    pub(crate) process_time: fn(&mut BetaSatisfaction, TimeInterval, &mut ObservationSequence, Range<usize>) -> Vec<Range<usize>>,
-    pub(crate) insert_data: fn(&mut BetaSatisfaction, usize, usize, usize, bool) -> Vec<Range<usize>>,
-    relevant: fn(&mut BetaSatisfaction, usize) -> bool,
-    update_variant: fn(&mut BetaSatisfaction, TimeInterval, &mut ObservationSequence, Range<usize>) -> Vec<Range<usize>>,
-    pub(crate) min_tp: Option<usize>,
-    pub(crate) max_tp: Option<usize>,
-}*/
-
 pub fn init_overlap_free_past(interval: TimeInterval) -> Box<dyn OverlapFreeSequencesPast> {
     let is_infinite = interval.is_infinite();
     let based_0 = interval.get_raw_start() == 0;
@@ -264,7 +249,7 @@ fn clean_up_0_b(betas: &mut BetaSatisfaction0, frontier_tp: usize, interval: Tim
     }
 
     if remove {
-        //println!("Removed");
+        println!("Removed 0 b");
         let _ = betas.satisfactions_sat_0.remove(0);
     }
 
@@ -311,7 +296,7 @@ fn clean_up_a_b(betas: &mut BetaSatisfactionA, frontier_tp: usize, interval: Tim
             }
 
             if remove_lower && remove_upper {
-                //println!("Remove");
+                println!("Removed a b");
                 let _ = betas.satisfactions_sat_a.remove(0);
             }
 
@@ -319,8 +304,6 @@ fn clean_up_a_b(betas: &mut BetaSatisfactionA, frontier_tp: usize, interval: Tim
 
         betas.satisfactions_sat_a.is_empty() && betas.parked.is_empty()
     } else if not_equal && in_between {
-        // handle the case that for {low_tp, high_tp, lower, upper}
-        //   max_relevant_ts < upper_ts
         if let Literal(beta_ts) = obs_seq.associated_interval_tp(beta.lowest_tp) {
             let max_relevant_ts = beta_ts + interval.get_raw_end();
             let min_relevant_ts = beta_ts + interval.get_raw_start();
@@ -341,7 +324,6 @@ fn clean_up_a_b(betas: &mut BetaSatisfactionA, frontier_tp: usize, interval: Tim
             }
 
             if remove_lower && remove_upper {
-                //println!("Modified");
                 beta.lowest_tp = beta.highest_tp;
             }
         }

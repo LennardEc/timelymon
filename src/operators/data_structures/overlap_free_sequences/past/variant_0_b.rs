@@ -12,7 +12,12 @@ use crate::timeunits::TimeInterval;
 pub fn insert_variant_0_b(betas: &mut BetaSatisfaction0, tp: usize, time_interval: TimeInterval, obs_seq: &mut ObservationSequence) -> Vec<Range<usize>> {
     if !betas.timepoints.contains(&tp) {
         let tmp_sats = process_data_once_0_b(tp, time_interval, obs_seq);
-        (betas.insert_data)(betas, tp, tmp_sats.start, tmp_sats.end, true)
+        /*println!("Before {:?}", betas.satisfactions_sat_0);
+        println!("  Obs_seq {:?}", obs_seq.observations);
+        println!("    tmp_sats {:?}", tmp_sats);*/
+        let x = (betas.insert_data)(betas, tp, tmp_sats.start, tmp_sats.end, true);
+        //println!("After {:?}", betas.satisfactions_sat_0);
+        x
     } else {
         vec![]
     }
@@ -365,8 +370,8 @@ fn handle_once_time_0_b(beta_tp: usize, obs_seq : &mut ObservationSequence, inte
 fn process_data_once_0_b(tp: usize, interval: TimeInterval, obs_seq : &mut ObservationSequence) -> Range<usize> {
     return match obs_seq.associated_interval_tp(tp) {
         Literal(beta_ts) => {
-            let lower_bound_ts = if beta_ts >= interval.get_raw_end() { beta_ts - interval.get_raw_end() } else { 0 };
-            let upper_bound_ts = if beta_ts >= interval.get_raw_start() { beta_ts - interval.get_raw_start() } else { 0 };
+            let lower_bound_ts = beta_ts + interval.get_raw_start(); //if beta_ts >= interval.get_raw_end() { beta_ts - interval.get_raw_end() } else { 0 };
+            let upper_bound_ts = beta_ts + interval.get_raw_end();//if beta_ts >= interval.get_raw_start() { beta_ts - interval.get_raw_start() } else { 0 };
             match obs_seq.associated_interval_ts_exact(lower_bound_ts, upper_bound_ts) {
                 Literal(b) | Interval(_, b)  => { tp..b }
                 _ => { tp..tp }
