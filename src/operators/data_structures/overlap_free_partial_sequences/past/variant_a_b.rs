@@ -1323,7 +1323,7 @@ fn time_sats_unpark(sats: &mut SatsA, lower: usize, upper: usize, new_interval: 
 }
 
 pub fn clean_up(beta_alpha: &mut BetaAlphaSequenceA, frontier_tp: usize, obs_seq: &mut ObservationSequence) -> bool {
-    beta_alpha.subscribers.retain(|name, betas| {
+    beta_alpha.subscribers.retain(|_, betas| {
         let mut remove = false;
         if let Some(beta) = betas.beta_satisfactions_sat_a.get(0) {
             if beta.current_tp <= frontier_tp && beta.highest_seq < frontier_tp {
