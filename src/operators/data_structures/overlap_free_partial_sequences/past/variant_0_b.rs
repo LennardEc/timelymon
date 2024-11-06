@@ -578,37 +578,21 @@ fn time_update_multiple(sats: &mut Sats0, new_interval: Intervals, interval: Tim
     res
 }
 
-/*pub fn clean_up(beta_alpha: &mut BetaAlphaSequence, frontier_tp: usize, obs_seq: &mut ObservationSequence) -> bool {
-    //maybe at ts based clean_up
-    beta_alpha.subscribers.retain(|_, subs| {
-        subs.beta_satisfactions_sat_0.retain(|sat| {
-            let final_length = if let InfinityIntervalsReturn::Literal(beta_ts) = obs_seq.associated_interval_tp(sat.tp) {
-                let highest = beta_ts + beta_alpha.interval.get_raw_end();
-                if let InfinityIntervalsReturn::Literal(one_up_ts) = obs_seq.associated_interval_tp(frontier_tp) {
-                    highest < one_up_ts
-                } else { false }
-            } else {false};
-
-
-            !(final_length && sat.tp == sat.lowest_out)
-        });
-        !subs.beta_satisfactions_sat_0.is_empty()
-    });
-
-    beta_alpha.subscribers.is_empty() && beta_alpha.satisfactions.satisfactions.is_empty()
-}*/
-
 pub fn clean_up(beta_alpha: &mut BetaAlphaSequence0, frontier_tp: usize, obs_seq: &mut ObservationSequence) -> bool {
-    beta_alpha.subscribers.retain(|_, betas| {
+    beta_alpha.subscribers.retain(|name, betas| {
         let mut remove = false;
         if let Some(beta) = betas.beta_satisfactions_sat_0.get(0) {
-            if beta.tp <= frontier_tp {
-                if let InfinityIntervalsReturn::Literal(beta_ts) = obs_seq.associated_interval_tp(beta.tp) {
-                    let max_relevant_ts = beta_ts + beta_alpha.interval.get_raw_end();
-                    let relevant_tp = beta.highest_out+1;
-                    if let InfinityIntervalsReturn::Literal(upper_ts) = obs_seq.associated_interval_tp(relevant_tp) {
-                        if max_relevant_ts < upper_ts {
-                            remove = true;
+            if beta.tp <= frontier_tp && beta.highest_seq < frontier_tp {
+                remove = true;
+            } else {
+                if beta.tp <= frontier_tp && beta.highest_out <= frontier_tp {
+                    if let InfinityIntervalsReturn::Literal(beta_ts) = obs_seq.associated_interval_tp(beta.tp) {
+                        let max_relevant_ts = beta_ts + beta_alpha.interval.get_raw_end();
+                        let relevant_tp = beta.highest_out+1;
+                        if let InfinityIntervalsReturn::Literal(upper_ts) = obs_seq.associated_interval_tp(relevant_tp) {
+                            if max_relevant_ts < upper_ts {
+                                remove = true;
+                            }
                         }
                     }
                 }
@@ -616,12 +600,12 @@ pub fn clean_up(beta_alpha: &mut BetaAlphaSequence0, frontier_tp: usize, obs_seq
         }
 
         if remove {
-            //println!("Removed");
             let _ = betas.beta_satisfactions_sat_0.remove(0);
+            remove = false;
         }
 
-        betas.beta_satisfactions_sat_0.is_empty()
+        !betas.beta_satisfactions_sat_0.is_empty()
     });
 
-    beta_alpha.subscribers.is_empty()
+    !beta_alpha.subscribers.is_empty()
 }

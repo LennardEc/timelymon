@@ -249,7 +249,7 @@ fn clean_up_0_b(betas: &mut BetaSatisfaction0, frontier_tp: usize, interval: Tim
     }
 
     if remove {
-        println!("Removed 0 b");
+        //println!("Removed 0 b");
         let _ = betas.satisfactions_sat_0.remove(0);
     }
 
@@ -296,7 +296,7 @@ fn clean_up_a_b(betas: &mut BetaSatisfactionA, frontier_tp: usize, interval: Tim
             }
 
             if remove_lower && remove_upper {
-                println!("Removed a b");
+                //println!("Removed a b");
                 let _ = betas.satisfactions_sat_a.remove(0);
             }
 
@@ -324,6 +324,7 @@ fn clean_up_a_b(betas: &mut BetaSatisfactionA, frontier_tp: usize, interval: Tim
             }
 
             if remove_lower && remove_upper {
+                //println!(" Modified a b");
                 beta.lowest_tp = beta.highest_tp;
             }
         }

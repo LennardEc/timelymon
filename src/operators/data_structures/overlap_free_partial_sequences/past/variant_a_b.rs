@@ -1323,26 +1323,33 @@ fn time_sats_unpark(sats: &mut SatsA, lower: usize, upper: usize, new_interval: 
 }
 
 pub fn clean_up(beta_alpha: &mut BetaAlphaSequenceA, frontier_tp: usize, obs_seq: &mut ObservationSequence) -> bool {
-    //maybe at ts based clean_up
-    beta_alpha.subscribers.retain(|_, subs| {
-        subs.beta_satisfactions_sat_a.retain(|sat| {
-            let final_length = if let InfinityIntervalsReturn::Literal(beta_ts) = obs_seq.associated_interval_tp(sat.current_tp) {
-                let highest = beta_ts + beta_alpha.interval.get_raw_end();
-                if let InfinityIntervalsReturn::Literal(one_up_ts) = obs_seq.associated_interval_tp(sat.highest_out+1) {
-                    if highest < one_up_ts {
-                        true
-                    } else { false }
-                } else { false }
-            } else {false};
-
-            let gap = sat.highest_seq < frontier_tp;
-            if final_length || gap {
-                false
+    beta_alpha.subscribers.retain(|name, betas| {
+        let mut remove = false;
+        if let Some(beta) = betas.beta_satisfactions_sat_a.get(0) {
+            if beta.current_tp <= frontier_tp && beta.highest_seq < frontier_tp {
+                remove = true;
             } else {
-                true
+                if beta.current_tp <= frontier_tp && beta.highest_out <= frontier_tp {
+                    if let InfinityIntervalsReturn::Literal(beta_ts) = obs_seq.associated_interval_tp(beta.current_tp) {
+                        let max_relevant_ts = beta_ts + beta_alpha.interval.get_raw_end();
+                        let relevant_tp = beta.highest_out+1;
+                        if let InfinityIntervalsReturn::Literal(upper_ts) = obs_seq.associated_interval_tp(relevant_tp) {
+                            if max_relevant_ts < upper_ts {
+                                remove = true;
+                            }
+                        }
+                    }
+                }
             }
-        });
-        !subs.beta_satisfactions_sat_a.is_empty()
+        }
+
+        if remove {
+            let _ = betas.beta_satisfactions_sat_a.remove(0);
+            remove = false;
+        }
+
+        !(betas.beta_satisfactions_sat_a.is_empty() && betas.parked.is_empty())
     });
-    beta_alpha.subscribers.is_empty() && beta_alpha.satisfactions.satisfactions.is_empty()
+
+    !beta_alpha.subscribers.is_empty()
 }
