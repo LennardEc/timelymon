@@ -391,7 +391,7 @@ impl<G: Scope<Timestamp = TDataTime>> PastOperators<G> for MonitorStream<G> {
                         }
 
                         alphas.retain(|_, alpha| {
-                            !alpha.clean_up(tp, &mut obs_seq)
+                            alpha.clean_up(tp, &mut obs_seq)
                         });
                     }
                 });

@@ -338,20 +338,18 @@ fn insert_alpha_sats_update_multiple(sats: &mut Sats0, new_interval: Intervals, 
 pub fn update_time_variant(_beta_alpha: &mut BetaAlphaSequence0, _obs_seq: &mut ObservationSequence, _relevant_range: Range<usize>, _tp: usize) -> Vec<(Valuation, Vec<Range<usize>>)> {vec![]}
 
 pub fn clean_up(beta_alpha: &mut BetaAlphaSequence0, frontier_tp: usize, _obs_seq: &mut ObservationSequence) -> bool {
-    println!("  {:?}", beta_alpha.satisfactions.satisfactions);
     beta_alpha.subscribers.retain(|_, subs| {
-        subs.beta_satisfactions_sat_0.retain(|sat| {
-            if sat.highest_seq < frontier_tp {
-                println!("Sat {:?}", sat);
-                println!("  {:?}", beta_alpha.satisfactions.satisfactions);
-                println!("  high_seq {} < frontier_tp {}", sat.highest_seq, frontier_tp);
-                println!(" Removed");
-                false
-            } else {
-                true
-            }
-        });
+        let mut remove = false;
+        if let Some(beta) = subs.beta_satisfactions_sat_0.get(0) {
+            remove = beta.tp <= frontier_tp && beta.highest_seq < frontier_tp;
+        }
+
+        if remove {
+            let _ = subs.beta_satisfactions_sat_0.remove(0);
+            remove = false;
+        }
+
         !subs.beta_satisfactions_sat_0.is_empty()
     });
-    beta_alpha.subscribers.is_empty() && beta_alpha.satisfactions.satisfactions.is_empty()
+    !beta_alpha.subscribers.is_empty()
 }
