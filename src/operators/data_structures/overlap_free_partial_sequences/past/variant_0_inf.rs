@@ -1,8 +1,7 @@
 use std::cmp::{max, min};
 use std::collections::BTreeSet;
 use std::ops::Range;
-use num_format::Locale::be;
-use crate::operators::data_structures::observation_sequence::{ObservationSequence, TimeSeq};
+use crate::operators::data_structures::observation_sequence::{ObservationSequence};
 use crate::operators::data_structures::overlap_free_partial_sequences::past::overlap_free_partial_sequence::{BetaAlphaSequence0, Sats0, SearchableSats0};
 use crate::operators::data_structures::overlap_free_partial_sequences::past::shared_functionalities::{find_neighbours_sat_0, init_sat_0, insert_beta_relevant_sequence};
 use crate::operators::data_structures::overlap_free_partial_sequences::reduced_partial_sequence::ReducedSatisfactionDs;
@@ -343,13 +342,28 @@ pub fn clean_up(beta_alpha: &mut BetaAlphaSequence0, frontier_tp: usize, _obs_se
         }
 
         if remove {
-            let c = subs.beta_satisfactions_sat_0.remove(0);
-            println!("{:?}\n{:?}", beta_alpha.satisfactions, c);
-            remove = false;
+            let _ = subs.beta_satisfactions_sat_0.remove(0);
         }
 
         !subs.beta_satisfactions_sat_0.is_empty()
     });
+
+    let mut flag = false;
+    let mut min_tp = 0usize;
+    for (_, beta) in beta_alpha.subscribers.iter() {
+        if let Some(beta) = beta.beta_satisfactions_sat_0.get(0) {
+            if !flag {
+                min_tp = beta.tp;
+                flag = true;
+            } else {
+                min_tp = min(min_tp, beta.tp);
+            }
+        }
+    }
+
+    if flag && min_tp > 0{
+       beta_alpha.satisfactions.clean_up(min_tp-1);
+    }
 
     beta_alpha.satisfactions.clean_up(frontier_tp);
     !(beta_alpha.subscribers.is_empty() && beta_alpha.satisfactions.satisfactions.is_empty())

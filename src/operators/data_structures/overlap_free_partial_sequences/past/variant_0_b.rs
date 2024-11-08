@@ -1,7 +1,6 @@
 use std::cmp::{max, min};
 use std::collections::BTreeSet;
 use std::ops::Range;
-use crate::constants::dprintln;
 use crate::operators::data_structures::observation_sequence::{InfinityIntervalsReturn, ObservationSequence, TimeSeq};
 use crate::operators::data_structures::overlap_free_partial_sequences::past::overlap_free_partial_sequence::{BetaAlphaSequence0, Sats0, SearchableSats0};
 use crate::operators::data_structures::overlap_free_partial_sequences::past::shared_functionalities::{find_neighbours_sat_0, init_sat_0, insert_beta_relevant_sequence};
@@ -262,20 +261,15 @@ pub fn insert_alpha_variant(beta_alpha: &mut BetaAlphaSequence0, tp: usize, obs_
 
     let new_interval = new_interval_op.unwrap();
     let mut result = Vec::with_capacity(4);
-    dprintln(format!("  {:?}", beta_alpha.satisfactions.satisfactions));
-    dprintln(format!("  Interval {:?}", new_interval));
-    dprintln(format!("  Obsseq: {:?}", obs_seq.observations));
     for (valuation, sats) in beta_alpha.subscribers.iter_mut() {
         // find relevant entries
         if sats.beta_satisfactions_sat_0.len() > 0 {
             if let Some((lower, upper)) = sats.relevant_sats_0_b(new_interval) {
-                dprintln(format!(" Before {:?}", sats));
                 // perform the update
                 let res = insert_alpha_sats_update(sats, lower, upper, new_interval, beta_alpha.interval, obs_seq);
                 if !res.is_empty() {
                     result.push((valuation.clone(), res));
                 }
-                dprintln(format!(" After {:?}", sats));
             }
         }
     }
@@ -601,12 +595,27 @@ pub fn clean_up(beta_alpha: &mut BetaAlphaSequence0, frontier_tp: usize, obs_seq
 
         if remove {
             let _ = betas.beta_satisfactions_sat_0.remove(0);
-            remove = false;
         }
 
         !betas.beta_satisfactions_sat_0.is_empty()
     });
 
-    beta_alpha.satisfactions.clean_up(frontier_tp);
+    let mut flag = false;
+    let mut min_tp = 0usize;
+    for (_, beta) in beta_alpha.subscribers.iter() {
+        if let Some(beta) = beta.beta_satisfactions_sat_0.get(0) {
+            if !flag {
+                min_tp = beta.tp;
+                flag = true;
+            } else {
+                min_tp = min(min_tp, beta.tp);
+            }
+        }
+    }
+
+    if flag && min_tp > 0{
+        beta_alpha.satisfactions.clean_up(min_tp-1);
+    }
+
     !(beta_alpha.subscribers.is_empty() && beta_alpha.satisfactions.satisfactions.is_empty())
 }

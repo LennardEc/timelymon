@@ -1231,7 +1231,7 @@ pub fn clean_up(beta_alpha: &mut BetaAlphaSequenceA, frontier_tp: usize, _obs_se
             remove = false;
         }
 
-        if remove {
+        if park_remove {
             let _ = subs.parked.remove(0);
             park_remove = false;
         }
@@ -1239,6 +1239,22 @@ pub fn clean_up(beta_alpha: &mut BetaAlphaSequenceA, frontier_tp: usize, _obs_se
         !(subs.beta_satisfactions_sat_a.is_empty() && subs.parked.is_empty())
     });
 
-    beta_alpha.satisfactions.clean_up(frontier_tp);
+    let mut flag = false;
+    let mut min_tp = 0usize;
+    for (_, beta) in beta_alpha.subscribers.iter() {
+        if let Some(beta) = beta.beta_satisfactions_sat_a.get(0) {
+            if !flag {
+                min_tp = beta.prev_tp;
+                flag = true;
+            } else {
+                min_tp = min(min_tp, beta.prev_tp);
+            }
+        }
+    }
+
+    if flag && min_tp > 0{
+        beta_alpha.satisfactions.clean_up(min_tp-1);
+    }
+
     !(beta_alpha.subscribers.is_empty() && beta_alpha.satisfactions.satisfactions.is_empty())
 }
