@@ -1,17 +1,48 @@
 #![allow(dead_code)]
-use crate::operators::data_structures::partial_sequence::{compare, find_index_neg};
 use crate::types::Intervals;
 use crate::types::Intervals::{Interval, Literal};
 
+pub fn compare(interval : &Intervals, time_point : usize) -> i8 {
+    match interval {
+        Interval(a, b) => if time_point < *a as usize { -1 } else if time_point > *b as usize { 1 } else { 0 },
+        Literal(a) => if time_point < *a as usize { -1 } else if time_point > *a as usize { 1 } else { 0 },
+    }
+}
+
+pub fn find_index_neg(tmp : &Vec<Intervals>, k: usize) -> Option<usize> {
+    if tmp.len() == 0 {
+        return None
+    }
+    let mut start = 0i64;
+    let mut end = (tmp.len() - 1) as i64;
+    // Traverse the search space
+    while start <= end {
+        let mid = (start + end) / 2;
+        // If k is found
+        if mid < 0 {
+            return None;
+        }
+
+        let comp = compare(&tmp[mid as usize], k);
+
+        if comp == 0 {
+            return Some(mid as usize);
+        } else if comp == 1 {
+            start = mid + 1;
+        } else {
+            end = mid - 1;
+        }
+    }
+    return Some((end + 1) as usize);
+}
+
 pub trait ReducedSatisfactionDs {
-    fn empty(since_or_until : bool) -> Self;
-    fn clone(self: &mut Self) -> Self;
-    fn insert(self: &mut Self, time_point : usize) -> Option<Intervals>;
-    fn get_seq(self: &Self, time_point : usize) -> Option<Intervals>;
-    // cutoff at tp but do not connect
+    fn empty() -> Self;
+    fn insert(self: &mut Self, time_point: usize) -> Option<Intervals>;
+    fn get_seq(self: &Self, time_point: usize) -> Option<Intervals>;
     fn get(self: &mut Self, tp: usize) -> Option<Intervals>;
-    fn clean_up(self: &mut Self, time_point: usize);
     fn contains(self: &mut Self, tp: usize) -> bool;
+    fn clean_up(self: &mut Self, time_point: usize);
 }
 
 #[derive(Hash, Default, Clone, Eq, PartialEq, PartialOrd, Ord, Debug)]
@@ -19,15 +50,9 @@ pub struct ReducedPartialSequence {
     pub(crate) satisfactions: Vec<Intervals>,
 }
 impl ReducedSatisfactionDs for ReducedPartialSequence {
-    fn empty(_mode: bool) -> Self {
+    fn empty() -> Self {
         ReducedPartialSequence {
             satisfactions: Vec::with_capacity(8),
-        }
-    }
-
-    fn clone(self: &mut Self) -> Self {
-        ReducedPartialSequence {
-            satisfactions: self.satisfactions.clone()
         }
     }
 
@@ -187,21 +212,17 @@ impl ReducedSatisfactionDs for ReducedPartialSequence {
                 let mut res = None;
                 match self.satisfactions[index] {
                     Literal(a) => {
-                        //println!("     Get Literal: {a}");
                         if tp == a as usize {
                             res = Some(Literal(a));
                         }
-
                         if tp+1 == a as usize {
                             res = Some(Interval(tp as u64, a))
                         }
                     }
                     Interval(a, b) => {
-                        //println!("     Get Interval: {a}  {b}");
                         if tp >= a as usize && tp <= b as usize {
                             res = Some(Interval(a, b))
                         }
-
                         if tp + 1 == a as usize {
                             res = Some(Interval(tp as u64, b))
                         }
@@ -220,25 +241,14 @@ impl ReducedSatisfactionDs for ReducedPartialSequence {
             } else {
                 match self.satisfactions[index] {
                     Literal(a) => {
-                        //println!("     Get Literal: {a}");
                         Some(Literal(a))
                     }
                     Interval(a, b) => {
-                        //println!("     Get Interval: {a}  {b}");
                         Some(Interval(a, b))
                     }
                 }
             }
         } else { None }
-    }
-
-    fn clean_up(self: &mut Self, _time_point: usize) {
-        // function called only called on SatisfactionsDs used to store all alpha satisfactions
-        // remove everything to the left of including time_point like sliding (but always left)
-        let mut tmp_ds = ReducedPartialSequence::empty(true);
-        tmp_ds.satisfactions = self.satisfactions.clone();
-        //tmp_ds.slide_bound(time_point);
-        self.satisfactions = tmp_ds.satisfactions;
     }
 
     fn contains(self: &mut Self, tp: usize) -> bool {
@@ -253,27 +263,252 @@ impl ReducedSatisfactionDs for ReducedPartialSequence {
             }
         } else { false }
     }
+
+    fn clean_up(self: &mut Self, tp: usize) {
+        if let Some(index) = find_index_neg(&self.satisfactions, tp) {
+            // handle index
+            if index == self.satisfactions.len() {
+                self.satisfactions.clear();
+                return;
+            }
+
+            let (update_index, new_elem) = match self.satisfactions[index] {
+                Literal(a) => {
+                    if tp < a as usize {
+                        (true, Literal(a))
+                    } else {
+                        (false, Literal(0))
+                    }
+                }
+                Interval(a, b) => {
+                    if b as usize == tp || tp > b as usize {
+                        (false, Literal(0))
+                    } else if tp+1 == b as usize {
+                        (true, Literal(b))
+                    } else if tp < a as usize {
+                        (true, Interval(a, b))
+                    } else {
+                        (true, Interval((tp + 1) as u64, b))
+                    }
+                }
+            };
+
+            let _ = self.satisfactions.drain(..=index);
+
+            if update_index {
+                self.satisfactions.insert(0, new_elem);
+            }
+        }
+    }
 }
 
 
 #[cfg(test)]
 mod test {
+    use itertools::Itertools;
     use crate::operators::data_structures::overlap_free_partial_sequences::reduced_partial_sequence::{ReducedPartialSequence, ReducedSatisfactionDs};
+    use crate::types::Intervals::{Interval, Literal};
 
     #[test]
     fn dedup() {
-        let mut p = ReducedPartialSequence::empty(true);
+        let mut p = ReducedPartialSequence::empty();
         p.insert(0);
         for _ in 0..10 {
             p.insert(2);
         }
         println!("{:?}", p.satisfactions);
 
-        let mut p = ReducedPartialSequence::empty(true);
+        let mut p = ReducedPartialSequence::empty();
         p.insert(2);
         for _ in 0..10 {
             p.insert(0);
         }
         println!("{:?}", p.satisfactions);
+    }
+
+    #[test]
+    fn clean_up_test() {
+        // given a time point of an advanced frontier or gap remove every satisfaction <= the given time point
+        let data = vec![Interval(1,7), Literal(9), Interval(15, 56), Literal(58), Interval(60,78)];
+        let mut ds_since = ReducedPartialSequence::empty();
+        ds_since.satisfactions = data.clone();
+
+        // both receive it is safe to drop everything including 0
+        ds_since.clean_up(0);
+        println!("After clean up 0: {:?}", ds_since.satisfactions);
+        assert_eq!(ds_since.satisfactions, data.clone());
+
+
+        // both receive the notification that time point 8 is a gap
+        ds_since.clean_up(8);
+        println!("After clean up 8: {:?}", ds_since.satisfactions);
+        assert_eq!(ds_since.satisfactions, vec![Literal(9), Interval(15, 56), Literal(58), Interval(60,78)]);
+
+        // both receive it is safe to drop everything including 20
+        ds_since.clean_up(20);
+        println!("After clean up 20: {:?}", ds_since.satisfactions);
+        assert_eq!(ds_since.satisfactions, vec![Interval(21, 56), Literal(58), Interval(60,78)]);
+
+        // both receive it is safe to drop everything including 100
+        ds_since.clean_up(100);
+        println!("After clean up 100: {:?}", ds_since.satisfactions);
+        assert_eq!(ds_since.satisfactions, vec![]);
+    }
+
+    #[test]
+    fn contains_test() {
+        let data = vec![Interval(1, 7), Literal(9), Interval(15, 56), Literal(58), Interval(60, 78)];
+        let mut ds = ReducedPartialSequence::empty();
+        ds.satisfactions = data.clone();
+
+        assert!(ds.contains(1));
+        assert!(ds.contains(5));
+        assert!(!ds.contains(8));
+        assert!(ds.contains(9));
+
+        assert!(ds.contains(30));
+        assert!(!ds.contains(57));
+        assert!(ds.contains(58));
+
+        assert!(ds.contains(65));
+        assert!(ds.contains(78));
+
+        assert!(!ds.contains(100));
+    }
+
+    #[test]
+    fn insert_property_in_order_gap_6() {
+        let correct = vec![Interval(0,2), Interval(4,6)];
+
+        let items = [0,1,2,4,5,6];
+        for perm in items.iter().permutations(items.len()) {
+            let mut ds = ReducedPartialSequence::empty();
+            let mut ds1 = ReducedPartialSequence::empty();
+            for i in perm {
+                ds.insert(i.clone());
+                ds1.insert(i.clone());
+            }
+            assert_eq!(ds.satisfactions, correct);
+            assert_eq!(ds1.satisfactions, correct);
+        }
+    }
+
+    #[test]
+    fn insert_property_in_order_gap2_6() {
+        let correct = vec![Literal(0), Literal(2), Interval(4,6), Literal(10)];
+
+        let items = [0,2,4,5,6,10];
+        for perm in items.iter().permutations(items.len()) {
+            let mut ds = ReducedPartialSequence::empty();
+            let mut ds1 = ReducedPartialSequence::empty();
+            for i in perm {
+                ds.insert(i.clone());
+                ds1.insert(i.clone());
+            }
+            assert_eq!(ds.satisfactions, correct);
+            assert_eq!(ds1.satisfactions, correct);
+        }
+    }
+
+    #[test]
+    fn insert_property_in_order_8() {
+        let correct = vec![Interval(0,7)];
+
+        let items = [0,1,2,3,4,5,6,7];
+        for perm in items.iter().permutations(items.len()) {
+            let mut ds = ReducedPartialSequence::empty();
+            let mut ds1 = ReducedPartialSequence::empty();
+            for i in perm {
+                ds.insert(i.clone());
+                ds1.insert(i.clone());
+            }
+            assert_eq!(ds.satisfactions, correct);
+            assert_eq!(ds1.satisfactions, correct);
+        }
+    }
+
+    #[test]
+    fn insert_property_in_order_gap_8() {
+        let correct = vec![Interval(0,2), Interval(4,6), Interval(8,9)];
+
+        let items = [0,1,2,4,5,6,8,9];
+        for perm in items.iter().permutations(items.len()) {
+            let mut ds = ReducedPartialSequence::empty();
+            let mut ds1 = ReducedPartialSequence::empty();
+            for i in perm {
+                ds.insert(i.clone());
+                ds1.insert(i.clone());
+            }
+            assert_eq!(ds.satisfactions, correct);
+            assert_eq!(ds1.satisfactions, correct);
+        }
+    }
+
+    #[test]
+    fn insert_property_in_order_gap2_8() {
+        let correct = vec![Literal(0), Literal(2), Interval(4,6), Interval(10, 12)];
+
+        let items = [0,2,4,5,6,10, 11, 12];
+        for perm in items.iter().permutations(items.len()) {
+            let mut ds = ReducedPartialSequence::empty();
+            let mut ds1 = ReducedPartialSequence::empty();
+            for i in perm {
+                ds.insert(i.clone());
+                ds1.insert(i.clone());
+            }
+            assert_eq!(ds.satisfactions, correct);
+            assert_eq!(ds1.satisfactions, correct);
+        }
+    }
+
+    #[test]
+    fn insert_property_in_order_10() {
+        let correct = vec![Interval(0,9)];
+
+        let items = [0,1,2,3,4,5,6,7,8,9];
+        for perm in items.iter().permutations(items.len()) {
+            let mut ds = ReducedPartialSequence::empty();
+            let mut ds1 = ReducedPartialSequence::empty();
+            for i in perm {
+                ds.insert(i.clone());
+                ds1.insert(i.clone());
+            }
+            assert_eq!(ds.satisfactions, correct);
+            assert_eq!(ds1.satisfactions, correct);
+        }
+    }
+
+    #[test]
+    fn insert_property_in_order_gap_10() {
+        let correct = vec![Interval(0,2), Interval(4,6), Interval(8,9), Interval(100, 101)];
+
+        let items = [0,1,2,4,5,6,8,9,100,101];
+        for perm in items.iter().permutations(items.len()) {
+            let mut ds = ReducedPartialSequence::empty();
+            let mut ds1 = ReducedPartialSequence::empty();
+            for i in perm {
+                ds.insert(i.clone());
+                ds1.insert(i.clone());
+            }
+            assert_eq!(ds.satisfactions, correct);
+            assert_eq!(ds1.satisfactions, correct);
+        }
+    }
+
+    #[test]
+    fn insert_property_in_order_gap2_10() {
+        let correct = vec![Literal(0), Literal(2), Interval(4,6), Interval(10, 12), Literal(14), Literal(16)];
+
+        let items = [0,2,4,5,6,10,11,12,14,16];
+        for perm in items.iter().permutations(items.len()) {
+            let mut ds = ReducedPartialSequence::empty();
+            let mut ds1 = ReducedPartialSequence::empty();
+            for i in perm {
+                ds.insert(i.clone());
+                ds1.insert(i.clone());
+            }
+            assert_eq!(ds.satisfactions, correct);
+            assert_eq!(ds1.satisfactions, correct);
+        }
     }
 }

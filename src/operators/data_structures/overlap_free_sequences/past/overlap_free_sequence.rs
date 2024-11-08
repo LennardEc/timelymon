@@ -17,6 +17,7 @@ pub trait OverlapFreeSequencesPast {
     fn relevant(self: &mut Self, tp: usize) -> bool;
     fn clean_up(self: &mut Self, frontier_tp: usize, interval: TimeInterval, obs_seq: &mut ObservationSequence) -> bool;
     fn set_max_tp(self: &mut Self, max_tp: usize);
+    fn min_tp(self: &mut Self) -> Option<usize>;
 }
 
 impl Default for BetaSatisfaction0 {
@@ -158,10 +159,9 @@ impl OverlapFreeSequencesPast for BetaSatisfaction0 {
     fn clean_up(self: &mut Self, frontier_tp: usize, interval: TimeInterval, obs_seq: &mut ObservationSequence) -> bool {
         if interval.is_infinite() {
             if interval.get_raw_start() == 0 {
-                //println!("cl");
                 clean_up_0_infinite(self, frontier_tp)
             } else {
-                clean_up_a_infinite(self, frontier_tp, interval, obs_seq)
+                clean_up_a_infinite(self, frontier_tp)
             }
         } else {
             clean_up_0_b(self, frontier_tp, interval, obs_seq)
@@ -170,6 +170,14 @@ impl OverlapFreeSequencesPast for BetaSatisfaction0 {
 
     fn set_max_tp(self: &mut Self, max_tps: usize) {
         self.max_tp = max_tp(self.max_tp, max_tps);
+    }
+
+    fn min_tp(self: &mut Self) -> Option<usize> {
+        if let Some(beta) = self.satisfactions_sat_0.get(0) {
+            Some(beta.tp)
+        } else {
+            None
+        }
     }
 }
 
@@ -187,44 +195,31 @@ impl OverlapFreeSequencesPast for BetaSatisfactionA {
     }
 
     fn clean_up(self: &mut Self, frontier_tp: usize, interval: TimeInterval, obs_seq: &mut ObservationSequence) -> bool {
-        //println!(" {:?}", self);
         clean_up_a_b(self, frontier_tp, interval, obs_seq)
     }
 
     fn set_max_tp(self: &mut Self, max_tps: usize) {
         self.max_tp = max_tp(self.max_tp, max_tps);
     }
+
+    fn min_tp(self: &mut Self) -> Option<usize> {
+        if let Some(beta) = self.satisfactions_sat_a.get(0) {
+            Some(beta.lowest_tp)
+        } else {
+            None
+        }
+    }
 }
 
-fn clean_up_a_infinite(betas: &mut BetaSatisfaction0, _frontier_tp: usize, interval: TimeInterval, obs_seq: &mut ObservationSequence) -> bool {
+fn clean_up_a_infinite(betas: &mut BetaSatisfaction0, frontier_tp: usize) -> bool {
     if let Some(beta) = betas.satisfactions_sat_0.get_mut(0) {
-        //println!("Beta tp {:?}", beta.tp);
-        if let Literal(beta_ts) = obs_seq.associated_interval_tp(beta.tp) {
-            //println!("  Beta ts {:?}", beta_ts);
-            let lower_ts = beta_ts + interval.get_raw_start();
-            //println!("  Lowest ts {:?}", lower_ts);
-            if let Literal(start_tp) = obs_seq.associated_interval_ts_exact(lower_ts, lower_ts) {
-                //println!("    Start tp {:?}", start_tp);
-                if obs_seq.start_of_sequence(start_tp) {
-                    //println!("      Start of Sequence");
-                    //println!("\n@{frontier_tp} Beta: {:?}", beta);
-                    //beta.tp = frontier_tp;
-                    //beta.lowest = frontier_tp;
-                    //println!("@{frontier_tp} Beta: {:?}\n", beta);
-                } else {
-                   // println!("      Not start of a sequence --------------------------------------------------------------")
-                }
-            } else {
-                //println!("  No Lowest --------------------------------------------------------------");
-            }
-        } else {
-            //println!("  No TS --------------------------------------------------------------");
-        }
+        beta.tp = frontier_tp;
+        beta.lowest = frontier_tp;
     }
     true
 }
 
-fn clean_up_0_infinite(betas: &mut BetaSatisfaction0, frontier_tp: usize,) -> bool {
+fn clean_up_0_infinite(betas: &mut BetaSatisfaction0, frontier_tp: usize) -> bool {
     if let Some(beta) = betas.satisfactions_sat_0.get_mut(0) {
         beta.tp = frontier_tp;
         beta.lowest = frontier_tp;
@@ -249,7 +244,6 @@ fn clean_up_0_b(betas: &mut BetaSatisfaction0, frontier_tp: usize, interval: Tim
     }
 
     if remove {
-        //println!("Removed 0 b");
         let _ = betas.satisfactions_sat_0.remove(0);
     }
 

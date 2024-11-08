@@ -333,7 +333,7 @@ pub fn init_overlap_free_partial_past(interval: TimeInterval) -> Box<dyn Overlap
     if based_0 {
         let abs0 = if is_infinite {
             BetaAlphaSequence0 {
-                satisfactions: ReducedPartialSequence::empty(true),
+                satisfactions: ReducedPartialSequence::empty(),
                 subscribers: HashMap::new(),
                 interval,
                 beta_variant: variant_0_inf::insert_beta_variant,
@@ -343,7 +343,7 @@ pub fn init_overlap_free_partial_past(interval: TimeInterval) -> Box<dyn Overlap
             }
         } else {
             BetaAlphaSequence0 {
-                satisfactions: ReducedPartialSequence::empty(true),
+                satisfactions: ReducedPartialSequence::empty(),
                 subscribers: HashMap::new(),
                 interval,
                 beta_variant: variant_0_b::insert_beta_variant,
@@ -356,7 +356,7 @@ pub fn init_overlap_free_partial_past(interval: TimeInterval) -> Box<dyn Overlap
     } else {
         let abs_a = if is_infinite {
             BetaAlphaSequenceA {
-                satisfactions: ReducedPartialSequence::empty(true),
+                satisfactions: ReducedPartialSequence::empty(),
                 subscribers: HashMap::new(),
                 interval,
                 beta_variant: variant_a_inf::insert_beta_variant,
@@ -366,7 +366,7 @@ pub fn init_overlap_free_partial_past(interval: TimeInterval) -> Box<dyn Overlap
             }
         } else {
             BetaAlphaSequenceA {
-                satisfactions: ReducedPartialSequence::empty(true),
+                satisfactions: ReducedPartialSequence::empty(),
                 subscribers: HashMap::new(),
                 interval,
 

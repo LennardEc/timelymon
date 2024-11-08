@@ -1,4 +1,4 @@
-use std::cmp::max;
+use std::cmp::{max, min};
 use std::collections::{HashMap, HashSet};
 use std::ops::Range;
 use timely::dataflow::Scope;
@@ -651,6 +651,25 @@ impl<G: Scope<Timestamp = TDataTime>> PastOperators<G> for MonitorStream<G> {
                         betas.retain(|_, beta| {
                             !beta.clean_up(*tp, interval, &mut obs_seq)
                         });
+
+                        let mut flag = false;
+                        let mut min_active_tp = 0usize;
+                        for (_, beta) in betas.iter_mut() {
+                            if let Some(tp) = beta.min_tp() {
+                                if !flag {
+                                    min_active_tp = tp;
+                                    flag = true;
+                                } else {
+                                    min_active_tp = min(min_active_tp, tp);
+                                }
+                            }
+                        }
+
+                        if flag {
+                            if min_active_tp > 0 {
+                                obs_seq.clean_up(min_active_tp-1)
+                            }
+                        }
                     }
                 });
 

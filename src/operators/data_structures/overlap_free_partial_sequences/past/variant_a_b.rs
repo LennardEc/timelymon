@@ -1351,5 +1351,6 @@ pub fn clean_up(beta_alpha: &mut BetaAlphaSequenceA, frontier_tp: usize, obs_seq
         !(betas.beta_satisfactions_sat_a.is_empty() && betas.parked.is_empty())
     });
 
-    !beta_alpha.subscribers.is_empty()
+    beta_alpha.satisfactions.clean_up(frontier_tp);
+    !(beta_alpha.subscribers.is_empty() && beta_alpha.satisfactions.satisfactions.is_empty())
 }

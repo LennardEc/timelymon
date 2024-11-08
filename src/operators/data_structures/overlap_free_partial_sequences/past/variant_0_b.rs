@@ -607,5 +607,6 @@ pub fn clean_up(beta_alpha: &mut BetaAlphaSequence0, frontier_tp: usize, obs_seq
         !betas.beta_satisfactions_sat_0.is_empty()
     });
 
-    !beta_alpha.subscribers.is_empty()
+    beta_alpha.satisfactions.clean_up(frontier_tp);
+    !(beta_alpha.subscribers.is_empty() && beta_alpha.satisfactions.satisfactions.is_empty())
 }

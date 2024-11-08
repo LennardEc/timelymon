@@ -1,7 +1,8 @@
 use std::cmp::{max, min};
 use std::collections::BTreeSet;
 use std::ops::Range;
-use crate::operators::data_structures::observation_sequence::{ObservationSequence};
+use num_format::Locale::be;
+use crate::operators::data_structures::observation_sequence::{ObservationSequence, TimeSeq};
 use crate::operators::data_structures::overlap_free_partial_sequences::past::overlap_free_partial_sequence::{BetaAlphaSequence0, Sats0, SearchableSats0};
 use crate::operators::data_structures::overlap_free_partial_sequences::past::shared_functionalities::{find_neighbours_sat_0, init_sat_0, insert_beta_relevant_sequence};
 use crate::operators::data_structures::overlap_free_partial_sequences::reduced_partial_sequence::ReducedSatisfactionDs;
@@ -17,9 +18,9 @@ pub fn insert_beta_variant(beta_alpha: &mut BetaAlphaSequence0, valuation: Valua
             return (valuation, vec![0..0])
         }
     }
+
     // find relevant partial sequence
     let relevant_seq = insert_beta_relevant_sequence(&beta_alpha.satisfactions, tp);
-
     // compute satisfactions
     let sat = match relevant_seq {
         Interval(seq_low, seq_up) => {
@@ -29,7 +30,6 @@ pub fn insert_beta_variant(beta_alpha: &mut BetaAlphaSequence0, valuation: Valua
             init_sat_0(tp, tp, a as usize, tp, a as usize)
         }
     };
-
     // insert into sats
     insert_into_sats(beta_alpha, valuation, sat)
 }
@@ -200,26 +200,24 @@ fn insert_handle_succ(betas: &mut Sats0, sat: Sat0, index: usize) -> Vec<Range<u
 
 
 pub fn insert_alpha_variant(beta_alpha: &mut BetaAlphaSequence0, tp: usize, _obs_seq: &mut ObservationSequence) -> Vec<(Valuation, Vec<Range<usize>>)> {
-    let new_interval_op = beta_alpha.satisfactions.insert(tp);
-    if new_interval_op.is_none() {
-        return vec![]
-    }
-
-    let new_interval = new_interval_op.unwrap();
-    let mut result = Vec::with_capacity(4);
-    for (valuation, sats) in beta_alpha.subscribers.iter_mut() {
-        // find relevant entries
-        if sats.beta_satisfactions_sat_0.len() > 0 {
-            if let Some((lower, upper)) = sats.relevant_sats_0_b(new_interval) {
-                // perform the update
-                let res = insert_alpha_sats_update(sats, lower, upper, new_interval);
-                if !res.is_empty() {
-                    result.push((valuation.clone(), res));
+    if let Some(new_interval) = beta_alpha.satisfactions.insert(tp) {
+        let mut result = Vec::with_capacity(4);
+        for (valuation, sats) in beta_alpha.subscribers.iter_mut() {
+            // find relevant entries
+            if sats.beta_satisfactions_sat_0.len() > 0 {
+                if let Some((lower, upper)) = sats.relevant_sats_0_b(new_interval) {
+                    // perform the update
+                    let res = insert_alpha_sats_update(sats, lower, upper, new_interval);
+                    if !res.is_empty() {
+                        result.push((valuation.clone(), res));
+                    }
                 }
             }
         }
+        result
+    } else {
+        vec![]
     }
-    result
 }
 
 fn insert_alpha_sats_update(sats: &mut Sats0, lower_ind: usize, upper_ind: usize, new_interval: Intervals) -> Vec<Range<usize>> {
@@ -341,15 +339,18 @@ pub fn clean_up(beta_alpha: &mut BetaAlphaSequence0, frontier_tp: usize, _obs_se
     beta_alpha.subscribers.retain(|_, subs| {
         let mut remove = false;
         if let Some(beta) = subs.beta_satisfactions_sat_0.get(0) {
-            remove = beta.tp <= frontier_tp && beta.highest_seq < frontier_tp;
+            remove = beta.tp < frontier_tp && beta.highest_seq < frontier_tp;
         }
 
         if remove {
-            let _ = subs.beta_satisfactions_sat_0.remove(0);
+            let c = subs.beta_satisfactions_sat_0.remove(0);
+            println!("{:?}\n{:?}", beta_alpha.satisfactions, c);
             remove = false;
         }
 
         !subs.beta_satisfactions_sat_0.is_empty()
     });
-    !beta_alpha.subscribers.is_empty()
+
+    beta_alpha.satisfactions.clean_up(frontier_tp);
+    !(beta_alpha.subscribers.is_empty() && beta_alpha.satisfactions.satisfactions.is_empty())
 }

@@ -370,8 +370,8 @@ fn handle_once_time_0_b(beta_tp: usize, obs_seq : &mut ObservationSequence, inte
 fn process_data_once_0_b(tp: usize, interval: TimeInterval, obs_seq : &mut ObservationSequence) -> Range<usize> {
     return match obs_seq.associated_interval_tp(tp) {
         Literal(beta_ts) => {
-            let lower_bound_ts = beta_ts + interval.get_raw_start(); //if beta_ts >= interval.get_raw_end() { beta_ts - interval.get_raw_end() } else { 0 };
-            let upper_bound_ts = beta_ts + interval.get_raw_end();//if beta_ts >= interval.get_raw_start() { beta_ts - interval.get_raw_start() } else { 0 };
+            let lower_bound_ts = beta_ts + interval.get_raw_start();
+            let upper_bound_ts = beta_ts + interval.get_raw_end();
             match obs_seq.associated_interval_ts_exact(lower_bound_ts, upper_bound_ts) {
                 Literal(b) | Interval(_, b)  => { tp..b }
                 _ => { tp..tp }

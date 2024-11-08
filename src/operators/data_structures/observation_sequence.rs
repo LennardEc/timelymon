@@ -42,10 +42,8 @@ fn search_lower_bound(tmp : &Vec<InfinityIntervals>, k: usize, lower_ts : usize)
     let mut last_literal = 0;
     return if k > 0 {
         for i in k..tmp.len() {
-            //println!("elem {:?}  ts {} == {}",&tmp[i], lower_ts, compare_ts(&tmp[i], lower_ts) == 0);
             let comp = compare_ts(&tmp[i], lower_ts);
             if comp == 0 || comp == -1 {
-                //println!("tmp[i] == {:?}", tmp[i].clone());
                 match tmp[i] {
                     Literal(_, tmp_ts) => {
                         if tmp_ts >= lower_ts {
@@ -80,10 +78,8 @@ fn search_upper_bound(tmp : &Vec<InfinityIntervals>, k: usize, lower_ts : usize)
     let mut last_literal_set = false;
     let mut last_literal = 0;
     for i in 0..k+1 {
-        //println!("elem {:?}  ts {} == {}",&tmp[i], lower_ts, compare_ts(&tmp[i], lower_ts) == 0);
         let comp = compare_ts(&tmp[i], lower_ts);
         if comp == 0 || comp == 1 {
-            //println!("tmp[i] == {:?}", tmp[i].clone());
             match tmp[i] {
                 Literal(_, tmp_ts) => {
                     if tmp_ts >= lower_ts {
@@ -213,33 +209,29 @@ fn search_highest(tmp : &Vec<InfinityIntervals>, k: usize, lower_ts : usize, upp
     }
 }
 
-fn binary_search(tmp : &Vec<InfinityIntervals>, k: usize, tp : bool) -> Option<usize> {
-    if tmp.is_empty() {
-        return None
-    }
-
-    let compare = if tp {compare} else { compare_ts};
-
+/*
+Assumptions:
+    1. tmp is guaranteed to be not empty
+    2. k is non-negative
+    3. each tp is in tmp
+ */
+fn binary_search_tp(tmp : &Vec<InfinityIntervals>, k: usize) -> usize {
     let mut start = 0i64;
     let mut end = (tmp.len() - 1) as i64;
     // Traverse the search space
     while start <= end {
         let mid = (start + end) / 2;
         // If k is found
-        if mid < 0 {
-            return None;
-        }
-
         let comp = compare(&tmp[mid as usize], k);
         if comp == 0 {
-            return Some(mid as usize);
+            return mid as usize;
         } else if comp == 1 {
             start = mid + 1;
         } else {
             end = mid - 1;
         }
     }
-    return None;
+    return tmp.len() - 1;
 }
 
 fn find_index(tmp : &Vec<InfinityIntervals>, k: usize, tp: bool) -> Option<usize> {
@@ -273,16 +265,14 @@ fn find_index(tmp : &Vec<InfinityIntervals>, k: usize, tp: bool) -> Option<usize
 fn is_literal(tmp : InfinityIntervals) -> bool {
     return match tmp {
         Literal(_, _) => true,
-        Interval(_, _, _, _) => false,
-        InfInterval(_, _) => false
+        _ => false
     }
 }
 
 fn is_interval(tmp : InfinityIntervals) -> bool {
     return match tmp {
-        Literal(_, _) => false,
         Interval(_, _, _, _) => true,
-        InfInterval(_, _) => false
+        _ => false
     }
 }
 
@@ -301,6 +291,7 @@ pub enum InfinityIntervalsReturn {
     Empty
 }
 
+//todo remove unnecessary functions
 
 pub trait TimeSeq {
     fn init() -> Self;
@@ -481,31 +472,31 @@ impl TimeSeq for ObservationSequence {
     }
 
     fn contains(&mut self, time_point: usize) -> Option<usize> {
-        let index = binary_search(&self.observations, time_point, true);
-        return if let Some(ind) = index {
-            match self.observations[ind] {
-                Literal(_tp, ts) => {
-                    Some(ts)
-                }
-                _ => {
-                    None
-                }
+        if self.observations.is_empty() {
+            return None
+        }
+
+        let index = binary_search_tp(&self.observations, time_point);
+        match self.observations[index] {
+            Literal(_tp, ts) => {
+                Some(ts)
             }
-        } else {
-            None
+            _ => {
+                None
+            }
         }
     }
 
     fn associated_interval_tp(&mut self, time_point: usize) -> InfinityIntervalsReturn {
-        return if let Some(interval) = binary_search(&self.observations, time_point, true) {
-            let ts_interval = self.observations[interval];
-            match ts_interval {
-                Literal(_, b) => InfinityIntervalsReturn::Literal(b),
-                Interval(_, _, a, b) => InfinityIntervalsReturn::Interval(a,b),
-                InfInterval(_, _) => Empty
-            }
-        } else {
-           Empty
+        if self.observations.is_empty() {
+            return Empty
+        }
+
+        let index = binary_search_tp(&self.observations, time_point);
+        match self.observations[index] {
+            Literal(_, b) => InfinityIntervalsReturn::Literal(b),
+            Interval(_, _, a, b) => InfinityIntervalsReturn::Interval(a,b),
+            InfInterval(_, _) => Empty
         }
     }
 
@@ -623,7 +614,6 @@ impl TimeSeq for ObservationSequence {
     fn associated_lower_bound_ts(&mut self, ts: usize) -> InfinityIntervalsReturn {
         let opt_ind = find_index(&self.observations, ts, false);
         let ind = match opt_ind { None => 0, Some(x) => x };
-        //println!("Ind {} -> {:?}", ind, self.observations[ind]);
 
         match self.observations[ind] {
             Literal(tp, a) => {
@@ -799,35 +789,15 @@ impl TimeSeq for ObservationSequence {
         }
     }
 
+     /*
+        Frontier tp is always a Literal
+     */
     fn clean_up(&mut self, frontier_tp: usize) {
-        if let Some(ind) = binary_search(&self.observations, frontier_tp, true) {
-            let cut_off = match self.observations[ind] {
-                Literal(_, _) => {
-                    // remove all
-                    ind as i64
-                }
-                Interval(_, b_tp, frontier_ts, b_ts) => {
-                    if frontier_tp == b_tp {
-                        // remove all
-                        ind as i64
-                    } else {
-                        self.observations[ind] = Interval(frontier_tp, b_tp, frontier_ts, b_ts);
-                        ind as i64-1
-                    }
-                }
-                InfInterval(_, frontier_ts) => {
-                    self.observations[ind] = InfInterval(frontier_tp, frontier_ts);
-                    ind as i64-1
-                }
-            };
-
-            let mut counter = 0;
-            self.observations.retain(|_interval| {
-                let f = counter <= cut_off;
-                counter += 1;
-                !f
-            });
+        let ind = binary_search_tp(&self.observations, frontier_tp);
+        if let Literal(_,_) = self.observations[ind].clone() {
+            let _ = self.observations.drain(..=ind);
         };
+
     }
 }
 
@@ -835,7 +805,7 @@ impl TimeSeq for ObservationSequence {
 #[cfg(test)]
 mod test_obs_seq {
     use itertools::Itertools;
-    use crate::operators::data_structures::observation_sequence::{inside_tp, compare, find_index, binary_search, ObservationSequence, TimeSeq, InfinityIntervalsReturn};
+    use crate::operators::data_structures::observation_sequence::{inside_tp, compare, find_index, binary_search_tp, ObservationSequence, TimeSeq, InfinityIntervalsReturn};
     use crate::operators::data_structures::observation_sequence::InfinityIntervals::{Interval, InfInterval, Literal};
     use crate::operators::data_structures::observation_sequence::InfinityIntervalsReturn::Empty;
 
@@ -1140,62 +1110,27 @@ mod test_obs_seq {
 
     #[test]
     fn clean_up_test() {
-        let intervals = vec![InfInterval(200, 200)];
         let mut obs = ObservationSequence::init();
-        obs.observations = intervals;
-
-        obs.clean_up(500);
-        assert_eq!(obs.observations, vec![InfInterval(500, 200)]);
-
-        let intervals = vec![Literal(0, 0),
-            Literal(1, 1), Interval(2,99,1,100),
-            Literal(100, 100), Interval(101, 199,100, 200),
-            Literal(200, 200), InfInterval(201, 200)];
-        obs.observations = intervals;
-
-        obs.clean_up(100);
-        assert_eq!(obs.observations, vec![(Interval(101, 199,100, 200)), (Literal(200, 200)), (InfInterval(201, 200))]);
-
-        let intervals = vec![Literal(0, 0),
-                             Literal(1, 1), Interval(2,99,1,100),
-                             Literal(100, 100), Interval(101, 199,100, 200),
-                             Literal(200, 200), InfInterval(201, 200)];
-        obs.observations = intervals;
-
-        obs.clean_up(150);
-        assert_eq!(obs.observations, vec![(Interval(150, 199,100, 200)), (Literal(200, 200)), (InfInterval(201, 200))]);
-
-        let intervals = vec![Literal(0, 0),
-                             Literal(1, 1), Interval(2,99,1,100),
-                             Literal(100, 100), Interval(101, 199,100, 200),
-                             Literal(200, 200), InfInterval(201, 200)];
-        obs.observations = intervals;
-
+        obs.observations = vec![Literal(0, 0), Literal(1, 1), Interval(2,99,1,100), Literal(100, 100), Interval(101, 199,100, 200), Literal(200, 200), InfInterval(201, 200)];
         obs.clean_up(0);
-        assert_eq!(obs.observations, vec![Literal(1, 1), Interval(2,99,1,100),
-                                          Literal(100, 100), Interval(101, 199,100, 200),
-                                          Literal(200, 200), InfInterval(201, 200)]);
+        assert_eq!(obs.observations, vec![Literal(1, 1), Interval(2,99,1,100), Literal(100, 100), Interval(101, 199,100, 200), Literal(200, 200), InfInterval(201, 200)]);
 
 
-        let intervals = vec![Literal(1, 1), Literal(2,2), Literal(3,3), Literal(4,4),
-                             Literal(5, 5), Literal(6, 6), InfInterval(7, 6)];
-        obs.observations = intervals;
+        let intervals = vec![Literal(1, 1), Literal(2,2), Literal(3,3), Literal(4,4), Literal(5, 5), Literal(6, 6), InfInterval(7, 6)];
+        obs.observations = intervals.clone();
 
         obs.clean_up(2);
         assert_eq!(obs.observations, vec![Literal(3,3), Literal(4,4), Literal(5, 5), Literal(6, 6), InfInterval(7, 6)]);
         obs.clean_up(5);
         assert_eq!(obs.observations, vec![Literal(6, 6), InfInterval(7, 6)]);
 
-        let intervals = vec![Literal(1, 1), Literal(2,2), Literal(3,3), Literal(4,4),
-                             Literal(5, 5), Literal(6, 6), InfInterval(7, 6)];
         obs.observations = intervals;
-        obs.clean_up(50);
-        assert_eq!(obs.observations, vec![InfInterval(50, 6)]);
+        obs.clean_up(6);
+        assert_eq!(obs.observations, vec![InfInterval(7, 6)]);
 
-        let intervals = vec![Literal(1, 1), Literal(2,2), Literal(3,3), Literal(4,4), Literal(5, 5), Literal(6, 6), InfInterval(7, 6)];
-        obs.observations = intervals;
-        obs.clean_up(0);
-        assert_eq!(obs.observations, vec![Literal(1, 1), Literal(2,2), Literal(3,3), Literal(4,4), Literal(5, 5), Literal(6, 6), InfInterval(7, 6)]);
+        obs.observations = vec![Literal(1, 1), Literal(2,2), Literal(3,3), Literal(4,4), Literal(5, 5), Literal(6, 6), InfInterval(7, 6)];
+        obs.clean_up(1);
+        assert_eq!(obs.observations, vec![Literal(2,2), Literal(3,3), Literal(4,4), Literal(5, 5), Literal(6, 6), InfInterval(7, 6)]);
 
     }
 
@@ -1449,27 +1384,25 @@ mod test_obs_seq {
 
     #[test]
     fn test_binary_search() {
-        let empty = vec![];
-        let single_literal = vec![(Literal(10,10))];
-        let single_interval  = vec![(Interval(10, 20,10, 20))];
-        let single_infinterval  = vec![(InfInterval(10,10))];
+        let single_literal = vec![Interval(0,9, 0, 10), Literal(10,10), InfInterval(11, 10)];
+        let single_interval  = vec![Interval(0,9, 0, 10), Literal(10,10),(Interval(10, 19,10, 20)), Literal(19,20), InfInterval(21, 20)];
+        let single_infinterval  = vec![Interval(0,9, 0, 10), Literal(10,10), (InfInterval(11,10))];
 
         // lesser
-        assert_eq!(binary_search(&empty, 0,true), None);
-        assert_eq!(binary_search(&single_literal, 0,true), None);
-        assert_eq!(binary_search(&single_interval, 0,true), None);
-        assert_eq!(binary_search(&single_infinterval, 0,true), None);
+        assert_eq!(binary_search_tp(&single_literal, 0), 0);
+        assert_eq!(binary_search_tp(&single_interval, 0), 0);
+        assert_eq!(binary_search_tp(&single_infinterval, 0), 0);
 
         // equal
-        assert_eq!(binary_search(&single_literal, 10,true), Some(0));
-        assert_eq!(binary_search(&single_interval, 10,true), Some(0));
-        assert_eq!(binary_search(&single_interval, 15,true), Some(0));
-        assert_eq!(binary_search(&single_infinterval, 10,true), Some(0));
+        assert_eq!(binary_search_tp(&single_literal, 10), 1);
+        assert_eq!(binary_search_tp(&single_interval, 10), 2);
+        assert_eq!(binary_search_tp(&single_interval, 15), 2);
+        assert_eq!(binary_search_tp(&single_infinterval, 10), 1);
 
         // greater
-        assert_eq!(binary_search(&single_literal, 100,true), None);
-        assert_eq!(binary_search(&single_interval, 100,true), None);
-        assert_eq!(binary_search(&single_interval, 150,true), None);
+        assert_eq!(binary_search_tp(&single_literal, 100), 2);
+        assert_eq!(binary_search_tp(&single_interval, 100), 4);
+        assert_eq!(binary_search_tp(&single_interval, 150), 4);
 
         let mixed_interval = vec![
             (Interval(0, 10,10, 100)),
@@ -1478,70 +1411,20 @@ mod test_obs_seq {
             (Interval(13, 99,130, 990)),
             (InfInterval(100,1000))];
 
-        assert_eq!(binary_search(&mixed_interval, 0,true), Some(0));
-        assert_eq!(binary_search(&mixed_interval, 5,true), Some(0));
-        assert_eq!(binary_search(&mixed_interval, 10,true), Some(0));
+        assert_eq!(binary_search_tp(&mixed_interval, 0), 0);
+        assert_eq!(binary_search_tp(&mixed_interval, 5), 0);
+        assert_eq!(binary_search_tp(&mixed_interval, 10), 0);
 
-        assert_eq!(binary_search(&mixed_interval, 11,true), Some(1));
-        assert_eq!(binary_search(&mixed_interval, 12,true), Some(2));
+        assert_eq!(binary_search_tp(&mixed_interval, 11), 1);
+        assert_eq!(binary_search_tp(&mixed_interval, 12), 2);
 
-        assert_eq!(binary_search(&mixed_interval, 13,true), Some(3));
-        assert_eq!(binary_search(&mixed_interval, 50,true), Some(3));
-        assert_eq!(binary_search(&mixed_interval, 99,true), Some(3));
+        assert_eq!(binary_search_tp(&mixed_interval, 13), 3);
+        assert_eq!(binary_search_tp(&mixed_interval, 50), 3);
+        assert_eq!(binary_search_tp(&mixed_interval, 99), 3);
 
-        assert_eq!(binary_search(&mixed_interval, 100,true), Some(4));
-        assert_eq!(binary_search(&mixed_interval, 100000,true), Some(4));
-        assert_eq!(binary_search(&mixed_interval, 100000000,true), Some(4));
-    }
-
-    #[test]
-    fn test_binary_search_ts() {
-        let empty = vec![];
-        let single_literal = vec![(Literal(10,10))];
-        let single_interval = vec![(Interval(10, 20,10, 20))];
-        let single_infinterval = vec![(InfInterval(10,10))];
-
-        // lesser
-        assert_eq!(binary_search(&empty, 0, false), None);
-        assert_eq!(binary_search(&single_literal, 0, false), None);
-        assert_eq!(binary_search(&single_interval, 0, false), None);
-        assert_eq!(binary_search(&single_infinterval, 0, false), None);
-
-        // equal
-        assert_eq!(binary_search(&single_literal, 10,false), Some(0));
-        assert_eq!(binary_search(&single_interval, 10,false), Some(0));
-        assert_eq!(binary_search(&single_interval, 15,false), Some(0));
-        assert_eq!(binary_search(&single_infinterval, 10,false), Some(0));
-
-        // greater
-        assert_eq!(binary_search(&single_literal, 100, false), None);
-        assert_eq!(binary_search(&single_interval, 100, false), None);
-        assert_eq!(binary_search(&single_interval, 150, false), None);
-
-        let mixed_interval = vec![
-            (Interval(0, 10,10, 100)),
-            (Literal(11,110)),
-            (Literal(12,120)),
-            (Interval(13, 99,130, 990)),
-            (InfInterval(100,1000))];
-
-        assert_eq!(binary_search(&mixed_interval, 0, false), None);
-        assert_eq!(binary_search(&mixed_interval, 5, false), None);
-
-        assert_eq!(binary_search(&mixed_interval, 10, false), Some(0));
-        assert_eq!(binary_search(&mixed_interval, 100, false), Some(0));
-        assert_eq!(binary_search(&mixed_interval, 11, false), Some(0));
-        assert_eq!(binary_search(&mixed_interval, 12, false), Some(0));
-
-        assert_eq!(binary_search(&mixed_interval, 110, false), Some(1));
-        assert_eq!(binary_search(&mixed_interval, 120, false), Some(2));
-
-        assert_eq!(binary_search(&mixed_interval, 130, false), Some(3));
-        assert_eq!(binary_search(&mixed_interval, 500, false), Some(3));
-        assert_eq!(binary_search(&mixed_interval, 990, false), Some(3));
-
-        assert_eq!(binary_search(&mixed_interval, 100000, false), Some(4));
-        assert_eq!(binary_search(&mixed_interval, 100000000, false), Some(4));
+        assert_eq!(binary_search_tp(&mixed_interval, 100), 4);
+        assert_eq!(binary_search_tp(&mixed_interval, 100000), 4);
+        assert_eq!(binary_search_tp(&mixed_interval, 100000000), 4);
     }
 
     #[test]
