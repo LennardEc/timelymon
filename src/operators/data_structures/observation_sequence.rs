@@ -501,13 +501,8 @@ impl TimeSeq for ObservationSequence {
     }
 
     fn associated_interval_ts_exact(&mut self, lower_ts: usize, upper_ts: usize) -> InfinityIntervalsReturn {
-        /*println!("Obs: {:?}", &self.observations);
-        println!("Lower ts {:?}\nUpper ts {:?}", lower_ts, upper_ts);*/
         let opt_ind_lower = find_index(&self.observations, lower_ts, false);
         let opt_ind_upper = find_index(&self.observations, upper_ts, false);
-
-        /*println!("ind_lower {:?}", opt_ind_lower);
-        println!("ind_upper {:?}", opt_ind_upper);*/
 
         let new_ind_lower = match opt_ind_lower {
             None => None,
@@ -518,12 +513,7 @@ impl TimeSeq for ObservationSequence {
             Some(x) => search_highest(&self.observations, x, lower_ts, upper_ts)
         };
 
-        /*println!("new ind_lower {:?}", new_ind_lower);
-        println!("new ind_upper {:?}", new_ind_upper);*/
-
         if new_ind_lower.is_some() && new_ind_upper.is_some() {
-            //println!("{:?}", self.observations);
-            //println!("Both index exist: {}  {}", new_ind_lower.unwrap(), new_ind_upper.unwrap());
             let (lower_bound_tp, _lower_bound_ts) = match self.observations[new_ind_lower.unwrap()] {
                 Literal(a, b) => (a, b),
                 _ => {(0,0)} // never reached
@@ -539,21 +529,18 @@ impl TimeSeq for ObservationSequence {
                 InfinityIntervalsReturn::Literal(lower_bound_tp)
             }
         } else if new_ind_lower.is_some() && new_ind_upper.is_none() {
-            //println!("Only lower: {}", new_ind_lower.unwrap());
             match self.observations[new_ind_lower.unwrap()] {
                 Literal(a, _) => InfinityIntervalsReturn::Literal(a),
                 Interval(a, b, _, _) => InfinityIntervalsReturn::Interval(a, b),
                 InfInterval(_, _) => Empty
             }
         } else if new_ind_lower.is_none() && new_ind_upper.is_some() {
-            //println!("Only upper: {}\nElem {:?}", new_ind_upper.unwrap(), self.observations[new_ind_upper.unwrap()].clone());
             match self.observations[new_ind_upper.unwrap()] {
                 Literal(a, _) => InfinityIntervalsReturn::Literal(a),
                 Interval(a, b, _, _) => InfinityIntervalsReturn::Interval(a, b),
                 InfInterval(_, _) => Empty
             }
         } else {
-            //println!("Empty");
             Empty
         }
     }

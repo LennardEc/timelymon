@@ -214,3 +214,13 @@ pub fn process_literal(val : &mut (usize,usize,usize,bool), tp: usize) -> Vec<us
         vec![tp]
     }
 }
+
+pub fn build_range(range: Range<usize>, tp: usize) -> Range<usize> {
+    if tp < range.end {
+        tp..range.end
+    } else if tp > range.end {
+        range.start..tp
+    } else {
+        range
+    }
+}

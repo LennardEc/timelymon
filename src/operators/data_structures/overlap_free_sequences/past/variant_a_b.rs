@@ -5,7 +5,7 @@ use crate::operators::data_structures::observation_sequence::InfinityIntervalsRe
 use crate::operators::data_structures::overlap_free_sequences::past::overlap_free_sequence::BetaSatisfactionA;
 use crate::operators::data_structures::overlap_free_sequences::past::shared_functionalities::{find_index_sat_a, find_neighbours_a_b, range_a_b};
 use crate::operators::data_structures::overlap_free_sequences::types::CompressedUpdateVariantab::{Compressed, Uncompressed};
-use crate::operators::data_structures::overlap_free_sequences::types::{CompressedUpdateVariantab, SatA};
+use crate::operators::data_structures::overlap_free_sequences::types::{CompressedUpdateVariantab, PastSatA};
 use crate::operators::data_structures::shared_functionalities::{max_tp, min_tp};
 use crate::timeunits::TimeInterval;
 
@@ -63,11 +63,11 @@ pub fn update_variant_a_b(betas: &mut BetaSatisfactionA, time_interval: TimeInte
 
 fn park_a_b(betas: &mut BetaSatisfactionA, tp: usize, lowest: usize, highest: usize, init: bool) {
     if betas.parked.is_empty() {
-        betas.parked.push(SatA::new((tp, lowest, highest, init)));
+        betas.parked.push(PastSatA::new((tp, lowest, highest, init)));
     } else {
         // find index and insert sorted
         let index = find_index_sat_a(&betas.parked, tp).unwrap();
-        betas.parked.insert(index, SatA::new((tp, lowest, highest, init)));
+        betas.parked.insert(index, PastSatA::new((tp, lowest, highest, init)));
     }
 
     betas.min_tp = min_tp(betas.min_tp, tp);
@@ -177,7 +177,7 @@ pub fn once_insert_a_b(betas: &mut BetaSatisfactionA, tp: usize, lowest: usize, 
         betas.timepoints.insert(tp);
         betas.min_tp = min_tp(betas.min_tp, tp);
         betas.max_tp = max_tp(betas.max_tp, tp);
-        betas.satisfactions_sat_a.push(SatA::new((tp, lowest, highest, init)));
+        betas.satisfactions_sat_a.push(PastSatA::new((tp, lowest, highest, init)));
         return if init {
             vec![lowest..highest+1]
         } else {
@@ -214,7 +214,7 @@ pub fn once_insert_a_b(betas: &mut BetaSatisfactionA, tp: usize, lowest: usize, 
         };
         betas.min_tp = min_tp(betas.min_tp, tp);
         betas.max_tp = max_tp(betas.max_tp, tp);
-        betas.satisfactions_sat_a.insert(index, SatA::new((tp, lowest, highest, init)));
+        betas.satisfactions_sat_a.insert(index, PastSatA::new((tp, lowest, highest, init)));
         if init {
             vec![lowest..highest+1]
         } else {
@@ -461,7 +461,7 @@ fn handle_once_time_a_b(beta_tp: usize, obs_seq : &mut ObservationSequence, inte
     }
 }
 
-fn handle_once_time_a_b_2(beta: SatA, obs_seq : &mut ObservationSequence, interval: TimeInterval) -> Option<Range<usize>> {
+fn handle_once_time_a_b_2(beta: PastSatA, obs_seq : &mut ObservationSequence, interval: TimeInterval) -> Option<Range<usize>> {
     let lower_range = handle_once_time_a_b(beta.lowest_tp, obs_seq, interval);
     let upper_range = handle_once_time_a_b(beta.highest_tp, obs_seq, interval);
     match (lower_range.clone(), upper_range.clone()) {

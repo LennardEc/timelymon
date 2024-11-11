@@ -55,7 +55,7 @@ pub fn update_variant_0_inf(_betas: &mut BetaSatisfaction0, _time_interval: Time
     vec![]
 }
 
-pub fn once_insert_0_inf(_betas: &mut BetaSatisfaction0, _tp: usize, _lowest: usize, _highest: usize, _init: bool) -> Vec<Range<usize>> {
+pub fn once_insert_0_inf(_betas: &mut BetaSatisfaction0, _tp: usize, _lowest: usize, _highest: usize) -> Vec<Range<usize>> {
     vec![]
 }
 

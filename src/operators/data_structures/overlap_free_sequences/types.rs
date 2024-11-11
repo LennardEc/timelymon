@@ -3,6 +3,72 @@ use std::ops::Range;
 
 
 #[derive(Hash, Eq, Clone, Debug)]
+pub struct FutureSatA {
+    pub(crate) lowest_tp: usize,
+    pub(crate) highest_tp: usize,
+    pub(crate) lowest: usize,
+    pub(crate) highest: usize,
+    pub(crate) init: bool
+}
+
+impl FutureSatA {
+    pub fn new(tup: (usize, usize, usize, bool)) -> PastSatA {
+        PastSatA {
+            lowest_tp: tup.0,
+            highest_tp: tup.0,
+            lowest: tup.1,
+            highest: tup.2,
+            init: tup.3,
+        }
+    }
+
+    pub fn init(tup: (usize, usize, usize, usize, bool)) -> PastSatA {
+        PastSatA {
+            lowest_tp: tup.0,
+            highest_tp: tup.1,
+            lowest: tup.2,
+            highest: tup.3,
+            init: tup.4,
+        }
+    }
+}
+
+impl PartialEq<Self> for FutureSatA {
+    fn eq(&self, other: &Self) -> bool {
+        &self.highest_tp == &other.highest_tp && &self.lowest_tp == &other.lowest_tp
+    }
+}
+
+impl PartialOrd<Self> for FutureSatA {
+    fn partial_cmp(&self, other: &Self) -> Option<Ordering> {
+        let self_tp = &self.highest_tp;
+        let other_tp = &other.highest_tp;
+        if self_tp > other_tp {
+            Some(Ordering::Greater)
+        } else if self_tp < other_tp {
+            Some(Ordering::Less)
+        } else {
+            Some(Ordering::Equal)
+        }
+    }
+}
+
+impl Ord for FutureSatA {
+    fn cmp(&self, other: &Self) -> Ordering {
+        let self_tp = &self.highest_tp;
+        let other_tp = &other.highest_tp;
+        if self_tp > other_tp {
+            Ordering::Greater
+        } else if self_tp < other_tp {
+            Ordering::Less
+        } else {
+            Ordering::Equal
+        }
+    }
+}
+
+
+#[derive(Hash, Eq, Clone, Debug)]
 pub struct FutureSat0 {
     pub(crate) tp: usize,
     pub(crate) lowest: usize,
@@ -110,7 +176,7 @@ impl Ord for PastSat0 {
 
 
 #[derive(Hash, Eq, Clone, Debug)]
-pub struct SatA {
+pub struct PastSatA {
     pub(crate) lowest_tp: usize,
     pub(crate) highest_tp: usize,
     pub(crate) lowest: usize,
@@ -118,9 +184,9 @@ pub struct SatA {
     pub(crate) init: bool
 }
 
-impl SatA {
-    pub fn new(tup: (usize, usize, usize, bool)) -> SatA {
-        SatA {
+impl PastSatA {
+    pub fn new(tup: (usize, usize, usize, bool)) -> PastSatA {
+        PastSatA {
             lowest_tp: tup.0,
             highest_tp: tup.0,
             lowest: tup.1,
@@ -129,8 +195,8 @@ impl SatA {
         }
     }
 
-    pub fn init(tup: (usize, usize, usize, usize, bool)) -> SatA {
-        SatA {
+    pub fn init(tup: (usize, usize, usize, usize, bool)) -> PastSatA {
+        PastSatA {
             lowest_tp: tup.0,
             highest_tp: tup.1,
             lowest: tup.2,
@@ -140,13 +206,13 @@ impl SatA {
     }
 }
 
-impl PartialEq<Self> for SatA {
+impl PartialEq<Self> for PastSatA {
     fn eq(&self, other: &Self) -> bool {
         &self.highest_tp == &other.highest_tp && &self.lowest_tp == &other.lowest_tp
     }
 }
 
-impl PartialOrd<Self> for SatA {
+impl PartialOrd<Self> for PastSatA {
     fn partial_cmp(&self, other: &Self) -> Option<Ordering> {
         let self_tp = &self.highest_tp;
         let other_tp = &other.highest_tp;
@@ -160,7 +226,7 @@ impl PartialOrd<Self> for SatA {
     }
 }
 
-impl Ord for SatA {
+impl Ord for PastSatA {
     fn cmp(&self, other: &Self) -> Ordering {
         let self_tp = &self.highest_tp;
         let other_tp = &other.highest_tp;

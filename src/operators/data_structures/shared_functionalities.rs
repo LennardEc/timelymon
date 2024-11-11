@@ -1,5 +1,4 @@
 use std::cmp::{max, min};
-
 pub fn max_tp(opt: Option<usize>, tp: usize) -> Option<usize> {
     match opt {
         None => {Some(tp)}

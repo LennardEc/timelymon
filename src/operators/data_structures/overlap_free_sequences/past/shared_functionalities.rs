@@ -1,5 +1,5 @@
 use std::cmp::{Ordering};
-use crate::operators::data_structures::overlap_free_sequences::types::{PastSat0, SatA};
+use crate::operators::data_structures::overlap_free_sequences::types::{PastSat0, PastSatA};
 
 pub fn range_0_b(lower: usize, upper: usize, betas: &Vec<PastSat0>, min_opt: Option<usize>, max_opt: Option<usize>) -> (Option<usize>, Option<usize>) {
     if betas.is_empty() {
@@ -35,7 +35,7 @@ pub fn range_0_b(lower: usize, upper: usize, betas: &Vec<PastSat0>, min_opt: Opt
     }
 }
 
-pub fn range_a_b(lower: usize, upper: usize, betas: &Vec<SatA>, min_opt: Option<usize>, max_opt: Option<usize>) -> (Option<usize>, Option<usize>) {
+pub fn range_a_b(lower: usize, upper: usize, betas: &Vec<PastSatA>, min_opt: Option<usize>, max_opt: Option<usize>) -> (Option<usize>, Option<usize>) {
     if betas.is_empty() {
         return (None, None)
     }
@@ -142,7 +142,7 @@ fn compare_sat0(tup : &PastSat0, time_point : usize) -> i8 {
 }
 
 
-pub fn find_neighbours_a_b(v: &Vec<SatA>, tp: usize) -> (Option<usize>, Option<usize>){
+pub fn find_neighbours_a_b(v: &Vec<PastSatA>, tp: usize) -> (Option<usize>, Option<usize>){
     if v.len() == 1 {
         // only one element decide if its the pred or succ of tp
         if v[0].highest_tp > tp {
@@ -169,7 +169,7 @@ pub fn find_neighbours_a_b(v: &Vec<SatA>, tp: usize) -> (Option<usize>, Option<u
 
 
 
-pub fn find_index_sat_a(tmp : &Vec<SatA>, k: usize) -> Option<usize> {
+pub fn find_index_sat_a(tmp : &Vec<PastSatA>, k: usize) -> Option<usize> {
     let mut start = 0i64;
     let mut end = (tmp.len() - 1) as i64;
     // Traverse the search space
@@ -193,7 +193,7 @@ pub fn find_index_sat_a(tmp : &Vec<SatA>, k: usize) -> Option<usize> {
     return Some((end + 1) as usize);
 }
 
-fn compare_sat_a(tup : &SatA, time_point : usize) -> i8 {
+fn compare_sat_a(tup : &PastSatA, time_point : usize) -> i8 {
     let tup_tp = tup.highest_tp;
     let prev_tp = tup.lowest_tp;
 
@@ -209,7 +209,7 @@ fn compare_sat_a(tup : &SatA, time_point : usize) -> i8 {
 #[cfg(test)]
 mod test {
     use crate::operators::data_structures::overlap_free_sequences::past::shared_functionalities::range_a_b;
-    use crate::operators::data_structures::overlap_free_sequences::types::SatA;
+    use crate::operators::data_structures::overlap_free_sequences::types::PastSatA;
 
     #[test]
     fn e() {
@@ -222,9 +222,9 @@ mod test {
         let max = Some(48usize);
 
         let betas = vec![
-            SatA { lowest_tp: 0, highest_tp: 1, lowest: 1, highest: 7, init: true },
-            SatA { lowest_tp: 9, highest_tp: 23, lowest: 10, highest: 30, init: true },
-            SatA { lowest_tp: 30, highest_tp: 44, lowest: 32, highest: 48, init: true }
+            PastSatA { lowest_tp: 0, highest_tp: 1, lowest: 1, highest: 7, init: true },
+            PastSatA { lowest_tp: 9, highest_tp: 23, lowest: 10, highest: 30, init: true },
+            PastSatA { lowest_tp: 30, highest_tp: 44, lowest: 32, highest: 48, init: true }
         ];
 
         let x = range_a_b(lower, upper, &betas, min, max);
@@ -247,9 +247,9 @@ mod test {
         let max = Some(39usize);
 
         let betas = vec![
-            SatA { lowest_tp: 4, highest_tp: 4, lowest: 5, highest: 9, init: true },
-            SatA { lowest_tp: 11, highest_tp: 12, lowest: 13, highest: 19, init: true },
-            SatA { lowest_tp: 32, highest_tp: 32, lowest: 33, highest: 39, init: true }
+            PastSatA { lowest_tp: 4, highest_tp: 4, lowest: 5, highest: 9, init: true },
+            PastSatA { lowest_tp: 11, highest_tp: 12, lowest: 13, highest: 19, init: true },
+            PastSatA { lowest_tp: 32, highest_tp: 32, lowest: 33, highest: 39, init: true }
         ];
 
         let x = range_a_b(lower, upper, &betas, min, max);
@@ -272,9 +272,9 @@ mod test {
         let max = Some(39usize);
 
         let betas = vec![
-            SatA { lowest_tp: 4, highest_tp: 4, lowest: 5, highest: 9, init: true },
-            SatA { lowest_tp: 11, highest_tp: 12, lowest: 13, highest: 19, init: true },
-            SatA { lowest_tp: 32, highest_tp: 32, lowest: 33, highest: 39, init: true }
+            PastSatA { lowest_tp: 4, highest_tp: 4, lowest: 5, highest: 9, init: true },
+            PastSatA { lowest_tp: 11, highest_tp: 12, lowest: 13, highest: 19, init: true },
+            PastSatA { lowest_tp: 32, highest_tp: 32, lowest: 33, highest: 39, init: true }
         ];
 
         let x = range_a_b(lower, upper, &betas, min, max);

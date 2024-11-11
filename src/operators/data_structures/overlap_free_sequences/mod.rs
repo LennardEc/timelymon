@@ -1,3 +1,3 @@
 pub mod past;
 mod types;
-mod future;
+pub mod future;
