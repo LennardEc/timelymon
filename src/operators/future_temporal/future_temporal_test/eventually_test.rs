@@ -1091,7 +1091,7 @@ mod test {
                             } else {
                                 lhs_stream
                                     .distribute(&mut 0, true, &lhs_attrs, &vec![])
-                                    .eventually(&mut 0, &time_stream.broadcast(), &lhs_attrs, time_interval, default_options()).1
+                                    .eventually_finite(&mut 0, &time_stream.broadcast(), &lhs_attrs, time_interval, default_options()).1
                                     .exhaust(&mut 0, time_stream.broadcast(), default_options())
                             };
 
@@ -1171,9 +1171,9 @@ mod test {
 
         // Printing results:
         println!("\nExpected:");
-        //print_operator_result_t(&expected_res);
+        print_operator_result_t(&expected_res);
         println!("\nActual:");
-        //print_operator_result_t(&actual_res);
+        print_operator_result_t(&actual_res);
 
         assert_eq!(expected_res, actual_res);
     }

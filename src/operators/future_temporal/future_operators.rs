@@ -5,7 +5,7 @@ use timely::dataflow::{Scope, Stream};
 use timely::dataflow::channels::pact::Pipeline;
 use timely::dataflow::operators::{FrontierNotificator, Operator};
 use timely::progress::Antichain;
-use crate::dataflow_constructor::dataflow_constructor::MonitorStream;
+use crate::dataflow_constructor::dataflow_constructor::{MonitorStream, TimeStream};
 use crate::types::{OperatorOptions, Valuation, TDataTime};
 use crate::types::TDataTime::{TimePoint, Top};
 use crate::operators::data_structures::observation_sequence::{InfinityIntervalsReturn, ObservationSequence, TimeSeq};
@@ -22,80 +22,80 @@ pub trait FutureOperators<G: Scope<Timestamp = TDataTime>> {
     fn until(
         self,
         visitor: &mut usize,
-        rhs_stream: Stream<G, Valuation>,
-        time_stream: Stream<G, usize>,
+        rhs_stream: MonitorStream<G>,
+        time_stream: TimeStream<G>,
         lhs_attrs: &Vec<String>,
         rhs_attrs: &Vec<String>,
         interval: TimeInterval,
         deduplication: bool,
-    ) -> (Vec<String>, Stream<G, Valuation>);
+    ) -> (Vec<String>, MonitorStream<G>);
 
     fn next(
         &self,
         visitor: &mut usize,
-        time_stream: &Stream<G, usize>,
+        time_stream: &TimeStream<G>,
         attrs: &Vec<String>,
         interval : TimeInterval
-    ) -> (Vec<String>, Stream<G, Valuation>);
+    ) -> (Vec<String>, MonitorStream<G>);
 
     fn next_zero_inf(
         &self,
         visitor: &mut usize,
         attrs: &Vec<String>
-    ) -> (Vec<String>, Stream<G, Valuation>);
+    ) -> (Vec<String>, MonitorStream<G>);
 
     fn eventually_finite(
         &self,
         visitor: &mut usize,
-        time_stream: &Stream<G, usize>,
+        time_stream: &TimeStream<G>,
         attrs: &Vec<String>,
         interval: TimeInterval,
         options: OperatorOptions,
-    ) -> (Vec<String>, MonitorStream<Valuation>, MonitorStream<Valuation>, MonitorStream<Valuation>);
+    ) -> (Vec<String>, MonitorStream<G>, MonitorStream<G>, MonitorStream<G>);
 
     fn eventually(
         &self,
         visitor: &mut usize,
-        time_stream: &Stream<G, usize>,
+        time_stream: &TimeStream<G>,
         attrs: &Vec<String>,
         interval: TimeInterval,
         options: OperatorOptions,
-    ) -> (Vec<String>, Stream<G, Valuation>, Stream<G, Valuation>, Stream<G, Valuation>);
+    ) -> (Vec<String>, MonitorStream<G>, MonitorStream<G>, MonitorStream<G>);
 
     fn eventually_a_inf(
         &self,
         visitor: &mut usize,
-        time_stream: &Stream<G, usize>,
+        time_stream: &TimeStream<G>,
         attrs: &Vec<String>,
         interval: TimeInterval,
         options: OperatorOptions,
-    ) -> (Vec<String>, Stream<G, Valuation>, Stream<G, Valuation>, Stream<G, Valuation>);
+    ) -> (Vec<String>, MonitorStream<G>, MonitorStream<G>, MonitorStream<G>);
 
     fn eventually_zero_inf(
         &self,
         visitor: &mut usize,
         attrs: &Vec<String>
-    ) -> (Vec<String>, Stream<G, Valuation>);
+    ) -> (Vec<String>, MonitorStream<G>);
 
     fn eventually_zero_inf_flow_control(
         &self, visitor:
         &mut usize,
         attrs: &Vec<String>
-    ) -> (Vec<String>, Stream<G, Valuation>, Stream<G, Valuation>);
+    ) -> (Vec<String>, MonitorStream<G>, MonitorStream<G>);
 
     fn neg_until(
         self,
         visitor: &mut usize,
-        rhs_stream: Stream<G, Valuation>,
-        time_stream: Stream<G, usize>,
+        rhs_stream: MonitorStream<G>,
+        time_stream: TimeStream<G>,
         lhs_attrs: &Vec<String>,
         rhs_attrs: &Vec<String>,
         interval: TimeInterval,
         deduplication: bool,
-    ) -> (Vec<String>, Stream<G, Valuation>);
+    ) -> (Vec<String>, MonitorStream<G>);
 }
 
-impl<G: Scope<Timestamp = TDataTime>> FutureOperators<G> for Stream<G, Valuation> {
+impl<G: Scope<Timestamp = TDataTime>> FutureOperators<G> for MonitorStream<G> {
     fn until(self, visitor: &mut usize, rhs_stream: Stream<G, Valuation>, time_stream: Stream<G, usize>, lhs_attrs: &Vec<String>, rhs_attrs: &Vec<String>, interval: TimeInterval, deduplication: bool,) -> (Vec<String>, Stream<G, Valuation>) {
         *visitor = visitor.clone() + 1;
         let (_, rhs_index_location) = get_common_variables(lhs_attrs.clone(), rhs_attrs.clone());
@@ -405,7 +405,7 @@ impl<G: Scope<Timestamp = TDataTime>> FutureOperators<G> for Stream<G, Valuation
         (attrs.clone(), output)
     }
 
-    fn eventually_finite(&self, visitor: &mut usize, time_stream: &Stream<G, usize>, attrs: &Vec<String>, interval: TimeInterval, options: OperatorOptions) -> (Vec<String>, MonitorStream<Valuation>, MonitorStream<Valuation>, MonitorStream<Valuation>) {
+    fn eventually_finite(&self, visitor: &mut usize, time_stream: &Stream<G, usize>, attrs: &Vec<String>, interval: TimeInterval, options: OperatorOptions) -> (Vec<String>, MonitorStream<G>, MonitorStream<G>, MonitorStream<G>) {
         *visitor = visitor.clone() + 1;
         let mut obs_seq = ObservationSequence::init();
         let level = options.get_past_flow_control_level();
