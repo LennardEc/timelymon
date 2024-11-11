@@ -16,7 +16,7 @@ use crate::operators::data_structures::overlap_free_sequences::past::overlap_fre
 use crate::operators::data_structures::partial_sequence::{contains, PartialSequence, SatisfactionDs};
 use crate::operators::non_temporal_shared_functions::{get_common_variables, split_keys_values};
 use crate::operators::operator_templates::{binary_advanced_loop_frontier, ternary_frontier, ternary_frontier_flow_control};
-use crate::operators::temporal_shared_functions::{deduplicated_output, not_deduplicated_output, stream_out_range};
+use crate::operators::temporal_shared_functions::{build_range, deduplicated_output, not_deduplicated_output, stream_out_range};
 use crate::parser::formula_syntax_tree::Constant;
 use crate::timeunits::TimeInterval;
 
@@ -567,7 +567,7 @@ impl<G: Scope<Timestamp = TDataTime>> PastOperators<G> for MonitorStream<G> {
         let once_relevant_range = if interval.get_raw_start() == 0 { relevant_range_0_b } else { relevant_range_a_b };
         let out = stream_out_range;
 
-        let (output_stream, output_time, output_data) = binary_advanced_loop_frontier(self, time_stream, "Once", Pipeline, Pipeline, move |capability, _info| {
+        let (output_stream, output_time, output_data) = binary_advanced_loop_frontier(self, time_stream, "Once finite", Pipeline, Pipeline, move |capability, _info| {
             let mut data_vec = Vec::new();
             let mut time_vec = Vec::new();
             let mut notifier = FrontierNotificator::new();
@@ -695,7 +695,7 @@ impl<G: Scope<Timestamp = TDataTime>> PastOperators<G> for MonitorStream<G> {
         //println!("ONCE infinite\n   [{:?},*)", interval.get_raw_start());
 
         let out = stream_out_range;
-        let (output_stream, output_time, output_data) = binary_advanced_loop_frontier(self, time_stream, "Once", Pipeline, Pipeline, move |capability, _info| {
+        let (output_stream, output_time, output_data) = binary_advanced_loop_frontier(self, time_stream, "Once infinite", Pipeline, Pipeline, move |capability, _info| {
             let mut data_vec = Vec::new();
             let mut time_vec = Vec::new();
             let mut notifier = FrontierNotificator::new();
@@ -931,7 +931,6 @@ fn relevant_range_a_b(lower: Option<usize>, upper: Option<usize>, obs_seq: &mut 
 }
 
 fn relevant_range_since_a_b(lower: Option<usize>, upper: Option<usize>, obs_seq: &mut ObservationSequence, tp: usize) -> Option<Range<usize>> {
-    //println!("------Tp {tp}   Lower {:?}    Upper {:?}", lower, upper);
     let mut range = Some(0..tp);
     if lower.is_some() && upper.is_some() {
         match obs_seq.associated_interval_ts_exact(upper.unwrap(), lower.unwrap()) {
@@ -954,44 +953,20 @@ fn relevant_range_since_a_b(lower: Option<usize>, upper: Option<usize>, obs_seq:
             _ => {}
         }
     };
-    //println!("------Range {:?}", range);
     range
 }
 
-fn build_range(range: Range<usize>, tp: usize) -> Range<usize> {
-    if tp < range.end {
-        tp..range.end
-    } else if tp > range.end {
-        range.start..tp
-    } else {
-        range
-    }
-}
-
-pub fn relevant_range_0_b(lower: Option<usize>, upper: Option<usize>, obs_seq: &mut ObservationSequence, _tp: usize) -> Option<Range<usize>> {
-    //println!(" relevant_range_0_b   {tp}   {:?}  {:?}", lower, upper);
+fn relevant_range_0_b(lower: Option<usize>, upper: Option<usize>, obs_seq: &mut ObservationSequence, _tp: usize) -> Option<Range<usize>> {
     if lower.is_some() && upper.is_some() {
-        //println!("  both\n  Obs: {:?}", obs_seq.observations);
         match obs_seq.associated_interval_ts_exact(upper.unwrap(), lower.unwrap()) {
-            Literal(a) => {
-                //println!("   a {a}");
-                Some(a..a+1)
-            }
-            InfinityIntervalsReturn::Interval(a, b) => {
-                //println!("   a {a}  b {b}");
-                Some(a..b+1)
-            }
+            Literal(a) => { Some(a..a+1) }
+            InfinityIntervalsReturn::Interval(a, b) => { Some(a..b+1) }
             _ => {None}
         }
     } else if lower.is_some() {
-        //println!("  single\n  Obs: {:?}", obs_seq.observations);
         match obs_seq.associated_upper_bound_ts(lower.unwrap()) {
-            Literal(a) => {
-                Some(0..a+1)
-            }
-            InfinityIntervalsReturn::Interval(a, b) => {
-                Some(a..b+1)
-            }
+            Literal(a) => { Some(0..a+1) }
+            InfinityIntervalsReturn::Interval(a, b) => { Some(a..b+1) }
             _ => {None}
         }
     } else {
