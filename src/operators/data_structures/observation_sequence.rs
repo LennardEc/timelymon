@@ -66,7 +66,7 @@ fn search_upper_bound(tmp : &Vec<InfinityIntervals>, k: usize, lower_ts : usize)
     let mut last_literal_set = false;
     let mut last_literal = 0;
     for i in 0..k+1 {
-        if compare_ts(&tmp[i], lower_ts) <= 0 {
+        if compare_ts(&tmp[i], lower_ts) >= 0 {
             if let Literal(_, tmp_ts) = tmp[i] {
                 if tmp_ts >= lower_ts {
                     last_literal_set = true;
