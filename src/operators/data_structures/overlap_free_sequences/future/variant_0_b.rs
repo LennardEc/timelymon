@@ -428,7 +428,7 @@ fn handle_once_time_0_b(beta_tp: usize, obs_seq : &mut ObservationSequence, inte
                 !out_of_bounds_negative && (lower >= lowest_ts) } else { false };
 
             if (zero_ts_satisfied || lowest_ts_satisfied ) && !out_of_bounds_negative {
-                match obs_seq.associated_interval_ts_inexact(lower, higher) {
+                match obs_seq.associated_interval_ts_exact(lower, higher) {
                     Literal(a) | Interval(a, _) => Some(a),
                     _ => { None }
                 }

@@ -24,7 +24,7 @@ pub fn range_0_b(lower: usize, upper: usize, betas: &Vec<FutureSat0>, min_opt: O
     };
 
     // Check if indices are within bounds and valid
-    if lower_index < betas.len() && upper_index >= 0 && lower_index <= upper_index {
+    if !(lower_index >= betas.len() || lower_index > upper_index) {
         if lower_index == upper_index {
             (Some(lower_index), Some(upper_index))
         } else {
@@ -71,7 +71,7 @@ pub fn range_a_b(lower: usize, upper: usize, betas: &Vec<FutureSatA>, min_opt: O
             let lower_index = x.unwrap();
             let upper_index = y.unwrap();
 
-            if lower_index < betas.len() && upper_index >= 0 && lower_index <= upper_index {
+            if !(lower_index >= betas.len() || lower_index > upper_index) {
                 (Some(lower_index), Some(upper_index))
             } else {
                 (None, None)

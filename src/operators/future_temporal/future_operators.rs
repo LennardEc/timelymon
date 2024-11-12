@@ -1575,7 +1575,7 @@ fn process_eventually_data_finite(tuple: Vec<Constant>, tp: usize, interval: Tim
             //println!("          low_ts {} - a{} == {}", low_ts, interval.get_raw_start(), (low_ts as i64 - interval.get_raw_start() as i64));
             //println!("              {:?}  low {} upper {}    {}", tuple, lower, higher, lowest_satisfied);
             if lowest_satisfied {
-                match obs_seq.associated_interval_ts_inexact(lower, higher) {
+                match obs_seq.associated_interval_ts_exact(lower, higher) {
                     Literal(b) => {
                         //println!("              Literal @{}  {} a{} b{}\n", tp, b, lower, higher);
                         let up = if interval.get_raw_start() == 0 {tp} else {b};

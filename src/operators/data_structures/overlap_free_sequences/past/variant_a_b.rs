@@ -273,7 +273,7 @@ fn process_data_once_a_b(tp: usize, interval: TimeInterval, obs_seq : &mut Obser
             let snd_lower_bound_ts = up_ts + interval.get_raw_start();
             let fst_upper_bound_ts = low_ts + interval.get_raw_end();
             // the interval upper bound is not certain hence it cannot include the literal to the right
-            match obs_seq.associated_interval_ts_inexact(snd_lower_bound_ts, fst_upper_bound_ts) {
+            match obs_seq.associated_interval_ts_exact(snd_lower_bound_ts, fst_upper_bound_ts) {
                 Literal(b) => { Some(b..b) }
                 Interval(a, b) => { Some(a..b) }
                 _ => { None }
@@ -460,7 +460,7 @@ fn handle_once_time_a_b(beta_tp: usize, obs_seq : &mut ObservationSequence, inte
         Interval(low_ts, up_ts) => {
             let snd_lower_bound_ts = up_ts + interval.get_raw_start();
             let fst_upper_bound_ts = low_ts + interval.get_raw_end();
-            match obs_seq.associated_interval_ts_inexact(snd_lower_bound_ts, fst_upper_bound_ts) {
+            match obs_seq.associated_interval_ts_exact(snd_lower_bound_ts, fst_upper_bound_ts) {
                 Literal(b) => {
                     Some(b..b)
                 }
