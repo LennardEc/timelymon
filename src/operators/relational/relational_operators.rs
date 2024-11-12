@@ -117,7 +117,6 @@ impl<G: Scope<Timestamp = TDataTime>> RelationalOperators<G> for Stream<G, Valua
 
     fn join_equal_attrs(&self, visitor: &mut usize, rhs_stream: &Stream<G, Valuation>, attrs: &Vec<String>) -> (Vec<String>, Stream<G, Valuation>) {
         *visitor = visitor.clone() + 1;
-        println!("join eq");
         let mut lhs_stash: HashMap<usize, HashSet<Vec<Constant>>> = HashMap::new();
         let mut rhs_stash: HashMap<usize, HashSet<Vec<Constant>>> = HashMap::new();
         let mut vector1 = Vec::new();

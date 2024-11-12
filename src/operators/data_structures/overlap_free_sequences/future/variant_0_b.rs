@@ -1,5 +1,6 @@
 use std::cmp::{max, min};
 use std::ops::Range;
+use crate::constants::dprintln;
 use crate::operators::data_structures::observation_sequence::{InfinityIntervalsReturn, ObservationSequence, TimeSeq};
 use crate::operators::data_structures::observation_sequence::InfinityIntervalsReturn::{Interval, Literal};
 use crate::operators::data_structures::overlap_free_sequences::future::overlap_free_sequence::BetaSatisfaction0;
@@ -51,7 +52,7 @@ fn process_data_once_0_b(tp: usize, interval: TimeInterval, obs_seq : &mut Obser
                 !out_of_bounds_low && (lower >= lowest_ts) } else { false };
 
             if (zero_ts_satisfied || lowest_ts_satisfied ) && !out_of_bounds_negative {
-                match obs_seq.associated_interval_ts_inexact(lower, higher) {
+                match obs_seq.associated_interval_ts_exact(lower, higher) {
                     Literal(b) => { b..tp }
                     Interval(_a, b) => { b..tp }
                     InfinityIntervalsReturn::Empty => { tp..tp }
@@ -219,7 +220,9 @@ fn once_insert_0_b_handle_succ(betas: &mut BetaSatisfaction0, tp: usize, lowest:
 
 
 pub fn update_variant_0_b(betas: &mut BetaSatisfaction0, time_interval: TimeInterval, obs_seq: &mut ObservationSequence, relevant_tp: Range<usize>) -> Vec<Range<usize>> {
-    match range_0_b(relevant_tp.start, relevant_tp.end, &betas.satisfactions_sat_0, betas.min_tp, betas.max_tp){
+    dprintln(format!("Update {:?}", range_0_b(relevant_tp.start, relevant_tp.end, &betas.satisfactions_sat_0, betas.min_tp, betas.max_tp)));
+    dprintln(format!("  Sats {:?}", betas.satisfactions_sat_0));
+    match range_0_b(relevant_tp.start, relevant_tp.end, &betas.satisfactions_sat_0, betas.min_tp, betas.max_tp) {
         (Some(lower_ind), Some(upper_ind)) => {
             (betas.process_time)(betas, time_interval, obs_seq, lower_ind..upper_ind+1)
         }

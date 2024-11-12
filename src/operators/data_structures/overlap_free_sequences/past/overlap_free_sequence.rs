@@ -290,7 +290,6 @@ fn clean_up_a_b(betas: &mut BetaSatisfactionA, frontier_tp: usize, interval: Tim
             }
 
             if remove_lower && remove_upper {
-                //println!("Removed a b");
                 let _ = betas.satisfactions_sat_a.remove(0);
             }
 
@@ -318,7 +317,6 @@ fn clean_up_a_b(betas: &mut BetaSatisfactionA, frontier_tp: usize, interval: Tim
             }
 
             if remove_lower && remove_upper {
-                //println!(" Modified a b");
                 beta.lowest_tp = beta.highest_tp;
             }
         }
@@ -404,30 +402,6 @@ mod test {
             max_tp: None
         }
     }
-
-    /*#[test]
-    fn clean_up_test() {
-        let interval = TimeInterval::new(FINITE(0), FINITE(1));
-        let mut betas = init_overlap_free_past(interval);
-        let mut data = vec![Sat::new((0, 0, 0, true)), Sat::new((3, 3, 3, true)), Sat::new((6, 6, 6, true)), ];
-        for d in data.clone() {
-            once_insert_0_b(&mut betas, d.tp, d.lowest, d.highest, d.init);
-        }
-
-        let mut betas0 = betas.clone();
-        assert_eq!(true, betas0.clean_up(1));
-        assert_eq!(betas0.satisfactions, vec![Sat::new((3, 3, 3, true)), Sat::new((6, 6, 6, true)), ]);
-        assert_eq!(true, betas0.clean_up(1));
-        assert_eq!(betas0.satisfactions, betas0.satisfactions);
-
-        let mut betas1 = betas.clone();
-        assert_eq!(true, betas1.clean_up(5));
-        assert_eq!(betas1.satisfactions, vec![Sat::new((6, 6, 6, true)), ]);
-
-        let mut betas2 = betas.clone();
-        assert_eq!(false, betas2.clean_up(7));
-        assert_eq!(betas2.satisfactions, betas.satisfactions);
-    }*/
 
     #[test]
     fn property_0_insert_a_inf() {

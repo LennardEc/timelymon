@@ -590,6 +590,7 @@ impl<G: Scope<Timestamp = TDataTime>> PastOperators<G> for MonitorStream<G> {
 
                         if let Some(relevant_range) = relevant_range_opt {
                             for (beta, beta_sats) in betas.iter_mut() {
+                                dprintln(format!("\n\n@{tp} Time {:?}", beta));
                                 let res = beta_sats.update(interval, &mut obs_seq, relevant_range.clone());
                                 if !res.is_empty() {
                                     out(res, beta.clone(), &mut results);
@@ -610,6 +611,7 @@ impl<G: Scope<Timestamp = TDataTime>> PastOperators<G> for MonitorStream<G> {
                         notifier.notify_at(time.delayed(&TimePoint(tp)));
                         data.swap(&mut data_vec);
                         for tuple in data_vec.drain(..) {
+                            dprintln(format!("\n\n@{tp} Beta {:?}", tuple));
                             let vals = if betas.contains_key(&tuple) {
                                 if let Some(beta_sats) = betas.get_mut(&tuple) {
                                     beta_sats.insert(tp, interval, &mut obs_seq)
@@ -667,7 +669,10 @@ impl<G: Scope<Timestamp = TDataTime>> PastOperators<G> for MonitorStream<G> {
 
                         if flag {
                             if min_active_tp > 0 {
-                                obs_seq.clean_up(min_active_tp-1)
+                                let to_remove = min_active_tp-1;
+                                if to_remove <= *tp {
+                                    obs_seq.clean_up(to_remove);
+                                }
                             }
                         }
                     }
@@ -723,7 +728,6 @@ impl<G: Scope<Timestamp = TDataTime>> PastOperators<G> for MonitorStream<G> {
                             }
                         }
 
-
                         if level == 1 || level == 3 {
                             time_feedback.session(&time).give(vec![]);
                         }
@@ -774,6 +778,28 @@ impl<G: Scope<Timestamp = TDataTime>> PastOperators<G> for MonitorStream<G> {
                     if let TimePoint(tp) = time.time() {
                         if let Some(cap) = cap.as_mut() {
                            cap.downgrade(&TimePoint(*tp));
+                        }
+
+                        let mut flag = false;
+                        let mut min_active_tp = 0usize;
+                        for (_, beta) in betas.iter_mut() {
+                            if let Some(tp) = beta.min_tp() {
+                                if !flag {
+                                    min_active_tp = tp;
+                                    flag = true;
+                                } else {
+                                    min_active_tp = min(min_active_tp, tp);
+                                }
+                            }
+                        }
+
+                        if flag && interval.get_raw_start() != 0 {
+                            if min_active_tp > 0 {
+                                let to_remove = min_active_tp-1;
+                                if to_remove <= *tp {
+                                    obs_seq.clean_up(to_remove);
+                                }
+                            }
                         }
                     }
                 });

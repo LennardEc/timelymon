@@ -1228,7 +1228,6 @@ pub fn clean_up(beta_alpha: &mut BetaAlphaSequenceA, frontier_tp: usize, _obs_se
 
         if remove {
             let _ = subs.beta_satisfactions_sat_a.remove(0);
-            remove = false;
         }
 
         if park_remove {

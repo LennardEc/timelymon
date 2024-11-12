@@ -5,6 +5,7 @@ use timely::dataflow::{Scope, Stream};
 use timely::dataflow::channels::pact::Pipeline;
 use timely::dataflow::operators::{FrontierNotificator, Operator};
 use timely::progress::Antichain;
+use crate::constants::dprintln;
 use crate::dataflow_constructor::dataflow_constructor::{MonitorStream, TimeStream};
 use crate::types::{OperatorOptions, Valuation, TDataTime};
 use crate::types::TDataTime::{TimePoint, Top};
@@ -45,6 +46,15 @@ pub trait FutureOperators<G: Scope<Timestamp = TDataTime>> {
     ) -> (Vec<String>, MonitorStream<G>);
 
     fn eventually_finite(
+        &self,
+        visitor: &mut usize,
+        time_stream: &TimeStream<G>,
+        attrs: &Vec<String>,
+        interval: TimeInterval,
+        options: OperatorOptions,
+    ) -> (Vec<String>, MonitorStream<G>, MonitorStream<G>, MonitorStream<G>);
+
+    fn eventually_infinite(
         &self,
         visitor: &mut usize,
         time_stream: &TimeStream<G>,
@@ -352,7 +362,6 @@ impl<G: Scope<Timestamp = TDataTime>> FutureOperators<G> for MonitorStream<G> {
 
         (attrs.clone(), output)
     }
-
     fn next_zero_inf(&self, visitor: &mut usize, attrs: &Vec<String>) -> (Vec<String>, Stream<G, Valuation>) {
         *visitor = visitor.clone() + 1;
         let top_chain = Antichain::from_elem(Top);
@@ -405,7 +414,7 @@ impl<G: Scope<Timestamp = TDataTime>> FutureOperators<G> for MonitorStream<G> {
         (attrs.clone(), output)
     }
 
-    fn eventually_finite(&self, visitor: &mut usize, time_stream: &Stream<G, usize>, attrs: &Vec<String>, interval: TimeInterval, options: OperatorOptions) -> (Vec<String>, MonitorStream<G>, MonitorStream<G>, MonitorStream<G>) {
+    fn eventually_finite(&self, visitor: &mut usize, time_stream: &TimeStream<G>, attrs: &Vec<String>, interval: TimeInterval, options: OperatorOptions) -> (Vec<String>, MonitorStream<G>, MonitorStream<G>, MonitorStream<G>) {
         *visitor = visitor.clone() + 1;
         let mut obs_seq = ObservationSequence::init();
         let level = options.get_past_flow_control_level();
@@ -416,6 +425,8 @@ impl<G: Scope<Timestamp = TDataTime>> FutureOperators<G> for MonitorStream<G> {
 
         let once_relevant_range = if interval.get_raw_start() == 0 { relevant_range_0_b } else { relevant_range_a_b };
         let out = stream_out_range;
+
+        dprintln(format!("Eventually Finite"));
 
         let (output_stream, output_time, output_data) = binary_advanced_loop_frontier(self, time_stream, "Eventually finite", Pipeline, Pipeline, move |capability, _info| {
             let mut data_vec = Vec::new();
@@ -431,8 +442,8 @@ impl<G: Scope<Timestamp = TDataTime>> FutureOperators<G> for MonitorStream<G> {
                         data.swap(&mut time_vec);
                         for ts in time_vec.drain(..) {
                             obs_seq.insert(tp, ts);
-                            let lower = Some(ts + interval.get_raw_start());
-                            let upper = Some(ts + interval.get_raw_end());
+                            let lower = ts + interval.get_raw_start();
+                            let upper = ts + interval.get_raw_end();
                             relevant_range_opt = once_relevant_range(lower, upper, &mut obs_seq, tp);
                         }
 
@@ -491,34 +502,124 @@ impl<G: Scope<Timestamp = TDataTime>> FutureOperators<G> for MonitorStream<G> {
                 }
 
                 notifier.for_each(&[time_input.frontier(), data_input.frontier()], |time, _| {
-                    /*if let TimePoint(tp) = time.time() {
-                        if let Some(cap) = cap.as_mut() {
-                            cap.downgrade(&TimePoint(*tp));
+                    if let TimePoint(tp) = time.time() {
+                        if let Literal(current_ts) = obs_seq.associated_interval_ts_exact(*tp, *tp)  {
+                            let upper_bound = interval.get_raw_end();
+
+                            // get all tps for this ts and below
+                            if upper_bound <= current_ts {
+                                let cut_off = current_ts - upper_bound;
+                                match obs_seq.associated_interval_ts_exact(cut_off, cut_off) {
+                                    Literal(a) | InfinityIntervalsReturn::Interval(a, _) => {
+                                        if let Some(cap) = cap.as_mut() {
+                                            cap.downgrade(&TimePoint(a + 1));
+                                        }
+                                    }
+                                    _ => {}
+                                };
+                            }
+                        }
+                    }
+                });
+
+                if [data_input.frontier(), time_input.frontier()].iter().all(|f| !f.less_equal(&Top) || f.frontier() == top_chain.borrow()) {
+                    cap = None;
+                }
+            }
+        });
+
+        (attrs.clone(), output_stream, output_time, output_data)
+    }
+
+    fn eventually_infinite(&self, visitor: &mut usize, time_stream: &TimeStream<G>, attrs: &Vec<String>, interval: TimeInterval, options: OperatorOptions) -> (Vec<String>, MonitorStream<G>, MonitorStream<G>, MonitorStream<G>) {
+        *visitor = visitor.clone() + 1;
+        let mut obs_seq = ObservationSequence::init();
+        let level = options.get_past_flow_control_level();
+        let top_chain = Antichain::from_elem(Top);
+
+        let mut results: HashMap<usize, Vec<Valuation>> = HashMap::with_capacity(8);
+        let mut betas: HashMap<Vec<Constant>, Box<dyn OverlapFreeSequencesFuture>> = HashMap::with_capacity(8);
+        let out = stream_out_range;
+
+        dprintln(format!("Eventually Infinite"));
+
+        let (output_stream, output_time, output_data) = binary_advanced_loop_frontier(self, time_stream, "Eventually finite", Pipeline, Pipeline, move |capability, _info| {
+            let mut data_vec = Vec::new();
+            let mut time_vec = Vec::new();
+            let mut notifier = FrontierNotificator::new();
+            let mut cap = Some(capability);
+
+            move |time_input, data_input, output, time_feedback, data_feedback| {
+                time_input.for_each(|time, data| {
+                    if let TimePoint(tp) = time.time().clone() {
+                        //highest_tp = max(highest_tp, tp);
+                        notifier.notify_at(time.delayed(&TimePoint(tp)));
+                        data.swap(&mut time_vec);
+                        for ts in time_vec.drain(..) {
+                            if interval.get_raw_start() != 0 {
+                                obs_seq.insert(tp, ts);
+                            }
                         }
 
-                        betas.retain(|_, beta| {
-                            !beta.clean_up(*tp, interval, &mut obs_seq)
-                        });
+                        for (tuple, beta) in betas.iter_mut() {
+                            if beta.relevant(tp) {
+                                //beta.set_max_tp(highest_tp);
+                                let res = beta.update(interval, &mut obs_seq, 0..0);
+                                out(res, tuple.clone(), &mut results);
+                            }
+                        }
 
-                        let mut flag = false;
-                        let mut min_active_tp = 0usize;
-                        for (_, beta) in betas.iter_mut() {
-                            if let Some(tp) = beta.min_tp() {
-                                if !flag {
-                                    min_active_tp = tp;
-                                    flag = true;
+
+                        if level == 1 || level == 3 {
+                            time_feedback.session(&time).give(vec![]);
+                        }
+                    } else {
+                        output.session(&time).give(vec![]);
+                    }
+                });
+
+                data_input.for_each(|time, data| {
+                    if let TimePoint(tp) = time.time().clone() {
+                        notifier.notify_at(time.delayed(&TimePoint(tp)));
+                        //highest_tp = max(highest_tp, tp);
+                        data.swap(&mut data_vec);
+                        for tuple in data_vec.drain(..) {
+                            let res = if betas.contains_key(&tuple) {
+                                if let Some(beta) = betas.get_mut(&tuple) {
+                                    //beta.set_max_tp(highest_tp);
+                                    beta.insert(tp, interval, &mut obs_seq)
                                 } else {
-                                    min_active_tp = min(min_active_tp, tp);
+                                    vec![]
                                 }
-                            }
-                        }
+                            } else {
+                                let mut beta = init_overlap_free_future(interval);
+                                //beta.set_max_tp(highest_tp);
+                                let x = beta.insert(tp, interval, &mut obs_seq);
+                                betas.insert(tuple.clone(), beta);
+                                x
+                            };
 
-                        if flag {
-                            if min_active_tp > 0 {
-                                obs_seq.clean_up(min_active_tp-1)
-                            }
+                            out(res, tuple, &mut results);
+                        };
+
+                        if level == 2 || level == 3 {
+                            data_feedback.session(&time).give(vec![]);
                         }
-                    }*/
+                    } else {
+                        output.session(&time).give(vec![]);
+                    }
+                });
+
+                if let Some(cap) = cap.as_mut() {
+                    results.drain().for_each(|(tp_tmp, mut data)| {
+                        output.session(&cap.delayed(&TimePoint(tp_tmp))).give_iterator(data.drain(..));
+                    })
+                }
+
+                notifier.for_each(&[time_input.frontier(), data_input.frontier()], |time, _| {
+                    if let TimePoint(tp) = time.time() {
+                        // no clean up
+                    }
                 });
 
                 if [data_input.frontier(), time_input.frontier()].iter().all(|f| !f.less_equal(&Top) || f.frontier() == top_chain.borrow()) {
@@ -1209,6 +1310,8 @@ fn next_successor(tuple: Vec<Constant>, tp : usize, current : usize, stash: &mut
     result
 }
 
+
+
 fn process_eventually_time_finite(betas : &mut HashMap<usize, HashMap<Vec<Constant>, (usize, usize, usize, bool)>>, obs_seq : &mut ObservationSequence, interval: TimeInterval, relevant_tps : HashSet<usize>) -> HashMap<Vec<Constant>, HashSet<usize>> {
     //println!("Process Alpha Eventually finite");
     let mut res : HashMap<Vec<Constant>, HashSet<usize>> = HashMap::with_capacity(8);
@@ -1317,7 +1420,7 @@ fn process_eventually_time_finite(betas : &mut HashMap<usize, HashMap<Vec<Consta
                         let lowest_satisfied = (zero_ts_satisfied || lowest_ts_satisfied ) && !out_of_bounds_negative;
                         //println!("              {:?}  low {} upper {}    {} {} {}", rec, lower, higher, lowest_satisfied, zero_ts_satisfied, lowest_ts_satisfied);
                         if lowest_satisfied {
-                            match obs_seq.associated_interval_ts_inexact(lower, higher) {
+                            match obs_seq.associated_interval_ts_exact(lower, higher) {
                                 Literal(b) => {
                                     //println!("              Literal case @{} {}", beta_tp, b);
                                     if interval.get_raw_start() == 0 {
@@ -1521,7 +1624,6 @@ fn process_eventually_data_finite(tuple: Vec<Constant>, tp: usize, interval: Tim
         }
     }
 }
-
 fn process_eventually_time_infinite(betas : &mut HashMap<Vec<Constant>, (usize, usize, usize, bool)>, obs_seq : &mut ObservationSequence, interval: TimeInterval) -> HashMap<Vec<Constant>, HashSet<usize>> {
     //println!("Process Alpha Eventually infinite");
     let mut res : HashMap<Vec<Constant>, HashSet<usize>> = HashMap::with_capacity(8);
@@ -1668,8 +1770,6 @@ fn process_eventually_data_infinite(tuple: Vec<Constant>, tp: usize, interval: T
         }
     }
 }
-
-
 fn process_eventually_data_infinite_addition(tp: usize, lowest_out: usize, interval: TimeInterval, obs_seq : &mut ObservationSequence) ->  Option<(usize, Vec<usize>)>  {
     return match obs_seq.associated_interval_tp(tp) {
         Literal(beta_ts) => {
@@ -1730,55 +1830,31 @@ fn process_eventually_data_infinite_addition(tp: usize, lowest_out: usize, inter
 
 
 
-fn relevant_range_0_b(lower: Option<usize>, upper: Option<usize>, obs_seq: &mut ObservationSequence, _tp: usize) -> Option<Range<usize>> {
-    if lower.is_some() && upper.is_some() {
-        match obs_seq.associated_interval_ts_exact(upper.unwrap(), lower.unwrap()) {
-            Literal(a) => {
-                Some(a..a+1)
-            }
-            InfinityIntervalsReturn::Interval(a, b) => {
-                Some(a..b+1)
-            }
-            _ => {None}
+fn relevant_range_0_b(lower: usize, upper: usize, obs_seq: &mut ObservationSequence, _tp: usize) -> Option<Range<usize>> {
+    match obs_seq.associated_interval_ts_exact(lower, upper) {
+        Literal(a) => {
+            Some(a..a+1)
         }
-    } else if lower.is_some() {
-        match obs_seq.associated_upper_bound_ts(lower.unwrap()) {
-            Literal(a) => {
-                Some(0..a+1)
-            }
-            InfinityIntervalsReturn::Interval(a, b) => {
-                Some(a..b+1)
-            }
-            _ => {None}
+        InfinityIntervalsReturn::Interval(a, b) => {
+            Some(a..b+1)
         }
-    } else {
-        None
+        _ => {
+            None
+        }
     }
 }
 
-fn relevant_range_a_b(lower: Option<usize>, upper: Option<usize>, obs_seq: &mut ObservationSequence, tp: usize) -> Option<Range<usize>> {
-    let mut range = Some(tp..tp);
-    if lower.is_some() && upper.is_some() {
-        match obs_seq.associated_interval_ts_exact(upper.unwrap(), lower.unwrap()) {
-            Literal(a) => {
-                range = Some(build_range(a..a+1, tp))
-            }
-            InfinityIntervalsReturn::Interval(a, b) => {
-                range = Some(build_range(a..b+1, tp))
-            }
-            _ => {}
+fn relevant_range_a_b(lower: usize, upper: usize, obs_seq: &mut ObservationSequence, tp: usize) -> Option<Range<usize>> {
+    match obs_seq.associated_interval_ts_exact(lower, upper) {
+        Literal(a) => {
+            Some(build_range(a..a + 1, tp))
         }
-    } else if lower.is_some() {
-        match obs_seq.associated_upper_bound_ts(lower.unwrap()) {
-            Literal(a) => {
-                range = Some(build_range(0..a+1, tp))
-            }
-            InfinityIntervalsReturn::Interval(a, b) => {
-                range = Some(build_range(a..b+1, tp))
-            }
-            _ => {}
+        InfinityIntervalsReturn::Interval(a, b) => {
+            Some(build_range(a..b + 1, tp))
         }
-    };
-    range
+        _ => {
+            Some(tp..tp)
+        }
+    }
 }
 

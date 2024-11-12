@@ -1,5 +1,5 @@
 use std::cmp::{Ordering};
-use crate::operators::data_structures::overlap_free_sequences::types::{FutureSat0, FutureSatA, PastSat0, PastSatA};
+use crate::operators::data_structures::overlap_free_sequences::types::{FutureSat0, FutureSatA};
 
 pub fn range_0_b(lower: usize, upper: usize, betas: &Vec<FutureSat0>, min_opt: Option<usize>, max_opt: Option<usize>) -> (Option<usize>, Option<usize>) {
     if betas.is_empty() {
@@ -209,7 +209,7 @@ fn compare_sat_a(tup : &FutureSatA, time_point : usize) -> i8 {
 #[cfg(test)]
 mod test {
     use crate::operators::data_structures::overlap_free_sequences::future::shared_functionalities::range_a_b;
-    use crate::operators::data_structures::overlap_free_sequences::types::{FutureSatA, PastSatA};
+    use crate::operators::data_structures::overlap_free_sequences::types::{FutureSatA};
 
     #[test]
     fn e() {

@@ -1153,7 +1153,7 @@ fn process_once_time_finite_join(betas : &mut HashMap<usize, HashMap<Vec<Constan
                             let snd_lower_bound_ts = up_ts + interval.get_raw_start();
                             let fst_upper_bound_ts = low_ts + interval.get_raw_end();
 
-                            match obs_seq.associated_interval_ts_inexact(snd_lower_bound_ts, fst_upper_bound_ts) {
+                            match obs_seq.associated_interval_ts_exact(snd_lower_bound_ts, fst_upper_bound_ts) {
                                 Literal(b) => {
                                     //println!("              Literal case {} {}", beta_tp, b);
                                     if interval.get_raw_start() == 0 {
@@ -1530,7 +1530,7 @@ fn process_eventually_time_finite_join(betas : &mut HashMap<usize, HashMap<Vec<C
                             let lowest_satisfied = (zero_ts_satisfied || lowest_ts_satisfied) && !out_of_bounds_negative;
                             //println!("              {:?}  low {} upper {}    {} {} {}", rec, lower, higher, lowest_satisfied, zero_ts_satisfied, lowest_ts_satisfied);
                             if lowest_satisfied {
-                                match obs_seq.associated_interval_ts_inexact(lower, higher) {
+                                match obs_seq.associated_interval_ts_exact(lower, higher) {
                                     Literal(b) => {
                                         //println!("              Literal case @{} {}", beta_tp, b);
                                         if interval.get_raw_start() == 0 {
@@ -1819,7 +1819,7 @@ fn process_once_data_finite_join(tuple: Vec<Constant>, key_indices: Vec<usize>, 
 
             // the interval upper bound is not certain hence it cannot include the literal to the right
             //println!("{:?}", obs_seq.observations);
-            match obs_seq.associated_interval_ts_inexact(snd_lower_bound_ts, fst_upper_bound_ts) {
+            match obs_seq.associated_interval_ts_exact(snd_lower_bound_ts, fst_upper_bound_ts) {
                 Literal(b) => {
                     //println!("              Literal @{}  {} a{} b{}\n", tp, b, snd_lower_bound_ts, fst_upper_bound_ts);
                     if interval.get_raw_start() == 0 {

@@ -8,6 +8,7 @@ mod test {
     use crate::parser::formula_syntax_tree::Constant::Int;
     use crate::timeunits::TimeInterval;
     use crate::TS;
+    use crate::TS::INFINITY;
     use crate::types::{default_options, Valuation, TDataTime};
     use crate::types::TDataTime::{TimePoint, Top};
 
@@ -677,6 +678,52 @@ mod test {
     }
 
     #[test]
+    fn reorder_eventually_unary_debug() {
+        // betas
+        let data_rhs = vec![
+            vec![StreamData::D(0, vec![1, 1]), StreamData::D(0, vec![3, 3])],
+            vec![StreamData::M(1, true)],
+            vec![StreamData::D(2, vec![2, 2])],
+            vec![StreamData::D(3, vec![5, 5])],
+            vec![StreamData::M(4, true)],
+            vec![StreamData::D(5, vec![6, 6])],
+        ];
+
+        let expected = vec![
+            (0, vec![(0, vec![1, 1]), (0, vec![2, 2]), (0, vec![3, 3]), (0, vec![5, 5]), (0, vec![6, 6])]),
+            (1, vec![(1, vec![2, 2]), (1, vec![5, 5]), (1, vec![6, 6])]),
+            (2, vec![(2, vec![2, 2]), (2, vec![5, 5]), (2, vec![6, 6])]),
+            (3, vec![(3, vec![5, 5]), (3, vec![6, 6])]),
+            (4, vec![(4, vec![6, 6])]),
+            (5, vec![(5, vec![6, 6])]),
+        ];
+
+        let times = vec![(0, 0), (1, 1), (2, 2), (3, 3), (4, 4), (5, 5)];
+        let rhs_attrs: Vec<String> = vec!["x".into(), "y".into()];
+
+        let time_interval = TimeInterval::new(TS::new(0), TS::new(7));
+        for _x in 0..10 {
+            test_unary_eventually(
+                data_rhs.clone(),
+                rhs_attrs.clone(),
+                times.clone(),
+                expected.clone(),
+                new_order_shuffle,
+                time_interval.clone(),
+            );
+
+            test_unary_eventually(
+                data_rhs.clone(),
+                rhs_attrs.clone(),
+                times.clone(),
+                expected.clone(),
+                new_order_reverse,
+                time_interval.clone(),
+            );
+        }
+    }
+
+    #[test]
     fn reorder_eventually_unary() {
         // betas
         let data_rhs = vec![
@@ -1006,6 +1053,16 @@ mod test {
         ];
 
         let expected = vec![
+            (0, vec![(0, vec![7,7])]),
+            (1, vec![(1, vec![7,7])]),
+            (2, vec![(2, vec![7,7])]),
+            (3, vec![(3, vec![7,7])]),
+            (4, vec![(4, vec![7,7])]),
+            (5, vec![(5, vec![7,7])]),
+            (6, vec![(6, vec![7,7])]),
+            (7, vec![(7, vec![7,7])]),
+            (8, vec![(8, vec![7,7])]),
+            (9, vec![(9, vec![7,7])]),
             (10, vec![(10, vec![7,7])]),
             (11, vec![(11, vec![7,7])]),
             (12, vec![(12, vec![7,7])]),
@@ -1086,7 +1143,7 @@ mod test {
                             if time_interval.is_infinite() {
                                 lhs_stream
                                     .distribute(&mut 0, true, &lhs_attrs, &vec![])
-                                    .eventually_a_inf(&mut 0, &time_stream.broadcast(), &lhs_attrs, time_interval, default_options()).1
+                                    .eventually_infinite(&mut 0, &time_stream.broadcast(), &lhs_attrs, time_interval, default_options()).1
                                     .exhaust(&mut 0, time_stream.broadcast(), default_options())
                             } else {
                                 lhs_stream
@@ -1189,7 +1246,7 @@ mod test {
                     let (lhs_input, lhs_stream) = scope.new_unordered_input::<Valuation>();
                     let output = lhs_stream
                         .distribute(&mut 0, true, &lhs_attrs, &vec![])
-                        .eventually_zero_inf(&mut 0, &lhs_attrs).1
+                        .eventually_infinite(&mut 0, &time_stream.broadcast(), &lhs_attrs, TimeInterval::new(TS::FINITE(0), INFINITY), default_options()).1
                         .exhaust(&mut 0, time_stream.broadcast(),default_options());
                     let probe = output.probe();
                     output.capture_into(send);
@@ -1207,7 +1264,7 @@ mod test {
                         let new_index = new_order_lhs[round];
                         let org_tp = times[new_index].0;
                         let prod = org_tp.clone();
-                        println!("Prod {:?}", prod);
+
                         let tmp_cap = cap_lhs.delayed(&TimePoint(prod));
                         data_lhs.get(new_index).unwrap().iter().for_each(|data| {
                             match data.clone() {
@@ -1258,10 +1315,10 @@ mod test {
         sort_operator_result(&mut expected_res);
 
         // Printing results:
-        println!("\nExpected:");
+        /*println!("\nExpected:");
         print_operator_result_t(&expected_res);
         println!("\nActual:");
-        print_operator_result_t(&actual_res);
+        print_operator_result_t(&actual_res);*/
         assert_eq!(expected_res, actual_res);
     }
 }
