@@ -11,8 +11,12 @@ use crate::operators::data_structures::shared_functionalities::{max_tp, min_tp};
 use crate::timeunits::TimeInterval;
 
 pub fn insert_variant_a_b(betas: &mut BetaSatisfactionA, tp: usize, time_interval: TimeInterval, obs_seq: &mut ObservationSequence) -> Vec<Range<usize>> {
+    if tp == 0 {
+        return vec![];
+    }
+
     if !betas.timepoints.contains(&tp) {
-        let tmp_sats_opt = process_data_once_a_b(tp, time_interval, obs_seq);
+        let tmp_sats_opt = process_data_eventually_a_b(tp, time_interval, obs_seq);
         let (start, end, init) = if let Some(range) = tmp_sats_opt {
             (range.start, range.end, true)
         } else {
@@ -25,7 +29,7 @@ pub fn insert_variant_a_b(betas: &mut BetaSatisfactionA, tp: usize, time_interva
     }
 }
 
-fn process_data_once_a_b(tp: usize, interval: TimeInterval, obs_seq : &mut ObservationSequence) -> Option<Range<usize>> {
+fn process_data_eventually_a_b(tp: usize, interval: TimeInterval, obs_seq : &mut ObservationSequence) -> Option<Range<usize>> {
     return match obs_seq.associated_interval_tp(tp) {
         Literal(beta_ts) => {
             let lower_bound_ts = if beta_ts >= interval.get_raw_end() {beta_ts - interval.get_raw_end()} else {0};
@@ -84,7 +88,7 @@ fn park_a_b(betas: &mut BetaSatisfactionA, tp: usize, lowest: usize, highest: us
     betas.max_tp = max_tp(betas.max_tp, tp);
 }
 
-fn once_insert_a_b_handle_pred(betas: &mut BetaSatisfactionA, tp: usize, lowest: usize, highest: usize, index: usize, output: bool, is_succ: bool) -> Range<usize> {
+fn eventually_insert_a_b_handle_pred(betas: &mut BetaSatisfactionA, tp: usize, lowest: usize, highest: usize, index: usize, output: bool, is_succ: bool) -> Range<usize> {
     let mut range = 0..0usize;
     let mut overlap = false;
     if let Some(pred) = betas.satisfactions_sat_a.get_mut(index) {
@@ -107,7 +111,7 @@ fn once_insert_a_b_handle_pred(betas: &mut BetaSatisfactionA, tp: usize, lowest:
     range
 }
 
-fn once_insert_a_b_handle_succ(betas: &mut BetaSatisfactionA, tp: usize, lowest: usize, highest: usize, index: usize) -> Vec<Range<usize>> {
+fn eventually_insert_a_b_handle_succ(betas: &mut BetaSatisfactionA, tp: usize, lowest: usize, highest: usize, index: usize) -> Vec<Range<usize>> {
     let mut ranges = Vec::new();
     let beta_length = betas.satisfactions_sat_a.len();
     let mut succ = betas.satisfactions_sat_a.get(index).unwrap().clone();
@@ -175,7 +179,7 @@ fn once_insert_a_b_handle_succ(betas: &mut BetaSatisfactionA, tp: usize, lowest:
     ranges
 }
 
-pub fn once_insert_a_b(betas: &mut BetaSatisfactionA, tp: usize, lowest: usize, highest: usize, init: bool) -> Vec<Range<usize>> {
+pub fn eventually_insert_a_b(betas: &mut BetaSatisfactionA, tp: usize, lowest: usize, highest: usize, init: bool) -> Vec<Range<usize>> {
     //park or insert
     if !init {
         park_a_b(betas, tp, lowest, highest, init);
@@ -231,11 +235,11 @@ pub fn once_insert_a_b(betas: &mut BetaSatisfactionA, tp: usize, lowest: usize, 
             vec![]
         }
     } else if pred_overlap && !succ_overlap {
-        vec![once_insert_a_b_handle_pred(betas, tp, lowest, highest, opt_pred.unwrap(), true, false)]
+        vec![eventually_insert_a_b_handle_pred(betas, tp, lowest, highest, opt_pred.unwrap(), true, false)]
     } else if !pred_overlap && succ_overlap {
-        once_insert_a_b_handle_succ(betas, tp, lowest, highest, opt_succ.unwrap())
+        eventually_insert_a_b_handle_succ(betas, tp, lowest, highest, opt_succ.unwrap())
     } else {
-        let mut res = once_insert_a_b_handle_succ(betas, tp, lowest, highest, opt_succ.unwrap());
+        let mut res = eventually_insert_a_b_handle_succ(betas, tp, lowest, highest, opt_succ.unwrap());
         // get elem at opt_succ and pass those values to pred
         let sat = betas.satisfactions_sat_a.get(opt_succ.unwrap()).unwrap();
 
@@ -249,16 +253,16 @@ pub fn once_insert_a_b(betas: &mut BetaSatisfactionA, tp: usize, lowest: usize, 
             res = tmp_res;
         }
 
-        once_insert_a_b_handle_pred(betas, sat.highest_tp, sat.lowest, sat.highest, opt_pred.unwrap(), false, true);
+        eventually_insert_a_b_handle_pred(betas, sat.highest_tp, sat.lowest, sat.highest, opt_pred.unwrap(), false, true);
         res
     };
 }
 
-fn process_unpark_once_a_b(betas: &mut BetaSatisfactionA, time_interval: TimeInterval, obs_seq: &mut ObservationSequence, range: Range<usize>) -> Vec<(usize, Range<usize>)> {
+fn process_unpark_eventually_a_b(betas: &mut BetaSatisfactionA, time_interval: TimeInterval, obs_seq: &mut ObservationSequence, range: Range<usize>) -> Vec<(usize, Range<usize>)> {
     let mut pending_updates = Vec::new();
     let mut to_remove = Vec::new();
     for index in range {
-        if let Some(new_upper) = handle_once_time_a_b(betas.parked[index].highest_tp, obs_seq, time_interval) {
+        if let Some(new_upper) = handle_eventually_time_a_b(betas.parked[index].highest_tp, obs_seq, time_interval) {
             pending_updates.push((betas.parked[index].highest_tp, new_upper));
             to_remove.push(index);
         }
@@ -287,7 +291,7 @@ pub fn update_variant_a_b(betas: &mut BetaSatisfactionA, time_interval: TimeInte
         let mut res = Vec::new();
         let lower_parked_ind = lower_park.unwrap();
         let upper_parked_ind = upper_park.unwrap();
-        for (sats_tp, sats_range) in process_unpark_once_a_b(betas, time_interval, obs_seq, lower_parked_ind..upper_parked_ind+1) {
+        for (sats_tp, sats_range) in process_unpark_eventually_a_b(betas, time_interval, obs_seq, lower_parked_ind..upper_parked_ind+1) {
             let mut tmp = (betas.insert_data)(betas, sats_tp, sats_range.start, sats_range.end, true);
             res.append(&mut tmp);
         }
@@ -302,7 +306,7 @@ pub fn update_variant_a_b(betas: &mut BetaSatisfactionA, time_interval: TimeInte
         // parked values
         let lower_parked_ind = lower_park.unwrap();
         let upper_parked_ind = upper_park.unwrap();
-        for (sats_tp, sats_range) in process_unpark_once_a_b(betas, time_interval, obs_seq, lower_parked_ind..upper_parked_ind+1) {
+        for (sats_tp, sats_range) in process_unpark_eventually_a_b(betas, time_interval, obs_seq, lower_parked_ind..upper_parked_ind+1) {
             let mut tmp = (betas.insert_data)(betas, sats_tp, sats_range.start, sats_range.end, true);
             res.append(&mut tmp);
         }
@@ -310,17 +314,17 @@ pub fn update_variant_a_b(betas: &mut BetaSatisfactionA, time_interval: TimeInte
     }
 }
 
-pub fn process_time_once_a_b(betas: &mut BetaSatisfactionA, time_interval: TimeInterval, obs_seq: &mut ObservationSequence, range: Range<usize>) -> Vec<Range<usize>> {
+pub fn process_time_eventually_a_b(betas: &mut BetaSatisfactionA, time_interval: TimeInterval, obs_seq: &mut ObservationSequence, range: Range<usize>) -> Vec<Range<usize>> {
     let mut pending_updates_raw = Vec::new();
 
     for index in range {
         let sat = betas.satisfactions_sat_a[index].clone();
         if sat.lowest_tp == sat.highest_tp {
-            if let Some(new_upper) = handle_once_time_a_b(betas.satisfactions_sat_a[index].highest_tp, obs_seq, time_interval) {
+            if let Some(new_upper) = handle_eventually_time_a_b(betas.satisfactions_sat_a[index].highest_tp, obs_seq, time_interval) {
                 pending_updates_raw.push((index, new_upper));
             }
         } else {
-            if let Some(new_upper) = handle_once_time_a_b_2(sat, obs_seq, time_interval) {
+            if let Some(new_upper) = handle_eventually_time_a_b_2(sat, obs_seq, time_interval) {
                 pending_updates_raw.push((index, new_upper));
             }
         }
@@ -464,7 +468,7 @@ pub fn process_time_once_a_b(betas: &mut BetaSatisfactionA, time_interval: TimeI
     results
 }
 
-fn handle_once_time_a_b(beta_tp: usize, obs_seq : &mut ObservationSequence, interval: TimeInterval) -> Option<Range<usize>> {
+fn handle_eventually_time_a_b(beta_tp: usize, obs_seq : &mut ObservationSequence, interval: TimeInterval) -> Option<Range<usize>> {
     match obs_seq.associated_interval_tp(beta_tp) {
         Literal(beta_ts) => {
             let lower_bound_ts = if beta_ts >= interval.get_raw_end() { beta_ts - interval.get_raw_end() } else { 0 };
@@ -511,9 +515,9 @@ fn handle_once_time_a_b(beta_tp: usize, obs_seq : &mut ObservationSequence, inte
     }
 }
 
-fn handle_once_time_a_b_2(beta: FutureSatA, obs_seq : &mut ObservationSequence, interval: TimeInterval) -> Option<Range<usize>> {
-    let lower_range = handle_once_time_a_b(beta.lowest_tp, obs_seq, interval);
-    let upper_range = handle_once_time_a_b(beta.highest_tp, obs_seq, interval);
+fn handle_eventually_time_a_b_2(beta: FutureSatA, obs_seq : &mut ObservationSequence, interval: TimeInterval) -> Option<Range<usize>> {
+    let lower_range = handle_eventually_time_a_b(beta.lowest_tp, obs_seq, interval);
+    let upper_range = handle_eventually_time_a_b(beta.highest_tp, obs_seq, interval);
     match (lower_range.clone(), upper_range.clone()) {
         (None, None) => None,
         (Some(_), None) => lower_range,

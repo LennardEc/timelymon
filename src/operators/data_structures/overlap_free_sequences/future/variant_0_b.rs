@@ -11,14 +11,14 @@ use crate::timeunits::TimeInterval;
 
 pub fn insert_variant_0_b(betas: &mut BetaSatisfaction0, tp: usize, time_interval: TimeInterval, obs_seq: &mut ObservationSequence) -> Vec<Range<usize>> {
     if !betas.timepoints.contains(&tp) {
-        let tmp_sats = process_data_once_0_b(tp, time_interval, obs_seq);
+        let tmp_sats = process_data_eventually_0_b(tp, time_interval, obs_seq);
         (betas.insert_data)(betas, tp, tmp_sats.start, tmp_sats.end)
     } else {
         vec![]
     }
 }
 
-fn process_data_once_0_b(tp: usize, interval: TimeInterval, obs_seq : &mut ObservationSequence) -> Range<usize> {
+fn process_data_eventually_0_b(tp: usize, interval: TimeInterval, obs_seq : &mut ObservationSequence) -> Range<usize> {
     return match obs_seq.associated_interval_tp(tp) {
         Literal(beta_ts) => {
             let lower_bound_ts = if beta_ts >= interval.get_raw_end() {beta_ts - interval.get_raw_end()} else {0};
@@ -62,7 +62,7 @@ fn process_data_once_0_b(tp: usize, interval: TimeInterval, obs_seq : &mut Obser
     }
 }
 
-pub fn once_insert_0_b(betas: &mut BetaSatisfaction0, tp: usize, lowest: usize, highest: usize) -> Vec<Range<usize>> {
+pub fn eventually_insert_0_b(betas: &mut BetaSatisfaction0, tp: usize, lowest: usize, highest: usize) -> Vec<Range<usize>> {
     if betas.satisfactions_sat_0.is_empty() {
         // case 1 trivial insert
         betas.timepoints.insert(tp);
@@ -101,12 +101,12 @@ pub fn once_insert_0_b(betas: &mut BetaSatisfaction0, tp: usize, lowest: usize, 
         betas.satisfactions_sat_0.insert(index, FutureSat0::new((tp, lowest, highest)));
         vec![lowest..highest+1]
     } else if pred_overlap && !succ_overlap {
-        vec![once_insert_0_b_handle_pred(betas, tp, lowest, highest, opt_pred.unwrap(), true, false)]
+        vec![eventually_insert_0_b_handle_pred(betas, tp, lowest, highest, opt_pred.unwrap(), true, false)]
     } else if !pred_overlap && succ_overlap {
         //println!("Insert 4");
-        once_insert_0_b_handle_succ(betas, tp, lowest, highest, opt_succ.unwrap())
+        eventually_insert_0_b_handle_succ(betas, tp, lowest, highest, opt_succ.unwrap())
     } else {
-        let mut res = once_insert_0_b_handle_succ(betas, tp, lowest, highest, opt_succ.unwrap());
+        let mut res = eventually_insert_0_b_handle_succ(betas, tp, lowest, highest, opt_succ.unwrap());
         // get elem at opt_succ and pass those values to pred
         let sat = betas.satisfactions_sat_0.get(opt_succ.unwrap()).unwrap();
 
@@ -120,12 +120,12 @@ pub fn once_insert_0_b(betas: &mut BetaSatisfaction0, tp: usize, lowest: usize, 
             res = tmp_res;
         }
 
-        once_insert_0_b_handle_pred(betas, sat.tp, sat.lowest, sat.highest, opt_pred.unwrap(), false, true);
+        eventually_insert_0_b_handle_pred(betas, sat.tp, sat.lowest, sat.highest, opt_pred.unwrap(), false, true);
         res
     }
 }
 
-fn once_insert_0_b_handle_pred(betas: &mut BetaSatisfaction0, tp: usize, lowest: usize, highest: usize, index: usize, output: bool, is_succ: bool) -> Range<usize> {
+fn eventually_insert_0_b_handle_pred(betas: &mut BetaSatisfaction0, tp: usize, lowest: usize, highest: usize, index: usize, output: bool, is_succ: bool) -> Range<usize> {
     let mut range = 0..0usize;
     let mut overlap = false;
     if let Some(pred) = betas.satisfactions_sat_0.get_mut(index) {
@@ -147,7 +147,7 @@ fn once_insert_0_b_handle_pred(betas: &mut BetaSatisfaction0, tp: usize, lowest:
     range
 }
 
-fn once_insert_0_b_handle_succ(betas: &mut BetaSatisfaction0, tp: usize, lowest: usize, highest: usize, index: usize) -> Vec<Range<usize>> {
+fn eventually_insert_0_b_handle_succ(betas: &mut BetaSatisfaction0, tp: usize, lowest: usize, highest: usize, index: usize) -> Vec<Range<usize>> {
     let mut ranges = Vec::new();
     let beta_length = betas.satisfactions_sat_0.len();
     let mut succ = betas.satisfactions_sat_0.get(index).unwrap().clone();
@@ -224,10 +224,10 @@ pub fn update_variant_0_b(betas: &mut BetaSatisfaction0, time_interval: TimeInte
     }
 }
 
-pub fn process_time_once_0_b(betas: &mut BetaSatisfaction0, time_interval: TimeInterval, obs_seq: &mut ObservationSequence, range: Range<usize>) -> Vec<Range<usize>> {
+pub fn process_time_eventually_0_b(betas: &mut BetaSatisfaction0, time_interval: TimeInterval, obs_seq: &mut ObservationSequence, range: Range<usize>) -> Vec<Range<usize>> {
     let mut pending_updates_raw = Vec::new();
     for index in range {
-        if let Some(new_lower) = handle_once_time_0_b(betas.satisfactions_sat_0[index].tp, obs_seq, time_interval) {
+        if let Some(new_lower) = handle_eventually_time_0_b(betas.satisfactions_sat_0[index].tp, obs_seq, time_interval) {
             pending_updates_raw.push((index, new_lower));
         }
     }
@@ -389,7 +389,7 @@ fn collect_compressed_intervals(input: Vec<(usize, usize)>) -> Vec<CompressedUpd
     }
     res
 }
-fn handle_once_time_0_b(beta_tp: usize, obs_seq : &mut ObservationSequence, interval: TimeInterval) -> Option<usize> {
+fn handle_eventually_time_0_b(beta_tp: usize, obs_seq : &mut ObservationSequence, interval: TimeInterval) -> Option<usize> {
     match obs_seq.associated_interval_tp(beta_tp) {
         Literal(beta_ts) => {
             let lower_bound_ts = if beta_ts >= interval.get_raw_end() { beta_ts - interval.get_raw_end() } else { 0 };
@@ -441,7 +441,7 @@ mod test {
     use itertools::Itertools;
     use crate::operators::data_structures::overlap_free_sequences::future::overlap_free_sequence::{BetaSatisfaction0};
     use crate::operators::data_structures::overlap_free_sequences::future::shared_functionalities::{find_neighbours, range_0_b};
-    use crate::operators::data_structures::overlap_free_sequences::future::variant_0_b::{insert_variant_0_b, once_insert_0_b, process_time_once_0_b, update_variant_0_b};
+    use crate::operators::data_structures::overlap_free_sequences::future::variant_0_b::{eventually_insert_0_b, insert_variant_0_b, process_time_eventually_0_b, update_variant_0_b};
     use crate::operators::data_structures::overlap_free_sequences::future::variant_0_inf::is_relevant_0_inf;
     use crate::operators::data_structures::overlap_free_sequences::types::FutureSat0;
     use crate::timeunits::TimeInterval;
@@ -449,9 +449,9 @@ mod test {
 
     fn init_overlap_free_past0(interval: TimeInterval) -> BetaSatisfaction0 {
         let fn_insert_variant = insert_variant_0_b;
-        let fn_time_process = process_time_once_0_b;
+        let fn_time_process = process_time_eventually_0_b;
         let fn_update_variant = update_variant_0_b;
-        let fn_insert = once_insert_0_b;
+        let fn_insert = eventually_insert_0_b;
         let fn_relevant = is_relevant_0_inf;
 
         BetaSatisfaction0 {
@@ -521,7 +521,7 @@ mod test {
             for d in perm {
                 println!("State before insert: {:?}", betas.satisfactions_sat_0);
                 println!("Attempted update:    {:?}", d);
-                let res = once_insert_0_b(&mut betas, d.tp, d.lowest, d.highest);
+                let res = eventually_insert_0_b(&mut betas, d.tp, d.lowest, d.highest);
                 println!("State after insert:  {:?}", betas.satisfactions_sat_0);
                 println!("   Result of update: {:?}\n", materialize_range(res.clone()));
                 flatten(res, &mut output);
@@ -553,7 +553,7 @@ mod test {
             for d in perm {
                 //println!("State before insert: {:?}", betas.satisfactions_sat_0);
                 //println!("Attempted update:    {:?}", d);
-                let res = once_insert_0_b(&mut betas, d.tp, d.lowest, d.highest);
+                let res = eventually_insert_0_b(&mut betas, d.tp, d.lowest, d.highest);
                 //println!("State after insert:  {:?}", betas.satisfactions_sat_0);
                 //println!("   Result of update: {:?}\n", materialize_range(res.clone()));
                 flatten(res, &mut output);
@@ -588,7 +588,7 @@ mod test {
             for d in perm {
                 println!("State before insert: {:?}", betas.satisfactions_sat_0);
                 println!("Attempted update:    {:?}", d);
-                let res = once_insert_0_b(&mut betas, d.tp, d.lowest, d.highest);
+                let res = eventually_insert_0_b(&mut betas, d.tp, d.lowest, d.highest);
                 println!("State after insert:  {:?}", betas.satisfactions_sat_0);
                 println!("   Result of update: {:?}\n", materialize_range(res.clone()));
                 flatten(res, &mut output);

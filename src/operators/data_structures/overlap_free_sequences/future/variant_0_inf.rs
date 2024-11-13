@@ -32,7 +32,7 @@ pub fn insert_variant_0_inf(betas: &mut BetaSatisfaction0, tp: usize, _time_inte
     }
 }
 
-pub fn process_time_once_0_inf(_betas: &mut BetaSatisfaction0, _time_interval: TimeInterval, _obs_seq: &mut ObservationSequence, _range: Range<usize>) -> Vec<Range<usize>> {
+pub fn process_time_eventually_0_inf(_betas: &mut BetaSatisfaction0, _time_interval: TimeInterval, _obs_seq: &mut ObservationSequence, _range: Range<usize>) -> Vec<Range<usize>> {
     vec![]
 }
 
@@ -40,7 +40,7 @@ pub fn update_variant_0_inf(_betas: &mut BetaSatisfaction0, _time_interval: Time
     vec![]
 }
 
-pub fn once_insert_0_inf(_betas: &mut BetaSatisfaction0, _tp: usize, _lowest: usize, _highest: usize) -> Vec<Range<usize>> {
+pub fn eventually_insert_0_inf(_betas: &mut BetaSatisfaction0, _tp: usize, _lowest: usize, _highest: usize) -> Vec<Range<usize>> {
     vec![]
 }
 

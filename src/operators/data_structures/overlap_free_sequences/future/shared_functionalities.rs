@@ -80,7 +80,6 @@ pub fn range_a_b(lower: usize, upper: usize, betas: &Vec<FutureSatA>, min_opt: O
     }
 }
 
-
 pub fn find_neighbours(v: &Vec<FutureSat0>, tp: usize) -> (Option<usize>, Option<usize>){
     if v.len() == 1 {
         // only one element decide if its the pred or succ of tp

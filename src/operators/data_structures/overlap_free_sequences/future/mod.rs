@@ -3,3 +3,4 @@ mod variant_0_b;
 pub mod overlap_free_sequence;
 mod shared_functionalities;
 mod variant_a_b;
+mod variant_a_inf;
