@@ -450,6 +450,7 @@ impl<G: Scope<Timestamp = TDataTime>> FutureOperators<G> for MonitorStream<G> {
                         if let Some(relevant_range) = relevant_range_opt {
                             for (beta, beta_sats) in betas.iter_mut() {
                                 let res = beta_sats.update(interval, &mut obs_seq, relevant_range.clone());
+                                dprintln(format!("Time {:?}", res));
                                 if !res.is_empty() {
                                     out(res, beta.clone(), &mut results);
                                 }
@@ -482,6 +483,7 @@ impl<G: Scope<Timestamp = TDataTime>> FutureOperators<G> for MonitorStream<G> {
                                 res
                             };
 
+                            dprintln(format!("Beta {:?}", vals));
                             if !vals.is_empty() {
                                 out(vals, tuple, &mut results);
                             }
@@ -1624,6 +1626,7 @@ fn process_eventually_data_finite(tuple: Vec<Constant>, tp: usize, interval: Tim
         }
     }
 }
+
 fn process_eventually_time_infinite(betas : &mut HashMap<Vec<Constant>, (usize, usize, usize, bool)>, obs_seq : &mut ObservationSequence, interval: TimeInterval) -> HashMap<Vec<Constant>, HashSet<usize>> {
     //println!("Process Alpha Eventually infinite");
     let mut res : HashMap<Vec<Constant>, HashSet<usize>> = HashMap::with_capacity(8);

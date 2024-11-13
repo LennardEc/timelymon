@@ -380,7 +380,7 @@ impl<'a, G: Scope<Timestamp = TDataTime>> DataflowConstructor<G> {
                             (at.clone(), stream.distribute(&mut 0, false, &vec![], &at).
                                 eventually_infinite(visitor, &self.time_stream.broadcast(), &at, interval, options).1)
                         } else {
-                            println!("Raw until");
+                            println!("Raw Eventually");
                             (at.clone(), stream.distribute(&mut 0, false, &vec![], &at).
                                 eventually_finite(visitor, &self.time_stream.broadcast(), &at, interval, options).1)
                         }

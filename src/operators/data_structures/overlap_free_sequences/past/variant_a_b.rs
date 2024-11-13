@@ -1,6 +1,5 @@
 use std::cmp::{max, min};
 use std::ops::Range;
-use crate::constants::dprintln;
 use crate::operators::data_structures::observation_sequence::{ObservationSequence, TimeSeq};
 use crate::operators::data_structures::observation_sequence::InfinityIntervalsReturn::{Interval, Literal};
 use crate::operators::data_structures::overlap_free_sequences::past::overlap_free_sequence::BetaSatisfactionA;
@@ -19,9 +18,6 @@ pub fn insert_variant_a_b(betas: &mut BetaSatisfactionA, tp: usize, time_interva
             (0, 0, false)
         };
 
-        dprintln(format!("Obs {:?}", obs_seq.observations));
-        dprintln(format!(" {start} {end}"));
-
         (betas.insert_data)(betas, tp, start, end, init)
     } else {
         vec![]
@@ -31,14 +27,6 @@ pub fn insert_variant_a_b(betas: &mut BetaSatisfactionA, tp: usize, time_interva
 pub fn update_variant_a_b(betas: &mut BetaSatisfactionA, time_interval: TimeInterval, obs_seq: &mut ObservationSequence, relevant_tp: Range<usize>) -> Vec<Range<usize>> {
     let (lower_sats, upper_sats) = range_a_b(relevant_tp.start, relevant_tp.end, &betas.satisfactions_sat_a, betas.min_tp, betas.max_tp);
     let (lower_park, upper_park) = range_a_b(relevant_tp.start, relevant_tp.end, &betas.parked, betas.min_tp, betas.max_tp);
-    dprintln(format!(" Sats {:?}", betas.satisfactions_sat_a));
-    dprintln(format!(" Park {:?}", betas.parked));
-
-    dprintln(format!(" Obs {:?}", obs_seq.observations));
-    dprintln(format!("  Relevant tp {:?}", relevant_tp));
-    dprintln(format!("    Sat ind  {:?}", (lower_sats, upper_sats)));
-    dprintln(format!("    Park ind {:?}", (lower_park, upper_park)));
-
 
     if lower_sats.is_none() && upper_sats.is_none() && lower_park.is_none() && upper_park.is_none() {
         return vec![]

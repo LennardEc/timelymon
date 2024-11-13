@@ -12,8 +12,8 @@ pub struct FutureSatA {
 }
 
 impl FutureSatA {
-    pub fn new(tup: (usize, usize, usize, bool)) -> PastSatA {
-        PastSatA {
+    pub fn new(tup: (usize, usize, usize, bool)) -> FutureSatA {
+        FutureSatA {
             lowest_tp: tup.0,
             highest_tp: tup.0,
             lowest: tup.1,
@@ -22,8 +22,8 @@ impl FutureSatA {
         }
     }
 
-    pub fn init(tup: (usize, usize, usize, usize, bool)) -> PastSatA {
-        PastSatA {
+    pub fn init(tup: (usize, usize, usize, usize, bool)) -> FutureSatA {
+        FutureSatA {
             lowest_tp: tup.0,
             highest_tp: tup.1,
             lowest: tup.2,

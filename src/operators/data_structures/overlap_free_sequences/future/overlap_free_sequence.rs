@@ -3,6 +3,7 @@ use std::ops::Range;
 use crate::operators::data_structures::observation_sequence::ObservationSequence;
 use crate::operators::data_structures::overlap_free_sequences::future::variant_0_b::{insert_variant_0_b, once_insert_0_b, process_time_once_0_b, update_variant_0_b};
 use crate::operators::data_structures::overlap_free_sequences::future::variant_0_inf::{insert_variant_0_inf, is_relevant_0_inf, once_insert_0_inf, process_time_once_0_inf, update_variant_0_inf};
+use crate::operators::data_structures::overlap_free_sequences::future::variant_a_b::{insert_variant_a_b, is_relevant_a_b, once_insert_a_b, process_time_once_a_b, update_variant_a_b};
 use crate::operators::data_structures::overlap_free_sequences::types::{FutureSat0, FutureSatA};
 use crate::operators::data_structures::shared_functionalities::max_tp;
 use crate::timeunits::TimeInterval;
@@ -16,10 +17,10 @@ pub trait OverlapFreeSequencesFuture {
 }
 
 pub fn init_overlap_free_future(interval: TimeInterval) -> Box<dyn OverlapFreeSequencesFuture> {
-    let is_infinite = interval.is_infinite();
+    //let is_infinite = interval.is_infinite();
     let based_0 = interval.get_raw_start() == 0;
 
-    /*if !based_0 && ! is_infinite {
+    if !based_0 {
         Box::new(BetaSatisfactionA {
             timepoints: BTreeSet::new(),
             satisfactions_sat_a: Vec::new(),
@@ -32,7 +33,7 @@ pub fn init_overlap_free_future(interval: TimeInterval) -> Box<dyn OverlapFreeSe
             min_tp: None,
             max_tp: None
         })
-    } else {*/
+    } else {
         let fn_insert_variant = if interval.is_infinite() {
             //if interval.get_raw_start() == 0 { insert_variant_0_inf } else { insert_variant_a_inf }
             insert_variant_0_inf
@@ -79,7 +80,7 @@ pub fn init_overlap_free_future(interval: TimeInterval) -> Box<dyn OverlapFreeSe
             min_tp: None,
             max_tp: None
         })
-    //}
+    }
 }
 
 #[derive(Hash, Eq, Clone, Debug, PartialEq, PartialOrd, Ord)]

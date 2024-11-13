@@ -1,6 +1,5 @@
 use std::cmp::{max, min};
 use std::ops::Range;
-use crate::constants::dprintln;
 use crate::operators::data_structures::observation_sequence::{InfinityIntervalsReturn, ObservationSequence, TimeSeq};
 use crate::operators::data_structures::observation_sequence::InfinityIntervalsReturn::{Interval, Literal};
 use crate::operators::data_structures::overlap_free_sequences::future::overlap_free_sequence::BetaSatisfaction0;
@@ -216,12 +215,7 @@ fn once_insert_0_b_handle_succ(betas: &mut BetaSatisfaction0, tp: usize, lowest:
     ranges
 }
 
-
-
-
 pub fn update_variant_0_b(betas: &mut BetaSatisfaction0, time_interval: TimeInterval, obs_seq: &mut ObservationSequence, relevant_tp: Range<usize>) -> Vec<Range<usize>> {
-    dprintln(format!("Update {:?}", range_0_b(relevant_tp.start, relevant_tp.end, &betas.satisfactions_sat_0, betas.min_tp, betas.max_tp)));
-    dprintln(format!("  Sats {:?}", betas.satisfactions_sat_0));
     match range_0_b(relevant_tp.start, relevant_tp.end, &betas.satisfactions_sat_0, betas.min_tp, betas.max_tp) {
         (Some(lower_ind), Some(upper_ind)) => {
             (betas.process_time)(betas, time_interval, obs_seq, lower_ind..upper_ind+1)
@@ -302,6 +296,7 @@ pub fn process_time_once_0_b(betas: &mut BetaSatisfaction0, time_interval: TimeI
             results.push(new_lowest..new_beta.lowest);
             new_beta.lowest = new_lowest;
             beta_update = true;
+            update_counter += 1;
         } else {
             if let Some(pred) = betas.satisfactions_sat_0.get_mut(adjusted_beta_index - 1) {
                 let overlap = new_lowest <= pred.highest || pred.highest+1 == new_lowest;
@@ -422,10 +417,10 @@ fn handle_once_time_0_b(beta_tp: usize, obs_seq : &mut ObservationSequence, inte
             let out_of_bounds_higher = interval.get_raw_start() > up_ts;
             let out_of_bounds_negative = !out_of_bounds_low || !out_of_bounds_higher;
 
-            let zero_ts_satisfied = if let Some(low_ts) = obs_seq.zero_ts() {
-                !out_of_bounds_negative && (low_ts - interval.get_raw_start() >= low_ts) } else { false };
+            let zero_ts_satisfied = if let Some(lowest_ts) = obs_seq.zero_ts() {
+                !out_of_bounds_low && (low_ts - interval.get_raw_end() >= lowest_ts) } else { false };
             let lowest_ts_satisfied = if let Some(lowest_ts) = obs_seq.lowest_ts() {
-                !out_of_bounds_negative && (lower >= lowest_ts) } else { false };
+                !out_of_bounds_low && (lower >= lowest_ts) } else { false };
 
             if (zero_ts_satisfied || lowest_ts_satisfied ) && !out_of_bounds_negative {
                 match obs_seq.associated_interval_ts_exact(lower, higher) {
