@@ -20,6 +20,7 @@ pub fn insert_variant_a_inf(betas: &mut BetaSatisfactionA, tp: usize, time_inter
             (0, 0, false)
         };
 
+        println!("Obs {:?}", obs_seq.observations);
         (betas.insert_data)(betas, tp, start, end, init)
     } else {
         vec![]

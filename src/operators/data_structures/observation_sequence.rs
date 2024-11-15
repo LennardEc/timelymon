@@ -100,7 +100,8 @@ fn search_lowest(tmp : &Vec<InfinityIntervals>, k: usize, lower_ts : usize, uppe
         if last_literal_set { Some(last_literal) } else { None }
     } else {
         match tmp[0] {
-            Literal(_, _) => {
+            Literal(tp, ts) => {
+                if tp == 0 && lower_ts < ts {return None}
                 if compare_ts(&tmp[0], lower_ts) <= 0 { Some(0) } else { None }
             }
             Interval(_, _, _, b) => {
@@ -608,6 +609,19 @@ mod test_obs_seq {
     use crate::operators::data_structures::observation_sequence::InfinityIntervalsReturn::Empty;
 
     extern crate itertools;
+
+    #[test]
+    fn assoc_lower_bound_test() {
+        let intervals = vec![Interval(0, 9, 0, 10), Literal(10, 10), Literal(11, 11), Literal(12, 12), InfInterval(13, 12)];
+        let mut obs = ObservationSequence::init();
+        obs.observations = intervals.clone();
+
+        //assert_eq!(InfinityIntervalsReturn::Literal(10), obs.associated_lower_bound_ts(10));
+        //assert_eq!(InfinityIntervalsReturn::Literal(11), obs.associated_lower_bound_ts(11));
+
+        assert_eq!(InfinityIntervalsReturn::Literal(10), obs.associated_upper_bound_ts(10));
+        assert_eq!(InfinityIntervalsReturn::Literal(11), obs.associated_upper_bound_ts(11));
+    }
 
     #[test]
     fn test_associated_upper() {

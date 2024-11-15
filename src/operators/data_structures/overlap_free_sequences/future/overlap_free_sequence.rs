@@ -108,6 +108,7 @@ impl OverlapFreeSequencesFuture for BetaSatisfaction0 {
     }
 }
 
+
 impl OverlapFreeSequencesFuture for BetaSatisfactionA {
     fn insert(self: &mut Self, tp: usize, time_interval: TimeInterval, obs_seq: &mut ObservationSequence) -> Vec<Range<usize>> {
         (self.insert_variant)(self, tp, time_interval, obs_seq)

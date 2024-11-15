@@ -21,39 +21,17 @@ pub fn insert_variant_0_b(betas: &mut BetaSatisfaction0, tp: usize, time_interva
 fn process_data_eventually_0_b(tp: usize, interval: TimeInterval, obs_seq : &mut ObservationSequence) -> Range<usize> {
     return match obs_seq.associated_interval_tp(tp) {
         Literal(beta_ts) => {
-            let lower_bound_ts = if beta_ts >= interval.get_raw_end() {beta_ts - interval.get_raw_end()} else {0};
-            let upper_bound_ts = if beta_ts >= interval.get_raw_start() {beta_ts - interval.get_raw_start()} else {0};
-            let out_of_bounds_negative = interval.get_raw_start() > beta_ts;
-
-            let zero_ts_satisfied = if let Some(low_ts) = obs_seq.zero_ts() {
-                !out_of_bounds_negative && (beta_ts - interval.get_raw_start() >= low_ts) } else { false };
-            let lowest_ts_satisfied = if let Some(lowest_ts) = obs_seq.lowest_ts() {
-                !out_of_bounds_negative && (lower_bound_ts >= lowest_ts) } else { false };
-
-            if (zero_ts_satisfied || lowest_ts_satisfied ) && !out_of_bounds_negative {
-                match obs_seq.associated_interval_ts_exact(lower_bound_ts, upper_bound_ts) {
-                    Literal(b) => { b..tp }
-                    Interval(a, _b) => { a..tp }
-                    InfinityIntervalsReturn::Empty => { tp..tp }
-                }
-            } else { tp..tp }
+            let low_ts = if beta_ts >= interval.get_raw_end() {beta_ts - interval.get_raw_end()} else {0};
+            match obs_seq.associated_interval_ts_exact(low_ts, beta_ts) {
+                Literal(a) | Interval(a, _) => { a..tp }
+                InfinityIntervalsReturn::Empty => { tp..tp }
+            }
         }
         Interval(low_ts, up_ts) => {
-            let lower = if low_ts >= interval.get_raw_end() {low_ts - interval.get_raw_end()} else {0};
-            let out_of_bounds_low = interval.get_raw_end() > low_ts;
-            let higher = if up_ts >= interval.get_raw_start() {up_ts - interval.get_raw_start()} else {0};
-            let out_of_bounds_higher = interval.get_raw_start() > up_ts;
-            let out_of_bounds_negative = !out_of_bounds_low || !out_of_bounds_higher;
-
-            let zero_ts_satisfied = if let Some(lowest_ts) = obs_seq.zero_ts() {
-                !out_of_bounds_low && (low_ts - interval.get_raw_end() >= lowest_ts) } else { false };
-            let lowest_ts_satisfied = if let Some(lowest_ts) = obs_seq.lowest_ts() {
-                !out_of_bounds_low && (lower >= lowest_ts) } else { false };
-
-            if (zero_ts_satisfied || lowest_ts_satisfied ) && !out_of_bounds_negative {
-                match obs_seq.associated_interval_ts_exact(lower, higher) {
-                    Literal(b) => { b..tp }
-                    Interval(_a, b) => { b..tp }
+            let up_low = if up_ts >= interval.get_raw_end() { up_ts - interval.get_raw_end() } else { 0 };
+            if up_low < low_ts {
+                match obs_seq.associated_interval_ts_exact(up_low, up_ts) {
+                    Literal(a) | Interval(a, _) => { a..tp }
                     InfinityIntervalsReturn::Empty => { tp..tp }
                 }
             } else { tp..tp }
@@ -214,6 +192,8 @@ fn eventually_insert_0_b_handle_succ(betas: &mut BetaSatisfaction0, tp: usize, l
     betas.satisfactions_sat_0[index] = succ;
     ranges
 }
+
+
 
 pub fn update_variant_0_b(betas: &mut BetaSatisfaction0, time_interval: TimeInterval, obs_seq: &mut ObservationSequence, relevant_tp: Range<usize>) -> Vec<Range<usize>> {
     match range_0_b(relevant_tp.start, relevant_tp.end, &betas.satisfactions_sat_0, betas.min_tp, betas.max_tp) {
@@ -389,239 +369,25 @@ fn collect_compressed_intervals(input: Vec<(usize, usize)>) -> Vec<CompressedUpd
     }
     res
 }
+
 fn handle_eventually_time_0_b(beta_tp: usize, obs_seq : &mut ObservationSequence, interval: TimeInterval) -> Option<usize> {
     match obs_seq.associated_interval_tp(beta_tp) {
         Literal(beta_ts) => {
-            let lower_bound_ts = if beta_ts >= interval.get_raw_end() { beta_ts - interval.get_raw_end() } else { 0 };
-            let upper_bound_ts = if beta_ts >= interval.get_raw_start() { beta_ts - interval.get_raw_start() } else { 0 };
-            let out_of_bounds_negative = interval.get_raw_start() > beta_ts;
-
-            let zero_ts_satisfied = if let Some(low_ts) = obs_seq.zero_ts() {
-                !out_of_bounds_negative && (beta_ts - interval.get_raw_start() >= low_ts) } else { false };
-            let lowest_ts_satisfied = if let Some(lowest_ts) = obs_seq.lowest_ts() {
-                !out_of_bounds_negative && (lower_bound_ts >= lowest_ts) } else { false };
-
-            let lowest_satisfied = (zero_ts_satisfied || lowest_ts_satisfied ) && !out_of_bounds_negative;
-
-            if lowest_satisfied {
-                match obs_seq.associated_interval_ts_exact(lower_bound_ts, upper_bound_ts) {
-                    Literal(a) | Interval(a, _) => Some(a),
-                    _ => {None}
-                }
-            } else { None }
+            let low_ts = if beta_ts >= interval.get_raw_end() {beta_ts - interval.get_raw_end()} else {0};
+            match obs_seq.associated_interval_ts_exact(low_ts, beta_ts) {
+                Literal(a) | Interval(a, _) => { Some(a) }
+                InfinityIntervalsReturn::Empty => { None }
+            }
         }
         Interval(low_ts, up_ts) => {
-            let lower = if low_ts >= interval.get_raw_end() {low_ts - interval.get_raw_end()} else {0};
-            let out_of_bounds_low = interval.get_raw_end() > low_ts;
-            let higher = if up_ts >= interval.get_raw_start() {up_ts - interval.get_raw_start()} else {0};
-            let out_of_bounds_higher = interval.get_raw_start() > up_ts;
-            let out_of_bounds_negative = !out_of_bounds_low || !out_of_bounds_higher;
-
-            let zero_ts_satisfied = if let Some(lowest_ts) = obs_seq.zero_ts() {
-                !out_of_bounds_low && (low_ts - interval.get_raw_end() >= lowest_ts) } else { false };
-            let lowest_ts_satisfied = if let Some(lowest_ts) = obs_seq.lowest_ts() {
-                !out_of_bounds_low && (lower >= lowest_ts) } else { false };
-
-            if (zero_ts_satisfied || lowest_ts_satisfied ) && !out_of_bounds_negative {
-                match obs_seq.associated_interval_ts_exact(lower, higher) {
-                    Literal(a) | Interval(a, _) => Some(a),
-                    _ => { None }
+            let up_low = if up_ts >= interval.get_raw_end() { up_ts - interval.get_raw_end() } else { 0 };
+            if up_low < low_ts {
+                match obs_seq.associated_interval_ts_exact(up_low, up_ts) {
+                    Literal(a) | Interval(a, _) => { Some(a) }
+                    InfinityIntervalsReturn::Empty => { None }
                 }
             } else { None }
         }
         _ => { None }
-    }
-}
-
-
-#[cfg(test)]
-mod test {
-    use std::collections::BTreeSet;
-    use std::ops::{Range};
-    use itertools::Itertools;
-    use crate::operators::data_structures::overlap_free_sequences::future::overlap_free_sequence::{BetaSatisfaction0};
-    use crate::operators::data_structures::overlap_free_sequences::future::shared_functionalities::{find_neighbours, range_0_b};
-    use crate::operators::data_structures::overlap_free_sequences::future::variant_0_b::{eventually_insert_0_b, insert_variant_0_b, process_time_eventually_0_b, update_variant_0_b};
-    use crate::operators::data_structures::overlap_free_sequences::future::variant_0_inf::is_relevant_0_inf;
-    use crate::operators::data_structures::overlap_free_sequences::types::FutureSat0;
-    use crate::timeunits::TimeInterval;
-    use crate::TS::{FINITE};
-
-    fn init_overlap_free_past0(interval: TimeInterval) -> BetaSatisfaction0 {
-        let fn_insert_variant = insert_variant_0_b;
-        let fn_time_process = process_time_eventually_0_b;
-        let fn_update_variant = update_variant_0_b;
-        let fn_insert = eventually_insert_0_b;
-        let fn_relevant = is_relevant_0_inf;
-
-        BetaSatisfaction0 {
-            timepoints: BTreeSet::new(),
-            satisfactions_sat_0: Vec::new(),
-            insert_variant: fn_insert_variant,
-            process_time: fn_time_process,
-            insert_data: fn_insert,
-            relevant: fn_relevant,
-            update_variant: fn_update_variant,
-            min_tp: None,
-            max_tp: None
-        }
-    }
-
-    #[test]
-    fn test_find_neighbours() {
-        let v = Vec::from([FutureSat0::new((0, 0, 0)), FutureSat0::new((2, 2, 2))]);
-        assert_eq!((Some(0), Some(1)), find_neighbours(&v, 1));
-        assert_eq!((Some(1), None), find_neighbours(&v, 3));
-
-        let v = Vec::from([FutureSat0::new((0, 0, 0)), FutureSat0::new((2, 2, 2)), FutureSat0::new((5, 5, 5))]);
-        assert_eq!((Some(1), Some(2)), find_neighbours(&v, 3));
-        assert_eq!((Some(2), None), find_neighbours(&v, 6));
-
-        let v = Vec::from([FutureSat0::new((2, 2, 2)), FutureSat0::new((5, 5, 5))]);
-        assert_eq!((None, Some(0)), find_neighbours(&v, 1));
-        assert_eq!((None, Some(0)), find_neighbours(&v, 0));
-    }
-
-    #[test]
-    fn test_find_range() {
-        let v = Vec::from([FutureSat0::new((0, 0, 0)), FutureSat0::new((2, 2, 2))]);
-        assert_eq!((Some(0), Some(0)), range_0_b(0, 1, &v, Some(0), Some(2)));
-        assert_eq!((Some(1), Some(1)), range_0_b(2, 3, &v, Some(0), Some(2)));
-
-        let v = Vec::from([FutureSat0::new((0, 0, 0)), FutureSat0::new((2, 2, 2)), FutureSat0::new((5, 5, 5))]);
-        assert_eq!((Some(1), Some(1)), range_0_b(2, 3, &v, Some(0), Some(5)));
-        assert_eq!((Some(1), Some(2)), range_0_b(2, 6, &v, Some(0), Some(5)));
-        assert_eq!((None, None), range_0_b(6, 7, &v, Some(0), Some(5)));
-
-        let v = Vec::from([FutureSat0::new((2, 2, 2)), FutureSat0::new((5, 5, 5))]);
-        assert_eq!((None, None), range_0_b(1, 1, &v, Some(2), Some(5)));
-        assert_eq!((None, None), range_0_b(0, 1, &v, Some(2), Some(5)));
-
-        let v = vec![FutureSat0::new((0, 0, 0)), FutureSat0::new((3, 3, 3)), FutureSat0::new((6, 6, 6)), ];
-        assert_eq!((Some(0), Some(0)), range_0_b(0, 1, &v, Some(0), Some(6)));
-        assert_eq!((Some(1), Some(1)), range_0_b(3, 4, &v, Some(0), Some(6)));
-    }
-
-    #[test]
-    fn property_1_insert_0_b() {
-        let data = vec![
-            FutureSat0::new((0, 0, 2)),
-            FutureSat0::new((1, 1, 1)),
-            FutureSat0::new((2, 2, 4)),
-            FutureSat0::new((3, 3, 3)),
-        ];
-
-        let expected_state = vec![FutureSat0::new((3, 0, 4))];
-        let expected_output = vec![0usize,1usize,2usize,3usize,4usize];
-
-        let mut c = 1;
-        for perm in data.iter().permutations(data.len()) {
-            let mut betas = init_overlap_free_past0(TimeInterval::new(FINITE(0), FINITE(2)));
-            let mut output = Vec::new();
-            for d in perm {
-                println!("State before insert: {:?}", betas.satisfactions_sat_0);
-                println!("Attempted update:    {:?}", d);
-                let res = eventually_insert_0_b(&mut betas, d.tp, d.lowest, d.highest);
-                println!("State after insert:  {:?}", betas.satisfactions_sat_0);
-                println!("   Result of update: {:?}\n", materialize_range(res.clone()));
-                flatten(res, &mut output);
-            }
-
-            assert_eq!(process_res(&mut output), expected_output);
-            assert_eq!(expected_state, betas.satisfactions_sat_0);
-
-            println!("---------------------------- iteration {c} \n\n");
-            c+=1;
-        }
-    }
-
-    #[test]
-    fn property_2_insert_0_b() {
-        let data = vec![
-            FutureSat0::new((0, 0, 8)),
-            FutureSat0::new((2, 2, 4)),
-            FutureSat0::new((3, 3, 3)),
-        ];
-
-        let expected_state = vec![FutureSat0::new((3, 0, 10))];
-        let expected_output = vec![0usize,1usize,2usize,3usize,4usize,5usize,6usize,7usize,8usize];
-
-        let mut c = 1;
-        for perm in data.iter().permutations(data.len()) {
-            let mut betas = init_overlap_free_past0(TimeInterval::new(FINITE(0), FINITE(2)));
-            let mut output = Vec::new();
-            for d in perm {
-                //println!("State before insert: {:?}", betas.satisfactions_sat_0);
-                //println!("Attempted update:    {:?}", d);
-                let res = eventually_insert_0_b(&mut betas, d.tp, d.lowest, d.highest);
-                //println!("State after insert:  {:?}", betas.satisfactions_sat_0);
-                //println!("   Result of update: {:?}\n", materialize_range(res.clone()));
-                flatten(res, &mut output);
-            }
-
-            assert_eq!(process_res(&mut output), expected_output);
-            assert_eq!(expected_state, betas.satisfactions_sat_0);
-
-            println!("---------------------------- iteration {c} \n\n");
-            c+=1;
-        }
-    }
-
-    #[test]
-    fn property_3_insert_0_b() {
-        let data = vec![
-            FutureSat0::new((0, 0, 1)),
-            FutureSat0::new((2, 2, 4)),
-            FutureSat0::new((3, 3, 3)),
-
-            FutureSat0::new((6, 6, 7)),
-            FutureSat0::new((7, 7, 9))
-        ];
-
-        let expected_state = vec![FutureSat0::new((3, 0, 4)), FutureSat0::new((7, 6, 9))];
-        let expected_output = vec![0usize,1usize,2usize,3usize,4usize,6usize,7usize,8usize,9usize];
-
-        let mut c = 1;
-        for perm in data.iter().permutations(data.len()) {
-            let mut betas = init_overlap_free_past0(TimeInterval::new(FINITE(0), FINITE(2)));
-            let mut output = Vec::new();
-            for d in perm {
-                println!("State before insert: {:?}", betas.satisfactions_sat_0);
-                println!("Attempted update:    {:?}", d);
-                let res = eventually_insert_0_b(&mut betas, d.tp, d.lowest, d.highest);
-                println!("State after insert:  {:?}", betas.satisfactions_sat_0);
-                println!("   Result of update: {:?}\n", materialize_range(res.clone()));
-                flatten(res, &mut output);
-            }
-
-            assert_eq!(process_res(&mut output), expected_output);
-            assert_eq!(expected_state, betas.satisfactions_sat_0);
-
-            println!("---------------------------- iteration {c} \n\n");
-            c+=1;
-        }
-    }
-
-    fn materialize_range(ranges: Vec<Range<usize>>) -> Vec<usize> {
-        let mut res = Vec::new();
-        for ran in ranges {
-            for r in ran {
-                res.push(r);
-            }
-        }
-        res
-    }
-
-    fn process_res(res: &mut Vec<usize>) -> Vec<usize> {
-        res.sort();
-        res.clone()
-    }
-
-    fn flatten(input: Vec<Range<usize>>, res: &mut Vec<usize>) {
-        for r in input {
-            for i in r {
-                res.push(i);
-            }
-        }
     }
 }

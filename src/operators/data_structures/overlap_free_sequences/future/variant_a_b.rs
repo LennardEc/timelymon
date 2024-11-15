@@ -32,44 +32,32 @@ pub fn insert_variant_a_b(betas: &mut BetaSatisfactionA, tp: usize, time_interva
 fn process_data_eventually_a_b(tp: usize, interval: TimeInterval, obs_seq : &mut ObservationSequence) -> Option<Range<usize>> {
     return match obs_seq.associated_interval_tp(tp) {
         Literal(beta_ts) => {
+            if beta_ts < interval.get_raw_start() { return None }
+
             let lower_bound_ts = if beta_ts >= interval.get_raw_end() {beta_ts - interval.get_raw_end()} else {0};
-            let upper_bound_ts = if beta_ts >= interval.get_raw_start() {beta_ts - interval.get_raw_start()} else {0};
-            let out_of_bounds_negative = interval.get_raw_start() > beta_ts;
+            let upper_bound_ts = beta_ts - interval.get_raw_start();
 
-            let zero_ts_satisfied = if let Some(low_ts) = obs_seq.zero_ts() {
-                !out_of_bounds_negative && (beta_ts - interval.get_raw_start() >= low_ts) } else { false };
-            let lowest_ts_satisfied = if let Some(lowest_ts) = obs_seq.lowest_ts() {
-                !out_of_bounds_negative && (lower_bound_ts >= lowest_ts) } else { false };
-
-            if (zero_ts_satisfied || lowest_ts_satisfied ) && !out_of_bounds_negative {
-                match obs_seq.associated_interval_ts_exact(lower_bound_ts, upper_bound_ts) {
-                    Literal(b) => { Some(b..b) }
-                    Interval(a, b) => { Some(a..b) }
-                    InfinityIntervalsReturn::Empty => { None }
-                }
-            } else { None }
+            match obs_seq.associated_interval_ts_exact(lower_bound_ts, upper_bound_ts) {
+                Literal(a) => { Some(a..a) }
+                Interval(a, b) => { Some(a..b) }
+                InfinityIntervalsReturn::Empty => { None }
+            }
         }
         Interval(low_ts, up_ts) => {
-            let lower = if low_ts >= interval.get_raw_end() {low_ts - interval.get_raw_end()} else {0};
-            let out_of_bounds_low = interval.get_raw_end() > low_ts;
-            let higher = if up_ts >= interval.get_raw_start() {up_ts - interval.get_raw_start()} else {0};
-            let out_of_bounds_higher = interval.get_raw_start() > up_ts;
-            let out_of_bounds_negative = !out_of_bounds_low || !out_of_bounds_higher;
+            if low_ts < interval.get_raw_start() { return None }
 
-            let zero_ts_satisfied = if let Some(lowest_ts) = obs_seq.zero_ts() {
-                if !out_of_bounds_low { low_ts - interval.get_raw_end() >= lowest_ts } else { false }
-            } else { false };
+            let lowest = if up_ts >= interval.get_raw_end() {up_ts - interval.get_raw_end()} else {0};
+            let highest = low_ts - interval.get_raw_start();
 
-            let lowest_ts_satisfied = if let Some(lowest_ts) = obs_seq.lowest_ts() {
-                !out_of_bounds_low && (lower >= lowest_ts) } else { false };
-
-            if (zero_ts_satisfied || lowest_ts_satisfied ) && !out_of_bounds_negative {
-                match obs_seq.associated_interval_ts_exact(lower, higher) {
+            if lowest < highest {
+                match obs_seq.associated_interval_ts_exact(lowest, highest) {
                     Literal(b) => { Some(b..b) }
                     Interval(a, b) => { Some(a..b) }
                     InfinityIntervalsReturn::Empty => { None }
                 }
-            } else { None }
+            } else {
+                None
+            }
         }
         _ => { None }
     }
@@ -276,10 +264,12 @@ fn process_unpark_eventually_a_b(betas: &mut BetaSatisfactionA, time_interval: T
     pending_updates
 }
 
+
+
+
 pub fn update_variant_a_b(betas: &mut BetaSatisfactionA, time_interval: TimeInterval, obs_seq: &mut ObservationSequence, relevant_tp: Range<usize>) -> Vec<Range<usize>> {
     let (lower_sats, upper_sats) = range_a_b(relevant_tp.start, relevant_tp.end, &betas.satisfactions_sat_a, betas.min_tp, betas.max_tp);
     let (lower_park, upper_park) = range_a_b(relevant_tp.start, relevant_tp.end, &betas.parked, betas.min_tp, betas.max_tp);
-
     if lower_sats.is_none() && upper_sats.is_none() && lower_park.is_none() && upper_park.is_none() {
         return vec![]
     } else if lower_sats.is_some() && upper_sats.is_some() && lower_park.is_none() && upper_park.is_none() {
@@ -469,47 +459,35 @@ pub fn process_time_eventually_a_b(betas: &mut BetaSatisfactionA, time_interval:
 }
 
 fn handle_eventually_time_a_b(beta_tp: usize, obs_seq : &mut ObservationSequence, interval: TimeInterval) -> Option<Range<usize>> {
-    match obs_seq.associated_interval_tp(beta_tp) {
+    return match obs_seq.associated_interval_tp(beta_tp) {
         Literal(beta_ts) => {
-            let lower_bound_ts = if beta_ts >= interval.get_raw_end() { beta_ts - interval.get_raw_end() } else { 0 };
-            let upper_bound_ts = if beta_ts >= interval.get_raw_start() { beta_ts - interval.get_raw_start() } else { 0 };
-            let out_of_bounds_negative = interval.get_raw_start() > beta_ts;
+            //println!(" Literal {beta_ts}");
+            if beta_ts < interval.get_raw_start() { return None }
 
-            let zero_ts_satisfied = if let Some(low_ts) = obs_seq.zero_ts() {
-                !out_of_bounds_negative && (beta_ts - interval.get_raw_start() >= low_ts) } else { false };
-            let lowest_ts_satisfied = if let Some(lowest_ts) = obs_seq.lowest_ts() {
-                !out_of_bounds_negative && (lower_bound_ts >= lowest_ts) } else { false };
-
-            let lowest_satisfied = (zero_ts_satisfied || lowest_ts_satisfied ) && !out_of_bounds_negative;
-
-            if lowest_satisfied {
-                match obs_seq.associated_interval_ts_exact(lower_bound_ts, upper_bound_ts) {
-                    Literal(a) => Some(a..a),
-                    Interval(a, b) => Some(a..b),
-                    _ => {None}
-                }
-            } else { None }
+            let lower_bound_ts = if beta_ts >= interval.get_raw_end() {beta_ts - interval.get_raw_end()} else {0};
+            let upper_bound_ts = beta_ts - interval.get_raw_start();
+            match obs_seq.associated_interval_ts_exact(lower_bound_ts, upper_bound_ts) {
+                Literal(a) => { Some(a..a) }
+                Interval(a, b) => { Some(a..b) }
+                InfinityIntervalsReturn::Empty => { None }
+            }
         }
         Interval(low_ts, up_ts) => {
-            let lower = if low_ts >= interval.get_raw_end() {low_ts - interval.get_raw_end()} else {0};
-            let out_of_bounds_low = interval.get_raw_end() > low_ts;
-            let higher = if up_ts >= interval.get_raw_start() {up_ts - interval.get_raw_start()} else {0};
-            let out_of_bounds_higher = interval.get_raw_start() > up_ts;
-            let out_of_bounds_negative = !out_of_bounds_low || !out_of_bounds_higher;
+            //println!(" Interval [{:?}, {:?}]", low_ts, up_ts);
+            if low_ts < interval.get_raw_start() { return None }
 
-            let zero_ts_satisfied = if let Some(lowest_ts) = obs_seq.zero_ts() {
-                if !out_of_bounds_low { low_ts - interval.get_raw_end() >= lowest_ts } else { false }
-            } else { false };
-            let lowest_ts_satisfied = if let Some(lowest_ts) = obs_seq.lowest_ts() {
-                !out_of_bounds_low && (lower >= lowest_ts) } else { false };
-
-            if (zero_ts_satisfied || lowest_ts_satisfied ) && !out_of_bounds_negative {
-                match obs_seq.associated_interval_ts_exact(lower, higher) {
-                    Literal(a) => Some(a..a),
-                    Interval(a, b) => Some(a..b),
-                    _ => { None }
+            let lowest = if up_ts >= interval.get_raw_end() {up_ts - interval.get_raw_end()} else {0};
+            let highest = low_ts - interval.get_raw_start();
+            //println!("  {:?}   {:?}", lowest, highest);
+            if lowest < highest {
+                match obs_seq.associated_interval_ts_exact(lowest, highest) {
+                    Literal(b) => { Some(b..b) }
+                    Interval(a, b) => { Some(a..b) }
+                    InfinityIntervalsReturn::Empty => { None }
                 }
-            } else { None }
+            } else {
+                None
+            }
         }
         _ => { None }
     }
