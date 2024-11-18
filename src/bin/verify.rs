@@ -41,6 +41,10 @@ pub struct ProgArgs {
     since: usize,
 }
 
+fn eventually(interval: String, interval1: String) -> String {
+    format!("ONCE {} (ONCE {} A(a,b))", &interval, interval1)
+}
+
 fn linear(interval: String, interval1: String) -> String {
     format!("((ONCE {} A(a,b)) AND B(b,c)) AND (ONCE {} C(c,d))", &interval, &interval1)
 }
@@ -88,7 +92,7 @@ fn get_formula(name: &str, interval: String, interval1: String, is_since: bool) 
         match name {
             "Linear" => linear(interval, interval1),
             "Star" => star(interval, interval1),
-            "Negated_Triangle" => neg_triangle(interval, interval1),
+            "Negated_Triangle" => eventually(interval, interval1),//neg_triangle(interval, interval1),
             "Triangle" => triangle(interval, interval1),
             _ => linear(interval, interval1)
         }
@@ -109,15 +113,19 @@ fn main() {
     let num_runs = ProgArgs::from_args().n_runs;
     let num_workers = ProgArgs::from_args().worker;
     let data_specs = vec![50];//, 100];//, 250];
-    let is_since = true; match ProgArgs::from_args().since {
+    let is_since = false; match ProgArgs::from_args().since {
         0 => false,
         _ => true
     };
-    let formulas = vec!["Negated_Triangle", "Star", "Triangle", "Linear"];
-    let intervals = vec![("[0,*)", "[0,*)")];//, ("[0, 50]", "[0,48]"), ("[11,12)", "[11,12)"), ("[33,34)", "[33,50)")];
-
+    let formulas = vec!["Negated_Triangle"];//, "Star", "Triangle", "Linear"];
+    let intervals = vec![("[9,11]", "[1,8]"), ("[11,12)", "[11,12)"), ("[0,0]", "[0,0]"), ("[0, 25]", "[0,50]")];
         vec![("[0,*)", "[0,*)"), ("[3,*)", "[4,*)"), ("[11,*)", "[11,*)"), ("[33,*)", "[33,*)")];
-
+        vec![("[9,11]", "[1,8]"), ("[11,12)", "[11,12)"), ("[1,8]", "[9,11]"), ("[33,34)", "[33,50)")];
+        vec![("[0,7]", "[0,7]"), ("[0,4]", "[0,5]"), ("[0,10)", "[0,7)"), ("[0,0]", "[0,0]"), ("[0, 25]", "[0,50]")];
+        vec![("[0,10]", "[0,10]"), ("[0,7)", "[0,7)"), ("[0,0]", "[0,0]"), ("[0, 50]", "[0,50]")];
+        vec![("[9,11]", "[1,8]"), ("[11,12)", "[11,12)"), ("[1,8]", "[9,11]"), ("[33,34)", "[33,50)"), ];
+        vec![("[0,10]", "[0,10]"), ("[0,7)", "[0,7)"), ("[0,0]", "[0,0]"), ("[0, 50]", "[0,50]")];
+        vec![("[0,*)", "[0,*)"), ("[3,*)", "[4,*)"), ("[11,*)", "[11,*)"), ("[33,*)", "[33,*)")];
         vec![("[1,*)", "[1,*)"), ("[2,*)", "[4,*)"), ("[11,*)", "[11,*)"), ("[33,*)", "[33,*)")];
         vec![("[1,8]", "[9,11]"), ("[11,12)", "[11,12)"), ("[33,34)", "[33,50)")];
         vec![("[0,10]", "[0,10]"), ("[0,7)", "[0,7)"), ("[0,0]", "[0,0]"), ("[0, 50]", "[0,50]")];
@@ -256,6 +264,8 @@ fn input_function(policy: String, path_data: String, path_result: String, worker
             let mut rng = rand::thread_rng();
             let mut indices : Vec<usize> = (0..times.len()).collect();
             indices.shuffle(&mut rng);
+
+            let indices = vec![11, 15, 18, 4, 29, 27, 36, 34, 42, 16, 12, 48, 23, 25, 45, 0, 7, 30, 2, 37, 9, 31, 5, 43, 40, 44, 13, 47, 20, 32, 8, 33, 17, 38, 35, 3, 10, 1, 46, 6, 14, 49, 21, 26, 41, 22, 24, 39, 19, 28];
 
             let mut tmp_times = Vec::with_capacity(times.len());
             let mut tmp_datas = Vec::with_capacity(datas.len());
