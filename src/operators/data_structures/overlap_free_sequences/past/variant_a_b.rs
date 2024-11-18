@@ -69,10 +69,8 @@ fn park_a_b(betas: &mut BetaSatisfactionA, tp: usize, lowest: usize, highest: us
     betas.max_tp = max_tp(betas.max_tp, tp);
 }
 
-fn once_insert_a_b_handle_single_pred(betas: &mut BetaSatisfactionA, tp: usize, lowest: usize, highest: usize, index: usize) -> Vec<Range<usize>> { ;
-    let mut overlap = false;
+fn once_insert_a_b_handle_single_pred(betas: &mut BetaSatisfactionA, tp: usize, highest: usize, index: usize) -> Vec<Range<usize>> {
     let pred = betas.satisfactions_sat_a.get_mut(index).unwrap();
-    overlap = pred.highest >= lowest || pred.highest+1 == lowest;
     pred.highest_tp = max(tp, pred.highest_tp);
     let range = pred.highest+1..highest+1;
     betas.min_tp = min_tp(betas.min_tp, tp);
@@ -206,7 +204,7 @@ pub fn once_insert_a_b(betas: &mut BetaSatisfactionA, tp: usize, lowest: usize, 
         betas.satisfactions_sat_a.insert(index, PastSatA::new((tp, lowest, highest, init)));
         if init { vec![lowest..highest+1] } else { vec![] }
     } else if pred_overlap && !succ_overlap {
-        once_insert_a_b_handle_single_pred(betas, tp, lowest, highest, opt_pred.unwrap())
+        once_insert_a_b_handle_single_pred(betas, tp, highest, opt_pred.unwrap())
     } else if !pred_overlap && succ_overlap {
         once_insert_a_b_handle_succ(betas, tp, lowest, highest, opt_succ.unwrap())
     } else {
@@ -291,7 +289,7 @@ pub fn process_time_once_a_b(betas: &mut BetaSatisfactionA, time_interval: TimeI
 
     if pending_updates_raw.is_empty() { return vec![] }
 
-    let (mut pending_updates, mut decompression_results) = compressed_updates(pending_updates_raw, betas);
+    let (pending_updates, mut decompression_results) = compressed_updates(pending_updates_raw, betas);
 
     if pending_updates.is_empty() { return decompression_results }
 
@@ -333,7 +331,7 @@ pub fn process_time_once_a_b(betas: &mut BetaSatisfactionA, time_interval: TimeI
         }
 
         if remove_stack.is_empty() {
-            let mut new_beta = betas.satisfactions_sat_a.get_mut(adjusted_beta_index).unwrap();
+            let new_beta = betas.satisfactions_sat_a.get_mut(adjusted_beta_index).unwrap();
             results.push(new_lowest..new_beta.lowest);
             results.push(new_beta.highest+1..new_highest+1);
             new_beta.lowest = min(new_beta.lowest, new_lowest);

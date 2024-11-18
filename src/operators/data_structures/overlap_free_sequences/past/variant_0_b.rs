@@ -188,7 +188,7 @@ pub fn process_time_once_0_b(betas: &mut BetaSatisfaction0, time_interval: TimeI
 
     if pending_updates_raw.is_empty() { return vec![] }
 
-    let (mut pending_updates, mut decompression_results) = compress_updates(pending_updates_raw, betas);
+    let (pending_updates, mut decompression_results) = compress_updates(pending_updates_raw, betas);
 
     if pending_updates.is_empty() { return decompression_results }
 
@@ -228,7 +228,7 @@ pub fn process_time_once_0_b(betas: &mut BetaSatisfaction0, time_interval: TimeI
         }
 
         if remove_stack.is_empty() {
-            let mut new_beta = betas.satisfactions_sat_0.get_mut(adjusted_beta_index).unwrap();
+            let new_beta = betas.satisfactions_sat_0.get_mut(adjusted_beta_index).unwrap();
             results.push(new_beta.highest + 1..new_highest + 1);
             new_beta.highest = new_highest;
             betas.max_tp = max_tp(betas.max_tp, max(new_beta.highest, new_highest));

@@ -1232,7 +1232,6 @@ pub fn clean_up(beta_alpha: &mut BetaAlphaSequenceA, frontier_tp: usize, _obs_se
 
         if park_remove {
             let _ = subs.parked.remove(0);
-            park_remove = false;
         }
 
         !(subs.beta_satisfactions_sat_a.is_empty() && subs.parked.is_empty())

@@ -1,9 +1,7 @@
-use std::cmp::{min};
 use std::ops::Range;
-use num_format::Locale::be;
-use crate::operators::data_structures::observation_sequence::{InfinityIntervals, InfinityIntervalsReturn, ObservationSequence, TimeSeq};
+use crate::operators::data_structures::observation_sequence::{ObservationSequence, TimeSeq};
 use crate::operators::data_structures::observation_sequence::InfinityIntervalsReturn::{Interval, Literal};
-use crate::operators::data_structures::overlap_free_sequences::future::overlap_free_sequence::{BetaSatisfactionA, OverlapFreeSequencesFuture};
+use crate::operators::data_structures::overlap_free_sequences::future::overlap_free_sequence::{BetaSatisfactionA};
 use crate::operators::data_structures::overlap_free_sequences::future::shared_functionalities::find_index_sat_a;
 use crate::operators::data_structures::overlap_free_sequences::types::FutureSatA;
 use crate::timeunits::TimeInterval;
