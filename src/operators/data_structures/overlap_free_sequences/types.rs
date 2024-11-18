@@ -21,16 +21,6 @@ impl FutureSatA {
             init: tup.3,
         }
     }
-
-    pub fn init(tup: (usize, usize, usize, usize, bool)) -> FutureSatA {
-        FutureSatA {
-            lowest_tp: tup.0,
-            highest_tp: tup.1,
-            lowest: tup.2,
-            highest: tup.3,
-            init: tup.4,
-        }
-    }
 }
 
 impl PartialEq<Self> for FutureSatA {
