@@ -290,7 +290,6 @@ pub fn process_time_once_a_b(betas: &mut BetaSatisfactionA, time_interval: TimeI
     }
 
     if pending_updates_raw.is_empty() { return vec![] }
-    //println!("  Before Before {:?}\n   Pending {:?}", betas.satisfactions_sat_a, pending_updates_raw);
 
     let (mut pending_updates, mut decompression_results) = compressed_updates(pending_updates_raw, betas);
 
@@ -302,8 +301,6 @@ pub fn process_time_once_a_b(betas: &mut BetaSatisfactionA, time_interval: TimeI
     // pending updates are consecutive
     let mut off_set = 0isize;
     let mut results = Vec::new();
-
-    //println!("  Before {:?}\n   Pending {:?}", betas.satisfactions_sat_a, pending_updates);
 
     while number_of_updates >= update_counter {
         let (beta_index, range) = pending_updates[update_counter].clone();
@@ -336,7 +333,6 @@ pub fn process_time_once_a_b(betas: &mut BetaSatisfactionA, time_interval: TimeI
         }
 
         if remove_stack.is_empty() {
-            //println!("     1");
             let mut new_beta = betas.satisfactions_sat_a.get_mut(adjusted_beta_index).unwrap();
             results.push(new_lowest..new_beta.lowest);
             results.push(new_beta.highest+1..new_highest+1);
@@ -344,7 +340,6 @@ pub fn process_time_once_a_b(betas: &mut BetaSatisfactionA, time_interval: TimeI
             new_beta.highest = new_highest;
             update_counter += 1;
         } else {
-            //println!("     2");
             let new_beta = betas.satisfactions_sat_a.get(adjusted_beta_index).unwrap();
             let mut succ = remove_stack[0].clone();
             results.push(new_beta.highest+1..succ.lowest);
@@ -367,8 +362,6 @@ pub fn process_time_once_a_b(betas: &mut BetaSatisfactionA, time_interval: TimeI
         }
     }
 
-    //println!("  After {:?}", betas.satisfactions_sat_a);
-
     results.append(&mut decompression_results);
     results
 }
@@ -379,12 +372,8 @@ fn handle_once_time_a_b(beta_tp: usize, obs_seq : &mut ObservationSequence, inte
             let lower_bound_ts = beta_ts + interval.get_raw_start();
             let upper_bound_ts = beta_ts + interval.get_raw_end();
             match obs_seq.associated_interval_ts_exact(lower_bound_ts, upper_bound_ts) {
-                Literal(b) => {
-                    Some(b..b)
-                }
-                Interval(a, b) => {
-                    Some(a..b)
-                }
+                Literal(b) => { Some(b..b) }
+                Interval(a, b) => { Some(a..b) }
                 _ => None
             }
         }
@@ -392,12 +381,8 @@ fn handle_once_time_a_b(beta_tp: usize, obs_seq : &mut ObservationSequence, inte
             let snd_lower_bound_ts = up_ts + interval.get_raw_start();
             let fst_upper_bound_ts = low_ts + interval.get_raw_end();
             match obs_seq.associated_interval_ts_exact(snd_lower_bound_ts, fst_upper_bound_ts) {
-                Literal(b) => {
-                    Some(b..b)
-                }
-                Interval(a, b) => {
-                    Some(a..b)
-                }
+                Literal(b) => { Some(b..b) }
+                Interval(a, b) => { Some(a..b) }
                 _ => None
             }
         }
