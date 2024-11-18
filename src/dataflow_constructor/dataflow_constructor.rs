@@ -1477,7 +1477,7 @@ mod tests {
     }
 
     #[test]
-    fn nested_eventually() {
+    fn  nested_eventually() {
         let data = vec![
             vec!["P(1)"],
             vec!["P(2)"],

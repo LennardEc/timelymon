@@ -40,7 +40,7 @@ mod test {
 
         let rhs_attrs: Vec<String> = vec!["x".into(), "y".into()];
 
-        let time_interval = TimeInterval::new(TS::new(1), TS::INFINITY);
+        let time_interval = TimeInterval::new(TS::new(1), INFINITY);
         for _x in 0..NUMBER_OF_ROUNDS {
             test_unary_eventually(
                 data_rhs.clone(),

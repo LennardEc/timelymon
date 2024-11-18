@@ -79,9 +79,8 @@ pub fn eventually_insert_0_b(betas: &mut BetaSatisfaction0, tp: usize, lowest: u
         betas.satisfactions_sat_0.insert(index, FutureSat0::new((tp, lowest, highest)));
         vec![lowest..highest+1]
     } else if pred_overlap && !succ_overlap {
-        vec![eventually_insert_0_b_handle_pred(betas, tp, lowest, highest, opt_pred.unwrap(), true, false)]
+        eventually_insert_0_b_handle_pred(betas, tp, lowest, highest, opt_pred.unwrap(), true, false)
     } else if !pred_overlap && succ_overlap {
-        //println!("Insert 4");
         eventually_insert_0_b_handle_succ(betas, tp, lowest, highest, opt_succ.unwrap())
     } else {
         let mut res = eventually_insert_0_b_handle_succ(betas, tp, lowest, highest, opt_succ.unwrap());
@@ -103,14 +102,19 @@ pub fn eventually_insert_0_b(betas: &mut BetaSatisfaction0, tp: usize, lowest: u
     }
 }
 
-fn eventually_insert_0_b_handle_pred(betas: &mut BetaSatisfaction0, tp: usize, lowest: usize, highest: usize, index: usize, output: bool, is_succ: bool) -> Range<usize> {
-    let mut range = 0..0usize;
+fn eventually_insert_0_b_handle_pred(betas: &mut BetaSatisfaction0, tp: usize, lowest: usize, highest: usize, index: usize, output: bool, is_succ: bool) -> Vec<Range<usize>> {
+    let mut range = Vec::new();
     let mut overlap = false;
     if let Some(pred) = betas.satisfactions_sat_0.get_mut(index) {
         overlap = pred.tp >= tp || pred.tp+1 == tp || pred.highest >= lowest || pred.highest+1 == lowest;
         pred.tp = max(tp, pred.tp);
         if output {
-            range = pred.highest+1..highest+1;
+            range.push(pred.highest+1..highest+1);
+        }
+
+        if lowest < pred.lowest {
+            range.push(lowest..pred.lowest);
+            pred.lowest = lowest;
         }
 
         betas.min_tp = min_tp(betas.min_tp, pred.tp);

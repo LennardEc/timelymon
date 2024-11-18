@@ -590,9 +590,10 @@ impl<G: Scope<Timestamp = TDataTime>> PastOperators<G> for MonitorStream<G> {
 
                         if let Some(relevant_range) = relevant_range_opt {
                             for (beta, beta_sats) in betas.iter_mut() {
-                                dprintln(format!("\n\n@{tp} Time {:?}", beta));
+                                dprintln(format!("\n\n@{tp} B {:?}  Time {:?}", interval.get_raw_end(), beta));
                                 let res = beta_sats.update(interval, &mut obs_seq, relevant_range.clone());
                                 if !res.is_empty() {
+                                    dprintln(format!("Time {:?}", res));
                                     out(res, beta.clone(), &mut results);
                                 }
                             }
@@ -611,7 +612,7 @@ impl<G: Scope<Timestamp = TDataTime>> PastOperators<G> for MonitorStream<G> {
                         notifier.notify_at(time.delayed(&TimePoint(tp)));
                         data.swap(&mut data_vec);
                         for tuple in data_vec.drain(..) {
-                            dprintln(format!("\n\n@{tp} Beta {:?}", tuple));
+                            dprintln(format!("\n\n@{tp} B {:?}  Beta {:?}", interval.get_raw_end(), tuple));
                             let vals = if betas.contains_key(&tuple) {
                                 if let Some(beta_sats) = betas.get_mut(&tuple) {
                                     beta_sats.insert(tp, interval, &mut obs_seq)
@@ -626,6 +627,7 @@ impl<G: Scope<Timestamp = TDataTime>> PastOperators<G> for MonitorStream<G> {
                             };
 
                             if !vals.is_empty() {
+                                dprintln(format!("Beta {:?}", vals));
                                 out(vals, tuple, &mut results);
                             }
                         };

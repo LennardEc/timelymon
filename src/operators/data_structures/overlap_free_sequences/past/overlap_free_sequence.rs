@@ -230,7 +230,7 @@ fn clean_up_0_infinite(betas: &mut BetaSatisfaction0, frontier_tp: usize) -> boo
 fn clean_up_0_b(betas: &mut BetaSatisfaction0, frontier_tp: usize, interval: TimeInterval, obs_seq: &mut ObservationSequence) -> bool {
     let mut remove = false;
     if let Some(beta) = betas.satisfactions_sat_0.get(0) {
-        if beta.tp <= frontier_tp {
+        if beta.tp <= frontier_tp && beta.highest <= frontier_tp {
             if let Literal(beta_ts) = obs_seq.associated_interval_tp(beta.tp) {
                 let max_relevant_ts = beta_ts + interval.get_raw_end();
                 let relevant_tp = beta.highest+1;
@@ -244,6 +244,7 @@ fn clean_up_0_b(betas: &mut BetaSatisfaction0, frontier_tp: usize, interval: Tim
     }
 
     if remove {
+        //println!(" @{:?}  ==>  {:?}", frontier_tp, betas.satisfactions_sat_0.get(0));
         let _ = betas.satisfactions_sat_0.remove(0);
     }
 
@@ -269,7 +270,7 @@ fn clean_up_a_b(betas: &mut BetaSatisfactionA, frontier_tp: usize, interval: Tim
     let not_equal = beta.lowest_tp < beta.highest_tp;
     let in_between = beta.lowest_tp <= frontier_tp && beta.highest_tp > frontier_tp;
 
-    return if equal && smaller {
+    return if equal && smaller && beta.highest <= frontier_tp {
         if let Literal(beta_ts) = obs_seq.associated_interval_tp(beta.highest_tp) {
             let max_relevant_ts = beta_ts + interval.get_raw_end();
             let min_relevant_ts = beta_ts + interval.get_raw_start();
@@ -296,7 +297,7 @@ fn clean_up_a_b(betas: &mut BetaSatisfactionA, frontier_tp: usize, interval: Tim
         }
 
         betas.satisfactions_sat_a.is_empty() && betas.parked.is_empty()
-    } else if not_equal && in_between {
+    } else if not_equal && in_between && beta.highest <= frontier_tp {
         if let Literal(beta_ts) = obs_seq.associated_interval_tp(beta.lowest_tp) {
             let max_relevant_ts = beta_ts + interval.get_raw_end();
             let min_relevant_ts = beta_ts + interval.get_raw_start();

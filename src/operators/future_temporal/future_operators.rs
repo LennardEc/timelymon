@@ -556,10 +556,10 @@ impl<G: Scope<Timestamp = TDataTime>> FutureOperators<G> for MonitorStream<G> {
             move |time_input, data_input, output, time_feedback, data_feedback| {
                 time_input.for_each(|time, data| {
                     if let TimePoint(tp) = time.time().clone() {
-                        //highest_tp = max(highest_tp, tp);
                         notifier.notify_at(time.delayed(&TimePoint(tp)));
                         data.swap(&mut time_vec);
                         for ts in time_vec.drain(..) {
+                            dprintln(format!("\n\n@{tp} Time"));
                             if interval.get_raw_start() != 0 {
                                 obs_seq.insert(tp, ts);
                             }
@@ -567,8 +567,8 @@ impl<G: Scope<Timestamp = TDataTime>> FutureOperators<G> for MonitorStream<G> {
 
                         for (tuple, beta) in betas.iter_mut() {
                             if beta.relevant(tp) {
-                                //beta.set_max_tp(highest_tp);
                                 let res = beta.update(interval, &mut obs_seq, 0..0);
+                                dprintln(format!("Time {:?}", res));
                                 out(res, tuple.clone(), &mut results);
                             }
                         }
@@ -585,24 +585,23 @@ impl<G: Scope<Timestamp = TDataTime>> FutureOperators<G> for MonitorStream<G> {
                 data_input.for_each(|time, data| {
                     if let TimePoint(tp) = time.time().clone() {
                         notifier.notify_at(time.delayed(&TimePoint(tp)));
-                        //highest_tp = max(highest_tp, tp);
                         data.swap(&mut data_vec);
                         for tuple in data_vec.drain(..) {
+
+                            dprintln(format!("\n\n@{tp} Beta: {:?}", tuple));
                             let res = if betas.contains_key(&tuple) {
                                 if let Some(beta) = betas.get_mut(&tuple) {
-                                    //beta.set_max_tp(highest_tp);
                                     beta.insert(tp, interval, &mut obs_seq)
                                 } else {
                                     vec![]
                                 }
                             } else {
                                 let mut beta = init_overlap_free_future(interval);
-                                //beta.set_max_tp(highest_tp);
                                 let x = beta.insert(tp, interval, &mut obs_seq);
                                 betas.insert(tuple.clone(), beta);
                                 x
                             };
-
+                            dprintln(format!("Beta {:?}", res));
                             out(res, tuple, &mut results);
                         };
 

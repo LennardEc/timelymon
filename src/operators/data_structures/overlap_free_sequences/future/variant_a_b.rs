@@ -1,6 +1,5 @@
 use std::cmp::{max, min};
 use std::ops::Range;
-use crate::constants::dprintln;
 use crate::operators::data_structures::observation_sequence::{InfinityIntervalsReturn, ObservationSequence, TimeSeq};
 use crate::operators::data_structures::observation_sequence::InfinityIntervalsReturn::{Interval, Literal};
 use crate::operators::data_structures::overlap_free_sequences::future::overlap_free_sequence::BetaSatisfactionA;
@@ -76,15 +75,20 @@ fn park_a_b(betas: &mut BetaSatisfactionA, tp: usize, lowest: usize, highest: us
     betas.max_tp = max_tp(betas.max_tp, tp);
 }
 
-fn eventually_insert_a_b_handle_pred(betas: &mut BetaSatisfactionA, tp: usize, lowest: usize, highest: usize, index: usize, output: bool, is_succ: bool) -> Range<usize> {
-    let mut range = 0..0usize;
+fn eventually_insert_a_b_handle_pred(betas: &mut BetaSatisfactionA, tp: usize, lowest: usize, highest: usize, index: usize, output: bool, is_succ: bool) -> Vec<Range<usize>> {
+    let mut range = Vec::new();
     let mut overlap = false;
     if let Some(pred) = betas.satisfactions_sat_a.get_mut(index) {
         overlap = pred.highest >= lowest || pred.highest+1 == lowest;
         pred.highest_tp = max(tp, pred.highest_tp);
 
         if output {
-            range = pred.highest+1..highest+1;
+            range.push(pred.highest+1..highest+1);
+        }
+
+        if lowest < pred.lowest {
+            range.push(lowest..pred.lowest);
+            pred.lowest = lowest;
         }
 
         betas.min_tp = min_tp(betas.min_tp, tp);
@@ -223,7 +227,7 @@ pub fn eventually_insert_a_b(betas: &mut BetaSatisfactionA, tp: usize, lowest: u
             vec![]
         }
     } else if pred_overlap && !succ_overlap {
-        vec![eventually_insert_a_b_handle_pred(betas, tp, lowest, highest, opt_pred.unwrap(), true, false)]
+        eventually_insert_a_b_handle_pred(betas, tp, lowest, highest, opt_pred.unwrap(), true, false)
     } else if !pred_overlap && succ_overlap {
         eventually_insert_a_b_handle_succ(betas, tp, lowest, highest, opt_succ.unwrap())
     } else {
