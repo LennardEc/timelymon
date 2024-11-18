@@ -782,6 +782,10 @@ impl<G: Scope<Timestamp = TDataTime>> PastOperators<G> for MonitorStream<G> {
                            cap.downgrade(&TimePoint(*tp));
                         }
 
+                        betas.retain(|_, beta| {
+                            !beta.clean_up(*tp, interval, &mut obs_seq)
+                        });
+
                         let mut flag = false;
                         let mut min_active_tp = 0usize;
                         for (_, beta) in betas.iter_mut() {

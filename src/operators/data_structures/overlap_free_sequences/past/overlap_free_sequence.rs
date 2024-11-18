@@ -159,11 +159,8 @@ impl OverlapFreeSequencesPast for BetaSatisfaction0 {
 
     fn clean_up(self: &mut Self, frontier_tp: usize, interval: TimeInterval, obs_seq: &mut ObservationSequence) -> bool {
         if interval.is_infinite() {
-            if interval.get_raw_start() == 0 {
-                clean_up_0_infinite(self, frontier_tp)
-            } else {
-                clean_up_a_infinite(self, frontier_tp)
-            }
+            self.timepoints.remove(&frontier_tp);
+            false
         } else {
             clean_up_0_b(self, frontier_tp, interval, obs_seq)
         }
@@ -212,24 +209,6 @@ impl OverlapFreeSequencesPast for BetaSatisfactionA {
     }
 }
 
-fn clean_up_a_infinite(betas: &mut BetaSatisfaction0, frontier_tp: usize) -> bool {
-    betas.timepoints.retain(|tp| { *tp > frontier_tp });
-    if let Some(beta) = betas.satisfactions_sat_0.get_mut(0) {
-        beta.tp = frontier_tp;
-        beta.lowest = frontier_tp;
-    }
-    true
-}
-
-fn clean_up_0_infinite(betas: &mut BetaSatisfaction0, frontier_tp: usize) -> bool {
-    betas.timepoints.retain(|tp| { *tp > frontier_tp });
-    if let Some(beta) = betas.satisfactions_sat_0.get_mut(0) {
-        beta.tp = frontier_tp;
-        beta.lowest = frontier_tp;
-    }
-    true
-}
-
 fn clean_up_0_b(betas: &mut BetaSatisfaction0, frontier_tp: usize, interval: TimeInterval, obs_seq: &mut ObservationSequence) -> bool {
     let mut remove = false;
     if let Some(beta) = betas.satisfactions_sat_0.get(0) {
@@ -255,7 +234,7 @@ fn clean_up_0_b(betas: &mut BetaSatisfaction0, frontier_tp: usize, interval: Tim
         betas.satisfactions_sat_0.shrink_to(betas.satisfactions_sat_0.len() + RESERVED_EXTRA_SPACE);
     }
 
-    betas.timepoints.retain(|tp| { *tp > frontier_tp });
+    betas.timepoints.remove(&frontier_tp);
 
     is_empty
 }
@@ -279,7 +258,7 @@ fn clean_up_a_b(betas: &mut BetaSatisfactionA, frontier_tp: usize, interval: Tim
     let not_equal = beta.lowest_tp < beta.highest_tp;
     let in_between = beta.lowest_tp <= frontier_tp && beta.highest_tp > frontier_tp;
 
-    betas.timepoints.retain(|tp| { *tp > frontier_tp });
+    betas.timepoints.remove(&frontier_tp);
 
     return if equal && smaller && beta.highest <= frontier_tp {
         if let Literal(beta_ts) = obs_seq.associated_interval_tp(beta.highest_tp) {
