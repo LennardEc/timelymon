@@ -75,7 +75,6 @@ pub fn eventually_insert_a_inf(betas: &mut BetaSatisfactionA, tp: usize, lowest:
             beta.highest_tp = tp;
             beta.lowest_tp = tp;
             beta.highest = highest;
-
             return result
         }
 
@@ -83,7 +82,6 @@ pub fn eventually_insert_a_inf(betas: &mut BetaSatisfactionA, tp: usize, lowest:
         if highest > beta.highest {
             result.push(beta.highest+1..highest+1);
             beta.highest = highest;
-
             return result
         }
     }
