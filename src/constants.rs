@@ -49,6 +49,8 @@ pub fn dprintln(s: String) {
     }
 }
 
+pub const RESERVED_EXTRA_SPACE: usize = 3;
+
 pub const TEST_FACT: &'static str = "p(\'foo\')";
 
 pub const CONJ_NEG_ERROR: &str = "Negation on left hand side of conjunction is not allowed";

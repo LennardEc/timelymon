@@ -2,6 +2,7 @@
 
 use std::cmp::min;
 use std::collections::HashSet;
+use crate::constants::RESERVED_EXTRA_SPACE;
 use crate::operators::data_structures::observation_sequence::InfinityIntervals::{InfInterval, Literal, Interval};
 use crate::operators::data_structures::observation_sequence::InfinityIntervalsReturn::Empty;
 
@@ -597,6 +598,9 @@ impl TimeSeq for ObservationSequence {
         if let Literal(_,_) = self.observations[ind].clone() {
             let _ = self.observations.drain(..ind);
         };
+
+        // Shrink the vector for performance and caching
+        self.observations.shrink_to(self.observations.len() + RESERVED_EXTRA_SPACE);
     }
 }
 

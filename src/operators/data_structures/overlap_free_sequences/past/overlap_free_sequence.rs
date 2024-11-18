@@ -1,6 +1,7 @@
 use std::collections::BTreeSet;
 use std::hash::Hash;
 use std::ops::Range;
+use crate::constants::RESERVED_EXTRA_SPACE;
 use crate::operators::data_structures::observation_sequence::{ObservationSequence, TimeSeq};
 use crate::operators::data_structures::observation_sequence::InfinityIntervalsReturn::Literal;
 use crate::operators::data_structures::overlap_free_sequences::past::variant_0_b::{insert_variant_0_b, once_insert_0_b, process_time_once_0_b, update_variant_0_b};
@@ -212,6 +213,7 @@ impl OverlapFreeSequencesPast for BetaSatisfactionA {
 }
 
 fn clean_up_a_infinite(betas: &mut BetaSatisfaction0, frontier_tp: usize) -> bool {
+    betas.timepoints.retain(|tp| { *tp > frontier_tp });
     if let Some(beta) = betas.satisfactions_sat_0.get_mut(0) {
         beta.tp = frontier_tp;
         beta.lowest = frontier_tp;
@@ -220,6 +222,7 @@ fn clean_up_a_infinite(betas: &mut BetaSatisfaction0, frontier_tp: usize) -> boo
 }
 
 fn clean_up_0_infinite(betas: &mut BetaSatisfaction0, frontier_tp: usize) -> bool {
+    betas.timepoints.retain(|tp| { *tp > frontier_tp });
     if let Some(beta) = betas.satisfactions_sat_0.get_mut(0) {
         beta.tp = frontier_tp;
         beta.lowest = frontier_tp;
@@ -244,11 +247,17 @@ fn clean_up_0_b(betas: &mut BetaSatisfaction0, frontier_tp: usize, interval: Tim
     }
 
     if remove {
-        //println!(" @{:?}  ==>  {:?}", frontier_tp, betas.satisfactions_sat_0.get(0));
         let _ = betas.satisfactions_sat_0.remove(0);
     }
 
-    betas.satisfactions_sat_0.is_empty()
+    let is_empty = betas.satisfactions_sat_0.is_empty();
+    if !is_empty {
+        betas.satisfactions_sat_0.shrink_to(betas.satisfactions_sat_0.len() + RESERVED_EXTRA_SPACE);
+    }
+
+    betas.timepoints.retain(|tp| { *tp > frontier_tp });
+
+    is_empty
 }
 
 fn clean_up_a_b(betas: &mut BetaSatisfactionA, frontier_tp: usize, interval: TimeInterval, obs_seq: &mut ObservationSequence) -> bool {
@@ -269,6 +278,8 @@ fn clean_up_a_b(betas: &mut BetaSatisfactionA, frontier_tp: usize, interval: Tim
 
     let not_equal = beta.lowest_tp < beta.highest_tp;
     let in_between = beta.lowest_tp <= frontier_tp && beta.highest_tp > frontier_tp;
+
+    betas.timepoints.retain(|tp| { *tp > frontier_tp });
 
     return if equal && smaller && beta.highest <= frontier_tp {
         if let Literal(beta_ts) = obs_seq.associated_interval_tp(beta.highest_tp) {
@@ -296,6 +307,10 @@ fn clean_up_a_b(betas: &mut BetaSatisfactionA, frontier_tp: usize, interval: Tim
 
         }
 
+        if !betas.satisfactions_sat_a.is_empty() {
+            betas.satisfactions_sat_a.shrink_to(betas.satisfactions_sat_a.len() + RESERVED_EXTRA_SPACE);
+        }
+
         betas.satisfactions_sat_a.is_empty() && betas.parked.is_empty()
     } else if not_equal && in_between && beta.highest <= frontier_tp {
         if let Literal(beta_ts) = obs_seq.associated_interval_tp(beta.lowest_tp) {
@@ -320,6 +335,10 @@ fn clean_up_a_b(betas: &mut BetaSatisfactionA, frontier_tp: usize, interval: Tim
             if remove_lower && remove_upper {
                 beta.lowest_tp = beta.highest_tp;
             }
+        }
+
+        if !betas.satisfactions_sat_a.is_empty() {
+            betas.satisfactions_sat_a.shrink_to(betas.satisfactions_sat_a.len() + RESERVED_EXTRA_SPACE);
         }
 
         betas.satisfactions_sat_a.is_empty() && betas.parked.is_empty()
