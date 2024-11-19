@@ -4,14 +4,16 @@ use crate::operators::data_structures::observation_sequence::{InfinityIntervalsR
 use crate::operators::data_structures::observation_sequence::InfinityIntervalsReturn::{Interval, Literal};
 use crate::operators::data_structures::overlap_free_sequences::future::overlap_free_sequence::BetaSatisfaction0;
 use crate::operators::data_structures::overlap_free_sequences::future::shared_functionalities::{find_neighbours, range_0_b};
+use crate::operators::data_structures::overlap_free_sequences::shared_logic::collect_compressed_intervals_0b;
 use crate::operators::data_structures::overlap_free_sequences::types::CompressedUpdateVariant0b::{Compressed, Uncompressed};
-use crate::operators::data_structures::overlap_free_sequences::types::{CompressedUpdateVariant0b, FutureSat0};
+use crate::operators::data_structures::overlap_free_sequences::types::{FutureSat0};
 use crate::operators::data_structures::shared_functionalities::{max_tp, min_tp};
 use crate::timeunits::TimeInterval;
 
 pub fn insert_variant_0_b(betas: &mut BetaSatisfaction0, tp: usize, time_interval: TimeInterval, obs_seq: &mut ObservationSequence) -> Vec<Range<usize>> {
     if !betas.timepoints.contains(&tp) {
         let tmp_sats = process_data_eventually_0_b(tp, time_interval, obs_seq);
+        println!(" Beta {:?}", tmp_sats);
         (betas.insert_data)(betas, tp, tmp_sats.start, tmp_sats.end)
     } else {
         vec![]
@@ -50,9 +52,7 @@ pub fn eventually_insert_0_b(betas: &mut BetaSatisfaction0, tp: usize, lowest: u
         return vec![lowest..highest+1]
     }
 
-    if betas.timepoints.contains(&tp) {
-        return vec![]
-    }
+    if betas.timepoints.contains(&tp) { return vec![] }
 
     betas.timepoints.insert(tp);
     // in case the new satisfaction was merged with the successor notify pred
@@ -69,21 +69,17 @@ pub fn eventually_insert_0_b(betas: &mut BetaSatisfaction0, tp: usize, lowest: u
 
     if !pred_overlap && !succ_overlap {
         // trivial insert no overlap
-        let index = if opt_succ.is_some() {
-            opt_succ.unwrap()
-        } else {
-            opt_pred.unwrap()+1
-        };
+        let index = if opt_succ.is_some() { opt_succ.unwrap() } else { opt_pred.unwrap()+1 };
         betas.min_tp = min_tp(betas.min_tp, tp);
         betas.max_tp = max_tp(betas.max_tp, tp);
         betas.satisfactions_sat_0.insert(index, FutureSat0::new((tp, lowest, highest)));
         vec![lowest..highest+1]
     } else if pred_overlap && !succ_overlap {
-        eventually_insert_0_b_handle_pred(betas, tp, lowest, highest, opt_pred.unwrap(), true, false)
+        eventually_insert_0_b_handle_single_pred(betas, tp, lowest, highest, opt_pred.unwrap())
     } else if !pred_overlap && succ_overlap {
-        eventually_insert_0_b_handle_succ(betas, tp, lowest, highest, opt_succ.unwrap())
+        eventually_insert_0_b_handle_succ(betas, lowest, highest, opt_succ.unwrap())
     } else {
-        let mut res = eventually_insert_0_b_handle_succ(betas, tp, lowest, highest, opt_succ.unwrap());
+        let mut res = eventually_insert_0_b_handle_succ(betas, lowest, highest, opt_succ.unwrap());
         // get elem at opt_succ and pass those values to pred
         let sat = betas.satisfactions_sat_0.get(opt_succ.unwrap()).unwrap();
 
@@ -97,46 +93,51 @@ pub fn eventually_insert_0_b(betas: &mut BetaSatisfaction0, tp: usize, lowest: u
             res = tmp_res;
         }
 
-        eventually_insert_0_b_handle_pred(betas, sat.tp, sat.lowest, sat.highest, opt_pred.unwrap(), false, true);
+        eventually_insert_0_b_handle_pred(betas, sat.tp, sat.lowest, sat.highest, opt_pred.unwrap());
         res
     }
 }
 
-fn eventually_insert_0_b_handle_pred(betas: &mut BetaSatisfaction0, tp: usize, lowest: usize, highest: usize, index: usize, output: bool, is_succ: bool) -> Vec<Range<usize>> {
+fn eventually_insert_0_b_handle_single_pred(betas: &mut BetaSatisfaction0, tp: usize, lowest: usize, highest: usize, index: usize) -> Vec<Range<usize>> {
     let mut range = Vec::new();
-    let mut overlap = false;
-    if let Some(pred) = betas.satisfactions_sat_0.get_mut(index) {
-        overlap = pred.tp >= tp || pred.tp+1 == tp || pred.highest >= lowest || pred.highest+1 == lowest;
-        pred.tp = max(tp, pred.tp);
-        if output {
-            range.push(pred.highest+1..highest+1);
-        }
+    let pred = betas.satisfactions_sat_0.get_mut(index).unwrap();
+    pred.tp = max(tp, pred.tp);
+    range.push(pred.highest+1..highest+1);
 
-        if lowest < pred.lowest {
-            range.push(lowest..pred.lowest);
-            pred.lowest = lowest;
-        }
-
-        betas.min_tp = min_tp(betas.min_tp, pred.tp);
-        betas.max_tp = max_tp(betas.max_tp, pred.tp);
-        pred.highest = max(pred.highest, highest);
+    if lowest < pred.lowest {
+        range.push(lowest..pred.lowest);
+        pred.lowest = lowest;
     }
 
-    if overlap && index+1 < betas.satisfactions_sat_0.len() && is_succ {
-        betas.satisfactions_sat_0.remove(index+1);
-    }
+    betas.min_tp = min_tp(betas.min_tp, pred.tp);
+    betas.max_tp = max_tp(betas.max_tp, pred.tp);
+    pred.highest = max(pred.highest, highest);
 
     range
 }
 
-fn eventually_insert_0_b_handle_succ(betas: &mut BetaSatisfaction0, tp: usize, lowest: usize, highest: usize, index: usize) -> Vec<Range<usize>> {
+fn eventually_insert_0_b_handle_pred(betas: &mut BetaSatisfaction0, tp: usize, lowest: usize, highest: usize, index: usize) {
+    let pred = betas.satisfactions_sat_0.get_mut(index).unwrap();
+    let overlap = pred.tp >= tp || pred.tp+1 == tp || pred.highest >= lowest || pred.highest+1 == lowest;
+
+    pred.tp = max(tp, pred.tp);
+    betas.min_tp = min_tp(betas.min_tp, pred.tp);
+    betas.max_tp = max_tp(betas.max_tp, pred.tp);
+    pred.highest = max(pred.highest, highest);
+
+    if overlap && index+1 < betas.satisfactions_sat_0.len() {
+        betas.satisfactions_sat_0.remove(index+1);
+    }
+}
+
+fn eventually_insert_0_b_handle_succ(betas: &mut BetaSatisfaction0, lowest: usize, highest: usize, index: usize) -> Vec<Range<usize>> {
     let mut ranges = Vec::new();
     let beta_length = betas.satisfactions_sat_0.len();
     let mut succ = betas.satisfactions_sat_0.get(index).unwrap().clone();
     if highest > succ.highest {
         //println!("  Case 1");
         let has_next = index <= beta_length-1;
-        let initial_range = tp..succ.lowest;
+        let initial_range = lowest..succ.lowest;
         ranges.push(initial_range);
         let mut remove_stack = Vec::new();
 
@@ -159,12 +160,11 @@ fn eventually_insert_0_b_handle_succ(betas: &mut BetaSatisfaction0, tp: usize, l
                 }
             }
 
-            succ.lowest = lowest;
+            succ.lowest = min(lowest, succ.lowest);
             let mut right_bound = succ.highest.clone();
             // incrementally update succ until all changes are incorporated
             for elem in remove_stack {
-                let gap_range = succ.highest+1..elem.lowest;
-                ranges.push(gap_range);
+                ranges.push(succ.highest+1..elem.lowest);
 
                 succ.tp = elem.tp;
                 succ.highest = elem.highest;
@@ -172,21 +172,19 @@ fn eventually_insert_0_b_handle_succ(betas: &mut BetaSatisfaction0, tp: usize, l
             }
 
             if right_bound <= highest {
-                let end_range = right_bound+1..highest+1;
-                ranges.push(end_range);
+                ranges.push(right_bound+1..highest+1);
                 succ.highest = max(succ.highest, highest);
             }
         } else {
             // add end range
-            succ.lowest = tp;
-            let end_range = succ.highest+1..highest+1;
+            succ.lowest = min(lowest, succ.lowest);
+            ranges.push(succ.highest+1..highest+1);
             succ.highest = highest;
-            ranges.push(end_range);
         }
     } else {
         //println!("  Case 2");
         if lowest < succ.lowest {
-            ranges.push(tp..succ.lowest);
+            ranges.push(lowest..succ.lowest);
             succ.lowest = lowest;
         }
     }
@@ -216,12 +214,96 @@ pub fn process_time_eventually_0_b(betas: &mut BetaSatisfaction0, time_interval:
         }
     }
 
-    if pending_updates_raw.is_empty() {
-        return vec![]
+    if pending_updates_raw.is_empty() { return vec![] }
+    println!("Obs_seq {:?}", obs_seq.observations);
+    println!("Before Before {:?}\nPending {:?}", betas.satisfactions_sat_0, pending_updates_raw);
+
+    let (pending_updates, mut decompression_results) = compress_updates(pending_updates_raw, betas);
+
+    if pending_updates.is_empty() { return decompression_results }
+
+    let number_of_updates = pending_updates.len()-1;
+    let mut update_counter = 0;
+
+    // pending updates are consecutive
+    let mut off_set = 0isize;
+    let mut results = Vec::new();
+
+    println!("Before {:?}\nPending {:?}", betas.satisfactions_sat_0, pending_updates);
+
+    while number_of_updates >= update_counter {
+        let (beta_index, new_lowest) = pending_updates[update_counter];
+        let adjusted_beta_index_raw = beta_index as isize - off_set;
+        let adjusted_beta_index = if adjusted_beta_index_raw < 0 { 0usize } else { adjusted_beta_index_raw as usize };
+
+        if adjusted_beta_index == 0 {
+            let new_beta = betas.satisfactions_sat_0.get_mut(adjusted_beta_index).unwrap();
+            results.push(new_lowest..new_beta.lowest);
+            new_beta.lowest = new_lowest;
+            update_counter += 1;
+        } else {
+            let mut remove_stack = Vec::new();
+            let i = adjusted_beta_index - 1;
+            loop {
+                if let Some(pred) = betas.satisfactions_sat_0.get(i) {
+                    let overlap = new_lowest <= pred.highest || pred.highest+1 == new_lowest;
+                    let lower = new_lowest < pred.lowest;
+                    if !overlap {
+                        break
+                    } else if overlap && !lower {
+                        remove_stack.push(betas.satisfactions_sat_0.remove(i));
+                        update_counter += 1;
+                        off_set += 1;
+                        break
+                    } else {
+                        remove_stack.push(betas.satisfactions_sat_0.remove(i));
+                        update_counter += 1;
+                        off_set += 1;
+                    }
+                } else {
+                    break
+                }
+            }
+
+            if remove_stack.is_empty() {
+                let new_beta = betas.satisfactions_sat_0.get_mut(adjusted_beta_index).unwrap();
+                results.push(new_lowest..new_beta.lowest);
+                new_beta.lowest = new_lowest;
+                update_counter += 1;
+            } else {
+                let beta = betas.satisfactions_sat_0.get(adjusted_beta_index).unwrap();
+                let mut pred = remove_stack[0].clone();
+
+                if new_lowest < pred.lowest {
+                    results.push(new_lowest..pred.lowest);
+                }
+                pred.lowest = min(pred.lowest, new_lowest);
+
+                for pred_next in remove_stack.iter().skip(1) {
+                    results.push(pred.highest+1..pred_next.lowest);
+                    pred.highest = pred_next.highest;
+                    pred.tp = pred_next.tp;
+                }
+
+                results.push(pred.highest+1..beta.lowest);
+
+                pred.highest = max(pred.highest, beta.highest);
+                pred.tp = max(pred.tp, beta.tp);
+
+                betas.satisfactions_sat_0[adjusted_beta_index] = pred;
+            }
+        }
     }
 
+    println!("After {:?}", betas.satisfactions_sat_0);
+
+    results.append(&mut decompression_results);
+    results
+}
+
+fn compress_updates(pending_updates_raw: Vec<(usize, usize)>, betas: &mut BetaSatisfaction0) -> (Vec<(usize, usize)>, Vec<Range<usize>>) {
     let mut off_set_decompressed = 0isize;
-    let pending_updates_decompress = collect_compressed_intervals(pending_updates_raw);
+    let pending_updates_decompress = collect_compressed_intervals_0b(pending_updates_raw);
     let mut pending_updates = Vec::with_capacity(pending_updates_decompress.len());
     let mut decompression_results = Vec::new();
     for ind in 0..pending_updates_decompress.len() {
@@ -257,121 +339,7 @@ pub fn process_time_eventually_0_b(betas: &mut BetaSatisfaction0, time_interval:
             }
         }
     }
-
-    if pending_updates.is_empty() {
-        return decompression_results
-    }
-
-    let number_of_updates = pending_updates.len()-1;
-    let mut update_counter = 0;
-
-    // pending updates are consecutive
-    let mut off_set = 0isize;
-    let mut results = Vec::new();
-    let mut remove = false;
-    while number_of_updates >= update_counter {
-        let (beta_index, new_lowest) = pending_updates[update_counter];
-        let adjusted_beta_index_raw = beta_index as isize - off_set;
-        let adjusted_beta_index = if adjusted_beta_index_raw < 0 { 0usize } else { adjusted_beta_index_raw as usize };
-        let mut new_beta = betas.satisfactions_sat_0.get(adjusted_beta_index).unwrap().clone();
-
-        let mut beta_update = false;
-        if adjusted_beta_index == 0 {
-            results.push(new_lowest..new_beta.lowest);
-            new_beta.lowest = new_lowest;
-            beta_update = true;
-            update_counter += 1;
-        } else {
-            if let Some(pred) = betas.satisfactions_sat_0.get_mut(adjusted_beta_index - 1) {
-                let overlap = new_lowest <= pred.highest || pred.highest+1 == new_lowest;
-                if !overlap {
-                    // case 1 no overlap output data adjust new_highest
-                    results.push(new_lowest..new_beta.lowest);
-                    new_beta.lowest = new_lowest;
-                    beta_update = true;
-                    update_counter += 1;
-                } else {
-                    results.push(pred.highest+1..new_beta.lowest);
-                    pred.lowest = new_lowest;
-
-                    if new_lowest < pred.lowest {
-                        results.push(new_lowest..pred.lowest);
-                        pred.lowest = new_lowest;
-                    }
-
-                    remove = true;
-                    off_set += 1;
-                    if let Some((_, next_lowest)) = pending_updates.get(update_counter + 1) {
-                        if *next_lowest > pred.lowest {
-                            update_counter += 1;
-                        } else {
-                            update_counter += 2;
-                        }
-                    } else {
-                        update_counter += 2;
-                    }
-                }
-            } else {
-                //println!("    No succ");
-                results.push(new_lowest..new_beta.highest+1);
-                new_beta.lowest = new_lowest;
-                beta_update = true;
-                update_counter += 1;
-            }
-        }
-
-        if beta_update {
-            betas.min_tp = min_tp(betas.max_tp, min(new_beta.lowest, new_lowest));
-            betas.satisfactions_sat_0[adjusted_beta_index] = new_beta.clone();
-        }
-
-        if remove {
-            betas.satisfactions_sat_0.remove(adjusted_beta_index);
-            remove = false;
-        }
-    }
-
-    results.append(&mut decompression_results);
-    results
-}
-
-fn collect_compressed_intervals(input: Vec<(usize, usize)>) -> Vec<CompressedUpdateVariant0b> {
-    let mut compressed = Vec::new();
-    if input.is_empty() {
-        return vec![]; // Return an empty vector if the input is empty.
-    }
-
-    // Initialize the first interval
-    let mut current_segment = vec![input[0].0]; // Collecting the first element of the segment
-    let mut current_end = input[0].1;
-
-    for &(start, end) in input.iter().skip(1) {
-        if end == current_end {
-            // If the second value is equal, add the start value to the current segment
-            current_segment.push(start);
-        } else {
-            // Push the collected segment and the current_end to the result
-            compressed.push((current_segment, current_end));
-            // Start a new segment
-            current_segment = vec![start];
-            current_end = end;
-        }
-    }
-    // Push the last segment into the result
-    compressed.push((current_segment, current_end));
-
-    let mut res = Vec::new();
-    for (tps, val) in compressed {
-        if tps.len() == 1 {
-            res.push(Uncompressed(tps[0], val))
-        } else {
-            let first = *tps.first().unwrap();
-            let last = *tps.last().unwrap();
-
-            res.push(Compressed(first..last, val))
-        }
-    }
-    res
+    (pending_updates, decompression_results)
 }
 
 fn handle_eventually_time_0_b(beta_tp: usize, obs_seq : &mut ObservationSequence, interval: TimeInterval) -> Option<usize> {

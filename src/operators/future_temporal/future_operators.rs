@@ -442,7 +442,6 @@ impl<G: Scope<Timestamp = TDataTime>> FutureOperators<G> for MonitorStream<G> {
                         data.swap(&mut time_vec);
                         for ts in time_vec.drain(..) {
                             obs_seq.insert(tp, ts);
-                            dprintln(format!("\n\n@{tp} Time"));
                             let lower = ts + interval.get_raw_start();
                             let upper = ts + interval.get_raw_end();
                             relevant_range_opt = once_relevant_range(lower, upper, &mut obs_seq, tp);
@@ -450,9 +449,10 @@ impl<G: Scope<Timestamp = TDataTime>> FutureOperators<G> for MonitorStream<G> {
 
                         if let Some(relevant_range) = relevant_range_opt {
                             for (beta, beta_sats) in betas.iter_mut() {
+                                dprintln(format!("\n\n@{tp}  Time {:?}  B {:?}", beta, interval.get_raw_end()));
                                 let res = beta_sats.update(interval, &mut obs_seq, relevant_range.clone());
-                                dprintln(format!("Time {:?}", res));
                                 if !res.is_empty() {
+                                    dprintln(format!("Time {:?}", res));
                                     out(res, beta.clone(), &mut results);
                                 }
                             }
@@ -471,7 +471,7 @@ impl<G: Scope<Timestamp = TDataTime>> FutureOperators<G> for MonitorStream<G> {
                         notifier.notify_at(time.delayed(&TimePoint(tp)));
                         data.swap(&mut data_vec);
                         for tuple in data_vec.drain(..) {
-                            dprintln(format!("\n\n@{tp} Beta: {:?}", tuple));
+                            dprintln(format!("\n\n@{tp}  Beta {:?}  B {:?}", tuple, interval.get_raw_end(), ));
                             let vals = if betas.contains_key(&tuple) {
                                 if let Some(beta_sats) = betas.get_mut(&tuple) {
                                     beta_sats.insert(tp, interval, &mut obs_seq)
@@ -485,8 +485,8 @@ impl<G: Scope<Timestamp = TDataTime>> FutureOperators<G> for MonitorStream<G> {
                                 res
                             };
 
-                            dprintln(format!("Beta {:?}", vals));
                             if !vals.is_empty() {
+                                dprintln(format!("Beta {:?}", vals));
                                 out(vals, tuple, &mut results);
                             }
                         };

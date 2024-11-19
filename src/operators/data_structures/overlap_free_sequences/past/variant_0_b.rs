@@ -4,6 +4,7 @@ use crate::operators::data_structures::observation_sequence::{ObservationSequenc
 use crate::operators::data_structures::observation_sequence::InfinityIntervalsReturn::{Interval, Literal};
 use crate::operators::data_structures::overlap_free_sequences::past::overlap_free_sequence::BetaSatisfaction0;
 use crate::operators::data_structures::overlap_free_sequences::past::shared_functionalities::{find_neighbours, range_0_b};
+use crate::operators::data_structures::overlap_free_sequences::shared_logic::collect_compressed_intervals_0b;
 use crate::operators::data_structures::overlap_free_sequences::types::CompressedUpdateVariant0b::{Compressed, Uncompressed};
 use crate::operators::data_structures::overlap_free_sequences::types::{CompressedUpdateVariant0b, PastSat0};
 use crate::operators::data_structures::shared_functionalities::{max_tp, min_tp};
@@ -263,7 +264,7 @@ pub fn process_time_once_0_b(betas: &mut BetaSatisfaction0, time_interval: TimeI
 
 fn compress_updates(pending_updates_raw: Vec<(usize, usize)>, betas: &mut BetaSatisfaction0) -> (Vec<(usize, usize)>, Vec<Range<usize>>) {
     let mut off_set_decompressed = 0isize;
-    let pending_updates_decompress = collect_compressed_intervals(pending_updates_raw);
+    let pending_updates_decompress = collect_compressed_intervals_0b(pending_updates_raw);
     let mut pending_updates = Vec::with_capacity(pending_updates_decompress.len());
     let mut decompression_results = Vec::new();
     for ind in 0..pending_updates_decompress.len() {
@@ -301,45 +302,6 @@ fn compress_updates(pending_updates_raw: Vec<(usize, usize)>, betas: &mut BetaSa
     }
 
     (pending_updates, decompression_results)
-}
-
-fn collect_compressed_intervals(input: Vec<(usize, usize)>) -> Vec<CompressedUpdateVariant0b> {
-    let mut compressed = Vec::new();
-    if input.is_empty() {
-        return vec![]; // Return an empty vector if the input is empty.
-    }
-
-    // Initialize the first interval
-    let mut current_segment = vec![input[0].0]; // Collecting the first element of the segment
-    let mut current_end = input[0].1;
-
-    for &(start, end) in input.iter().skip(1) {
-        if end == current_end {
-            // If the second value is equal, add the start value to the current segment
-            current_segment.push(start);
-        } else {
-            // Push the collected segment and the current_end to the result
-            compressed.push((current_segment, current_end));
-            // Start a new segment
-            current_segment = vec![start];
-            current_end = end;
-        }
-    }
-    // Push the last segment into the result
-    compressed.push((current_segment, current_end));
-
-    let mut res = Vec::new();
-    for (tps, val) in compressed {
-        if tps.len() == 1 {
-            res.push(Uncompressed(tps[0], val))
-        } else {
-            let first = *tps.first().unwrap();
-            let last = *tps.last().unwrap();
-
-            res.push(Compressed(first..last, val))
-        }
-    }
-    res
 }
 
 fn handle_once_time_0_b(beta_tp: usize, obs_seq : &mut ObservationSequence, interval: TimeInterval) -> Option<usize> {
