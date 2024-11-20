@@ -6,40 +6,52 @@ use crate::operators::data_structures::overlap_free_sequences::past::overlap_fre
 use crate::operators::data_structures::overlap_free_sequences::past::shared_functionalities::{find_neighbours, range_0_b};
 use crate::operators::data_structures::overlap_free_sequences::shared_logic::collect_compressed_intervals_0b;
 use crate::operators::data_structures::overlap_free_sequences::types::CompressedUpdateVariant0b::{Compressed, Uncompressed};
-use crate::operators::data_structures::overlap_free_sequences::types::{CompressedUpdateVariant0b, PastSat0};
+use crate::operators::data_structures::overlap_free_sequences::types::{PastSat0};
 use crate::operators::data_structures::shared_functionalities::{max_tp, min_tp};
 use crate::timeunits::TimeInterval;
 
 pub fn insert_variant_0_b(betas: &mut BetaSatisfaction0, tp: usize, time_interval: TimeInterval, obs_seq: &mut ObservationSequence) -> Vec<Range<usize>> {
-    if !betas.timepoints.contains(&tp) {
-        let tmp_sats = process_data_once_0_b(tp, time_interval, obs_seq);
-        (betas.insert_data)(betas, tp, tmp_sats.start, tmp_sats.end, true)
-    } else {
-        vec![]
+    if betas.timepoints.contains(&tp) { return vec![]; }
+    let tmp_sats = process_data_once_0_b(tp, time_interval, obs_seq);
+    betas.min_tp = min_tp(betas.min_tp, tp);
+    betas.max_tp = max_tp(betas.max_tp, tp);
+    (betas.insert_data)(betas, tp, tmp_sats.start, tmp_sats.end, true)
+}
+
+fn process_data_once_0_b(tp: usize, interval: TimeInterval, obs_seq : &mut ObservationSequence) -> Range<usize> {
+    return match obs_seq.associated_interval_tp(tp) {
+        Literal(beta_ts) => {
+            match obs_seq.associated_interval_ts_exact(beta_ts + interval.get_raw_start(), beta_ts + interval.get_raw_end()) {
+                Literal(b) | Interval(_, b)  => { tp..b }
+                _ => { tp..tp }
+            }
+        }
+        Interval(low_ts, up_ts) => {
+            match obs_seq.associated_interval_ts_exact(up_ts + interval.get_raw_start(), low_ts + interval.get_raw_end()) {
+                Literal(b) | Interval(_, b) => { tp..b }
+                _ => { tp..tp }
+            }
+        }
+        _ => { tp..tp }
     }
 }
 
 pub fn update_variant_0_b(betas: &mut BetaSatisfaction0, time_interval: TimeInterval, obs_seq: &mut ObservationSequence, relevant_tp: Range<usize>) -> Vec<Range<usize>> {
-    let (lower, upper) = range_0_b(relevant_tp.start, relevant_tp.end, &betas.satisfactions_sat_0, betas.min_tp, betas.max_tp);
-    if lower.is_none() && upper.is_none() {
-        return vec![]
-    } else {
-        let lower_ind = lower.unwrap();
-        let upper_ind = upper.unwrap();
-        (betas.process_time)(betas, time_interval, obs_seq, lower_ind..upper_ind+1)
+    match range_0_b(relevant_tp.start, relevant_tp.end, &betas.satisfactions_sat_0, betas.min_tp, betas.max_tp) {
+        (Some(lower_ind), Some(upper_ind)) => {
+            (betas.process_time)(betas, time_interval, obs_seq, lower_ind..upper_ind+1)
+        }
+        (_,_) => vec![]
     }
 }
 
 fn once_insert_0_b_handle_pred(betas: &mut BetaSatisfaction0, tp: usize, lowest: usize, highest: usize, index: usize) {
     let pred = betas.satisfactions_sat_0.get_mut(index).unwrap();
-    let overlap = pred.tp >= tp || pred.tp+1 == tp || pred.highest >= lowest || pred.highest+1 == lowest;
     pred.tp = max(tp, pred.tp);
-
-    betas.min_tp = min_tp(betas.min_tp, pred.tp);
-    betas.max_tp = max_tp(betas.max_tp, pred.tp);
     pred.highest = max(pred.highest, highest);
 
-    if overlap && index+1 < betas.satisfactions_sat_0.len() {
+    let overlap = pred.tp >= tp || pred.tp+1 == tp || pred.highest >= lowest || pred.highest+1 == lowest;
+    if index+1 < betas.satisfactions_sat_0.len() && overlap {
         betas.satisfactions_sat_0.remove(index+1);
     }
 }
@@ -49,9 +61,6 @@ fn once_insert_0_b_handle_single_pred(betas: &mut BetaSatisfaction0, tp: usize, 
     let pred = betas.satisfactions_sat_0.get_mut(index).unwrap();
     pred.tp = max(tp, pred.tp);
     results.push(pred.highest+1..highest+1);
-
-    betas.min_tp = min_tp(betas.min_tp, pred.tp);
-    betas.max_tp = max_tp(betas.max_tp, pred.tp);
     pred.highest = max(pred.highest, highest);
 
     results
@@ -115,8 +124,6 @@ fn once_insert_0_b_handle_succ(betas: &mut BetaSatisfaction0, lowest: usize, hig
         }
     }
 
-    betas.min_tp = min_tp(betas.min_tp, succ.tp);
-    betas.max_tp = max_tp(betas.max_tp, succ.tp);
     betas.satisfactions_sat_0[index] = succ;
     ranges
 }
@@ -125,15 +132,11 @@ pub fn once_insert_0_b(betas: &mut BetaSatisfaction0, tp: usize, lowest: usize, 
     if betas.satisfactions_sat_0.is_empty() {
         // case 1 trivial insert
         betas.timepoints.insert(tp);
-        betas.min_tp = Some(tp);
-        betas.max_tp = Some(tp);
         betas.satisfactions_sat_0.push(PastSat0::new((tp, lowest, highest, init)));
         return vec![lowest..highest+1]
     }
 
-    if betas.timepoints.contains(&tp) {
-        return vec![]
-    }
+    if betas.timepoints.contains(&tp) { return vec![] }
 
     betas.timepoints.insert(tp);
     // in case the new satisfaction was merged with the successor notify pred
@@ -154,8 +157,6 @@ pub fn once_insert_0_b(betas: &mut BetaSatisfaction0, tp: usize, lowest: usize, 
     if !pred_overlap && !succ_overlap {
         // trivial insert no overlap
         let index = if has_succ { opt_succ.unwrap() } else { opt_pred.unwrap()+1 };
-        betas.min_tp = min_tp(betas.min_tp, tp);
-        betas.max_tp = max_tp(betas.max_tp, tp);
         betas.satisfactions_sat_0.insert(index, PastSat0::new((tp, lowest, highest, init)));
         vec![lowest..highest+1]
     } else if pred_overlap && !succ_overlap {
@@ -232,7 +233,6 @@ pub fn process_time_once_0_b(betas: &mut BetaSatisfaction0, time_interval: TimeI
             let new_beta = betas.satisfactions_sat_0.get_mut(adjusted_beta_index).unwrap();
             results.push(new_beta.highest + 1..new_highest + 1);
             new_beta.highest = new_highest;
-            betas.max_tp = max_tp(betas.max_tp, max(new_beta.highest, new_highest));
             update_counter += 1;
         } else {
             let new_beta = betas.satisfactions_sat_0.get(adjusted_beta_index).unwrap();
@@ -307,45 +307,17 @@ fn compress_updates(pending_updates_raw: Vec<(usize, usize)>, betas: &mut BetaSa
 fn handle_once_time_0_b(beta_tp: usize, obs_seq : &mut ObservationSequence, interval: TimeInterval) -> Option<usize> {
     match obs_seq.associated_interval_tp(beta_tp) {
         Literal(beta_ts) => {
-            let lower_bound_ts = beta_ts + interval.get_raw_start();
-            let upper_bound_ts = beta_ts + interval.get_raw_end();
-            match obs_seq.associated_interval_ts_exact(lower_bound_ts, upper_bound_ts) {
+            match obs_seq.associated_interval_ts_exact(beta_ts + interval.get_raw_start(), beta_ts + interval.get_raw_end()) {
                 Literal(b) | Interval(_, b) => { Some(b) }
                 _ => None
             }
         }
         Interval(low_ts, up_ts) => {
-            let snd_lower_bound_ts = up_ts + interval.get_raw_start();
-            let fst_upper_bound_ts = low_ts + interval.get_raw_end();
-            match obs_seq.associated_interval_ts_exact(snd_lower_bound_ts, fst_upper_bound_ts) {
+            match obs_seq.associated_interval_ts_exact(up_ts + interval.get_raw_start(), low_ts + interval.get_raw_end()) {
                 Literal(b) | Interval(_, b) => { Some(b) }
                 _ => None
             }
         }
         _ => None
-    }
-}
-
-fn process_data_once_0_b(tp: usize, interval: TimeInterval, obs_seq : &mut ObservationSequence) -> Range<usize> {
-    return match obs_seq.associated_interval_tp(tp) {
-        Literal(beta_ts) => {
-            let lower_bound_ts = beta_ts + interval.get_raw_start();
-            let upper_bound_ts = beta_ts + interval.get_raw_end();
-            match obs_seq.associated_interval_ts_exact(lower_bound_ts, upper_bound_ts) {
-                Literal(b) | Interval(_, b)  => { tp..b }
-                _ => { tp..tp }
-            }
-        }
-        // compute two intervals and get the ts of the overlapping interval and query for tps given the timepoints
-        Interval(low_ts, up_ts) => {
-            let snd_lower_bound_ts = up_ts + interval.get_raw_start();
-            let fst_upper_bound_ts = low_ts + interval.get_raw_end();
-            // the interval upper bound is not certain hence it cannot include the literal to the right
-            match obs_seq.associated_interval_ts_exact(snd_lower_bound_ts, fst_upper_bound_ts) {
-                Literal(b) | Interval(_, b) => { tp..b }
-                _ => { tp..tp }
-            }
-        }
-        _ => { tp..tp }
     }
 }
