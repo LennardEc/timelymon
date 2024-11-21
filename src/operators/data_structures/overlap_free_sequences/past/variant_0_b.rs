@@ -164,6 +164,12 @@ pub fn once_insert_0_b(betas: &mut BetaSatisfaction0, tp: usize, lowest: usize, 
     } else if !pred_overlap && succ_overlap {
         once_insert_0_b_handle_succ(betas, lowest, highest, opt_succ.unwrap())
     } else {
+        // close the gap between pred and succ
+
+        // collapse all succs
+
+        // merge succ in to pred and try new lowest, then remove succ
+
         let mut res = once_insert_0_b_handle_succ(betas, lowest, highest, opt_succ.unwrap());
         // get elem at opt_succ and pass those values to pred
         let sat = betas.satisfactions_sat_0.get(opt_succ.unwrap()).unwrap();
