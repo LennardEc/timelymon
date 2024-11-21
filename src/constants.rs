@@ -42,7 +42,7 @@ macro_rules! key_exchange_non_temporal {
     }};
 }
 
-pub const DEBUGPRINT: bool = true;
+pub const DEBUGPRINT: bool = false;
 pub fn dprintln(s: String) {
     if DEBUGPRINT {
         println!("{}", s)
