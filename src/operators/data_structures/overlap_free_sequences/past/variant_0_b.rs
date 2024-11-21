@@ -74,27 +74,9 @@ fn once_insert_0_b_handle_succ(betas: &mut BetaSatisfaction0, lowest: usize, hig
         let has_next = index <= beta_length-1;
         let initial_range = lowest..succ.lowest;
         ranges.push(initial_range);
-        let mut remove_stack = Vec::new();
 
         if has_next {
-            let i = index+1;
-            loop {
-                if let Some(next_succ) = betas.satisfactions_sat_0.get(i) {
-                    let overlap = highest >= next_succ.lowest || highest+1 == next_succ.lowest;
-                    let higher = highest > next_succ.highest;
-                    if !overlap {
-                        break
-                    } else if overlap && !higher {
-                        remove_stack.push(betas.satisfactions_sat_0.remove(i));
-                        break
-                    } else {
-                        remove_stack.push(betas.satisfactions_sat_0.remove(i));
-                    }
-                } else {
-                    break
-                }
-            }
-
+            let (mut remove_stack, _, _) = remove_loop(betas, index, highest);
             succ.lowest = min(lowest, succ.lowest);
             let mut right_bound = succ.highest.clone();
             // incrementally update succ until all changes are incorporated
@@ -126,6 +108,35 @@ fn once_insert_0_b_handle_succ(betas: &mut BetaSatisfaction0, lowest: usize, hig
 
     betas.satisfactions_sat_0[index] = succ;
     ranges
+}
+
+fn remove_loop(betas: &mut BetaSatisfaction0, index: usize, highest: usize) -> (Vec<PastSat0>, usize, usize) {
+    let mut remove_stack = Vec::new();
+    let mut update_counter = 0usize;
+    let mut off_set = 0usize;
+    let i = index+1;
+    loop {
+        if let Some(next_succ) = betas.satisfactions_sat_0.get(i) {
+            let overlap = highest >= next_succ.lowest || highest+1 == next_succ.lowest;
+            let higher = highest > next_succ.highest;
+            if !overlap {
+                break
+            } else if overlap && !higher {
+                remove_stack.push(betas.satisfactions_sat_0.remove(i));
+                update_counter += 1;
+                off_set += 1;
+                break
+            } else {
+                remove_stack.push(betas.satisfactions_sat_0.remove(i));
+                update_counter += 1;
+                off_set += 1;
+            }
+        } else {
+            break
+        }
+    }
+
+    (remove_stack, off_set, update_counter)
 }
 
 pub fn once_insert_0_b(betas: &mut BetaSatisfaction0, tp: usize, lowest: usize, highest: usize, init: bool) -> Vec<Range<usize>> {
@@ -212,28 +223,9 @@ pub fn process_time_once_0_b(betas: &mut BetaSatisfaction0, time_interval: TimeI
         let adjusted_beta_index_raw = beta_index as isize - off_set;
         let adjusted_beta_index = if adjusted_beta_index_raw < 0 { 0usize } else { adjusted_beta_index_raw as usize };
 
-        let mut remove_stack = Vec::new();
-        let i = adjusted_beta_index + 1;
-        loop {
-            if let Some(next_succ) = betas.satisfactions_sat_0.get(i) {
-                let overlap = new_highest >= next_succ.lowest || new_highest + 1 == next_succ.lowest;
-                let higher = new_highest > next_succ.highest;
-                if !overlap {
-                    break
-                } else if overlap && !higher {
-                    remove_stack.push(betas.satisfactions_sat_0.remove(i));
-                    update_counter += 1;
-                    off_set += 1;
-                    break
-                } else {
-                    remove_stack.push(betas.satisfactions_sat_0.remove(i));
-                    update_counter += 1;
-                    off_set += 1;
-                }
-            } else {
-                break
-            }
-        }
+        let (mut remove_stack, new_off_set, new_update_counter) = remove_loop(betas, adjusted_beta_index, new_highest);
+        off_set += new_off_set;
+        update_counter += new_update_counter;
 
         if remove_stack.is_empty() {
             let new_beta = betas.satisfactions_sat_0.get_mut(adjusted_beta_index).unwrap();
