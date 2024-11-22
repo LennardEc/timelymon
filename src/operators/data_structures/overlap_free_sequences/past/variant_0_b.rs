@@ -1,6 +1,5 @@
 use std::cmp::{max, min};
 use std::ops::Range;
-use num_format::Locale::{el, hi};
 use crate::operators::data_structures::observation_sequence::{ObservationSequence, TimeSeq};
 use crate::operators::data_structures::observation_sequence::InfinityIntervalsReturn::{Interval, Literal};
 use crate::operators::data_structures::overlap_free_sequences::past::overlap_free_sequence::BetaSatisfaction0;
@@ -177,24 +176,19 @@ pub fn once_insert_0_b(betas: &mut BetaSatisfaction0, tp: usize, lowest: usize, 
     } else if !pred_overlap && succ_overlap {
         once_insert_0_b_handle_succ(betas, lowest, highest, opt_succ.unwrap())
     } else {
-        //println!("\n\n{:?}", (tp, lowest, highest));
        once_handle_pred_succ(betas, highest, opt_pred.unwrap(), opt_succ.unwrap())
     }
 }
 
 fn once_handle_pred_succ(betas: &mut BetaSatisfaction0, highest: usize, pred_index: usize, succ_index: usize) -> Vec<Range<usize>> {
-    //println!("Before {:?}\n pred {:?}   succ {:?}", betas.satisfactions_sat_0, pred_index, succ_index);
     let succ = betas.satisfactions_sat_0.get(succ_index).unwrap().clone();
     let mut new_elem = betas.satisfactions_sat_0.remove(pred_index);
-    //println!(" New elem {:?}", new_elem);
+
     let mut res = Vec::new();
     res.push(new_elem.highest+1..succ.lowest);
 
-    //println!("After remove {:?}", betas.satisfactions_sat_0);
-
     // succ_index is shifted one left !remember
     let remove_succ_index = pred_index;
-    //println!(" Remove index {:?}", remove_succ_index);
     // collapses successors
     let (mut remove_stack, _, _) = remove_loop(betas, remove_succ_index, highest);
     let mut curr_succ = remove_stack[0].clone();
@@ -213,7 +207,6 @@ fn once_handle_pred_succ(betas: &mut BetaSatisfaction0, highest: usize, pred_ind
 
     new_elem.tp = curr_succ.tp;
 
-    //println!("After New elem {:?}", new_elem);
     if !betas.satisfactions_sat_0.is_empty() {
         if pred_index == betas.satisfactions_sat_0.len() {
             betas.satisfactions_sat_0.push(new_elem);
@@ -223,8 +216,6 @@ fn once_handle_pred_succ(betas: &mut BetaSatisfaction0, highest: usize, pred_ind
     } else {
         betas.satisfactions_sat_0.insert(0, new_elem);
     }
-    //println!("after insert {:?}", betas.satisfactions_sat_0);
-    //println!("res {:?}", res);
     res
 }
 
