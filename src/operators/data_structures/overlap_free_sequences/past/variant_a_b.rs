@@ -4,8 +4,9 @@ use crate::operators::data_structures::observation_sequence::{ObservationSequenc
 use crate::operators::data_structures::observation_sequence::InfinityIntervalsReturn::{Interval, Literal};
 use crate::operators::data_structures::overlap_free_sequences::past::overlap_free_sequence::BetaSatisfactionA;
 use crate::operators::data_structures::overlap_free_sequences::past::shared_functionalities::{find_index_sat_a, find_neighbours_a_b, range_a_b};
+use crate::operators::data_structures::overlap_free_sequences::shared_logic::collect_compressed_intervals;
 use crate::operators::data_structures::overlap_free_sequences::types::CompressedUpdateVariantab::{Compressed, Uncompressed};
-use crate::operators::data_structures::overlap_free_sequences::types::{CompressedUpdateVariantab, PastSatA};
+use crate::operators::data_structures::overlap_free_sequences::types::{PastSatA};
 use crate::operators::data_structures::shared_functionalities::{max_tp, min_tp};
 use crate::timeunits::TimeInterval;
 
@@ -17,42 +18,91 @@ pub fn insert_variant_a_b(betas: &mut BetaSatisfactionA, tp: usize, time_interva
     (betas.insert_data)(betas, tp, start, end, init)
 }
 
-pub fn update_variant_a_b(betas: &mut BetaSatisfactionA, time_interval: TimeInterval, obs_seq: &mut ObservationSequence, relevant_tp: Range<usize>) -> Vec<Range<usize>> {
-    let (lower_sats, upper_sats) = range_a_b(relevant_tp.start, relevant_tp.end, &betas.satisfactions_sat_a, betas.min_tp, betas.max_tp);
-    let (lower_park, upper_park) = range_a_b(relevant_tp.start, relevant_tp.end, &betas.parked, betas.min_tp, betas.max_tp);
-
-    if lower_sats.is_none() && upper_sats.is_none() && lower_park.is_none() && upper_park.is_none() {
-        return vec![]
-    } else if lower_sats.is_some() && upper_sats.is_some() && lower_park.is_none() && upper_park.is_none() {
-        // no parked values
-        let lower_ind = lower_sats.unwrap();
-        let upper_ind = upper_sats.unwrap();
-        (betas.process_time)(betas, time_interval, obs_seq, lower_ind..upper_ind+1)
-    } else if lower_sats.is_none() && upper_sats.is_none() && lower_park.is_some() && upper_park.is_some() {
-        let mut res = Vec::new();
-        let lower_parked_ind = lower_park.unwrap();
-        let upper_parked_ind = upper_park.unwrap();
-        for (sats_tp, sats_range) in process_unpark_once_a_b(betas, time_interval, obs_seq, lower_parked_ind..upper_parked_ind+1) {
-            res.append(&mut (betas.insert_data)(betas, sats_tp, sats_range.start, sats_range.end, true));
+fn process_data_once_a_b(tp: usize, interval: TimeInterval, obs_seq : &mut ObservationSequence) -> (usize, usize, bool) {
+    let res = match obs_seq.associated_interval_tp(tp) {
+        Literal(beta_ts) => {
+            let lower_bound_ts = beta_ts + interval.get_raw_start();
+            let upper_bound_ts = beta_ts + interval.get_raw_end();
+            match obs_seq.associated_interval_ts_exact(lower_bound_ts, upper_bound_ts) {
+                Literal(b) => { Some(b..b) }
+                Interval(a, b) => { Some(a..b) }
+                _ => { None }
+            }
         }
-        res
-    } else {
-        let mut res = Vec::new();
-        let lower_ind = lower_sats.unwrap();
-        let upper_ind = upper_sats.unwrap();
-        res.append(&mut (betas.process_time)(betas, time_interval, obs_seq, lower_ind..upper_ind+1));
-
-        // parked values
-        let lower_parked_ind = lower_park.unwrap();
-        let upper_parked_ind = upper_park.unwrap();
-        for (sats_tp, sats_range) in process_unpark_once_a_b(betas, time_interval, obs_seq, lower_parked_ind..upper_parked_ind+1) {
-            res.append(&mut (betas.insert_data)(betas, sats_tp, sats_range.start, sats_range.end, true));
+        // compute two intervals and get the ts of the overlapping interval and query for tps given the timepoints
+        Interval(low_ts, up_ts) => {
+            let snd_lower_bound_ts = up_ts + interval.get_raw_start();
+            let fst_upper_bound_ts = low_ts + interval.get_raw_end();
+            // the interval upper bound is not certain hence it cannot include the literal to the right
+            match obs_seq.associated_interval_ts_exact(snd_lower_bound_ts, fst_upper_bound_ts) {
+                Literal(b) => { Some(b..b) }
+                Interval(a, b) => { Some(a..b) }
+                _ => { None }
+            }
         }
-        res
-    }
+        _ => { None }
+    };
+
+    if let Some(range) = res { (range.start, range.end, true) } else { (0, 0, false) }
 }
 
-fn park_a_b(betas: &mut BetaSatisfactionA, tp: usize, lowest: usize, highest: usize, init: bool) {
+pub fn once_insert_a_b(betas: &mut BetaSatisfactionA, tp: usize, lowest: usize, highest: usize, init: bool) -> Vec<Range<usize>> {
+    //park or insert
+    if !init { return park_a_b(betas, tp, lowest, highest, init) }
+    if betas.timepoints.contains(&tp) { return vec![] }
+
+    betas.timepoints.insert(tp);
+    if betas.satisfactions_sat_a.is_empty() {
+        // case 1 trivial insert
+        betas.satisfactions_sat_a.push(PastSatA::new((tp, lowest, highest, init)));
+        return if init { vec![lowest..highest+1] } else { vec![] }
+    }
+
+    // in case the new satisfaction was merged with the successor notify pred
+    let (opt_pred, opt_succ) = find_neighbours_a_b(&betas.satisfactions_sat_a, tp);
+
+    let has_pred = opt_pred.is_some();
+    let pred_overlap = if has_pred {
+        let beta = betas.satisfactions_sat_a.get(opt_pred.unwrap()).unwrap();
+        beta.highest >= lowest || beta.highest+1 == lowest
+    } else { false };
+
+    let has_succ = opt_succ.is_some();
+    let succ_overlap = if has_succ {
+        let beta = betas.satisfactions_sat_a.get(opt_succ.unwrap()).unwrap();
+        highest >= beta.lowest || highest+1 >= beta.lowest
+    } else { false };
+
+    return if !pred_overlap && !succ_overlap {
+        // trivial insert no overlap
+        let index = if has_succ { opt_succ.unwrap() } else { opt_pred.unwrap()+1 };
+        betas.satisfactions_sat_a.insert(index, PastSatA::new((tp, lowest, highest, init)));
+        if init { vec![lowest..highest+1] } else { vec![] }
+    } else if pred_overlap && !succ_overlap {
+        once_insert_a_b_handle_single_pred(betas, tp, highest, opt_pred.unwrap())
+    } else if !pred_overlap && succ_overlap {
+        once_insert_a_b_handle_succ(betas, tp, lowest, highest, opt_succ.unwrap())
+    } else {
+        let mut res = once_insert_a_b_handle_succ(betas, tp, lowest, highest, opt_succ.unwrap());
+        // get elem at opt_succ and pass those values to pred
+        let sat = betas.satisfactions_sat_a.get(opt_succ.unwrap()).unwrap();
+
+        if let Some(pred) = betas.satisfactions_sat_a.get(opt_pred.unwrap()) {
+            let mut tmp_res = res.clone();
+            for r in tmp_res.iter_mut() {
+                if r.start <= pred.highest {
+                    r.start = pred.highest+1;
+                }
+            }
+            res = tmp_res;
+        }
+
+        once_insert_a_b_handle_pred(betas, sat.highest_tp, sat.lowest, sat.highest, opt_pred.unwrap());
+        res
+    };
+}
+
+fn park_a_b(betas: &mut BetaSatisfactionA, tp: usize, lowest: usize, highest: usize, init: bool) -> Vec<Range<usize>> {
     if betas.parked.is_empty() {
         betas.parked.push(PastSatA::new((tp, lowest, highest, init)));
     } else {
@@ -60,6 +110,7 @@ fn park_a_b(betas: &mut BetaSatisfactionA, tp: usize, lowest: usize, highest: us
         let index = find_index_sat_a(&betas.parked, tp).unwrap();
         betas.parked.insert(index, PastSatA::new((tp, lowest, highest, init)));
     }
+    vec![]
 }
 
 fn once_insert_a_b_handle_single_pred(betas: &mut BetaSatisfactionA, tp: usize, highest: usize, index: usize) -> Vec<Range<usize>> {
@@ -146,95 +197,6 @@ fn once_insert_a_b_handle_succ(betas: &mut BetaSatisfactionA, tp: usize, lowest:
     ranges
 }
 
-pub fn once_insert_a_b(betas: &mut BetaSatisfactionA, tp: usize, lowest: usize, highest: usize, init: bool) -> Vec<Range<usize>> {
-    //park or insert
-    if !init {
-        park_a_b(betas, tp, lowest, highest, init);
-        return vec![]
-    }
-
-    if betas.satisfactions_sat_a.is_empty() {
-        // case 1 trivial insert
-        betas.timepoints.insert(tp);
-        betas.satisfactions_sat_a.push(PastSatA::new((tp, lowest, highest, init)));
-        return if init { vec![lowest..highest+1] } else { vec![] }
-    }
-
-    if betas.timepoints.contains(&tp) { return vec![] }
-
-    betas.timepoints.insert(tp);
-    // in case the new satisfaction was merged with the successor notify pred
-    let (opt_pred, opt_succ) = find_neighbours_a_b(&betas.satisfactions_sat_a, tp);
-
-    let has_pred = opt_pred.is_some();
-    let pred_overlap = if has_pred {
-        let beta = betas.satisfactions_sat_a.get(opt_pred.unwrap()).unwrap();
-        beta.highest >= lowest || beta.highest+1 == lowest
-    } else { false };
-
-    let has_succ = opt_succ.is_some();
-    let succ_overlap = if has_succ {
-        let beta = betas.satisfactions_sat_a.get(opt_succ.unwrap()).unwrap();
-        highest >= beta.lowest || highest+1 >= beta.lowest
-    } else { false };
-
-    return if !pred_overlap && !succ_overlap {
-        // trivial insert no overlap
-        let index = if has_succ { opt_succ.unwrap() } else { opt_pred.unwrap()+1 };
-        betas.satisfactions_sat_a.insert(index, PastSatA::new((tp, lowest, highest, init)));
-        if init { vec![lowest..highest+1] } else { vec![] }
-    } else if pred_overlap && !succ_overlap {
-        once_insert_a_b_handle_single_pred(betas, tp, highest, opt_pred.unwrap())
-    } else if !pred_overlap && succ_overlap {
-        once_insert_a_b_handle_succ(betas, tp, lowest, highest, opt_succ.unwrap())
-    } else {
-        let mut res = once_insert_a_b_handle_succ(betas, tp, lowest, highest, opt_succ.unwrap());
-        // get elem at opt_succ and pass those values to pred
-        let sat = betas.satisfactions_sat_a.get(opt_succ.unwrap()).unwrap();
-
-        if let Some(pred) = betas.satisfactions_sat_a.get(opt_pred.unwrap()) {
-            let mut tmp_res = res.clone();
-            for r in tmp_res.iter_mut() {
-                if r.start <= pred.highest {
-                    r.start = pred.highest+1;
-                }
-            }
-            res = tmp_res;
-        }
-
-        once_insert_a_b_handle_pred(betas, sat.highest_tp, sat.lowest, sat.highest, opt_pred.unwrap());
-        res
-    };
-}
-
-fn process_data_once_a_b(tp: usize, interval: TimeInterval, obs_seq : &mut ObservationSequence) -> (usize, usize, bool) {
-    let res = match obs_seq.associated_interval_tp(tp) {
-        Literal(beta_ts) => {
-            let lower_bound_ts = beta_ts + interval.get_raw_start();
-            let upper_bound_ts = beta_ts + interval.get_raw_end();
-            match obs_seq.associated_interval_ts_exact(lower_bound_ts, upper_bound_ts) {
-                Literal(b) => { Some(b..b) }
-                Interval(a, b) => { Some(a..b) }
-                _ => { None }
-            }
-        }
-        // compute two intervals and get the ts of the overlapping interval and query for tps given the timepoints
-        Interval(low_ts, up_ts) => {
-            let snd_lower_bound_ts = up_ts + interval.get_raw_start();
-            let fst_upper_bound_ts = low_ts + interval.get_raw_end();
-            // the interval upper bound is not certain hence it cannot include the literal to the right
-            match obs_seq.associated_interval_ts_exact(snd_lower_bound_ts, fst_upper_bound_ts) {
-                Literal(b) => { Some(b..b) }
-                Interval(a, b) => { Some(a..b) }
-                _ => { None }
-            }
-        }
-        _ => { None }
-    };
-
-    if let Some(range) = res { (range.start, range.end, true) } else { (0, 0, false) }
-}
-
 fn process_unpark_once_a_b(betas: &mut BetaSatisfactionA, time_interval: TimeInterval, obs_seq: &mut ObservationSequence, range: Range<usize>) -> Vec<(usize, Range<usize>)> {
     let mut pending_updates = Vec::new();
     let mut to_remove = Vec::new();
@@ -252,6 +214,42 @@ fn process_unpark_once_a_b(betas: &mut BetaSatisfactionA, time_interval: TimeInt
 
     pending_updates
 }
+
+pub fn update_variant_a_b(betas: &mut BetaSatisfactionA, time_interval: TimeInterval, obs_seq: &mut ObservationSequence, relevant_tp: Range<usize>) -> Vec<Range<usize>> {
+    let (lower_sats, upper_sats) = range_a_b(relevant_tp.start, relevant_tp.end, &betas.satisfactions_sat_a, betas.min_tp, betas.max_tp);
+    let (lower_park, upper_park) = range_a_b(relevant_tp.start, relevant_tp.end, &betas.parked, betas.min_tp, betas.max_tp);
+
+    if lower_sats.is_none() && upper_sats.is_none() && lower_park.is_none() && upper_park.is_none() {
+        return vec![]
+    } else if lower_sats.is_some() && upper_sats.is_some() && lower_park.is_none() && upper_park.is_none() {
+        // no parked values
+        let lower_ind = lower_sats.unwrap();
+        let upper_ind = upper_sats.unwrap();
+        (betas.process_time)(betas, time_interval, obs_seq, lower_ind..upper_ind+1)
+    } else if lower_sats.is_none() && upper_sats.is_none() && lower_park.is_some() && upper_park.is_some() {
+        let mut res = Vec::new();
+        let lower_parked_ind = lower_park.unwrap();
+        let upper_parked_ind = upper_park.unwrap();
+        for (sats_tp, sats_range) in process_unpark_once_a_b(betas, time_interval, obs_seq, lower_parked_ind..upper_parked_ind+1) {
+            res.append(&mut (betas.insert_data)(betas, sats_tp, sats_range.start, sats_range.end, true));
+        }
+        res
+    } else {
+        let mut res = Vec::new();
+        let lower_ind = lower_sats.unwrap();
+        let upper_ind = upper_sats.unwrap();
+        res.append(&mut (betas.process_time)(betas, time_interval, obs_seq, lower_ind..upper_ind+1));
+
+        // parked values
+        let lower_parked_ind = lower_park.unwrap();
+        let upper_parked_ind = upper_park.unwrap();
+        for (sats_tp, sats_range) in process_unpark_once_a_b(betas, time_interval, obs_seq, lower_parked_ind..upper_parked_ind+1) {
+            res.append(&mut (betas.insert_data)(betas, sats_tp, sats_range.start, sats_range.end, true));
+        }
+        res
+    }
+}
+
 
 pub fn process_time_once_a_b(betas: &mut BetaSatisfactionA, time_interval: TimeInterval, obs_seq: &mut ObservationSequence, range: Range<usize>) -> Vec<Range<usize>> {
     let mut pending_updates_raw = Vec::new();
@@ -426,46 +424,4 @@ fn compressed_updates(pending_updates_raw: Vec<(usize, Range<usize>)>, betas: &m
     }
 
     (pending_updates, decompression_results)
-}
-fn collect_compressed_intervals(input: Vec<(usize, Range<usize>)>) -> Vec<CompressedUpdateVariantab> {
-    let mut compressed = Vec::new();
-    if input.is_empty() {
-        return vec![]; // Return an empty vector if the input is empty.
-    }
-
-    // Initialize the first interval
-    let mut current_segment = vec![input[0].0]; // Collecting the first element of the segment
-    let mut current_start = input[0].1.start;
-    let mut current_end = input[0].1.end;
-
-    for (start, val_range) in input.iter().skip(1) {
-        if current_end >= val_range.start || current_end+1 == val_range.start {
-            //println!("    1");
-            // If the second value is equal, add the start value to the current segment
-            current_segment.push(*start);
-            current_start = min(current_start, val_range.start);
-            current_end = val_range.end;
-        } else {
-            compressed.push((current_segment, current_start..current_end));
-            // Start a new segment
-            current_segment = vec![*start];
-            current_start = val_range.start;
-            current_end = val_range.end;
-        }
-    }
-    // Push the last segment into the result
-    compressed.push((current_segment, current_start..current_end));
-
-    let mut res = Vec::new();
-    for (tps, val) in compressed {
-        if tps.len() == 1 {
-            res.push(Uncompressed(tps[0], val))
-        } else {
-            let first = *tps.first().unwrap();
-            let last = *tps.last().unwrap();
-
-            res.push(Compressed(first..last, val))
-        }
-    }
-    res
 }
