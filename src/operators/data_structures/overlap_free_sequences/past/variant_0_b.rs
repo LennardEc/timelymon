@@ -1,5 +1,6 @@
 use std::cmp::{max, min};
 use std::ops::Range;
+use num_format::Locale::{el, hi};
 use crate::operators::data_structures::observation_sequence::{ObservationSequence, TimeSeq};
 use crate::operators::data_structures::observation_sequence::InfinityIntervalsReturn::{Interval, Literal};
 use crate::operators::data_structures::overlap_free_sequences::past::overlap_free_sequence::BetaSatisfaction0;
@@ -76,7 +77,7 @@ fn once_insert_0_b_handle_succ(betas: &mut BetaSatisfaction0, lowest: usize, hig
         ranges.push(initial_range);
 
         if has_next {
-            let (mut remove_stack, _, _) = remove_loop(betas, index, highest);
+            let (mut remove_stack, _, _) = remove_loop(betas, index+1, highest);
             succ.lowest = min(lowest, succ.lowest);
             let mut right_bound = succ.highest.clone();
             // incrementally update succ until all changes are incorporated
@@ -114,11 +115,12 @@ fn remove_loop(betas: &mut BetaSatisfaction0, index: usize, highest: usize) -> (
     let mut remove_stack = Vec::new();
     let mut update_counter = 0usize;
     let mut off_set = 0usize;
-    let i = index+1;
+    let i = index;
     loop {
         if let Some(next_succ) = betas.satisfactions_sat_0.get(i) {
             let overlap = highest >= next_succ.lowest || highest+1 == next_succ.lowest;
             let higher = highest > next_succ.highest;
+
             if !overlap {
                 break
             } else if overlap && !higher {
@@ -175,25 +177,55 @@ pub fn once_insert_0_b(betas: &mut BetaSatisfaction0, tp: usize, lowest: usize, 
     } else if !pred_overlap && succ_overlap {
         once_insert_0_b_handle_succ(betas, lowest, highest, opt_succ.unwrap())
     } else {
-        // close the gap between pred and succ
-
-        // collapse all succs
-
-        // merge succ in to pred and try new lowest, then remove succ
-
-        let mut res = once_insert_0_b_handle_succ(betas, lowest, highest, opt_succ.unwrap());
-        // get elem at opt_succ and pass those values to pred
-        let sat = betas.satisfactions_sat_0.get(opt_succ.unwrap()).unwrap();
-
-        if let Some(pred) = betas.satisfactions_sat_0.get(opt_pred.unwrap()) {
-            let mut tmp_res = res.clone();
-            for r in tmp_res.iter_mut() { if r.start <= pred.highest { r.start = pred.highest+1; } }
-            res = tmp_res;
-        }
-
-        once_insert_0_b_handle_pred(betas, sat.tp, sat.lowest, sat.highest, opt_pred.unwrap());
-        res
+        //println!("\n\n{:?}", (tp, lowest, highest));
+       once_handle_pred_succ(betas, highest, opt_pred.unwrap(), opt_succ.unwrap())
     }
+}
+
+fn once_handle_pred_succ(betas: &mut BetaSatisfaction0, highest: usize, pred_index: usize, succ_index: usize) -> Vec<Range<usize>> {
+    //println!("Before {:?}\n pred {:?}   succ {:?}", betas.satisfactions_sat_0, pred_index, succ_index);
+    let succ = betas.satisfactions_sat_0.get(succ_index).unwrap().clone();
+    let mut new_elem = betas.satisfactions_sat_0.remove(pred_index);
+    //println!(" New elem {:?}", new_elem);
+    let mut res = Vec::new();
+    res.push(new_elem.highest+1..succ.lowest);
+
+    //println!("After remove {:?}", betas.satisfactions_sat_0);
+
+    // succ_index is shifted one left !remember
+    let remove_succ_index = pred_index;
+    //println!(" Remove index {:?}", remove_succ_index);
+    // collapses successors
+    let (mut remove_stack, _, _) = remove_loop(betas, remove_succ_index, highest);
+    let mut curr_succ = remove_stack[0].clone();
+    for next_succ in remove_stack.iter().skip(1) {
+        res.push(curr_succ.highest+1..next_succ.lowest);
+        curr_succ.highest = next_succ.highest;
+        curr_succ.tp = next_succ.tp;
+    }
+
+    if highest > curr_succ.highest {
+        res.push(curr_succ.highest+1..highest+1);
+        new_elem.highest = highest;
+    } else {
+        new_elem.highest = curr_succ.highest;
+    };
+
+    new_elem.tp = curr_succ.tp;
+
+    //println!("After New elem {:?}", new_elem);
+    if !betas.satisfactions_sat_0.is_empty() {
+        if pred_index == betas.satisfactions_sat_0.len() {
+            betas.satisfactions_sat_0.push(new_elem);
+        } else {
+            betas.satisfactions_sat_0.insert(pred_index, new_elem);
+        }
+    } else {
+        betas.satisfactions_sat_0.insert(0, new_elem);
+    }
+    //println!("after insert {:?}", betas.satisfactions_sat_0);
+    //println!("res {:?}", res);
+    res
 }
 
 
@@ -223,8 +255,8 @@ pub fn process_time_once_0_b(betas: &mut BetaSatisfaction0, time_interval: TimeI
         let adjusted_beta_index_raw = beta_index as isize - off_set;
         let adjusted_beta_index = if adjusted_beta_index_raw < 0 { 0usize } else { adjusted_beta_index_raw as usize };
 
-        let (mut remove_stack, new_off_set, new_update_counter) = remove_loop(betas, adjusted_beta_index, new_highest);
-        off_set += new_off_set;
+        let (mut remove_stack, new_off_set, new_update_counter) = remove_loop(betas, adjusted_beta_index+1, new_highest);
+        off_set += new_off_set as isize;
         update_counter += new_update_counter;
 
         if remove_stack.is_empty() {
