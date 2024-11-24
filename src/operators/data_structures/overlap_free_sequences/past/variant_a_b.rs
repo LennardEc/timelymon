@@ -177,7 +177,7 @@ fn once_insert_a_b_handle_succ(betas: &mut BetaSatisfactionA, tp: usize, lowest:
         succ.highest = next_succ.highest;
     }
 
-    if highest > succ.highest {
+    if succ.highest < highest {
         ranges.push(succ.highest+1..highest+1);
         succ.highest = highest;
     }

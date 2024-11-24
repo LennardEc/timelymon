@@ -1,4 +1,4 @@
-use std::cmp::{max, min};
+use std::cmp::max;
 use std::ops::Range;
 use crate::operators::data_structures::observation_sequence::{ObservationSequence, TimeSeq};
 use crate::operators::data_structures::observation_sequence::InfinityIntervalsReturn::{Interval, Literal};
@@ -22,17 +22,14 @@ fn process_data_once_0_b(tp: usize, interval: TimeInterval, obs_seq : &mut Obser
     return match obs_seq.associated_interval_tp(tp) {
         Literal(beta_ts) => {
             match obs_seq.associated_interval_ts_exact(beta_ts + interval.get_raw_start(), beta_ts + interval.get_raw_end()) {
-                Literal(b) | Interval(_, b)  => { tp..b }
-                _ => { tp..tp }
+                Literal(b) | Interval(_, b)  => { tp..b } _ => { tp..tp }
             }
         }
         Interval(low_ts, up_ts) => {
             match obs_seq.associated_interval_ts_exact(up_ts + interval.get_raw_start(), low_ts + interval.get_raw_end()) {
-                Literal(b) | Interval(_, b) => { tp..b }
-                _ => { tp..tp }
+                Literal(b) | Interval(_, b) => { tp..b } _ => { tp..tp }
             }
-        }
-        _ => { tp..tp }
+        } _ => { tp..tp }
     }
 }
 
@@ -45,65 +42,32 @@ pub fn update_variant_0_b(betas: &mut BetaSatisfaction0, time_interval: TimeInte
     }
 }
 
-fn once_insert_0_b_handle_pred(betas: &mut BetaSatisfaction0, tp: usize, lowest: usize, highest: usize, index: usize) {
-    let pred = betas.satisfactions_sat_0.get_mut(index).unwrap();
-    pred.tp = max(tp, pred.tp);
-    pred.highest = max(pred.highest, highest);
-
-    let overlap = pred.tp >= tp || pred.tp+1 == tp || pred.highest >= lowest || pred.highest+1 == lowest;
-    if index+1 < betas.satisfactions_sat_0.len() && overlap {
-        betas.satisfactions_sat_0.remove(index+1);
-    }
-}
-
 fn once_insert_0_b_handle_single_pred(betas: &mut BetaSatisfaction0, tp: usize, highest: usize, index: usize) -> Vec<Range<usize>> {
-    let mut results = Vec::with_capacity(1);
     let pred = betas.satisfactions_sat_0.get_mut(index).unwrap();
-    pred.tp = max(tp, pred.tp);
-    results.push(pred.highest+1..highest+1);
+    pred.tp = max(pred.tp, tp);
+    let range = pred.highest+1..highest+1;
     pred.highest = max(pred.highest, highest);
-
-    results
+    vec![range]
 }
 
 fn once_insert_0_b_handle_succ(betas: &mut BetaSatisfaction0, lowest: usize, highest: usize, index: usize) -> Vec<Range<usize>> {
     let mut ranges = Vec::new();
-    let beta_length = betas.satisfactions_sat_0.len();
     let mut succ = betas.satisfactions_sat_0.get(index).unwrap().clone();
-    if highest > succ.highest {
-        let has_next = index <= beta_length-1;
-        let initial_range = lowest..succ.lowest;
-        ranges.push(initial_range);
 
-        if has_next {
-            let (mut remove_stack, _, _) = remove_loop(betas, index+1, highest);
-            succ.lowest = min(lowest, succ.lowest);
-            let mut right_bound = succ.highest.clone();
-            // incrementally update succ until all changes are incorporated
-            for elem in remove_stack {
-                ranges.push(succ.highest+1..elem.lowest);
+    if lowest < succ.lowest {
+        ranges.push(lowest..succ.lowest);
+        succ.lowest = lowest;
+    }
 
-                succ.tp = elem.tp;
-                succ.highest = elem.highest;
-                right_bound = elem.highest;
-            }
+    for next_succ in remove_loop(betas, index+1, highest).0 {
+        ranges.push(succ.highest+1..next_succ.lowest);
+        succ.tp = next_succ.tp;
+        succ.highest = next_succ.highest;
+    }
 
-            if right_bound <= highest {
-                ranges.push(right_bound+1..highest+1);
-                succ.highest = max(succ.highest, highest);
-            }
-        } else {
-            // add end range
-            succ.lowest = min(lowest, succ.lowest);
-            ranges.push(succ.highest+1..highest+1);
-            succ.highest = highest;
-
-        }
-    } else {
-        if lowest < succ.lowest {
-            ranges.push(lowest..succ.lowest);
-            succ.lowest = lowest;
-        }
+    if succ.highest < highest {
+        ranges.push(succ.highest+1..highest+1);
+        succ.highest = highest;
     }
 
     betas.satisfactions_sat_0[index] = succ;
@@ -119,7 +83,6 @@ fn remove_loop(betas: &mut BetaSatisfaction0, index: usize, highest: usize) -> (
         if let Some(next_succ) = betas.satisfactions_sat_0.get(i) {
             let overlap = highest >= next_succ.lowest || highest+1 == next_succ.lowest;
             let higher = highest > next_succ.highest;
-
             if !overlap {
                 break
             } else if overlap && !higher {
@@ -190,7 +153,7 @@ fn once_handle_pred_succ(betas: &mut BetaSatisfaction0, highest: usize, pred_ind
     // succ_index is shifted one left !remember
     let remove_succ_index = pred_index;
     // collapses successors
-    let (mut remove_stack, _, _) = remove_loop(betas, remove_succ_index, highest);
+    let (remove_stack, _, _) = remove_loop(betas, remove_succ_index, highest);
     let mut curr_succ = remove_stack[0].clone();
     for next_succ in remove_stack.iter().skip(1) {
         res.push(curr_succ.highest+1..next_succ.lowest);
@@ -246,36 +209,23 @@ pub fn process_time_once_0_b(betas: &mut BetaSatisfaction0, time_interval: TimeI
         let adjusted_beta_index_raw = beta_index as isize - off_set;
         let adjusted_beta_index = if adjusted_beta_index_raw < 0 { 0usize } else { adjusted_beta_index_raw as usize };
 
-        let (mut remove_stack, new_off_set, new_update_counter) = remove_loop(betas, adjusted_beta_index+1, new_highest);
+        let (remove_stack, new_off_set, new_update_counter) = remove_loop(betas, adjusted_beta_index+1, new_highest);
         off_set += new_off_set as isize;
         update_counter += new_update_counter;
 
-        if remove_stack.is_empty() {
-            let new_beta = betas.satisfactions_sat_0.get_mut(adjusted_beta_index).unwrap();
-            results.push(new_beta.highest + 1..new_highest + 1);
+        let new_beta = betas.satisfactions_sat_0.get_mut(adjusted_beta_index).unwrap();
+
+        if remove_stack.is_empty() { update_counter += 1 }
+
+        for next_succ in remove_stack {
+            results.push(new_beta.highest+1..next_succ.lowest);
+            new_beta.tp = next_succ.tp;
+            new_beta.highest = next_succ.highest;
+        }
+
+        if new_beta.highest < new_highest {
+            results.push(new_beta.highest+1..new_highest+1);
             new_beta.highest = new_highest;
-            update_counter += 1;
-        } else {
-            let new_beta = betas.satisfactions_sat_0.get(adjusted_beta_index).unwrap();
-            // init range
-            let mut succ = remove_stack[0].clone();
-            results.push(new_beta.highest+1..succ.lowest);
-            succ.lowest = new_beta.lowest;
-
-            for succ_next in remove_stack.iter().skip(1) {
-                // gaps between
-                results.push(succ.highest+1..succ_next.lowest);
-                succ.tp = succ_next.tp;
-                succ.highest = succ_next.highest;
-            }
-
-            // final overreaching
-            if new_highest > succ.highest {
-                results.push(succ.highest+1..new_highest+1);
-                succ.highest = new_highest;
-            }
-
-            betas.satisfactions_sat_0[adjusted_beta_index] = succ;
         }
     }
 

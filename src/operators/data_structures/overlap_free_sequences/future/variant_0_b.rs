@@ -105,7 +105,7 @@ fn eventually_handle_pred_succ(betas: &mut BetaSatisfaction0, tp: usize, lowest:
         new_elem.tp = min(pred.tp, tp);
         betas.satisfactions_sat_0[pred_index] = new_elem;
     } else {
-        let (mut remove_stack, offset, _) = remove_loop(betas, pred_index, lowest);
+        let (remove_stack, offset, _) = remove_loop(betas, pred_index, lowest);
         if remove_stack.is_empty() {
             if lowest < pred.lowest {
                 res.push(lowest..pred.lowest);
@@ -332,7 +332,7 @@ pub fn process_time_eventually_0_b(betas: &mut BetaSatisfaction0, time_interval:
             new_beta.lowest = new_lowest;
             update_counter += 1;
         } else {
-            let (mut remove_stack, new_offset, new_update_counter) = remove_loop(betas, adjusted_beta_index, new_lowest);
+            let (remove_stack, new_offset, new_update_counter) = remove_loop(betas, adjusted_beta_index, new_lowest);
             update_counter += new_update_counter;
             off_set += new_offset;
 
