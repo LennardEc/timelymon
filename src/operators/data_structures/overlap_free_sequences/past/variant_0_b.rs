@@ -104,16 +104,15 @@ fn remove_loop(betas: &mut BetaSatisfaction0, index: usize, highest: usize) -> (
 }
 
 pub fn once_insert_0_b(betas: &mut BetaSatisfaction0, tp: usize, lowest: usize, highest: usize, init: bool) -> Vec<Range<usize>> {
+    if betas.timepoints.contains(&tp) { return vec![] }
+
+    betas.timepoints.insert(tp);
     if betas.satisfactions_sat_0.is_empty() {
         // case 1 trivial insert
-        betas.timepoints.insert(tp);
         betas.satisfactions_sat_0.push(PastSat0::new((tp, lowest, highest, init)));
         return vec![lowest..highest+1]
     }
 
-    if betas.timepoints.contains(&tp) { return vec![] }
-
-    betas.timepoints.insert(tp);
     // in case the new satisfaction was merged with the successor notify pred
     let (opt_pred, opt_succ) = find_neighbours(&betas.satisfactions_sat_0, tp);
 
