@@ -1627,7 +1627,6 @@ fn process_eventually_data_finite(tuple: Vec<Constant>, tp: usize, interval: Tim
         }
     }
 }
-
 fn process_eventually_time_infinite(betas : &mut HashMap<Vec<Constant>, (usize, usize, usize, bool)>, obs_seq : &mut ObservationSequence, interval: TimeInterval) -> HashMap<Vec<Constant>, HashSet<usize>> {
     //println!("Process Alpha Eventually infinite");
     let mut res : HashMap<Vec<Constant>, HashSet<usize>> = HashMap::with_capacity(8);
@@ -1836,29 +1835,17 @@ fn process_eventually_data_infinite_addition(tp: usize, lowest_out: usize, inter
 
 fn relevant_range_0_b(lower: usize, upper: usize, obs_seq: &mut ObservationSequence, _tp: usize) -> Option<Range<usize>> {
     match obs_seq.associated_interval_ts_exact(lower, upper) {
-        Literal(a) => {
-            Some(a..a+1)
-        }
-        InfinityIntervalsReturn::Interval(a, b) => {
-            Some(a..b+1)
-        }
-        _ => {
-            None
-        }
+        Literal(a) => { Some(a..a+1) }
+        InfinityIntervalsReturn::Interval(a, b) => { Some(a..b+1) }
+        _ => { None }
     }
 }
 
 fn relevant_range_a_b(lower: usize, upper: usize, obs_seq: &mut ObservationSequence, tp: usize) -> Option<Range<usize>> {
     match obs_seq.associated_interval_ts_exact(lower, upper) {
-        Literal(a) => {
-            Some(build_range(a..a + 1, tp))
-        }
-        InfinityIntervalsReturn::Interval(a, b) => {
-            Some(build_range(a..b + 1, tp))
-        }
-        _ => {
-            Some(tp..tp)
-        }
+        Literal(a) => { Some(build_range(a..a + 1, tp)) }
+        InfinityIntervalsReturn::Interval(a, b) => { Some(build_range(a..b + 1, tp)) }
+        _ => { Some(tp..tp) }
     }
 }
 
