@@ -73,7 +73,7 @@ pub fn eventually_insert_0_b(betas: &mut BetaSatisfaction0, tp: usize, lowest: u
             eventually_insert_0_b_handle_single_pred(betas, tp, lowest, highest, opt_pred.unwrap())
         }
     } else if !pred_overlap && succ_overlap {
-        eventually_insert_0_b_handle_succ(betas, lowest, highest, opt_succ.unwrap())
+        eventually_insert_0_b_handle_succ(betas, tp, lowest, opt_succ.unwrap())
     } else {
         eventually_handle_pred_succ(betas, lowest, opt_pred.unwrap(), opt_succ.unwrap())
     }
@@ -152,14 +152,14 @@ fn eventually_insert_0_b_handle_single_pred(betas: &mut BetaSatisfaction0, tp: u
     range
 }
 
-fn eventually_insert_0_b_handle_succ(betas: &mut BetaSatisfaction0, lowest: usize, highest: usize, index: usize) -> Vec<Range<usize>> {
+fn eventually_insert_0_b_handle_succ(betas: &mut BetaSatisfaction0, tp: usize, lowest: usize, index: usize) -> Vec<Range<usize>> {
     let mut ranges = Vec::new();
     let mut succ = betas.satisfactions_sat_0.get_mut(index).unwrap();
     if lowest < succ.lowest {
         ranges.push(lowest..succ.lowest);
         succ.lowest = lowest;
     }
-    succ.tp = min(succ.tp, highest);
+    succ.tp = min(succ.tp, tp);
     ranges
 }
 

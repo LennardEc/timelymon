@@ -316,76 +316,62 @@ impl<'a, G: Scope<Timestamp = TDataTime>> DataflowConstructor<G> {
             }
             Eventually(e1, interval) =>{
                 let (at, stream) = self.create_stream_from_evaluation_plan(visitor, *e1.clone(), options.clone(), let_stream_map, let_attrs_map);
-                if interval.get_start() == Some(0) && interval.is_infinite() {
-                    if false {//options.get_flow_control() == false {
+                if options.get_flow_control() == false {
+                    if options.get_advanced_flow_control() {
+                        println!("Eventually advanced");
                         let mut scope = stream.scope();
-                        let (loop_handle, loop_stream) = scope.feedback(Top);
-                        let (_, output, output_data) = stream
-                            .distribute(&mut 0, false, &vec![], &at)
-                            .data_buffer(&loop_stream, options.get_flow_control_batches())
-                            .eventually_zero_inf_flow_control(visitor, &at);
-                        output_data.connect_loop(loop_handle);
+                        options.set_future_flow_control_level(3);
+                        let (loop_time_handle, loop_time_stream) = scope.feedback(Top);
+                        let (loop_data_handle, loop_data_stream) = scope.feedback(Top);
+                        let buffer_input_stream = &self.time_stream.broadcast().time_buffer(&loop_time_stream);
+                        let (_, output, output_time, output_data) =
+                            if interval.is_infinite() {
+                                stream
+                                    .distribute(&mut 0, false, &vec![], &at)
+                                    .data_buffer(&loop_data_stream, options.get_flow_control_batches())
+                                    .eventually_infinite(visitor, &buffer_input_stream,&at, interval, options)
+                            } else {
+                                stream
+                                    .distribute(&mut 0, false, &vec![], &at)
+                                    .data_buffer(&loop_data_stream, options.get_flow_control_batches())
+                                    .eventually_finite(visitor, &buffer_input_stream,&at, interval, options)
+                            };
+                        output_time.connect_loop(loop_time_handle);
+                        output_data.connect_loop(loop_data_handle);
+
                         (at.clone(), output)
                     } else {
-                        (at.clone(), stream.distribute(&mut 0, false, &vec![], &at).
-                            eventually_infinite(visitor, &self.time_stream.broadcast(), &at, interval, options).1)
+                        println!("Eventually basic");
+                        let mut scope = stream.scope();
+                        options.set_future_flow_control_level(1);
+                        let (loop_handle, loop_stream) = scope.feedback(Top);
+                        let (_, output, _, output_data) =
+                            if interval.is_infinite() {
+                                stream
+                                    .distribute(&mut 0, false, &vec![], &at)
+                                    .data_buffer(&loop_stream, options.get_flow_control_batches())
+                                    .eventually_infinite(visitor, &self.time_stream.broadcast(), &at, interval, options)
+                            } else {
+                                stream
+                                    .distribute(&mut 0, false, &vec![], &at)
+                                    .data_buffer(&loop_stream, options.get_flow_control_batches())
+                                    .eventually_finite(visitor, &self.time_stream.broadcast(), &at, interval, options)
+                            };
+                        output_data.connect_loop(loop_handle);
+
+                        (at.clone(), output)
                     }
                 } else {
-                    if false { //options.get_flow_control() == false {
-                        if options.get_advanced_flow_control() {
-                            let mut scope = stream.scope();
-                            options.set_future_flow_control_level(3);
-                            let (loop_time_handle, loop_time_stream) = scope.feedback(Top);
-                            let (loop_data_handle, loop_data_stream) = scope.feedback(Top);
-                            let buffer_input_stream = &self.time_stream.broadcast().time_buffer(&loop_time_stream);
-                            let (_, output, output_time, output_data) =
-                                if interval.is_infinite() {
-                                    stream
-                                        .distribute(&mut 0, false, &vec![], &at)
-                                        .data_buffer(&loop_data_stream, options.get_flow_control_batches())
-                                        .eventually_infinite(visitor, &buffer_input_stream,&at, interval, options)
-                                } else {
-                                    stream
-                                        .distribute(&mut 0, false, &vec![], &at)
-                                        .data_buffer(&loop_data_stream, options.get_flow_control_batches())
-                                        .eventually_finite(visitor, &buffer_input_stream,&at, interval, options)
-                                };
-                            output_time.connect_loop(loop_time_handle);
-                            output_data.connect_loop(loop_data_handle);
-
-                            (at.clone(), output)
-                        } else {
-                            //println!("Eventually basic");
-                            let mut scope = stream.scope();
-                            options.set_future_flow_control_level(1);
-                            let (loop_handle, loop_stream) = scope.feedback(Top);
-                            let (_, output, _, output_data) =
-                                if interval.is_infinite() {
-                                    stream
-                                        .distribute(&mut 0, false, &vec![], &at)
-                                        .data_buffer(&loop_stream, options.get_flow_control_batches())
-                                        .eventually_infinite(visitor, &self.time_stream.broadcast(), &at, interval, options)
-                                } else {
-                                    stream
-                                        .distribute(&mut 0, false, &vec![], &at)
-                                        .data_buffer(&loop_stream, options.get_flow_control_batches())
-                                        .eventually_finite(visitor, &self.time_stream.broadcast(), &at, interval, options)
-                                };
-                            output_data.connect_loop(loop_handle);
-
-                            (at.clone(), output)
-                        }
+                    if interval.is_infinite() {
+                        (at.clone(), stream.distribute(&mut 0, false, &vec![], &at).
+                            eventually_infinite(visitor, &self.time_stream.broadcast(), &at, interval, options).1)
                     } else {
-                        if interval.is_infinite() {
-                            (at.clone(), stream.distribute(&mut 0, false, &vec![], &at).
-                                eventually_infinite(visitor, &self.time_stream.broadcast(), &at, interval, options).1)
-                        } else {
-                            println!("Raw Eventually");
-                            (at.clone(), stream.distribute(&mut 0, false, &vec![], &at).
-                                eventually_finite(visitor, &self.time_stream.broadcast(), &at, interval, options).1)
-                        }
+                        println!("Raw Eventually");
+                        (at.clone(), stream.distribute(&mut 0, false, &vec![], &at).
+                            eventually_finite(visitor, &self.time_stream.broadcast(), &at, interval, options).1)
                     }
                 }
+
             }
             Since(e1, e2, interval) => {
                 let (at, alpha_stream) = self.create_stream_from_evaluation_plan(visitor, *e1.clone(), options.clone(), let_stream_map, let_attrs_map);
