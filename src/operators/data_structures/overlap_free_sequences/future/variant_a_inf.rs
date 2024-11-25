@@ -7,16 +7,9 @@ use crate::operators::data_structures::overlap_free_sequences::types::FutureSatA
 use crate::timeunits::TimeInterval;
 
 pub fn insert_variant_a_inf(betas: &mut BetaSatisfactionA, tp: usize, time_interval: TimeInterval, obs_seq: &mut ObservationSequence) -> Vec<Range<usize>> {
-    if tp == 0 { return vec![]; }
-
-    if !betas.timepoints.contains(&tp) {
-        let (start, end, init) = if let Some(range) = process_data_eventually_a_inf(tp, time_interval, obs_seq) {
-            (range.start, range.end, true)
-        } else { (0, 0, false) };
-        (betas.insert_data)(betas, tp, start, end, init)
-    } else {
-        vec![]
-    }
+    if tp == 0 || betas.timepoints.contains(&tp) { return vec![]; }
+    let (start, end, init) = process_data_eventually_a_inf(tp, time_interval, obs_seq);
+    (betas.insert_data)(betas, tp, start, end, init)
 }
 
 fn park_a_b(betas: &mut BetaSatisfactionA, tp: usize, lowest: usize, highest: usize, init: bool) -> Vec<Range<usize>> {
@@ -27,30 +20,26 @@ fn park_a_b(betas: &mut BetaSatisfactionA, tp: usize, lowest: usize, highest: us
         let index = find_index_sat_a(&betas.parked, tp).unwrap();
         betas.parked.insert(index, FutureSatA::new((tp, lowest, highest, init)));
     }
-
     vec![]
 }
 
-fn process_data_eventually_a_inf(tp: usize, interval: TimeInterval, obs_seq: &mut ObservationSequence) -> Option<Range<usize>> {
-    match obs_seq.associated_interval_tp(tp) {
+fn process_data_eventually_a_inf(tp: usize, interval: TimeInterval, obs_seq: &mut ObservationSequence) -> (usize, usize, bool) {
+    let res = match obs_seq.associated_interval_tp(tp) {
         Literal(beta_ts) => {
-            if beta_ts < interval.get_raw_start() { return None }
+            if beta_ts < interval.get_raw_start() { return (0, 0, false) }
             match obs_seq.associated_upper_bound_ts( beta_ts - interval.get_raw_start()) {
-                Literal(a) => { Some(0..a) }
-                Interval(_, b) => { Some(0..b) }
-                _ => { None }
+                Literal(up) | Interval(_, up) => { Some(0..up) } _ => { None }
             }
         }
         Interval(low_ts, _up_ts) => {
-            if low_ts < interval.get_raw_start() { return None }
+            if low_ts < interval.get_raw_start() { return (0, 0, false) }
             match obs_seq.associated_upper_bound_ts(low_ts - interval.get_raw_start()) {
-                Literal(a) => { Some(0..a) }
-                Interval(_, b) => { Some(0..b) }
-                _ => {None}
+                Literal(up) | Interval(_, up) => { Some(0..up) } _ => {None}
             }
-        }
-        _ => {None}
-    }
+        } _ => {None}
+    };
+
+    if let Some(range) = res { (range.start, range.end, true) } else { (0, 0, false) }
 }
 
 pub fn eventually_insert_a_inf(betas: &mut BetaSatisfactionA, tp: usize, lowest: usize, highest: usize, init: bool) -> Vec<Range<usize>> {
@@ -68,23 +57,23 @@ pub fn eventually_insert_a_inf(betas: &mut BetaSatisfactionA, tp: usize, lowest:
 
 
     let mut result = Vec::new();
-    if let Some(beta) = betas.satisfactions_sat_a.get_mut(0) {
-        if tp > beta.highest_tp {
-            result.push(beta.highest+1..highest+1);
+    let beta = betas.satisfactions_sat_a.get_mut(0).unwrap();
+    if tp > beta.highest_tp {
+        result.push(beta.highest+1..highest+1);
 
-            beta.highest_tp = tp;
-            beta.lowest_tp = tp;
-            beta.highest = highest;
-            return result
-        }
-
-        // implies tp < beta.highest_tp
-        if highest > beta.highest {
-            result.push(beta.highest+1..highest+1);
-            beta.highest = highest;
-            return result
-        }
+        beta.highest_tp = tp;
+        beta.lowest_tp = tp;
+        beta.highest = highest;
+        return result
     }
+
+    // implies tp < beta.highest_tp
+    if highest > beta.highest {
+        result.push(beta.highest+1..highest+1);
+        beta.highest = highest;
+        return result
+    }
+
     result
 }
 
@@ -114,7 +103,6 @@ fn process_unpark_eventually_a_inf(betas: &mut BetaSatisfactionA, time_interval:
 
 pub fn process_time_once_a_inf(betas: &mut BetaSatisfactionA, time_interval: TimeInterval, obs_seq: &mut ObservationSequence, _range: Range<usize>) -> Vec<Range<usize>> {
     let mut res = Vec::new();
-
     // unpark
     if !betas.parked.is_empty() && obs_seq.observations.len() > 1 {
         for (tp, new_higher) in process_unpark_eventually_a_inf(betas, time_interval, obs_seq) {
@@ -137,22 +125,16 @@ fn process_time_eventually_a_inf_in(beta_tp: usize, obs_seq : &mut ObservationSe
     match obs_seq.associated_interval_tp(beta_tp) {
         Literal(beta_ts) => {
             if beta_ts < interval.get_raw_start() { return None }
-            let ts = beta_ts - interval.get_raw_start();
-            match obs_seq.associated_upper_bound_ts(ts) {
-                Literal(b) => { Some(b) }
-                Interval(_a, b) => { Some(b) }
-                _ => None
+            match obs_seq.associated_upper_bound_ts(beta_ts - interval.get_raw_start()) {
+                Literal(b) | Interval(_, b) => { Some(b) } _ => None
             }
         }
         Interval(low_ts, _up_ts) => {
             if low_ts < interval.get_raw_start() { return None }
             match obs_seq.associated_lower_bound_ts(low_ts - interval.get_raw_start()) {
-                Literal(b) => { Some(b) }
-                Interval(_a, b) => { Some(b) }
-                _ => None
+                Literal(b) | Interval(_, b) => { Some(b) } _ => None
             }
-        }
-        _ => None
+        } _ => None
     }
 }
 
