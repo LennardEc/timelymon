@@ -240,6 +240,7 @@ impl<G: Scope<Timestamp = TDataTime>> FutureOperators<G> for MonitorStream<G> {
 
         (rhs_attrs.clone(), output_stream)
     }
+
     fn next(&self, visitor: &mut usize, time_stream: &Stream<G, usize>, attrs: &Vec<String>, interval : TimeInterval) -> (Vec<String>, Stream<G, Valuation>) {
         *visitor = visitor.clone() + 1;
 
@@ -332,6 +333,7 @@ impl<G: Scope<Timestamp = TDataTime>> FutureOperators<G> for MonitorStream<G> {
 
         (attrs.clone(), output)
     }
+
     fn next_zero_inf(&self, visitor: &mut usize, attrs: &Vec<String>) -> (Vec<String>, Stream<G, Valuation>) {
         *visitor = visitor.clone() + 1;
         let top_chain = Antichain::from_elem(Top);
@@ -396,7 +398,7 @@ impl<G: Scope<Timestamp = TDataTime>> FutureOperators<G> for MonitorStream<G> {
         let once_relevant_range = if interval.get_raw_start() == 0 { relevant_range_0_b } else { relevant_range_a_b };
         let out = stream_out_range;
 
-        dprintln(format!("Eventually Finite"));
+        //dprintln(format!("Eventually Finite"));
 
         let (output_stream, output_time, output_data) = binary_advanced_loop_frontier(self, time_stream, "Eventually finite", Pipeline, Pipeline, move |capability, _info| {
             let mut data_vec = Vec::new();
@@ -419,10 +421,10 @@ impl<G: Scope<Timestamp = TDataTime>> FutureOperators<G> for MonitorStream<G> {
 
                         if let Some(relevant_range) = relevant_range_opt {
                             for (beta, beta_sats) in betas.iter_mut() {
-                                dprintln(format!("\n\n@{tp}  Time {:?}  B {:?}", beta, interval.get_raw_end()));
+                                //dprintln(format!("\n\n@{tp}  Time {:?}  B {:?}", beta, interval.get_raw_end()));
                                 let res = beta_sats.update(interval, &mut obs_seq, relevant_range.clone());
                                 if !res.is_empty() {
-                                    dprintln(format!("Time {:?}", res));
+                                    //dprintln(format!("Time {:?}", res));
                                     out(res, beta.clone(), &mut results);
                                 }
                             }
@@ -441,7 +443,7 @@ impl<G: Scope<Timestamp = TDataTime>> FutureOperators<G> for MonitorStream<G> {
                         notifier.notify_at(time.delayed(&TimePoint(tp)));
                         data.swap(&mut data_vec);
                         for tuple in data_vec.drain(..) {
-                            dprintln(format!("\n\n@{tp}  Beta {:?}  B {:?}", tuple, interval.get_raw_end(), ));
+                            //dprintln(format!("\n\n@{tp}  Beta {:?}  B {:?}", tuple, interval.get_raw_end(), ));
                             let vals = if betas.contains_key(&tuple) {
                                 if let Some(beta_sats) = betas.get_mut(&tuple) {
                                     beta_sats.insert(tp, interval, &mut obs_seq)
@@ -456,12 +458,13 @@ impl<G: Scope<Timestamp = TDataTime>> FutureOperators<G> for MonitorStream<G> {
                             };
 
                             if !vals.is_empty() {
-                                dprintln(format!("Beta {:?}", vals));
+                                //dprintln(format!("Beta {:?}", vals));
                                 out(vals, tuple, &mut results);
                             }
                         };
 
                         if level == 1 || level == 3 {
+                            //println!("Feedback");
                             data_feedback.session(&time).give(vec![]);
                         }
                     } else {
@@ -480,7 +483,6 @@ impl<G: Scope<Timestamp = TDataTime>> FutureOperators<G> for MonitorStream<G> {
                         if let Literal(current_ts) = obs_seq.associated_interval_ts_exact(*tp, *tp)  {
                             let upper_bound = interval.get_raw_end();
 
-                            // get all tps for this ts and below
                             if upper_bound <= current_ts {
                                 let cut_off = current_ts - upper_bound;
                                 match obs_seq.associated_interval_ts_exact(cut_off, cut_off) {
@@ -488,6 +490,12 @@ impl<G: Scope<Timestamp = TDataTime>> FutureOperators<G> for MonitorStream<G> {
                                         if let Some(cap) = cap.as_mut() {
                                             cap.downgrade(&TimePoint(a + 1));
                                         }
+
+                                        betas.retain(|_, beta| {
+                                            !beta.clean_up(a, interval, &mut obs_seq)
+                                        });
+
+                                        obs_seq.clean_up(a);
                                     }
                                     _ => {}
                                 };
@@ -515,7 +523,7 @@ impl<G: Scope<Timestamp = TDataTime>> FutureOperators<G> for MonitorStream<G> {
         let mut betas: HashMap<Vec<Constant>, Box<dyn OverlapFreeSequencesFuture>> = HashMap::with_capacity(8);
         let out = stream_out_range;
 
-        dprintln(format!("Eventually Infinite"));
+        //dprintln(format!("Eventually Infinite"));
 
         let (output_stream, output_time, output_data) = binary_advanced_loop_frontier(self, time_stream, "Eventually finite", Pipeline, Pipeline, move |capability, _info| {
             let mut data_vec = Vec::new();
@@ -529,7 +537,7 @@ impl<G: Scope<Timestamp = TDataTime>> FutureOperators<G> for MonitorStream<G> {
                         notifier.notify_at(time.delayed(&TimePoint(tp)));
                         data.swap(&mut time_vec);
                         for ts in time_vec.drain(..) {
-                            dprintln(format!("\n\n@{tp} Time"));
+                            //dprintln(format!("\n\n@{tp} Time"));
                             if interval.get_raw_start() != 0 {
                                 obs_seq.insert(tp, ts);
                             }
@@ -538,11 +546,10 @@ impl<G: Scope<Timestamp = TDataTime>> FutureOperators<G> for MonitorStream<G> {
                         for (tuple, beta) in betas.iter_mut() {
                             if beta.relevant(tp) {
                                 let res = beta.update(interval, &mut obs_seq, 0..0);
-                                dprintln(format!("Time {:?}", res));
+                                //dprintln(format!("Time {:?}", res));
                                 out(res, tuple.clone(), &mut results);
                             }
                         }
-
 
                         if level == 1 || level == 3 {
                             time_feedback.session(&time).give(vec![]);
@@ -558,7 +565,7 @@ impl<G: Scope<Timestamp = TDataTime>> FutureOperators<G> for MonitorStream<G> {
                         data.swap(&mut data_vec);
                         for tuple in data_vec.drain(..) {
 
-                            dprintln(format!("\n\n@{tp} Beta: {:?}", tuple));
+                            //dprintln(format!("\n\n@{tp} Beta: {:?}", tuple));
                             let res = if betas.contains_key(&tuple) {
                                 if let Some(beta) = betas.get_mut(&tuple) {
                                     beta.insert(tp, interval, &mut obs_seq)
@@ -571,7 +578,7 @@ impl<G: Scope<Timestamp = TDataTime>> FutureOperators<G> for MonitorStream<G> {
                                 betas.insert(tuple.clone(), beta);
                                 x
                             };
-                            dprintln(format!("Beta {:?}", res));
+                            //dprintln(format!("Beta {:?}", res));
                             out(res, tuple, &mut results);
                         };
 
@@ -591,7 +598,23 @@ impl<G: Scope<Timestamp = TDataTime>> FutureOperators<G> for MonitorStream<G> {
 
                 notifier.for_each(&[time_input.frontier(), data_input.frontier()], |time, _| {
                     if let TimePoint(tp) = time.time() {
-                        // no clean up
+                        if let Literal(current_ts) = obs_seq.associated_interval_ts_exact(*tp, *tp)  {
+                            let upper_bound = interval.get_raw_start();
+
+                            if upper_bound <= current_ts {
+                                let cut_off = current_ts - upper_bound;
+                                match obs_seq.associated_interval_ts_exact(cut_off, cut_off) {
+                                    Literal(a) | InfinityIntervalsReturn::Interval(a, _) => {
+                                        betas.retain(|_, beta| {
+                                            !beta.clean_up(a, interval, &mut obs_seq)
+                                        });
+
+                                        obs_seq.clean_up(a);
+                                    }
+                                    _ => {}
+                                };
+                            }
+                        }
                     }
                 });
 

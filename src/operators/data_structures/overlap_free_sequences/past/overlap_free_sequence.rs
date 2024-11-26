@@ -170,13 +170,7 @@ impl OverlapFreeSequencesPast for BetaSatisfaction0 {
         self.max_tp = max_tp(self.max_tp, max_tps);
     }
 
-    fn min_tp(self: &mut Self) -> Option<usize> {
-        if let Some(beta) = self.satisfactions_sat_0.get(0) {
-            Some(beta.tp)
-        } else {
-            None
-        }
-    }
+    fn min_tp(self: &mut Self) -> Option<usize> { if let Some(beta) = self.satisfactions_sat_0.get(0) { Some(beta.tp) } else { None } }
 }
 
 impl OverlapFreeSequencesPast for BetaSatisfactionA {
@@ -200,13 +194,7 @@ impl OverlapFreeSequencesPast for BetaSatisfactionA {
         self.max_tp = max_tp(self.max_tp, max_tps);
     }
 
-    fn min_tp(self: &mut Self) -> Option<usize> {
-        if let Some(beta) = self.satisfactions_sat_a.get(0) {
-            Some(beta.lowest_tp)
-        } else {
-            None
-        }
-    }
+    fn min_tp(self: &mut Self) -> Option<usize> { if let Some(beta) = self.satisfactions_sat_a.get(0) { Some(beta.lowest_tp) } else { None } }
 }
 
 fn clean_up_0_b(betas: &mut BetaSatisfaction0, frontier_tp: usize, interval: TimeInterval, obs_seq: &mut ObservationSequence) -> bool {

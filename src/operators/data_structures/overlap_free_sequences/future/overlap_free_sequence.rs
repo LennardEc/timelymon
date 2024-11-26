@@ -1,5 +1,6 @@
 use std::collections::BTreeSet;
 use std::ops::Range;
+use crate::constants::RESERVED_EXTRA_SPACE;
 use crate::operators::data_structures::observation_sequence::ObservationSequence;
 use crate::operators::data_structures::overlap_free_sequences::future::variant_0_b::{eventually_insert_0_b, insert_variant_0_b, process_time_eventually_0_b, update_variant_0_b};
 use crate::operators::data_structures::overlap_free_sequences::future::variant_0_inf::{eventually_insert_0_inf, insert_variant_0_inf, is_relevant_0_inf, process_time_eventually_0_inf, update_variant_0_inf};
@@ -100,7 +101,12 @@ impl OverlapFreeSequencesFuture for BetaSatisfaction0 {
     }
 
     fn clean_up(self: &mut Self, frontier_tp: usize, interval: TimeInterval, obs_seq: &mut ObservationSequence) -> bool {
-        true
+        if interval.is_infinite() {
+            self.timepoints.remove(&frontier_tp);
+            false
+        } else {
+            clean_up_0_b(self, frontier_tp)
+        }
     }
 
     fn set_max_tp(self: &mut Self, max_tps: usize) {
@@ -123,10 +129,54 @@ impl OverlapFreeSequencesFuture for BetaSatisfactionA {
     }
 
     fn clean_up(self: &mut Self, frontier_tp: usize, interval: TimeInterval, obs_seq: &mut ObservationSequence) -> bool {
-        true
+        if interval.is_infinite() {
+            self.timepoints.remove(&frontier_tp);
+            false
+        } else {
+            clean_up_a_b(self, frontier_tp)
+        }
     }
 
     fn set_max_tp(self: &mut Self, max_tps: usize) {
         self.max_tp = max_tp(self.max_tp, max_tps);
     }
+}
+
+
+fn clean_up_0_b(betas: &mut BetaSatisfaction0, frontier_tp: usize) -> bool {
+    let mut remove = false;
+    if let Some(beta) = betas.satisfactions_sat_0.get(0) {
+        if beta.tp < frontier_tp { remove = true; }
+    }
+
+    if remove {
+        let _ = betas.satisfactions_sat_0.remove(0);
+    }
+
+    let is_empty = betas.satisfactions_sat_0.is_empty();
+    if !is_empty {
+        betas.satisfactions_sat_0.shrink_to(betas.satisfactions_sat_0.len() + RESERVED_EXTRA_SPACE);
+    }
+
+    betas.timepoints.remove(&frontier_tp);
+    is_empty
+}
+
+fn clean_up_a_b(betas: &mut BetaSatisfactionA, frontier_tp: usize) -> bool {
+    let mut remove = false;
+    if let Some(beta) = betas.satisfactions_sat_a.get(0) {
+        if beta.highest_tp < frontier_tp { remove = true; }
+    }
+
+    if remove {
+        let _ = betas.satisfactions_sat_a.remove(0);
+    }
+
+    let is_empty = betas.satisfactions_sat_a.is_empty();
+    if !is_empty {
+        betas.satisfactions_sat_a.shrink_to(betas.satisfactions_sat_a.len() + RESERVED_EXTRA_SPACE);
+    }
+
+    betas.timepoints.remove(&frontier_tp);
+    is_empty
 }

@@ -316,9 +316,8 @@ impl<'a, G: Scope<Timestamp = TDataTime>> DataflowConstructor<G> {
             }
             Eventually(e1, interval) =>{
                 let (at, stream) = self.create_stream_from_evaluation_plan(visitor, *e1.clone(), options.clone(), let_stream_map, let_attrs_map);
-                if options.get_flow_control() == false {
+                if false { //options.get_flow_control() == false {
                     if options.get_advanced_flow_control() {
-                        println!("Eventually advanced");
                         let mut scope = stream.scope();
                         options.set_future_flow_control_level(3);
                         let (loop_time_handle, loop_time_stream) = scope.feedback(Top);
@@ -341,7 +340,6 @@ impl<'a, G: Scope<Timestamp = TDataTime>> DataflowConstructor<G> {
 
                         (at.clone(), output)
                     } else {
-                        println!("Eventually basic");
                         let mut scope = stream.scope();
                         options.set_future_flow_control_level(1);
                         let (loop_handle, loop_stream) = scope.feedback(Top);
@@ -366,7 +364,6 @@ impl<'a, G: Scope<Timestamp = TDataTime>> DataflowConstructor<G> {
                         (at.clone(), stream.distribute(&mut 0, false, &vec![], &at).
                             eventually_infinite(visitor, &self.time_stream.broadcast(), &at, interval, options).1)
                     } else {
-                        println!("Raw Eventually");
                         (at.clone(), stream.distribute(&mut 0, false, &vec![], &at).
                             eventually_finite(visitor, &self.time_stream.broadcast(), &at, interval, options).1)
                     }
@@ -376,18 +373,14 @@ impl<'a, G: Scope<Timestamp = TDataTime>> DataflowConstructor<G> {
             Since(e1, e2, interval) => {
                 let (at, alpha_stream) = self.create_stream_from_evaluation_plan(visitor, *e1.clone(), options.clone(), let_stream_map, let_attrs_map);
                 let (at1, beta_stream) = self.create_stream_from_evaluation_plan(visitor, *e2.clone(), options.clone(), let_stream_map, let_attrs_map);
-
                 if interval.is_infinite() {
                     if options.get_flow_control() == false {
                         if options.get_advanced_flow_control() {
                             options.set_past_flow_control_level(3);
-
                             let (loop_time_handle, loop_time_stream) = self.time_stream.scope().feedback(TimePoint(1));
                             let (loop_alpha_handle, loop_alpha_stream) = alpha_stream.scope().feedback(TimePoint(1));
                             let (loop_beta_handle, loop_beta_stream) = beta_stream.scope().feedback(TimePoint(1));
                             let buffer_input_stream = self.time_stream.broadcast().time_buffer(&loop_time_stream);
-
-
                             let (_, output, alpha_output, beta_output, time_output) = alpha_stream
                                 .distribute(&mut 0, true, &at, &at1)
                                 .data_buffer(&loop_alpha_stream, options.get_flow_control_batches())
