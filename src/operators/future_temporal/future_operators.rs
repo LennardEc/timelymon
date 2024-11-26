@@ -523,8 +523,6 @@ impl<G: Scope<Timestamp = TDataTime>> FutureOperators<G> for MonitorStream<G> {
         let mut betas: HashMap<Vec<Constant>, Box<dyn OverlapFreeSequencesFuture>> = HashMap::with_capacity(8);
         let out = stream_out_range;
 
-        //dprintln(format!("Eventually Infinite"));
-
         let (output_stream, output_time, output_data) = binary_advanced_loop_frontier(self, time_stream, "Eventually finite", Pipeline, Pipeline, move |capability, _info| {
             let mut data_vec = Vec::new();
             let mut time_vec = Vec::new();
@@ -537,7 +535,6 @@ impl<G: Scope<Timestamp = TDataTime>> FutureOperators<G> for MonitorStream<G> {
                         notifier.notify_at(time.delayed(&TimePoint(tp)));
                         data.swap(&mut time_vec);
                         for ts in time_vec.drain(..) {
-                            //dprintln(format!("\n\n@{tp} Time"));
                             if interval.get_raw_start() != 0 {
                                 obs_seq.insert(tp, ts);
                             }
@@ -545,6 +542,7 @@ impl<G: Scope<Timestamp = TDataTime>> FutureOperators<G> for MonitorStream<G> {
 
                         for (tuple, beta) in betas.iter_mut() {
                             if beta.relevant(tp) {
+                                //dprintln(format!("\n\n@{tp}  Time {:?}  B {:?}", tuple, interval.get_raw_start()));
                                 let res = beta.update(interval, &mut obs_seq, 0..0);
                                 //dprintln(format!("Time {:?}", res));
                                 out(res, tuple.clone(), &mut results);
@@ -564,8 +562,7 @@ impl<G: Scope<Timestamp = TDataTime>> FutureOperators<G> for MonitorStream<G> {
                         notifier.notify_at(time.delayed(&TimePoint(tp)));
                         data.swap(&mut data_vec);
                         for tuple in data_vec.drain(..) {
-
-                            //dprintln(format!("\n\n@{tp} Beta: {:?}", tuple));
+                            //dprintln(format!("\n\n@{tp}  Beta {:?}  B {:?}", tuple, interval.get_raw_start()));
                             let res = if betas.contains_key(&tuple) {
                                 if let Some(beta) = betas.get_mut(&tuple) {
                                     beta.insert(tp, interval, &mut obs_seq)
