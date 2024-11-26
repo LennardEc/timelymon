@@ -1,3 +1,4 @@
+use std::cmp::{max, min};
 use std::ops::Range;
 use crate::operators::data_structures::observation_sequence::{ObservationSequence, TimeSeq};
 use crate::operators::data_structures::observation_sequence::InfinityIntervalsReturn::{Interval, Literal};
@@ -61,9 +62,9 @@ pub fn eventually_insert_a_inf(betas: &mut BetaSatisfactionA, tp: usize, lowest:
     if tp > beta.highest_tp {
         result.push(beta.highest+1..highest+1);
 
-        beta.highest_tp = tp;
-        beta.lowest_tp = tp;
-        beta.highest = highest;
+        beta.highest_tp = max(beta.highest_tp, tp);
+        beta.lowest_tp  = min(beta.lowest_tp, tp);
+        beta.highest    = max(beta.highest, highest);
         return result
     }
 
@@ -85,7 +86,6 @@ pub fn update_variant_a_inf(betas: &mut BetaSatisfactionA, time_interval: TimeIn
 fn process_unpark_eventually_a_inf(betas: &mut BetaSatisfactionA, time_interval: TimeInterval, obs_seq: &mut ObservationSequence) -> Vec<(usize, usize)> {
     let mut pending_updates = Vec::new();
     let mut to_remove = Vec::new();
-
     for index in 0..betas.parked.len() {
         if let Some(new_upper) = process_time_eventually_a_inf_in(betas.parked[index].highest_tp, obs_seq, time_interval) {
             pending_updates.push((betas.parked[index].highest_tp, new_upper));
@@ -129,9 +129,9 @@ fn process_time_eventually_a_inf_in(beta_tp: usize, obs_seq : &mut ObservationSe
                 Literal(b) | Interval(_, b) => { Some(b) } _ => None
             }
         }
-        Interval(low_ts, _up_ts) => {
+        Interval(low_ts, _) => {
             if low_ts < interval.get_raw_start() { return None }
-            match obs_seq.associated_lower_bound_ts(low_ts - interval.get_raw_start()) {
+            match obs_seq.associated_upper_bound_ts(low_ts - interval.get_raw_start()) {
                 Literal(b) | Interval(_, b) => { Some(b) } _ => None
             }
         } _ => None
