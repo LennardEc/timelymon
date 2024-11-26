@@ -41,8 +41,7 @@ struct DataflowConstructor<G: Scope<Timestamp = TDataTime>> {
     data_stream: Stream<G, Formula>,
     stream_map: HashMap<Expr, (Vec<String>, MonitorStream<G>)>,
     time_stream: Stream<G, usize>,
-    expr_to_base: HashMap<Expr, usize>,
-    source_handles: Vec<Stream<G, Valuation>>,
+    expr_to_base: HashMap<Expr, Stream<G, Valuation>>,
 }
 
 pub fn create_dataflow<G: Scope<Timestamp = TDataTime>>(policy: Formula, data_stream: DataStream<G>, time_stream: TimeStream<G>, options: OperatorOptions) -> (Vec<String>, MonitorStream<G>) {
@@ -50,7 +49,7 @@ pub fn create_dataflow<G: Scope<Timestamp = TDataTime>>(policy: Formula, data_st
     let optimized_plan = optimize_evaluation_plan(plan.clone());
 
     let blue_prints = extract_base_blue_prints(optimized_plan.clone());
-    let (mapping, source_op) = SourceBase::source_base(&data_stream, blue_prints);
+    let mapping = SourceBase::source_base(&data_stream, blue_prints);
     let output_time_steam = time_stream.clone();
 
     let mut dataflow_constructor = DataflowConstructor {
@@ -58,7 +57,6 @@ pub fn create_dataflow<G: Scope<Timestamp = TDataTime>>(policy: Formula, data_st
         stream_map: HashMap::new(),
         time_stream,
         expr_to_base: mapping,
-        source_handles: source_op,
     };
     let mut visitor = 1;
     dataflow_constructor.create_stream(&mut visitor, optimized_plan.clone(), options.clone());
@@ -185,8 +183,8 @@ impl<'a, G: Scope<Timestamp = TDataTime>> DataflowConstructor<G> {
                         return (new_attrs, stream);
                     }
                 }*/
-                if let Some(output_id) = self.expr_to_base.get(&plan) {
-                    (new_attrs, self.source_handles[*output_id].clone())
+                if let Some(output) = self.expr_to_base.get(&plan) {
+                    (new_attrs, output.clone())
                 } else {
                     panic!("Output stream for {:?} is missing", plan)
                 }

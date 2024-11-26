@@ -13,11 +13,11 @@ use crate::types::{Valuation, TDataTime};
 use crate::types::TDataTime::{TimePoint};
 
 pub trait SourceBase<G: Scope<Timestamp = TDataTime>> {
-    fn source_base(&self, blue_prints: Vec<Expr>) -> (HashMap<Expr, usize>, Vec<Stream<G, Valuation>>);
+    fn source_base(&self, blue_prints: Vec<Expr>) -> (HashMap<Expr, Stream<G, Valuation>>);
 }
 
 impl<G: Scope<Timestamp = TDataTime>> SourceBase<G> for Stream<G, Formula> {
-    fn source_base(&self, blue_print: Vec<Expr>) -> (HashMap<Expr, usize>, Vec<Stream<G, Valuation>>) {
+    fn source_base(&self, blue_print: Vec<Expr>) -> (HashMap<Expr, Stream<G, Valuation>>) {
         let mut expr_to_output = HashMap::new();
         let mut blue_prints : HashMap<String, Vec<(bool, Expr, usize, usize)>> = HashMap::new();
         let exchange = Exchange::new(move |event|
@@ -29,20 +29,21 @@ impl<G: Scope<Timestamp = TDataTime>> SourceBase<G> for Stream<G, Formula> {
         );
 
         if blue_print.is_empty() {
-            return (HashMap::new(), Vec::new())
+            return HashMap::new()
         }
 
         // initialize all prints
+        let mut tmp_blue_prints = Vec::new();
         for (i, blue) in blue_print.iter().enumerate() {
             if let Expr::Fact(name, args) = blue.clone() {
-                expr_to_output.insert(blue.clone(), i);
+                tmp_blue_prints.push((blue.clone(), i));
                 let simple = is_simple_mode(args.clone());
                 blue_prints.entry(name).or_insert_with(|| Vec::new()).push((simple, blue.clone(), 0, i));
             }
         }
 
         // create blue print to output handle
-        let output = unary_frontier_n_out(self, blue_print.len(),"Source Base Stream", exchange, move |_cap, _info| {
+        let outputs = unary_frontier_n_out(self, blue_print.len(),"Source Base Stream", exchange, move |_cap, _info| {
             let mut notifier = FrontierNotificator::new();
             let mut stash: HashMap<usize, HashSet<Formula>> = HashMap::new();
 
@@ -159,7 +160,11 @@ impl<G: Scope<Timestamp = TDataTime>> SourceBase<G> for Stream<G, Formula> {
             }
         });
 
-        (expr_to_output, output)
+        for (expr, i) in tmp_blue_prints.clone() {
+            expr_to_output.insert(expr, outputs[i].clone());
+        }
+
+        expr_to_output
     }
 }
 
