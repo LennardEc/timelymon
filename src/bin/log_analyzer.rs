@@ -37,7 +37,7 @@ fn main() {
         for line_res in BufReader::new(f).lines() {
             if let Ok(line) = line_res {
                 match parser_extended_wrapper(line) {
-                    ParserReturn::Data(tp, ts, val) => {
+                    ParserReturn::Data(tp, _ts, val) => {
                         match events_per_timepoint.entry(tp) {
                             Occupied(mut entry) => {
                                 let value = entry.get_mut();

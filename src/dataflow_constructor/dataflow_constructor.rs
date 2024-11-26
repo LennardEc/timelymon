@@ -314,8 +314,9 @@ impl<'a, G: Scope<Timestamp = TDataTime>> DataflowConstructor<G> {
             }
             Eventually(e1, interval) =>{
                 let (at, stream) = self.create_stream_from_evaluation_plan(visitor, *e1.clone(), options.clone(), let_stream_map, let_attrs_map);
-                if false { //options.get_flow_control() == false {
-                    if options.get_advanced_flow_control() {
+                if options.get_flow_control() == false {
+                    if !options.get_advanced_flow_control() {
+                        println!(" Advanced flow");
                         let mut scope = stream.scope();
                         options.set_future_flow_control_level(3);
                         let (loop_time_handle, loop_time_stream) = scope.feedback(Top);
@@ -338,6 +339,7 @@ impl<'a, G: Scope<Timestamp = TDataTime>> DataflowConstructor<G> {
 
                         (at.clone(), output)
                     } else {
+                        println!(" Simple flow");
                         let mut scope = stream.scope();
                         options.set_future_flow_control_level(1);
                         let (loop_handle, loop_stream) = scope.feedback(Top);

@@ -110,12 +110,10 @@ fn eventually_handle_pred_succ(betas: &mut BetaSatisfaction0, lowest: usize, pre
 }
 fn eventually_insert_0_b_handle_multi_pred(betas: &mut BetaSatisfaction0, tp: usize, lowest: usize, highest: usize, index: usize) -> Vec<Range<usize>> {
     let mut range = Vec::new();
-    let mut remove_stack = Vec::new();
     let mut offset: usize = 0;
 
-    let (tmp_remove_stack, tmp_offset, _) = remove_loop(betas, index, lowest);
+    let (remove_stack, tmp_offset, _) = remove_loop(betas, index, lowest);
     offset += tmp_offset;
-    remove_stack = tmp_remove_stack;
 
     let pred = betas.satisfactions_sat_0.get_mut(index-offset).unwrap();
 
@@ -154,7 +152,7 @@ fn eventually_insert_0_b_handle_single_pred(betas: &mut BetaSatisfaction0, tp: u
 
 fn eventually_insert_0_b_handle_succ(betas: &mut BetaSatisfaction0, tp: usize, lowest: usize, index: usize) -> Vec<Range<usize>> {
     let mut ranges = Vec::new();
-    let mut succ = betas.satisfactions_sat_0.get_mut(index).unwrap();
+    let succ = betas.satisfactions_sat_0.get_mut(index).unwrap();
     if lowest < succ.lowest {
         ranges.push(lowest..succ.lowest);
         succ.lowest = lowest;

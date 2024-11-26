@@ -58,7 +58,9 @@ impl<G: Scope<Timestamp = TDataTime>> DataBuffers<G> for MonitorStream<G> {
 
                 input2.for_each(|_time, data| {
                     data.swap(&mut vector_loop);
+                    //println!(" Input channel {:?}", vector_loop);
                     if !vector_loop.is_empty() {
+                        //println!("   Send data");
                         send_data = true;
                         vector_loop.clear();
                     }
@@ -113,6 +115,7 @@ impl<G: Scope<Timestamp = TDataTime>> DataBuffers<G> for MonitorStream<G> {
                 });
 
                 let f0 = [input1.frontier()].iter().all(|f| f.frontier() == top_chain.borrow() || !f.less_equal(&Top));
+                //println!(" f0 {:?}\n Stash {:?}", f0, stash.len());
                 if stash.is_empty() && f0 {
                     cap = None;
                 }

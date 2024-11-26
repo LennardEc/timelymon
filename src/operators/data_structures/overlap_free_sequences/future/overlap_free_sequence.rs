@@ -100,7 +100,7 @@ impl OverlapFreeSequencesFuture for BetaSatisfaction0 {
         (self.relevant)(self, tp)
     }
 
-    fn clean_up(self: &mut Self, frontier_tp: usize, interval: TimeInterval, obs_seq: &mut ObservationSequence) -> bool {
+    fn clean_up(self: &mut Self, frontier_tp: usize, interval: TimeInterval, _obs_seq: &mut ObservationSequence) -> bool {
         if interval.is_infinite() {
             self.timepoints.remove(&frontier_tp);
             false
@@ -128,7 +128,7 @@ impl OverlapFreeSequencesFuture for BetaSatisfactionA {
         (self.relevant)(self, tp)
     }
 
-    fn clean_up(self: &mut Self, frontier_tp: usize, interval: TimeInterval, obs_seq: &mut ObservationSequence) -> bool {
+    fn clean_up(self: &mut Self, frontier_tp: usize, interval: TimeInterval, _obs_seq: &mut ObservationSequence) -> bool {
         if interval.is_infinite() {
             self.timepoints.remove(&frontier_tp);
             false

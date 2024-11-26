@@ -22,9 +22,7 @@ pub fn new_order_shuffle(x: Vec<usize>) -> Vec<usize> {
     t
 }
 
-fn old_order(x: Vec<usize>) -> Vec<usize> {
-    return x
-}
+pub fn id(x: Vec<usize>) -> Vec<usize> { x }
 
 pub fn print_output_result(res: Vec<(usize, Vec<Arg>)>) {
     println!("Output: ");

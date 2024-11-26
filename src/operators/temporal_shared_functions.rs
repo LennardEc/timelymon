@@ -133,32 +133,6 @@ pub fn process_alpha(tuple: Vec<Constant>, alphas: &mut HashMap<Vec<Constant>, P
     return res;
 }
 
-pub fn stream_deduplicated_output(vals : Vec<usize>, tuple: Vec<Constant>, results : &mut HashMap<usize, (HashSet<Valuation>, Vec<Valuation>)>) {
-    for tp_tmp in vals {
-        if let Some(res) = results.get_mut(&tp_tmp) {
-            if res.0.insert(tuple.clone()) {
-                res.1.push(tuple.clone())
-            }
-        } else {
-            let tmp = results.entry(tp_tmp).or_insert((HashSet::new(), Vec::new()));
-            tmp.0.insert(tuple.clone());
-            tmp.1.push(tuple.clone());
-        }
-    }
-}
-
-pub fn stream_not_deduplicated_output(vals : Vec<usize>, tuple: Vec<Constant>, results : &mut HashMap<usize, (HashSet<Valuation>, Vec<Valuation>)>) {
-    for tp_tmp in vals {
-        results.entry(tp_tmp).or_insert((HashSet::new(), Vec::new())).1.push(tuple.clone());
-    }
-}
-
-pub fn stream_out(vals : Vec<usize>, tuple: Vec<Constant>, results : &mut HashMap<usize, Vec<Valuation>>) {
-    for tp_tmp in vals {
-        results.entry(tp_tmp).or_insert(Vec::new()).push(tuple.clone());
-    }
-}
-
 pub fn stream_out_range(vals : Vec<Range<usize>>, tuple: Vec<Constant>, results : &mut HashMap<usize, Vec<Valuation>>) {
     for tp_tmp in vals {
         for tp in tp_tmp {
@@ -166,55 +140,6 @@ pub fn stream_out_range(vals : Vec<Range<usize>>, tuple: Vec<Constant>, results 
         }
     }
 }
-
-pub fn process_interval(val : &mut (usize,usize,usize,bool), lower: usize, upper: usize) -> Vec<usize> {
-    return if val.3 {
-        let left_interval = if val.1 > lower {
-            let x = lower..val.1;
-            val.1 = lower;
-            x
-        } else {0..0};
-
-        let right_interval = if val.2 < upper {
-            let x = val.2+1..upper+1;
-            val.2 = upper;
-            x
-        } else {0..0};
-
-        left_interval.chain(right_interval).collect::<Vec<usize>>()
-    } else {
-        val.1 = lower;
-        val.2 = upper;
-        val.3 = true;
-        (lower..upper+1).collect::<Vec<usize>>()
-    }
-}
-pub fn process_literal(val : &mut (usize,usize,usize,bool), tp: usize) -> Vec<usize> {
-    return if val.3 {
-        // check relevancy
-        if tp < val.2 && val.1 < tp {
-            return vec![]
-        }
-
-        let left_interval = if val.1 > tp {
-            let x = tp..val.1;
-            val.1 = tp;
-            x
-        } else if val.2 < tp {
-            let x = val.2+1..tp+1;
-            val.2 = tp;
-            x
-        } else {0..0};
-
-        left_interval.collect::<Vec<usize>>()
-    } else {
-        val.1 = tp;
-        val.2 = tp;
-        val.3 = true;
-        vec![tp]
-    }
-}
-
 pub fn build_range(range: Range<usize>, tp: usize) -> Range<usize> {
     if tp < range.end {
         tp..range.end

@@ -43,37 +43,6 @@ pub fn ternary_frontier<Data: 'static + Clone, B, L, G, P1, P2, P3>(
     output_stream
 }
 
-pub fn unary_simple_loop_frontier<Data: 'static + Clone, B, L, G, P1>(lhs_stream : &Stream<G, Data>, name: &str, lhs_pact : P1, constructor: B) -> (Stream<G, Data>, Stream<G, Data>)
-    where
-        G: Scope<Timestamp = TDataTime>,
-        B: FnOnce(Capability<TDataTime>, OperatorInfo) -> L,
-        L: FnMut(
-            &mut FrontieredInputHandle<G::Timestamp, Data, P1::Puller>,
-            &mut OutputHandle<G::Timestamp, Data, Tee<G::Timestamp, Data>>,
-            &mut OutputHandle<G::Timestamp, Data, Tee<G::Timestamp, Data>>)+'static,
-        P1: ParallelizationContract<TDataTime, Data> {
-    let scope = lhs_stream.scope();
-    let mut builder = OperatorBuilder::new(name.to_owned(), scope.clone());
-    let operator_info = builder.operator_info();
-
-    let mut lhs_input = builder.new_input(&lhs_stream, lhs_pact);
-    let (mut loop_output_wrapper, loop_output_stream) = builder.new_output();
-    let (mut output_wrapper, output_stream) = builder.new_output();
-
-    builder.build(move |mut capability| {
-        let capability = capability.pop().unwrap();
-        let mut logic = constructor(capability, operator_info);
-        move |frontiers| {
-            let mut lhs_handle = FrontieredInputHandle::new(&mut lhs_input, &frontiers[0]);
-            let mut loop_output_handle = loop_output_wrapper.activate();
-            let mut output_handle = output_wrapper.activate();
-            logic(&mut lhs_handle, &mut output_handle, &mut loop_output_handle);
-        }
-    });
-    (output_stream, loop_output_stream)
-}
-
-
 pub fn unary_frontier_n_out<Data: 'static + Clone, B, L, G, P1>(lhs_stream : &Stream<G, Formula>, n_outs: usize, name: &str, lhs_pact : P1, constructor: B) -> Vec<Stream<G, Data>>
     where
         G: Scope<Timestamp = TDataTime>,

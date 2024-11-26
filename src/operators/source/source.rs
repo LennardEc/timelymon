@@ -13,11 +13,11 @@ use crate::types::{Valuation, TDataTime};
 use crate::types::TDataTime::{TimePoint};
 
 pub trait SourceBase<G: Scope<Timestamp = TDataTime>> {
-    fn source_base(&self, blue_prints: Vec<Expr>) -> (HashMap<Expr, Stream<G, Valuation>>);
+    fn source_base(&self, blue_prints: Vec<Expr>) -> HashMap<Expr, Stream<G, Valuation>>;
 }
 
 impl<G: Scope<Timestamp = TDataTime>> SourceBase<G> for Stream<G, Formula> {
-    fn source_base(&self, blue_print: Vec<Expr>) -> (HashMap<Expr, Stream<G, Valuation>>) {
+    fn source_base(&self, blue_print: Vec<Expr>) -> HashMap<Expr, Stream<G, Valuation>> {
         let mut expr_to_output = HashMap::new();
         let mut blue_prints : HashMap<String, Vec<(bool, Expr, usize, usize)>> = HashMap::new();
         let exchange = Exchange::new(move |event|
