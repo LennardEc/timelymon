@@ -500,8 +500,8 @@ impl TimeSeq for ObservationSequence {
     fn associated_upper_bound_ts(&mut self, ts: usize) -> InfinityIntervalsReturn {
         let ind = find_index_ts(&self.observations, ts).unwrap_or(0);
         return match self.observations[ind] {
-            Literal(a, _) => {
-                InfinityIntervalsReturn::Literal(a)
+            Literal(a, b) => {
+                if ts >= b { InfinityIntervalsReturn::Literal(a) } else { Empty }
             }
             Interval(_, _, low_ts, up_ts) => {
                 if ts == low_ts {
@@ -552,16 +552,16 @@ impl TimeSeq for ObservationSequence {
                     }
                 } else {
                     if ind > 0 {
-                        if let Literal(a, _) = self.observations[ind - 1] {
-                            InfinityIntervalsReturn::Literal(a)
+                        if let Literal(a, b) = self.observations[ind - 1] {
+                            if ts >= b { InfinityIntervalsReturn::Literal(a) } else { Empty }
                         } else { Empty }
                     } else { Empty }
                 }
             }
             InfInterval(_, _) => {
                 if ind > 0 {
-                    if let Literal(a, _) = self.observations[ind - 1] {
-                        InfinityIntervalsReturn::Literal(a)
+                    if let Literal(a, b) = self.observations[ind - 1] {
+                        if ts >= b { InfinityIntervalsReturn::Literal(a) } else { Empty }
                     } else { Empty }
                 } else { Empty }
             }

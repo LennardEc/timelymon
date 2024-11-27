@@ -5,6 +5,7 @@ use timely::dataflow::{Scope, Stream};
 use timely::dataflow::channels::pact::Pipeline;
 use timely::dataflow::operators::{FrontierNotificator, Operator};
 use timely::progress::Antichain;
+use crate::constants::dprintln;
 use crate::dataflow_constructor::dataflow_constructor::{MonitorStream, TimeStream};
 use crate::types::{OperatorOptions, Valuation, TDataTime};
 use crate::types::TDataTime::{TimePoint, Top};
@@ -541,9 +542,9 @@ impl<G: Scope<Timestamp = TDataTime>> FutureOperators<G> for MonitorStream<G> {
 
                         for (tuple, beta) in betas.iter_mut() {
                             if beta.relevant(tp) {
-                                //dprintln(format!("\n\n@{tp}  Time {:?}  B {:?}", tuple, interval.get_raw_start()));
+                                dprintln(format!("\n\n@{tp}  Time {:?}  B {:?}", tuple, interval.get_raw_start()));
                                 let res = beta.update(interval, &mut obs_seq, 0..0);
-                                //dprintln(format!("Time {:?}", res));
+                                dprintln(format!("Time {:?}", res));
                                 out(res, tuple.clone(), &mut results);
                             }
                         }
@@ -561,7 +562,7 @@ impl<G: Scope<Timestamp = TDataTime>> FutureOperators<G> for MonitorStream<G> {
                         notifier.notify_at(time.delayed(&TimePoint(tp)));
                         data.swap(&mut data_vec);
                         for tuple in data_vec.drain(..) {
-                            //dprintln(format!("\n\n@{tp}  Beta {:?}  B {:?}", tuple, interval.get_raw_start()));
+                            dprintln(format!("\n\n@{tp}  Beta {:?}  B {:?}", tuple, interval.get_raw_start()));
                             let res = if betas.contains_key(&tuple) {
                                 if let Some(beta) = betas.get_mut(&tuple) {
                                     beta.insert(tp, interval, &mut obs_seq)
@@ -574,7 +575,7 @@ impl<G: Scope<Timestamp = TDataTime>> FutureOperators<G> for MonitorStream<G> {
                                 betas.insert(tuple.clone(), beta);
                                 x
                             };
-                            //dprintln(format!("Beta {:?}", res));
+                            dprintln(format!("Beta {:?}", res));
                             out(res, tuple, &mut results);
                         };
 

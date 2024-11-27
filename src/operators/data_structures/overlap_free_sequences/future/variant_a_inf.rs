@@ -129,7 +129,7 @@ fn process_time_eventually_a_inf_in(beta_tp: usize, obs_seq : &mut ObservationSe
                 Literal(b) | Interval(_, b) => { Some(b) } _ => None
             }
         }
-        Interval(low_ts, _) => {
+        Interval(low_ts, up_ts) => {
             if low_ts < interval.get_raw_start() { return None }
             match obs_seq.associated_upper_bound_ts(low_ts - interval.get_raw_start()) {
                 Literal(b) | Interval(_, b) => { Some(b) } _ => None
@@ -140,6 +140,4 @@ fn process_time_eventually_a_inf_in(beta_tp: usize, obs_seq : &mut ObservationSe
 
 pub fn process_time_eventually_a_inf(_betas: &mut BetaSatisfactionA, _time_interval: TimeInterval, _obs_seq: &mut ObservationSequence, _range: Range<usize>) -> Vec<Range<usize>> { vec![] }
 
-pub fn is_relevant_a_inf(_beta: &mut BetaSatisfactionA, _tp: usize) -> bool {
-    true
-}
+pub fn is_relevant_a_inf(_beta: &mut BetaSatisfactionA, _tp: usize) -> bool { true }
