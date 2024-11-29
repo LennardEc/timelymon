@@ -263,8 +263,7 @@ pub fn process_time_eventually_a_b(betas: &mut BetaSatisfactionA, time_interval:
         let (beta_index, range) = pending_updates[update_counter].clone();
         let new_lowest = range.start.clone();
         let new_highest = range.end.clone();
-        let adjusted_beta_index_raw = beta_index as isize - off_set as isize;
-        let adjusted_beta_index = if adjusted_beta_index_raw < 0 { 0usize } else { adjusted_beta_index_raw as usize };
+        let adjusted_beta_index = if beta_index < off_set { 0usize } else { (beta_index as isize - off_set as isize) as usize };
 
         if adjusted_beta_index == 0 {
             let new_beta = betas.satisfactions_sat_a.get_mut(adjusted_beta_index).unwrap();
@@ -294,7 +293,8 @@ pub fn process_time_eventually_a_b(betas: &mut BetaSatisfactionA, time_interval:
                 }
                 update_counter += 1;
             } else {
-                let beta = betas.satisfactions_sat_a.get(adjusted_beta_index-off_set).unwrap();
+                let new_ind = if beta_index < off_set { 0usize } else { beta_index-off_set };
+                let beta = betas.satisfactions_sat_a.get(new_ind).unwrap();
                 let mut pred = remove_stack[0].clone();
 
                 if beta.highest < new_highest {

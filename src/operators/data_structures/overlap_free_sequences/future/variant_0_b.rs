@@ -200,7 +200,7 @@ pub fn process_time_eventually_0_b(betas: &mut BetaSatisfaction0, time_interval:
 
         if remove_stack.is_empty() { update_counter += 1 }
 
-        let new_ind = if beta_index > off_set { beta_index-off_set } else { 0usize };
+        let new_ind = if beta_index < off_set { 0usize } else { beta_index-off_set };
         let new_beta = betas.satisfactions_sat_0.get_mut(new_ind).unwrap();
 
         for next_pred in remove_stack {
