@@ -178,5 +178,5 @@ fn clean_up_a_b(betas: &mut BetaSatisfactionA, frontier_tp: usize) -> bool {
     }
 
     betas.timepoints.remove(&frontier_tp);
-    is_empty
+    is_empty && betas.parked.is_empty()
 }
