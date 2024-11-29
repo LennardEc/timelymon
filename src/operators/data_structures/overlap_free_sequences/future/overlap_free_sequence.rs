@@ -146,7 +146,7 @@ impl OverlapFreeSequencesFuture for BetaSatisfactionA {
 fn clean_up_0_b(betas: &mut BetaSatisfaction0, frontier_tp: usize) -> bool {
     let mut remove = false;
     if let Some(beta) = betas.satisfactions_sat_0.get(0) {
-        if beta.tp < frontier_tp { remove = true; }
+        if beta.highest < frontier_tp { remove = true; }
     }
 
     if remove {
@@ -165,7 +165,7 @@ fn clean_up_0_b(betas: &mut BetaSatisfaction0, frontier_tp: usize) -> bool {
 fn clean_up_a_b(betas: &mut BetaSatisfactionA, frontier_tp: usize) -> bool {
     let mut remove = false;
     if let Some(beta) = betas.satisfactions_sat_a.get(0) {
-        if beta.highest_tp < frontier_tp { remove = true; }
+        if beta.highest < frontier_tp { remove = true; }
     }
 
     if remove {

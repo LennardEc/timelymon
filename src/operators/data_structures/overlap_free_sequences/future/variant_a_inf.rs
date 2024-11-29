@@ -129,7 +129,7 @@ fn process_time_eventually_a_inf_in(beta_tp: usize, obs_seq : &mut ObservationSe
                 Literal(b) | Interval(_, b) => { Some(b) } _ => None
             }
         }
-        Interval(low_ts, up_ts) => {
+        Interval(low_ts, _up_ts) => {
             if low_ts < interval.get_raw_start() { return None }
             match obs_seq.associated_upper_bound_ts(low_ts - interval.get_raw_start()) {
                 Literal(b) | Interval(_, b) => { Some(b) } _ => None

@@ -189,32 +189,6 @@ impl<'a, G: Scope<Timestamp = TDataTime>> DataflowConstructor<G> {
                     panic!("Output stream for {:?} is missing", plan)
                 }
             }
-            /*LhsLogic(e1, t, e) => {
-                let (at, lhs) = self.create_stream_from_evaluation_plan(visitor, *e1.clone(), options.clone(), let_stream_map, let_attrs_map);
-                lhs.distribute(&mut 0, false, &at, &vec![]).lhs_logic(self.time_stream.broadcast(), &at, t, e)
-            }
-            RhsLogic(e1, t, e) => {
-                let (at, lhs) = self.create_stream_from_evaluation_plan(visitor, *e1.clone(), options.clone(), let_stream_map, let_attrs_map);
-                lhs.distribute(&mut 0, false, &at, &vec![]).rhs_logic(self.time_stream.broadcast(), &at, t, e)
-            }
-            TemporalBaseJoin(lhs, base, interval, t) => {
-                let (at, temp_stream) = self.create_stream_from_evaluation_plan(visitor, *lhs.clone(), options.clone(), let_stream_map, let_attrs_map);
-                let (at1, base_stream) = self.create_stream_from_evaluation_plan(visitor, *base.clone(), options, let_stream_map, let_attrs_map);
-                let stream = temp_stream.
-                    //distribute(&mut 0, false, &at, &vec![]).
-                    temporal_base_join(base_stream, self.time_stream.broadcast(), &at, &at1, interval, t).1;
-                (merge_variables_string(at.clone(), at1.clone()), stream)
-            }
-            TemporalTemporalJoin(e1, e2, i1, i2, t1, t2) => {
-                let (at, lhs) = self.create_stream_from_evaluation_plan(visitor, *e1.clone(), options.clone(), let_stream_map, let_attrs_map);
-                let (at1, rhs) = self.create_stream_from_evaluation_plan(visitor, *e2.clone(), options, let_stream_map, let_attrs_map);
-                (merge_variables_string(at.clone(), at1.clone()), lhs.temporal_temporal_connective(rhs, self.time_stream.broadcast(), &at, &at1, i1, i2, t1, t2, JOIN).1)
-            }
-            MergedJoinProto(e1, e2, _timeinterval) => {
-                let (at, lhs) = self.create_stream_from_evaluation_plan(visitor, *e1.clone(), options.clone(), let_stream_map, let_attrs_map);
-                let (at1, rhs) = self.create_stream_from_evaluation_plan(visitor, *e2.clone(), options, let_stream_map, let_attrs_map);
-                (merge_variables_string(at.clone(), at1.clone()), lhs.base_join_once(rhs, self.time_stream.broadcast(), &at, &at1).1)
-            }*/
             Join(e1, e2) => {
                 let (at, lhs) = self.create_stream_from_evaluation_plan(visitor, *e1.clone(), options.clone(), let_stream_map, let_attrs_map);
                 let (at1, rhs) = self.create_stream_from_evaluation_plan(visitor, *e2.clone(), options, let_stream_map, let_attrs_map);
@@ -315,8 +289,8 @@ impl<'a, G: Scope<Timestamp = TDataTime>> DataflowConstructor<G> {
             Eventually(e1, interval) =>{
                 let (at, stream) = self.create_stream_from_evaluation_plan(visitor, *e1.clone(), options.clone(), let_stream_map, let_attrs_map);
                 if options.get_flow_control() == false {
-                    if !options.get_advanced_flow_control() {
-                        println!(" Advanced flow");
+                    if options.get_advanced_flow_control() {
+                        //println!(" Advanced flow");
                         let mut scope = stream.scope();
                         options.set_future_flow_control_level(3);
                         let (loop_time_handle, loop_time_stream) = scope.feedback(Top);
@@ -339,7 +313,7 @@ impl<'a, G: Scope<Timestamp = TDataTime>> DataflowConstructor<G> {
 
                         (at.clone(), output)
                     } else {
-                        println!(" Simple flow");
+                        //println!(" Simple flow");
                         let mut scope = stream.scope();
                         options.set_future_flow_control_level(1);
                         let (loop_handle, loop_stream) = scope.feedback(Top);
@@ -552,14 +526,10 @@ impl<'a, G: Scope<Timestamp = TDataTime>> DataflowConstructor<G> {
 fn fv(args : Vec<Arg>) -> Vec<String> {
     let mut free_vars = Vec::with_capacity(args.len());
     for arg in args {
-        match arg {
-            Cst(_) => {}
-            Var(x) => {
-                free_vars.push(x)
-            }
+        if let Var(x) = arg {
+            free_vars.push(x)
         }
     }
-
     return free_vars.clone()
 }
 
@@ -590,12 +560,8 @@ pub fn new_split_fact(f: &Expr) -> (String, Vec<Arg>) {
     let mut name = String::new();
     let mut args = Vec::new();
 
-    match f.clone() {
-        Fact(n, v) => {
-            name = n;
-            args = v;
-        }
-        _ => (),
+    if let Fact(n, v) = f {
+        name = n.clone(); args = v.clone();
     }
 
     (name, args)

@@ -192,18 +192,21 @@ pub fn process_time_eventually_0_b(betas: &mut BetaSatisfaction0, time_interval:
 
     while number_of_updates >= update_counter {
         let (beta_index, new_lowest) = pending_updates[update_counter];
-        let adjusted_beta_index_raw = beta_index as isize - off_set as isize;
-        let adjusted_beta_index = if adjusted_beta_index_raw < 0 { 0usize } else { adjusted_beta_index_raw as usize };
+        let adjusted_beta_index = if beta_index < off_set { 0usize } else { (beta_index as isize - off_set as isize) as usize };
 
         let (remove_stack, tmp_off_set, tmp_update_counter) = remove_loop(betas, adjusted_beta_index, new_lowest);
         off_set += tmp_off_set;
         update_counter += tmp_update_counter;
 
-        let new_beta = betas.satisfactions_sat_0.get_mut(adjusted_beta_index-off_set).unwrap();
+        if remove_stack.is_empty() { update_counter += 1 }
+
+        let new_ind = if beta_index > off_set { beta_index-off_set } else { 0usize };
+        let new_beta = betas.satisfactions_sat_0.get_mut(new_ind).unwrap();
+
         for next_pred in remove_stack {
             results.push(next_pred.highest+1..new_beta.lowest);
             new_beta.lowest = next_pred.lowest;
-            new_beta.tp = next_pred.tp;
+            new_beta.tp = min(next_pred.tp, new_beta.tp);
         }
 
         if new_lowest < new_beta.lowest {
@@ -232,6 +235,8 @@ fn compress_updates(pending_updates_raw: Vec<(usize, usize)>, betas: &mut BetaSa
 
             if let Some(succ) = betas.satisfactions_sat_0.get_mut(final_ind) {
                 let mut first = remove_stack[0].clone();
+                succ.tp = first.tp;
+                let lowest = first.lowest;
                 for sat in remove_stack.iter().skip(1) {
                     //merge following updates into temporary collector first
                     decompression_results.push(first.highest+1..sat.lowest);
@@ -241,7 +246,8 @@ fn compress_updates(pending_updates_raw: Vec<(usize, usize)>, betas: &mut BetaSa
 
                 // merge first into the highest element with the same new highest
                 decompression_results.push(first.highest+1..succ.lowest);
-                succ.lowest = first.lowest;
+                succ.lowest = lowest;
+
             }
 
             pending_updates.push((final_ind, new_highest));
