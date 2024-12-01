@@ -34,6 +34,10 @@ pub enum Formula {
     Next(Box<Formula>, TimeInterval),
     Prev(Box<Formula>, TimeInterval),
 
+
+    LetSimple(String, Vec<Arg>, Box<Formula>, Box<Formula>),
+    LetPast(String, Vec<Arg>, Box<Formula>, Box<Formula>),
+
     FormulaError(String),
 }
 
@@ -194,6 +198,28 @@ impl fmt::Display for Formula {
                 tmp.push_str(&", ");
                 tmp.push_str(&*time.end.to_string());
                 tmp.push_str(&"]");
+                str.push_str(&bracket_string(tmp))
+            }
+            LetSimple(name, args, alpha, beta) => {
+                let mut tmp: String = String::new();
+                tmp.push_str(&name);
+                for i in 0..(args.len() - 1) {
+                    tmp.push_str(&args[i].to_string());
+                    tmp.push(',');
+                }
+                tmp.push_str(&(*alpha).to_string());
+                tmp.push_str(&(*beta).to_string());
+                str.push_str(&bracket_string(tmp))
+            }
+            LetPast(name, args, alpha, beta) => {
+                let mut tmp: String = String::new();
+                tmp.push_str(&name);
+                for i in 0..(args.len() - 1) {
+                    tmp.push_str(&args[i].to_string());
+                    tmp.push(',');
+                }
+                tmp.push_str(&(*alpha).to_string());
+                tmp.push_str(&(*beta).to_string());
                 str.push_str(&bracket_string(tmp))
             }
             Equals(var, val) => {
@@ -503,6 +529,14 @@ pub fn build_until(lhs: Formula, rhs: Formula, interval: TimeInterval) -> Formul
 
 pub fn build_neg_until(lhs: Formula, rhs: Formula, interval: TimeInterval) -> Formula {
     NegUntil(Box::new(lhs), Box::new(rhs), interval)
+}
+
+pub fn build_let_simple(name: &str, args: Vec<Arg>, alpha: Formula, beta: Formula) -> Formula {
+    LetSimple(name.to_string(), args, Box::new(alpha), Box::new(beta))
+}
+
+pub fn build_let_past(name: &str, args: Vec<Arg>, alpha: Formula, beta: Formula) -> Formula {
+    LetPast(name.to_string(), args, Box::new(alpha), Box::new(beta))
 }
 
 pub fn build_once(rhs: Formula, interval: TimeInterval) -> Formula {

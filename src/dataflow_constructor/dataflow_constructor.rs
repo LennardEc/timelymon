@@ -171,6 +171,38 @@ impl<'a, G: Scope<Timestamp = TDataTime>> DataflowConstructor<G> {
             Equals(var, arg) => {
                 self.create_value_stream(visitor, var.clone(), *arg)
             }
+            LetPast(pred, pred_args, alpha, beta) => {
+                let mut scope = self.data_stream.scope();
+
+                // the stream is where you get the things that are looped back
+                // stream not the same as self.data_stream(.scope()?)
+                let (handle, stream) = scope.feedback(TimePoint(0));
+
+                let alpha_attrs = get_attributes(*alpha.clone(), let_attrs_map);
+                let_stream_map.insert((pred.clone(), alpha_attrs.clone()), stream);
+                let_attrs_map.insert((pred.clone(), alpha_attrs.clone()), pred_args.clone());
+                let (_, alpha_stream) = self.create_stream_from_evaluation_plan(visitor, *alpha, options.clone(), let_stream_map, let_attrs_map);
+
+
+                alpha_stream.connect_loop(handle);
+                let_stream_map.insert((pred.clone(), alpha_attrs.clone()), alpha_stream);
+
+                let (_, beta_stream) = self.create_stream_from_evaluation_plan(visitor, *beta.clone(), options.clone(), let_stream_map, let_attrs_map);
+
+                let beta_attrs = get_attributes(*beta, let_attrs_map);
+                (beta_attrs, beta_stream)
+            }
+            LetSimple(pred, pred_args, alpha, beta) => {
+                let (_, alpha_stream) = self.create_stream_from_evaluation_plan(visitor, *alpha.clone(), options.clone(), let_stream_map, let_attrs_map);
+                let alpha_attrs = get_attributes(*alpha, let_attrs_map);
+                let_stream_map.insert((pred.clone(), alpha_attrs.clone()), alpha_stream);
+                let_attrs_map.insert((pred.clone(), alpha_attrs.clone()), pred_args);
+
+                let (_, beta_stream) = self.create_stream_from_evaluation_plan(visitor, *beta.clone(), options.clone(), let_stream_map, let_attrs_map);
+                let beta_attrs = get_attributes(*beta, let_attrs_map);
+
+                (beta_attrs, beta_stream)
+            }
             Fact(_f_name, _f_args) => {
                 let new_attrs = get_attributes(plan.clone(), let_attrs_map);
                 /*for (pred_name, alpha_attrs) in let_stream_map.keys() {

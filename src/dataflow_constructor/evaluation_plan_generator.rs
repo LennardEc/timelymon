@@ -25,11 +25,8 @@ pub enum Expr {
     Once(Box<Expr>, TimeInterval),
     Eventually(Box<Expr>, TimeInterval),
 
-    /*TemporalBaseJoin(Box<Expr>, Box<Expr>, TimeInterval, Temporal),
-    MergedJoinProto(Box<Expr>, Box<Expr>, TimeInterval),
-    TemporalTemporalJoin(Box<Expr>, Box<Expr>, TimeInterval, TimeInterval, Temporal, Temporal),
-    LhsLogic(Box<Expr>, TimeInterval, Temporal),
-    RhsLogic(Box<Expr>, TimeInterval, Temporal),*/
+    LetSimple(String, Vec<Arg>, Box<Expr>, Box<Expr>),
+    LetPast(String, Vec<Arg>, Box<Expr>, Box<Expr>),
 
     Next(Box<Expr>, TimeInterval),
     Prev(Box<Expr>, TimeInterval),
@@ -138,79 +135,55 @@ pub fn optimize_evaluation_plan(plan : Expr) -> Expr {
 fn optimize_cases(plan : Expr) -> Expr {
     match plan {
         FULL | EMPTY | Expr::Fact(_,_) | VarEquals(_, _) | Extend(_, _, _)
-        | Filter(_, _, _) | NegFilter(_, _, _) | Expr::Equals(_,_) => plan,
+        | Filter(_, _, _) | NegFilter(_, _, _) | Expr::Equals(_,_) | Expr::LetPast(_,_,_,_) | Expr::LetSimple(_,_,_,_) => plan,
+        /*Expr::LetSimple(name, args, lhs, rhs) |
+        Expr::LetPast(name, args, lhs, rhs) => {
+           todo
+        }*/
         Expr::Next(lhs, interval) => {
-            let new_lhs = optimize_cases(*lhs);
-            match new_lhs {
+            match optimize_cases(*lhs) {
                 EMPTY => EMPTY,
                 lhs => Expr::Next(Box::new(lhs), interval)
             }
         }
         Expr::Prev(lhs, interval) => {
-            let new_lhs = optimize_cases(*lhs);
-            match new_lhs {
+            match optimize_cases(*lhs) {
                 EMPTY => EMPTY,
                 lhs => Expr::Prev(Box::new(lhs), interval)
             }
         }
         Project(vals, rhs) => {
             // if vals not in rhs filter non existent vals, when empty remove
-            let new_rhs = optimize_cases(*rhs);
-            match new_rhs {
+            match optimize_cases(*rhs) {
                 FULL => FULL,
                 EMPTY => EMPTY,
                 rhs => Project(vals, Box::new(rhs))
             }
         }
         Expr::Once(lhs, interval) => {
-            let new_lhs = optimize_cases(*lhs);
-            match new_lhs {
+            match optimize_cases(*lhs) {
                 EMPTY => EMPTY,
                 lhs => Expr::Once(Box::new(lhs), interval)
             }
-            //LhsLogic(Box::from(new_lhs), interval, ONCE)
         }
         Expr::Eventually(lhs, interval) => {
-            let new_lhs = optimize_cases(*lhs);
-            match new_lhs {
+            match optimize_cases(*lhs) {
                 EMPTY => EMPTY,
                 lhs => Expr::Eventually(Box::new(lhs), interval)
             }
-            //LhsLogic(Box::from(new_lhs), interval, EVENTUALLY)
         }
         Join(lhs, rhs) => {
-            let new_lhs = optimize_cases(*lhs);
-            let new_rhs = optimize_cases(*rhs);
-            match (new_lhs, new_rhs) {
+            match (optimize_cases(*lhs), optimize_cases(*rhs)) {
                 (EMPTY, _) | (_, EMPTY) => EMPTY,
                 (FULL, FULL) => FULL,
-                /*(Expr::Eventually(lhs, interval), base) => {
-                    TemporalBaseJoin(Box::from(Expr::Eventually(lhs, interval)), Box::from(base), interval, EVENTUALLY)
-                }*/
-                /*(Expr::Once(lhs, interval), base) => {
-                    TemporalBaseJoin(Box::from(Expr::Once(lhs, interval)), Box::from(base), interval, ONCE)
-                }*/
-                /*(LhsLogic(lhs, lhs_interval, lhs_t), LhsLogic(rhs, rhs_interval, rhs_t)) => {
-                    let lhs = LhsLogic(lhs, lhs_interval, lhs_t);
-                    let rhs = RhsLogic(rhs, rhs_interval, rhs_t);
-                    Join(Box::from(lhs), Box::from(rhs))
-                },*/
                 (FULL, expr) | (expr, FULL) => expr,
-                /*(Expr::Once(lhs, lhs_interval), Expr::Once(rhs, rhs_interval )) => TemporalTemporalJoin(lhs, rhs, lhs_interval, rhs_interval, ONCE, ONCE),
-                (Expr::Eventually(lhs, lhs_interval), Expr::Eventually(rhs, rhs_interval )) => TemporalTemporalJoin(lhs, rhs, lhs_interval, rhs_interval, EVENTUALLY, EVENTUALLY),
-                (Expr::Once(lhs, lhs_interval), Expr::Eventually(rhs, rhs_interval )) => TemporalTemporalJoin(lhs, rhs, lhs_interval, rhs_interval, ONCE, EVENTUALLY),
-                (Expr::Eventually(lhs, lhs_interval), Expr::Once(rhs, rhs_interval )) => TemporalTemporalJoin(lhs, rhs, lhs_interval, rhs_interval, EVENTUALLY, ONCE),
-                */ // refine
-                //(lhs, Expr::Once(rhs, interval)) => MergedJoinProto(Box::from(lhs), rhs, interval),
                 (lhs, rhs) => { if lhs == rhs { return lhs; }
                     Join(Box::new(lhs), Box::new(rhs))
                 }
             }
         }
         Antijoin(lhs, rhs) => {
-            let new_lhs = optimize_cases(*lhs);
-            let new_rhs = optimize_cases(*rhs);
-            match (new_lhs, new_rhs) {
+            match (optimize_cases(*lhs), optimize_cases(*rhs)) {
                 (FULL, FULL) | (EMPTY, FULL) | (EMPTY, EMPTY) => EMPTY,
                 (FULL, EMPTY) => FULL,
                 (lhs, EMPTY) => lhs,
@@ -220,9 +193,7 @@ fn optimize_cases(plan : Expr) -> Expr {
             }
         }
         UnionJoin(lhs, rhs) => {
-            let new_lhs = optimize_cases(*lhs);
-            let new_rhs = optimize_cases(*rhs);
-            match (new_lhs, new_rhs) {
+            match (optimize_cases(*lhs), optimize_cases(*rhs)) {
                 (FULL, _) | (_, FULL) => FULL,
                 (EMPTY, EMPTY) => EMPTY,
                 (expr, EMPTY) | (EMPTY, expr) => expr,
@@ -234,9 +205,7 @@ fn optimize_cases(plan : Expr) -> Expr {
             }
         }
         Expr::Since(lhs, rhs, interval) => {
-            let new_lhs = optimize_cases(*lhs);
-            let new_rhs = optimize_cases(*rhs);
-            match (new_lhs, new_rhs) {
+            match (optimize_cases(*lhs), optimize_cases(*rhs)) {
                 (_, EMPTY) => EMPTY,
                 (EMPTY, rhs) => if interval.get_raw_start() == 0 { rhs } else { EMPTY },
                 (FULL, rhs) => Expr::Once(Box::new(rhs), interval),
@@ -244,9 +213,7 @@ fn optimize_cases(plan : Expr) -> Expr {
             }
         }
         Expr::Until(lhs, rhs, interval) => {
-            let new_lhs = optimize_cases(*lhs);
-            let new_rhs = optimize_cases(*rhs);
-            match (new_lhs, new_rhs) {
+            match (optimize_cases(*lhs), optimize_cases(*rhs)) {
                 (_, EMPTY) => EMPTY,
                 (EMPTY, rhs) => if interval.get_raw_start() == 0 { rhs } else { EMPTY },
                 (FULL, rhs) => Expr::Eventually(Box::new(rhs), interval),
@@ -254,18 +221,14 @@ fn optimize_cases(plan : Expr) -> Expr {
             }
         }
         Expr::NegSince(lhs, rhs, interval) => {
-            let new_lhs = optimize_cases(*lhs);
-            let new_rhs = optimize_cases(*rhs);
-            match (new_lhs, new_rhs) {
+            match (optimize_cases(*lhs), optimize_cases(*rhs)) {
                 (EMPTY, EMPTY) | (FULL, EMPTY) => EMPTY,
                 (FULL, rhs) => if interval.get_raw_start() == 0 {rhs} else { EMPTY },
                 (lhs, rhs) => Expr::NegSince(Box::new(lhs), Box::new(rhs), interval)
             }
         }
         Expr::NegUntil(lhs, rhs, interval) => {
-            let new_lhs = optimize_cases(*lhs);
-            let new_rhs = optimize_cases(*rhs);
-            match (new_lhs, new_rhs) {
+            match (optimize_cases(*lhs), optimize_cases(*rhs)) {
                 (EMPTY, EMPTY) | (FULL, EMPTY) => EMPTY,
                 (FULL, rhs) => if interval.get_raw_start() == 0 {rhs} else { EMPTY },
                 (lhs, rhs) => Expr::NegUntil(Box::new(lhs), Box::new(rhs), interval)
@@ -335,6 +298,17 @@ fn generate_boolean_evaluation_plan(f: Formula) -> Expr {
             let rhs_expr = build_assignment(*rhs);
             build_antijoin(lhs_expr, rhs_expr)
         }
+        Formula::LetSimple(name, args, alpha, beta) => {
+            let alpha_expr = build_assignment(*alpha);
+            let beta_expr = build_assignment(*beta);
+            build_let_simple(name, args, alpha_expr, beta_expr)
+        }
+        Formula::LetPast(name, args, alpha, beta) => {
+            let alpha_expr = build_assignment(*alpha);
+            let beta_expr = build_assignment(*beta);
+            build_let_past(name, args, alpha_expr, beta_expr)
+        }
+
         Formula::Prev(lhs, interval) => {
             let lhs_expr = build_assignment(*lhs);
             build_prev(lhs_expr, interval)
@@ -437,6 +411,15 @@ fn build_eventually(lhs: Expr, interval : TimeInterval) -> Expr {
         _ => Expr::Eventually(Box::new(lhs), interval)
     }
 }
+
+fn build_let_simple(name: String, args: Vec<Arg>, alpha: Expr, beta: Expr) -> Expr {
+    Expr::LetSimple(name, args, Box::new(alpha), Box::new(beta))
+}
+
+fn build_let_past(name: String, args: Vec<Arg>, alpha: Expr, beta: Expr) -> Expr {
+    Expr::LetPast(name, args, Box::new(alpha), Box::new(beta))
+}
+
 
 fn build_filter(var: String, val: Arg, expr: Expr) -> Expr {
     Filter(var, val, Box::new(expr))

@@ -232,8 +232,41 @@ fn formula_l1(s: &str) -> IResult<&str, Formula, nom::error::Error<&str>> {
 fn formula_l2(s: &str) -> IResult<&str, Formula, nom::error::Error<&str>> {
     let (remaining, _) = multispace0(s)?;
     alt((true_f, false_f, base_value, once,
-            eventually, bracketted_formula, prev, next, forall, exists,
+            eventually, bracketted_formula, prev, next, forall, exists, let_past, let_simple,
             empty_fact, fact, eos, num_equals, equals, always, historically))(remaining)
+}
+
+fn let_simple(s: &str) -> IResult<&str, Formula, nom::error::Error<&str>> {
+    let (remaining, _) = multispace0(s)?;
+    let (remaining, _) = tag("LET")(remaining)?;
+    let (remaining, _) = multispace0(remaining)?;
+    let (remaining, name) = take_while(|c| { let forbidden_fact_name_chars = ['(', ')', '<', '|', '[', ']', '@','.', '+', '?', '=']; !forbidden_fact_name_chars.contains(&c) })(remaining)?;
+    let (remaining, args) = alt((empty_args, delimited(tag("("), separated_list1(tag(","), arg), tag(")"))))(remaining)?;
+    let (remaining, _) = multispace0(remaining)?;
+    let (remaining, _) = tag("=")(remaining)?;
+    let (remaining, _) = multispace0(remaining)?;
+    let (remaining, alpha) = formula(remaining)?;
+    let (remaining, _) = multispace0(remaining)?;
+    let (remaining, _) = tag("IN")(remaining)?;
+    let (remaining, _) = multispace0(remaining)?;
+    let (remaining, beta) = formula(remaining)?;
+    Ok((remaining, build_let_simple(name, args, alpha, beta)))
+}
+
+fn let_past(s: &str) -> IResult<&str, Formula, nom::error::Error<&str>> {
+    let (remaining, _) = multispace0(s)?;
+    let (remaining, _) = tag("LETPAST")(remaining)?;
+    let (remaining, name) = take_while(|c| { let forbidden_fact_name_chars = ['(', ')', '<', '|', '[', ']', '@','.', '+', '?', '=']; !forbidden_fact_name_chars.contains(&c) })(remaining)?;
+    let (remaining, args) = alt((empty_args, delimited(tag("("), separated_list1(tag(","), arg), tag(")"))))(remaining)?;
+    let (remaining, _) = multispace0(remaining)?;
+    let (remaining, _) = tag("=")(remaining)?;
+    let (remaining, _) = multispace0(remaining)?;
+    let (remaining, alpha) = formula(remaining)?;
+    let (remaining, _) = multispace0(remaining)?;
+    let (remaining, _) = tag("IN")(remaining)?;
+    let (remaining, _) = multispace0(remaining)?;
+    let (remaining, beta) = formula(remaining)?;
+    Ok((remaining, build_let_past(name, args, alpha, beta)))
 }
 
 fn equals(s: &str) -> IResult<&str, Formula, nom::error::Error<&str>> {
@@ -372,6 +405,12 @@ fn empty_fact(input: &str) -> IResult<&str, Formula, nom::error::Error<&str>> {
     let (remaining, _) = tag("()")(remaining)?;
 
     Ok((remaining, build_fact_args(name, vec![])))
+}
+
+fn empty_args(input: &str) -> IResult<&str, Vec<Arg>, nom::error::Error<&str>> {
+    let (remaining, _) = multispace0(input)?;
+    let (remaining, _) = tag("()")(remaining)?;
+    Ok((remaining, vec![]))
 }
 
 fn eos(input: &str) -> IResult<&str, Formula, nom::error::Error<&str>> {
@@ -1256,5 +1295,30 @@ mod tests {
         let input = "EXISTS x1. EXISTS db1. select(x1, db1, y1, data) AND (ONCE [0,*) EXISTS x2. EXISTS db2. insert(x2, db2, y2, data))".to_string();
         let lhs_actual = parse_formula(&input);
         println!("{:?}", lhs_actual)
+    }
+
+    #[test]
+    fn let_simple_no_args() {
+        let output: Formula = parse_formula("LET p() = EVENTUALLY[0,5] q(x) IN p(x) AND f(y)");
+        let alpha = test_formula(None);
+        let beta = test_formula(None);
+        let name: &str = "p";
+        let args = vec![];
+        let expected_output = build_let_simple(name, args, alpha, beta);
+        println!("expected output: {:?}", expected_output);
+        println!("output: {:?}", output);
+        // assert_eq!(expected_output, output);
+    }
+
+    #[test]
+    fn let_simple_args() {
+        let output: Formula = parse_formula("LET A(c,f) = Q(x) IN A(x)");
+        let alpha = test_formula(None);
+        let beta = test_formula(None);
+        let name: &str = "p";
+        let args = vec![Var("x".to_string())];
+        let expected_output = build_let_simple(name, args, alpha, beta);
+        println!("expected output: {:?}", expected_output);
+        println!("output: {:?}", output);
     }
 }
