@@ -1,3 +1,6 @@
+import sys
+
+#todo refactor, merge with restore
 def filter_lines(input_file, output_file):
     # Open the input file in read mode and output file in write mode
     with open(input_file, 'r') as infile, open(output_file, 'w') as outfile:
@@ -6,14 +9,14 @@ def filter_lines(input_file, output_file):
             line = line.strip()
             
             # Check if the line starts with 'C'
-            if line.startswith('C'):
+            if line.startswith('A'):
                 try:
                     # Extract the integer values inside the parentheses
                     prefix, values = line.split('(')
                     values = values.rstrip(')')  # Remove the trailing ')'
                     x0, x1 = map(int, values.split(','))  # Split and convert to integers
-                    # [Int(1000001), Int(1000005)]
-                    if x0 == 1000001 and x1 == 1000005:
+                    # [[Int(4), Int(4019293)]
+                    if x0 == 4 and x1 == 11840893:
                         # Write the line to the output file if conditions are met
                         outfile.write(line + '\n')
                 except (ValueError, IndexError):
@@ -28,19 +31,19 @@ def filter_lines_csv(input_file, output_file):
     with open(input_file, 'r') as infile, open(output_file, 'w') as outfile:
         for line in infile:
             # Check if the line starts with 'C'
-            if line.startswith('C'):
+            if line.startswith('A'):
                 # Parse the line using basic string operations
                 try:
                     # Extract key-value pairs by splitting and stripping
                     parts = line.strip().split(',')
                     
                     # Extract the x0 and x1 values by splitting
-                    x0 = parts[3].split('=')[1].strip()
-                    x1 = parts[4].split('=')[1].strip()
+                    x0 = int(parts[3].split('=')[1].strip())
+                    x1 = int(parts[4].split('=')[1].strip())
                     #x2 = parts[5].split('=')[1].strip()
                     
-                    # duplicate [Int(1000001), Int(1000004)]
-                    if x0 == '1000001' and x1 == '1000005':
+                    # [[Int(4), Int(11840893)]
+                    if x0 == 4 and x1 == 11840893:
                         # Write the line to the output file if conditions are met
                         outfile.write(line)
                 except IndexError:
@@ -49,11 +52,29 @@ def filter_lines_csv(input_file, output_file):
             else:
                 outfile.write(line)
 
-# Example usage
-input_file = "data/Negated_Triangle/Bverimon_50K"
-output_file = "data/Negated_Triangle/verimon_50K"
-filter_lines(input_file, output_file)
+def restore(input_file, output_file):
+    # Open the input file in read mode and output file in write mode
+    with open(input_file, 'r') as infile, open(output_file, 'w') as outfile:
+        for line in infile:
+            outfile.write(line)
 
-input_file = "data/Negated_Triangle/Breorder_tuple_50K50TS.csv"
-output_file = "data/Negated_Triangle/reorder_tuple_50K50TS.csv"
-filter_lines_csv(input_file, output_file)
+mode = sys.argv[1].lower() == 'restore'
+file = sys.argv[2]
+
+if mode:
+    input_file = "data/Negated_Triangle/Bverimon_50K"
+    output_file = "data/Negated_Triangle/verimon_50K"
+    filter_lines(input_file, output_file)
+
+    input_file = "data/Negated_Triangle/B{}50K50TS.csv".format(file)
+    output_file = "data/Negated_Triangle/{}50K50TS.csv".format(file)
+    restore(input_file, output_file)
+else:
+    # Example usage
+    input_file = "data/Negated_Triangle/Bverimon_50K"
+    output_file = "data/Negated_Triangle/verimon_50K"
+    filter_lines(input_file, output_file)
+
+    input_file = "data/Negated_Triangle/B{}50K50TS.csv".format(file)
+    output_file = "data/Negated_Triangle/{}50K50TS.csv".format(file)
+    filter_lines_csv(input_file, output_file)
