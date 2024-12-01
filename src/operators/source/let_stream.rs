@@ -5,6 +5,7 @@ use timely::dataflow::channels::pact::Pipeline;
 use timely::dataflow::operators::{FrontierNotificator, Operator};
 use crate::{Expr};
 use crate::dataflow_constructor::dataflow_constructor::{assign_d_vars, MonitorStream, new_split_fact};
+use crate::parser::formula_syntax_tree::Constant;
 use crate::types::{TDataTime, Valuation};
 use crate::types::TDataTime::TimePoint;
 
@@ -13,19 +14,19 @@ pub trait LetBase<G: Scope<Timestamp = TDataTime>> {
 }
 
 impl<G: Scope<Timestamp = TDataTime>> LetBase<G> for Stream<G, Valuation> {
-    fn let_base(&mut self, blue_print: Expr) -> MonitorStream<G> {
+    fn let_base(&self, blue_print: Expr) -> MonitorStream<G> {
         let f_args = new_split_fact(&blue_print).1;
 
         let out = self.unary_frontier(Pipeline, "Let base", |default_cap, _info| {
-            let mut dedup = HashMap::new();
+            let mut dedup : HashMap<usize, HashSet<Vec<Constant>>> = HashMap::new();
             let mut notifier = FrontierNotificator::new();
 
             move |input, output| {
                 input.for_each(|time, datas| {
-                   if let TimePoint(tp) = time {
-                       for data in datas.into_iter() {
-                           if let Some(val) = assign_d_vars(f_args.clone(), data) {
-                               if dedup.contains_key(&tp) {
+                   if let TimePoint(tp) = time.time() {
+                       for data in datas.iter() {
+                           if let Some(val) = assign_d_vars(f_args.clone(), data.clone()) {
+                               if dedup.contains_key(tp) {
                                    if !dedup.entry(*tp).or_default().contains(&val) {
                                        dedup.entry(*tp).or_default().insert(val.clone());
                                        output.session(&time).give(val);
