@@ -32,6 +32,7 @@ use crate::operators::source::source::SourceBase;
 use crate::types::TDataTime::{TimePoint, Top};
 use crate::operators::support::support_operators::SupportOperators;
 use crate::parser::formula_syntax_tree::Constant::Str;
+use crate::types::FlowControl::{Advanced, Medium, Simple};
 
 pub type MonitorStream<G> = Stream<G, Valuation>;
 type DataStream<G> = Stream<G, Formula>;
@@ -223,7 +224,7 @@ impl<'a, G: Scope<Timestamp = TDataTime>> DataflowConstructor<G> {
                     if options.get_advanced_flow_control() {
                         if interval.is_infinite() {
                             let mut scope = stream.scope();
-                            options.set_past_flow_control_level(3);
+                            options.set_past_flow_control_level(Advanced);
                             let (loop_handle, loop_stream) = scope.feedback(TimePoint(1));
                             let (loop_handle1, loop_stream1) = scope.feedback(TimePoint(1));
                             let buffer_input_stream = &self.time_stream.broadcast().time_buffer(&loop_stream);
@@ -237,7 +238,7 @@ impl<'a, G: Scope<Timestamp = TDataTime>> DataflowConstructor<G> {
                             (at.clone(), output)
                         } else {
                             let mut scope = stream.scope();
-                            options.set_past_flow_control_level(3);
+                            options.set_past_flow_control_level(Advanced);
                             let (loop_time_handle, loop_time_stream) = scope.feedback(TimePoint(1));
                             let (loop_data_handle, loop_data_stream) = scope.feedback(TimePoint(1));
                             let buffer_input_stream = &self.time_stream.broadcast().time_buffer(&loop_time_stream);
@@ -253,7 +254,7 @@ impl<'a, G: Scope<Timestamp = TDataTime>> DataflowConstructor<G> {
                     } else {
                         if interval.is_infinite() {
                             let mut scope = stream.scope();
-                            options.set_past_flow_control_level(2);
+                            options.set_past_flow_control_level(Medium);
                             let (loop_handle, loop_stream) = scope.feedback(TimePoint(1));
                             let (_, output, _, output_data) = stream
                                 .distribute(&mut 0, false, &vec![], &at)
@@ -264,7 +265,7 @@ impl<'a, G: Scope<Timestamp = TDataTime>> DataflowConstructor<G> {
                             (at.clone(), output)
                         } else {
                             let mut scope = stream.scope();
-                            options.set_past_flow_control_level(1);
+                            options.set_past_flow_control_level(Simple);
                             let (loop_handle, loop_stream) = scope.feedback(TimePoint(1));
                             let buffer_input_stream = &self.time_stream.broadcast().time_buffer(&loop_stream);
                             let (_, output, output_time, _) = stream
@@ -291,7 +292,7 @@ impl<'a, G: Scope<Timestamp = TDataTime>> DataflowConstructor<G> {
                     if options.get_advanced_flow_control() {
                         //println!(" Advanced flow");
                         let mut scope = stream.scope();
-                        options.set_future_flow_control_level(3);
+                        options.set_future_flow_control_level(Advanced);
                         let (loop_time_handle, loop_time_stream) = scope.feedback(Top);
                         let (loop_data_handle, loop_data_stream) = scope.feedback(Top);
                         let buffer_input_stream = &self.time_stream.broadcast().time_buffer(&loop_time_stream);
@@ -314,7 +315,7 @@ impl<'a, G: Scope<Timestamp = TDataTime>> DataflowConstructor<G> {
                     } else {
                         //println!(" Simple flow");
                         let mut scope = stream.scope();
-                        options.set_future_flow_control_level(1);
+                        options.set_future_flow_control_level(Simple);
                         let (loop_handle, loop_stream) = scope.feedback(Top);
                         let (_, output, _, output_data) =
                             if interval.is_infinite() {
@@ -349,7 +350,7 @@ impl<'a, G: Scope<Timestamp = TDataTime>> DataflowConstructor<G> {
                 if interval.is_infinite() {
                     if options.get_flow_control() == false {
                         if options.get_advanced_flow_control() {
-                            options.set_past_flow_control_level(3);
+                            options.set_past_flow_control_level(Advanced);
                             let (loop_time_handle, loop_time_stream) = self.time_stream.scope().feedback(TimePoint(1));
                             let (loop_alpha_handle, loop_alpha_stream) = alpha_stream.scope().feedback(TimePoint(1));
                             let (loop_beta_handle, loop_beta_stream) = beta_stream.scope().feedback(TimePoint(1));
@@ -369,7 +370,7 @@ impl<'a, G: Scope<Timestamp = TDataTime>> DataflowConstructor<G> {
 
                             (at1.clone(), output)
                         } else {
-                            options.set_past_flow_control_level(1);
+                            options.set_past_flow_control_level(Simple);
 
                             let (loop_time_handle, loop_time_stream) = self.time_stream.scope().feedback(TimePoint(1));
                             let (loop_alpha_handle, loop_alpha_stream) = alpha_stream.scope().feedback(TimePoint(1));
@@ -396,7 +397,7 @@ impl<'a, G: Scope<Timestamp = TDataTime>> DataflowConstructor<G> {
                     if options.get_flow_control() == false {
                         if options.get_advanced_flow_control() {
                             //println!("Case 1");
-                            options.set_past_flow_control_level(3);
+                            options.set_past_flow_control_level(Advanced);
 
                             let (loop_time_handle, loop_time_stream) = self.time_stream.scope().feedback(TimePoint(1));
                             let (loop_alpha_handle, loop_alpha_stream) = alpha_stream.scope().feedback(TimePoint(1));
@@ -420,7 +421,7 @@ impl<'a, G: Scope<Timestamp = TDataTime>> DataflowConstructor<G> {
                             (at1.clone(), output)
                         } else {
                             //println!("Case 2");
-                            options.set_past_flow_control_level(1);
+                            options.set_past_flow_control_level(Simple);
 
                             let (loop_time_handle, loop_time_stream) = self.time_stream.scope().feedback(TimePoint(1));
                             let (loop_alpha_handle, loop_alpha_stream) = alpha_stream.scope().feedback(TimePoint(1));

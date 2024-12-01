@@ -19,6 +19,7 @@ use crate::operators::operator_templates::{binary_advanced_loop_frontier, ternar
 use crate::operators::temporal_shared_functions::{build_range, deduplicated_output, not_deduplicated_output, stream_out_range};
 use crate::parser::formula_syntax_tree::Constant;
 use crate::timeunits::TimeInterval;
+use crate::types::FlowControl::{Advanced, Medium, Simple};
 
 pub trait PastOperators<G: Scope<Timestamp = TDataTime>> {
     fn since_finite(
@@ -141,7 +142,7 @@ impl<G: Scope<Timestamp = TDataTime>> PastOperators<G> for MonitorStream<G> {
                             }
                         }
 
-                        if level == 1 || level == 3 {
+                        if level == Simple || level == Advanced {
                             time_output.session(&time).give(vec![]);
                         }
                     } else {
@@ -179,7 +180,7 @@ impl<G: Scope<Timestamp = TDataTime>> PastOperators<G> for MonitorStream<G> {
                             }
                         };
 
-                        if level == 1 || level == 3 {
+                        if level == Simple || level == Advanced {
                             alpha_output.session(&time).give(vec![]);
                         }
                     } else {
@@ -215,7 +216,7 @@ impl<G: Scope<Timestamp = TDataTime>> PastOperators<G> for MonitorStream<G> {
                             }
                         };
 
-                        if level == 3 {
+                        if level == Advanced {
                             beta_output.session(&time).give(vec![]);
                         }
                     } else {
@@ -302,7 +303,7 @@ impl<G: Scope<Timestamp = TDataTime>> PastOperators<G> for MonitorStream<G> {
                             }
                         }
 
-                        if level == 1 || level == 3 {
+                        if level == Simple || level == Advanced {
                             time_output.session(&time).give(vec![]);
                         }
                     } else {
@@ -335,7 +336,7 @@ impl<G: Scope<Timestamp = TDataTime>> PastOperators<G> for MonitorStream<G> {
                             }
                         };
 
-                        if level == 1 || level == 3 {
+                        if level == Simple || level == Advanced {
                             alpha_output.session(&time).give(vec![]);
                         }
                     } else {
@@ -368,7 +369,7 @@ impl<G: Scope<Timestamp = TDataTime>> PastOperators<G> for MonitorStream<G> {
                             }
                         };
 
-                        if level == 3 {
+                        if level == Advanced {
                             beta_output.session(&time).give(vec![]);
                         }
                     } else {
@@ -597,7 +598,7 @@ impl<G: Scope<Timestamp = TDataTime>> PastOperators<G> for MonitorStream<G> {
                             }
                         }
 
-                        if level == 1 || level == 3 {
+                        if level == Simple || level == Advanced {
                             time_feedback.session(&time).give(vec![]);
                         }
                     } else {
@@ -628,7 +629,7 @@ impl<G: Scope<Timestamp = TDataTime>> PastOperators<G> for MonitorStream<G> {
                             }
                         };
 
-                        if level == 2 || level == 3 {
+                        if level == Medium || level == Advanced {
                             data_feedback.session(&time).give(vec![]);
                         }
                     } else {
@@ -726,7 +727,7 @@ impl<G: Scope<Timestamp = TDataTime>> PastOperators<G> for MonitorStream<G> {
                             }
                         }
 
-                        if level == 1 || level == 3 {
+                        if level == Simple || level == Advanced {
                             time_feedback.session(&time).give(vec![]);
                         }
                     } else {
@@ -758,7 +759,7 @@ impl<G: Scope<Timestamp = TDataTime>> PastOperators<G> for MonitorStream<G> {
                             out(res, tuple, &mut results);
                         };
 
-                        if level == 2 || level == 3 {
+                        if level == Medium || level == Advanced {
                             data_feedback.session(&time).give(vec![]);
                         }
                     } else {

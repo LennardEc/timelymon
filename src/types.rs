@@ -6,6 +6,7 @@ use timely::progress::{PathSummary, Timestamp};
 use timely::progress::timestamp::Refines;
 use crate::types::TDataTime::TimePoint;
 use crate::parser::formula_syntax_tree::Constant;
+use crate::types::FlowControl::Advanced;
 use crate::types::Intervals::{Interval, Literal};
 
 #[derive(Abomonation, Clone, Debug, PartialEq, Eq, PartialOrd, Ord, Hash)]
@@ -22,6 +23,13 @@ pub enum FlowValues {
 pub enum TDataTime {
     TimePoint(usize),
     Top
+}
+
+#[derive(PartialEq, Clone)]
+pub enum FlowControl {
+    Simple,
+    Medium,
+    Advanced
 }
 
 impl Display for TDataTime {
@@ -216,8 +224,8 @@ pub struct OperatorOptions {
     flow_control: bool,
     flow_control_batches: usize,
     advanced_flow_control: bool,
-    past_flow_control_level: usize, // 0: no flow control; 1: time flow control; 2: data flow control; 3: both
-    future_flow_control_level: usize // 0: no flow control; 1: data flow control; 2: time flow control; 3: both
+    past_flow_control_level: FlowControl, // 0: no flow control; 1: time flow control; 2: data flow control; 3: both
+    future_flow_control_level: FlowControl // 0: no flow control; 1: data flow control; 2: time flow control; 3: both
 }
 
 impl OperatorOptions {
@@ -233,8 +241,8 @@ impl OperatorOptions {
             flow_control: false,
             flow_control_batches: 1000,
             advanced_flow_control: true,
-            past_flow_control_level: 0,
-            future_flow_control_level: 0,
+            past_flow_control_level: Advanced,
+            future_flow_control_level: Advanced,
         }
     }
 
@@ -249,8 +257,8 @@ impl OperatorOptions {
             flow_control: self.flow_control,
             flow_control_batches: self.flow_control_batches,
             advanced_flow_control: self.advanced_flow_control,
-            past_flow_control_level: self.past_flow_control_level,
-            future_flow_control_level: self.future_flow_control_level,
+            past_flow_control_level: self.past_flow_control_level.clone(),
+            future_flow_control_level: self.future_flow_control_level.clone(),
         }
     }
 
@@ -259,12 +267,12 @@ impl OperatorOptions {
         self.workers
     }
 
-    pub fn get_past_flow_control_level(&self) -> usize {
-        self.past_flow_control_level
+    pub fn get_past_flow_control_level(&self) -> FlowControl {
+        self.past_flow_control_level.clone()
     }
 
-    pub fn get_future_flow_control_level(&self) -> usize {
-        self.future_flow_control_level
+    pub fn get_future_flow_control_level(&self) -> FlowControl {
+        self.future_flow_control_level.clone()
     }
 
     pub fn get_advanced_flow_control(&self) -> bool {
@@ -304,11 +312,11 @@ impl OperatorOptions {
         self.workers = workers;
     }
 
-    pub fn set_past_flow_control_level(&mut self, level: usize) {
+    pub fn set_past_flow_control_level(&mut self, level: FlowControl) {
         self.past_flow_control_level = level;
     }
 
-    pub fn set_future_flow_control_level(&mut self, level: usize) {
+    pub fn set_future_flow_control_level(&mut self, level: FlowControl) {
         self.future_flow_control_level = level;
     }
 
