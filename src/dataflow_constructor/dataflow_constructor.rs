@@ -634,7 +634,7 @@ fn match_vars_internal_iter(ts : Vec<Arg>, ds : Vec<Arg>, mapping : &mut HashMap
     return Some(mapping)
 }
 
-fn assign_d_vars(f_args: Vec<Arg>, d_args: Vec<Constant>) -> Option<Vec<Constant>> {
+pub fn assign_d_vars(f_args: Vec<Arg>, d_args: Vec<Constant>) -> Option<Vec<Constant>> {
     let mut assignment: HashMap<String, Constant> = HashMap::new();
     let mut new_d_vars = vec![];
     for (f_arg, d_arg) in zip(f_args.iter(), d_args.iter()) {
