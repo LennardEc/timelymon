@@ -40,7 +40,7 @@ impl<G: Scope<Timestamp = TDataTime>> LetBase<G> for Stream<G, Valuation> {
                    }
                 });
 
-                notifier.for_each(&[input.frontier()], |time, _inf| {
+                notifier.for_each(&[input.frontier()], |time, _info| {
                     if let TimePoint(tp) = time.time() {
                         dedup.remove(&tp);
                     }

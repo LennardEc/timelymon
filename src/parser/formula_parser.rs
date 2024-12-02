@@ -3,11 +3,11 @@
 
 use nom::branch::alt;
 use nom::IResult;
-use nom::bytes::complete::{tag, take, take_until, take_while};
+use nom::bytes::complete::{is_not, tag, take, take_until, take_while};
 use nom::character::complete::{alphanumeric1, digit1, multispace0};
-use nom::combinator::{opt};
+use nom::combinator::{map, opt};
 
-use nom::multi::{separated_list0, separated_list1};
+use nom::multi::{many0, separated_list0, separated_list1};
 use nom::sequence::delimited;
 use crate::Formula::{VALUE};
 
@@ -521,7 +521,7 @@ fn arg(input: &str) -> IResult<&str, Arg, nom::error::Error<&str>> {
     Ok((remaining, res))
 }
 
-/// String argumenrs are of the form:
+/// String arguments are of the form:
 ///   - 'hey'
 fn string(input: &str) -> IResult<&str, Arg, nom::error::Error<&str>> {
     let (remaining, _) = multispace0(input)?;
@@ -529,7 +529,20 @@ fn string(input: &str) -> IResult<&str, Arg, nom::error::Error<&str>> {
     let (remaining, s) = take_until("'")(remaining)?;
     let (remaining, _) = tag("'")(remaining)?;
     let (remaining, _) = multispace0(remaining)?;
+    /*let (remaining, _) = multispace0(input)?;
+    let part = alt((
+        is_not("'\""), // Anything except ' or "
+        map(tag("'"), |s: &str| s), // Single '
+        map(tag("\""), |s: &str| s), // Single "
+    ));
 
+    // Combine parts into a single parsed result
+    let parser = many0(part);
+
+    let x = map(parser, |parts| parts.concat())(remaining);
+    match x {
+
+    }*/
     Ok((remaining, Arg::Cst(Str(s.to_string()))))
 }
 
