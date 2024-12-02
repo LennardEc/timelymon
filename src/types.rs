@@ -32,6 +32,14 @@ pub enum FlowControl {
     Advanced
 }
 
+#[derive(PartialEq, Clone)]
+pub enum OutputMode {
+    PushToReceiver,
+    PrintToStdOut,
+    Supress,
+    FileWrite,
+}
+
 impl Display for TDataTime {
     fn fmt(&self, f: &mut Formatter<'_>) -> fmt::Result {
         match self {

@@ -80,13 +80,7 @@ impl<'a, G: Scope<Timestamp = TDataTime>> DataflowConstructor<G> {
         f_args = indices.into_iter().map(|i| f_args[i].clone()).collect();
 
         let flat_map_output = stream.flat_map(move |tuple| {
-            let d_vars_assignment = assign_d_vars(f_args.clone(), tuple);
-            return match d_vars_assignment {
-                Some(d_vars) => {
-                    Some(d_vars)
-                }
-                None => None
-            }
+            return assign_d_vars(f_args.clone(), tuple)
         });
         flat_map_output
     }
@@ -153,7 +147,6 @@ impl<'a, G: Scope<Timestamp = TDataTime>> DataflowConstructor<G> {
         self.create_stream_from_evaluation_plan(visitor, plan, options, &mut HashMap::new(), &mut HashMap::new());
     }
 
-
     fn create_stream_from_evaluation_plan(&mut self, visitor: &mut usize, plan: Expr, mut options: OperatorOptions, let_stream_map: &mut HashMap<(String, Vec<String>),MonitorStream<G>>, let_attrs_map: &mut HashMap<(String, Vec<String>),Vec<Arg>>, ) -> (Vec<String>, MonitorStream<G>) {
         if self.stream_map.contains_key(&plan) {
             return self.stream_map.get(&plan).unwrap().clone();
@@ -173,9 +166,6 @@ impl<'a, G: Scope<Timestamp = TDataTime>> DataflowConstructor<G> {
             }
             LetPast(pred, pred_args, alpha, beta) => {
                 let mut scope = self.data_stream.scope();
-
-                // the stream is where you get the things that are looped back
-                // stream not the same as self.data_stream(.scope()?)
                 let (handle, stream) = scope.feedback(TimePoint(0));
 
                 let alpha_attrs = get_attributes(*alpha.clone(), let_attrs_map);
@@ -183,13 +173,11 @@ impl<'a, G: Scope<Timestamp = TDataTime>> DataflowConstructor<G> {
                 let_attrs_map.insert((pred.clone(), alpha_attrs.clone()), pred_args.clone());
                 let (_, alpha_stream) = self.create_stream_from_evaluation_plan(visitor, *alpha, options.clone(), let_stream_map, let_attrs_map);
 
-
                 alpha_stream.connect_loop(handle);
                 let_stream_map.insert((pred.clone(), alpha_attrs.clone()), alpha_stream);
 
-                let (_, beta_stream) = self.create_stream_from_evaluation_plan(visitor, *beta.clone(), options.clone(), let_stream_map, let_attrs_map);
-
-                let beta_attrs = get_attributes(*beta, let_attrs_map);
+                let (beta_attrs, beta_stream) = self.create_stream_from_evaluation_plan(visitor, *beta.clone(), options.clone(), let_stream_map, let_attrs_map);
+                //let beta_attrs = get_attributes(*beta, let_attrs_map);
                 (beta_attrs, beta_stream)
             }
             LetSimple(pred, pred_args, alpha, beta) => {
@@ -198,9 +186,8 @@ impl<'a, G: Scope<Timestamp = TDataTime>> DataflowConstructor<G> {
                 let_stream_map.insert((pred.clone(), alpha_attrs.clone()), alpha_stream);
                 let_attrs_map.insert((pred.clone(), alpha_attrs.clone()), pred_args);
 
-                let (_, beta_stream) = self.create_stream_from_evaluation_plan(visitor, *beta.clone(), options.clone(), let_stream_map, let_attrs_map);
-                let beta_attrs = get_attributes(*beta, let_attrs_map);
-
+                let (beta_attrs, beta_stream) = self.create_stream_from_evaluation_plan(visitor, *beta.clone(), options.clone(), let_stream_map, let_attrs_map);
+                //let beta_attrs = get_attributes(*beta, let_attrs_map);
                 (beta_attrs, beta_stream)
             }
             Fact(_f_name, _f_args) => {

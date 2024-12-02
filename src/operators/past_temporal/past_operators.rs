@@ -1074,16 +1074,14 @@ fn prev_empty_stash(stash: &mut HashMap<usize, Vec<Vec<Constant>>>, tp_to_ts: &m
 }
 
 fn prev_predecessor(tuple : Vec<Constant>, tp : usize, current : usize, stash: &mut HashMap<usize, Vec<Vec<Constant>>>, tp_to_ts: &mut HashMap<usize, usize>, time_interval: TimeInterval) -> Vec<Valuation> {
-    let mut result : Vec<Valuation> = Vec::new();
-    if tp_to_ts.contains_key(&(tp+1)) {
-        let next = *tp_to_ts.get(&(tp+1)).unwrap_or(&0);
-        if mem_since(current, next, time_interval) {
-            result.push(tuple)
-        }
+    return if let Some(next) = tp_to_ts.get(&(tp+1)) {
+        if mem_since(current, *next, time_interval) {
+            vec![tuple]
+        } else { vec![] }
     } else {
         stash.entry(tp).or_insert_with(|| Vec::new()).push(tuple);
+        vec![]
     }
-    result
 }
 
 // todo reconsider alpha frontier as most important
