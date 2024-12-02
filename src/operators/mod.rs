@@ -10,6 +10,7 @@ pub mod past_temporal;
 mod data_structures;
 pub mod future_temporal;
 pub mod source;
+pub mod let_stream;
 
 pub mod merged_operators;
 mod test_infrastructure;

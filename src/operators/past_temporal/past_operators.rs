@@ -932,7 +932,6 @@ impl<G: Scope<Timestamp = TDataTime>> PastOperators<G> for MonitorStream<G> {
 }
 
 fn relevant_range_a_b(lower: Option<usize>, upper: Option<usize>, obs_seq: &mut ObservationSequence, tp: usize) -> Option<Range<usize>> {
-    //println!("------Tp {tp}   Lower {:?}    Upper {:?}", lower, upper);
     let mut range = Some(tp..tp);
     if lower.is_some() && upper.is_some() {
         match obs_seq.associated_interval_ts_exact(upper.unwrap(), lower.unwrap()) {
@@ -941,8 +940,7 @@ fn relevant_range_a_b(lower: Option<usize>, upper: Option<usize>, obs_seq: &mut 
             }
             InfinityIntervalsReturn::Interval(a, b) => {
                 range = Some(build_range(a..b+1, tp))
-            }
-            _ => {}
+            } _ => {}
         }
     } else if lower.is_some() {
         match obs_seq.associated_upper_bound_ts(lower.unwrap()) {
@@ -951,11 +949,9 @@ fn relevant_range_a_b(lower: Option<usize>, upper: Option<usize>, obs_seq: &mut 
             }
             InfinityIntervalsReturn::Interval(a, b) => {
                 range = Some(build_range(a..b+1, tp))
-            }
-            _ => {}
+            } _ => {}
         }
     };
-    //println!("------Range {:?}", range);
     range
 }
 

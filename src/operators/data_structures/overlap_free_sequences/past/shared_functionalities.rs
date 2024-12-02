@@ -132,13 +132,7 @@ pub fn find_index_sat0(tmp : &Vec<PastSat0>, k: usize) -> Option<usize> {
 
 fn compare_sat0(tup : &PastSat0, time_point : usize) -> i8 {
     let tup_tp = tup.tp;
-    if time_point > tup_tp {
-        1
-    } else if time_point < tup_tp {
-        -1
-    } else {
-        0
-    }
+    if time_point > tup_tp { 1 } else if time_point < tup_tp { -1 } else { 0 }
 }
 
 
@@ -176,12 +170,9 @@ pub fn find_index_sat_a(tmp : &Vec<PastSatA>, k: usize) -> Option<usize> {
     while start <= end {
         let mid = (start + end) / 2;
         // If k is found
-        if mid < 0 {
-            return None;
-        }
+        if mid < 0 { return None; }
 
         let comp = compare_sat_a(&tmp[mid as usize], k);
-
         if comp == 0 {
             return Some(mid as usize);
         } else if comp == 1 {
@@ -197,13 +188,7 @@ fn compare_sat_a(tup : &PastSatA, time_point : usize) -> i8 {
     let tup_tp = tup.highest_tp;
     let prev_tp = tup.lowest_tp;
 
-    if time_point > tup_tp {
-        1
-    } else if time_point < prev_tp {
-        -1
-    } else {
-        0
-    }
+    if time_point > tup_tp { 1 } else if time_point < prev_tp { -1 } else { 0 }
 }
 
 #[cfg(test)]

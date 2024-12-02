@@ -21,6 +21,7 @@ use crate::parser::formula_syntax_tree::Arg::*;
 use crate::parser::formula_syntax_tree::*;
 
 use crate::operators::buffer::time_buffer::TimeBuffers;
+use crate::operators::let_stream::let_stream::LetBase;
 use crate::operators::filter::filters::FilterOperators;
 use crate::operators::future_temporal::future_operators::FutureOperators;
 use crate::operators::non_temporal_shared_functions::{find_common_bound_variables, get_wanted_indices};
@@ -171,37 +172,33 @@ impl<'a, G: Scope<Timestamp = TDataTime>> DataflowConstructor<G> {
                 let alpha_attrs = get_attributes(*alpha.clone(), let_attrs_map);
                 let_stream_map.insert((pred.clone(), alpha_attrs.clone()), stream);
                 let_attrs_map.insert((pred.clone(), alpha_attrs.clone()), pred_args.clone());
-                let (_, alpha_stream) = self.create_stream_from_evaluation_plan(visitor, *alpha, options.clone(), let_stream_map, let_attrs_map);
+
+                let alpha_stream = self.create_stream_from_evaluation_plan(visitor, *alpha, options.clone(), let_stream_map, let_attrs_map).1;
 
                 alpha_stream.connect_loop(handle);
                 let_stream_map.insert((pred.clone(), alpha_attrs.clone()), alpha_stream);
 
-                let (beta_attrs, beta_stream) = self.create_stream_from_evaluation_plan(visitor, *beta.clone(), options.clone(), let_stream_map, let_attrs_map);
-                //let beta_attrs = get_attributes(*beta, let_attrs_map);
+                let beta_stream = self.create_stream_from_evaluation_plan(visitor, *beta.clone(), options.clone(), let_stream_map, let_attrs_map).1;
+                let beta_attrs = get_attributes(*beta, let_attrs_map);
                 (beta_attrs, beta_stream)
             }
             LetSimple(pred, pred_args, alpha, beta) => {
-                let (_, alpha_stream) = self.create_stream_from_evaluation_plan(visitor, *alpha.clone(), options.clone(), let_stream_map, let_attrs_map);
-                let alpha_attrs = get_attributes(*alpha, let_attrs_map);
+                let (alpha_attrs, alpha_stream) = self.create_stream_from_evaluation_plan(visitor, *alpha.clone(), options.clone(), let_stream_map, let_attrs_map);
                 let_stream_map.insert((pred.clone(), alpha_attrs.clone()), alpha_stream);
                 let_attrs_map.insert((pred.clone(), alpha_attrs.clone()), pred_args);
-
                 let (beta_attrs, beta_stream) = self.create_stream_from_evaluation_plan(visitor, *beta.clone(), options.clone(), let_stream_map, let_attrs_map);
-                //let beta_attrs = get_attributes(*beta, let_attrs_map);
                 (beta_attrs, beta_stream)
             }
-            Fact(_f_name, _f_args) => {
+            Fact(f_name, f_args) => {
                 let new_attrs = get_attributes(plan.clone(), let_attrs_map);
-                /*for (pred_name, alpha_attrs) in let_stream_map.keys() {
+                for (pred_name, alpha_attrs) in let_stream_map.keys() {
                     if &f_name == pred_name && f_args.len() == alpha_attrs.len() {
                         let let_stream = let_stream_map.get(&(pred_name.clone(), alpha_attrs.clone())).unwrap().clone();
-
-                        let pred_args = let_attrs_map.get_mut(&(pred_name.to_string(), alpha_attrs.to_vec())).unwrap();
-                        let stream = self.create_let_stream(visitor, &plan, pred_args, &alpha_attrs, let_stream);
-
+                        let stream = <Stream<G, Vec<Constant>> as LetBase<G>>::let_base(let_stream, plan);
                         return (new_attrs, stream);
                     }
-                }*/
+                }
+
                 if let Some(output) = self.expr_to_base.get(&plan) {
                     (new_attrs, output.clone())
                 } else {
@@ -788,6 +785,95 @@ mod tests {
     const NUM_WORKERS: usize = 2;
 
     #[test]
+    fn let_simple_super_duper_simple() {
+        let data = vec![
+            vec!["A(4,20)", "B(20,1)"],
+            vec!["A(4,20)", "B(20,1)"],
+        ];
+
+        let times = vec![(0,0), (1,1), (2,2)];
+        let policy = "LET S(y,z)=B(y,z) IN S(y,z)".to_string();
+
+        let expected = vec![
+            (0, vec![vec![Int(20), Int(1)]]),
+            (1, vec![vec![Int(20), Int(1)]]),
+        ];
+        test_dataflow(policy, data, times, expected);
+    }
+
+    #[test]
+    fn let_simple_beta_more() {
+        let data = vec![
+            vec!["A(4,20)", "B(20,1)"],
+        ];
+
+        let times = vec![(0,0), (1,1)];
+        let policy = "LET S(y,z) = B(y,z) IN A(x,y) AND S(y,z)".to_string();
+
+        let expected = vec![(0, vec![vec![Int(4), Int(20), Int(1)]]), ];
+        test_dataflow(policy, data, times, expected);
+    }
+
+    #[test]
+    fn let_simple_alpha_more() {
+        let data = vec![
+            vec!["A(4,20)", "B(20,1)", "C(1,4)"],
+            vec!["A(3,20)", "B(20,8)", "C(8,9)"],
+        ];
+
+        let times = vec![(0,0), (1,1), (2,2)];
+
+        // this policy should actually not be allowed, since x not an argument of S
+        let policy = "LET S(y,z,x)=B(y,z) AND C(z,x) IN S(y,z,x)".to_string();
+
+        let expected = vec![
+            (0, vec![vec![Int(20), Int(1), Int(4)]]),
+            (1, vec![vec![Int(20), Int(8), Int(9)]]),
+        ];
+        //check that both return the same result
+        test_dataflow(policy, data, times, expected);
+    }
+
+    #[test]
+    fn let_simple_exists_alpha() {
+        let data = vec![
+            vec!["A(4,20)", "B(20,1)", "C(1,4)"],
+            vec!["A(3,20)", "B(20,8)", "C(9,9)"],
+            vec!["A(3,20)", "B(20,8)", "C(8,3)"]
+        ];
+        let times = vec![(0,0), (1,1), (2,2), (3,3)];
+
+        let policy = "LET S(y,z) = (EXISTS x. (A(x,y) AND B(y,z))) IN C(z,x) AND S(y,z)".to_string();
+
+        let expected = vec![
+            (0, vec![vec![Int(1), Int(4), Int(20)]]),
+            (2, vec![vec![Int(8), Int(3), Int(20)]]),
+        ];
+        //check that both return the same result
+        test_dataflow(policy, data, times, expected);
+    }
+
+    #[test]
+    fn let_simple_exists_alpha1() {
+        let data = vec![
+            vec!["A(4,20)", "B(20,1,1)", "C(1,4)"],
+            vec!["A(3,20)", "B(20,8,8)", "C(9,9)"],
+            vec!["A(3,20)", "B(20,8,8)", "C(8,3)"]
+        ];
+        let times = vec![(0,0), (1,1), (2,2), (3,3)];
+
+        let policy = "LET S(y,z) = (EXISTS x. (A(x,y) AND B(y,z,z))) IN C(z,x) AND S(y,z)".to_string();
+
+        let expected = vec![
+            (0, vec![vec![Int(1), Int(4), Int(20)]]),
+            (2, vec![vec![Int(8), Int(3), Int(20)]]),
+        ];
+        //check that both return the same result
+        test_dataflow(policy, data, times, expected);
+    }
+
+
+    #[test]
     fn inspect_expression() {
         let policy = "(P0(x2,x1) AND (NOT ((NOT P1()) UNTIL[0,21) ((P2() AND (NOT ((33 = 13) AND (NOT P1())))) AND (NOT (25 = 0))))))".to_string();
         let times = vec![(0, 0), (1, 1), (2,2)];
@@ -874,7 +960,7 @@ mod tests {
         let times = vec![(0, 0), (1, 1), (2, 2), (3, 3), (4,4)];
         let policy = "p(x, x)".to_string();
 
-        println!("{}", parse_formula(&policy));
+        println!("{:?}", parse_formula(&policy));
 
         let expected = vec![];
 

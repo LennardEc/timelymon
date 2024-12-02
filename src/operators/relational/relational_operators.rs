@@ -168,8 +168,8 @@ impl<G: Scope<Timestamp = TDataTime>> RelationalOperators<G> for Stream<G, Valua
 
                     while let Some((cap, _tp)) = notificator.next() {
                         if let TimePoint(tp) = cap.time() {
-                            lhs_stash.remove(&tp).unwrap_or_default();
-                            rhs_stash.remove(&tp).unwrap_or_default();
+                            let _ = lhs_stash.remove(&tp);
+                            let _ = rhs_stash.remove(&tp);
                         }
                     }
                 });
@@ -227,7 +227,7 @@ impl<G: Scope<Timestamp = TDataTime>> RelationalOperators<G> for Stream<G, Valua
 
                     while let Some((cap, _tp)) = notificator.next() {
                         if let TimePoint(tp) = cap.time() {
-                            acc_data.remove(&tp).unwrap_or_default();
+                            let _ = acc_data.remove(&tp);
                         }
                     }
                 },

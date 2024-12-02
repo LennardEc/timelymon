@@ -14,7 +14,7 @@ use crate::types::Intervals::{Interval, Literal};
 pub fn insert_beta_variant(beta_alpha: &mut BetaAlphaSequence0, valuation: Valuation, tp: usize, obs_seq: &mut ObservationSequence) -> (Valuation, Vec<Range<usize>>) {
     if let Some(sats) = beta_alpha.subscribers.get(&valuation) {
         if sats.timepoints.contains(&tp) {
-            return (valuation, vec![0..0])
+            return (valuation, vec![])
         }
     }
 
