@@ -254,11 +254,9 @@ fn generate_boolean_evaluation_plan(f: Formula) -> Expr {
         }
         Conj(lhs, rhs) => {
             let fv = free_variables(*lhs.clone());
-            //let org_fv = free_variables_original_order(*lhs.clone());
             let lhs_expr = build_assignment(*lhs);
             match *rhs.clone() {
                 Formula::Equals(var, val) => {
-                    //println!("Build equals in conj {:?}", var);
                     let is_data = match *val.clone() {
                         Arg::Cst(_) => true,
                         Arg::Var(_) => false
@@ -288,68 +286,43 @@ fn generate_boolean_evaluation_plan(f: Formula) -> Expr {
             build_var_equals(var, *val)
         }
         Disj(lhs, rhs) => {
-            let lhs_expr = build_assignment(*lhs);
-            let rhs_expr = build_assignment(*rhs);
-
-            build_union(lhs_expr, rhs_expr)
+           build_union(build_assignment(*lhs), build_assignment(*rhs))
         }
         AntiConj(lhs, rhs) => {
-            let lhs_expr = build_assignment(*lhs);
-            let rhs_expr = build_assignment(*rhs);
-            build_antijoin(lhs_expr, rhs_expr)
+            build_antijoin(build_assignment(*lhs), build_assignment(*rhs))
         }
-        Formula::LetSimple(name, args, alpha, beta) => {
-            let alpha_expr = build_assignment(*alpha);
-            let beta_expr = build_assignment(*beta);
-            build_let_simple(name, args, alpha_expr, beta_expr)
+        Formula::LetSimple(name, args, lhs, rhs) => {
+            build_let_simple(name, args, build_assignment(*lhs), build_assignment(*rhs))
         }
-        Formula::LetPast(name, args, alpha, beta) => {
-            let alpha_expr = build_assignment(*alpha);
-            let beta_expr = build_assignment(*beta);
-            build_let_past(name, args, alpha_expr, beta_expr)
+        Formula::LetPast(name, args, lhs, rhs) => {
+            build_let_past(name, args, build_assignment(*lhs), build_assignment(*rhs))
         }
-
         Formula::Prev(lhs, interval) => {
-            let lhs_expr = build_assignment(*lhs);
-            build_prev(lhs_expr, interval)
+            build_prev(build_assignment(*lhs), interval)
         }
         Formula::Next(lhs, interval) => {
-            let lhs_expr = build_assignment(*lhs);
-            build_next(lhs_expr, interval)
+            build_next(build_assignment(*lhs), interval)
         }
         Formula::Once(lhs, interval) => {
-            let lhs_expr = build_assignment(*lhs);
-            build_once(lhs_expr, interval)
+            build_once(build_assignment(*lhs), interval)
         }
         Formula::Eventually(lhs, interval) => {
-            let lhs_expr = build_assignment(*lhs);
-            build_eventually(lhs_expr, interval)
+            build_eventually(build_assignment(*lhs), interval)
         }
         Formula::Since(lhs, rhs, interval) => {
-            let lhs_expr = build_assignment(*lhs);
-            let rhs_expr = build_assignment(*rhs);
-            build_since(lhs_expr, rhs_expr, interval)
+            build_since(build_assignment(*lhs), build_assignment(*rhs), interval)
         }
         Formula::Until(lhs, rhs, interval) => {
-            let lhs_expr = build_assignment(*lhs);
-            let rhs_expr = build_assignment(*rhs);
-
-            build_until(lhs_expr, rhs_expr, interval)
+            build_until(build_assignment(*lhs), build_assignment(*rhs), interval)
         }
         Formula::NegSince(lhs, rhs, interval) => {
-            let lhs_expr = build_assignment(*lhs);
-            let rhs_expr = build_assignment(*rhs);
-            build_neg_since(lhs_expr, rhs_expr, interval)
+            build_neg_since(build_assignment(*lhs), build_assignment(*rhs), interval)
         }
         Formula::NegUntil(lhs, rhs, interval) => {
-            let lhs_expr = build_assignment(*lhs);
-            let rhs_expr = build_assignment(*rhs);
-
-            build_neg_until(lhs_expr, rhs_expr, interval)
+            build_neg_until(build_assignment(*lhs), build_assignment(*rhs), interval)
         }
         Exists(var, subf) => {
-            let subf_expr = build_assignment(*subf);
-            build_neg_projection(var, subf_expr)
+            build_neg_projection(var, build_assignment(*subf))
         }
         _ => Error(format!("Unrecognised formula for boolean evaluation plan generation: {:?}", f)),
     }
@@ -442,65 +415,49 @@ pub fn build_assignment(f: Formula) -> Expr {
         True => FULL,
         False => EMPTY,
         Formula::Fact(x, y) => Expr::Fact(x, y),
-        Formula::Not(lhs) => {
-            let expr_lhs = build_assignment(*lhs);
-            Expr::Not(Box::new(expr_lhs))
-        },
+        Formula::Not(lhs) => { Expr::Not(Box::new(build_assignment(*lhs))) },
         Formula::Equals(x, y) => build_expr_equals(x, *y),
         Conj(lhs, rhs) => {
-            let expr_lhs = build_assignment(*lhs);
-            let expr_rhs = build_assignment(*rhs);
-            build_join(expr_lhs, expr_rhs)
+            build_join(build_assignment(*lhs), build_assignment(*rhs))
         },
         Disj(lhs, rhs) => {
-            let expr_lhs = build_assignment(*lhs);
-            let expr_rhs = build_assignment(*rhs);
-            build_union(expr_lhs, expr_rhs)
+            build_union(build_assignment(*lhs), build_assignment(*rhs))
         }
         AntiConj(lhs, rhs) => {
-            let expr_lhs = build_assignment(*lhs);
-            let expr_rhs = build_assignment(*rhs);
-            build_antijoin(expr_lhs, expr_rhs)
+            build_antijoin(build_assignment(*lhs), build_assignment(*rhs))
         }
         Exists(vals, rhs) => {
-            let expr_rhs = build_assignment(*rhs);
-            build_neg_projection(vals, expr_rhs)
+            build_neg_projection(vals, build_assignment(*rhs))
         },
         Formula::Since(lhs, rhs, interval) => {
-            let expr_lhs = build_assignment(*lhs);
-            let expr_rhs = build_assignment(*rhs);
-            build_since(expr_lhs, expr_rhs, interval)
+            build_since(build_assignment(*lhs), build_assignment(*rhs), interval)
         }
         Formula::Until(lhs, rhs, interval) => {
-            let expr_lhs = build_assignment(*lhs);
-            let expr_rhs = build_assignment(*rhs);
-            build_until(expr_lhs, expr_rhs, interval)
+            build_until(build_assignment(*lhs), build_assignment(*rhs), interval)
         }
         Formula::NegSince(lhs, rhs, interval) => {
-            let expr_lhs = build_assignment(*lhs);
-            let expr_rhs = build_assignment(*rhs);
-            build_neg_since(expr_lhs, expr_rhs, interval)
+            build_neg_since(build_assignment(*lhs), build_assignment(*rhs), interval)
         }
         Formula::NegUntil(lhs, rhs, interval) => {
-            let expr_lhs = build_assignment(*lhs);
-            let expr_rhs = build_assignment(*rhs);
-            build_neg_until(expr_lhs, expr_rhs, interval)
+            build_neg_until(build_assignment(*lhs), build_assignment(*rhs), interval)
         }
         Formula::Once(lhs, interval) => {
-            let expr_lhs = build_assignment(*lhs);
-            build_once(expr_lhs, interval)
+            build_once(build_assignment(*lhs), interval)
         }
         Formula::Eventually(lhs, interval) => {
-            let expr_lhs = build_assignment(*lhs);
-            build_eventually(expr_lhs, interval)
+            build_eventually(build_assignment(*lhs), interval)
         }
         Formula::Next(lhs, interval) => {
-            let expr_lhs = build_assignment(*lhs);
-            build_next(expr_lhs, interval)
+            build_next(build_assignment(*lhs), interval)
         }
         Formula::Prev(lhs, interval) => {
-            let expr_lhs = build_assignment(*lhs);
-            build_prev(expr_lhs, interval)
+            build_prev(build_assignment(*lhs), interval)
+        }
+        Formula::LetSimple(name, args, alpha, beta) => {
+            build_let_simple(name, args, build_assignment(*alpha), build_assignment(*beta))
+        }
+        Formula::LetPast(name, args, alpha, beta) => {
+            build_let_past(name, args, build_assignment(*alpha), build_assignment(*beta))
         }
         _ => {Error("build assignment missing case".to_string())}
     }

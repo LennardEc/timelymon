@@ -872,6 +872,134 @@ mod tests {
         test_dataflow(policy, data, times, expected);
     }
 
+    #[test]
+    fn let_simple() {
+        let data = vec![
+            vec!["A(4,20)", "B(20,1)", "C(1,4)"],
+            vec!["A(3,20)", "B(20,8)", "C(9,9)"],
+            vec!["A(3,20)", "B(20,8)", "C(8,3)"]
+        ];
+
+        let times = vec![(0,0), (1,1), (2,2), (3,3)];
+        let policy = "LET S(x,y,z)=B(y,z) AND C(z,x) IN A(x,y) AND S(x,y,z)".to_string();
+        let expected = vec![
+            (0, vec![vec![Int(4), Int(20), Int(1)]]),
+            (2, vec![vec![Int(3), Int(20), Int(8)]]),
+        ];
+        //check that both return the same result
+        test_dataflow(policy, data, times, expected);
+    }
+
+    #[test]
+    fn let_simple_simple_nested() {
+        let data = vec![
+            vec!["P(0)", "Q(1)"]
+        ];
+        let times = vec![(0,0), (1,1)];
+
+        let policy = "LET A(x) = P(x) IN LET A(x) = Q(x) IN A(x) AND A(x)".to_string();
+        let expected = vec![
+            (0, vec![vec![Int(1)]])
+        ];
+        test_dataflow(policy, data, times, expected);
+    }
+
+    #[test]
+    fn let_simple_nested_alpha() {
+        let data = vec![
+            vec!["A(4)"],
+            vec!["A(3)"]
+        ];
+        let times = vec![(0,0), (1,1), (2,2)];
+
+        let policy = "LET P(x) = (LET Q(y) = A(y) IN Q(x)) IN P(3)".to_string();
+
+        let expected = vec![
+            (1, vec![vec![]])
+        ];
+        test_dataflow(policy, data, times, expected);
+    }
+
+    #[test]
+    fn let_simple_simple_nested_2() {
+        let data = vec![
+            vec!["P(0)", "Q(1)"],
+            vec!["P(1)", "Q(1)"],
+        ];
+        let times = vec![(0,0), (1,1), (2,2)];
+
+        let policy = "LET A(x) = P(x) IN LET B(x) = Q(x) IN A(x) AND B(x)".to_string();
+
+        let expected = vec![
+            (1, vec![vec![Int(1)]])
+        ];
+        test_dataflow(policy, data, times, expected);
+    }
+
+    #[test]
+    fn let_simple_alpha_two_occurrences() {
+        let data = vec![
+            vec!["P(0)", "Q(1)"],
+            vec!["P(1)", "Q(1)"],
+        ];
+        let times = vec![(0,0), (1,1), (2,2)];
+
+        let policy = "LET A(x) = P(x) IN A(x) AND NOT (A(x) AND Q(x))".to_string();
+
+        let expected = vec![
+            (0, vec![vec![Int(0)]]),
+        ];
+        test_dataflow(policy, data, times, expected);
+    }
+
+    #[test]
+    fn let_simple_shadowing() {
+        let data = vec![
+            vec!["P(0)", "Q(1,2)"],
+            vec!["P(1)", "Q(1,3)"],
+        ];
+        let times = vec![(0,0), (1,1), (2,2)];
+        let policy = "LET P(x) = P(x) AND EXISTS y. Q(x,y) IN P(y)".to_string();
+        let expected = vec![
+            (1, vec![vec![Int(1)]]),
+        ];
+        test_dataflow(policy, data, times, expected);
+    }
+
+    #[test]
+    fn let_simple_shadowing_more_beta() {
+        let data = vec![
+            vec!["P(0)", "Q(20,1)", "S(1,4)"],
+            vec!["P(1)", "Q(1,8)", "S(9,9)"],
+            vec!["P(2)", "Q(2,8)", "S(2,3)"]
+        ];
+        let times = vec![(0,0), (1,1), (2,2), (3,3)];
+
+        let policy = "LET P(x) = P(x) AND EXISTS y. Q(x,y) IN P(y) AND S(y,z)".to_string();
+        let expected = vec![(2, vec![vec![Int(2), Int(3)]]), ];
+        test_dataflow(policy, data, times, expected);
+    }
+
+    #[test]
+    fn let_simple_3() {
+        let data = vec![
+            vec!["P(0)", "Q(20,1)", "S(1,4)"],
+            vec!["P(1)", "Q(1,8)", "S(9,9)"],
+            vec!["P(2)", "Q(2,8)", "S(2,3)"],
+            vec!["P(2)", "Q(2,8)", "S(2,3)"],
+        ];
+        let times = vec![(0,0), (1,1), (2,3), (3,6)];
+
+        let policy = "LET P(x) = P(x) AND EXISTS y. Q(x,y) IN EVENTUALLY [0,2] (P(y) AND S(y,z))".to_string();
+        let expected = vec![
+            (1, vec![vec![Int(2), Int(3)]]),
+            (2, vec![vec![Int(2), Int(3)]]),
+            (3, vec![vec![Int(2), Int(3)]]),
+        ];
+        test_dataflow_unordered(policy, data, times, expected);
+    }
+
+
 
     #[test]
     fn inspect_expression() {
