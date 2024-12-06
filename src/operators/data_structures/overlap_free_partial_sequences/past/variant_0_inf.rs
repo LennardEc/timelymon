@@ -92,7 +92,7 @@ fn remove_loop(betas: &mut Sats0, index: usize, highest_out: usize) -> (Vec<Sat0
     let mut off_set = 0usize;
     loop {
         if let Some(next_succ) = betas.beta_satisfactions_sat_0.get(index) {
-            let overlap = (highest_out >= next_succ.lowest_out || highest_out+1 == next_succ.lowest_out);
+            let overlap = highest_out >= next_succ.lowest_out || highest_out+1 == next_succ.lowest_out;
             let higher = highest_out > next_succ.highest_out;
             if !overlap {
                 break
@@ -188,6 +188,8 @@ fn insert_handle_pred_succ(betas: &mut Sats0, sat: Sat0, pred_index: usize, succ
     }
     res
 }
+
+
 
 
 pub fn insert_alpha_variant(beta_alpha: &mut BetaAlphaSequence0, tp: usize, _obs_seq: &mut ObservationSequence) -> Vec<(Valuation, Vec<Range<usize>>)> {
@@ -304,6 +306,9 @@ fn insert_alpha_sats_update_multiple(sats: &mut Sats0, new_interval: Intervals, 
 }
 
 pub fn update_time_variant(_beta_alpha: &mut BetaAlphaSequence0, _obs_seq: &mut ObservationSequence, _relevant_range: Range<usize>, _tp: usize) -> Vec<(Valuation, Vec<Range<usize>>)> {vec![]}
+
+
+
 
 pub fn clean_up(beta_alpha: &mut BetaAlphaSequence0, frontier_tp: usize, _obs_seq: &mut ObservationSequence) -> bool {
     beta_alpha.subscribers.retain(|_, subs| {
