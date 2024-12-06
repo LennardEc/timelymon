@@ -33,21 +33,22 @@ fn main() {
                                   //("Star_past", "B(x,y) SINCE [0, 45] ((ONCE[0,45] A(x,z)) AND C(x,y))".to_string())];//,
                                   //("Triangle_future", "B(x,y) UNTIL [0, 45] ((EVENTUALLY[0,45] A(y,z)) AND C(z,x))".to_string()),
                                   //("Star_future", "B(x,y) UNTIL [0, 45] ((EVENTUALLY[0,45] A(x,z)) AND C(x,y))".to_string())
-        ("Linear", "((ONCE[0,7] A(a,b)) AND B(b,c)) AND (EVENTUALLY [0,7] C(c,d))".to_string())
-        //("Negated_Triangle", "((ONCE[0,7] A(a,b)) AND B(b,c)) AND (NOT EVENTUALLY[0,7] C(c,a))".to_string())
+        //("Linear", "((ONCE[0,7] A(a,b)) AND B(b,c)) AND (EVENTUALLY [0,7] C(c,d))".to_string())
+        //("Negated_Triangle", "((ONCE[0,50] A(a,b)) AND B(b,c)) AND (NOT EVENTUALLY[0,50] C(c,a))".to_string())
+        ("Triangle", "((ONCE[0,50] A(a,b)) AND B(b,c)) AND (EVENTUALLY[0,50] C(c,a))".to_string())
     ];
 
     let functions : Vec<(String, InputMode)> = vec![
-        ("Timely_in_order".to_string(), InOrder),
+        //("Timely_in_order".to_string(), InOrder),
         //("Timely_reverse".to_string(), Reverse),
         //("Timely_out_order".to_string(), OooEpoch),
         //("Timely_out_order_tuple".to_string(), OooTuple),
-        //("Timely_delay".to_string(), Delay)
+        ("Timely_delay".to_string(), Delay)
         ];
 
-    let data_specs = vec![50, 100, 150, 200, 250, 300, 350, 400, 450, 500];
-    let num_workers = vec![1, 6];
-    let num_runs = 3;
+    let data_specs = vec![150]; vec![50, 100, 150, 200, 250, 300, 350, 400, 450, 500];
+    let num_workers = vec![6];
+    let num_runs = 5;
 
     let mut res = Vec::new();
     for (policy_name, policy) in policys.clone() {

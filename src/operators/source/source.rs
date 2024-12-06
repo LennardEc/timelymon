@@ -85,7 +85,6 @@ impl<G: Scope<Timestamp = TDataTime>> SourceBase<G> for Stream<G, Formula> {
                                                     if !stash.entry(*tp).or_default().contains(d) {
                                                         stash.entry(*tp).or_default().insert(d.clone());
                                                         blue_print_tuple.2 += 1;
-                                                        //println!("out");
                                                         outputs[blue_print_tuple.3].session(&time).give(tmp);
                                                         break;
                                                     } else {

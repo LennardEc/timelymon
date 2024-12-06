@@ -4,7 +4,7 @@ use std::collections::{HashMap, HashSet};
 use std::iter::{zip};
 
 use timely::dataflow::channels::pact::{Pipeline};
-use timely::dataflow::operators::{Feedback, Map};
+use timely::dataflow::operators::{Feedback, Inspect, Map};
 use timely::dataflow::operators::ConnectLoop;
 use timely::dataflow::operators::{Broadcast, Operator};
 use timely::dataflow::{Stream, Scope};
@@ -21,10 +21,9 @@ use crate::parser::formula_syntax_tree::Arg::*;
 use crate::parser::formula_syntax_tree::*;
 
 use crate::operators::buffer::time_buffer::TimeBuffers;
-use crate::operators::let_stream::let_stream::LetBase;
+use crate::operators::let_stream::let_stream::{LetBase, reorder_attributes};
 use crate::operators::filter::filters::FilterOperators;
 use crate::operators::future_temporal::future_operators::FutureOperators;
-use crate::operators::non_temporal_shared_functions::{find_common_bound_variables, get_wanted_indices};
 use crate::operators::past_temporal::past_operators::PastOperators;
 use crate::operators::quantifiers::quantifier_operator::QuantifierOperators;
 use crate::operators::relational::relational_operators::RelationalOperators;
@@ -48,7 +47,7 @@ struct DataflowConstructor<G: Scope<Timestamp = TDataTime>> {
 
 pub fn create_dataflow<G: Scope<Timestamp = TDataTime>>(policy: Formula, data_stream: DataStream<G>, time_stream: TimeStream<G>, options: OperatorOptions) -> (Vec<String>, MonitorStream<G>) {
     let plan = generate_evaluation_plan(&policy.clone());
-    let optimized_plan = optimize_evaluation_plan(plan.clone());
+    let optimized_plan = plan;//optimize_evaluation_plan(plan.clone());
 
     let blue_prints = extract_base_blue_prints(optimized_plan.clone());
     let mapping = SourceBase::source_base(&data_stream, blue_prints);
@@ -145,10 +144,10 @@ impl<'a, G: Scope<Timestamp = TDataTime>> DataflowConstructor<G> {
     }
 
     fn create_stream(&mut self, visitor: &mut usize, plan: Expr, options: OperatorOptions) {
-        self.create_stream_from_evaluation_plan(visitor, plan, options, &mut HashMap::new(), &mut HashMap::new());
+        self.create_stream_from_evaluation_plan(visitor, plan, options, &mut HashMap::new());
     }
 
-    fn create_stream_from_evaluation_plan(&mut self, visitor: &mut usize, plan: Expr, mut options: OperatorOptions, let_stream_map: &mut HashMap<(String, Vec<String>),MonitorStream<G>>, let_attrs_map: &mut HashMap<(String, Vec<String>),Vec<Arg>>, ) -> (Vec<String>, MonitorStream<G>) {
+    fn create_stream_from_evaluation_plan(&mut self, visitor: &mut usize, plan: Expr, mut options: OperatorOptions, let_map: &mut HashMap<(String, usize), MonitorStream<G>>) -> (Vec<String>, MonitorStream<G>) {
         if self.stream_map.contains_key(&plan) {
             return self.stream_map.get(&plan).unwrap().clone();
         }
@@ -168,46 +167,53 @@ impl<'a, G: Scope<Timestamp = TDataTime>> DataflowConstructor<G> {
             LetPast(pred, pred_args, alpha, beta) => {
                 let mut scope = self.data_stream.scope();
                 let (handle, stream) = scope.feedback(TimePoint(0));
-
-                let alpha_attrs = get_attributes(*alpha.clone(), let_attrs_map);
-                let_stream_map.insert((pred.clone(), alpha_attrs.clone()), stream);
-                let_attrs_map.insert((pred.clone(), alpha_attrs.clone()), pred_args.clone());
-
-                let alpha_stream = self.create_stream_from_evaluation_plan(visitor, *alpha, options.clone(), let_stream_map, let_attrs_map).1;
-
-                alpha_stream.connect_loop(handle);
-                let_stream_map.insert((pred.clone(), alpha_attrs.clone()), alpha_stream);
-
-                let beta_stream = self.create_stream_from_evaluation_plan(visitor, *beta.clone(), options.clone(), let_stream_map, let_attrs_map).1;
-                let beta_attrs = get_attributes(*beta, let_attrs_map);
+                /*let stream = stream.inspect_time(|c, v| {
+                    println!("initial @{:?} {:?}", c, v);
+                });*/
+                let_map.insert((pred.clone(), pred_args.len()), stream);
+                let (alpha_attrs, alpha_stream) = self.create_stream_from_evaluation_plan(visitor, *alpha, options.clone(), let_map);
+                let reorder_alpha_to_pred = get_reordered_indices(&mut pred_args.clone(), &alpha_attrs);
+                let ordered_alpha = alpha_stream.map(move |valuation| {
+                    reorder_attributes(&valuation, &reorder_alpha_to_pred)
+                });
+                ordered_alpha.filter_top().connect_loop(handle);
+                let_map.insert((pred.clone(), pred_args.len()), ordered_alpha);
+                let (beta_attrs, beta_stream) = self.create_stream_from_evaluation_plan(visitor, *beta.clone(), options.clone(), let_map);
                 (beta_attrs, beta_stream)
             }
             LetSimple(pred, pred_args, alpha, beta) => {
-                let (alpha_attrs, alpha_stream) = self.create_stream_from_evaluation_plan(visitor, *alpha.clone(), options.clone(), let_stream_map, let_attrs_map);
-                let_stream_map.insert((pred.clone(), alpha_attrs.clone()), alpha_stream);
-                let_attrs_map.insert((pred.clone(), alpha_attrs.clone()), pred_args);
-                let (beta_attrs, beta_stream) = self.create_stream_from_evaluation_plan(visitor, *beta.clone(), options.clone(), let_stream_map, let_attrs_map);
-                (beta_attrs, beta_stream)
+                let (alpha_attrs, alpha_stream) = self.create_stream_from_evaluation_plan(visitor, *alpha.clone(), options.clone(), let_map);
+                let reorder_alpha_to_pred = get_reordered_indices(&mut pred_args.clone(), &alpha_attrs);
+                let ordered_alpha = alpha_stream.map(move |valuation| {
+                    reorder_attributes(&valuation, &reorder_alpha_to_pred)
+                });
+                let_map.insert((pred.clone(), alpha_attrs.len()), ordered_alpha);
+                self.create_stream_from_evaluation_plan(visitor, *beta.clone(), options.clone(), let_map)
             }
             Fact(f_name, f_args) => {
-                let new_attrs = get_attributes(plan.clone(), let_attrs_map);
-                for (pred_name, alpha_attrs) in let_stream_map.keys() {
-                    if &f_name == pred_name && f_args.len() == alpha_attrs.len() {
-                        let let_stream = let_stream_map.get(&(pred_name.clone(), alpha_attrs.clone())).unwrap().clone();
-                        let stream = <Stream<G, Vec<Constant>> as LetBase<G>>::let_base(let_stream, plan);
-                        return (new_attrs, stream);
-                    }
+                if let Some(let_stream) = let_map.get(&(f_name, f_args.len())) {
+                    return <Stream<G, Vec<Constant>> as LetBase<G>>::let_base(let_stream, plan)
                 }
 
                 if let Some(output) = self.expr_to_base.get(&plan) {
+                    let mut new_attrs = Vec::new();
+                    let mut has_seen = HashSet::new();
+                    for arg in f_args {
+                        if let Var(a) = arg {
+                            if has_seen.insert(a.clone()) { new_attrs.push(a.clone()); }
+                        }
+                    }
+                    /*let output = output.inspect(|c| {
+                        println!("Base {:?}", c);
+                    });*/
                     (new_attrs, output.clone())
                 } else {
                     panic!("Output stream for {:?} is missing", plan)
                 }
             }
             Join(e1, e2) => {
-                let (at, lhs) = self.create_stream_from_evaluation_plan(visitor, *e1.clone(), options.clone(), let_stream_map, let_attrs_map);
-                let (at1, rhs) = self.create_stream_from_evaluation_plan(visitor, *e2.clone(), options, let_stream_map, let_attrs_map);
+                let (at, lhs) = self.create_stream_from_evaluation_plan(visitor, *e1.clone(), options.clone(), let_map);
+                let (at1, rhs) = self.create_stream_from_evaluation_plan(visitor, *e2.clone(), options, let_map);
                 if at == at1 {
                     (at.clone(), lhs.join_equal_attrs(visitor, &rhs, &at).1)
                 } else {
@@ -215,7 +221,7 @@ impl<'a, G: Scope<Timestamp = TDataTime>> DataflowConstructor<G> {
                 }
             }
             Next(e1, interval) =>{
-                let (at, stream) = self.create_stream_from_evaluation_plan(visitor, *e1.clone(), options, let_stream_map, let_attrs_map);
+                let (at, stream) = self.create_stream_from_evaluation_plan(visitor, *e1.clone(), options, let_map);
                 if interval.get_start() == Some(0) && interval.is_infinite() {
                     stream.distribute(&mut 0, true, &at, &vec![]).
                         next_zero_inf(visitor, &at)
@@ -225,7 +231,7 @@ impl<'a, G: Scope<Timestamp = TDataTime>> DataflowConstructor<G> {
                 }
             }
             Prev(e1, interval) =>{
-                let (at, stream) = self.create_stream_from_evaluation_plan(visitor, *e1.clone(), options, let_stream_map, let_attrs_map);
+                let (at, stream) = self.create_stream_from_evaluation_plan(visitor, *e1.clone(), options, let_map);
                 if interval.get_start() == Some(0) && interval.is_infinite() {
                     (at.clone(), stream.distribute(&mut 0, true, &at, &vec![]).
                         prev_zero_inf(visitor, &self.time_stream.broadcast(),&at).1)
@@ -235,7 +241,7 @@ impl<'a, G: Scope<Timestamp = TDataTime>> DataflowConstructor<G> {
                 }
             }
             Once(e1, interval) =>{
-                let (at, stream) = self.create_stream_from_evaluation_plan(visitor, *e1.clone(), options.clone(), let_stream_map, let_attrs_map);
+                let (at, stream) = self.create_stream_from_evaluation_plan(visitor, *e1.clone(), options.clone(), let_map);
                 if options.get_flow_control() == false {
                     if options.get_advanced_flow_control() {
                         if interval.is_infinite() {
@@ -303,7 +309,7 @@ impl<'a, G: Scope<Timestamp = TDataTime>> DataflowConstructor<G> {
                 }
             }
             Eventually(e1, interval) =>{
-                let (at, stream) = self.create_stream_from_evaluation_plan(visitor, *e1.clone(), options.clone(), let_stream_map, let_attrs_map);
+                let (at, stream) = self.create_stream_from_evaluation_plan(visitor, *e1.clone(), options.clone(), let_map);
                 if options.get_flow_control() == false {
                     if options.get_advanced_flow_control() {
                         //println!(" Advanced flow");
@@ -361,8 +367,8 @@ impl<'a, G: Scope<Timestamp = TDataTime>> DataflowConstructor<G> {
 
             }
             Since(e1, e2, interval) => {
-                let (at, alpha_stream) = self.create_stream_from_evaluation_plan(visitor, *e1.clone(), options.clone(), let_stream_map, let_attrs_map);
-                let (at1, beta_stream) = self.create_stream_from_evaluation_plan(visitor, *e2.clone(), options.clone(), let_stream_map, let_attrs_map);
+                let (at, alpha_stream) = self.create_stream_from_evaluation_plan(visitor, *e1.clone(), options.clone(), let_map);
+                let (at1, beta_stream) = self.create_stream_from_evaluation_plan(visitor, *e2.clone(), options.clone(), let_map);
                 if interval.is_infinite() {
                     if options.get_flow_control() == false {
                         if options.get_advanced_flow_control() {
@@ -464,8 +470,8 @@ impl<'a, G: Scope<Timestamp = TDataTime>> DataflowConstructor<G> {
                 }
             }
             Until(e1, e2, interval) => {
-                let (at, lhs) = self.create_stream_from_evaluation_plan(visitor, *e1.clone(), options.clone(), let_stream_map, let_attrs_map);
-                let (at1, rhs) = self.create_stream_from_evaluation_plan(visitor, *e2.clone(), options.clone(), let_stream_map, let_attrs_map);
+                let (at, lhs) = self.create_stream_from_evaluation_plan(visitor, *e1.clone(), options.clone(), let_map);
+                let (at1, rhs) = self.create_stream_from_evaluation_plan(visitor, *e2.clone(), options.clone(), let_map);
                 lhs.distribute(&mut 0, true, &at, &at1).until(
                     visitor,
                     rhs.distribute(&mut 0, false, &at, &at1),
@@ -473,23 +479,23 @@ impl<'a, G: Scope<Timestamp = TDataTime>> DataflowConstructor<G> {
                 )
             }
             NegSince(e1, e2, interval) => {
-                let (at, lhs) = self.create_stream_from_evaluation_plan(visitor, *e1.clone(), options.clone(), let_stream_map, let_attrs_map);
-                let (at1, rhs) = self.create_stream_from_evaluation_plan(visitor, *e2.clone(), options.clone(), let_stream_map, let_attrs_map);
+                let (at, lhs) = self.create_stream_from_evaluation_plan(visitor, *e1.clone(), options.clone(), let_map);
+                let (at1, rhs) = self.create_stream_from_evaluation_plan(visitor, *e2.clone(), options.clone(), let_map);
                 lhs.distribute(&mut 0, true, &at, &at1).neg_since(
                     visitor, rhs.distribute(&mut 0, false, &at, &at1),
                     self.time_stream.broadcast().clone(), &at, &at1, interval, options.get_deduplication())
             }
             NegUntil(e1, e2, interval) => {
-                let (at, lhs) = self.create_stream_from_evaluation_plan(visitor, *e1.clone(), options.clone(), let_stream_map, let_attrs_map);
-                let (at1, rhs) = self.create_stream_from_evaluation_plan(visitor, *e2.clone(), options.clone(), let_stream_map, let_attrs_map);
+                let (at, lhs) = self.create_stream_from_evaluation_plan(visitor, *e1.clone(), options.clone(), let_map);
+                let (at1, rhs) = self.create_stream_from_evaluation_plan(visitor, *e2.clone(), options.clone(), let_map);
                 lhs.distribute(&mut 0, true, &at, &at1).neg_until(
                     visitor, rhs.distribute(&mut 0, false, &at, &at1),
                     self.time_stream.broadcast().clone(), &at, &at1, interval, options.get_deduplication()
                 )
             }
             UnionJoin(e1, e2) => {
-                let (at, lhs) = self.create_stream_from_evaluation_plan(visitor, *e1.clone(), options.clone(), let_stream_map, let_attrs_map);
-                let (at1, rhs) = self.create_stream_from_evaluation_plan(visitor, *e2.clone(), options.clone(), let_stream_map, let_attrs_map);
+                let (at, lhs) = self.create_stream_from_evaluation_plan(visitor, *e1.clone(), options.clone(), let_map);
+                let (at1, rhs) = self.create_stream_from_evaluation_plan(visitor, *e2.clone(), options.clone(), let_map);
                 if at == at1 {
                     (at.clone(), lhs.union_equal_attrs(visitor, &rhs, &at).1)
                 } else {
@@ -497,24 +503,24 @@ impl<'a, G: Scope<Timestamp = TDataTime>> DataflowConstructor<G> {
                 }
             }
             Antijoin(e1, e2) => {
-                let (at, lhs) = self.create_stream_from_evaluation_plan(visitor, *e1.clone(), options.clone(), let_stream_map, let_attrs_map);
-                let (at1, rhs) = self.create_stream_from_evaluation_plan(visitor, *e2.clone(), options.clone(), let_stream_map, let_attrs_map);
+                let (at, lhs) = self.create_stream_from_evaluation_plan(visitor, *e1.clone(), options.clone(), let_map);
+                let (at1, rhs) = self.create_stream_from_evaluation_plan(visitor, *e2.clone(), options.clone(), let_map);
                 lhs.anti_join(visitor, &rhs, &at, &at1)
             }
             Project(vars, expr) => {
-                let (at, stream) = self.create_stream_from_evaluation_plan(visitor, *expr.clone(), options, let_stream_map, let_attrs_map);
+                let (at, stream) = self.create_stream_from_evaluation_plan(visitor, *expr.clone(), options, let_map);
                 stream.projection(visitor, &at, &vars)
             }
             Extend(var1, var2, expr) => {
-                let (at, stream) = self.create_stream_from_evaluation_plan(visitor, *expr.clone(), options, let_stream_map, let_attrs_map);
+                let (at, stream) = self.create_stream_from_evaluation_plan(visitor, *expr.clone(), options, let_map);
                 stream.equality(visitor, &at, &var1, &var2)
             }
             Filter(var, val, expr) => {
-                let (at, stream) = self.create_stream_from_evaluation_plan(visitor, *expr.clone(), options, let_stream_map, let_attrs_map);
+                let (at, stream) = self.create_stream_from_evaluation_plan(visitor, *expr.clone(), options, let_map);
                 stream.stream_filter(visitor, at.clone(), var, val)
             }
             NegFilter(var, val, expr) => {
-                let (at, stream) = self.create_stream_from_evaluation_plan(visitor, *expr.clone(), options, let_stream_map, let_attrs_map);
+                let (at, stream) = self.create_stream_from_evaluation_plan(visitor, *expr.clone(), options, let_map);
                 stream.stream_filter_neg(visitor, at.clone(), var, val)
             }
             Error(m) => {
@@ -657,7 +663,7 @@ fn get_f_vars(f_args: Vec<Arg>) -> Vec<String> {
     f_vars
 }
 
-fn get_reordered_indices(pred_args: &mut Vec<Arg>, alpha_attrs: &Vec<String>) -> Vec<usize> {
+pub fn get_reordered_indices(pred_args: &mut Vec<Arg>, alpha_attrs: &Vec<String>) -> Vec<usize> {
     let mut indices = vec![];
     let alpha_args: Vec<Arg> = alpha_attrs.iter().map(|attr| Var(attr.to_string())).collect();
     for arg in alpha_args {
@@ -665,104 +671,6 @@ fn get_reordered_indices(pred_args: &mut Vec<Arg>, alpha_attrs: &Vec<String>) ->
         indices.push(index)
     }
     return indices
-}
-
-fn get_attributes(e: Expr, let_attrs_map: &mut HashMap<(String, Vec<String>), Vec<Arg>>) -> Vec<String> {
-    let mut attributes = vec![];
-    match e.clone() {
-        EMPTY | FULL => return attributes,
-        VarEquals(var, y) => {
-            let_attrs_map.insert((var.clone(), vec![var.clone()]), vec![y]);
-            attributes.push(var);
-            return attributes
-        },
-        Fact(f_name, f_args) => {
-            let f_vars = get_f_vars(f_args.clone());
-
-            for ((pred_name, alpha_attrs), pred_args) in let_attrs_map {
-                if &f_name == pred_name && &f_args.len() == &alpha_attrs.len() {
-                    let indices = get_reordered_indices(pred_args, alpha_attrs);
-
-                    let mut res_vars = vec![];
-                    // if no f_vars, simply return empty vec
-                    // need to ensure the correct order of returned f_vars/attributes
-                    // eg if in beta we have pred S(x,y,z) but in the definition of the pred the attributes appear in different order, eg S(x,y,z) = B(y,z)&&C(z,x), we have that the incoming f_vars are ["x","y", "z"] which should be changed to ["y", "z", "x"]
-                    if f_vars.len() > 0 {
-                        for i in indices {
-                            let arg = f_args[i].clone();
-                            if let Var(a) = arg {
-                                res_vars.push(a);
-                            }
-                        }
-                    }
-
-                    let mut seen: HashMap<String, bool> = HashMap::new();
-                    res_vars.retain(|x| seen.insert(x.to_string(), true).is_none());
-
-                    return res_vars
-                }
-            }
-
-            let f_vars = fv(f_args.clone());
-            for var in f_vars {
-                if !attributes.contains(&var) {
-                    attributes.push(var)
-                }
-            }
-            attributes
-        },
-        Join(e1,e2) => {
-            let lhs_attrs = get_attributes(*e1, let_attrs_map);
-            let rhs_attrs = get_attributes(*e2, let_attrs_map);
-            let (attrs,_,_) = find_common_bound_variables(lhs_attrs, rhs_attrs);
-            return attrs
-        },
-        UnionJoin(e1, e2)
-        | Antijoin(e1, e2) => {
-            let lhs_attrs = get_attributes(*e1, let_attrs_map);
-            let rhs_attrs = get_attributes(*e2, let_attrs_map);
-            let (attrs,_,_) = find_common_bound_variables(lhs_attrs, rhs_attrs);
-            return attrs
-        },
-        Project(var, expr) => {
-            let attrs = get_attributes(*expr, let_attrs_map);
-            let (_,new_attrs) = get_wanted_indices(&attrs, &var);
-            new_attrs
-        },
-        Extend(_, var, e) => {
-            let attrs = get_attributes(*e, let_attrs_map);
-            let mut new_attrs = attrs.clone();
-            new_attrs.push(var.clone());
-            new_attrs
-        },
-        Filter(_,_,expr)
-        | NegFilter(_,_,expr)
-        | Next(expr,_)
-        | Prev(expr,_)
-        | Once(expr,_)
-        | Eventually(expr,_) => {
-            return get_attributes(*expr, let_attrs_map)
-        },
-        Since(_,expr,_) | Until(_,expr,_) => {
-            let rhs_attrs = get_attributes(*expr, let_attrs_map);
-            rhs_attrs
-        },
-        /*Expr::Aggregation(var, agg_f , term, group_by, expr) => {
-            let attrs = get_attributes(*expr, let_attrs_map);
-            let group_by_indices = get_group_by_indices(&attrs, &group_by);
-            let mut new_attrs = split_keys(attrs, &group_by_indices).0;
-            new_attrs.insert(0, var);
-            new_attrs
-        }
-        Expr::LetSimple(pred, pred_args, alpha, beta)
-        | Expr::LetPast(pred, pred_args, alpha, beta) => {
-            let alpha_attrs = get_attributes(*alpha, let_attrs_map);
-            let_attrs_map.insert((pred, alpha_attrs), pred_args);
-            let beta_attrs = get_attributes(*beta, let_attrs_map);
-            beta_attrs
-        }*/
-        _ => return attributes
-    }
 }
 
 #[cfg(test)]
@@ -782,7 +690,399 @@ mod tests {
     use crate::parser::formula_syntax_tree::Constant::{Int, Str};
     use crate::timeunits::TimeInterval;
 
-    const NUM_WORKERS: usize = 2;
+    const NUM_WORKERS: usize = 1;
+
+    #[test]
+    fn let_simple_same_vars() {
+        let data = vec![
+            vec!["P(5,2,5,42)"],
+            vec!["P(5,2,2,42)"],
+            vec!["P(5,2,2,20)"],
+        ];
+
+        let times = vec![(0,0), (1,1), (2,2), (3,3)];
+        let policy = "LET P(a,b,c) = P(a,b,c,42) IN P(x,y,x)".to_string();
+        let expected = vec! [(0, vec![vec![Int(5), Int(2)]])];
+
+        test_dataflow(policy, data, times, expected);
+    }
+
+    #[test]
+    fn let_simple_same_vars_anti_conj() {
+        let data = vec![
+            vec!["P(5,2,5,42)", "Q(5,3)"],
+            vec!["P(5,2,5,42)", "Q(5,2)"],
+            vec!["P(5,2,2,42)", "Q(5,2)"],
+            vec!["P(5,2,2,20)", "Q(5,2)"],
+        ];
+
+        let times = vec![(0,0), (1,1), (2,2), (3,3), (4,4)];
+
+        let policy = "LET P(a,b,c) = P(a,b,c,42) IN P(x,y,x) AND NOT Q(x,y)".to_string();
+        let expected = vec! [(0, vec![vec![Int(5), Int(2)]])];
+        test_dataflow(policy, data, times, expected);
+    }
+
+    #[test]
+    fn let_simple_exists() {
+        let data = vec![
+            vec!["P(1, 2, 1, 1)"],
+            vec!["P(1,0,1,1)"],
+            vec!["P(5, 42, 5, 1)"],
+        ];
+
+        let times = vec![(0,0), (1,1), (2,2), (3,3)];
+
+        let policy = "LET P(b) = EXISTS y. P(1,b,1,y) IN P(2)".to_string();
+        let expected = vec! [(0, vec![vec![]])];
+
+        test_dataflow(policy, data, times, expected);
+    }
+
+    #[test]
+    fn let_simple_value() {
+        let data = vec![
+            vec!["P(42, 2)", "Q(3)"],
+            vec!["P(1, 1)", "Q(0)"],
+        ];
+
+        let times = vec![(0,0), (1,1), (2,2)];
+        let policy = "LET P(x) = EXISTS y. P(x,y) IN P(42)".to_string();
+        let expected = vec! [(0, vec![vec![]])];
+
+        test_dataflow_unordered(policy, data, times, expected);
+    }
+
+    #[test]
+    fn let_simple_report_example() {
+        let data = vec![
+            vec!["P(1, 2, 3, 1)"],
+            vec!["P(2, 3, 1, 2)"],
+        ];
+
+        let times = vec![(0,0), (1,1)];
+
+        let policy = "LET S(a,b,c) = P(b,c,a,b) IN S(x,2,y)".to_string();
+        let expected = vec! [(1, vec![vec![Int(1), Int(3)]])];
+
+        test_dataflow_unordered(policy, data, times, expected);
+    }
+
+    #[test]
+    fn let_simple_report_example2() {
+        let data = vec![vec!["P(4,2)"]];
+        let times = vec![(0,0)];
+        let policy = "LET S(a,b) = P(b,a) IN S(2,y)".to_string();
+        let expected = vec! [(0, vec![vec![Int(4)]])];
+
+        test_dataflow_unordered(policy, data, times, expected);
+    }
+
+    #[test]
+    fn let_simple_value_and_var() {
+        let data = vec![
+            vec!["P(42, 2, 4)", "Q(2)"],
+            vec!["P(42, 2, 4)", "Q(3)"],
+            vec!["P(1, 1, 4)", "Q(0)"],
+        ];
+
+        let times = vec![(0,0), (1,1), (2,2)];
+        let policy = "LET P(a,b) = EXISTS z. P(a,b,z) IN P(42, x) AND Q(x)".to_string();
+        let expected = vec! [(0, vec![vec![Int(2)]])];
+
+        test_dataflow_unordered(policy, data, times, expected);
+    }
+
+    #[test]
+    fn let_simple_nested_references() {
+        let data = vec![
+            vec!["P(42, 2)", "Q(3)"],
+            vec!["P(1, 1)", "Q(0)"],
+            vec!["P(42, 2)", "Q(42)"],
+        ];
+
+        let times = vec![(0,0), (1,1), (2,2), (3,3)];
+
+        let policy = "LET P(x) = EXISTS y. P(x,y) IN P(42) AND LET P(x) = Q(x) AND NOT P(x) IN P(x)".to_string();
+        let expected = vec! [(0, vec![vec![Int(3)]])];
+
+        test_dataflow(policy, data, times, expected);
+    }
+
+    #[test]
+    fn let_simple_nested_shadowing() {
+        let data = vec![
+            vec!["P(0)", "Q(1,2)", "S(1)"],
+            vec!["P(1)", "Q(1,3)", "S(1)"],
+        ];
+        let times = vec![(0,0), (1,1)];
+        let policy = "LET P(x) = P(x) AND EXISTS y. Q(x,y) IN ONCE [0,2] (P(y) AND (LET P(y) = S(y) IN P(x)))".to_string();
+        let expected = vec![(1, vec![vec![Int(1), Int(1)]])];
+        test_dataflow_unordered(policy, data, times, expected);
+    }
+
+    #[test]
+    fn let_simple_complex() {
+        let data = vec![
+            vec!["A(4,20)", "B(20,1)", "C(1,4)"],
+            vec!["A(3,20)", "B(20,8)", "C(8,9)"],
+        ];
+
+        let times = vec![(0, 0), (1, 1), (2, 2)];
+        let policy = "LET S(y, z, x)=B(y,z) AND C(z,x) IN
+                    LET T(a, b, c)=S(a,b,c) AND A(c,a) IN
+                    T(y,z,x)".to_string();
+        let expected = vec![(0, vec![vec![Int(20), Int(1), Int(4)]]), ];
+
+        // Check that the result matches the expected output
+        test_dataflow(policy, data, times, expected);
+    }
+
+    #[test]
+    fn let_simple_x_twice() {
+        let data = vec![
+            vec!["P(3,3,42)"],
+            vec!["P(1,3,42)"],
+            vec!["P(42,1,42)"]
+        ];
+        let times = vec![(0,0), (1,1), (2,2), (3,3)];
+        let policy = "LET P(x) = P(x,x,42) IN P(x)".to_string();
+        let expected = vec![(0, vec![vec![Int(3)]])];
+        //check that both return the same result
+        test_dataflow(policy, data, times, expected);
+    }
+
+    #[test]
+    fn let_simple_alpha_used_twice() {
+        let data = vec![
+            vec!["P(5,3,2)"],
+            vec!["P(20,42,4)"],
+            vec!["P(20,4,42)"],
+        ];
+        let times = vec![(0, 0), (1, 1), (2, 2), (3,3)];
+
+        let policy = "LET P(a,b) = EXISTS z.P(a,b,z) IN P(x,y) AND NOT P(x,42)".to_string();
+
+        let expected = vec![
+            (
+                0,
+                vec![vec![Int(5), Int(3)]],
+            ),
+            (
+                2,
+                vec![vec![Int(20), Int(4)]],
+            ),
+        ];
+        test_dataflow(policy, data, times, expected);
+    }
+
+    #[test]
+    fn let_simple_in_context() {
+        let data = vec![
+            vec!["P(4,5)", "Q(4)"],
+            vec!["P(4,5)", "Q(5)"],
+            vec!["P(4,1)", "Q(4)"],
+        ];
+        let times = vec![(0, 0), (1, 1), (2, 2), (3,3)];
+
+        let policy = "Q(x) AND LET P(a) = P(a,5) IN P(x)".to_string();
+
+        let expected = vec![
+            (
+                0,
+                vec![vec![Int(4)]],
+            ),
+        ];
+        test_dataflow(policy, data, times, expected);
+    }
+
+    #[test]
+    fn conj_and_let_simple() {
+        let data = vec![
+            vec!["P(2)", "Q(1)"],
+            vec!["P(0)", "Q(0)"]
+        ];
+
+        let times = vec![(0,0), (1,1), (2,2)];
+        let policy = "Q(x) AND LET P(y) = P(y) IN P(y)".to_string();
+        let expected = vec![
+            (0, vec![vec![Int(1), Int(2)]]),
+            (1, vec![vec![Int(0), Int(0)]]),
+        ];
+        test_dataflow(policy, data, times, expected);
+    }
+
+    #[test]
+    fn let_past_prev2() {
+        let data = vec![
+            vec!["a(2)"],
+            vec!["a(3)"]
+        ];
+
+        let times = vec![(0,0), (1,1)];
+        let policy = "LETPAST rec(x) = PREVIOUS [1,1] (a(x) OR rec(x)) IN rec(x)".to_string();
+        let expected = vec![(1, vec![ vec![Int(2)]])];
+        test_dataflow_unordered(policy, data, times, expected);
+    }
+
+    #[test]
+    fn let_past_prev() {
+        let data = vec![
+            vec!["a(2)", "b(2)"],
+            vec!["a(4)"],
+            vec!["a(3)", "b(4)"]
+        ];
+
+        let times = vec![(0,0), (1,1), (2,2)];
+        let policy = "LETPAST rec(x) = a(x) OR PREVIOUS [0,*) rec(x) IN rec(x) AND b(x)".to_string();
+        let expected = vec![(0, vec![ vec![Int(2)]]), (2, vec![vec![Int(4)]])];
+        test_dataflow_unordered(policy, data, times, expected);
+    }
+
+    #[test]
+    fn let_past_prev_almost_same_1() {
+        let data = vec![
+            vec!["a(4)"],
+            vec!["a(3)", "b(4)"]
+        ];
+
+        let times = vec![(0,0), (1,1)];
+        let policy = "LETPAST rec(x) = (a(x) OR PREVIOUS [0,*) rec(x)) IN rec(x) AND b(x)".to_string();
+        let expected = vec![(1, vec![vec![Int(4)], ]), ];
+        test_dataflow_unordered(policy, data, times, expected);
+    }
+    #[test]
+    fn let_past_prev_almost_same_2() {
+        let data = vec![
+            vec!["a(4)"],
+            vec!["b(4)"]
+        ];
+
+        let times = vec![(0,0), (1,1)];
+        let policy = "LETPAST rec(x) = a(x) OR PREVIOUS [0,*) rec(x) IN rec(x) AND b(x)".to_string();
+        let expected = vec![(1, vec![vec![Int(4)], ]), ];
+        test_dataflow_unordered(policy, data, times, expected);
+    }
+
+    #[test]
+    fn let_past_understand() {
+        let data = vec![
+            vec!["a(4)"],
+            vec!["b(4)"],
+            vec!["a(9)"],
+            vec!["b(4)"],
+            vec!["a(10)"],
+        ];
+
+        let times = vec![(0,0), (1,1), (2,2), (3,3), (4,4)];
+        let policy = "LETPAST rec(x) = a(x) OR PREVIOUS [0,*) rec(x) IN rec(x)".to_string();
+        let expected = vec![
+            (1,
+             vec![vec![Int(4)],
+             ]
+            ),
+        ];
+        test_dataflow_unordered(policy, data, times, expected);
+    }
+
+    #[test]
+    fn let_past_understand2() {
+        let data = vec![
+            vec!["a(10)"],
+            vec!["a(20)"],
+            vec!["b(5)"],
+        ];
+
+        let times = vec![(0,0), (1,1), (2,2)];
+        // let times = vec![(0,0)];
+        // let times = vec![(0,0), (1,2)];
+        let policy = "LETPAST rec(x) = a(x) OR PREVIOUS[0,*) rec(x) IN rec(x)".to_string();
+        let expected = vec![
+            (0, vec![vec![Int(10)]]),
+            (1, vec![vec![Int(10)], vec![Int(20)], ]),
+            (2, vec![vec![Int(10)], vec![Int(20)]]),
+        ];
+        test_dataflow_unordered(policy, data, times, expected);
+    }
+
+    #[test]
+    fn let_past_understand3() {
+        let data = vec![
+            vec!["a(10)", "b(50)"],
+            vec!["a(20)"],
+        ];
+
+        let times = vec![(0,0), (1,1), (2,2)];
+        let policy = "LETPAST rec(x,y) = (a(x) AND b(y)) OR PREVIOUS[0,*) rec(x,y) IN rec(x,y)".to_string();
+        let expected = vec![
+            (0, vec![vec![Int(10), Int(50)]]),
+            (1, vec![vec![Int(10), Int(20)]]),
+        ];
+        test_dataflow_unordered(policy, data, times, expected);
+    }
+
+    #[test]
+    fn let_past_prev_almost_same_more_data2() {
+        let data = vec![
+            vec!["b(1)", "b(8)"],
+            vec!["a(4)", "a(7)", "a(9)"],
+            vec!["b(4)", "b(9)"]
+        ];
+
+        let times = vec![(0,0), (1,1), (2,2)];
+        let policy = "LETPAST rec(x) = (a(x) OR PREVIOUS [0,*) rec(x)) IN rec(x) AND b(x)".to_string();
+        let expected = vec![(2, vec![vec![Int(4)], vec![Int(9)]]), ];
+        test_dataflow_unordered(policy, data, times, expected);
+    }
+
+    #[test]
+    fn let_past_tainted_inspired() {
+        let data = vec![
+            vec!["a(2)"],
+            vec!["b(5)"],
+            vec!["b(2)"],
+        ];
+
+        let times = vec![
+            (0,0),
+            (1,1),
+            (2,2),
+        ];
+        let policy = "LETPAST rec(x) = a(x) OR PREVIOUS [0,*) rec(x) IN rec(x) AND b(x)".to_string();
+
+        println!("parsed policy: {:?}", parse_formula(&policy));
+        let expected = vec![(2, vec![vec![Int(2)]])];
+        test_dataflow_unordered(policy, data, times, expected);
+    }
+
+    #[test]
+    fn let_past_prev_simple() {
+        let data = vec![
+            vec!["a(3)"],
+            vec!["a(2)"],
+        ];
+
+        let times = vec![(0,0), (1,1)];
+        let policy = "LETPAST rec() = a(2) OR PREVIOUS [1,1] rec() IN rec()".to_string();
+        let expected = vec![(1, vec![vec![]])];
+        test_dataflow_unordered(policy, data, times, expected);
+    }
+
+
+    #[test]
+    fn let_past_prev_no_data() {
+        let data = vec![
+        ];
+
+        let times = vec![(0,0)];
+        let policy = "LETPAST rec(x) = a(x) OR PREVIOUS [1,1] rec(x) IN rec(x) AND b(x)".to_string();
+        let expected = vec![];
+        test_dataflow_unordered(policy, data, times, expected);
+    }
+
+
+
+
 
     #[test]
     fn let_simple_super_duper_simple() {
@@ -881,7 +1181,7 @@ mod tests {
         ];
 
         let times = vec![(0,0), (1,1), (2,2), (3,3)];
-        let policy = "LET S(x,y,z)=B(y,z) AND C(z,x) IN A(x,y) AND S(x,y,z)".to_string();
+        let policy = "LET S(x,y,z) = B(y,z) AND C(z,x) IN A(x,y) AND S(x,y,z)".to_string();
         let expected = vec![
             (0, vec![vec![Int(4), Int(20), Int(1)]]),
             (2, vec![vec![Int(3), Int(20), Int(8)]]),

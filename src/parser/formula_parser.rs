@@ -256,6 +256,7 @@ fn let_simple(s: &str) -> IResult<&str, Formula, nom::error::Error<&str>> {
 fn let_past(s: &str) -> IResult<&str, Formula, nom::error::Error<&str>> {
     let (remaining, _) = multispace0(s)?;
     let (remaining, _) = tag("LETPAST")(remaining)?;
+    let (remaining, _) = multispace0(remaining)?;
     let (remaining, name) = take_while(|c| { let forbidden_fact_name_chars = ['(', ')', '<', '|', '[', ']', '@','.', '+', '?', '=']; !forbidden_fact_name_chars.contains(&c) })(remaining)?;
     let (remaining, args) = alt((empty_args, delimited(tag("("), separated_list1(tag(","), arg), tag(")"))))(remaining)?;
     let (remaining, _) = multispace0(remaining)?;

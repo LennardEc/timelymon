@@ -5,7 +5,7 @@ use timely::dataflow::Scope;
 use timely::dataflow::channels::pact::Pipeline;
 use timely::dataflow::operators::{FrontierNotificator, Operator};
 use timely::progress::Antichain;
-use crate::constants::dprintln;
+use crate::constants::{dprintln};
 use crate::dataflow_constructor::dataflow_constructor::{MonitorStream, TimeStream};
 use crate::types::{OperatorOptions, Valuation, TDataTime};
 use crate::types::TDataTime::{TimePoint, Top};
@@ -18,6 +18,7 @@ use crate::operators::non_temporal_shared_functions::{get_common_variables, spli
 use crate::operators::operator_templates::{binary_advanced_loop_frontier, ternary_frontier, ternary_frontier_flow_control};
 use crate::operators::temporal_shared_functions::{build_range, deduplicated_output, not_deduplicated_output, stream_out_range};
 use crate::parser::formula_syntax_tree::Constant;
+use crate::parser::formula_syntax_tree::Constant::Int;
 use crate::timeunits::TimeInterval;
 use crate::types::FlowControl::{Advanced, Medium, Simple};
 
@@ -95,7 +96,7 @@ impl<G: Scope<Timestamp = TDataTime>> PastOperators<G> for MonitorStream<G> {
         *visitor = visitor.clone() + 1;
         // get the common subset and the location of the key variables in the rhs
         let (_, rhs_index_location) = get_common_variables(lhs_attrs.clone(), rhs_attrs.clone());
-        //println!("Since finite {:?}", interval);
+        println!("Since finite {:?}", interval);
 
         // data structures
         // alpha_tuple -> SatisfactionDs
@@ -131,11 +132,15 @@ impl<G: Scope<Timestamp = TDataTime>> PastOperators<G> for MonitorStream<G> {
                         }
 
                         if let Some(relevant_range) = relevant_range_opt {
-                            for (name, alpha) in alphas.iter_mut() {
-                                dprintln(format!("\n\n@{:?} Time: {:?}", tp, name));
+                            for (_, alpha) in alphas.iter_mut() {
                                 for (tup, vals) in alpha.insert_time(&mut obs_seq, relevant_range.clone(), tp) {
+                                    //dprintln(format!("\n\n@{:?} Time: {:?}  B {:?}", tp, tup, interval.get_raw_end()));
                                     if !vals.is_empty() {
-                                        dprintln(format!("Time Vals: {:?}", vals));
+                                        if tup == vec![Int(4), Int(845748790)] {
+                                            dprintln(format!("\n\n@{:?} Time: {:?}  B {:?}\n Time Vals: {:?}", tp, tup, interval.get_raw_end(), vals));
+                                        }
+                                        //dprintln(format!("\n\n@{:?} Time: {:?}  B {:?}\n Time Vals: {:?}", tp, tup, interval.get_raw_end(), vals));
+                                        //dprintln(format!("Time Vals: {:?}", vals));
                                         out(vals, tup, &mut results);
                                     }
                                 }
@@ -155,14 +160,17 @@ impl<G: Scope<Timestamp = TDataTime>> PastOperators<G> for MonitorStream<G> {
                         notificator.notify_at(time.delayed(&TimePoint(tp)));
                         data.swap(&mut lhs_vec);
                         for tuple in lhs_vec.drain(..) {
-                            dprintln(format!("\n\n@{tp} Alpha: {:?}", tuple));
+                            //dprintln(format!("\n\n@{tp} Alpha: {:?}  B {:?}", tuple, interval.get_raw_end()));
                             // new process alpha
                             if alphas.contains_key(&tuple) {
                                 // attempt update
                                 if let Some(pseq) = alphas.get_mut(&tuple) {
                                     for (tup, vals) in pseq.insert_alpha(tp, &mut obs_seq) {
                                         if !vals.is_empty() {
-                                            dprintln(format!("Alpha Vals: {:?}", vals));
+                                            if tup == vec![Int(4), Int(845748790)] {
+                                                dprintln(format!("\n\n@{tp} Alpha: {:?}  B {:?}\n Alpha Vals: {:?}", tup, interval.get_raw_end(), vals));
+                                            }
+                                            //dprintln(format!("{:?} Vals: {:?}", tup, vals));
                                             out(vals, tup, &mut results);
                                         }
                                     }
@@ -194,24 +202,31 @@ impl<G: Scope<Timestamp = TDataTime>> PastOperators<G> for MonitorStream<G> {
                         notificator.notify_at(time.delayed(&TimePoint(tp)));
                         data.swap(&mut rhs_vec);
                         for tuple in rhs_vec.drain(..) {
-                            dprintln(format!("\n\n@{tp} Beta: {:?}", tuple));
+                            //dprintln(format!("\n\n@{tp} Beta: {:?}  B {:?}", tuple, interval.get_raw_end()));
                             // new process beta
                             let key_assignments = split_keys_values(tuple.clone(), rhs_index_location.clone());
                             let mut result = None;
+                            // todo remove clone()   tuple.clone()
                             if alphas.contains_key(&key_assignments) {
                                 if let Some(pseq) = alphas.get_mut(&key_assignments) {
-                                    let res = pseq.insert_beta(tuple, tp, &mut obs_seq);
+                                    let res = pseq.insert_beta(tuple.clone(), tp, &mut obs_seq);
                                     result = Some(res);
                                 }
                             } else {
                                 let mut pseq = init_overlap_free_partial_past(interval);
-                                let res = pseq.insert_beta(tuple, tp, &mut obs_seq);
+                                let res = pseq.insert_beta(tuple.clone(), tp, &mut obs_seq);
                                 result = Some(res);
                                 alphas.insert(key_assignments, pseq);
                             }
 
                             if let Some(res) = result {
-                                dprintln(format!("Beta Vals: {:?}", res.1));
+                                if res.0 == vec![Int(4), Int(845748790)] {
+                                if !res.0.is_empty() {
+                                    dprintln(format!("\n\n@{tp} Beta: {:?}  B {:?}\n Beta Vals {:?}", tuple.clone(), interval.get_raw_end(), res.1));
+                                }
+                                    }
+                                //dprintln(format!("\n\n@{tp} Beta: {:?}  B {:?}\n Beta Vals {:?}", tuple.clone(), interval.get_raw_end(), res.1));
+                                //dprintln(format!("Beta Vals: {:?}", res.1));
                                 out(res.1, res.0, &mut results);
                             }
                         };
@@ -434,6 +449,7 @@ impl<G: Scope<Timestamp = TDataTime>> PastOperators<G> for MonitorStream<G> {
                             }
                         }
                     } else {
+                        println!("  PREV Time eos");
                         output.session(&time).give(vec![]);
                     }
                 });
@@ -442,6 +458,7 @@ impl<G: Scope<Timestamp = TDataTime>> PastOperators<G> for MonitorStream<G> {
                     if let TimePoint(tp) = time.time().clone() {
                         data.swap(&mut data_vec);
                         for tuple in data_vec.drain(..) {
+                            //println!("@{tp} PREV in {:?}", tuple);
                             if tp_to_ts.contains_key(&tp) {
                                 let ts = *tp_to_ts.entry(tp).or_default();
                                 for res in prev_predecessor(tuple, tp, ts, &mut stash, &mut tp_to_ts, interval) {
@@ -452,6 +469,7 @@ impl<G: Scope<Timestamp = TDataTime>> PastOperators<G> for MonitorStream<G> {
                             }
                         }
                     } else {
+                        println!("  PREV Data eos");
                         output.session(&time).give(vec![]);
                     }
                 });
@@ -459,6 +477,8 @@ impl<G: Scope<Timestamp = TDataTime>> PastOperators<G> for MonitorStream<G> {
                 stash.retain(|_, entries| {
                     !entries.is_empty()
                 });
+
+                //println!(" DATA {:?}\n TIME {:?}", data_input.frontier.frontier(), time_input.frontier.frontier())
             }
         });
 
@@ -471,11 +491,9 @@ impl<G: Scope<Timestamp = TDataTime>> PastOperators<G> for MonitorStream<G> {
         let mut stash : HashMap<usize, Vec<Vec<Constant>>> = HashMap::new();
         let top_chain = Antichain::from_elem(Top);
 
-        let output = self.binary_frontier(time_stream, Pipeline, Pipeline, "Prev_zero_inf", |capability,_| {
+        let output = self.binary_frontier(time_stream, Pipeline, Pipeline, "Prev_zero_inf", |_,_| {
             let mut data_vec = Vec::new();
             let mut time_vec = Vec::new();
-            let mut times : Vec<usize> = Vec::with_capacity(8);
-            let mut cap = Some(capability);
 
             move |data_input, time_input, output| {
                 time_input.for_each(|time, data| {
@@ -487,9 +505,7 @@ impl<G: Scope<Timestamp = TDataTime>> PastOperators<G> for MonitorStream<G> {
                                 stash.retain(|k, v| {
                                     if *k < max_tp {
                                         for tup in v.drain(..) {
-                                            if let Some(capas) = cap.as_mut() {
-                                                output.session(&capas.delayed(&TimePoint(k + 1))).give(tup);
-                                            }
+                                            output.session(&time.delayed(&TimePoint(k + 1))).give(tup);
                                         }
                                         false
                                     } else {
@@ -497,9 +513,6 @@ impl<G: Scope<Timestamp = TDataTime>> PastOperators<G> for MonitorStream<G> {
                                     }
                                 });
                             }
-
-                            times.push(tp);
-                            times.sort();
                         }
                     } else {
                         output.session(&time).give(vec![]);
@@ -510,10 +523,11 @@ impl<G: Scope<Timestamp = TDataTime>> PastOperators<G> for MonitorStream<G> {
                     if let TimePoint(tp) = time.time().clone() {
                         data.swap(&mut data_vec);
                         for tuple in data_vec.drain(..) {
+                            //println!("@{tp} PREV in {:?}", tuple);
                             if tp < max_tp {
-                                if let Some(capas) = cap.as_mut() {
-                                    output.session(&capas.delayed(&TimePoint(tp + 1))).give(tuple);
-                                }
+                                //if let Some(capas) = cap.as_mut() {
+                                    output.session(&time.delayed(&TimePoint(tp + 1))).give(tuple);
+                               // }
                             } else {
                                 stash.entry(tp).or_insert_with(|| Vec::new()).push(tuple);
                             }
@@ -521,9 +535,9 @@ impl<G: Scope<Timestamp = TDataTime>> PastOperators<G> for MonitorStream<G> {
                             stash.retain(|k, v| {
                                 if *k < max_tp {
                                     for tup in v.drain(..) {
-                                        if let Some(capas) = cap.as_mut() {
-                                            output.session(&capas.delayed(&TimePoint(k + 1))).give(tup);
-                                        }
+                                        //if let Some(capas) = cap.as_mut() {
+                                            output.session(&time.delayed(&TimePoint(k + 1))).give(tup);
+                                        //}
                                     }
                                     false
                                 } else {
@@ -533,23 +547,23 @@ impl<G: Scope<Timestamp = TDataTime>> PastOperators<G> for MonitorStream<G> {
                             max_tp = max(max_tp, tp);
                         }
                     } else {
+                        //println!("PREV EOS");
                         output.session(&time).give(vec![]);
                     }
                 });
 
-                times.retain(|tp| {
+                /*times.retain(|tp| {
                     if [data_input.frontier(), time_input.frontier()].iter().all(|f| !f.less_equal(&TimePoint(*tp))) {
                         if let Some(cap) = cap.as_mut() {
                             cap.downgrade(&TimePoint(tp+1));
                         }
-                        false
-                    } else {
-                        true
-                    }
-                });
+                        false } else { true }
+                });*/
 
+                //println!("PREV frontiers\nData {:?}\nTime {:?}\nStash {:?}", data_input.frontier.frontier(), time_input.frontier.frontier(), stash);
                 if [data_input.frontier(), time_input.frontier()].iter().all(|f| f.frontier() == top_chain.borrow() || !f.less_equal(&Top)) {
-                    cap = None;
+                    println!("gggggggggggggggggggggggggg");
+                    //cap = None;
                 }
             }
         });
