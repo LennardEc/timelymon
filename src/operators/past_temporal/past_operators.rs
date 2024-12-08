@@ -18,7 +18,6 @@ use crate::operators::non_temporal_shared_functions::{get_common_variables, spli
 use crate::operators::operator_templates::{binary_advanced_loop_frontier, ternary_frontier, ternary_frontier_flow_control};
 use crate::operators::temporal_shared_functions::{build_range, deduplicated_output, not_deduplicated_output, stream_out_range};
 use crate::parser::formula_syntax_tree::Constant;
-use crate::parser::formula_syntax_tree::Constant::Int;
 use crate::timeunits::TimeInterval;
 use crate::types::FlowControl::{Advanced, Medium, Simple};
 
@@ -136,9 +135,9 @@ impl<G: Scope<Timestamp = TDataTime>> PastOperators<G> for MonitorStream<G> {
                                 for (tup, vals) in alpha.insert_time(&mut obs_seq, relevant_range.clone(), tp) {
                                     //dprintln(format!("\n\n@{:?} Time: {:?}  B {:?}", tp, tup, interval.get_raw_end()));
                                     if !vals.is_empty() {
-                                        if tup == vec![Int(4), Int(845748790)] {
-                                            dprintln(format!("\n\n@{:?} Time: {:?}  B {:?}\n Time Vals: {:?}", tp, tup, interval.get_raw_end(), vals));
-                                        }
+                                        //if tup == vec![Int(4), Int(845748790)] {
+                                        dprintln(format!("\n\n@{:?} Time: {:?}  B {:?}\n Time Vals: {:?}", tp, tup, interval.get_raw_end(), vals));
+                                        //}
                                         //dprintln(format!("\n\n@{:?} Time: {:?}  B {:?}\n Time Vals: {:?}", tp, tup, interval.get_raw_end(), vals));
                                         //dprintln(format!("Time Vals: {:?}", vals));
                                         out(vals, tup, &mut results);
@@ -167,9 +166,9 @@ impl<G: Scope<Timestamp = TDataTime>> PastOperators<G> for MonitorStream<G> {
                                 if let Some(pseq) = alphas.get_mut(&tuple) {
                                     for (tup, vals) in pseq.insert_alpha(tp, &mut obs_seq) {
                                         if !vals.is_empty() {
-                                            if tup == vec![Int(4), Int(845748790)] {
+                                            //if tup == vec![Int(4), Int(845748790)] {
                                                 dprintln(format!("\n\n@{tp} Alpha: {:?}  B {:?}\n Alpha Vals: {:?}", tup, interval.get_raw_end(), vals));
-                                            }
+                                            //}
                                             //dprintln(format!("{:?} Vals: {:?}", tup, vals));
                                             out(vals, tup, &mut results);
                                         }
@@ -204,6 +203,7 @@ impl<G: Scope<Timestamp = TDataTime>> PastOperators<G> for MonitorStream<G> {
                         for tuple in rhs_vec.drain(..) {
                             //dprintln(format!("\n\n@{tp} Beta: {:?}  B {:?}", tuple, interval.get_raw_end()));
                             // new process beta
+                            //println!("\n\n@{tp} Beta: {:?}  B {:?}", tuple, interval.get_raw_end());
                             let key_assignments = split_keys_values(tuple.clone(), rhs_index_location.clone());
                             let mut result = None;
                             // todo remove clone()   tuple.clone()
@@ -220,11 +220,11 @@ impl<G: Scope<Timestamp = TDataTime>> PastOperators<G> for MonitorStream<G> {
                             }
 
                             if let Some(res) = result {
-                                if res.0 == vec![Int(4), Int(845748790)] {
-                                if !res.0.is_empty() {
-                                    dprintln(format!("\n\n@{tp} Beta: {:?}  B {:?}\n Beta Vals {:?}", tuple.clone(), interval.get_raw_end(), res.1));
-                                }
-                                    }
+                                /*if res.0 == vec![Int(4), Int(845748790)] {
+                                if !res.0.is_empty() {*/
+                                dprintln(format!("@{tp} Beta: {:?}  B {:?}\n Beta Vals {:?}\n\n", tuple.clone(), interval.get_raw_end(), res.1));
+                                /*    }
+                                }*/
                                 //dprintln(format!("\n\n@{tp} Beta: {:?}  B {:?}\n Beta Vals {:?}", tuple.clone(), interval.get_raw_end(), res.1));
                                 //dprintln(format!("Beta Vals: {:?}", res.1));
                                 out(res.1, res.0, &mut results);

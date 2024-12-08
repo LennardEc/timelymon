@@ -14,17 +14,13 @@ use crate::types::Intervals::{Interval, Literal};
 pub fn insert_beta_variant(beta_alpha: &mut BetaAlphaSequenceA, valuation: Valuation, tp: usize, obs_seq: &mut ObservationSequence) -> (Valuation, Vec<Range<usize>>) {
     // deduplicate here
     if let Some(sats) = beta_alpha.subscribers.get(&valuation) {
-        if sats.timepoints.contains(&tp) {
-            return (valuation, vec![])
-        }
+        if sats.timepoints.contains(&tp) { return (valuation, vec![]) }
     }
 
     // find relevant partial sequence
     let relevant_seq = insert_beta_relevant_sequence(&beta_alpha.satisfactions, tp);
-
     // compute satisfactions
     let sat = insert_beta_compute_sat(relevant_seq, obs_seq, beta_alpha.interval, tp);
-
     // insert into sats
     insert_into_sats(beta_alpha, valuation.clone(), sat)
 }
@@ -34,8 +30,7 @@ fn insert_beta_compute_sat(relevant_seq: Intervals, obs_seq: &mut ObservationSeq
         Interval(seq_low, seq_up) => {
             match obs_seq.associated_interval_tp(tp) {
                 InfinityIntervalsReturn::Literal(beta_ts) => {
-                    let lower_bound_ts = beta_ts + interval.get_raw_start();
-                    match obs_seq.associated_lower_bound_ts(lower_bound_ts) {
+                    match obs_seq.associated_lower_bound_ts(beta_ts + interval.get_raw_start()) {
                         InfinityIntervalsReturn::Literal(b) => {
                             if b <= seq_up as usize {
                                 init_sat_a(tp, seq_low as usize, b, seq_up as usize, seq_up as usize, true)
@@ -50,14 +45,11 @@ fn insert_beta_compute_sat(relevant_seq: Intervals, obs_seq: &mut ObservationSeq
                                 init_sat_a(tp, seq_low as usize, tp, seq_up as usize, tp, false)
                             }
                         }
-                        _ => {
-                            init_sat_a(tp, seq_low as usize, tp, seq_up as usize, seq_up as usize, false)
-                        }
+                        _ => { init_sat_a(tp, seq_low as usize, tp, seq_up as usize, seq_up as usize, false) }
                     }
                 }
                 InfinityIntervalsReturn::Interval(_low_ts, up_ts) => {
-                    let snd_lower_bound_ts = up_ts + interval.get_raw_start();
-                    match obs_seq.associated_lower_bound_ts(snd_lower_bound_ts) {
+                    match obs_seq.associated_lower_bound_ts(up_ts + interval.get_raw_start()) {
                         InfinityIntervalsReturn::Literal(b) => {
                             if b <= seq_up as usize {
                                 init_sat_a(tp, seq_low as usize, b, seq_up as usize, seq_up as usize, true)
@@ -72,19 +64,13 @@ fn insert_beta_compute_sat(relevant_seq: Intervals, obs_seq: &mut ObservationSeq
                                 init_sat_a(tp, seq_low as usize, tp, seq_up as usize, tp, false)
                             }
                         }
-                        _ => {
-                            init_sat_a(tp, seq_low as usize, tp, seq_up as usize, tp, false)
-                        }
+                        _ => { init_sat_a(tp, seq_low as usize, tp, seq_up as usize, tp, false) }
                     }
                 }
-                _ => {
-                    init_sat_a(tp, tp, tp, seq_up as usize, tp, false)
-                }
+                _ => { init_sat_a(tp, tp, tp, seq_up as usize, tp, false) }
             }
         }
-        Literal(_) => {
-            init_sat_a(tp, tp, tp, tp, tp, false)
-        }
+        Literal(_) => { init_sat_a(tp, tp, tp, tp, tp, false) }
     }
 }
 
@@ -93,7 +79,6 @@ fn insert_into_sats(beta_alpha: &mut BetaAlphaSequenceA, valuation: Valuation, s
         sats.timepoints.insert(sat.current_tp);
         sats.min_tp = min_tp(sats.min_tp, sat.current_tp);
         sats.max_tp = max_tp(sats.max_tp, sat.current_tp);
-
         if sat.init {
             (valuation, insert_into_satisfactions(sats, sat))
         } else {
@@ -859,18 +844,16 @@ fn insert_alpha_sats_update_multiple_2(sats: &mut SatsA, new_interval: Intervals
 fn insert_alpha_compute_sat(obs_seq: &mut ObservationSequence, interval: TimeInterval, tp: usize) -> Option<usize> {
     match obs_seq.associated_interval_tp(tp) {
         InfinityIntervalsReturn::Literal(beta_ts) => {
-            let lower_bound_ts = beta_ts + interval.get_raw_start();
-            match obs_seq.associated_lower_bound_ts(lower_bound_ts) {
+            match obs_seq.associated_lower_bound_ts(beta_ts + interval.get_raw_start()) {
                 InfinityIntervalsReturn::Literal(b) => { Some(b) }
                 InfinityIntervalsReturn::Interval(a, _b) => { Some(a) }
                 _ => { None }
             }
         }
-        InfinityIntervalsReturn::Interval(_low_ts, up_ts) => {
-            let snd_lower_bound_ts = up_ts + interval.get_raw_start();
-            match obs_seq.associated_lower_bound_ts(snd_lower_bound_ts) {
+        InfinityIntervalsReturn::Interval(_, up_ts) => {
+            match obs_seq.associated_lower_bound_ts(up_ts + interval.get_raw_start()) {
                 InfinityIntervalsReturn::Literal(b) => { Some(b) }
-                InfinityIntervalsReturn::Interval(a, _b) => { Some(a) }
+                InfinityIntervalsReturn::Interval(a, _) => { Some(a) }
                 _ => { None }
             }
         }
@@ -897,9 +880,7 @@ pub fn update_time_variant(beta_alpha: &mut BetaAlphaSequenceA, obs_seq: &mut Ob
 }
 
 fn update_time_sats(sats: &mut SatsA, new_interval_op: Option<Intervals>, interval: TimeInterval, obs_seq: &mut ObservationSequence, relevant_range: &Range<usize>, _tp: usize) -> Vec<Range<usize>> {
-    if new_interval_op.is_none() {
-        return vec![]
-    }
+    if new_interval_op.is_none() { return vec![] }
 
     let relevant_interval = Interval(relevant_range.start as u64, relevant_range.end as u64);
     let new_interval = new_interval_op.unwrap();

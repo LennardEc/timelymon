@@ -6,9 +6,8 @@ use std::hash::{Hash, Hasher};
 use crate::{Formula, TS};
 use Formula::Fact;
 use crate::parser::formula_syntax_tree::Arg::Cst;
-use crate::parser::formula_syntax_tree::{build_fact_int, Constant};
-use crate::parser::formula_syntax_tree::Constant::{Int, Str};
-use crate::types::Valuation;
+use crate::parser::formula_syntax_tree::{build_fact_int};
+use crate::parser::formula_syntax_tree::Constant::{Str};
 
 
 pub fn default_start_time() -> TS {
