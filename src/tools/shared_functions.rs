@@ -15,7 +15,8 @@ pub fn verify_results(actual: HashMap<usize, Vec<Vec<Constant>>>, mut expected: 
         println!("Unequal length actual {} != expected {}", actual.len(), expected.len());
         for act_key in actual.keys().into_iter().sorted() {
             if !expected.contains_key(act_key) {
-                println!(" Too much {:?}", act_key)
+                println!(" Too much {:?}", act_key);
+                println!("  {:?}", actual.get(act_key));
             }
         }
 
@@ -44,7 +45,18 @@ pub fn verify_results(actual: HashMap<usize, Vec<Vec<Constant>>>, mut expected: 
         for ((tp, act), (_, exp)) in zip(actual.iter().sorted(), expected.iter().sorted()) {
             if act.len() != exp.len() {
                 res.push((act.clone(), exp.clone()));
-                println!("@{tp} -> actual {} != expected {}", act.len(), exp.len())
+                println!("@{tp} -> actual {} != expected {}", act.len(), exp.len());
+                let mut actual = HashSet::new();
+                for a in act {
+                    actual.insert(a.clone());
+                }
+                let mut expected = HashSet::new();
+                for e in exp {
+                    expected.insert(e.clone());
+                }
+
+                let x = expected.difference(&actual);
+                println!("Diff {:?}", x);
             }
         }
 
