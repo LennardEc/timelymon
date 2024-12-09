@@ -32,7 +32,8 @@ use crate::operators::source::source::SourceBase;
 use crate::types::TDataTime::{TimePoint, Top};
 use crate::operators::support::support_operators::SupportOperators;
 use crate::parser::formula_syntax_tree::Constant::Str;
-use crate::types::FlowControl::{Advanced, Medium, Simple};
+use crate::types::FlowControl::Controlled;
+use crate::types::FlowControlSetting::{Advanced, Medium, Simple};
 
 pub type MonitorStream<G> = Stream<G, Valuation>;
 type DataStream<G> = Stream<G, Formula>;
@@ -242,7 +243,7 @@ impl<'a, G: Scope<Timestamp = TDataTime>> DataflowConstructor<G> {
             }
             Once(e1, interval) =>{
                 let (at, stream) = self.create_stream_from_evaluation_plan(visitor, *e1.clone(), options.clone(), let_map);
-                if options.get_flow_control() == false {
+                if options.get_flow_control() == Controlled {
                     if options.get_advanced_flow_control() {
                         if interval.is_infinite() {
                             let mut scope = stream.scope();
@@ -310,7 +311,7 @@ impl<'a, G: Scope<Timestamp = TDataTime>> DataflowConstructor<G> {
             }
             Eventually(e1, interval) =>{
                 let (at, stream) = self.create_stream_from_evaluation_plan(visitor, *e1.clone(), options.clone(), let_map);
-                if options.get_flow_control() == false {
+                if options.get_flow_control() == Controlled {
                     if options.get_advanced_flow_control() {
                         //println!(" Advanced flow");
                         let mut scope = stream.scope();
@@ -370,7 +371,7 @@ impl<'a, G: Scope<Timestamp = TDataTime>> DataflowConstructor<G> {
                 let (at, alpha_stream) = self.create_stream_from_evaluation_plan(visitor, *e1.clone(), options.clone(), let_map);
                 let (at1, beta_stream) = self.create_stream_from_evaluation_plan(visitor, *e2.clone(), options.clone(), let_map);
                 if interval.is_infinite() {
-                    if options.get_flow_control() == false {
+                    if options.get_flow_control() == Controlled {
                         if options.get_advanced_flow_control() {
                             options.set_past_flow_control_level(Advanced);
                             let (loop_time_handle, loop_time_stream) = self.time_stream.scope().feedback(TimePoint(1));
@@ -416,7 +417,7 @@ impl<'a, G: Scope<Timestamp = TDataTime>> DataflowConstructor<G> {
                         (at1.clone(), output)
                     }
                 } else {
-                    if options.get_flow_control() == false {
+                    if options.get_flow_control() == Controlled {
                         if options.get_advanced_flow_control() {
                             //println!("Case 1");
                             options.set_past_flow_control_level(Advanced);

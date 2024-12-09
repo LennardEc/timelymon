@@ -6,7 +6,8 @@ use timely::progress::{PathSummary, Timestamp};
 use timely::progress::timestamp::Refines;
 use crate::types::TDataTime::TimePoint;
 use crate::parser::formula_syntax_tree::Constant;
-use crate::types::FlowControl::Advanced;
+use crate::types::FlowControl::Controlled;
+use crate::types::FlowControlSetting::Advanced;
 use crate::types::Intervals::{Interval, Literal};
 
 #[derive(Abomonation, Clone, Debug, PartialEq, Eq, PartialOrd, Ord, Hash)]
@@ -26,10 +27,16 @@ pub enum TDataTime {
 }
 
 #[derive(PartialEq, Clone)]
-pub enum FlowControl {
+pub enum FlowControlSetting {
     Simple,
     Medium,
     Advanced
+}
+
+#[derive(PartialEq, Clone)]
+pub enum FlowControl {
+    Controlled,
+    Uncontrolled
 }
 
 #[derive(PartialEq, Clone)]
@@ -216,7 +223,7 @@ pub fn default_options() -> OperatorOptions {
     let mut ops = OperatorOptions::new();
     ops.set_output_mode(0);
     ops.set_deduplication(false);
-    ops.set_flow_control(false);
+    ops.set_flow_control(Controlled);
 
     ops.set_flow_control_batches(50);
     ops
@@ -229,11 +236,11 @@ pub struct OperatorOptions {
     output_mode: usize,
     output_file: Option<String>,
     output_batch: usize,
-    flow_control: bool,
+    flow_control: FlowControl,
     flow_control_batches: usize,
     advanced_flow_control: bool,
-    past_flow_control_level: FlowControl, // 0: no flow control; 1: time flow control; 2: data flow control; 3: both
-    future_flow_control_level: FlowControl // 0: no flow control; 1: data flow control; 2: time flow control; 3: both
+    past_flow_control_level: FlowControlSetting, // 0: no flow control; 1: time flow control; 2: data flow control; 3: both
+    future_flow_control_level: FlowControlSetting // 0: no flow control; 1: data flow control; 2: time flow control; 3: both
 }
 
 impl OperatorOptions {
@@ -246,7 +253,7 @@ impl OperatorOptions {
             output_mode: 1,
             output_file: None,
             output_batch: 1000,
-            flow_control: false,
+            flow_control: Controlled,
             flow_control_batches: 1000,
             advanced_flow_control: true,
             past_flow_control_level: Advanced,
@@ -262,7 +269,7 @@ impl OperatorOptions {
             output_mode: self.output_mode,
             output_file: self.output_file.clone(),
             output_batch: self.output_batch,
-            flow_control: self.flow_control,
+            flow_control: self.flow_control.clone(),
             flow_control_batches: self.flow_control_batches,
             advanced_flow_control: self.advanced_flow_control,
             past_flow_control_level: self.past_flow_control_level.clone(),
@@ -275,11 +282,11 @@ impl OperatorOptions {
         self.workers
     }
 
-    pub fn get_past_flow_control_level(&self) -> FlowControl {
+    pub fn get_past_flow_control_level(&self) -> FlowControlSetting {
         self.past_flow_control_level.clone()
     }
 
-    pub fn get_future_flow_control_level(&self) -> FlowControl {
+    pub fn get_future_flow_control_level(&self) -> FlowControlSetting {
         self.future_flow_control_level.clone()
     }
 
@@ -291,8 +298,8 @@ impl OperatorOptions {
         self.flow_control_batches
     }
 
-    pub fn get_flow_control(&self) -> bool {
-        self.flow_control
+    pub fn get_flow_control(&self) -> FlowControl {
+        self.flow_control.clone()
     }
 
     pub fn get_output_batch(&self) -> usize {
@@ -320,11 +327,11 @@ impl OperatorOptions {
         self.workers = workers;
     }
 
-    pub fn set_past_flow_control_level(&mut self, level: FlowControl) {
+    pub fn set_past_flow_control_level(&mut self, level: FlowControlSetting) {
         self.past_flow_control_level = level;
     }
 
-    pub fn set_future_flow_control_level(&mut self, level: FlowControl) {
+    pub fn set_future_flow_control_level(&mut self, level: FlowControlSetting) {
         self.future_flow_control_level = level;
     }
 
@@ -334,7 +341,7 @@ impl OperatorOptions {
 
     pub fn set_flow_control_batches(&mut self, flow_control_batches: usize) { self.flow_control_batches = flow_control_batches; }
 
-    pub fn set_flow_control(&mut self, flow: bool) {
+    pub fn set_flow_control(&mut self, flow: FlowControl) {
         self.flow_control = flow;
     }
 

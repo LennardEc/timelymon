@@ -25,6 +25,7 @@ use monitor::types::{OperatorOptions, Valuation, TDataTime};
 use monitor::types::TDataTime::TimePoint;
 
 use monitor::parser::csv_parser::{parse_file_to_segments, parser_extended_wrapper, ParserReturn, Segment};
+use monitor::types::FlowControl::{Controlled, Uncontrolled};
 
 #[derive(Debug, StructOpt)]
 #[structopt(name = "Timelymon", about = "Timelymon is a First-Order Monitoring tool which transparently supports parallel workers.")]
@@ -76,7 +77,7 @@ fn main() {
     let some_path_data = args.file;
 
     options.set_workers(args.workers);
-    options.set_flow_control(args.flow_control_deactivated);
+    options.set_flow_control(if args.flow_control_deactivated {Uncontrolled} else {Controlled});
     options.set_output_file(args.output_file);
     options.set_step(args.step);
     options.set_output_batch(args.batch_output);
