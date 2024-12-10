@@ -15,8 +15,8 @@ def filter_lines(input_file, output_file):
                     prefix, values = line.split('(')
                     values = values.rstrip(')')  # Remove the trailing ')'
                     x0, x1 = map(int, values.split(','))  # Split and convert to integers
-                    # [[Int(4), Int(4019293)]
-                    if x0 == 4 and x1 == 11840893:
+                    # [Int(4), Int(819702502)
+                    if x0 == 4:# and x1 == 819702502:
                         # Write the line to the output file if conditions are met
                         outfile.write(line + '\n')
                 except (ValueError, IndexError):
@@ -43,7 +43,7 @@ def filter_lines_csv(input_file, output_file):
                     #x2 = parts[5].split('=')[1].strip()
                     
                     # [[Int(4), Int(11840893)]
-                    if x0 == 4 and x1 == 11840893:
+                    if x0 == 4:# and x1 == 819702502:
                         # Write the line to the output file if conditions are met
                         outfile.write(line)
                 except IndexError:
@@ -64,7 +64,7 @@ file = sys.argv[2]
 if mode:
     input_file = "data/Negated_Triangle/Bverimon_50K"
     output_file = "data/Negated_Triangle/verimon_50K"
-    filter_lines(input_file, output_file)
+    restore(input_file, output_file)
 
     input_file = "data/Negated_Triangle/B{}50K50TS.csv".format(file)
     output_file = "data/Negated_Triangle/{}50K50TS.csv".format(file)

@@ -208,6 +208,12 @@ fn insert_handle_pred_succ(betas: &mut SatsA, highest: usize, pred_index: usize,
 // assumption sat.highest_out <= sat.highest_seq
 fn insert_handle_pred(betas: &mut SatsA, sat: SatA, index: usize) -> Vec<Range<usize>> {
     let pred = betas.beta_satisfactions_sat_a.get_mut(index).unwrap();
+
+    if pred.lowest_out > sat.lowest_out {
+        println!("Pred {:?}\nSat  {:?}", pred, sat);
+        panic!("Unhandled Pred")
+    }
+
     pred.current_tp = max(pred.current_tp, sat.current_tp);
 
     let mut res = Vec::with_capacity(1);
@@ -217,7 +223,6 @@ fn insert_handle_pred(betas: &mut SatsA, sat: SatA, index: usize) -> Vec<Range<u
     }
 
     pred.highest_seq = max(pred.highest_seq, sat.highest_seq);
-
     res
 }
 
@@ -245,10 +250,11 @@ fn insert_handle_succ(betas: &mut SatsA, sat: SatA, index: usize) -> Vec<Range<u
         succ.highest_seq = sat.highest_seq;
     }
 
-    // todo can an update be lost?
-    if succ.current_tp > sat.current_tp && sat.highest_out > succ.highest_out {
-        println!("Succ {:?}\nSat  {:?}", succ, sat);
-        panic!("Unhandled")
+    // lower current tp but higher out
+    if succ.highest_out < sat.highest_out {
+        ranges.push(succ.highest_out+1..sat.highest_out+1);
+        succ.highest_out = sat.highest_out;
+        succ.highest_seq = sat.highest_seq;
     }
 
     succ.prev_tp = min(succ.prev_tp, sat.prev_tp);

@@ -16,7 +16,6 @@ pub fn insert_beta_variant(beta_alpha: &mut BetaAlphaSequenceA, valuation: Valua
     if let Some(sats) = beta_alpha.subscribers.get(&valuation) {
         if sats.timepoints.contains(&tp) { return (valuation, vec![]) }
     }
-
     // find relevant partial sequence
     let relevant_seq = insert_beta_relevant_sequence(&beta_alpha.satisfactions, tp);
     // compute satisfactions
@@ -79,46 +78,33 @@ fn insert_into_sats(beta_alpha: &mut BetaAlphaSequenceA, valuation: Valuation, s
         sats.timepoints.insert(sat.current_tp);
         sats.min_tp = min_tp(sats.min_tp, sat.current_tp);
         sats.max_tp = max_tp(sats.max_tp, sat.current_tp);
-        if sat.init {
-            (valuation, insert_into_satisfactions(sats, sat))
-        } else {
-            (valuation, insert_into_park(sats, sat))
-        }
+        (valuation, if sat.init { insert_into_satisfactions(sats, sat) } else { insert_into_park(sats, sat) })
     } else {
         //park
         let tps = BTreeSet::from([sat.current_tp]);
-        if sat.init {
+        let res = if sat.init {
             let res = sat.lowest_out..sat.highest_out + 1;
             let new_sats = SatsA {
-                timepoints: tps,
-                parked: vec![],
-                min_tp: Some(sat.current_tp),
-                max_tp: Some(sat.current_tp),
-                beta_satisfactions_sat_a: vec![sat],
+                timepoints: tps, parked: vec![],
+                min_tp: Some(sat.current_tp), max_tp: Some(sat.current_tp), beta_satisfactions_sat_a: vec![sat],
             };
             beta_alpha.subscribers.insert(valuation.clone(), new_sats);
-            (valuation, vec![res])
+            vec![res]
         } else {
             let new_sats = SatsA {
-                timepoints: tps,
-                beta_satisfactions_sat_a: vec![],
-                min_tp: Some(sat.current_tp),
-                max_tp: Some(sat.current_tp),
-                parked: vec![sat],
+                timepoints: tps, beta_satisfactions_sat_a: vec![],
+                min_tp: Some(sat.current_tp), max_tp: Some(sat.current_tp), parked: vec![sat],
             };
             beta_alpha.subscribers.insert(valuation.clone(), new_sats);
-            (valuation, vec![])
-        }
+            vec![]
+        };
+        (valuation, res)
     }
 }
 
 fn insert_into_park(sats: &mut SatsA, sat: SatA) -> Vec<Range<usize>> {
-    if sats.parked.is_empty() {
-        sats.parked.push(sat);
-    } else {
-        let index = find_index_sat_a(&sats.parked, sat.current_tp).unwrap();
-        sats.parked.insert(index, sat);
-    }
+    if sats.parked.is_empty() { sats.parked.push(sat);
+    } else { sats.parked.insert(find_index_sat_a(&sats.parked, sat.current_tp).unwrap(), sat); }
     vec![]
 }
 

@@ -1,4 +1,4 @@
-use timely::dataflow::{Scope, Stream};
+use timely::dataflow::{InputHandle, Scope, Stream};
 use timely::dataflow::channels::pact::ParallelizationContract;
 use timely::dataflow::channels::pushers::Tee;
 use timely::dataflow::operators::Capability;

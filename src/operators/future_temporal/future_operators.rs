@@ -18,7 +18,7 @@ use crate::operators::operator_templates::{binary_advanced_loop_frontier, ternar
 use crate::operators::temporal_shared_functions::{build_range, deduplicated_output, not_deduplicated_output, process_alpha, process_beta, store_alpha, stream_out_range};
 use crate::parser::formula_syntax_tree::Constant;
 use crate::timeunits::TimeInterval;
-use crate::types::FlowControl::{Advanced, Simple};
+use crate::types::FlowControlSetting::{Advanced, Simple};
 
 pub trait FutureOperators<G: Scope<Timestamp = TDataTime>> {
     fn until(

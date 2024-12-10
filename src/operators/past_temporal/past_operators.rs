@@ -19,7 +19,7 @@ use crate::operators::operator_templates::{binary_advanced_loop_frontier, ternar
 use crate::operators::temporal_shared_functions::{build_range, deduplicated_output, not_deduplicated_output, stream_out_range};
 use crate::parser::formula_syntax_tree::Constant;
 use crate::timeunits::TimeInterval;
-use crate::types::FlowControl::{Advanced, Medium, Simple};
+use crate::types::FlowControlSetting::{Advanced, Medium, Simple};
 
 pub trait PastOperators<G: Scope<Timestamp = TDataTime>> {
     fn since_finite(
@@ -248,9 +248,9 @@ impl<G: Scope<Timestamp = TDataTime>> PastOperators<G> for MonitorStream<G> {
 
                 notificator.for_each(&[time_input.frontier(), lhs_input.frontier(), rhs_input.frontier()], |time, _| {
                     if let TimePoint(tp) = time.time().clone() {
-                        alphas.retain(|_, alpha| {
+                        /*alphas.retain(|_, alpha| {
                             alpha.clean_up(tp, &mut obs_seq)
-                        });
+                        });*/
 
                         if let Some(capas) = cap.as_mut() {
                             capas.downgrade(&TimePoint(tp));
