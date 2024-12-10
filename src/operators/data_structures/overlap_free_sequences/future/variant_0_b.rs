@@ -5,7 +5,7 @@ use crate::operators::data_structures::observation_sequence::InfinityIntervalsRe
 use crate::operators::data_structures::overlap_free_sequences::future::overlap_free_sequence::BetaSatisfaction0;
 use crate::operators::data_structures::overlap_free_sequences::future::shared_functionalities::{find_neighbours, range_0_b};
 use crate::operators::data_structures::overlap_free_sequences::shared_logic::collect_compressed_intervals_0b;
-use crate::operators::data_structures::overlap_free_sequences::types::CompressedUpdateVariant0b::{Compressed, Uncompressed};
+use crate::operators::data_structures::types::CompressedUpdateVariant0b::{Compressed, Uncompressed};
 use crate::operators::data_structures::overlap_free_sequences::types::{FutureSat0};
 use crate::operators::data_structures::shared_functionalities::{max_tp, min_tp};
 use crate::timeunits::TimeInterval;

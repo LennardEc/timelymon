@@ -4,8 +4,8 @@ use crate::operators::data_structures::observation_sequence::{ObservationSequenc
 use crate::operators::data_structures::observation_sequence::InfinityIntervalsReturn::{Interval, Literal};
 use crate::operators::data_structures::overlap_free_sequences::past::overlap_free_sequence::BetaSatisfactionA;
 use crate::operators::data_structures::overlap_free_sequences::past::shared_functionalities::{find_index_sat_a, find_neighbours_a_b, range_a_b};
-use crate::operators::data_structures::overlap_free_sequences::shared_logic::collect_compressed_intervals;
-use crate::operators::data_structures::overlap_free_sequences::types::CompressedUpdateVariantab::{Compressed, Uncompressed};
+use crate::operators::data_structures::overlap_free_sequences::shared_logic::collect_compressed_intervals_ab;
+use crate::operators::data_structures::types::CompressedUpdateVariantab::{Compressed, Uncompressed};
 use crate::operators::data_structures::overlap_free_sequences::types::{PastSatA};
 use crate::operators::data_structures::shared_functionalities::{max_tp, min_tp};
 use crate::timeunits::TimeInterval;
@@ -347,7 +347,7 @@ pub fn is_relevant_a_b(_beta: &mut BetaSatisfactionA, _tp: usize) -> bool {
 
 fn compressed_updates(pending_updates_raw: Vec<(usize, Range<usize>)>, betas: &mut BetaSatisfactionA) -> (Vec<(usize, Range<usize>)>, Vec<Range<usize>>) {
     let mut off_set_decompressed = 0isize;
-    let pending_updates_decompress = collect_compressed_intervals(pending_updates_raw);
+    let pending_updates_decompress = collect_compressed_intervals_ab(pending_updates_raw);
     let mut pending_updates = Vec::with_capacity(pending_updates_decompress.len());
     let mut decompression_results = Vec::new();
     for ind in 0..pending_updates_decompress.len() {

@@ -87,7 +87,7 @@ pub fn verify_results(actual: HashMap<usize, Vec<Vec<Constant>>>, mut expected: 
 
         }
 
-        //return false
+        return false
     }
 
     for (key, values1) in actual.iter().sorted() {

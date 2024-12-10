@@ -1,6 +1,6 @@
 use std::cmp::min;
 use std::ops::Range;
-use crate::operators::data_structures::overlap_free_sequences::types::{CompressedUpdateVariant0b, CompressedUpdateVariantab};
+use crate::operators::data_structures::types::{CompressedUpdateVariant0b, CompressedUpdateVariantab};
 
 pub fn collect_compressed_intervals_0b(input: Vec<(usize, usize)>) -> Vec<CompressedUpdateVariant0b> {
     let mut compressed = Vec::new();
@@ -41,7 +41,7 @@ pub fn collect_compressed_intervals_0b(input: Vec<(usize, usize)>) -> Vec<Compre
     res
 }
 
-pub fn collect_compressed_intervals(input: Vec<(usize, Range<usize>)>) -> Vec<CompressedUpdateVariantab> {
+pub fn collect_compressed_intervals_ab(input: Vec<(usize, Range<usize>)>) -> Vec<CompressedUpdateVariantab> {
     let mut compressed = Vec::new();
     if input.is_empty() {
         return vec![]; // Return an empty vector if the input is empty.

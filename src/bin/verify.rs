@@ -135,7 +135,7 @@ fn main() {
         _ => true
     };
     let formulas = vec!["Negated_Triangle"];//, "Star", "Triangle", "Linear"];
-    let intervals = vec![("[1,1]", "[3,3]"), ("[9,11]", "[3,8]"), ("[16,18)", "[23,45)"), ("[6,8]", "[10,11]"), ("[33,34)", "[33,50)")];
+    let intervals = vec![("[9,11]", "[3,8]")]; vec![("[1,1]", "[3,3]"), ("[9,11]", "[3,8]"), ("[16,18)", "[23,45)"), ("[6,8]", "[10,11]"), ("[33,34)", "[33,50)")];
         vec![("[0,10)", "[0,7)"), ("[0,4]", "[0,5]"), ("[0,0]", "[0,0]"), ("[0, 25]", "[0,50]")];
         vec![("[0,*)", "[0,*)")];
         vec![("[0,10)", "[0,7)"), ("[0,4]", "[0,5]"), ("[0,0]", "[0,0]"), ("[0, 25]", "[0,50]")];
@@ -191,7 +191,7 @@ fn main() {
             let functions = vec![
                 //("".to_string(), InOrder),
                 //("reverse_".to_string(), Reverse),
-                ("reorder_epoch_".to_string(), OooEpoch),
+                //("reorder_epoch_".to_string(), OooEpoch),
                 ("reorder_tuple_".to_string(), OooTuple),
                 //("delay_input".to_string(), Delay)
             ];
@@ -273,6 +273,8 @@ fn input_function(policy: String, path_data: String, path_result: String, worker
             let mut rng = rand::thread_rng();
             let mut indices : Vec<usize> = (0..tmp_time.len()).collect();
             indices.shuffle(&mut rng);
+
+            //let indices = vec!;
 
             let mut file = File::create("/Users/krq770/CLionProjects/timelymon/order.txt").unwrap();
             let x = format!("{:?}", indices);
@@ -369,8 +371,8 @@ fn input_function(policy: String, path_data: String, path_result: String, worker
                 }
             }
             worker.step();
-            time_input.session(cap.delayed(&TDataTime::Top)).give(0);
-            input.session(cap.delayed(&TDataTime::Top)).give(Formula::VALUE);
+            //time_input.session(cap.delayed(&TDataTime::Top)).give(0);
+            //input.session(cap.delayed(&TDataTime::Top)).give(Formula::VALUE);
         }
     }).unwrap();
 
