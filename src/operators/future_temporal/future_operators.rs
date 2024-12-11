@@ -146,9 +146,7 @@ impl<G: Scope<Timestamp = TDataTime>> FutureOperators<G> for MonitorStream<G> {
                                 //out(process_alpha(tp, &mut time_table, tuple, &mut alphas, interval, false), &mut results, &mut unique_res);
                             }
                         }
-                    } else {
-                        output.session(&time).give(vec![]);
-                    }
+                    } //else { output.session(&time).give(vec![]); }
                 });
 
                 lhs_input.for_each(|time, data| {
@@ -166,9 +164,7 @@ impl<G: Scope<Timestamp = TDataTime>> FutureOperators<G> for MonitorStream<G> {
                                 alpha_queue.entry(tp).or_insert_with(|| Vec::new()).push(tuple);
                             }
                         };
-                    } else {
-                        output.session(&time).give(vec![]);
-                    }
+                    } //else { output.session(&time).give(vec![]); }
                 });
 
                 rhs_input.for_each(|time, data| {
@@ -182,9 +178,7 @@ impl<G: Scope<Timestamp = TDataTime>> FutureOperators<G> for MonitorStream<G> {
                                 beta_queue.entry(tp).or_insert_with(|| Vec::new()).push(tuple);
                             }
                         }
-                    } else {
-                        output.session(&time).give(vec![]);
-                    }
+                    } //else { output.session(&time).give(vec![]); }
                 });
 
                 results.iter_mut().for_each(|(tp_tmp, data)| {
@@ -273,9 +267,7 @@ impl<G: Scope<Timestamp = TDataTime>> FutureOperators<G> for MonitorStream<G> {
                             }
                         }
                         times.push(tp);
-                    } else {
-                        output.session(&time).give(vec![]);
-                    }
+                    } //else { output.session(&time).give(vec![]); }
                 });
 
                 data_input.for_each(|time, data| {
@@ -299,9 +291,7 @@ impl<G: Scope<Timestamp = TDataTime>> FutureOperators<G> for MonitorStream<G> {
                                 stash.entry(tp).or_insert_with(|| Vec::new()).push(tuple);
                             }
                         }
-                    } else {
-                        output.session(&time).give(vec![]);
-                    }
+                    } //else { output.session(&time).give(vec![]); }
                 });
 
                 let frontiers = &[time_input.frontier(), data_input.frontier()];
@@ -355,9 +345,7 @@ impl<G: Scope<Timestamp = TDataTime>> FutureOperators<G> for MonitorStream<G> {
                             }
                             times.push(tp);
                         }
-                    } else {
-                        output.session(&time).give(vec![]);
-                    }
+                    } //else { output.session(&time).give(vec![]); }
                 });
 
                 times.retain(|tp| {
@@ -430,9 +418,7 @@ impl<G: Scope<Timestamp = TDataTime>> FutureOperators<G> for MonitorStream<G> {
                         if level == Simple || level == Advanced {
                             time_feedback.session(&time).give(vec![]);
                         }
-                    } else {
-                        output.session(&time).give(vec![]);
-                    }
+                    } //else { output.session(&time).give(vec![]); }
                 });
 
                 data_input.for_each(|time, data| {
@@ -464,9 +450,7 @@ impl<G: Scope<Timestamp = TDataTime>> FutureOperators<G> for MonitorStream<G> {
                             //println!("Feedback");
                             data_feedback.session(&time).give(vec![]);
                         }
-                    } else {
-                        output.session(&time).give(vec![]);
-                    }
+                    } //else { output.session(&time).give(vec![]); }
                 });
 
                 if let Some(cap) = cap.as_mut() {
@@ -549,9 +533,7 @@ impl<G: Scope<Timestamp = TDataTime>> FutureOperators<G> for MonitorStream<G> {
                         if level == Simple || level == Advanced {
                             time_feedback.session(&time).give(vec![]);
                         }
-                    } else {
-                        output.session(&time).give(vec![]);
-                    }
+                    } //else { output.session(&time).give(vec![]); }
                 });
 
                 data_input.for_each(|time, data| {
@@ -579,9 +561,7 @@ impl<G: Scope<Timestamp = TDataTime>> FutureOperators<G> for MonitorStream<G> {
                         if level == Simple || level == Advanced {
                             data_feedback.session(&time).give(vec![]);
                         }
-                    } else {
-                        output.session(&time).give(vec![]);
-                    }
+                    } //else { output.session(&time).give(vec![]); }
                 });
 
                 if let Some(cap) = cap.as_mut() {
@@ -677,9 +657,7 @@ impl<G: Scope<Timestamp = TDataTime>> FutureOperators<G> for MonitorStream<G> {
                                 }
                             }
                         }
-                    } else {
-                        output.session(&time).give(vec![]);
-                    }
+                    } //else { output.session(&time).give(vec![]); }
                 });
 
                 lhs_input.for_each(|time, data| {
@@ -697,9 +675,7 @@ impl<G: Scope<Timestamp = TDataTime>> FutureOperators<G> for MonitorStream<G> {
 
                             alpha_control.insert(tp);
                         };
-                    } else {
-                        output.session(&time).give(vec![]);
-                    }
+                    } //else { output.session(&time).give(vec![]); }
                 });
 
                 rhs_input.for_each(|time, data| {

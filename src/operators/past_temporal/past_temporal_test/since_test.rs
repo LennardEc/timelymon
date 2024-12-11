@@ -2357,11 +2357,11 @@ mod test {
                 worker.step();
             }
 
-            let tmp_cap = cap_lhs.delayed(&Top);
+            /*let tmp_cap = cap_lhs.delayed(&Top);
             lhs_input.session(tmp_cap).give(vec![]);
 
             let tmp_cap1 = cap_rhs.delayed(&Top);
-            rhs_input.session(tmp_cap1).give(vec![]);
+            rhs_input.session(tmp_cap1).give(vec![]);*/
         }).unwrap();
 
         let mut actual_res: Vec<_> = recv

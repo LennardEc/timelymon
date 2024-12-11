@@ -23,9 +23,8 @@ impl<G: Scope<Timestamp = TDataTime>> TimeBuffers<G> for TimeStream<G> {
                     if let TDataTime::TimePoint(_) = time.time() {
                         data.swap(&mut vector);
                         stash.push_back((time.retain(), vector.clone()));
-                    } else {
-                        output.session(&time.delayed(&time)).give(0);
                     }
+                    //else { output.session(&time.delayed(&time)).give(0); }
                 });
 
                 input2.for_each(|_time, data| {

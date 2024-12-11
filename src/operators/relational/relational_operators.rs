@@ -5,9 +5,8 @@ use timely::dataflow::{Scope, Stream};
 use timely::dataflow::operators::{FrontierNotificator, Operator};
 use crate::types::{Valuation, TDataTime};
 use crate::types::TDataTime::{TimePoint, Top};
-use crate::operators::non_temporal_shared_functions::split_keys;
+use crate::operators::non_temporal_shared_functions::{split_keys, split_keys_ref};
 use crate::parser::formula_syntax_tree::Constant;
-use crate::operators::non_temporal_shared_functions::split_keys_ref;
 use crate::constants::calculate_hash;
 use timely::dataflow::channels::pact::Exchange;
 use timely::progress::Antichain;
@@ -83,7 +82,6 @@ impl<G: Scope<Timestamp = TDataTime>> RelationalOperators<G> for Stream<G, Valua
                         if let TimePoint(tp) = time.time() {
                             data.swap(&mut vector1);
                             for tuple in vector1.drain(..) {
-                                println!("  @{tp} LHS {:?}", tuple);
                                 let (key, non_key) = split_keys(tuple.clone(), &lhs_key_indices);
                                 save_keyed_tuple(&key, &non_key, *tp, &mut lhs_stash);
                                 join_with_original_order(key, non_key, lhs_key_indices.clone(), *tp, &rhs_stash, true).into_iter().for_each(|t| {
@@ -91,17 +89,13 @@ impl<G: Scope<Timestamp = TDataTime>> RelationalOperators<G> for Stream<G, Valua
                                 });
                             };
                             notificator.notify_at(time.delayed(&time.time()));
-                        } else {
-                            println!("LHS Top join");
-                            output.session(&time).give(vec![]);
-                        }
+                        } //else { output.session(&time).give(vec![]); }
                     });
 
                     rhs_input.for_each(|time, data| {
                         if let TimePoint(tp) = time.time() {
                             data.swap(&mut vector2);
                             for tuple in vector2.drain(..) {
-                                println!("  @{tp} RHS {:?}", tuple);
                                 let (key, non_key) = split_keys(tuple.clone(), &rhs_key_indices);
                                 save_keyed_tuple(&key, &non_key, *tp, &mut rhs_stash);
                                 join_with_original_order(key, non_key, lhs_key_indices.clone(), *tp, &lhs_stash, false).into_iter().for_each(|t| {
@@ -109,10 +103,7 @@ impl<G: Scope<Timestamp = TDataTime>> RelationalOperators<G> for Stream<G, Valua
                                 });
                             };
                             notificator.notify_at(time.delayed(&time.time()));
-                        } else {
-                            println!("RHS Top join");
-                            output.session(&time).give(vec![]);
-                        }
+                        } //else { output.session(&time).give(vec![]); }
                     });
 
                     notificator.for_each(&[lhs_input.frontier(), rhs_input.frontier()], |time, _| {
@@ -162,9 +153,7 @@ impl<G: Scope<Timestamp = TDataTime>> RelationalOperators<G> for Stream<G, Valua
                                 }
                             };
                             notificator.notify_at(time.delayed(&time.time()));
-                        } else {
-                            output.session(&time).give(vec![]);
-                        }
+                        } //else { output.session(&time).give(vec![]); }
                     });
 
                     rhs_input.for_each(|time, data| {
@@ -180,9 +169,7 @@ impl<G: Scope<Timestamp = TDataTime>> RelationalOperators<G> for Stream<G, Valua
                                 }
                             };
                             notificator.notify_at(time.delayed(&time.time()));
-                        } else {
-                            output.session(&time).give(vec![]);
-                        }
+                        } //else { output.session(&time).give(vec![]); }
                     });
 
                     while let Some((cap, _tp)) = notificator.next() {
@@ -222,9 +209,7 @@ impl<G: Scope<Timestamp = TDataTime>> RelationalOperators<G> for Stream<G, Valua
                                 }
                             };
                             notificator.notify_at(time.delayed(&time.time()));
-                        } else {
-                            output.session(&time).give(vec![]);
-                        }
+                        } //else { output.session(&time).give(vec![]); }
                     });
 
                     rhs_input.for_each(|time, data| {
@@ -239,9 +224,7 @@ impl<G: Scope<Timestamp = TDataTime>> RelationalOperators<G> for Stream<G, Valua
                                 }
                             };
                             notificator.notify_at(time.delayed(&time.time()));
-                        } else {
-                            output.session(&time).give(vec![]);
-                        }
+                        } //else { output.session(&time).give(vec![]); }
                     });
 
                     while let Some((cap, _tp)) = notificator.next() {
@@ -280,9 +263,7 @@ impl<G: Scope<Timestamp = TDataTime>> RelationalOperators<G> for Stream<G, Valua
                             }
                         };
                         notificator.notify_at(time.delayed(&time.time()));
-                    } else {
-                        output.session(&time).give(vec![]);
-                    }
+                    } //else { output.session(&time).give(vec![]); }
                 });
 
                 rhs_input.for_each(|time, data| {
@@ -297,9 +278,7 @@ impl<G: Scope<Timestamp = TDataTime>> RelationalOperators<G> for Stream<G, Valua
                             }
                         };
                         notificator.notify_at(time.delayed(&time.time()));
-                    } else {
-                        output.session(&time).give(vec![]);
-                    }
+                    } //else { output.session(&time).give(vec![]); }
                 });
 
                 notificator.for_each(&[lhs_input.frontier(), rhs_input.frontier()], |time, _| {
@@ -338,9 +317,7 @@ impl<G: Scope<Timestamp = TDataTime>> RelationalOperators<G> for Stream<G, Valua
                                 save_tuple(tuple, *tp, &mut lhs_stash);
                             };
                             notificator.notify_at(time.delayed(&time.time()));
-                        } else {
-                            output.session(&time).give(vec![]);
-                        }
+                        } //else { output.session(&time).give(vec![]); }
                     });
 
                     rhs_input.for_each(|time, data| {
@@ -351,9 +328,7 @@ impl<G: Scope<Timestamp = TDataTime>> RelationalOperators<G> for Stream<G, Valua
                             }
                             notificator.notify_at(time.delayed(&time.time()));
                             beta_notificator.notify_at(time.delayed(&time.time()));
-                        } else {
-                            output.session(&time).give(vec![]);
-                        }
+                        } //else { output.session(&time).give(vec![]); }
                     });
 
                     // for each beta advancement output each a for the same epoch

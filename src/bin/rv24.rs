@@ -257,8 +257,8 @@ fn measure_function(policy: String, path_data: String, workers: usize, mode: Inp
                     worker.step();
                 }
             }
-            time_input.session(cap.delayed(&TDataTime::Top)).give(0);
-            input.session(cap.delayed(&TDataTime::Top)).give(Formula::VALUE);
+            //time_input.session(cap.delayed(&TDataTime::Top)).give(0);
+            //input.session(cap.delayed(&TDataTime::Top)).give(Formula::VALUE);
             worker.step();
         }
     }).unwrap();

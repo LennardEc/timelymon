@@ -130,12 +130,9 @@ fn main() {
     let num_runs = ProgArgs::from_args().n_runs;
     let num_workers = ProgArgs::from_args().worker;
     let data_specs = vec![50];//, 100, 250];
-    let is_since = false; match ProgArgs::from_args().since {
-        0 => false,
-        _ => true
-    };
+    let is_since = false; match ProgArgs::from_args().since { 0 => false, _ => true };
     let formulas = vec!["Negated_Triangle"];//, "Star", "Triangle", "Linear"];
-    let intervals = vec![("[1,*)", "[6,*)"), ("[3,*)", "[4,*)"), ("[11,*)", "[17,*)"), ("[33,*)", "[40,*)")];
+    let intervals = //vec![("[1,*)", "[6,*)"), ("[3,*)", "[4,*)"), ("[11,*)", "[17,*)"), ("[33,*)", "[40,*)")];
         vec![("[1,1]", "[3,3]"), ("[9,11]", "[3,8]"), ("[16,18)", "[23,45)"), ("[6,8]", "[10,11]"), ("[33,34)", "[33,50)")];
         vec![("[0,10)", "[0,7)"), ("[0,4]", "[0,5]"), ("[0,0]", "[0,0]"), ("[0, 25]", "[0,50]")];
         vec![("[0,*)", "[0,*)")];

@@ -9,7 +9,7 @@ mod test {
     use crate::timeunits::TimeInterval;
     use crate::TS;
     use crate::types::{default_options, Valuation, TDataTime};
-    use crate::types::TDataTime::{TimePoint, Top};
+    use crate::types::TDataTime::{TimePoint};
 
     #[test]
     fn prev_test_property_special() {
@@ -413,11 +413,6 @@ mod test {
                 }
                 worker.step();
             }
-
-            let time_cap = time_cap.delayed(&Top);
-            let tmp_cap = cap_lhs.delayed(&Top);
-            time_input.session(time_cap).give(0);
-            lhs_input.session(tmp_cap).give(vec![]);
         }).unwrap();
 
         let mut actual_res: Vec<_> = recv.extract().iter().cloned()
@@ -508,10 +503,6 @@ mod test {
                 }
                 worker.step();
             }
-
-            let tmp_cap = cap_lhs.delayed(&Top);
-            lhs_input.session(tmp_cap).give(vec![]);
-
         }).unwrap();
 
         let mut actual_res: Vec<_> = recv
@@ -598,9 +589,6 @@ mod test {
                 }
                 worker.step();
             }
-
-            let tmp_cap = cap_lhs.delayed(&Top);
-            lhs_input.session(tmp_cap).give(vec![]);
 
         }).unwrap();
 

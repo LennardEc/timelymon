@@ -21,16 +21,10 @@ impl<G: Scope<Timestamp = TDataTime>> SourceBase<G> for Stream<G, Formula> {
         let mut expr_to_output = HashMap::new();
         let mut blue_prints : HashMap<String, Vec<(bool, Expr, usize, usize)>> = HashMap::new();
         let exchange = Exchange::new(move |event|
-            if let Formula::Fact(name,_) = event {
-                calculate_hash(&name)
-            } else {
-                calculate_hash(event)
-            }
+            if let Formula::Fact(name,_) = event { calculate_hash(&name) } else { calculate_hash(event) }
         );
 
-        if blue_print.is_empty() {
-            return HashMap::new()
-        }
+        if blue_print.is_empty() { return HashMap::new() }
 
         // initialize all prints
         let mut tmp_blue_prints = Vec::new();
@@ -51,12 +45,6 @@ impl<G: Scope<Timestamp = TDataTime>> SourceBase<G> for Stream<G, Formula> {
                 input.for_each(|time, data| {
                     notifier.notify_at(time.delayed(&time));
                     let tp_opt = if let TimePoint(x) = time.time() { Some(x) } else { None };
-                    if tp_opt.is_none() {
-                        for output in outputs.iter_mut() {
-                            output.session(&time).give(vec![]);
-                        }
-                        return;
-                    }
                     if data.len() == 0 {
                         return;
                     }

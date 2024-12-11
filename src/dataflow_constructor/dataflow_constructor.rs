@@ -175,6 +175,7 @@ impl<'a, G: Scope<Timestamp = TDataTime>> DataflowConstructor<G> {
                 let (alpha_attrs, alpha_stream) = self.create_stream_from_evaluation_plan(visitor, *alpha, options.clone(), let_map);
                 let reorder_alpha_to_pred = get_reordered_indices(&mut pred_args.clone(), &alpha_attrs);
                 let ordered_alpha = alpha_stream.map(move |valuation| {
+                    //println!("rec {:?}", valuation);
                     reorder_attributes(&valuation, &reorder_alpha_to_pred)
                 });
                 ordered_alpha.filter_top().connect_loop(handle);
@@ -204,9 +205,7 @@ impl<'a, G: Scope<Timestamp = TDataTime>> DataflowConstructor<G> {
                             if has_seen.insert(a.clone()) { new_attrs.push(a.clone()); }
                         }
                     }
-                    /*let output = output.inspect(|c| {
-                        println!("Base {:?}", c);
-                    });*/
+                    //let output = output.inspect(|c| { println!("Base {:?}", c); });
                     (new_attrs, output.clone())
                 } else {
                     panic!("Output stream for {:?} is missing", plan)
@@ -978,10 +977,11 @@ mod tests {
         let times = vec![(0,0), (1,1), (2,2), (3,3), (4,4)];
         let policy = "LETPAST rec(x) = a(x) OR PREVIOUS [0,*) rec(x) IN rec(x)".to_string();
         let expected = vec![
-            (1,
-             vec![vec![Int(4)],
-             ]
-            ),
+            (0, vec![vec![Int(4)]]),
+            (1, vec![vec![Int(4)]]),
+            (2, vec![vec![Int(4)], vec![Int(9)]]),
+            (3, vec![vec![Int(4)], vec![Int(9)]]),
+            (4, vec![vec![Int(4)], vec![Int(9)], vec![Int(10)]]),
         ];
         test_dataflow_unordered(policy, data, times, expected);
     }
@@ -995,8 +995,6 @@ mod tests {
         ];
 
         let times = vec![(0,0), (1,1), (2,2)];
-        // let times = vec![(0,0)];
-        // let times = vec![(0,0), (1,2)];
         let policy = "LETPAST rec(x) = a(x) OR PREVIOUS[0,*) rec(x) IN rec(x)".to_string();
         let expected = vec![
             (0, vec![vec![Int(10)]]),
@@ -1013,11 +1011,11 @@ mod tests {
             vec!["a(20)"],
         ];
 
-        let times = vec![(0,0), (1,1), (2,2)];
+        let times = vec![(0,0), (1,1)];
         let policy = "LETPAST rec(x,y) = (a(x) AND b(y)) OR PREVIOUS[0,*) rec(x,y) IN rec(x,y)".to_string();
         let expected = vec![
             (0, vec![vec![Int(10), Int(50)]]),
-            (1, vec![vec![Int(10), Int(20)]]),
+            (1, vec![vec![Int(10), Int(50)]]),
         ];
         test_dataflow_unordered(policy, data, times, expected);
     }
@@ -2166,7 +2164,7 @@ mod tests {
 
 
             let next_epoch = times[0].0;
-            input.advance_to(TDataTime::TimePoint(next_epoch));
+            input.advance_to(TimePoint(next_epoch));
             worker.step_while(|| probe.less_than(input.time()));
             // Send data and step the workers
             for round in 0usize..times.len() - 1 {
@@ -2176,8 +2174,8 @@ mod tests {
                     let mut data = input_data.get(round).unwrap_or(&Vec::new()).clone();
                     input.send_batch(&mut data);
                 }
-                time_input.advance_to(TDataTime::TimePoint(next_epoch));
-                input.advance_to(TDataTime::TimePoint(next_epoch));
+                time_input.advance_to(TimePoint(next_epoch));
+                input.advance_to(TimePoint(next_epoch));
                 worker.step_while(|| probe.less_than(input.time()));
             }
 
@@ -2216,7 +2214,7 @@ mod tests {
         for i in 0..res.len() {
             let (tmp_tp, tmp_res) = res[i].clone();
             let (tmp_tp1, tmp_res1) = res1[i].clone();
-            let (is_lhs, tp_lhs) = if let TDataTime::TimePoint(tmp) = tmp_tp1 { (true, tmp) } else { (false, 0) };
+            let (is_lhs, tp_lhs) = if let TimePoint(tmp) = tmp_tp1 { (true, tmp) } else { (false, 0) };
 
             let set1: HashSet<Valuation> = tmp_res.clone().into_iter().collect();
             let set2: HashSet<Valuation> = tmp_res1.clone().into_iter().collect();
@@ -2296,8 +2294,6 @@ mod tests {
                 }
                 worker.step();
             }
-            input.session(cap.delayed(&Top)).give(Formula::VALUE);
-            time_input.session(time_cap.delayed(&Top)).give(0);
             worker.step();
         }).unwrap();
 
@@ -2770,8 +2766,6 @@ mod tests {
                     input.session(cap.delayed(&TDataTime::TimePoint(next_epoch))).give_iterator(data.into_iter());
                     worker.step();
                 }
-                time_input.session(time_cap.delayed(&Top)).give(0);
-                input.session(cap.delayed(&Top)).give(Formula::VALUE);
             }
 
         }).unwrap();

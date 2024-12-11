@@ -51,9 +51,8 @@ impl<G: Scope<Timestamp = TDataTime>> DataBuffers<G> for MonitorStream<G> {
                             time_points.sort();
                             unique_tps.insert(*tp);
                         }
-                    } else {
-                        output.session(&time.delayed(&Top)).give(vec![]);
                     }
+                    //else { output.session(&time.delayed(&Top)).give(vec![]); }
                 });
 
                 input2.for_each(|_time, data| {

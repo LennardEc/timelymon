@@ -29,7 +29,7 @@ impl<G: Scope<Timestamp = TDataTime>> LetBase<G> for Stream<G, Valuation> {
         let out = stream.unary(Pipeline, "Let base", |_, _| {
             move |input, output| {
                 input.for_each(|time, datas| {
-                    if let TDataTime::Top = time.time() {output.session(&time).give(vec![]); return;}
+                    //if let TDataTime::Top = time.time() {output.session(&time).give(vec![]); return;}
 
                     let mut buf = Vec::with_capacity(8);
                     for data in datas.iter() {

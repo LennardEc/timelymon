@@ -274,8 +274,8 @@ fn execute_from_stdin(policy: String, options: OperatorOptions) -> (Vec<(usize, 
             }
             worker.step();
 
-            time_input.session(cap.delayed(&TDataTime::Top)).give(0);
-            input.session(cap.delayed(&TDataTime::Top)).give(Formula::VALUE);
+            //time_input.session(cap.delayed(&TDataTime::Top)).give(0);
+            //input.session(cap.delayed(&TDataTime::Top)).give(Formula::VALUE);
 
             if output_mode == 0 {
                 for tp_ts in tp_to_ts {
@@ -365,8 +365,8 @@ fn execute_from_file(policy: String, path_data: PathBuf, options: OperatorOption
             }
 
             worker.step();
-            time_input.session(cap.delayed(&TDataTime::Top)).give(0);
-            input.session(cap.delayed(&TDataTime::Top)).give(Formula::VALUE);
+            //time_input.session(cap.delayed(&TDataTime::Top)).give(0);
+            //input.session(cap.delayed(&TDataTime::Top)).give(Formula::VALUE);
 
             if output_mode == 0 {
                 for tp_ts in tp_to_ts {

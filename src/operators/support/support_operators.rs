@@ -199,9 +199,9 @@ impl<G: Scope<Timestamp = TDataTime>> SupportOperators<G> for Stream<G, Valuatio
                 input.for_each(|time, data| {
                     data.swap(&mut vector);
                     if let TimePoint(_) = time.time() {
-                        println!("Data\n {:?}", vector);
+                        //println!("Data\n {:?}", vector);
                         output.session(&time).give_iterator(vector.drain(..))
-                    } else {
+                    } /*else {
                         println!("Filter top");
                         if !eos_seen {
                             println!("  First");
@@ -210,7 +210,7 @@ impl<G: Scope<Timestamp = TDataTime>> SupportOperators<G> for Stream<G, Valuatio
                         }
                         //println!("Data {:?}", vector);
                         //vector.clear();
-                    }
+                    }*/
                 });
             }
         });
