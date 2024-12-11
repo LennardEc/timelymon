@@ -5,10 +5,9 @@ use crate::operators::data_structures::observation_sequence::{InfinityIntervalsR
 use crate::operators::data_structures::overlap_free_partial_sequences::past::overlap_free_partial_sequence::{BetaAlphaSequenceA, SatsA, SearchableSatsA};
 use crate::operators::data_structures::overlap_free_partial_sequences::past::shared_functionalities::{find_index_sat_a, find_neighbours_sat_a, init_sat_a, insert_beta_relevant_sequence};
 use crate::operators::data_structures::overlap_free_partial_sequences::reduced_partial_sequence::{ReducedSatisfactionDs};
-use crate::operators::data_structures::overlap_free_partial_sequences::shared_logic::collect_compressed_intervals_ab;
+use crate::operators::data_structures::overlap_free_partial_sequences::shared_logic::{compressed_updates_ab};
 use crate::operators::data_structures::overlap_free_partial_sequences::types::{SatA};
 use crate::operators::data_structures::shared_functionalities::{max_tp, min_tp};
-use crate::operators::data_structures::types::CompressedUpdateVariantab::{Compressed, Uncompressed};
 use crate::timeunits::TimeInterval;
 use crate::types::{Intervals, Valuation};
 use crate::types::Intervals::{Interval, Literal};
@@ -302,24 +301,20 @@ fn remove_loop(betas: &mut SatsA, index: usize, highest_out: usize) -> (Vec<SatA
 
 
 pub fn insert_alpha_variant(beta_alpha: &mut BetaAlphaSequenceA, tp: usize, obs_seq: &mut ObservationSequence) -> Vec<(Valuation, Vec<Range<usize>>)> {
-    let new_interval_op = beta_alpha.satisfactions.insert(tp);
-    if new_interval_op.is_none() {
-        return vec![]
-    }
-
-    let new_interval = new_interval_op.unwrap();
-    let mut result = Vec::with_capacity(4);
-    for (valuation, sats) in beta_alpha.subscribers.iter_mut() {
-        // find relevant entries
-        if !sats.beta_satisfactions_sat_a.is_empty() || !sats.parked.is_empty() {
-            // perform the update
-            let res = insert_alpha_sats_update(sats, new_interval, beta_alpha.interval, obs_seq);
-            if !res.is_empty() {
-                result.push((valuation.clone(), res));
+    if let Some(new_interval) = beta_alpha.satisfactions.insert(tp) {
+        let mut result = Vec::with_capacity(4);
+        for (valuation, sats) in beta_alpha.subscribers.iter_mut() {
+            // find relevant entries
+            if !sats.beta_satisfactions_sat_a.is_empty() || !sats.parked.is_empty() {
+                // perform the update
+                let res = insert_alpha_sats_update(sats, new_interval, beta_alpha.interval, obs_seq);
+                if !res.is_empty() {
+                    result.push((valuation.clone(), res));
+                }
             }
         }
-    }
-    result
+        result
+    } else { vec![] }
 }
 
 fn insert_alpha_sats_update(sats: &mut SatsA, new_interval: Intervals, interval: TimeInterval, obs_seq: &mut ObservationSequence) -> Vec<Range<usize>> {
@@ -587,12 +582,10 @@ pub fn update_time_variant(beta_alpha: &mut BetaAlphaSequenceA, obs_seq: &mut Ob
         let new_interval_op = beta_alpha.satisfactions.get(tp);
         for (valuation, sats) in beta_alpha.subscribers.iter_mut() {
             if !sats.beta_satisfactions_sat_a.is_empty() || !sats.parked.is_empty() {
-                //println!("TIME ==> Before SATS   {:?}", sats.beta_satisfactions_sat_a);
                 let res = update_time_sats(sats, new_interval_op, beta_alpha.interval, obs_seq, &relevant_range, tp);
                 if !res.is_empty() {
                     result.push((valuation.clone(), res));
                 }
-                //println!("TIME ==> After SATS   {:?}", sats.beta_satisfactions_sat_a);
             }
         }
     }
@@ -608,18 +601,15 @@ fn update_time_sats(sats: &mut SatsA, new_interval_op: Option<Intervals>, interv
         if range_opt.is_none() && parked_opt.is_none() { return vec![] }
 
         //unpark and insert
-        let mut res = Vec::new();
+        let mut delayed_updates = Vec::new();
         if parked_opt.is_some() && sats.parked.len() > 0 {
             let (lower_ind, upper_ind) = parked_opt.unwrap();
             for sat in time_sats_unpark(sats, lower_ind, upper_ind, new_interval, interval, obs_seq) {
-                res.append(&mut insert_into_satisfactions(sats, sat));
+                delayed_updates.push(sat);
             }
         }
 
-        let (lower_ind, upper_ind) = if parked_opt.is_none() { range_opt.unwrap() } else {
-            sats.relevant_sats_a_b(new_interval).unwrap_or((1,0))
-        };
-
+        let (lower_ind, upper_ind) = range_opt.unwrap_or((1,0));
         let mut pending_updates_raw = Vec::with_capacity((lower_ind..upper_ind).len());
         for index in lower_ind..upper_ind+1 {
             if let Some((new_lower, new_upper)) = time_update_sats(sats, interval, obs_seq, index) {
@@ -627,64 +617,18 @@ fn update_time_sats(sats: &mut SatsA, new_interval_op: Option<Intervals>, interv
             }
         }
 
-        if pending_updates_raw.is_empty() { return res }
-        //println!("TIME ==> Before PENDING {:?}", pending_updates_raw);
+        if pending_updates_raw.is_empty() && delayed_updates.is_empty() { return vec![] }
+        let (pending_updates, mut decompression_results) = compressed_updates_ab(pending_updates_raw, sats);
+        if pending_updates.is_empty() && delayed_updates.is_empty() { return decompression_results }
 
-        let (pending_updates, mut decompression_results) = compressed_updates(pending_updates_raw, sats);
+        let mut results = if !pending_updates.is_empty() { perform_time_updates(sats, pending_updates) } else { vec![] };
+        for update in delayed_updates {
+            results.append(&mut insert_into_satisfactions(sats, update));
+        }
 
-        if pending_updates.is_empty() { return decompression_results }
-        //println!("TIME ==> PENDING {:?}", pending_updates);
-
-        let mut results = perform_time_updates(sats, pending_updates);
         results.append(&mut decompression_results);
-        results.append(&mut res);
         results
     } else { vec![] }
-}
-
-fn compressed_updates(pending_updates_raw: Vec<(usize, usize, usize)>, betas: &mut SatsA) -> (Vec<(usize, Range<usize>)>, Vec<Range<usize>>) {
-    let mut off_set_decompressed = 0isize;
-    let pending_updates_decompress = collect_compressed_intervals_ab(pending_updates_raw);
-    let mut pending_updates = Vec::with_capacity(pending_updates_decompress.len());
-    let mut decompression_results = Vec::new();
-    for ind in 0..pending_updates_decompress.len() {
-        if let Compressed(indicies, new_highest) = pending_updates_decompress[ind].clone() {
-            let final_ind = if indicies.start < off_set_decompressed as usize {0} else {indicies.start - off_set_decompressed as usize};
-            let mut remove_stack = Vec::new();
-            for _ in indicies.start..indicies.end {
-                remove_stack.push(betas.beta_satisfactions_sat_a.remove(final_ind));
-                off_set_decompressed += 1;
-            }
-
-            if let Some(succ) = betas.beta_satisfactions_sat_a.get_mut(final_ind) {
-                let mut first = remove_stack[0].clone();
-                for sat in remove_stack.iter().skip(1) {
-                    //merge following updates into temporary collector first
-                    decompression_results.push(first.highest_out+1..sat.lowest_out);
-                    first.current_tp  = sat.current_tp;
-                    first.highest_out = sat.highest_out;
-                    first.highest_seq = sat.highest_seq;
-                }
-
-                // merge first into the highest element with the same new highest
-                decompression_results.push(first.highest_out+1..succ.lowest_out);
-                succ.prev_tp    = first.prev_tp;
-                succ.lowest_out = first.lowest_out;
-                succ.lowest_seq = first.lowest_seq;
-            }
-
-            pending_updates.push((final_ind, new_highest));
-        } else {
-            if let Uncompressed(index, new_highest) = pending_updates_decompress[ind].clone() {
-                let new_index = if off_set_decompressed == 0 { index } else {
-                    if index < off_set_decompressed as usize { 0 } else { index - off_set_decompressed as usize }
-                };
-                pending_updates.push((new_index, new_highest));
-            }
-        }
-    }
-
-    (pending_updates, decompression_results)
 }
 
 fn time_update_sats(sats: &mut SatsA, interval: TimeInterval, obs_seq: &mut ObservationSequence, index: usize) -> Option<(usize, usize)> {
@@ -901,13 +845,7 @@ fn perform_time_updates(sats: &mut SatsA, pending_updates: Vec<(usize, Range<usi
 
         // might be out of bounds after modifying the vector add check
         let new_beta = sats.beta_satisfactions_sat_a.get_mut(adjusted_beta_index).unwrap();
-        //println!("Remove stack {:?}", remove_stack);
-
-        //println!("  New beta {:?}", new_beta);
-        //println!("   new lowest {:?}   new upper {:?}", new_lowest, new_highest);
-
         for next_succ in remove_stack {
-            //println!("      loop");
             results.push(new_beta.highest_out+1..next_succ.lowest_out);
             new_beta.current_tp = next_succ.current_tp;
             new_beta.highest_out = next_succ.highest_out;
@@ -915,19 +853,16 @@ fn perform_time_updates(sats: &mut SatsA, pending_updates: Vec<(usize, Range<usi
         }
 
         if new_lowest < new_beta.lowest_out {
-            //println!("    new lowest");
             results.push(new_lowest..new_beta.lowest_out);
             new_beta.lowest_out = new_lowest;
         }
 
         if new_beta.highest_out < new_highest && new_highest <= new_beta.highest_seq {
-            //println!("    new highest");
             results.push(new_beta.highest_out+1..new_highest+1);
             new_beta.highest_out = new_highest;
         }
     }
 
-    //println!("results {:?}", results);
     results
 }
 
