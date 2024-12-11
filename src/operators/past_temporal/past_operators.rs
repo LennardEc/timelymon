@@ -136,7 +136,7 @@ impl<G: Scope<Timestamp = TDataTime>> PastOperators<G> for MonitorStream<G> {
                                     //dprintln(format!("\n\n@{:?} Time: {:?}  B {:?}", tp, tup, interval.get_raw_end()));
                                     if !vals.is_empty() {
                                         //if tup == vec![Int(4), Int(845748790)] {
-                                        dprintln(format!("\n\n@{:?} Time: {:?}  B {:?}\n Time Vals: {:?}", tp, tup, interval.get_raw_end(), vals));
+                                        //dprintln(format!("\n\n@{:?} Time: {:?}  B {:?}\n Time Vals: {:?}", tp, tup, interval.get_raw_end(), vals));
                                         //}
                                         //dprintln(format!("\n\n@{:?} Time: {:?}  B {:?}\n Time Vals: {:?}", tp, tup, interval.get_raw_end(), vals));
                                         //dprintln(format!("Time Vals: {:?}", vals));
@@ -167,7 +167,7 @@ impl<G: Scope<Timestamp = TDataTime>> PastOperators<G> for MonitorStream<G> {
                                     for (tup, vals) in pseq.insert_alpha(tp, &mut obs_seq) {
                                         if !vals.is_empty() {
                                             //if tup == vec![Int(4), Int(845748790)] {
-                                                dprintln(format!("\n\n@{tp} Alpha: {:?}  B {:?}\n Alpha Vals: {:?}", tup, interval.get_raw_end(), vals));
+                                                //dprintln(format!("\n\n@{tp} Alpha: {:?}  B {:?}\n Alpha Vals: {:?}", tup, interval.get_raw_end(), vals));
                                             //}
                                             //dprintln(format!("{:?} Vals: {:?}", tup, vals));
                                             out(vals, tup, &mut results);
@@ -179,7 +179,7 @@ impl<G: Scope<Timestamp = TDataTime>> PastOperators<G> for MonitorStream<G> {
                                 let mut pseq = init_overlap_free_partial_past(interval);
                                 for (tup, vals) in pseq.insert_alpha(tp, &mut obs_seq) {
                                     if !vals.is_empty() {
-                                        dprintln(format!("Alpha Vals: {:?}", vals));
+                                        //dprintln(format!("Alpha Vals: {:?}", vals));
                                         out(vals, tup, &mut results);
                                     }
                                 }
@@ -206,15 +206,14 @@ impl<G: Scope<Timestamp = TDataTime>> PastOperators<G> for MonitorStream<G> {
                             //println!("\n\n@{tp} Beta: {:?}  B {:?}", tuple, interval.get_raw_end());
                             let key_assignments = split_keys_values(tuple.clone(), rhs_index_location.clone());
                             let mut result = None;
-                            // todo remove clone()   tuple.clone()
                             if alphas.contains_key(&key_assignments) {
                                 if let Some(pseq) = alphas.get_mut(&key_assignments) {
-                                    let res = pseq.insert_beta(tuple.clone(), tp, &mut obs_seq);
+                                    let res = pseq.insert_beta(tuple, tp, &mut obs_seq);
                                     result = Some(res);
                                 }
                             } else {
                                 let mut pseq = init_overlap_free_partial_past(interval);
-                                let res = pseq.insert_beta(tuple.clone(), tp, &mut obs_seq);
+                                let res = pseq.insert_beta(tuple, tp, &mut obs_seq);
                                 result = Some(res);
                                 alphas.insert(key_assignments, pseq);
                             }
@@ -222,7 +221,7 @@ impl<G: Scope<Timestamp = TDataTime>> PastOperators<G> for MonitorStream<G> {
                             if let Some(res) = result {
                                 /*if res.0 == vec![Int(4), Int(845748790)] {
                                 if !res.0.is_empty() {*/
-                                dprintln(format!("@{tp} Beta: {:?}  B {:?}\n Beta Vals {:?}\n\n", tuple.clone(), interval.get_raw_end(), res.1));
+                                //dprintln(format!("@{tp} Beta: {:?}  B {:?}\n Beta Vals {:?}\n\n", tuple.clone(), interval.get_raw_end(), res.1));
                                 /*    }
                                 }*/
                                 //dprintln(format!("\n\n@{tp} Beta: {:?}  B {:?}\n Beta Vals {:?}", tuple.clone(), interval.get_raw_end(), res.1));
@@ -248,9 +247,9 @@ impl<G: Scope<Timestamp = TDataTime>> PastOperators<G> for MonitorStream<G> {
 
                 notificator.for_each(&[time_input.frontier(), lhs_input.frontier(), rhs_input.frontier()], |time, _| {
                     if let TimePoint(tp) = time.time().clone() {
-                        /*alphas.retain(|_, alpha| {
+                        alphas.retain(|_, alpha| {
                             alpha.clean_up(tp, &mut obs_seq)
-                        });*/
+                        });
 
                         if let Some(capas) = cap.as_mut() {
                             capas.downgrade(&TimePoint(tp));
@@ -311,6 +310,7 @@ impl<G: Scope<Timestamp = TDataTime>> PastOperators<G> for MonitorStream<G> {
                                 for (_, alpha) in alphas.iter_mut() {
                                     for (tup, vals) in alpha.insert_time(&mut obs_seq, relevant_range.clone(), tp) {
                                         if !vals.is_empty() {
+                                            //dprintln(format!("\n\n@{:?} Time: {:?}  B {:?}\n Time Vals: {:?}", tp, tup, interval.get_raw_start(), vals));
                                             out(vals, tup, &mut results);
                                         }
                                     }
@@ -344,6 +344,7 @@ impl<G: Scope<Timestamp = TDataTime>> PastOperators<G> for MonitorStream<G> {
                                 let mut pseq = init_overlap_free_partial_past(interval);
                                 for (tup, vals) in pseq.insert_alpha(tp, &mut obs_seq) {
                                     if !vals.is_empty() {
+                                        //dprintln(format!("\n\n@{tp} Alpha: {:?}  B {:?}\n Alpha Vals: {:?}", tup, interval.get_raw_start(), vals));
                                         out(vals, tup, &mut results);
                                     }
                                 }
@@ -380,6 +381,7 @@ impl<G: Scope<Timestamp = TDataTime>> PastOperators<G> for MonitorStream<G> {
                             }
 
                             if let Some(res) = result {
+                                //dprintln(format!("@{tp} Beta: {:?}  B {:?}\n Beta Vals {:?}\n\n", tuple.clone(), interval.get_raw_start(), res.1));
                                 out(res.1, res.0, &mut results);
                             }
                         };

@@ -129,13 +129,14 @@ fn main() {
     env::set_var("RUST_BACKTRACE", "1");
     let num_runs = ProgArgs::from_args().n_runs;
     let num_workers = ProgArgs::from_args().worker;
-    let data_specs = vec![50];//, 100];//, 250];
+    let data_specs = vec![50];//, 100, 250];
     let is_since = false; match ProgArgs::from_args().since {
         0 => false,
         _ => true
     };
     let formulas = vec!["Negated_Triangle"];//, "Star", "Triangle", "Linear"];
-    let intervals = vec![("[9,11]", "[3,8]")]; vec![("[1,1]", "[3,3]"), ("[9,11]", "[3,8]"), ("[16,18)", "[23,45)"), ("[6,8]", "[10,11]"), ("[33,34)", "[33,50)")];
+    let intervals = vec![("[1,*)", "[6,*)"), ("[3,*)", "[4,*)"), ("[11,*)", "[17,*)"), ("[33,*)", "[40,*)")];
+        vec![("[1,1]", "[3,3]"), ("[9,11]", "[3,8]"), ("[16,18)", "[23,45)"), ("[6,8]", "[10,11]"), ("[33,34)", "[33,50)")];
         vec![("[0,10)", "[0,7)"), ("[0,4]", "[0,5]"), ("[0,0]", "[0,0]"), ("[0, 25]", "[0,50]")];
         vec![("[0,*)", "[0,*)")];
         vec![("[0,10)", "[0,7)"), ("[0,4]", "[0,5]"), ("[0,0]", "[0,0]"), ("[0, 25]", "[0,50]")];
@@ -189,11 +190,11 @@ fn main() {
             let formula = get_formula(formula_name, interval.0.to_string(), interval.1.to_string(), is_since);
             println!("{}", formula);
             let functions = vec![
-                //("".to_string(), InOrder),
-                //("reverse_".to_string(), Reverse),
-                //("reorder_epoch_".to_string(), OooEpoch),
+                ("".to_string(), InOrder),
+                ("reverse_".to_string(), Reverse),
+                ("reorder_epoch_".to_string(), OooEpoch),
                 ("reorder_tuple_".to_string(), OooTuple),
-                //("delay_input".to_string(), Delay)
+                ("delay_input".to_string(), Delay)
             ];
             for i in 0..num_runs {
                 for (name, mode) in functions.clone() {
@@ -273,8 +274,6 @@ fn input_function(policy: String, path_data: String, path_result: String, worker
             let mut rng = rand::thread_rng();
             let mut indices : Vec<usize> = (0..tmp_time.len()).collect();
             indices.shuffle(&mut rng);
-
-            //let indices = vec!;
 
             let mut file = File::create("/Users/krq770/CLionProjects/timelymon/order.txt").unwrap();
             let x = format!("{:?}", indices);
