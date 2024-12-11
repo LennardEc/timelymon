@@ -13,8 +13,6 @@ pub trait SupportOperators<G: Scope<Timestamp = TDataTime>> {
     fn distribute(&self, visitor: &mut usize, side: bool, lhs_attrs: &Vec<String>, rhs_attrs: &Vec<String>) -> Stream<G, Valuation>;
 
     fn exhaust(&self, visitor: &mut usize, time_stream: Stream<G, usize>, options: OperatorOptions) -> Stream<G, Valuation>;
-
-    fn filter_top(&self) -> Stream<G, Valuation>;
 }
 
 impl<G: Scope<Timestamp = TDataTime>> SupportOperators<G> for Stream<G, Valuation> {
@@ -70,10 +68,8 @@ impl<G: Scope<Timestamp = TDataTime>> SupportOperators<G> for Stream<G, Valuatio
                 self.unary(Pipeline, "Exhaust", |_,_| {
                     move |input, output| {
                         input.for_each(|time, data| {
-                            if let TimePoint(_) = time.time() {
-                                data.swap(&mut vector1);
-                                output.session(&time).give_iterator(vector1.drain(..))
-                            }
+                            data.swap(&mut vector1);
+                            output.session(&time).give_iterator(vector1.drain(..))
                         });
                     }
                 })
@@ -188,34 +184,6 @@ impl<G: Scope<Timestamp = TDataTime>> SupportOperators<G> for Stream<G, Valuatio
         };
 
         out_stream
-    }
-
-    fn filter_top(&self) -> Stream<G, Valuation> {
-        let out = self.unary(Pipeline, "Filter Top", |_,_| {
-            let mut eos_seen = false;
-            let mut vector = Vec::new();
-
-            move |input, output| {
-                input.for_each(|time, data| {
-                    data.swap(&mut vector);
-                    if let TimePoint(_) = time.time() {
-                        //println!("Data\n {:?}", vector);
-                        output.session(&time).give_iterator(vector.drain(..))
-                    } /*else {
-                        println!("Filter top");
-                        if !eos_seen {
-                            println!("  First");
-                            eos_seen = true;
-                            output.session(&time).give(vec![])
-                        }
-                        //println!("Data {:?}", vector);
-                        //vector.clear();
-                    }*/
-                });
-            }
-        });
-
-        out
     }
 }
 

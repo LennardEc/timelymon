@@ -9,7 +9,7 @@ mod test {
     use crate::timeunits::TimeInterval;
     use crate::TS;
     use crate::types::{default_options, Valuation, TDataTime};
-    use crate::types::TDataTime::{TimePoint, Top};
+    use crate::types::TDataTime::{TimePoint};
 
     #[test]
     fn special_test() {
@@ -1337,10 +1337,6 @@ mod test {
                 }
                 worker.step();
             }
-            let t_cap = cap_lhs.delayed(&Top);
-            let t_cap1 = cap_time.delayed(&Top);
-            lhs_input.session(t_cap).give(vec![]);
-            time_input.session(t_cap1).give(0);
         }).unwrap();
 
         let mut actual_res: Vec<_> = recv
@@ -1444,11 +1440,6 @@ mod test {
                 }
                 worker.step();
             }
-
-            let tmp_cap = cap_lhs.delayed(&Top);
-            let tmp_cap1 = cap_time.delayed(&Top);
-            lhs_input.session(tmp_cap).give(vec![]);
-            time_input.session(tmp_cap1).give(0);
         }).unwrap();
 
         let mut actual_res: Vec<_> = recv

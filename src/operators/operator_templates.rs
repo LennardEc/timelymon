@@ -1,4 +1,4 @@
-use timely::dataflow::{InputHandle, Scope, Stream};
+use timely::dataflow::{Scope, Stream};
 use timely::dataflow::channels::pact::ParallelizationContract;
 use timely::dataflow::channels::pushers::Tee;
 use timely::dataflow::operators::Capability;
@@ -166,8 +166,6 @@ pub fn ternary_frontier_flow_control<Data: 'static + Clone, B, L, G, P1, P2, P3>
     });
     (output_stream, loop_output_alpha, loop_output_beta, loop_output_time)
 }
-
-
 
 pub trait OperatorsWithSummary<G, D1> where G: Scope, D1: timely::Data {
     fn binary_frontier_sum<D2, D3, B, L, P1, P2>(&self, other: &Stream<G, D2>, pact1: P1, pact2: P2, name: &str, summary_time: <G::Timestamp as Timestamp>::Summary, summary_data: <G::Timestamp as Timestamp>::Summary, constructor: B) -> Stream<G, D3>

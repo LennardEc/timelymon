@@ -10,7 +10,7 @@ mod test {
     use crate::timeunits::TimeInterval;
     use crate::TS;
     use crate::types::{default_options, Valuation, TDataTime};
-    use crate::types::TDataTime::{TimePoint, Top};
+    use crate::types::TDataTime::{TimePoint};
 
     #[test]
     fn test_neg_since_property() {
@@ -393,12 +393,6 @@ mod test {
                 }
                 worker.step();
             }
-
-            let tmp_cap = cap_lhs.delayed(&Top);
-            lhs_input.session(tmp_cap).give(vec![]);
-
-            let tmp_cap1 = cap_rhs.delayed(&Top);
-            rhs_input.session(tmp_cap1).give(vec![]);
             worker.step();
         }).unwrap();
 

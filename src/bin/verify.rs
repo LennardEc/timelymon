@@ -132,7 +132,7 @@ fn main() {
     let data_specs = vec![50];//, 100, 250];
     let is_since = false; match ProgArgs::from_args().since { 0 => false, _ => true };
     let formulas = vec!["Negated_Triangle"];//, "Star", "Triangle", "Linear"];
-    let intervals = //vec![("[1,*)", "[6,*)"), ("[3,*)", "[4,*)"), ("[11,*)", "[17,*)"), ("[33,*)", "[40,*)")];
+    let intervals = vec![("[1,1]", "[3,3]")];//vec![("[1,*)", "[6,*)"), ("[3,*)", "[4,*)"), ("[11,*)", "[17,*)"), ("[33,*)", "[40,*)")];
         vec![("[1,1]", "[3,3]"), ("[9,11]", "[3,8]"), ("[16,18)", "[23,45)"), ("[6,8]", "[10,11]"), ("[33,34)", "[33,50)")];
         vec![("[0,10)", "[0,7)"), ("[0,4]", "[0,5]"), ("[0,0]", "[0,0]"), ("[0, 25]", "[0,50]")];
         vec![("[0,*)", "[0,*)")];
@@ -187,11 +187,11 @@ fn main() {
             let formula = get_formula(formula_name, interval.0.to_string(), interval.1.to_string(), is_since);
             println!("{}", formula);
             let functions = vec![
-                ("".to_string(), InOrder),
-                ("reverse_".to_string(), Reverse),
+                //("".to_string(), InOrder),
+                //("reverse_".to_string(), Reverse),
                 ("reorder_epoch_".to_string(), OooEpoch),
-                ("reorder_tuple_".to_string(), OooTuple),
-                ("delay_input".to_string(), Delay)
+                //("reorder_tuple_".to_string(), OooTuple),
+                //("delay_input".to_string(), Delay)
             ];
             for i in 0..num_runs {
                 for (name, mode) in functions.clone() {
@@ -289,7 +289,7 @@ fn input_function(policy: String, path_data: String, path_result: String, worker
             let mut indices : Vec<usize> = (0..times.len()).collect();
             indices.shuffle(&mut rng);
 
-            //let indices = vec![31, 2, 12, 49, 4, 9, 27, 14, 39, 45, 41, 25, 6, 30, 16, 43, 21, 23, 35, 44, 32, 26, 13, 17, 28, 42, 8, 29, 0, 48, 7, 11, 5, 36, 40, 10, 20, 1, 24, 46, 22, 34, 33, 19, 3, 15, 38, 37, 47, 18];
+            let indices = vec![41, 10, 13, 9, 45, 40, 44, 28, 5, 15, 16, 37, 31, 6, 23, 19, 17, 0, 43, 27, 20, 34, 36, 42, 12, 35, 26, 7, 1, 2, 29, 11, 4, 22, 14, 47, 32, 48, 46, 39, 49, 21, 24, 33, 8, 18, 3, 30, 38, 25];
 
             let mut tmp_times = Vec::with_capacity(times.len());
             let mut tmp_datas = Vec::with_capacity(datas.len());

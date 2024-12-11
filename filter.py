@@ -16,7 +16,7 @@ def filter_lines(input_file, output_file):
                     values = values.rstrip(')')  # Remove the trailing ')'
                     x0, x1 = map(int, values.split(','))  # Split and convert to integers
                     # [Int(4), Int(819702502)
-                    if x0 == 4 and x1 == 8988:
+                    if x0 == 4 and x1 == 853079702:
                         # Write the line to the output file if conditions are met
                         outfile.write(line + '\n')
                 except (ValueError, IndexError):
@@ -43,7 +43,7 @@ def filter_lines_csv(input_file, output_file):
                     #x2 = parts[5].split('=')[1].strip()
                     
                     # [[Int(4), Int(11840893)]
-                    if x0 == 4 and x1 == 8988:
+                    if x0 == 4 and x1 == 853079702:
                         # Write the line to the output file if conditions are met
                         outfile.write(line)
                 except IndexError:

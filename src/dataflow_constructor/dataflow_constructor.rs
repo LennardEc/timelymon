@@ -178,7 +178,7 @@ impl<'a, G: Scope<Timestamp = TDataTime>> DataflowConstructor<G> {
                     //println!("rec {:?}", valuation);
                     reorder_attributes(&valuation, &reorder_alpha_to_pred)
                 });
-                ordered_alpha.filter_top().connect_loop(handle);
+                ordered_alpha.connect_loop(handle);
                 let_map.insert((pred.clone(), pred_args.len()), ordered_alpha);
                 let (beta_attrs, beta_stream) = self.create_stream_from_evaluation_plan(visitor, *beta.clone(), options.clone(), let_map);
                 (beta_attrs, beta_stream)
@@ -2273,7 +2273,7 @@ mod tests {
 
         timely::execute(timely::Config::process(NUM_WORKERS), move |worker| {
             let send = send.lock().unwrap().clone();
-            let (mut input, cap, mut time_input, time_cap, _probe) = worker.dataflow::<TDataTime, _, _>(|scope| {
+            let (mut input, cap, mut time_input, _time_cap, _probe) = worker.dataflow::<TDataTime, _, _>(|scope| {
                 let ((time_input, time_cap), time_stream) = scope.new_unordered_input::<usize>();
                 let ((input, input_cap), stream) = scope.new_unordered_input::<Formula>();
                 let (_attrs, output) = create_dataflow(parse_formula(&policy), stream, time_stream, default_options());

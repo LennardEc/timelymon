@@ -10,7 +10,7 @@ mod test {
     use crate::TS;
     use crate::TS::INFINITY;
     use crate::types::{default_options, Valuation, TDataTime};
-    use crate::types::TDataTime::{TimePoint, Top};
+    use crate::types::TDataTime::{TimePoint};
 
     #[test]
     fn test_eventually_interval_one_inf() {
@@ -1191,11 +1191,6 @@ mod test {
                 }
                 worker.step();
             }
-
-            let tmp_cap = cap_lhs.delayed(&Top);
-            let tmp_cap1 = cap_time.delayed(&Top);
-            lhs_input.session(tmp_cap).give(vec![]);
-            time_input.session(tmp_cap1).give(0);
         }).unwrap();
 
         let mut actual_res: Vec<_> = recv
@@ -1279,11 +1274,6 @@ mod test {
                 }
                 worker.step();
             }
-
-            let tmp_cap = cap_lhs.delayed(&Top);
-            lhs_input.session(tmp_cap).give(vec![]);
-            let time_cap = cap_time.delayed(&Top);
-            time_input.session(time_cap).give(0);
         }).unwrap();
 
         let mut actual_res: Vec<_> = recv

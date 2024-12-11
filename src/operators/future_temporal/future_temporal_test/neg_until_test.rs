@@ -153,10 +153,8 @@ mod test {
         ];
 
         let times = vec![(0,0), (1,1), (2,2), (3,3), (4,4), (5,5)];
-
         let lhs_attrs: Vec<String> = vec!["x".into()];
         let rhs_attrs: Vec<String> = vec!["x".into(), "y".into()];
-
         let time_interval = TimeInterval::new(TS::new(4), TS::new(5));
 
         let vecs = &[0, 1, 2, 3, 4, 5];

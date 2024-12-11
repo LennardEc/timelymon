@@ -381,15 +381,12 @@ mod test {
                     let output = lhs_stream
                         .distribute(&mut 0, true, &lhs_attrs, &vec![])
                         .prev_zero_inf(&mut 0, &time_stream.broadcast(), &lhs_attrs).1
-                        //.prev_zero_inf(&mut 0, &time_stream.broadcast(), &lhs_attrs).1
                         .exhaust(&mut 0, time_stream.broadcast(),default_options());
 
                     let probe = output.probe();
                     output.capture_into(send);
                     (lhs_input, time_input, probe)
                 });
-
-            // give a list of pairs tp -> ts
 
             for round in 0usize..data_lhs.len() {
                 if worker.index() == 0 {
@@ -458,8 +455,7 @@ mod test {
                     let (lhs_input, lhs_stream) = scope.new_unordered_input::<Valuation>();
 
                     let output =
-                            lhs_stream
-                                .distribute(&mut 0, true, &lhs_attrs, &vec![])
+                            lhs_stream.distribute(&mut 0, true, &lhs_attrs, &vec![])
                                 .prev(&mut 0, &time_stream.broadcast(), &lhs_attrs, time_interval).1
                                 .exhaust(&mut 0, time_stream.broadcast(),default_options());
 
@@ -483,20 +479,13 @@ mod test {
                         // let get new index and original time point
                         let new_index = new_order_lhs[round];
                         let org_tp = times[new_index].0;
-
                         time_input.session(cap_time.delayed(&TimePoint(new_index))).give(times[new_index].1);
-
-
                         let prod = org_tp.clone();
                         let tmp_cap = cap_lhs.delayed(&TimePoint(prod));
-
                         data_lhs.get(new_index).unwrap().iter().for_each(|data| {
-                            match data.clone() {
-                                StreamData::D(_ts, data) => {
-                                    let event = data.iter().cloned().map(|arg| (Int(arg))).collect();
-                                    lhs_input.session(tmp_cap.clone()).give(event);
-                                }
-                                _ => {}
+                            if let StreamData::D(_ts, data) = data {
+                                let event = data.iter().cloned().map(|arg| (Int(arg))).collect();
+                                lhs_input.session(tmp_cap.clone()).give(event);
                             };
                         });
                     }

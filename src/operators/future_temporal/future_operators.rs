@@ -709,9 +709,7 @@ impl<G: Scope<Timestamp = TDataTime>> FutureOperators<G> for MonitorStream<G> {
                                 unique_beta.entry(tp).or_default().insert(tuple);
                             }
                         };
-                    } else {
-                        output.session(&time).give(vec![]);
-                    }
+                    } //else { output.session(&time).give(vec![]); }
                 });
 
                 notificator.for_each(&[time_input.frontier(), lhs_input.frontier(), rhs_input.frontier()],|time, _| {
