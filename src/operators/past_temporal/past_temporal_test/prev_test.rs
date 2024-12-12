@@ -380,7 +380,8 @@ mod test {
 
                     let output = lhs_stream
                         .distribute(&mut 0, true, &lhs_attrs, &vec![])
-                        .prev_zero_inf(&mut 0, &time_stream.broadcast(), &lhs_attrs).1
+                        .prev(&mut 0, &time_stream.broadcast(), &lhs_attrs,
+                    TimeInterval::new(TS::new(0), TS::INFINITY)).1
                         .exhaust(&mut 0, time_stream.broadcast(),default_options());
 
                     let probe = output.probe();

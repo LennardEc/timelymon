@@ -232,13 +232,8 @@ impl<'a, G: Scope<Timestamp = TDataTime>> DataflowConstructor<G> {
             }
             Prev(e1, interval) =>{
                 let (at, stream) = self.create_stream_from_evaluation_plan(visitor, *e1.clone(), options, let_map);
-                if interval.get_start() == Some(0) && interval.is_infinite() {
-                    (at.clone(), stream.distribute(&mut 0, true, &at, &vec![]).
-                        prev_zero_inf(visitor, &self.time_stream.broadcast(),&at).1)
-                } else {
                 (at.clone(), stream.distribute(&mut 0, false, &vec![], &at).
-                        prev(visitor, &self.time_stream.broadcast(),&at, interval).1)
-                }
+                    prev(visitor, &self.time_stream.broadcast(),&at, interval).1)
             }
             Once(e1, interval) =>{
                 let (at, stream) = self.create_stream_from_evaluation_plan(visitor, *e1.clone(), options.clone(), let_map);
@@ -948,7 +943,7 @@ mod tests {
 
         let times = vec![(0,0), (1,1)];
         let policy = "LETPAST rec(x) = (a(x) OR PREVIOUS [0,*) rec(x)) IN rec(x) AND b(x)".to_string();
-        let expected = vec![(1, vec![vec![Int(4)], ]), ];
+        let expected = vec![(1, vec![vec![Int(4)]]), ];
         test_dataflow_unordered(policy, data, times, expected);
     }
     #[test]

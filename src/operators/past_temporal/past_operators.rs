@@ -51,13 +51,6 @@ pub trait PastOperators<G: Scope<Timestamp = TDataTime>> {
         interval : TimeInterval
     ) -> (Vec<String>, MonitorStream<G>);
 
-    fn prev_zero_inf(
-        &self,
-        visitor: &mut usize,
-        time_stream: &TimeStream<G>,
-        attrs: &Vec<String>,
-    ) -> (Vec<String>, MonitorStream<G>);
-
     fn once_finite(
         &self,
         visitor: &mut usize,
@@ -449,87 +442,6 @@ impl<G: Scope<Timestamp = TDataTime>> PastOperators<G> for MonitorStream<G> {
             }
         });
 
-        (attrs.clone(), output)
-    }
-
-    fn prev_zero_inf(&self, visitor: &mut usize, time_stream: &TimeStream<G>, attrs: &Vec<String>) -> (Vec<String>, MonitorStream<G>) {
-        *visitor = visitor.clone() + 1;
-        let mut max_tp = 0;
-        let mut stash : HashMap<usize, Vec<Vec<Constant>>> = HashMap::new();
-        let top_chain = Antichain::from_elem(Top);
-
-        let output = self.binary_frontier_sum(time_stream, Pipeline, Pipeline,
-                                              "Prev_zero_inf", TimePoint(0), TimePoint(1), |_,_| {
-            let mut data_vec = Vec::new();
-            let mut time_vec = Vec::new();
-
-            move |data_input, time_input, output| {
-                time_input.for_each(|time, data| {
-                    if let TimePoint(tp) = time.time().clone() {
-                        data.swap(&mut time_vec);
-                        for _ in time_vec.drain(..) {
-                            if tp >= max_tp {
-                                max_tp = tp;
-                                stash.retain(|k, v| {
-                                    if *k < max_tp {
-                                        for tup in v.drain(..) {
-                                            output.session(&time.delayed(&TimePoint(k + 1))).give(tup);
-                                        }
-                                        false
-                                    } else {
-                                        true
-                                    }
-                                });
-                            }
-                        }
-                    } //else { output.session(&time).give(vec![]); }
-                });
-
-                data_input.for_each(|time, data| {
-                    if let TimePoint(tp) = time.time().clone() {
-                        data.swap(&mut data_vec);
-                        for tuple in data_vec.drain(..) {
-                            //println!("@{tp} PREV in {:?}", tuple);
-                            if tp < max_tp {
-                                //if let Some(capas) = cap.as_mut() {
-                                    output.session(&time.delayed(&TimePoint(tp + 1))).give(tuple);
-                               // }
-                            } else {
-                                stash.entry(tp).or_insert_with(|| Vec::new()).push(tuple);
-                            }
-
-                            stash.retain(|k, v| {
-                                if *k < max_tp {
-                                    for tup in v.drain(..) {
-                                        //if let Some(capas) = cap.as_mut() {
-                                            output.session(&time.delayed(&TimePoint(k + 1))).give(tup);
-                                        //}
-                                    }
-                                    false
-                                } else {
-                                    true
-                                }
-                            });
-                            max_tp = max(max_tp, tp);
-                        }
-                    } //else { output.session(&time).give(vec![]); }
-                });
-
-                /*times.retain(|tp| {
-                    if [data_input.frontier(), time_input.frontier()].iter().all(|f| !f.less_equal(&TimePoint(*tp))) {
-                        if let Some(cap) = cap.as_mut() {
-                            cap.downgrade(&TimePoint(tp+1));
-                        }
-                        false } else { true }
-                });*/
-
-                //println!("PREV frontiers\nData {:?}\nTime {:?}\nStash {:?}", data_input.frontier.frontier(), time_input.frontier.frontier(), stash);
-                if [data_input.frontier(), time_input.frontier()].iter().all(|f| f.frontier() == top_chain.borrow() || !f.less_equal(&Top)) {
-                    println!("gggggggggggggggggggggggggg");
-                    //cap = None;
-                }
-            }
-        });
         (attrs.clone(), output)
     }
 
