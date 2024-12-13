@@ -393,10 +393,10 @@ impl<G: Scope<Timestamp = TDataTime>> PastOperators<G> for MonitorStream<G> {
         let mut tp_to_ts : HashMap<usize, usize> = HashMap::new();
         let mut stash : HashMap<usize, Vec<Vec<Constant>>> = HashMap::new();
 
-        let output = self.binary_frontier_sum(time_stream, Pipeline, Pipeline, "Prev", TimePoint(0), TimePoint(1),|_,_| {
+        let output = self.binary_frontier_with_sum(time_stream, Pipeline, Pipeline, "Prev", TimePoint(1), |_, _| {
             let mut time_vec = Vec::new();
             let mut data_vec = Vec::new();
-            move |data_input, time_input, output| {
+            move |time_input, data_input, output| {
                 time_input.for_each(|time, data| {
                     if let TimePoint(tp) = time.time().clone() {
                         data.swap(&mut time_vec);
@@ -414,14 +414,13 @@ impl<G: Scope<Timestamp = TDataTime>> PastOperators<G> for MonitorStream<G> {
                                 output.session(&time).give(res);
                             }
                         }
-                    } //else { output.session(&time).give(vec![]); }
+                    }
                 });
 
                 data_input.for_each(|time, data| {
                     if let TimePoint(tp) = time.time().clone() {
                         data.swap(&mut data_vec);
                         for tuple in data_vec.drain(..) {
-                            //println!("@{tp} PREV in {:?}", tuple);
                             if tp_to_ts.contains_key(&tp) {
                                 let ts = *tp_to_ts.entry(tp).or_default();
                                 for res in prev_predecessor(tuple, tp, ts, &mut stash, &mut tp_to_ts, interval) {
@@ -431,14 +430,12 @@ impl<G: Scope<Timestamp = TDataTime>> PastOperators<G> for MonitorStream<G> {
                                 stash.entry(tp).or_insert_with(|| Vec::new()).push(tuple);
                             }
                         }
-                    } //else { output.session(&time).give(vec![]); }
+                    }
                 });
 
                 stash.retain(|_, entries| {
                     !entries.is_empty()
                 });
-
-                //println!(" DATA {:?}\n TIME {:?}", data_input.frontier.frontier(), time_input.frontier.frontier())
             }
         });
 
