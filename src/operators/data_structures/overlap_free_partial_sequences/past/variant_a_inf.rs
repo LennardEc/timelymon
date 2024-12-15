@@ -829,7 +829,7 @@ fn perform_time_updates(sats: &mut SatsA, pending_updates: Vec<(usize, Range<usi
 
 
 
-pub fn clean_up(beta_alpha: &mut BetaAlphaSequenceA, frontier_tp: usize, _obs_seq: &mut ObservationSequence) -> bool {
+pub fn clean_up(beta_alpha: &mut BetaAlphaSequenceA, frontier_tp: usize, obs_seq: &mut ObservationSequence) -> bool {
     beta_alpha.subscribers.retain(|_, subs| {
         let mut remove = false;
         let mut park_remove = false;
@@ -855,18 +855,30 @@ pub fn clean_up(beta_alpha: &mut BetaAlphaSequenceA, frontier_tp: usize, _obs_se
     let mut flag = false;
     let mut min_tp = 0usize;
     for (_, beta) in beta_alpha.subscribers.iter() {
-        if let Some(beta) = beta.beta_satisfactions_sat_a.get(0) {
-            if !flag {
-                min_tp = beta.prev_tp;
-                flag = true;
-            } else {
-                min_tp = min(min_tp, beta.prev_tp);
-            }
+        let beta_active = if let Some(beta) = beta.beta_satisfactions_sat_a.get(0) { Some(beta.prev_tp) } else { None };
+        let beta_parked = if let Some(beta) = beta.parked.get(0) { Some(beta.prev_tp) } else { None };
+
+        if !flag {
+            match (beta_active, beta_parked) {
+                (Some(tp0), Some(tp1)) => min_tp = min(tp0, tp1),
+                (Some(tp0), None) => min_tp = tp0,
+                (None, Some(tp1)) => min_tp = tp1,
+                _ => {}
+            };
+            flag = true;
+        } else {
+            match (beta_active, beta_parked) {
+                (Some(tp0), Some(tp1)) => min_tp = min(min_tp, min(tp0, tp1)),
+                (Some(tp0), None) => min_tp = min(min_tp,tp0),
+                (None, Some(tp1)) => min_tp = min(min_tp,tp1),
+                _ => {}
+            };
         }
     }
 
-    if flag && min_tp > 0 {
+    if flag && min_tp > 0 && min_tp >= frontier_tp {
         beta_alpha.satisfactions.clean_up(min_tp-1);
+        obs_seq.clean_up(min_tp-1);
     }
 
     !(beta_alpha.subscribers.is_empty() && beta_alpha.satisfactions.satisfactions.is_empty())

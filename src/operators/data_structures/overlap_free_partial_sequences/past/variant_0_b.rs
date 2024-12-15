@@ -492,6 +492,7 @@ fn time_update_multiple(sats: &mut Sats0, new_interval: Intervals, interval: Tim
 
 pub fn clean_up(beta_alpha: &mut BetaAlphaSequence0, frontier_tp: usize, obs_seq: &mut ObservationSequence) -> bool {
     beta_alpha.subscribers.retain(|_, betas| {
+        betas.timepoints.remove(&frontier_tp);
         let mut remove = false;
         if let Some(beta) = betas.beta_satisfactions_sat_0.get(0) {
             if beta.tp <= frontier_tp && beta.highest_seq < frontier_tp {
@@ -531,10 +532,9 @@ pub fn clean_up(beta_alpha: &mut BetaAlphaSequence0, frontier_tp: usize, obs_seq
         }
     }
 
-    if flag && min_tp > 0 {
+    if flag && min_tp > 0 && min_tp >= frontier_tp {
         beta_alpha.satisfactions.clean_up(min_tp-1);
-        // todo
-        // clean obs_seq.clean_up(min_tp-1);
+        obs_seq.clean_up(min_tp-1);
     }
 
     !(beta_alpha.subscribers.is_empty() && beta_alpha.satisfactions.satisfactions.is_empty())

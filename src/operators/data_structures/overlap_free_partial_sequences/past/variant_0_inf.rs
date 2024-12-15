@@ -337,7 +337,7 @@ pub fn clean_up(beta_alpha: &mut BetaAlphaSequence0, frontier_tp: usize, _obs_se
         }
     }
 
-    if flag && min_tp > 0 {
+    if flag && min_tp > 0 && min_tp >= frontier_tp {
        beta_alpha.satisfactions.clean_up(min_tp-1);
     }
 
