@@ -8,7 +8,6 @@ use crate::operators::data_structures::overlap_free_partial_sequences::reduced_p
 use crate::operators::data_structures::overlap_free_partial_sequences::shared_logic::{compressed_updates_ab};
 use crate::operators::data_structures::overlap_free_partial_sequences::types::{SatA};
 use crate::operators::data_structures::shared_functionalities::{max_tp, min_tp};
-use crate::parser::formula_syntax_tree::Constant::Int;
 use crate::timeunits::TimeInterval;
 use crate::types::{Intervals, Valuation};
 use crate::types::Intervals::{Interval, Literal};
@@ -22,16 +21,7 @@ pub fn insert_beta_variant(beta_alpha: &mut BetaAlphaSequenceA, valuation: Valua
     let relevant_seq = insert_beta_relevant_sequence(&beta_alpha.satisfactions, tp);
     // compute satisfactions
     let sat = insert_beta_compute_sat(relevant_seq, obs_seq, beta_alpha.interval, tp);
-    /*if valuation == vec![Int(4), Int(823379795)] {
-        println!("Interval {:?}", beta_alpha.interval.get_raw_end());
-        println!("BETA ==> SAT   {:?}", sat);
-        println!("BETA ==> After  SATS  {:?}", beta_alpha.subscribers.get(&valuation));
-    }*/
-    let x = insert_into_sats(beta_alpha, valuation.clone(), sat);
-    /*if valuation == vec![Int(4), Int(823379795)] {
-        println!("BETA ==> Before SATS  {:?}", beta_alpha.subscribers.get(&valuation).unwrap().beta_satisfactions_sat_a);
-    }*/
-    x
+    insert_into_sats(beta_alpha, valuation.clone(), sat)
 }
 
 fn insert_beta_compute_sat(relevant_seq: Intervals, obs_seq: &mut ObservationSequence, interval: TimeInterval, tp: usize) -> SatA {
@@ -313,14 +303,7 @@ pub fn insert_alpha_variant(beta_alpha: &mut BetaAlphaSequenceA, tp: usize, obs_
             // find relevant entries
             if !sats.beta_satisfactions_sat_a.is_empty() || !sats.parked.is_empty() {
                 // perform the update
-                let mut y = format!("");
-                if valuation.clone() == vec![Int(4), Int(823379795)] {
-                    //y = format!("\nALPHA {tp} ==> {:?}\nAfter  SATS  {:?}", beta_alpha.satisfactions.satisfactions.clone(), sats);
-                }
                 let res = insert_alpha_sats_update(sats, new_interval, beta_alpha.interval, obs_seq);
-                if valuation.clone() == vec![Int(4), Int(823379795)] {
-                    //println!("{y}\nALPHA {tp} ==> After  SATS  {:?}", sats);
-                }
                 if !res.is_empty() { result.push((valuation.clone(), res)); }
             }
         }
@@ -590,17 +573,10 @@ fn perform_alpha_updates(sats: &mut SatsA, pending_updates: Vec<(usize, usize, u
 pub fn update_time_variant(beta_alpha: &mut BetaAlphaSequenceA, obs_seq: &mut ObservationSequence, relevant_range: Range<usize>, tp: usize) -> Vec<(Valuation, Vec<Range<usize>>)> {
     let mut result = Vec::new();
     if beta_alpha.satisfactions.satisfactions.len() > 0 {
-        let red_sats = beta_alpha.satisfactions.satisfactions.clone();
         let new_interval_op = beta_alpha.satisfactions.get(tp);
         for (valuation, sats) in beta_alpha.subscribers.iter_mut() {
             if !sats.beta_satisfactions_sat_a.is_empty() || !sats.parked.is_empty() {
-                if valuation.clone() == vec![Int(4), Int(823379795)] {
-                    //println!("\nTIME {tp} ==> {:?}\nAfter  SATS  {:?}\nObs {:?}", red_sats, sats, obs_seq.observations);
-                }
-                let (str, res) = update_time_sats(sats, new_interval_op, beta_alpha.interval, obs_seq, &relevant_range, tp);
-                if valuation.clone() == vec![Int(4), Int(823379795)] {
-                    //println!("  {}\nTIME {tp} ==> After  SATS  {:?}", str, sats);
-                }
+                let res = update_time_sats(sats, new_interval_op, beta_alpha.interval, obs_seq, &relevant_range, tp);
                 if !res.is_empty() { result.push((valuation.clone(), res)); }
             }
         }
