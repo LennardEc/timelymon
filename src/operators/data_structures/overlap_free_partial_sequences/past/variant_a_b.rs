@@ -608,24 +608,19 @@ pub fn update_time_variant(beta_alpha: &mut BetaAlphaSequenceA, obs_seq: &mut Ob
     result
 }
 
-fn update_time_sats(sats: &mut SatsA, new_interval_op: Option<Intervals>, interval: TimeInterval, obs_seq: &mut ObservationSequence, relevant_range: &Range<usize>, _tp: usize) -> (String, Vec<Range<usize>>) {
+fn update_time_sats(sats: &mut SatsA, new_interval_op: Option<Intervals>, interval: TimeInterval, obs_seq: &mut ObservationSequence, relevant_range: &Range<usize>, _tp: usize) -> Vec<Range<usize>> {
     if let Some(new_interval) = new_interval_op {
         let relevant_interval = Interval(relevant_range.start as u64, relevant_range.end as u64);
         let range_opt = sats.relevant_sats_a_b(relevant_interval);
         let parked_opt = sats.relevant_sats_parked_a_b(relevant_interval);
 
-        let mut str = format!("rev inf {:?}\nparked {:?}\nparked {:?}", relevant_interval, sats.parked, parked_opt);
-
-        if range_opt.is_none() && parked_opt.is_none() { return (str, vec![]) }
+        if range_opt.is_none() && parked_opt.is_none() { return vec![] }
 
         //unpark and insert
         let mut delayed_updates = Vec::new();
         if parked_opt.is_some() && sats.parked.len() > 0 {
             let (lower_ind, upper_ind) = parked_opt.unwrap();
-            let (s, sats) = time_sats_unpark(sats, lower_ind, upper_ind, new_interval, interval, obs_seq);
-            str = format!("{str}\n{}", s);
-            for sat in sats {
-                str = format!("{str}\nunpark sat {:?}", sat);
+            for sat in time_sats_unpark(sats, lower_ind, upper_ind, new_interval, interval, obs_seq) {
                 delayed_updates.push(sat);
             }
         }
@@ -638,9 +633,9 @@ fn update_time_sats(sats: &mut SatsA, new_interval_op: Option<Intervals>, interv
             }
         }
 
-        if pending_updates_raw.is_empty() && delayed_updates.is_empty() { return (str, vec![]) }
+        if pending_updates_raw.is_empty() && delayed_updates.is_empty() { return vec![] }
         let (pending_updates, mut decompression_results) = compressed_updates_ab(pending_updates_raw, sats);
-        if pending_updates.is_empty() && delayed_updates.is_empty() { return (str, decompression_results) }
+        if pending_updates.is_empty() && delayed_updates.is_empty() { return decompression_results }
 
         let mut results = if !pending_updates.is_empty() { perform_time_updates(sats, pending_updates) } else { vec![] };
         for update in delayed_updates {
@@ -648,8 +643,8 @@ fn update_time_sats(sats: &mut SatsA, new_interval_op: Option<Intervals>, interv
         }
 
         results.append(&mut decompression_results);
-        (str, results)
-    } else { ("".to_string(), vec![]) }
+        results
+    } else { vec![] }
 }
 
 fn time_update_sats(sats: &mut SatsA, interval: TimeInterval, obs_seq: &mut ObservationSequence, index: usize) -> Option<(usize, usize)> {
@@ -745,7 +740,7 @@ fn time_update_sats(sats: &mut SatsA, interval: TimeInterval, obs_seq: &mut Obse
     }
 }
 
-fn time_sats_unpark(sats: &mut SatsA, lower_ind: usize, upper_ind: usize, new_interval: Intervals, interval: TimeInterval, obs_seq: &mut ObservationSequence) -> (String, Vec<SatA>) {
+fn time_sats_unpark(sats: &mut SatsA, lower_ind: usize, upper_ind: usize, new_interval: Intervals, interval: TimeInterval, obs_seq: &mut ObservationSequence) -> Vec<SatA> {
     let mut pending_updates = Vec::new();
     let mut to_remove : Vec<usize> = Vec::new();
 
@@ -754,18 +749,9 @@ fn time_sats_unpark(sats: &mut SatsA, lower_ind: usize, upper_ind: usize, new_in
         Interval(a, b) => { (a as usize, b as usize) }
     };
 
-    let mut str = format!("");
     for index in lower_ind..upper_ind+1 {
-        str = format!("{str}Index {index}");
         if let Some(sat) = sats.parked.get_mut(index) {
-            str = format!("{str}\nsat {:?}", sat);
-
-            str = format!("{str}\n{:?}\nattempt {:?}", new_interval, insert_alpha_compute_sat(obs_seq, interval, sat.current_tp));
-            str = format!("{str}\nverdict {}\n (low_seq {} >= lower {} || low_seq+1 {} == lower {}) && high_seq {} <= upper {}",
-                          (sat.lowest_seq >= lower || sat.lowest_seq+1 == lower) && sat.highest_seq <= upper,
-                          sat.lowest_seq, lower, sat.lowest_seq+1, lower, sat.highest_seq, upper);
             if (sat.lowest_seq >= lower || sat.lowest_seq+1 == lower) && sat.highest_seq <= upper {
-                str = format!("{str}\nInside");
                 sat.highest_seq = max(upper, sat.highest_seq);
                 if let Some((new_low, new_up)) = insert_alpha_compute_sat(obs_seq, interval, sat.current_tp) {
                     if sat.highest_seq < new_low {
@@ -817,7 +803,7 @@ fn time_sats_unpark(sats: &mut SatsA, lower_ind: usize, upper_ind: usize, new_in
         offset += 1;
     }
 
-    (str, pending_updates)
+    pending_updates
 }
 
 fn remove_loop_time(betas: &mut SatsA, index: usize, highest_out: usize, highest_seq: usize) -> (Vec<SatA>, usize, usize) {
