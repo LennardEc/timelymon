@@ -1,6 +1,6 @@
 use std::cmp::min;
 use std::ops::Range;
-use crate::operators::data_structures::overlap_free_partial_sequences::past::overlap_free_partial_sequence::SatsA;
+use crate::operators::data_structures::overlap_free_partial_sequences::past::overlap_free_partial_sequence::PastSatsA;
 use crate::operators::data_structures::types::{CompressedUpdateVariant0b, CompressedUpdateVariantab};
 use crate::operators::data_structures::types::CompressedUpdateVariantab::{Compressed, Uncompressed};
 
@@ -86,7 +86,7 @@ pub fn collect_compressed_intervals_ab(input: Vec<(usize, usize, usize)>) -> Vec
     res
 }
 
-pub fn compressed_updates_ab(pending_updates_raw: Vec<(usize, usize, usize)>, betas: &mut SatsA) -> (Vec<(usize, Range<usize>)>, Vec<Range<usize>>) {
+pub fn compressed_updates_ab(pending_updates_raw: Vec<(usize, usize, usize)>, betas: &mut PastSatsA) -> (Vec<(usize, Range<usize>)>, Vec<Range<usize>>) {
     let mut off_set_decompressed = 0isize;
     let pending_updates_decompress = collect_compressed_intervals_ab(pending_updates_raw);
     let mut pending_updates = Vec::with_capacity(pending_updates_decompress.len());

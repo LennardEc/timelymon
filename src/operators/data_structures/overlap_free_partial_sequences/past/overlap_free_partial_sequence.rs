@@ -30,7 +30,7 @@ pub trait SearchableSatsA {
     fn relevant_sats_parked_a_inf(self: &mut Self, intervals: Intervals) -> Option<(usize, usize)>;
 }
 
-impl Display for SatsA {
+impl Display for PastSatsA {
     fn fmt(&self, f: &mut Formatter<'_>) -> fmt::Result {
         let str_tps = format!("{:?}", self.timepoints);
         let mut beta_sat_a = "Sat_a\n".to_string();
@@ -49,7 +49,7 @@ impl Display for SatsA {
     }
 }
 
-impl Display for Sats0 {
+impl Display for PastSats0 {
     fn fmt(&self, f: &mut Formatter<'_>) -> fmt::Result {
         let str_tps = format!("{:?}", self.timepoints);
         let mut beta_sat_a = "Sat_a\n".to_string();
@@ -64,7 +64,7 @@ impl Display for Sats0 {
 
 
 #[derive(Eq, PartialEq, Clone, Debug, Hash, Ord, PartialOrd)]
-pub struct Sats0 {
+pub struct PastSats0 {
     pub(crate) timepoints: BTreeSet<usize>,
     pub(crate) beta_satisfactions_sat_0: Vec<PastSat0>,
     pub(crate) min_tp: Option<usize>,
@@ -72,7 +72,7 @@ pub struct Sats0 {
 }
 
 #[derive(Eq, PartialEq, Clone, Debug, Hash, Ord, PartialOrd)]
-pub struct SatsA {
+pub struct PastSatsA {
     pub(crate) timepoints: BTreeSet<usize>,
     pub(crate) beta_satisfactions_sat_a: Vec<PastSatA>,
     pub(crate) parked: Vec<PastSatA>,
@@ -80,7 +80,7 @@ pub struct SatsA {
     pub(crate) max_tp: Option<usize>,
 }
 
-impl SearchableSats0 for Sats0 {
+impl SearchableSats0 for PastSats0 {
     fn relevant_sats_0_b(self: &mut Self, intervals: Intervals) -> Option<(usize, usize)> {
         if self.beta_satisfactions_sat_0.is_empty() {
             return None
@@ -106,7 +106,7 @@ impl SearchableSats0 for Sats0 {
     }
 }
 
-impl SearchableSatsA for SatsA {
+impl SearchableSatsA for PastSatsA {
     fn relevant_sats_a_b(self: &mut Self, intervals: Intervals) -> Option<(usize, usize)> {
         //println!("RELEVANT SATS A: {:?}", intervals);
         if self.beta_satisfactions_sat_a.is_empty() {
@@ -260,7 +260,7 @@ impl SearchableSatsA for SatsA {
 
 pub struct BetaAlphaSequence0 {
     pub(crate) satisfactions: ReducedPartialSequence,
-    pub(crate) subscribers: HashMap<Vec<Constant>, Sats0>,
+    pub(crate) subscribers: HashMap<Vec<Constant>, PastSats0>,
     pub(crate) interval: TimeInterval,
 
     beta_variant: fn(&mut BetaAlphaSequence0, Valuation, usize, &mut ObservationSequence) -> (Valuation, Vec<Range<usize>>),
@@ -294,7 +294,7 @@ impl OverlapFreePartialSequencesPast for BetaAlphaSequence0 {
 
 pub struct BetaAlphaSequenceA {
     pub(crate) satisfactions: ReducedPartialSequence,
-    pub(crate) subscribers: HashMap<Vec<Constant>, SatsA>,
+    pub(crate) subscribers: HashMap<Vec<Constant>, PastSatsA>,
     pub(crate) interval: TimeInterval,
 
     beta_variant: fn(&mut BetaAlphaSequenceA, Valuation, usize, &mut ObservationSequence) -> (Valuation, Vec<Range<usize>>),

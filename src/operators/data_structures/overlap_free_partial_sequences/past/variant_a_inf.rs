@@ -2,7 +2,7 @@ use std::cmp::{max, min};
 use std::collections::BTreeSet;
 use std::ops::Range;
 use crate::operators::data_structures::observation_sequence::{InfinityIntervalsReturn, ObservationSequence, TimeSeq};
-use crate::operators::data_structures::overlap_free_partial_sequences::past::overlap_free_partial_sequence::{BetaAlphaSequenceA, SatsA, SearchableSatsA};
+use crate::operators::data_structures::overlap_free_partial_sequences::past::overlap_free_partial_sequence::{BetaAlphaSequenceA, PastSatsA, SearchableSatsA};
 use crate::operators::data_structures::overlap_free_partial_sequences::past::shared_functionalities::{find_index_sat_a, find_neighbours_sat_a, init_sat_a, insert_beta_relevant_sequence};
 use crate::operators::data_structures::overlap_free_partial_sequences::reduced_partial_sequence::{ReducedSatisfactionDs};
 use crate::operators::data_structures::overlap_free_partial_sequences::shared_logic::compressed_updates_ab;
@@ -85,14 +85,14 @@ fn insert_into_sats(beta_alpha: &mut BetaAlphaSequenceA, valuation: Valuation, s
         let tps = BTreeSet::from([sat.current_tp]);
         let res = if sat.init {
             let res = sat.lowest_out..sat.highest_out + 1;
-            let new_sats = SatsA {
+            let new_sats = PastSatsA {
                 timepoints: tps, parked: vec![],
                 min_tp: Some(sat.current_tp), max_tp: Some(sat.current_tp), beta_satisfactions_sat_a: vec![sat],
             };
             beta_alpha.subscribers.insert(valuation.clone(), new_sats);
             vec![res]
         } else {
-            let new_sats = SatsA {
+            let new_sats = PastSatsA {
                 timepoints: tps, beta_satisfactions_sat_a: vec![],
                 min_tp: Some(sat.current_tp), max_tp: Some(sat.current_tp), parked: vec![sat],
             };
@@ -103,13 +103,13 @@ fn insert_into_sats(beta_alpha: &mut BetaAlphaSequenceA, valuation: Valuation, s
     }
 }
 
-fn insert_into_park(sats: &mut SatsA, sat: PastSatA) -> Vec<Range<usize>> {
+fn insert_into_park(sats: &mut PastSatsA, sat: PastSatA) -> Vec<Range<usize>> {
     if sats.parked.is_empty() { sats.parked.push(sat);
     } else { sats.parked.insert(find_index_sat_a(&sats.parked, sat.current_tp).unwrap(), sat); }
     vec![]
 }
 
-fn insert_into_satisfactions(sats: &mut SatsA, sat: PastSatA) -> Vec<Range<usize>> {
+fn insert_into_satisfactions(sats: &mut PastSatsA, sat: PastSatA) -> Vec<Range<usize>> {
     //park or insert
     if sats.beta_satisfactions_sat_a.is_empty() {
         // case 1 trivial insert
@@ -156,7 +156,7 @@ fn insert_into_satisfactions(sats: &mut SatsA, sat: PastSatA) -> Vec<Range<usize
     };
 }
 
-fn remove_loop(betas: &mut SatsA, index: usize, highest_out: usize) -> (Vec<PastSatA>, usize, usize) {
+fn remove_loop(betas: &mut PastSatsA, index: usize, highest_out: usize) -> (Vec<PastSatA>, usize, usize) {
     let mut remove_stack = Vec::new();
     let mut update_counter = 0usize;
     let mut off_set = 0usize;
@@ -183,7 +183,7 @@ fn remove_loop(betas: &mut SatsA, index: usize, highest_out: usize) -> (Vec<Past
     (remove_stack, off_set, update_counter)
 }
 
-fn insert_handle_pred(betas: &mut SatsA, sat: PastSatA, index: usize) -> Vec<Range<usize>> {
+fn insert_handle_pred(betas: &mut PastSatsA, sat: PastSatA, index: usize) -> Vec<Range<usize>> {
     let pred = betas.beta_satisfactions_sat_a.get_mut(index).unwrap();
     let mut res = Vec::with_capacity(2);
 
@@ -204,7 +204,7 @@ fn insert_handle_pred(betas: &mut SatsA, sat: PastSatA, index: usize) -> Vec<Ran
     res
 }
 
-fn insert_handle_succ(betas: &mut SatsA, sat: PastSatA, index: usize) -> Vec<Range<usize>> {
+fn insert_handle_succ(betas: &mut PastSatsA, sat: PastSatA, index: usize) -> Vec<Range<usize>> {
     let mut ranges = Vec::new();
     let mut succ = betas.beta_satisfactions_sat_a.get(index).unwrap().clone();
 
@@ -241,7 +241,7 @@ fn insert_handle_succ(betas: &mut SatsA, sat: PastSatA, index: usize) -> Vec<Ran
     ranges
 }
 
-fn insert_handle_pred_succ(betas: &mut SatsA, highest: usize, pred_index: usize, succ_index: usize) -> Vec<Range<usize>> {
+fn insert_handle_pred_succ(betas: &mut PastSatsA, highest: usize, pred_index: usize, succ_index: usize) -> Vec<Range<usize>> {
     let succ = betas.beta_satisfactions_sat_a.get(succ_index).unwrap().clone();
     let mut new_elem = betas.beta_satisfactions_sat_a.remove(pred_index);
 
@@ -299,7 +299,7 @@ pub fn insert_alpha_variant(beta_alpha: &mut BetaAlphaSequenceA, tp: usize, obs_
     } else { vec![] }
 }
 
-fn insert_alpha_sats_update(sats: &mut SatsA, new_interval: Intervals, interval: TimeInterval, obs_seq: &mut ObservationSequence) -> Vec<Range<usize>> {
+fn insert_alpha_sats_update(sats: &mut PastSatsA, new_interval: Intervals, interval: TimeInterval, obs_seq: &mut ObservationSequence) -> Vec<Range<usize>> {
     // perform the update
     let new_interval_ind = match new_interval {
         Literal(a) => {
@@ -348,7 +348,7 @@ fn insert_alpha_sats_update(sats: &mut SatsA, new_interval: Intervals, interval:
     results
 }
 
-fn insert_alpha_sats_unpark(sats: &mut SatsA, lower: usize, upper: usize, new_interval: Intervals, interval: TimeInterval, obs_seq: &mut ObservationSequence) -> Vec<PastSatA> {
+fn insert_alpha_sats_unpark(sats: &mut PastSatsA, lower: usize, upper: usize, new_interval: Intervals, interval: TimeInterval, obs_seq: &mut ObservationSequence) -> Vec<PastSatA> {
     let mut pending_updates = Vec::new();
     let mut to_remove : Vec<usize> = Vec::new();
     for index in lower..upper+1 {
@@ -394,7 +394,7 @@ fn insert_alpha_sats_unpark(sats: &mut SatsA, lower: usize, upper: usize, new_in
     pending_updates
 }
 
-fn insert_alpha_sats_update_simple(sats: &mut SatsA, new_interval: Intervals, interval: TimeInterval, obs_seq: &mut ObservationSequence) -> Vec<Range<usize>> {
+fn insert_alpha_sats_update_simple(sats: &mut PastSatsA, new_interval: Intervals, interval: TimeInterval, obs_seq: &mut ObservationSequence) -> Vec<Range<usize>> {
     let mut res = Vec::new();
     if let Some(sat) = sats.beta_satisfactions_sat_a.get_mut(0) {
         let (lower, upper) = match new_interval {
@@ -421,7 +421,7 @@ fn insert_alpha_sats_update_simple(sats: &mut SatsA, new_interval: Intervals, in
     res
 }
 
-fn insert_alpha_sats_update_same_tp(sats: &mut SatsA, new_interval: Intervals, interval: TimeInterval, obs_seq: &mut ObservationSequence, index: usize) -> Option<(usize, usize)> {
+fn insert_alpha_sats_update_same_tp(sats: &mut PastSatsA, new_interval: Intervals, interval: TimeInterval, obs_seq: &mut ObservationSequence, index: usize) -> Option<(usize, usize)> {
     let mut lower_op = None;
     let mut upper_op = None;
     if let Some(sat) = sats.beta_satisfactions_sat_a.get_mut(index) {
@@ -453,7 +453,7 @@ fn insert_alpha_sats_update_same_tp(sats: &mut SatsA, new_interval: Intervals, i
     }
 }
 
-fn insert_alpha_sats_update_different_tp(sats: &mut SatsA, new_interval: Intervals, interval: TimeInterval, obs_seq: &mut ObservationSequence, index: usize) -> Option<(usize, usize)> {
+fn insert_alpha_sats_update_different_tp(sats: &mut PastSatsA, new_interval: Intervals, interval: TimeInterval, obs_seq: &mut ObservationSequence, index: usize) -> Option<(usize, usize)> {
     let mut lower_op = None;
     let mut upper_op = None;
     if let Some(sat) = sats.beta_satisfactions_sat_a.get_mut(index) {
@@ -512,7 +512,7 @@ fn insert_alpha_compute_sat(obs_seq: &mut ObservationSequence, interval: TimeInt
     }
 }
 
-fn perform_alpha_updates(sats: &mut SatsA, pending_updates: Vec<(usize, usize, usize)>) -> Vec<Range<usize>> {
+fn perform_alpha_updates(sats: &mut PastSatsA, pending_updates: Vec<(usize, usize, usize)>) -> Vec<Range<usize>> {
     let number_of_updates = pending_updates.len()-1;
     let mut update_counter = 0;
 
@@ -560,7 +560,7 @@ fn perform_alpha_updates(sats: &mut SatsA, pending_updates: Vec<(usize, usize, u
 pub fn update_time_variant(beta_alpha: &mut BetaAlphaSequenceA, obs_seq: &mut ObservationSequence, relevant_range: Range<usize>, tp: usize) -> Vec<(Valuation, Vec<Range<usize>>)> {
     let mut result = Vec::new();
     if beta_alpha.satisfactions.satisfactions.len() > 0 {
-        let new_interval_op = beta_alpha.satisfactions.get(tp);
+        let new_interval_op = beta_alpha.satisfactions.get_suffix(tp);
         for (valuation, sats) in beta_alpha.subscribers.iter_mut() {
             if !sats.beta_satisfactions_sat_a.is_empty() || !sats.parked.is_empty(){
                 let res = update_time_sats(sats, new_interval_op, beta_alpha.interval, obs_seq, &relevant_range, tp);
@@ -573,7 +573,7 @@ pub fn update_time_variant(beta_alpha: &mut BetaAlphaSequenceA, obs_seq: &mut Ob
     result
 }
 
-fn update_time_sats(sats: &mut SatsA, new_interval_op: Option<Intervals>, interval: TimeInterval, obs_seq: &mut ObservationSequence, relevant_range: &Range<usize>, _tp: usize) -> Vec<Range<usize>> {
+fn update_time_sats(sats: &mut PastSatsA, new_interval_op: Option<Intervals>, interval: TimeInterval, obs_seq: &mut ObservationSequence, relevant_range: &Range<usize>, _tp: usize) -> Vec<Range<usize>> {
     if let Some(new_interval) = new_interval_op {
         let relevant_interval = Interval(relevant_range.start as u64, relevant_range.end as u64);
         let range_opt = sats.relevant_sats_a_inf(relevant_interval);
@@ -613,7 +613,7 @@ fn update_time_sats(sats: &mut SatsA, new_interval_op: Option<Intervals>, interv
     } else { vec![] }
 }
 
-fn time_update_sats(sats: &mut SatsA, interval: TimeInterval, obs_seq: &mut ObservationSequence, index: usize) -> Option<(usize, usize)> {
+fn time_update_sats(sats: &mut PastSatsA, interval: TimeInterval, obs_seq: &mut ObservationSequence, index: usize) -> Option<(usize, usize)> {
     if let Some(sat) = sats.beta_satisfactions_sat_a.get_mut(index) {
         if sat.prev_tp == sat.current_tp {
             let mut l = None;
@@ -696,7 +696,7 @@ fn time_update_sats(sats: &mut SatsA, interval: TimeInterval, obs_seq: &mut Obse
     }
 }
 
-fn time_sats_unpark(sats: &mut SatsA, lower: usize, upper: usize, new_interval: Intervals, interval: TimeInterval, obs_seq: &mut ObservationSequence) -> Vec<PastSatA> {
+fn time_sats_unpark(sats: &mut PastSatsA, lower: usize, upper: usize, new_interval: Intervals, interval: TimeInterval, obs_seq: &mut ObservationSequence) -> Vec<PastSatA> {
     let mut pending_updates = Vec::new();
     let mut to_remove : Vec<usize> = Vec::new();
     for index in lower..upper+1 {
@@ -741,7 +741,7 @@ fn time_sats_unpark(sats: &mut SatsA, lower: usize, upper: usize, new_interval: 
     pending_updates
 }
 
-fn remove_loop_time(betas: &mut SatsA, index: usize, highest_out: usize, highest_seq: usize) -> (Vec<PastSatA>, usize, usize) {
+fn remove_loop_time(betas: &mut PastSatsA, index: usize, highest_out: usize, highest_seq: usize) -> (Vec<PastSatA>, usize, usize) {
     let mut remove_stack = Vec::new();
     let mut update_counter = 0usize;
     let mut off_set = 0usize;
@@ -773,7 +773,7 @@ fn remove_loop_time(betas: &mut SatsA, index: usize, highest_out: usize, highest
     (remove_stack, off_set, update_counter)
 }
 
-fn perform_time_updates(sats: &mut SatsA, pending_updates: Vec<(usize, Range<usize>)>) -> Vec<Range<usize>> {
+fn perform_time_updates(sats: &mut PastSatsA, pending_updates: Vec<(usize, Range<usize>)>) -> Vec<Range<usize>> {
     let number_of_updates = pending_updates.len()-1;
     let mut update_counter = 0;
 

@@ -120,7 +120,7 @@ pub fn find_neighbours_sat_a(v: &Vec<PastSatA>, tp: usize) -> (Option<usize>, Op
 
 
 pub fn insert_beta_relevant_sequence(beta_alpha: &ReducedPartialSequence, tp: usize) -> Intervals {
-    match beta_alpha.get_seq(tp) {
+    match beta_alpha.get_seq_suffix(tp) {
         None => Literal(tp as u64),
         Some(intervals) => match intervals {
             Literal(a) => {

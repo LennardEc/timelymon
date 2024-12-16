@@ -39,8 +39,11 @@ pub fn find_index_neg(tmp : &Vec<Intervals>, k: usize) -> Option<usize> {
 pub trait ReducedSatisfactionDs {
     fn empty() -> Self;
     fn insert(self: &mut Self, time_point: usize) -> Option<Intervals>;
-    fn get_seq(self: &Self, time_point: usize) -> Option<Intervals>;
-    fn get(self: &mut Self, tp: usize) -> Option<Intervals>;
+    fn get_seq_suffix(self: &Self, time_point: usize) -> Option<Intervals>;
+    fn get_suffix(self: &mut Self, tp: usize) -> Option<Intervals>;
+    fn get_seq_prefix(self: &Self, tp: usize) -> Option<Intervals>;
+    // cutoff at tp but do not connect
+    fn get_prefix(self: &mut Self, tp: usize) -> Option<Intervals>;
     fn contains(self: &mut Self, tp: usize) -> bool;
     fn clean_up(self: &mut Self, time_point: usize);
 }
@@ -204,7 +207,7 @@ impl ReducedSatisfactionDs for ReducedPartialSequence {
     }
 
     // cutoff at tp
-    fn get_seq(self: &Self, tp: usize) -> Option<Intervals> {
+    fn get_seq_suffix(self: &Self, tp: usize) -> Option<Intervals> {
         if let Some(index) = find_index_neg(&self.satisfactions, tp) {
             if index == self.satisfactions.len() {
                 None
@@ -234,17 +237,92 @@ impl ReducedSatisfactionDs for ReducedPartialSequence {
     }
 
     // cutoff at tp but do not connect
-    fn get(self: &mut Self, tp: usize) -> Option<Intervals> {
+    fn get_suffix(self: &mut Self, tp: usize) -> Option<Intervals> {
         if let Some(index) = find_index_neg(&self.satisfactions, tp) {
             if index == self.satisfactions.len() {
                 None
             } else {
+                Some(self.satisfactions[index])
+            }
+        } else { None }
+    }
+
+    fn get_seq_prefix(self: &Self, tp: usize) -> Option<Intervals> {
+        if let Some(ind) = find_index_neg(&self.satisfactions, tp) {
+            if self.satisfactions.is_empty() {
+                None
+            } else {
+                let index = if ind == self.satisfactions.len() { ind-1 } else { ind };
+                let mut res = None;
+                let has_pred = index > 0;
+
                 match self.satisfactions[index] {
                     Literal(a) => {
-                        Some(Literal(a))
+                        if tp == a as usize { return Some(Literal(a)) }
+                        if tp < a as usize && has_pred {
+                            match self.satisfactions[index-1] {
+                                Literal(a) => {
+                                    if a as usize == tp { return Some(Literal(a)) }
+                                    if (a+1) as usize == tp { return Some(Interval(a, tp as u64)) }
+                                }
+                                Interval(a, b) => {
+                                    if b as usize == tp || (b + 1) as usize == tp { return Some(Interval(a, tp as u64)) }
+                                }
+                            }
+                        }
                     }
                     Interval(a, b) => {
-                        Some(Interval(a, b))
+                        if tp >= a as usize && (tp <= b as usize || (b + 1) as usize == tp) {
+                            return Some(if a == tp as u64 { Literal(a) } else { Interval(a, tp as u64) })
+                        }
+                        if tp < a as usize && has_pred {
+                            match self.satisfactions[index-1] {
+                                Literal(a) => {
+                                    if a as usize == tp { return Some(Literal(a)) }
+                                    if (a+1) as usize == tp { return Some(Interval(a, tp as u64)) }
+                                }
+                                Interval(a, b) => {
+                                    if b as usize == tp || (b + 1) as usize == tp { return Some(Interval(a, tp as u64)) }
+                                }
+                            }
+                        }
+                    }
+                }
+                res
+            }
+        } else { None }
+    }
+
+    // cutoff at tp but do not connect
+    fn get_prefix(self: &mut Self, tp: usize) -> Option<Intervals> {
+        if let Some(ind) = find_index_neg(&self.satisfactions, tp) {
+            if self.satisfactions.is_empty() {
+                None
+            } else {
+                let index = if ind == self.satisfactions.len() { ind-1 } else { ind };
+                let has_pred = index > 0;
+                match self.satisfactions[index] {
+                    Literal(a) => {
+                        if tp == a as usize {
+                            return Some(Literal(a))
+                        }
+
+                        if tp < a as usize && has_pred {
+                            return Some(self.satisfactions[index-1])
+                        }
+
+                        return None
+                    }
+                    Interval(a, b) => {
+                        if tp >= a as usize && tp <= b as usize {
+                            return Some(Interval(a,b))
+                        }
+
+                        if tp < a as usize && has_pred {
+                            return Some(self.satisfactions[index-1])
+                        }
+
+                        return None
                     }
                 }
             }
@@ -306,8 +384,42 @@ impl ReducedSatisfactionDs for ReducedPartialSequence {
 #[cfg(test)]
 mod test {
     use itertools::Itertools;
-    use crate::operators::data_structures::overlap_free_partial_sequences::reduced_partial_sequence::{ReducedPartialSequence, ReducedSatisfactionDs};
+    use crate::operators::data_structures::overlap_free_partial_sequences::reduced_partial_sequence::{find_index_neg, ReducedPartialSequence, ReducedSatisfactionDs};
     use crate::types::Intervals::{Interval, Literal};
+
+    #[test]
+    fn get_seq_prefix() {
+        let mut p = ReducedPartialSequence::empty();
+        p.satisfactions = vec![Interval(5,10), Interval(12,20)];
+        assert_eq!(Some(Interval(5, 11)), p.get_seq_prefix(11));
+        assert_eq!(Some(Literal(12)), p.get_seq_prefix(12));
+        assert_eq!(Some(Literal(5)), p.get_seq_prefix(5));
+        assert_eq!(None, p.get_seq_prefix(4));
+        assert_eq!(Some(Interval(12, 21)), p.get_seq_prefix(21));
+        assert_eq!(Some(Interval(12,15)), p.get_seq_prefix(15));
+
+        let mut p = ReducedPartialSequence::empty();
+        p.satisfactions = vec![Interval(5,8), Literal(10), Interval(12,20)];
+        assert_eq!(Some(Interval(10, 11)), p.get_seq_prefix(11));
+        assert_eq!(Some(Literal(10)), p.get_seq_prefix(10));
+        assert_eq!(Some(Literal(5)), p.get_seq_prefix(5));
+    }
+
+    #[test]
+    fn get_prefix() {
+        let mut p = ReducedPartialSequence::empty();
+        p.satisfactions = vec![Interval(5,9), Literal(11), Interval(13,20)];
+
+        assert_eq!(Some(Literal(11)), p.get_prefix(11));
+
+        assert_eq!(Some(Interval(13,20)), p.get_prefix(13));
+        assert_eq!(Some(Interval(13,20)), p.get_prefix(15));
+        assert_eq!(Some(Interval(13,20)), p.get_prefix(20));
+
+        assert_eq!(None, p.get_prefix(3));
+        assert_eq!(Some(Interval(5,9)), p.get_prefix(5));
+    }
+
 
     #[test]
     fn dedup() {
