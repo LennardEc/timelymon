@@ -810,6 +810,7 @@ dependencies = [
  "num-format",
  "pbr",
  "rand",
+ "rand_chacha",
  "regex",
  "rustyline",
  "structopt",

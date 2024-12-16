@@ -3,7 +3,10 @@
 
 extern crate monitor;
 extern crate rand;
+extern crate rand_chacha;
 extern crate timely;
+
+use rand::prelude::*;
 
 use std::collections::{HashSet};
 use std::fs::File;
@@ -15,6 +18,7 @@ use std::path::PathBuf;
 use std::process::Command;
 use std::time::Instant;
 use rand::prelude::SliceRandom;
+use rand_chacha::ChaCha20Rng;
 use timely::dataflow::operators::{Capture, Probe, UnorderedInput};
 
 use monitor::types::{default_options, TDataTime};
@@ -26,8 +30,11 @@ use monitor::tools::shared_types::InputMode;
 use monitor::tools::shared_types::InputMode::{Delay, InOrder, OooTuple, OooEpoch, Reverse};
 
 const path_to_data: &str = "/Users/krq770/Desktop/Experiments_Stream_Monitor/rv24/Data/";
+const seed: [u8; 32] = [1; 32];
 
 fn main() {
+    //let x = ChaCha20Rng::from_seed([1; 32]);
+
     println!("Benchmark:");
     let policys = [//("Triangle_past", "B(x,y) SINCE [0, 45] ((ONCE[0,45] A(y,z)) AND C(z,x))".to_string())];//,
                                   //("Star_past", "B(x,y) SINCE [0, 45] ((ONCE[0,45] A(x,z)) AND C(x,y))".to_string())];//,
@@ -43,7 +50,7 @@ fn main() {
         //("Timely_reverse".to_string(), Reverse),
         //("Timely_out_order".to_string(), OooEpoch),
         //("Timely_out_order_tuple".to_string(), OooTuple),
-        ("Timely_delay".to_string(), Delay)
+        //("Timely_delay".to_string(), Delay)
         ];
 
     let data_specs = vec![150]; vec![50, 100, 150, 200, 250, 300, 350, 400, 450, 500];
@@ -84,6 +91,8 @@ fn main() {
                 }
             }
         }
+
+
 
         for data in data_specs.clone() {
             // monpoly
@@ -166,7 +175,7 @@ fn measure_function(policy: String, path_data: String, workers: usize, mode: Inp
                 }
             }
 
-            let mut rng = rand::thread_rng();
+            let mut rng = ChaCha20Rng::from_seed(seed);
             let mut indices : Vec<usize> = (0..tmp_time.len()).collect();
             indices.shuffle(&mut rng);
 
@@ -178,7 +187,7 @@ fn measure_function(policy: String, path_data: String, workers: usize, mode: Inp
             }
         }
         OooEpoch => {
-            let mut rng = rand::thread_rng();
+            let mut rng = ChaCha20Rng::from_seed(seed);
             let mut indices : Vec<usize> = (0..times.len()).collect();
             indices.shuffle(&mut rng);
 
