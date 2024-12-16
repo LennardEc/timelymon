@@ -6,7 +6,7 @@ use std::ops::Range;
 use crate::operators::data_structures::observation_sequence::ObservationSequence;
 use crate::operators::data_structures::overlap_free_partial_sequences::past::{variant_0_b, variant_0_inf, variant_a_b, variant_a_inf};
 use crate::operators::data_structures::overlap_free_partial_sequences::reduced_partial_sequence::{ReducedPartialSequence, ReducedSatisfactionDs};
-use crate::operators::data_structures::overlap_free_partial_sequences::types::{Sat0, SatA};
+use crate::operators::data_structures::overlap_free_partial_sequences::types::{PastSat0, PastSatA};
 use crate::parser::formula_syntax_tree::Constant;
 use crate::timeunits::TimeInterval;
 use crate::types::{Intervals, Valuation};
@@ -66,7 +66,7 @@ impl Display for Sats0 {
 #[derive(Eq, PartialEq, Clone, Debug, Hash, Ord, PartialOrd)]
 pub struct Sats0 {
     pub(crate) timepoints: BTreeSet<usize>,
-    pub(crate) beta_satisfactions_sat_0: Vec<Sat0>,
+    pub(crate) beta_satisfactions_sat_0: Vec<PastSat0>,
     pub(crate) min_tp: Option<usize>,
     pub(crate) max_tp: Option<usize>,
 }
@@ -74,8 +74,8 @@ pub struct Sats0 {
 #[derive(Eq, PartialEq, Clone, Debug, Hash, Ord, PartialOrd)]
 pub struct SatsA {
     pub(crate) timepoints: BTreeSet<usize>,
-    pub(crate) beta_satisfactions_sat_a: Vec<SatA>,
-    pub(crate) parked: Vec<SatA>,
+    pub(crate) beta_satisfactions_sat_a: Vec<PastSatA>,
+    pub(crate) parked: Vec<PastSatA>,
     pub(crate) min_tp: Option<usize>,
     pub(crate) max_tp: Option<usize>,
 }

@@ -1,9 +1,9 @@
 use crate::operators::data_structures::overlap_free_partial_sequences::reduced_partial_sequence::{ReducedPartialSequence, ReducedSatisfactionDs};
-use crate::operators::data_structures::overlap_free_partial_sequences::types::{Sat0, SatA};
+use crate::operators::data_structures::overlap_free_partial_sequences::types::{PastSat0, PastSatA};
 use crate::types::Intervals;
 use crate::types::Intervals::{Interval, Literal};
 
-pub fn find_neighbours_sat_0(v: &Vec<Sat0>, tp: usize) -> (Option<usize>, Option<usize>) {
+pub fn find_neighbours_sat_0(v: &Vec<PastSat0>, tp: usize) -> (Option<usize>, Option<usize>) {
     if v.len() == 1 {
         // only one element decide if its the pred or succ of tp
         if v[0].lowest_out > tp {
@@ -29,7 +29,7 @@ pub fn find_neighbours_sat_0(v: &Vec<Sat0>, tp: usize) -> (Option<usize>, Option
 }
 
 
-pub fn find_index_sat_0(tmp : &Vec<Sat0>, k: usize) -> Option<usize> {
+pub fn find_index_sat_0(tmp : &Vec<PastSat0>, k: usize) -> Option<usize> {
     let mut start = 0i64;
     let mut end = (tmp.len() - 1) as i64;
     // Traverse the search space
@@ -53,7 +53,7 @@ pub fn find_index_sat_0(tmp : &Vec<Sat0>, k: usize) -> Option<usize> {
     return Some((end + 1) as usize);
 }
 
-fn compare_sat_0(tup : &Sat0, time_point : usize) -> i8 {
+fn compare_sat_0(tup : &PastSat0, time_point : usize) -> i8 {
     let tup_tp = tup.tp;
     let lowest_tp = tup.lowest_out;
     if time_point > tup_tp {
@@ -69,7 +69,7 @@ fn compare_sat_0(tup : &Sat0, time_point : usize) -> i8 {
 // assumptions
 //  v is not empty
 //  the sat with tp will be unparked and hence have prev_tp==current_tp
-pub fn find_neighbours_sat_a(v: &Vec<SatA>, tp: usize) -> (Option<usize>, Option<usize>){
+pub fn find_neighbours_sat_a(v: &Vec<PastSatA>, tp: usize) -> (Option<usize>, Option<usize>){
     if v.len() == 1 {
         //println!(" Find case 1  with {tp}");
         //println!("    Sat {:?}", v[0]);
@@ -143,7 +143,7 @@ pub fn insert_beta_relevant_sequence(beta_alpha: &ReducedPartialSequence, tp: us
     }
 }
 
-pub fn find_index_sat_a(tmp : &Vec<SatA>, k: usize) -> Option<usize> {
+pub fn find_index_sat_a(tmp : &Vec<PastSatA>, k: usize) -> Option<usize> {
     let mut start = 0i64;
     let mut end = (tmp.len() - 1) as i64;
     // Traverse the search space
@@ -167,7 +167,7 @@ pub fn find_index_sat_a(tmp : &Vec<SatA>, k: usize) -> Option<usize> {
     return Some((end + 1) as usize);
 }
 
-fn compare_sat_a(tup : &SatA, time_point : usize) -> i8 {
+fn compare_sat_a(tup : &PastSatA, time_point : usize) -> i8 {
     let tup_tp = tup.current_tp;
     let prev_tp = tup.prev_tp;
 
@@ -180,10 +180,10 @@ fn compare_sat_a(tup : &SatA, time_point : usize) -> i8 {
     }
 }
 
-pub fn init_sat_0(tp: usize, lowest_seq: usize, lowest_out: usize, highest_seq: usize, highest_out: usize) -> Sat0 {
-    Sat0 { tp, lowest_seq, lowest_out, highest_seq, highest_out, init: true}
+pub fn init_sat_0(tp: usize, lowest_seq: usize, lowest_out: usize, highest_seq: usize, highest_out: usize) -> PastSat0 {
+    PastSat0 { tp, lowest_seq, lowest_out, highest_seq, highest_out, init: true}
 }
 
-pub fn init_sat_a(tp: usize, lowest_seq: usize, lowest_out: usize, highest_seq: usize, highest_out: usize, init: bool) -> SatA {
-    SatA { prev_tp: tp, current_tp: tp, lowest_seq, lowest_out, highest_seq, highest_out, init,}
+pub fn init_sat_a(tp: usize, lowest_seq: usize, lowest_out: usize, highest_seq: usize, highest_out: usize, init: bool) -> PastSatA {
+    PastSatA { prev_tp: tp, current_tp: tp, lowest_seq, lowest_out, highest_seq, highest_out, init,}
 }

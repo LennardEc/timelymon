@@ -1,7 +1,7 @@
 use std::cmp::Ordering;
 
 #[derive(Hash, Eq, Clone, Debug)]
-pub struct Sat0 {
+pub struct PastSat0 {
     pub(crate) tp: usize,
     pub(crate) lowest_seq: usize,
     pub(crate) lowest_out: usize,
@@ -10,13 +10,13 @@ pub struct Sat0 {
     pub(crate) init: bool
 }
 
-impl PartialEq<Self> for Sat0 {
+impl PartialEq<Self> for PastSat0 {
     fn eq(&self, other: &Self) -> bool {
         &self.tp == &other.tp
     }
 }
 
-impl PartialOrd<Self> for Sat0 {
+impl PartialOrd<Self> for PastSat0 {
     fn partial_cmp(&self, other: &Self) -> Option<Ordering> {
         let self_tp = &self.tp;
         let other_tp = &other.tp;
@@ -30,7 +30,7 @@ impl PartialOrd<Self> for Sat0 {
     }
 }
 
-impl Ord for Sat0 {
+impl Ord for PastSat0 {
     fn cmp(&self, other: &Self) -> Ordering {
         let self_tp = &self.tp;
         let other_tp = &other.tp;
@@ -47,7 +47,7 @@ impl Ord for Sat0 {
 
 
 #[derive(Hash, Eq, Clone, Debug, Copy)]
-pub struct SatA {
+pub struct PastSatA {
     pub(crate) prev_tp: usize,
     pub(crate) current_tp: usize,
     pub(crate) lowest_seq: usize, // maybe
@@ -57,13 +57,13 @@ pub struct SatA {
     pub(crate) init: bool
 }
 
-impl PartialEq<Self> for SatA {
+impl PartialEq<Self> for PastSatA {
     fn eq(&self, other: &Self) -> bool {
         &self.current_tp == &other.current_tp && &self.prev_tp == &other.prev_tp && &self.lowest_seq == &other.lowest_seq && &self.lowest_out == &other.lowest_out && &self.highest_out == &other.highest_out && &self.highest_seq == &other.highest_seq && &self.init == &other.init
     }
 }
 
-impl PartialOrd<Self> for SatA {
+impl PartialOrd<Self> for PastSatA {
     fn partial_cmp(&self, other: &Self) -> Option<Ordering> {
         let self_tp = &self.current_tp;
         let other_tp = &other.current_tp;
@@ -77,7 +77,7 @@ impl PartialOrd<Self> for SatA {
     }
 }
 
-impl Ord for SatA {
+impl Ord for PastSatA {
     fn cmp(&self, other: &Self) -> Ordering {
         let self_tp = &self.current_tp;
         let other_tp = &other.current_tp;

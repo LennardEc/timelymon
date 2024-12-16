@@ -281,6 +281,7 @@ impl<G: Scope<Timestamp = TDataTime>> RelationalOperators<G> for Stream<G, Valua
                     } //else { output.session(&time).give(vec![]); }
                 });
 
+                println!("OR\n{:?}\n{:?}", lhs_input.frontier().frontier(), rhs_input.frontier().frontier());
                 notificator.for_each(&[lhs_input.frontier(), rhs_input.frontier()], |time, _| {
                     if let TimePoint(tp) = time.time().clone() {
                         let _ = acc_data.remove(&tp);

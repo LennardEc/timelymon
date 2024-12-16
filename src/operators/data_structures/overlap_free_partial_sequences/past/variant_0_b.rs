@@ -5,7 +5,7 @@ use crate::operators::data_structures::observation_sequence::{InfinityIntervalsR
 use crate::operators::data_structures::overlap_free_partial_sequences::past::overlap_free_partial_sequence::{BetaAlphaSequence0, Sats0, SearchableSats0};
 use crate::operators::data_structures::overlap_free_partial_sequences::past::shared_functionalities::{find_neighbours_sat_0, init_sat_0, insert_beta_relevant_sequence};
 use crate::operators::data_structures::overlap_free_partial_sequences::reduced_partial_sequence::ReducedSatisfactionDs;
-use crate::operators::data_structures::overlap_free_partial_sequences::types::Sat0;
+use crate::operators::data_structures::overlap_free_partial_sequences::types::PastSat0;
 use crate::operators::data_structures::shared_functionalities::{max_tp, min_tp};
 use crate::timeunits::TimeInterval;
 use crate::types::{Intervals, Valuation};
@@ -25,7 +25,7 @@ pub fn insert_beta_variant(beta_alpha: &mut BetaAlphaSequence0, valuation: Valua
     insert_into_sats(beta_alpha, valuation.clone(), sat)
 }
 
-fn insert_beta_compute_sat(relevant_seq: Intervals, obs_seq: &mut ObservationSequence, interval: TimeInterval, tp: usize) -> Sat0 {
+fn insert_beta_compute_sat(relevant_seq: Intervals, obs_seq: &mut ObservationSequence, interval: TimeInterval, tp: usize) -> PastSat0 {
     match relevant_seq {
         Interval(seq_low, seq_up) => {
             match obs_seq.associated_interval_tp(tp) {
@@ -49,7 +49,7 @@ fn insert_beta_compute_sat(relevant_seq: Intervals, obs_seq: &mut ObservationSeq
     }
 }
 
-fn insert_into_sats(beta_alpha: &mut BetaAlphaSequence0, valuation: Valuation, sat: Sat0) -> (Valuation, Vec<Range<usize>>) {
+fn insert_into_sats(beta_alpha: &mut BetaAlphaSequence0, valuation: Valuation, sat: PastSat0) -> (Valuation, Vec<Range<usize>>) {
     if let Some(sats) = beta_alpha.subscribers.get_mut(&valuation) {
         sats.timepoints.insert(sat.tp);
         sats.min_tp = min_tp(sats.min_tp, sat.tp);
@@ -69,7 +69,7 @@ fn insert_into_sats(beta_alpha: &mut BetaAlphaSequence0, valuation: Valuation, s
     }
 }
 
-fn insert_into_satisfactions(sats: &mut Sats0, sat: Sat0) -> Vec<Range<usize>> {
+fn insert_into_satisfactions(sats: &mut Sats0, sat: PastSat0) -> Vec<Range<usize>> {
     if sats.beta_satisfactions_sat_0.is_empty() {
         let res = sat.lowest_out..sat.highest_out+1;
         sats.beta_satisfactions_sat_0.push(sat);
@@ -109,7 +109,7 @@ fn insert_into_satisfactions(sats: &mut Sats0, sat: Sat0) -> Vec<Range<usize>> {
     }
 }
 
-fn insert_handle_pred(betas: &mut Sats0, sat: Sat0, index: usize) -> Vec<Range<usize>> {
+fn insert_handle_pred(betas: &mut Sats0, sat: PastSat0, index: usize) -> Vec<Range<usize>> {
     let pred = betas.beta_satisfactions_sat_0.get_mut(index).unwrap();
     pred.tp = max(sat.tp, pred.tp);
     let range = pred.highest_out+1..sat.highest_out+1;
@@ -118,7 +118,7 @@ fn insert_handle_pred(betas: &mut Sats0, sat: Sat0, index: usize) -> Vec<Range<u
     vec![range]
 }
 
-fn remove_loop_time(betas: &mut Sats0, index: usize, highest_out: usize, highest_seq: usize) -> (Vec<Sat0>, usize, usize) {
+fn remove_loop_time(betas: &mut Sats0, index: usize, highest_out: usize, highest_seq: usize) -> (Vec<PastSat0>, usize, usize) {
     let mut remove_stack = Vec::new();
     let mut update_counter = 0usize;
     let mut off_set = 0usize;
@@ -150,7 +150,7 @@ fn remove_loop_time(betas: &mut Sats0, index: usize, highest_out: usize, highest
     (remove_stack, off_set, update_counter)
 }
 
-fn remove_loop(betas: &mut Sats0, index: usize, highest_out: usize) -> (Vec<Sat0>, usize, usize) {
+fn remove_loop(betas: &mut Sats0, index: usize, highest_out: usize) -> (Vec<PastSat0>, usize, usize) {
     let mut remove_stack = Vec::new();
     let mut update_counter = 0usize;
     let mut off_set = 0usize;
@@ -178,7 +178,7 @@ fn remove_loop(betas: &mut Sats0, index: usize, highest_out: usize) -> (Vec<Sat0
     (remove_stack, off_set, update_counter)
 }
 
-fn insert_handle_succ(betas: &mut Sats0, sat: Sat0, index: usize) -> Vec<Range<usize>> {
+fn insert_handle_succ(betas: &mut Sats0, sat: PastSat0, index: usize) -> Vec<Range<usize>> {
     let mut ranges = Vec::new();
     let mut succ = betas.beta_satisfactions_sat_0.get(index).unwrap().clone();
 
@@ -205,7 +205,7 @@ fn insert_handle_succ(betas: &mut Sats0, sat: Sat0, index: usize) -> Vec<Range<u
     ranges
 }
 
-fn handle_pred_succ(betas: &mut Sats0, sat: Sat0, pred_index: usize, succ_index: usize) -> Vec<Range<usize>> {
+fn handle_pred_succ(betas: &mut Sats0, sat: PastSat0, pred_index: usize, succ_index: usize) -> Vec<Range<usize>> {
     let succ = betas.beta_satisfactions_sat_0.get(succ_index).unwrap().clone();
     let mut new_elem = betas.beta_satisfactions_sat_0.remove(pred_index);
 
@@ -452,7 +452,7 @@ fn update_time_sats(sats: &mut Sats0, interval: TimeInterval, obs_seq: &mut Obse
     results
 }
 
-fn time_update_single(sat: &mut Sat0, interval: TimeInterval, obs_seq: &mut ObservationSequence) -> Vec<Range<usize>> {
+fn time_update_single(sat: &mut PastSat0, interval: TimeInterval, obs_seq: &mut ObservationSequence) -> Vec<Range<usize>> {
     let mut result = Vec::new();
     if sat.highest_seq > sat.highest_out {
         if let Some(new_up) = insert_alpha_compute_sat(obs_seq, interval, sat.tp) {
