@@ -4,9 +4,9 @@ use std::fmt;
 use std::fmt::{Debug, Display, Formatter};
 use std::ops::Range;
 use crate::operators::data_structures::observation_sequence::ObservationSequence;
-use crate::operators::data_structures::overlap_free_partial_sequences::past::{variant_0_b, variant_0_inf, variant_a_b, variant_a_inf};
+use crate::operators::data_structures::overlap_free_partial_sequences::future::variant_0_b;
 use crate::operators::data_structures::overlap_free_partial_sequences::reduced_partial_sequence::{ReducedPartialSequence, ReducedSatisfactionDs};
-use crate::operators::data_structures::overlap_free_partial_sequences::types::{FutureSat0, FutureSatA, PastSat0, PastSatA};
+use crate::operators::data_structures::overlap_free_partial_sequences::types::{FutureSat0, FutureSatA};
 use crate::parser::formula_syntax_tree::Constant;
 use crate::timeunits::TimeInterval;
 use crate::types::{Intervals, Valuation};
@@ -34,7 +34,7 @@ impl Display for FutureSatsA {
     fn fmt(&self, f: &mut Formatter<'_>) -> fmt::Result {
         let str_tps = format!("{:?}", self.timepoints);
         let mut beta_sat_a = "Sat_a\n".to_string();
-        for sat in self.beta_satisfactions_sat_a.clone() {
+        for sat in self.satisfactions_sat_a.clone() {
             beta_sat_a.push_str(&format!("{:?}\n", sat));
         }
         beta_sat_a.pop();
@@ -74,7 +74,7 @@ pub struct FutureSats0 {
 #[derive(Eq, PartialEq, Clone, Debug, Hash, Ord, PartialOrd)]
 pub struct FutureSatsA {
     pub(crate) timepoints: BTreeSet<usize>,
-    pub(crate) beta_satisfactions_sat_a: Vec<FutureSatA>,
+    pub(crate) satisfactions_sat_a: Vec<FutureSatA>,
     pub(crate) parked: Vec<FutureSatA>,
     pub(crate) min_tp: Option<usize>,
     pub(crate) max_tp: Option<usize>,
@@ -109,22 +109,22 @@ impl SearchableSats0 for FutureSats0 {
 impl SearchableSatsA for FutureSatsA {
     fn relevant_sats_a_b(self: &mut Self, intervals: Intervals) -> Option<(usize, usize)> {
         //println!("RELEVANT SATS A: {:?}", intervals);
-        if self.beta_satisfactions_sat_a.is_empty() {
+        if self.satisfactions_sat_a.is_empty() {
             return None
         }
 
         match intervals {
             Intervals::Literal(lower) => {
-                match self.beta_satisfactions_sat_a.binary_search_by(|x| { if x.current_tp < lower as usize { Ordering::Less } else { Ordering::Greater } }) {
+                match self.satisfactions_sat_a.binary_search_by(|x| { if x.current_tp < lower as usize { Ordering::Less } else { Ordering::Greater } }) {
                     Ok(idx) | Err(idx) => Some((idx, idx))
                 }
             }
             Intervals::Interval(lower, upper) => {
-                let lower_index = match self.beta_satisfactions_sat_a.binary_search_by(|x| { if x.current_tp < lower as usize { Ordering::Less } else { Ordering::Greater } }) {
+                let lower_index = match self.satisfactions_sat_a.binary_search_by(|x| { if x.current_tp < lower as usize { Ordering::Less } else { Ordering::Greater } }) {
                     Ok(idx) | Err(idx) => idx
                 };
 
-                let upper_index = match self.beta_satisfactions_sat_a.binary_search_by(|x| { if x.current_tp > upper as usize { Ordering::Greater } else { Ordering::Less } }) {
+                let upper_index = match self.satisfactions_sat_a.binary_search_by(|x| { if x.current_tp > upper as usize { Ordering::Greater } else { Ordering::Less } }) {
                     Ok(idx) | Err(idx) => idx
                 };
                 Some((lower_index, upper_index))
@@ -134,7 +134,7 @@ impl SearchableSatsA for FutureSatsA {
 
     fn relevant_sats_a_inf(self: &mut Self, intervals: Intervals) -> Option<(usize, usize)> {
         //println!("RELEVANT SATS A: {:?}", intervals);
-        if self.beta_satisfactions_sat_a.is_empty() {
+        if self.satisfactions_sat_a.is_empty() {
             return None
         }
 
@@ -144,7 +144,7 @@ impl SearchableSatsA for FutureSatsA {
         match intervals {
             Intervals::Literal(lower) => {
                 //println!("  Lit Lower {:?}", lower);
-                for (ind, p) in self.beta_satisfactions_sat_a.iter().enumerate() {
+                for (ind, p) in self.satisfactions_sat_a.iter().enumerate() {
                     //println!("   Index {:?} -> {:?}", ind, p);
                     let connect_tp = p.current_tp >= lower as usize || p.current_tp+1 == lower as usize;
                     let connect_seq = p.highest_seq >= lower as usize || p.highest_seq+1 == lower as usize;
@@ -158,7 +158,7 @@ impl SearchableSatsA for FutureSatsA {
             }
             Intervals::Interval(lower, _upper) => {
                 //println!("  Int Lower {:?}", lower);
-                for (ind, p) in self.beta_satisfactions_sat_a.iter().enumerate() {
+                for (ind, p) in self.satisfactions_sat_a.iter().enumerate() {
                     //println!("   Index {:?} -> {:?}", ind, p);
                     let connect_tp = p.current_tp >= lower as usize || p.current_tp+1 == lower as usize;
                     let connect_seq = p.highest_seq >= lower as usize || p.highest_seq+1 == lower as usize;
@@ -177,7 +177,7 @@ impl SearchableSatsA for FutureSatsA {
             None => None,
             Some(l_id) => {
                 //println!("Some({:?})", (l_id, self.beta_satisfactions_sat_a.len()));
-                Some((l_id, self.beta_satisfactions_sat_a.len()))
+                Some((l_id, self.satisfactions_sat_a.len()))
             }
         }
     }
@@ -324,6 +324,18 @@ impl OverlapFreePartialSequencesFuture for BetaAlphaSequenceA {
     fn contains_tp(self: &mut Self, tp: usize) -> bool {
         self.satisfactions.contains(tp)
     }
+}
+
+pub fn init_overlap_free_partial_future(interval: TimeInterval) -> Box<dyn OverlapFreePartialSequencesFuture> {
+    Box::new(BetaAlphaSequence0 {
+        satisfactions: ReducedPartialSequence::empty(),
+        subscribers: HashMap::new(),
+        interval,
+        beta_variant: variant_0_b::insert_beta_variant,
+        alpha_variant: variant_0_b::insert_alpha_variant,
+        time_variant: variant_0_b::update_time_variant,
+        clean_up: variant_0_b::clean_up,
+    })
 }
 
 /*pub fn init_overlap_free_partial_future(interval: TimeInterval) -> Box<dyn OverlapFreePartialSequencesFuture> {

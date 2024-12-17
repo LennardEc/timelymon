@@ -250,14 +250,17 @@ impl ReducedSatisfactionDs for ReducedPartialSequence {
     fn get_seq_prefix(self: &Self, tp: usize) -> Option<Intervals> {
         if let Some(ind) = find_index_neg(&self.satisfactions, tp) {
             if self.satisfactions.is_empty() {
+                //println!(" Prefix: Is empty");
                 None
             } else {
                 let index = if ind == self.satisfactions.len() { ind-1 } else { ind };
                 let mut res = None;
                 let has_pred = index > 0;
 
+                //println!(" Prefix: Index {index}");
                 match self.satisfactions[index] {
                     Literal(a) => {
+                        //println!(" Prefix: Literal {a}");
                         if tp == a as usize { return Some(Literal(a)) }
                         if tp < a as usize && has_pred {
                             match self.satisfactions[index-1] {
@@ -272,10 +275,14 @@ impl ReducedSatisfactionDs for ReducedPartialSequence {
                         }
                     }
                     Interval(a, b) => {
+                        //println!(" Prefix: Interval {a} {b}");
                         if tp >= a as usize && (tp <= b as usize || (b + 1) as usize == tp) {
+                            //println!("   Prefix: case 1");
+                            //println!("       {:?}", if a == tp as u64 { Literal(a) } else { Interval(a, tp as u64) });
                             return Some(if a == tp as u64 { Literal(a) } else { Interval(a, tp as u64) })
                         }
                         if tp < a as usize && has_pred {
+                            //println!("   Prefix: case 2");
                             match self.satisfactions[index-1] {
                                 Literal(a) => {
                                     if a as usize == tp { return Some(Literal(a)) }

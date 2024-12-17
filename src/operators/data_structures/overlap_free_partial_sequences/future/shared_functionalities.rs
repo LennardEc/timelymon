@@ -123,19 +123,23 @@ pub fn insert_beta_relevant_sequence(beta_alpha: &ReducedPartialSequence, tp: us
         None => Literal(tp as u64),
         Some(intervals) => match intervals {
             Literal(a) => {
-                //println!("    Literal {a}");
-                if a + 1 == tp as u64 {
-                    Interval(tp as u64, a)
-                } else {
+                //println!("    insert: Literal {a}");
+                if a == tp as u64 {
                     Literal(tp as u64)
+                } else {
+                    if a+1 == tp as u64 {
+                        Interval(a, tp as u64)
+                    } else {
+                        Literal(tp as u64)
+                    }
                 }
             }
             Interval(a, b) => {
-                //println!("    Interval {:?}", (a,b));
-                if tp+1 < a as usize || tp >= b as usize {
-                    Literal(tp as u64)
+                //println!("    insert: Interval {:?}", (a,b));
+                if tp == b as usize || (b+1) as usize == tp {
+                    Interval(a, tp as u64)
                 } else {
-                    Interval(tp as u64, b)
+                    Literal(tp as u64)
                 }
             }
         }
