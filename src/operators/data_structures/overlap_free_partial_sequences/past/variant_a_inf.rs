@@ -5,7 +5,7 @@ use crate::operators::data_structures::observation_sequence::{InfinityIntervalsR
 use crate::operators::data_structures::overlap_free_partial_sequences::past::overlap_free_partial_sequence::{BetaAlphaSequenceA, PastSatsA, SearchableSatsA};
 use crate::operators::data_structures::overlap_free_partial_sequences::past::shared_functionalities::{find_index_sat_a, find_neighbours_sat_a, init_sat_a, insert_beta_relevant_sequence};
 use crate::operators::data_structures::overlap_free_partial_sequences::reduced_partial_sequence::{ReducedSatisfactionDs};
-use crate::operators::data_structures::overlap_free_partial_sequences::shared_logic::compressed_updates_ab;
+use crate::operators::data_structures::overlap_free_partial_sequences::shared_logic::compressed_updates_past_ab;
 use crate::operators::data_structures::overlap_free_partial_sequences::types::{PastSatA};
 use crate::operators::data_structures::shared_functionalities::{max_tp, min_tp};
 use crate::timeunits::TimeInterval;
@@ -600,7 +600,7 @@ fn update_time_sats(sats: &mut PastSatsA, new_interval_op: Option<Intervals>, in
         }
 
         if pending_updates_raw.is_empty() && delayed_updates.is_empty() { return vec![] }
-        let (pending_updates, mut decompression_results) = compressed_updates_ab(pending_updates_raw, sats);
+        let (pending_updates, mut decompression_results) = compressed_updates_past_ab(pending_updates_raw, sats);
         if pending_updates.is_empty() && delayed_updates.is_empty() { return decompression_results }
 
         let mut results = if !pending_updates.is_empty() { perform_time_updates(sats, pending_updates) } else { vec![] };

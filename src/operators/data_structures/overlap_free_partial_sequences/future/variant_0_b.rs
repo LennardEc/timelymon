@@ -318,7 +318,7 @@ fn insert_alpha_sats_update_multiple(sats: &mut FutureSats0, new_interval: Inter
         if (lower < sat.lowest_seq) && (sat.tp <= upper || sat.tp == upper + 1) {
             sat.lowest_seq = lower;
             if let Some(new_low) = insert_alpha_compute_sat(obs_seq, interval, sat.tp) {
-                if new_low < sat.lowest_out {
+                if new_low >= sat.lowest_seq && new_low < sat.lowest_out {
                     return Some(if new_low < sat.lowest_seq { sat.lowest_seq } else { new_low });
                 }
             }
