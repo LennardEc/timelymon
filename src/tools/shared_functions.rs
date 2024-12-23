@@ -56,7 +56,17 @@ pub fn verify_results(actual: HashMap<usize, Vec<Vec<Constant>>>, mut expected: 
                 }
 
                 let x = expected.difference(&actual);
-                println!("Diff {:?}", x);
+                println!("Expected without actual:  {:?}", x);
+                /*for y in x {
+                    if expected.contains(y) {
+                        println!(" {:?} not in", y);
+                    }
+                }*/
+
+
+
+                let x = actual.difference(&expected);
+                println!("Actual without expected {:?}", x);
             }
         }
 
@@ -84,7 +94,6 @@ pub fn verify_results(actual: HashMap<usize, Vec<Vec<Constant>>>, mut expected: 
                     println!("{:?}", expected.clone().get_mut(act_key));
                 }
             }
-
         }
 
         return false

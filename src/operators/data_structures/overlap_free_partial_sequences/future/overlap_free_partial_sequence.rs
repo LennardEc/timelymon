@@ -4,7 +4,7 @@ use std::fmt;
 use std::fmt::{Debug, Display, Formatter};
 use std::ops::Range;
 use crate::operators::data_structures::observation_sequence::ObservationSequence;
-use crate::operators::data_structures::overlap_free_partial_sequences::future::variant_0_b;
+use crate::operators::data_structures::overlap_free_partial_sequences::future::{variant_0_b, variant_0_inf, variant_a_b};
 use crate::operators::data_structures::overlap_free_partial_sequences::reduced_partial_sequence::{ReducedPartialSequence, ReducedSatisfactionDs};
 use crate::operators::data_structures::overlap_free_partial_sequences::types::{FutureSat0, FutureSatA};
 use crate::parser::formula_syntax_tree::Constant;
@@ -188,27 +188,37 @@ impl SearchableSatsA for FutureSatsA {
             return None
         }
 
-        match intervals {
-            Intervals::Literal(lower) => {
-                //println!("Literal");
-                let lower = if lower > 0 { (lower-1) as usize } else { lower as usize };
-                match self.parked.binary_search_by(|x| { if x.current_tp < lower { Ordering::Less } else { Ordering::Greater } }) {
-                    Ok(idx) | Err(idx) => Some((idx, idx))
+        if let Intervals::Interval(lower, upper) = intervals {
+            let mut lower_ind_opt = None;
+            let mut upper_ind_opt = None;
+
+            let lower = lower as usize;
+            for (index, x) in self.parked.iter().enumerate() {
+                if x.prev_tp >= lower || x.current_tp >= lower  {
+                    lower_ind_opt = Some(index);
+                    break
                 }
             }
-            Intervals::Interval(lower, upper) => {
-                //println!("Interval");
-                let lower = if lower > 0 { (lower-1) as usize } else { lower as usize };
-                let lower_index = match self.parked.binary_search_by(|x| { if x.current_tp < lower { Ordering::Less } else { Ordering::Greater } }) {
-                    Ok(idx) | Err(idx) => idx
-                };
 
-                let upper_index = match self.parked.binary_search_by(|x| { if x.current_tp > upper as usize { Ordering::Greater } else { Ordering::Less } }) {
-                    Ok(idx) | Err(idx) => idx
-                };
-                Some((lower_index, upper_index))
+            let upper = upper as usize;
+            for (index, x) in self.parked.iter().enumerate().rev() {
+                if upper >= x.current_tp || upper >= x.prev_tp {
+                    upper_ind_opt = Some(index);
+                    break
+                }
             }
-        }
+
+            match (lower_ind_opt, upper_ind_opt) {
+                (None, None) => None,
+                (None, Some(x)) => Some((x, x)),
+                (Some(x), None) => Some((x, x)),
+                (Some(lower_index), Some(upper_index)) => {
+                    if !(lower_index >= self.parked.len() || lower_index > upper_index) {
+                        Some((lower_index, upper_index))
+                    } else { None }
+                }
+            }
+        } else { None }
     }
 
     fn relevant_sats_parked_a_inf(self: &mut Self, intervals: Intervals) -> Option<(usize, usize)> {
@@ -327,15 +337,40 @@ impl OverlapFreePartialSequencesFuture for BetaAlphaSequenceA {
 }
 
 pub fn init_overlap_free_partial_future(interval: TimeInterval) -> Box<dyn OverlapFreePartialSequencesFuture> {
-    Box::new(BetaAlphaSequence0 {
-        satisfactions: ReducedPartialSequence::empty(),
-        subscribers: HashMap::new(),
-        interval,
-        beta_variant: variant_0_b::insert_beta_variant,
-        alpha_variant: variant_0_b::insert_alpha_variant,
-        time_variant: variant_0_b::update_time_variant,
-        clean_up: variant_0_b::clean_up,
-    })
+    if interval.is_infinite() {
+        Box::new(BetaAlphaSequence0 {
+            satisfactions: ReducedPartialSequence::empty(),
+            subscribers: HashMap::new(),
+            interval,
+            beta_variant: variant_0_inf::insert_beta_variant,
+            alpha_variant: variant_0_inf::insert_alpha_variant,
+            time_variant: variant_0_inf::update_time_variant,
+            clean_up: variant_0_inf::clean_up,
+        })
+    } else {
+        if interval.get_raw_start() == 0 {
+            Box::new(BetaAlphaSequence0 {
+                satisfactions: ReducedPartialSequence::empty(),
+                subscribers: HashMap::new(),
+                interval,
+                beta_variant: variant_0_b::insert_beta_variant,
+                alpha_variant: variant_0_b::insert_alpha_variant,
+                time_variant: variant_0_b::update_time_variant,
+                clean_up: variant_0_b::clean_up,
+            })
+        } else {
+            Box::new(BetaAlphaSequenceA {
+                satisfactions: ReducedPartialSequence::empty(),
+                subscribers: HashMap::new(),
+                interval,
+
+                beta_variant: variant_a_b::insert_beta_variant,
+                alpha_variant: variant_a_b::insert_alpha_variant,
+                time_variant: variant_a_b::update_time_variant,
+                clean_up: variant_a_b::clean_up,
+            })
+        }
+    }
 }
 
 /*pub fn init_overlap_free_partial_future(interval: TimeInterval) -> Box<dyn OverlapFreePartialSequencesFuture> {

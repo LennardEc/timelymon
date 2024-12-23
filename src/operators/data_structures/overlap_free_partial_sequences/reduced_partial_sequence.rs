@@ -260,8 +260,13 @@ impl ReducedSatisfactionDs for ReducedPartialSequence {
                 //println!(" Prefix: Index {index}");
                 match self.satisfactions[index] {
                     Literal(a) => {
-                        //println!(" Prefix: Literal {a}");
+                        //println!(" Prefix: Literal {a}   TP {:?}", tp);
                         if tp == a as usize { return Some(Literal(a)) }
+
+                        if (a+1) as usize == tp {
+                            return Some(Interval(a, tp as u64))
+                        }
+
                         if tp < a as usize && has_pred {
                             match self.satisfactions[index-1] {
                                 Literal(a) => {
@@ -310,7 +315,7 @@ impl ReducedSatisfactionDs for ReducedPartialSequence {
                 let has_pred = index > 0;
                 match self.satisfactions[index] {
                     Literal(a) => {
-                        if tp == a as usize {
+                        if tp == a as usize || (a+1) as usize == tp{
                             return Some(Literal(a))
                         }
 
@@ -321,7 +326,7 @@ impl ReducedSatisfactionDs for ReducedPartialSequence {
                         return None
                     }
                     Interval(a, b) => {
-                        if tp >= a as usize && tp <= b as usize {
+                        if ((b+1) as usize == tp ) || tp >= a as usize && tp <= b as usize{
                             return Some(Interval(a,b))
                         }
 

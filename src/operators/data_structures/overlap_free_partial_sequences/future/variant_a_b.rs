@@ -8,6 +8,7 @@ use crate::operators::data_structures::overlap_free_partial_sequences::reduced_p
 use crate::operators::data_structures::overlap_free_partial_sequences::shared_logic::{compressed_updates_future_ab};
 use crate::operators::data_structures::overlap_free_partial_sequences::types::{FutureSatA};
 use crate::operators::data_structures::shared_functionalities::{max_tp, min_tp};
+use crate::parser::formula_syntax_tree::Constant::Int;
 use crate::timeunits::TimeInterval;
 use crate::types::{Intervals, Valuation};
 use crate::types::Intervals::{Interval, Literal};
@@ -20,15 +21,17 @@ pub fn insert_beta_variant(beta_alpha: &mut BetaAlphaSequenceA, valuation: Valua
     if let Some(sats) = beta_alpha.subscribers.get(&valuation) { if sats.timepoints.contains(&tp) { return (valuation, vec![]) } }
     // find relevant partial sequence
     let relevant_seq = insert_beta_relevant_sequence(&beta_alpha.satisfactions, tp);
-    /*println!("\nBeta {:?}\nObs {:?}", valuation, obs_seq.observations);
-    println!("Seq {:?}", beta_alpha.satisfactions.satisfactions);
-    println!("New Seq {:?}", relevant_seq);*/
+    /*if valuation == vec![Int(787500436), Int(12)] {
+        println!("\n@{tp} Beta {:?}\nObs {:?}", valuation, obs_seq.observations);
+        println!("Seq {:?}", beta_alpha.satisfactions.satisfactions);
+        println!("New Seq {:?}", relevant_seq);
+    }*/
     // compute satisfactions
     if let Some(sat) = insert_beta_compute_sat(relevant_seq, obs_seq, beta_alpha.interval, tp) {
-        //println!("Sat {:?}\n", sat);
-        let x = insert_into_sats(beta_alpha, valuation.clone(), sat);
-        //println!("Beta {:?}", x.1);
-        x
+        /*if valuation == vec![Int(787500436), Int(12)] {
+            println!("Sat {:?}\n", sat);
+        }*/
+        insert_into_sats(beta_alpha, valuation.clone(), sat)
     } else {
         //println!("Triggered\n");
         (valuation, vec![])
@@ -336,13 +339,17 @@ pub fn insert_alpha_variant(beta_alpha: &mut BetaAlphaSequenceA, tp: usize, obs_
             // find relevant entries
             if !sats.satisfactions_sat_a.is_empty() || !sats.parked.is_empty() {
                 // perform the update
-                /*println!("\n@{tp} Alpha {:?}\nObs {:?}", valuation, obs_seq.observations);
-                println!("Seq {:?}", beta_alpha.satisfactions.satisfactions);
-                println!("   New interval {:?}", new_interval);
-                println!("   Sats {:?}\n    Parked {:?}", sats.satisfactions_sat_a, sats.parked);*/
+                /*if valuation.clone() == vec![Int(787500436), Int(12)] {
+                    println!("\n@{tp} Alpha {:?}\nObs {:?}", valuation, obs_seq.observations);
+                    println!("Seq {:?}", beta_alpha.satisfactions.satisfactions);
+                    println!("   New interval {:?}", new_interval);
+                    println!("   Sats {:?}\n    Parked {:?}", sats.satisfactions_sat_a, sats.parked);
+                }*/
                 let res = insert_alpha_sats_update(sats, new_interval, beta_alpha.interval, obs_seq);
-                /*println!("   Sats {:?}\n    Parked {:?}", sats.satisfactions_sat_a, sats.parked);
-                println!("Alpha {:?}: {:?}", valuation, res);*/
+                /*if valuation.clone() == vec![Int(787500436), Int(12)] {
+                    println!("   Sats {:?}\n    Parked {:?}", sats.satisfactions_sat_a, sats.parked);
+                    println!("Alpha {:?}: {:?}", valuation, res);
+                }*/
                 if !res.is_empty() { result.push((valuation.clone(), res)); }
             }
         }
@@ -568,12 +575,16 @@ pub fn update_time_variant(beta_alpha: &mut BetaAlphaSequenceA, obs_seq: &mut Ob
         let new_interval_op = beta_alpha.satisfactions.get_prefix(tp);
         for (valuation, sats) in beta_alpha.subscribers.iter_mut() {
             if !sats.satisfactions_sat_a.is_empty() || !sats.parked.is_empty() {
-                /*println!("\n@{tp} Time {:?}\n  {:?}\n  Seq {:?}", valuation, obs_seq.observations, beta_alpha.satisfactions.satisfactions);
-                println!("  New {:?}", new_interval_op);
-                println!("   Before Sats {:?}\n    Parked {:?}", sats.satisfactions_sat_a, sats.parked);*/
+                /*if valuation.clone() == vec![Int(787500436), Int(12)] {
+                    println!("\n@{tp} Time {:?}\n  {:?}\n  Seq {:?}", valuation, obs_seq.observations, beta_alpha.satisfactions.satisfactions);
+                    println!("  New {:?}", new_interval_op);
+                    println!("   Before Sats {:?}\n    Parked {:?}", sats.satisfactions_sat_a, sats.parked);
+                }*/
                 let res = update_time_sats(sats, new_interval_op, beta_alpha.interval, obs_seq, &relevant_range, tp);
-                /*println!("   After Sats {:?}\n    Parked {:?}", sats.satisfactions_sat_a, sats.parked);
-                println!("Time {:?}: {:?}", valuation, res);*/
+                /*if valuation.clone() == vec![Int(787500436), Int(12)] {
+                    println!("   After Sats {:?}\n    Parked {:?}", sats.satisfactions_sat_a, sats.parked);
+                    println!("Time {:?}: {:?}", valuation, res);
+                }*/
                 if !res.is_empty() { result.push((valuation.clone(), res)); }
             }
         }
@@ -630,13 +641,18 @@ fn time_update_sats(sats: &mut FutureSatsA, interval: TimeInterval, obs_seq: &mu
             //println!("  equal");
             let mut l = None;
             let mut r = None;
+            //println!("  {:?}", insert_alpha_compute_sat(obs_seq, interval, sat.current_tp));
             if let Some((new_low, new_up)) = insert_alpha_compute_sat(obs_seq, interval, sat.current_tp) {
-                if new_low >= sat.lowest_seq && new_low < sat.lowest_out {
-                    l = Some(new_low);
+                let adj_low = if new_low < sat.lowest_seq { sat.lowest_seq } else { new_low };
+                let adj_up = if new_up > sat.highest_seq { sat.highest_seq } else { new_up };
+                //println!("adj_low {:?}\nadj_up {:?}", adj_low, adj_up);
+
+                if adj_low < sat.lowest_out {
+                    l = Some(adj_low);
                 }
 
-                if new_up <= sat.highest_seq && new_up > sat.highest_out {
-                    r = Some(new_up);
+                if adj_up > sat.highest_out {
+                    r = Some(adj_up);
                 }
             }
 

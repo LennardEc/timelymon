@@ -644,11 +644,11 @@ mod test {
 
         // betas
         let data_rhs = vec![
-            vec![StreamData::D(0, vec![])],
-            vec![StreamData::D(1, vec![])],
-            vec![StreamData::D(2, vec![])],
-            vec![StreamData::D(3, vec![])],
-            vec![StreamData::D(4, vec![])],
+            vec![StreamData::M(0, true)],
+            vec![StreamData::M(1, true)],
+            vec![StreamData::M(2, true)],
+            vec![StreamData::M(3, true)],
+            vec![StreamData::M(4, true)],
             vec![StreamData::D(5, vec![1, 10])],
         ];
 
@@ -735,11 +735,11 @@ mod test {
 
         // betas
         let data_rhs = vec![
-            vec![StreamData::D(0, vec![])],
-            vec![StreamData::D(1, vec![])],
-            vec![StreamData::D(2, vec![])],
+            vec![StreamData::M(0, true)],
+            vec![StreamData::M(1, true)],
+            vec![StreamData::M(2, true)],
             vec![StreamData::D(3, vec![1, 20])],
-            vec![StreamData::D(4, vec![])],
+            vec![StreamData::M(4, true)],
             vec![StreamData::D(5, vec![1, 10])],
         ];
 
@@ -830,6 +830,69 @@ mod test {
                 new_order_shuffle,
                 time_interval.clone(),
             );
+            test_temporal_reordered(
+                data_lhs.clone(),
+                data_rhs.clone(),
+                lhs_attrs.clone(),
+                rhs_attrs.clone(),
+                times.clone(),
+                expected.clone(),
+                new_order_reverse,
+                time_interval.clone(),
+            );
+        }
+    }
+
+    #[test]
+    fn t() {
+        let data_lhs = vec![
+            vec![StreamData::D(0, vec![])],
+            vec![StreamData::D(1, vec![])],
+            vec![StreamData::D(2, vec![])],
+            vec![StreamData::D(3, vec![])],
+            vec![StreamData::D(4, vec![])],
+            vec![StreamData::D(5, vec![])]
+        ];
+
+        // betas
+        let data_rhs = vec![
+            vec![
+                StreamData::D(0, vec![1, 10]),
+                StreamData::D(0, vec![3, 10]),
+                StreamData::D(0, vec![4, 10]),
+            ],
+            vec![StreamData::M(1, true)],
+            vec![StreamData::D(2, vec![2, 100])],
+            vec![StreamData::D(3, vec![5, 5])],
+            vec![StreamData::D(4, vec![6, 6])],
+            vec![StreamData::D(5, vec![7, 7])],
+        ];
+
+        let expected = vec![
+            (1, vec![(1, vec![2, 100])]),
+            (2, vec![(2, vec![5, 5])]),
+            (3, vec![(3, vec![6, 6])]),
+            (4, vec![(4, vec![7, 7])])
+        ];
+
+        let times = vec![(0,0), (1,1), (2,2), (3,3), (4,4), (5,5)];
+
+        let lhs_attrs: Vec<String> = vec![];
+        let rhs_attrs: Vec<String> = vec!["x".into(), "y".into()];
+
+        let time_interval = TimeInterval::new(TS::new(1), TS::new(1));
+        for _x in 0..NUMBER_OF_ROUNDS {
+            test_temporal_reordered(
+                data_lhs.clone(),
+                data_rhs.clone(),
+                lhs_attrs.clone(),
+                rhs_attrs.clone(),
+                times.clone(),
+                expected.clone(),
+                new_order_shuffle,
+                time_interval.clone(),
+            );
+
             test_temporal_reordered(
                 data_lhs.clone(),
                 data_rhs.clone(),
@@ -1090,10 +1153,10 @@ mod test {
                     let (rhs_input, rhs_stream) = scope.new_unordered_input::<Valuation>();
 
                     let output = lhs_stream
-                            .distribute(&mut 0, true, &lhs_attrs, &rhs_attrs).until(
+                            .distribute(&mut 0, true, &lhs_attrs, &rhs_attrs).until_finite(
                             &mut 0,
                             rhs_stream.distribute(&mut 0, false, &lhs_attrs, &rhs_attrs),
-                            time_stream.broadcast(), &lhs_attrs, &rhs_attrs, time_interval, false
+                            time_stream.broadcast(), &lhs_attrs, &rhs_attrs, time_interval, default_options()
                         ).1.exhaust(&mut 0, time_stream.broadcast(), default_options());
 
                     let probe = output.probe();
