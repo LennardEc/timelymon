@@ -4,7 +4,7 @@ use std::fmt;
 use std::fmt::{Debug, Display, Formatter};
 use std::ops::Range;
 use crate::operators::data_structures::observation_sequence::ObservationSequence;
-use crate::operators::data_structures::overlap_free_partial_sequences::future::{variant_0_b, variant_0_inf, variant_a_b};
+use crate::operators::data_structures::overlap_free_partial_sequences::future::{variant_0_b, variant_0_inf, variant_a_b, variant_a_inf};
 use crate::operators::data_structures::overlap_free_partial_sequences::reduced_partial_sequence::{ReducedPartialSequence, ReducedSatisfactionDs};
 use crate::operators::data_structures::overlap_free_partial_sequences::types::{FutureSat0, FutureSatA};
 use crate::parser::formula_syntax_tree::Constant;
@@ -338,15 +338,27 @@ impl OverlapFreePartialSequencesFuture for BetaAlphaSequenceA {
 
 pub fn init_overlap_free_partial_future(interval: TimeInterval) -> Box<dyn OverlapFreePartialSequencesFuture> {
     if interval.is_infinite() {
-        Box::new(BetaAlphaSequence0 {
-            satisfactions: ReducedPartialSequence::empty(),
-            subscribers: HashMap::new(),
-            interval,
-            beta_variant: variant_0_inf::insert_beta_variant,
-            alpha_variant: variant_0_inf::insert_alpha_variant,
-            time_variant: variant_0_inf::update_time_variant,
-            clean_up: variant_0_inf::clean_up,
-        })
+        if interval.get_raw_start() == 0 {
+            Box::new(BetaAlphaSequence0 {
+                satisfactions: ReducedPartialSequence::empty(),
+                subscribers: HashMap::new(),
+                interval,
+                beta_variant: variant_0_inf::insert_beta_variant,
+                alpha_variant: variant_0_inf::insert_alpha_variant,
+                time_variant: variant_0_inf::update_time_variant,
+                clean_up: variant_0_inf::clean_up,
+            })
+        } else {
+            Box::new(BetaAlphaSequenceA {
+                satisfactions: ReducedPartialSequence::empty(),
+                subscribers: HashMap::new(),
+                interval,
+                beta_variant: variant_a_inf::insert_beta_variant,
+                alpha_variant: variant_a_inf::insert_alpha_variant,
+                time_variant: variant_a_inf::update_time_variant,
+                clean_up: variant_a_inf::clean_up,
+            })
+        }
     } else {
         if interval.get_raw_start() == 0 {
             Box::new(BetaAlphaSequence0 {
@@ -372,57 +384,3 @@ pub fn init_overlap_free_partial_future(interval: TimeInterval) -> Box<dyn Overl
         }
     }
 }
-
-/*pub fn init_overlap_free_partial_future(interval: TimeInterval) -> Box<dyn OverlapFreePartialSequencesFuture> {
-    let is_infinite = interval.is_infinite();
-    let based_0 = interval.get_raw_start() == 0;
-
-    if based_0 {
-        let abs0 = if is_infinite {
-            BetaAlphaSequence0 {
-                satisfactions: ReducedPartialSequence::empty(),
-                subscribers: HashMap::new(),
-                interval,
-                beta_variant: variant_0_inf::insert_beta_variant,
-                alpha_variant: variant_0_inf::insert_alpha_variant,
-                time_variant: variant_0_inf::update_time_variant,
-                clean_up: variant_0_inf::clean_up,
-            }
-        } else {
-            BetaAlphaSequence0 {
-                satisfactions: ReducedPartialSequence::empty(),
-                subscribers: HashMap::new(),
-                interval,
-                beta_variant: variant_0_b::insert_beta_variant,
-                alpha_variant: variant_0_b::insert_alpha_variant,
-                time_variant: variant_0_b::update_time_variant,
-                clean_up: variant_0_b::clean_up,
-            }
-        };
-        Box::new(abs0)
-    } else {
-        let abs_a = if is_infinite {
-            BetaAlphaSequenceA {
-                satisfactions: ReducedPartialSequence::empty(),
-                subscribers: HashMap::new(),
-                interval,
-                beta_variant: variant_a_inf::insert_beta_variant,
-                alpha_variant: variant_a_inf::insert_alpha_variant,
-                time_variant: variant_a_inf::update_time_variant,
-                clean_up: variant_a_inf::clean_up,
-            }
-        } else {
-            BetaAlphaSequenceA {
-                satisfactions: ReducedPartialSequence::empty(),
-                subscribers: HashMap::new(),
-                interval,
-
-                beta_variant: variant_a_b::insert_beta_variant,
-                alpha_variant: variant_a_b::insert_alpha_variant,
-                time_variant: variant_a_b::update_time_variant,
-                clean_up: variant_a_b::clean_up,
-            }
-        };
-        Box::new(abs_a)
-    }
-}*/

@@ -20,6 +20,9 @@ pub fn insert_beta_variant(beta_alpha: &mut BetaAlphaSequence0, valuation: Valua
     }
     let relevant_seq = insert_beta_relevant_sequence(&beta_alpha.satisfactions, tp);
     let sat = insert_beta_compute_sat(relevant_seq, obs_seq, beta_alpha.interval, tp);
+    //println!("obs {:?}", obs_seq.observations);
+    //println!("seq {:?}", beta_alpha.satisfactions.satisfactions);
+    //println!("Sat {:?}", sat);
     insert_into_sats(beta_alpha, valuation.clone(), sat)
 }
 
@@ -28,7 +31,10 @@ fn insert_beta_compute_sat(relevant_seq: Intervals, obs_seq: &mut ObservationSeq
         Interval(seq_low, seq_up) => {
             match obs_seq.associated_interval_tp(tp) {
                 InfinityIntervalsReturn::Literal(beta_ts) => {
+                    //println!("Literal {beta_ts}");
                     let low_ts = if beta_ts >= interval.get_raw_end() {beta_ts - interval.get_raw_end()} else {0};
+                    //println!("  Low ts {low_ts}");
+                    //println!("   {:?}", obs_seq.associated_interval_ts_exact(low_ts, beta_ts));
                     match obs_seq.associated_interval_ts_exact(low_ts, beta_ts) {
                         InfinityIntervalsReturn::Literal(a) | InfinityIntervalsReturn::Interval(a, _) => {
                             let lower = if a < seq_low as usize { seq_low as usize } else { a };
@@ -496,7 +502,7 @@ fn time_update_multiple(sats: &mut FutureSats0, new_interval: Intervals, interva
 
 
 pub fn clean_up(beta_alpha: &mut BetaAlphaSequence0, frontier_tp: usize, _obs_seq: &mut ObservationSequence) -> bool {
-    /*beta_alpha.subscribers.retain(|_, betas| {
+    beta_alpha.subscribers.retain(|_, betas| {
         betas.timepoints.remove(&frontier_tp);
         let mut remove = false;
         if let Some(beta) = betas.satisfactions_sat_0.get(0) {
@@ -516,6 +522,5 @@ pub fn clean_up(beta_alpha: &mut BetaAlphaSequence0, frontier_tp: usize, _obs_se
         beta_alpha.satisfactions.clean_up(frontier_tp - 1);
     }
 
-    !(beta_alpha.subscribers.is_empty() && beta_alpha.satisfactions.satisfactions.is_empty())*/
-    true
+    !(beta_alpha.subscribers.is_empty() && beta_alpha.satisfactions.satisfactions.is_empty())
 }

@@ -43,7 +43,14 @@ pub struct ProgArgs {
 
 fn eventually(interval: String, interval1: String) -> String {
     //format!("EVENTUALLY {} (EVENTUALLY {} B(a,b))", &interval, interval1)
-    format!("TRUE SINCE {} (TRUE SINCE {} A(a,b))", &interval, interval1)
+    //format!("TRUE UNTIL {} (TRUE UNTIL {} B(a,b))", &interval, interval1)
+    //format!("ONCE {} (ONCE {} B(a,b))", &interval, interval1)
+    //format!("(TRUE SINCE {} A(a,b))", interval1)
+    //format!("(EXISTS b. A(a,b) UNTIL {} B(a,b))", &interval)
+    //format!("TRUE UNTIL {} ((EXISTS a. A(b,a)) UNTIL {} B(a,b))", &interval, interval1)
+    //format!("TRUE UNTIL {} ((EXISTS a. A(b,a)) UNTIL {} B(a,b))", &interval, interval1)
+    format!("(EXISTS a. A(b,a)) UNTIL {} B(a,b)",interval1)
+    //format!("TRUE UNTIL {} B(a,b)", interval)
 }
 
 fn linear(interval: String, interval1: String) -> String {
@@ -105,23 +112,24 @@ fn prepare_formula(file_path: String, str: String) {
     let mon_file = format!("{}Formula.mon.mfotl", file_path);
     let tim_file = format!("{}Formula.mfotl", file_path);
 
-    let (tim_form, mon_form) = if str.contains("EVENTUALLY") && str.contains("*") {
+    /*let (tim_form, mon_form) = if str.contains("EVENTUALLY") && str.contains("*") {
         (str, format!("EVENTUALLY [0,51) (EVENTUALLY [0,51) A(a,b))"))
-    } else {
-        (str.clone(), str)
-    };
+    } else { (str.clone(), str) };*/
+
+    let (tim_form, mon_form) = if str.contains("UNTIL") && str.contains("*") {
+        //(str, format!("TRUE UNTIL [0,51) ((EXISTS a. A(b,a)) UNTIL [0,51) B(a,b))"))
+        //(str, format!("TRUE UNTIL [1,51) B(a,b)"))
+        //(str, format!("EVENTUALLY [1,51) ((EXISTS a. A(b,a)) UNTIL [3,51) B(a,b))"))
+        (str, format!("TRUE UNTIL [8,51) ((EXISTS a. A(b,a)) UNTIL [2,51) B(a,b))"))
+    } else { (str.clone(), str) };
 
     if let Ok(mut wf) = File::create(tim_file) {
         let _ = wf.write_all(tim_form.as_ref());
-    } else {
-        println!("timly file error");
-    }
+    } else { println!("timly file error"); }
 
     if let Ok(mut wf) = File::create(mon_file) {
         let _ = wf.write_all(mon_form.as_ref());
-    } else {
-        println!("monpoly file error");
-    }
+    } else { println!("monpoly file error"); }
 }
 
 
@@ -132,10 +140,16 @@ fn main() {
     let data_specs = vec![50];//, 100, 250];
     let is_since = false; match ProgArgs::from_args().since { 0 => false, _ => true };
     let formulas = vec!["Negated_Triangle"];//, "Star", "Triangle", "Linear"];
-    let intervals = vec![("[1,1]", "[3,3]")];//vec![("[1,*)", "[6,*)"), ("[3,*)", "[4,*)"), ("[11,*)", "[17,*)"), ("[33,*)", "[40,*)")];
+    let intervals = vec![("[0,1]", "[0,3]")];//, ("[9,11]", "[3,8]"), ("[16,18)", "[23,45)"), ("[6,8]", "[10,11]"), ("[33,34)", "[33,50)")];
+    vec![("[0,12)", "[0,7)"), ("[0,4]", "[0,5]"), ("[0,0]", "[0,33]"), ("[0, 12]", "[0,50]")];
+    vec![(("[8,*)", "[2,*)"))];//, ("[12,*)", "[15,*)"), ("[11,*)", "[11,*)"), ("[33,*)", "[33,*)"), ("[44,*)", "[44,*)")];
         vec![("[1,1]", "[3,3]"), ("[9,11]", "[3,8]"), ("[16,18)", "[23,45)"), ("[6,8]", "[10,11]"), ("[33,34)", "[33,50)")];
-        vec![("[0,10)", "[0,7)"), ("[0,4]", "[0,5]"), ("[0,0]", "[0,0]"), ("[0, 25]", "[0,50]")];
-        vec![("[0,*)", "[0,*)")];
+        vec![("[0,*)", "[0,*)")]; vec![("[0,12)", "[0,7)"), ("[0,4]", "[0,5]"), ("[0,0]", "[0,33]"), ("[0, 12]", "[0,50]"), ("[1,1]", "[3,3]"), ("[9,11]", "[3,8]"), ("[16,18)", "[23,45)"), ("[6,8]", "[10,11]"), ("[33,34)", "[33,50)")];
+        vec![("[0,12)", "[0,7)"), ("[0,4]", "[0,5]"), ("[0,0]", "[0,33]"), ("[0, 12]", "[0,50]")];
+        vec![("[1,1]", "[3,3]"), ("[9,11]", "[3,8]"), ("[16,18)", "[23,45)"), ("[6,8]", "[10,11]"), ("[33,34)", "[33,50)")];
+        vec![("[1,*)", "[3,*)"), ("[12,*)", "[15,*)"), ("[11,*)", "[11,*)"), ("[33,*)", "[33,*)"), ("[1,*)", "[44,*)")];
+        vec![("[1,1]", "[0,3]"), ("[0,11]", "[3,8]"), ("[16,18)", "[0,*)"), ("[6,*)", "[0,11]"), ("[33,*)", "[33,50)")];
+        vec![("[1,*)", "[3,*)"), ("[12,*)", "[15,*)"), ("[11,*)", "[11,*)"), ("[33,*)", "[33,*)"), ("[1,*)", "[44,*)")];
         vec![("[0,10)", "[0,7)"), ("[0,4]", "[0,5]"), ("[0,0]", "[0,0]"), ("[0, 25]", "[0,50]")];
         vec![("[1,1]", "[3,3]"), ("[9,11]", "[3,8]"), ("[16,18)", "[23,45)"), ("[6,8]", "[10,11]"), ("[33,34)", "[33,50)")];
         vec![("[9,11]", "[1,8]"), ("[11,12)", "[11,12)"), ("[6,8]", "[9,11]"), ("[33,34)", "[33,50)")];
@@ -187,18 +201,18 @@ fn main() {
             let formula = get_formula(formula_name, interval.0.to_string(), interval.1.to_string(), is_since);
             println!("{}", formula);
             let functions = vec![
-                //("".to_string(), InOrder),
-                //("reverse_".to_string(), Reverse),
+                ("".to_string(), InOrder),
+                /*("reverse_".to_string(), Reverse),
                 ("reorder_epoch_".to_string(), OooEpoch),
-                //("reorder_tuple_".to_string(), OooTuple),
-                //("delay_input".to_string(), Delay)
+                ("reorder_tuple_".to_string(), OooTuple),
+                ("delay_input".to_string(), Delay)*/
             ];
             for i in 0..num_runs {
                 for (name, mode) in functions.clone() {
                     for num in data_specs.clone() {
                         if name == "delay_input" {
-                            for md in vec![2, 5] {
-                                for sd in vec![5, 15, 25] {
+                            for md in vec![2] { //}, 5] {
+                                for sd in vec![5,25] { //vec![5, 15, 25] {
                                     let path_data = format!("./data/{}/{}K{}md{}sd_out_of_order.csv", formula_name, num, md, sd);
                                     println!("{}    run {:?}/{num_runs}", path_data, i + 1);
                                     let path_result = format!("./data/{}/result_{}K{}{}", formula_name, num, interval.0, interval.1);
@@ -289,7 +303,7 @@ fn input_function(policy: String, path_data: String, path_result: String, worker
             let mut indices : Vec<usize> = (0..times.len()).collect();
             indices.shuffle(&mut rng);
 
-            let indices = vec![41, 10, 13, 9, 45, 40, 44, 28, 5, 15, 16, 37, 31, 6, 23, 19, 17, 0, 43, 27, 20, 34, 36, 42, 12, 35, 26, 7, 1, 2, 29, 11, 4, 22, 14, 47, 32, 48, 46, 39, 49, 21, 24, 33, 8, 18, 3, 30, 38, 25];
+            //let indices = vec![8, 20, 19, 36, 1, 30, 48, 35, 15, 43, 9, 45, 3, 42, 22, 39, 29, 47, 17, 38, 25, 18, 16, 12, 2, 6, 10, 41, 21, 31, 7, 24, 49, 13, 32, 4, 28, 27, 40, 14, 46, 23, 11, 44, 37, 34, 26, 0, 33, 5];
 
             let mut tmp_times = Vec::with_capacity(times.len());
             let mut tmp_datas = Vec::with_capacity(datas.len());

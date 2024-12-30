@@ -237,7 +237,7 @@ impl<'a, G: Scope<Timestamp = TDataTime>> DataflowConstructor<G> {
             }
             Once(e1, interval) =>{
                 let (at, stream) = self.create_stream_from_evaluation_plan(visitor, *e1.clone(), options.clone(), let_map);
-                if options.get_flow_control() == Controlled {
+                if false {//options.get_flow_control() == Controlled {
                     if options.get_advanced_flow_control() {
                         if interval.is_infinite() {
                             let mut scope = stream.scope();
@@ -467,11 +467,37 @@ impl<'a, G: Scope<Timestamp = TDataTime>> DataflowConstructor<G> {
             Until(e1, e2, interval) => {
                 let (at, lhs) = self.create_stream_from_evaluation_plan(visitor, *e1.clone(), options.clone(), let_map);
                 let (at1, rhs) = self.create_stream_from_evaluation_plan(visitor, *e2.clone(), options.clone(), let_map);
-                lhs.distribute(&mut 0, true, &at, &at1).until(
-                    visitor,
-                    rhs.distribute(&mut 0, false, &at, &at1),
-                    self.time_stream.broadcast().clone(), &at, &at1, interval, options.get_deduplication()
-                )
+
+                options.set_future_flow_control_level(Advanced);
+
+                let (loop_time_handle, loop_time_stream) = self.time_stream.scope().feedback(Top);
+                let (loop_alpha_handle, loop_alpha_stream) = lhs.scope().feedback(Top);
+                let (loop_beta_handle, loop_beta_stream) = rhs.scope().feedback(Top);
+                let buffer_input_stream = self.time_stream.broadcast().time_buffer(&loop_time_stream);
+
+                let (attrs, out, alpha_output, beta_output, time_output) = if interval.is_infinite() {
+                        lhs.distribute(&mut 0, true, &at, &at1)
+                            .data_buffer(&loop_alpha_stream, options.get_flow_control_batches())
+                            .until_infinite(visitor,
+                                          rhs
+                                              .distribute(&mut 0, false, &at, &at1)
+                                              .data_buffer(&loop_beta_stream, options.get_flow_control_batches()),
+                                          buffer_input_stream, &at, &at1, interval, options)
+                } else {
+                    lhs.distribute(&mut 0, true, &at, &at1)
+                        .data_buffer(&loop_alpha_stream, options.get_flow_control_batches())
+                        .until_finite(visitor,
+                                      rhs
+                                          .distribute(&mut 0, false, &at, &at1)
+                                          .data_buffer(&loop_beta_stream, options.get_flow_control_batches()),
+                                      buffer_input_stream, &at, &at1, interval, options)
+                };
+
+                time_output.connect_loop(loop_time_handle);
+                beta_output.connect_loop(loop_beta_handle);
+                alpha_output.connect_loop(loop_alpha_handle);
+
+                (attrs, out)
             }
             NegSince(e1, e2, interval) => {
                 let (at, lhs) = self.create_stream_from_evaluation_plan(visitor, *e1.clone(), options.clone(), let_map);
@@ -942,7 +968,7 @@ mod tests {
         ];
 
         let times = vec![(0,0), (1,1)];
-        let policy = "LETPAST rec(x) = (a(x) OR PREVIOUS [0,*) rec(x)) IN rec(x) AND b(x)".to_string();
+        let policy = "LETPAST rec(x) = (a(x) OR ONCE [1,10) rec(x)) IN rec(x) AND b(x)".to_string();
         let expected = vec![(1, vec![vec![Int(4)]]), ];
         test_dataflow_unordered(policy, data, times, expected);
     }

@@ -889,7 +889,6 @@ pub fn clean_up(beta_alpha: &mut BetaAlphaSequenceA, frontier_tp: usize, obs_seq
             let _ = betas.beta_satisfactions_sat_a.remove(0);
         }
 
-
         !(betas.beta_satisfactions_sat_a.is_empty() && betas.parked.is_empty())
     });
 

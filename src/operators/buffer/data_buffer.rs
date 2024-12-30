@@ -114,6 +114,7 @@ impl<G: Scope<Timestamp = TDataTime>> DataBuffers<G> for MonitorStream<G> {
                 });
 
                 let f0 = [input1.frontier()].iter().all(|f| f.frontier() == top_chain.borrow() || !f.less_equal(&Top));
+                //println!("Data Buffer\n  1 {:?}\n  2 {:?}", input1.frontier().frontier(), input2.frontier().frontier());
                 //println!(" f0 {:?}\n Stash {:?}", f0, stash.len());
                 if stash.is_empty() && f0 {
                     cap = None;

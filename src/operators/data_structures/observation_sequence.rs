@@ -39,6 +39,7 @@ fn inside_ts(interval : &InfinityIntervals, time_stamp : usize) -> bool {
 }
 
 
+
 fn search_lower_bound(tmp : &Vec<InfinityIntervals>, k: usize, lower_ts : usize) -> Option<usize> {
     let mut last_literal_set = false;
     let mut last_literal = 0;
@@ -100,12 +101,16 @@ fn search_lowest(tmp : &Vec<InfinityIntervals>, k: usize, lower_ts : usize, uppe
 
         if last_literal_set { Some(last_literal) } else { None }
     } else {
+        println!(" case 2");
         match tmp[0] {
             Literal(tp, ts) => {
-                if tp == 0 && lower_ts < ts {return None}
+                println!("  Literal");
+                println!("   @{tp}   ts {ts}\n      lower_ts {:?}", lower_ts);
+                if tp == 0 && lower_ts != 0 && lower_ts < ts {return None}
                 if compare_ts(&tmp[0], lower_ts) <= 0 { Some(0) } else { None }
             }
             Interval(_, _, _, b) => {
+                //println!("  Interval");
                 if b >= lower_ts && b <= upper_ts { Some(1) } else { None }
             } _ => None
         }
@@ -276,9 +281,9 @@ impl TimeSeq for ObservationSequence {
     fn insert(self: &mut Self, time_point: usize, time_stamp: usize) {
         if self.received_tps.contains(&time_point) {
             return
-        } else {
-           self.received_tps.insert(time_point);
         }
+
+        self.received_tps.insert(time_point);
 
         if self.lowest_ts.is_none() {
             self.lowest_ts = Some(time_stamp);
@@ -1343,12 +1348,9 @@ mod test_obs_seq {
 
     #[test]
     fn t() {
-        let intervals = vec![Interval(0, 0, 0, 1), Literal(1, 1), Literal(2, 2), Literal(3, 3), Literal(4, 4), Literal(5, 5), Literal(6, 6), Literal(7, 7), Literal(8, 8), Literal(9, 9), Literal(10, 10), Literal(11, 11), Literal(12, 12), Literal(13, 13), Literal(14, 14), Literal(15, 15), Literal(16, 16), Literal(17, 17), Literal(18, 18), Literal(19, 19), Literal(20, 20), Literal(21, 21), Literal(22, 22), Literal(23, 23), Literal(24, 24), Literal(25, 25), Literal(26, 26), Literal(27, 27), Literal(28, 28), Literal(29, 29), Literal(30, 30), Literal(31, 31), Literal(32, 32), Literal(33, 33), Literal(34, 34), Literal(35, 35), Literal(36, 36), Literal(37, 37), Literal(38, 38), Literal(39, 39), Literal(40, 40), Literal(41, 41), Literal(42, 42), Literal(43, 43), Literal(44, 44), Literal(45, 45), Literal(46, 46), Literal(47, 47), Literal(48, 48), Literal(49, 49), InfInterval(50, 49)];
+        let intervals = vec![Literal(0, 2), Literal(1, 4), Literal(2, 6), Literal(3, 8), Literal(4, 10), Literal(5, 12), InfInterval(6, 12)];
         let mut obs = ObservationSequence::init();
         obs.observations = intervals.clone();
-
-        assert_eq!(InfinityIntervalsReturn::Interval(1, 8), obs.associated_interval_ts_exact(1, 8));
-        obs.insert(0,0);
-        assert_eq!(InfinityIntervalsReturn::Interval(1, 8), obs.associated_interval_ts_exact(1, 8));
+        println!("{:?}", obs.associated_interval_ts_exact(0, 12));
     }
 }

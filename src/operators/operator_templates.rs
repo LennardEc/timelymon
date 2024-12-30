@@ -167,7 +167,7 @@ pub fn ternary_frontier_flow_control<Data: 'static + Clone, B, L, G, P1, P2, P3>
 }
 
 pub trait OperatorsWithSummary<G, Data> where G: Scope, Data: timely::Data {
-    fn binary_frontier_with_sum<Time: 'static + Clone, Constructor, Logic, TimePuller, DataPuller>(&self, other: &Stream<G, Time>, time_pact: TimePuller, data_pact: DataPuller, name: &str, summary_data: <G::Timestamp as Timestamp>::Summary, constructor: Constructor) -> Stream<G, Data>
+    fn temporal_binary_frontier_with_sum<Time: 'static + Clone, Constructor, Logic, TimePuller, DataPuller>(&self, other: &Stream<G, Time>, time_pact: TimePuller, data_pact: DataPuller, name: &str, summary_data: <G::Timestamp as Timestamp>::Summary, constructor: Constructor) -> Stream<G, Data>
         where
             Constructor: FnOnce(Capability<G::Timestamp>, OperatorInfo) -> Logic,
             Logic: FnMut(&mut FrontieredInputHandle<G::Timestamp, Time, TimePuller::Puller>,
@@ -176,7 +176,16 @@ pub trait OperatorsWithSummary<G, Data> where G: Scope, Data: timely::Data {
             TimePuller: ParallelizationContract<G::Timestamp, Time>,
             DataPuller: ParallelizationContract<G::Timestamp, Data>;
 
-    fn binary_frontier_flow_control_with_sum<Time: 'static + Clone, Constructor, Logic, TimePuller, DataPuller>(&self, other: &Stream<G, Time>, time_pact: TimePuller, data_pact: DataPuller, name: &str, summary_data: <G::Timestamp as Timestamp>::Summary, constructor: Constructor) -> (Stream<G, Data>, Stream<G, Data>, Stream<G, Data>)
+    fn relational_binary_frontier_with_sum<Constructor, Logic, DataPullerLhs, DataPullerRhs>(&self, rhs: &Stream<G, Data>, lhs_pact: DataPullerLhs, rhs_pact: DataPullerRhs, name: &str, summary_data: <G::Timestamp as Timestamp>::Summary, constructor: Constructor) -> Stream<G, Data>
+        where
+            Constructor: FnOnce(Capability<G::Timestamp>, OperatorInfo) -> Logic,
+            Logic: FnMut(&mut FrontieredInputHandle<G::Timestamp, Data, DataPullerLhs::Puller>,
+                &mut FrontieredInputHandle<G::Timestamp, Data, DataPullerRhs::Puller>,
+                &mut OutputHandle<G::Timestamp, Data, Tee<G::Timestamp, Data>>)+'static,
+            DataPullerLhs: ParallelizationContract<G::Timestamp, Data>,
+            DataPullerRhs: ParallelizationContract<G::Timestamp, Data>;
+
+    fn temporal_binary_frontier_flow_control_with_sum<Time: 'static + Clone, Constructor, Logic, TimePuller, DataPuller>(&self, other: &Stream<G, Time>, time_pact: TimePuller, data_pact: DataPuller, name: &str, summary_data: <G::Timestamp as Timestamp>::Summary, constructor: Constructor) -> (Stream<G, Data>, Stream<G, Data>, Stream<G, Data>)
         where Constructor: FnOnce(Capability<G::Timestamp>, OperatorInfo) -> Logic,
                 Logic: FnMut(&mut FrontieredInputHandle<G::Timestamp, Time, TimePuller::Puller>,
                     &mut FrontieredInputHandle<G::Timestamp, Data, DataPuller::Puller>,
@@ -186,7 +195,7 @@ pub trait OperatorsWithSummary<G, Data> where G: Scope, Data: timely::Data {
                 DataPuller: ParallelizationContract<G::Timestamp, Data>,
                 TimePuller: ParallelizationContract<G::Timestamp, Time>;
 
-    fn ternary_frontier_flow_control_with_sum<Time: 'static + Clone, Constructor, Logic, TimePuller, DataPuller>(
+    fn temporal_ternary_frontier_flow_control_with_sum<Time: 'static + Clone, Constructor, Logic, TimePuller, DataPuller>(
         &self, data_stream: &Stream<G, Data>, time_stream: &Stream<G, Time>,
         time_pact: TimePuller, lhs_pact: DataPuller, rhs_pact: DataPuller, name: &str,
         summary_data: <G::Timestamp as Timestamp>::Summary, constructor: Constructor) -> (Stream<G, Data>, Stream<G, Data>, Stream<G, Data>, Stream<G, Data>,)
@@ -203,7 +212,7 @@ pub trait OperatorsWithSummary<G, Data> where G: Scope, Data: timely::Data {
 }
 
 impl<G: Scope, Data: timely::Data> OperatorsWithSummary<G, Data> for Stream<G, Data> {
-    fn binary_frontier_with_sum<Time: 'static + Clone, B, L, TimePuller, DataPuller>(&self, other: &Stream<G, Time>, time_pact: TimePuller, data_pact: DataPuller, name: &str, summary_data: <G::Timestamp as Timestamp>::Summary, constructor: B) -> Stream<G, Data>
+    fn temporal_binary_frontier_with_sum<Time: 'static + Clone, B, L, TimePuller, DataPuller>(&self, other: &Stream<G, Time>, time_pact: TimePuller, data_pact: DataPuller, name: &str, summary_data: <G::Timestamp as Timestamp>::Summary, constructor: B) -> Stream<G, Data>
         where
             B: FnOnce(Capability<G::Timestamp>, OperatorInfo) -> L,
             L: FnMut(&mut FrontieredInputHandle<G::Timestamp, Time, TimePuller::Puller>,
@@ -234,7 +243,36 @@ impl<G: Scope, Data: timely::Data> OperatorsWithSummary<G, Data> for Stream<G, D
         stream
     }
 
-    fn binary_frontier_flow_control_with_sum<Time: 'static + Clone, B, L, TimePuller, DataPuller>(&self, time_stream: &Stream<G, Time>, time_pact: TimePuller, data_pact: DataPuller, name: &str, summary_data: <G::Timestamp as Timestamp>::Summary, constructor: B) -> (Stream<G, Data>, Stream<G, Data>, Stream<G, Data>)
+    fn relational_binary_frontier_with_sum<Constructor, Logic, DataPullerLhs, DataPullerRhs>(&self, rhs: &Stream<G, Data>, lhs_pact: DataPullerLhs, rhs_pact: DataPullerRhs, name: &str, summary_data: <G::Timestamp as Timestamp>::Summary, constructor: Constructor) -> Stream<G, Data>
+        where Constructor: FnOnce(Capability<G::Timestamp>, OperatorInfo) -> Logic,
+              Logic: FnMut(&mut FrontieredInputHandle<G::Timestamp, Data, DataPullerLhs::Puller>,
+                  &mut FrontieredInputHandle<G::Timestamp, Data, DataPullerRhs::Puller>,
+                  &mut OutputHandle<G::Timestamp, Data, Tee<G::Timestamp, Data>>) + 'static,
+              DataPullerLhs: ParallelizationContract<G::Timestamp, Data>,
+              DataPullerRhs: ParallelizationContract<G::Timestamp, Data> {
+        let mut builder = OperatorBuilder::new(name.to_owned(), self.scope());
+        let operator_info = builder.operator_info();
+
+        let (mut output, stream) = builder.new_output();
+        let mut input1 = builder.new_input_connection(&self, lhs_pact,vec![Antichain::from_elem(summary_data.clone())]);
+        let mut input2 = builder.new_input_connection(rhs, rhs_pact,vec![Antichain::from_elem(summary_data.clone())]);
+
+        builder.build(move |mut capabilities| {
+            // capabilities should be a single-element vector.
+            let capability = capabilities.pop().unwrap();
+            let mut logic = constructor(capability, operator_info);
+            move |frontiers| {
+                let mut time_handle = FrontieredInputHandle::new(&mut input1, &frontiers[0]);
+                let mut data_handle = FrontieredInputHandle::new(&mut input2, &frontiers[1]);
+                let mut output_handle = output.activate();
+                logic(&mut time_handle, &mut data_handle, &mut output_handle);
+            }
+        });
+
+        stream
+    }
+
+    fn temporal_binary_frontier_flow_control_with_sum<Time: 'static + Clone, B, L, TimePuller, DataPuller>(&self, time_stream: &Stream<G, Time>, time_pact: TimePuller, data_pact: DataPuller, name: &str, summary_data: <G::Timestamp as Timestamp>::Summary, constructor: B) -> (Stream<G, Data>, Stream<G, Data>, Stream<G, Data>)
         where
             B: FnOnce(Capability<G::Timestamp>, OperatorInfo) -> L,
             L: FnMut(&mut FrontieredInputHandle<G::Timestamp, Time, TimePuller::Puller>,
@@ -242,34 +280,36 @@ impl<G: Scope, Data: timely::Data> OperatorsWithSummary<G, Data> for Stream<G, D
                 &mut OutputHandle<G::Timestamp, Data, Tee<G::Timestamp, Data>>,
                 &mut OutputHandle<G::Timestamp, Data, Tee<G::Timestamp, Data>>,
                 &mut OutputHandle<G::Timestamp, Data, Tee<G::Timestamp, Data>>) + 'static,
-            TimePuller: ParallelizationContract<G::Timestamp, Time>,
-            DataPuller: ParallelizationContract<G::Timestamp, Data> {
+            DataPuller: ParallelizationContract<G::Timestamp, Data>,
+            TimePuller: ParallelizationContract<G::Timestamp, Time> {
         let scope = time_stream.scope();
         let mut builder = OperatorBuilder::new(name.to_owned(), scope.clone());
         let operator_info = builder.operator_info();
 
-        let mut time_input = builder.new_input(&time_stream, time_pact);
-        let mut lhs_input = builder.new_input_connection(&self, data_pact, vec![Antichain::from_elem(summary_data.clone())]);
         let (mut loop_output_wrapper, loop_output_stream) = builder.new_output();
         let (mut loop_output_wrapper1, loop_output_stream1) = builder.new_output();
         let (mut output_wrapper, output_stream) = builder.new_output();
+
+        let mut time_input = builder.new_input(&time_stream, time_pact);//, vec![Antichain::from_elem(summary_data.clone()); 3usize]);
+        let mut data_input = builder.new_input_connection(&self, data_pact,
+        vec![Antichain::from_elem(Default::default()), Antichain::from_elem(Default::default()), Antichain::from_elem(summary_data.clone())]);
 
         builder.build(move |mut capability| {
             let capability = capability.pop().unwrap();
             let mut logic = constructor(capability, operator_info);
             move |frontiers| {
                 let mut time_handle = FrontieredInputHandle::new(&mut time_input, &frontiers[0]);
-                let mut lhs_handle = FrontieredInputHandle::new(&mut lhs_input, &frontiers[1]);
+                let mut data_handle = FrontieredInputHandle::new(&mut data_input, &frontiers[1]);
                 let mut output_handle = output_wrapper.activate();
                 let mut loop_output_handle = loop_output_wrapper.activate();
                 let mut loop_output_handle1 = loop_output_wrapper1.activate();
-                logic(&mut time_handle, &mut lhs_handle, &mut output_handle, &mut loop_output_handle, &mut loop_output_handle1);
+                logic(&mut time_handle, &mut data_handle, &mut output_handle, &mut loop_output_handle, &mut loop_output_handle1);
             }
         });
         (output_stream, loop_output_stream, loop_output_stream1)
     }
 
-    fn ternary_frontier_flow_control_with_sum<Time: 'static + Clone, Constructor, Logic, TimePuller, DataPuller>(&self, rhs_stream: &Stream<G, Data>, time_stream: &Stream<G, Time>, time_pact: TimePuller, lhs_pact: DataPuller, rhs_pact: DataPuller, name: &str, summary_data: <G::Timestamp as Timestamp>::Summary, constructor: Constructor) -> (Stream<G, Data>, Stream<G, Data>, Stream<G, Data>, Stream<G, Data>)
+    fn temporal_ternary_frontier_flow_control_with_sum<Time: 'static + Clone, Constructor, Logic, TimePuller, DataPuller>(&self, rhs_stream: &Stream<G, Data>, time_stream: &Stream<G, Time>, time_pact: TimePuller, lhs_pact: DataPuller, rhs_pact: DataPuller, name: &str, summary_data: <G::Timestamp as Timestamp>::Summary, constructor: Constructor) -> (Stream<G, Data>, Stream<G, Data>, Stream<G, Data>, Stream<G, Data>)
         where Constructor: FnOnce(Capability<G::Timestamp>, OperatorInfo) -> Logic,
               Logic: FnMut(&mut FrontieredInputHandle<G::Timestamp, Time, TimePuller::Puller>,
                   &mut FrontieredInputHandle<G::Timestamp, Data, DataPuller::Puller>,
@@ -285,7 +325,7 @@ impl<G: Scope, Data: timely::Data> OperatorsWithSummary<G, Data> for Stream<G, D
         let operator_info = builder.operator_info();
 
         let mut time_input = builder.new_input(&time_stream, time_pact);
-        let mut lhs_input = builder.new_input(&self, lhs_pact);
+        let mut lhs_input = builder.new_input_connection(&self, lhs_pact, vec![Antichain::from_elem(summary_data.clone()); 4usize]);
         let mut rhs_input = builder.new_input(&rhs_stream, rhs_pact);
         let (mut loop_output_wrapper_alpha, loop_output_alpha) = builder.new_output();
         let (mut loop_putput_wrapper_beta, loop_output_beta) = builder.new_output();

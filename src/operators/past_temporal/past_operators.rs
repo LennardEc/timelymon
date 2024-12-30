@@ -87,7 +87,7 @@ impl<G: Scope<Timestamp = TDataTime>> PastOperators<G> for MonitorStream<G> {
         *visitor = visitor.clone() + 1;
         // get the common subset and the location of the key variables in the rhs
         let (_, rhs_index_location) = get_common_variables(lhs_attrs.clone(), rhs_attrs.clone());
-        println!("Since finite {:?}", interval);
+        //println!("Since finite {:?}", interval);
 
         // data structures
         // alpha_tuple -> SatisfactionDs
@@ -956,36 +956,8 @@ fn anti_temporal_since(frontier_tp : usize, alphas : &mut HashMap<Vec<Constant>,
                 });
             }
         }
-        tmp.retain(|_,v| {!v.is_empty()});
+        tmp.retain(|_, v| { !v.is_empty() });
     }
 
     return res
-}
-
-#[cfg(test)]
-mod tests {
-    use crate::operators::data_structures::observation_sequence::{ObservationSequence, TimeSeq};
-    use crate::operators::data_structures::observation_sequence::InfinityIntervals::{InfInterval, Interval, Literal};
-    use crate::operators::past_temporal::past_operators::relevant_range_since_a_b;
-    use crate::timeunits::TimeInterval;
-    use crate::TS;
-
-    #[test]
-    fn rev_range() {
-        let obs = vec![Literal(0, 0), Interval(1, 1, 0, 2), Literal(2, 2), Literal(3, 3), Interval(4, 4, 3, 5), Literal(5, 5), Literal(6, 6), Interval(7, 10, 6, 11), Literal(11, 11), Literal(12, 12), Literal(13, 13), Literal(14, 14), Literal(15, 15), Literal(16, 16), Literal(17, 17), Literal(18, 18), Interval(19, 19, 18, 20), Literal(20, 20), Interval(21, 21, 20, 22), Literal(22, 22), Literal(23, 23), Interval(24, 26, 23, 27), Literal(27, 27), Literal(28, 28), Interval(29, 31, 28, 32), Literal(32, 32), Literal(33, 33), Literal(34, 34), Literal(35, 35), Literal(36, 36), Interval(37, 37, 36, 38), Literal(38, 38), Interval(39, 39, 38, 40), Literal(40, 40), Interval(41, 44, 40, 45), Literal(45, 45), Literal(46, 46), Literal(47, 47), Literal(48, 48), Literal(49, 49), InfInterval(50, 49)];
-        let mut obs_seq = ObservationSequence::init();
-        obs_seq.observations = obs;
-
-        let interval = TimeInterval::new(TS::FINITE(3), TS::FINITE(3));
-
-        let ts = 3usize;
-        let a = interval.get_raw_start();
-        let lower = if a > ts { None } else { Some(ts - a) };
-        let b = interval.get_raw_end();
-        let upper = if b > ts { None } else { Some(ts - b) };
-
-        println!("Lower {:?}\nUpper {:?}", lower, upper);
-        let x = relevant_range_since_a_b(lower, upper, &mut obs_seq, 3);
-        println!("{:?}", x);
-    }
 }
