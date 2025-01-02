@@ -15,7 +15,8 @@ pub trait OverlapFreePartialSequencesFuture {
     fn insert_alpha(self: &mut Self, tp:usize, obs_seq: &mut ObservationSequence) -> Vec<(Valuation, Vec<Range<usize>>)>;
     fn insert_beta(self: &mut Self, tuple: Valuation, tp:usize, obs_seq: &mut ObservationSequence) -> (Valuation, Vec<Range<usize>>);
     fn insert_time(self: &mut Self, obs_seq: &mut ObservationSequence, relevant_range: Range<usize>, tp: usize) -> Vec<(Valuation, Vec<Range<usize>>)>;
-    fn clean_up(self: &mut Self, frontier_tp: usize, obs_seq: &mut ObservationSequence) -> bool;
+    fn clean_up(self: &mut Self, frontier_tp: usize, obs_seq: &mut ObservationSequence, minimal_gap: Option<&usize>) -> bool;
+    fn get_pseq(self: &mut Self) -> &ReducedPartialSequence;
     fn contains_tp(self: &mut Self, tp: usize) -> bool;
 }
 
@@ -277,7 +278,7 @@ pub struct BetaAlphaSequence0 {
     alpha_variant: fn(&mut BetaAlphaSequence0, usize, &mut ObservationSequence) -> Vec<(Valuation, Vec<Range<usize>>)>,
     time_variant: fn(&mut BetaAlphaSequence0, &mut ObservationSequence, Range<usize>, usize) -> Vec<(Valuation, Vec<Range<usize>>)>,
 
-    clean_up: fn(&mut BetaAlphaSequence0, usize, &mut ObservationSequence) -> bool,
+    clean_up: fn(&mut BetaAlphaSequence0, usize, &mut ObservationSequence, Option<&usize>) -> bool,
 }
 
 impl OverlapFreePartialSequencesFuture for BetaAlphaSequence0 {
@@ -293,8 +294,12 @@ impl OverlapFreePartialSequencesFuture for BetaAlphaSequence0 {
         (self.time_variant)(self, obs_seq, relevant_range, tp)
     }
 
-    fn clean_up(self: &mut Self, frontier_tp: usize, obs_seq: &mut ObservationSequence) -> bool{
-        (self.clean_up)(self, frontier_tp, obs_seq)
+    fn clean_up(self: &mut Self, frontier_tp: usize, obs_seq: &mut ObservationSequence, minimal_gap: Option<&usize>) -> bool{
+        (self.clean_up)(self, frontier_tp, obs_seq, minimal_gap)
+    }
+
+    fn get_pseq(self: &mut Self) -> &ReducedPartialSequence {
+        &self.satisfactions
     }
 
     fn contains_tp(self: &mut Self, tp: usize) -> bool {
@@ -311,7 +316,7 @@ pub struct BetaAlphaSequenceA {
     alpha_variant: fn(&mut BetaAlphaSequenceA, usize, &mut ObservationSequence) -> Vec<(Valuation, Vec<Range<usize>>)>,
     time_variant: fn(&mut BetaAlphaSequenceA, &mut ObservationSequence, Range<usize>, usize) -> Vec<(Valuation, Vec<Range<usize>>)>,
 
-    clean_up: fn(&mut BetaAlphaSequenceA, usize, &mut ObservationSequence) -> bool,
+    clean_up: fn(&mut BetaAlphaSequenceA, usize, &mut ObservationSequence, Option<&usize>) -> bool,
 }
 
 impl OverlapFreePartialSequencesFuture for BetaAlphaSequenceA {
@@ -327,8 +332,12 @@ impl OverlapFreePartialSequencesFuture for BetaAlphaSequenceA {
         (self.time_variant)(self, obs_seq, relevant_range, tp)
     }
 
-    fn clean_up(self: &mut Self, frontier_tp: usize, obs_seq: &mut ObservationSequence) -> bool{
-        (self.clean_up)(self, frontier_tp, obs_seq)
+    fn clean_up(self: &mut Self, frontier_tp: usize, obs_seq: &mut ObservationSequence, minimal_gap: Option<&usize>) -> bool{
+        (self.clean_up)(self, frontier_tp, obs_seq, minimal_gap)
+    }
+
+    fn get_pseq(self: &mut Self) -> &ReducedPartialSequence {
+        &self.satisfactions
     }
 
     fn contains_tp(self: &mut Self, tp: usize) -> bool {

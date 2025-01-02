@@ -45,6 +45,7 @@ pub trait ReducedSatisfactionDs {
     // cutoff at tp but do not connect
     fn get_prefix(self: &mut Self, tp: usize) -> Option<Intervals>;
     fn contains(self: &mut Self, tp: usize) -> bool;
+    fn has_gap(self: &mut Self, inclusive_bound: usize) -> Option<usize>;
     fn clean_up(self: &mut Self, time_point: usize);
 }
 
@@ -315,7 +316,7 @@ impl ReducedSatisfactionDs for ReducedPartialSequence {
                 let has_pred = index > 0;
                 match self.satisfactions[index] {
                     Literal(a) => {
-                        if tp == a as usize || (a+1) as usize == tp{
+                        if tp == a as usize || (a+1) as usize == tp {
                             return Some(Literal(a))
                         }
 
@@ -352,6 +353,32 @@ impl ReducedSatisfactionDs for ReducedPartialSequence {
                 }
             }
         } else { false }
+    }
+
+    fn has_gap(self: &mut Self, inclusive_bound: usize) -> Option<usize> {
+        if self.satisfactions.is_empty() { return None }
+        if let Some(index) = find_index_neg(&self.satisfactions, inclusive_bound) {
+            if index == self.satisfactions.len() {
+                return Some(inclusive_bound)
+            }
+
+            match self.satisfactions[index] {
+                Literal(x) => {
+                    if inclusive_bound == x as usize { None } else {
+                        if x == 0 { None } else { Some(x as usize - 1) }
+                    }
+                }
+                Interval(x, y) => {
+                    if inclusive_bound >= x as usize && inclusive_bound <= y as usize {
+                        if x == 0 { None } else { Some(x as usize - 1) }
+                    } else {
+                        if x == 0 { None } else { Some(x as usize - 1) }
+                    }
+                }
+            }
+        } else {
+            None
+        }
     }
 
     fn clean_up(self: &mut Self, tp: usize) {
@@ -396,8 +423,24 @@ impl ReducedSatisfactionDs for ReducedPartialSequence {
 #[cfg(test)]
 mod test {
     use itertools::Itertools;
-    use crate::operators::data_structures::overlap_free_partial_sequences::reduced_partial_sequence::{find_index_neg, ReducedPartialSequence, ReducedSatisfactionDs};
+    use crate::operators::data_structures::overlap_free_partial_sequences::reduced_partial_sequence::{ReducedPartialSequence, ReducedSatisfactionDs};
     use crate::types::Intervals::{Interval, Literal};
+
+    #[test]
+    fn has_gap() {
+        let mut p = ReducedPartialSequence::empty();
+        p.satisfactions = vec![Interval(5,10), Interval(12,20)];
+
+        assert_eq!(Some(11), p.has_gap(11));
+        assert_eq!(Some(4), p.has_gap(10));
+        assert_eq!(Some(4), p.has_gap(5));
+        assert_eq!(Some(4), p.has_gap(3));
+
+        assert_eq!(Some(11), p.has_gap(12));
+        assert_eq!(Some(11), p.has_gap(13));
+        assert_eq!(Some(21), p.has_gap(21));
+        assert_eq!(Some(11), p.has_gap(11));
+    }
 
     #[test]
     fn get_seq_prefix() {

@@ -10,6 +10,7 @@ use crate::types::{OperatorOptions, Valuation, TDataTime};
 use crate::types::TDataTime::{TimePoint, Top};
 use crate::operators::data_structures::observation_sequence::{InfinityIntervalsReturn, ObservationSequence, TimeSeq};
 use crate::operators::data_structures::observation_sequence::InfinityIntervalsReturn::Literal;
+use crate::operators::data_structures::observation_sequence::TimeMode::Past;
 use crate::operators::data_structures::overlap_free_partial_sequences::past::overlap_free_partial_sequence::{init_overlap_free_partial_past, OverlapFreePartialSequencesPast};
 use crate::operators::data_structures::overlap_free_sequences::past::overlap_free_sequence::{init_overlap_free_past, OverlapFreeSequencesPast};
 use crate::operators::data_structures::partial_sequence::{contains, PartialSequence, SatisfactionDs};
@@ -92,7 +93,7 @@ impl<G: Scope<Timestamp = TDataTime>> PastOperators<G> for MonitorStream<G> {
         // data structures
         // alpha_tuple -> SatisfactionDs
         let mut alphas: HashMap<Vec<Constant>, Box<dyn OverlapFreePartialSequencesPast>> = HashMap::with_capacity(8);
-        let mut obs_seq = ObservationSequence::init();
+        let mut obs_seq = ObservationSequence::init(Past);
         let mut results: HashMap<usize, Vec<Valuation>> = HashMap::with_capacity(8);
 
         let top_chain = Antichain::from_elem(Top);
@@ -231,7 +232,7 @@ impl<G: Scope<Timestamp = TDataTime>> PastOperators<G> for MonitorStream<G> {
         // data structures
         // alpha_tuple -> SatisfactionDs
         let mut alphas: HashMap<Vec<Constant>, Box<dyn OverlapFreePartialSequencesPast>> = HashMap::with_capacity(8);
-        let mut obs_seq = ObservationSequence::init();
+        let mut obs_seq = ObservationSequence::init(Past);
         let mut results: HashMap<usize, Vec<Valuation>> = HashMap::with_capacity(8);
 
         let top_chain = Antichain::from_elem(Top);
@@ -409,7 +410,7 @@ impl<G: Scope<Timestamp = TDataTime>> PastOperators<G> for MonitorStream<G> {
 
     fn once_finite(&self, visitor: &mut usize, time_stream: &TimeStream<G>, attrs: &Vec<String>, interval: TimeInterval, options: OperatorOptions) -> (Vec<String>, MonitorStream<G>, MonitorStream<G>, MonitorStream<G>) {
         *visitor = visitor.clone() + 1;
-        let mut obs_seq = ObservationSequence::init();
+        let mut obs_seq = ObservationSequence::init(Past);
         let level = options.get_past_flow_control_level();
         let top_chain = Antichain::from_elem(Top);
 
@@ -548,7 +549,7 @@ impl<G: Scope<Timestamp = TDataTime>> PastOperators<G> for MonitorStream<G> {
         *visitor = visitor.clone() + 1;
         // get the common subset and the location of the key variables in the rhs
         // data structures
-        let mut obs_seq = ObservationSequence::init();
+        let mut obs_seq = ObservationSequence::init(Past);
         let level = options.get_past_flow_control_level();
         let top_chain = Antichain::from_elem(Top);
         // Result: save time together with data, in each iteration iterate of each non empty entrance and send data

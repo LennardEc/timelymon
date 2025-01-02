@@ -275,16 +275,14 @@ fn insert_alpha_sats_update_multiple(sats: &mut FutureSats0, new_interval: Inter
 pub fn update_time_variant(beta_alpha: &mut BetaAlphaSequence0, obs_seq: &mut ObservationSequence, relevant_range: Range<usize>, _tp: usize) -> Vec<(Valuation, Vec<Range<usize>>)> { vec![] }
 
 
-pub fn clean_up(beta_alpha: &mut BetaAlphaSequence0, frontier_tp: usize, _obs_seq: &mut ObservationSequence) -> bool {
-    /*beta_alpha.subscribers.retain(|_, betas| {
+pub fn clean_up(beta_alpha: &mut BetaAlphaSequence0, frontier_tp: usize, _obs_seq: &mut ObservationSequence, minimal_gap: Option<&usize>) -> bool {
+    beta_alpha.subscribers.retain(|_, betas| {
         betas.timepoints.remove(&frontier_tp);
         let mut remove = false;
         if let Some(beta) = betas.satisfactions_sat_0.get(0) {
             if beta.tp <= frontier_tp && beta.highest_seq < frontier_tp {
                 remove = true;
-            } else {
-                if beta.highest_out <= frontier_tp { remove = true; }
-            }
+            } else { if beta.highest_out <= frontier_tp { remove = true; } }
         }
 
         if remove { let _ = betas.satisfactions_sat_0.remove(0); }
@@ -292,10 +290,9 @@ pub fn clean_up(beta_alpha: &mut BetaAlphaSequence0, frontier_tp: usize, _obs_se
         !betas.satisfactions_sat_0.is_empty()
     });
 
-    if frontier_tp > 0 {
-        beta_alpha.satisfactions.clean_up(frontier_tp - 1);
+    if let Some(min) = minimal_gap {
+        beta_alpha.satisfactions.clean_up(*min);
     }
 
-    !(beta_alpha.subscribers.is_empty() && beta_alpha.satisfactions.satisfactions.is_empty())*/
-    true
+    !(beta_alpha.subscribers.is_empty() && beta_alpha.satisfactions.satisfactions.is_empty())
 }

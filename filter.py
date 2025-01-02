@@ -17,7 +17,7 @@ def filter_lines(input_file, output_file):
                     x0, x1 = map(int, values.split(','))  # Split and convert to integers
                     # Int(39461362), Int(1)
                     # Int(359656121), Int(1)
-                    if x0==27434069 and x1==5:
+                    if x0==91243946 and x1==10:
                         # Write the line to the output file if conditions are met
                         outfile.write(line + '\n')
                 except (ValueError, IndexError):
@@ -45,7 +45,7 @@ def filter_lines_csv(input_file, output_file):
                     
                     # [[Int(4), Int(11840893)]
                     # 359656121
-                    if x0==27434069 and x1==5: #x0 == 930214420 and x1 == 12:
+                    if x0==91243946 and x1==10: #x0 == 930214420 and x1 == 12:
                         # Write the line to the output file if conditions are met
                         outfile.write(line)
                 except IndexError:

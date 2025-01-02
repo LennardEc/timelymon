@@ -501,7 +501,7 @@ fn time_update_multiple(sats: &mut FutureSats0, new_interval: Intervals, interva
 
 
 
-pub fn clean_up(beta_alpha: &mut BetaAlphaSequence0, frontier_tp: usize, _obs_seq: &mut ObservationSequence) -> bool {
+pub fn clean_up(beta_alpha: &mut BetaAlphaSequence0, frontier_tp: usize, _obs_seq: &mut ObservationSequence, _minimal_gap: Option<&usize>) -> bool {
     beta_alpha.subscribers.retain(|_, betas| {
         betas.timepoints.remove(&frontier_tp);
         let mut remove = false;

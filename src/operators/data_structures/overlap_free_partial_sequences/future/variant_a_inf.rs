@@ -848,8 +848,6 @@ fn unpark_sats(sats: &mut FutureSatsA, lower_ind: usize, upper_ind: usize, new_i
                     if sat.init {
                         to_remove.push(index);
                     }
-
-                    //println!("   after sat {:?}", sat);
                 }
             }
         }
@@ -869,11 +867,11 @@ fn unpark_sats(sats: &mut FutureSatsA, lower_ind: usize, upper_ind: usize, new_i
 
 
 
-pub fn clean_up(beta_alpha: &mut BetaAlphaSequenceA, frontier_tp: usize, obs_seq: &mut ObservationSequence) -> bool {
-    /*beta_alpha.subscribers.retain(|val, betas| {
+pub fn clean_up(beta_alpha: &mut BetaAlphaSequenceA, frontier_tp: usize, obs_seq: &mut ObservationSequence, minimal_gap: Option<&usize>) -> bool {
+    beta_alpha.subscribers.retain(|val, betas| {
         let mut remove = false;
         betas.timepoints.remove(&frontier_tp);
-        if let Some(beta) = betas.beta_satisfactions_sat_a.get(0) {
+        if let Some(beta) = betas.satisfactions_sat_a.get(0) {
             if beta.current_tp <= frontier_tp && beta.highest_seq < frontier_tp {
                 remove = true;
             } else {
@@ -891,10 +889,13 @@ pub fn clean_up(beta_alpha: &mut BetaAlphaSequenceA, frontier_tp: usize, obs_seq
             }
         }
 
-        if remove {
-            let _ = betas.beta_satisfactions_sat_a.remove(0);
+        if remove { let _ = betas.satisfactions_sat_a.remove(0); }
+        let mut park_remove = false;
+        if let Some(sats) = betas.parked.get(0) {
+            park_remove = sats.current_tp <= frontier_tp;
         }
 
+        if park_remove { let _ = betas.parked.remove(0); }
 
         !(betas.beta_satisfactions_sat_a.is_empty() && betas.parked.is_empty())
     });

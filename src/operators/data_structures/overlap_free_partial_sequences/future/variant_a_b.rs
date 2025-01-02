@@ -510,14 +510,14 @@ fn insert_alpha_sats_update_different_tp(sats: &mut FutureSatsA, new_interval: I
 }
 
 fn insert_alpha_compute_sat(obs_seq: &mut ObservationSequence, interval: TimeInterval, tp: usize) -> Option<(usize, usize)> {
-    println!("obs {:?}", obs_seq.observations);
+    //println!("obs {:?}", obs_seq.observations);
     let x = match obs_seq.associated_interval_tp(tp) {
         InfinityIntervalsReturn::Literal(beta_ts) => {
-            println!(" Literal {:?}", beta_ts);
+            //println!(" Literal {:?}", beta_ts);
             let low_ts = if beta_ts >= interval.get_raw_end() {beta_ts - interval.get_raw_end()} else {0};
             let up_ts =  if beta_ts >= interval.get_raw_start() { beta_ts - interval.get_raw_start() } else { 0 };
-            println!("    {:?}", (low_ts, up_ts));
-            println!("    {:?}", obs_seq.associated_interval_ts_exact(low_ts, up_ts));
+            //println!("    {:?}", (low_ts, up_ts));
+            //println!("    {:?}", obs_seq.associated_interval_ts_exact(low_ts, up_ts));
             if beta_ts >= interval.get_raw_start() {
                 match obs_seq.associated_interval_ts_exact(low_ts, up_ts) {
                     InfinityIntervalsReturn::Literal(b) => { Some((b, b)) }
@@ -527,11 +527,11 @@ fn insert_alpha_compute_sat(obs_seq: &mut ObservationSequence, interval: TimeInt
             } else { None }
         }
         InfinityIntervalsReturn::Interval(low_ts, up_ts) => {
-            println!(" Interval {:?}", (low_ts, up_ts));
+            //println!(" Interval {:?}", (low_ts, up_ts));
             let lower = if up_ts >= interval.get_raw_end() { up_ts - interval.get_raw_end() } else { 0 };
             let upper = if low_ts >= interval.get_raw_start() { low_ts - interval.get_raw_start() } else { 0 };
-            println!("    {:?}", (lower, upper));
-            println!("    {:?}", obs_seq.associated_interval_ts_exact(lower, upper));
+            //println!("    {:?}", (lower, upper));
+            //println!("    {:?}", obs_seq.associated_interval_ts_exact(lower, upper));
             if lower < upper {
                 match obs_seq.associated_interval_ts_exact(lower, upper) {
                     InfinityIntervalsReturn::Literal(b) => { Some((b, b)) }
@@ -558,6 +558,8 @@ pub fn update_time_variant(beta_alpha: &mut BetaAlphaSequenceA, obs_seq: &mut Ob
         let new_interval_op = beta_alpha.satisfactions.get_prefix(tp);
         for (valuation, sats) in beta_alpha.subscribers.iter_mut() {
             if !sats.satisfactions_sat_a.is_empty() || !sats.parked.is_empty() {
+                //println!("obs {:?}\nSeq {:?}\nSats {:?}", obs_seq.observations,
+                //         beta_alpha.satisfactions.satisfactions.clone(), (sats.satisfactions_sat_a.clone(), sats.parked.clone()));
                 let res = update_time_sats(sats, new_interval_op, beta_alpha.interval, obs_seq, &relevant_range, tp);
                 if !res.is_empty() { result.push((valuation.clone(), res)); }
             }
@@ -572,8 +574,6 @@ fn update_time_sats(sats: &mut FutureSatsA, new_interval_op: Option<Intervals>, 
         let relevant_interval = Interval(relevant_range.start as u64, relevant_range.end as u64);
         let range_opt = sats.relevant_sats_a_b(relevant_interval);
         let parked_opt = sats.relevant_sats_parked_a_b(relevant_interval);
-
-        //println!("parked {:?}   ind {:?}", parked_opt, range_opt);
 
         if range_opt.is_none() && parked_opt.is_none() { return vec![] }
 
@@ -804,6 +804,7 @@ fn unpark_sats(sats: &mut FutureSatsA, lower_ind: usize, upper_ind: usize, new_i
             if relevant && connect {
                 sat.lowest_seq = min(sat.lowest_out, lower);
                 if let Some((new_low, new_up)) = insert_alpha_compute_sat(obs_seq, interval, sat.current_tp) {
+                    //println!("   Sats {:?}\n      new low {:?}    new up {:?}", sat, new_low, new_up);
                     // highest_seq is always connected to tp
                     let adj_new_low = if new_low < sat.lowest_seq { sat.lowest_seq } else { new_low };
                     let adj_new_up = if new_up > sat.highest_seq { sat.highest_seq } else { new_up };
@@ -865,7 +866,7 @@ fn unpark_sats(sats: &mut FutureSatsA, lower_ind: usize, upper_ind: usize, new_i
 
 
 
-pub fn clean_up(beta_alpha: &mut BetaAlphaSequenceA, frontier_tp: usize, obs_seq: &mut ObservationSequence) -> bool {
+pub fn clean_up(beta_alpha: &mut BetaAlphaSequenceA, frontier_tp: usize, obs_seq: &mut ObservationSequence, _minimal_gap: Option<&usize>) -> bool {
     beta_alpha.subscribers.retain(|val, betas| {
         let mut remove = false;
         betas.timepoints.remove(&frontier_tp);
@@ -887,10 +888,13 @@ pub fn clean_up(beta_alpha: &mut BetaAlphaSequenceA, frontier_tp: usize, obs_seq
             }
         }
 
-        if remove {
-            let _ = betas.satisfactions_sat_a.remove(0);
+        if remove { let _ = betas.satisfactions_sat_a.remove(0); }
+        let mut park_remove = false;
+        if let Some(sats) = betas.parked.get(0) {
+            park_remove = sats.current_tp <= frontier_tp;
         }
 
+        if park_remove { let _ = betas.parked.remove(0); }
         !(betas.satisfactions_sat_a.is_empty() && betas.parked.is_empty())
     });
 

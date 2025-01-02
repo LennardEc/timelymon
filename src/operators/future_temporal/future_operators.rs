@@ -1,6 +1,7 @@
 use std::cmp::{max, min};
 use std::collections::{HashMap, HashSet};
 use std::ops::Range;
+use itertools::Itertools;
 use timely::dataflow::{Scope, Stream};
 use timely::dataflow::channels::pact::Pipeline;
 use timely::dataflow::operators::{FrontierNotificator, Operator};
@@ -11,7 +12,9 @@ use crate::types::{OperatorOptions, Valuation, TDataTime};
 use crate::types::TDataTime::{TimePoint, Top};
 use crate::operators::data_structures::observation_sequence::{InfinityIntervalsReturn, ObservationSequence, TimeSeq};
 use crate::operators::data_structures::observation_sequence::InfinityIntervalsReturn::Literal;
+use crate::operators::data_structures::observation_sequence::TimeMode::Future;
 use crate::operators::data_structures::overlap_free_partial_sequences::future::overlap_free_partial_sequence::{init_overlap_free_partial_future, OverlapFreePartialSequencesFuture};
+use crate::operators::data_structures::overlap_free_partial_sequences::reduced_partial_sequence::ReducedSatisfactionDs;
 use crate::operators::data_structures::overlap_free_sequences::future::overlap_free_sequence::{init_overlap_free_future, OverlapFreeSequencesFuture};
 use crate::operators::data_structures::partial_sequence::{contains, PartialSequence, SatisfactionDs};
 use crate::operators::non_temporal_shared_functions::{get_common_variables, split_keys_values};
@@ -110,7 +113,7 @@ impl<G: Scope<Timestamp = TDataTime>> FutureOperators<G> for MonitorStream<G> {
         // data structures
         // alpha_tuple -> SatisfactionDs
         let mut alphas: HashMap<Vec<Constant>, Box<dyn OverlapFreePartialSequencesFuture>> = HashMap::with_capacity(8);
-        let mut obs_seq = ObservationSequence::init();
+        let mut obs_seq = ObservationSequence::init(Future);
         let mut results: HashMap<usize, Vec<Valuation>> = HashMap::with_capacity(8);
 
         let index = self.scope().index();
@@ -230,7 +233,7 @@ impl<G: Scope<Timestamp = TDataTime>> FutureOperators<G> for MonitorStream<G> {
                                         }
 
                                         alphas.retain(|_, beta| {
-                                            beta.clean_up(a, &mut obs_seq)
+                                            beta.clean_up(a, &mut obs_seq, None)
                                         });
 
                                         //println!("@{:?} frontier  a {:?}", tp, a);
@@ -270,7 +273,7 @@ impl<G: Scope<Timestamp = TDataTime>> FutureOperators<G> for MonitorStream<G> {
         // data structures
         // alpha_tuple -> SatisfactionDs
         let mut alphas: HashMap<Vec<Constant>, Box<dyn OverlapFreePartialSequencesFuture>> = HashMap::with_capacity(8);
-        let mut obs_seq = ObservationSequence::init();
+        let mut obs_seq = ObservationSequence::init(Future);
         let mut results: HashMap<usize, Vec<Valuation>> = HashMap::with_capacity(8);
 
         let index = self.scope().index();
@@ -385,18 +388,28 @@ impl<G: Scope<Timestamp = TDataTime>> FutureOperators<G> for MonitorStream<G> {
                                 //println!("Cut_off {:?}", cut_off);
                                 match obs_seq.associated_interval_ts_exact(cut_off, cut_off) {
                                     Literal(a) | InfinityIntervalsReturn::Interval(a, _) => {
-                                        //println!("  frontier {:?} a {:?}", tp,  a);
-                                        if let Some(cap) = cap.as_mut() {
-                                            //cap.downgrade(&TimePoint(a));
+                                        let mut gaps: Vec<usize> = Vec::with_capacity(alphas.len());
+                                        let mut no_gap = false;
+                                        alphas.iter_mut().for_each(|(_, pseq)| {
+                                            if let Some(gap) = pseq.get_pseq().clone().has_gap(*tp) {
+                                                gaps.push(gap)
+                                            } else { no_gap = true }
+                                        });
+
+                                        //println!("Gaps {:?}\n  {:?}", gaps, no_gap);
+                                        let max_gap = if !no_gap && !gaps.is_empty() { gaps.iter().max() } else { None };
+                                        if let Some(max_gaps) = max_gap {
+                                            if let Some(cap) = cap.as_mut() {
+                                                //println!("Update to cap {:?}", min_gaps);
+                                                cap.downgrade(&TimePoint(*max_gaps));
+                                            }
                                         }
 
-                                        /*alphas.retain(|_, beta| {
-                                            !beta.clean_up(a, &mut obs_seq)
-                                        });*/
+                                        alphas.retain(|_, beta| {
+                                            beta.clean_up(a, &mut obs_seq, max_gap)
+                                        });
 
-                                        /*if a > 0 {
-                                            obs_seq.clean_up(a-1);
-                                        }*/
+                                        obs_seq.clean_up(a);
                                     }
                                     _ => {}
                                 };
@@ -714,7 +727,7 @@ impl<G: Scope<Timestamp = TDataTime>> FutureOperators<G> for MonitorStream<G> {
 
     fn eventually_finite(&self, visitor: &mut usize, time_stream: &TimeStream<G>, attrs: &Vec<String>, interval: TimeInterval, options: OperatorOptions) -> (Vec<String>, MonitorStream<G>, MonitorStream<G>, MonitorStream<G>) {
         *visitor = visitor.clone() + 1;
-        let mut obs_seq = ObservationSequence::init();
+        let mut obs_seq = ObservationSequence::init(Future);
         let level = options.get_future_flow_control_level();
         let top_chain = Antichain::from_elem(Top);
 
@@ -833,7 +846,7 @@ impl<G: Scope<Timestamp = TDataTime>> FutureOperators<G> for MonitorStream<G> {
 
     fn eventually_infinite(&self, visitor: &mut usize, time_stream: &TimeStream<G>, attrs: &Vec<String>, interval: TimeInterval, options: OperatorOptions) -> (Vec<String>, MonitorStream<G>, MonitorStream<G>, MonitorStream<G>) {
         *visitor = visitor.clone() + 1;
-        let mut obs_seq = ObservationSequence::init();
+        let mut obs_seq = ObservationSequence::init(Future);
         let level = options.get_future_flow_control_level();
         let top_chain = Antichain::from_elem(Top);
 
