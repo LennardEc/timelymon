@@ -108,9 +108,9 @@ impl<G: Scope, Data: timely::Data> PastOperatorsTemplate<G, Data> for Stream<G, 
         let (mut loop_output_wrapper1, loop_output_stream1) = builder.new_output();
         let (mut output_wrapper, output_stream) = builder.new_output();
 
-        let mut time_input = builder.new_input(&time_stream, time_pact);//, vec![Antichain::from_elem(summary_data.clone()); 3usize]);
-        let mut data_input = builder.new_input_connection(&self, data_pact,
-                                                          vec![Antichain::from_elem(Default::default()), Antichain::from_elem(Default::default()), Antichain::from_elem(summary_data.clone())]);
+        let mut time_input = builder.new_input_connection(&time_stream, time_pact, vec![Antichain::from_elem(summary_data.clone()); 3usize]);
+        let mut data_input = builder.new_input_connection(&self, data_pact, vec![Antichain::from_elem(summary_data.clone()); 3usize]);
+                                                          //vec![Antichain::from_elem(Default::default()), Antichain::from_elem(Default::default()), Antichain::from_elem(summary_data.clone())]);
 
         builder.build(move |mut capability| {
             let capability = capability.pop().unwrap();

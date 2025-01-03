@@ -100,7 +100,6 @@ impl<G: Scope<Timestamp = TDataTime>> PastOperators<G> for MonitorStream<G> {
         let level = options.get_past_flow_control_level();
         let relevant_range = if interval.get_raw_start() == 0 { relevant_range_0_b } else { relevant_range_since_a_b };
 
-        let out = stream_out_range;
         let (output_stream, alpha_feedback, beta_feedback, time_feedback) =
             self.past_ternary_frontier_flow_control(&rhs_stream, &time_stream, Pipeline, Pipeline, Pipeline, "Since finite", TimePoint(1), move |capability, _| {
             let mut time_vec = Vec::new();
@@ -130,7 +129,7 @@ impl<G: Scope<Timestamp = TDataTime>> PastOperators<G> for MonitorStream<G> {
                                     //dprintln(format!("\n\n@{:?} Time: {:?}  B {:?}", tp, tup, interval.get_raw_end()));
                                     if !vals.is_empty() {
                                         //dprintln(format!("\n\n@{:?} Time: {:?}  B {:?}\n Time Vals: {:?}", tp, tup, interval.get_raw_end(), vals));
-                                        out(vals, tup, &mut results);
+                                        stream_out_range(vals, tup, &mut results);
                                     }
                                 }
                             }
@@ -151,16 +150,14 @@ impl<G: Scope<Timestamp = TDataTime>> PastOperators<G> for MonitorStream<G> {
                                 // attempt update
                                 if let Some(pseq) = alphas.get_mut(&tuple) {
                                     for (tup, vals) in pseq.insert_alpha(tp, &mut obs_seq) {
-                                        if !vals.is_empty() { out(vals, tup, &mut results); }
+                                        if !vals.is_empty() { stream_out_range(vals, tup, &mut results); }
                                     }
                                 }
                             } else {
                                 // create ds entry and done
                                 let mut pseq = init_overlap_free_partial_past(interval);
                                 for (tup, vals) in pseq.insert_alpha(tp, &mut obs_seq) {
-                                    if !vals.is_empty() {
-                                        out(vals, tup, &mut results);
-                                    }
+                                    if !vals.is_empty() { stream_out_range(vals, tup, &mut results); }
                                 }
                                 alphas.insert(tuple, pseq);
                             }
@@ -181,12 +178,12 @@ impl<G: Scope<Timestamp = TDataTime>> PastOperators<G> for MonitorStream<G> {
                             if alphas.contains_key(&key_assignments) {
                                 if let Some(pseq) = alphas.get_mut(&key_assignments) {
                                     let res = pseq.insert_beta(tuple, tp, &mut obs_seq);
-                                    out(res.1, res.0, &mut results);
+                                    stream_out_range(res.1, res.0, &mut results);
                                 }
                             } else {
                                 let mut pseq = init_overlap_free_partial_past(interval);
                                 let res = pseq.insert_beta(tuple, tp, &mut obs_seq);
-                                out(res.1, res.0, &mut results);
+                                stream_out_range(res.1, res.0, &mut results);
                                 alphas.insert(key_assignments, pseq);
                             }
 
@@ -240,7 +237,6 @@ impl<G: Scope<Timestamp = TDataTime>> PastOperators<G> for MonitorStream<G> {
         let level = options.get_past_flow_control_level();
         let relevant_range = if interval.get_raw_start() == 0 { relevant_range_0_b } else { relevant_range_a_b };
 
-        let out = stream_out_range;
         let (output_stream, alpha_feedback, beta_feedback, time_feedback) =
             self.past_ternary_frontier_flow_control(&rhs_stream, &time_stream, Pipeline, Pipeline, Pipeline, "Since infinite", TimePoint(1), move |capability, _| {
             let mut time_vec = Vec::new();
@@ -268,7 +264,7 @@ impl<G: Scope<Timestamp = TDataTime>> PastOperators<G> for MonitorStream<G> {
                             if let Some(relevant_range) = relevant_range_opt {
                                 for (_, alpha) in alphas.iter_mut() {
                                     for (tup, vals) in alpha.insert_time(&mut obs_seq, relevant_range.clone(), tp) {
-                                        if !vals.is_empty() { out(vals, tup, &mut results); }
+                                        if !vals.is_empty() { stream_out_range(vals, tup, &mut results); }
                                     }
                                 }
                             }
@@ -286,14 +282,14 @@ impl<G: Scope<Timestamp = TDataTime>> PastOperators<G> for MonitorStream<G> {
                             if alphas.contains_key(&tuple) {
                                 if let Some(pseq) = alphas.get_mut(&tuple) {
                                     for (tup, vals) in pseq.insert_alpha(tp, &mut obs_seq) {
-                                        if !vals.is_empty() { out(vals, tup, &mut results); }
+                                        if !vals.is_empty() { stream_out_range(vals, tup, &mut results); }
                                     }
                                 }
                             } else {
                                 // create ds entry and done
                                 let mut pseq = init_overlap_free_partial_past(interval);
                                 for (tup, vals) in pseq.insert_alpha(tp, &mut obs_seq) {
-                                    if !vals.is_empty() { out(vals, tup, &mut results); }
+                                    if !vals.is_empty() { stream_out_range(vals, tup, &mut results); }
                                 }
                                 alphas.insert(tuple, pseq);
                             }
@@ -313,12 +309,12 @@ impl<G: Scope<Timestamp = TDataTime>> PastOperators<G> for MonitorStream<G> {
                             if alphas.contains_key(&key_assignments) {
                                 if let Some(pseq) = alphas.get_mut(&key_assignments) {
                                     let res = pseq.insert_beta(tuple, tp, &mut obs_seq);
-                                    out(res.1, res.0, &mut results);
+                                    stream_out_range(res.1, res.0, &mut results);
                                 }
                             } else {
                                 let mut pseq = init_overlap_free_partial_past(interval);
                                 let res = pseq.insert_beta(tuple, tp, &mut obs_seq);
-                                out(res.1, res.0, &mut results);
+                                stream_out_range(res.1, res.0, &mut results);
                                 alphas.insert(key_assignments, pseq);
                             }
                         };
@@ -361,10 +357,10 @@ impl<G: Scope<Timestamp = TDataTime>> PastOperators<G> for MonitorStream<G> {
         let mut tp_to_ts : HashMap<usize, usize> = HashMap::new();
         let mut stash : HashMap<usize, Vec<Vec<Constant>>> = HashMap::new();
 
-        let (output,_,_) = self.past_binary_frontier_flow_control(time_stream, Pipeline, Pipeline, "Prev", TimePoint(1), |_, _| {
+        let output = self.past_binary_frontier(time_stream, Pipeline, Pipeline, "Prev", TimePoint(1), |_, _| {
             let mut time_vec = Vec::new();
             let mut data_vec = Vec::new();
-            move |time_input, data_input, output, _, _| {
+            move |time_input, data_input, output| {
                 time_input.for_each(|time, data| {
                     if let TimePoint(tp) = time.time().clone() {
                         data.swap(&mut time_vec);
@@ -414,20 +410,17 @@ impl<G: Scope<Timestamp = TDataTime>> PastOperators<G> for MonitorStream<G> {
         *visitor = visitor.clone() + 1;
         let mut obs_seq = ObservationSequence::init(Past);
         let level = options.get_past_flow_control_level();
-        let top_chain = Antichain::from_elem(Top);
 
         let mut results: HashMap<usize, Vec<Valuation>> = HashMap::with_capacity(8);
         let mut betas: HashMap<Vec<Constant>, Box<dyn OverlapFreeSequencesPast>> = HashMap::with_capacity(8);
 
         let once_relevant_range = if interval.get_raw_start() == 0 { relevant_range_0_b } else { relevant_range_a_b };
-        let out = stream_out_range;
 
         let (output_stream, output_time, output_data) =
-            self.past_binary_frontier_flow_control(time_stream, Pipeline, Pipeline, "Once finite", TimePoint(1),move |_, _info| {
+            self.past_binary_frontier_flow_control(time_stream, Pipeline, Pipeline, "Once finite", TimePoint(0),move |_, _info| {
             let mut data_vec = Vec::new();
             let mut time_vec = Vec::new();
             let mut notifier = FrontierNotificator::new();
-            //let mut cap = if interval.get_raw_start() == 0 {Some(capability)} else {Some(capability.delayed(&TimePoint(1)))};
 
             move |time_input, data_input, output, time_feedback, data_feedback| {
                 time_input.for_each(|time, data| {
@@ -447,23 +440,19 @@ impl<G: Scope<Timestamp = TDataTime>> PastOperators<G> for MonitorStream<G> {
                         if let Some(relevant_range) = relevant_range_opt {
                             for (beta, beta_sats) in betas.iter_mut() {
                                 let res = beta_sats.update(interval, &mut obs_seq, relevant_range.clone());
-                                if !res.is_empty() {
-                                    out(res, beta.clone(), &mut results);
-                                }
+                                if !res.is_empty() { stream_out_range(res, beta.clone(), &mut results); }
                             }
                         }
 
-                        if level == Simple || level == Advanced {
-                            time_feedback.session(&time).give(vec![]);
-                        }
+                        if level == Simple || level == Advanced { time_feedback.session(&time).give(vec![]); }
                     }
 
-                    println!("Time {:?}", time);
-                    let cap = time.delayed(&TimePoint(1));
-                    println!("Cap  {:?}", cap);
+                    //println!("Time {:?}", time);
+                    //let cap = time.delayed(&TimePoint(1));
+                    //println!("Cap  {:?}", cap);
                     results.drain().for_each(|(tp_tmp, mut data)| {
-                        println!("  tp_tmp {tp_tmp}");
-                        output.session(&cap.delayed(&TimePoint(tp_tmp))).give_iterator(data.drain(..));
+                        //println!("  tp_tmp {tp_tmp}");
+                        output.session(&time.delayed(&TimePoint(tp_tmp))).give_iterator(data.drain(..));
                     })
                 });
 
@@ -484,22 +473,18 @@ impl<G: Scope<Timestamp = TDataTime>> PastOperators<G> for MonitorStream<G> {
                                 res
                             };
 
-                            if !vals.is_empty() {
-                                out(vals, tuple, &mut results);
-                            }
+                            if !vals.is_empty() { stream_out_range(vals, tuple, &mut results); }
                         };
 
-                        if level == Medium || level == Advanced {
-                            data_feedback.session(&time).give(vec![]);
-                        }
+                        if level == Medium || level == Advanced { data_feedback.session(&time).give(vec![]); }
                     }
 
                     println!("Time {:?}", time);
-                    let cap = time.delayed(&TimePoint(1));
-                    println!("Cap  {:?}", cap);
+                    //let cap = time.delayed(&TimePoint(1));
+                    //println!("Cap  {:?}", cap);
                     results.drain().for_each(|(tp_tmp, mut data)| {
                         println!("  tp_tmp {tp_tmp}");
-                        output.session(&cap.delayed(&TimePoint(tp_tmp))).give_iterator(data.drain(..));
+                        output.session(&time.delayed(&TimePoint(tp_tmp))).give_iterator(data.drain(..));
                     })
                 });
 
@@ -559,7 +544,6 @@ impl<G: Scope<Timestamp = TDataTime>> PastOperators<G> for MonitorStream<G> {
         let mut betas: HashMap<Vec<Constant>, Box<dyn OverlapFreeSequencesPast>> = HashMap::with_capacity(8);
         //println!("ONCE infinite\n   [{:?},*)", interval.get_raw_start());
 
-        let out = stream_out_range;
         let (output_stream, output_time, output_data) =
             self.past_binary_frontier_flow_control(time_stream, Pipeline, Pipeline, "Once infinite",
                                                                 TimePoint(1), move |capability, _info| {
@@ -584,12 +568,12 @@ impl<G: Scope<Timestamp = TDataTime>> PastOperators<G> for MonitorStream<G> {
                             if beta.relevant(tp) {
                                 beta.set_max_tp(highest_tp);
                                 let res = beta.update(interval, &mut obs_seq, 0..0);
-                                out(res, tuple.clone(), &mut results);
+                                stream_out_range(res, tuple.clone(), &mut results);
                             }
                         }
 
                         if level == Simple || level == Advanced { time_feedback.session(&time).give(vec![]); }
-                    } //else { output.session(&time).give(vec![]); }
+                    }
                 });
 
                 data_input.for_each(|time, data| {
@@ -612,11 +596,11 @@ impl<G: Scope<Timestamp = TDataTime>> PastOperators<G> for MonitorStream<G> {
                                 betas.insert(tuple.clone(), beta);
                                 x
                             };
-                            out(res, tuple, &mut results);
+                            stream_out_range(res, tuple, &mut results);
                         };
 
                         if level == Medium || level == Advanced { data_feedback.session(&time).give(vec![]); }
-                    } //else { output.session(&time).give(vec![]); }
+                    }
                 });
 
                 if let Some(cap) = cap.as_mut() {
