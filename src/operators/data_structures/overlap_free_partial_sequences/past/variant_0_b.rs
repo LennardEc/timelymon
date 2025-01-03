@@ -131,7 +131,7 @@ fn remove_loop_time(betas: &mut PastSats0, index: usize, highest_out: usize, hig
             if !overlap {
                 break
             } else if overlap && !higher {
-                highest_seq = next_succ.highest_seq;
+                //highest_seq = next_succ.highest_seq;
                 remove_stack.push(betas.beta_satisfactions_sat_0.remove(index));
                 update_counter += 1;
                 off_set += 1;

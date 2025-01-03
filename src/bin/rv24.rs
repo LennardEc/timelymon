@@ -29,8 +29,8 @@ use monitor::tools::paths::PATH_TO_VERIMON;
 use monitor::tools::shared_types::InputMode;
 use monitor::tools::shared_types::InputMode::{Delay, InOrder, OooTuple, OooEpoch, Reverse};
 
-const path_to_data: &str = "/Users/krq770/Desktop/Experiments_Stream_Monitor/rv24/Data/";
-const seed: [u8; 32] = [1; 32];
+const PATH_TO_DATA: &str = "/Users/krq770/Desktop/Experiments_Stream_Monitor/rv24/Data/";
+const SEED: [u8; 32] = [1; 32];
 
 fn main() {
     //let x = ChaCha20Rng::from_seed([1; 32]);
@@ -175,7 +175,7 @@ fn measure_function(policy: String, path_data: String, workers: usize, mode: Inp
                 }
             }
 
-            let mut rng = ChaCha20Rng::from_seed(seed);
+            let mut rng = ChaCha20Rng::from_seed(SEED);
             let mut indices : Vec<usize> = (0..tmp_time.len()).collect();
             indices.shuffle(&mut rng);
 
@@ -187,7 +187,7 @@ fn measure_function(policy: String, path_data: String, workers: usize, mode: Inp
             }
         }
         OooEpoch => {
-            let mut rng = ChaCha20Rng::from_seed(seed);
+            let mut rng = ChaCha20Rng::from_seed(SEED);
             let mut indices : Vec<usize> = (0..times.len()).collect();
             indices.shuffle(&mut rng);
 
@@ -208,7 +208,7 @@ fn measure_function(policy: String, path_data: String, workers: usize, mode: Inp
         }
         _ => {}
     }
-    let (send, recv) = std::sync::mpsc::channel();
+    let (send, _recv) = std::sync::mpsc::channel();
     let send = std::sync::Arc::new(std::sync::Mutex::new(send));
     let mut input_data = Vec::new();
     for ds in datas {

@@ -255,7 +255,6 @@ impl ReducedSatisfactionDs for ReducedPartialSequence {
                 None
             } else {
                 let index = if ind == self.satisfactions.len() { ind-1 } else { ind };
-                let mut res = None;
                 let has_pred = index > 0;
 
                 //println!(" Prefix: Index {index}");
@@ -301,7 +300,7 @@ impl ReducedSatisfactionDs for ReducedPartialSequence {
                         }
                     }
                 }
-                res
+                None
             }
         } else { None }
     }

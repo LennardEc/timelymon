@@ -8,7 +8,6 @@ use crate::operators::data_structures::overlap_free_partial_sequences::reduced_p
 use crate::operators::data_structures::overlap_free_partial_sequences::shared_logic::{compressed_updates_future_ab};
 use crate::operators::data_structures::overlap_free_partial_sequences::types::{FutureSatA};
 use crate::operators::data_structures::shared_functionalities::{max_tp, min_tp};
-use crate::parser::formula_syntax_tree::Constant::Int;
 use crate::timeunits::TimeInterval;
 use crate::types::{Intervals, Valuation};
 use crate::types::Intervals::{Interval, Literal};
@@ -414,7 +413,7 @@ fn insert_alpha_sats_update_same_tp(sats: &mut FutureSatsA, new_interval: Interv
         };
 
         let connects_to_tp = upper+1 == sat.lowest_seq || upper >= sat.lowest_seq || upper+1 == sat.prev_tp || upper+1 == sat.current_tp;
-        let relevant = (lower < sat.lowest_seq || sat.highest_seq < upper);
+        let relevant = lower < sat.lowest_seq || sat.highest_seq < upper;
         if connects_to_tp && relevant {
             //println!("Inside {:?}", insert_alpha_compute_sat(obs_seq, interval, sat.current_tp));
             if let Some((new_low, new_up)) = insert_alpha_compute_sat(obs_seq, interval, sat.current_tp) {
@@ -451,7 +450,7 @@ fn insert_alpha_sats_update_different_tp(sats: &mut FutureSatsA, new_interval: I
         };
 
         let connects_to_tp = upper+1 == sat.lowest_seq || upper >= sat.lowest_seq;
-        let relevant = (lower < sat.lowest_seq || sat.highest_seq < upper);
+        let relevant = lower < sat.lowest_seq || sat.highest_seq < upper;
         if connects_to_tp && relevant {
             if let Some((new_low, new_up)) = insert_alpha_compute_sat(obs_seq, interval, sat.current_tp) {
                 sat.lowest_seq = min(lower, sat.lowest_seq);
@@ -693,7 +692,7 @@ fn remove_loop_time(betas: &mut FutureSatsA, pred_index: usize, lowest_out: usiz
             if !overlap {
                 break
             } else if overlap && !lower {
-                lowest_seq = next_pred.lowest_seq;
+                //lowest_seq = next_pred.lowest_seq;
                 remove_stack.push(betas.satisfactions_sat_a.remove(index));
                 update_counter += 1;
                 off_set += 1;
@@ -868,7 +867,7 @@ fn unpark_sats(sats: &mut FutureSatsA, lower_ind: usize, upper_ind: usize, new_i
 
 
 pub fn clean_up(beta_alpha: &mut BetaAlphaSequenceA, frontier_tp: usize, obs_seq: &mut ObservationSequence, minimal_gap: Option<&usize>) -> bool {
-    beta_alpha.subscribers.retain(|val, betas| {
+    beta_alpha.subscribers.retain(|_, betas| {
         let mut remove = false;
         betas.timepoints.remove(&frontier_tp);
         if let Some(beta) = betas.satisfactions_sat_a.get(0) {

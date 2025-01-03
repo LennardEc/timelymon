@@ -386,7 +386,7 @@ fn remove_loop_time(betas: &mut FutureSats0, pred_index: usize, lowest_out: usiz
             if !overlap {
                 break
             } else if overlap && !lower {
-                lowest_seq = next_pred.lowest_seq;
+                //lowest_seq = next_pred.lowest_seq;
                 remove_stack.push(betas.satisfactions_sat_0.remove(index));
                 update_counter += 1;
                 off_set += 1;

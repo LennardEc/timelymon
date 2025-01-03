@@ -14,7 +14,7 @@ pub trait LetBase<G: Scope<Timestamp = TDataTime>> {
 
 impl<G: Scope<Timestamp = TDataTime>> LetBase<G> for Stream<G, Valuation> {
     fn let_base(stream: &MonitorStream<G>, blue_print: Expr) -> (Vec<String>, Stream<G, Valuation>) {
-        let mut pred_args = new_split_fact(&blue_print).1;
+        let pred_args = new_split_fact(&blue_print).1;
         let mut new_attrs = Vec::new();
 
         let mut has_seen = HashSet::new();

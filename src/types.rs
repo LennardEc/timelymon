@@ -10,16 +10,6 @@ use crate::types::FlowControl::Controlled;
 use crate::types::FlowControlSetting::Advanced;
 use crate::types::Intervals::{Interval, Literal};
 
-#[derive(Abomonation, Clone, Debug, PartialEq, Eq, PartialOrd, Ord, Hash)]
-pub enum FlowValues {
-    Data(bool, Vec<Constant>),
-    // meta data is bool, bool; first indicates if it is a timestamp (true) or end of stream (false),
-    // second bool is either true for True stream or false for False false stream
-    MetaData(bool, bool),
-    // Indication that a batch was processed, with the emission worker index: true for data, false for time
-    Tracer(usize, bool),
-}
-
 #[derive(Abomonation, Clone, Debug, Ord, Hash)]
 pub enum TDataTime {
     TimePoint(usize),

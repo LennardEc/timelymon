@@ -795,7 +795,7 @@ fn remove_loop_time(betas: &mut PastSatsA, index: usize, highest_out: usize, hig
             if !overlap {
                 break
             } else if overlap && !higher {
-                highest_seq = next_succ.highest_seq;
+                //highest_seq = next_succ.highest_seq;
                 remove_stack.push(betas.beta_satisfactions_sat_a.remove(index));
                 update_counter += 1;
                 off_set += 1;
@@ -864,7 +864,7 @@ fn perform_time_updates(sats: &mut PastSatsA, pending_updates: Vec<(usize, Range
 
 
 pub fn clean_up(beta_alpha: &mut BetaAlphaSequenceA, frontier_tp: usize, obs_seq: &mut ObservationSequence) -> bool {
-    beta_alpha.subscribers.retain(|val, betas| {
+    beta_alpha.subscribers.retain(|_, betas| {
         let mut remove = false;
         betas.timepoints.remove(&frontier_tp);
         if let Some(beta) = betas.beta_satisfactions_sat_a.get(0) {

@@ -394,33 +394,6 @@ fn insert_alpha_sats_unpark(sats: &mut PastSatsA, lower: usize, upper: usize, ne
     pending_updates
 }
 
-fn insert_alpha_sats_update_simple(sats: &mut PastSatsA, new_interval: Intervals, interval: TimeInterval, obs_seq: &mut ObservationSequence) -> Vec<Range<usize>> {
-    let mut res = Vec::new();
-    if let Some(sat) = sats.beta_satisfactions_sat_a.get_mut(0) {
-        let (lower, upper) = match new_interval {
-            Literal(a) => {(a as usize, a as usize)}
-            Interval(a, b) => {(a as usize, b as usize)}
-        };
-
-        let connects = sat.lowest_seq >= lower || sat.lowest_seq+1 == lower;
-        if sat.highest_seq < upper && connects {
-            sat.highest_seq = upper;
-            if let Some(new_low) = insert_alpha_compute_sat(obs_seq, interval, sat.current_tp) {
-                if new_low < sat.lowest_out {
-                    res.push(new_low..sat.lowest_out);
-                    sat.lowest_out = new_low;
-                }
-
-                if sat.highest_out < upper {
-                    res.push(sat.highest_out + 1..sat.highest_seq + 1);
-                    sat.highest_out = sat.highest_seq;
-                }
-            }
-        }
-    }
-    res
-}
-
 fn insert_alpha_sats_update_same_tp(sats: &mut PastSatsA, new_interval: Intervals, interval: TimeInterval, obs_seq: &mut ObservationSequence, index: usize) -> Option<(usize, usize)> {
     let mut lower_op = None;
     let mut upper_op = None;
@@ -754,7 +727,7 @@ fn remove_loop_time(betas: &mut PastSatsA, index: usize, highest_out: usize, hig
             if !overlap {
                 break
             } else if overlap && !higher {
-                highest_seq = next_succ.highest_seq;
+                //highest_seq = next_succ.highest_seq;
                 remove_stack.push(betas.beta_satisfactions_sat_a.remove(index));
                 update_counter += 1;
                 off_set += 1;

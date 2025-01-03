@@ -1235,7 +1235,7 @@ mod test {
         let send = std::sync::Arc::new(std::sync::Mutex::new(send));
         timely::execute(timely::Config::process(NUM_WORKERS), move |worker| {
             let send = send.lock().unwrap().clone();
-            let ((mut lhs_input, cap_lhs), (mut time_input, cap_time), _probe) = worker
+            let ((mut lhs_input, cap_lhs), (_time_input, _cap_time), _probe) = worker
                 .dataflow::<TDataTime, _, _>(|scope| {
                     let (time_input, time_stream) = scope.new_unordered_input::<usize>();
                     let (lhs_input, lhs_stream) = scope.new_unordered_input::<Valuation>();

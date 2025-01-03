@@ -261,7 +261,7 @@ fn timely_benchmark(worker_num: Vec<i32>, operators: Vec<i32>, free_variables: V
 
                                 if !verify_timely_result(format!("result_verimon_{name}_{t}"), t as usize, MAX_TS as i32) {
                                     println!("------------------------------------------------------------------------------------------------------------------ False");
-                                    let msg = format!("ERROR in :Operators {op} fv {fv} trace {t}");
+                                    let _msg = format!("ERROR in :Operators {op} fv {fv} trace {t}");
                                     //panic!("{}", msg)
                                 }
                             }
@@ -381,7 +381,7 @@ fn timely_benchmark(worker_num: Vec<i32>, operators: Vec<i32>, free_variables: V
 
                         if !verify_monpoly_result(format!("result_verimon_{name}_{t}"), format!("result_monpoly_{name}_{t}")) {
                             println!("----------------------------------------------------------------------------- False");
-                            let msg = format!("ERROR in: Operators {op} fv {fv} trace {t}");
+                            let _msg = format!("ERROR in: Operators {op} fv {fv} trace {t}");
                             //panic!("{}", msg)
                         }
 
