@@ -19,7 +19,7 @@ use crate::operators::data_structures::overlap_free_sequences::future::overlap_f
 use crate::operators::data_structures::partial_sequence::{contains, PartialSequence, SatisfactionDs};
 use crate::operators::non_temporal_shared_functions::{get_common_variables, split_keys_values};
 use crate::operators::operator_templates::{binary_advanced_loop_frontier, ternary_frontier, ternary_frontier_flow_control};
-use crate::operators::temporal_shared_functions::{build_range, deduplicated_output, not_deduplicated_output, process_alpha, process_beta, store_alpha, stream_out_range};
+use crate::operators::temporal_shared_functions::{build_range, deduplicated_output, not_deduplicated_output, stream_out_range};
 use crate::parser::formula_syntax_tree::Constant;
 use crate::timeunits::TimeInterval;
 use crate::types::FlowControlSetting::{Advanced, Simple};
@@ -46,17 +46,6 @@ pub trait FutureOperators<G: Scope<Timestamp = TDataTime>> {
         interval: TimeInterval,
         options: OperatorOptions
     ) -> (Vec<String>, MonitorStream<G>, MonitorStream<G>, MonitorStream<G>, MonitorStream<G>);
-
-    fn until(
-        self,
-        visitor: &mut usize,
-        rhs_stream: MonitorStream<G>,
-        time_stream: TimeStream<G>,
-        lhs_attrs: &Vec<String>,
-        rhs_attrs: &Vec<String>,
-        interval: TimeInterval,
-        deduplication: bool,
-    ) -> (Vec<String>, MonitorStream<G>);
 
     fn next(
         &self,
@@ -382,12 +371,12 @@ impl<G: Scope<Timestamp = TDataTime>> FutureOperators<G> for MonitorStream<G> {
                 notificator.for_each(&[time_input.frontier(), lhs_input.frontier(), rhs_input.frontier()], |time, _| {
                     if let TimePoint(tp) = time.time() {
                         if let Literal(current_ts) = obs_seq.associated_interval_ts_exact(*tp, *tp)  {
-                            let upper_bound = interval.get_raw_end();
+                            let upper_bound = interval.get_raw_start();
                             if upper_bound <= current_ts {
                                 let cut_off = current_ts - upper_bound;
-                                //println!("Cut_off {:?}", cut_off);
                                 match obs_seq.associated_interval_ts_exact(cut_off, cut_off) {
                                     Literal(a) | InfinityIntervalsReturn::Interval(a, _) => {
+                                        //println!("Inside");
                                         let mut gaps: Vec<usize> = Vec::with_capacity(alphas.len());
                                         let mut no_gap = false;
                                         alphas.iter_mut().for_each(|(_, pseq)| {
@@ -425,165 +414,6 @@ impl<G: Scope<Timestamp = TDataTime>> FutureOperators<G> for MonitorStream<G> {
         });
 
         (rhs_attrs.clone(), output_stream, alpha_feedback, beta_feedback, time_feedback)
-    }
-
-    fn until(self, visitor: &mut usize, rhs_stream: Stream<G, Valuation>, time_stream: Stream<G, usize>, lhs_attrs: &Vec<String>, rhs_attrs: &Vec<String>, interval: TimeInterval, deduplication: bool,) -> (Vec<String>, Stream<G, Valuation>) {
-        *visitor = visitor.clone() + 1;
-        let (_, rhs_index_location) = get_common_variables(lhs_attrs.clone(), rhs_attrs.clone());
-        let out = if !deduplication {deduplicated_output} else {not_deduplicated_output};
-
-        // data structures
-        // alpha_tuple -> SatisfactionDs
-        let mut alphas: HashMap<Vec<Constant>, PartialSequence> = HashMap::with_capacity(8);
-        // tp -> ts mapping
-        let mut time_table: HashMap<usize, usize> = HashMap::with_capacity(8);
-        let mut ts_to_tp: HashMap<usize, (usize, usize)> = HashMap::with_capacity(8);
-        // Result: safe time together with data, in each iteration iterate of each non empty entrance and send data
-        let mut results: HashMap<usize, Vec<Valuation>> = HashMap::with_capacity(8);
-
-        let mut unique_beta : HashMap<usize, HashSet<Vec<Constant>>> = HashMap::with_capacity(8);
-        let mut unique_res : HashMap<usize, HashSet<Vec<Constant>>> = HashMap::new();
-
-        let mut alpha_queue : HashMap<usize, Vec<Vec<Constant>>> = HashMap::with_capacity(8);
-        let mut beta_queue : HashMap<usize, Vec<Vec<Constant>>> = HashMap::with_capacity(8);
-
-        let mut received = false;
-        let mut lowest_tp_ts = 0;
-        let top_chain = Antichain::from_elem(Top);
-
-        let output_stream = ternary_frontier(self, rhs_stream, time_stream, "Until", Pipeline, Pipeline, Pipeline,move |capability,_| {
-            let mut time_vec = Vec::new();
-            let mut lhs_vec = Vec::new();
-            let mut rhs_vec = Vec::new();
-            let mut cap = Some(capability);
-            let mut notificator : FrontierNotificator<TDataTime> = FrontierNotificator::new();
-
-            move |time_input, lhs_input,  rhs_input, output| {
-                time_input.for_each(|time, data| {
-                    if let TimePoint(tp) = time.time().clone() {
-                        notificator.notify_at(time.delayed(&TimePoint(tp)));
-                        data.swap(&mut time_vec);
-                        for ts in time_vec.drain(..) {
-                            time_table.entry(tp).or_insert_with(|| ts);
-                            if !received {
-                                lowest_tp_ts = tp;
-                                received = true;
-
-                                ts_to_tp.entry(ts).or_insert_with(|| (tp, tp));
-                            } else {
-                                lowest_tp_ts = min(lowest_tp_ts, tp);
-
-                                if ts_to_tp.contains_key(&ts) {
-                                    if let Some(tup) = ts_to_tp.get_mut(&ts) {
-                                        tup.0 = min(tup.0, tp);
-                                        tup.1 = max(tup.1, tp);
-                                    }
-                                } else {
-                                    ts_to_tp.entry(ts).or_insert_with(|| (tp, tp));
-                                }
-                            }
-                        }
-
-                        if let Some(val) = beta_queue.get_mut(&tp) {
-                            for tuple in val.drain(..) {
-                                out(process_beta(tp, &mut time_table, tuple, rhs_index_location.clone(), &mut alphas, interval, false, &mut unique_beta), &mut results, &mut unique_res);
-                            }
-                        }
-
-                        if let Some(val) = alpha_queue.get_mut(&tp) {
-                            for tuple in val.drain(..) {
-                                out(process_alpha(tuple, &mut alphas, &mut time_table, interval), &mut results, &mut unique_res);
-                                //out(process_alpha(tp, &mut time_table, tuple, &mut alphas, interval, false), &mut results, &mut unique_res);
-                            }
-                        }
-                    } //else { output.session(&time).give(vec![]); }
-                });
-
-                lhs_input.for_each(|time, data| {
-                    if let TimePoint(tp) = time.time().clone() {
-                        notificator.notify_at(time.delayed(&TimePoint(tp)));
-                        data.swap(&mut lhs_vec);
-                        for tuple in lhs_vec.drain(..) {
-                            if time_table.get(&tp).is_some() {
-                                store_alpha(tp, tuple.clone(), &mut alphas, false);
-                                out(process_alpha(tuple, &mut alphas, &mut time_table, interval), &mut results, &mut unique_res);
-                                //out(process_alpha(tp, &mut time_table, tuple, &mut alphas, interval, false), &mut results, &mut unique_res);
-                            } else {
-                                // todo integrate directly
-                                store_alpha(tp, tuple.clone(), &mut alphas, false);
-                                alpha_queue.entry(tp).or_insert_with(|| Vec::new()).push(tuple);
-                            }
-                        };
-                    } //else { output.session(&time).give(vec![]); }
-                });
-
-                rhs_input.for_each(|time, data| {
-                    if let TimePoint(tp) = time.time().clone() {
-                        notificator.notify_at(time.delayed(&TimePoint(tp)));
-                        data.swap(&mut rhs_vec);
-                        for tuple in rhs_vec.drain(..) {
-                            if time_table.get(&tp).is_some() {
-                                out(process_beta(tp, &mut time_table, tuple, rhs_index_location.clone(), &mut alphas, interval, false, &mut unique_beta), &mut results, &mut unique_res);
-                            } else {
-                                beta_queue.entry(tp).or_insert_with(|| Vec::new()).push(tuple);
-                            }
-                        }
-                    } //else { output.session(&time).give(vec![]); }
-                });
-
-                results.iter_mut().for_each(|(tp_tmp, data)| {
-                    if let Some(cap) = cap.as_mut() {
-                        output.session(&cap.delayed(&TimePoint(*tp_tmp))).give_iterator(data.drain(..));
-                    }
-                });
-
-                notificator.for_each(&[time_input.frontier(), lhs_input.frontier(), rhs_input.frontier()], |tp, _| {
-                    if let TimePoint(current_tp) = tp.time().clone() {
-                        let has_ts = time_table.contains_key(&current_tp);
-
-                        alphas.iter_mut().for_each(|(_, ds)| {
-                            ds.safe_remove_subscriber(&mut time_table, interval, current_tp);
-                        });
-
-                        // never release capability if infinite
-                        if !interval.is_infinite() && has_ts {
-                            let b = interval.get_raw_end();
-                            // get the ts of the frontier tp
-                            let current_ts = *time_table.entry(current_tp).or_default();
-
-                            if !(b > current_ts) {
-                                let cut_off = current_ts - b;
-                                let mut to_remove = Vec::new();
-
-                                if let Some((_low, up)) = ts_to_tp.get_mut(&cut_off) {
-                                    let range: Vec<usize> = (lowest_tp_ts..(*up + 1)).collect();
-                                    to_remove = range;
-                                }
-
-                                for t in to_remove {
-                                    if let Some(cap) = cap.as_mut() {
-                                        cap.downgrade(&TimePoint(t));
-                                        lowest_tp_ts = t;
-                                    }
-
-                                    results.remove(&t);
-                                    unique_res.remove(&t).unwrap_or_default();
-                                    unique_beta.remove(&t).unwrap_or_default();
-                                    beta_queue.remove(&t).unwrap_or_default();
-                                    alpha_queue.remove(&t).unwrap_or_default();
-                                }
-                            }
-                        }
-                    }
-                });
-
-                if [time_input.frontier(), lhs_input.frontier(), rhs_input.frontier()].iter().all(|f| !f.less_equal(&Top) || f.frontier() == top_chain.borrow()) {
-                    cap = None;
-                }
-            }
-        });
-
-        (rhs_attrs.clone(), output_stream)
     }
 
     fn next(&self, visitor: &mut usize, time_stream: &Stream<G, usize>, attrs: &Vec<String>, interval : TimeInterval) -> (Vec<String>, Stream<G, Valuation>) {

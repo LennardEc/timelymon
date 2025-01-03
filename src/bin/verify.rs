@@ -48,8 +48,8 @@ fn eventually(interval: String, interval1: String) -> String {
     //format!("(TRUE SINCE {} A(a,b))", interval1)
     //format!("(EXISTS b. A(a,b) UNTIL {} B(a,b))", &interval)
     //format!("TRUE UNTIL {} ((EXISTS a. A(b,a)) UNTIL {} B(a,b))", &interval, interval1)
-    //format!("TRUE UNTIL {} ((EXISTS a. A(b,a)) UNTIL {} B(a,b))", &interval, interval1)
-    format!("(EXISTS a. A(b,a)) UNTIL {} B(a,b)",interval1)
+    format!("TRUE UNTIL {} ((EXISTS a. A(b,a)) UNTIL {} B(a,b))", &interval, interval1)
+   // format!("(EXISTS a. A(b,a)) UNTIL {} B(a,b)",interval1)
     //format!("TRUE UNTIL {} B(a,b)", interval)
 }
 
@@ -120,7 +120,7 @@ fn prepare_formula(file_path: String, str: String) {
         //(str, format!("TRUE UNTIL [0,51) ((EXISTS a. A(b,a)) UNTIL [0,51) B(a,b))"))
         //(str, format!("TRUE UNTIL [1,51) B(a,b)"))
         //(str, format!("EVENTUALLY [1,51) ((EXISTS a. A(b,a)) UNTIL [3,51) B(a,b))"))
-        (str, format!("(EXISTS a. A(b,a)) UNTIL [0,51) B(a,b)"))
+        (str.clone(), str.replace("*", "51"))
     } else { (str.clone(), str) };
 
     if let Ok(mut wf) = File::create(tim_file) {
@@ -140,12 +140,12 @@ fn main() {
     let data_specs = vec![50];//, 100, 250];
     let is_since = false; match ProgArgs::from_args().since { 0 => false, _ => true };
     let formulas = vec!["Negated_Triangle"];//, "Star", "Triangle", "Linear"];
-    let intervals = vec![("[0,*)", "[0,*)")];
+    let intervals = vec![("[1,*)", "[3,*)"), ("[12,*)", "[15,*)"), ("[11,*)", "[11,*)"), ("[33,*)", "[33,*)"), ("[1,*)", "[44,*)")];
+        vec![("[1,1]", "[3,3]"), ("[9,11]", "[3,8]"), ("[16,18)", "[23,45)"), ("[6,8]", "[10,11]"), ("[33,34)", "[33,50)")];
         vec![("[0,12)", "[0,7)"), ("[0,4]", "[0,5]"), ("[0,0]", "[0,33]"), ("[0, 12]", "[0,50]")];
         vec![("[9,11]", "[3,8]"), ("[16,18)", "[23,45)"), ("[6,8]", "[10,11]"), ("[33,34)", "[33,50)")];
-        vec![(("[8,*)", "[2,*)"))];//, ("[12,*)", "[15,*)"), ("[11,*)", "[11,*)"), ("[33,*)", "[33,*)"), ("[44,*)", "[44,*)")];
         vec![("[1,1]", "[3,3]"), ("[9,11]", "[3,8]"), ("[16,18)", "[23,45)"), ("[6,8]", "[10,11]"), ("[33,34)", "[33,50)")];
-        vec![("[0,*)", "[0,*)")]; vec![("[0,12)", "[0,7)"), ("[0,4]", "[0,5]"), ("[0,0]", "[0,33]"), ("[0, 12]", "[0,50]"), ("[1,1]", "[3,3]"), ("[9,11]", "[3,8]"), ("[16,18)", "[23,45)"), ("[6,8]", "[10,11]"), ("[33,34)", "[33,50)")];
+        vec![("[0,12)", "[0,7)"), ("[0,4]", "[0,5]"), ("[0,0]", "[0,33]"), ("[0, 12]", "[0,50]"), ("[1,1]", "[3,3]"), ("[9,11]", "[3,8]"), ("[16,18)", "[23,45)"), ("[6,8]", "[10,11]"), ("[33,34)", "[33,50)")];
         vec![("[0,12)", "[0,7)"), ("[0,4]", "[0,5]"), ("[0,0]", "[0,33]"), ("[0, 12]", "[0,50]")];
         vec![("[1,1]", "[3,3]"), ("[9,11]", "[3,8]"), ("[16,18)", "[23,45)"), ("[6,8]", "[10,11]"), ("[33,34)", "[33,50)")];
         vec![("[1,*)", "[3,*)"), ("[12,*)", "[15,*)"), ("[11,*)", "[11,*)"), ("[33,*)", "[33,*)"), ("[1,*)", "[44,*)")];

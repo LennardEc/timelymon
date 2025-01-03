@@ -897,38 +897,12 @@ pub fn clean_up(beta_alpha: &mut BetaAlphaSequenceA, frontier_tp: usize, obs_seq
 
         if park_remove { let _ = betas.parked.remove(0); }
 
-        !(betas.beta_satisfactions_sat_a.is_empty() && betas.parked.is_empty())
+        !(betas.satisfactions_sat_a.is_empty() && betas.parked.is_empty())
     });
 
-    let mut flag = false;
-    let mut min_tp = 0usize;
-    for (_, beta) in beta_alpha.subscribers.iter() {
-        let beta_active = if let Some(beta) = beta.beta_satisfactions_sat_a.get(0) { Some(beta.prev_tp) } else { None };
-        let beta_parked = if let Some(beta) = beta.parked.get(0) { Some(beta.prev_tp) } else { None };
-
-        if !flag {
-            match (beta_active, beta_parked) {
-                (Some(tp0), Some(tp1)) => min_tp = min(tp0, tp1),
-                (Some(tp0), None) => min_tp = tp0,
-                (None, Some(tp1)) => min_tp = tp1,
-                _ => {}
-            };
-            flag = true;
-        } else {
-            match (beta_active, beta_parked) {
-                (Some(tp0), Some(tp1)) => min_tp = min(min_tp, min(tp0, tp1)),
-                (Some(tp0), None) => min_tp = min(min_tp,tp0),
-                (None, Some(tp1)) => min_tp = min(min_tp,tp1),
-                _ => {}
-            };
-        }
+    if let Some(min) = minimal_gap {
+        beta_alpha.satisfactions.clean_up(*min);
     }
 
-    if flag && min_tp > 0 && min_tp >= frontier_tp {
-        beta_alpha.satisfactions.clean_up(min_tp-1);
-        obs_seq.clean_up(min_tp-1);
-    }
-
-    !(beta_alpha.subscribers.is_empty() && beta_alpha.satisfactions.satisfactions.is_empty())*/
-    false
+    !(beta_alpha.subscribers.is_empty() && beta_alpha.satisfactions.satisfactions.is_empty())
 }
