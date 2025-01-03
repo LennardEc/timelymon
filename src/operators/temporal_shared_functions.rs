@@ -1,7 +1,6 @@
 use std::collections::{HashMap, HashSet};
 use std::ops::Range;
 use crate::types::Valuation;
-use crate::operators::data_structures::partial_sequence::{SatisfactionDs};
 use crate::parser::formula_syntax_tree::Constant;
 
 pub fn deduplicated_output(vals : Vec<(usize, Vec<Constant>)>, results : &mut HashMap<usize, Vec<Valuation>>, unique_res : &mut HashMap<usize, HashSet<Vec<Constant>>>) {

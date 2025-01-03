@@ -2,7 +2,6 @@ pub mod buffer;
 pub mod support;
 pub mod filter;
 pub mod non_temporal_shared_functions;
-pub mod operator_templates;
 pub mod relational;
 pub mod quantifiers;
 pub mod temporal_shared_functions;
@@ -14,3 +13,4 @@ pub mod let_stream;
 
 pub mod merged_operators;
 mod test_infrastructure;
+pub mod operator_templates;

@@ -18,7 +18,7 @@ use crate::operators::data_structures::overlap_free_partial_sequences::reduced_p
 use crate::operators::data_structures::overlap_free_sequences::future::overlap_free_sequence::{init_overlap_free_future, OverlapFreeSequencesFuture};
 use crate::operators::data_structures::partial_sequence::{contains, PartialSequence, SatisfactionDs};
 use crate::operators::non_temporal_shared_functions::{get_common_variables, split_keys_values};
-use crate::operators::operator_templates::{binary_advanced_loop_frontier, ternary_frontier, ternary_frontier_flow_control};
+use crate::operators::operator_templates::future_operators_template::FutureOperatorTemplates;
 use crate::operators::temporal_shared_functions::{build_range, deduplicated_output, not_deduplicated_output, stream_out_range};
 use crate::parser::formula_syntax_tree::Constant;
 use crate::timeunits::TimeInterval;
@@ -112,7 +112,8 @@ impl<G: Scope<Timestamp = TDataTime>> FutureOperators<G> for MonitorStream<G> {
         let relevant_range = if interval.get_raw_start() == 0 { relevant_range_0_b } else { relevant_range_a_b };
 
         let out = stream_out_range;
-        let (output_stream, alpha_feedback, beta_feedback, time_feedback) = ternary_frontier_flow_control(self, rhs_stream, time_stream, "Until finite", Pipeline, Pipeline, Pipeline, move |capability, _| {
+        let (output_stream, alpha_feedback, beta_feedback, time_feedback) = self.future_ternary_frontier_flow_control(
+            &rhs_stream, &time_stream, Pipeline, Pipeline, Pipeline, "Until finite",move |capability, _| {
             let mut time_vec = Vec::new();
             let mut lhs_vec = Vec::new();
             let mut rhs_vec = Vec::new();
@@ -272,7 +273,8 @@ impl<G: Scope<Timestamp = TDataTime>> FutureOperators<G> for MonitorStream<G> {
         let relevant_range = if interval.get_raw_start() == 0 { relevant_range_0_b } else { relevant_range_a_b };
 
         let out = stream_out_range;
-        let (output_stream, alpha_feedback, beta_feedback, time_feedback) = ternary_frontier_flow_control(self, rhs_stream, time_stream, "Until finite", Pipeline, Pipeline, Pipeline, move |capability, _| {
+        let (output_stream, alpha_feedback, beta_feedback, time_feedback) = self.future_ternary_frontier_flow_control(
+            &rhs_stream, &time_stream, Pipeline, Pipeline, Pipeline, "Until finite", move |capability, _| {
             let mut time_vec = Vec::new();
             let mut lhs_vec = Vec::new();
             let mut rhs_vec = Vec::new();
@@ -567,7 +569,7 @@ impl<G: Scope<Timestamp = TDataTime>> FutureOperators<G> for MonitorStream<G> {
         let once_relevant_range = if interval.get_raw_start() == 0 { relevant_range_0_b } else { relevant_range_a_b };
         let out = stream_out_range;
 
-        let (output_stream, output_time, output_data) = binary_advanced_loop_frontier(self, time_stream, "Eventually finite", Pipeline, Pipeline, move |capability, _info| {
+        let (output_stream, output_time, output_data) = self.future_binary_frontier_flow_control(time_stream, Pipeline, Pipeline, "Eventually finite", move |capability, _info| {
             let mut data_vec = Vec::new();
             let mut time_vec = Vec::new();
             let mut notifier = FrontierNotificator::new();
@@ -684,7 +686,7 @@ impl<G: Scope<Timestamp = TDataTime>> FutureOperators<G> for MonitorStream<G> {
         let mut betas: HashMap<Vec<Constant>, Box<dyn OverlapFreeSequencesFuture>> = HashMap::with_capacity(8);
         let out = stream_out_range;
 
-        let (output_stream, output_time, output_data) = binary_advanced_loop_frontier(self, time_stream, "Eventually finite", Pipeline, Pipeline, move |capability, _info| {
+        let (output_stream, output_time, output_data) = self.future_binary_frontier_flow_control(time_stream, Pipeline, Pipeline, "Eventually infinite", move |capability, _info| {
             let mut data_vec = Vec::new();
             let mut time_vec = Vec::new();
             let mut notifier = FrontierNotificator::new();
@@ -807,7 +809,7 @@ impl<G: Scope<Timestamp = TDataTime>> FutureOperators<G> for MonitorStream<G> {
         let mut alpha_control : HashSet<usize> = HashSet::with_capacity(4);
         let top_chain = Antichain::from_elem(Top);
 
-        let output_stream = ternary_frontier(self, rhs_stream, time_stream, "Negative Until",Pipeline, Pipeline, Pipeline, move |capability, _| {
+        let output_stream = self.future_ternary_frontier(&rhs_stream, &time_stream,Pipeline, Pipeline, Pipeline, "Negative Until",move |capability, _| {
             let mut cap = Some(capability);
             let mut time_vec = Vec::new();
             let mut lhs_vec = Vec::new();

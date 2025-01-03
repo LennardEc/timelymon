@@ -3,7 +3,7 @@ mod test {
     use std::cmp::max;
     use timely::dataflow::operators::{Broadcast, Capture, Probe, UnorderedInput};
     use timely::dataflow::operators::capture::Extract;
-    use crate::operators::future_temporal::future_operators::FutureOperators;
+    use crate::operators::future_temporal::future_operators::{FutureOperators};
     use crate::operators::support::support_operators::SupportOperators;
     use crate::operators::test_infrastructure::{NUM_WORKERS, permutations, sort_operator_result, StreamData};
     use crate::parser::formula_syntax_tree::Constant::Int;

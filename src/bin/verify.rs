@@ -382,8 +382,6 @@ fn input_function(policy: String, path_data: String, path_result: String, worker
                 }
             }
             worker.step();
-            //time_input.session(cap.delayed(&TDataTime::Top)).give(0);
-            //input.session(cap.delayed(&TDataTime::Top)).give(Formula::VALUE);
         }
     }).unwrap();
 

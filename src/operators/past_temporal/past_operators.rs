@@ -15,7 +15,7 @@ use crate::operators::data_structures::overlap_free_partial_sequences::past::ove
 use crate::operators::data_structures::overlap_free_sequences::past::overlap_free_sequence::{init_overlap_free_past, OverlapFreeSequencesPast};
 use crate::operators::data_structures::partial_sequence::{contains, PartialSequence, SatisfactionDs};
 use crate::operators::non_temporal_shared_functions::{get_common_variables, split_keys_values};
-use crate::operators::operator_templates::{binary_advanced_loop_frontier, OperatorsWithSummary, ternary_frontier, ternary_frontier_flow_control};
+use crate::operators::operator_templates::past_operators_template::PastOperatorsTemplate;
 use crate::operators::temporal_shared_functions::{build_range, deduplicated_output, not_deduplicated_output, stream_out_range};
 use crate::parser::formula_syntax_tree::Constant;
 use crate::timeunits::TimeInterval;
@@ -101,7 +101,8 @@ impl<G: Scope<Timestamp = TDataTime>> PastOperators<G> for MonitorStream<G> {
         let relevant_range = if interval.get_raw_start() == 0 { relevant_range_0_b } else { relevant_range_since_a_b };
 
         let out = stream_out_range;
-        let (output_stream, alpha_feedback, beta_feedback, time_feedback) = ternary_frontier_flow_control(self, rhs_stream, time_stream, "Since", Pipeline, Pipeline, Pipeline, move |capability, _| {
+        let (output_stream, alpha_feedback, beta_feedback, time_feedback) =
+            self.past_ternary_frontier_flow_control(&rhs_stream, &time_stream, Pipeline, Pipeline, Pipeline, "Since finite", TimePoint(1), move |capability, _| {
             let mut time_vec = Vec::new();
             let mut lhs_vec = Vec::new();
             let mut rhs_vec = Vec::new();
@@ -240,7 +241,8 @@ impl<G: Scope<Timestamp = TDataTime>> PastOperators<G> for MonitorStream<G> {
         let relevant_range = if interval.get_raw_start() == 0 { relevant_range_0_b } else { relevant_range_a_b };
 
         let out = stream_out_range;
-        let (output_stream, alpha_feedback, beta_feedback, time_feedback) = ternary_frontier_flow_control(self, rhs_stream, time_stream, "Since", Pipeline, Pipeline, Pipeline, move |capability, _| {
+        let (output_stream, alpha_feedback, beta_feedback, time_feedback) =
+            self.past_ternary_frontier_flow_control(&rhs_stream, &time_stream, Pipeline, Pipeline, Pipeline, "Since infinite", TimePoint(1), move |capability, _| {
             let mut time_vec = Vec::new();
             let mut lhs_vec = Vec::new();
             let mut rhs_vec = Vec::new();
@@ -359,7 +361,7 @@ impl<G: Scope<Timestamp = TDataTime>> PastOperators<G> for MonitorStream<G> {
         let mut tp_to_ts : HashMap<usize, usize> = HashMap::new();
         let mut stash : HashMap<usize, Vec<Vec<Constant>>> = HashMap::new();
 
-        let (output,_,_) = self.temporal_binary_frontier_flow_control_with_sum(time_stream, Pipeline, Pipeline, "Prev", TimePoint(1), |_, _| {
+        let (output,_,_) = self.past_binary_frontier_flow_control(time_stream, Pipeline, Pipeline, "Prev", TimePoint(1), |_, _| {
             let mut time_vec = Vec::new();
             let mut data_vec = Vec::new();
             move |time_input, data_input, output, _, _| {
@@ -421,7 +423,7 @@ impl<G: Scope<Timestamp = TDataTime>> PastOperators<G> for MonitorStream<G> {
         let out = stream_out_range;
 
         let (output_stream, output_time, output_data) =
-            self.temporal_binary_frontier_flow_control_with_sum(time_stream, Pipeline, Pipeline, "Once finite", TimePoint(1),move |_, _info| {
+            self.past_binary_frontier_flow_control(time_stream, Pipeline, Pipeline, "Once finite", TimePoint(1),move |_, _info| {
             let mut data_vec = Vec::new();
             let mut time_vec = Vec::new();
             let mut notifier = FrontierNotificator::new();
@@ -559,7 +561,7 @@ impl<G: Scope<Timestamp = TDataTime>> PastOperators<G> for MonitorStream<G> {
 
         let out = stream_out_range;
         let (output_stream, output_time, output_data) =
-            self.temporal_binary_frontier_flow_control_with_sum(time_stream, Pipeline, Pipeline, "Once infinite",
+            self.past_binary_frontier_flow_control(time_stream, Pipeline, Pipeline, "Once infinite",
                                                                 TimePoint(1), move |capability, _info| {
             let mut data_vec = Vec::new();
             let mut time_vec = Vec::new();
@@ -685,7 +687,7 @@ impl<G: Scope<Timestamp = TDataTime>> PastOperators<G> for MonitorStream<G> {
         let mut unique_beta : HashMap<usize, HashSet<Vec<Constant>>> = HashMap::with_capacity(8);
         let mut unique_res : HashMap<usize, HashSet<Vec<Constant>>> = HashMap::with_capacity(8);
 
-        let output_stream = ternary_frontier(self, rhs_stream, time_stream, "Negative Since",Pipeline, Pipeline, Pipeline, move |_, _| {
+        let output_stream = self.past_ternary_frontier(&rhs_stream, &time_stream,Pipeline, Pipeline, Pipeline, "Negative Since", TimePoint(1),move |_, _| {
             let mut time_vec = Vec::new();
             let mut lhs_vec = Vec::new();
             let mut rhs_vec = Vec::new();

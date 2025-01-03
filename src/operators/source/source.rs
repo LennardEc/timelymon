@@ -6,7 +6,7 @@ use crate::{Expr};
 use crate::constants::calculate_hash;
 use crate::dataflow_constructor::dataflow_constructor::{is_simple_mode, match_vars, new_split_fact};
 use crate::Formula;
-use crate::operators::operator_templates::unary_frontier_n_out;
+use crate::operators::operator_templates::general_operators_template::unary_frontier_n_out;
 use crate::parser::formula_syntax_tree::{Arg, Constant};
 use crate::parser::formula_syntax_tree::Arg::{Cst, Var};
 use crate::types::{Valuation, TDataTime};
