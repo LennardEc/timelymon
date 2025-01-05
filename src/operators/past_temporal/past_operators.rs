@@ -417,7 +417,7 @@ impl<G: Scope<Timestamp = TDataTime>> PastOperators<G> for MonitorStream<G> {
         let once_relevant_range = if interval.get_raw_start() == 0 { relevant_range_0_b } else { relevant_range_a_b };
 
         let (output_stream, output_time, output_data) =
-            self.past_binary_frontier_flow_control(time_stream, Pipeline, Pipeline, "Once finite", TimePoint(0),move |_, _info| {
+            self.past_binary_frontier_flow_control(time_stream, Pipeline, Pipeline, "Once finite", TimePoint(1),move |_, _info| {
             let mut data_vec = Vec::new();
             let mut time_vec = Vec::new();
             let mut notifier = FrontierNotificator::new();
@@ -542,7 +542,7 @@ impl<G: Scope<Timestamp = TDataTime>> PastOperators<G> for MonitorStream<G> {
         // Result: save time together with data, in each iteration iterate of each non empty entrance and send data
         let mut results: HashMap<usize, Vec<Valuation>> = HashMap::with_capacity(8);
         let mut betas: HashMap<Vec<Constant>, Box<dyn OverlapFreeSequencesPast>> = HashMap::with_capacity(8);
-        //println!("ONCE infinite\n   [{:?},*)", interval.get_raw_start());
+        println!("ONCE infinite [{:?},*)", interval.get_raw_start());
 
         let (output_stream, output_time, output_data) =
             self.past_binary_frontier_flow_control(time_stream, Pipeline, Pipeline, "Once infinite",

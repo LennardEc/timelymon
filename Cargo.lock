@@ -200,6 +200,14 @@ source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "0b6a852b24ab71dffc585bcb46eaf7959d175cb865a7152e35b348d1b2960422"
 
 [[package]]
+name = "columnation"
+version = "0.1.0"
+source = "git+https://github.com/frankmcsherry/columnation#d1b7d1005d77b745a4b02db61d02f30b419de184"
+dependencies = [
+ "paste",
+]
+
+[[package]]
 name = "crossbeam-channel"
 version = "0.5.13"
 source = "registry+https://github.com/rust-lang/crates.io-index"
@@ -443,6 +451,12 @@ dependencies = [
  "arrayvec",
  "itoa",
 ]
+
+[[package]]
+name = "paste"
+version = "1.0.15"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "57c0d7b74b563b49d38dae00a0c37d4d6de9b432382b2892f0574ddcae73fd0a"
 
 [[package]]
 name = "pbr"
@@ -755,8 +769,7 @@ dependencies = [
 [[package]]
 name = "timely"
 version = "0.12.0"
-source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "211e9686a84038d2b052c1f70d7423f8716330fb7108fe21a8a9b0c2929b80a7"
+source = "git+https://github.com/LennardEC/timely-dataflow-debug#63ebbc31a114d4bd02c077971f4ad0bdff206df4"
 dependencies = [
  "abomonation",
  "abomonation_derive",
@@ -765,9 +778,10 @@ dependencies = [
  "getopts",
  "serde",
  "serde_derive",
- "timely_bytes",
- "timely_communication",
- "timely_logging",
+ "timely_bytes 0.12.0 (git+https://github.com/LennardEC/timely-dataflow-debug)",
+ "timely_communication 0.12.0 (git+https://github.com/LennardEC/timely-dataflow-debug)",
+ "timely_container",
+ "timely_logging 0.12.0 (git+https://github.com/LennardEC/timely-dataflow-debug)",
 ]
 
 [[package]]
@@ -775,6 +789,11 @@ name = "timely_bytes"
 version = "0.12.0"
 source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "1f8a545b35b019b8b63afb913214695f542cbbf39032c7b7349e1a15b7f2a2cf"
+
+[[package]]
+name = "timely_bytes"
+version = "0.12.0"
+source = "git+https://github.com/LennardEC/timely-dataflow-debug#63ebbc31a114d4bd02c077971f4ad0bdff206df4"
 
 [[package]]
 name = "timely_communication"
@@ -788,8 +807,32 @@ dependencies = [
  "getopts",
  "serde",
  "serde_derive",
- "timely_bytes",
- "timely_logging",
+ "timely_bytes 0.12.0 (registry+https://github.com/rust-lang/crates.io-index)",
+ "timely_logging 0.12.0 (registry+https://github.com/rust-lang/crates.io-index)",
+]
+
+[[package]]
+name = "timely_communication"
+version = "0.12.0"
+source = "git+https://github.com/LennardEC/timely-dataflow-debug#63ebbc31a114d4bd02c077971f4ad0bdff206df4"
+dependencies = [
+ "abomonation",
+ "abomonation_derive",
+ "crossbeam-channel",
+ "getopts",
+ "serde",
+ "serde_derive",
+ "timely_bytes 0.12.0 (git+https://github.com/LennardEC/timely-dataflow-debug)",
+ "timely_logging 0.12.0 (git+https://github.com/LennardEC/timely-dataflow-debug)",
+]
+
+[[package]]
+name = "timely_container"
+version = "0.12.0"
+source = "git+https://github.com/LennardEC/timely-dataflow-debug#63ebbc31a114d4bd02c077971f4ad0bdff206df4"
+dependencies = [
+ "columnation",
+ "serde",
 ]
 
 [[package]]
@@ -797,6 +840,11 @@ name = "timely_logging"
 version = "0.12.0"
 source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "f9046af28827ac831479d245eb8afd9522599a3cbb22d6c42a82cb9e4ccdf858"
+
+[[package]]
+name = "timely_logging"
+version = "0.12.0"
+source = "git+https://github.com/LennardEC/timely-dataflow-debug#63ebbc31a114d4bd02c077971f4ad0bdff206df4"
 
 [[package]]
 name = "timelymon"
@@ -816,7 +864,7 @@ dependencies = [
  "structopt",
  "text_io",
  "timely",
- "timely_communication",
+ "timely_communication 0.12.0 (registry+https://github.com/rust-lang/crates.io-index)",
 ]
 
 [[package]]

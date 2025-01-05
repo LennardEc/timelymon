@@ -108,9 +108,8 @@ impl<G: Scope, Data: timely::Data> PastOperatorsTemplate<G, Data> for Stream<G, 
         let (mut loop_output_wrapper1, loop_output_stream1) = builder.new_output();
         let (mut output_wrapper, output_stream) = builder.new_output();
 
-        let mut time_input = builder.new_input_connection(&time_stream, time_pact, vec![Antichain::from_elem(summary_data.clone()); 3usize]);
         let mut data_input = builder.new_input_connection(&self, data_pact, vec![Antichain::from_elem(summary_data.clone()); 3usize]);
-                                                          //vec![Antichain::from_elem(Default::default()), Antichain::from_elem(Default::default()), Antichain::from_elem(summary_data.clone())]);
+        let mut time_input = builder.new_input_connection(&time_stream, time_pact, vec![Antichain::from_elem(summary_data.clone()); 3usize]);
 
         builder.build(move |mut capability| {
             let capability = capability.pop().unwrap();
@@ -142,13 +141,14 @@ impl<G: Scope, Data: timely::Data> PastOperatorsTemplate<G, Data> for Stream<G, 
         let mut builder = OperatorBuilder::new(name.to_owned(), scope.clone());
         let operator_info = builder.operator_info();
 
-        let mut time_input = builder.new_input(&time_stream, time_pact);
-        let mut lhs_input = builder.new_input_connection(&self, lhs_pact, vec![Antichain::from_elem(summary_data.clone()); 4usize]);
-        let mut rhs_input = builder.new_input(&rhs_stream, rhs_pact);
         let (mut loop_output_wrapper_alpha, loop_output_alpha) = builder.new_output();
         let (mut loop_putput_wrapper_beta, loop_output_beta) = builder.new_output();
         let (mut loop_output_wrapper_time, loop_output_time) = builder.new_output();
         let (mut output_wrapper, output_stream) = builder.new_output();
+
+        let mut time_input = builder.new_input_connection(&time_stream, time_pact, vec![Antichain::from_elem(summary_data.clone()); 4usize]);
+        let mut lhs_input = builder.new_input_connection(&self, lhs_pact, vec![Antichain::from_elem(summary_data.clone()); 4usize]);
+        let mut rhs_input = builder.new_input_connection(&rhs_stream, rhs_pact, vec![Antichain::from_elem(summary_data.clone()); 4usize]);
 
         builder.build(move |mut capability| {
             let capability_1 = capability.pop().unwrap();
@@ -179,10 +179,11 @@ impl<G: Scope, Data: timely::Data> PastOperatorsTemplate<G, Data> for Stream<G, 
         let mut builder = OperatorBuilder::new(name.to_owned(), scope.clone());
         let operator_info = builder.operator_info();
 
-        let mut time_input = builder.new_input(&time_stream, time_pact);
-        let mut lhs_input = builder.new_input_connection(&self, lhs_pact, vec![Antichain::from_elem(summary_data.clone()); 4usize]);
-        let mut rhs_input = builder.new_input(&rhs_stream, rhs_pact);
         let (mut output_wrapper, output_stream) = builder.new_output();
+
+        let mut time_input = builder.new_input_connection(&time_stream, time_pact, vec![Antichain::from_elem(summary_data.clone())]);
+        let mut lhs_input = builder.new_input_connection(&self, lhs_pact, vec![Antichain::from_elem(summary_data.clone())]);
+        let mut rhs_input = builder.new_input_connection(&rhs_stream, rhs_pact, vec![Antichain::from_elem(summary_data.clone())]);
 
         builder.build(move |mut capability| {
             let capability_1 = capability.pop().unwrap();

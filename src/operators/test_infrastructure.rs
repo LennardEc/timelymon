@@ -71,14 +71,6 @@ pub fn ts_vec_eq(res: Vec<(usize, usize, Vec<Arg>)>, expected: Vec<(usize, usize
     return true;
 }
 
-pub fn print_vec(vec1: Vec<Intervals>) {
-    print!("[");
-    for v in vec1.iter() {
-        print!("{} ", v);
-    }
-    println!("]")
-}
-
 pub fn sort_operator_result(res: &mut Vec<(TDataTime, Vec<Valuation>)>) {
     res.sort();
     for (_ts, tuples) in res.iter_mut() {
