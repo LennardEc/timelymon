@@ -25,7 +25,6 @@ num-format = "0.4"
 
 [patch.crates-io]
 timely = { git = 'https://github.com/LennardEC/timely-dataflow-debug' }
-#timely_communication = { git = 'https://github.com/LennardEC/timely-dataflow-debug' }
 
 [lib]
 name = "monitor"

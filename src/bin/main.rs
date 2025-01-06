@@ -273,10 +273,6 @@ fn execute_from_stdin(policy: String, options: OperatorOptions) -> (Vec<(usize, 
                 }
             }
             worker.step();
-            print!("After step");
-
-            //time_input.session(cap.delayed(&TDataTime::Top)).give(0);
-            //input.session(cap.delayed(&TDataTime::Top)).give(Formula::VALUE);
 
             if output_mode == 0 {
                 for tp_ts in tp_to_ts {
@@ -345,7 +341,6 @@ fn execute_from_file(policy: String, path_data: PathBuf, options: OperatorOption
                 match segs {
                     Segment::Epoch(wm) => {
                         let t = if wm < 0 { 0 } else { wm as usize };
-                        println!("Downgrade");
                         time_cap.downgrade(&TimePoint(t));
                         cap.downgrade(&TimePoint(t));
                         worker.step();
@@ -366,11 +361,7 @@ fn execute_from_file(policy: String, path_data: PathBuf, options: OperatorOption
                 }
             }
 
-            println!("Before step");
             worker.step();
-            println!("After step");
-            //time_input.session(cap.delayed(&TDataTime::Top)).give(0);
-            //input.session(cap.delayed(&TDataTime::Top)).give(Formula::VALUE);
 
 
             if output_mode == 0 {

@@ -631,7 +631,7 @@ impl<G: Scope<Timestamp = TDataTime>> FutureOperators<G> for MonitorStream<G> {
                 if let Some(cap) = cap.as_mut() {
                     results.drain().for_each(|(tp_tmp, mut data)| {
                         output.session(&cap.delayed(&TimePoint(tp_tmp))).give_iterator(data.drain(..));
-                    })
+                    });
                 }
 
                 notifier.for_each(&[time_input.frontier(), data_input.frontier()], |time, _| {

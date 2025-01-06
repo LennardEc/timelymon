@@ -5,6 +5,7 @@ use timely::dataflow::operators::generic::{FrontieredInputHandle, OperatorInfo, 
 use timely::dataflow::{Scope, Stream};
 use timely::progress::{Antichain, Timestamp};
 use timely::dataflow::operators::generic::builder_rc::OperatorBuilder;
+use crate::types::TDataTime::TimePoint;
 
 pub trait PastOperatorsTemplate<G, Data> where G: Scope, Data: timely::Data {
     fn past_binary_frontier<Time: 'static + Clone, Constructor, Logic, TimePuller, DataPuller>(&self, other: &Stream<G, Time>, time_pact: TimePuller, data_pact: DataPuller, name: &str, summary_data: <G::Timestamp as Timestamp>::Summary, constructor: Constructor) -> Stream<G, Data>
@@ -104,12 +105,13 @@ impl<G: Scope, Data: timely::Data> PastOperatorsTemplate<G, Data> for Stream<G, 
         let mut builder = OperatorBuilder::new(name.to_owned(), scope.clone());
         let operator_info = builder.operator_info();
 
+        let (mut output_wrapper, output_stream) = builder.new_output();
         let (mut loop_output_wrapper, loop_output_stream) = builder.new_output();
         let (mut loop_output_wrapper1, loop_output_stream1) = builder.new_output();
-        let (mut output_wrapper, output_stream) = builder.new_output();
+        // flip order to have port by default
 
-        let mut data_input = builder.new_input_connection(&self, data_pact, vec![Antichain::from_elem(summary_data.clone()); 3usize]);
-        let mut time_input = builder.new_input_connection(&time_stream, time_pact, vec![Antichain::from_elem(summary_data.clone()); 3usize]);
+        let mut data_input = builder.new_input_connection(&self, data_pact, vec![Antichain::from_elem(summary_data.clone()), Antichain::default(), Antichain::default()]);
+        let mut time_input = builder.new_input_connection(&time_stream, time_pact, vec![Antichain::from_elem(summary_data.clone()), Antichain::default(), Antichain::default()]);
 
         builder.build(move |mut capability| {
             let capability = capability.pop().unwrap();

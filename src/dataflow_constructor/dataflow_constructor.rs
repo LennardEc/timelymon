@@ -711,7 +711,7 @@ mod tests {
     use crate::parser::formula_syntax_tree::Constant::{Int, Str};
     use crate::timeunits::TimeInterval;
 
-    const NUM_WORKERS: usize = 1;
+    const NUM_WORKERS: usize = 4;
 
     #[test]
     fn let_simple_same_vars() {

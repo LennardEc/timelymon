@@ -769,7 +769,7 @@ dependencies = [
 [[package]]
 name = "timely"
 version = "0.12.0"
-source = "git+https://github.com/LennardEC/timely-dataflow-debug#63ebbc31a114d4bd02c077971f4ad0bdff206df4"
+source = "git+https://github.com/LennardEC/timely-dataflow-debug#9ee1d50d28b49238a33a5635c802c444a070548a"
 dependencies = [
  "abomonation",
  "abomonation_derive",
@@ -793,7 +793,7 @@ checksum = "1f8a545b35b019b8b63afb913214695f542cbbf39032c7b7349e1a15b7f2a2cf"
 [[package]]
 name = "timely_bytes"
 version = "0.12.0"
-source = "git+https://github.com/LennardEC/timely-dataflow-debug#63ebbc31a114d4bd02c077971f4ad0bdff206df4"
+source = "git+https://github.com/LennardEC/timely-dataflow-debug#9ee1d50d28b49238a33a5635c802c444a070548a"
 
 [[package]]
 name = "timely_communication"
@@ -814,7 +814,7 @@ dependencies = [
 [[package]]
 name = "timely_communication"
 version = "0.12.0"
-source = "git+https://github.com/LennardEC/timely-dataflow-debug#63ebbc31a114d4bd02c077971f4ad0bdff206df4"
+source = "git+https://github.com/LennardEC/timely-dataflow-debug#9ee1d50d28b49238a33a5635c802c444a070548a"
 dependencies = [
  "abomonation",
  "abomonation_derive",
@@ -829,7 +829,7 @@ dependencies = [
 [[package]]
 name = "timely_container"
 version = "0.12.0"
-source = "git+https://github.com/LennardEC/timely-dataflow-debug#63ebbc31a114d4bd02c077971f4ad0bdff206df4"
+source = "git+https://github.com/LennardEC/timely-dataflow-debug#9ee1d50d28b49238a33a5635c802c444a070548a"
 dependencies = [
  "columnation",
  "serde",
@@ -844,7 +844,7 @@ checksum = "f9046af28827ac831479d245eb8afd9522599a3cbb22d6c42a82cb9e4ccdf858"
 [[package]]
 name = "timely_logging"
 version = "0.12.0"
-source = "git+https://github.com/LennardEC/timely-dataflow-debug#63ebbc31a114d4bd02c077971f4ad0bdff206df4"
+source = "git+https://github.com/LennardEC/timely-dataflow-debug#9ee1d50d28b49238a33a5635c802c444a070548a"
 
 [[package]]
 name = "timelymon"
