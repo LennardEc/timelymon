@@ -1,25 +1,28 @@
-use timely::dataflow::{Scope, Stream};
+use timely::Container;
+use timely::container::ContainerBuilder;
+use timely::Data;
+use timely::dataflow::{Scope, StreamCore};
 use timely::dataflow::channels::pact::ParallelizationContract;
 use timely::dataflow::channels::pushers::Tee;
 use timely::dataflow::operators::Capability;
-use timely::dataflow::operators::generic::{FrontieredInputHandle, OperatorInfo, OutputHandle};
+use timely::dataflow::operators::generic::{FrontieredInputHandleCore, OperatorInfo, OutputHandleCore};
 use timely::dataflow::operators::generic::builder_rc::OperatorBuilder;
-use crate::Formula;
 use crate::types::TDataTime;
 
-pub fn unary_frontier_n_out<Data: 'static + Clone, B, L, G, P1>(lhs_stream : &Stream<G, Formula>, n_outs: usize, name: &str, lhs_pact : P1, constructor: B) -> Vec<Stream<G, Data>>
+pub fn unary_frontier_n_out<D, CB, B, L, G, P1>(stream : &StreamCore<G, D>, pact: P1, name: &str, n_outs: usize, constructor: B) -> Vec<StreamCore<G, CB::Container>>
     where
+        D: Container+Data,
+        CB: ContainerBuilder,
         G: Scope<Timestamp = TDataTime>,
         B: FnOnce(Capability<TDataTime>, OperatorInfo) -> L,
-        L: FnMut(
-            &mut FrontieredInputHandle<G::Timestamp, Formula, P1::Puller>,
-            Vec<OutputHandle<G::Timestamp, Data, Tee<G::Timestamp, Data>>>)+'static,
-        P1: ParallelizationContract<TDataTime, Formula> {
-    let scope = lhs_stream.scope();
-    let mut builder = OperatorBuilder::new(name.to_owned(), scope.clone());
+        L: FnMut(&mut FrontieredInputHandleCore<G::Timestamp, D, P1::Puller>,
+            Vec<OutputHandleCore<G::Timestamp, CB, Tee<G::Timestamp, CB::Container>>>)+'static,
+        P1: ParallelizationContract<TDataTime, D> {
+    let mut builder = OperatorBuilder::new(name.to_owned(), stream.scope());
     let operator_info = builder.operator_info();
 
-    let mut lhs_input = builder.new_input(&lhs_stream, lhs_pact);
+    let mut lhs_input = builder.new_input(&stream, pact);
+
     let mut wrappers = Vec::with_capacity(n_outs);
     let mut streams = Vec::with_capacity(n_outs);
     for _ in 0..n_outs {
@@ -33,7 +36,7 @@ pub fn unary_frontier_n_out<Data: 'static + Clone, B, L, G, P1>(lhs_stream : &St
         let mut logic = constructor(capability, operator_info);
 
         move |frontiers| {
-            let mut lhs_handle = FrontieredInputHandle::new(&mut lhs_input, &frontiers[0]);
+            let mut lhs_handle = FrontieredInputHandleCore::new(&mut lhs_input, &frontiers[0]);
             let mut handles = Vec::new();
             for wrapper in wrappers.iter_mut() {
                 let handle = wrapper.activate();

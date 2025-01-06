@@ -4,6 +4,7 @@ mod test {
     use timely::dataflow::operators::capture::Extract;
     use crate::operators::filter::filters::FilterOperators;
     use crate::operators::test_infrastructure::{print_operator_result_t, sort_operator_result};
+    use crate::parser::formula_syntax_tree::Constant;
     use crate::parser::formula_syntax_tree::Constant::Int;
     use crate::types::{Valuation, TDataTime};
     use crate::types::TDataTime::TimePoint;
@@ -99,7 +100,7 @@ mod test {
             for (round, tp) in times.clone() {
                 if worker.index() == 0 {
                     data.get(round).unwrap().iter().for_each(|(_, data)| {
-                        let event = data.iter().cloned().map(|arg| (Int(arg))).collect();
+                        let event: Vec<Constant> = data.iter().cloned().map(|arg| (Int(arg))).collect();
                         input.send(event);
                     });
                 }

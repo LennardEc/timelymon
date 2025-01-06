@@ -1,7 +1,7 @@
 use std::cmp::Ordering;
 use std::fmt::{Formatter, self, Display};
 use timely::order::TotalOrder;
-use timely::PartialOrder;
+use timely::{PartialOrder};
 use timely::progress::{PathSummary, Timestamp};
 use timely::progress::timestamp::Refines;
 use crate::types::TDataTime::TimePoint;
@@ -9,8 +9,10 @@ use crate::parser::formula_syntax_tree::Constant;
 use crate::types::FlowControl::Controlled;
 use crate::types::FlowControlSetting::Advanced;
 use crate::types::Intervals::{Interval, Literal};
+extern crate serde;
+use serde::{Serialize, Deserialize};
 
-#[derive(Abomonation, Clone, Debug, Ord, Hash)]
+#[derive(Clone, Debug, Ord, Hash, Serialize, Deserialize)]
 pub enum TDataTime {
     TimePoint(usize),
     Top
@@ -188,7 +190,7 @@ impl Refines<()> for TDataTime {
     }
 }
 
-#[derive(Abomonation, Clone, Debug, PartialEq, Eq, PartialOrd, Ord, Hash)]
+#[derive(Clone, Debug, PartialEq, Eq, PartialOrd, Ord, Hash)]
 pub enum TimeFlowValues {
     Timestamp(usize),
     EOS
@@ -368,7 +370,7 @@ pub enum Temporal {
     EVENTUALLY
 }
 
-#[derive(Hash, Eq, Clone, Debug, PartialEq, PartialOrd, Ord, Abomonation, Copy)]
+#[derive(Hash, Eq, Clone, Debug, PartialEq, PartialOrd, Ord, Copy)]
 pub enum Intervals {
     Literal(u64),
     Interval(u64, u64),

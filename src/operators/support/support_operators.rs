@@ -1,7 +1,10 @@
 use std::collections::HashMap;
-use timely::dataflow::{Scope, Stream};
+use timely::container::CapacityContainerBuilder;
+use timely::dataflow::{Scope, Stream, StreamCore};
 use timely::dataflow::channels::pact::Pipeline;
+use timely::dataflow::channels::pushers::Tee;
 use timely::dataflow::operators::{Exchange, Filter, Operator};
+use timely::dataflow::operators::generic::OutputHandleCore;
 use crate::constants::calculate_hash;
 use crate::operators::non_temporal_shared_functions::{find_common_bound_variables, split_keys_ref};
 use crate::types::{OperatorOptions, Valuation, TDataTime};
@@ -59,17 +62,13 @@ impl<G: Scope<Timestamp = TDataTime>> SupportOperators<G> for Stream<G, Valuatio
 
     fn exhaust(&self, visitor: &mut usize, time_stream: Stream<G, usize>, options: OperatorOptions) -> Stream<G, Valuation> {
         *visitor = visitor.clone() + 1;
-        let mut vector1 = Vec::new();
-        let mut vector2 = Vec::new();
-
 
         let out_stream = match options.get_output_mode() {
             0 => {//write to file at the end
                 self.unary(Pipeline, "Exhaust", |_,_| {
                     move |input, output| {
                         input.for_each(|time, data| {
-                            data.swap(&mut vector1);
-                            output.session(&time).give_iterator(vector1.drain(..))
+                            output.session(&time).give_iterator(data.drain(..))
                         });
                     }
                 })
@@ -77,11 +76,11 @@ impl<G: Scope<Timestamp = TDataTime>> SupportOperators<G> for Stream<G, Valuatio
             1 => {//print to stdin
                 let mut stash : Vec<(usize, Vec<Constant>)> = Vec::with_capacity(8);
                 let mut tp_to_ts = HashMap::with_capacity(8);
-                self.binary(&time_stream, Pipeline, Pipeline, "Stdout", move |_,_| move |data_input, time_input, _output| {
+                let x : StreamCore<G, Vec<Valuation>> = self.binary(&time_stream, Pipeline, Pipeline, "Stdout", move |_,_| move |data_input, time_input,
+                                                                                                                                 output: &mut OutputHandleCore<TDataTime, CapacityContainerBuilder<Vec<Valuation>>, Tee<TDataTime, Vec<Valuation>>> | {
                     time_input.for_each(|t, data| {
                         if let TimePoint(tp) = t.time() {
-                            data.swap(&mut vector2);
-                            for rec in vector2.drain(..) {
+                            for rec in data.drain(..) {
                                 tp_to_ts.entry(*tp).or_insert(rec);
                             }
 
@@ -100,8 +99,7 @@ impl<G: Scope<Timestamp = TDataTime>> SupportOperators<G> for Stream<G, Valuatio
 
                     data_input.for_each(|time, data| {
                         if let TimePoint(tp) = time.time() {
-                            data.swap(&mut vector1);
-                            for rec in vector1.drain(..) {
+                            for rec in data.drain(..) {
                                 if let Some(ts) = tp_to_ts.get(tp) {
                                     println!("@{ts} (time point {}): {}", time.time(), format_record(rec));
                                 } else {
@@ -110,7 +108,9 @@ impl<G: Scope<Timestamp = TDataTime>> SupportOperators<G> for Stream<G, Valuatio
                             }
                         }
                     });
-                })
+                });
+
+                x
             },
             2 => { // continues file write
                 let batch_size = options.get_output_batch();
@@ -118,11 +118,11 @@ impl<G: Scope<Timestamp = TDataTime>> SupportOperators<G> for Stream<G, Valuatio
                 let mut out_stash : String = "".to_string();
                 let mut counter = 0;
                 let mut tp_to_ts = HashMap::with_capacity(8);
-                self.binary(&time_stream, Pipeline, Pipeline, "Stdout", move |_,_| move |data_input, time_input, _output| {
+                let x : StreamCore<G, Vec<Valuation>> = self.binary(&time_stream, Pipeline, Pipeline, "Stdout", move |_,_| move |data_input, time_input,
+                                                                                                                                 output: &mut OutputHandleCore<TDataTime, CapacityContainerBuilder<Vec<Valuation>>, Tee<TDataTime, Vec<Valuation>>>| {
                     time_input.for_each(|t, data| {
-                        data.swap(&mut vector2);
                         if let TimePoint(tp) = t.time() {
-                            for rec in vector2.drain(..) {
+                            for rec in data.drain(..) {
                                 tp_to_ts.entry(*tp).or_insert(rec);
                             }
                         } else {
@@ -144,14 +144,13 @@ impl<G: Scope<Timestamp = TDataTime>> SupportOperators<G> for Stream<G, Valuatio
 
                     data_input.for_each(|time, data| {
                         if let TimePoint(tp) = time.time() {
-                            data.swap(&mut vector1);
                             if let Some(ts) = tp_to_ts.get(tp) {
-                                for rec in vector1.drain(..) {
+                                for rec in data.drain(..) {
                                     counter += 1;
                                     out_stash.push_str(&format!("@{} (time point {}): {}\n", ts, tp, format_record(rec)));
                                 }
                             } else {
-                                stash.entry(*tp).or_insert_with(|| Vec::new()).append(&mut vector1)
+                                stash.entry(*tp).or_insert_with(|| Vec::new()).append(data)
                             }
 
                             if counter >= 10000 {
@@ -175,7 +174,8 @@ impl<G: Scope<Timestamp = TDataTime>> SupportOperators<G> for Stream<G, Valuatio
                             out_stash = "".to_string();
                         }
                     });
-                })
+                });
+                x
             }
             _ => {
                 //disregard output

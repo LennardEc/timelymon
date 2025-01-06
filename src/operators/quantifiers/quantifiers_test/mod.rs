@@ -5,6 +5,7 @@ mod test {
     use crate::operators::non_temporal_shared_functions::get_wanted_indices;
     use crate::operators::quantifiers::quantifier_operator::QuantifierOperators;
     use crate::operators::test_infrastructure::{NUM_WORKERS, print_operator_result_t, sort_operator_result};
+    use crate::parser::formula_syntax_tree::Constant;
     use crate::parser::formula_syntax_tree::Constant::Int;
     use crate::types::{Valuation, TDataTime};
     use crate::types::TDataTime::TimePoint;
@@ -88,7 +89,7 @@ mod test {
                 if worker.index() == 0 {
                     data.get(round).unwrap().iter().for_each(|tuple| {
                         let (_ts, tup) = tuple.clone();
-                        let event = tup.iter().cloned().map(|arg| (Int(arg))).collect();
+                        let event : Vec<Constant> = tup.iter().cloned().map(|arg| (Int(arg))).collect();
                         input.send(event);
                     });
                 }

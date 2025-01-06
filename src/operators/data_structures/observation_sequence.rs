@@ -269,14 +269,14 @@ fn is_interval(tmp : InfinityIntervals) -> bool {
 }
 
 
-#[derive(Hash, Eq, Clone, Debug, PartialEq, PartialOrd, Ord, Abomonation, Copy)]
+#[derive(Hash, Eq, Clone, Debug, PartialEq, PartialOrd, Ord, Copy)]
 pub enum InfinityIntervals {
     Literal(usize, usize),
     Interval(usize, usize, usize, usize),
     InfInterval(usize, usize)
 }
 
-#[derive(Hash, Eq, Clone, Debug, PartialEq, PartialOrd, Ord, Abomonation, Copy)]
+#[derive(Hash, Eq, Clone, Debug, PartialEq, PartialOrd, Ord, Copy)]
 pub enum InfinityIntervalsReturn {
     Literal(usize),
     Interval(usize, usize),

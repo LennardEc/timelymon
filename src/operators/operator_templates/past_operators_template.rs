@@ -1,57 +1,66 @@
+use timely::{Container, Data};
+use timely::container::ContainerBuilder;
 use timely::dataflow::channels::pact::ParallelizationContract;
 use timely::dataflow::channels::pushers::Tee;
 use timely::dataflow::operators::Capability;
-use timely::dataflow::operators::generic::{FrontieredInputHandle, OperatorInfo, OutputHandle};
-use timely::dataflow::{Scope, Stream};
+use timely::dataflow::operators::generic::{FrontieredInputHandleCore, OperatorInfo, OutputHandleCore};
+use timely::dataflow::{Scope, StreamCore};
 use timely::progress::{Antichain, Timestamp};
 use timely::dataflow::operators::generic::builder_rc::OperatorBuilder;
-use crate::types::TDataTime::TimePoint;
 
-pub trait PastOperatorsTemplate<G, Data> where G: Scope, Data: timely::Data {
-    fn past_binary_frontier<Time: 'static + Clone, Constructor, Logic, TimePuller, DataPuller>(&self, other: &Stream<G, Time>, time_pact: TimePuller, data_pact: DataPuller, name: &str, summary_data: <G::Timestamp as Timestamp>::Summary, constructor: Constructor) -> Stream<G, Data>
+pub trait PastOperatorsTemplate<G, D> where G: Scope, D: Container + Data {
+    fn past_binary_frontier<Time, CB, Constructor, Logic, TimePuller, DataPuller>(&self, other: &StreamCore<G, Time>, time_pact: TimePuller, data_pact: DataPuller, name: &str, summary_data: <G::Timestamp as Timestamp>::Summary, constructor: Constructor) -> StreamCore<G, CB::Container>
         where
+            Time: Container + Data,
+            CB: ContainerBuilder,
             Constructor: FnOnce(Capability<G::Timestamp>, OperatorInfo) -> Logic,
-            Logic: FnMut(&mut FrontieredInputHandle<G::Timestamp, Time, TimePuller::Puller>,
-                &mut FrontieredInputHandle<G::Timestamp, Data, DataPuller::Puller>,
-                &mut OutputHandle<G::Timestamp, Data, Tee<G::Timestamp, Data>>)+'static,
+            Logic: FnMut(&mut FrontieredInputHandleCore<G::Timestamp, Time, TimePuller::Puller>,
+                &mut FrontieredInputHandleCore<G::Timestamp, D, DataPuller::Puller>,
+                &mut OutputHandleCore<G::Timestamp, CB, Tee<G::Timestamp, CB::Container>>)+'static,
             TimePuller: ParallelizationContract<G::Timestamp, Time>,
-            DataPuller: ParallelizationContract<G::Timestamp, Data>;
+            DataPuller: ParallelizationContract<G::Timestamp, D>;
 
-    fn past_binary_frontier_flow_control<Time: 'static + Clone, Constructor, Logic, TimePuller, DataPuller>(&self, other: &Stream<G, Time>, time_pact: TimePuller, data_pact: DataPuller, name: &str, summary_data: <G::Timestamp as Timestamp>::Summary, constructor: Constructor) -> (Stream<G, Data>, Stream<G, Data>, Stream<G, Data>)
-        where Constructor: FnOnce(Capability<G::Timestamp>, OperatorInfo) -> Logic,
-              Logic: FnMut(&mut FrontieredInputHandle<G::Timestamp, Time, TimePuller::Puller>,
-                  &mut FrontieredInputHandle<G::Timestamp, Data, DataPuller::Puller>,
-                  &mut OutputHandle<G::Timestamp, Data, Tee<G::Timestamp, Data>>,
-                  &mut OutputHandle<G::Timestamp, Data, Tee<G::Timestamp, Data>>,
-                  &mut OutputHandle<G::Timestamp, Data, Tee<G::Timestamp, Data>>)+'static,
-              DataPuller: ParallelizationContract<G::Timestamp, Data>,
+    fn past_binary_frontier_flow_control<Time, CB, Constructor, Logic, TimePuller, DataPuller>(&self, other: &StreamCore<G, Time>, time_pact: TimePuller, data_pact: DataPuller, name: &str, summary_data: <G::Timestamp as Timestamp>::Summary, constructor: Constructor) -> (StreamCore<G, CB::Container>, StreamCore<G, CB::Container>, StreamCore<G, CB::Container>)
+        where
+            Time: Container + Data, CB: ContainerBuilder,
+            Constructor: FnOnce(Capability<G::Timestamp>, OperatorInfo) -> Logic,
+              Logic: FnMut(&mut FrontieredInputHandleCore<G::Timestamp, Time, TimePuller::Puller>,
+                  &mut FrontieredInputHandleCore<G::Timestamp, D, DataPuller::Puller>,
+                  &mut OutputHandleCore<G::Timestamp, CB, Tee<G::Timestamp, CB::Container>>,
+                  &mut OutputHandleCore<G::Timestamp, CB, Tee<G::Timestamp, CB::Container>>,
+                  &mut OutputHandleCore<G::Timestamp, CB, Tee<G::Timestamp, CB::Container>>)+'static,
+              DataPuller: ParallelizationContract<G::Timestamp, D>,
               TimePuller: ParallelizationContract<G::Timestamp, Time>;
 
-    fn past_ternary_frontier_flow_control<Time: 'static + Clone, Constructor, Logic, TimePuller, DataPuller>(
-        &self, data_stream: &Stream<G, Data>, time_stream: &Stream<G, Time>,
+    fn past_ternary_frontier_flow_control<Time, CB, Constructor, Logic, TimePuller, DataPuller>(
+        &self, data_stream: &StreamCore<G, D>, time_stream: &StreamCore<G, Time>,
         time_pact: TimePuller, lhs_pact: DataPuller, rhs_pact: DataPuller, name: &str,
-        summary_data: <G::Timestamp as Timestamp>::Summary, constructor: Constructor) -> (Stream<G, Data>, Stream<G, Data>, Stream<G, Data>, Stream<G, Data>)
-        where Constructor: FnOnce(Capability<G::Timestamp>, OperatorInfo) -> Logic,
-              Logic: FnMut(&mut FrontieredInputHandle<G::Timestamp, Time, TimePuller::Puller>,
-                  &mut FrontieredInputHandle<G::Timestamp, Data, DataPuller::Puller>,
-                  &mut FrontieredInputHandle<G::Timestamp, Data, DataPuller::Puller>,
-                  &mut OutputHandle<G::Timestamp, Data, Tee<G::Timestamp, Data>>,
-                  &mut OutputHandle<G::Timestamp, Data, Tee<G::Timestamp, Data>>,
-                  &mut OutputHandle<G::Timestamp, Data, Tee<G::Timestamp, Data>>,
-                  &mut OutputHandle<G::Timestamp, Data, Tee<G::Timestamp, Data>>)+'static,
-              DataPuller: ParallelizationContract<G::Timestamp, Data>,
+        summary_data: <G::Timestamp as Timestamp>::Summary, constructor: Constructor) -> (StreamCore<G, CB::Container>, StreamCore<G, CB::Container>, StreamCore<G, CB::Container>, StreamCore<G, CB::Container>)
+        where
+            Time: Container + Data, CB: ContainerBuilder,
+            Constructor: FnOnce(Capability<G::Timestamp>, OperatorInfo) -> Logic,
+            Logic: FnMut(&mut FrontieredInputHandleCore<G::Timestamp, Time, TimePuller::Puller>,
+                  &mut FrontieredInputHandleCore<G::Timestamp, D, DataPuller::Puller>,
+                  &mut FrontieredInputHandleCore<G::Timestamp, D, DataPuller::Puller>,
+                  &mut OutputHandleCore<G::Timestamp, CB, Tee<G::Timestamp, CB::Container>>,
+                  &mut OutputHandleCore<G::Timestamp, CB, Tee<G::Timestamp, CB::Container>>,
+                  &mut OutputHandleCore<G::Timestamp, CB, Tee<G::Timestamp, CB::Container>>,
+                  &mut OutputHandleCore<G::Timestamp, CB, Tee<G::Timestamp, CB::Container>>)+'static,
+              DataPuller: ParallelizationContract<G::Timestamp, D>,
               TimePuller: ParallelizationContract<G::Timestamp, Time>;
 
-    fn past_ternary_frontier<Time: 'static + Clone, Constructor, Logic, TimePuller, DataPuller>(
-        &self, data_stream: &Stream<G, Data>, time_stream: &Stream<G, Time>,
+    fn past_ternary_frontier<Time, CB, Constructor, Logic, TimePuller, DataPuller>(
+        &self, data_stream: &StreamCore<G, D>, time_stream: &StreamCore<G, Time>,
         time_pact: TimePuller, lhs_pact: DataPuller, rhs_pact: DataPuller, name: &str,
-        summary_data: <G::Timestamp as Timestamp>::Summary, constructor: Constructor) -> Stream<G, Data>
-        where Constructor: FnOnce(Capability<G::Timestamp>, OperatorInfo) -> Logic,
-              Logic: FnMut(&mut FrontieredInputHandle<G::Timestamp, Time, TimePuller::Puller>,
-                  &mut FrontieredInputHandle<G::Timestamp, Data, DataPuller::Puller>,
-                  &mut FrontieredInputHandle<G::Timestamp, Data, DataPuller::Puller>,
-                  &mut OutputHandle<G::Timestamp, Data, Tee<G::Timestamp, Data>>)+'static,
-              DataPuller: ParallelizationContract<G::Timestamp, Data>,
+        summary_data: <G::Timestamp as Timestamp>::Summary, constructor: Constructor) -> StreamCore<G, CB::Container>
+        where
+            Time: Container + Data, CB: ContainerBuilder,
+            Constructor: FnOnce(Capability<G::Timestamp>, OperatorInfo) -> Logic,
+            Logic: FnMut(&mut FrontieredInputHandleCore<G::Timestamp, Time, TimePuller::Puller>,
+                  &mut FrontieredInputHandleCore<G::Timestamp, D, DataPuller::Puller>,
+                  &mut FrontieredInputHandleCore<G::Timestamp, D, DataPuller::Puller>,
+                  &mut OutputHandleCore<G::Timestamp, CB, Tee<G::Timestamp, CB::Container>>)+'static,
+              DataPuller: ParallelizationContract<G::Timestamp, D>,
               TimePuller: ParallelizationContract<G::Timestamp, Time>;
 }
 
@@ -59,17 +68,19 @@ pub trait PastOperatorsTemplate<G, Data> where G: Scope, Data: timely::Data {
 
 
 
-impl<G: Scope, Data: timely::Data> PastOperatorsTemplate<G, Data> for Stream<G, Data> {
-    fn past_binary_frontier<Time: 'static + Clone, B, L, TimePuller, DataPuller>(&self, other: &Stream<G, Time>, time_pact: TimePuller, data_pact: DataPuller, name: &str, summary_data: <G::Timestamp as Timestamp>::Summary, constructor: B) -> Stream<G, Data>
+impl<G: Scope, D: Container + Data> PastOperatorsTemplate<G, D> for StreamCore<G, D> {
+    fn past_binary_frontier<Time, CB, B, L, TimePuller, DataPuller>(&self, other: &StreamCore<G, Time>, time_pact: TimePuller, data_pact: DataPuller, name: &str, summary_data: <G::Timestamp as Timestamp>::Summary, constructor: B) -> StreamCore<G, CB::Container>
         where
+            Time: Container + Data,
+            CB: ContainerBuilder,
             B: FnOnce(Capability<G::Timestamp>, OperatorInfo) -> L,
-            L: FnMut(&mut FrontieredInputHandle<G::Timestamp, Time, TimePuller::Puller>,
-                &mut FrontieredInputHandle<G::Timestamp, Data, DataPuller::Puller>,
-                &mut OutputHandle<G::Timestamp, Data, Tee<G::Timestamp, Data>>)+'static,
+            L: FnMut(&mut FrontieredInputHandleCore<G::Timestamp, Time, TimePuller::Puller>,
+                &mut FrontieredInputHandleCore<G::Timestamp, D, DataPuller::Puller>,
+                &mut OutputHandleCore<G::Timestamp, CB, Tee<G::Timestamp, CB::Container>>)+'static,
             TimePuller: ParallelizationContract<G::Timestamp, Time>,
-            DataPuller: ParallelizationContract<G::Timestamp, Data> {
+            DataPuller: ParallelizationContract<G::Timestamp, D> {
 
-        let mut builder = OperatorBuilder::new(name.to_owned(), self.scope());
+        let mut builder = OperatorBuilder::new(name.to_owned(), other.scope());
         let operator_info = builder.operator_info();
 
         let (mut output, stream) = builder.new_output();
@@ -81,8 +92,8 @@ impl<G: Scope, Data: timely::Data> PastOperatorsTemplate<G, Data> for Stream<G, 
             let capability = capabilities.pop().unwrap();
             let mut logic = constructor(capability, operator_info);
             move |frontiers| {
-                let mut time_handle = FrontieredInputHandle::new(&mut input1, &frontiers[0]);
-                let mut data_handle = FrontieredInputHandle::new(&mut input2, &frontiers[1]);
+                let mut time_handle = FrontieredInputHandleCore::new(&mut input1, &frontiers[0]);
+                let mut data_handle = FrontieredInputHandleCore::new(&mut input2, &frontiers[1]);
                 let mut output_handle = output.activate();
                 logic(&mut time_handle, &mut data_handle, &mut output_handle);
             }
@@ -91,15 +102,16 @@ impl<G: Scope, Data: timely::Data> PastOperatorsTemplate<G, Data> for Stream<G, 
         stream
     }
 
-    fn past_binary_frontier_flow_control<Time: 'static + Clone, B, L, TimePuller, DataPuller>(&self, time_stream: &Stream<G, Time>, time_pact: TimePuller, data_pact: DataPuller, name: &str, summary_data: <G::Timestamp as Timestamp>::Summary, constructor: B) -> (Stream<G, Data>, Stream<G, Data>, Stream<G, Data>)
+    fn past_binary_frontier_flow_control<Time, CB, B, L, TimePuller, DataPuller>(&self, time_stream: &StreamCore<G, Time>, time_pact: TimePuller, data_pact: DataPuller, name: &str, summary_data: <G::Timestamp as Timestamp>::Summary, constructor: B) -> (StreamCore<G, CB::Container>, StreamCore<G, CB::Container>, StreamCore<G, CB::Container>)
         where
+            Time: Container + Data, CB: ContainerBuilder,
             B: FnOnce(Capability<G::Timestamp>, OperatorInfo) -> L,
-            L: FnMut(&mut FrontieredInputHandle<G::Timestamp, Time, TimePuller::Puller>,
-                &mut FrontieredInputHandle<G::Timestamp, Data, DataPuller::Puller>,
-                &mut OutputHandle<G::Timestamp, Data, Tee<G::Timestamp, Data>>,
-                &mut OutputHandle<G::Timestamp, Data, Tee<G::Timestamp, Data>>,
-                &mut OutputHandle<G::Timestamp, Data, Tee<G::Timestamp, Data>>) + 'static,
-            DataPuller: ParallelizationContract<G::Timestamp, Data>,
+            L: FnMut(&mut FrontieredInputHandleCore<G::Timestamp, Time, TimePuller::Puller>,
+                &mut FrontieredInputHandleCore<G::Timestamp, D, DataPuller::Puller>,
+                &mut OutputHandleCore<G::Timestamp, CB, Tee<G::Timestamp, CB::Container>>,
+                &mut OutputHandleCore<G::Timestamp, CB, Tee<G::Timestamp, CB::Container>>,
+                &mut OutputHandleCore<G::Timestamp, CB, Tee<G::Timestamp, CB::Container>>) + 'static,
+            DataPuller: ParallelizationContract<G::Timestamp, D>,
             TimePuller: ParallelizationContract<G::Timestamp, Time> {
         let scope = time_stream.scope();
         let mut builder = OperatorBuilder::new(name.to_owned(), scope.clone());
@@ -117,8 +129,8 @@ impl<G: Scope, Data: timely::Data> PastOperatorsTemplate<G, Data> for Stream<G, 
             let capability = capability.pop().unwrap();
             let mut logic = constructor(capability, operator_info);
             move |frontiers| {
-                let mut time_handle = FrontieredInputHandle::new(&mut time_input, &frontiers[0]);
-                let mut data_handle = FrontieredInputHandle::new(&mut data_input, &frontiers[1]);
+                let mut time_handle = FrontieredInputHandleCore::new(&mut time_input, &frontiers[0]);
+                let mut data_handle = FrontieredInputHandleCore::new(&mut data_input, &frontiers[1]);
                 let mut output_handle = output_wrapper.activate();
                 let mut loop_output_handle = loop_output_wrapper.activate();
                 let mut loop_output_handle1 = loop_output_wrapper1.activate();
@@ -128,16 +140,18 @@ impl<G: Scope, Data: timely::Data> PastOperatorsTemplate<G, Data> for Stream<G, 
         (output_stream, loop_output_stream, loop_output_stream1)
     }
 
-    fn past_ternary_frontier_flow_control<Time: 'static + Clone, Constructor, Logic, TimePuller, DataPuller>(&self, rhs_stream: &Stream<G, Data>, time_stream: &Stream<G, Time>, time_pact: TimePuller, lhs_pact: DataPuller, rhs_pact: DataPuller, name: &str, summary_data: <G::Timestamp as Timestamp>::Summary, constructor: Constructor) -> (Stream<G, Data>, Stream<G, Data>, Stream<G, Data>, Stream<G, Data>)
-        where Constructor: FnOnce(Capability<G::Timestamp>, OperatorInfo) -> Logic,
-              Logic: FnMut(&mut FrontieredInputHandle<G::Timestamp, Time, TimePuller::Puller>,
-                  &mut FrontieredInputHandle<G::Timestamp, Data, DataPuller::Puller>,
-                  &mut FrontieredInputHandle<G::Timestamp, Data, DataPuller::Puller>,
-                  &mut OutputHandle<G::Timestamp, Data, Tee<G::Timestamp, Data>>,
-                  &mut OutputHandle<G::Timestamp, Data, Tee<G::Timestamp, Data>>,
-                  &mut OutputHandle<G::Timestamp, Data, Tee<G::Timestamp, Data>>,
-                  &mut OutputHandle<G::Timestamp, Data, Tee<G::Timestamp, Data>>) + 'static,
-              DataPuller: ParallelizationContract<G::Timestamp, Data>,
+    fn past_ternary_frontier_flow_control<Time, CB, Constructor, Logic, TimePuller, DataPuller>(&self, rhs_stream: &StreamCore<G, D>, time_stream: &StreamCore<G, Time>, time_pact: TimePuller, lhs_pact: DataPuller, rhs_pact: DataPuller, name: &str, summary_data: <G::Timestamp as Timestamp>::Summary, constructor: Constructor) -> (StreamCore<G, CB::Container>, StreamCore<G, CB::Container>, StreamCore<G, CB::Container>, StreamCore<G, CB::Container>)
+        where
+            Time: Container + Data, CB: ContainerBuilder,
+            Constructor: FnOnce(Capability<G::Timestamp>, OperatorInfo) -> Logic,
+              Logic: FnMut(&mut FrontieredInputHandleCore<G::Timestamp, Time, TimePuller::Puller>,
+                  &mut FrontieredInputHandleCore<G::Timestamp, D, DataPuller::Puller>,
+                  &mut FrontieredInputHandleCore<G::Timestamp, D, DataPuller::Puller>,
+                  &mut OutputHandleCore<G::Timestamp, CB, Tee<G::Timestamp, CB::Container>>,
+                  &mut OutputHandleCore<G::Timestamp, CB, Tee<G::Timestamp, CB::Container>>,
+                  &mut OutputHandleCore<G::Timestamp, CB, Tee<G::Timestamp, CB::Container>>,
+                  &mut OutputHandleCore<G::Timestamp, CB, Tee<G::Timestamp, CB::Container>>) + 'static,
+              DataPuller: ParallelizationContract<G::Timestamp, D>,
               TimePuller: ParallelizationContract<G::Timestamp, Time> {
         let scope = time_stream.scope();
         let mut builder = OperatorBuilder::new(name.to_owned(), scope.clone());
@@ -156,9 +170,9 @@ impl<G: Scope, Data: timely::Data> PastOperatorsTemplate<G, Data> for Stream<G, 
             let capability_1 = capability.pop().unwrap();
             let mut logic = constructor(capability_1, operator_info);
             move |frontiers| {
-                let mut time_handle = FrontieredInputHandle::new(&mut time_input, &frontiers[0]);
-                let mut lhs_handle = FrontieredInputHandle::new(&mut lhs_input, &frontiers[1]);
-                let mut rhs_handle = FrontieredInputHandle::new(&mut rhs_input, &frontiers[2]);
+                let mut time_handle = FrontieredInputHandleCore::new(&mut time_input, &frontiers[0]);
+                let mut lhs_handle = FrontieredInputHandleCore::new(&mut lhs_input, &frontiers[1]);
+                let mut rhs_handle = FrontieredInputHandleCore::new(&mut rhs_input, &frontiers[2]);
                 let mut output_handle = output_wrapper.activate();
                 let mut times_handle = loop_output_wrapper_time.activate();
                 let mut alpha_handle = loop_output_wrapper_alpha.activate();
@@ -169,13 +183,14 @@ impl<G: Scope, Data: timely::Data> PastOperatorsTemplate<G, Data> for Stream<G, 
         (output_stream, loop_output_alpha, loop_output_beta, loop_output_time)
     }
 
-    fn past_ternary_frontier<Time: 'static + Clone, Constructor, Logic, TimePuller, DataPuller>(&self, rhs_stream: &Stream<G, Data>, time_stream: &Stream<G, Time>, time_pact: TimePuller, lhs_pact: DataPuller, rhs_pact: DataPuller, name: &str, summary_data: <G::Timestamp as Timestamp>::Summary, constructor: Constructor) -> Stream<G, Data>
-        where Constructor: FnOnce(Capability<G::Timestamp>, OperatorInfo) -> Logic,
-              Logic: FnMut(&mut FrontieredInputHandle<G::Timestamp, Time, TimePuller::Puller>,
-                  &mut FrontieredInputHandle<G::Timestamp, Data, DataPuller::Puller>,
-                  &mut FrontieredInputHandle<G::Timestamp, Data, DataPuller::Puller>,
-                  &mut OutputHandle<G::Timestamp, Data, Tee<G::Timestamp, Data>>) + 'static,
-              DataPuller: ParallelizationContract<G::Timestamp, Data>,
+    fn past_ternary_frontier<Time, CB, Constructor, Logic, TimePuller, DataPuller>(&self, rhs_stream: &StreamCore<G, D>, time_stream: &StreamCore<G, Time>, time_pact: TimePuller, lhs_pact: DataPuller, rhs_pact: DataPuller, name: &str, summary_data: <G::Timestamp as Timestamp>::Summary, constructor: Constructor) -> StreamCore<G, CB::Container>
+        where Time: Container + Data, CB: ContainerBuilder,
+              Constructor: FnOnce(Capability<G::Timestamp>, OperatorInfo) -> Logic,
+              Logic: FnMut(&mut FrontieredInputHandleCore<G::Timestamp, Time, TimePuller::Puller>,
+                  &mut FrontieredInputHandleCore<G::Timestamp, D, DataPuller::Puller>,
+                  &mut FrontieredInputHandleCore<G::Timestamp, D, DataPuller::Puller>,
+                  &mut OutputHandleCore<G::Timestamp, CB, Tee<G::Timestamp, CB::Container>>) + 'static,
+              DataPuller: ParallelizationContract<G::Timestamp, D>,
               TimePuller: ParallelizationContract<G::Timestamp, Time> {
         let scope = time_stream.scope();
         let mut builder = OperatorBuilder::new(name.to_owned(), scope.clone());
@@ -191,9 +206,9 @@ impl<G: Scope, Data: timely::Data> PastOperatorsTemplate<G, Data> for Stream<G, 
             let capability_1 = capability.pop().unwrap();
             let mut logic = constructor(capability_1, operator_info);
             move |frontiers| {
-                let mut time_handle = FrontieredInputHandle::new(&mut time_input, &frontiers[0]);
-                let mut lhs_handle = FrontieredInputHandle::new(&mut lhs_input, &frontiers[1]);
-                let mut rhs_handle = FrontieredInputHandle::new(&mut rhs_input, &frontiers[2]);
+                let mut time_handle = FrontieredInputHandleCore::new(&mut time_input, &frontiers[0]);
+                let mut lhs_handle = FrontieredInputHandleCore::new(&mut lhs_input, &frontiers[1]);
+                let mut rhs_handle = FrontieredInputHandleCore::new(&mut rhs_input, &frontiers[2]);
                 let mut output_handle = output_wrapper.activate();
                 logic(&mut time_handle, &mut lhs_handle, &mut rhs_handle, &mut output_handle);
             }

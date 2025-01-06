@@ -104,19 +104,15 @@ impl<G: Scope<Timestamp = TDataTime>> PastOperators<G> for MonitorStream<G> {
 
         let (output_stream, alpha_feedback, beta_feedback, time_feedback) =
             self.past_ternary_frontier_flow_control(&rhs_stream, &time_stream, Pipeline, Pipeline, Pipeline, "Since finite", TimePoint(1), move |_capability, _| {
-            let mut time_vec = Vec::new();
-            let mut lhs_vec = Vec::new();
-            let mut rhs_vec = Vec::new();
-            let mut notificator = FrontierNotificator::new();
+            let mut notificator = FrontierNotificator::default();
             //let mut cap = Some(capability);
 
             move |time_input, lhs_input,  rhs_input, output, alpha_output, beta_output, time_output| {
                 time_input.for_each(|time, data| {
                     if let TimePoint(tp) = time.time().clone() {
                         notificator.notify_at(time.delayed(&TimePoint(tp)));
-                        data.swap(&mut time_vec);
                         let mut relevant_range_opt : Option<Range<usize>> = None;
-                        for ts in time_vec.drain(..) {
+                        for ts in data.drain(..) {
                             obs_seq.insert(tp, ts);
                             let a = interval.get_raw_start();
                             let lower = if a > ts { None } else { Some(ts - a) };
@@ -148,8 +144,7 @@ impl<G: Scope<Timestamp = TDataTime>> PastOperators<G> for MonitorStream<G> {
                 lhs_input.for_each(|time, data| {
                     if let TimePoint(tp) = time.time().clone() {
                         notificator.notify_at(time.delayed(&TimePoint(tp)));
-                        data.swap(&mut lhs_vec);
-                        for tuple in lhs_vec.drain(..) {
+                        for tuple in data.drain(..) {
                             //dprintln(format!("\n\n@{tp} Alpha: {:?}  B {:?}", tuple, interval.get_raw_end()));
                             // new process alpha
                             if alphas.contains_key(&tuple) {
@@ -181,8 +176,7 @@ impl<G: Scope<Timestamp = TDataTime>> PastOperators<G> for MonitorStream<G> {
                 rhs_input.for_each(|time, data| {
                     if let TimePoint(tp) = time.time().clone() {
                         notificator.notify_at(time.delayed(&TimePoint(tp)));
-                        data.swap(&mut rhs_vec);
-                        for tuple in rhs_vec.drain(..) {
+                        for tuple in data.drain(..) {
                             //dprintln(format!("\n\n@{tp} Beta: {:?}  B {:?}", tuple, interval.get_raw_end()));
                             let key_assignments = split_keys_values(tuple.clone(), rhs_index_location.clone());
                             if alphas.contains_key(&key_assignments) {
@@ -250,19 +244,15 @@ impl<G: Scope<Timestamp = TDataTime>> PastOperators<G> for MonitorStream<G> {
 
         let (output_stream, alpha_feedback, beta_feedback, time_feedback) =
             self.past_ternary_frontier_flow_control(&rhs_stream, &time_stream, Pipeline, Pipeline, Pipeline, "Since infinite", TimePoint(1), move |capability, _| {
-            let mut time_vec = Vec::new();
-            let mut lhs_vec = Vec::new();
-            let mut rhs_vec = Vec::new();
-            let mut notificator = FrontierNotificator::new();
+            let mut notificator = FrontierNotificator::default();
             //let mut cap = Some(capability);
 
             move |time_input, lhs_input,  rhs_input, output, alpha_output, beta_output, time_output| {
                 time_input.for_each(|time, data| {
                     if let TimePoint(tp) = time.time().clone() {
                         notificator.notify_at(time.delayed(&TimePoint(tp)));
-                        data.swap(&mut time_vec);
                         let mut relevant_range_opt : Option<Range<usize>> = None;
-                        for ts in time_vec.drain(..) {
+                        for ts in data.drain(..) {
                             obs_seq.insert(tp, ts);
                             let a = interval.get_raw_start();
                             let lower = if a > ts { None } else { Some(ts - a) };
@@ -292,8 +282,7 @@ impl<G: Scope<Timestamp = TDataTime>> PastOperators<G> for MonitorStream<G> {
                 lhs_input.for_each(|time, data| {
                     if let TimePoint(tp) = time.time().clone() {
                         notificator.notify_at(time.delayed(&TimePoint(tp)));
-                        data.swap(&mut lhs_vec);
-                        for tuple in lhs_vec.drain(..) {
+                        for tuple in data.drain(..) {
                             if alphas.contains_key(&tuple) {
                                 if let Some(pseq) = alphas.get_mut(&tuple) {
                                     for (tup, vals) in pseq.insert_alpha(tp, &mut obs_seq) {
@@ -322,8 +311,7 @@ impl<G: Scope<Timestamp = TDataTime>> PastOperators<G> for MonitorStream<G> {
                 rhs_input.for_each(|time, data| {
                     if let TimePoint(tp) = time.time().clone() {
                         notificator.notify_at(time.delayed(&TimePoint(tp)));
-                        data.swap(&mut rhs_vec);
-                        for tuple in rhs_vec.drain(..) {
+                        for tuple in data.drain(..) {
                             let key_assignments = split_keys_values(tuple.clone(), rhs_index_location.clone());
                             if alphas.contains_key(&key_assignments) {
                                 if let Some(pseq) = alphas.get_mut(&key_assignments) {
@@ -381,13 +369,10 @@ impl<G: Scope<Timestamp = TDataTime>> PastOperators<G> for MonitorStream<G> {
         let mut stash : HashMap<usize, Vec<Vec<Constant>>> = HashMap::new();
 
         let output = self.past_binary_frontier(time_stream, Pipeline, Pipeline, "Prev", TimePoint(1), |_, _| {
-            let mut time_vec = Vec::new();
-            let mut data_vec = Vec::new();
             move |time_input, data_input, output| {
                 time_input.for_each(|time, data| {
                     if let TimePoint(tp) = time.time().clone() {
-                        data.swap(&mut time_vec);
-                        for ts in time_vec.drain(..) {
+                        for ts in data.drain(..) {
                             tp_to_ts.entry(tp).or_insert_with(|| ts);
                             for res in prev_successor(tp, ts, &mut stash, &mut tp_to_ts, interval) {
                                 output.session(&time).give(res);
@@ -406,8 +391,7 @@ impl<G: Scope<Timestamp = TDataTime>> PastOperators<G> for MonitorStream<G> {
 
                 data_input.for_each(|time, data| {
                     if let TimePoint(tp) = time.time().clone() {
-                        data.swap(&mut data_vec);
-                        for tuple in data_vec.drain(..) {
+                        for tuple in data.drain(..) {
                             if tp_to_ts.contains_key(&tp) {
                                 let ts = *tp_to_ts.entry(tp).or_default();
                                 for res in prev_predecessor(tuple, tp, ts, &mut stash, &mut tp_to_ts, interval) {
@@ -442,9 +426,7 @@ impl<G: Scope<Timestamp = TDataTime>> PastOperators<G> for MonitorStream<G> {
 
         let (output_stream, output_time, output_data) = self.past_binary_frontier_flow_control(time_stream, Pipeline, Pipeline,
                                                                                                "Once finite", TimePoint(1),move |capability, _info| {
-            let mut data_vec = Vec::new();
-            let mut time_vec = Vec::new();
-            let mut notifier = FrontierNotificator::new();
+            let mut notifier = FrontierNotificator::default();
             let mut cap = Some(capability);
 
             move |time_input, data_input, output, time_feedback, data_feedback| {
@@ -452,8 +434,7 @@ impl<G: Scope<Timestamp = TDataTime>> PastOperators<G> for MonitorStream<G> {
                     if let TimePoint(tp) = time.time().clone() {
                         notifier.notify_at(time.delayed(&TimePoint(tp)));
                         let mut relevant_range_opt : Option<Range<usize>> = None;
-                        data.swap(&mut time_vec);
-                        for ts in time_vec.drain(..) {
+                        for ts in data.drain(..) {
                             obs_seq.insert(tp, ts);
                             let a = interval.get_raw_start();
                             let lower = if a > ts { None } else { Some(ts - a) };
@@ -491,8 +472,7 @@ impl<G: Scope<Timestamp = TDataTime>> PastOperators<G> for MonitorStream<G> {
                 data_input.for_each(|time, data| {
                     if let TimePoint(tp) = time.time().clone() {
                         notifier.notify_at(time.delayed(&TimePoint(tp)));
-                        data.swap(&mut data_vec);
-                        for tuple in data_vec.drain(..) {
+                        for tuple in data.drain(..) {
                             let vals = if betas.contains_key(&tuple) {
                                 if let Some(beta_sats) = betas.get_mut(&tuple) {
                                     beta_sats.insert(tp, interval, &mut obs_seq)
@@ -582,9 +562,7 @@ impl<G: Scope<Timestamp = TDataTime>> PastOperators<G> for MonitorStream<G> {
         let (output_stream, output_time, output_data) =
             self.past_binary_frontier_flow_control(time_stream, Pipeline, Pipeline, "Once infinite",
                                                                 TimePoint(1), move |capability, _info| {
-            let mut data_vec = Vec::new();
-            let mut time_vec = Vec::new();
-            let mut notifier = FrontierNotificator::new();
+            let mut notifier = FrontierNotificator::default();
             let mut highest_tp = 0;
 
             move |time_input, data_input, output, time_feedback, data_feedback| {
@@ -592,8 +570,7 @@ impl<G: Scope<Timestamp = TDataTime>> PastOperators<G> for MonitorStream<G> {
                     if let TimePoint(tp) = time.time().clone() {
                         highest_tp = max(highest_tp, tp);
                         notifier.notify_at(time.delayed(&TimePoint(tp)));
-                        data.swap(&mut time_vec);
-                        for ts in time_vec.drain(..) {
+                        for ts in data.drain(..) {
                             if interval.get_raw_start() != 0 { obs_seq.insert(tp, ts); }
                         }
 
@@ -617,8 +594,7 @@ impl<G: Scope<Timestamp = TDataTime>> PastOperators<G> for MonitorStream<G> {
                     if let TimePoint(tp) = time.time().clone() {
                         notifier.notify_at(time.delayed(&TimePoint(tp)));
                         highest_tp = max(highest_tp, tp);
-                        data.swap(&mut data_vec);
-                        for tuple in data_vec.drain(..) {
+                        for tuple in data.drain(..) {
                             let res = if betas.contains_key(&tuple) {
                                 if let Some(beta) = betas.get_mut(&tuple) {
                                     beta.set_max_tp(highest_tp);
@@ -699,27 +675,22 @@ impl<G: Scope<Timestamp = TDataTime>> PastOperators<G> for MonitorStream<G> {
         let mut unique_res : HashMap<usize, HashSet<Vec<Constant>>> = HashMap::with_capacity(8);
 
         let output_stream = self.past_ternary_frontier(&rhs_stream, &time_stream,Pipeline, Pipeline, Pipeline, "Negative Since", TimePoint(1),move |_, _| {
-            let mut time_vec = Vec::new();
-            let mut lhs_vec = Vec::new();
-            let mut rhs_vec = Vec::new();
-            let mut notificator = FrontierNotificator::new();
+            let mut notificator = FrontierNotificator::default();
 
             move |time_input, lhs_input,  rhs_input, output| {
                 time_input.for_each(|time, data| {
                     if let TimePoint(tp) = time.time().clone() {
                         notificator.notify_at(time.delayed(&TimePoint(tp)));
-                        data.swap(&mut time_vec);
-                        for ts in time_vec.drain(..) {
+                        for ts in data.drain(..) {
                             time_table.entry(tp).or_insert_with(|| ts);
                         }
-                    } //else { output.session(&time).give(vec![]); }
+                    }
                 });
 
                 lhs_input.for_each(|time, data| {
                     if let TimePoint(tp) = time.time().clone() {
                         notificator.notify_at(time.delayed(&TimePoint(tp)));
-                        data.swap(&mut lhs_vec);
-                        for tuple in lhs_vec.drain(..) {
+                        for tuple in data.drain(..) {
                             if !alphas.contains_key(&tuple) {
                                 let mut ds = PartialSequence::empty(mode);
                                 ds.insert(tp);
@@ -735,8 +706,7 @@ impl<G: Scope<Timestamp = TDataTime>> PastOperators<G> for MonitorStream<G> {
                 rhs_input.for_each(|time, data| {
                     if let TimePoint(tp) = time.time().clone() {
                         notificator.notify_at(time.delayed(&TimePoint(tp)));
-                        data.swap(&mut rhs_vec);
-                        for tuple in rhs_vec.drain(..) {
+                        for tuple in data.drain(..) {
                             let key_assignments = split_keys_values(tuple.clone(), rhs_index_location.clone());
 
                             let tp_exists = unique_beta.contains_key(&tp);

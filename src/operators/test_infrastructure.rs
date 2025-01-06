@@ -4,7 +4,7 @@ use crate::parser::formula_syntax_tree::Arg;
 use crate::types::{Valuation, TDataTime};
 use crate::types::Intervals::{Interval, Literal};
 
-#[derive(Abomonation, Clone, Debug, PartialEq, Eq, PartialOrd, Ord)]
+#[derive(Clone, Debug, PartialEq, Eq, PartialOrd, Ord)]
 pub enum StreamData { D(usize, Vec<i32>), M(usize, bool)}
 pub const NUM_WORKERS: usize = 2;
 pub const NUMBER_OF_ROUNDS: usize = 100;

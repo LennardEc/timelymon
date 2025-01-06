@@ -110,17 +110,13 @@ impl<G: Scope<Timestamp = TDataTime>> FutureOperators<G> for MonitorStream<G> {
 
         let (output_stream, alpha_feedback, beta_feedback, time_feedback) = self.future_ternary_frontier_flow_control(
             &rhs_stream, &time_stream, Pipeline, Pipeline, Pipeline, "Until finite",move |capability, _| {
-            let mut time_vec = Vec::new();
-            let mut lhs_vec = Vec::new();
-            let mut rhs_vec = Vec::new();
             let mut notificator = FrontierNotificator::new();
             let mut cap = Some(capability);
 
             move |time_input, lhs_input,  rhs_input, output, alpha_output, beta_output, time_output| {
-                time_input.for_each(|time, data| {
+                time_input.for_each(|time, time_vec| {
                     if let TimePoint(tp) = time.time().clone() {
                         notificator.notify_at(time.delayed(&TimePoint(tp)));
-                        data.swap(&mut time_vec);
                         let mut relevant_range_opt : Option<Range<usize>> = None;
                         for ts in time_vec.drain(..) {
                             obs_seq.insert(tp, ts);
@@ -145,8 +141,7 @@ impl<G: Scope<Timestamp = TDataTime>> FutureOperators<G> for MonitorStream<G> {
                 lhs_input.for_each(|time, data| {
                     if let TimePoint(tp) = time.time().clone() {
                         notificator.notify_at(time.delayed(&TimePoint(tp)));
-                        data.swap(&mut lhs_vec);
-                        for tuple in lhs_vec.drain(..) {
+                        for tuple in data.drain(..) {
                             // new process alpha
                             if alphas.contains_key(&tuple) {
                                 // attempt update
@@ -177,8 +172,7 @@ impl<G: Scope<Timestamp = TDataTime>> FutureOperators<G> for MonitorStream<G> {
                 rhs_input.for_each(|time, data| {
                     if let TimePoint(tp) = time.time().clone() {
                         notificator.notify_at(time.delayed(&TimePoint(tp)));
-                        data.swap(&mut rhs_vec);
-                        for tuple in rhs_vec.drain(..) {
+                        for tuple in data.drain(..) {
                             let key_assignments = split_keys_values(tuple.clone(), rhs_index_location.clone());
                             if alphas.contains_key(&key_assignments) {
                                 if let Some(pseq) = alphas.get_mut(&key_assignments) {

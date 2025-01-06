@@ -7,6 +7,7 @@ mod test {
     use crate::operators::future_temporal::future_operators::{FutureOperators, mem_until};
     use crate::operators::support::support_operators::SupportOperators;
     use crate::operators::test_infrastructure::{new_order_reverse, new_order_shuffle, NUM_WORKERS, NUMBER_OF_ROUNDS, permutations, print_operator_result_t, sort_operator_result, StreamData};
+    use crate::parser::formula_syntax_tree::Constant;
     use crate::parser::formula_syntax_tree::Constant::Int;
     use crate::timeunits::TimeInterval;
     use crate::TS;
@@ -1015,7 +1016,7 @@ mod test {
                         data_lhs.get(new_index).unwrap().iter().for_each(|data| {
                             match data.clone() {
                                 StreamData::D(_ts, data) => {
-                                    let event = data.iter().cloned().map(|arg| (Int(arg))).collect();
+                                    let event : Vec<Constant> = data.iter().cloned().map(|arg| (Int(arg))).collect();
                                     lhs_input.session(tmp_cap.clone()).give(event);
                                 }
                                 _ => {}
@@ -1033,7 +1034,7 @@ mod test {
                         data_rhs.get(new_index).unwrap().iter().for_each(|data| {
                             match data.clone() {
                                 StreamData::D(_ts, data) => {
-                                    let event = data.iter().cloned().map(|arg| (Int(arg))).collect();
+                                    let event : Vec<Constant> = data.iter().cloned().map(|arg| (Int(arg))).collect();
                                     rhs_input.session(tmp_cap.clone()).give(event);
                                 }
                                 _ => {}
@@ -1134,7 +1135,7 @@ mod test {
                         data_lhs.get(new_index).unwrap().iter().for_each(|data| {
                             match data.clone() {
                                 StreamData::D(_ts, data) => {
-                                    let event = data.iter().cloned().map(|arg| (Int(arg))).collect();
+                                    let event : Vec<Constant> = data.iter().cloned().map(|arg| (Int(arg))).collect();
                                     lhs_input.session(tmp_cap.clone()).give(event);
                                 }
                                 _ => {}
@@ -1152,7 +1153,7 @@ mod test {
                         data_rhs.get(new_index).unwrap().iter().for_each(|data| {
                             match data.clone() {
                                 StreamData::D(_ts, data) => {
-                                    let event = data.iter().cloned().map(|arg| (Int(arg))).collect();
+                                    let event : Vec<Constant> = data.iter().cloned().map(|arg| (Int(arg))).collect();
                                     rhs_input.session(tmp_cap.clone()).give(event);
                                 }
                                 _ => {}
@@ -1199,7 +1200,5 @@ mod test {
 
         assert_eq!(expected_res, actual_res);
     }
-
-
 }
 

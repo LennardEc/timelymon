@@ -15,30 +15,24 @@ impl<G: Scope<Timestamp = TDataTime>> TimeBuffers<G> for TimeStream<G> {
         let mut send_data = true;
 
         let out = self.binary_frontier(&cycle, Pipeline, Pipeline, "Time Buffer", move |_, _info| {
-            let mut vector = Vec::new();
-            let mut vector1 = Vec::new();
-
             move |input1, input2, output| {
                 input1.for_each(|time, data| {
                     if let TDataTime::TimePoint(_) = time.time() {
-                        data.swap(&mut vector);
-                        stash.push_back((time.retain(), vector.clone()));
+                        stash.push_back((time.retain(), data.clone()));
                     }
-                    //else { output.session(&time.delayed(&time)).give(0); }
                 });
 
                 input2.for_each(|_time, data| {
-                    data.swap(&mut vector1);
-                    if !vector1.is_empty() {
+                    if !data.is_empty() {
                         send_data = true;
-                        vector1.clear();
+                        data.clear();
                     }
                 });
 
                 if send_data {
                     if !stash.is_empty() {
                         if let Some((t, d)) = stash.pop_front() {
-                            output.session(&t).give_iterator(d.into_iter());
+                            output.session(&t).give_container(&mut d.clone());
                         }
                         send_data = false;
                     }

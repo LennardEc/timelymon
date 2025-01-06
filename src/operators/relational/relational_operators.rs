@@ -61,8 +61,6 @@ impl<G: Scope<Timestamp = TDataTime>> RelationalOperators<G> for Stream<G, Valua
         // data structures
         let mut lhs_stash = HashMap::new();
         let mut rhs_stash = HashMap::new();
-        let mut vector1 = Vec::new();
-        let mut vector2 = Vec::new();
 
         let top_chain = Antichain::from_elem(Top);
 
@@ -75,13 +73,12 @@ impl<G: Scope<Timestamp = TDataTime>> RelationalOperators<G> for Stream<G, Valua
 
         let output_stream =
             self.binary_frontier(&rhs_stream, lhs_pact, rhs_pact, "Join", |_, _| {
-                let mut notificator = FrontierNotificator::new();
+                let mut notificator = FrontierNotificator::default();
 
                 move |lhs_input, rhs_input, output| {
                     lhs_input.for_each(|time, data| {
                         if let TimePoint(tp) = time.time() {
-                            data.swap(&mut vector1);
-                            for tuple in vector1.drain(..) {
+                            for tuple in data.drain(..) {
                                 let (key, non_key) = split_keys(tuple.clone(), &lhs_key_indices);
                                 save_keyed_tuple(&key, &non_key, *tp, &mut lhs_stash);
                                 join_with_original_order(key, non_key, lhs_key_indices.clone(), *tp, &rhs_stash, true).into_iter().for_each(|t| {
@@ -94,8 +91,7 @@ impl<G: Scope<Timestamp = TDataTime>> RelationalOperators<G> for Stream<G, Valua
 
                     rhs_input.for_each(|time, data| {
                         if let TimePoint(tp) = time.time() {
-                            data.swap(&mut vector2);
-                            for tuple in vector2.drain(..) {
+                            for tuple in data.drain(..) {
                                 let (key, non_key) = split_keys(tuple.clone(), &rhs_key_indices);
                                 save_keyed_tuple(&key, &non_key, *tp, &mut rhs_stash);
                                 join_with_original_order(key, non_key, lhs_key_indices.clone(), *tp, &lhs_stash, false).into_iter().for_each(|t| {
@@ -127,8 +123,6 @@ impl<G: Scope<Timestamp = TDataTime>> RelationalOperators<G> for Stream<G, Valua
         *visitor = visitor.clone() + 1;
         let mut lhs_stash: HashMap<usize, HashSet<Vec<Constant>>> = HashMap::new();
         let mut rhs_stash: HashMap<usize, HashSet<Vec<Constant>>> = HashMap::new();
-        let mut vector1 = Vec::new();
-        let mut vector2 = Vec::new();
 
         let keys: Vec<usize> = (0..attrs.len()).collect();
 
@@ -142,8 +136,7 @@ impl<G: Scope<Timestamp = TDataTime>> RelationalOperators<G> for Stream<G, Valua
                 move |lhs_input, rhs_input, output, notificator| {
                     lhs_input.for_each(|time, data| {
                         if let TimePoint(tp) = time.time() {
-                            data.swap(&mut vector1);
-                            for tuple in vector1.drain(..) {
+                            for tuple in data.drain(..) {
                                 //println!("  @{tp} LHS {:?}", tuple);
                                 lhs_stash.entry(*tp).or_insert_with(|| HashSet::new()).insert(tuple.clone());
                                 if let Some(rhs_vals) = rhs_stash.get(tp) {
@@ -158,8 +151,7 @@ impl<G: Scope<Timestamp = TDataTime>> RelationalOperators<G> for Stream<G, Valua
 
                     rhs_input.for_each(|time, data| {
                         if let TimePoint(tp) = time.time() {
-                            data.swap(&mut vector2);
-                            for tuple in vector2.drain(..) {
+                            for tuple in data.drain(..) {
                                 //println!("  @{tp} RHS {:?}", tuple);
                                 rhs_stash.entry(*tp).or_insert_with(|| HashSet::new()).insert(tuple.clone());
                                 if let Some(lhs_vals) = lhs_stash.get(tp) {
@@ -191,8 +183,6 @@ impl<G: Scope<Timestamp = TDataTime>> RelationalOperators<G> for Stream<G, Valua
         let mut acc_data = HashMap::new();
         let lhs_pact = key_exchange_non_temporal!(lhs_key_indices);
         let rhs_pact = key_exchange_non_temporal!(rhs_key_indices);
-        let mut vector1 = Vec::new();
-        let mut vector2 = Vec::new();
 
         let output_stream =
             self.binary_notify(
@@ -200,8 +190,7 @@ impl<G: Scope<Timestamp = TDataTime>> RelationalOperators<G> for Stream<G, Valua
                 move |lhs_input, rhs_input, output, notificator| {
                     lhs_input.for_each(|time, data| {
                         if let TimePoint(tp) = time.time() {
-                            data.swap(&mut vector1);
-                            for tuple in vector1.drain(..) {
+                            for tuple in data.drain(..) {
                                 let entry = acc_data.entry(*tp).or_insert_with(|| HashSet::with_capacity(8));
                                 if !entry.contains(&tuple) {
                                     output.session(&time).give(tuple.clone());
@@ -214,8 +203,7 @@ impl<G: Scope<Timestamp = TDataTime>> RelationalOperators<G> for Stream<G, Valua
 
                     rhs_input.for_each(|time, data| {
                         if let TimePoint(tp) = time.time() {
-                            data.swap(&mut vector2);
-                            for tuple in vector2.drain(..) {
+                            for tuple in data.drain(..) {
                                 let ordered_tuple = if is_equal_key { tuple } else { reorder_attributes(tuple, &rhs_key_indices) };
                                 let entry = acc_data.entry(*tp).or_insert_with(|| HashSet::with_capacity(8));
                                 if !entry.contains(&ordered_tuple) {
@@ -245,16 +233,13 @@ impl<G: Scope<Timestamp = TDataTime>> RelationalOperators<G> for Stream<G, Valua
         let mut acc_data = HashMap::new();
         let lhs_pact = key_exchange_non_temporal!(keys);
         let rhs_pact = key_exchange_non_temporal!(keys);
-        let mut vector1 = Vec::new();
-        let mut vector2 = Vec::new();
 
         let output_stream = self.binary_frontier(&rhs_stream, lhs_pact, rhs_pact, "Equal Attributes Union", |_,_| {
-            let mut notificator = FrontierNotificator::new();
+            let mut notificator = FrontierNotificator::default();
             move |lhs_input, rhs_input, output| {
                 lhs_input.for_each(|time, data| {
                     if let TimePoint(tp) = time.time() {
-                        data.swap(&mut vector1);
-                        for tuple in vector1.drain(..) {
+                        for tuple in data.drain(..) {
                             //println!("  @{tp} LHS {:?}", tuple);
                             let entry = acc_data.entry(*tp).or_insert_with(|| HashSet::with_capacity(4));
                             if !entry.contains(&tuple) {
@@ -268,8 +253,7 @@ impl<G: Scope<Timestamp = TDataTime>> RelationalOperators<G> for Stream<G, Valua
 
                 rhs_input.for_each(|time, data| {
                     if let TimePoint(tp) = time.time() {
-                        data.swap(&mut vector2);
-                        for tuple in vector2.drain(..) {
+                        for tuple in data.drain(..) {
                             //println!("  @{tp} RHS {:?}", tuple);
                             let entry = acc_data.entry(*tp).or_insert_with(|| HashSet::with_capacity(4));
                             if !entry.contains(&tuple) {
@@ -278,10 +262,9 @@ impl<G: Scope<Timestamp = TDataTime>> RelationalOperators<G> for Stream<G, Valua
                             }
                         };
                         notificator.notify_at(time.delayed(&time.time()));
-                    } //else { output.session(&time).give(vec![]); }
+                    }
                 });
 
-                println!("OR\n{:?}\n{:?}", lhs_input.frontier().frontier(), rhs_input.frontier().frontier());
                 notificator.for_each(&[lhs_input.frontier(), rhs_input.frontier()], |time, _| {
                     if let TimePoint(tp) = time.time().clone() {
                         let _ = acc_data.remove(&tp);
@@ -303,18 +286,14 @@ impl<G: Scope<Timestamp = TDataTime>> RelationalOperators<G> for Stream<G, Valua
         let mut lhs_stash = HashMap::new();
         let mut rhs_stash = HashMap::new();
 
-        let mut vector1 = Vec::new();
-        let mut vector2 = Vec::new();
-
         let output_stream = self.binary_frontier(&rhs_stream, lhs_pact, rhs_pact,
             "Anti Join", move |_,_| {
-                let mut notificator = FrontierNotificator::new();
-                let mut beta_notificator = FrontierNotificator::new();
+                let mut notificator = FrontierNotificator::default();
+                let mut beta_notificator = FrontierNotificator::default();
                 move |lhs_input, rhs_input, output| {
                     lhs_input.for_each(|time, data| {
                         if let TimePoint(tp) = time.time() {
-                            data.swap(&mut vector1);
-                            for tuple in vector1.drain(..) {
+                            for tuple in data.drain(..) {
                                 save_tuple(tuple, *tp, &mut lhs_stash);
                             };
                             notificator.notify_at(time.delayed(&time.time()));
@@ -323,8 +302,7 @@ impl<G: Scope<Timestamp = TDataTime>> RelationalOperators<G> for Stream<G, Valua
 
                     rhs_input.for_each(|time, data| {
                         if let TimePoint(tp) = time.time() {
-                            data.swap(&mut vector2);
-                            for tuple in vector2.drain(..) {
+                            for tuple in data.drain(..) {
                                 save_tuple(tuple, *tp, &mut rhs_stash);
                             }
                             notificator.notify_at(time.delayed(&time.time()));

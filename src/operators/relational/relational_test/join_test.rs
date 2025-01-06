@@ -6,7 +6,7 @@ mod test {
     use crate::operators::non_temporal_shared_functions::{find_common_bound_variables, get_common_variables, split_keys, split_keys_values};
     use crate::operators::relational::relational_operators::RelationalOperators;
     use crate::operators::test_infrastructure::{NUM_WORKERS, print_operator_result_t, sort_operator_result};
-    use crate::parser::formula_syntax_tree::Arg;
+    use crate::parser::formula_syntax_tree::{Arg, Constant};
     use crate::parser::formula_syntax_tree::Constant::{Int, Str};
     use crate::types::{Valuation, TDataTime};
     use crate::types::TDataTime::TimePoint;
@@ -372,14 +372,14 @@ mod test {
                 if worker.index() == 0 {
                     if round < data_lhs.len() {
                         data_lhs.get(round).unwrap().iter().for_each(|(_t, data)| {
-                            let event = data.iter().cloned().map(|arg| (Int(arg))).collect();
+                            let event : Vec<Constant> = data.iter().cloned().map(|arg| (Int(arg))).collect();
                             lhs_input.send(event);
                         });
                     }
 
                     if round < data_rhs.len() {
                         data_rhs.get(round).unwrap().iter().for_each(|(_t, data)| {
-                            let event = data.iter().cloned().map(|arg| (Int(arg))).collect();
+                            let event : Vec<Constant> = data.iter().cloned().map(|arg| (Int(arg))).collect();
                             rhs_input.send(event);
                         });
                     }
@@ -466,14 +466,14 @@ mod test {
                 if worker.index() == 0 {
                     if round < data_lhs.len() {
                         data_lhs.get(round).unwrap().iter().for_each(|(_t, data)| {
-                            let event = data.iter().cloned().map(|arg| (Str(arg))).collect();
+                            let event : Vec<Constant> = data.iter().cloned().map(|arg| (Str(arg))).collect();
                             lhs_input.send(event);
                         });
                     }
 
                     if round < data_rhs.len() {
                         data_rhs.get(round).unwrap().iter().for_each(|(_t, data)| {
-                            let event = data.iter().cloned().map(|arg| (Str(arg))).collect();
+                            let event : Vec<Constant> = data.iter().cloned().map(|arg| (Str(arg))).collect();
                             rhs_input.send(event);
                         });
                     }

@@ -1,10 +1,6 @@
 extern crate nom;
 extern crate core;
 extern crate timely;
-extern crate timely_communication;
-extern crate abomonation;
-#[macro_use]
-extern crate abomonation_derive;
 extern crate rand;
 extern crate itertools;
 extern crate clap;

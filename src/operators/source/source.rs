@@ -37,8 +37,8 @@ impl<G: Scope<Timestamp = TDataTime>> SourceBase<G> for Stream<G, Formula> {
         }
 
         // create blue print to output handle
-        let outputs = unary_frontier_n_out(self, blue_print.len(),"Source Base Stream", exchange, move |_cap, _info| {
-            let mut notifier = FrontierNotificator::new();
+        let outputs = unary_frontier_n_out(self,exchange,"Source Base Stream", blue_print.len(), move |_cap, _info| {
+            let mut notifier = FrontierNotificator::default();
             let mut stash: HashMap<usize, HashSet<Formula>> = HashMap::new();
 
             move |input, mut outputs| {

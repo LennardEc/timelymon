@@ -19,7 +19,7 @@ pub trait SatisfactionDs {
     fn contains(self: &mut Self, tp: usize) -> bool;
 }
 
-#[derive(Hash, Eq, Clone, Debug, PartialEq, PartialOrd, Ord, Abomonation)]
+#[derive(Hash, Eq, Clone, Debug, PartialEq, PartialOrd, Ord)]
 pub struct Subscriber {
     pub(crate) bound: u64,
     pub(crate) returned_satisfactions: u64,

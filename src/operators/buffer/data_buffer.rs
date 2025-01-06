@@ -24,15 +24,12 @@ impl<G: Scope<Timestamp = TDataTime>> DataBuffers<G> for MonitorStream<G> {
         let mut tuples_per_tp = HashMap::new();
 
         let out = self.binary_frontier(&cycle, Pipeline, Pipeline, "Data Buffer", move | capability, _info| {
-            let mut vector_data = Vec::new();
-            let mut vector_loop = Vec::new();
             let mut cap = Some(capability);
 
             move |input1, input2, output | {
                 input1.for_each(|time, data| {
                     if let TimePoint(tp) = time.time() {
-                        data.swap(&mut vector_data);
-                        let val = vector_data.len();
+                        let val = data.len();
                         match tuples_per_tp.entry(*tp) {
                             Occupied(mut entry) => {
                                 let value = entry.get_mut();
@@ -41,7 +38,7 @@ impl<G: Scope<Timestamp = TDataTime>> DataBuffers<G> for MonitorStream<G> {
                             Vacant(entry) => { entry.insert(val); }
                         }
 
-                        for d in vector_data.drain(..) {
+                        for d in data.drain(..) {
                             stash.push_back((*tp, d));
                         }
 
@@ -56,12 +53,11 @@ impl<G: Scope<Timestamp = TDataTime>> DataBuffers<G> for MonitorStream<G> {
                 });
 
                 input2.for_each(|_time, data| {
-                    data.swap(&mut vector_loop);
                     //println!(" Input channel {:?}", vector_loop);
-                    if !vector_loop.is_empty() {
+                    if !data.is_empty() {
                         //println!("   Send data");
                         send_data = true;
-                        vector_loop.clear();
+                        data.clear();
                     }
                 });
 

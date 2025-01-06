@@ -3,11 +3,12 @@ use std::fmt;
 use crate::constants::CONJ_NEG_ERROR;
 use crate::parser::formula_syntax_tree::Formula::*;
 use std::collections::{BTreeSet, HashSet};
+use serde::{Deserialize, Serialize};
 use crate::parser::formula_syntax_tree::Constant::{Int, Str};
 
 use crate::timeunits::*;
 
-#[derive(Hash, Eq, Clone, Debug, PartialEq, Ord, PartialOrd, Abomonation)]
+#[derive(Hash, Eq, Clone, Debug, PartialEq, Ord, PartialOrd, Serialize, Deserialize)]
 pub enum Formula {
     True,
     False,
@@ -41,13 +42,13 @@ pub enum Formula {
     FormulaError(String),
 }
 
-#[derive(Hash, Eq, Clone, Debug, PartialEq, Ord, PartialOrd, Abomonation)]
+#[derive(Hash, Eq, Clone, Debug, PartialEq, Ord, PartialOrd, Serialize, Deserialize)]
 pub enum Constant {
     Int(i32),
     Str(String),
 }
 
-#[derive(Hash, Eq, Clone, Debug, PartialEq, Ord, PartialOrd, Abomonation)]
+#[derive(Hash, Eq, Clone, Debug, PartialEq, Ord, PartialOrd, Serialize, Deserialize)]
 pub enum Arg {
     Cst(Constant),
     Var(String),

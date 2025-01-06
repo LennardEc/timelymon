@@ -37,7 +37,7 @@ impl<G: Scope<Timestamp = TDataTime>> LetBase<G> for Stream<G, Valuation> {
                             buf.push(val);
                         }
                     }
-                    output.session(&time).give_vec(&mut buf);
+                    output.session(&time).give_container(&mut buf);
                     buf.clear();
                 });
 
