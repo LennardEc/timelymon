@@ -212,7 +212,7 @@ fn execute_from_stdin(policy: String, options: OperatorOptions) -> (Vec<(usize, 
             let mut current = 0;
             let mut current_is_set = false;
 
-            let mut current_segment = Vec::with_capacity(options.get_step());
+            //let mut current_segment = Vec::with_capacity(options.get_step());
             for line_res in io::stdin().lines() {
                 if let Ok(line) = line_res {
                     match parser_extended_wrapper(line) {
@@ -254,8 +254,8 @@ fn execute_from_stdin(policy: String, options: OperatorOptions) -> (Vec<(usize, 
                             }
                         }
                         ParserReturn::Watermark(wm) => {
-                            threshold = threshold + current_segment.len();
-                            input.session(cap.delayed(&TimePoint(current))).give_iterator(current_segment.drain(..));
+                            //threshold = threshold + current_segment.len();
+                            //input.session(cap.delayed(&TimePoint(current))).give_iterator(current_segment.drain(..));
                             let t = if wm < 0 { 0 } else { wm as usize };
                             cap.downgrade(&TimePoint(t));
                             time_cap.downgrade(&TimePoint(t));
