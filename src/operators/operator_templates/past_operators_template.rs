@@ -79,8 +79,7 @@ impl<G: Scope, D: Container + Data> PastOperatorsTemplate<G, D> for StreamCore<G
                 &mut OutputHandleCore<G::Timestamp, CB, Tee<G::Timestamp, CB::Container>>)+'static,
             TimePuller: ParallelizationContract<G::Timestamp, Time>,
             DataPuller: ParallelizationContract<G::Timestamp, D> {
-
-        let mut builder = OperatorBuilder::new(name.to_owned(), other.scope());
+        let mut builder = OperatorBuilder::new(name.to_owned(), self.scope());
         let operator_info = builder.operator_info();
 
         let (mut output, stream) = builder.new_output();
@@ -88,9 +87,7 @@ impl<G: Scope, D: Container + Data> PastOperatorsTemplate<G, D> for StreamCore<G
         let mut input2 = builder.new_input_connection(self, data_pact, vec![Antichain::from_elem(summary_data.clone())]);
 
         builder.build(move |mut capabilities| {
-            // capabilities should be a single-element vector.
-            let capability = capabilities.pop().unwrap();
-            let mut logic = constructor(capability, operator_info);
+            let mut logic = constructor(capabilities.pop().unwrap(), operator_info);
             move |frontiers| {
                 let mut time_handle = FrontieredInputHandleCore::new(&mut input1, &frontiers[0]);
                 let mut data_handle = FrontieredInputHandleCore::new(&mut input2, &frontiers[1]);
@@ -111,23 +108,20 @@ impl<G: Scope, D: Container + Data> PastOperatorsTemplate<G, D> for StreamCore<G
                 &mut OutputHandleCore<G::Timestamp, CB, Tee<G::Timestamp, CB::Container>>,
                 &mut OutputHandleCore<G::Timestamp, CB, Tee<G::Timestamp, CB::Container>>,
                 &mut OutputHandleCore<G::Timestamp, CB, Tee<G::Timestamp, CB::Container>>) + 'static,
-            DataPuller: ParallelizationContract<G::Timestamp, D>,
-            TimePuller: ParallelizationContract<G::Timestamp, Time> {
-        let scope = time_stream.scope();
-        let mut builder = OperatorBuilder::new(name.to_owned(), scope.clone());
+            TimePuller: ParallelizationContract<G::Timestamp, Time>,
+            DataPuller: ParallelizationContract<G::Timestamp, D> {
+        let mut builder = OperatorBuilder::new(name.to_owned(), self.scope());
         let operator_info = builder.operator_info();
 
-        let (mut output_wrapper, output_stream) = builder.new_output();
         let (mut loop_output_wrapper, loop_output_stream) = builder.new_output();
         let (mut loop_output_wrapper1, loop_output_stream1) = builder.new_output();
-        // flip order to have port by default
+        let (mut output_wrapper, output_stream) = builder.new_output();
 
-        let mut data_input = builder.new_input_connection(&self, data_pact, vec![Antichain::from_elem(summary_data.clone()), Antichain::default(), Antichain::default()]);
-        let mut time_input = builder.new_input_connection(&time_stream, time_pact, vec![Antichain::from_elem(summary_data.clone()), Antichain::default(), Antichain::default()]);
+        let mut time_input = builder.new_input_connection(&time_stream, time_pact, vec![Antichain::default(), Antichain::default(), Antichain::from_elem(summary_data.clone())]);
+        let mut data_input = builder.new_input_connection(&self, data_pact, vec![Antichain::default(), Antichain::default(), Antichain::from_elem(summary_data.clone())]);
 
         builder.build(move |mut capability| {
-            let capability = capability.pop().unwrap();
-            let mut logic = constructor(capability, operator_info);
+            let mut logic = constructor(capability.pop().unwrap(), operator_info);
             move |frontiers| {
                 let mut time_handle = FrontieredInputHandleCore::new(&mut time_input, &frontiers[0]);
                 let mut data_handle = FrontieredInputHandleCore::new(&mut data_input, &frontiers[1]);
@@ -157,18 +151,17 @@ impl<G: Scope, D: Container + Data> PastOperatorsTemplate<G, D> for StreamCore<G
         let mut builder = OperatorBuilder::new(name.to_owned(), scope.clone());
         let operator_info = builder.operator_info();
 
+        let (mut loop_output_wrapper_time, loop_output_time) = builder.new_output();
         let (mut loop_output_wrapper_alpha, loop_output_alpha) = builder.new_output();
         let (mut loop_putput_wrapper_beta, loop_output_beta) = builder.new_output();
-        let (mut loop_output_wrapper_time, loop_output_time) = builder.new_output();
         let (mut output_wrapper, output_stream) = builder.new_output();
 
-        let mut time_input = builder.new_input_connection(&time_stream, time_pact, vec![Antichain::from_elem(summary_data.clone()); 4usize]);
-        let mut lhs_input = builder.new_input_connection(&self, lhs_pact, vec![Antichain::from_elem(summary_data.clone()); 4usize]);
-        let mut rhs_input = builder.new_input_connection(&rhs_stream, rhs_pact, vec![Antichain::from_elem(summary_data.clone()); 4usize]);
+        let mut time_input = builder.new_input_connection(&time_stream, time_pact, vec![Antichain::from_elem(Default::default()), Antichain::from_elem(Default::default()), Antichain::from_elem(Default::default()), Antichain::from_elem(summary_data.clone())]);
+        let mut lhs_input = builder.new_input_connection(&self, lhs_pact, vec![Antichain::from_elem(Default::default()), Antichain::from_elem(Default::default()), Antichain::from_elem(Default::default()), Antichain::from_elem(summary_data.clone())]);
+        let mut rhs_input = builder.new_input_connection(&rhs_stream, rhs_pact, vec![Antichain::from_elem(Default::default()), Antichain::from_elem(Default::default()), Antichain::from_elem(Default::default()), Antichain::from_elem(summary_data.clone())]);
 
         builder.build(move |mut capability| {
-            let capability_1 = capability.pop().unwrap();
-            let mut logic = constructor(capability_1, operator_info);
+            let mut logic = constructor(capability.pop().unwrap(), operator_info);
             move |frontiers| {
                 let mut time_handle = FrontieredInputHandleCore::new(&mut time_input, &frontiers[0]);
                 let mut lhs_handle = FrontieredInputHandleCore::new(&mut lhs_input, &frontiers[1]);
@@ -197,7 +190,6 @@ impl<G: Scope, D: Container + Data> PastOperatorsTemplate<G, D> for StreamCore<G
         let operator_info = builder.operator_info();
 
         let (mut output_wrapper, output_stream) = builder.new_output();
-
         let mut time_input = builder.new_input_connection(&time_stream, time_pact, vec![Antichain::from_elem(summary_data.clone())]);
         let mut lhs_input = builder.new_input_connection(&self, lhs_pact, vec![Antichain::from_elem(summary_data.clone())]);
         let mut rhs_input = builder.new_input_connection(&rhs_stream, rhs_pact, vec![Antichain::from_elem(summary_data.clone())]);
