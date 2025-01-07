@@ -517,7 +517,7 @@ impl<G: Scope<Timestamp = TDataTime>> PastOperators<G> for MonitorStream<G> {
 
                         if level == Simple || level == Advanced {
                             if let TimePoint(tp) = time.time().clone() {
-                                time_feedback.session(&time.delayed_for_output(&TimePoint(tp), 0)).give(vec![]);
+                                time_feedback.session(&time.delayed_for_output(&TimePoint(tp+off_set), 0)).give(vec![]);
                             }
                         }
                     }
@@ -554,7 +554,7 @@ impl<G: Scope<Timestamp = TDataTime>> PastOperators<G> for MonitorStream<G> {
 
                         if level == Medium || level == Advanced {
                             if let TimePoint(tp) = time.time().clone() {
-                                data_feedback.session(&time.delayed_for_output(&TimePoint(tp), 1)).give(vec![]);
+                                data_feedback.session(&time.delayed_for_output(&TimePoint(tp+off_set), 1)).give(vec![]);
                             }
                         }
                     }
@@ -650,7 +650,7 @@ impl<G: Scope<Timestamp = TDataTime>> PastOperators<G> for MonitorStream<G> {
 
                         if level == Simple || level == Advanced {
                             if let TimePoint(tp) = time.time().clone() {
-                                time_feedback.session(&time.delayed_for_output(&TimePoint(tp), 0)).give(vec![]);
+                                time_feedback.session(&time.delayed_for_output(&TimePoint(tp+off_set), 0)).give(vec![]);
                             }
                         }
                     }
@@ -691,7 +691,7 @@ impl<G: Scope<Timestamp = TDataTime>> PastOperators<G> for MonitorStream<G> {
 
                         if level == Medium || level == Advanced {
                             if let TimePoint(tp) = time.time().clone() {
-                                data_feedback.session(&time.delayed_for_output(&TimePoint(tp), 1)).give(vec![]);
+                                data_feedback.session(&time.delayed_for_output(&TimePoint(tp+off_set), 1)).give(vec![]);
                             }
                         }
                     }

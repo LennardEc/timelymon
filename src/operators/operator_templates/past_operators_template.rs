@@ -117,8 +117,8 @@ impl<G: Scope, D: Container + Data> PastOperatorsTemplate<G, D> for StreamCore<G
         let (mut loop_output_wrapper1, loop_output_stream1) = builder.new_output();
         let (mut output_wrapper, output_stream) = builder.new_output();
 
-        let mut time_input = builder.new_input_connection(&time_stream, time_pact, vec![Antichain::default(), Antichain::default(), Antichain::from_elem(summary_data.clone())]);
-        let mut data_input = builder.new_input_connection(&self, data_pact, vec![Antichain::default(), Antichain::default(), Antichain::from_elem(summary_data.clone())]);
+        let mut time_input = builder.new_input_connection(&time_stream, time_pact, vec![Antichain::from_elem(summary_data.clone()); 3usize]);
+        let mut data_input = builder.new_input_connection(&self, data_pact, vec![Antichain::from_elem(summary_data.clone()); 3usize]);
 
         builder.build(move |mut capability| {
             let mut logic = constructor(capability.pop().unwrap(), operator_info);
