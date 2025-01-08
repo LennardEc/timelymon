@@ -882,17 +882,13 @@ fn anti_temporal_since(frontier_tp : usize, alphas : &mut HashMap<Vec<Constant>,
                     if !alpha_ds.contains(frontier_tp) {
                         let beta_ts = *tp_to_ts.entry(sub.clone()).or_default();
                         let outdated = if !interval.is_infinite() { false } else { beta_ts + interval.get_raw_end() > frontier_ts };
-                        if outdated {
-                            false
-                        } else {
+                        if outdated { false } else {
                             if mem_since(beta_ts, frontier_ts, interval) {
                                 res.push((frontier_tp, tup.clone()));
                             }
                             true
                         }
-                    } else {
-                        false
-                    }
+                    } else { false }
                 });
             }
         }
