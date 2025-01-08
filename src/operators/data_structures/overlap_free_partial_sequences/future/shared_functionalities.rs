@@ -1,4 +1,4 @@
-use crate::operators::data_structures::overlap_free_partial_sequences::reduced_partial_sequence::{ReducedPartialSequence, ReducedSatisfactionDs};
+use crate::operators::data_structures::overlap_free_partial_sequences::partial_sequence::{ReducedPartialSequence, ReducedSatisfactionDs};
 use crate::operators::data_structures::overlap_free_partial_sequences::types::{FutureSat0, FutureSatA};
 use crate::types::Intervals;
 use crate::types::Intervals::{Interval, Literal};

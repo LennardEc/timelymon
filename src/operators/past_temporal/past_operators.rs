@@ -9,16 +9,15 @@ use crate::constants::dprintln;
 use crate::dataflow_constructor::dataflow_constructor::{MonitorStream, TimeStream};
 use crate::types::{OperatorOptions, Valuation, TDataTime};
 use crate::types::TDataTime::{TimePoint, Top};
-use crate::operators::data_structures::observation_sequence::{InfinityIntervalsReturn, ObservationSequence, TimeSeq};
-use crate::operators::data_structures::observation_sequence::InfinityIntervalsReturn::Literal;
+use crate::operators::data_structures::observation_sequence::{ObservationSequence, TimeSeq};
 use crate::operators::data_structures::observation_sequence::TimeMode::Past;
 use crate::operators::data_structures::overlap_free_partial_sequences::past::overlap_free_partial_sequence::{init_overlap_free_partial_past, OverlapFreePartialSequencesPast};
+use crate::operators::data_structures::overlap_free_partial_sequences::partial_sequence::{ReducedPartialSequence, ReducedSatisfactionDs};
 use crate::operators::data_structures::overlap_free_sequences::past_once::overlap_free_sequence::{init_overlap_free_past_once, init_overlap_free_past_prev, OverlapFreeSequencesPast};
-use crate::operators::data_structures::partial_sequence::{contains, PartialSequence, SatisfactionDs};
 use crate::operators::non_temporal_shared_functions::{get_common_variables, split_keys_values};
 use crate::operators::operator_templates::past_operators_template::PastOperatorsTemplate;
 use crate::operators::past_temporal::past_shared_functionalities::{mem_since, relevant_range_0_b, relevant_range_a_b, relevant_range_since_a_b};
-use crate::operators::temporal_shared_functions::{build_range, deduplicated_output, not_deduplicated_output, stream_out_range};
+use crate::operators::temporal_shared_functions::{deduplicated_output, not_deduplicated_output, stream_out_range};
 use crate::parser::formula_syntax_tree::Constant;
 use crate::timeunits::TimeInterval;
 use crate::types::FlowControlSetting::{Advanced, Medium, Simple};
@@ -767,12 +766,11 @@ impl<G: Scope<Timestamp = TDataTime>> PastOperators<G> for MonitorStream<G> {
         let out = if !deduplication {deduplicated_output} else {not_deduplicated_output};
         // data structures
         // alpha_tuple -> SatisfactionDs
-        let mut alphas: HashMap<Vec<Constant>, (PartialSequence, HashMap<usize, Vec<Vec<Constant>>>)> = HashMap::with_capacity(8);
+        let mut alphas: HashMap<Vec<Constant>, (ReducedPartialSequence, HashMap<usize, Vec<Vec<Constant>>>)> = HashMap::with_capacity(8);
         // tp -> ts mapping
         let mut time_table: HashMap<usize, usize> = HashMap::with_capacity(8);
         // Result: save time together with data, in each iteration iterate of each non empty entrance and send data
         let mut results: HashMap<usize, Vec<Valuation>> = HashMap::with_capacity(8);
-        let mode = true;
 
         let summary = if interval.get_raw_start() == 0 { TimePoint(0) } else { TimePoint(1) };
         let off_set = if interval.get_raw_start() == 0 { 0usize } else { 1usize };
@@ -796,8 +794,8 @@ impl<G: Scope<Timestamp = TDataTime>> PastOperators<G> for MonitorStream<G> {
                         notificator.notify_at(time.delayed(&TimePoint(tp+off_set)));
                         for tuple in data.drain(..) {
                             if !alphas.contains_key(&tuple) {
-                                let mut ds = PartialSequence::empty(mode);
-                                ds.insert(tp);
+                                let mut ds = ReducedPartialSequence::empty();
+                                let _ = ds.insert(tp);
                                 alphas.insert(tuple.clone(), (ds, HashMap::new()));
                             } else {
                                 alphas.entry(tuple.clone()).or_default().0.insert(tp);
@@ -821,7 +819,7 @@ impl<G: Scope<Timestamp = TDataTime>> PastOperators<G> for MonitorStream<G> {
                                 if !alphas.contains_key(&key_assignments) {
                                     let mut tmp = HashMap::with_capacity(2);
                                     tmp.insert(tp, vec![tuple.clone()]);
-                                    alphas.insert(key_assignments.clone(), (PartialSequence::empty(mode), tmp));
+                                    alphas.insert(key_assignments.clone(), (ReducedPartialSequence::empty(), tmp));
                                 } else {
                                     // add subscriber
                                     let (_, map) = alphas.entry(key_assignments).or_default();
@@ -863,7 +861,7 @@ impl<G: Scope<Timestamp = TDataTime>> PastOperators<G> for MonitorStream<G> {
 }
 
 // todo reconsider alpha frontier as most important
-fn anti_temporal_since(frontier_tp : usize, alphas : &mut HashMap<Vec<Constant>, (PartialSequence, HashMap<usize, Vec<Vec<Constant>>>)>, tp_to_ts : &mut HashMap<usize, usize>, interval : TimeInterval) -> Vec<(usize, Vec<Constant>)> {
+fn anti_temporal_since(frontier_tp : usize, alphas : &mut HashMap<Vec<Constant>, (ReducedPartialSequence, HashMap<usize, Vec<Vec<Constant>>>)>, tp_to_ts : &mut HashMap<usize, usize>, interval : TimeInterval) -> Vec<(usize, Vec<Constant>)> {
     let mut res = Vec::new();
     let frontier_ts = *tp_to_ts.entry(frontier_tp).or_default();
 
@@ -878,7 +876,7 @@ fn anti_temporal_since(frontier_tp : usize, alphas : &mut HashMap<Vec<Constant>,
             if *sub < frontier_tp {
                 values.retain(|tup| {
                     // need to consider that frontier tp is above bound
-                    if !contains(alpha_ds.satisfactions.clone(), frontier_tp) {
+                    if !alpha_ds.contains(frontier_tp) {
                         let beta_ts = *tp_to_ts.entry(sub.clone()).or_default();
                         let outdated = if !interval.is_infinite() { false } else { beta_ts + interval.get_raw_end() > frontier_ts };
                         if outdated {
