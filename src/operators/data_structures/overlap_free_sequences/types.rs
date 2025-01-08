@@ -271,14 +271,14 @@ impl Ord for PastSatA {
 #[derive(Hash, Eq, Clone, Debug)]
 pub struct NextSat {
     pub(crate) tp: usize,
-    pub(crate) highest: usize,
+    pub(crate) lowest: usize,
 }
 
 impl NextSat {
     pub fn new(tup: (usize, usize)) -> NextSat {
         NextSat {
             tp: tup.0,
-            highest: tup.1
+            lowest: tup.1
         }
     }
 }

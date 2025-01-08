@@ -59,43 +59,43 @@ fn insert_into_park(betas: &mut NextSatisfactionsGeneral, tp: usize) -> Vec<Rang
 fn insert_into_sats(betas: &mut NextSatisfactionsGeneral, tp: usize) -> Vec<Range<usize>> {
     betas.timepoints.insert(tp);
 
-    let highest= tp+1;
+    let lowest= tp-1;
     if betas.satisfactions.is_empty() {
-        betas.satisfactions.push(NextSat::new((tp,highest)));
-        return vec![highest..highest+1]
+        betas.satisfactions.push(NextSat::new((tp,lowest)));
+        return vec![lowest..tp]
     }
 
     let (opt_pred, opt_succ) = find_neighbours(&betas.satisfactions, tp);
     let pred_overlap = if opt_pred.is_some() {
-        let highest = betas.satisfactions.get(opt_pred.unwrap()).unwrap().highest;
-        highest == tp
+        let highest = betas.satisfactions.get(opt_pred.unwrap()).unwrap().tp;
+        highest == lowest
     } else { false };
 
     let has_succ = opt_succ.is_some();
     let succ_overlap = if has_succ {
-        let succ_tp = betas.satisfactions.get(opt_succ.unwrap()).unwrap().tp;
-        highest == succ_tp
+        let lowest = betas.satisfactions.get(opt_succ.unwrap()).unwrap().lowest;
+        tp == lowest
     } else { false };
 
     if !pred_overlap && !succ_overlap {
         // trivial insert no overlap
         let index = if has_succ { opt_succ.unwrap() } else { opt_pred.unwrap()+1 };
-        betas.satisfactions.insert(index, NextSat::new((tp, highest)));
-        vec![highest..highest+1]
+        betas.satisfactions.insert(index, NextSat::new((tp, lowest)));
+        vec![lowest..tp]
     } else if pred_overlap && !succ_overlap {
         let pred = betas.satisfactions.get_mut(opt_pred.unwrap()).unwrap();
-        let range = pred.highest+1..highest+1;
-        pred.highest = highest;
+        let range = pred.tp..tp;
+        pred.lowest = tp;
         vec![range]
     } else if !pred_overlap && succ_overlap {
         let succ = betas.satisfactions.get_mut(opt_succ.unwrap()).unwrap();
-        succ.tp = tp;
-        vec![highest..highest+1]
+        succ.lowest = lowest;
+        vec![lowest..tp]
     } else {
         let succ = betas.satisfactions.remove(opt_succ.unwrap());
         let pred = betas.satisfactions.get_mut(opt_pred.unwrap()).unwrap();
-        pred.highest = succ.highest;
-        vec![highest..highest+1]
+        pred.tp = succ.tp;
+        vec![lowest..tp]
     }
 }
 
@@ -141,7 +141,7 @@ pub fn clean_up(betas: &mut NextSatisfactionsGeneral, frontier_tp: usize) -> boo
 
     let mut remove = false;
     if let Some(prev) = betas.satisfactions.get(0) {
-        remove = prev.highest <= frontier_tp; }
+        remove = prev.lowest <= frontier_tp; }
 
     if remove { betas.satisfactions.remove(0); }
     !(betas.satisfactions.is_empty() && betas.parked.is_empty())
