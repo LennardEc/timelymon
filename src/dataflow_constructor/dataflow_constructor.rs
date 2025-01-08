@@ -237,42 +237,36 @@ impl<'a, G: Scope<Timestamp = TDataTime>> DataflowConstructor<G> {
             }
             Once(e1, interval) =>{
                 let (at, stream) = self.create_stream_from_evaluation_plan(visitor, *e1.clone(), options.clone(), let_map);
-                if false {//options.get_flow_control() == Controlled {
+                if options.get_flow_control() == Controlled {
                     if options.get_advanced_flow_control() {
-                        if interval.is_infinite() {
-                            let mut scope = stream.scope();
-                            options.set_past_flow_control_level(Advanced);
-                            let (loop_handle, loop_stream) = scope.feedback(TimePoint(1));
-                            let (loop_handle1, loop_stream1) = scope.feedback(TimePoint(1));
-                            let buffer_input_stream = &self.time_stream.broadcast().time_buffer(&loop_stream);
-                            let (_, output, output_time, output_data) = stream
-                                .distribute(&mut 0, false, &vec![], &at)
-                                .data_buffer(&loop_stream1, options.get_flow_control_batches())
-                                .once_infinite(visitor, buffer_input_stream, &at, interval, options);
-                            output_time.connect_loop(loop_handle);
-                            output_data.connect_loop(loop_handle1);
+                        let mut scope = stream.scope();
+                        options.set_past_flow_control_level(Advanced);
+                        let (loop_time_handle, loop_time_stream) = scope.feedback(TimePoint(1));
+                        let (loop_data_handle, loop_data_stream) = scope.feedback(TimePoint(1));
+                        let buffer_input_stream = &self.time_stream.broadcast().time_buffer(&loop_time_stream);
 
-                            (at.clone(), output)
-                        } else {
-                            let mut scope = stream.scope();
-                            options.set_past_flow_control_level(Advanced);
-                            let (loop_time_handle, loop_time_stream) = scope.feedback(TimePoint(1));
-                            let (loop_data_handle, loop_data_stream) = scope.feedback(TimePoint(1));
-                            let buffer_input_stream = &self.time_stream.broadcast().time_buffer(&loop_time_stream);
-                            let (_, output, output_time, output_data) = stream
-                                .distribute(&mut 0, false, &vec![], &at)
-                                .data_buffer(&loop_data_stream, options.get_flow_control_batches())
-                                .once_finite(&mut 0, buffer_input_stream, &at, interval, options);
-                            output_time.connect_loop(loop_time_handle);
-                            output_data.connect_loop(loop_data_handle);
+                        let (_, output, output_time, output_data) =
+                            if interval.is_infinite() {
+                                stream
+                                    .distribute(&mut 0, false, &vec![], &at)
+                                    .data_buffer(&loop_data_stream, options.get_flow_control_batches())
+                                    .once_infinite(visitor, buffer_input_stream, &at, interval, options)
+                            } else {
+                                stream
+                                    .distribute(&mut 0, false, &vec![], &at)
+                                    .data_buffer(&loop_data_stream, options.get_flow_control_batches())
+                                    .once_finite(&mut 0, buffer_input_stream, &at, interval, options)
+                            };
 
-                            (at.clone(), output)
-                        }
+                        output_time.connect_loop(loop_time_handle);
+                        output_data.connect_loop(loop_data_handle);
+
+                        (at.clone(), output)
                     } else {
+                        let mut scope = stream.scope();
+                        let (loop_handle, loop_stream) = scope.feedback(TimePoint(1));
                         if interval.is_infinite() {
-                            let mut scope = stream.scope();
                             options.set_past_flow_control_level(Medium);
-                            let (loop_handle, loop_stream) = scope.feedback(TimePoint(1));
                             let (_, output, _, output_data) = stream
                                 .distribute(&mut 0, false, &vec![], &at)
                                 .data_buffer(&loop_stream, options.get_flow_control_batches())
@@ -281,9 +275,7 @@ impl<'a, G: Scope<Timestamp = TDataTime>> DataflowConstructor<G> {
 
                             (at.clone(), output)
                         } else {
-                            let mut scope = stream.scope();
                             options.set_past_flow_control_level(Simple);
-                            let (loop_handle, loop_stream) = scope.feedback(TimePoint(1));
                             let buffer_input_stream = &self.time_stream.broadcast().time_buffer(&loop_stream);
                             let (_, output, output_time, _) = stream
                                 .distribute(&mut 0, false, &vec![], &at)

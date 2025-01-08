@@ -13,7 +13,7 @@ use crate::operators::data_structures::observation_sequence::{InfinityIntervalsR
 use crate::operators::data_structures::observation_sequence::InfinityIntervalsReturn::Literal;
 use crate::operators::data_structures::observation_sequence::TimeMode::Past;
 use crate::operators::data_structures::overlap_free_partial_sequences::past::overlap_free_partial_sequence::{init_overlap_free_partial_past, OverlapFreePartialSequencesPast};
-use crate::operators::data_structures::overlap_free_sequences::past::overlap_free_sequence::{init_overlap_free_past, OverlapFreeSequencesPast};
+use crate::operators::data_structures::overlap_free_sequences::past_once::overlap_free_sequence::{init_overlap_free_past_once, init_overlap_free_past_prev, OverlapFreeSequencesPast};
 use crate::operators::data_structures::partial_sequence::{contains, PartialSequence, SatisfactionDs};
 use crate::operators::non_temporal_shared_functions::{get_common_variables, split_keys_values};
 use crate::operators::operator_templates::past_operators_template::PastOperatorsTemplate;
@@ -226,13 +226,8 @@ impl<G: Scope<Timestamp = TDataTime>> PastOperators<G> for MonitorStream<G> {
                     }
 
                     results.drain().for_each(|(tp_tmp, data)| {
-                        if let TimePoint(tp) = time.time().clone() {
-                            if tp < tp_tmp  { output.session(&time.delayed_for_output(&TimePoint(tp_tmp), output_port)).give_container(&mut data.clone());
-                            } else {
-                                if let Some(capas) = cap.as_mut() {
-                                    output.session(&capas.delayed(&TimePoint(tp_tmp))).give_container(&mut data.clone())
-                                }
-                            }
+                        if let Some(capas) = cap.as_mut() {
+                            output.session(&capas.delayed(&TimePoint(tp_tmp))).give_container(&mut data.clone())
                         }
                     })
                 });
@@ -428,48 +423,75 @@ impl<G: Scope<Timestamp = TDataTime>> PastOperators<G> for MonitorStream<G> {
     fn prev(&self, visitor: &mut usize, time_stream: &TimeStream<G>, attrs: &Vec<String>, interval : TimeInterval) -> (Vec<String>, MonitorStream<G>) {
         *visitor = visitor.clone() + 1;
 
-        let mut tp_to_ts : HashMap<usize, usize> = HashMap::new();
-        let mut stash : HashMap<usize, Vec<Vec<Constant>>> = HashMap::new();
+        let mut obs_seq = ObservationSequence::init(Past);
+        let mut betas: HashMap<Vec<Constant>, Box<dyn OverlapFreeSequencesPast>> = HashMap::with_capacity(8);
+        let mut results: HashMap<usize, Vec<Valuation>> = HashMap::with_capacity(8);
 
-        let output = self.past_binary_frontier(time_stream, Pipeline, Pipeline, "Prev", TimePoint(1), |_, _| {
+        let top_chain = Antichain::from_elem(Top);
+        let off_set = 1usize;
+
+        let output = self.past_binary_frontier(time_stream, Pipeline, Pipeline, "Prev", TimePoint(1), |capability, _| {
+            let mut notifier = FrontierNotificator::default();
+            let mut cap = Some(capability);
             move |time_input, data_input, output| {
                 time_input.for_each(|time, data| {
                     if let TimePoint(tp) = time.time().clone() {
-                        for ts in data.drain(..) {
-                            tp_to_ts.entry(tp).or_insert_with(|| ts);
-                            for res in prev_successor(tp, ts, &mut stash, &mut tp_to_ts, interval) {
-                                output.session(&time).give(res);
-                            }
-                        }
+                        notifier.notify_at(time.delayed(&TimePoint(tp+off_set)));
+                        for ts in data.drain(..) { obs_seq.insert(tp, ts); }
 
-                        for (tmp_tp, res) in prev_empty_stash(&mut stash, &mut tp_to_ts, interval) {
-                            if tmp_tp > tp {
-                                output.session(&time.delayed(&TimePoint(tp + 1))).give(res);
-                            } else {
-                                output.session(&time).give(res);
+                        let relevant_range = (if tp > 0 { tp-1 } else { 0 })..tp+1;
+                        for (tup, sats) in betas.iter_mut() {
+                            let res = sats.update(interval, &mut obs_seq, relevant_range.clone());
+                            if !res.is_empty() {
+                                stream_out_range(res, tup.clone(), &mut results)
                             }
                         }
                     }
+
+                    results.drain().for_each(|(tp_tmp, data)| {
+                        if let Some(capas) = cap.as_mut() {
+                            output.session(&capas.delayed(&TimePoint(tp_tmp))).give_container(&mut data.clone())
+                        }
+                    })
                 });
 
                 data_input.for_each(|time, data| {
                     if let TimePoint(tp) = time.time().clone() {
+                        notifier.notify_at(time.delayed(&TimePoint(tp+off_set)));
                         for tuple in data.drain(..) {
-                            if tp_to_ts.contains_key(&tp) {
-                                let ts = *tp_to_ts.entry(tp).or_default();
-                                for res in prev_predecessor(tuple, tp, ts, &mut stash, &mut tp_to_ts, interval) {
-                                    output.session(&time.delayed(&TimePoint(tp + 1))).give(res);
-                                }
+                            let vals = if betas.contains_key(&tuple) {
+                                if let Some(beta_sats) = betas.get_mut(&tuple) {
+                                    beta_sats.insert(tp, interval, &mut obs_seq)
+                                } else { vec![] }
                             } else {
-                                stash.entry(tp).or_insert_with(|| Vec::new()).push(tuple);
-                            }
+                                let mut beta_sats = init_overlap_free_past_prev();
+                                let res = beta_sats.insert(tp, interval, &mut obs_seq);
+                                betas.insert(tuple.clone(), beta_sats);
+                                res
+                            };
+
+                            if !vals.is_empty() { stream_out_range(vals, tuple, &mut results); }
+                        }
+                    }
+
+                    results.drain().for_each(|(tp_tmp, data)| {
+                        if let Some(capas) = cap.as_mut() {
+                            output.session(&capas.delayed(&TimePoint(tp_tmp))).give_container(&mut data.clone())
+                        }
+                    })
+                });
+
+                notifier.for_each(&[time_input.frontier(), data_input.frontier()], |time, _| {
+                    if let TimePoint(tp) = time.time().clone() {
+                        if let Some(capa) = cap.as_mut() {
+                            capa.downgrade(&TimePoint(tp));
                         }
                     }
                 });
 
-                stash.retain(|_, entries| {
-                    !entries.is_empty()
-                });
+                if [data_input.frontier(), time_input.frontier()].iter().all(|f| !f.less_equal(&Top) || f.frontier() == top_chain.borrow()) {
+                    cap = None;
+                }
             }
         });
 
@@ -483,7 +505,6 @@ impl<G: Scope<Timestamp = TDataTime>> PastOperators<G> for MonitorStream<G> {
 
         let mut results: HashMap<usize, Vec<Valuation>> = HashMap::with_capacity(8);
         let mut betas: HashMap<Vec<Constant>, Box<dyn OverlapFreeSequencesPast>> = HashMap::with_capacity(8);
-        let output_port = 2usize; // check past_operator_templates for reference
         let top_chain = Antichain::from_elem(Top);
         let summary = if interval.get_raw_start() == 0 { TimePoint(0) } else { TimePoint(1) };
         let off_set = if interval.get_raw_start() == 0 { 0usize } else { 1usize };
@@ -523,13 +544,9 @@ impl<G: Scope<Timestamp = TDataTime>> PastOperators<G> for MonitorStream<G> {
                     }
 
                     results.drain().for_each(|(tp_tmp, data)| {
-                        if let TimePoint(tp) = time.time().clone() {
-                            if tp < tp_tmp  { output.session(&time.delayed_for_output(&TimePoint(tp_tmp), output_port)).give_container(&mut data.clone());
-                            } else {
-                                if let Some(capas) = cap.as_mut() {
-                                    output.session(&capas.delayed(&TimePoint(tp_tmp))).give_container(&mut data.clone())
-                                }
-                            }
+                        if let Some(capas) = cap.as_mut() {
+                            println!("  TIME send {tp_tmp}");
+                            output.session(&capas.delayed(&TimePoint(tp_tmp))).give_container(&mut data.clone())
                         }
                     })
                 });
@@ -538,12 +555,13 @@ impl<G: Scope<Timestamp = TDataTime>> PastOperators<G> for MonitorStream<G> {
                     if let TimePoint(tp) = time.time().clone() {
                         notifier.notify_at(time.delayed(&TimePoint(tp+off_set)));
                         for tuple in data.drain(..) {
+                            println!("   @{tp}  DATA {:?}", tuple);
                             let vals = if betas.contains_key(&tuple) {
                                 if let Some(beta_sats) = betas.get_mut(&tuple) {
                                     beta_sats.insert(tp, interval, &mut obs_seq)
                                 } else { vec![] }
                             } else {
-                                let mut beta_sats = init_overlap_free_past(interval);
+                                let mut beta_sats = init_overlap_free_past_once(interval);
                                 let res = beta_sats.insert(tp, interval, &mut obs_seq);
                                 betas.insert(tuple.clone(), beta_sats);
                                 res
@@ -560,13 +578,9 @@ impl<G: Scope<Timestamp = TDataTime>> PastOperators<G> for MonitorStream<G> {
                     }
 
                     results.drain().for_each(|(tp_tmp, data)| {
-                        if let TimePoint(tp) = time.time().clone() {
-                            if tp < tp_tmp  { output.session(&time.delayed_for_output(&TimePoint(tp_tmp), output_port)).give_container(&mut data.clone());
-                            } else {
-                                if let Some(capas) = cap.as_mut() {
-                                    output.session(&capas.delayed(&TimePoint(tp_tmp))).give_container(&mut data.clone())
-                                }
-                            }
+                        if let Some(capas) = cap.as_mut() {
+                            println!("  DATA send {tp_tmp}");
+                            output.session(&capas.delayed(&TimePoint(tp_tmp))).give_container(&mut data.clone())
                         }
                     })
                 });
@@ -574,6 +588,7 @@ impl<G: Scope<Timestamp = TDataTime>> PastOperators<G> for MonitorStream<G> {
                 notifier.for_each(&[time_input.frontier(), data_input.frontier()], |time, _| {
                     if let TimePoint(tp) = time.time().clone() {
                         if let Some(capa) = cap.as_mut() {
+                            println!("-=======> Downgrade {tp}");
                             capa.downgrade(&TimePoint(tp));
                         }
 
@@ -601,6 +616,7 @@ impl<G: Scope<Timestamp = TDataTime>> PastOperators<G> for MonitorStream<G> {
                     }
                 });
 
+                //println!("data frontier {:?}\ntime frontier {:?}", data_input.frontier().frontier(), time_input.frontier().frontier());
                 if [data_input.frontier(), time_input.frontier()].iter().all(|f| !f.less_equal(&Top) || f.frontier() == top_chain.borrow()) {
                     cap = None;
                 }
@@ -617,7 +633,6 @@ impl<G: Scope<Timestamp = TDataTime>> PastOperators<G> for MonitorStream<G> {
         let mut obs_seq = ObservationSequence::init(Past);
         let level = options.get_past_flow_control_level();
         let top_chain = Antichain::from_elem(Top);
-        let output_port = 2usize; // check past_operator_templates for reference
         let summary = if interval.get_raw_start() == 0 { TimePoint(0) } else { TimePoint(1) };
         let off_set = if interval.get_raw_start() == 0 { 0usize } else { 1usize };
 
@@ -656,13 +671,8 @@ impl<G: Scope<Timestamp = TDataTime>> PastOperators<G> for MonitorStream<G> {
                     }
 
                     results.drain().for_each(|(tp_tmp, data)| {
-                        if let TimePoint(tp) = time.time().clone() {
-                            if tp < tp_tmp  { output.session(&time.delayed_for_output(&TimePoint(tp_tmp), output_port)).give_container(&mut data.clone());
-                            } else {
-                                if let Some(capas) = cap.as_mut() {
-                                    output.session(&capas.delayed(&TimePoint(tp_tmp))).give_container(&mut data.clone())
-                                }
-                            }
+                        if let Some(capas) = cap.as_mut() {
+                            output.session(&capas.delayed(&TimePoint(tp_tmp))).give_container(&mut data.clone())
                         }
                     })
                 });
@@ -680,7 +690,7 @@ impl<G: Scope<Timestamp = TDataTime>> PastOperators<G> for MonitorStream<G> {
                                     vec![]
                                 }
                             } else {
-                                let mut beta = init_overlap_free_past(interval);
+                                let mut beta = init_overlap_free_past_once(interval);
                                 beta.set_max_tp(highest_tp);
                                 let x = beta.insert(tp, interval, &mut obs_seq);
                                 betas.insert(tuple.clone(), beta);
@@ -697,13 +707,8 @@ impl<G: Scope<Timestamp = TDataTime>> PastOperators<G> for MonitorStream<G> {
                     }
 
                     results.drain().for_each(|(tp_tmp, data)| {
-                        if let TimePoint(tp) = time.time().clone() {
-                            if tp < tp_tmp  { output.session(&time.delayed_for_output(&TimePoint(tp_tmp), output_port)).give_container(&mut data.clone());
-                            } else {
-                                if let Some(capas) = cap.as_mut() {
-                                    output.session(&capas.delayed(&TimePoint(tp_tmp))).give_container(&mut data.clone())
-                                }
-                            }
+                        if let Some(capas) = cap.as_mut() {
+                            output.session(&capas.delayed(&TimePoint(tp_tmp))).give_container(&mut data.clone())
                         }
                     })
                 });
@@ -927,22 +932,11 @@ fn relevant_range_0_b(lower: Option<usize>, upper: Option<usize>, obs_seq: &mut 
 
 
 pub fn mem_since(beta_ts: usize, alpha_ts: usize, time_interval: TimeInterval) -> bool {
-    let mut is_left_infinite = false;
-    let mut a = 0;
-    let mut is_right_infinite = false;
-    let mut b = 0;
+    let a = time_interval.get_raw_start();
+    let is_right_infinite = time_interval.is_infinite();
+    let b = time_interval.get_raw_end();
 
-    match time_interval.get_start() {
-        None => is_left_infinite = true,
-        Some(x) => a = x,
-    }
-
-    match time_interval.get_end() {
-        None => is_right_infinite = true,
-        Some(x) => b = x,
-    }
-
-    if !is_right_infinite && !is_left_infinite {
+    if !is_right_infinite {
         // [a, b] interval
         return beta_ts + a <= alpha_ts && alpha_ts <= beta_ts + b
     }

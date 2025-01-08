@@ -193,7 +193,7 @@ fn compare_sat_a(tup : &PastSatA, time_point : usize) -> i8 {
 
 #[cfg(test)]
 mod test {
-    use crate::operators::data_structures::overlap_free_sequences::past::shared_functionalities::range_a_b;
+    use crate::operators::data_structures::overlap_free_sequences::past_once::shared_functionalities::range_a_b;
     use crate::operators::data_structures::overlap_free_sequences::types::PastSatA;
 
     #[test]

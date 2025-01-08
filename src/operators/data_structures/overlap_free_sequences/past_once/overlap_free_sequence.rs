@@ -1,14 +1,17 @@
 use std::collections::BTreeSet;
 use std::hash::Hash;
 use std::ops::Range;
+use num_format::Locale::se;
 use crate::constants::RESERVED_EXTRA_SPACE;
 use crate::operators::data_structures::observation_sequence::{ObservationSequence, TimeSeq};
 use crate::operators::data_structures::observation_sequence::InfinityIntervalsReturn::Literal;
-use crate::operators::data_structures::overlap_free_sequences::past::variant_0_b::{insert_variant_0_b, once_insert_0_b, process_time_once_0_b, update_variant_0_b};
-use crate::operators::data_structures::overlap_free_sequences::past::variant_0_inf::{insert_variant_0_inf, is_relevant_0_inf, once_insert_0_inf, process_time_once_0_inf, update_variant_0_inf};
-use crate::operators::data_structures::overlap_free_sequences::past::variant_a_b::{insert_variant_a_b, is_relevant_a_b, once_insert_a_b, process_time_once_a_b, update_variant_a_b};
-use crate::operators::data_structures::overlap_free_sequences::past::variant_a_inf::{insert_variant_a_inf, is_relevant_a_inf, once_insert_a_inf, process_time_once_a_inf, update_variant_a_inf};
-use crate::operators::data_structures::overlap_free_sequences::types::{PastSat0, PastSatA};
+use crate::operators::data_structures::overlap_free_sequences::past_once::variant_0_b::{insert_variant_0_b, once_insert_0_b, process_time_once_0_b, update_variant_0_b};
+use crate::operators::data_structures::overlap_free_sequences::past_once::variant_0_inf::{insert_variant_0_inf, is_relevant_0_inf, once_insert_0_inf, process_time_once_0_inf, update_variant_0_inf};
+use crate::operators::data_structures::overlap_free_sequences::past_once::variant_a_b::{insert_variant_a_b, is_relevant_a_b, once_insert_a_b, process_time_once_a_b, update_variant_a_b};
+use crate::operators::data_structures::overlap_free_sequences::past_once::variant_a_inf::{insert_variant_a_inf, is_relevant_a_inf, once_insert_a_inf, process_time_once_a_inf, update_variant_a_inf};
+use crate::operators::data_structures::overlap_free_sequences::past_prev::variant_general;
+use crate::operators::data_structures::overlap_free_sequences::past_prev::variant_general::{prev_general_insert, prev_general_update};
+use crate::operators::data_structures::overlap_free_sequences::types::{PastSat0, PastSatA, PrevSat0, PrevSatA};
 use crate::operators::data_structures::shared_functionalities::max_tp;
 use crate::timeunits::TimeInterval;
 
@@ -54,7 +57,7 @@ impl Default for BetaSatisfactionA {
     }
 }
 
-pub fn init_overlap_free_past(interval: TimeInterval) -> Box<dyn OverlapFreeSequencesPast> {
+pub fn init_overlap_free_past_once(interval: TimeInterval) -> Box<dyn OverlapFreeSequencesPast> {
     let is_infinite = interval.is_infinite();
     let based_0 = interval.get_raw_start() == 0;
 
@@ -115,6 +118,47 @@ pub fn init_overlap_free_past(interval: TimeInterval) -> Box<dyn OverlapFreeSequ
         })
     }
 }
+
+pub fn init_overlap_free_past_prev() -> Box<dyn OverlapFreeSequencesPast> {
+    Box::new(PrevSatisfactionsGeneral {
+        timepoints: Default::default(),
+        satisfactions: vec![],
+        parked: vec![],
+    })
+}
+
+pub struct PrevSatisfactionsGeneral {
+    pub(crate) timepoints: BTreeSet<usize>,
+    pub(crate) satisfactions: Vec<PrevSatA>,
+    pub(crate) parked: Vec<usize>,
+}
+
+impl OverlapFreeSequencesPast for PrevSatisfactionsGeneral {
+    fn insert(self: &mut Self, tp: usize, time_interval: TimeInterval, obs_seq: &mut ObservationSequence) -> Vec<Range<usize>> {
+        prev_general_insert(self, tp, time_interval, obs_seq)
+    }
+
+    fn update(self: &mut Self, time_interval: TimeInterval, obs_seq: &mut ObservationSequence, relevant_tp: Range<usize>) -> Vec<Range<usize>> {
+        prev_general_update(self, time_interval, obs_seq, relevant_tp)
+    }
+
+    fn relevant(self: &mut Self, tp: usize) -> bool {
+        todo!()
+    }
+
+    fn clean_up(self: &mut Self, frontier_tp: usize, _interval: TimeInterval, _obs_seq: &mut ObservationSequence) -> bool {
+        variant_general::clean_up(self, frontier_tp)
+    }
+
+    fn set_max_tp(self: &mut Self, max_tp: usize) {
+        todo!()
+    }
+
+    fn min_tp(self: &mut Self) -> Option<usize> {
+        todo!()
+    }
+}
+
 
 #[derive(Hash, Eq, Clone, Debug, PartialEq, PartialOrd, Ord)]
 pub struct BetaSatisfaction0 {

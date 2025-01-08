@@ -29,8 +29,6 @@ impl<G: Scope<Timestamp = TDataTime>> LetBase<G> for Stream<G, Valuation> {
         let out = stream.unary_frontier(Pipeline, "Let base", |_, _| {
             move |input, output| {
                 input.for_each(|time, datas| {
-                    //if let TDataTime::Top = time.time() {output.session(&time).give(vec![]); return;}
-
                     let mut buf = Vec::with_capacity(8);
                     for data in datas.iter() {
                         if let Some(val) = assign_d_vars(pred_args.clone(), data.clone()) {
@@ -40,8 +38,6 @@ impl<G: Scope<Timestamp = TDataTime>> LetBase<G> for Stream<G, Valuation> {
                     output.session(&time).give_container(&mut buf);
                     buf.clear();
                 });
-
-                println!("LET BASE {:?}", input.frontier().frontier());
             }
         });
 
