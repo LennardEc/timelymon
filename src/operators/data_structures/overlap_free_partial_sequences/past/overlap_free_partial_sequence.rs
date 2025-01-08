@@ -1,4 +1,4 @@
-use std::cmp::Ordering;
+use std::cmp::{min, Ordering};
 use std::collections::{BTreeSet, HashMap};
 use std::fmt;
 use std::fmt::{Debug, Display, Formatter};
@@ -7,6 +7,7 @@ use crate::operators::data_structures::observation_sequence::ObservationSequence
 use crate::operators::data_structures::overlap_free_partial_sequences::past::{variant_0_b, variant_0_inf, variant_a_b, variant_a_inf};
 use crate::operators::data_structures::overlap_free_partial_sequences::partial_sequence::{ReducedPartialSequence, ReducedSatisfactionDs};
 use crate::operators::data_structures::overlap_free_partial_sequences::types::{PastSat0, PastSatA};
+use crate::operators::data_structures::shared_functionalities::min_tp;
 use crate::parser::formula_syntax_tree::Constant;
 use crate::timeunits::TimeInterval;
 use crate::types::{Intervals, Valuation};
@@ -16,6 +17,7 @@ pub trait OverlapFreePartialSequencesPast {
     fn insert_beta(self: &mut Self, tuple: Valuation, tp:usize, obs_seq: &mut ObservationSequence) -> (Valuation, Vec<Range<usize>>);
     fn insert_time(self: &mut Self, obs_seq: &mut ObservationSequence, relevant_range: Range<usize>, tp: usize) -> Vec<(Valuation, Vec<Range<usize>>)>;
     fn clean_up(self: &mut Self, frontier_tp: usize, obs_seq: &mut ObservationSequence) -> bool;
+    fn min_tp(self: &mut Self) -> Option<usize>;
     fn contains_tp(self: &mut Self, tp: usize) -> bool;
 }
 
@@ -287,6 +289,16 @@ impl OverlapFreePartialSequencesPast for BetaAlphaSequence0 {
         (self.clean_up)(self, frontier_tp, obs_seq)
     }
 
+    fn min_tp(self: &mut Self) -> Option<usize> {
+        let mut minimum = None;
+        for (_, past) in self.subscribers.iter() {
+            if let Some(sat) = past.beta_satisfactions_sat_0.get(0) {
+                if let Some(m) = minimum { minimum = Some(min(m, sat.tp)) } else { minimum = Some(sat.tp) }
+            }
+        }
+        minimum
+    }
+
     fn contains_tp(self: &mut Self, tp: usize) -> bool {
         self.satisfactions.contains(tp)
     }
@@ -319,6 +331,20 @@ impl OverlapFreePartialSequencesPast for BetaAlphaSequenceA {
 
     fn clean_up(self: &mut Self, frontier_tp: usize, obs_seq: &mut ObservationSequence) -> bool{
         (self.clean_up)(self, frontier_tp, obs_seq)
+    }
+
+    fn min_tp(self: &mut Self) -> Option<usize> {
+        let mut minimum = None;
+        for (_, past) in self.subscribers.iter() {
+            if let Some(sat) = past.beta_satisfactions_sat_a.get(0) {
+                if let Some(m) = minimum { minimum = Some(min(m, sat.prev_tp)) } else { minimum = Some(sat.prev_tp) }
+            }
+
+            if let Some(sat) = past.parked.get(0) {
+                if let Some(m) = minimum { minimum = Some(min(m, sat.current_tp)) } else { minimum = Some(sat.current_tp) }
+            }
+        }
+        minimum
     }
 
     fn contains_tp(self: &mut Self, tp: usize) -> bool {

@@ -91,7 +91,6 @@ impl<G: Scope<Timestamp = TDataTime>> FutureOperators<G> for MonitorStream<G> {
         *visitor = visitor.clone() + 1;
         // get the common subset and the location of the key variables in the rhs
         let (_, rhs_index_location) = get_common_variables(lhs_attrs.clone(), rhs_attrs.clone());
-        dprintln(format!("Until finite {:?}", interval));
 
         // data structures
         // alpha_tuple -> SatisfactionDs
@@ -122,7 +121,6 @@ impl<G: Scope<Timestamp = TDataTime>> FutureOperators<G> for MonitorStream<G> {
                             for (_, alpha) in alphas.iter_mut() {
                                 for (tup, vals) in alpha.insert_time(&mut obs_seq, relevant_range.clone(), tp) {
                                     if !vals.is_empty() {
-                                        //dprintln(format!("@{:?} Ind {index} Time: {:?}  B {:?}\n Time Vals: {:?}\n\n", tp, tup, interval.get_raw_end(), vals));
                                         stream_out_range(vals, tup, &mut results);
                                     }
                                 }
@@ -142,18 +140,14 @@ impl<G: Scope<Timestamp = TDataTime>> FutureOperators<G> for MonitorStream<G> {
                                 // attempt update
                                 if let Some(pseq) = alphas.get_mut(&tuple) {
                                     for (tup, vals) in pseq.insert_alpha(tp, &mut obs_seq) {
-                                        if !vals.is_empty() {
-                                            //dprintln(format!("@{tp} Ind {index} Alpha B {:?}\n Alpha Vals {:?}\n\n", interval.get_raw_end(), vals));
-                                            stream_out_range(vals, tup, &mut results); }
+                                        if !vals.is_empty() { stream_out_range(vals, tup, &mut results); }
                                     }
                                 }
                             } else {
                                 // create ds entry and done
                                 let mut pseq = init_overlap_free_partial_future(interval);
                                 for (tup, vals) in pseq.insert_alpha(tp, &mut obs_seq) {
-                                    if !vals.is_empty() {
-                                        stream_out_range(vals, tup, &mut results);
-                                    }
+                                    if !vals.is_empty() { stream_out_range(vals, tup, &mut results); }
                                 }
                                 alphas.insert(tuple, pseq);
                             }
@@ -172,13 +166,11 @@ impl<G: Scope<Timestamp = TDataTime>> FutureOperators<G> for MonitorStream<G> {
                             if alphas.contains_key(&key_assignments) {
                                 if let Some(pseq) = alphas.get_mut(&key_assignments) {
                                     let res = pseq.insert_beta(tuple, tp, &mut obs_seq);
-                                    //dprintln(format!("@{tp} Ind {index} Beta: {:?}  B {:?}\n Out {:?}\n\n", res.0, interval.get_raw_end(), res.1));
                                     stream_out_range(res.1, res.0, &mut results);
                                 }
                             } else {
                                 let mut pseq = init_overlap_free_partial_future(interval);
                                 let res = pseq.insert_beta(tuple, tp, &mut obs_seq);
-                                //dprintln(format!("\n\n@{tp} Ind {index} Beta: {:?}  B {:?}\n Out {:?}", res.0, interval.get_raw_end(), res.1));
                                 stream_out_range(res.1, res.0, &mut results);
                                 alphas.insert(key_assignments, pseq);
                             }
@@ -200,7 +192,6 @@ impl<G: Scope<Timestamp = TDataTime>> FutureOperators<G> for MonitorStream<G> {
                             let upper_bound = interval.get_raw_end();
                             if upper_bound <= current_ts {
                                 let cut_off = current_ts - upper_bound;
-                                //println!("Cut_off {:?}", cut_off);
                                 match obs_seq.associated_interval_ts_exact(cut_off, cut_off) {
                                     Literal(a) | InfinityIntervalsReturn::Interval(a, _) => {
                                         if let Some(cap) = cap.as_mut() {
@@ -211,17 +202,7 @@ impl<G: Scope<Timestamp = TDataTime>> FutureOperators<G> for MonitorStream<G> {
                                             beta.clean_up(a, &mut obs_seq, None)
                                         });
 
-                                        //println!("@{:?} frontier  a {:?}", tp, a);
-                                        //println!("  before {:?}", obs_seq.observations);
                                         obs_seq.clean_up(a);
-                                        //println!("  after  {:?}", obs_seq.observations);
-
-                                        /*println!("@{:?} frontier  a {:?}", tp, a);
-                                        if a > 0 {
-                                            //println!("  before {:?}", obs_seq.observations);
-                                            //obs_seq.clean_up(a);//a-1);
-                                            //println!("  after  {:?}", obs_seq.observations);
-                                        }*/
                                     }
                                     _ => {}
                                 };
@@ -243,7 +224,7 @@ impl<G: Scope<Timestamp = TDataTime>> FutureOperators<G> for MonitorStream<G> {
         *visitor = visitor.clone() + 1;
         // get the common subset and the location of the key variables in the rhs
         let (_, rhs_index_location) = get_common_variables(lhs_attrs.clone(), rhs_attrs.clone());
-        dprintln(format!("Until infinite {:?}", interval));
+        //dprintln(format!("Until infinite {:?}", interval));
 
         // data structures
         // alpha_tuple -> SatisfactionDs
@@ -274,10 +255,7 @@ impl<G: Scope<Timestamp = TDataTime>> FutureOperators<G> for MonitorStream<G> {
                             if let Some(relevant_range) = relevant_range_opt {
                                 for (_, alpha) in alphas.iter_mut() {
                                     for (tup, vals) in alpha.insert_time(&mut obs_seq, relevant_range.clone(), tp) {
-                                        if !vals.is_empty() {
-                                            //dprintln(format!("@{:?} Ind {index} Time: {:?}  B {:?}\n Time Vals: {:?}\n\n", tp, tup, interval.get_raw_end(), vals));
-                                            stream_out_range(vals, tup, &mut results);
-                                        }
+                                        if !vals.is_empty() { stream_out_range(vals, tup, &mut results); }
                                     }
                                 }
                             }
@@ -291,14 +269,10 @@ impl<G: Scope<Timestamp = TDataTime>> FutureOperators<G> for MonitorStream<G> {
                     if let TimePoint(tp) = time.time().clone() {
                         notificator.notify_at(time.delayed(&TimePoint(tp)));
                         for tuple in data.drain(..) {
-                            // new process alpha
                             if alphas.contains_key(&tuple) {
-                                // attempt update
                                 if let Some(pseq) = alphas.get_mut(&tuple) {
                                     for (tup, vals) in pseq.insert_alpha(tp, &mut obs_seq) {
-                                        if !vals.is_empty() {
-                                            //dprintln(format!("@{tp} Ind {index} Alpha B {:?}\n Alpha Vals {:?}\n\n", interval.get_raw_end(), vals));
-                                            stream_out_range(vals, tup, &mut results); }
+                                        if !vals.is_empty() { stream_out_range(vals, tup, &mut results); }
                                     }
                                 }
                             } else {
@@ -324,13 +298,11 @@ impl<G: Scope<Timestamp = TDataTime>> FutureOperators<G> for MonitorStream<G> {
                             if alphas.contains_key(&key_assignments) {
                                 if let Some(pseq) = alphas.get_mut(&key_assignments) {
                                     let res = pseq.insert_beta(tuple, tp, &mut obs_seq);
-                                    //dprintln(format!("@{tp} Ind {index} Beta: {:?}  B {:?}\n Out {:?}\n\n", res.0, interval.get_raw_end(), res.1));
                                     stream_out_range(res.1, res.0, &mut results);
                                 }
                             } else {
                                 let mut pseq = init_overlap_free_partial_future(interval);
                                 let res = pseq.insert_beta(tuple, tp, &mut obs_seq);
-                                //dprintln(format!("\n\n@{tp} Ind {index} Beta: {:?}  B {:?}\n Out {:?}", res.0, interval.get_raw_end(), res.1));
                                 stream_out_range(res.1, res.0, &mut results);
                                 alphas.insert(key_assignments, pseq);
                             }
@@ -354,7 +326,6 @@ impl<G: Scope<Timestamp = TDataTime>> FutureOperators<G> for MonitorStream<G> {
                                 let cut_off = current_ts - upper_bound;
                                 match obs_seq.associated_interval_ts_exact(cut_off, cut_off) {
                                     Literal(a) | InfinityIntervalsReturn::Interval(a, _) => {
-                                        //println!("Inside");
                                         let mut gaps: Vec<usize> = Vec::with_capacity(alphas.len());
                                         let mut no_gap = false;
                                         alphas.iter_mut().for_each(|(_, pseq)| {
@@ -363,11 +334,9 @@ impl<G: Scope<Timestamp = TDataTime>> FutureOperators<G> for MonitorStream<G> {
                                             } else { no_gap = true }
                                         });
 
-                                        //println!("Gaps {:?}\n  {:?}", gaps, no_gap);
                                         let max_gap = if !no_gap && !gaps.is_empty() { gaps.iter().max() } else { None };
                                         if let Some(max_gaps) = max_gap {
                                             if let Some(cap) = cap.as_mut() {
-                                                //println!("Update to cap {:?}", min_gaps);
                                                 cap.downgrade(&TimePoint(*max_gaps));
                                             }
                                         }
@@ -466,6 +435,8 @@ impl<G: Scope<Timestamp = TDataTime>> FutureOperators<G> for MonitorStream<G> {
                                     }
                                 }
                             }
+
+                            obs_seq.clean_up(cut_off);
                         }
                     }
                 });
@@ -506,12 +477,8 @@ impl<G: Scope<Timestamp = TDataTime>> FutureOperators<G> for MonitorStream<G> {
 
                         if let Some(relevant_range) = relevant_range_opt {
                             for (beta, beta_sats) in betas.iter_mut() {
-                                //dprintln(format!("\n\n@{tp}  Time {:?}  B {:?}", beta, interval.get_raw_end()));
                                 let res = beta_sats.update(interval, &mut obs_seq, relevant_range.clone());
-                                if !res.is_empty() {
-                                    //dprintln(format!("Time {:?}", res));
-                                    stream_out_range(res, beta.clone(), &mut results);
-                                }
+                                if !res.is_empty() { stream_out_range(res, beta.clone(), &mut results); }
                             }
                         }
 
@@ -525,13 +492,10 @@ impl<G: Scope<Timestamp = TDataTime>> FutureOperators<G> for MonitorStream<G> {
                     if let TimePoint(tp) = time.time().clone() {
                         notifier.notify_at(time.delayed(&TimePoint(tp)));
                         for tuple in data.drain(..) {
-                            //dprintln(format!("\n\n@{tp}  Beta {:?}  B {:?}", tuple, interval.get_raw_end()));
                             let vals = if betas.contains_key(&tuple) {
                                 if let Some(beta_sats) = betas.get_mut(&tuple) {
                                     beta_sats.insert(tp, interval, &mut obs_seq)
-                                } else {
-                                    vec![]
-                                }
+                                } else { vec![] }
                             } else {
                                 let mut beta_sats = init_overlap_free_future_eventually(interval);
                                 let res = beta_sats.insert(tp, interval, &mut obs_seq);
@@ -539,14 +503,10 @@ impl<G: Scope<Timestamp = TDataTime>> FutureOperators<G> for MonitorStream<G> {
                                 res
                             };
 
-                            if !vals.is_empty() {
-                                //dprintln(format!("Beta {:?}", vals));
-                                stream_out_range(vals, tuple, &mut results);
-                            }
+                            if !vals.is_empty() { stream_out_range(vals, tuple, &mut results); }
                         };
 
                         if level == Simple || level == Advanced {
-                            //println!("Feedback");
                             data_feedback.session(&time).give(vec![]);
                         }
                     }
@@ -618,16 +578,12 @@ impl<G: Scope<Timestamp = TDataTime>> FutureOperators<G> for MonitorStream<G> {
 
                         for (tuple, beta) in betas.iter_mut() {
                             if beta.relevant(tp) {
-                                //dprintln(format!("\n\n@{tp}  Time {:?}  B {:?}", tuple, interval.get_raw_start()));
                                 let res = beta.update(interval, &mut obs_seq, 0..0);
-                                //dprintln(format!("Time {:?}", res));
-                                stream_out_range(res, tuple.clone(), &mut results);
+                                if !res.is_empty() { stream_out_range(res, tuple.clone(), &mut results); }
                             }
                         }
 
-                        if level == Simple || level == Advanced {
-                            time_feedback.session(&time).give(vec![]);
-                        }
+                        if level == Simple || level == Advanced { time_feedback.session(&time).give(vec![]); }
                     }
                 });
 
@@ -635,26 +591,20 @@ impl<G: Scope<Timestamp = TDataTime>> FutureOperators<G> for MonitorStream<G> {
                     if let TimePoint(tp) = time.time().clone() {
                         notifier.notify_at(time.delayed(&TimePoint(tp)));
                         for tuple in data.drain(..) {
-                            //dprintln(format!("\n\n@{tp}  Beta {:?}  B {:?}", tuple, interval.get_raw_start()));
                             let res = if betas.contains_key(&tuple) {
                                 if let Some(beta) = betas.get_mut(&tuple) {
                                     beta.insert(tp, interval, &mut obs_seq)
-                                } else {
-                                    vec![]
-                                }
+                                } else { vec![] }
                             } else {
                                 let mut beta = init_overlap_free_future_eventually(interval);
                                 let x = beta.insert(tp, interval, &mut obs_seq);
                                 betas.insert(tuple.clone(), beta);
                                 x
                             };
-                            //dprintln(format!("Beta {:?}", res));
-                            stream_out_range(res, tuple, &mut results);
+                            if !res.is_empty() { stream_out_range(res, tuple, &mut results); }
                         };
 
-                        if level == Simple || level == Advanced {
-                            data_feedback.session(&time).give(vec![]);
-                        }
+                        if level == Simple || level == Advanced { data_feedback.session(&time).give(vec![]); }
                     }
                 });
 
