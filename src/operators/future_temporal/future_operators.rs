@@ -5,7 +5,6 @@ use timely::dataflow::{Scope, Stream};
 use timely::dataflow::channels::pact::Pipeline;
 use timely::dataflow::operators::{FrontierNotificator, Operator};
 use timely::progress::Antichain;
-use crate::constants::dprintln;
 use crate::dataflow_constructor::dataflow_constructor::{MonitorStream, TimeStream};
 use crate::types::{OperatorOptions, Valuation, TDataTime};
 use crate::types::TDataTime::{TimePoint, Top};
@@ -815,24 +814,16 @@ fn anti_temporal_until(frontier: usize, alphas : &mut HashMap<Vec<Constant>, (Re
                     for tps in (lowest_tp..*sub).rev() {
                         if !alpha_ds.contains(tps) {
                             let frontier_ts = *tp_to_ts.entry(tps.clone()).or_default();
-                            if if interval.is_infinite() { false } else { frontier_ts + interval.get_raw_end() < beta_ts } {
-                                break
-                            }
-
+                            if if interval.is_infinite() { false } else { frontier_ts + interval.get_raw_end() < beta_ts } { break }
                             if mem_until(beta_ts, frontier_ts, interval) {
                                 res.push((tps, tup.clone()));
                             }
-                        } else {
-                            break
-                        }
+                        } else { break }
                     }
                 }
             }
         }
-
-        tmp.retain(|_,v| {
-            !v.is_empty()
-        })
+        tmp.retain(|_,v| { !v.is_empty() })
     }
 
     return res
