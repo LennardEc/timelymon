@@ -1,5 +1,4 @@
-use std::cmp::Ordering;
-use crate::operators::data_structures::overlap_free_sequences::types::{PrevSat0, PrevSatA};
+use crate::operators::data_structures::overlap_free_sequences::types::{PrevSatA};
 pub fn find_neighbours_a_b(v: &Vec<PrevSatA>, tp: usize) -> (Option<usize>, Option<usize>){
     if v.len() == 1 {
         // only one element decide if its the pred or succ of tp

@@ -222,13 +222,8 @@ impl<'a, G: Scope<Timestamp = TDataTime>> DataflowConstructor<G> {
             }
             Next(e1, interval) =>{
                 let (at, stream) = self.create_stream_from_evaluation_plan(visitor, *e1.clone(), options, let_map);
-                if interval.get_start() == Some(0) && interval.is_infinite() {
-                    stream.distribute(&mut 0, true, &at, &vec![]).
-                        next_zero_inf(visitor, &at)
-                } else {
-                    (at.clone(), stream.distribute(&mut 0, false, &vec![], &at).
-                        next(visitor, &self.time_stream.broadcast(), &at, interval).1)
-                }
+                (at.clone(), stream.distribute(&mut 0, false, &vec![], &at).
+                    next(visitor, &self.time_stream.broadcast(), &at, interval).1)
             }
             Prev(e1, interval) =>{
                 let (at, stream) = self.create_stream_from_evaluation_plan(visitor, *e1.clone(), options, let_map);

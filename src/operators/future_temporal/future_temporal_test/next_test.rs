@@ -271,12 +271,13 @@ mod test {
 
         let lhs_attrs: Vec<String> = vec!["x".into(), "y".into()];
         for rhs in permutations_lhs.clone() {
-            test_next_special_case(
+            test_next_property(
                 data_lhs.clone(),
                 lhs_attrs.clone(),
                 times.clone(),
                 expected.clone(),
-                rhs.clone()
+                rhs.clone(),
+                TimeInterval::new(TS::FINITE(0), TS::INFINITY)
             );
         }
 
@@ -297,12 +298,13 @@ mod test {
 
         let lhs_attrs: Vec<String> = vec!["x".into(), "y".into()];
         for rhs in permutations_lhs.clone() {
-            test_next_special_case(
+            test_next_property(
                 data_lhs.clone(),
                 lhs_attrs.clone(),
                 times.clone(),
                 expected.clone(),
-                rhs.clone()
+                rhs.clone(),
+                TimeInterval::new(TS::FINITE(0), TS::INFINITY)
             );
         }
 
@@ -323,12 +325,13 @@ mod test {
 
         let lhs_attrs: Vec<String> = vec!["x".into(), "y".into()];
         for rhs in permutations_lhs.clone() {
-            test_next_special_case(
+            test_next_property(
                 data_lhs.clone(),
                 lhs_attrs.clone(),
                 times.clone(),
                 expected.clone(),
-                rhs.clone()
+                rhs.clone(),
+                TimeInterval::new(TS::FINITE(0), TS::INFINITY)
             );
         }
     }
@@ -503,83 +506,6 @@ mod test {
                 (TimePoint(timepoint), tmp_vec_in)
             })
             .collect();
-
-        sort_operator_result(&mut actual_res);
-        sort_operator_result(&mut expected_res);
-
-        // Printing results:
-        println!("\nExpected:");
-        print_operator_result_t(&expected_res);
-        println!("\nActual:");
-        print_operator_result_t(&actual_res);
-
-        assert_eq!(expected_res, actual_res);
-    }
-
-    fn test_next_special_case(data_lhs: Vec<Vec<StreamData>>, lhs_attrs: Vec<String>, times: Vec<(usize, usize)>, expected: Vec<(usize, Vec<(usize, Vec<i32>)>)>, new_order: Vec<usize>) {
-        let (send, recv) = std::sync::mpsc::channel();
-        let send = std::sync::Arc::new(std::sync::Mutex::new(send));
-        timely::execute(timely::Config::process(NUM_WORKERS), move |worker| {
-            let send = send.lock().unwrap().clone();
-
-            let ((mut lhs_input, cap_lhs), _probe) = worker
-                .dataflow::<TDataTime, _, _>(|scope| {
-                    let (_time_input, time_stream) = scope.new_unordered_input::<usize>();
-                    let (lhs_input, lhs_stream) = scope.new_unordered_input::<Valuation>();
-
-                    let output =
-                            lhs_stream
-                                .distribute(&mut 0, true, &lhs_attrs, &vec![])
-                                .next_zero_inf(&mut 0, &lhs_attrs).1
-                                .exhaust(&mut 0, time_stream.broadcast(),default_options());
-
-                    let probe = output.probe();
-                    output.capture_into(send);
-                    (lhs_input, probe)
-                });
-
-            // give a list of pairs tp -> ts
-            let max_length = data_lhs.len();
-            for round in 0usize..max_length {
-                if worker.index() == 0 {
-                    if round < data_lhs.len() {
-                        let new_index = new_order[round];
-                        let org_tp = times[new_index].0;
-
-                        let tmp_cap = cap_lhs.delayed(&TimePoint(org_tp));
-                        data_lhs.get(new_index).unwrap().iter().for_each(|data| {
-                            match data.clone() {
-                                StreamData::D(_ts, data) => {
-                                    let event : Vec<Constant> = data.iter().cloned().map(|arg| (Int(arg))).collect();
-                                    lhs_input.session(tmp_cap.clone()).give(event);
-                                }
-                                _ => {}
-                            };
-                        });
-                    }
-                }
-                worker.step();
-            }
-        }).unwrap();
-
-        let mut actual_res: Vec<_> = recv.extract().iter().cloned()
-            .map(|(time, tuples)| (time, tuples)).collect();
-
-        //Vector of (timepoint, Vector of (timestamp, data))
-        let mut expected_res = expected
-            .into_iter()
-            .map(|(timepoint, tuples)| {
-                // process tuples
-                let mut tmp_vec_in = vec![];
-                for (_ts, tup) in tuples.iter() {
-                    let mut tmp_vec = vec![];
-                    for t in tup {
-                        tmp_vec.push(Int(*t))
-                    }
-                    tmp_vec_in.push(tmp_vec);
-                }
-                (TimePoint(timepoint), tmp_vec_in)
-            }).collect();
 
         sort_operator_result(&mut actual_res);
         sort_operator_result(&mut expected_res);

@@ -11,7 +11,7 @@ use crate::operators::data_structures::overlap_free_sequences::past_once::varian
 use crate::operators::data_structures::overlap_free_sequences::past_once::variant_a_inf::{insert_variant_a_inf, is_relevant_a_inf, once_insert_a_inf, process_time_once_a_inf, update_variant_a_inf};
 use crate::operators::data_structures::overlap_free_sequences::past_prev::variant_general;
 use crate::operators::data_structures::overlap_free_sequences::past_prev::variant_general::{prev_general_insert, prev_general_update};
-use crate::operators::data_structures::overlap_free_sequences::types::{PastSat0, PastSatA, PrevSat0, PrevSatA};
+use crate::operators::data_structures::overlap_free_sequences::types::{PastSat0, PastSatA, PrevSatA};
 use crate::operators::data_structures::shared_functionalities::max_tp;
 use crate::timeunits::TimeInterval;
 

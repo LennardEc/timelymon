@@ -204,7 +204,6 @@ fn inexact_literal() {
     let mut obs = ObservationSequence::init(Past);
     obs.observations = vec![Interval(0,0,0,1), Literal(1,1)];
 
-    let tp = 0usize;
     let interval = TimeInterval::new(TS::FINITE(2), TS::FINITE(3));
     assert_eq!(None, compute_satisfaction(0, interval, &mut obs));
     let interval = TimeInterval::new(TS::FINITE(2), TS::INFINITY);

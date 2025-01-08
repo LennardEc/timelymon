@@ -108,57 +108,6 @@ impl Ord for FutureSat0 {
     }
 }
 
-
-#[derive(Hash, Eq, Clone, Debug)]
-pub struct PrevSat0 {
-    pub(crate) tp: usize,
-    pub(crate) highest: usize,
-}
-
-impl PrevSat0 {
-    pub fn new(tup: (usize, usize)) -> PrevSat0 {
-        PrevSat0 {
-            tp: tup.0,
-            highest: tup.1
-        }
-    }
-}
-
-impl PartialEq<Self> for PrevSat0 {
-    fn eq(&self, other: &Self) -> bool {
-        &self.tp == &other.tp
-    }
-}
-
-impl PartialOrd<Self> for PrevSat0 {
-    fn partial_cmp(&self, other: &Self) -> Option<Ordering> {
-        let self_tp = &self.tp;
-        let other_tp = &other.tp;
-        if self_tp > other_tp {
-            Some(Ordering::Greater)
-        } else if self_tp < other_tp {
-            Some(Ordering::Less)
-        } else {
-            Some(Ordering::Equal)
-        }
-    }
-}
-
-impl Ord for PrevSat0 {
-    fn cmp(&self, other: &Self) -> Ordering {
-        let self_tp = &self.tp;
-        let other_tp = &other.tp;
-        if self_tp > other_tp {
-            Ordering::Greater
-        } else if self_tp < other_tp {
-            Ordering::Less
-        } else {
-            Ordering::Equal
-        }
-    }
-}
-
-
 #[derive(Hash, Eq, Clone, Debug)]
 pub struct PrevSatA {
     pub(crate) tp: usize,
@@ -309,6 +258,55 @@ impl Ord for PastSatA {
     fn cmp(&self, other: &Self) -> Ordering {
         let self_tp = &self.highest_tp;
         let other_tp = &other.highest_tp;
+        if self_tp > other_tp {
+            Ordering::Greater
+        } else if self_tp < other_tp {
+            Ordering::Less
+        } else {
+            Ordering::Equal
+        }
+    }
+}
+
+#[derive(Hash, Eq, Clone, Debug)]
+pub struct NextSat {
+    pub(crate) tp: usize,
+    pub(crate) highest: usize,
+}
+
+impl NextSat {
+    pub fn new(tup: (usize, usize)) -> NextSat {
+        NextSat {
+            tp: tup.0,
+            highest: tup.1
+        }
+    }
+}
+
+impl PartialEq<Self> for NextSat {
+    fn eq(&self, other: &Self) -> bool {
+        &self.tp == &other.tp
+    }
+}
+
+impl PartialOrd<Self> for NextSat {
+    fn partial_cmp(&self, other: &Self) -> Option<Ordering> {
+        let self_tp = &self.tp;
+        let other_tp = &other.tp;
+        if self_tp > other_tp {
+            Some(Ordering::Greater)
+        } else if self_tp < other_tp {
+            Some(Ordering::Less)
+        } else {
+            Some(Ordering::Equal)
+        }
+    }
+}
+
+impl Ord for NextSat {
+    fn cmp(&self, other: &Self) -> Ordering {
+        let self_tp = &self.tp;
+        let other_tp = &other.tp;
         if self_tp > other_tp {
             Ordering::Greater
         } else if self_tp < other_tp {
