@@ -787,9 +787,7 @@ impl<G: Scope<Timestamp = TDataTime>> PastOperators<G> for MonitorStream<G> {
                 time_input.for_each(|time, data| {
                     if let TimePoint(tp) = time.time().clone() {
                         notificator.notify_at(time.delayed(&TimePoint(tp+off_set)));
-                        for ts in data.drain(..) {
-                            time_table.entry(tp).or_insert_with(|| ts);
-                        }
+                        for ts in data.drain(..) { time_table.entry(tp).or_insert_with(|| ts); }
                     }
                 });
 
