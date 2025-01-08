@@ -5,7 +5,7 @@ use crate::operators::data_structures::observation_sequence::TimeMode::Past;
 use crate::operators::data_structures::overlap_free_sequences::past_once::overlap_free_sequence::PrevSatisfactionsGeneral;
 use crate::operators::data_structures::overlap_free_sequences::past_prev::shared_functionalities::find_neighbours_a_b;
 use crate::operators::data_structures::overlap_free_sequences::types::PrevSatA;
-use crate::operators::past_temporal::past_operators::mem_since;
+use crate::operators::past_temporal::past_shared_functionalities::mem_since;
 use crate::timeunits::TimeInterval;
 use crate::TS;
 

@@ -4,7 +4,8 @@ mod test {
     use std::collections::HashMap;
     use timely::dataflow::operators::{Broadcast, Capture, Probe, UnorderedInput};
     use timely::dataflow::operators::capture::Extract;
-    use crate::operators::past_temporal::past_operators::{mem_since, PastOperators};
+    use crate::operators::past_temporal::past_operators::{PastOperators};
+    use crate::operators::past_temporal::past_shared_functionalities::mem_since;
     use crate::operators::support::support_operators::SupportOperators;
     use crate::operators::test_infrastructure::{new_order_reverse, new_order_shuffle, NUM_WORKERS, NUMBER_OF_ROUNDS, permutations, sort_operator_result, StreamData};
     use crate::parser::formula_syntax_tree::Constant;
