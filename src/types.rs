@@ -1,5 +1,6 @@
 use std::cmp::Ordering;
 use std::fmt::{Formatter, self, Display};
+use std::ops::Range;
 use timely::order::TotalOrder;
 use timely::{PartialOrder};
 use timely::progress::{PathSummary, Timestamp};
@@ -11,6 +12,14 @@ use crate::types::FlowControlSetting::Advanced;
 use crate::types::Intervals::{Interval, Literal};
 extern crate serde;
 use serde::{Serialize, Deserialize};
+
+pub type TransmissionType = Vec<(Range<usize>, Valuation)>;
+
+#[derive(Serialize, Deserialize, Clone, Debug, PartialEq, Eq, PartialOrd, Ord, Hash)]
+pub enum Valuations {
+    Simple(Vec<Valuation>),
+    Compressed(Vec<((usize, usize), Valuation)>),
+}
 
 #[derive(Clone, Debug, Ord, Hash, Serialize, Deserialize)]
 pub enum TDataTime {

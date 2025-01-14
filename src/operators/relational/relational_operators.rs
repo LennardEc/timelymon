@@ -55,9 +55,10 @@ impl<G: Scope<Timestamp = TDataTime>> RelationalOperators<G> for Stream<G, Valua
     fn join(&self, visitor: &mut usize, rhs_stream: &Stream<G, Valuation>, lhs_attrs: &Vec<String>, rhs_attrs: &Vec<String>, ) -> (Vec<String>, Stream<G, Valuation>) {
         *visitor = visitor.clone() + 1;
 
-        //println!("LHS {:?}\nRHS {:?}", lhs_attrs, rhs_attrs);
+        println!("LHS {:?}\nRHS {:?}", lhs_attrs, rhs_attrs);
 
         let (new_attrs, lhs_key_indices, rhs_key_indices) = common_bound_variables(lhs_attrs.clone(), rhs_attrs.clone());
+        println!("New attrs {:?}", new_attrs);
         // data structures
         let mut lhs_stash = HashMap::new();
         let mut rhs_stash = HashMap::new();
@@ -86,7 +87,7 @@ impl<G: Scope<Timestamp = TDataTime>> RelationalOperators<G> for Stream<G, Valua
                                 });
                             };
                             notificator.notify_at(time.delayed(&time.time()));
-                        } //else { output.session(&time).give(vec![]); }
+                        }
                     });
 
                     rhs_input.for_each(|time, data| {
@@ -99,7 +100,7 @@ impl<G: Scope<Timestamp = TDataTime>> RelationalOperators<G> for Stream<G, Valua
                                 });
                             };
                             notificator.notify_at(time.delayed(&time.time()));
-                        } //else { output.session(&time).give(vec![]); }
+                        }
                     });
 
                     notificator.for_each(&[lhs_input.frontier(), rhs_input.frontier()], |time, _| {
@@ -110,7 +111,7 @@ impl<G: Scope<Timestamp = TDataTime>> RelationalOperators<G> for Stream<G, Valua
                     });
 
                     if [lhs_input.frontier(), rhs_input.frontier()].iter().all(|f| !f.less_equal(&Top) || f.frontier() == top_chain.borrow()) {
-                        println!("JOOOOOOIIINNNN")
+                        //println!("JOOOOOOIIINNNN")
                         //cap = None;
                     }
                 }
@@ -146,7 +147,7 @@ impl<G: Scope<Timestamp = TDataTime>> RelationalOperators<G> for Stream<G, Valua
                                 }
                             };
                             notificator.notify_at(time.delayed(&time.time()));
-                        } //else { output.session(&time).give(vec![]); }
+                        }
                     });
 
                     rhs_input.for_each(|time, data| {
@@ -161,7 +162,7 @@ impl<G: Scope<Timestamp = TDataTime>> RelationalOperators<G> for Stream<G, Valua
                                 }
                             };
                             notificator.notify_at(time.delayed(&time.time()));
-                        } //else { output.session(&time).give(vec![]); }
+                        }
                     });
 
                     while let Some((cap, _tp)) = notificator.next() {
@@ -198,7 +199,7 @@ impl<G: Scope<Timestamp = TDataTime>> RelationalOperators<G> for Stream<G, Valua
                                 }
                             };
                             notificator.notify_at(time.delayed(&time.time()));
-                        } //else { output.session(&time).give(vec![]); }
+                        }
                     });
 
                     rhs_input.for_each(|time, data| {
@@ -212,7 +213,7 @@ impl<G: Scope<Timestamp = TDataTime>> RelationalOperators<G> for Stream<G, Valua
                                 }
                             };
                             notificator.notify_at(time.delayed(&time.time()));
-                        } //else { output.session(&time).give(vec![]); }
+                        }
                     });
 
                     while let Some((cap, _tp)) = notificator.next() {
@@ -248,7 +249,7 @@ impl<G: Scope<Timestamp = TDataTime>> RelationalOperators<G> for Stream<G, Valua
                             }
                         };
                         notificator.notify_at(time.delayed(&time.time()));
-                    } //else { output.session(&time).give(vec![]); }
+                    }
                 });
 
                 rhs_input.for_each(|time, data| {

@@ -4,8 +4,8 @@ use std::fmt;
 use std::fmt::{Debug, Display, Formatter};
 use std::ops::Range;
 use crate::operators::data_structures::observation_sequence::ObservationSequence;
-use crate::operators::data_structures::overlap_free_partial_sequences::past::{variant_0_b, variant_0_inf, variant_a_b, variant_a_inf};
-use crate::operators::data_structures::overlap_free_partial_sequences::partial_sequence::{ReducedPartialSequence, ReducedSatisfactionDs};
+use crate::operators::data_structures::overlap_free_partial_sequences::past_since::{variant_0_b, variant_0_inf, variant_a_b, variant_a_inf};
+use crate::operators::data_structures::overlap_free_partial_sequences::partial_sequence::{PartialSequence, ReducedSatisfactionDs};
 use crate::operators::data_structures::overlap_free_partial_sequences::types::{PastSat0, PastSatA};
 use crate::operators::data_structures::shared_functionalities::min_tp;
 use crate::parser::formula_syntax_tree::Constant;
@@ -261,7 +261,7 @@ impl SearchableSatsA for PastSatsA {
 }
 
 pub struct BetaAlphaSequence0 {
-    pub(crate) satisfactions: ReducedPartialSequence,
+    pub(crate) satisfactions: PartialSequence,
     pub(crate) subscribers: HashMap<Vec<Constant>, PastSats0>,
     pub(crate) interval: TimeInterval,
 
@@ -305,7 +305,7 @@ impl OverlapFreePartialSequencesPast for BetaAlphaSequence0 {
 }
 
 pub struct BetaAlphaSequenceA {
-    pub(crate) satisfactions: ReducedPartialSequence,
+    pub(crate) satisfactions: PartialSequence,
     pub(crate) subscribers: HashMap<Vec<Constant>, PastSatsA>,
     pub(crate) interval: TimeInterval,
 
@@ -359,7 +359,7 @@ pub fn init_overlap_free_partial_past(interval: TimeInterval) -> Box<dyn Overlap
     if based_0 {
         let abs0 = if is_infinite {
             BetaAlphaSequence0 {
-                satisfactions: ReducedPartialSequence::empty(),
+                satisfactions: PartialSequence::empty(),
                 subscribers: HashMap::new(),
                 interval,
                 beta_variant: variant_0_inf::insert_beta_variant,
@@ -369,7 +369,7 @@ pub fn init_overlap_free_partial_past(interval: TimeInterval) -> Box<dyn Overlap
             }
         } else {
             BetaAlphaSequence0 {
-                satisfactions: ReducedPartialSequence::empty(),
+                satisfactions: PartialSequence::empty(),
                 subscribers: HashMap::new(),
                 interval,
                 beta_variant: variant_0_b::insert_beta_variant,
@@ -382,7 +382,7 @@ pub fn init_overlap_free_partial_past(interval: TimeInterval) -> Box<dyn Overlap
     } else {
         let abs_a = if is_infinite {
             BetaAlphaSequenceA {
-                satisfactions: ReducedPartialSequence::empty(),
+                satisfactions: PartialSequence::empty(),
                 subscribers: HashMap::new(),
                 interval,
                 beta_variant: variant_a_inf::insert_beta_variant,
@@ -392,7 +392,7 @@ pub fn init_overlap_free_partial_past(interval: TimeInterval) -> Box<dyn Overlap
             }
         } else {
             BetaAlphaSequenceA {
-                satisfactions: ReducedPartialSequence::empty(),
+                satisfactions: PartialSequence::empty(),
                 subscribers: HashMap::new(),
                 interval,
 

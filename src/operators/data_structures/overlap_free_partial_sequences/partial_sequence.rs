@@ -50,12 +50,12 @@ pub trait ReducedSatisfactionDs {
 }
 
 #[derive(Hash, Default, Clone, Eq, PartialEq, PartialOrd, Ord, Debug)]
-pub struct ReducedPartialSequence {
+pub struct PartialSequence {
     pub(crate) satisfactions: Vec<Intervals>,
 }
-impl ReducedSatisfactionDs for ReducedPartialSequence {
+impl ReducedSatisfactionDs for PartialSequence {
     fn empty() -> Self {
-        ReducedPartialSequence {
+        PartialSequence {
             satisfactions: Vec::with_capacity(8),
         }
     }
@@ -422,12 +422,12 @@ impl ReducedSatisfactionDs for ReducedPartialSequence {
 #[cfg(test)]
 mod test {
     use itertools::Itertools;
-    use crate::operators::data_structures::overlap_free_partial_sequences::partial_sequence::{ReducedPartialSequence, ReducedSatisfactionDs};
+    use crate::operators::data_structures::overlap_free_partial_sequences::partial_sequence::{PartialSequence, ReducedSatisfactionDs};
     use crate::types::Intervals::{Interval, Literal};
 
     #[test]
     fn has_gap() {
-        let mut p = ReducedPartialSequence::empty();
+        let mut p = PartialSequence::empty();
         p.satisfactions = vec![Interval(5,10), Interval(12,20)];
 
         assert_eq!(Some(11), p.has_gap(11));
@@ -443,7 +443,7 @@ mod test {
 
     #[test]
     fn get_seq_prefix() {
-        let mut p = ReducedPartialSequence::empty();
+        let mut p = PartialSequence::empty();
         p.satisfactions = vec![Interval(5,10), Interval(12,20)];
         assert_eq!(Some(Interval(5, 11)), p.get_seq_prefix(11));
         assert_eq!(Some(Literal(12)), p.get_seq_prefix(12));
@@ -452,7 +452,7 @@ mod test {
         assert_eq!(Some(Interval(12, 21)), p.get_seq_prefix(21));
         assert_eq!(Some(Interval(12,15)), p.get_seq_prefix(15));
 
-        let mut p = ReducedPartialSequence::empty();
+        let mut p = PartialSequence::empty();
         p.satisfactions = vec![Interval(5,8), Literal(10), Interval(12,20)];
         assert_eq!(Some(Interval(10, 11)), p.get_seq_prefix(11));
         assert_eq!(Some(Literal(10)), p.get_seq_prefix(10));
@@ -461,7 +461,7 @@ mod test {
 
     #[test]
     fn get_prefix() {
-        let mut p = ReducedPartialSequence::empty();
+        let mut p = PartialSequence::empty();
         p.satisfactions = vec![Interval(5,9), Literal(11), Interval(13,20)];
 
         assert_eq!(Some(Literal(11)), p.get_prefix(11));
@@ -477,14 +477,14 @@ mod test {
 
     #[test]
     fn dedup() {
-        let mut p = ReducedPartialSequence::empty();
+        let mut p = PartialSequence::empty();
         p.insert(0);
         for _ in 0..10 {
             p.insert(2);
         }
         println!("{:?}", p.satisfactions);
 
-        let mut p = ReducedPartialSequence::empty();
+        let mut p = PartialSequence::empty();
         p.insert(2);
         for _ in 0..10 {
             p.insert(0);
@@ -496,7 +496,7 @@ mod test {
     fn clean_up_test() {
         // given a time point of an advanced frontier or gap remove every satisfaction <= the given time point
         let data = vec![Interval(1,7), Literal(9), Interval(15, 56), Literal(58), Interval(60,78)];
-        let mut ds_since = ReducedPartialSequence::empty();
+        let mut ds_since = PartialSequence::empty();
         ds_since.satisfactions = data.clone();
 
         // both receive it is safe to drop everything including 0
@@ -524,7 +524,7 @@ mod test {
     #[test]
     fn contains_test() {
         let data = vec![Interval(1, 7), Literal(9), Interval(15, 56), Literal(58), Interval(60, 78)];
-        let mut ds = ReducedPartialSequence::empty();
+        let mut ds = PartialSequence::empty();
         ds.satisfactions = data.clone();
 
         assert!(ds.contains(1));
@@ -548,8 +548,8 @@ mod test {
 
         let items = [0,1,2,4,5,6];
         for perm in items.iter().permutations(items.len()) {
-            let mut ds = ReducedPartialSequence::empty();
-            let mut ds1 = ReducedPartialSequence::empty();
+            let mut ds = PartialSequence::empty();
+            let mut ds1 = PartialSequence::empty();
             for i in perm {
                 ds.insert(i.clone());
                 ds1.insert(i.clone());
@@ -565,8 +565,8 @@ mod test {
 
         let items = [0,2,4,5,6,10];
         for perm in items.iter().permutations(items.len()) {
-            let mut ds = ReducedPartialSequence::empty();
-            let mut ds1 = ReducedPartialSequence::empty();
+            let mut ds = PartialSequence::empty();
+            let mut ds1 = PartialSequence::empty();
             for i in perm {
                 ds.insert(i.clone());
                 ds1.insert(i.clone());
@@ -582,8 +582,8 @@ mod test {
 
         let items = [0,1,2,3,4,5,6,7];
         for perm in items.iter().permutations(items.len()) {
-            let mut ds = ReducedPartialSequence::empty();
-            let mut ds1 = ReducedPartialSequence::empty();
+            let mut ds = PartialSequence::empty();
+            let mut ds1 = PartialSequence::empty();
             for i in perm {
                 ds.insert(i.clone());
                 ds1.insert(i.clone());
@@ -599,8 +599,8 @@ mod test {
 
         let items = [0,1,2,4,5,6,8,9];
         for perm in items.iter().permutations(items.len()) {
-            let mut ds = ReducedPartialSequence::empty();
-            let mut ds1 = ReducedPartialSequence::empty();
+            let mut ds = PartialSequence::empty();
+            let mut ds1 = PartialSequence::empty();
             for i in perm {
                 ds.insert(i.clone());
                 ds1.insert(i.clone());
@@ -616,8 +616,8 @@ mod test {
 
         let items = [0,2,4,5,6,10, 11, 12];
         for perm in items.iter().permutations(items.len()) {
-            let mut ds = ReducedPartialSequence::empty();
-            let mut ds1 = ReducedPartialSequence::empty();
+            let mut ds = PartialSequence::empty();
+            let mut ds1 = PartialSequence::empty();
             for i in perm {
                 ds.insert(i.clone());
                 ds1.insert(i.clone());
@@ -633,8 +633,8 @@ mod test {
 
         let items = [0,1,2,3,4,5,6,7,8,9];
         for perm in items.iter().permutations(items.len()) {
-            let mut ds = ReducedPartialSequence::empty();
-            let mut ds1 = ReducedPartialSequence::empty();
+            let mut ds = PartialSequence::empty();
+            let mut ds1 = PartialSequence::empty();
             for i in perm {
                 ds.insert(i.clone());
                 ds1.insert(i.clone());
@@ -650,8 +650,8 @@ mod test {
 
         let items = [0,1,2,4,5,6,8,9,100,101];
         for perm in items.iter().permutations(items.len()) {
-            let mut ds = ReducedPartialSequence::empty();
-            let mut ds1 = ReducedPartialSequence::empty();
+            let mut ds = PartialSequence::empty();
+            let mut ds1 = PartialSequence::empty();
             for i in perm {
                 ds.insert(i.clone());
                 ds1.insert(i.clone());
@@ -667,8 +667,8 @@ mod test {
 
         let items = [0,2,4,5,6,10,11,12,14,16];
         for perm in items.iter().permutations(items.len()) {
-            let mut ds = ReducedPartialSequence::empty();
-            let mut ds1 = ReducedPartialSequence::empty();
+            let mut ds = PartialSequence::empty();
+            let mut ds1 = PartialSequence::empty();
             for i in perm {
                 ds.insert(i.clone());
                 ds1.insert(i.clone());

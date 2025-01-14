@@ -5,7 +5,7 @@ use std::fmt::{Debug, Display, Formatter};
 use std::ops::Range;
 use crate::operators::data_structures::observation_sequence::ObservationSequence;
 use crate::operators::data_structures::overlap_free_partial_sequences::future::{variant_0_b, variant_0_inf, variant_a_b, variant_a_inf};
-use crate::operators::data_structures::overlap_free_partial_sequences::partial_sequence::{ReducedPartialSequence, ReducedSatisfactionDs};
+use crate::operators::data_structures::overlap_free_partial_sequences::partial_sequence::{PartialSequence, ReducedSatisfactionDs};
 use crate::operators::data_structures::overlap_free_partial_sequences::types::{FutureSat0, FutureSatA};
 use crate::parser::formula_syntax_tree::Constant;
 use crate::timeunits::TimeInterval;
@@ -16,7 +16,7 @@ pub trait OverlapFreePartialSequencesFuture {
     fn insert_beta(self: &mut Self, tuple: Valuation, tp:usize, obs_seq: &mut ObservationSequence) -> (Valuation, Vec<Range<usize>>);
     fn insert_time(self: &mut Self, obs_seq: &mut ObservationSequence, relevant_range: Range<usize>, tp: usize) -> Vec<(Valuation, Vec<Range<usize>>)>;
     fn clean_up(self: &mut Self, frontier_tp: usize, obs_seq: &mut ObservationSequence, minimal_gap: Option<&usize>) -> bool;
-    fn get_pseq(self: &mut Self) -> &ReducedPartialSequence;
+    fn get_pseq(self: &mut Self) -> &PartialSequence;
     fn contains_tp(self: &mut Self, tp: usize) -> bool;
 }
 
@@ -270,7 +270,7 @@ impl SearchableSatsA for FutureSatsA {
 }
 
 pub struct BetaAlphaSequence0 {
-    pub(crate) satisfactions: ReducedPartialSequence,
+    pub(crate) satisfactions: PartialSequence,
     pub(crate) subscribers: HashMap<Vec<Constant>, FutureSats0>,
     pub(crate) interval: TimeInterval,
 
@@ -298,7 +298,7 @@ impl OverlapFreePartialSequencesFuture for BetaAlphaSequence0 {
         (self.clean_up)(self, frontier_tp, obs_seq, minimal_gap)
     }
 
-    fn get_pseq(self: &mut Self) -> &ReducedPartialSequence {
+    fn get_pseq(self: &mut Self) -> &PartialSequence {
         &self.satisfactions
     }
 
@@ -308,7 +308,7 @@ impl OverlapFreePartialSequencesFuture for BetaAlphaSequence0 {
 }
 
 pub struct BetaAlphaSequenceA {
-    pub(crate) satisfactions: ReducedPartialSequence,
+    pub(crate) satisfactions: PartialSequence,
     pub(crate) subscribers: HashMap<Vec<Constant>, FutureSatsA>,
     pub(crate) interval: TimeInterval,
 
@@ -336,7 +336,7 @@ impl OverlapFreePartialSequencesFuture for BetaAlphaSequenceA {
         (self.clean_up)(self, frontier_tp, obs_seq, minimal_gap)
     }
 
-    fn get_pseq(self: &mut Self) -> &ReducedPartialSequence {
+    fn get_pseq(self: &mut Self) -> &PartialSequence {
         &self.satisfactions
     }
 
@@ -349,7 +349,7 @@ pub fn init_overlap_free_partial_future(interval: TimeInterval) -> Box<dyn Overl
     if interval.is_infinite() {
         if interval.get_raw_start() == 0 {
             Box::new(BetaAlphaSequence0 {
-                satisfactions: ReducedPartialSequence::empty(),
+                satisfactions: PartialSequence::empty(),
                 subscribers: HashMap::new(),
                 interval,
                 beta_variant: variant_0_inf::insert_beta_variant,
@@ -359,7 +359,7 @@ pub fn init_overlap_free_partial_future(interval: TimeInterval) -> Box<dyn Overl
             })
         } else {
             Box::new(BetaAlphaSequenceA {
-                satisfactions: ReducedPartialSequence::empty(),
+                satisfactions: PartialSequence::empty(),
                 subscribers: HashMap::new(),
                 interval,
                 beta_variant: variant_a_inf::insert_beta_variant,
@@ -371,7 +371,7 @@ pub fn init_overlap_free_partial_future(interval: TimeInterval) -> Box<dyn Overl
     } else {
         if interval.get_raw_start() == 0 {
             Box::new(BetaAlphaSequence0 {
-                satisfactions: ReducedPartialSequence::empty(),
+                satisfactions: PartialSequence::empty(),
                 subscribers: HashMap::new(),
                 interval,
                 beta_variant: variant_0_b::insert_beta_variant,
@@ -381,7 +381,7 @@ pub fn init_overlap_free_partial_future(interval: TimeInterval) -> Box<dyn Overl
             })
         } else {
             Box::new(BetaAlphaSequenceA {
-                satisfactions: ReducedPartialSequence::empty(),
+                satisfactions: PartialSequence::empty(),
                 subscribers: HashMap::new(),
                 interval,
 

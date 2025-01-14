@@ -168,14 +168,10 @@ impl<'a, G: Scope<Timestamp = TDataTime>> DataflowConstructor<G> {
             LetPast(pred, pred_args, alpha, beta) => {
                 let mut scope = self.data_stream.scope();
                 let (handle, stream) = scope.feedback(TimePoint(0));
-                /*let stream = stream.inspect_time(|c, v| {
-                    println!("initial @{:?} {:?}", c, v);
-                });*/
                 let_map.insert((pred.clone(), pred_args.len()), stream);
                 let (alpha_attrs, alpha_stream) = self.create_stream_from_evaluation_plan(visitor, *alpha, options.clone(), let_map);
                 let reorder_alpha_to_pred = get_reordered_indices(&mut pred_args.clone(), &alpha_attrs);
                 let ordered_alpha = alpha_stream.map(move |valuation| {
-                    //println!("rec {:?}", valuation);
                     reorder_attributes(&valuation, &reorder_alpha_to_pred)
                 });
                 ordered_alpha.connect_loop(handle);
@@ -215,8 +211,10 @@ impl<'a, G: Scope<Timestamp = TDataTime>> DataflowConstructor<G> {
                 let (at, lhs) = self.create_stream_from_evaluation_plan(visitor, *e1.clone(), options.clone(), let_map);
                 let (at1, rhs) = self.create_stream_from_evaluation_plan(visitor, *e2.clone(), options, let_map);
                 if at == at1 {
+                    println!("Keys {:?}", merge_variables_string(at.clone(), at1.clone()));
                     (at.clone(), lhs.join_equal_attrs(visitor, &rhs, &at).1)
                 } else {
+                    println!("Keys {:?}", merge_variables_string(at.clone(), at1.clone()));
                     (merge_variables_string(at.clone(), at1.clone()), lhs.join(visitor, &rhs, &at, &at1).1)
                 }
             }

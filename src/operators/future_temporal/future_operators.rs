@@ -12,7 +12,7 @@ use crate::operators::data_structures::observation_sequence::{InfinityIntervalsR
 use crate::operators::data_structures::observation_sequence::InfinityIntervalsReturn::Literal;
 use crate::operators::data_structures::observation_sequence::TimeMode::Future;
 use crate::operators::data_structures::overlap_free_partial_sequences::future::overlap_free_partial_sequence::{init_overlap_free_partial_future, OverlapFreePartialSequencesFuture};
-use crate::operators::data_structures::overlap_free_partial_sequences::partial_sequence::{ReducedPartialSequence, ReducedSatisfactionDs};
+use crate::operators::data_structures::overlap_free_partial_sequences::partial_sequence::{PartialSequence, ReducedSatisfactionDs};
 use crate::operators::data_structures::overlap_free_sequences::future_eventually::overlap_free_sequence::{init_overlap_free_future_eventually, init_overlap_free_future_next, OverlapFreeSequencesFuture};
 use crate::operators::non_temporal_shared_functions::{get_common_variables, split_keys_values};
 use crate::operators::operator_templates::future_operators_template::FutureOperatorTemplates;
@@ -653,7 +653,7 @@ impl<G: Scope<Timestamp = TDataTime>> FutureOperators<G> for MonitorStream<G> {
         let out = if !deduplication {deduplicated_output} else {not_deduplicated_output};
         // data structures
         // alpha_tuple -> SatisfactionDs
-        let mut alphas: HashMap<Vec<Constant>, (ReducedPartialSequence, HashMap<usize, Vec<Vec<Constant>>>)> = HashMap::with_capacity(8);
+        let mut alphas: HashMap<Vec<Constant>, (PartialSequence, HashMap<usize, Vec<Vec<Constant>>>)> = HashMap::with_capacity(8);
         // tp -> ts mapping
         let mut time_table: HashMap<usize, usize> = HashMap::with_capacity(8);
         let mut ts_to_tp: HashMap<usize, (usize, usize)> = HashMap::with_capacity(8);
@@ -703,7 +703,7 @@ impl<G: Scope<Timestamp = TDataTime>> FutureOperators<G> for MonitorStream<G> {
                         notificator.notify_at(time.delayed(&TimePoint(tp)));
                         for tuple in data.drain(..) {
                             if !alphas.contains_key(&tuple) {
-                                let mut ds = ReducedPartialSequence::empty();
+                                let mut ds = PartialSequence::empty();
                                 let _ = ds.insert(tp);
                                 alphas.insert(tuple.clone(), (ds, HashMap::new()));
                             } else {
@@ -728,7 +728,7 @@ impl<G: Scope<Timestamp = TDataTime>> FutureOperators<G> for MonitorStream<G> {
                                 if !alphas.contains_key(&key_assignments) {
                                     let mut tmp = HashMap::with_capacity(2);
                                     tmp.insert(tp, vec![tuple.clone()]);
-                                    alphas.insert(key_assignments.clone(), (ReducedPartialSequence::empty(), tmp));
+                                    alphas.insert(key_assignments.clone(), (PartialSequence::empty(), tmp));
                                 } else {
                                     // add subscriber
                                     let (_, map) = alphas.entry(key_assignments).or_default();
@@ -800,7 +800,7 @@ impl<G: Scope<Timestamp = TDataTime>> FutureOperators<G> for MonitorStream<G> {
     }
 }
 
-fn anti_temporal_until(frontier: usize, alphas : &mut HashMap<Vec<Constant>, (ReducedPartialSequence, HashMap<usize, Vec<Vec<Constant>>>)>, tp_to_ts : &mut HashMap<usize, usize>, interval : TimeInterval, lowest_tp : usize) -> Vec<(usize, Vec<Constant>)> {
+fn anti_temporal_until(frontier: usize, alphas : &mut HashMap<Vec<Constant>, (PartialSequence, HashMap<usize, Vec<Vec<Constant>>>)>, tp_to_ts : &mut HashMap<usize, usize>, interval : TimeInterval, lowest_tp : usize) -> Vec<(usize, Vec<Constant>)> {
     let mut res = Vec::new();
     let mut keys = Vec::with_capacity(alphas.len());
     for key in alphas.keys() { keys.push(key.clone()); }
