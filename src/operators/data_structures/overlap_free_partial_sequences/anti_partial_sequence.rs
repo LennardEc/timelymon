@@ -65,7 +65,6 @@ pub trait AntiSatisfactionDs {
     // cutoff at tp but do not connect
     fn get_prefix(self: &mut Self, tp: usize) -> Option<AntiIntervals>;
     fn contains(self: &mut Self, tp: usize) -> bool;
-    fn has_gap(self: &mut Self, inclusive_bound: usize) -> Option<usize>;
     fn clean_up(self: &mut Self, time_point: usize);
 }
 
@@ -208,188 +207,135 @@ impl AntiSatisfactionDs for AntiPartialSequence {
         }
     }
 
-    // cutoff at tp
+    // Negative Since: cutoff at tp and connect
     fn get_seq_suffix(self: &Self, tp: usize) -> Option<AntiIntervals> {
-        todo!()
-        /*if let Some(index) = find_index_neg(&self.satisfactions, tp) {
-            if index == self.satisfactions.len() {
-                None
-            } else {
-                let mut res = None;
-                match self.satisfactions[index] {
-                    Literal(a) => {
-                        if tp == a as usize {
-                            res = Some(Literal(a));
-                        }
-                        if tp+1 == a as usize {
-                            res = Some(Interval(tp, a))
-                        }
+        if let Some(index) = find_index_neg(&self.satisfactions, tp) {
+            match self.satisfactions[index] {
+                Literal(a) => {
+                    if tp == a {
+                        Some(Literal(a))
+                    } else if tp+1 == a {
+                        Some(Interval(tp, a))
+                    } else {
+                        None
                     }
-                    Interval(a, b) => {
-                        if tp >= a as usize && tp <= b as usize {
-                            res = Some(Interval(a, b))
-                        }
-                        if tp + 1 == a as usize {
-                            res = Some(Interval(tp, b))
+                }
+                Interval(a, b) => {
+                    if tp >= a && tp <= b {
+                        Some(Interval(a, b))
+                    } else if tp + 1 == a {
+                        Some(Interval(tp, b))
+                    } else {
+                        None
+                    }
+                }
+                InfInterval(_) => {
+                    None
+                }
+            }
+        } else { None }
+    }
+
+    // Negative Since: cutoff at tp but do not connect
+    fn get_suffix(self: &mut Self, tp: usize) -> Option<AntiIntervals> {
+        if let Some(index) = find_existing_element(&self.satisfactions, tp) {
+            Some(self.satisfactions[index].clone())
+        } else { None }
+    }
+
+    // Negative Until: cutoff at tp
+    fn get_seq_prefix(self: &Self, tp: usize) -> Option<AntiIntervals> {
+        if let Some(ind) = find_index_neg(&self.satisfactions, tp) {
+            let index = if ind == self.satisfactions.len() { ind-1 } else { ind };
+            let has_pred = index > 0;
+
+            match self.satisfactions[index] {
+                Literal(a) => {
+                    if tp == a { return Some(Literal(a)) }
+
+                    if (a+1) == tp {
+                        return Some(Interval(a, tp))
+                    }
+
+                    if tp < a && has_pred {
+                        match self.satisfactions[index-1] {
+                            Literal(a) => {
+                                if a == tp { return Some(Literal(a)) }
+                                if (a+1) == tp { return Some(Interval(a, tp)) }
+                            }
+                            Interval(a, b) => {
+                                if b == tp || (b + 1) == tp { return Some(Interval(a, tp)) }
+                            }
+                            _ => {}
                         }
                     }
                 }
-                res
-            }
-        } else { None } */
-    }
-
-    // cutoff at tp but do not connect
-    fn get_suffix(self: &mut Self, tp: usize) -> Option<AntiIntervals> {
-        todo!()
-        /*if let Some(index) = find_index_neg(&self.satisfactions, tp) {
-            if index == self.satisfactions.len() {
-                None
-            } else {
-                Some(self.satisfactions[index])
-            }
-        } else { None }*/
-    }
-
-    fn get_seq_prefix(self: &Self, tp: usize) -> Option<AntiIntervals> {
-        todo!()
-        /*if let Some(ind) = find_index_neg(&self.satisfactions, tp) {
-            if self.satisfactions.is_empty() {
-                //println!(" Prefix: Is empty");
-                None
-            } else {
-                let index = if ind == self.satisfactions.len() { ind-1 } else { ind };
-                let has_pred = index > 0;
-
-                //println!(" Prefix: Index {index}");
-                match self.satisfactions[index] {
-                    Literal(a) => {
-                        //println!(" Prefix: Literal {a}   TP {:?}", tp);
-                        if tp == a as usize { return Some(Literal(a)) }
-
-                        if (a+1) as usize == tp {
+                Interval(a, b) => {
+                    if tp >= a && (tp <= b || (b + 1) == tp) {
+                        return Some(if a == tp { Literal(a) } else { Interval(a, tp) })
+                    }
+                    if tp < a && has_pred {
+                        match self.satisfactions[index-1] {
+                            Literal(a) => {
+                                if a == tp { return Some(Literal(a)) }
+                                if (a+1) == tp { return Some(Interval(a, tp)) }
+                            }
+                            Interval(a, b) => {
+                                if b == tp || (b + 1) == tp { return Some(Interval(a, tp)) }
+                            }
+                            _ => {}
+                        }
+                    }
+                }
+                InfInterval(a) => {
+                    if tp < a {
+                        match self.satisfactions[index-1] {
+                            Literal(a) => {
+                                if a == tp { return Some(Literal(a)) }
+                                if (a+1) == tp { return Some(Interval(a, tp)) }
+                            }
+                            Interval(a, b) => {
+                                if b == tp || (b + 1) == tp { return Some(Interval(a, tp)) }
+                            }
+                            _ => {}
+                        }
+                    } else {
+                        if tp == a {
+                            return Some(Literal(a))
+                        } else {
                             return Some(Interval(a, tp))
                         }
-
-                        if tp < a as usize && has_pred {
-                            match self.satisfactions[index-1] {
-                                Literal(a) => {
-                                    if a as usize == tp { return Some(Literal(a)) }
-                                    if (a+1) as usize == tp { return Some(Interval(a, tp)) }
-                                }
-                                Interval(a, b) => {
-                                    if b as usize == tp || (b + 1) as usize == tp { return Some(Interval(a, tp)) }
-                                }
-                            }
-                        }
-                    }
-                    Interval(a, b) => {
-                        //println!(" Prefix: Interval {a} {b}");
-                        if tp >= a as usize && (tp <= b as usize || (b + 1) as usize == tp) {
-                            //println!("   Prefix: case 1");
-                            //println!("       {:?}", if a == tp as u64 { Literal(a) } else { Interval(a, tp as u64) });
-                            return Some(if a == tp as u64 { Literal(a) } else { Interval(a, tp) })
-                        }
-                        if tp < a as usize && has_pred {
-                            //println!("   Prefix: case 2");
-                            match self.satisfactions[index-1] {
-                                Literal(a) => {
-                                    if a as usize == tp { return Some(Literal(a)) }
-                                    if (a+1) as usize == tp { return Some(Interval(a, tp)) }
-                                }
-                                Interval(a, b) => {
-                                    if b as usize == tp || (b + 1) as usize == tp { return Some(Interval(a, tp)) }
-                                }
-                            }
-                        }
                     }
                 }
-                None
             }
-        } else { None }*/
+            None
+        } else { None }
     }
 
-    // cutoff at tp but do not connect
+    // Negative Until cutoff at tp but do not connect
     fn get_prefix(self: &mut Self, tp: usize) -> Option<AntiIntervals> {
-        todo!()
-        /*if let Some(ind) = find_index_neg(&self.satisfactions, tp) {
-            if self.satisfactions.is_empty() {
-                None
-            } else {
-                let index = if ind == self.satisfactions.len() { ind-1 } else { ind };
-                let has_pred = index > 0;
-                match self.satisfactions[index] {
-                    Literal(a) => {
-                        if tp == a as usize || (a+1) as usize == tp {
-                            return Some(Literal(a))
-                        }
-
-                        if tp < a as usize && has_pred {
-                            return Some(self.satisfactions[index-1])
-                        }
-
-                        return None
-                    }
-                    Interval(a, b) => {
-                        if ((b+1) as usize == tp ) || tp >= a as usize && tp <= b as usize{
-                            return Some(Interval(a,b))
-                        }
-
-                        if tp < a as usize && has_pred {
-                            return Some(self.satisfactions[index-1])
-                        }
-
-                        return None
-                    }
-                }
-            }
-        } else { None }*/
+        if let Some(index) = find_existing_element(&self.satisfactions, tp) {
+            Some(self.satisfactions[index].clone())
+        } else { None }
     }
 
     fn contains(self: &mut Self, tp: usize) -> bool {
-        todo!()
-        /*if let Some(index) = find_index_neg(&self.satisfactions, tp) {
+        if let Some(index) = find_index_neg(&self.satisfactions, tp) {
             if index == self.satisfactions.len() {
                 false
             } else {
                 match self.satisfactions[index] {
-                    Literal(a) => {tp == a as usize }
-                    Interval(a, b) => {tp >= a as usize && tp <= b as usize}
+                    Literal(a) => {tp == a}
+                    Interval(a, b) => {tp >= a && tp <= b}
+                    InfInterval(a) => { tp >= a}
                 }
             }
-        } else { false }*/
+        } else { false }
     }
 
-    fn has_gap(self: &mut Self, inclusive_bound: usize) -> Option<usize> {
-        todo!()
-        /*if self.satisfactions.is_empty() { return None }
-        if let Some(index) = find_index_neg(&self.satisfactions, inclusive_bound) {
-            if index == self.satisfactions.len() {
-                return Some(inclusive_bound)
-            }
-
-            match self.satisfactions[index] {
-                Literal(x) => {
-                    if inclusive_bound == x as usize { None } else {
-                        if x == 0 { None } else { Some(x as usize - 1) }
-                    }
-                }
-                Interval(x, y) => {
-                    if inclusive_bound >= x as usize && inclusive_bound <= y as usize {
-                        if x == 0 { None } else { Some(x as usize - 1) }
-                    } else {
-                        if x == 0 { None } else { Some(x as usize - 1) }
-                    }
-                }
-            }
-        } else {
-            None
-        }*/
-    }
 
     fn clean_up(self: &mut Self, tp: usize) {
-        todo!()
-        /*if let Some(index) = find_index_neg(&self.satisfactions, tp) {
+        if let Some(index) = find_index_neg(&self.satisfactions, tp) {
             // handle index
             if index == self.satisfactions.len() {
                 self.satisfactions.clear();
@@ -398,21 +344,28 @@ impl AntiSatisfactionDs for AntiPartialSequence {
 
             let (update_index, new_elem) = match self.satisfactions[index] {
                 Literal(a) => {
-                    if tp < a as usize {
+                    if tp < a {
                         (true, Literal(a))
                     } else {
                         (false, Literal(0))
                     }
                 }
                 Interval(a, b) => {
-                    if b as usize == tp || tp > b as usize {
+                    if b == tp || tp > b {
                         (false, Literal(0))
-                    } else if tp+1 == b as usize {
+                    } else if tp+1 == b {
                         (true, Literal(b))
-                    } else if tp < a as usize {
+                    } else if tp < a {
                         (true, Interval(a, b))
                     } else {
                         (true, Interval((tp + 1), b))
+                    }
+                }
+                InfInterval(a) => {
+                    if tp > a {
+                        (true, InfInterval(tp+1))
+                    } else {
+                        (false, Literal(0))
                     }
                 }
             };
@@ -422,7 +375,7 @@ impl AntiSatisfactionDs for AntiPartialSequence {
             if update_index {
                 self.satisfactions.insert(0, new_elem);
             }
-        }*/
+        }
     }
 }
 
@@ -431,9 +384,8 @@ impl AntiSatisfactionDs for AntiPartialSequence {
 mod test {
     use itertools::Itertools;
     use crate::operators::data_structures::overlap_free_partial_sequences::anti_partial_sequence::{AntiIntervals, AntiPartialSequence, AntiSatisfactionDs, find_existing_element, find_index_neg};
-    use crate::operators::data_structures::overlap_free_partial_sequences::anti_partial_sequence::AntiIntervals::InfInterval;
+    use crate::operators::data_structures::overlap_free_partial_sequences::anti_partial_sequence::AntiIntervals::{InfInterval, Interval, Literal};
     use crate::operators::data_structures::overlap_free_partial_sequences::partial_sequence::{PartialSequence, ReducedSatisfactionDs};
-    use crate::types::Intervals::{Interval, Literal};
 
     #[test]
     fn find_index_negn() {
@@ -509,26 +461,32 @@ mod test {
         assert_eq!(Some(3), find_existing_element(&p.satisfactions, 200));
     }
 
+
     #[test]
-    fn has_gap() {
-        let mut p = PartialSequence::empty();
-        p.satisfactions = vec![Interval(5,10), Interval(12,20)];
+    fn get_suffix() {
+        let mut p = AntiPartialSequence::empty();
+        p.satisfactions = vec![Interval(5,9), Literal(11),
+                               Interval(13,20), InfInterval(25)];
 
-        assert_eq!(Some(11), p.has_gap(11));
-        assert_eq!(Some(4), p.has_gap(10));
-        assert_eq!(Some(4), p.has_gap(5));
-        assert_eq!(Some(4), p.has_gap(3));
+        assert_eq!(Some(Literal(11)), p.get_suffix(11));
 
-        assert_eq!(Some(11), p.has_gap(12));
-        assert_eq!(Some(11), p.has_gap(13));
-        assert_eq!(Some(21), p.has_gap(21));
-        assert_eq!(Some(11), p.has_gap(11));
+        assert_eq!(Some(Interval(13,20)), p.get_suffix(13));
+        assert_eq!(Some(Interval(13,20)), p.get_suffix(15));
+        assert_eq!(Some(Interval(13,20)), p.get_suffix(20));
+
+        assert_eq!(None, p.get_suffix(3));
+        assert_eq!(Some(Interval(5,9)), p.get_suffix(5));
+
+        assert_eq!(None, p.get_suffix(0));
+        assert_eq!(Some(InfInterval(25)), p.get_suffix(25));
+        assert_eq!(Some(InfInterval(25)), p.get_suffix(30));
     }
+
 
     #[test]
     fn get_seq_prefix() {
-        let mut p = PartialSequence::empty();
-        p.satisfactions = vec![Interval(5,10), Interval(12,20)];
+        let mut p = AntiPartialSequence::empty();
+        p.satisfactions = vec![Interval(5,10), Interval(12,20), InfInterval(22)];
         assert_eq!(Some(Interval(5, 11)), p.get_seq_prefix(11));
         assert_eq!(Some(Literal(12)), p.get_seq_prefix(12));
         assert_eq!(Some(Literal(5)), p.get_seq_prefix(5));
@@ -536,7 +494,7 @@ mod test {
         assert_eq!(Some(Interval(12, 21)), p.get_seq_prefix(21));
         assert_eq!(Some(Interval(12,15)), p.get_seq_prefix(15));
 
-        let mut p = PartialSequence::empty();
+        let mut p = AntiPartialSequence::empty();
         p.satisfactions = vec![Interval(5,8), Literal(10), Interval(12,20)];
         assert_eq!(Some(Interval(10, 11)), p.get_seq_prefix(11));
         assert_eq!(Some(Literal(10)), p.get_seq_prefix(10));
@@ -545,7 +503,7 @@ mod test {
 
     #[test]
     fn get_prefix() {
-        let mut p = PartialSequence::empty();
+        let mut p = AntiPartialSequence::empty();
         p.satisfactions = vec![Interval(5,9), Literal(11), Interval(13,20)];
 
         assert_eq!(Some(Literal(11)), p.get_prefix(11));
@@ -578,8 +536,9 @@ mod test {
     #[test]
     fn clean_up_test() {
         // given a time point of an advanced frontier or gap remove every satisfaction <= the given time point
-        let data = vec![Interval(1,7), Literal(9), Interval(15, 56), Literal(58), Interval(60,78)];
-        let mut ds_since = PartialSequence::empty();
+        let data = vec![AntiIntervals::Interval(1,7), AntiIntervals::Literal(9), AntiIntervals::Interval(15, 56),
+                        AntiIntervals::Literal(58), AntiIntervals::Interval(60,78), InfInterval(90)];
+        let mut ds_since = AntiPartialSequence::empty();
         ds_since.satisfactions = data.clone();
 
         // both receive it is safe to drop everything including 0
@@ -591,28 +550,35 @@ mod test {
         // both receive the notification that time point 8 is a gap
         ds_since.clean_up(8);
         println!("After clean up 8: {:?}", ds_since.satisfactions);
-        assert_eq!(ds_since.satisfactions, vec![Literal(9), Interval(15, 56), Literal(58), Interval(60,78)]);
+        assert_eq!(ds_since.satisfactions, vec![AntiIntervals::Literal(9), AntiIntervals::Interval(15, 56), AntiIntervals::Literal(58), AntiIntervals::Interval(60,78), InfInterval(90)]);
 
         // both receive it is safe to drop everything including 20
         ds_since.clean_up(20);
         println!("After clean up 20: {:?}", ds_since.satisfactions);
-        assert_eq!(ds_since.satisfactions, vec![Interval(21, 56), Literal(58), Interval(60,78)]);
+        assert_eq!(ds_since.satisfactions, vec![AntiIntervals::Interval(21, 56), AntiIntervals::Literal(58), AntiIntervals::Interval(60,78), InfInterval(90)]);
 
         // both receive it is safe to drop everything including 100
         ds_since.clean_up(100);
         println!("After clean up 100: {:?}", ds_since.satisfactions);
-        assert_eq!(ds_since.satisfactions, vec![]);
+        assert_eq!(ds_since.satisfactions, vec![InfInterval(101)]);
     }
 
     #[test]
     fn contains_test() {
-        let data = vec![Interval(1, 7), Literal(9), Interval(15, 56), Literal(58), Interval(60, 78)];
-        let mut ds = PartialSequence::empty();
+        let data = vec![AntiIntervals::Interval(1, 7), AntiIntervals::Literal(9),
+                        AntiIntervals::Interval(15, 56), AntiIntervals::Literal(58),
+                        AntiIntervals::Interval(60, 78), InfInterval(100)];
+        let mut ds = AntiPartialSequence::empty();
         ds.satisfactions = data.clone();
+
+        assert!(!ds.contains(0));
 
         assert!(ds.contains(1));
         assert!(ds.contains(5));
+        assert!(ds.contains(7));
+
         assert!(!ds.contains(8));
+
         assert!(ds.contains(9));
 
         assert!(ds.contains(30));
@@ -622,7 +588,10 @@ mod test {
         assert!(ds.contains(65));
         assert!(ds.contains(78));
 
-        assert!(!ds.contains(100));
+        assert!(!ds.contains(99));
+
+        assert!(ds.contains(100));
+        assert!(ds.contains(101));
     }
 
 
