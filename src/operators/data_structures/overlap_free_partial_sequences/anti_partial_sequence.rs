@@ -62,8 +62,9 @@ pub trait AntiSatisfactionDs {
     fn get_seq_suffix(self: &Self, time_point: usize) -> Option<AntiIntervals>;
     fn get_suffix(self: &mut Self, tp: usize) -> Option<AntiIntervals>;
     fn get_seq_prefix(self: &Self, tp: usize) -> Option<AntiIntervals>;
-    // cutoff at tp but do not connect
     fn get_prefix(self: &mut Self, tp: usize) -> Option<AntiIntervals>;
+    fn past_from_to(self: &mut Self, start: usize, end: usize) -> Option<AntiIntervals>;
+    fn future_from_to(self: &mut Self, end: usize, start: usize, frontier_tp: usize) -> Option<AntiIntervals>;
     fn contains(self: &mut Self, tp: usize) -> bool;
     fn clean_up(self: &mut Self, time_point: usize);
 }
@@ -319,6 +320,35 @@ impl AntiSatisfactionDs for AntiPartialSequence {
         } else { None }
     }
 
+    // find the sequence of not alpha between to time-points if any f
+    fn past_from_to(self: &mut Self, start: usize, end: usize) -> Option<AntiIntervals> {
+        if let Some(interval) = self.get_suffix(start) {
+            let x = match interval {
+                Literal(a) => {
+                    //println!("     1");
+                    Literal(a)
+                }
+                Interval(a, b) => {
+                    //println!("     2");
+                    let new_start = if start > a { start } else { a };
+                    let new_end = if b >= end { end } else { b };
+                    if new_start == new_end { Literal(new_start) } else { Interval(new_start, new_end) }
+                }
+                InfInterval(a) => {
+                    //println!("     3");
+                    if start >= a {
+                        if start == end { Literal(start) } else { Interval(start, end) }
+                    } else { return None }
+                }
+            };
+            Some(x)
+        } else { None }
+    }
+
+    fn future_from_to(self: &mut Self, end: usize, start: usize, frontier_tp: usize) -> Option<AntiIntervals> {
+        todo!()
+    }
+
     fn contains(self: &mut Self, tp: usize) -> bool {
         if let Some(index) = find_index_neg(&self.satisfactions, tp) {
             if index == self.satisfactions.len() {
@@ -386,6 +416,31 @@ mod test {
     use crate::operators::data_structures::overlap_free_partial_sequences::anti_partial_sequence::{AntiIntervals, AntiPartialSequence, AntiSatisfactionDs, find_existing_element, find_index_neg};
     use crate::operators::data_structures::overlap_free_partial_sequences::anti_partial_sequence::AntiIntervals::{InfInterval, Interval, Literal};
     use crate::operators::data_structures::overlap_free_partial_sequences::partial_sequence::{PartialSequence, ReducedSatisfactionDs};
+
+    #[test]
+    fn past_from_to_test() {
+        let mut p = AntiPartialSequence::empty();
+        p.satisfactions = vec![Interval(5,10), Interval(12,20), Literal(23), InfInterval(25)];
+
+        assert_eq!(None, p.past_from_to( 0, 10));
+
+        assert_eq!(None, p.past_from_to( 2, 9));
+        assert_eq!(None, p.past_from_to( 1, 9));
+        assert_eq!(Some(Interval(5,10)), p.past_from_to( 5, 12));
+        assert_eq!(Some(Interval(5,9)), p.past_from_to( 5, 9));
+
+        assert_eq!(Some(Literal(7)), p.past_from_to( 7, 7));
+        assert_eq!(Some(Interval(6,9)), p.past_from_to( 6, 9));
+
+        assert_eq!(Some(Interval(26,100)), p.past_from_to( 26, 100));
+        assert_eq!(Some(Literal(30)), p.past_from_to( 30, 30));
+        assert_eq!(None, p.past_from_to(24, 30));
+
+        assert_eq!(None, p.past_from_to(22, 23));
+        assert_eq!(None, p.past_from_to(22, 24));
+        assert_eq!(Some(Literal(23)), p.past_from_to(23, 23));
+        assert_eq!(Some(Literal(23)), p.past_from_to(23, 50));
+    }
 
     #[test]
     fn find_index_negn() {

@@ -7,18 +7,21 @@ use timely::dataflow::operators::{FrontierNotificator};
 use timely::progress::Antichain;
 use crate::constants::dprintln;
 use crate::dataflow_constructor::dataflow_constructor::{MonitorStream, TimeStream};
+use crate::operators;
 use crate::types::{OperatorOptions, Valuation, TDataTime};
 use crate::types::TDataTime::{TimePoint, Top};
 use crate::operators::data_structures::observation_sequence::{InfinityIntervalsReturn, ObservationSequence, TimeSeq};
 use crate::operators::data_structures::observation_sequence::TimeMode::Past;
-use crate::operators::data_structures::overlap_free_partial_sequences::past_since::overlap_free_partial_sequence::{init_overlap_free_partial_past, OverlapFreePartialSequencesPast};
+use crate::operators::data_structures::overlap_free_partial_sequences::past_since::overlap_free_partial_sequence::{init_overlap_free_partial_since, OverlapFreePartialSequencesPast};
 use crate::operators::data_structures::overlap_free_partial_sequences::partial_sequence::{PartialSequence, ReducedSatisfactionDs};
+use crate::operators::data_structures::overlap_free_partial_sequences::past_neg_since::overlap_free_partial_sequence::init_overlap_free_partial_neg_since;
 use crate::operators::data_structures::overlap_free_sequences::past_once::overlap_free_sequence::{init_overlap_free_past_once, init_overlap_free_past_prev, OverlapFreeSequencesPast};
 use crate::operators::non_temporal_shared_functions::{get_common_variables, split_keys_values};
 use crate::operators::operator_templates::past_operators_template::PastOperatorsTemplate;
 use crate::operators::past_temporal::past_shared_functionalities::{mem_since, relevant_range_0_b, relevant_range_a_b, relevant_range_since_a_b};
 use crate::operators::temporal_shared_functions::{deduplicated_output, not_deduplicated_output, stream_out_range};
 use crate::parser::formula_syntax_tree::Constant;
+use crate::parser::formula_syntax_tree::Constant::Int;
 use crate::timeunits::TimeInterval;
 use crate::types::FlowControlSetting::{Advanced, Medium, Simple};
 
@@ -159,7 +162,7 @@ impl<G: Scope<Timestamp = TDataTime>> PastOperators<G> for MonitorStream<G> {
                                 }
                             } else {
                                 // create ds entry and done
-                                let mut pseq = init_overlap_free_partial_past(interval);
+                                let mut pseq = init_overlap_free_partial_since(interval);
                                 for (tup, vals) in pseq.insert_alpha(tp, &mut obs_seq) {
                                     if !vals.is_empty() { stream_out_range(vals, tup, &mut results); }
                                 }
@@ -193,7 +196,7 @@ impl<G: Scope<Timestamp = TDataTime>> PastOperators<G> for MonitorStream<G> {
                                     stream_out_range(res.1, res.0, &mut results);
                                 }
                             } else {
-                                let mut pseq = init_overlap_free_partial_past(interval);
+                                let mut pseq = init_overlap_free_partial_since(interval);
                                 let res = pseq.insert_beta(tuple, tp, &mut obs_seq);
                                 stream_out_range(res.1, res.0, &mut results);
                                 alphas.insert(key_assignments, pseq);
@@ -328,7 +331,7 @@ impl<G: Scope<Timestamp = TDataTime>> PastOperators<G> for MonitorStream<G> {
                                 }
                             } else {
                                 // create ds entry and done
-                                let mut pseq = init_overlap_free_partial_past(interval);
+                                let mut pseq = init_overlap_free_partial_since(interval);
                                 for (tup, vals) in pseq.insert_alpha(tp, &mut obs_seq) {
                                     if !vals.is_empty() { stream_out_range(vals, tup, &mut results); }
                                 }
@@ -362,7 +365,7 @@ impl<G: Scope<Timestamp = TDataTime>> PastOperators<G> for MonitorStream<G> {
                                     stream_out_range(res.1, res.0, &mut results);
                                 }
                             } else {
-                                let mut pseq = init_overlap_free_partial_past(interval);
+                                let mut pseq = init_overlap_free_partial_since(interval);
                                 let res = pseq.insert_beta(tuple, tp, &mut obs_seq);
                                 stream_out_range(res.1, res.0, &mut results);
                                 alphas.insert(key_assignments, pseq);
@@ -792,133 +795,106 @@ impl<G: Scope<Timestamp = TDataTime>> PastOperators<G> for MonitorStream<G> {
         *visitor = visitor.clone() + 1;
         // get the common subset and the location of the key variables in the rhs
         let (_, rhs_index_location) = get_common_variables(lhs_attrs.clone(), rhs_attrs.clone());
-
-        let out = if !deduplication {deduplicated_output} else {not_deduplicated_output};
+        //println!("Neg Since");
         // data structures
         // alpha_tuple -> SatisfactionDs
-        let mut alphas: HashMap<Vec<Constant>, (PartialSequence, HashMap<usize, Vec<Vec<Constant>>>)> = HashMap::with_capacity(8);
+        let mut alphas: HashMap<Vec<Constant>, Box<dyn operators::data_structures::overlap_free_partial_sequences::past_neg_since::overlap_free_partial_sequence::OverlapFreePartialSequencesPast>> = HashMap::with_capacity(8);
         // tp -> ts mapping
         let mut obs_seq: ObservationSequence = ObservationSequence::init(Past);
         // Result: save time together with data, in each iteration iterate of each non empty entrance and send data
         let mut results: HashMap<usize, Vec<Valuation>> = HashMap::with_capacity(8);
 
+        let top_chain = Antichain::from_elem(Top);
         let summary = if interval.get_raw_start() == 0 { TimePoint(0) } else { TimePoint(1) };
         let off_set = if interval.get_raw_start() == 0 { 0usize } else { 1usize };
 
-        let mut unique_beta : HashMap<usize, HashSet<Vec<Constant>>> = HashMap::with_capacity(8);
-        let mut unique_res : HashMap<usize, HashSet<Vec<Constant>>> = HashMap::with_capacity(8);
-
         let output_stream = self.past_ternary_frontier(&rhs_stream, &time_stream,Pipeline, Pipeline, Pipeline, "Negative Since", summary,move |capability, _| {
-            let mut notificator = FrontierNotificator::default();
+            let mut clean_up_notificator = FrontierNotificator::default();
+            let mut compute_notificator = FrontierNotificator::default();
+            let mut cap = Some(if interval.get_raw_start() == 0 { capability } else { capability.delayed(&TimePoint(1))});
 
             move |time_input, lhs_input,  rhs_input, output| {
                 time_input.for_each(|time, data| {
                     if let TimePoint(tp) = time.time().clone() {
-                        notificator.notify_at(time.delayed(&TimePoint(tp+off_set)));
+                        clean_up_notificator.notify_at(time.delayed(&TimePoint(tp+off_set)));
+                        compute_notificator.notify_at(time.delayed(&TimePoint(tp+off_set)));
                         for ts in data.drain(..) { obs_seq.insert(tp,ts) }
                     }
                 });
 
                 lhs_input.for_each(|time, data| {
                     if let TimePoint(tp) = time.time().clone() {
-                        notificator.notify_at(time.delayed(&TimePoint(tp+off_set)));
+                        clean_up_notificator.notify_at(time.delayed(&TimePoint(tp+off_set)));
+                        compute_notificator.notify_at(time.delayed(&TimePoint(tp+off_set)));
                         for tuple in data.drain(..) {
-                            if !alphas.contains_key(&tuple) {
-                                let mut ds = PartialSequence::empty();
-                                let _ = ds.insert(tp);
-                                alphas.insert(tuple, (ds, HashMap::new()));
+                            if alphas.contains_key(&tuple) {
+                                let _ = alphas.get_mut(&tuple).unwrap().insert_alpha(tp, &mut obs_seq);
                             } else {
-                                alphas.entry(tuple).or_default().0.insert(tp);
+                                // create ds entry and done
+                                let mut pseq = init_overlap_free_partial_neg_since(interval);
+                                let _ = pseq.insert_alpha(tp, &mut obs_seq);
+                                alphas.insert(tuple, pseq);
                             }
                         };
                     }
                 });
-
 
                 rhs_input.for_each(|time, data| {
                     if let TimePoint(tp) = time.time().clone() {
-                        notificator.notify_at(time.delayed(&TimePoint(tp+off_set)));
+                        clean_up_notificator.notify_at(time.delayed(&TimePoint(tp+off_set)));
+                        compute_notificator.notify_at(time.delayed(&TimePoint(tp+off_set)));
                         for tuple in data.drain(..) {
                             let key_assignments = split_keys_values(tuple.clone(), rhs_index_location.clone());
-
-                            let tp_exists = unique_beta.contains_key(&tp);
-                            let beta_exists = unique_beta.entry(tp).or_default().contains(&tuple);
-
-                            if !(tp_exists && beta_exists) {
-                                // get alpha
-                                if !alphas.contains_key(&key_assignments) {
-                                    let mut tmp = HashMap::with_capacity(2);
-                                    tmp.insert(tp, vec![tuple.clone()]);
-                                    alphas.insert(key_assignments.clone(), (PartialSequence::empty(), tmp));
-                                } else {
-                                    // add subscriber
-                                    let (_, map) = alphas.entry(key_assignments).or_default();
-                                    map.entry(tp).or_default().push(tuple.clone());
-                                }
-
-                                if interval.get_raw_start() == 0 {
-                                    output.session(&time).give(tuple.clone());
-                                    unique_res.entry(tp).or_default().insert(tuple.clone());
-                                }
-
-                                // add new beta
-                                unique_beta.entry(tp).or_default().insert(tuple);
+                            if alphas.contains_key(&key_assignments) {
+                                let res = alphas.get_mut(&key_assignments).unwrap().insert_beta(tuple, tp, &mut obs_seq);
+                                stream_out_range(res.1, res.0, &mut results);
+                            } else {
+                                let mut pseq = init_overlap_free_partial_neg_since(interval);
+                                let res = pseq.insert_beta(tuple, tp, &mut obs_seq);
+                                stream_out_range(res.1, res.0, &mut results);
+                                alphas.insert(key_assignments, pseq);
                             }
-                        };
+                        }
                     }
                 });
 
-                notificator.for_each(&[time_input.frontier(), lhs_input.frontier(), rhs_input.frontier()],|time, _| {
+                compute_notificator.for_each(&[lhs_input.frontier()],|time, _| {
                     if let TimePoint(tp) = time.time().clone() {
-                        // given the alphas and betas, eliminate betas and or output values
-                        out(anti_temporal_since(tp, &mut alphas, &mut obs_seq, interval), &mut results, &mut unique_res);
+                        for (_, betas) in alphas.iter_mut() {
+                            for res in betas.compute_sats(tp, &mut obs_seq) {
+                                stream_out_range(res.1, res.0, &mut results);
+                            }
+                        }
+                    }
+                });
 
-                        // send results
-                        results.iter_mut().for_each(|(tp_tmp, data)| {
-                            output.session(&time.delayed(&TimePoint(*tp_tmp))).give_iterator(data.drain(..));
+                results.drain().for_each(|(tp_tmp, data)| {
+                    if let Some(capas) = cap.as_mut() {
+                        output.session(&capas.delayed(&TimePoint(tp_tmp))).give_container(&mut data.clone())
+                    }
+                });
+
+                clean_up_notificator.for_each(&[time_input.frontier(), lhs_input.frontier(), rhs_input.frontier()],|time, _| {
+                    if let TimePoint(tp) = time.time().clone() {
+                        if let Some(capas) = cap.as_mut() {
+                            capas.downgrade(&TimePoint(tp));
+                        }
+
+                        alphas.retain(|_, beta| {
+                            !beta.clean_up(tp, &mut obs_seq)
                         });
 
-                        results.remove(&tp);
-                        unique_beta.remove(&tp);
-                        unique_res.remove(&tp);
+                        // alphas clean up
+                        // obs_seq.clean_up(tp);
                     }
                 });
+
+                if [lhs_input.frontier(), rhs_input.frontier(), time_input.frontier()].iter().all(|f| !f.less_equal(&Top) || f.frontier() == top_chain.borrow()) {
+                    cap = None;
+                }
             }
         });
 
         (rhs_attrs.clone(), output_stream)
     }
-}
-
-// todo reconsider alpha frontier as most important
-fn anti_temporal_since(frontier_tp : usize, alphas : &mut HashMap<Vec<Constant>, (PartialSequence, HashMap<usize, Vec<Vec<Constant>>>)>, obs_seq : &mut ObservationSequence, interval : TimeInterval) -> Vec<(usize, Vec<Constant>)> {
-    let frontier_ts = if let InfinityIntervalsReturn::Literal(ts) = obs_seq.associated_interval_tp(frontier_tp) {ts} else {0usize};
-
-    let mut keys = Vec::with_capacity(alphas.len());
-    for key in alphas.keys() { keys.push(key.clone()); }
-
-    let mut res = Vec::new();
-    for key in keys {
-        let (alpha_ds, tmp) = alphas.entry(key).or_default();
-        for (sub, values) in tmp.iter_mut() {
-            if *sub < frontier_tp {
-                values.retain(|tup| {
-                    // need to consider that frontier tp is above bound
-                    if !alpha_ds.contains(frontier_tp) {
-                        let beta_ts = if let InfinityIntervalsReturn::Literal(ts) = obs_seq.associated_interval_tp(*sub) {ts} else {panic!("behind frontier")};
-                        let outdated = if !interval.is_infinite() { false } else { beta_ts + interval.get_raw_end() > frontier_ts };
-                        if outdated { false } else {
-                            if mem_since(beta_ts, frontier_ts, interval) {
-                                res.push((frontier_tp, tup.clone()));
-                            }
-                            true
-                        }
-                    } else { false }
-                });
-            }
-        }
-        tmp.retain(|_, v| { !v.is_empty() });
-    }
-
-    return res
 }

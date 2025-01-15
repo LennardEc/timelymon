@@ -257,6 +257,100 @@ mod test {
     }
 
     #[test]
+    fn test_neg_since_multiple_subs() {
+        //alphas
+        let data_lhs = vec![
+            vec![StreamData::D(0, vec![1])],
+            vec![StreamData::D(1, vec![1])],
+            vec![StreamData::D(2, vec![1])],
+            vec![StreamData::D(3, vec![1])],
+            vec![StreamData::D(4, vec![1])],
+            vec![StreamData::D(5, vec![1])],
+        ];
+
+        // betas
+        let data_rhs = vec![
+            vec![StreamData::D(0, vec![4, 10])],
+            vec![StreamData::D(1, vec![4, 10])],
+            vec![StreamData::D(2, vec![4, 10])],
+            vec![StreamData::D(3, vec![4, 10])],
+            vec![StreamData::D(4, vec![4, 10])],
+            vec![StreamData::D(5, vec![4, 10])],
+        ];
+
+        let times = vec![(0,0), (1,1), (2,2), (3,3), (4,4), (5,5)];
+
+        let lhs_attrs: Vec<String> = vec!["x".into()];
+        let rhs_attrs: Vec<String> = vec!["x".into(), "y".into()];
+
+        let vecs = &[0, 1, 2, 3, 4, 5];
+        let permuts = permutations(vecs);
+
+        let expected = vec![
+            (0, vec![(0, vec![4, 10])]),
+            (1, vec![(1, vec![4, 10])]),
+            (2, vec![(2, vec![4, 10])]),
+            (3, vec![(3, vec![4, 10])]),
+            (4, vec![(4, vec![4, 10])]),
+            (5, vec![(5, vec![4, 10])]),
+        ];
+
+        let time_interval = TimeInterval::new(TS::new(0), TS::INFINITY);
+        for rhs in permuts.clone() {
+            for lhs in permuts.clone() {
+                test_negative_since_property(data_lhs.clone(), data_rhs.clone(), lhs_attrs.clone(), rhs_attrs.clone(), times.clone(), expected.clone(), rhs.clone(), lhs.clone(), time_interval);
+            }
+        }
+    }
+
+    #[test]
+    fn test_neg_since_multiple_subs1() {
+        //alphas
+        let data_lhs = vec![
+            vec![StreamData::D(0, vec![1])],
+            vec![StreamData::D(1, vec![1])],
+            vec![StreamData::D(2, vec![4])],
+            vec![StreamData::D(3, vec![1])],
+            vec![StreamData::D(4, vec![4])],
+            vec![StreamData::D(5, vec![1])],
+        ];
+
+        // betas
+        let data_rhs = vec![
+            vec![StreamData::D(0, vec![4, 10])],
+            vec![StreamData::D(1, vec![4, 10])],
+            vec![StreamData::D(2, vec![4, 10])],
+            vec![StreamData::D(3, vec![4, 10])],
+            vec![StreamData::D(4, vec![4, 10])],
+            vec![StreamData::D(5, vec![4, 10])],
+        ];
+
+        let times = vec![(0,0), (1,1), (2,2), (3,3), (4,4), (5,5)];
+
+        let lhs_attrs: Vec<String> = vec!["x".into()];
+        let rhs_attrs: Vec<String> = vec!["x".into(), "y".into()];
+
+        let vecs = &[0, 1, 2, 3, 4, 5];
+        let permuts = permutations(vecs);
+
+        let expected = vec![
+            (0, vec![(0, vec![4, 10])]),
+            (1, vec![(1, vec![4, 10])]),
+            (2, vec![(2, vec![4, 10])]),
+            (3, vec![(3, vec![4, 10])]),
+            (4, vec![(4, vec![4, 10])]),
+            (5, vec![(5, vec![4, 10])]),
+        ];
+
+        let time_interval = TimeInterval::new(TS::new(0), TS::INFINITY);
+        for rhs in permuts.clone() {
+            for lhs in permuts.clone() {
+                test_negative_since_property(data_lhs.clone(), data_rhs.clone(), lhs_attrs.clone(), rhs_attrs.clone(), times.clone(), expected.clone(), rhs.clone(), lhs.clone(), time_interval);
+            }
+        }
+    }
+
+    #[test]
     fn test_neg_since_property4() {
         //alphas
         let data_lhs = vec![

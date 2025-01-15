@@ -7,7 +7,6 @@ use crate::operators::data_structures::observation_sequence::ObservationSequence
 use crate::operators::data_structures::overlap_free_partial_sequences::past_since::{variant_0_b, variant_0_inf, variant_a_b, variant_a_inf};
 use crate::operators::data_structures::overlap_free_partial_sequences::partial_sequence::{PartialSequence, ReducedSatisfactionDs};
 use crate::operators::data_structures::overlap_free_partial_sequences::types::{PastSat0, PastSatA};
-use crate::operators::data_structures::shared_functionalities::min_tp;
 use crate::parser::formula_syntax_tree::Constant;
 use crate::timeunits::TimeInterval;
 use crate::types::{Intervals, Valuation};
@@ -352,7 +351,7 @@ impl OverlapFreePartialSequencesPast for BetaAlphaSequenceA {
     }
 }
 
-pub fn init_overlap_free_partial_past(interval: TimeInterval) -> Box<dyn OverlapFreePartialSequencesPast> {
+pub fn init_overlap_free_partial_since(interval: TimeInterval) -> Box<dyn OverlapFreePartialSequencesPast> {
     let is_infinite = interval.is_infinite();
     let based_0 = interval.get_raw_start() == 0;
 
