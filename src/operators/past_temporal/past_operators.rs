@@ -10,7 +10,7 @@ use crate::dataflow_constructor::dataflow_constructor::{MonitorStream, TimeStrea
 use crate::operators;
 use crate::types::{OperatorOptions, Valuation, TDataTime};
 use crate::types::TDataTime::{TimePoint, Top};
-use crate::operators::data_structures::observation_sequence::{ObservationSequence, TimeSeq};
+use crate::operators::data_structures::observation_sequence::{InfinityIntervalsReturn, ObservationSequence, TimeSeq};
 use crate::operators::data_structures::observation_sequence::TimeMode::Past;
 use crate::operators::data_structures::overlap_free_partial_sequences::past_since::overlap_free_partial_sequence::{init_overlap_free_partial_since, OverlapFreePartialSequencesPast};
 use crate::operators::data_structures::overlap_free_partial_sequences::partial_sequence::{ReducedSatisfactionDs};
@@ -240,9 +240,10 @@ impl<G: Scope<Timestamp = TDataTime>> PastOperators<G> for MonitorStream<G> {
                             }
                         }
 
-                        if flag && min_active_tp > 0 {
-                            let to_remove = min_active_tp-1;
-                            if to_remove <= tp { obs_seq.clean_up(to_remove); }
+                        if let InfinityIntervalsReturn::Literal(frontier_ts) = obs_seq.associated_interval_tp(tp) {
+                            if frontier_ts > interval.get_raw_end() {
+                                obs_seq.clean_up(frontier_ts - interval.get_raw_end())
+                            }
                         }
                     }
                 });
@@ -873,6 +874,8 @@ impl<G: Scope<Timestamp = TDataTime>> PastOperators<G> for MonitorStream<G> {
                     *curr_frontier_tp
                 } else { max_tp.unwrap_or(0) };
 
+                // todo make a function that given the buffers indentifies the correct scope of an operation;
+                // A single alpha update should not trigger a full iteration
                 for (tuple, betas) in alphas.iter_mut() {
                     let min_relevant_tp = betas.min_tp().unwrap_or(0);
                     for alpha_frontier in min_relevant_tp..max_relevant_tp+1 {

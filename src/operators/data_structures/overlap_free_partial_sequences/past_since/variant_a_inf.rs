@@ -1,5 +1,6 @@
 use std::cmp::{max, min};
 use std::collections::BTreeSet;
+use std::fmt::format;
 use std::ops::Range;
 use crate::operators::data_structures::observation_sequence::{InfinityIntervalsReturn, ObservationSequence, TimeSeq};
 use crate::operators::data_structures::overlap_free_partial_sequences::past_since::overlap_free_partial_sequence::{BetaAlphaSequenceA, PastSatsA, SearchableSatsA};
@@ -8,6 +9,7 @@ use crate::operators::data_structures::overlap_free_partial_sequences::partial_s
 use crate::operators::data_structures::overlap_free_partial_sequences::shared_logic::compressed_updates_past_ab;
 use crate::operators::data_structures::overlap_free_partial_sequences::types::{PastSatA};
 use crate::operators::data_structures::shared_functionalities::{max_tp, min_tp};
+use crate::parser::formula_syntax_tree::Constant::Int;
 use crate::timeunits::TimeInterval;
 use crate::types::{Intervals, Valuation};
 use crate::types::Intervals::{Interval, Literal};
@@ -406,7 +408,7 @@ fn insert_alpha_sats_update_same_tp(sats: &mut PastSatsA, new_interval: Interval
         let connects = sat.lowest_seq >= lower || sat.lowest_seq+1 == lower || (sat.highest_seq >= lower && sat.highest_seq < upper);
         if (sat.highest_seq < upper || sat.lowest_out > lower) && connects {
             if let Some(new_low) = insert_alpha_compute_sat(obs_seq, interval, sat.current_tp) {
-                sat.highest_seq = upper;
+                sat.highest_seq = max(sat.highest_seq, upper);
                 if upper > sat.highest_out {
                     upper_op = Some(upper);
                 }

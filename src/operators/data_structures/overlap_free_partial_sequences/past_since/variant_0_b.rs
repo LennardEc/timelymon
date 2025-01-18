@@ -324,7 +324,7 @@ fn insert_alpha_sats_update_simple(sats: &mut PastSats0, new_interval: Intervals
         Interval(a, b) => {(a as usize, b as usize)}
     };
     if (sat.highest_seq < upper) && (sat.lowest_seq >= lower || sat.lowest_seq+1 == lower) {
-        sat.highest_seq = upper;
+        sat.highest_seq = max(upper, sat.highest_seq);
         if let Some(new_up) = insert_alpha_compute_sat(obs_seq, interval, sat.tp) {
             if new_up > sat.highest_out {
                 if sat.highest_seq < new_up {
@@ -534,13 +534,6 @@ pub fn clean_up(beta_alpha: &mut BetaAlphaSequence0, frontier_tp: usize, obs_seq
 
     if flag && min_tp > 0 && min_tp <= frontier_tp {
         beta_alpha.satisfactions.clean_up(min_tp-1);
-    }
-
-
-    if let InfinityIntervalsReturn::Literal(frontier_ts) = obs_seq.associated_interval_tp(frontier_tp) {
-        if frontier_ts > beta_alpha.interval.get_raw_end() {
-            obs_seq.clean_up(frontier_ts - beta_alpha.interval.get_raw_end())
-        }
     }
 
     !(beta_alpha.subscribers.is_empty() && beta_alpha.satisfactions.satisfactions.is_empty())

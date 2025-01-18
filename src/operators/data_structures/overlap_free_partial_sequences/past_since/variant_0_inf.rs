@@ -272,7 +272,7 @@ fn insert_alpha_sats_update_simple(sats: &mut PastSats0, new_interval: Intervals
         };
 
         if sat.highest_seq < upper && (sat.lowest_seq >= lower || sat.lowest_seq+1 == lower) {
-            sat.highest_seq = upper;
+            sat.highest_seq = max(upper, sat.highest_seq);
             if upper > sat.highest_out {
                 if upper > sat.highest_seq {
                     res.push(sat.highest_out + 1..sat.highest_seq + 1);
