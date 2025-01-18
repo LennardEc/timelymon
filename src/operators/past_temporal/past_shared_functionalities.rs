@@ -1,7 +1,11 @@
+use std::collections::HashMap;
 use std::ops::Range;
 use crate::operators::data_structures::observation_sequence::{InfinityIntervalsReturn, ObservationSequence, TimeSeq};
 use crate::operators::data_structures::observation_sequence::InfinityIntervalsReturn::Literal;
+use crate::operators::data_structures::overlap_free_partial_sequences::past_neg_since::overlap_free_partial_sequence::OverlapFreePartialSequencesPast;
+use crate::operators::data_structures::shared_functionalities::min_tp;
 use crate::operators::temporal_shared_functions::build_range;
+use crate::parser::formula_syntax_tree::Constant;
 use crate::timeunits::TimeInterval;
 
 pub fn relevant_range_a_b(lower: Option<usize>, upper: Option<usize>, obs_seq: &mut ObservationSequence, tp: usize) -> Option<Range<usize>> {
@@ -88,4 +92,10 @@ pub fn mem_since(beta_ts: usize, alpha_ts: usize, time_interval: TimeInterval) -
     }
 
     return false
+}
+
+pub fn neg_since_frontier_is_relevant(beta: &mut Box<dyn OverlapFreePartialSequencesPast>, frontier: usize) -> bool {
+    if let Some(minimal_tp) = beta.min_tp() {
+        minimal_tp < frontier
+    } else { false }
 }

@@ -52,7 +52,9 @@ fn eventually(interval: String, interval1: String) -> String {
     //format!("TRUE UNTIL {} ((EXISTS a. A(b,a)) UNTIL {} B(a,b))", &interval, interval1)
    // format!("(EXISTS a. A(b,a)) UNTIL {} B(a,b)",interval1)
     //format!("TRUE UNTIL {} B(a,b)", interval)
-    format!("(NOT (EXISTS a. A(b,a))) SINCE {} B(a,b)",interval1)
+    //format!("(NOT (EXISTS a. A(b,a))) SINCE {} ((NOT (EXISTS a. A(b,a))) SINCE {} B(a,b))", interval, interval1)
+    format!("((EXISTS a. A(b,a))) SINCE {} (((EXISTS a. A(b,a))) SINCE {} B(a,b))", interval, interval1)
+    //format!("(EXISTS a. A(b,a)) SINCE {} B(a,b)", interval1)
 }
 
 fn linear(interval: String, interval1: String) -> String {
@@ -142,8 +144,8 @@ fn main() {
     let data_specs = vec![50];//, 100, 250];
     let is_since = false; match ProgArgs::from_args().since { 0 => false, _ => true };
     let formulas = vec!["Negated_Triangle"];//, "Star", "Triangle", "Linear"];
-    let intervals = vec![("[0,*)", "[0,*)")];
-        vec![("[1,1]", "[0,3]"), ("[0,11]", "[3,8]"), ("[16,18)", "[0,*)"), ("[6,*)", "[0,11]"), ("[33,*)", "[33,50)")]; vec![("[1,*)", "[3,*)")];//, ("[0,4]", "[0,5]"), ("[0,0]", "[0,33]"), ("[0, 12]", "[0,50]")];vec![("[1,*)", "[3,*)")];//, ("[12,*)", "[15,*)"), ("[11,*)", "[11,*)"), ("[33,*)", "[33,*)"), ("[1,*)", "[44,*)")];
+    let intervals = vec![("[0,0]", "[0,33]"), ("[0, 12]", "[0,50]")];
+    vec![("[1,1]", "[0,3]"), ("[0,11]", "[3,8]"), ("[16,18)", "[0,*)"), ("[6,*)", "[0,11]"), ("[33,*)", "[33,50)")]; vec![("[1,*)", "[3,*)")];//, ("[0,4]", "[0,5]"), ("[0,0]", "[0,33]"), ("[0, 12]", "[0,50]")];vec![("[1,*)", "[3,*)")];//, ("[12,*)", "[15,*)"), ("[11,*)", "[11,*)"), ("[33,*)", "[33,*)"), ("[1,*)", "[44,*)")];
         vec![("[1,1]", "[3,3]"), ("[9,11]", "[3,8]"), ("[16,18)", "[23,45)"), ("[6,8]", "[10,11]"), ("[33,34)", "[33,50)")];
         vec![("[0,12)", "[0,7)"), ("[0,4]", "[0,5]"), ("[0,0]", "[0,33]"), ("[0, 12]", "[0,50]")];
         vec![("[9,11]", "[3,8]"), ("[16,18)", "[23,45)"), ("[6,8]", "[10,11]"), ("[33,34)", "[33,50)")];
@@ -307,7 +309,7 @@ fn input_function(policy: String, path_data: String, path_result: String, worker
             let mut indices : Vec<usize> = (0..times.len()).collect();
             indices.shuffle(&mut rng);
 
-            //let indices = vec![8, 20, 19, 36, 1, 30, 48, 35, 15, 43, 9, 45, 3, 42, 22, 39, 29, 47, 17, 38, 25, 18, 16, 12, 2, 6, 10, 41, 21, 31, 7, 24, 49, 13, 32, 4, 28, 27, 40, 14, 46, 23, 11, 44, 37, 34, 26, 0, 33, 5];
+            //let indices = vec![43, 17, 11, 29, 1, 36, 42, 37, 13, 32, 19, 28, 45, 25, 33, 27, 0, 39, 49, 10, 4, 30, 31, 24, 14, 2, 9, 35, 48, 47, 18, 23, 20, 40, 38, 34, 12, 26, 41, 3, 46, 5, 16, 22, 15, 6, 8, 21, 7, 44];
 
             let mut tmp_times = Vec::with_capacity(times.len());
             let mut tmp_datas = Vec::with_capacity(datas.len());

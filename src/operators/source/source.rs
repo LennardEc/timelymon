@@ -1,4 +1,5 @@
 use std::collections::{HashMap, HashSet};
+use itertools::Itertools;
 use timely::dataflow::{Scope, Stream};
 use timely::dataflow::channels::pact::{Exchange};
 use timely::dataflow::operators::{FrontierNotificator};
@@ -27,8 +28,11 @@ impl<G: Scope<Timestamp = TDataTime>> SourceBase<G> for Stream<G, Formula> {
         if blue_print.is_empty() { return HashMap::new() }
 
         // initialize all prints
+        let mut dedup_blue = HashSet::with_capacity(blue_print.len());
+        for b in blue_print.clone() { dedup_blue.insert(b); }
+
         let mut tmp_blue_prints = Vec::new();
-        for (i, blue) in blue_print.iter().enumerate() {
+        for (i, blue) in dedup_blue.iter().enumerate() {
             if let Expr::Fact(name, args) = blue.clone() {
                 tmp_blue_prints.push((blue.clone(), i));
                 let simple = is_simple_mode(args.clone());
@@ -45,9 +49,7 @@ impl<G: Scope<Timestamp = TDataTime>> SourceBase<G> for Stream<G, Formula> {
                 input.for_each(|time, data| {
                     notifier.notify_at(time.delayed(&time));
                     let tp_opt = if let TimePoint(x) = time.time() { Some(x) } else { None };
-                    if data.len() == 0 {
-                        return;
-                    }
+                    if data.len() == 0 { return; }
 
                     for d in data.iter() {
                         match d.clone() {

@@ -849,9 +849,8 @@ pub fn clean_up(beta_alpha: &mut BetaAlphaSequenceA, frontier_tp: usize, obs_seq
         }
     }
 
-    if flag && min_tp > 0 && min_tp >= frontier_tp {
+    if flag && min_tp > 0 && min_tp <= frontier_tp {
         beta_alpha.satisfactions.clean_up(min_tp-1);
-        obs_seq.clean_up(min_tp-1);
     }
 
     !(beta_alpha.subscribers.is_empty() && beta_alpha.satisfactions.satisfactions.is_empty())

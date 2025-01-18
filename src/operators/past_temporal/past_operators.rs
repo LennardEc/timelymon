@@ -10,16 +10,16 @@ use crate::dataflow_constructor::dataflow_constructor::{MonitorStream, TimeStrea
 use crate::operators;
 use crate::types::{OperatorOptions, Valuation, TDataTime};
 use crate::types::TDataTime::{TimePoint, Top};
-use crate::operators::data_structures::observation_sequence::{InfinityIntervalsReturn, ObservationSequence, TimeSeq};
+use crate::operators::data_structures::observation_sequence::{ObservationSequence, TimeSeq};
 use crate::operators::data_structures::observation_sequence::TimeMode::Past;
 use crate::operators::data_structures::overlap_free_partial_sequences::past_since::overlap_free_partial_sequence::{init_overlap_free_partial_since, OverlapFreePartialSequencesPast};
-use crate::operators::data_structures::overlap_free_partial_sequences::partial_sequence::{PartialSequence, ReducedSatisfactionDs};
+use crate::operators::data_structures::overlap_free_partial_sequences::partial_sequence::{ReducedSatisfactionDs};
 use crate::operators::data_structures::overlap_free_partial_sequences::past_neg_since::overlap_free_partial_sequence::init_overlap_free_partial_neg_since;
 use crate::operators::data_structures::overlap_free_sequences::past_once::overlap_free_sequence::{init_overlap_free_past_once, init_overlap_free_past_prev, OverlapFreeSequencesPast};
 use crate::operators::non_temporal_shared_functions::{get_common_variables, split_keys_values};
 use crate::operators::operator_templates::past_operators_template::PastOperatorsTemplate;
-use crate::operators::past_temporal::past_shared_functionalities::{mem_since, relevant_range_0_b, relevant_range_a_b, relevant_range_since_a_b};
-use crate::operators::temporal_shared_functions::{deduplicated_output, not_deduplicated_output, stream_out_range};
+use crate::operators::past_temporal::past_shared_functionalities::{relevant_range_0_b, relevant_range_a_b, relevant_range_since_a_b};
+use crate::operators::temporal_shared_functions::{stream_out_range};
 use crate::parser::formula_syntax_tree::Constant;
 use crate::parser::formula_syntax_tree::Constant::Int;
 use crate::timeunits::TimeInterval;
@@ -219,13 +219,13 @@ impl<G: Scope<Timestamp = TDataTime>> PastOperators<G> for MonitorStream<G> {
 
                 notificator.for_each(&[time_input.frontier(), lhs_input.frontier(), rhs_input.frontier()], |time, _| {
                     if let TimePoint(tp) = time.time().clone() {
-                        alphas.retain(|_, alpha| {
-                            alpha.clean_up(tp, &mut obs_seq)
-                        });
-
                         if let Some(capas) = cap.as_mut() {
                             capas.downgrade(&TimePoint(tp));
                         }
+
+                        alphas.retain(|_, alpha| {
+                            alpha.clean_up(tp, &mut obs_seq)
+                        });
 
                         let mut flag = false;
                         let mut min_active_tp = 0usize;
@@ -392,7 +392,7 @@ impl<G: Scope<Timestamp = TDataTime>> PastOperators<G> for MonitorStream<G> {
                             capas.downgrade(&TimePoint(tp));
                         }
 
-                        alphas.retain(|_, alpha| {
+                        alphas.retain(|x, alpha| {
                             alpha.clean_up(tp, &mut obs_seq)
                         });
 
@@ -790,19 +790,22 @@ impl<G: Scope<Timestamp = TDataTime>> PastOperators<G> for MonitorStream<G> {
     }
 
     fn neg_since(self, visitor: &mut usize, rhs_stream: MonitorStream<G>, time_stream: TimeStream<G>, lhs_attrs: &Vec<String>, rhs_attrs: &Vec<String>, interval: TimeInterval, deduplication: bool) -> (Vec<String>, MonitorStream<G>) {
-        // update visitor
-        // todo important rework, !!!complete garbage, iteration over single time points instead of using the ranges and duplicates....
         *visitor = visitor.clone() + 1;
         // get the common subset and the location of the key variables in the rhs
         let (_, rhs_index_location) = get_common_variables(lhs_attrs.clone(), rhs_attrs.clone());
-        //println!("Neg Since");
+        println!("Neg Since");
+
         // data structures
-        // alpha_tuple -> SatisfactionDs
         let mut alphas: HashMap<Vec<Constant>, Box<dyn operators::data_structures::overlap_free_partial_sequences::past_neg_since::overlap_free_partial_sequence::OverlapFreePartialSequencesPast>> = HashMap::with_capacity(8);
-        // tp -> ts mapping
         let mut obs_seq: ObservationSequence = ObservationSequence::init(Past);
-        // Result: save time together with data, in each iteration iterate of each non empty entrance and send data
         let mut results: HashMap<usize, Vec<Valuation>> = HashMap::with_capacity(8);
+
+        // explicitly target the relevant alphas, betas and time points
+        let mut time_updates: Vec<usize> = Vec::new();
+        let mut alpha_updates: HashSet<Constant> = HashSet::new();
+        let mut beta_updates: HashSet<Constant> = HashSet::new();
+
+        let mut max_tp: Option<usize> = None;
 
         let top_chain = Antichain::from_elem(Top);
         let summary = if interval.get_raw_start() == 0 { TimePoint(0) } else { TimePoint(1) };
@@ -810,22 +813,26 @@ impl<G: Scope<Timestamp = TDataTime>> PastOperators<G> for MonitorStream<G> {
 
         let output_stream = self.past_ternary_frontier(&rhs_stream, &time_stream,Pipeline, Pipeline, Pipeline, "Negative Since", summary,move |capability, _| {
             let mut clean_up_notificator = FrontierNotificator::default();
-            let mut compute_notificator = FrontierNotificator::default();
             let mut cap = Some(if interval.get_raw_start() == 0 { capability } else { capability.delayed(&TimePoint(1))});
 
             move |time_input, lhs_input,  rhs_input, output| {
                 time_input.for_each(|time, data| {
                     if let TimePoint(tp) = time.time().clone() {
+                        max_tp = if let Some(curr_max_tp) = max_tp { Some(max(curr_max_tp, tp)) } else { Some(tp) };
                         clean_up_notificator.notify_at(time.delayed(&TimePoint(tp+off_set)));
-                        compute_notificator.notify_at(time.delayed(&TimePoint(tp+off_set)));
-                        for ts in data.drain(..) { obs_seq.insert(tp,ts) }
+                        for ts in data.drain(..) {
+                            if !(interval.is_infinite() && interval.get_raw_start() == 0) {
+                                obs_seq.insert(tp, ts);
+                                time_updates.push(tp);
+                            }
+                        }
                     }
                 });
 
                 lhs_input.for_each(|time, data| {
                     if let TimePoint(tp) = time.time().clone() {
+                        max_tp = if let Some(curr_max_tp) = max_tp { Some(max(curr_max_tp, tp)) } else { Some(tp) };
                         clean_up_notificator.notify_at(time.delayed(&TimePoint(tp+off_set)));
-                        compute_notificator.notify_at(time.delayed(&TimePoint(tp+off_set)));
                         for tuple in data.drain(..) {
                             if alphas.contains_key(&tuple) {
                                 let _ = alphas.get_mut(&tuple).unwrap().insert_alpha(tp, &mut obs_seq);
@@ -835,14 +842,15 @@ impl<G: Scope<Timestamp = TDataTime>> PastOperators<G> for MonitorStream<G> {
                                 let _ = pseq.insert_alpha(tp, &mut obs_seq);
                                 alphas.insert(tuple, pseq);
                             }
+
                         };
                     }
                 });
 
                 rhs_input.for_each(|time, data| {
                     if let TimePoint(tp) = time.time().clone() {
+                        max_tp = if let Some(curr_max_tp) = max_tp { Some(max(curr_max_tp, tp)) } else { Some(tp) };
                         clean_up_notificator.notify_at(time.delayed(&TimePoint(tp+off_set)));
-                        compute_notificator.notify_at(time.delayed(&TimePoint(tp+off_set)));
                         for tuple in data.drain(..) {
                             let key_assignments = split_keys_values(tuple.clone(), rhs_index_location.clone());
                             if alphas.contains_key(&key_assignments) {
@@ -858,15 +866,21 @@ impl<G: Scope<Timestamp = TDataTime>> PastOperators<G> for MonitorStream<G> {
                     }
                 });
 
-                compute_notificator.for_each(&[lhs_input.frontier()],|time, _| {
-                    if let TimePoint(tp) = time.time().clone() {
-                        for (_, betas) in alphas.iter_mut() {
-                            for res in betas.compute_sats(tp, &mut obs_seq) {
-                                stream_out_range(res.1, res.0, &mut results);
-                            }
+
+                let lhs_frontier = lhs_input.frontier().frontier();
+                let frontier_lhs = lhs_frontier.as_option();
+                let max_relevant_tp = if let Some(TimePoint(curr_frontier_tp)) = frontier_lhs {
+                    *curr_frontier_tp
+                } else { max_tp.unwrap_or(0) };
+
+                for (tuple, betas) in alphas.iter_mut() {
+                    let min_relevant_tp = betas.min_tp().unwrap_or(0);
+                    for alpha_frontier in min_relevant_tp..max_relevant_tp+1 {
+                        for res in betas.compute_sats(alpha_frontier, &mut obs_seq) {
+                            stream_out_range(res.1, res.0, &mut results);
                         }
                     }
-                });
+                }
 
                 results.drain().for_each(|(tp_tmp, data)| {
                     if let Some(capas) = cap.as_mut() {
@@ -881,11 +895,11 @@ impl<G: Scope<Timestamp = TDataTime>> PastOperators<G> for MonitorStream<G> {
                         }
 
                         alphas.retain(|_, beta| {
-                            !beta.clean_up(tp, &mut obs_seq)
+                            beta.clean_up(tp, &mut obs_seq)
                         });
 
                         // alphas clean up
-                        // obs_seq.clean_up(tp);
+                        obs_seq.clean_up(tp);
                     }
                 });
 

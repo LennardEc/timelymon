@@ -7,6 +7,7 @@ use crate::operators::data_structures::overlap_free_partial_sequences::past_sinc
 use crate::operators::data_structures::overlap_free_partial_sequences::partial_sequence::ReducedSatisfactionDs;
 use crate::operators::data_structures::overlap_free_partial_sequences::types::PastSat0;
 use crate::operators::data_structures::shared_functionalities::{max_tp, min_tp};
+use crate::parser::formula_syntax_tree::Constant::Int;
 use crate::types::{Intervals, Valuation};
 use crate::types::Intervals::{Interval, Literal};
 
@@ -311,7 +312,7 @@ pub fn update_time_variant(_beta_alpha: &mut BetaAlphaSequence0, _obs_seq: &mut 
 
 
 pub fn clean_up(beta_alpha: &mut BetaAlphaSequence0, frontier_tp: usize, _obs_seq: &mut ObservationSequence) -> bool {
-    beta_alpha.subscribers.retain(|_, subs| {
+    beta_alpha.subscribers.retain(|t, subs| {
         let mut remove = false;
         if let Some(beta) = subs.beta_satisfactions_sat_0.get(0) {
             remove = beta.tp < frontier_tp && beta.highest_seq < frontier_tp;
@@ -337,8 +338,8 @@ pub fn clean_up(beta_alpha: &mut BetaAlphaSequence0, frontier_tp: usize, _obs_se
         }
     }
 
-    if flag && min_tp > 0 && min_tp >= frontier_tp {
-       beta_alpha.satisfactions.clean_up(min_tp-1);
+    if flag && min_tp > 0 && min_tp <= frontier_tp {
+        beta_alpha.satisfactions.clean_up(min_tp-1);
     }
 
     !(beta_alpha.subscribers.is_empty() && beta_alpha.satisfactions.satisfactions.is_empty())

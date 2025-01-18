@@ -7,7 +7,7 @@ use timely::dataflow::channels::pact::{Pipeline};
 use timely::dataflow::operators::{Feedback, Inspect, Map};
 use timely::dataflow::operators::ConnectLoop;
 use timely::dataflow::operators::{Broadcast, Operator};
-use timely::dataflow::{Stream, Scope};
+use timely::dataflow::{Stream, Scope, StreamCore};
 
 use crate::parse_formula;
 use crate::dataflow_constructor::evaluation_plan_generator::{generate_evaluation_plan, optimize_evaluation_plan};
@@ -149,9 +149,9 @@ impl<'a, G: Scope<Timestamp = TDataTime>> DataflowConstructor<G> {
     }
 
     fn create_stream_from_evaluation_plan(&mut self, visitor: &mut usize, plan: Expr, mut options: OperatorOptions, let_map: &mut HashMap<(String, usize), MonitorStream<G>>) -> (Vec<String>, MonitorStream<G>) {
-        if self.stream_map.contains_key(&plan) {
+        /*if self.stream_map.contains_key(&plan) {
             return self.stream_map.get(&plan).unwrap().clone();
-        }
+        }*/
         let out = match plan.clone() {
             FULL => {
                 self.create_true_stream(visitor)
@@ -201,7 +201,6 @@ impl<'a, G: Scope<Timestamp = TDataTime>> DataflowConstructor<G> {
                             if has_seen.insert(a.clone()) { new_attrs.push(a.clone()); }
                         }
                     }
-                    //let output = output.inspect(|c| { println!("Base {:?}", c); });
                     (new_attrs, output.clone())
                 } else {
                     panic!("Output stream for {:?} is missing", plan)
@@ -487,6 +486,7 @@ impl<'a, G: Scope<Timestamp = TDataTime>> DataflowConstructor<G> {
             NegSince(e1, e2, interval) => {
                 let (at, lhs) = self.create_stream_from_evaluation_plan(visitor, *e1.clone(), options.clone(), let_map);
                 let (at1, rhs) = self.create_stream_from_evaluation_plan(visitor, *e2.clone(), options.clone(), let_map);
+
                 lhs.distribute(&mut 0, true, &at, &at1).neg_since(
                     visitor, rhs.distribute(&mut 0, false, &at, &at1),
                     self.time_stream.broadcast().clone(), &at, &at1, interval, options.get_deduplication())

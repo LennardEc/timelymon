@@ -1,10 +1,11 @@
-use std::cmp::max;
+use std::cmp::{max, min};
 use std::collections::BTreeSet;
 use std::ops::Range;
 use crate::operators::data_structures::overlap_free_partial_sequences::anti_partial_sequence::{AntiIntervals, AntiSatisfactionDs};
 use crate::operators::data_structures::overlap_free_partial_sequences::past_neg_since::overlap_free_partial_sequence::{NegativeBetaAlphaSequence0Inf, PastSat0, PastSats0};
 use crate::operators::data_structures::overlap_free_partial_sequences::past_neg_since::shared_functionalities::find_neighbours_sat_0;
 use crate::operators::data_structures::shared_functionalities::{max_tp, min_tp};
+use crate::parser::formula_syntax_tree::Constant::Int;
 use crate::types::Valuation;
 
 pub fn insert_alpha_variant_0_inf(betas: &mut NegativeBetaAlphaSequence0Inf, alpha_tp: usize) { betas.satisfactions.insert(alpha_tp); }
@@ -15,12 +16,13 @@ pub fn insert_alpha_variant_0_inf(betas: &mut NegativeBetaAlphaSequence0Inf, alp
 
 pub fn insert_beta_variant_0_inf(betas: &mut NegativeBetaAlphaSequence0Inf, tuple: Valuation, tp: usize) -> (Valuation, Vec<Range<usize>>) {
     if let Some(beta) = betas.subscribers.get_mut(&tuple) {
+        //println!("\nBefore {:?}", beta.beta_satisfactions_sat_0);
         if !beta.timepoints.contains(&tp) {
             beta.timepoints.insert(tp);
             beta.min_tp = min_tp(beta.min_tp, tp);
             beta.max_tp = max_tp(beta.max_tp, tp);
             // find other betas and see if merge else insert and output tp..tp+1
-            insert_into_sats(beta, tuple, tp)
+            insert_into_sats(beta, tuple.clone(), tp)
         } else { (tuple, vec![]) }
     } else {
         let p = PastSats0 {
@@ -54,11 +56,13 @@ fn insert_into_sats(sats: &mut PastSats0, tuple: Valuation, tp: usize) -> (Valua
 
         let sat = PastSat0 { tp, lowest_out: tp, highest_out: tp };
         let res = if !pred_overlap && !succ_overlap {
+            //println!(" Case 1");
             // trivial insert no overlap
             let index = if has_succ { opt_succ.unwrap() } else { opt_pred.unwrap()+1 };
             sats.beta_satisfactions_sat_0.insert(index, sat);
             vec![tp..tp+1]
         } else if pred_overlap && !succ_overlap {
+            //println!(" Case 2");
             insert_handle_pred(sats, sat, opt_pred.unwrap())
         } else if !pred_overlap && succ_overlap {
             insert_handle_succ(sats, sat, opt_succ.unwrap())
@@ -177,6 +181,10 @@ pub fn compute_beta(betas: &mut NegativeBetaAlphaSequence0Inf, alpha_frontier: u
         for (index, b) in beta.beta_satisfactions_sat_0.iter().enumerate() {
             let lower = if b.tp < b.highest_out {b.highest_out} else {b.tp};
             if lower < alpha_frontier {
+                /*if tuple.clone() == vec![Int(718533885), Int(70)] && alpha_frontier >= 30 {
+                    println!("@{alpha_frontier}\nAnti seq {:?}", betas.satisfactions.satisfactions);
+                    println!(" IS INSIDE\n   {:?}", betas.satisfactions.past_from_to(lower+1, alpha_frontier));
+                }*/
                 if let Some(intervals) = betas.satisfactions.past_from_to(lower+1, alpha_frontier) {
                     updates.push((index, intervals));
                 }
@@ -232,15 +240,34 @@ fn update_loop(sats: &mut PastSats0, updates: Vec<(usize, AntiIntervals)>) -> Ve
 }
 
 pub fn clean_up_0_inf(alphas: &mut NegativeBetaAlphaSequence0Inf, frontier_tp: usize) -> bool {
-    alphas.subscribers.retain(|_,beta| {
+    alphas.subscribers.retain(|x,beta| {
         let mut remove = false;
         if let Some(beta) = beta.beta_satisfactions_sat_0.get(0) {
             remove = beta.tp < frontier_tp && beta.highest_out < frontier_tp;
         }
 
-        if remove { let _ = beta.beta_satisfactions_sat_0.remove(0); }
+        if remove {
+            let _ = beta.beta_satisfactions_sat_0.remove(0);
+        }
         !beta.beta_satisfactions_sat_0.is_empty()
     });
 
-    !(alphas.subscribers.is_empty())
+    let mut flag = false;
+    let mut min_tp = 0usize;
+    for (_, beta) in alphas.subscribers.iter() {
+        if let Some(beta) = beta.beta_satisfactions_sat_0.get(0) {
+            if !flag {
+                min_tp = beta.tp;
+                flag = true;
+            } else {
+                min_tp = min(min_tp, beta.tp);
+            }
+        }
+    }
+
+    if flag && min_tp > 0 && min_tp <= frontier_tp {
+        alphas.satisfactions.clean_up(min_tp-1);
+    }
+
+    true
 }

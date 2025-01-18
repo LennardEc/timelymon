@@ -395,7 +395,7 @@ impl AntiSatisfactionDs for AntiPartialSequence {
                     if tp > a {
                         (true, InfInterval(tp+1))
                     } else {
-                        (false, Literal(0))
+                        (true, InfInterval(a))
                     }
                 }
             };

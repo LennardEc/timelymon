@@ -532,9 +532,15 @@ pub fn clean_up(beta_alpha: &mut BetaAlphaSequence0, frontier_tp: usize, obs_seq
         }
     }
 
-    if flag && min_tp > 0 && min_tp >= frontier_tp {
+    if flag && min_tp > 0 && min_tp <= frontier_tp {
         beta_alpha.satisfactions.clean_up(min_tp-1);
-        obs_seq.clean_up(min_tp-1);
+    }
+
+
+    if let InfinityIntervalsReturn::Literal(frontier_ts) = obs_seq.associated_interval_tp(frontier_tp) {
+        if frontier_ts > beta_alpha.interval.get_raw_end() {
+            obs_seq.clean_up(frontier_ts - beta_alpha.interval.get_raw_end())
+        }
     }
 
     !(beta_alpha.subscribers.is_empty() && beta_alpha.satisfactions.satisfactions.is_empty())

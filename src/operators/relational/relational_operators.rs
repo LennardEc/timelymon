@@ -8,7 +8,7 @@ use crate::types::TDataTime::{TimePoint, Top};
 use crate::operators::non_temporal_shared_functions::{split_keys, split_keys_ref};
 use crate::parser::formula_syntax_tree::Constant;
 use crate::constants::calculate_hash;
-use timely::dataflow::channels::pact::Exchange;
+use timely::dataflow::channels::pact::{Exchange, Pipeline};
 use timely::progress::Antichain;
 
 pub trait RelationalOperators<G: Scope<Timestamp = TDataTime>> {
@@ -55,10 +55,10 @@ impl<G: Scope<Timestamp = TDataTime>> RelationalOperators<G> for Stream<G, Valua
     fn join(&self, visitor: &mut usize, rhs_stream: &Stream<G, Valuation>, lhs_attrs: &Vec<String>, rhs_attrs: &Vec<String>, ) -> (Vec<String>, Stream<G, Valuation>) {
         *visitor = visitor.clone() + 1;
 
-        println!("LHS {:?}\nRHS {:?}", lhs_attrs, rhs_attrs);
+        //println!("LHS {:?}\nRHS {:?}", lhs_attrs, rhs_attrs);
 
         let (new_attrs, lhs_key_indices, rhs_key_indices) = common_bound_variables(lhs_attrs.clone(), rhs_attrs.clone());
-        println!("New attrs {:?}", new_attrs);
+        //println!("New attrs {:?}", new_attrs);
         // data structures
         let mut lhs_stash = HashMap::new();
         let mut rhs_stash = HashMap::new();
@@ -80,6 +80,7 @@ impl<G: Scope<Timestamp = TDataTime>> RelationalOperators<G> for Stream<G, Valua
                     lhs_input.for_each(|time, data| {
                         if let TimePoint(tp) = time.time() {
                             for tuple in data.drain(..) {
+                                println!("lhs");
                                 let (key, non_key) = split_keys(tuple.clone(), &lhs_key_indices);
                                 save_keyed_tuple(&key, &non_key, *tp, &mut lhs_stash);
                                 join_with_original_order(key, non_key, lhs_key_indices.clone(), *tp, &rhs_stash, true).into_iter().for_each(|t| {
@@ -93,6 +94,7 @@ impl<G: Scope<Timestamp = TDataTime>> RelationalOperators<G> for Stream<G, Valua
                     rhs_input.for_each(|time, data| {
                         if let TimePoint(tp) = time.time() {
                             for tuple in data.drain(..) {
+                                println!("rhs");
                                 let (key, non_key) = split_keys(tuple.clone(), &rhs_key_indices);
                                 save_keyed_tuple(&key, &non_key, *tp, &mut rhs_stash);
                                 join_with_original_order(key, non_key, lhs_key_indices.clone(), *tp, &lhs_stash, false).into_iter().for_each(|t| {
