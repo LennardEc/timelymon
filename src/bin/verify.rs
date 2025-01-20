@@ -7,7 +7,8 @@ extern crate structopt;
 use std::collections::HashSet;
 use std::{env, fs};
 use std::fs::File;
-use std::io::Write;
+use std::io::{Read, Write};
+use std::num::ParseIntError;
 
 use monitor::{create_dataflow, Formula, parse_formula};
 use std::path::PathBuf;
@@ -53,8 +54,8 @@ fn eventually(interval: String, interval1: String) -> String {
    // format!("(EXISTS a. A(b,a)) UNTIL {} B(a,b)",interval1)
     //format!("TRUE UNTIL {} B(a,b)", interval)
     //format!("(NOT (EXISTS a. A(b,a))) SINCE {} ((NOT (EXISTS a. A(b,a))) SINCE {} B(a,b))", interval, interval1)
-    //format!("((EXISTS a. A(b,a))) SINCE {} (((EXISTS a. A(b,a))) SINCE {} B(a,b))", interval, interval1)
-    format!("(EXISTS a. A(b,a)) SINCE {} B(a,b)", interval)
+    format!("(NOT (EXISTS a. A(b,a))) SINCE {} ((NOT (EXISTS a. A(b,a))) SINCE {} B(a,b))", interval, interval1)
+    //format!("(NOT (EXISTS a. A(b,a))) SINCE {} B(a,b)", interval)
 }
 
 fn linear(interval: String, interval1: String) -> String {
@@ -144,7 +145,11 @@ fn main() {
     let data_specs = vec![50];//, 100, 250];
     let is_since = false; match ProgArgs::from_args().since { 0 => false, _ => true };
     let formulas = vec!["Negated_Triangle"];//, "Star", "Triangle", "Linear"];
-    let intervals = vec![("[1,1]", "[0,3]"), ("[0,11]", "[3,8]"), ("[16,18)", "[0,*)"), ("[6,*)", "[0,11]"), ("[33,*)", "[33,50)")];
+    let intervals = vec![("[0,12)", "[0,7)"), ("[0,4]", "[0,5]"), ("[0,0]", "[0,33]"), ("[0, 12]", "[0,50]")];
+        vec![("[6,*)", "[0,11]")];
+    vec![("[0,*)", "[5,20]"), ("[1,1]", "[0,3]"), ("[0,11]", "[3,8]"), ("[16,18)", "[0,*)")];
+        vec![("[6,*)", "[0,11]")];
+        vec![("[1,1]", "[0,3]"), ("[0,11]", "[3,8]"), ("[16,18)", "[0,*)"), ("[6,*)", "[0,11]"), ("[33,*)", "[33,50)")];
     vec![("[1,*)", "[3,*)")];//, ("[0,4]", "[0,5]"), ("[0,0]", "[0,33]"), ("[0, 12]", "[0,50]")];vec![("[1,*)", "[3,*)")];//, ("[12,*)", "[15,*)"), ("[11,*)", "[11,*)"), ("[33,*)", "[33,*)"), ("[1,*)", "[44,*)")];
         vec![("[1,1]", "[3,3]"), ("[9,11]", "[3,8]"), ("[16,18)", "[23,45)"), ("[6,8]", "[10,11]"), ("[33,34)", "[33,50)")];
         vec![("[0,12)", "[0,7)"), ("[0,4]", "[0,5]"), ("[0,0]", "[0,33]"), ("[0, 12]", "[0,50]")];
@@ -292,6 +297,8 @@ fn input_function(policy: String, path_data: String, path_result: String, worker
             let mut indices : Vec<usize> = (0..tmp_time.len()).collect();
             indices.shuffle(&mut rng);
 
+            //let indices = read_usize_vector_from_file();
+
             let mut file = File::create("/Users/krq770/CLionProjects/timelymon/order.txt").unwrap();
             let x = format!("{:?}", indices);
             let y = x.as_str();
@@ -309,7 +316,7 @@ fn input_function(policy: String, path_data: String, path_result: String, worker
             let mut indices : Vec<usize> = (0..times.len()).collect();
             indices.shuffle(&mut rng);
 
-            //let indices = vec![43, 17, 11, 29, 1, 36, 42, 37, 13, 32, 19, 28, 45, 25, 33, 27, 0, 39, 49, 10, 4, 30, 31, 24, 14, 2, 9, 35, 48, 47, 18, 23, 20, 40, 38, 34, 12, 26, 41, 3, 46, 5, 16, 22, 15, 6, 8, 21, 7, 44];
+            //let indices = read_usize_vector_from_file();
 
             let mut tmp_times = Vec::with_capacity(times.len());
             let mut tmp_datas = Vec::with_capacity(datas.len());
@@ -401,4 +408,25 @@ fn input_function(policy: String, path_data: String, path_result: String, worker
     assert!(verdict);
     println!("---- Number of Time points {:?} ---- tuples {:?}", l, c);
     println!("-------------------- finsihed -------------------");
+}
+
+fn read_usize_vector_from_file() -> Vec<usize> {
+    // Open the file
+    let mut file = File::open("/Users/krq770/CLionProjects/timelymon/order.txt").unwrap();
+
+    // Read the entire file content into a string
+    let mut content = String::new();
+    let _ = file.read_to_string(&mut content);
+
+
+    // Trim and remove the square brackets
+    let trimmed_content = content.trim().trim_matches(&['[', ']'][..]);
+
+    // Parse the numbers separated by commas into a vector
+    let numbers: Result<Vec<usize>, ParseIntError> = trimmed_content
+        .split(',')
+        .map(|s| s.trim().parse::<usize>())
+        .collect();
+
+    numbers.unwrap()
 }

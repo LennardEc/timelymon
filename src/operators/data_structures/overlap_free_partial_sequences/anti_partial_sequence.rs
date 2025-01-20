@@ -1,5 +1,6 @@
 #![allow(dead_code)]
 
+use num_format::Locale::en;
 use crate::operators::data_structures::overlap_free_partial_sequences::anti_partial_sequence::AntiIntervals::{InfInterval, Interval, Literal};
 
 #[derive(Hash, Clone, Eq, PartialEq, PartialOrd, Ord, Debug)]
@@ -323,25 +324,29 @@ impl AntiSatisfactionDs for AntiPartialSequence {
     // find the sequence of not alpha between to time-points if any f
     fn past_from_to(self: &mut Self, start: usize, end: usize) -> Option<AntiIntervals> {
         if let Some(interval) = self.get_suffix(start) {
-            let x = match interval {
+            match interval {
                 Literal(a) => {
                     //println!("     1");
-                    Literal(a)
+                    if start == end { None } else { Some(Literal(a)) }
                 }
                 Interval(a, b) => {
                     //println!("     2");
-                    let new_start = if start > a { start } else { a };
-                    let new_end = if b >= end { end } else { b };
-                    if new_start == new_end { Literal(new_start) } else { Interval(new_start, new_end) }
+                    if end == start { None } else {
+                        let new_start = if start > a { start } else { a };
+                        let new_end = if b >= end { end - 1 } else { b };
+                        Some(if new_start == new_end { Literal(new_start) } else { Interval(new_start, new_end) })
+                    }
                 }
                 InfInterval(a) => {
                     //println!("     3");
-                    if start >= a {
-                        if start == end { Literal(start) } else { Interval(start, end) }
-                    } else { return None }
+                    if start == end { None } else {
+                        if start >= a {
+                            let new_end = end-1;
+                            Some(if start == new_end { Literal(start) } else { Interval(start, new_end) })
+                        } else { None }
+                    }
                 }
-            };
-            Some(x)
+            }
         } else { None }
     }
 
@@ -427,18 +432,18 @@ mod test {
         assert_eq!(None, p.past_from_to( 2, 9));
         assert_eq!(None, p.past_from_to( 1, 9));
         assert_eq!(Some(Interval(5,10)), p.past_from_to( 5, 12));
-        assert_eq!(Some(Interval(5,9)), p.past_from_to( 5, 9));
+        assert_eq!(Some(Interval(5,8)), p.past_from_to( 5, 9));
 
-        assert_eq!(Some(Literal(7)), p.past_from_to( 7, 7));
-        assert_eq!(Some(Interval(6,9)), p.past_from_to( 6, 9));
+        assert_eq!(None, p.past_from_to( 7, 7));
+        assert_eq!(Some(Interval(6,8)), p.past_from_to( 6, 9));
 
-        assert_eq!(Some(Interval(26,100)), p.past_from_to( 26, 100));
-        assert_eq!(Some(Literal(30)), p.past_from_to( 30, 30));
+        assert_eq!(Some(Interval(26,99)), p.past_from_to( 26, 100));
+        assert_eq!(None, p.past_from_to( 30, 30));
         assert_eq!(None, p.past_from_to(24, 30));
 
         assert_eq!(None, p.past_from_to(22, 23));
         assert_eq!(None, p.past_from_to(22, 24));
-        assert_eq!(Some(Literal(23)), p.past_from_to(23, 23));
+        assert_eq!(None, p.past_from_to(23, 23));
         assert_eq!(Some(Literal(23)), p.past_from_to(23, 50));
     }
 

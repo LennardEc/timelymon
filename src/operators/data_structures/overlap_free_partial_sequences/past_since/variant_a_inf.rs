@@ -362,7 +362,7 @@ fn insert_alpha_sats_unpark(sats: &mut PastSatsA, lower: usize, upper: usize, ne
 
             if (sat.lowest_seq >= lower || sat.lowest_seq+1 == lower) &&
                 (sat.highest_seq < upper || sat.highest_out < sat.highest_seq) {
-                sat.highest_seq = upper;
+                sat.highest_seq = max(sat.highest_seq, upper);
                 if let Some(new_low) = insert_alpha_compute_sat(obs_seq, interval, sat.current_tp) {
                     if sat.highest_seq < new_low {
                         break
@@ -441,7 +441,7 @@ fn insert_alpha_sats_update_different_tp(sats: &mut PastSatsA, new_interval: Int
             (sat.highest_seq >= lower && sat.highest_seq < upper);
         if (sat.highest_seq < upper || sat.lowest_out > lower) && connects {
             if let Some(new_low) = insert_alpha_compute_sat(obs_seq, interval, sat.current_tp) {
-                sat.highest_seq = upper;
+                sat.highest_seq = max(sat.highest_seq, upper);
                 if sat.highest_out < upper {
                     upper_op = Some(upper);
                 }

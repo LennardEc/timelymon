@@ -7,7 +7,6 @@ use crate::operators::data_structures::overlap_free_partial_sequences::past_sinc
 use crate::operators::data_structures::overlap_free_partial_sequences::partial_sequence::ReducedSatisfactionDs;
 use crate::operators::data_structures::overlap_free_partial_sequences::types::PastSat0;
 use crate::operators::data_structures::shared_functionalities::{max_tp, min_tp};
-use crate::parser::formula_syntax_tree::Constant::Int;
 use crate::types::{Intervals, Valuation};
 use crate::types::Intervals::{Interval, Literal};
 
@@ -296,7 +295,7 @@ fn insert_alpha_sats_update_multiple(sats: &mut PastSats0, new_interval: Interva
         };
 
         if sat.highest_seq < upper && (sat.lowest_seq >= lower || sat.lowest_seq+1 == lower) {
-            sat.highest_seq = upper;
+            sat.highest_seq = max(upper, sat.highest_seq);
             if upper > sat.highest_out {
                 let up = if upper > sat.highest_seq { sat.highest_seq } else { upper };
                 res = Some(up);

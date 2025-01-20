@@ -1,5 +1,5 @@
 use std::cmp::{max, min};
-use std::collections::BTreeSet;
+use std::collections::{BTreeSet, HashMap, HashSet};
 use std::ops::Range;
 use crate::operators::data_structures::overlap_free_partial_sequences::anti_partial_sequence::{AntiIntervals, AntiSatisfactionDs};
 use crate::operators::data_structures::overlap_free_partial_sequences::past_neg_since::overlap_free_partial_sequence::{NegativeBetaAlphaSequence0Inf, PastSat0, PastSats0};
@@ -181,21 +181,38 @@ pub fn compute_beta(betas: &mut NegativeBetaAlphaSequence0Inf, alpha_frontier: u
         for (index, b) in beta.beta_satisfactions_sat_0.iter().enumerate() {
             let lower = if b.tp < b.highest_out {b.highest_out} else {b.tp};
             if lower < alpha_frontier {
-                /*if tuple.clone() == vec![Int(718533885), Int(70)] && alpha_frontier >= 30 {
-                    println!("@{alpha_frontier}\nAnti seq {:?}", betas.satisfactions.satisfactions);
-                    println!(" IS INSIDE\n   {:?}", betas.satisfactions.past_from_to(lower+1, alpha_frontier));
-                }*/
                 if let Some(intervals) = betas.satisfactions.past_from_to(lower+1, alpha_frontier) {
                     updates.push((index, intervals));
                 }
             } else { break }
         }
-
         // process updates
         result.push((tuple.clone(), update_loop(beta, updates)));
     }
     result
 }
+
+pub fn compute_beta_subset(betas: &mut NegativeBetaAlphaSequence0Inf, alpha_frontier: usize, beta_updates: Vec<Valuation>) -> Vec<(Valuation, Vec<Range<usize>>)> {
+    let mut result = Vec::new();
+    for beta_key in beta_updates {
+        if let Some(beta) = betas.subscribers.get_mut(&beta_key) {
+            let mut updates = Vec::new();
+            for (index, b) in beta.beta_satisfactions_sat_0.iter().enumerate() {
+                let lower = if b.tp < b.highest_out {b.highest_out} else {b.tp};
+                if lower < alpha_frontier {
+                    if let Some(intervals) = betas.satisfactions.past_from_to(lower+1, alpha_frontier) {
+                        updates.push((index, intervals));
+                    }
+                } else { break }
+            }
+            // process updates
+            result.push((beta_key.clone(), update_loop(beta, updates)));
+        }
+    }
+    result
+}
+
+
 
 fn update_loop(sats: &mut PastSats0, updates: Vec<(usize, AntiIntervals)>) -> Vec<Range<usize>> {
     if updates.is_empty() { return vec![] }
