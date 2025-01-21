@@ -258,6 +258,7 @@ fn update_loop(sats: &mut PastSats0, updates: Vec<(usize, AntiIntervals)>) -> Ve
 
 pub fn clean_up_0_inf(alphas: &mut NegativeBetaAlphaSequence0Inf, frontier_tp: usize) -> bool {
     alphas.subscribers.retain(|x,beta| {
+        beta.timepoints.remove(&frontier_tp);
         let mut remove = false;
         if let Some(beta) = beta.beta_satisfactions_sat_0.get(0) {
             remove = beta.tp < frontier_tp && beta.highest_out < frontier_tp;

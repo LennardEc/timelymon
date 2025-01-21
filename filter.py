@@ -15,11 +15,8 @@ def filter_lines(input_file, output_file):
                     prefix, values = line.split('(')
                     values = values.rstrip(')')  # Remove the trailing ')'
                     x0, x1 = map(int, values.split(','))  # Split and convert to integers
-                    # Int(39461362), Int(1)
-                    # Int(359656121), Int(1)
-                    # 
-                    # Int(158719932), Int(15)
-                    if x0==718533885 and x1==70:
+                    # Int(476657150), Int(1)
+                    if x0==476657150 and x1==1:
                         # Write the line to the output file if conditions are met
                         outfile.write(line + '\n')
                 except (ValueError, IndexError):
@@ -34,6 +31,9 @@ def filter_lines_csv(input_file, output_file):
     with open(input_file, 'r') as infile, open(output_file, 'w') as outfile:
         for line in infile:
             # Check if the line starts with 'C'
+            #line = line.split("'")
+            #print(line)
+
             if line.startswith('B'):
                 # Parse the line using basic string operations
                 try:
@@ -45,9 +45,8 @@ def filter_lines_csv(input_file, output_file):
                     x1 = int(parts[4].split('=')[1].strip())
                     #x2 = parts[5].split('=')[1].strip()
                     
-                    # [[Int(4), Int(11840893)]
-                    # Int(718533885), Int(70)
-                    if x0==718533885 and x1==70: #x0 == 930214420 and x1 == 12:
+                    # Int(997950491), Int(1)
+                    if x0==476657150 and x1==1: #x0 == 930214420 and x1 == 12:
                         # Write the line to the output file if conditions are met
                         outfile.write(line)
                 except IndexError:
@@ -70,8 +69,13 @@ if mode:
     output_file = "data/Negated_Triangle/verimon_50K"
     restore(input_file, output_file)
 
-    input_file = "data/Negated_Triangle/B{}50K50TS.csv".format(file)
-    output_file = "data/Negated_Triangle/{}50K50TS.csv".format(file)
+    if "md" in file: 
+        input_file = "data/Negated_Triangle/B{}.csv".format(file)
+        output_file = "data/Negated_Triangle/{}.csv".format(file)
+    else:
+        input_file = "data/Negated_Triangle/B{}50K50TS.csv".format(file)
+        output_file = "data/Negated_Triangle/{}50K50TS.csv".format(file)
+    
     restore(input_file, output_file)
 else:
     # Example usage
@@ -79,6 +83,11 @@ else:
     output_file = "data/Negated_Triangle/verimon_50K"
     filter_lines(input_file, output_file)
 
-    input_file = "data/Negated_Triangle/B{}50K50TS.csv".format(file)
-    output_file = "data/Negated_Triangle/{}50K50TS.csv".format(file)
+    if "md" in file: 
+        input_file = "data/Negated_Triangle/B{}.csv".format(file)
+        output_file = "data/Negated_Triangle/{}.csv".format(file)
+    else:
+        input_file = "data/Negated_Triangle/B{}50K50TS.csv".format(file)
+        output_file = "data/Negated_Triangle/{}50K50TS.csv".format(file)
+    
     filter_lines_csv(input_file, output_file)

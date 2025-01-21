@@ -820,6 +820,7 @@ impl<G: Scope<Timestamp = TDataTime>> PastOperators<G> for MonitorStream<G> {
                 time_input.for_each(|time, data| {
                     if let TimePoint(tp) = time.time().clone() {
                         max_tp = if let Some(curr_max_tp) = max_tp { Some(max(curr_max_tp, tp)) } else { Some(tp) };
+                        //println!("Max tp {:?}\n    tp {:?}", max_tp, tp);
                         clean_up_notificator.notify_at(time.delayed(&TimePoint(tp+off_set)));
                         for ts in data.drain(..) {
                             if !(interval.is_infinite() && interval.get_raw_start() == 0) {
@@ -877,8 +878,8 @@ impl<G: Scope<Timestamp = TDataTime>> PastOperators<G> for MonitorStream<G> {
 
                 for (_, betas) in alphas.iter_mut() {
                     let min_relevant_tp = betas.min_tp().unwrap_or(0);
-                    if !(min_relevant_tp..max_relevant_tp+1).is_empty() {
-                        for res in betas.compute_time(max_relevant_tp, &mut obs_seq) {
+                    if !(min_relevant_tp..max_relevant_tp+1).is_empty() && max_relevant_tp > 0 {
+                        for res in betas.compute_sats(max_relevant_tp, &mut obs_seq) {
                             stream_out_range(res.1, res.0, &mut results);
                         }
                     }
@@ -930,12 +931,18 @@ impl<G: Scope<Timestamp = TDataTime>> PastOperators<G> for MonitorStream<G> {
                             capas.downgrade(&TimePoint(tp));
                         }
 
-                        alphas.retain(|_, beta| {
+                        /*alphas.retain(|_, beta| {
                             beta.clean_up(tp, &mut obs_seq)
-                        });
+                        });*/
 
                         // alphas clean up
-                        obs_seq.clean_up(tp);
+                        if !interval.is_infinite() {
+                            if let InfinityIntervalsReturn::Literal(frontier_ts) = obs_seq.associated_interval_tp(tp) {
+                                if frontier_ts > interval.get_raw_end() {
+                                    obs_seq.clean_up(frontier_ts - interval.get_raw_end())
+                                }
+                            }
+                        }
                     }
                 });
 

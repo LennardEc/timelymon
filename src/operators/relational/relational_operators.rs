@@ -283,6 +283,8 @@ impl<G: Scope<Timestamp = TDataTime>> RelationalOperators<G> for Stream<G, Valua
         *visitor = visitor.clone() + 1;
         let (_, lhs_key_indices, rhs_key_indices) = common_bound_variables(lhs_attrs.clone(), rhs_attrs.clone());
 
+        // todo when receiving lhs check frontier behind beta output on the flight
+        // not eager enough, needs capability
         let lhs_pact = key_exchange_non_temporal!(lhs_key_indices);
         let rhs_pact = key_exchange_non_temporal!(rhs_key_indices);
 
@@ -290,9 +292,10 @@ impl<G: Scope<Timestamp = TDataTime>> RelationalOperators<G> for Stream<G, Valua
         let mut rhs_stash = HashMap::new();
 
         let output_stream = self.binary_frontier(&rhs_stream, lhs_pact, rhs_pact,
-            "Anti Join", move |_,_| {
+            "Anti Join", move |capability,_| {
                 let mut notificator = FrontierNotificator::default();
                 let mut beta_notificator = FrontierNotificator::default();
+                let mut cap = Some(capability);
                 move |lhs_input, rhs_input, output| {
                     lhs_input.for_each(|time, data| {
                         if let TimePoint(tp) = time.time() {
@@ -300,7 +303,8 @@ impl<G: Scope<Timestamp = TDataTime>> RelationalOperators<G> for Stream<G, Valua
                                 save_tuple(tuple, *tp, &mut lhs_stash);
                             };
                             notificator.notify_at(time.delayed(&time.time()));
-                        } //else { output.session(&time).give(vec![]); }
+                            beta_notificator.notify_at(time.delayed(&time.time()));
+                        }
                     });
 
                     rhs_input.for_each(|time, data| {
@@ -310,40 +314,40 @@ impl<G: Scope<Timestamp = TDataTime>> RelationalOperators<G> for Stream<G, Valua
                             }
                             notificator.notify_at(time.delayed(&time.time()));
                             beta_notificator.notify_at(time.delayed(&time.time()));
-                        } //else { output.session(&time).give(vec![]); }
+                        }
                     });
 
                     // for each beta advancement output each a for the same epoch
-                    beta_notificator.for_each(&[rhs_input.frontier()], |cap, _| {
-                        if let TimePoint(tp) = cap.time() {
+                    beta_notificator.for_each(&[rhs_input.frontier()], |time, _| {
+                        if let TimePoint(tp) = time.time() {
                             let lhs = lhs_stash.remove(&tp).unwrap_or_default();
                             let default_set = HashSet::new();
                             let rhs = rhs_stash.get(&tp).unwrap_or(&default_set);
 
                             if !lhs.is_empty() && !rhs.is_empty() {
                                 for x in anti_join_difference(lhs, rhs, lhs_key_indices.clone(), rhs_key_indices.clone()) {
-                                    output.session(&cap).give(x)
+                                    output.session(&time).give(x)
                                 }
                             } else if rhs.is_empty() {
                                 for x in lhs {
-                                    output.session(&cap).give(x)
+                                    output.session(&time).give(x)
                                 }
                             }
                         }
                     });
 
-                    notificator.for_each(&[lhs_input.frontier(), rhs_input.frontier()], |cap, _|{
-                        if let TimePoint(tp) = cap.time() {
+                    notificator.for_each(&[lhs_input.frontier(), rhs_input.frontier()], |time, _|{
+                        if let TimePoint(tp) = time.time() {
                             let lhs = lhs_stash.remove(&tp).unwrap_or_default();
                             let rhs = rhs_stash.remove(&tp).unwrap_or_default();
 
                             if !lhs.is_empty() && !rhs.is_empty() {
                                 for x in anti_join_difference(lhs, &rhs, lhs_key_indices.clone(), rhs_key_indices.clone()) {
-                                    output.session(&cap).give(x)
+                                    output.session(&time).give(x)
                                 }
                             } else if rhs.is_empty() {
                                 for x in lhs {
-                                    output.session(&cap).give(x)
+                                    output.session(&time).give(x)
                                 }
                             }
                         }

@@ -6,6 +6,7 @@ use crate::operators::data_structures::overlap_free_partial_sequences::anti_part
 use crate::operators::data_structures::overlap_free_partial_sequences::past_neg_since::overlap_free_partial_sequence::{NegativeBetaAlphaSequence0A, PastSat0, PastSats0};
 use crate::operators::data_structures::overlap_free_partial_sequences::past_neg_since::shared_functionalities::find_neighbours_sat_0;
 use crate::operators::data_structures::shared_functionalities::{max_tp, min_tp};
+use crate::parser::formula_syntax_tree::Constant::Int;
 use crate::timeunits::TimeInterval;
 use crate::types::Valuation;
 
@@ -176,16 +177,33 @@ pub fn compute_beta(betas: &mut NegativeBetaAlphaSequence0A, alpha_frontier: usi
     let mut result = Vec::new();
     for (tuple, beta) in betas.subscribers.iter_mut() {
         let mut updates = Vec::new();
+        //let x0 = //if tuple.clone() == vec![Int(176383022), Int(2)] {
+            //format!("\n\n@{alpha_frontier}\n{:?}\nobs seq {:?}\nSats {:?}\nBefore {:?}", tuple, obs_seq.observations, betas.satisfactions.satisfactions, beta.beta_satisfactions_sat_0);
+        //}
+
+        //let mut x1 = format!("");
+        //let mut x2 = format!("");
         for (index, b) in beta.beta_satisfactions_sat_0.iter().enumerate() {
             let lower = if b.tp < b.highest_out {b.highest_out} else {b.tp};
             if lower < alpha_frontier {
+                //if tuple.clone() == vec![Int(176383022), Int(2)] {
+                    //x1 = format!("{:?}", betas.satisfactions.past_from_to(lower+1, alpha_frontier));
+                //}
+
                 if let Some(intervals) = betas.satisfactions.past_from_to(lower+1, alpha_frontier) {
+                    //if tuple.clone() == vec![Int(176383022), Int(2)] {
+                        //x2 = format!("{:?}", time_updates(b.tp, intervals.clone(), betas.interval, obs_seq));
+                    //}
                     if let Some(new_high) = time_updates(b.tp, intervals, betas.interval, obs_seq) {
                         updates.push((index, new_high));
                     }
                 }
             } else { break }
         }
+
+        //if tuple.clone() == vec![Int(176383022), Int(2)] {
+            //println!("{x0}\n{x1}\n{x2}\nAfter {:?}\n\n", beta.beta_satisfactions_sat_0);
+        //}
 
         // process updates
         result.push((tuple.clone(), update_loop(beta, updates)));
@@ -256,15 +274,33 @@ fn update_loop(sats: &mut PastSats0, updates: Vec<(usize, usize)>) -> Vec<Range<
     results
 }
 
-pub fn clean_up_0_b(alphas: &mut NegativeBetaAlphaSequence0A, frontier_tp: usize) -> bool {
-    alphas.subscribers.retain(|_,beta| {
+pub fn clean_up_0_b(alphas: &mut NegativeBetaAlphaSequence0A, frontier_tp: usize, obs_seq: &mut ObservationSequence) -> bool {
+    alphas.subscribers.retain(|_, betas| {
+        betas.timepoints.remove(&frontier_tp);
         let mut remove = false;
-        if let Some(beta) = beta.beta_satisfactions_sat_0.get(0) {
-            remove = beta.tp < frontier_tp && beta.highest_out < frontier_tp;
+        if let Some(beta) = betas.beta_satisfactions_sat_0.get(0) {
+            if beta.tp <= frontier_tp && beta.highest_out < frontier_tp {
+                remove = true;
+            } else {
+                if beta.tp <= frontier_tp && beta.highest_out <= frontier_tp {
+                    if let InfinityIntervalsReturn::Literal(beta_ts) = obs_seq.associated_interval_tp(beta.tp) {
+                        let max_relevant_ts = beta_ts + alphas.interval.get_raw_end();
+                        let relevant_tp = beta.highest_out+1;
+                        if let InfinityIntervalsReturn::Literal(upper_ts) = obs_seq.associated_interval_tp(relevant_tp) {
+                            if max_relevant_ts < upper_ts {
+                                remove = true;
+                            }
+                        }
+                    }
+                }
+            }
         }
 
-        if remove { let _ = beta.beta_satisfactions_sat_0.remove(0); }
-        !beta.beta_satisfactions_sat_0.is_empty()
+        if remove {
+            let _ = betas.beta_satisfactions_sat_0.remove(0);
+        }
+
+        !betas.beta_satisfactions_sat_0.is_empty()
     });
 
     let mut flag = false;
@@ -280,7 +316,7 @@ pub fn clean_up_0_b(alphas: &mut NegativeBetaAlphaSequence0A, frontier_tp: usize
         }
     }
 
-    if flag && min_tp > 0 && min_tp >= frontier_tp {
+    if flag && min_tp > 0 && min_tp <= frontier_tp {
         alphas.satisfactions.clean_up(min_tp-1);
     }
 

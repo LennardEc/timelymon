@@ -206,7 +206,7 @@ fn insert_handle_pred_succ(betas: &mut PastSatsA, highest: usize, pred_index: us
 
     res
 }
-// assumption sat.highest_out <= sat.highest_seq
+
 fn insert_handle_pred(betas: &mut PastSatsA, sat: PastSatA, index: usize) -> Vec<Range<usize>> {
     let pred = betas.beta_satisfactions_sat_a.get_mut(index).unwrap();
     let mut res = Vec::with_capacity(2);

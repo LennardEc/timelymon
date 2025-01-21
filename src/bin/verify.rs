@@ -145,7 +145,8 @@ fn main() {
     let data_specs = vec![50];//, 100, 250];
     let is_since = false; match ProgArgs::from_args().since { 0 => false, _ => true };
     let formulas = vec!["Negated_Triangle"];//, "Star", "Triangle", "Linear"];
-    let intervals = vec![("[0,12)", "[0,7)"), ("[0,4]", "[0,5]"), ("[0,0]", "[0,33]"), ("[0, 12]", "[0,50]")];
+    let intervals = vec![("[1,1]", "[3,3]"), ("[9,11]", "[3,8]"), ("[16,18)", "[23,45)"), ("[6,8]", "[10,11]"), ("[33,34)", "[33,50)")];
+        vec![("[0,12)", "[0,7)"), ("[0,4]", "[0,5]"), ("[0,0]", "[0,33]"), ("[0, 12]", "[0,50]")];
         vec![("[6,*)", "[0,11]")];
     vec![("[0,*)", "[5,20]"), ("[1,1]", "[0,3]"), ("[0,11]", "[3,8]"), ("[16,18)", "[0,*)")];
         vec![("[6,*)", "[0,11]")];
@@ -222,7 +223,7 @@ fn main() {
                 for (name, mode) in functions.clone() {
                     for num in data_specs.clone() {
                         if name == "delay_input" {
-                            for md in vec![2] { //}, 5] {
+                            for md in vec![2, 5] {
                                 for sd in vec![5,25] { //vec![5, 15, 25] {
                                     let path_data = format!("./data/{}/{}K{}md{}sd_out_of_order.csv", formula_name, num, md, sd);
                                     println!("{}    run {:?}/{num_runs}", path_data, i + 1);
