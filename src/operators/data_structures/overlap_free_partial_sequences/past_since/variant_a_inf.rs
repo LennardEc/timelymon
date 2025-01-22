@@ -804,7 +804,7 @@ fn perform_time_updates(sats: &mut PastSatsA, pending_updates: Vec<(usize, Range
 
 
 
-pub fn clean_up(beta_alpha: &mut BetaAlphaSequenceA, frontier_tp: usize, obs_seq: &mut ObservationSequence) -> bool {
+pub fn clean_up(beta_alpha: &mut BetaAlphaSequenceA, frontier_tp: usize, _obs_seq: &mut ObservationSequence) -> bool {
     beta_alpha.subscribers.retain(|_, subs| {
         let mut remove = false;
         let mut park_remove = false;

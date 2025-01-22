@@ -820,12 +820,10 @@ impl<G: Scope<Timestamp = TDataTime>> PastOperators<G> for MonitorStream<G> {
                 time_input.for_each(|time, data| {
                     if let TimePoint(tp) = time.time().clone() {
                         max_tp = if let Some(curr_max_tp) = max_tp { Some(max(curr_max_tp, tp)) } else { Some(tp) };
-                        //println!("Max tp {:?}\n    tp {:?}", max_tp, tp);
                         clean_up_notificator.notify_at(time.delayed(&TimePoint(tp+off_set)));
                         for ts in data.drain(..) {
                             if !(interval.is_infinite() && interval.get_raw_start() == 0) {
                                 obs_seq.insert(tp, ts);
-                                //time_updates.push(tp);
                             }
                         }
                     }
@@ -836,11 +834,10 @@ impl<G: Scope<Timestamp = TDataTime>> PastOperators<G> for MonitorStream<G> {
                         max_tp = if let Some(curr_max_tp) = max_tp { Some(max(curr_max_tp, tp)) } else { Some(tp) };
                         clean_up_notificator.notify_at(time.delayed(&TimePoint(tp+off_set)));
                         for tuple in data.drain(..) {
-                            //alpha_updates.insert(tuple.clone());
+                            //println!("lhs tuple");
                             if alphas.contains_key(&tuple) {
                                 let _ = alphas.get_mut(&tuple).unwrap().insert_alpha(tp, &mut obs_seq);
                             } else {
-                                // create ds entry and done
                                 let mut pseq = init_overlap_free_partial_neg_since(interval);
                                 let _ = pseq.insert_alpha(tp, &mut obs_seq);
                                 alphas.insert(tuple, pseq);
@@ -854,8 +851,8 @@ impl<G: Scope<Timestamp = TDataTime>> PastOperators<G> for MonitorStream<G> {
                         max_tp = if let Some(curr_max_tp) = max_tp { Some(max(curr_max_tp, tp)) } else { Some(tp) };
                         clean_up_notificator.notify_at(time.delayed(&TimePoint(tp+off_set)));
                         for tuple in data.drain(..) {
+                            //println!("@{tp} {:?}", tuple.clone());
                             let key_assignments = split_keys_values(tuple.clone(), rhs_index_location.clone());
-                            //beta_updates.entry(key_assignments.clone()).or_insert_with(|| Vec::new()).push(tuple.clone());
                             if alphas.contains_key(&key_assignments) {
                                 let res = alphas.get_mut(&key_assignments).unwrap().insert_beta(tuple, tp, &mut obs_seq);
                                 stream_out_range(res.1, res.0, &mut results);
@@ -884,40 +881,6 @@ impl<G: Scope<Timestamp = TDataTime>> PastOperators<G> for MonitorStream<G> {
                         }
                     }
                 }
-
-                /* A single alpha update should not trigger a full iteration
-                if !time_updates.is_empty() {
-                    for (_, betas) in alphas.iter_mut() {
-                        let min_relevant_tp = betas.min_tp().unwrap_or(0);
-                        if !(min_relevant_tp..max_relevant_tp+1).is_empty() {
-                            c += 1;
-                            for res in betas.compute_time(max_relevant_tp, &mut obs_seq) {
-                                stream_out_range(res.1, res.0, &mut results);
-                            }
-                        }
-                    }
-                    time_updates.clear();
-                    alpha_updates.clear();
-                    beta_updates.clear();
-                }
-
-                for alpha in alpha_updates.drain() {
-                    if let Some(betas) = alphas.get_mut(&alpha) {
-                        for res in betas.compute_time(max_relevant_tp, &mut obs_seq) {
-                            stream_out_range(res.1, res.0, &mut results);
-                        }
-                    }
-
-                    //let _ = beta_updates.remove(&alpha);
-                }
-
-                for (alpha, beta_keys) in beta_updates.drain() {
-                    if let Some(betas) = alphas.get_mut(&alpha) {
-                        for res in betas.compute_beta(max_relevant_tp, &mut obs_seq, beta_keys) {
-                            stream_out_range(res.1, res.0, &mut results);
-                        }
-                    }
-                }*/
 
                 results.drain().for_each(|(tp_tmp, data)| {
                     if let Some(capas) = cap.as_mut() {

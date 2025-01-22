@@ -24,7 +24,7 @@ pub fn insert_beta_variant_a_b(betas: &mut NegativeBetaAlphaSequenceAB, tuple: V
             beta.min_tp = min_tp(beta.min_tp, tp);
             beta.max_tp = max_tp(beta.max_tp, tp);
             // find other betas and see if merge else insert and output tp..tp+1
-            let sat = PastSatA { prev_tp: tp, current_tp: tp, lowest_out: tp, highest_out: tp, init: false };
+            let sat = PastSatA { prev_tp: tp, current_tp: tp, lowest_out: tp, highest_out: tp };
             (tuple, insert_into_park(beta, sat))
         } else { (tuple, vec![]) }
     } else {
@@ -32,7 +32,7 @@ pub fn insert_beta_variant_a_b(betas: &mut NegativeBetaAlphaSequenceAB, tuple: V
             timepoints: BTreeSet::from([tp]),
             beta_satisfactions_sat_a: vec![],
             min_tp: Some(tp), max_tp: Some(tp),
-            parked: vec![PastSatA { prev_tp: tp, current_tp: tp, lowest_out: tp, highest_out: tp, init: false }],
+            parked: vec![PastSatA { prev_tp: tp, current_tp: tp, lowest_out: tp, highest_out: tp }],
         };
         betas.subscribers.insert(tuple.clone(), p);
         (tuple, vec![])
