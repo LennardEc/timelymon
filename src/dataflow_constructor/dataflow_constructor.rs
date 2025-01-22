@@ -210,10 +210,8 @@ impl<'a, G: Scope<Timestamp = TDataTime>> DataflowConstructor<G> {
                 let (at, lhs) = self.create_stream_from_evaluation_plan(visitor, *e1.clone(), options.clone(), let_map);
                 let (at1, rhs) = self.create_stream_from_evaluation_plan(visitor, *e2.clone(), options, let_map);
                 if at == at1 {
-                    println!("Keys {:?}", merge_variables_string(at.clone(), at1.clone()));
                     (at.clone(), lhs.join_equal_attrs(visitor, &rhs, &at).1)
                 } else {
-                    println!("Keys {:?}", merge_variables_string(at.clone(), at1.clone()));
                     (merge_variables_string(at.clone(), at1.clone()), lhs.join(visitor, &rhs, &at, &at1).1)
                 }
             }
@@ -229,7 +227,7 @@ impl<'a, G: Scope<Timestamp = TDataTime>> DataflowConstructor<G> {
             }
             Once(e1, interval) =>{
                 let (at, stream) = self.create_stream_from_evaluation_plan(visitor, *e1.clone(), options.clone(), let_map);
-                if options.get_flow_control() == Controlled {
+                if false {//options.get_flow_control() == Controlled {
                     if options.get_advanced_flow_control() {
                         let mut scope = stream.scope();
                         options.set_past_flow_control_level(Advanced);
@@ -894,10 +892,7 @@ mod tests {
         let policy = "Q(x) AND LET P(a) = P(a,5) IN P(x)".to_string();
 
         let expected = vec![
-            (
-                0,
-                vec![vec![Int(4)]],
-            ),
+            (0, vec![vec![Int(4)]], ),
         ];
         test_dataflow(policy, data, times, expected);
     }

@@ -63,7 +63,7 @@ pub trait AntiSatisfactionDs {
     fn get_seq_prefix(self: &Self, tp: usize) -> Option<AntiIntervals>;
     fn get_prefix(self: &mut Self, tp: usize) -> Option<AntiIntervals>;
     fn past_from_to(self: &mut Self, start: usize, end: usize) -> Option<AntiIntervals>;
-    fn future_from_to(self: &mut Self, start: usize, end: usize) -> Option<AntiIntervals>;
+    fn future_from_to(self: &mut Self, end: usize) -> Option<AntiIntervals>;
     fn contains(self: &mut Self, tp: usize) -> bool;
     fn clean_up(self: &mut Self, time_point: usize);
 }
@@ -348,11 +348,24 @@ impl AntiSatisfactionDs for AntiPartialSequence {
         } else { None }
     }
 
-    fn future_from_to(self: &mut Self, start: usize, end: usize) -> Option<AntiIntervals> {
-        if let Some(interval) = self.get_suffix(end) {
+    fn future_from_to(self: &mut Self, frontier: usize) -> Option<AntiIntervals> {
+        if frontier > 0 { return None }
 
-        }
-        todo!()
+        let start = frontier-1;
+        if let Some(interval) = self.get_suffix(start) {
+            match interval {
+                Literal(a) => {
+
+                }
+                Interval(a, b) => {
+
+                }
+                InfInterval(a) => {
+
+                }
+            };
+            None
+        } else { None }
     }
 
     fn contains(self: &mut Self, tp: usize) -> bool {

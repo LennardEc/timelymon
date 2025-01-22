@@ -22,7 +22,7 @@ use timely::dataflow::operators::capture::Extract;
 use timely::dataflow::operators::capture::Capture;
 use timely::dataflow::operators::{Probe, UnorderedInput};
 use monitor::types::{OperatorOptions, Valuation, TDataTime};
-use monitor::types::TDataTime::TimePoint;
+use monitor::types::TDataTime::{TimePoint, Top};
 
 use monitor::parser::csv_parser::{parse_file_to_segments, parser_extended_wrapper, ParserReturn, Segment};
 use monitor::types::FlowControl::{Controlled, Uncontrolled};
@@ -360,9 +360,7 @@ fn execute_from_file(policy: String, path_data: PathBuf, options: OperatorOption
                     threshold = 0;
                 }
             }
-
             worker.step();
-
 
             if output_mode == 0 {
                 for tp_ts in tp_to_ts {
