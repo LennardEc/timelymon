@@ -8,7 +8,7 @@ use crate::types::TDataTime::{TimePoint, Top};
 use crate::operators::non_temporal_shared_functions::{split_keys, split_keys_ref};
 use crate::parser::formula_syntax_tree::Constant;
 use crate::constants::calculate_hash;
-use timely::dataflow::channels::pact::{Exchange, Pipeline};
+use timely::dataflow::channels::pact::{Exchange};
 use timely::progress::Antichain;
 
 pub trait RelationalOperators<G: Scope<Timestamp = TDataTime>> {
@@ -295,7 +295,7 @@ impl<G: Scope<Timestamp = TDataTime>> RelationalOperators<G> for Stream<G, Valua
             "Anti Join", move |capability,_| {
                 let mut notificator = FrontierNotificator::default();
                 let mut beta_notificator = FrontierNotificator::default();
-                let mut cap = Some(capability);
+                //let mut cap = Some(capability);
                 move |lhs_input, rhs_input, output| {
                     lhs_input.for_each(|time, data| {
                         if let TimePoint(tp) = time.time() {

@@ -374,21 +374,12 @@ fn update_loop(sats: &mut PastSatsA, pending_updates: Vec<(usize, usize, usize)>
 pub fn clean_up_a_inf(beta_alpha: &mut NegativeBetaAlphaSequenceAInf, frontier_tp: usize, _obs_seq: &mut ObservationSequence) -> bool {
     beta_alpha.subscribers.retain(|_, subs| {
         let mut remove = false;
-        let mut park_remove = false;
         if let Some(beta) = subs.beta_satisfactions_sat_a.get(0) {
             remove = beta.current_tp <= frontier_tp && beta.highest_out < frontier_tp;
         }
 
-        if let Some(parked_beta) = subs.parked.get(0) {
-            park_remove = parked_beta.current_tp <= frontier_tp && parked_beta.highest_out < frontier_tp;
-        }
-
         if remove {
             let _ = subs.beta_satisfactions_sat_a.remove(0);
-        }
-
-        if park_remove {
-            let _ = subs.parked.remove(0);
         }
 
         !(subs.beta_satisfactions_sat_a.is_empty() && subs.parked.is_empty())
