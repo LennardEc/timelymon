@@ -176,34 +176,16 @@ pub fn compute_beta(betas: &mut NegativeBetaAlphaSequence0A, alpha_frontier: usi
     let mut result = Vec::new();
     for (tuple, beta) in betas.subscribers.iter_mut() {
         let mut updates = Vec::new();
-        //let x0 = //if tuple.clone() == vec![Int(176383022), Int(2)] {
-            //format!("\n\n@{alpha_frontier}\n{:?}\nobs seq {:?}\nSats {:?}\nBefore {:?}", tuple, obs_seq.observations, betas.satisfactions.satisfactions, beta.beta_satisfactions_sat_0);
-        //}
-
-        //let mut x1 = format!("");
-        //let mut x2 = format!("");
         for (index, b) in beta.beta_satisfactions_sat_0.iter().enumerate() {
             let lower = if b.tp < b.highest_out {b.highest_out} else {b.tp};
             if lower < alpha_frontier {
-                //if tuple.clone() == vec![Int(176383022), Int(2)] {
-                    //x1 = format!("{:?}", betas.satisfactions.past_from_to(lower+1, alpha_frontier));
-                //}
-
                 if let Some(intervals) = betas.satisfactions.past_from_to(lower+1, alpha_frontier) {
-                    //if tuple.clone() == vec![Int(176383022), Int(2)] {
-                        //x2 = format!("{:?}", time_updates(b.tp, intervals.clone(), betas.interval, obs_seq));
-                    //}
                     if let Some(new_high) = time_updates(b.tp, intervals, betas.interval, obs_seq) {
                         updates.push((index, new_high));
                     }
                 }
             } else { break }
         }
-
-        //if tuple.clone() == vec![Int(176383022), Int(2)] {
-            //println!("{x0}\n{x1}\n{x2}\nAfter {:?}\n\n", beta.beta_satisfactions_sat_0);
-        //}
-
         // process updates
         result.push((tuple.clone(), update_loop(beta, updates)));
     }

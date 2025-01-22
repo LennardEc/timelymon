@@ -870,6 +870,7 @@ impl<G: Scope<Timestamp = TDataTime>> PastOperators<G> for MonitorStream<G> {
                     *curr_frontier_tp
                 } else { max_tp.unwrap_or(0)+1 };
 
+                // max_relevant_tp is inclusive
                 for (_, betas) in alphas.iter_mut() {
                     let min_relevant_tp = betas.min_tp().unwrap_or(0);
                     if !(min_relevant_tp..max_relevant_tp+1).is_empty() && max_relevant_tp > 0 {
