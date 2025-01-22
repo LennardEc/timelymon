@@ -165,7 +165,6 @@ fn exact_literal() {
     assert_eq!(None, compute_satisfaction(0, interval, &mut obs));
 
     // Some cases
-    let tp = 0usize;
     let interval = TimeInterval::new(TS::FINITE(0), TS::FINITE(1));
     assert_eq!(Some(true), compute_satisfaction(0, interval, &mut obs));
     let interval = TimeInterval::new(TS::FINITE(1), TS::FINITE(3));

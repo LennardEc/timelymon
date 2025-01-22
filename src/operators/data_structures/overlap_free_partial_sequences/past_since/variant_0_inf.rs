@@ -311,7 +311,7 @@ pub fn update_time_variant(_beta_alpha: &mut BetaAlphaSequence0, _obs_seq: &mut 
 
 
 pub fn clean_up(beta_alpha: &mut BetaAlphaSequence0, frontier_tp: usize, _obs_seq: &mut ObservationSequence) -> bool {
-    beta_alpha.subscribers.retain(|t, subs| {
+    beta_alpha.subscribers.retain(|_, subs| {
         let mut remove = false;
         if let Some(beta) = subs.beta_satisfactions_sat_0.get(0) {
             remove = beta.tp < frontier_tp && beta.highest_seq < frontier_tp;

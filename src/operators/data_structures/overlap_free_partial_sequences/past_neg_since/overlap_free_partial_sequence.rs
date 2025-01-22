@@ -218,7 +218,7 @@ impl OverlapFreePartialSequencesPast for NegativeBetaAlphaSequence0A {
         variant_0_b::compute_beta(self, alpha_frontier, obs_seq)
     }
 
-    fn compute_beta(self: &mut Self, alpha_frontier: usize, obs_seq: &mut ObservationSequence, beta_updates: Vec<Valuation>) -> Vec<(Valuation, Vec<Range<usize>>)> {
+    fn compute_beta(self: &mut Self, alpha_frontier: usize, obs_seq: &mut ObservationSequence, _beta_updates: Vec<Valuation>) -> Vec<(Valuation, Vec<Range<usize>>)> {
         variant_0_b::compute_beta(self, alpha_frontier, obs_seq)
     }
 

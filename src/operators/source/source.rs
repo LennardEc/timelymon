@@ -1,5 +1,4 @@
 use std::collections::{HashMap, HashSet};
-use itertools::Itertools;
 use timely::dataflow::{Scope, Stream};
 use timely::dataflow::channels::pact::{Exchange};
 use timely::dataflow::operators::{FrontierNotificator};

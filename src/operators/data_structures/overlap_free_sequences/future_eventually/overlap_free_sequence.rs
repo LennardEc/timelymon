@@ -83,7 +83,7 @@ impl OverlapFreeSequencesFuture for NextSatisfactionsGeneral {
         next_general_update(self, time_interval, obs_seq, relevant_tp)
     }
 
-    fn relevant(self: &mut Self, tp: usize) -> bool {
+    fn relevant(self: &mut Self, _tp: usize) -> bool {
         todo!()
     }
 
@@ -91,7 +91,7 @@ impl OverlapFreeSequencesFuture for NextSatisfactionsGeneral {
         clean_up(self, frontier_tp)
     }
 
-    fn set_max_tp(self: &mut Self, max_tp: usize) {
+    fn set_max_tp(self: &mut Self, _max_tp: usize) {
         todo!()
     }
 }

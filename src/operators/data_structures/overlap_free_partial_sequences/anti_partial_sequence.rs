@@ -1,6 +1,4 @@
 #![allow(dead_code)]
-
-use num_format::Locale::en;
 use crate::operators::data_structures::overlap_free_partial_sequences::anti_partial_sequence::AntiIntervals::{InfInterval, Interval, Literal};
 
 #[derive(Hash, Clone, Eq, PartialEq, PartialOrd, Ord, Debug)]
@@ -350,7 +348,7 @@ impl AntiSatisfactionDs for AntiPartialSequence {
         } else { None }
     }
 
-    fn future_from_to(self: &mut Self, end: usize, start: usize, frontier_tp: usize) -> Option<AntiIntervals> {
+    fn future_from_to(self: &mut Self, _end: usize, _start: usize, _frontier_tp: usize) -> Option<AntiIntervals> {
         todo!()
     }
 
@@ -393,7 +391,7 @@ impl AntiSatisfactionDs for AntiPartialSequence {
                     } else if tp < a {
                         (true, Interval(a, b))
                     } else {
-                        (true, Interval((tp + 1), b))
+                        (true, Interval(tp + 1, b))
                     }
                 }
                 InfInterval(a) => {

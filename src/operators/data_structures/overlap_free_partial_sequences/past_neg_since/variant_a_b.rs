@@ -4,10 +4,8 @@ use std::ops::Range;
 use crate::operators::data_structures::observation_sequence::{InfinityIntervalsReturn, ObservationSequence, TimeSeq};
 use crate::operators::data_structures::overlap_free_partial_sequences::anti_partial_sequence::{AntiIntervals, AntiSatisfactionDs};
 use crate::operators::data_structures::overlap_free_partial_sequences::past_neg_since::overlap_free_partial_sequence::{NegativeBetaAlphaSequenceAB, PastSatA, PastSatsA};
-use crate::operators::data_structures::overlap_free_partial_sequences::past_neg_since::shared_functionalities::{find_index_sat_a, find_neighbours_sat_0, find_neighbours_sat_a};
+use crate::operators::data_structures::overlap_free_partial_sequences::past_neg_since::shared_functionalities::{find_index_sat_a, find_neighbours_sat_a};
 use crate::operators::data_structures::shared_functionalities::{max_tp, min_tp};
-use crate::parser::formula_syntax_tree::{Arg, Constant};
-use crate::parser::formula_syntax_tree::Constant::Int;
 use crate::timeunits::TimeInterval;
 use crate::types::Valuation;
 

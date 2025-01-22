@@ -6,7 +6,6 @@ use crate::operators::data_structures::overlap_free_partial_sequences::anti_part
 use crate::operators::data_structures::overlap_free_partial_sequences::past_neg_since::overlap_free_partial_sequence::{NegativeBetaAlphaSequence0A, PastSat0, PastSats0};
 use crate::operators::data_structures::overlap_free_partial_sequences::past_neg_since::shared_functionalities::find_neighbours_sat_0;
 use crate::operators::data_structures::shared_functionalities::{max_tp, min_tp};
-use crate::parser::formula_syntax_tree::Constant::Int;
 use crate::timeunits::TimeInterval;
 use crate::types::Valuation;
 

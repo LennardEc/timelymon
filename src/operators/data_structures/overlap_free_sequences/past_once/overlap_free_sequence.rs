@@ -1,7 +1,6 @@
 use std::collections::BTreeSet;
 use std::hash::Hash;
 use std::ops::Range;
-use num_format::Locale::se;
 use crate::constants::RESERVED_EXTRA_SPACE;
 use crate::operators::data_structures::observation_sequence::{ObservationSequence, TimeSeq};
 use crate::operators::data_structures::observation_sequence::InfinityIntervalsReturn::Literal;
@@ -142,7 +141,7 @@ impl OverlapFreeSequencesPast for PrevSatisfactionsGeneral {
         prev_general_update(self, time_interval, obs_seq, relevant_tp)
     }
 
-    fn relevant(self: &mut Self, tp: usize) -> bool {
+    fn relevant(self: &mut Self, _tp: usize) -> bool {
         todo!()
     }
 
@@ -150,7 +149,7 @@ impl OverlapFreeSequencesPast for PrevSatisfactionsGeneral {
         variant_general::clean_up(self, frontier_tp)
     }
 
-    fn set_max_tp(self: &mut Self, max_tp: usize) {
+    fn set_max_tp(self: &mut Self, _max_tp: usize) {
         todo!()
     }
 

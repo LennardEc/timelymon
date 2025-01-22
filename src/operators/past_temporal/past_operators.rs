@@ -1,5 +1,5 @@
 use std::cmp::{max, min};
-use std::collections::{HashMap, HashSet};
+use std::collections::{HashMap};
 use std::ops::Range;
 use timely::dataflow::Scope;
 use timely::dataflow::channels::pact::Pipeline;
@@ -13,7 +13,6 @@ use crate::types::TDataTime::{TimePoint, Top};
 use crate::operators::data_structures::observation_sequence::{InfinityIntervalsReturn, ObservationSequence, TimeSeq};
 use crate::operators::data_structures::observation_sequence::TimeMode::Past;
 use crate::operators::data_structures::overlap_free_partial_sequences::past_since::overlap_free_partial_sequence::{init_overlap_free_partial_since, OverlapFreePartialSequencesPast};
-use crate::operators::data_structures::overlap_free_partial_sequences::partial_sequence::{ReducedSatisfactionDs};
 use crate::operators::data_structures::overlap_free_partial_sequences::past_neg_since::overlap_free_partial_sequence::init_overlap_free_partial_neg_since;
 use crate::operators::data_structures::overlap_free_sequences::past_once::overlap_free_sequence::{init_overlap_free_past_once, init_overlap_free_past_prev, OverlapFreeSequencesPast};
 use crate::operators::non_temporal_shared_functions::{get_common_variables, split_keys_values};
@@ -21,7 +20,6 @@ use crate::operators::operator_templates::past_operators_template::PastOperators
 use crate::operators::past_temporal::past_shared_functionalities::{relevant_range_0_b, relevant_range_a_b, relevant_range_since_a_b};
 use crate::operators::temporal_shared_functions::{stream_out_range};
 use crate::parser::formula_syntax_tree::Constant;
-use crate::parser::formula_syntax_tree::Constant::Int;
 use crate::timeunits::TimeInterval;
 use crate::types::FlowControlSetting::{Advanced, Medium, Simple};
 
@@ -82,7 +80,6 @@ pub trait PastOperators<G: Scope<Timestamp = TDataTime>> {
         lhs_attrs: &Vec<String>,
         rhs_attrs: &Vec<String>,
         interval: TimeInterval,
-        deduplication: bool,
     ) -> (Vec<String>, MonitorStream<G>);
 }
 
@@ -393,7 +390,7 @@ impl<G: Scope<Timestamp = TDataTime>> PastOperators<G> for MonitorStream<G> {
                             capas.downgrade(&TimePoint(tp));
                         }
 
-                        alphas.retain(|x, alpha| {
+                        alphas.retain(|_, alpha| {
                             alpha.clean_up(tp, &mut obs_seq)
                         });
 
@@ -790,7 +787,7 @@ impl<G: Scope<Timestamp = TDataTime>> PastOperators<G> for MonitorStream<G> {
         (attrs.clone(), output_stream, output_time, output_data)
     }
 
-    fn neg_since(self, visitor: &mut usize, rhs_stream: MonitorStream<G>, time_stream: TimeStream<G>, lhs_attrs: &Vec<String>, rhs_attrs: &Vec<String>, interval: TimeInterval, deduplication: bool) -> (Vec<String>, MonitorStream<G>) {
+    fn neg_since(self, visitor: &mut usize, rhs_stream: MonitorStream<G>, time_stream: TimeStream<G>, lhs_attrs: &Vec<String>, rhs_attrs: &Vec<String>, interval: TimeInterval) -> (Vec<String>, MonitorStream<G>) {
         *visitor = visitor.clone() + 1;
         // get the common subset and the location of the key variables in the rhs
         let (_, rhs_index_location) = get_common_variables(lhs_attrs.clone(), rhs_attrs.clone());
@@ -894,9 +891,9 @@ impl<G: Scope<Timestamp = TDataTime>> PastOperators<G> for MonitorStream<G> {
                             capas.downgrade(&TimePoint(tp));
                         }
 
-                        /*alphas.retain(|_, beta| {
+                        alphas.retain(|_, beta| {
                             beta.clean_up(tp, &mut obs_seq)
-                        });*/
+                        });
 
                         // alphas clean up
                         if !interval.is_infinite() {
@@ -904,6 +901,26 @@ impl<G: Scope<Timestamp = TDataTime>> PastOperators<G> for MonitorStream<G> {
                                 if frontier_ts > interval.get_raw_end() {
                                     obs_seq.clean_up(frontier_ts - interval.get_raw_end())
                                 }
+                            }
+                        }
+
+                        if interval.get_raw_start() != 0 && interval.is_infinite() {
+                            let mut flag = false;
+                            let mut min_active_tp = 0usize;
+                            for (_, beta) in alphas.iter_mut() {
+                                if let Some(tp) = beta.min_tp() {
+                                    if !flag {
+                                        min_active_tp = tp;
+                                        flag = true;
+                                    } else {
+                                        min_active_tp = min(min_active_tp, tp);
+                                    }
+                                }
+                            }
+
+                            if flag && min_active_tp > 0 {
+                                let to_remove = min_active_tp-1;
+                                if to_remove <= tp { obs_seq.clean_up(to_remove); }
                             }
                         }
                     }

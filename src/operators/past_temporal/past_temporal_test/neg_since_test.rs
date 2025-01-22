@@ -432,7 +432,7 @@ mod test {
                     let output =
                         lhs_stream.distribute(&mut 0, true, &lhs_attrs, &rhs_attrs).
                             neg_since(&mut 0, rhs_stream.distribute(&mut 0, false, &lhs_attrs, &rhs_attrs),
-                                      time_stream.broadcast(), &lhs_attrs, &rhs_attrs, time_interval, false).1
+                                      time_stream.broadcast(), &lhs_attrs, &rhs_attrs, time_interval).1
                             .exhaust(&mut 0, time_stream.broadcast(),  default_options());
 
                     let probe = output.probe();

@@ -7,7 +7,7 @@ use timely::dataflow::channels::pact::{Pipeline};
 use timely::dataflow::operators::{Feedback, Inspect, Map};
 use timely::dataflow::operators::ConnectLoop;
 use timely::dataflow::operators::{Broadcast, Operator};
-use timely::dataflow::{Stream, Scope, StreamCore};
+use timely::dataflow::{Stream, Scope};
 
 use crate::parse_formula;
 use crate::dataflow_constructor::evaluation_plan_generator::{generate_evaluation_plan, optimize_evaluation_plan};
@@ -489,7 +489,7 @@ impl<'a, G: Scope<Timestamp = TDataTime>> DataflowConstructor<G> {
 
                 lhs.distribute(&mut 0, true, &at, &at1).neg_since(
                     visitor, rhs.distribute(&mut 0, false, &at, &at1),
-                    self.time_stream.broadcast().clone(), &at, &at1, interval, options.get_deduplication())
+                    self.time_stream.broadcast().clone(), &at, &at1, interval)
             }
             NegUntil(e1, e2, interval) => {
                 let (at, lhs) = self.create_stream_from_evaluation_plan(visitor, *e1.clone(), options.clone(), let_map);
