@@ -180,17 +180,12 @@ impl<'a, G: Scope<Timestamp = TDataTime>> DataflowConstructor<G> {
                 (beta_attrs, beta_stream)
             }
             LetSimple(pred, pred_args, alpha, beta) => {
-                println!("\npred {:?} => pred_args {:?}", pred, pred_args);
                 let (alpha_attrs, alpha_stream) = self.create_stream_from_evaluation_plan(visitor, *alpha.clone(), options.clone(), let_map);
-                println!("alpha attrs {:?}", alpha_attrs);
                 let reorder_alpha_to_pred = get_reordered_indices(&mut pred_args.clone(), &alpha_attrs);
                 let ordered_alpha = alpha_stream.map(move |valuation| {
                     reorder_attributes(&valuation, &reorder_alpha_to_pred)
                 });
-                println!("Insert pred {:?} {:?}\n", pred, alpha_attrs.len());
-                println!("Before keys: {:?}", let_map.keys());
                 let_map.insert((pred.clone(), alpha_attrs.len()), ordered_alpha);
-                println!("After keys: {:?}", let_map.keys());
                 self.create_stream_from_evaluation_plan(visitor, *beta.clone(), options.clone(), let_map)
             }
             Fact(f_name, f_args) => {
