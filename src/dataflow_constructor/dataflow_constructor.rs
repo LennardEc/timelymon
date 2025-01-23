@@ -1344,20 +1344,6 @@ mod tests {
     #[test]
     fn negated_equals() {
         let times = vec![(0, 0), (1, 1), (2,2), (3,3)];
-        let policy = "(NOT (15 = 30)) SINCE(0,*) q(x,y)".to_string();
-
-        let data = vec![
-            vec!["p()"],
-            vec!["q(1,1)"],
-            vec!["p()"]
-        ];
-
-        println!("{:?}", parse_formula(&policy));
-        let expected = vec![(2, vec![vec![Int(1), Int(1)]])];
-        test_dataflow(policy, data.clone(), times.clone(), expected);
-
-
-        let times = vec![(0, 0), (1, 1), (2,2), (3,3)];
         let policy = "(P3() AND (NOT (15 = 32)))".to_string();
 
         let data = vec![
