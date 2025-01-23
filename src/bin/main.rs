@@ -22,7 +22,7 @@ use timely::dataflow::operators::capture::Extract;
 use timely::dataflow::operators::capture::Capture;
 use timely::dataflow::operators::{Probe, UnorderedInput};
 use monitor::types::{OperatorOptions, Valuation, TDataTime};
-use monitor::types::TDataTime::{TimePoint, Top};
+use monitor::types::TDataTime::{TimePoint};
 
 use monitor::parser::csv_parser::{parse_file_to_segments, parser_extended_wrapper, ParserReturn, Segment};
 use monitor::types::FlowControl::{Controlled, Uncontrolled};

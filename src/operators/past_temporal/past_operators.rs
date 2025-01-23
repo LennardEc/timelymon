@@ -513,13 +513,13 @@ impl<G: Scope<Timestamp = TDataTime>> PastOperators<G> for MonitorStream<G> {
     fn once_finite(&self, visitor: &mut usize, time_stream: &TimeStream<G>, attrs: &Vec<String>, interval: TimeInterval, options: OperatorOptions) -> (Vec<String>, MonitorStream<G>, MonitorStream<G>, MonitorStream<G>) {
         *visitor = visitor.clone() + 1;
         let mut obs_seq = ObservationSequence::init(Past);
-        let level = options.get_past_flow_control_level();
+        //let level = options.get_past_flow_control_level();
 
         let mut results: HashMap<usize, Vec<Valuation>> = HashMap::with_capacity(8);
         let mut betas: HashMap<Vec<Constant>, Box<dyn OverlapFreeSequencesPast>> = HashMap::with_capacity(8);
         let top_chain = Antichain::from_elem(Top);
         let summary = if interval.get_raw_start() == 0 { TimePoint(0) } else { TimePoint(1) };
-        let off_set = if interval.get_raw_start() == 0 { 0usize } else { 1usize };
+        //let off_set = if interval.get_raw_start() == 0 { 0usize } else { 1usize };
 
         let once_relevant_range = if interval.get_raw_start() == 0 { relevant_range_0_b } else { relevant_range_a_b };
 
@@ -582,11 +582,11 @@ impl<G: Scope<Timestamp = TDataTime>> PastOperators<G> for MonitorStream<G> {
                             if !vals.is_empty() { stream_out_range(vals, tuple, &mut results); }
                         };
 
-                        if level == Medium || level == Advanced {
-                            /*if let TimePoint(tp) = time.time().clone() {
+                        /*if level == Medium || level == Advanced {
+                            if let TimePoint(tp) = time.time().clone() {
                                 data_feedback.session(&time.delayed_for_output(&TimePoint(tp+off_set), 1)).give(vec![]);
-                            }*/
-                        }
+                            }
+                        }*/
                     }
 
                     results.drain().for_each(|(tp_tmp, data)| {
@@ -713,17 +713,15 @@ impl<G: Scope<Timestamp = TDataTime>> PastOperators<G> for MonitorStream<G> {
                         }*/
                     }
 
-                    /*results.drain().for_each(|(tp_tmp, data)| {
-                        //println!("time {:?} => {:?}", time.time().clone(), tp_tmp);
-                        output.session(&time.delayed_for_output(&TimePoint(tp_tmp), 0)).give_container(&mut data.clone());
-                    });*/
                     results.drain().for_each(|(tp_tmp, data)| {
+                        println!("time {:?} => {:?}", time.time().clone(), tp_tmp);
+                        output.session(&time.delayed_for_output(&TimePoint(tp_tmp), 0)).give_container(&mut data.clone());
+                    });
+                    /*results.drain().for_each(|(tp_tmp, data)| {
                         if let Some(capas) = cap.as_mut() {
                             output.session(&capas.delayed(&TimePoint(tp_tmp))).give_container(&mut data.clone())
-                        } else {
-                            //panic!()
                         }
-                    })
+                    })*/
                 });
 
                 /*for tp in notifier.process_until(vec![data_input.frontier().frontier().as_option(), time_input.frontier().frontier().as_option()]) {
@@ -752,7 +750,7 @@ impl<G: Scope<Timestamp = TDataTime>> PastOperators<G> for MonitorStream<G> {
                 time_notifier.for_each(&[time_input.frontier()], |time, _| {
                     if let Some(capa) = cap.as_mut() {
                         if let TimePoint(tp) = time.time().clone() {
-                            //capa.downgrade(&TimePoint(tp+off_set));
+                            capa.downgrade(&TimePoint(tp+off_set));
                         }
                     }
                 });

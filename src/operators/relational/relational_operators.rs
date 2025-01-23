@@ -436,7 +436,7 @@ fn reorder_attributes(tuple: Vec<Constant>, indices: &Vec<usize>) -> Vec<Constan
     keys
 }
 
-fn anti_join_difference(lhs: HashSet<Vec<Constant>>, rhs: &HashSet<Vec<Constant>>, lhs_keys: Vec<usize>, rhs_keys: Vec<usize>, ) -> Vec<Vec<Constant>> {
+fn anti_join_difference(lhs: HashSet<Vec<Constant>>, rhs: &HashSet<Vec<Constant>>, lhs_keys: Vec<usize>, rhs_keys: Vec<usize>) -> Vec<Vec<Constant>> {
     let mut res: Vec<Vec<Constant>> = Vec::with_capacity(max(lhs.len(), rhs.len()));
 
     let mut rhs_hash_keys = HashSet::with_capacity(rhs.len());

@@ -4,7 +4,7 @@ use std::collections::{HashMap, HashSet};
 use std::iter::{zip};
 
 use timely::dataflow::channels::pact::{Pipeline};
-use timely::dataflow::operators::{Feedback, Inspect, Map};
+use timely::dataflow::operators::{Feedback, Map};
 use timely::dataflow::operators::ConnectLoop;
 use timely::dataflow::operators::{Broadcast, Operator};
 use timely::dataflow::{Stream, Scope};
@@ -48,7 +48,7 @@ struct DataflowConstructor<G: Scope<Timestamp = TDataTime>> {
 
 pub fn create_dataflow<G: Scope<Timestamp = TDataTime>>(policy: Formula, data_stream: DataStream<G>, time_stream: TimeStream<G>, options: OperatorOptions) -> (Vec<String>, MonitorStream<G>) {
     let plan = generate_evaluation_plan(&policy.clone());
-    let optimized_plan = plan;//optimize_evaluation_plan(plan.clone());
+    let optimized_plan = optimize_evaluation_plan(plan.clone());
 
     let blue_prints = extract_base_blue_prints(optimized_plan.clone());
     let mapping = SourceBase::source_base(&data_stream, blue_prints);
