@@ -180,12 +180,17 @@ impl<'a, G: Scope<Timestamp = TDataTime>> DataflowConstructor<G> {
                 (beta_attrs, beta_stream)
             }
             LetSimple(pred, pred_args, alpha, beta) => {
+                println!("\npred {:?} => pred_args {:?}", pred, pred_args);
                 let (alpha_attrs, alpha_stream) = self.create_stream_from_evaluation_plan(visitor, *alpha.clone(), options.clone(), let_map);
+                println!("alpha attrs {:?}", alpha_attrs);
                 let reorder_alpha_to_pred = get_reordered_indices(&mut pred_args.clone(), &alpha_attrs);
                 let ordered_alpha = alpha_stream.map(move |valuation| {
                     reorder_attributes(&valuation, &reorder_alpha_to_pred)
                 });
+                println!("Insert pred {:?} {:?}\n", pred, alpha_attrs.len());
+                println!("Before keys: {:?}", let_map.keys());
                 let_map.insert((pred.clone(), alpha_attrs.len()), ordered_alpha);
+                println!("After keys: {:?}", let_map.keys());
                 self.create_stream_from_evaluation_plan(visitor, *beta.clone(), options.clone(), let_map)
             }
             Fact(f_name, f_args) => {
@@ -602,6 +607,7 @@ pub fn match_vars(ts : Vec<Arg>, ds : Vec<Arg>) -> Option<HashMap<Arg, Arg>> {
 }
 
 fn match_vars_internal_iter(ts : Vec<Arg>, ds : Vec<Arg>, mapping : &mut HashMap<Arg, Arg>) -> Option<&mut HashMap<Arg, Arg>>{
+    println!("ts {:?}\nds {:?}", ts, ds);
     for i in 0..ds.len() {
         let t = ts[i].clone();
         let d = ds[i].clone();
@@ -1337,11 +1343,6 @@ mod tests {
 
     #[test]
     fn negated_equals() {
-        let policy = "((NOT (NEXT(0,434] (((NOT (42 = 23)) UNTIL[0,312] (ONCE(0,*) (ONCE[0,*) (EVENTUALLY[0,23) ((NOT (ONCE(0,*) ((EXISTS y1. (((NOT ((EVENTUALLY[0,25) P0(y1)) AND P1(y1))) SINCE(0,*) P0(y1)) AND ((NOT P2(y1)) UNTIL[0,178) (y1 = 6)))) AND ((21 = 3) SINCE[0,*) (PREVIOUS[0,*) ((PREVIOUS(0,40) P3()) AND (NOT (15 = 30)))))))) SINCE[0,408] ((EVENTUALLY(0,478] P4()) AND (P3() AND (NOT (15 = 32))))))))) AND (ONCE[0,133] (ONCE[0,425] (NEXT(0,73] P4())))))) SINCE[0,94] (NEXT[0,292) (P5(x1,x3,x4,x2) OR (P6(x4,x3,x1) SINCE[0,*) (P7(x1,x3) SINCE[0,*) P8(x4,x3,x1,x2))))))".to_string();
-
-        println!("{:?}", parse_formula(&policy));
-
-
         let times = vec![(0, 0), (1, 1), (2,2), (3,3)];
         let policy = "(NOT (15 = 30)) SINCE(0,*) q(x,y)".to_string();
 

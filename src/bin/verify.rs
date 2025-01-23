@@ -45,7 +45,7 @@ pub struct ProgArgs {
 fn eventually(interval: String, interval1: String) -> String {
     //format!("EVENTUALLY {} (EVENTUALLY {} B(a,b))", &interval, interval1)
     //format!("TRUE UNTIL {} (TRUE UNTIL {} B(a,b))", &interval, interval1)
-    //format!("ONCE {} (ONCE {} B(a,b))", &interval, interval1)
+    format!("ONCE {} (ONCE {} B(a,b))", &interval, interval1)
     //format!("NEXT {} (NEXT {} B(a,b))", &interval, interval1)
     //format!("TRUE SINCE {} (TRUE SINCE {} B(a,b))", &interval, interval1)
     //format!("(EXISTS b. A(a,b) UNTIL {} B(a,b))", &interval)
@@ -54,7 +54,7 @@ fn eventually(interval: String, interval1: String) -> String {
    // format!("(EXISTS a. A(b,a)) UNTIL {} B(a,b)",interval1)
     //format!("TRUE UNTIL {} B(a,b)", interval)
     //format!("(NOT (EXISTS a. A(b,a))) SINCE {} ((NOT (EXISTS a. A(b,a))) SINCE {} B(a,b))", interval, interval1)
-    format!("(NOT (EXISTS a. A(b,a))) SINCE {} ((NOT (EXISTS a. A(b,a))) SINCE {} B(a,b))", interval, interval1)
+    //format!("(NOT (EXISTS a. A(b,a))) SINCE {} ((NOT (EXISTS a. A(b,a))) SINCE {} B(a,b))", interval, interval1)
     // format!("(NOT (EXISTS a. A(b,a))) SINCE {} B(a,b)", interval)
 }
 
@@ -145,14 +145,15 @@ fn main() {
     let data_specs = vec![50];//, 100, 250];
     let is_since = false; match ProgArgs::from_args().since { 0 => false, _ => true };
     let formulas = vec!["Negated_Triangle"];//, "Star", "Triangle", "Linear"];
-    let intervals = vec![("[3,*)", "[1,*)"), ("[12,*)", "[15,*)"), ("[11,*)", "[11,*)"), ("[33,*)", "[33,*)"), ("[1,*)", "[44,*)")];
+    let intervals = vec![("[0,*)", "[3,*)")];
+        vec![("[3,*)", "[1,*)"), ("[12,*)", "[15,*)"), ("[11,*)", "[11,*)"), ("[33,*)", "[33,*)"), ("[1,*)", "[44,*)")];
         vec![("[1,1]", "[3,3]"), ("[9,11]", "[3,8]"), ("[16,18)", "[23,45)"), ("[6,8]", "[10,11]"), ("[33,34)", "[33,50)")];
         vec![("[0,12)", "[0,7)"), ("[0,4]", "[0,5]"), ("[0,0]", "[0,33]"), ("[0, 12]", "[0,50]")];
         vec![("[6,*)", "[0,11]")];
     vec![("[0,*)", "[5,20]"), ("[1,1]", "[0,3]"), ("[0,11]", "[3,8]"), ("[16,18)", "[0,*)")];
         vec![("[6,*)", "[0,11]")];
         vec![("[1,1]", "[0,3]"), ("[0,11]", "[3,8]"), ("[16,18)", "[0,*)"), ("[6,*)", "[0,11]"), ("[33,*)", "[33,50)")];
-    vec![("[1,*)", "[3,*)")];//, ("[0,4]", "[0,5]"), ("[0,0]", "[0,33]"), ("[0, 12]", "[0,50]")];vec![("[1,*)", "[3,*)")];//, ("[12,*)", "[15,*)"), ("[11,*)", "[11,*)"), ("[33,*)", "[33,*)"), ("[1,*)", "[44,*)")];
+        //, ("[0,4]", "[0,5]"), ("[0,0]", "[0,33]"), ("[0, 12]", "[0,50]")];vec![("[1,*)", "[3,*)")];//, ("[12,*)", "[15,*)"), ("[11,*)", "[11,*)"), ("[33,*)", "[33,*)"), ("[1,*)", "[44,*)")];
         vec![("[1,1]", "[3,3]"), ("[9,11]", "[3,8]"), ("[16,18)", "[23,45)"), ("[6,8]", "[10,11]"), ("[33,34)", "[33,50)")];
         vec![("[0,12)", "[0,7)"), ("[0,4]", "[0,5]"), ("[0,0]", "[0,33]"), ("[0, 12]", "[0,50]")];
         vec![("[9,11]", "[3,8]"), ("[16,18)", "[23,45)"), ("[6,8]", "[10,11]"), ("[33,34)", "[33,50)")];
