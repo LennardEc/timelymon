@@ -637,7 +637,7 @@ impl<G: Scope<Timestamp = TDataTime>> PastOperators<G> for MonitorStream<G> {
         // get the common subset and the location of the key variables in the rhs
         // data structures
         let mut obs_seq = ObservationSequence::init(Past);
-        let level = options.get_past_flow_control_level();
+        //let level = options.get_past_flow_control_level();
         let top_chain = Antichain::from_elem(Top);
         let summary = if interval.get_raw_start() == 0 { TimePoint(0) } else { TimePoint(1) };
         let off_set = if interval.get_raw_start() == 0 { 0usize } else { 1usize };
@@ -679,11 +679,11 @@ impl<G: Scope<Timestamp = TDataTime>> PastOperators<G> for MonitorStream<G> {
                         }*/
                     }
 
-                    results.drain().for_each(|(tp_tmp, data)| {
-                        if let Some(capas) = cap.as_mut() {
+                    if let Some(capas) = cap.as_mut() {
+                        results.drain().for_each(|(tp_tmp, data)| {
                             output.session(&capas.delayed(&TimePoint(tp_tmp))).give_container(&mut data.clone())
-                        }
-                    })
+                        });
+                    }
                 });
 
                 data_input.for_each(|time, data| {
@@ -713,18 +713,20 @@ impl<G: Scope<Timestamp = TDataTime>> PastOperators<G> for MonitorStream<G> {
                         }*/
                     }
 
-                    results.drain().for_each(|(tp_tmp, data)| {
-                        println!("time {:?} => {:?}", time.time().clone(), tp_tmp);
-                        output.session(&time.delayed_for_output(&TimePoint(tp_tmp), 0)).give_container(&mut data.clone());
-                    });
-                    /*results.drain().for_each(|(tp_tmp, data)| {
+                    if interval.get_raw_start() == 0 {
                         if let Some(capas) = cap.as_mut() {
-                            output.session(&capas.delayed(&TimePoint(tp_tmp))).give_container(&mut data.clone())
+                            results.drain().for_each(|(tp_tmp, data)| {
+                                output.session(&capas.delayed(&TimePoint(tp_tmp))).give_container(&mut data.clone())
+                            })
                         }
-                    })*/
+                    } else {
+                        results.drain().for_each(|(tp_tmp, data)| {
+                            output.session(&time.delayed_for_output(&TimePoint(tp_tmp), 0)).give_container(&mut data.clone());
+                        });
+                    }
                 });
 
-                /*for tp in notifier.process_until(vec![data_input.frontier().frontier().as_option(), time_input.frontier().frontier().as_option()]) {
+                for tp in notifier.process_until(vec![data_input.frontier().frontier().as_option(), time_input.frontier().frontier().as_option()]) {
                     betas.retain(|_, beta| {
                         !beta.clean_up(tp, interval, &mut obs_seq)
                     });
@@ -745,9 +747,10 @@ impl<G: Scope<Timestamp = TDataTime>> PastOperators<G> for MonitorStream<G> {
                             obs_seq.clean_up(to_remove);
                         }
                     }
-                }*/
+                }
 
-                time_notifier.for_each(&[time_input.frontier()], |time, _| {
+                let frontiers = if interval.get_raw_start() == 0 {&[time_input.frontier, data_input.frontier]} else { &[time_input.frontier, time_input.frontier] };
+                time_notifier.for_each(frontiers, |time, _| {
                     if let Some(capa) = cap.as_mut() {
                         if let TimePoint(tp) = time.time().clone() {
                             capa.downgrade(&TimePoint(tp+off_set));

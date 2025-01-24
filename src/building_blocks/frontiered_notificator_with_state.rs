@@ -3,6 +3,8 @@ use std::ops::Range;
 use crate::types::TDataTime;
 use crate::types::TDataTime::TimePoint;
 
+// todo structural weakness, is executed many times for ooo-tuple
+
 pub struct NotificatorWithStateData {
     notified_until: Option<usize>,
     lowest_time_point: Option<usize>,

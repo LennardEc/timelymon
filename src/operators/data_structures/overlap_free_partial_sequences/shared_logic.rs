@@ -1,6 +1,6 @@
 use std::cmp::min;
 use std::ops::Range;
-use crate::operators::data_structures::overlap_free_partial_sequences::future::overlap_free_partial_sequence::FutureSatsA;
+use crate::operators::data_structures::overlap_free_partial_sequences::future_until::overlap_free_partial_sequence::FutureSatsA;
 use crate::operators::data_structures::overlap_free_partial_sequences::past_since::overlap_free_partial_sequence::PastSatsA;
 use crate::operators::data_structures::types::{CompressedUpdateVariantab};
 use crate::operators::data_structures::types::CompressedUpdateVariantab::{Compressed, Uncompressed};
