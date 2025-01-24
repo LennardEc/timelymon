@@ -291,7 +291,6 @@ pub fn clean_up(beta_alpha: &mut BetaAlphaSequence0, frontier_tp: usize, _obs_se
     });
 
     if let Some(min) = minimal_gap {
-        println!("removed");
         beta_alpha.satisfactions.clean_up(*min);
     }
 

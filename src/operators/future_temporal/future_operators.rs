@@ -11,6 +11,7 @@ use crate::types::TDataTime::{TimePoint, Top};
 use crate::operators::data_structures::observation_sequence::{InfinityIntervalsReturn, ObservationSequence, TimeSeq};
 use crate::operators::data_structures::observation_sequence::InfinityIntervalsReturn::Literal;
 use crate::operators::data_structures::observation_sequence::TimeMode::Future;
+use crate::operators::data_structures::overlap_free_partial_sequences::future_neg_until::overlap_free_anti_partial_sequence::init_overlap_free_future_neg_until;
 use crate::operators::data_structures::overlap_free_partial_sequences::future_until::overlap_free_partial_sequence::{init_overlap_free_partial_future, OverlapFreePartialSequencesFuture};
 use crate::operators::data_structures::overlap_free_partial_sequences::partial_sequence::{PartialSequence, ReducedSatisfactionDs};
 use crate::operators::data_structures::overlap_free_sequences::future_eventually::overlap_free_sequence::{init_overlap_free_future_eventually, init_overlap_free_future_next, OverlapFreeSequencesFuture};
@@ -649,50 +650,29 @@ impl<G: Scope<Timestamp = TDataTime>> FutureOperators<G> for MonitorStream<G> {
         *visitor = visitor.clone() + 1;
         // get the common subset and the location of the key variables in the rhs
         let (_, rhs_index_location) = get_common_variables(lhs_attrs.clone(), rhs_attrs.clone());
-
-        let out = if !deduplication {deduplicated_output} else {not_deduplicated_output};
         // data structures
         // alpha_tuple -> SatisfactionDs
-        let mut alphas: HashMap<Vec<Constant>, (PartialSequence, HashMap<usize, Vec<Vec<Constant>>>)> = HashMap::with_capacity(8);
+        let mut alphas: HashMap<Vec<Constant>, Box<dyn crate::operators::data_structures::overlap_free_partial_sequences::future_neg_until::overlap_free_anti_partial_sequence::OverlapFreePartialSequencesFuture>> = HashMap::with_capacity(8);
         // tp -> ts mapping
-        let mut time_table: HashMap<usize, usize> = HashMap::with_capacity(8);
-        let mut ts_to_tp: HashMap<usize, (usize, usize)> = HashMap::with_capacity(8);
+
+        let mut obs_seq = ObservationSequence::init(Future);
         // Result: save time together with data, in each iteration iterate of each non empty entrance and send data
         let mut results: HashMap<usize, Vec<Valuation>> = HashMap::with_capacity(8);
-
-        let mut unique_beta : HashMap<usize, HashSet<Vec<Constant>>> = HashMap::with_capacity(8);
-        let mut unique_res : HashMap<usize, HashSet<Vec<Constant>>> = HashMap::with_capacity(8);
-
-        let mut received = false;
-        let mut lowest_tp_ts = 0;
-
-        let mut alpha_control : HashSet<usize> = HashSet::with_capacity(4);
         let top_chain = Antichain::from_elem(Top);
+
+        let mut max_tp: Option<usize> = None;
 
         let output_stream = self.future_ternary_frontier(&rhs_stream, &time_stream,Pipeline, Pipeline, Pipeline, "Negative Until",move |capability, _| {
             let mut cap = Some(capability);
-            let mut notificator = FrontierNotificator::default();
+            let mut clean_up_notificator = FrontierNotificator::default();
 
             move |time_input, lhs_input,  rhs_input, output| {
                 time_input.for_each(|time, data| {
                     if let TimePoint(tp) = time.time().clone() {
-                        notificator.notify_at(time.delayed(&TimePoint(tp)));
+                        clean_up_notificator.notify_at(time.delayed(&TimePoint(tp)));
                         for ts in data.drain(..) {
-                            time_table.entry(tp).or_insert_with(|| ts);
-                            if !received {
-                                lowest_tp_ts = tp;
-                                received = true;
-                                ts_to_tp.entry(ts).or_insert_with(|| (tp, tp));
-                            } else {
-                                lowest_tp_ts = min(lowest_tp_ts, tp);
-                                if ts_to_tp.contains_key(&ts) {
-                                    if let Some(tup) = ts_to_tp.get_mut(&ts) {
-                                        tup.0 = min(tup.0, tp);
-                                        tup.1 = max(tup.1, tp);
-                                    }
-                                } else {
-                                    ts_to_tp.entry(ts).or_insert_with(|| (tp, tp));
-                                }
+                            if !(interval.is_infinite() && interval.get_raw_start() == 0) {
+                                obs_seq.insert(tp, ts);
                             }
                         }
                     }
@@ -700,93 +680,48 @@ impl<G: Scope<Timestamp = TDataTime>> FutureOperators<G> for MonitorStream<G> {
 
                 lhs_input.for_each(|time, data| {
                     if let TimePoint(tp) = time.time().clone() {
-                        notificator.notify_at(time.delayed(&TimePoint(tp)));
+                        max_tp = if let Some(curr_max_tp) = max_tp { Some(max(curr_max_tp, tp)) } else { Some(tp) };
+                        clean_up_notificator.notify_at(time.delayed(&TimePoint(tp)));
                         for tuple in data.drain(..) {
-                            if !alphas.contains_key(&tuple) {
-                                let mut ds = PartialSequence::empty();
-                                let _ = ds.insert(tp);
-                                alphas.insert(tuple.clone(), (ds, HashMap::new()));
+                            if alphas.contains_key(&tuple) {
+                                let _ = alphas.get_mut(&tuple).unwrap().insert_alpha(tp, &mut obs_seq);
                             } else {
-                                alphas.entry(tuple.clone()).or_default().0.insert(tp);
+                                let mut pseq = init_overlap_free_future_neg_until(interval);
+                                let _ = pseq.insert_alpha(tp, &mut obs_seq);
+                                alphas.insert(tuple, pseq);
                             }
-
-                            alpha_control.insert(tp);
                         };
                     }
                 });
 
                 rhs_input.for_each(|time, data| {
                     if let TimePoint(tp) = time.time().clone() {
-                        notificator.notify_at(time.delayed(&TimePoint(tp)));
+                        max_tp = if let Some(curr_max_tp) = max_tp { Some(max(curr_max_tp, tp)) } else { Some(tp) };
+                        clean_up_notificator.notify_at(time.delayed(&TimePoint(tp)));
                         for tuple in data.drain(..) {
-                            // add betas
+                            //println!("@{tp} {:?}", tuple.clone());
                             let key_assignments = split_keys_values(tuple.clone(), rhs_index_location.clone());
-                            let tp_exists = unique_beta.contains_key(&tp);
-                            let beta_exists = unique_beta.entry(tp).or_default().contains(&tuple);
-                            if !(tp_exists && beta_exists) {
-                                // get alpha
-                                if !alphas.contains_key(&key_assignments) {
-                                    let mut tmp = HashMap::with_capacity(2);
-                                    tmp.insert(tp, vec![tuple.clone()]);
-                                    alphas.insert(key_assignments.clone(), (PartialSequence::empty(), tmp));
-                                } else {
-                                    // add subscriber
-                                    let (_, map) = alphas.entry(key_assignments).or_default();
-                                    map.entry(tp).or_default().push(tuple.clone());
-                                }
-
-                                if interval.get_raw_start() == 0 {
-                                    //println!("Send at RHS: @{tp}  {:?}", tuple);
-                                    output.session(&time).give(tuple.clone());
-                                    unique_res.entry(tp).or_default().insert(tuple.clone());
-                                }
-
-                                // add new beta
-                                unique_beta.entry(tp).or_default().insert(tuple);
+                            if alphas.contains_key(&key_assignments) {
+                                let res = alphas.get_mut(&key_assignments).unwrap().insert_beta(tuple, tp, &mut obs_seq);
+                                stream_out_range(res.1, res.0, &mut results);
+                            } else {
+                                let mut pseq = init_overlap_free_future_neg_until(interval);
+                                let res = pseq.insert_beta(tuple, tp, &mut obs_seq);
+                                stream_out_range(res.1, res.0, &mut results);
+                                alphas.insert(key_assignments, pseq);
                             }
-                        };
+                        }
                     }
                 });
 
-                notificator.for_each(&[time_input.frontier(), lhs_input.frontier(), rhs_input.frontier()],|time, _| {
+                clean_up_notificator.for_each(&[time_input.frontier(), lhs_input.frontier(), rhs_input.frontier()],|time, _| {
                     if let TimePoint(frontier_tp) = time.time().clone() {
 
                         // given the alphas and betas, eliminate betas and or output values
-                        out(anti_temporal_until(frontier_tp, &mut alphas, &mut time_table, interval, lowest_tp_ts), &mut results, &mut unique_res);
+                        //out(anti_temporal_until(frontier_tp, &mut alphas, &mut time_table, interval, lowest_tp_ts), &mut results, &mut unique_res);
 
                         // send results
-                        if let Some(capas) = cap.as_mut() {
-                            results.iter_mut().for_each(|(tp_tmp, data)| {
-                                output.session(&capas.delayed(&TimePoint(*tp_tmp))).give_iterator(data.drain(..));
-                            });
-                        }
 
-                        if !interval.is_infinite() {
-                            let b = interval.get_raw_end();
-                            // get the ts of the frontier tp
-                            let current_ts = *time_table.entry(frontier_tp).or_default();
-
-                            if !(b > current_ts) {
-                                let cut_off = current_ts - b;
-                                let mut to_remove = Vec::new();
-
-                                if let Some((_low, up)) = ts_to_tp.get_mut(&cut_off) {
-                                    let range: Vec<usize> = (lowest_tp_ts..(*up + 1)).collect();
-                                    to_remove = range;
-                                }
-
-                                for t in to_remove {
-                                    if let Some(cap) = cap.as_mut() {
-                                        cap.downgrade(&TimePoint(t + 1));
-                                        lowest_tp_ts = t + 1;
-                                    }
-
-                                    results.remove(&t);
-                                    unique_res.remove(&t).unwrap_or_default();
-                                    unique_beta.remove(&t).unwrap_or_default();
-                                }
-                            }
-                        }
                     }
                 });
 
@@ -798,33 +733,4 @@ impl<G: Scope<Timestamp = TDataTime>> FutureOperators<G> for MonitorStream<G> {
 
         (rhs_attrs.clone(), output_stream)
     }
-}
-
-fn anti_temporal_until(frontier: usize, alphas : &mut HashMap<Vec<Constant>, (PartialSequence, HashMap<usize, Vec<Vec<Constant>>>)>, tp_to_ts : &mut HashMap<usize, usize>, interval : TimeInterval, lowest_tp : usize) -> Vec<(usize, Vec<Constant>)> {
-    let mut res = Vec::new();
-    let mut keys = Vec::with_capacity(alphas.len());
-    for key in alphas.keys() { keys.push(key.clone()); }
-
-    for key in keys {
-        let (alpha_ds, tmp) = alphas.entry(key.clone()).or_default();
-        for (sub, values) in tmp.iter_mut() {
-            if tp_to_ts.contains_key(sub) && *sub <= frontier {
-                for tup in values.drain(..) {
-                    let beta_ts = *tp_to_ts.entry(sub.clone()).or_default();
-                    for tps in (lowest_tp..*sub).rev() {
-                        if !alpha_ds.contains(tps) {
-                            let frontier_ts = *tp_to_ts.entry(tps.clone()).or_default();
-                            if if interval.is_infinite() { false } else { frontier_ts + interval.get_raw_end() < beta_ts } { break }
-                            if mem_until(beta_ts, frontier_ts, interval) {
-                                res.push((tps, tup.clone()));
-                            }
-                        } else { break }
-                    }
-                }
-            }
-        }
-        tmp.retain(|_,v| { !v.is_empty() })
-    }
-
-    return res
 }
