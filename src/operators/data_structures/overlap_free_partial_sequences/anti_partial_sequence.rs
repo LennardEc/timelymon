@@ -349,22 +349,23 @@ impl AntiSatisfactionDs for AntiPartialSequence {
     }
 
     fn future_from_to(self: &mut Self, frontier: usize) -> Option<AntiIntervals> {
-        if frontier > 0 { return None }
+        if frontier == 0 { return None }
 
         let start = frontier-1;
         if let Some(interval) = self.get_suffix(start) {
             match interval {
                 Literal(a) => {
-
+                    if a == start { Some(Literal(start)) } else { None }
                 }
                 Interval(a, b) => {
-
+                    if start <= b {
+                        Some(if start == a { Literal(a) } else { Interval(a, start) })
+                    } else { None }
                 }
                 InfInterval(a) => {
-
+                    Some(if start == a { Literal(a) } else { Interval(a, start) })
                 }
-            };
-            None
+            }
         } else { None }
     }
 
@@ -459,6 +460,31 @@ mod test {
         assert_eq!(None, p.past_from_to(22, 24));
         assert_eq!(None, p.past_from_to(23, 23));
         assert_eq!(Some(Literal(23)), p.past_from_to(23, 50));
+    }
+
+    #[test]
+    fn future_from_to_test() {
+        let mut p = AntiPartialSequence::empty();
+        p.satisfactions = vec![Interval(5,10), Interval(12,20), Literal(23), InfInterval(25)];
+
+        assert_eq!(Some(Interval(5, 10)), p.future_from_to( 11));
+        assert_eq!(Some(Interval(5, 9)), p.future_from_to( 10));
+        assert_eq!(Some(Interval(5, 8)), p.future_from_to( 9));
+
+        assert_eq!(None, p.future_from_to( 5));
+        assert_eq!(None, p.future_from_to( 4));
+
+        assert_eq!(Some(Interval(12,20)), p.future_from_to( 21));
+        assert_eq!(None, p.future_from_to( 22));
+        assert_eq!(Some(Literal(12)), p.future_from_to( 13));
+        assert_eq!(Some(Interval(12,13)), p.future_from_to( 14));
+
+        assert_eq!(Some(Literal(23)), p.future_from_to( 24));
+        assert_eq!(None, p.future_from_to( 25));
+
+        assert_eq!(Some(Literal(25)), p.future_from_to(26));
+        assert_eq!(Some(Interval(25,27)), p.future_from_to(28));
+        assert_eq!(Some((Interval(25, 29))), p.future_from_to(30));
     }
 
     #[test]
