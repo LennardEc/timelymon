@@ -2,8 +2,9 @@ use std::cmp::Ordering;
 use std::collections::{BTreeSet, HashMap};
 use std::ops::Range;
 use crate::operators::data_structures::observation_sequence::ObservationSequence;
-use crate::operators::data_structures::overlap_free_partial_sequences::anti_partial_sequence::AntiPartialSequence;
-use crate::operators::data_structures::overlap_free_partial_sequences::future_neg_until::variant_0_b;
+use crate::operators::data_structures::overlap_free_partial_sequences::anti_partial_sequence::{AntiPartialSequence, AntiSatisfactionDs};
+use crate::operators::data_structures::overlap_free_partial_sequences::future_neg_until::{variant_0_b, variant_0_inf};
+use crate::operators::data_structures::shared_functionalities::min_tp;
 use crate::parser::formula_syntax_tree::Constant;
 use crate::timeunits::TimeInterval;
 use crate::types::Valuation;
@@ -171,6 +172,114 @@ impl OverlapFreePartialSequencesFuture for NegativeBetaAlphaSequence0A {
     }
 
     fn min_tp(self: &mut Self) -> Option<usize> {
+        let mut min_opt: Option<usize> = None;
+        self.subscribers.iter().for_each(|(_,v)| {
+            if let Some(beta) = v.satisfactions_sat_0.get(0) {
+                min_opt = min_tp(min_opt, beta.tp);
+            }
+        });
+        min_opt
+    }
+
+    fn contains_tp(self: &mut Self, tp: usize) -> bool { self.satisfactions.contains(tp) }
+}
+
+impl OverlapFreePartialSequencesFuture for NegativeBetaAlphaSequence0Inf {
+    fn compute_sats(self: &mut Self, alpha_frontier: usize, _obs_seq: &mut ObservationSequence) -> Vec<(Valuation, Vec<Range<usize>>)> {
+        variant_0_inf::compute_beta(self, alpha_frontier)
+    }
+
+    fn compute_beta(self: &mut Self, alpha_frontier: usize, _obs_seq: &mut ObservationSequence, beta_updates: Vec<Valuation>) -> Vec<(Valuation, Vec<Range<usize>>)> {
+        variant_0_inf::compute_beta_subset(self, alpha_frontier, beta_updates)
+    }
+
+    fn insert_alpha(self: &mut Self, tp: usize, _obs_seq: &mut ObservationSequence) -> Vec<(Valuation, Vec<Range<usize>>)> {
+        variant_0_inf::insert_alpha_variant_0_inf(self, tp); vec![]
+    }
+
+    fn insert_beta(self: &mut Self, tuple: Valuation, tp: usize, _obs_seq: &mut ObservationSequence) -> (Valuation, Vec<Range<usize>>) {
+        variant_0_inf::insert_beta_variant_0_inf(self, tuple, tp)
+    }
+
+    fn insert_time(self: &mut Self, _obs_seq: &mut ObservationSequence, _relevant_range: Range<usize>, _tp: usize) -> Vec<(Valuation, Vec<Range<usize>>)> { vec![] }
+
+    fn clean_up(self: &mut Self, frontier_tp: usize, obs_seq: &mut ObservationSequence) -> bool {
+        todo!()
+    }
+
+    fn min_tp(self: &mut Self) -> Option<usize> {
+        let mut min_opt: Option<usize> = None;
+        self.subscribers.iter().for_each(|(_,v)| {
+            if let Some(beta) = v.satisfactions_sat_0.get(0) {
+                min_opt = min_tp(min_opt, beta.tp);
+            }
+        });
+        min_opt
+    }
+
+    fn contains_tp(self: &mut Self, tp: usize) -> bool { self.satisfactions.contains(tp) }
+}
+
+impl OverlapFreePartialSequencesFuture for NegativeBetaAlphaSequenceAInf {
+    fn compute_sats(self: &mut Self, alpha_frontier: usize, obs_seq: &mut ObservationSequence) -> Vec<(Valuation, Vec<Range<usize>>)> {
+        todo!()
+    }
+
+    fn compute_beta(self: &mut Self, alpha_frontier: usize, obs_seq: &mut ObservationSequence, beta_updates: Vec<Valuation>) -> Vec<(Valuation, Vec<Range<usize>>)> {
+        todo!()
+    }
+
+    fn insert_alpha(self: &mut Self, tp: usize, obs_seq: &mut ObservationSequence) -> Vec<(Valuation, Vec<Range<usize>>)> {
+        todo!()
+    }
+
+    fn insert_beta(self: &mut Self, tuple: Valuation, tp: usize, obs_seq: &mut ObservationSequence) -> (Valuation, Vec<Range<usize>>) {
+        todo!()
+    }
+
+    fn insert_time(self: &mut Self, obs_seq: &mut ObservationSequence, relevant_range: Range<usize>, tp: usize) -> Vec<(Valuation, Vec<Range<usize>>)> {
+        todo!()
+    }
+
+    fn clean_up(self: &mut Self, frontier_tp: usize, obs_seq: &mut ObservationSequence) -> bool {
+        todo!()
+    }
+
+    fn min_tp(self: &mut Self) -> Option<usize> {
+        todo!()
+    }
+
+    fn contains_tp(self: &mut Self, tp: usize) -> bool {
+        todo!()
+    }
+}
+
+impl OverlapFreePartialSequencesFuture for NegativeBetaAlphaSequenceAB {
+    fn compute_sats(self: &mut Self, alpha_frontier: usize, obs_seq: &mut ObservationSequence) -> Vec<(Valuation, Vec<Range<usize>>)> {
+        todo!()
+    }
+
+    fn compute_beta(self: &mut Self, alpha_frontier: usize, obs_seq: &mut ObservationSequence, beta_updates: Vec<Valuation>) -> Vec<(Valuation, Vec<Range<usize>>)> {
+        todo!()
+    }
+
+    fn insert_alpha(self: &mut Self, tp: usize, obs_seq: &mut ObservationSequence) -> Vec<(Valuation, Vec<Range<usize>>)> {
+        todo!()
+    }
+
+    fn insert_beta(self: &mut Self, tuple: Valuation, tp: usize, obs_seq: &mut ObservationSequence) -> (Valuation, Vec<Range<usize>>) {
+        todo!()
+    }
+
+    fn insert_time(self: &mut Self, obs_seq: &mut ObservationSequence, relevant_range: Range<usize>, tp: usize) -> Vec<(Valuation, Vec<Range<usize>>)> {
+        todo!()
+    }
+
+    fn clean_up(self: &mut Self, frontier_tp: usize, obs_seq: &mut ObservationSequence) -> bool {
+        todo!()
+    }
+
+    fn min_tp(self: &mut Self) -> Option<usize> {
         todo!()
     }
 
@@ -181,7 +290,34 @@ impl OverlapFreePartialSequencesFuture for NegativeBetaAlphaSequence0A {
 
 
 
-
 pub fn init_overlap_free_future_neg_until(interval: TimeInterval) -> Box<dyn OverlapFreePartialSequencesFuture> {
+    if interval.get_raw_start() == 0 {
+        if interval.is_infinite() {
+            Box::new(NegativeBetaAlphaSequence0Inf {
+                satisfactions: AntiPartialSequence::empty(),
+                subscribers: HashMap::new(),
+            })
+        } else {
+            Box::new(NegativeBetaAlphaSequence0A {
+                satisfactions: AntiPartialSequence::empty(),
+                subscribers: HashMap::new(),
+                interval,
+            })
+        }
+    } else {
+        if interval.is_infinite() {
+            Box::new(NegativeBetaAlphaSequenceAInf {
+                satisfactions: AntiPartialSequence::empty(),
+                subscribers: HashMap::new(),
+                interval,
+            })
+        } else {
+            Box::new(NegativeBetaAlphaSequenceAB {
+                satisfactions: AntiPartialSequence::empty(),
+                subscribers: HashMap::new(),
+                interval,
+            })
+        }
+    }
 
 }

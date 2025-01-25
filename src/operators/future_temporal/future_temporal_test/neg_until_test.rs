@@ -5,10 +5,11 @@ mod test {
     use timely::dataflow::operators::capture::Extract;
     use crate::operators::future_temporal::future_operators::{FutureOperators};
     use crate::operators::support::support_operators::SupportOperators;
-    use crate::operators::test_infrastructure::{NUM_WORKERS, permutations, sort_operator_result, StreamData};
+    use crate::operators::test_infrastructure::{NUM_WORKERS, permutations, print_operator_result_t, sort_operator_result, StreamData};
     use crate::parser::formula_syntax_tree::Constant;
     use crate::parser::formula_syntax_tree::Constant::Int;
     use crate::timeunits::TimeInterval;
+    use crate::tools::shared_functions::print_operator_result;
     use crate::TS;
     use crate::types::{default_options, Valuation, TDataTime};
     use crate::types::TDataTime::{TimePoint, Top};
@@ -449,7 +450,12 @@ mod test {
             }).collect();
 
         sort_operator_result(&mut actual_res);
+        //println!("Actual:");
+        //print_operator_result_t(&actual_res);
+
         sort_operator_result(&mut expected_res);
+        //println!("Expected:");
+        //print_operator_result_t(&expected_res);
         assert_eq!(expected_res, actual_res);
     }
 }

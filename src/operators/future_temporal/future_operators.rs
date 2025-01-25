@@ -653,9 +653,8 @@ impl<G: Scope<Timestamp = TDataTime>> FutureOperators<G> for MonitorStream<G> {
         // data structures
         // alpha_tuple -> SatisfactionDs
         let mut alphas: HashMap<Vec<Constant>, Box<dyn crate::operators::data_structures::overlap_free_partial_sequences::future_neg_until::overlap_free_anti_partial_sequence::OverlapFreePartialSequencesFuture>> = HashMap::with_capacity(8);
-        // tp -> ts mapping
-
         let mut obs_seq = ObservationSequence::init(Future);
+
         // Result: save time together with data, in each iteration iterate of each non empty entrance and send data
         let mut results: HashMap<usize, Vec<Valuation>> = HashMap::with_capacity(8);
         let top_chain = Antichain::from_elem(Top);
@@ -714,14 +713,34 @@ impl<G: Scope<Timestamp = TDataTime>> FutureOperators<G> for MonitorStream<G> {
                     }
                 });
 
+
+
+                let lhs_frontier = lhs_input.frontier().frontier();
+                let frontier_lhs = lhs_frontier.as_option();
+                let max_relevant_tp = if let Some(TimePoint(curr_frontier_tp)) = frontier_lhs {
+                    *curr_frontier_tp
+                } else { max_tp.unwrap_or(0)+1 };
+
+                // max_relevant_tp is inclusive
+                for (_, betas) in alphas.iter_mut() {
+                    let min_relevant_tp = betas.min_tp().unwrap_or(0);
+                    //println!("max {:?}\n   {:?}\n  {:?}", max_relevant_tp, !(min_relevant_tp..max_relevant_tp+1).is_empty(), (min_relevant_tp..max_relevant_tp+1));
+                    if !(min_relevant_tp..max_relevant_tp+1).is_empty() && max_relevant_tp > 0 {
+                        for res in betas.compute_sats(max_relevant_tp, &mut obs_seq) {
+                            stream_out_range(res.1, res.0, &mut results);
+                        }
+                    }
+                }
+
+                results.drain().for_each(|(tp_tmp, data)| {
+                    if let Some(capas) = cap.as_mut() {
+                        output.session(&capas.delayed(&TimePoint(tp_tmp))).give_container(&mut data.clone())
+                    }
+                });
+
                 clean_up_notificator.for_each(&[time_input.frontier(), lhs_input.frontier(), rhs_input.frontier()],|time, _| {
                     if let TimePoint(frontier_tp) = time.time().clone() {
-
-                        // given the alphas and betas, eliminate betas and or output values
-                        //out(anti_temporal_until(frontier_tp, &mut alphas, &mut time_table, interval, lowest_tp_ts), &mut results, &mut unique_res);
-
-                        // send results
-
+                        // clean_up
                     }
                 });
 

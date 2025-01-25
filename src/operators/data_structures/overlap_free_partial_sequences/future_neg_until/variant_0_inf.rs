@@ -72,7 +72,7 @@ fn remove_loop(betas: &mut FutureSats0, pred_index: usize, lowest: usize) -> (Ve
     let mut update_counter = 0usize;
     let mut offset = 0usize;
     let mut remove_stack = Vec::new();
-    if pred_index == 0 {return (vec![], 0, 1)}
+    if pred_index == 0 {return (vec![], 0, 0)}
     let mut index = pred_index - 1;
     loop {
         if let Some(pred_next) = betas.satisfactions_sat_0.get(index) {
@@ -171,11 +171,14 @@ fn handle_pred_succ(betas: &mut FutureSats0, sat: FutureSat0, pred_index: usize,
 
 pub fn compute_beta(betas: &mut NegativeBetaAlphaSequence0Inf, alpha_frontier: usize) -> Vec<(Valuation, Vec<Range<usize>>)> {
     let mut result = Vec::new();
+    //println!("\n\n");
     for (tuple, beta) in betas.subscribers.iter_mut() {
         let mut updates = Vec::new();
         for (index, b) in beta.satisfactions_sat_0.iter().enumerate() {
-            if b.tp <= alpha_frontier {
-                if let Some(intervals) = betas.satisfactions.future_from_to(alpha_frontier) {
+            if b.tp < alpha_frontier {
+                //println!("{:?}\nb.tp {:?} <= alpha {:?}", tuple, b.tp, alpha_frontier);
+                //println!("Sats {:?}\n  {:?}", betas.satisfactions.clone().satisfactions, betas.satisfactions.future_from_to(b.tp));
+                if let Some(intervals) = betas.satisfactions.future_from_to(b.tp) {
                     updates.push((index, intervals));
                 }
             } else { break }

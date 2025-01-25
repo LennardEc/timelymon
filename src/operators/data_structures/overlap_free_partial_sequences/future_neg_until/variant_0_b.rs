@@ -73,7 +73,7 @@ fn remove_loop(betas: &mut FutureSats0, pred_index: usize, lowest: usize) -> (Ve
     let mut update_counter = 0usize;
     let mut offset = 0usize;
     let mut remove_stack = Vec::new();
-    if pred_index == 0 {return (vec![], 0, 1)}
+    if pred_index == 0 {return (vec![], 0, 0)}
     let mut index = pred_index - 1;
     loop {
         if let Some(pred_next) = betas.satisfactions_sat_0.get(index) {
