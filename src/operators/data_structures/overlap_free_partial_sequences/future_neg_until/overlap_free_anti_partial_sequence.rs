@@ -17,6 +17,7 @@ pub trait OverlapFreePartialSequencesFuture {
     fn insert_time(self: &mut Self, obs_seq: &mut ObservationSequence, relevant_range: Range<usize>, tp: usize) -> Vec<(Valuation, Vec<Range<usize>>)>;
     fn clean_up(self: &mut Self, frontier_tp: usize, obs_seq: &mut ObservationSequence) -> bool;
     fn min_tp(self: &mut Self) -> Option<usize>;
+    fn has_gap(self: &mut Self, tp: usize) -> Option<usize>;
     fn contains_tp(self: &mut Self, tp: usize) -> bool;
 }
 
@@ -181,6 +182,10 @@ impl OverlapFreePartialSequencesFuture for NegativeBetaAlphaSequence0A {
         min_opt
     }
 
+    fn has_gap(self: &mut Self, tp: usize) -> Option<usize> {
+        self.satisfactions.has_gap(tp)
+    }
+
     fn contains_tp(self: &mut Self, tp: usize) -> bool { self.satisfactions.contains(tp) }
 }
 
@@ -203,8 +208,8 @@ impl OverlapFreePartialSequencesFuture for NegativeBetaAlphaSequence0Inf {
 
     fn insert_time(self: &mut Self, _obs_seq: &mut ObservationSequence, _relevant_range: Range<usize>, _tp: usize) -> Vec<(Valuation, Vec<Range<usize>>)> { vec![] }
 
-    fn clean_up(self: &mut Self, frontier_tp: usize, obs_seq: &mut ObservationSequence) -> bool {
-        todo!()
+    fn clean_up(self: &mut Self, frontier_tp: usize, _obs_seq: &mut ObservationSequence) -> bool {
+        variant_0_inf::clean_up_0_inf(self, frontier_tp)
     }
 
     fn min_tp(self: &mut Self) -> Option<usize> {
@@ -215,6 +220,10 @@ impl OverlapFreePartialSequencesFuture for NegativeBetaAlphaSequence0Inf {
             }
         });
         min_opt
+    }
+
+    fn has_gap(self: &mut Self, tp: usize) -> Option<usize> {
+        self.satisfactions.has_gap(tp)
     }
 
     fn contains_tp(self: &mut Self, tp: usize) -> bool { self.satisfactions.contains(tp) }
@@ -249,6 +258,10 @@ impl OverlapFreePartialSequencesFuture for NegativeBetaAlphaSequenceAInf {
         todo!()
     }
 
+    fn has_gap(self: &mut Self, tp: usize) -> Option<usize> {
+        self.satisfactions.has_gap(tp)
+    }
+
     fn contains_tp(self: &mut Self, tp: usize) -> bool {
         todo!()
     }
@@ -281,6 +294,10 @@ impl OverlapFreePartialSequencesFuture for NegativeBetaAlphaSequenceAB {
 
     fn min_tp(self: &mut Self) -> Option<usize> {
         todo!()
+    }
+
+    fn has_gap(self: &mut Self, tp: usize) -> Option<usize> {
+        self.satisfactions.has_gap(tp)
     }
 
     fn contains_tp(self: &mut Self, tp: usize) -> bool {

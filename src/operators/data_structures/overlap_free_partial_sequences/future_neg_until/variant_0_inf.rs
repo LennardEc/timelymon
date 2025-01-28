@@ -254,7 +254,7 @@ fn update_loop(sats: &mut FutureSats0, updates: Vec<(usize, AntiIntervals)>) -> 
 }
 
 pub fn clean_up_0_inf(alphas: &mut NegativeBetaAlphaSequence0Inf, frontier_tp: usize) -> bool {
-    /*alphas.subscribers.retain(|_, betas| {
+    alphas.subscribers.retain(|_, betas| {
         betas.timepoints.remove(&frontier_tp);
         let mut remove = false;
         if let Some(beta) = betas.satisfactions_sat_0.get(0) {
@@ -266,6 +266,5 @@ pub fn clean_up_0_inf(alphas: &mut NegativeBetaAlphaSequence0Inf, frontier_tp: u
         !betas.satisfactions_sat_0.is_empty()
     });
 
-    !(alphas.subscribers.is_empty())*/
-    todo!()
+    !(alphas.subscribers.is_empty())
 }

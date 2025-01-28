@@ -739,9 +739,40 @@ impl<G: Scope<Timestamp = TDataTime>> FutureOperators<G> for MonitorStream<G> {
                 });
 
                 clean_up_notificator.for_each(&[time_input.frontier(), lhs_input.frontier(), rhs_input.frontier()],|time, _| {
-                    if let TimePoint(frontier_tp) = time.time().clone() {
-                        // clean_up
-                    }
+                   /* if let TimePoint(frontier_tp) = time.time().clone() {
+                        if let Literal(current_ts) = obs_seq.associated_interval_ts_exact(frontier_tp, frontier_tp)  {
+                            let upper_bound = interval.get_raw_start();
+                            if upper_bound <= current_ts {
+                                let cut_off = current_ts - upper_bound;
+                                match obs_seq.associated_interval_ts_exact(cut_off, cut_off) {
+                                    Literal(a) | InfinityIntervalsReturn::Interval(a, _) => {
+                                        let mut gaps: Vec<usize> = Vec::with_capacity(alphas.len());
+                                        let mut no_gap = false;
+                                        alphas.iter_mut().for_each(|(_, pseq)| {
+                                            if let Some(gap) = pseq.has_gap(frontier_tp) {
+                                                gaps.push(gap)
+                                            } else { no_gap = true }
+                                        });
+
+                                        let max_gap = if !no_gap && !gaps.is_empty() { gaps.iter().max() } else { None };
+                                        if let Some(max_gaps) = max_gap {
+                                            if let Some(cap) = cap.as_mut() {
+                                                cap.downgrade(&TimePoint(*max_gaps));
+                                            }
+                                        }
+
+                                        alphas.retain(|_, beta| {
+                                            beta.clean_up(a, &mut obs_seq, max_gap)
+                                        });
+
+                                        obs_seq.clean_up(a);
+                                    }
+                                    _ => {}
+                                };
+                            }
+                        }
+
+                    }*/
                 });
 
                 if [time_input.frontier(), lhs_input.frontier(), rhs_input.frontier()].iter().all(|f| !f.less_equal(&Top) || f.frontier() == top_chain.borrow()) {

@@ -70,6 +70,51 @@ mod test {
     }
 
     #[test]
+    fn test_neg_until_random0b() {
+        //alphas
+        let data_lhs = vec![
+            vec![StreamData::D(0, vec![24])
+            ],
+            vec![StreamData::D(1, vec![24])
+            ],
+            vec![StreamData::D(2, vec![24])
+            ],
+        ];
+
+        // betas
+        let data_rhs = vec![
+            vec![StreamData::M(0, true)],
+            vec![StreamData::D(1, vec![1, 1])],
+            vec![StreamData::D(2, vec![1, 2]),
+                 StreamData::D(2, vec![1, 24]),
+                 StreamData::D(2, vec![1, 23]),
+            ],
+        ];
+
+        let expected = vec![
+            (0, vec![(0, vec![1,1])]),
+            (1, vec![(0, vec![1,1]), (1, vec![1,2]), (1, vec![1, 23])]),
+            (2, vec![(2, vec![1,2]), (2, vec![1, 24]), (2, vec![1, 23])])
+        ];
+
+        let times = vec![(0,0), (1,1), (2,2), (3,3)];
+
+        let lhs_attrs: Vec<String> = vec!["y".into()];
+        let rhs_attrs: Vec<String> = vec!["x".into(), "y".into()];
+
+        let time_interval = TimeInterval::new(TS::new(0), TS::new(1));
+
+        let vecs = &[0, 1, 2];
+        let permuts = permutations(vecs);
+
+        for rhs in permuts.clone() {
+            for lhs in permuts.clone() {
+                test_negative_until_property(data_lhs.clone(), data_rhs.clone(), lhs_attrs.clone(), rhs_attrs.clone(), times.clone(), expected.clone(), rhs.clone(), lhs.clone(), time_interval);
+            }
+        }
+    }
+
+    #[test]
     fn test_neg_until_random() {
         //alphas
         let data_lhs = vec![
@@ -450,12 +495,12 @@ mod test {
             }).collect();
 
         sort_operator_result(&mut actual_res);
-        //println!("Actual:");
-        //print_operator_result_t(&actual_res);
+        println!("Actual:");
+        print_operator_result_t(&actual_res);
 
         sort_operator_result(&mut expected_res);
-        //println!("Expected:");
-        //print_operator_result_t(&expected_res);
+        println!("\nExpected:");
+        print_operator_result_t(&expected_res);
         assert_eq!(expected_res, actual_res);
     }
 }

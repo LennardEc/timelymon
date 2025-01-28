@@ -65,6 +65,7 @@ pub trait AntiSatisfactionDs {
     fn past_from_to(self: &mut Self, start: usize, end: usize) -> Option<AntiIntervals>;
     fn future_from_to(self: &mut Self, end: usize) -> Option<AntiIntervals>;
     fn contains(self: &mut Self, tp: usize) -> bool;
+    fn has_gap(self: &mut Self, tp: usize) -> Option<usize>;
     fn clean_up(self: &mut Self, time_point: usize);
 }
 
@@ -388,6 +389,18 @@ impl AntiSatisfactionDs for AntiPartialSequence {
                 }
             }
         } else { false }
+    }
+
+    fn has_gap(self: &mut Self, tp: usize) -> Option<usize> {
+        if let Some(index) = find_existing_element(&self.satisfactions, tp) {
+            match self.satisfactions[index] {
+                Literal(a) | Interval(a, _) | InfInterval(a) => {
+                    if a == 0 { None } else { Some(a-1) }
+                }
+            }
+        } else {
+            Some(tp)
+        }
     }
 
 
