@@ -1,9 +1,9 @@
-use std::cmp::Ordering;
+use std::cmp::{min, Ordering};
 use std::collections::{BTreeSet, HashMap};
 use std::ops::Range;
 use crate::operators::data_structures::observation_sequence::ObservationSequence;
 use crate::operators::data_structures::overlap_free_partial_sequences::anti_partial_sequence::{AntiPartialSequence, AntiSatisfactionDs};
-use crate::operators::data_structures::overlap_free_partial_sequences::future_neg_until::{variant_0_b, variant_0_inf};
+use crate::operators::data_structures::overlap_free_partial_sequences::future_neg_until::{variant_0_b, variant_0_inf, variant_a_b, variant_a_inf};
 use crate::operators::data_structures::shared_functionalities::min_tp;
 use crate::parser::formula_syntax_tree::Constant;
 use crate::timeunits::TimeInterval;
@@ -231,61 +231,67 @@ impl OverlapFreePartialSequencesFuture for NegativeBetaAlphaSequence0Inf {
 
 impl OverlapFreePartialSequencesFuture for NegativeBetaAlphaSequenceAInf {
     fn compute_sats(self: &mut Self, alpha_frontier: usize, obs_seq: &mut ObservationSequence) -> Vec<(Valuation, Vec<Range<usize>>)> {
-        todo!()
+        variant_a_inf::compute_beta(self, alpha_frontier, obs_seq)
     }
 
-    fn compute_beta(self: &mut Self, alpha_frontier: usize, obs_seq: &mut ObservationSequence, beta_updates: Vec<Valuation>) -> Vec<(Valuation, Vec<Range<usize>>)> {
-        todo!()
+    fn compute_beta(self: &mut Self, alpha_frontier: usize, obs_seq: &mut ObservationSequence, _beta_updates: Vec<Valuation>) -> Vec<(Valuation, Vec<Range<usize>>)> {
+        variant_a_inf::compute_beta(self, alpha_frontier, obs_seq)
     }
 
-    fn insert_alpha(self: &mut Self, tp: usize, obs_seq: &mut ObservationSequence) -> Vec<(Valuation, Vec<Range<usize>>)> {
-        todo!()
+    fn insert_alpha(self: &mut Self, tp: usize, _obs_seq: &mut ObservationSequence) -> Vec<(Valuation, Vec<Range<usize>>)> {
+        variant_a_inf::insert_alpha_variant_a_inf(self, tp); vec![]
     }
 
-    fn insert_beta(self: &mut Self, tuple: Valuation, tp: usize, obs_seq: &mut ObservationSequence) -> (Valuation, Vec<Range<usize>>) {
-        todo!()
+    fn insert_beta(self: &mut Self, tuple: Valuation, tp: usize, _obs_seq: &mut ObservationSequence) -> (Valuation, Vec<Range<usize>>) {
+        variant_a_inf::insert_beta_variant_a_inf(self, tuple, tp)
     }
 
-    fn insert_time(self: &mut Self, obs_seq: &mut ObservationSequence, relevant_range: Range<usize>, tp: usize) -> Vec<(Valuation, Vec<Range<usize>>)> {
-        todo!()
-    }
+    fn insert_time(self: &mut Self, obs_seq: &mut ObservationSequence, relevant_range: Range<usize>, tp: usize) -> Vec<(Valuation, Vec<Range<usize>>)> { vec![] }
 
     fn clean_up(self: &mut Self, frontier_tp: usize, obs_seq: &mut ObservationSequence) -> bool {
         todo!()
     }
 
     fn min_tp(self: &mut Self) -> Option<usize> {
-        todo!()
+        let mut min_opt = None;
+        self.subscribers.iter().for_each(|(_, beta)| {
+            let parked_min = if let Some(b) = beta.parked.get(0) {Some(b.prev_tp)} else { None };
+            let subs_min = if let Some(b) = beta.satisfactions_sat_a.get(0) {Some(b.prev_tp)} else { None };
+            min_opt = match (parked_min, subs_min) {
+                (Some(x), Some(y)) => Some(min(x,y)),
+                (Some(x), None) | (None, Some(x)) => Some(x),
+                _ => None
+            };
+        });
+        min_opt
     }
 
     fn has_gap(self: &mut Self, tp: usize) -> Option<usize> {
         self.satisfactions.has_gap(tp)
     }
 
-    fn contains_tp(self: &mut Self, tp: usize) -> bool {
-        todo!()
-    }
+    fn contains_tp(self: &mut Self, tp: usize) -> bool { self.satisfactions.contains(tp) }
 }
 
 impl OverlapFreePartialSequencesFuture for NegativeBetaAlphaSequenceAB {
     fn compute_sats(self: &mut Self, alpha_frontier: usize, obs_seq: &mut ObservationSequence) -> Vec<(Valuation, Vec<Range<usize>>)> {
-        todo!()
+        variant_a_b::compute_beta(self, alpha_frontier, obs_seq)
     }
 
-    fn compute_beta(self: &mut Self, alpha_frontier: usize, obs_seq: &mut ObservationSequence, beta_updates: Vec<Valuation>) -> Vec<(Valuation, Vec<Range<usize>>)> {
-        todo!()
+    fn compute_beta(self: &mut Self, alpha_frontier: usize, obs_seq: &mut ObservationSequence, _beta_updates: Vec<Valuation>) -> Vec<(Valuation, Vec<Range<usize>>)> {
+        variant_a_b::compute_beta(self, alpha_frontier, obs_seq)
     }
 
-    fn insert_alpha(self: &mut Self, tp: usize, obs_seq: &mut ObservationSequence) -> Vec<(Valuation, Vec<Range<usize>>)> {
-        todo!()
+    fn insert_alpha(self: &mut Self, tp: usize, _obs_seq: &mut ObservationSequence) -> Vec<(Valuation, Vec<Range<usize>>)> {
+        variant_a_b::insert_alpha_variant_a_b(self, tp); vec![]
     }
 
-    fn insert_beta(self: &mut Self, tuple: Valuation, tp: usize, obs_seq: &mut ObservationSequence) -> (Valuation, Vec<Range<usize>>) {
-        todo!()
+    fn insert_beta(self: &mut Self, tuple: Valuation, tp: usize, _obs_seq: &mut ObservationSequence) -> (Valuation, Vec<Range<usize>>) {
+        variant_a_b::insert_beta_variant_a_b(self, tuple, tp)
     }
 
     fn insert_time(self: &mut Self, obs_seq: &mut ObservationSequence, relevant_range: Range<usize>, tp: usize) -> Vec<(Valuation, Vec<Range<usize>>)> {
-        todo!()
+        vec![]
     }
 
     fn clean_up(self: &mut Self, frontier_tp: usize, obs_seq: &mut ObservationSequence) -> bool {
@@ -293,16 +299,24 @@ impl OverlapFreePartialSequencesFuture for NegativeBetaAlphaSequenceAB {
     }
 
     fn min_tp(self: &mut Self) -> Option<usize> {
-        todo!()
+        let mut min_opt = None;
+        self.subscribers.iter().for_each(|(_, beta)| {
+            let parked_min = if let Some(b) = beta.parked.get(0) {Some(b.prev_tp)} else { None };
+            let subs_min = if let Some(b) = beta.satisfactions_sat_a.get(0) {Some(b.prev_tp)} else { None };
+            min_opt = match (parked_min, subs_min) {
+                (Some(x), Some(y)) => Some(min(x,y)),
+                (Some(x), None) | (None, Some(x)) => Some(x),
+                _ => None
+            };
+        });
+        min_opt
     }
 
     fn has_gap(self: &mut Self, tp: usize) -> Option<usize> {
         self.satisfactions.has_gap(tp)
     }
 
-    fn contains_tp(self: &mut Self, tp: usize) -> bool {
-        todo!()
-    }
+    fn contains_tp(self: &mut Self, tp: usize) -> bool { self.satisfactions.contains(tp) }
 }
 
 
