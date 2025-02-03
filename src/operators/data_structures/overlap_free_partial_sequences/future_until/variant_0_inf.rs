@@ -280,19 +280,12 @@ pub fn clean_up(beta_alpha: &mut BetaAlphaSequence0, frontier_tp: usize, _obs_se
         betas.timepoints.remove(&frontier_tp);
         let mut remove = false;
         if let Some(beta) = betas.satisfactions_sat_0.get(0) {
-            if beta.tp <= frontier_tp && beta.highest_seq < frontier_tp {
-                remove = true;
-            } else { if beta.highest_out <= frontier_tp { remove = true; } }
+            remove = (beta.tp <= frontier_tp && beta.highest_out < frontier_tp) || (beta.highest_out <= frontier_tp);
         }
-
         if remove { let _ = betas.satisfactions_sat_0.remove(0); }
-
         !betas.satisfactions_sat_0.is_empty()
     });
 
-    if let Some(min) = minimal_gap {
-        beta_alpha.satisfactions.clean_up(*min);
-    }
-
+    if let Some(min) = minimal_gap { beta_alpha.satisfactions.clean_up(*min); }
     !(beta_alpha.subscribers.is_empty() && beta_alpha.satisfactions.satisfactions.is_empty())
 }

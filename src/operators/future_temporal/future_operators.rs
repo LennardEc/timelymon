@@ -328,7 +328,7 @@ impl<G: Scope<Timestamp = TDataTime>> FutureOperators<G> for MonitorStream<G> {
                                         let mut gaps: Vec<usize> = Vec::with_capacity(alphas.len());
                                         let mut no_gap = false;
                                         alphas.iter_mut().for_each(|(_, pseq)| {
-                                            if let Some(gap) = pseq.get_pseq().clone().has_gap(*tp) {
+                                            if let Some(gap) = pseq.has_gap(*tp) {
                                                 gaps.push(gap)
                                             } else { no_gap = true }
                                         });
@@ -669,9 +669,9 @@ impl<G: Scope<Timestamp = TDataTime>> FutureOperators<G> for MonitorStream<G> {
                     if let TimePoint(tp) = time.time().clone() {
                         clean_up_notificator.notify_at(time.delayed(&TimePoint(tp)));
                         for ts in data.drain(..) {
-                            if !(interval.is_infinite() && interval.get_raw_start() == 0) {
+                            //if !(interval.is_infinite() && interval.get_raw_start() == 0) {
                                 obs_seq.insert(tp, ts);
-                            }
+                            //}
                         }
                     }
                 });
@@ -738,8 +738,9 @@ impl<G: Scope<Timestamp = TDataTime>> FutureOperators<G> for MonitorStream<G> {
                 });
 
                 clean_up_notificator.for_each(&[time_input.frontier(), lhs_input.frontier(), rhs_input.frontier()],|time, _| {
-                   /* if let TimePoint(frontier_tp) = time.time().clone() {
-                        if let Literal(current_ts) = obs_seq.associated_interval_ts_exact(frontier_tp, frontier_tp)  {
+                   if let TimePoint(frontier_tp) = time.time().clone() {
+                       if let Literal(current_ts) = obs_seq.associated_interval_ts_exact(frontier_tp, frontier_tp)  {
+                            // todo pick between interval.get_raw_start an get_raw_end
                             let upper_bound = interval.get_raw_start();
                             if upper_bound <= current_ts {
                                 let cut_off = current_ts - upper_bound;
@@ -761,17 +762,17 @@ impl<G: Scope<Timestamp = TDataTime>> FutureOperators<G> for MonitorStream<G> {
                                         }
 
                                         alphas.retain(|_, beta| {
-                                            beta.clean_up(a, &mut obs_seq, max_gap)
+                                            beta.clean_up(a,max_gap, &mut obs_seq, )
                                         });
 
-                                        obs_seq.clean_up(a);
+                                        //obs_seq.clean_up(a);
                                     }
                                     _ => {}
                                 };
                             }
                         }
 
-                    }*/
+                    }
                 });
 
                 if [time_input.frontier(), lhs_input.frontier(), rhs_input.frontier()].iter().all(|f| !f.less_equal(&Top) || f.frontier() == top_chain.borrow()) {

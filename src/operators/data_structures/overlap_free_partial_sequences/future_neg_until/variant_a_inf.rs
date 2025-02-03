@@ -341,63 +341,28 @@ fn update_loop(sats: &mut FutureSatsA, pending_updates: Vec<(usize, usize, usize
 }
 
 
-pub fn clean_up_a_inf(alphas: &mut NegativeBetaAlphaSequenceAInf, frontier_tp: usize, obs_seq: &mut ObservationSequence) -> bool {
-    /*alphas.subscribers.retain(|_, betas| {
+pub fn clean_up_a_inf(beta_alpha: &mut NegativeBetaAlphaSequenceAInf, frontier_tp: usize, minimal_gap: Option<&usize>, obs_seq: &mut ObservationSequence) -> bool {
+    beta_alpha.subscribers.retain(|_, betas| {
         let mut remove = false;
         betas.timepoints.remove(&frontier_tp);
-        if let Some(beta) = betas.beta_satisfactions_sat_a.get(0) {
-            if beta.current_tp <= frontier_tp && beta.highest_out < frontier_tp {
-                remove = true;
-            } else {
-                if beta.current_tp <= frontier_tp && beta.highest_out <= frontier_tp {
-                    if let InfinityIntervalsReturn::Literal(beta_ts) = obs_seq.associated_interval_tp(beta.current_tp) {
-                        let max_relevant_ts = beta_ts + alphas.interval.get_raw_end();
-                        let relevant_tp = beta.highest_out+1;
-                        if let InfinityIntervalsReturn::Literal(upper_ts) = obs_seq.associated_interval_tp(relevant_tp) {
-                            if max_relevant_ts < upper_ts {
-                                remove = true;
-                            }
-                        }
-                    }
-                }
-            }
+        if let Some(beta) = betas.satisfactions_sat_a.get(0) {
+            remove = beta.current_tp <= frontier_tp && beta.highest_out < frontier_tp;
         }
 
-        if remove {
-            let _ = betas.beta_satisfactions_sat_a.remove(0);
+        if remove { let _ = betas.satisfactions_sat_a.remove(0); }
+        let mut park_remove = false;
+        if let Some(sats) = betas.parked.get(0) {
+            park_remove = sats.current_tp <= frontier_tp;
         }
 
-        !(betas.beta_satisfactions_sat_a.is_empty() && betas.parked.is_empty())
+        if park_remove { let _ = betas.parked.remove(0); }
+
+        !(betas.satisfactions_sat_a.is_empty() && betas.parked.is_empty())
     });
 
-    let mut flag = false;
-    let mut min_tp = 0usize;
-    for (_, beta) in alphas.subscribers.iter() {
-        let beta_active = if let Some(beta) = beta.beta_satisfactions_sat_a.get(0) { Some(beta.prev_tp) } else { None };
-        let beta_parked = if let Some(beta) = beta.parked.get(0) { Some(beta.prev_tp) } else { None };
-
-        if !flag {
-            match (beta_active, beta_parked) {
-                (Some(tp0), Some(tp1)) => min_tp = min(tp0, tp1),
-                (Some(tp0), None) => min_tp = tp0,
-                (None, Some(tp1)) => min_tp = tp1,
-                _ => {}
-            };
-            flag = true;
-        } else {
-            match (beta_active, beta_parked) {
-                (Some(tp0), Some(tp1)) => min_tp = min(min_tp, min(tp0, tp1)),
-                (Some(tp0), None) => min_tp = min(min_tp,tp0),
-                (None, Some(tp1)) => min_tp = min(min_tp,tp1),
-                _ => {}
-            };
-        }
+    if let Some(min) = minimal_gap {
+        beta_alpha.satisfactions.clean_up(*min);
     }
 
-    if flag && min_tp > 0 && min_tp <= frontier_tp {
-        alphas.satisfactions.clean_up(min_tp-1);
-    }
-
-    !(alphas.subscribers.is_empty() && alphas.satisfactions.satisfactions.is_empty())*/
-    todo!()
+    !(beta_alpha.subscribers.is_empty() && beta_alpha.satisfactions.satisfactions.is_empty())
 }

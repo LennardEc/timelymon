@@ -253,18 +253,16 @@ fn update_loop(sats: &mut FutureSats0, updates: Vec<(usize, AntiIntervals)>) -> 
     results
 }
 
-pub fn clean_up_0_inf(alphas: &mut NegativeBetaAlphaSequence0Inf, frontier_tp: usize) -> bool {
+pub fn clean_up_0_inf(alphas: &mut NegativeBetaAlphaSequence0Inf, frontier_tp: usize, minimal_gap: Option<&usize>) -> bool {
     alphas.subscribers.retain(|_, betas| {
         betas.timepoints.remove(&frontier_tp);
         let mut remove = false;
         if let Some(beta) = betas.satisfactions_sat_0.get(0) {
-            remove = beta.tp <= frontier_tp || beta.highest_out <= frontier_tp;
+            remove = (beta.tp <= frontier_tp && beta.highest_out < frontier_tp) || (beta.highest_out <= frontier_tp);
         }
-
         if remove { let _ = betas.satisfactions_sat_0.remove(0); }
-
         !betas.satisfactions_sat_0.is_empty()
     });
-
-    !(alphas.subscribers.is_empty())
+    if let Some(min) = minimal_gap { alphas.satisfactions.clean_up(*min); }
+    !(alphas.subscribers.is_empty() && alphas.satisfactions.satisfactions.is_empty())
 }
