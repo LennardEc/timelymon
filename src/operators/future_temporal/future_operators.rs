@@ -669,9 +669,7 @@ impl<G: Scope<Timestamp = TDataTime>> FutureOperators<G> for MonitorStream<G> {
                     if let TimePoint(tp) = time.time().clone() {
                         clean_up_notificator.notify_at(time.delayed(&TimePoint(tp)));
                         for ts in data.drain(..) {
-                            //if !(interval.is_infinite() && interval.get_raw_start() == 0) {
-                                obs_seq.insert(tp, ts);
-                            //}
+                            obs_seq.insert(tp, ts);
                         }
                     }
                 });
@@ -712,8 +710,6 @@ impl<G: Scope<Timestamp = TDataTime>> FutureOperators<G> for MonitorStream<G> {
                     }
                 });
 
-
-
                 let lhs_frontier = lhs_input.frontier().frontier();
                 let frontier_lhs = lhs_frontier.as_option();
                 let max_relevant_tp = if let Some(TimePoint(curr_frontier_tp)) = frontier_lhs {
@@ -740,38 +736,48 @@ impl<G: Scope<Timestamp = TDataTime>> FutureOperators<G> for MonitorStream<G> {
                 clean_up_notificator.for_each(&[time_input.frontier(), lhs_input.frontier(), rhs_input.frontier()],|time, _| {
                    if let TimePoint(frontier_tp) = time.time().clone() {
                        if let Literal(current_ts) = obs_seq.associated_interval_ts_exact(frontier_tp, frontier_tp)  {
-                            // todo pick between interval.get_raw_start an get_raw_end
-                            let upper_bound = interval.get_raw_start();
-                            if upper_bound <= current_ts {
-                                let cut_off = current_ts - upper_bound;
-                                match obs_seq.associated_interval_ts_exact(cut_off, cut_off) {
-                                    Literal(a) | InfinityIntervalsReturn::Interval(a, _) => {
-                                        let mut gaps: Vec<usize> = Vec::with_capacity(alphas.len());
-                                        let mut no_gap = false;
-                                        alphas.iter_mut().for_each(|(_, pseq)| {
-                                            if let Some(gap) = pseq.has_gap(frontier_tp) {
-                                                gaps.push(gap)
-                                            } else { no_gap = true }
-                                        });
+                           let upper_bound = if interval.is_infinite() { interval.get_raw_start() } else { interval.get_raw_end() };
+                           if upper_bound <= current_ts {
+                               let cut_off = current_ts - upper_bound;
+                               match obs_seq.associated_interval_ts_exact(cut_off, cut_off) {
+                                   Literal(a) | InfinityIntervalsReturn::Interval(a, _) => {
+                                       if interval.is_infinite() {
+                                           let mut gaps: Vec<usize> = Vec::with_capacity(alphas.len());
+                                           let mut no_gap = false;
+                                           alphas.iter_mut().for_each(|(_, pseq)| {
+                                               if let Some(gap) = pseq.has_gap(frontier_tp) {
+                                                   gaps.push(gap)
+                                               } else { no_gap = true }
+                                           });
 
-                                        let max_gap = if !no_gap && !gaps.is_empty() { gaps.iter().max() } else { None };
-                                        if let Some(max_gaps) = max_gap {
-                                            if let Some(cap) = cap.as_mut() {
-                                                cap.downgrade(&TimePoint(*max_gaps));
-                                            }
-                                        }
+                                           let max_gap = if !no_gap && !gaps.is_empty() { gaps.iter().max() } else { None };
+                                           if let Some(max_gaps) = max_gap {
+                                               if let Some(cap) = cap.as_mut() {
+                                                   cap.downgrade(&TimePoint(*max_gaps));
+                                               }
+                                           }
 
-                                        alphas.retain(|_, beta| {
-                                            beta.clean_up(a,max_gap, &mut obs_seq, )
-                                        });
+                                           alphas.retain(|_, beta| {
+                                               beta.clean_up(a, max_gap, &mut obs_seq)
+                                           });
 
-                                        //obs_seq.clean_up(a);
-                                    }
-                                    _ => {}
-                                };
-                            }
-                        }
+                                           //obs_seq.clean_up(a);
+                                       } else {
+                                           if let Some(cap) = cap.as_mut() {
+                                               //cap.downgrade(&TimePoint(a));
+                                           }
 
+                                           alphas.retain(|_, beta| {
+                                               beta.clean_up(a, None, &mut obs_seq)
+                                           });
+
+                                           //obs_seq.clean_up(a);
+                                       }
+                                   }
+                                   _ => {}
+                               };
+                           }
+                       }
                     }
                 });
 

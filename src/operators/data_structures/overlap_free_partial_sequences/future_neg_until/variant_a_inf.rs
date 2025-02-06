@@ -341,7 +341,7 @@ fn update_loop(sats: &mut FutureSatsA, pending_updates: Vec<(usize, usize, usize
 }
 
 
-pub fn clean_up_a_inf(beta_alpha: &mut NegativeBetaAlphaSequenceAInf, frontier_tp: usize, minimal_gap: Option<&usize>, obs_seq: &mut ObservationSequence) -> bool {
+pub fn clean_up_a_inf(beta_alpha: &mut NegativeBetaAlphaSequenceAInf, frontier_tp: usize, minimal_gap: Option<&usize>, _obs_seq: &mut ObservationSequence) -> bool {
     beta_alpha.subscribers.retain(|_, betas| {
         let mut remove = false;
         betas.timepoints.remove(&frontier_tp);
@@ -350,13 +350,6 @@ pub fn clean_up_a_inf(beta_alpha: &mut NegativeBetaAlphaSequenceAInf, frontier_t
         }
 
         if remove { let _ = betas.satisfactions_sat_a.remove(0); }
-        let mut park_remove = false;
-        if let Some(sats) = betas.parked.get(0) {
-            park_remove = sats.current_tp <= frontier_tp;
-        }
-
-        if park_remove { let _ = betas.parked.remove(0); }
-
         !(betas.satisfactions_sat_a.is_empty() && betas.parked.is_empty())
     });
 

@@ -267,16 +267,12 @@ fn update_loop(sats: &mut FutureSats0, updates: Vec<(usize, usize)>) -> Vec<Rang
     results
 }
 
-pub fn clean_up_0_b(alphas: &mut NegativeBetaAlphaSequence0A, frontier_tp: usize, obs_seq: &mut ObservationSequence) -> bool {
+pub fn clean_up_0_b(alphas: &mut NegativeBetaAlphaSequence0A, frontier_tp: usize, _obs_seq: &mut ObservationSequence) -> bool {
     alphas.subscribers.retain(|_, betas| {
         betas.timepoints.remove(&frontier_tp);
         let mut remove = false;
         if let Some(beta) = betas.satisfactions_sat_0.get(0) {
-            if beta.tp <= frontier_tp && beta.highest_out < frontier_tp {
-                remove = true;
-            } else {
-                if beta.highest_out <= frontier_tp { remove = true; }
-            }
+            remove = (beta.tp <= frontier_tp && beta.highest_out < frontier_tp) || (beta.highest_out <= frontier_tp);
         }
 
         if remove { let _ = betas.satisfactions_sat_0.remove(0); }
@@ -284,19 +280,14 @@ pub fn clean_up_0_b(alphas: &mut NegativeBetaAlphaSequence0A, frontier_tp: usize
         !betas.satisfactions_sat_0.is_empty()
     });
 
-    let mut flag = false;
-    let mut min_tp = 0usize;
+    let mut min_tp = usize::MAX;
     for (_, beta) in alphas.subscribers.iter() {
         if let Some(beta) = beta.satisfactions_sat_0.get(0) {
-            if !flag {
-                min_tp = beta.tp; flag = true;
-            } else {
-                min_tp = min(min_tp, beta.tp);
-            }
+            min_tp = min(min_tp, beta.tp);
         }
     }
 
-    if flag && min_tp > 0 && min_tp <= frontier_tp {
+    if min_tp <= frontier_tp && min_tp > 0 {
         alphas.satisfactions.clean_up(min_tp-1);
     }
 
