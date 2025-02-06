@@ -519,20 +519,14 @@ pub fn clean_up(beta_alpha: &mut BetaAlphaSequence0, frontier_tp: usize, obs_seq
         !betas.beta_satisfactions_sat_0.is_empty()
     });
 
-    let mut flag = false;
-    let mut min_tp = 0usize;
+    let mut min_tp = usize::MAX;
     for (_, beta) in beta_alpha.subscribers.iter() {
         if let Some(beta) = beta.beta_satisfactions_sat_0.get(0) {
-            if !flag {
-                min_tp = beta.tp;
-                flag = true;
-            } else {
-                min_tp = min(min_tp, beta.tp);
-            }
+            min_tp = min(min_tp, beta.tp);
         }
     }
 
-    if flag && min_tp > 0 && min_tp <= frontier_tp {
+    if min_tp <= frontier_tp && min_tp > 0 {
         beta_alpha.satisfactions.clean_up(min_tp-1);
     }
 

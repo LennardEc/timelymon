@@ -388,31 +388,20 @@ pub fn clean_up_a_b(alphas: &mut NegativeBetaAlphaSequenceAB, frontier_tp: usize
         !(betas.beta_satisfactions_sat_a.is_empty() && betas.parked.is_empty())
     });
 
-    let mut flag = false;
-    let mut min_tp = 0usize;
+    let mut min_tp = usize::MAX;
     for (_, beta) in alphas.subscribers.iter() {
         let beta_active = if let Some(beta) = beta.beta_satisfactions_sat_a.get(0) { Some(beta.prev_tp) } else { None };
         let beta_parked = if let Some(beta) = beta.parked.get(0) { Some(beta.prev_tp) } else { None };
 
-        if !flag {
-            match (beta_active, beta_parked) {
-                (Some(tp0), Some(tp1)) => min_tp = min(tp0, tp1),
-                (Some(tp0), None) => min_tp = tp0,
-                (None, Some(tp1)) => min_tp = tp1,
-                _ => {}
-            };
-            flag = true;
-        } else {
-            match (beta_active, beta_parked) {
-                (Some(tp0), Some(tp1)) => min_tp = min(min_tp, min(tp0, tp1)),
-                (Some(tp0), None) => min_tp = min(min_tp,tp0),
-                (None, Some(tp1)) => min_tp = min(min_tp,tp1),
-                _ => {}
-            };
-        }
+        match (beta_active, beta_parked) {
+            (Some(tp0), Some(tp1)) => min_tp = min(min_tp, min(tp0, tp1)),
+            (Some(tp0), None) => min_tp = min(min_tp,tp0),
+            (None, Some(tp1)) => min_tp = min(min_tp,tp1),
+            _ => {}
+        };
     }
 
-    if flag && min_tp > 0 && min_tp <= frontier_tp {
+    if min_tp <= frontier_tp && min_tp > 0 {
         alphas.satisfactions.clean_up(min_tp-1);
     }
 

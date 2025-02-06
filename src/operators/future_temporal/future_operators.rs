@@ -771,7 +771,7 @@ impl<G: Scope<Timestamp = TDataTime>> FutureOperators<G> for MonitorStream<G> {
                                                beta.clean_up(a, None, &mut obs_seq)
                                            });
 
-                                           //obs_seq.clean_up(a);
+                                           obs_seq.clean_up(a);
                                        }
                                    }
                                    _ => {}
