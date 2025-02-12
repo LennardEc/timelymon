@@ -368,11 +368,6 @@ pub fn clean_up_a_b(alphas: &mut NegativeBetaAlphaSequenceAB, frontier_tp: usize
         }
 
         if remove { let _ = betas.satisfactions_sat_a.remove(0); }
-
-        let mut park_remove = false;
-        if let Some(sats) = betas.parked.get(0) {
-            park_remove = sats.current_tp <= frontier_tp;
-        }
         !(betas.satisfactions_sat_a.is_empty() && betas.parked.is_empty())
     });
 
@@ -387,8 +382,9 @@ pub fn clean_up_a_b(alphas: &mut NegativeBetaAlphaSequenceAB, frontier_tp: usize
         }
     }
 
-    if min_tp <= frontier_tp {
-        alphas.satisfactions.clean_up(frontier_tp);
+    if min_tp < frontier_tp && min_tp > 0 {
+        // todo
+        //alphas.satisfactions.clean_up(frontier_tp-1);
     }
 
     !(alphas.subscribers.is_empty() && alphas.satisfactions.satisfactions.is_empty())

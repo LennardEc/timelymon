@@ -16,7 +16,7 @@ def filter_lines(input_file, output_file):
                     values = values.rstrip(')')  # Remove the trailing ')'
                     x0, x1 = map(int, values.split(','))  # Split and convert to integers
                     # Int(288231782), Int(33)
-                    if x0==288815465 and x1==33: #x0==288231782 and x1==33:
+                    if x1==2: #x0==256460190 and x1==2: #x0==288231782 and x1==33:
                         # Write the line to the output file if conditions are met
                         outfile.write(line + '\n')
                 except (ValueError, IndexError):
@@ -31,8 +31,8 @@ def filter_lines_csv(input_file, output_file):
     with open(input_file, 'r') as infile, open(output_file, 'w') as outfile:
         for line in infile:
             # Check if the line starts with 'C'
-            #line = line.split("'")
-            #print(line)
+            if "'" in line:
+                line = line.split("'")[1]
 
             if line.startswith('B'):
                 # Parse the line using basic string operations
@@ -45,8 +45,8 @@ def filter_lines_csv(input_file, output_file):
                     x1 = int(parts[4].split('=')[1].strip())
                     #x2 = parts[5].split('=')[1].strip()
                     
-                    # Int(997950491), Int(1)
-                    if x0==288815465 and x1==33: #x0==288231782 and x1==33: #x0 == 930214420 and x1 == 12:
+                    # Int(256460190), Int(2)
+                    if x1==2: #x0==256460190 and x1==2: #x0==288231782 and x1==33: #x0 == 930214420 and x1 == 12:
                         # Write the line to the output file if conditions are met
                         outfile.write(line)
                 except IndexError:

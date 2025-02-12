@@ -287,9 +287,7 @@ pub fn clean_up_0_b(alphas: &mut NegativeBetaAlphaSequence0A, frontier_tp: usize
         }
     }
 
-    if min_tp <= frontier_tp {
-        alphas.satisfactions.clean_up(min_tp);
-    }
+    if min_tp <= frontier_tp { alphas.satisfactions.clean_up(min_tp); }
 
     !(alphas.subscribers.is_empty())
 }

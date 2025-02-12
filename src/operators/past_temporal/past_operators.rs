@@ -595,6 +595,7 @@ impl<G: Scope<Timestamp = TDataTime>> PastOperators<G> for MonitorStream<G> {
                 });
 
                 for tp in notifier.process_until(vec![data_input.frontier().frontier().as_option(), time_input.frontier().frontier().as_option()]) {
+                    //counter += 1;
                     betas.retain(|_, beta| {
                         !beta.clean_up(tp, interval, &mut obs_seq)
                     });
@@ -625,6 +626,7 @@ impl<G: Scope<Timestamp = TDataTime>> PastOperators<G> for MonitorStream<G> {
 
                 if [time_input.frontier()].iter().all(|f| !f.less_equal(&Top) || f.frontier() == top_chain.borrow()) {
                     cap = None;
+                    //println!("Counter {:?}", counter);
                 }
             }
         });

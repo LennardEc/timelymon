@@ -761,7 +761,8 @@ impl<G: Scope<Timestamp = TDataTime>> FutureOperators<G> for MonitorStream<G> {
                                                beta.clean_up(a, max_gap, &mut obs_seq)
                                            });
 
-                                           //obs_seq.clean_up(a);
+                                           //println!("\nFrontier {:?}\na      {:?}\n", frontier_tp, a);
+                                           obs_seq.clean_up(a);
                                        } else {
                                            if let Some(cap) = cap.as_mut() {
                                                //cap.downgrade(&TimePoint(a));
@@ -771,7 +772,7 @@ impl<G: Scope<Timestamp = TDataTime>> FutureOperators<G> for MonitorStream<G> {
                                                beta.clean_up(a, None, &mut obs_seq)
                                            });
 
-                                           obs_seq.clean_up(a);
+                                           //obs_seq.clean_up(a);
                                        }
                                    }
                                    _ => {}
