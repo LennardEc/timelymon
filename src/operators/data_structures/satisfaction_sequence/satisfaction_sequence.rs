@@ -1,6 +1,7 @@
-use std::cmp::Ordering;
+use std::cmp::{max, Ordering};
 use std::cmp::Ordering::{Equal, Greater, Less};
 use std::ops::Range;
+use itertools::Itertools;
 use crate::operators::data_structures::satisfaction_sequence::satisfaction_sequence::Intervals::{Interval, Literal};
 
 
@@ -21,6 +22,80 @@ enum IntervalRelationsship {
     Equal,
     Greater
 }
+
+fn merge_left(new: Intervals, olds: &mut Vec<Intervals>, index: usize) -> Range<usize> {
+    let old = olds.get_mut(index).unwrap();
+    let range = new.get_low()..old.get_low();
+    old.set_low(new.get_low());
+    range
+}
+
+fn remove_loop(new_highest: usize, olds: &mut Vec<Intervals>, index: usize) -> Vec<Intervals> {
+    let mut running_index = index+1;
+    let mut remove_index = Vec::new();
+    while running_index < olds.len() {
+        if let Some(tmp_intervals) = olds.get(running_index) {
+            if tmp_intervals.get_up() <= new_highest { remove_index.push(running_index) } else { break }
+        } else { break }
+        running_index += 1;
+    }
+
+    let mut off_set = 0usize;
+    let mut remove_stack = Vec::with_capacity(remove_index.len());
+    for rm_ind in remove_index {
+        remove_stack.push(olds.remove(rm_ind-off_set));
+        off_set += 1;
+    }
+
+    remove_stack
+}
+
+fn merge_right(new: Intervals, olds: &mut Vec<Intervals>, index: usize) -> Vec<Range<usize>> {
+    let mut result_ranges = Vec::new();
+    let new_highest = new.get_up();
+
+    println!("olds {:?}", olds);
+
+    let mut old_highest = olds[index].get_up();
+
+    let remove_stack = remove_loop(new_highest, olds, index);
+    if !remove_stack.is_empty() {
+        for remove in remove_stack {
+            match remove {
+                Literal(a) => {
+                    result_ranges.push(old_highest+1..a);
+                    old_highest = a;
+                }
+                Interval(a, b) => {
+                    result_ranges.push(old_highest+1..a);
+                    old_highest = b;
+                }
+            }
+        }
+    } else {
+        result_ranges.push(old_highest+1..new_highest+1);
+    }
+
+    if let Some(tmp) = olds.get(index) {
+        println!("   tmp {:?}", tmp);
+        olds[index] = tmp.set_up(max(old_highest, new_highest))
+    }
+
+    result_ranges
+}
+
+fn merge_full(new: Intervals, olds: &mut Vec<Intervals>, index: usize) -> Vec<Range<usize>> {
+    let mut result_ranges = Vec::new();
+    let res = merge_left(new, olds, index);
+    result_ranges.push(res);
+
+    let mut res = merge_right(new, olds, index);
+    result_ranges.append(&mut res);
+
+    result_ranges
+}
+
+// todo need to consider left and right of index if it is not a border
 
 fn relation(new: Intervals, old: Intervals) -> IntervalRelationsship {
     match old {
@@ -98,33 +173,50 @@ pub fn compare(interval : &Intervals, time_point : usize) -> Ordering {
     }
 }
 
-pub fn find_index_neg(tmp : &Vec<Intervals>, k: usize) -> Option<usize> {
-    if tmp.len() == 0 { return None }
+fn find_index(tmp : &Vec<Intervals>, k: usize) -> usize {
     let mut start = 0i64;
     let mut end = (tmp.len() - 1) as i64;
     // Traverse the search space
     while start <= end {
         let mid = (start + end) / 2;
         // If k is found
-        if mid < 0 { return None; }
-
-        let comp = compare(&tmp[mid as usize], k);
-
-        if comp == Equal {
-            return Some(mid as usize);
-        } else if comp == Greater {
-            start = mid + 1;
-        } else {
-            end = mid - 1;
+        match compare(&tmp[mid as usize], k) {
+            Less => { end = mid - 1; }
+            Equal => { return mid as usize; }
+            Greater => { start = mid + 1; }
         }
     }
-    return Some((end + 1) as usize);
+    return (end + 1) as usize;
 }
 
 #[derive(Hash, Eq, Clone, Debug, PartialEq, PartialOrd, Ord, Copy)]
 pub enum Intervals {
     Literal(usize),
     Interval(usize, usize),
+}
+
+impl Intervals {
+    fn set_low(self: Self, a: usize) -> Intervals {
+        match self {
+            Literal(_) => {Literal(a)}
+            Interval(_, c) => {Interval(a,c)}
+        }
+    }
+
+    fn set_up(self: Self, b: usize) -> Intervals {
+        match self {
+            Literal(_) => {Literal(b)}
+            Interval(a, _) => {Interval(a,b)}
+        }
+    }
+
+    fn get_low(self: Self) -> usize {
+        match self { Literal(a) | Interval(a, _) => {a} }
+    }
+
+    fn get_up(self: Self) -> usize {
+        match self { Literal(b) | Interval(_, b) => {b} }
+    }
 }
 
 pub struct SatisfactionSequenceData {
@@ -152,37 +244,95 @@ trait SatisfactionSequenceLogic {
 impl SatisfactionSequenceLogic for SatisfactionSequenceData {
     fn insert(self: &mut Self, ranges: Vec<Range<usize>>) -> Vec<Range<usize>> {
         if ranges.is_empty() { return vec![] }
-        // no duplicates hence unstable is applicable
-        let mut internal_ranges = ranges;
-        //internal_ranges.sort_unstable();
-
-        // todo condense
+        // assumes ranges to be:
+        //   sorted
+        //   no duplicates
+        //   adjacent ranges are merged
 
         if self.satisfactions.is_empty() {
-            if let Some(new_min) = internal_ranges.first() {
-                self.min = Some(new_min.start);
+            if let Some(new_min) = ranges.first() { self.min = Some(new_min.start); }
+            if let Some(new_max) = ranges.last() { self.max = Some(new_max.end-1) }
+            for interval in &ranges {
+                self.satisfactions.push(range_to_intervals(interval));
             }
-
-            if let Some(new_max) = internal_ranges.last() {
-                self.max = Some(new_max.end-1)
-            }
-
-            for interval in &internal_ranges {
-                let elem = if interval.start == interval.end { Literal(interval.start) } else { Interval(interval.start, interval.end)};
-                self.satisfactions.push(elem);
-            }
-            return internal_ranges
+            return ranges
         }
 
 
         let mut new_elems = Vec::new();
-        for range in internal_ranges {
+        for range in ranges {
             // find next and check successor
-            if let Some(index) = find_index_neg(&self.satisfactions, range.start) {
+            //println!("Range {:?} ==> {:?}", range, find_index(&self.satisfactions, range.start));
+            let index = find_index(&self.satisfactions, range.start);
+            let new = range_to_intervals(&range);
 
+            /*if index >= self.satisfactions.len()  {
+                let last = self.satisfactions.last().unwrap();
+                if last.get_up() < new.get_low() {
+                    self.satisfactions.push(new);
+                    new_elems.push(range);
+                    break
+                }
+            }*/
+
+            let adj_index = if index >= self.satisfactions.len() { if index > 0 { index - 1 } else { 0 } } else { index };
+            match relation(new,self.satisfactions[adj_index]) {
+                IntervalRelationsship::FullExtension => {
+                    println!("full {:?}", new);
+                    let mut res = merge_full(new, &mut self.satisfactions, adj_index);
+                    new_elems.append(&mut res);
+                }
+                IntervalRelationsship::LeftExtension => {
+                    println!("left {:?}", new);
+                    let res = merge_left(new, &mut self.satisfactions, adj_index);
+                    new_elems.push(res);
+                }
+                IntervalRelationsship::RightExtension => {
+                    println!("right {:?}", new);
+                    let mut res = merge_right(new, &mut self.satisfactions, adj_index);
+                    new_elems.append(&mut res);
+                }
+                IntervalRelationsship::Less => {
+                    println!("less {:?}", new);
+                    self.satisfactions.insert(adj_index, new);
+                    new_elems.push(range);
+                }
+                IntervalRelationsship::Greater => {
+                    println!("greater {:?}", new);
+                    if adj_index >= self.satisfactions.len() {
+                        self.satisfactions.push(new);
+                        new_elems.push(range);
+                    } else {
+                        self.satisfactions.insert(adj_index +1, new);
+                        new_elems.push(range);
+                    }
+                    /*if let Some(succ) = self.satisfactions.get(index+1) {
+                        match relation(new, succ.clone()) {
+                            IntervalRelationsship::FullExtension => {
+                                let mut res = merge_full(new, &mut self.satisfactions, index);
+                                new_elems.append(&mut res);
+                            }
+                            IntervalRelationsship::LeftExtension => {
+                                let res = merge_left(new, &mut self.satisfactions, index);
+                                new_elems.push(res);
+                            }
+                            IntervalRelationsship::RightExtension => {
+                                let mut res = merge_right(new, &mut self.satisfactions, index);
+                                new_elems.append(&mut res);
+                            }
+                            IntervalRelationsship::Less => {
+                                self.satisfactions.insert(index+1, new);
+                                new_elems.push(range);
+                            }
+                            _ => {}
+                        }
+                    }*/
+                }
+                _ => {}
             }
         }
 
+        println!("  new_elems {:?}", new_elems);
         return new_elems
     }
 
@@ -204,5 +354,107 @@ impl SatisfactionSequenceLogic for SatisfactionSequenceData {
 
     fn clean_up_to(self: &mut Self, inclusive_cut_off: usize) {
         todo!()
+    }
+}
+
+fn range_to_intervals(interval: &Range<usize>) -> Intervals {
+    if interval.start == interval.end { Literal(interval.start) } else {
+        if interval.start == interval.end-1 { Literal(interval.start) } else { Interval(interval.start, interval.end-1) }
+    }
+}
+
+
+
+
+
+#[test]
+fn teste() {
+    let mut x = SatisfactionSequenceData { satisfactions: vec![], min: None, max: None, };
+    let res = x.insert(vec![0..1]);
+    assert_eq!(res, vec![0..1]);
+    assert_eq!(x.satisfactions, vec![Literal(0)]);
+
+    let mut x = SatisfactionSequenceData { satisfactions: vec![], min: None, max: None, };
+    let res = x.insert(vec![0..4]);
+    assert_eq!(res, vec![0..4]);
+    assert_eq!(x.satisfactions, vec![Interval(0, 3)]);
+
+    let mut x = SatisfactionSequenceData { satisfactions: vec![], min: None, max: None, };
+    let res = x.insert(vec![0..1]);
+    assert_eq!(res, vec![0..1]);
+    let res1 = x.insert(vec![2..4]);
+    assert_eq!(res1, vec![2..4]);
+    assert_eq!(x.satisfactions, vec![Literal(0), Interval(2, 3)]);
+}
+
+#[test]
+fn test1() {
+    let mut x = SatisfactionSequenceData { satisfactions: vec![], min: None, max: None, };
+    let res = x.insert(vec![0..2]);
+    assert_eq!(res, vec![0..2]);
+    let res1 = x.insert(vec![2..4]);
+    assert_eq!(res1, vec![2..4]);
+    assert_eq!(x.satisfactions, vec![Interval(0, 3)]);
+}
+
+#[test]
+fn xxx() {
+    let sats = &vec![Interval(3,5)];
+    let x = find_index(sats, 0);
+    println!("{x}");
+
+    let x = find_index(sats, 3);
+    println!("{x}");
+    let x = find_index(sats, 4);
+    println!("{x}");
+    let x = find_index(sats, 5);
+    println!("{x}");
+
+    let x = find_index(sats, 6);
+    println!("{x}");
+}
+
+#[test]
+fn xxx111() {
+    let sats = &vec![Interval(3,5), Literal(7)];
+    let x = find_index(sats, 0);
+    println!("{x}");
+
+    let x = find_index(sats, 3);
+    println!("{x}");
+    let x = find_index(sats, 4);
+    println!("{x}");
+    let x = find_index(sats, 5);
+    println!("{x}");
+
+    let x = find_index(sats, 6);
+    println!("{x}");
+    let x = find_index(sats, 7);
+    println!("{x}");
+    let x = find_index(sats, 8);
+    println!("{x}");
+}
+
+#[test]
+fn ggg() {
+    let items: Vec<Range<usize>> = vec![0..1, 0..3, 4..5, 5..6, 8..11];
+    let correct_state = vec![Interval(0,2), Interval(4,5), Interval(8,10)];
+    let correct_output: Vec<usize> = vec![0,1,2,4,5,8,9,10];
+    for perm in items.iter().permutations(items.len()) {
+        println!("--------------------------------");
+        let mut x = SatisfactionSequenceData { satisfactions: vec![], min: None, max: None};
+        let mut result = Vec::new();
+
+        for i in perm {
+            let res = x.insert(vec![i.clone()]);
+            for re in res {
+                for r in re {
+                    result.push(r);
+                }
+            }
+        }
+        result.sort();
+        assert_eq!(result, correct_output);
+        assert_eq!(x.satisfactions, correct_state);
     }
 }
