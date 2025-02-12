@@ -3,6 +3,7 @@ use std::cmp::Ordering::{Equal, Greater, Less};
 use std::ops::Range;
 use itertools::Itertools;
 use crate::operators::data_structures::satisfaction_sequence::satisfaction_sequence::Intervals::{Interval, Literal};
+use crate::operators::data_structures::satisfaction_sequence::satisfaction_sequence::Placing::{Ignore, Inside, LowerBorder};
 
 
 // answer in which relation a new element is to a existing element
@@ -95,8 +96,6 @@ fn merge_full(new: Intervals, olds: &mut Vec<Intervals>, index: usize) -> Vec<Ra
     result_ranges
 }
 
-// todo need to consider left and right of index if it is not a border
-
 fn relation(new: Intervals, old: Intervals) -> IntervalRelationsship {
     match old {
         Literal(a) => {
@@ -173,6 +172,36 @@ pub fn compare(interval : &Intervals, time_point : usize) -> Ordering {
     }
 }
 
+#[derive(Debug)]
+enum AdjOrdering {
+    Less,
+    Identical,
+    Overlapping,
+    Greater
+
+}
+
+pub fn compare_adj(existing_interval : &Intervals, new_interval : Intervals) -> AdjOrdering {
+    match existing_interval {
+        Literal(ex) => {
+            match new_interval {
+                Literal(a) => if a < *ex { AdjOrdering::Less } else if a > *ex { AdjOrdering::Greater } else { AdjOrdering::Identical },
+                Interval(a, b) => if b < *ex { AdjOrdering::Less } else if *ex < a { AdjOrdering::Greater } else {
+                    if a < *ex || b > *ex { AdjOrdering::Overlapping } else { AdjOrdering::Identical }
+                }
+            }
+        }
+        Interval(low, up) => {
+            match new_interval {
+                Literal(a) => if a < *low { AdjOrdering::Less } else if *up < a { AdjOrdering::Greater } else { AdjOrdering::Identical }
+                Interval(a, b) => if b < *low { AdjOrdering::Less } else if *up < a { AdjOrdering::Greater } else {
+                    if a < *low { AdjOrdering::Overlapping } else if b > *up { AdjOrdering::Overlapping } else { AdjOrdering::Identical }
+                }
+            }
+        }
+    }
+}
+
 fn find_index(tmp : &Vec<Intervals>, k: usize) -> usize {
     let mut start = 0i64;
     let mut end = (tmp.len() - 1) as i64;
@@ -187,6 +216,47 @@ fn find_index(tmp : &Vec<Intervals>, k: usize) -> usize {
         }
     }
     return (end + 1) as usize;
+}
+
+fn find_index_inner(tmp : &Vec<Intervals>, k: Intervals) -> Option<i64> {
+    let mut start = 0i64;
+    let mut end = (tmp.len() - 1) as i64;
+    // Traverse the search space
+    while start <= end {
+        let mid = (start + end) / 2;
+        // If k is found
+
+        println!("{:?}     {:?}", &tmp[mid as usize], k);
+        println!("{:?}", compare_adj(&tmp[mid as usize], k));
+        println!("{:?}", mid);
+        match compare_adj(&tmp[mid as usize], k) {
+            AdjOrdering::Less => {end = mid - 1; }
+            AdjOrdering::Identical => {return None; }
+            AdjOrdering::Overlapping => {return Some(mid);}
+            AdjOrdering::Greater => {start = mid + 1; }
+        }
+    }
+    return Some(end);
+}
+
+#[derive(Debug)]
+enum Placing {
+    Ignore, // equal
+    LowerBorder, // strictly less than min
+    Inside(usize),
+    UpperBorder // strictly larger then max
+}
+
+// option is not expressive enough since overlapping should not be incremented by 0, but remain the same
+fn find_index_adj(tmp : &Vec<Intervals>, k: Intervals) -> Placing {
+    let opt_ind = find_index_inner(tmp, k);
+    if let Some(index) = opt_ind {
+        if index == -1 {
+            LowerBorder
+        } else if (index + 1) as usize >= tmp.len() {
+            Placing::UpperBorder
+        } else { Inside((index + 1) as usize) }
+    } else { Ignore }
 }
 
 #[derive(Hash, Eq, Clone, Debug, PartialEq, PartialOrd, Ord, Copy)]
@@ -258,78 +328,63 @@ impl SatisfactionSequenceLogic for SatisfactionSequenceData {
             return ranges
         }
 
-
         let mut new_elems = Vec::new();
         for range in ranges {
             // find next and check successor
             //println!("Range {:?} ==> {:?}", range, find_index(&self.satisfactions, range.start));
-            let index = find_index(&self.satisfactions, range.start);
             let new = range_to_intervals(&range);
-
-            /*if index >= self.satisfactions.len()  {
-                let last = self.satisfactions.last().unwrap();
-                if last.get_up() < new.get_low() {
+            println!("\ninsert new {:?}\n into {:?}", new, self.satisfactions);
+            match find_index_adj(&self.satisfactions, new) {
+                LowerBorder => {
+                    println!("Lower");
+                    self.satisfactions.insert(0, new);
+                    new_elems.push(range);
+                }
+                Placing::UpperBorder => {
+                    println!("Upper");
                     self.satisfactions.push(new);
                     new_elems.push(range);
-                    break
                 }
-            }*/
-
-            let adj_index = if index >= self.satisfactions.len() { if index > 0 { index - 1 } else { 0 } } else { index };
-            match relation(new,self.satisfactions[adj_index]) {
-                IntervalRelationsship::FullExtension => {
-                    println!("full {:?}", new);
-                    let mut res = merge_full(new, &mut self.satisfactions, adj_index);
-                    new_elems.append(&mut res);
-                }
-                IntervalRelationsship::LeftExtension => {
-                    println!("left {:?}", new);
-                    let res = merge_left(new, &mut self.satisfactions, adj_index);
-                    new_elems.push(res);
-                }
-                IntervalRelationsship::RightExtension => {
-                    println!("right {:?}", new);
-                    let mut res = merge_right(new, &mut self.satisfactions, adj_index);
-                    new_elems.append(&mut res);
-                }
-                IntervalRelationsship::Less => {
-                    println!("less {:?}", new);
-                    self.satisfactions.insert(adj_index, new);
-                    new_elems.push(range);
-                }
-                IntervalRelationsship::Greater => {
-                    println!("greater {:?}", new);
-                    if adj_index >= self.satisfactions.len() {
-                        self.satisfactions.push(new);
-                        new_elems.push(range);
-                    } else {
-                        self.satisfactions.insert(adj_index +1, new);
-                        new_elems.push(range);
-                    }
-                    /*if let Some(succ) = self.satisfactions.get(index+1) {
-                        match relation(new, succ.clone()) {
-                            IntervalRelationsship::FullExtension => {
-                                let mut res = merge_full(new, &mut self.satisfactions, index);
-                                new_elems.append(&mut res);
-                            }
-                            IntervalRelationsship::LeftExtension => {
-                                let res = merge_left(new, &mut self.satisfactions, index);
-                                new_elems.push(res);
-                            }
-                            IntervalRelationsship::RightExtension => {
-                                let mut res = merge_right(new, &mut self.satisfactions, index);
-                                new_elems.append(&mut res);
-                            }
-                            IntervalRelationsship::Less => {
-                                self.satisfactions.insert(index+1, new);
+                Inside(adj_index) => {
+                    match relation(new,self.satisfactions[adj_index]) {
+                        IntervalRelationsship::FullExtension => {
+                            println!("full {:?}", new);
+                            let mut res = merge_full(new, &mut self.satisfactions, adj_index);
+                            new_elems.append(&mut res);
+                        }
+                        IntervalRelationsship::LeftExtension => {
+                            println!("left {:?}", new);
+                            let res = merge_left(new, &mut self.satisfactions, adj_index);
+                            new_elems.push(res);
+                        }
+                        IntervalRelationsship::RightExtension => {
+                            println!("right {:?}", new);
+                            let mut res = merge_right(new, &mut self.satisfactions, adj_index);
+                            new_elems.append(&mut res);
+                        }
+                        IntervalRelationsship::Less => {
+                            println!("less {:?}", new);
+                            self.satisfactions.insert(adj_index, new);
+                            new_elems.push(range);
+                        }
+                        IntervalRelationsship::Greater => {
+                            println!("greater {:?}", new);
+                            if adj_index >= self.satisfactions.len() {
+                                self.satisfactions.push(new);
+                                new_elems.push(range);
+                            } else {
+                                self.satisfactions.insert(adj_index +1, new);
                                 new_elems.push(range);
                             }
-                            _ => {}
                         }
-                    }*/
+                        _ => {}
+                    }
                 }
-                _ => {}
+                Ignore => {
+                    println!("ignore")
+                }
             }
+            println!("after {:?}", self.satisfactions);
         }
 
         println!("  new_elems {:?}", new_elems);
@@ -414,26 +469,65 @@ fn xxx() {
     println!("{x}");
 }
 
-#[test]
+/*#[test]
 fn xxx111() {
     let sats = &vec![Interval(3,5), Literal(7)];
     let x = find_index(sats, 0);
-    println!("{x}");
+    let y = find_index_adj(sats, 0);
+    println!("{x} <=> {:?}", y);
 
     let x = find_index(sats, 3);
-    println!("{x}");
+    let y = find_index_adj(sats, 3);
+    println!("{x} <=> {:?}", y);
     let x = find_index(sats, 4);
-    println!("{x}");
+    let y = find_index_adj(sats, 4);
+    println!("{x} <=> {:?}", y);
     let x = find_index(sats, 5);
-    println!("{x}");
+    let y = find_index_adj(sats, 5);
+    println!("{x} <=> {:?}", y);
 
     let x = find_index(sats, 6);
-    println!("{x}");
+    let y = find_index_adj(sats, 6);
+    println!("{x} <=> {:?}", y);
+
     let x = find_index(sats, 7);
-    println!("{x}");
+    let y = find_index_adj(sats, 7);
+    println!("{x} <=> {:?}", y);
+
     let x = find_index(sats, 8);
-    println!("{x}");
+    let y = find_index_adj(sats, 8);
+    println!("{x} <=> {:?}", y);
 }
+
+#[test]
+fn xxx222() {
+    let sats = &vec![Literal(3), Literal(5), Literal(7)];
+    let x = find_index(sats, 0);
+    let y = find_index_adj(sats, 0);
+    println!("{x} <=> {:?}", y);
+
+    let x = find_index(sats, 3);
+    let y = find_index_adj(sats, 3);
+    println!("{x} <=> {:?}", y);
+    let x = find_index(sats, 4);
+    let y = find_index_adj(sats, 4);
+    println!("{x} <=> {:?}", y);
+    let x = find_index(sats, 5);
+    let y = find_index_adj(sats, 5);
+    println!("{x} <=> {:?}", y);
+
+    let x = find_index(sats, 6);
+    let y = find_index_adj(sats, 6);
+    println!("{x} <=> {:?}", y);
+
+    let x = find_index(sats, 7);
+    let y = find_index_adj(sats, 7);
+    println!("{x} <=> {:?}", y);
+
+    let x = find_index(sats, 8);
+    let y = find_index_adj(sats, 8);
+    println!("{x} <=> {:?}", y);
+}*/
 
 #[test]
 fn ggg() {
@@ -454,7 +548,7 @@ fn ggg() {
             }
         }
         result.sort();
-        assert_eq!(result, correct_output);
         assert_eq!(x.satisfactions, correct_state);
+        assert_eq!(result, correct_output);
     }
 }
