@@ -2,6 +2,7 @@ use std::cmp::{max, Ordering};
 use std::cmp::Ordering::{Equal, Greater, Less};
 use std::ops::Range;
 use itertools::Itertools;
+use crate::operators::data_structures::satisfaction_sequence::satisfaction_sequence::AdjResult::{NoResult, NormalResult, OverlapResult};
 use crate::operators::data_structures::satisfaction_sequence::satisfaction_sequence::Intervals::{Interval, Literal};
 use crate::operators::data_structures::satisfaction_sequence::satisfaction_sequence::Placing::{Ignore, Inside, LowerBorder};
 
@@ -25,9 +26,9 @@ enum IntervalRelationsship {
 }
 
 fn merge_left(new: Intervals, olds: &mut Vec<Intervals>, index: usize) -> Range<usize> {
-    let old = olds.get_mut(index).unwrap();
+    let old = olds.get(index).unwrap();
     let range = new.get_low()..old.get_low();
-    old.set_low(new.get_low());
+    olds[index] = old.set_low(new.get_low());
     range
 }
 
@@ -185,17 +186,45 @@ pub fn compare_adj(existing_interval : &Intervals, new_interval : Intervals) -> 
     match existing_interval {
         Literal(ex) => {
             match new_interval {
-                Literal(a) => if a < *ex { AdjOrdering::Less } else if a > *ex { AdjOrdering::Greater } else { AdjOrdering::Identical },
-                Interval(a, b) => if b < *ex { AdjOrdering::Less } else if *ex < a { AdjOrdering::Greater } else {
-                    if a < *ex || b > *ex { AdjOrdering::Overlapping } else { AdjOrdering::Identical }
+                Literal(a) => if a+1 == *ex || *ex+1 == a {
+                    AdjOrdering::Overlapping
+                } else if a < *ex {
+                    AdjOrdering::Less
+                } else if a > *ex {
+                    AdjOrdering::Greater
+                } else {
+                    AdjOrdering::Identical
+                },
+                Interval(a, b) => if (*ex >= a && *ex <= b) || b+1 == *ex || *ex+1 == a  {
+                    AdjOrdering::Overlapping
+                } else if b < *ex {
+                    AdjOrdering::Less
+                } else if *ex < a {
+                    AdjOrdering::Greater
+                } else {
+                    AdjOrdering::Identical
                 }
             }
         }
         Interval(low, up) => {
             match new_interval {
-                Literal(a) => if a < *low { AdjOrdering::Less } else if *up < a { AdjOrdering::Greater } else { AdjOrdering::Identical }
-                Interval(a, b) => if b < *low { AdjOrdering::Less } else if *up < a { AdjOrdering::Greater } else {
-                    if a < *low { AdjOrdering::Overlapping } else if b > *up { AdjOrdering::Overlapping } else { AdjOrdering::Identical }
+                Literal(a) => if a+1==*low || *up+1==a {
+                    AdjOrdering::Overlapping
+                } else if a < *low {
+                    AdjOrdering::Less
+                } else if *up < a {
+                    AdjOrdering::Greater
+                } else {
+                    AdjOrdering::Identical
+                }
+                Interval(a, b) => if (*low <= b && a <= *up) || b+1 == *low || up+1 == a {
+                    AdjOrdering::Overlapping
+                } else if b < *low {
+                    AdjOrdering::Less
+                } else if *up < a {
+                    AdjOrdering::Greater
+                } else {
+                    AdjOrdering::Identical
                 }
             }
         }
@@ -218,7 +247,13 @@ fn find_index(tmp : &Vec<Intervals>, k: usize) -> usize {
     return (end + 1) as usize;
 }
 
-fn find_index_inner(tmp : &Vec<Intervals>, k: Intervals) -> Option<i64> {
+enum AdjResult {
+    NoResult,
+    OverlapResult(i64),
+    NormalResult(i64)
+}
+
+fn find_index_inner(tmp : &Vec<Intervals>, k: Intervals) -> AdjResult {
     let mut start = 0i64;
     let mut end = (tmp.len() - 1) as i64;
     // Traverse the search space
@@ -226,17 +261,18 @@ fn find_index_inner(tmp : &Vec<Intervals>, k: Intervals) -> Option<i64> {
         let mid = (start + end) / 2;
         // If k is found
 
-        println!("{:?}     {:?}", &tmp[mid as usize], k);
-        println!("{:?}", compare_adj(&tmp[mid as usize], k));
-        println!("{:?}", mid);
+        println!("Inside find_index");
+        println!("  =>{:?}     {:?}", &tmp[mid as usize], k);
+        println!("  =>{:?}", compare_adj(&tmp[mid as usize], k));
+        println!("  =>{:?}", mid);
         match compare_adj(&tmp[mid as usize], k) {
             AdjOrdering::Less => {end = mid - 1; }
-            AdjOrdering::Identical => {return None; }
-            AdjOrdering::Overlapping => {return Some(mid);}
+            AdjOrdering::Identical => {return NoResult; }
+            AdjOrdering::Overlapping => {return OverlapResult(mid);}
             AdjOrdering::Greater => {start = mid + 1; }
         }
     }
-    return Some(end);
+    return NormalResult(end);
 }
 
 #[derive(Debug)]
@@ -249,14 +285,17 @@ enum Placing {
 
 // option is not expressive enough since overlapping should not be incremented by 0, but remain the same
 fn find_index_adj(tmp : &Vec<Intervals>, k: Intervals) -> Placing {
-    let opt_ind = find_index_inner(tmp, k);
-    if let Some(index) = opt_ind {
-        if index == -1 {
-            LowerBorder
-        } else if (index + 1) as usize >= tmp.len() {
-            Placing::UpperBorder
-        } else { Inside((index + 1) as usize) }
-    } else { Ignore }
+    match find_index_inner(tmp, k) {
+        NormalResult(index) => {
+            if index == -1 {
+                LowerBorder
+            } else if (index + 1) as usize >= tmp.len() {
+                Placing::UpperBorder
+            } else { Inside((index + 1) as usize) }
+        }
+        OverlapResult(ind) => { Inside(ind as usize) }
+        NoResult => { Ignore }
+    }
 }
 
 #[derive(Hash, Eq, Clone, Debug, PartialEq, PartialOrd, Ord, Copy)]
@@ -268,14 +307,14 @@ pub enum Intervals {
 impl Intervals {
     fn set_low(self: Self, a: usize) -> Intervals {
         match self {
-            Literal(_) => {Literal(a)}
-            Interval(_, c) => {Interval(a,c)}
+            Literal(b) => {Interval(a,b)}
+            Interval(_, b) => {Interval(a,b)}
         }
     }
 
     fn set_up(self: Self, b: usize) -> Intervals {
         match self {
-            Literal(_) => {Literal(b)}
+            Literal(a) => {Interval(a,b)}
             Interval(a, _) => {Interval(a,b)}
         }
     }
@@ -534,8 +573,10 @@ fn ggg() {
     let items: Vec<Range<usize>> = vec![0..1, 0..3, 4..5, 5..6, 8..11];
     let correct_state = vec![Interval(0,2), Interval(4,5), Interval(8,10)];
     let correct_output: Vec<usize> = vec![0,1,2,4,5,8,9,10];
+
+    let mut c = 0usize;
     for perm in items.iter().permutations(items.len()) {
-        println!("--------------------------------");
+        println!("-----------Iter {c}---------------------");
         let mut x = SatisfactionSequenceData { satisfactions: vec![], min: None, max: None};
         let mut result = Vec::new();
 
@@ -550,5 +591,6 @@ fn ggg() {
         result.sort();
         assert_eq!(x.satisfactions, correct_state);
         assert_eq!(result, correct_output);
+        c += 1;
     }
 }
