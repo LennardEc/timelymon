@@ -1,7 +1,7 @@
 use std::cmp::{max,min};
 use std::ops::Range;
 use itertools::{Itertools};
-use num_format::Locale::se;
+use num_format::Locale::br;
 use crate::operators::data_structures::satisfaction_sequence::satisfaction_sequence::AdjResultInsert::{NoResult, NormalResult, OverlapResult};
 use crate::operators::data_structures::satisfaction_sequence::satisfaction_sequence::Intervals::{Interval, Literal};
 use crate::operators::data_structures::satisfaction_sequence::satisfaction_sequence::InsertPlacing::{Ignore, Inside, LowerBorder};
@@ -257,16 +257,14 @@ fn join_full(new: Intervals, olds: &mut Vec<Intervals>, index: usize) -> Vec<Ran
 
 #[derive(Debug)]
 enum AdjOrdering {
-    Less,
-    Identical,
-    Overlapping,
-    Greater
+    Less, Identical, Overlapping, Greater
 }
 
 #[derive(Debug)]
 enum JoinAdjOrdering {
     Less,
     Identical,
+    Inside,
     LeftOverlapping,
     RightOverlapping,
     FullOverlapping,
@@ -287,9 +285,12 @@ pub fn compare_join_adj(existing_interval : &Intervals, new_interval : Intervals
         }
         Interval(low, up) => {
             match new_interval {
-                Literal(a) => if *low >= a && a <= *up {
-                    JoinAdjOrdering::Identical
-                } else if a < *low { JoinAdjOrdering::Less } else { JoinAdjOrdering::Greater }
+                Literal(a) => {
+                    if a >= *low && a <= *up {
+                        JoinAdjOrdering::Inside
+                    } else if a < *low { JoinAdjOrdering::Less } else { JoinAdjOrdering::Greater }
+                }
+
                 Interval(a, b) => if *low == a && b == *up {
                     JoinAdjOrdering::Identical
                 } else if !(max(*low,a)..min(*up,b)+1).is_empty() {
@@ -357,14 +358,16 @@ pub fn compare_insert_adj(existing_interval : &Intervals, new_interval : Interva
     }
 }
 
+#[derive(Debug)]
 enum AdjResultJoin {
     OverlapResult(OverlapType),
-    Identical(i64),
+    Identical,
     NoResult,
 }
 
 #[derive(Debug)]
 enum OverlapType {
+    Inside(usize),
     LeftOverlapping(usize),
     RightOverlapping(usize),
     FullOverlapping(usize)
@@ -379,7 +382,8 @@ fn find_join_index_inner(tmp : &Vec<Intervals>, k: Intervals) -> AdjResultJoin {
         // If k is found
         match compare_join_adj(&tmp[mid as usize], k) {
             JoinAdjOrdering::Less => {end = mid - 1; }
-            JoinAdjOrdering::Identical => {return AdjResultJoin::Identical(mid); }
+            JoinAdjOrdering::Identical => {return AdjResultJoin::Identical; }
+            JoinAdjOrdering::Inside => {return AdjResultJoin::OverlapResult(OverlapType::Inside(mid as usize))}
             JoinAdjOrdering::LeftOverlapping => {return AdjResultJoin::OverlapResult(OverlapType::LeftOverlapping(mid as usize));}
             JoinAdjOrdering::RightOverlapping => {return AdjResultJoin::OverlapResult(OverlapType::RightOverlapping(mid as usize));}
             JoinAdjOrdering::FullOverlapping => {return AdjResultJoin::OverlapResult(OverlapType::FullOverlapping(mid as usize));}
@@ -390,13 +394,13 @@ fn find_join_index_inner(tmp : &Vec<Intervals>, k: Intervals) -> AdjResultJoin {
 }
 
 #[derive(Debug)]
-enum JoinPlacing { Ignore, Identical(usize), Overlap(OverlapType), }
+enum JoinPlacing { Ignore, Identical, Overlap(OverlapType), }
 
 // option is not expressive enough since overlapping should not be incremented by 0, but remain the same
 fn find_join_index(tmp : &Vec<Intervals>, k: Intervals) -> JoinPlacing {
     match find_join_index_inner(tmp, k) {
         AdjResultJoin::OverlapResult(overlap_type) => JoinPlacing::Overlap(overlap_type),
-        AdjResultJoin::Identical(ind)     => JoinPlacing::Identical(ind as usize),
+        AdjResultJoin::Identical    => JoinPlacing::Identical,
         AdjResultJoin::NoResult                => JoinPlacing::Ignore
     }
 }
@@ -457,15 +461,13 @@ pub enum Intervals {
 impl Intervals {
     fn set_low(self: Self, a: usize) -> Intervals {
         match self {
-            Literal(b) => {Interval(a,b)}
-            Interval(_, b) => {Interval(a,b)}
+            Literal(b) | Interval(_, b) => { if a == b { Literal(b) } else { Interval(a,b) } }
         }
     }
 
     fn set_up(self: Self, b: usize) -> Intervals {
         match self {
-            Literal(a) => {Interval(a,b)}
-            Interval(a, _) => {Interval(a,b)}
+            Literal(a) | Interval(a, _) => { if a == b {Literal(a)} else {Interval(a,b)} }
         }
     }
 
@@ -480,12 +482,20 @@ impl Intervals {
     fn intervals_to_ranges(self: Self) -> Range<usize> {
         self.get_low()..self.get_up()+1
     }
+
+    fn is_literal(self: Self) -> bool {
+        if let Literal(_) = self { true } else { false }
+    }
+
+    fn is_interval(self: Self) -> bool {
+        !self.is_literal()
+    }
 }
 
 pub struct SatisfactionSequenceData {
     satisfactions: Vec<Intervals>,
-    min: Option<usize>,
-    max: Option<usize>
+    min: usize,
+    max: usize
 }
 
 // store all satisfactions in a vector similar to partial sequence
@@ -514,14 +524,14 @@ impl SatisfactionSequenceLogic for SatisfactionSequenceData {
 
         let mut new_elems = Vec::new();
         let range_iter = if self.satisfactions.is_empty() {
-            if let Some(new_min) = ranges.first() { self.min = Some(new_min.start); }
-            if let Some(new_max) = ranges.last() { self.max = Some(new_max.end-1) }
+            if let Some(new_min) = ranges.first() { self.min = new_min.start; }
+            if let Some(new_max) = ranges.last() { self.max = new_max.end-1 }
             self.satisfactions.push(range_to_intervals(&ranges[0]));
             new_elems.push(ranges[0].clone());
             ranges.iter().skip(1)
         } else {
-            if let Some(new_min) = ranges.first() { self.min = min_tp(self.min, new_min.start) };
-            if let Some(new_max) = ranges.last()  { self.max = max_tp(self.max, new_max.end-1) }
+            if let Some(new_min) = ranges.first() { self.min = min(self.min, new_min.start) };
+            if let Some(new_max) = ranges.last()  { self.max = max(self.max, new_max.end-1) }
             ranges.iter().skip(0)
         };
 
@@ -585,35 +595,37 @@ impl SatisfactionSequenceLogic for SatisfactionSequenceData {
         // find all elements that are in the ranges and the data structure
         let mut results = Vec::new();
         for range in ranges {
+            if range.start > self.max || range.end <= self.min { continue }
             let interval = range_to_intervals(&range);
-            println!("Join range {:?}\nResults before {:?}", range, results);
+
+            //println!("Join range {:?}\nResults before {:?}", range, results);
             match find_join_index(&self.satisfactions, interval) {
-                JoinPlacing::Identical(_) => { results.push(range); }
+                JoinPlacing::Identical => { results.push(range); }
                 JoinPlacing::Overlap(overlap_type) => {
                     match overlap_type {
+                        OverlapType::Inside(ind) => {
+                            results.push(overlap(interval, self.satisfactions[ind]))
+                        }
                         OverlapType::LeftOverlapping(ind) => {
-                            println!("  Left join");
+                            //println!("  Left join");
                             let mut res = join_left(interval, &mut self.satisfactions, ind);
                             results.append(&mut res);
                         }
                         OverlapType::FullOverlapping(ind) => {
-                            println!("  Full join");
+                            //println!("  Full join");
                             let mut res = join_full(interval, &mut self.satisfactions, ind);
                             results.append(&mut res);
                         }
                         OverlapType::RightOverlapping(ind) => {
-                            println!("  Right join");
+                            //println!("  Right join");
                             let mut res = join_right(interval, &mut self.satisfactions, ind);
                             results.append(&mut res);
                         }
                     }
                 }
                 JoinPlacing::Ignore => {}
-            }
-
-            println!("After Results {:?}\n", results);
+            } //println!("After Results {:?}\n", results);
         }
-
         results
     }
 
@@ -631,7 +643,41 @@ impl SatisfactionSequenceLogic for SatisfactionSequenceData {
     }
 
     fn clean_up_to(self: &mut Self, inclusive_cut_off: usize) {
-        todo!()
+        let index = 0usize;
+        loop {
+            if let Some(elem) = self.satisfactions.get(index) {
+                if inclusive_cut_off < elem.get_low() { break } else {
+                    if elem.get_up() < inclusive_cut_off {
+                        let _ = self.satisfactions.remove(index);
+                    } else {
+                        if elem.get_low() > inclusive_cut_off {
+                            break
+                        } else {
+                            if elem.is_literal() {
+                                let _ = self.satisfactions.remove(index);
+                                break
+                            } else {
+                                println!("x {:?}  ==>  {:?}", elem, elem.set_low(inclusive_cut_off+1));
+                                if inclusive_cut_off+1 <= elem.get_up() {
+                                    self.satisfactions[index] = elem.set_low(inclusive_cut_off+1);
+                                } else {
+                                    let _ = self.satisfactions.remove(index);
+                                }
+                                break
+                            }
+                        }
+                        break
+                    }
+                }
+            } else { break }
+        }
+
+        if self.satisfactions.is_empty() {
+            self.max = usize::MIN;
+            self.min = usize::MAX;
+        } else {
+            self.min = self.satisfactions[0].get_low();
+        }
     }
 }
 
@@ -641,9 +687,7 @@ fn overlap(join: Intervals, existing: Intervals) -> Range<usize> {
         Interval(low, up) => {
             match existing {
                 Literal(a) => { a..a+1 }
-                Interval(a, b) => {
-                    max(low,a)..min(up,b)+1
-                }
+                Interval(a, b) => { max(low,a)..min(up,b)+1 }
             }
         }
     }
@@ -674,7 +718,7 @@ mod test {
         let mut c = 1usize;
         for perm in items.iter().permutations(items.len()) {
             println!("-----------Iter {c}---------------------");
-            let mut x = SatisfactionSequenceData { satisfactions: vec![], min: None, max: None};
+            let mut x = SatisfactionSequenceData { satisfactions: vec![], min: usize::MAX, max: usize::MIN};
             let mut result = Vec::new();
 
             for i in perm {
@@ -688,8 +732,8 @@ mod test {
             result.sort();
             assert_eq!(x.satisfactions, correct_state);
             assert_eq!(result, correct_output);
-            assert_eq!(x.min, Some(0));
-            assert_eq!(x.max, Some(10));
+            assert_eq!(x.min, 0);
+            assert_eq!(x.max, 10);
             c += 1;
         }
     }
@@ -703,7 +747,7 @@ mod test {
         let mut c = 1usize;
         for perm in items.iter().permutations(items.len()) {
             println!("-----------Iter {c}---------------------");
-            let mut x = SatisfactionSequenceData { satisfactions: vec![], min: None, max: None};
+            let mut x = SatisfactionSequenceData { satisfactions: vec![], min: usize::MAX, max: usize::MIN};
             let mut result = Vec::new();
 
             for i in perm {
@@ -717,8 +761,8 @@ mod test {
             result.sort();
             assert_eq!(x.satisfactions, correct_state);
             assert_eq!(result, correct_output);
-            assert_eq!(x.min, Some(0));
-            assert_eq!(x.max, Some(10));
+            assert_eq!(x.min, 0);
+            assert_eq!(x.max, 10);
             c += 1;
         }
     }
@@ -732,7 +776,7 @@ mod test {
         let mut c = 1usize;
         for perm in items.iter().permutations(items.len()) {
             println!("-----------Iter {c}---------------------");
-            let mut x = SatisfactionSequenceData { satisfactions: vec![], min: None, max: None};
+            let mut x = SatisfactionSequenceData { satisfactions: vec![], min: usize::MAX, max: usize::MIN};
             let mut result = Vec::new();
 
             for i in perm {
@@ -746,8 +790,8 @@ mod test {
             result.sort();
             assert_eq!(x.satisfactions, correct_state);
             assert_eq!(result, correct_output);
-            assert_eq!(x.min, Some(0));
-            assert_eq!(x.max, Some(8));
+            assert_eq!(x.min, 0);
+            assert_eq!(x.max, 8);
             c += 1;
         }
     }
@@ -761,7 +805,7 @@ mod test {
         let mut c = 1usize;
         for perm in items.iter().permutations(items.len()) {
             println!("-----------Iter {c}---------------------");
-            let mut x = SatisfactionSequenceData { satisfactions: vec![], min: None, max: None};
+            let mut x = SatisfactionSequenceData { satisfactions: vec![], min: usize::MAX, max: usize::MIN};
             let mut result = Vec::new();
 
             for i in perm {
@@ -775,8 +819,8 @@ mod test {
             result.sort();
             assert_eq!(x.satisfactions, correct_state);
             assert_eq!(result, correct_output);
-            assert_eq!(x.min, Some(0));
-            assert_eq!(x.max, Some(5));
+            assert_eq!(x.min, 0);
+            assert_eq!(x.max, 5);
             c += 1;
         }
     }
@@ -790,7 +834,7 @@ mod test {
         let mut c = 1usize;
         for perm in items.iter().permutations(items.len()) {
             println!("-----------Iter {c}---------------------");
-            let mut x = SatisfactionSequenceData { satisfactions: vec![], min: None, max: None};
+            let mut x = SatisfactionSequenceData { satisfactions: vec![], min: usize::MAX, max: usize::MIN};
             let mut result = Vec::new();
 
             for i in perm {
@@ -804,8 +848,8 @@ mod test {
             result.sort();
             assert_eq!(x.satisfactions, correct_state);
             assert_eq!(result, correct_output);
-            assert_eq!(x.min, Some(0));
-            assert_eq!(x.max, Some(5));
+            assert_eq!(x.min, 0);
+            assert_eq!(x.max, 5);
             c += 1;
         }
     }
@@ -820,7 +864,7 @@ mod test {
         let mut c = 1usize;
         for perm in items.iter().permutations(items.len()) {
             println!("-----------Iter {c}---------------------");
-            let mut x = SatisfactionSequenceData { satisfactions: vec![], min: None, max: None};
+            let mut x = SatisfactionSequenceData { satisfactions: vec![], min: usize::MAX, max: usize::MIN};
             let mut result = Vec::new();
 
             for i in perm {
@@ -834,8 +878,8 @@ mod test {
             result.sort();
             assert_eq!(x.satisfactions, correct_state);
             assert_eq!(result, correct_output);
-            assert_eq!(x.min, Some(0));
-            assert_eq!(x.max, Some(5));
+            assert_eq!(x.min, 0);
+            assert_eq!(x.max, 5);
             c += 1;
         }
     }
@@ -849,7 +893,7 @@ mod test {
         let mut c = 1usize;
         for perm in items.iter().permutations(items.len()) {
             println!("-----------Iter {c}---------------------");
-            let mut x = SatisfactionSequenceData { satisfactions: vec![], min: None, max: None};
+            let mut x = SatisfactionSequenceData { satisfactions: vec![], min: usize::MAX, max: usize::MIN};
             let mut result = Vec::new();
 
             for i in perm {
@@ -863,8 +907,8 @@ mod test {
             result.sort();
             assert_eq!(x.satisfactions, correct_state);
             assert_eq!(result, correct_output);
-            assert_eq!(x.min, Some(0));
-            assert_eq!(x.max, Some(14));
+            assert_eq!(x.min, 0);
+            assert_eq!(x.max, 14);
             c += 1;
         }
     }
@@ -879,8 +923,8 @@ mod test {
         let mut c = 1usize;
         for perm in items.iter().permutations(items.len()) {
             println!("-----------Iter {c}---------------------");
-            let mut x = SatisfactionSequenceData { satisfactions: vec![], min: None, max: None};
-            x.satisfactions = vec![Interval(0,2), Interval(4,5), Interval(8,10)];
+            let mut x = SatisfactionSequenceData { satisfactions: vec![], min: usize::MAX, max: usize::MIN};
+            x.insert(vec![0..3, 4..6, 8..11]);
 
             let mut result = Vec::new();
             for i in perm {
@@ -895,5 +939,123 @@ mod test {
             assert_eq!(result, correct_output);
             c += 1;
         }
+    }
+
+    #[test]
+    fn property_join_1() {
+        let items: Vec<Range<usize>> = vec![0..4, 10..11, 14..20];
+        let correct_state = vec![Interval(0,2), Interval(4,5), Interval(8,10)];
+        let correct_output: Vec<usize> = vec![0,1,2,10];
+
+        let mut c = 1usize;
+        for perm in items.iter().permutations(items.len()) {
+            println!("-----------Iter {c}---------------------");
+            let mut x = SatisfactionSequenceData { satisfactions: vec![], min: usize::MAX, max: usize::MIN};
+            x.insert(vec![0..3, 4..6, 8..11]);
+
+            let mut result = Vec::new();
+            for i in perm {
+                let res = x.join(vec![i.clone()]);
+                for re in res {
+                    for r in re {
+                        result.push(r);
+                    }
+                }
+            }
+            result.sort();
+            assert_eq!(result, correct_output);
+            c += 1;
+        }
+    }
+
+    #[test]
+    fn property_join_2() {
+        let items: Vec<Vec<Range<usize>>> = vec![vec![0..4, 10..11], vec![12..20]];
+        let correct_output: Vec<usize> = vec![0,1,2,10,12];
+
+        let mut c = 1usize;
+        for perm in items.iter().permutations(items.len()) {
+            println!("-----------Iter {c}---------------------");
+            let mut x = SatisfactionSequenceData { satisfactions: vec![], min: usize::MAX, max: usize::MIN};
+            x.insert(vec![0..3, 4..6, 8..11, 12..13]);
+
+            let mut result = Vec::new();
+            for i in perm {
+                let res = x.join(i.clone());
+                for re in res {
+                    for r in re {
+                        result.push(r);
+                    }
+                }
+            }
+            result.sort();
+            assert_eq!(result, correct_output);
+            c += 1;
+        }
+    }
+
+    #[test]
+    fn property_join_3() {
+        let items: Vec<Vec<Range<usize>>> = vec![vec![3..4, 11..12], vec![13..20]];
+        let correct_output: Vec<usize> = vec![];
+
+        let mut c = 1usize;
+        for perm in items.iter().permutations(items.len()) {
+            println!("-----------Iter {c}---------------------");
+            let mut x = SatisfactionSequenceData { satisfactions: vec![], min: usize::MAX, max: usize::MIN};
+            x.satisfactions = vec![Interval(0,2), Interval(4,5), Interval(8,10), Literal(12)];
+
+            let mut result = Vec::new();
+            for i in perm {
+                let res = x.join(i.clone());
+                for re in res {
+                    for r in re {
+                        result.push(r);
+                    }
+                }
+            }
+            result.sort();
+            assert_eq!(result, correct_output);
+            c += 1;
+        }
+    }
+
+    #[test]
+    fn clean_up_test() {
+        let mut x = SatisfactionSequenceData { satisfactions: vec![], min: usize::MAX, max: usize::MIN};
+        x.insert(vec![0..3, 4..6, 8..11, 12..13]);
+        assert_eq!(x.min, 0);
+        assert_eq!(x.max, 12);
+
+        x.clean_up_to(12);
+        assert_eq!(x.satisfactions, vec![]);
+        assert_eq!(x.min, usize::MAX);
+        assert_eq!(x.max, usize::MIN);
+    }
+
+    #[test]
+    fn clean_up_test_1() {
+        let mut x = SatisfactionSequenceData { satisfactions: vec![], min: usize::MAX, max: usize::MIN};
+        x.insert(vec![0..3, 4..6, 8..11, 12..13]);
+        assert_eq!(x.min, 0);
+        assert_eq!(x.max, 12);
+
+        x.clean_up_to(9);
+        assert_eq!(x.satisfactions, vec![Literal(10), Literal(12)]);
+        assert_eq!(x.min, 10);
+        assert_eq!(x.max, 12);
+    }
+
+    #[test]
+    fn clean_up_test_2() {
+        let mut x = SatisfactionSequenceData { satisfactions: vec![], min: usize::MAX, max: usize::MIN};
+        x.insert(vec![0..3, 4..6, 8..11, 12..13]);
+        assert_eq!(x.min, 0);
+        assert_eq!(x.max, 12);
+
+        x.clean_up_to(2);
+        assert_eq!(x.satisfactions, vec![Interval(4,5), Interval(8, 10), Literal(12)]);
+        assert_eq!(x.min, 4);
+        assert_eq!(x.max, 12);
     }
 }
