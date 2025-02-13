@@ -17,35 +17,27 @@ pub type TransmissionType = Vec<(Range<usize>, Valuation)>;
 
 #[derive(Serialize, Deserialize, Clone, Debug, PartialEq, Eq, PartialOrd, Ord, Hash)]
 pub enum Valuations {
-    Simple(Vec<Valuation>),
-    Compressed(Vec<((usize, usize), Valuation)>),
+    Simple(Vec<Valuation>), Compressed(Vec<((usize, usize), Valuation)>),
 }
 
 #[derive(Clone, Debug, Ord, Hash, Serialize, Deserialize)]
 pub enum TDataTime {
-    TimePoint(usize),
-    Top
+    TimePoint(usize), Top
 }
 
 #[derive(PartialEq, Clone)]
 pub enum FlowControlSetting {
-    Simple,
-    Medium,
-    Advanced
+    Simple, Medium, Advanced
 }
 
 #[derive(PartialEq, Clone)]
 pub enum FlowControl {
-    Controlled,
-    Uncontrolled
+    Controlled, Uncontrolled
 }
 
 #[derive(PartialEq, Clone)]
 pub enum OutputMode {
-    PushToReceiver,
-    PrintToStdOut,
-    Supress,
-    FileWrite,
+    PushToReceiver, PrintToStdOut, Supress, FileWrite,
 }
 
 impl Display for TDataTime {
@@ -201,8 +193,7 @@ impl Refines<()> for TDataTime {
 
 #[derive(Clone, Debug, PartialEq, Eq, PartialOrd, Ord, Hash)]
 pub enum TimeFlowValues {
-    Timestamp(usize),
-    EOS
+    Timestamp(usize), EOS
 }
 
 pub type Valuation = Vec<Constant>;
@@ -282,43 +273,29 @@ impl OperatorOptions {
     pub fn get_workers(&self) -> usize {
         self.workers
     }
-
-    pub fn get_past_flow_control_level(&self) -> FlowControlSetting {
-        self.past_flow_control_level.clone()
-    }
-
-    pub fn get_future_flow_control_level(&self) -> FlowControlSetting {
-        self.future_flow_control_level.clone()
-    }
-
+    pub fn get_past_flow_control_level(&self) -> FlowControlSetting { self.past_flow_control_level.clone() }
+    pub fn get_future_flow_control_level(&self) -> FlowControlSetting { self.future_flow_control_level.clone() }
     pub fn get_advanced_flow_control(&self) -> bool {
         self.advanced_flow_control
     }
-
     pub fn get_flow_control_batches(&self) -> usize {
         self.flow_control_batches
     }
-
     pub fn get_flow_control(&self) -> FlowControl {
         self.flow_control.clone()
     }
-
     pub fn get_output_batch(&self) -> usize {
         self.output_batch
     }
-
     pub fn get_deduplication(&self) -> bool {
         self.deduplication
     }
-
     pub fn get_step(&self) -> usize {
         self.step
     }
-
     pub fn get_output_mode(&self) -> usize {
         self.output_mode
     }
-
     pub fn get_output_file(&self) -> Option<String> {
         self.output_file.clone()
     }
@@ -327,62 +304,40 @@ impl OperatorOptions {
     pub fn set_workers(&mut self, workers: usize) {
         self.workers = workers;
     }
-
-    pub fn set_past_flow_control_level(&mut self, level: FlowControlSetting) {
-        self.past_flow_control_level = level;
-    }
-
-    pub fn set_future_flow_control_level(&mut self, level: FlowControlSetting) {
-        self.future_flow_control_level = level;
-    }
-
-    pub fn set_advanced_flow_control(&mut self, advanced_flow_control: bool) {
-        self.advanced_flow_control = advanced_flow_control;
-    }
-
+    pub fn set_past_flow_control_level(&mut self, level: FlowControlSetting) { self.past_flow_control_level = level; }
+    pub fn set_future_flow_control_level(&mut self, level: FlowControlSetting) { self.future_flow_control_level = level; }
+    pub fn set_advanced_flow_control(&mut self, advanced_flow_control: bool) { self.advanced_flow_control = advanced_flow_control; }
     pub fn set_flow_control_batches(&mut self, flow_control_batches: usize) { self.flow_control_batches = flow_control_batches; }
-
     pub fn set_flow_control(&mut self, flow: FlowControl) {
         self.flow_control = flow;
     }
-
     pub fn set_output_batch(&mut self, output_batch: usize) {
         self.output_batch = output_batch;
     }
-
     pub fn set_deduplication(&mut self, deduplication: bool) {
         self.deduplication = deduplication;
     }
-
     pub fn set_step(&mut self, step: usize) {
         self.step = step;
     }
-
     pub fn set_output_mode(&mut self, output_mode: usize) {
         self.output_mode = output_mode;
     }
-
-    pub fn set_output_file(&mut self, output_file: Option<String>) {
-        self.output_file = output_file;
-    }
+    pub fn set_output_file(&mut self, output_file: Option<String>) { self.output_file = output_file; }
 }
 
 pub enum Conjunction {
-    JOIN,
-    ANTIJOIN,
-    UNION
+    JOIN, ANTIJOIN, UNION
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Hash)]
 pub enum Temporal {
-    ONCE,
-    EVENTUALLY
+    ONCE, EVENTUALLY
 }
 
 #[derive(Hash, Eq, Clone, Debug, PartialEq, PartialOrd, Ord, Copy)]
 pub enum Intervals {
-    Literal(u64),
-    Interval(u64, u64),
+    Literal(u64), Interval(u64, u64),
 }
 
 impl Display for Intervals {

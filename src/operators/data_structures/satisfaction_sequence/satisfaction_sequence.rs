@@ -4,15 +4,6 @@ use crate::operators::data_structures::satisfaction_sequence::satisfaction_seque
 use crate::operators::data_structures::satisfaction_sequence::satisfaction_sequence::Intervals::{Interval, Literal};
 use crate::operators::data_structures::satisfaction_sequence::satisfaction_sequence::InsertPlacing::{Ignore, Inside, LowerBorder};
 
-// answer in which relation a new element is to a existing element
-// the new element is either
-
-//   full_extension  : new.low < old.low && old.up < new.up
-//   left_extension  : new.up+1 == old.low
-//   right_extension : old.up+1 == new.low
-//   strictly less   : new < old (extension handles adjacent)
-//   greater         : new > old (extension handles adjacent)
-//   Equal           : old.low >= new <= old.up (hence already existing)
 #[derive(Debug)]
 enum IntervalRelationsship {
     FullExtension, LeftExtension, RightExtension, Less, Equal, Greater
