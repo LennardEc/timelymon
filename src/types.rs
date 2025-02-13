@@ -13,12 +13,29 @@ use crate::types::Intervals::{Interval, Literal};
 extern crate serde;
 use serde::{Serialize, Deserialize};
 
-pub type TransmissionType = Vec<(Range<usize>, Valuation)>;
 
-#[derive(Serialize, Deserialize, Clone, Debug, PartialEq, Eq, PartialOrd, Ord, Hash)]
-pub enum Valuations {
-    Simple(Vec<Valuation>), Compressed(Vec<((usize, usize), Valuation)>),
+pub enum TransmissionRange {
+    Single(usize), Multiple(Range<usize>)
 }
+
+impl IntoIterator for TransmissionRange {
+    type Item = usize;
+    type IntoIter = Box<dyn Iterator<Item = usize>>;
+
+    fn into_iter(self) -> Self::IntoIter {
+        match self {
+            TransmissionRange::Single(n) => Box::new(std::iter::once(n)),
+            TransmissionRange::Multiple(r) => Box::new(r.into_iter()),
+        }
+    }
+}
+
+// Overall structure
+// give overview over all satisfaction associated to a Valuation
+//  => naturally works for join
+//  => less unpacking for hashing/distribute
+// Vec<(Valuation, Vec<Range<usize))>
+pub type TransmissionType = Vec<(Valuation, Vec<TransmissionRange>)>;
 
 #[derive(Clone, Debug, Ord, Hash, Serialize, Deserialize)]
 pub enum TDataTime {
