@@ -1,12 +1,9 @@
 use std::cmp::{max,min};
 use std::ops::Range;
 use itertools::{Itertools};
-use num_format::Locale::br;
 use crate::operators::data_structures::satisfaction_sequence::satisfaction_sequence::AdjResultInsert::{NoResult, NormalResult, OverlapResult};
 use crate::operators::data_structures::satisfaction_sequence::satisfaction_sequence::Intervals::{Interval, Literal};
 use crate::operators::data_structures::satisfaction_sequence::satisfaction_sequence::InsertPlacing::{Ignore, Inside, LowerBorder};
-use crate::operators::data_structures::shared_functionalities::{max_tp, min_tp};
-
 
 // answer in which relation a new element is to a existing element
 // the new element is either
@@ -19,12 +16,7 @@ use crate::operators::data_structures::shared_functionalities::{max_tp, min_tp};
 //   Equal           : old.low >= new <= old.up (hence already existing)
 #[derive(Debug)]
 enum IntervalRelationsship {
-    FullExtension,
-    LeftExtension,
-    RightExtension,
-    Less,
-    Equal,
-    Greater
+    FullExtension, LeftExtension, RightExtension, Less, Equal, Greater
 }
 
 fn relation(new: Intervals, old: Intervals) -> IntervalRelationsship {
@@ -639,7 +631,12 @@ impl SatisfactionSequenceLogic for SatisfactionSequenceData {
     }
 
     fn contains_time_point(self: &mut Self, to_find: usize) -> bool {
-        todo!()
+        if to_find < self.min || to_find > self.max { false } else {
+            match find_join_index(&self.satisfactions, Literal(to_find)) {
+                JoinPlacing::Identical | JoinPlacing::Overlap(_) => { true }
+                JoinPlacing::Ignore => { false }
+            }
+        }
     }
 
     fn clean_up_to(self: &mut Self, inclusive_cut_off: usize) {
@@ -708,6 +705,28 @@ mod test {
     use itertools::Itertools;
     use crate::operators::data_structures::satisfaction_sequence::satisfaction_sequence::Intervals::{Interval, Literal};
     use crate::operators::data_structures::satisfaction_sequence::satisfaction_sequence::{SatisfactionSequenceData, SatisfactionSequenceLogic};
+
+    #[test]
+    fn contains_time_point_test() {
+        let mut x = SatisfactionSequenceData { satisfactions: vec![], min: usize::MAX, max: usize::MIN};
+        x.insert(vec![0..3, 4..6, 8..11]);
+
+        assert_eq!(x.contains_time_point(0), true);
+        assert_eq!(x.contains_time_point(3), false);
+
+        assert_eq!(x.contains_time_point(8), true);
+        assert_eq!(x.contains_time_point(11), false);
+
+        let mut x = SatisfactionSequenceData { satisfactions: vec![], min: usize::MAX, max: usize::MIN};
+        x.insert(vec![1..3, 4..6, 8..11]);
+
+        assert_eq!(x.contains_time_point(0), false);
+        assert_eq!(x.contains_time_point(1), true);
+        assert_eq!(x.contains_time_point(3), false);
+
+        assert_eq!(x.contains_time_point(8), true);
+        assert_eq!(x.contains_time_point(11), false);
+    }
 
     #[test]
     fn insert_property_test_1() {
