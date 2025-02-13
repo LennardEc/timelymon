@@ -3,4 +3,4 @@ pub mod overlap_free_sequences;
 pub mod overlap_free_partial_sequences;
 pub mod shared_functionalities;
 mod types;
-mod satisfaction_sequence;
+pub mod satisfaction_sequence;

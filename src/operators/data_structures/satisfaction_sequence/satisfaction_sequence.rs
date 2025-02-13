@@ -1,6 +1,5 @@
 use std::cmp::{max,min};
 use std::ops::Range;
-use itertools::{Itertools};
 use crate::operators::data_structures::satisfaction_sequence::satisfaction_sequence::AdjResultInsert::{NoResult, NormalResult, OverlapResult};
 use crate::operators::data_structures::satisfaction_sequence::satisfaction_sequence::Intervals::{Interval, Literal};
 use crate::operators::data_structures::satisfaction_sequence::satisfaction_sequence::InsertPlacing::{Ignore, Inside, LowerBorder};
@@ -254,13 +253,7 @@ enum AdjOrdering {
 
 #[derive(Debug)]
 enum JoinAdjOrdering {
-    Less,
-    Identical,
-    Inside,
-    LeftOverlapping,
-    RightOverlapping,
-    FullOverlapping,
-    Greater
+    Less, Identical, Inside, LeftOverlapping, RightOverlapping, FullOverlapping, Greater
 }
 
 // the overlapping condition in join excludes bordering
@@ -352,17 +345,12 @@ pub fn compare_insert_adj(existing_interval : &Intervals, new_interval : Interva
 
 #[derive(Debug)]
 enum AdjResultJoin {
-    OverlapResult(OverlapType),
-    Identical,
-    NoResult,
+    OverlapResult(OverlapType), Identical, NoResult,
 }
 
 #[derive(Debug)]
 enum OverlapType {
-    Inside(usize),
-    LeftOverlapping(usize),
-    RightOverlapping(usize),
-    FullOverlapping(usize)
+    Inside(usize), LeftOverlapping(usize), RightOverlapping(usize), FullOverlapping(usize)
 }
 
 fn find_join_index_inner(tmp : &Vec<Intervals>, k: Intervals) -> AdjResultJoin {
@@ -392,16 +380,14 @@ enum JoinPlacing { Ignore, Identical, Overlap(OverlapType), }
 fn find_join_index(tmp : &Vec<Intervals>, k: Intervals) -> JoinPlacing {
     match find_join_index_inner(tmp, k) {
         AdjResultJoin::OverlapResult(overlap_type) => JoinPlacing::Overlap(overlap_type),
-        AdjResultJoin::Identical    => JoinPlacing::Identical,
-        AdjResultJoin::NoResult                => JoinPlacing::Ignore
+        AdjResultJoin::Identical => JoinPlacing::Identical,
+        AdjResultJoin::NoResult => JoinPlacing::Ignore
     }
 }
 
 
 enum AdjResultInsert {
-    NoResult,
-    OverlapResult(i64),
-    NormalResult(i64)
+    NoResult, OverlapResult(i64), NormalResult(i64)
 }
 
 fn find_insert_index_inner(tmp : &Vec<Intervals>, k: Intervals) -> AdjResultInsert {
@@ -423,10 +409,7 @@ fn find_insert_index_inner(tmp : &Vec<Intervals>, k: Intervals) -> AdjResultInse
 
 #[derive(Debug)]
 enum InsertPlacing {
-    Ignore, // equal
-    LowerBorder, // strictly less than min
-    Inside(usize),
-    UpperBorder // strictly larger then max
+    Ignore, LowerBorder, Inside(usize), UpperBorder
 }
 
 // option is not expressive enough since overlapping should not be incremented by 0, but remain the same
@@ -446,8 +429,7 @@ fn find_insert_index(tmp : &Vec<Intervals>, k: Intervals) -> InsertPlacing {
 
 #[derive(Hash, Eq, Clone, Debug, PartialEq, PartialOrd, Ord, Copy)]
 pub enum Intervals {
-    Literal(usize),
-    Interval(usize, usize),
+    Literal(usize), Interval(usize, usize),
 }
 
 impl Intervals {
@@ -663,7 +645,6 @@ impl SatisfactionSequenceLogic for SatisfactionSequenceData {
                                 break
                             }
                         }
-                        break
                     }
                 }
             } else { break }
@@ -727,6 +708,7 @@ mod test {
         assert_eq!(x.contains_time_point(8), true);
         assert_eq!(x.contains_time_point(11), false);
     }
+
 
     #[test]
     fn insert_property_test_1() {
@@ -1038,6 +1020,7 @@ mod test {
             c += 1;
         }
     }
+
 
     #[test]
     fn clean_up_test() {

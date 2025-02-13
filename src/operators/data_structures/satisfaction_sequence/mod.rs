@@ -1,1 +1,1 @@
-mod satisfaction_sequence;
+pub mod satisfaction_sequence;
