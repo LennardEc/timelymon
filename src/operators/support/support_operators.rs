@@ -11,16 +11,17 @@ use crate::types::{OperatorOptions, Valuation, TDataTime};
 use crate::types::TDataTime::TimePoint;
 use crate::parser::formula_syntax_tree::Constant;
 use timely::dataflow::operators::Map;
+use crate::dataflow_constructor::dataflow_constructor::MonitorStream;
 
 pub trait SupportOperators<G: Scope<Timestamp = TDataTime>> {
-    fn distribute(&self, visitor: &mut usize, side: bool, lhs_attrs: &Vec<String>, rhs_attrs: &Vec<String>) -> Stream<G, Valuation>;
+    fn distribute(&self, visitor: &mut usize, side: bool, lhs_attrs: &Vec<String>, rhs_attrs: &Vec<String>) -> MonitorStream<G>;
 
     fn exhaust(&self, visitor: &mut usize, time_stream: Stream<G, usize>, options: OperatorOptions) -> Stream<G, Valuation>;
 }
 
-impl<G: Scope<Timestamp = TDataTime>> SupportOperators<G> for Stream<G, Valuation> {
+impl<G: Scope<Timestamp = TDataTime>> SupportOperators<G> for MonitorStream<G> {
     // // has to be used before temporal operators to ensure that each worker receives all necessary metadata
-    fn distribute(&self, visitor: &mut usize, side: bool, lhs_attrs: &Vec<String>, rhs_attrs: &Vec<String>) -> Stream<G, Valuation> {
+    fn distribute(&self, visitor: &mut usize, side: bool, lhs_attrs: &Vec<String>, rhs_attrs: &Vec<String>) -> MonitorStream<G> {
         *visitor = visitor.clone() + 1;
         let peers = self.scope().peers() as u64;
         let (_, lhs_key_indices, rhs_key_indices) =
@@ -76,8 +77,7 @@ impl<G: Scope<Timestamp = TDataTime>> SupportOperators<G> for Stream<G, Valuatio
             1 => {//print to stdin
                 let mut stash : Vec<(usize, Vec<Constant>)> = Vec::with_capacity(8);
                 let mut tp_to_ts = HashMap::with_capacity(8);
-                let x : StreamCore<G, Vec<Valuation>> = self.binary(&time_stream, Pipeline, Pipeline, "Stdout", move |_,_| move |data_input, time_input,
-                                                                                                                                 output: &mut OutputHandleCore<TDataTime, CapacityContainerBuilder<Vec<Valuation>>, Tee<TDataTime, Vec<Valuation>>> | {
+                let x : StreamCore<G, Vec<Valuation>> = self.binary(&time_stream, Pipeline, Pipeline, "Stdout", move |_,_| move |data_input, time_input, output: &mut OutputHandleCore<TDataTime, CapacityContainerBuilder<Vec<Valuation>>, Tee<TDataTime, Vec<Valuation>>> | {
                     time_input.for_each(|t, data| {
                         if let TimePoint(tp) = t.time() {
                             for rec in data.drain(..) {

@@ -506,7 +506,7 @@ mod test {
 
         assert_eq!(Some(Literal(25)), p.future_from_to(25));
         assert_eq!(Some(Interval(25,27)), p.future_from_to(27));
-        assert_eq!(Some((Interval(25, 29))), p.future_from_to(29));
+        assert_eq!(Some(Interval(25, 29)), p.future_from_to(29));
     }
 
     #[test]

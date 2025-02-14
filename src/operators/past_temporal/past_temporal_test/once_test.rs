@@ -9,7 +9,7 @@ mod test {
     use crate::parser::formula_syntax_tree::Constant::Int;
     use crate::timeunits::TimeInterval;
     use crate::TS;
-    use crate::types::{default_options, Valuation, TDataTime};
+    use crate::types::{default_options, TDataTime, TransmissionType, TransmissionRange};
     use crate::types::TDataTime::{TimePoint};
 
     #[test]
@@ -1301,7 +1301,7 @@ mod test {
             let ((mut lhs_input, cap_lhs), (mut time_input, cap_time), _probe) = worker
                 .dataflow::<TDataTime, _, _>(|scope| {
                     let (time_input, time_stream) = scope.new_unordered_input::<usize>();
-                    let (lhs_input, lhs_stream) = scope.new_unordered_input::<Valuation>();
+                    let (lhs_input, lhs_stream) = scope.new_unordered_input::<TransmissionType>();
                     let output = lhs_stream
                         .distribute(&mut 0, true, &lhs_attrs, &vec![])
                         .once_infinite(&mut 0, &time_stream.broadcast(), &lhs_attrs, TimeInterval::new(TS::FINITE(0), TS::INFINITY), default_options()).1
@@ -1329,7 +1329,7 @@ mod test {
                             match data.clone() {
                                 StreamData::D(_ts, data) => {
                                     let event : Vec<Constant> = data.iter().cloned().map(|arg| (Int(arg))).collect();
-                                    lhs_input.session(tmp_cap.clone()).give(event);
+                                    lhs_input.session(tmp_cap.clone()).give(vec![(event, vec![TransmissionRange::Single(org_tp)])]);
                                 }
                                 _ => {}
                             };
@@ -1386,7 +1386,7 @@ mod test {
             let ((mut lhs_input, cap_lhs), (mut time_input, cap_time), _probe) = worker
                 .dataflow::<TDataTime, _, _>(|scope| {
                     let (time_input, time_stream) = scope.new_unordered_input::<usize>();
-                    let (lhs_input, lhs_stream) = scope.new_unordered_input::<Valuation>();
+                    let (lhs_input, lhs_stream) = scope.new_unordered_input::<TransmissionType>();
 
                     let output =
                             if time_interval.is_infinite() {
@@ -1432,7 +1432,7 @@ mod test {
                             match data.clone() {
                                 StreamData::D(_ts, data) => {
                                     let event : Vec<Constant> = data.iter().cloned().map(|arg| (Int(arg))).collect();
-                                    lhs_input.session(tmp_cap.clone()).give(event);
+                                    lhs_input.session(tmp_cap.clone()).give(vec![(event, vec![TransmissionRange::Single(org_tp)])]);
                                 }
                                 _ => {}
                             };

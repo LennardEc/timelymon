@@ -594,12 +594,12 @@ impl SatisfactionSequenceLogic for SatisfactionSequenceData {
         results
     }
 
-    fn anti_join(self: &mut Self, ranges: Vec<Range<usize>>) -> Vec<Range<usize>> {
+    fn anti_join(self: &mut Self, _ranges: Vec<Range<usize>>) -> Vec<Range<usize>> {
         //call join get the join result, then do set minus, ranges - join_res
         todo!()
     }
 
-    fn contains_range(self: &mut Self, to_find: Vec<Range<usize>>) -> bool {
+    fn contains_range(self: &mut Self, _to_find: Vec<Range<usize>>) -> bool {
         todo!()
     }
 
@@ -909,7 +909,6 @@ mod test {
     #[test]
     fn property_join() {
         let items: Vec<Range<usize>> = vec![0..5, 5..11];
-        let correct_state = vec![Interval(0,2), Interval(4,5), Interval(8,10)];
         let correct_output: Vec<usize> = vec![0,1,2,4,5,8,9,10];
 
         let mut c = 1usize;
@@ -936,7 +935,6 @@ mod test {
     #[test]
     fn property_join_1() {
         let items: Vec<Range<usize>> = vec![0..4, 10..11, 14..20];
-        let correct_state = vec![Interval(0,2), Interval(4,5), Interval(8,10)];
         let correct_output: Vec<usize> = vec![0,1,2,10];
 
         let mut c = 1usize;

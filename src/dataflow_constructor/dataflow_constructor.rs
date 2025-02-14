@@ -11,7 +11,7 @@ use timely::dataflow::{Stream, Scope};
 
 use crate::parse_formula;
 use crate::dataflow_constructor::evaluation_plan_generator::{generate_evaluation_plan, optimize_evaluation_plan};
-use crate::types::{OperatorOptions, TDataTime, Valuation};
+use crate::types::{OperatorOptions, TDataTime, TransmissionType, Valuation};
 
 use crate::dataflow_constructor::evaluation_plan_generator::Expr::*;
 use crate::dataflow_constructor::evaluation_plan_generator::*;
@@ -35,7 +35,7 @@ use crate::parser::formula_syntax_tree::Constant::Str;
 use crate::types::FlowControl::Controlled;
 use crate::types::FlowControlSetting::{Advanced, Medium, Simple};
 
-pub type MonitorStream<G> = Stream<G, Valuation>;
+pub type MonitorStream<G> = Stream<G, TransmissionType>;
 type DataStream<G> = Stream<G, Formula>;
 pub type TimeStream<G> = Stream<G, usize>;
 

@@ -208,7 +208,7 @@ impl OverlapFreePartialSequencesFuture for NegativeBetaAlphaSequence0Inf {
 
     fn insert_time(self: &mut Self, _obs_seq: &mut ObservationSequence, _relevant_range: Range<usize>, _tp: usize) -> Vec<(Valuation, Vec<Range<usize>>)> { vec![] }
 
-    fn clean_up(self: &mut Self, frontier_tp: usize, min_gap: Option<&usize>, obs_seq: &mut ObservationSequence) -> bool {
+    fn clean_up(self: &mut Self, frontier_tp: usize, min_gap: Option<&usize>, _obs_seq: &mut ObservationSequence) -> bool {
         variant_0_inf::clean_up_0_inf(self, frontier_tp, min_gap)
     }
 

@@ -1,12 +1,13 @@
 #[cfg(test)]
 mod test {
-    use timely::dataflow::operators::{Capture, Input, Probe};
+    use timely::dataflow::operators::{Broadcast, Capture, Input, Probe};
     use timely::dataflow::operators::capture::Extract;
     use crate::operators::filter::filters::FilterOperators;
+    use crate::operators::support::support_operators::SupportOperators;
     use crate::operators::test_infrastructure::{print_operator_result_t, sort_operator_result};
     use crate::parser::formula_syntax_tree::Constant;
     use crate::parser::formula_syntax_tree::Constant::Int;
-    use crate::types::{Valuation, TDataTime};
+    use crate::types::{default_options, TDataTime, TransmissionRange, TransmissionType};
     use crate::types::TDataTime::TimePoint;
 
     #[test]
@@ -87,9 +88,10 @@ mod test {
             let send = send.lock().unwrap().clone();
 
             let (mut input, _probe) = worker.dataflow::<TDataTime, _, _>(|scope| {
-                let (input, stream) = scope.new_input::<Valuation>();
-
-                let (_attr, output) = stream.equality(&mut 0, &attrs, &target, &new_attr);
+                let (_time_input, time_stream) = scope.new_input::<usize>();
+                let (input, stream) = scope.new_input::<TransmissionType>();
+                let output = stream.equality(&mut 0, &attrs, &target, &new_attr)
+                    .1.exhaust(&mut 0, time_stream.broadcast(), default_options());
 
                 let probe = output.probe();
                 output.capture_into(send);
@@ -101,7 +103,7 @@ mod test {
                 if worker.index() == 0 {
                     data.get(round).unwrap().iter().for_each(|(_, data)| {
                         let event: Vec<Constant> = data.iter().cloned().map(|arg| (Int(arg))).collect();
-                        input.send(event);
+                        input.send(vec![(event, vec![TransmissionRange::Single(tp)])]);
                     });
                 }
 

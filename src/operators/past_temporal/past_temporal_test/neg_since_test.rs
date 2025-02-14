@@ -10,7 +10,7 @@ mod test {
     use crate::parser::formula_syntax_tree::Constant::Int;
     use crate::timeunits::TimeInterval;
     use crate::TS;
-    use crate::types::{default_options, Valuation, TDataTime};
+    use crate::types::{default_options, TDataTime, TransmissionRange, TransmissionType};
     use crate::types::TDataTime::{TimePoint};
 
     #[test]
@@ -426,8 +426,8 @@ mod test {
             let ((mut lhs_input, cap_lhs), (mut rhs_input, cap_rhs), (mut time_input, cap_time), _probe) = worker
                 .dataflow::<TDataTime, _, _>(|scope| {
                     let (time_input, time_stream) = scope.new_unordered_input::<usize>();
-                    let (lhs_input, lhs_stream) = scope.new_unordered_input::<Valuation>();
-                    let (rhs_input, rhs_stream) = scope.new_unordered_input::<Valuation>();
+                    let (lhs_input, lhs_stream) = scope.new_unordered_input::<TransmissionType>();
+                    let (rhs_input, rhs_stream) = scope.new_unordered_input::<TransmissionType>();
 
                     let output =
                         lhs_stream.distribute(&mut 0, true, &lhs_attrs, &rhs_attrs).
@@ -460,7 +460,7 @@ mod test {
                             match data.clone() {
                                 StreamData::D(_ts, data) => {
                                     let event : Vec<Constant> = data.iter().cloned().map(|arg| Int(arg)).collect();
-                                    lhs_input.session(tmp_cap.clone()).give(event);
+                                    lhs_input.session(tmp_cap.clone()).give(vec![(event, vec![TransmissionRange::Single(org_tp)])]);
                                 }
                                 _ => {}
                             };
@@ -478,7 +478,7 @@ mod test {
                             match data.clone() {
                                 StreamData::D(_ts, data) => {
                                     let event : Vec<Constant> = data.iter().cloned().map(|arg| Int(arg)).collect();
-                                    rhs_input.session(tmp_cap.clone()).give(event);
+                                    rhs_input.session(tmp_cap.clone()).give(vec![(event, vec![TransmissionRange::Single(org_tp)])]);
                                 }
                                 _ => {}
                             };

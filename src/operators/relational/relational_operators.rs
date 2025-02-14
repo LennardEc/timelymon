@@ -292,7 +292,7 @@ impl<G: Scope<Timestamp = TDataTime>> RelationalOperators<G> for Stream<G, Valua
         let mut rhs_stash = HashMap::new();
 
         let output_stream = self.binary_frontier(&rhs_stream, lhs_pact, rhs_pact,
-            "Anti Join", move |capability,_| {
+            "Anti Join", move |_capability,_| {
                 let mut notificator = FrontierNotificator::default();
                 let mut beta_notificator = FrontierNotificator::default();
                 //let mut cap = Some(capability);

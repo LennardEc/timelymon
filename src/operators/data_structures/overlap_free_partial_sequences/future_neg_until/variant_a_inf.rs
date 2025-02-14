@@ -254,7 +254,7 @@ fn compute_sats(obs_seq: &mut ObservationSequence, interval: TimeInterval, tp: u
                 }
             } else { None }
         }
-        InfinityIntervalsReturn::Interval(low_ts, up_ts) => {
+        InfinityIntervalsReturn::Interval(low_ts, _up_ts) => {
             if low_ts >= interval.get_raw_start() {
                 match obs_seq.associated_upper_bound_ts(low_ts - interval.get_raw_start()) {
                     InfinityIntervalsReturn::Literal(b) | InfinityIntervalsReturn::Interval(_, b) => { Some((0, b)) }

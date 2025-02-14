@@ -1,6 +1,6 @@
 use timely::dataflow::Scope;
-use timely::dataflow::operators::{Map, Filter};
 use crate::dataflow_constructor::dataflow_constructor::MonitorStream;
+use crate::timely::dataflow::operators::Map;
 use crate::types::TDataTime;
 use crate::parser::formula_syntax_tree::{Arg, Constant};
 
@@ -37,11 +37,21 @@ impl<G: Scope<Timestamp = TDataTime>> FilterOperators<G> for MonitorStream<G> {
         let lhs_indices = get_var_indices(&attrs, var);
         let output = match val {
             Arg::Cst(x) => {
-                Filter::filter(self, move |tuple| variable_eq_value(tuple, x.clone(), &lhs_indices))
+                self.flat_map(move |mut transmission_type| {
+                    transmission_type.retain(|(val,_)| {
+                        !variable_eq_value(val, x.clone(), &lhs_indices)
+                    });
+                    if transmission_type.is_empty() { None } else { Some(transmission_type) }
+                })
             }
             Arg::Var(x) => {
                 let rhs_indices = get_var_indices(&attrs, x);
-                Filter::filter(self, move |tuple| variable_eq_variable(tuple, &rhs_indices, &lhs_indices))
+                self.flat_map(move |mut transmission_type| {
+                    transmission_type.retain(|(val,_)| {
+                        !variable_eq_variable(val, &rhs_indices, &lhs_indices)
+                    });
+                    if transmission_type.is_empty() { None } else { Some(transmission_type) }
+                })
             }
         };
 
@@ -54,11 +64,21 @@ impl<G: Scope<Timestamp = TDataTime>> FilterOperators<G> for MonitorStream<G> {
         let lhs_indices = get_var_indices(&attrs, var);
         let output = match val {
             Arg::Cst(x) => {
-                Filter::filter(self, move |tuple| !variable_eq_value(tuple, x.clone(), &lhs_indices))
+                self.flat_map(move |mut transmission_type| {
+                    transmission_type.retain(|(val,_)| {
+                        variable_eq_value(val, x.clone(), &lhs_indices)
+                    });
+                    if transmission_type.is_empty() { None } else { Some(transmission_type) }
+                })
             }
             Arg::Var(x) => {
                 let rhs_indices = get_var_indices(&attrs, x);
-                Filter::filter(self, move |tuple| !variable_eq_variable(tuple, &rhs_indices, &lhs_indices))
+                self.flat_map(move |mut transmission_type| {
+                    transmission_type.retain(|(val,_)| {
+                        variable_eq_variable(val, &rhs_indices, &lhs_indices)
+                    });
+                    if transmission_type.is_empty() { None } else { Some(transmission_type) }
+                })
             }
         };
 
@@ -77,9 +97,11 @@ impl<G: Scope<Timestamp = TDataTime>> FilterOperators<G> for MonitorStream<G> {
         // add the new index at the end and find the index from where to copy
         let mut new_attrs = attrs.clone();
         new_attrs.push(new_attr.clone());
-        let stream = self.map(move |mut tuple| {
-            tuple.push(tuple[target_index].clone());
-            tuple
+        let stream = self.map(move |mut transmission_type| {
+            for (tuple, _) in transmission_type.iter_mut() {
+                tuple.push(tuple[target_index].clone());
+            }
+            transmission_type
         });
 
         (new_attrs, stream)

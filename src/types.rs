@@ -12,10 +12,109 @@ use crate::types::FlowControlSetting::Advanced;
 use crate::types::Intervals::{Interval, Literal};
 extern crate serde;
 use serde::{Serialize, Deserialize};
+use crate::types::TransmissionRange::{Multiple, Single};
 
 
+#[derive(Clone, Debug, Hash, PartialOrd, Serialize, Deserialize)]
 pub enum TransmissionRange {
-    Single(usize), Multiple(Range<usize>)
+    Single(usize), Multiple((usize,usize))
+}
+
+pub fn merge_and_sort_ranges(ranges: Vec<TransmissionRange>) -> Vec<TransmissionRange> {
+    let mut ranges = ranges;
+    // Step 1: Sort the ranges by their start value
+    ranges.sort_unstable_by(|a, b| a.start().cmp(&b.start()));
+
+    // Step 2: Merge overlapping or bordering ranges
+    let initial_capacity = (ranges.len() / 2).max(1);
+    let mut merged_ranges : Vec<TransmissionRange> = Vec::with_capacity(initial_capacity);
+    for range in ranges {
+        if let Some(last) = merged_ranges.last_mut() {
+            if range.start() <= last.end() + 1 {
+                // Merge the ranges by updating the end value
+                let new_end = last.end().max(range.end());
+                last.set_range(last.start(), new_end);
+            } else {
+                // No overlap or adjacency, add the current range as a new entry
+                merged_ranges.push(range);
+            }
+        } else {
+            // First range, just add it
+            merged_ranges.push(range);
+        }
+    }
+
+    merged_ranges
+}
+
+
+impl TransmissionRange {
+    // Getter for the start value
+    pub fn start(&self) -> usize {
+        match self {
+            Single(start) | Multiple((start, _)) => *start,
+        }
+    }
+
+    // Getter for the end value
+    pub fn end(&self) -> usize {
+        match self {
+            Single(end) | Multiple((_, end)) => *end,
+        }
+    }
+
+    // Setter to update the range
+    pub fn set_range(&mut self, new_start: usize, new_end: usize) {
+        *self = if new_start == new_end {
+            Single(new_start)
+        } else {
+            Multiple((new_start, new_end))
+        };
+    }
+}
+
+pub fn range_to_transmission_range(input: Range<usize>) -> Option<TransmissionRange> {
+    if input.start >= input.end {
+        None
+    } else if input.start+1 == input.end {
+        Some(Single(input.start))
+    } else {
+        Some(Multiple((input.start, input.end-1)))
+    }
+}
+
+impl TransmissionRange {
+    fn to_vec(self: Self) -> Vec<usize> {
+        match self {
+            TransmissionRange::Single(a) => {vec![a]}
+            TransmissionRange::Multiple((a,b)) => {(a..b+1).collect::<Vec<usize>>()}
+        }
+    }
+}
+
+pub fn flatten_transmission_ranges(vec: Vec<TransmissionRange>) -> Vec<usize> {
+    let mut results = Vec::with_capacity(vec.len());
+    for t in vec { results.append(&mut t.to_vec()); }
+    results
+}
+
+impl PartialEq for TransmissionRange {
+    fn eq(&self, other: &Self) -> bool {
+        match self {
+            TransmissionRange::Single(a) => {
+                match other {
+                    TransmissionRange::Single(x) => a==x,
+                    TransmissionRange::Multiple(_) => false
+                }
+            }
+            TransmissionRange::Multiple((a,b)) => {
+                match other {
+                    TransmissionRange::Single(_) => false,
+                    TransmissionRange::Multiple((x,y)) => x==a && y==b
+                }
+            }
+        }
+    }
 }
 
 impl IntoIterator for TransmissionRange {
@@ -25,7 +124,7 @@ impl IntoIterator for TransmissionRange {
     fn into_iter(self) -> Self::IntoIter {
         match self {
             TransmissionRange::Single(n) => Box::new(std::iter::once(n)),
-            TransmissionRange::Multiple(r) => Box::new(r.into_iter()),
+            TransmissionRange::Multiple(r) => Box::new((r.0..(r.1)+1).into_iter()),
         }
     }
 }

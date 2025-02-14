@@ -4,7 +4,7 @@ use timely::dataflow::channels::pact::{Exchange};
 use timely::dataflow::operators::{FrontierNotificator};
 use crate::{Expr};
 use crate::constants::calculate_hash;
-use crate::dataflow_constructor::dataflow_constructor::{is_simple_mode, match_vars, new_split_fact};
+use crate::dataflow_constructor::dataflow_constructor::{is_simple_mode, match_vars, MonitorStream, new_split_fact};
 use crate::Formula;
 use crate::operators::operator_templates::general_operators_template::unary_frontier_n_out;
 use crate::parser::formula_syntax_tree::{Arg, Constant};
@@ -13,11 +13,11 @@ use crate::types::{Valuation, TDataTime};
 use crate::types::TDataTime::{TimePoint};
 
 pub trait SourceBase<G: Scope<Timestamp = TDataTime>> {
-    fn source_base(&self, blue_prints: Vec<Expr>) -> HashMap<Expr, Stream<G, Valuation>>;
+    fn source_base(&self, blue_prints: Vec<Expr>) -> HashMap<Expr, MonitorStream<G>>;
 }
 
-impl<G: Scope<Timestamp = TDataTime>> SourceBase<G> for Stream<G, Formula> {
-    fn source_base(&self, blue_print: Vec<Expr>) -> HashMap<Expr, Stream<G, Valuation>> {
+impl<G: Scope<Timestamp = TDataTime>> SourceBase<G> for Stream<G, Valuation> {
+    fn source_base(&self, blue_print: Vec<Expr>) -> HashMap<Expr, MonitorStream<G>> {
         let mut expr_to_output = HashMap::new();
         let mut blue_prints : HashMap<String, Vec<(bool, Expr, usize, usize)>> = HashMap::new();
         let exchange = Exchange::new(move |event|
