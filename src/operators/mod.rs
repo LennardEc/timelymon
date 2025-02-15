@@ -6,7 +6,7 @@ pub mod relational;
 pub mod quantifiers;
 pub mod temporal_shared_functions;
 pub mod past_temporal;
-mod data_structures;
+pub(crate) mod data_structures;
 pub mod future_temporal;
 pub mod source;
 pub mod let_stream;

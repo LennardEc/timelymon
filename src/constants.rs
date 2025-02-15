@@ -33,13 +33,6 @@ pub fn test_formula(input : Option<Vec<i32>>) -> Formula {
     }
 }
 
-macro_rules! key_exchange_non_temporal {
-    ($indices:expr) => {{
-        let is = $indices.clone();
-        Exchange::new(move |rec: &Valuation| calculate_hash(&split_keys_ref(rec, &is)))
-    }};
-}
-
 pub const DEBUGPRINT: bool = false;
 pub fn dprintln(s: String) {
     if DEBUGPRINT {

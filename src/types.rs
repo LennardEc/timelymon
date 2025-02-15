@@ -12,6 +12,7 @@ use crate::types::FlowControlSetting::Advanced;
 use crate::types::Intervals::{Interval, Literal};
 extern crate serde;
 use serde::{Serialize, Deserialize};
+use crate::operators::data_structures::satisfaction_sequence::satisfaction_sequence::SatsIntervals;
 use crate::types::TransmissionRange::{Multiple, Single};
 
 
@@ -70,6 +71,13 @@ impl TransmissionRange {
         } else {
             Multiple((new_start, new_end))
         };
+    }
+
+    pub fn transmission_range_to_intervals(self) -> SatsIntervals {
+        match self {
+            Single(a) => SatsIntervals::Literal(a),
+            Multiple((a, b)) => SatsIntervals::Interval(a,b)
+        }
     }
 }
 

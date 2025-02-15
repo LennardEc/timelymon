@@ -1,15 +1,16 @@
 use std::cmp::{max,min};
 use std::ops::Range;
 use crate::operators::data_structures::satisfaction_sequence::satisfaction_sequence::AdjResultInsert::{NoResult, NormalResult, OverlapResult};
-use crate::operators::data_structures::satisfaction_sequence::satisfaction_sequence::Intervals::{Interval, Literal};
+use crate::operators::data_structures::satisfaction_sequence::satisfaction_sequence::SatsIntervals::{Interval, Literal};
 use crate::operators::data_structures::satisfaction_sequence::satisfaction_sequence::InsertPlacing::{Ignore, Inside, LowerBorder};
+use crate::types::TransmissionRange;
 
 #[derive(Debug)]
 enum IntervalRelationsship {
     FullExtension, LeftExtension, RightExtension, Less, Equal, Greater
 }
 
-fn relation(new: Intervals, old: Intervals) -> IntervalRelationsship {
+fn relation(new: SatsIntervals, old: SatsIntervals) -> IntervalRelationsship {
     //println!("Relation\n   ==> new {:?}    old {:?}", new, old);
     match old {
         Literal(a) => {
@@ -81,7 +82,7 @@ fn relation(new: Intervals, old: Intervals) -> IntervalRelationsship {
 
 
 
-fn merge_left(new: Intervals, olds: &mut Vec<Intervals>, index: usize) -> (usize, Range<usize>) {
+fn merge_left(new: SatsIntervals, olds: &mut Vec<SatsIntervals>, index: usize) -> (usize, Range<usize>) {
     // if exists merge pred but will modify index ...
     if index > 0 {
         let pred = olds[index-1];
@@ -104,7 +105,7 @@ fn merge_left(new: Intervals, olds: &mut Vec<Intervals>, index: usize) -> (usize
     }
 }
 
-fn remove_loop(new_highest: usize, olds: &mut Vec<Intervals>, index: usize) -> Vec<Intervals> {
+fn remove_loop(new_highest: usize, olds: &mut Vec<SatsIntervals>, index: usize) -> Vec<SatsIntervals> {
     let mut running_index = index+1;
     let mut remove_index = Vec::new();
     while running_index < olds.len() {
@@ -127,7 +128,7 @@ fn remove_loop(new_highest: usize, olds: &mut Vec<Intervals>, index: usize) -> V
     remove_stack
 }
 
-fn merge_right(new: Intervals, olds: &mut Vec<Intervals>, index: usize) -> Vec<Range<usize>> {
+fn merge_right(new: SatsIntervals, olds: &mut Vec<SatsIntervals>, index: usize) -> Vec<Range<usize>> {
     //println!("MERGE Right\n  => new {:?}\n  => olds {:?}\n  => index {:?}", new, olds, index);
     let mut result_ranges = Vec::new();
     let new_highest = new.get_up();
@@ -159,7 +160,7 @@ fn merge_right(new: Intervals, olds: &mut Vec<Intervals>, index: usize) -> Vec<R
     result_ranges
 }
 
-fn merge_full(new: Intervals, olds: &mut Vec<Intervals>, index: usize) -> Vec<Range<usize>> {
+fn merge_full(new: SatsIntervals, olds: &mut Vec<SatsIntervals>, index: usize) -> Vec<Range<usize>> {
     let mut result_ranges = Vec::new();
     let (index, res) = merge_left(new, olds, index);
     result_ranges.push(res);
@@ -172,7 +173,7 @@ fn merge_full(new: Intervals, olds: &mut Vec<Intervals>, index: usize) -> Vec<Ra
 
 
 
-fn join_left(new: Intervals, olds: &mut Vec<Intervals>, index: usize) -> Vec<Range<usize>> {
+fn join_left(new: SatsIntervals, olds: &mut Vec<SatsIntervals>, index: usize) -> Vec<Range<usize>> {
     let mut results = Vec::new();
     results.push(overlap(new, olds[index]));
 
@@ -199,7 +200,7 @@ fn join_left(new: Intervals, olds: &mut Vec<Intervals>, index: usize) -> Vec<Ran
     results
 }
 
-fn collect_right(new: Intervals, olds: &mut Vec<Intervals>, index: usize) -> Vec<Range<usize>> {
+fn collect_right(new: SatsIntervals, olds: &mut Vec<SatsIntervals>, index: usize) -> Vec<Range<usize>> {
     let highest = new.get_up();
     let mut running_index = index+1;
     let mut results = Vec::new();
@@ -219,7 +220,7 @@ fn collect_right(new: Intervals, olds: &mut Vec<Intervals>, index: usize) -> Vec
     results
 }
 
-fn join_right(new: Intervals, olds: &mut Vec<Intervals>, index: usize) -> Vec<Range<usize>> {
+fn join_right(new: SatsIntervals, olds: &mut Vec<SatsIntervals>, index: usize) -> Vec<Range<usize>> {
     let mut results = Vec::new();
     results.push(overlap(new, olds[index]));
     let mut res = collect_right(new, olds, index);
@@ -228,7 +229,7 @@ fn join_right(new: Intervals, olds: &mut Vec<Intervals>, index: usize) -> Vec<Ra
 
 }
 
-fn join_full(new: Intervals, olds: &mut Vec<Intervals>, index: usize) -> Vec<Range<usize>> {
+fn join_full(new: SatsIntervals, olds: &mut Vec<SatsIntervals>, index: usize) -> Vec<Range<usize>> {
     let mut results = join_left(new, olds, index);
     let mut res = collect_right(new, olds, index);
     results.append(&mut res);
@@ -248,7 +249,7 @@ enum JoinAdjOrdering {
 }
 
 // the overlapping condition in join excludes bordering
-pub fn compare_join_adj(existing_interval : &Intervals, new_interval : Intervals) -> JoinAdjOrdering {
+pub fn compare_join_adj(existing_interval : &SatsIntervals, new_interval : SatsIntervals) -> JoinAdjOrdering {
     //println!("   ==> new {:?}     old {:?}", new_interval, existing_interval);
     match existing_interval {
         Literal(ex) => {
@@ -284,7 +285,7 @@ pub fn compare_join_adj(existing_interval : &Intervals, new_interval : Intervals
 }
 
 
-pub fn compare_insert_adj(existing_interval : &Intervals, new_interval : Intervals) -> AdjOrdering {
+pub fn compare_insert_adj(existing_interval : &SatsIntervals, new_interval : SatsIntervals) -> AdjOrdering {
     //println!("   ==> new {:?}     old {:?}", new_interval, existing_interval);
     match existing_interval {
         Literal(ex) => {
@@ -344,7 +345,7 @@ enum OverlapType {
     Inside(usize), LeftOverlapping(usize), RightOverlapping(usize), FullOverlapping(usize)
 }
 
-fn find_join_index_inner(tmp : &Vec<Intervals>, k: Intervals) -> AdjResultJoin {
+fn find_join_index_inner(tmp : &Vec<SatsIntervals>, k: SatsIntervals) -> AdjResultJoin {
     let mut start = 0i64;
     let mut end = (tmp.len() - 1) as i64;
     // Traverse the search space
@@ -368,7 +369,7 @@ fn find_join_index_inner(tmp : &Vec<Intervals>, k: Intervals) -> AdjResultJoin {
 enum JoinPlacing { Ignore, Identical, Overlap(OverlapType), }
 
 // option is not expressive enough since overlapping should not be incremented by 0, but remain the same
-fn find_join_index(tmp : &Vec<Intervals>, k: Intervals) -> JoinPlacing {
+fn find_join_index(tmp : &Vec<SatsIntervals>, k: SatsIntervals) -> JoinPlacing {
     match find_join_index_inner(tmp, k) {
         AdjResultJoin::OverlapResult(overlap_type) => JoinPlacing::Overlap(overlap_type),
         AdjResultJoin::Identical => JoinPlacing::Identical,
@@ -381,7 +382,7 @@ enum AdjResultInsert {
     NoResult, OverlapResult(i64), NormalResult(i64)
 }
 
-fn find_insert_index_inner(tmp : &Vec<Intervals>, k: Intervals) -> AdjResultInsert {
+fn find_insert_index_inner(tmp : &Vec<SatsIntervals>, k: SatsIntervals) -> AdjResultInsert {
     let mut start = 0i64;
     let mut end = (tmp.len() - 1) as i64;
     // Traverse the search space
@@ -404,7 +405,7 @@ enum InsertPlacing {
 }
 
 // option is not expressive enough since overlapping should not be incremented by 0, but remain the same
-fn find_insert_index(tmp : &Vec<Intervals>, k: Intervals) -> InsertPlacing {
+fn find_insert_index(tmp : &Vec<SatsIntervals>, k: SatsIntervals) -> InsertPlacing {
     match find_insert_index_inner(tmp, k) {
         NormalResult(index) => {
             if index == -1 {
@@ -419,18 +420,18 @@ fn find_insert_index(tmp : &Vec<Intervals>, k: Intervals) -> InsertPlacing {
 }
 
 #[derive(Hash, Eq, Clone, Debug, PartialEq, PartialOrd, Ord, Copy)]
-pub enum Intervals {
+pub enum SatsIntervals {
     Literal(usize), Interval(usize, usize),
 }
 
-impl Intervals {
-    fn set_low(self: Self, a: usize) -> Intervals {
+impl SatsIntervals {
+    fn set_low(self: Self, a: usize) -> SatsIntervals {
         match self {
             Literal(b) | Interval(_, b) => { if a == b { Literal(b) } else { Interval(a,b) } }
         }
     }
 
-    fn set_up(self: Self, b: usize) -> Intervals {
+    fn set_up(self: Self, b: usize) -> SatsIntervals {
         match self {
             Literal(a) | Interval(a, _) => { if a == b {Literal(a)} else {Interval(a,b)} }
         }
@@ -458,29 +459,33 @@ impl Intervals {
 }
 
 pub struct SatisfactionSequenceData {
-    satisfactions: Vec<Intervals>,
+    satisfactions: Vec<SatsIntervals>,
     min: usize,
     max: usize
 }
 
+pub fn init_satisfaction_sequence() -> Box<dyn SatisfactionSequence> {
+    Box::new(SatisfactionSequenceData { satisfactions: vec![], min: 0, max: 0, })
+}
+
 // store all satisfactions in a vector similar to partial sequence
 // but with the support of set operations, to use in merged operations
-trait SatisfactionSequenceLogic {
-    fn insert(self: &mut Self, ranges: Vec<Range<usize>>) -> Vec<Range<usize>>;
+pub trait SatisfactionSequence {
+    fn insert(self: &mut Self, ranges: Vec<TransmissionRange>) -> Vec<TransmissionRange>;
 
-    fn join(self: &mut Self, ranges: Vec<Range<usize>>) -> Vec<Range<usize>>;
-    fn anti_join(self: &mut Self, ranges: Vec<Range<usize>>) -> Vec<Range<usize>>;
+    fn join(self: &mut Self, ranges: &Vec<TransmissionRange>) -> Vec<TransmissionRange>;
+    fn anti_join(self: &mut Self, ranges: Vec<TransmissionRange>) -> Vec<TransmissionRange>;
 
     // could be refined with enum type complete | partially | not
     fn contains_range(self: &mut Self, to_find: Vec<Range<usize>>) -> bool;
     fn contains_time_point(self: &mut Self, to_find: usize) -> bool;
 
 
-    fn clean_up_to(self: &mut Self, inclusive_cut_off: usize);
+    fn clean_up_to(self: &mut Self, inclusive_cut_off: usize) -> bool;
 }
 
-impl SatisfactionSequenceLogic for SatisfactionSequenceData {
-    fn insert(self: &mut Self, ranges: Vec<Range<usize>>) -> Vec<Range<usize>> {
+impl SatisfactionSequence for SatisfactionSequenceData {
+    fn insert(self: &mut Self, ranges: Vec<TransmissionRange>) -> Vec<TransmissionRange> {
         if ranges.is_empty() { return vec![] }
         // assumes ranges to be:
         //   sorted
@@ -489,14 +494,14 @@ impl SatisfactionSequenceLogic for SatisfactionSequenceData {
 
         let mut new_elems = Vec::new();
         let range_iter = if self.satisfactions.is_empty() {
-            if let Some(new_min) = ranges.first() { self.min = new_min.start; }
-            if let Some(new_max) = ranges.last() { self.max = new_max.end-1 }
-            self.satisfactions.push(range_to_intervals(&ranges[0]));
+            if let Some(new_min) = ranges.first() { self.min = new_min.start(); }
+            if let Some(new_max) = ranges.last() { self.max = new_max.end() }
+            self.satisfactions.push(ranges[0].clone().transmission_range_to_intervals());
             new_elems.push(ranges[0].clone());
             ranges.iter().skip(1)
         } else {
-            if let Some(new_min) = ranges.first() { self.min = min(self.min, new_min.start) };
-            if let Some(new_max) = ranges.last()  { self.max = max(self.max, new_max.end-1) }
+            if let Some(new_min) = ranges.first() { self.min = min(self.min, new_min.start()) };
+            if let Some(new_max) = ranges.last()  { self.max = max(self.max, new_max.end()) }
             ranges.iter().skip(0)
         };
 
@@ -504,7 +509,7 @@ impl SatisfactionSequenceLogic for SatisfactionSequenceData {
         for range in range_iter.into_iter() {
             // find next and check successor
             //println!("Range {:?} ==> {:?}", range, find_index(&self.satisfactions, range.start));
-            let new = range_to_intervals(range);
+            let new = range.clone().transmission_range_to_intervals();
             //println!("\ninsert new {:?}\n into {:?}\n  {:?}", new, self.satisfactions, find_index_adj(&self.satisfactions, new));
             match find_insert_index(&self.satisfactions, new) {
                 LowerBorder => {
@@ -519,32 +524,31 @@ impl SatisfactionSequenceLogic for SatisfactionSequenceData {
                 }
                 Inside(adj_index) => {
                     //println!("Relation {:?}", relation(new,self.satisfactions[adj_index]));
-                    match relation(new,self.satisfactions[adj_index]) {
+                    let tmp_res = match relation(new,self.satisfactions[adj_index]) {
                         IntervalRelationsship::FullExtension => {
                             //println!("full {:?}", new);
-                            let mut res = merge_full(new, &mut self.satisfactions, adj_index);
-                            new_elems.append(&mut res);
+                            merge_full(new, &mut self.satisfactions, adj_index)
                         }
                         IntervalRelationsship::LeftExtension => {
                             //println!("left {:?}", new);
-                            let (_, res) = merge_left(new, &mut self.satisfactions, adj_index);
-                            new_elems.push(res);
+                            vec![merge_left(new, &mut self.satisfactions, adj_index).1]
                         }
                         IntervalRelationsship::RightExtension => {
                             //println!("right {:?}", new);
-                            let mut res = merge_right(new, &mut self.satisfactions, adj_index);
-                            new_elems.append(&mut res);
+                            merge_right(new, &mut self.satisfactions, adj_index)
                         }
                         IntervalRelationsship::Less => {
                             //println!("less {:?}", new);
                             self.satisfactions.insert(adj_index, new);
-                            new_elems.push(range.clone());
+                            vec![range.start()..range.end()+1]
                         }
                         // Equal will be ignored since it is already accounted for.
                         // Each element that is greater than the predecessor but not the UpperBound will be
                         // less or extending the successor
-                        _ => {}
-                    }
+                        _ => {vec![]}
+                    };
+                    let mut res = ranges_to_transmission_range(tmp_res);
+                    if !res.is_empty() { new_elems.append(&mut res) }
                 }
                 Ignore => { }
             }
@@ -555,38 +559,37 @@ impl SatisfactionSequenceLogic for SatisfactionSequenceData {
         return new_elems
     }
 
-    fn join(self: &mut Self, ranges: Vec<Range<usize>>) -> Vec<Range<usize>> {
+    fn join(self: &mut Self, ranges: &Vec<TransmissionRange>) -> Vec<TransmissionRange> {
         // duplicate free an sorted ranges
         // find all elements that are in the ranges and the data structure
-        let mut results = Vec::new();
+        let mut results : Vec<TransmissionRange> = Vec::new();
         for range in ranges {
-            if range.start > self.max || range.end <= self.min { continue }
-            let interval = range_to_intervals(&range);
+            if range.start() > self.max || range.end() <= self.min { continue }
+            let interval = range.clone().transmission_range_to_intervals();
 
             //println!("Join range {:?}\nResults before {:?}", range, results);
             match find_join_index(&self.satisfactions, interval) {
-                JoinPlacing::Identical => { results.push(range); }
+                JoinPlacing::Identical => { results.push(range.clone()); }
                 JoinPlacing::Overlap(overlap_type) => {
-                    match overlap_type {
+                    let tmp_res = match overlap_type {
                         OverlapType::Inside(ind) => {
-                            results.push(overlap(interval, self.satisfactions[ind]))
+                            vec![overlap(interval, self.satisfactions[ind])]
                         }
                         OverlapType::LeftOverlapping(ind) => {
                             //println!("  Left join");
-                            let mut res = join_left(interval, &mut self.satisfactions, ind);
-                            results.append(&mut res);
+                            join_left(interval, &mut self.satisfactions, ind)
                         }
                         OverlapType::FullOverlapping(ind) => {
                             //println!("  Full join");
-                            let mut res = join_full(interval, &mut self.satisfactions, ind);
-                            results.append(&mut res);
+                            join_full(interval, &mut self.satisfactions, ind)
                         }
                         OverlapType::RightOverlapping(ind) => {
                             //println!("  Right join");
-                            let mut res = join_right(interval, &mut self.satisfactions, ind);
-                            results.append(&mut res);
+                            join_right(interval, &mut self.satisfactions, ind)
                         }
-                    }
+                    };
+                    let mut res = ranges_to_transmission_range(tmp_res);
+                    if !res.is_empty() { results.append(&mut res) }
                 }
                 JoinPlacing::Ignore => {}
             } //println!("After Results {:?}\n", results);
@@ -594,7 +597,7 @@ impl SatisfactionSequenceLogic for SatisfactionSequenceData {
         results
     }
 
-    fn anti_join(self: &mut Self, _ranges: Vec<Range<usize>>) -> Vec<Range<usize>> {
+    fn anti_join(self: &mut Self, _ranges: Vec<TransmissionRange>) -> Vec<TransmissionRange> {
         //call join get the join result, then do set minus, ranges - join_res
         todo!()
     }
@@ -612,7 +615,7 @@ impl SatisfactionSequenceLogic for SatisfactionSequenceData {
         }
     }
 
-    fn clean_up_to(self: &mut Self, inclusive_cut_off: usize) {
+    fn clean_up_to(self: &mut Self, inclusive_cut_off: usize) -> bool{
         let index = 0usize;
         loop {
             if let Some(elem) = self.satisfactions.get(index) {
@@ -627,7 +630,6 @@ impl SatisfactionSequenceLogic for SatisfactionSequenceData {
                                 let _ = self.satisfactions.remove(index);
                                 break
                             } else {
-                                println!("x {:?}  ==>  {:?}", elem, elem.set_low(inclusive_cut_off+1));
                                 if inclusive_cut_off+1 <= elem.get_up() {
                                     self.satisfactions[index] = elem.set_low(inclusive_cut_off+1);
                                 } else {
@@ -647,10 +649,24 @@ impl SatisfactionSequenceLogic for SatisfactionSequenceData {
         } else {
             self.min = self.satisfactions[0].get_low();
         }
+
+        self.satisfactions.is_empty()
     }
 }
 
-fn overlap(join: Intervals, existing: Intervals) -> Range<usize> {
+fn ranges_to_transmission_range(vec: Vec<Range<usize>>) -> Vec<TransmissionRange> {
+    vec.iter().flat_map(|x| { range_to_transmission_range(x) }).collect()
+}
+
+fn range_to_transmission_range(x: &Range<usize>) -> Option<TransmissionRange> {
+    if x.start >= x.end { None } else if x.start+1 == x.end {
+        Some(TransmissionRange::Single(x.start))
+    } else {
+        Some(TransmissionRange::Multiple((x.start, x.end-1)))
+    }
+}
+
+fn overlap(join: SatsIntervals, existing: SatsIntervals) -> Range<usize> {
     match join {
         Literal(a) => { a..a+1 }
         Interval(low, up) => {
@@ -662,7 +678,7 @@ fn overlap(join: Intervals, existing: Intervals) -> Range<usize> {
     }
 }
 
-fn range_to_intervals(interval: &Range<usize>) -> Intervals {
+fn range_to_intervals(interval: &Range<usize>) -> SatsIntervals {
     if interval.start == interval.end { Literal(interval.start) } else {
         if interval.start == interval.end-1 { Literal(interval.start) } else { Interval(interval.start, interval.end-1) }
     }
@@ -675,13 +691,18 @@ fn range_to_intervals(interval: &Range<usize>) -> Intervals {
 mod test {
     use std::ops::Range;
     use itertools::Itertools;
-    use crate::operators::data_structures::satisfaction_sequence::satisfaction_sequence::Intervals::{Interval, Literal};
-    use crate::operators::data_structures::satisfaction_sequence::satisfaction_sequence::{SatisfactionSequenceData, SatisfactionSequenceLogic};
+    use crate::operators::data_structures::satisfaction_sequence::satisfaction_sequence::SatsIntervals::{Interval, Literal};
+    use crate::operators::data_structures::satisfaction_sequence::satisfaction_sequence::{SatisfactionSequenceData, SatisfactionSequence, range_to_transmission_range};
+    use crate::types::TransmissionRange;
+
+    fn range_to_tr(x: Vec<Range<usize>>) -> Vec<TransmissionRange> {
+        x.iter().flat_map(|x| range_to_transmission_range(x)).collect()
+    }
 
     #[test]
     fn contains_time_point_test() {
         let mut x = SatisfactionSequenceData { satisfactions: vec![], min: usize::MAX, max: usize::MIN};
-        x.insert(vec![0..3, 4..6, 8..11]);
+        x.insert(range_to_tr(vec![0..3, 4..6, 8..11]));
 
         assert_eq!(x.contains_time_point(0), true);
         assert_eq!(x.contains_time_point(3), false);
@@ -690,7 +711,7 @@ mod test {
         assert_eq!(x.contains_time_point(11), false);
 
         let mut x = SatisfactionSequenceData { satisfactions: vec![], min: usize::MAX, max: usize::MIN};
-        x.insert(vec![1..3, 4..6, 8..11]);
+        x.insert(range_to_tr(vec![1..3, 4..6, 8..11]));
 
         assert_eq!(x.contains_time_point(0), false);
         assert_eq!(x.contains_time_point(1), true);
@@ -714,7 +735,7 @@ mod test {
             let mut result = Vec::new();
 
             for i in perm {
-                let res = x.insert(vec![i.clone()]);
+                let res = x.insert(range_to_tr(vec![i.clone()]));
                 for re in res {
                     for r in re {
                         result.push(r);
@@ -743,7 +764,7 @@ mod test {
             let mut result = Vec::new();
 
             for i in perm {
-                let res = x.insert(vec![i.clone()]);
+                let res = x.insert(range_to_tr(vec![i.clone()]));
                 for re in res {
                     for r in re {
                         result.push(r);
@@ -772,7 +793,7 @@ mod test {
             let mut result = Vec::new();
 
             for i in perm {
-                let res = x.insert(vec![i.clone()]);
+                let res = x.insert(range_to_tr(vec![i.clone()]));
                 for re in res {
                     for r in re {
                         result.push(r);
@@ -801,7 +822,7 @@ mod test {
             let mut result = Vec::new();
 
             for i in perm {
-                let res = x.insert(vec![i.clone()]);
+                let res = x.insert(range_to_tr(vec![i.clone()]));
                 for re in res {
                     for r in re {
                         result.push(r);
@@ -830,7 +851,7 @@ mod test {
             let mut result = Vec::new();
 
             for i in perm {
-                let res = x.insert(vec![i.clone()]);
+                let res = x.insert(range_to_tr(vec![i.clone()]));
                 for re in res {
                     for r in re {
                         result.push(r);
@@ -860,7 +881,7 @@ mod test {
             let mut result = Vec::new();
 
             for i in perm {
-                let res = x.insert(i.clone());
+                let res = x.insert(range_to_tr(i.clone()));
                 for re in res {
                     for r in re {
                         result.push(r);
@@ -889,7 +910,7 @@ mod test {
             let mut result = Vec::new();
 
             for i in perm {
-                let res = x.insert(i.clone());
+                let res = x.insert(range_to_tr(i.clone()));
                 for re in res {
                     for r in re {
                         result.push(r);
@@ -915,11 +936,11 @@ mod test {
         for perm in items.iter().permutations(items.len()) {
             println!("-----------Iter {c}---------------------");
             let mut x = SatisfactionSequenceData { satisfactions: vec![], min: usize::MAX, max: usize::MIN};
-            x.insert(vec![0..3, 4..6, 8..11]);
+            x.insert(range_to_tr(vec![0..3, 4..6, 8..11]));
 
             let mut result = Vec::new();
             for i in perm {
-                let res = x.join(vec![i.clone()]);
+                let res = x.join(&range_to_tr(vec![i.clone()]));
                 for re in res {
                     for r in re {
                         result.push(r);
@@ -941,11 +962,11 @@ mod test {
         for perm in items.iter().permutations(items.len()) {
             println!("-----------Iter {c}---------------------");
             let mut x = SatisfactionSequenceData { satisfactions: vec![], min: usize::MAX, max: usize::MIN};
-            x.insert(vec![0..3, 4..6, 8..11]);
+            x.insert(range_to_tr(vec![0..3, 4..6, 8..11]));
 
             let mut result = Vec::new();
             for i in perm {
-                let res = x.join(vec![i.clone()]);
+                let res = x.join(&range_to_tr(vec![i.clone()]));
                 for re in res {
                     for r in re {
                         result.push(r);
@@ -967,11 +988,11 @@ mod test {
         for perm in items.iter().permutations(items.len()) {
             println!("-----------Iter {c}---------------------");
             let mut x = SatisfactionSequenceData { satisfactions: vec![], min: usize::MAX, max: usize::MIN};
-            x.insert(vec![0..3, 4..6, 8..11, 12..13]);
+            x.insert(range_to_tr(vec![0..3, 4..6, 8..11, 12..13]));
 
             let mut result = Vec::new();
             for i in perm {
-                let res = x.join(i.clone());
+                let res = x.join(&range_to_tr(i.clone()));
                 for re in res {
                     for r in re {
                         result.push(r);
@@ -997,7 +1018,7 @@ mod test {
 
             let mut result = Vec::new();
             for i in perm {
-                let res = x.join(i.clone());
+                let res = x.join(&range_to_tr(i.clone()));
                 for re in res {
                     for r in re {
                         result.push(r);
@@ -1014,7 +1035,7 @@ mod test {
     #[test]
     fn clean_up_test() {
         let mut x = SatisfactionSequenceData { satisfactions: vec![], min: usize::MAX, max: usize::MIN};
-        x.insert(vec![0..3, 4..6, 8..11, 12..13]);
+        x.insert(range_to_tr(vec![0..3, 4..6, 8..11, 12..13]));
         assert_eq!(x.min, 0);
         assert_eq!(x.max, 12);
 
@@ -1027,7 +1048,7 @@ mod test {
     #[test]
     fn clean_up_test_1() {
         let mut x = SatisfactionSequenceData { satisfactions: vec![], min: usize::MAX, max: usize::MIN};
-        x.insert(vec![0..3, 4..6, 8..11, 12..13]);
+        x.insert(range_to_tr(vec![0..3, 4..6, 8..11, 12..13]));
         assert_eq!(x.min, 0);
         assert_eq!(x.max, 12);
 
@@ -1040,7 +1061,7 @@ mod test {
     #[test]
     fn clean_up_test_2() {
         let mut x = SatisfactionSequenceData { satisfactions: vec![], min: usize::MAX, max: usize::MIN};
-        x.insert(vec![0..3, 4..6, 8..11, 12..13]);
+        x.insert(range_to_tr(vec![0..3, 4..6, 8..11, 12..13]));
         assert_eq!(x.min, 0);
         assert_eq!(x.max, 12);
 
