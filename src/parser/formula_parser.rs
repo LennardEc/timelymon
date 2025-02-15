@@ -3,11 +3,11 @@
 
 use nom::branch::alt;
 use nom::IResult;
-use nom::bytes::complete::{is_not, tag, take, take_until, take_while};
+use nom::bytes::complete::{tag, take, take_until, take_while};
 use nom::character::complete::{alphanumeric1, digit1, multispace0};
-use nom::combinator::{map, opt};
+use nom::combinator::{opt};
 
-use nom::multi::{many0, separated_list0, separated_list1};
+use nom::multi::{separated_list0, separated_list1};
 use nom::sequence::delimited;
 use crate::Formula::{VALUE};
 

@@ -81,12 +81,14 @@ impl<'a, G: Scope<Timestamp = TDataTime>> DataflowConstructor<G> {
         let indices = get_reordered_indices(pred_args, alpha_attrs);
         f_args = indices.into_iter().map(|i| f_args[i].clone()).collect();
 
-        let flat_map_output = stream.flat_map(move |tuple| {
-            tuple.iter().flat_map(|(tuple, ranges)| {
+        let flat_map_output = stream.flat_map(move |transmission_type| {
+            let mut res = Vec::new();
+            for (tuple, ranges) in transmission_type {
                 if let Some(new_tuple) = assign_d_vars(f_args.clone(), tuple.clone()) {
-                    Some(vec![(new_tuple, ranges.clone())])
-                } else { None }
-            })
+                    res.push((new_tuple, ranges.clone()));
+                }
+            }
+            if res.is_empty() { None } else { Some(res) }
         });
         flat_map_output
     }

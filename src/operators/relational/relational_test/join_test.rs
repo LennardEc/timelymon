@@ -1,15 +1,17 @@
 #[cfg(test)]
 mod test {
     use std::cmp::max;
-    use timely::dataflow::operators::{Capture, Input, Probe};
+    use timely::dataflow::operators::{Broadcast, Capture, Input, Probe};
     use timely::dataflow::operators::capture::Extract;
     use crate::operators::non_temporal_shared_functions::{find_common_bound_variables, get_common_variables, split_keys, split_keys_values};
     use crate::operators::relational::relational_operators::RelationalOperators;
+    use crate::operators::support::support_operators::SupportOperators;
     use crate::operators::test_infrastructure::{NUM_WORKERS, print_operator_result_t, sort_operator_result};
     use crate::parser::formula_syntax_tree::{Arg, Constant};
     use crate::parser::formula_syntax_tree::Constant::{Int, Str};
-    use crate::types::{Valuation, TDataTime};
+    use crate::types::{TDataTime, TransmissionType, default_options};
     use crate::types::TDataTime::TimePoint;
+    use crate::types::TransmissionRange::Single;
 
     #[test]
     fn join_test() {
@@ -352,8 +354,9 @@ mod test {
             let send = send.lock().unwrap().clone();
 
             let (mut lhs_input, mut rhs_input, probe) = worker.dataflow::<TDataTime, _, _>(|scope| {
-                let (lhs_input, lhs_stream) = scope.new_input::<Valuation>();
-                let (rhs_input, rhs_stream) = scope.new_input::<Valuation>();
+                let (_time_input, time_stream) = scope.new_input::<usize>();
+                let (lhs_input, lhs_stream) = scope.new_input::<TransmissionType>();
+                let (rhs_input, rhs_stream) = scope.new_input::<TransmissionType>();
 
                 let (_attr, output) = match join_var {
                     0 => lhs_stream.join(&mut 0, &rhs_stream, &lhs_attrs, &rhs_attrs),
@@ -361,6 +364,8 @@ mod test {
                     2 => lhs_stream.anti_join(&mut 0, &rhs_stream, &lhs_attrs, &rhs_attrs),
                     _ => panic!(),
                 };
+
+                let output = output.exhaust(&mut 0, time_stream.broadcast(), default_options());
 
                 let probe = output.probe();
                 output.capture_into(send);
@@ -371,16 +376,16 @@ mod test {
             for round in 0usize..max_length {
                 if worker.index() == 0 {
                     if round < data_lhs.len() {
-                        data_lhs.get(round).unwrap().iter().for_each(|(_t, data)| {
+                        data_lhs.get(round).unwrap().iter().for_each(|(t, data)| {
                             let event : Vec<Constant> = data.iter().cloned().map(|arg| (Int(arg))).collect();
-                            lhs_input.send(event);
+                            lhs_input.send(vec![(event, vec![Single(*t)])]);
                         });
                     }
 
                     if round < data_rhs.len() {
-                        data_rhs.get(round).unwrap().iter().for_each(|(_t, data)| {
+                        data_rhs.get(round).unwrap().iter().for_each(|(t, data)| {
                             let event : Vec<Constant> = data.iter().cloned().map(|arg| (Int(arg))).collect();
-                            rhs_input.send(event);
+                            rhs_input.send(vec![(event, vec![Single(*t)])]);
                         });
                     }
                 }
@@ -446,8 +451,9 @@ mod test {
             let send = send.lock().unwrap().clone();
 
             let (mut lhs_input, mut rhs_input, probe) = worker.dataflow::<TDataTime, _, _>(|scope| {
-                let (lhs_input, lhs_stream) = scope.new_input::<Valuation>();
-                let (rhs_input, rhs_stream) = scope.new_input::<Valuation>();
+                let (_time_input, time_stream) = scope.new_input::<usize>();
+                let (lhs_input, lhs_stream) = scope.new_input::<TransmissionType>();
+                let (rhs_input, rhs_stream) = scope.new_input::<TransmissionType>();
 
                 let (_attr, output) = match join_var {
                     0 => lhs_stream.join(&mut 0, &rhs_stream, &lhs_attrs, &rhs_attrs),
@@ -455,6 +461,8 @@ mod test {
                     2 => lhs_stream.anti_join(&mut 0, &rhs_stream, &lhs_attrs, &rhs_attrs),
                     _ => panic!(),
                 };
+
+                let output = output.exhaust(&mut 0, time_stream.broadcast(), default_options());
 
                 let probe = output.probe();
                 output.capture_into(send);
@@ -465,16 +473,16 @@ mod test {
             for round in 0usize..max_length {
                 if worker.index() == 0 {
                     if round < data_lhs.len() {
-                        data_lhs.get(round).unwrap().iter().for_each(|(_t, data)| {
+                        data_lhs.get(round).unwrap().iter().for_each(|(t, data)| {
                             let event : Vec<Constant> = data.iter().cloned().map(|arg| (Str(arg))).collect();
-                            lhs_input.send(event);
+                            lhs_input.send(vec![(event, vec![Single(*t)])]);
                         });
                     }
 
                     if round < data_rhs.len() {
-                        data_rhs.get(round).unwrap().iter().for_each(|(_t, data)| {
+                        data_rhs.get(round).unwrap().iter().for_each(|(t, data)| {
                             let event : Vec<Constant> = data.iter().cloned().map(|arg| (Str(arg))).collect();
-                            rhs_input.send(event);
+                            rhs_input.send(vec![(event, vec![Single(*t)])]);
                         });
                     }
                 }
