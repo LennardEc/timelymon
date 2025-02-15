@@ -34,6 +34,7 @@ use crate::operators::support::support_operators::SupportOperators;
 use crate::parser::formula_syntax_tree::Constant::Str;
 use crate::types::FlowControl::Controlled;
 use crate::types::FlowControlSetting::{Advanced, Medium, Simple};
+use crate::types::TransmissionRange::Single;
 
 pub type MonitorStream<G> = Stream<G, TransmissionType>;
 type DataStream<G> = Stream<G, Formula>;
@@ -43,10 +44,10 @@ struct DataflowConstructor<G: Scope<Timestamp = TDataTime>> {
     data_stream: Stream<G, Formula>,
     stream_map: HashMap<Expr, (Vec<String>, MonitorStream<G>)>,
     time_stream: Stream<G, usize>,
-    expr_to_base: HashMap<Expr, Stream<G, Valuation>>,
+    expr_to_base: HashMap<Expr, MonitorStream<G>>,
 }
 
-pub fn create_dataflow<G: Scope<Timestamp = TDataTime>>(policy: Formula, data_stream: DataStream<G>, time_stream: TimeStream<G>, options: OperatorOptions) -> (Vec<String>, MonitorStream<G>) {
+pub fn create_dataflow<G: Scope<Timestamp = TDataTime>>(policy: Formula, data_stream: DataStream<G>, time_stream: TimeStream<G>, options: OperatorOptions) -> (Vec<String>, Stream<G, Valuation>) {
     let plan = generate_evaluation_plan(&policy.clone());
     let optimized_plan = optimize_evaluation_plan(plan.clone());
 
@@ -81,7 +82,11 @@ impl<'a, G: Scope<Timestamp = TDataTime>> DataflowConstructor<G> {
         f_args = indices.into_iter().map(|i| f_args[i].clone()).collect();
 
         let flat_map_output = stream.flat_map(move |tuple| {
-            return assign_d_vars(f_args.clone(), tuple)
+            tuple.iter().flat_map(|(tuple, ranges)| {
+                if let Some(new_tuple) = assign_d_vars(f_args.clone(), tuple.clone()) {
+                    Some(vec![(new_tuple, ranges.clone())])
+                } else { None }
+            })
         });
         flat_map_output
     }
@@ -116,8 +121,8 @@ impl<'a, G: Scope<Timestamp = TDataTime>> DataflowConstructor<G> {
             .unary(Pipeline, "Fixed Value Stream", move |_cap, _info| {
                 move |input, output| {
                     while let Some((time, data)) = input.next() {
-                        data.iter().for_each(|_| {
-                            output.session(&time).give(vec![val.clone()]);
+                        data.iter().for_each(|tp| {
+                            output.session(&time).give(vec![(vec![val.clone()], vec![Single(*tp)])]);
                         });
                     }
                 }
@@ -171,8 +176,9 @@ impl<'a, G: Scope<Timestamp = TDataTime>> DataflowConstructor<G> {
                 let_map.insert((pred.clone(), pred_args.len()), stream);
                 let (alpha_attrs, alpha_stream) = self.create_stream_from_evaluation_plan(visitor, *alpha, options.clone(), let_map);
                 let reorder_alpha_to_pred = get_reordered_indices(&mut pred_args.clone(), &alpha_attrs);
-                let ordered_alpha = alpha_stream.map(move |valuation| {
-                    reorder_attributes(&valuation, &reorder_alpha_to_pred)
+                let ordered_alpha = alpha_stream.map(move |mut valuation| {
+                    reorder_attributes(&mut valuation, &reorder_alpha_to_pred);
+                    valuation
                 });
                 ordered_alpha.connect_loop(handle);
                 let_map.insert((pred.clone(), pred_args.len()), ordered_alpha);
@@ -182,15 +188,16 @@ impl<'a, G: Scope<Timestamp = TDataTime>> DataflowConstructor<G> {
             LetSimple(pred, pred_args, alpha, beta) => {
                 let (alpha_attrs, alpha_stream) = self.create_stream_from_evaluation_plan(visitor, *alpha.clone(), options.clone(), let_map);
                 let reorder_alpha_to_pred = get_reordered_indices(&mut pred_args.clone(), &alpha_attrs);
-                let ordered_alpha = alpha_stream.map(move |valuation| {
-                    reorder_attributes(&valuation, &reorder_alpha_to_pred)
+                let ordered_alpha = alpha_stream.map(move |mut valuation| {
+                    reorder_attributes(&mut valuation, &reorder_alpha_to_pred);
+                    valuation
                 });
                 let_map.insert((pred.clone(), alpha_attrs.len()), ordered_alpha);
                 self.create_stream_from_evaluation_plan(visitor, *beta.clone(), options.clone(), let_map)
             }
             Fact(f_name, f_args) => {
                 if let Some(let_stream) = let_map.get(&(f_name, f_args.len())) {
-                    return <Stream<G, Vec<Constant>> as LetBase<G>>::let_base(let_stream, plan)
+                    return <Stream<G, TransmissionType> as LetBase<G>>::let_base(let_stream, plan)
                 }
 
                 if let Some(output) = self.expr_to_base.get(&plan) {
@@ -494,7 +501,7 @@ impl<'a, G: Scope<Timestamp = TDataTime>> DataflowConstructor<G> {
                 let (at1, rhs) = self.create_stream_from_evaluation_plan(visitor, *e2.clone(), options.clone(), let_map);
                 lhs.distribute(&mut 0, true, &at, &at1).neg_until(
                     visitor, rhs.distribute(&mut 0, false, &at, &at1),
-                    self.time_stream.broadcast().clone(), &at, &at1, interval, options.get_deduplication()
+                    self.time_stream.broadcast().clone(), &at, &at1, interval, options.clone()
                 )
             }
             UnionJoin(e1, e2) => {

@@ -1,14 +1,16 @@
 #[cfg(test)]
 mod test {
-    use timely::dataflow::operators::{Capture, Input, Probe};
+    use timely::dataflow::operators::{Broadcast, Capture, Input, Probe};
     use timely::dataflow::operators::capture::Extract;
     use crate::operators::non_temporal_shared_functions::get_wanted_indices;
     use crate::operators::quantifiers::quantifier_operator::QuantifierOperators;
+    use crate::operators::support::support_operators::SupportOperators;
     use crate::operators::test_infrastructure::{NUM_WORKERS, print_operator_result_t, sort_operator_result};
     use crate::parser::formula_syntax_tree::Constant;
     use crate::parser::formula_syntax_tree::Constant::Int;
-    use crate::types::{Valuation, TDataTime};
+    use crate::types::{TDataTime, TransmissionType, default_options};
     use crate::types::TDataTime::TimePoint;
+    use crate::types::TransmissionRange::Single;
 
     #[test]
     fn get_wanted_indices_test() {
@@ -76,8 +78,9 @@ mod test {
             let send = send.lock().unwrap().clone();
 
             let (mut input, probe) = worker.dataflow::<TDataTime, _, _>(|scope| {
-                let (input, stream) = scope.new_input::<Valuation>();
-                let (_attrs, output) = stream.projection(&mut 0, &attrs, &unwanted_attrs);
+                let (_time_input, time_stream) = scope.new_input::<usize>();
+                let (input, stream) = scope.new_input::<TransmissionType>();
+                let output = stream.projection(&mut 0, &attrs, &unwanted_attrs).1.exhaust(&mut 0, time_stream.broadcast(), default_options());
 
                 let probe = output.probe();
                 output.capture_into(send);
@@ -88,9 +91,9 @@ mod test {
             for round in 0usize..data.len() {
                 if worker.index() == 0 {
                     data.get(round).unwrap().iter().for_each(|tuple| {
-                        let (_ts, tup) = tuple.clone();
+                        let (ts, tup) = tuple.clone();
                         let event : Vec<Constant> = tup.iter().cloned().map(|arg| (Int(arg))).collect();
-                        input.send(event);
+                        input.send(vec![(event, vec![Single(ts)])]);
                     });
                 }
 

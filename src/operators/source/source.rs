@@ -9,14 +9,15 @@ use crate::Formula;
 use crate::operators::operator_templates::general_operators_template::unary_frontier_n_out;
 use crate::parser::formula_syntax_tree::{Arg, Constant};
 use crate::parser::formula_syntax_tree::Arg::{Cst, Var};
-use crate::types::{Valuation, TDataTime};
+use crate::types::{TDataTime};
 use crate::types::TDataTime::{TimePoint};
+use crate::types::TransmissionRange::Single;
 
 pub trait SourceBase<G: Scope<Timestamp = TDataTime>> {
     fn source_base(&self, blue_prints: Vec<Expr>) -> HashMap<Expr, MonitorStream<G>>;
 }
 
-impl<G: Scope<Timestamp = TDataTime>> SourceBase<G> for Stream<G, Valuation> {
+impl<G: Scope<Timestamp = TDataTime>> SourceBase<G> for Stream<G, Formula> {
     fn source_base(&self, blue_print: Vec<Expr>) -> HashMap<Expr, MonitorStream<G>> {
         let mut expr_to_output = HashMap::new();
         let mut blue_prints : HashMap<String, Vec<(bool, Expr, usize, usize)>> = HashMap::new();
@@ -74,19 +75,16 @@ impl<G: Scope<Timestamp = TDataTime>> SourceBase<G> for Stream<G, Valuation> {
                                                 if !stash.entry(*tp).or_default().contains(d) {
                                                     stash.entry(*tp).or_default().insert(d.clone());
                                                     blue_print_tuple.2 += 1;
-                                                    outputs[blue_print_tuple.3].session(&time).give(tmp);
-                                                    break;
-                                                } else {
-                                                    break;
+                                                    outputs[blue_print_tuple.3].session(&time).give(vec![(tmp, vec![Single(*tp)])]);
                                                 }
                                             } else {
                                                 let mut tmp1 = HashSet::with_capacity(8);
                                                 tmp1.insert(d.clone());
                                                 stash.insert(*tp, tmp1);
                                                 blue_print_tuple.2 += 1;
-                                                outputs[blue_print_tuple.3].session(&time).give(tmp);
-                                                break;
+                                                outputs[blue_print_tuple.3].session(&time).give(vec![(tmp, vec![Single(*tp)])]);
                                             }
+                                            break;
                                         }
                                     } else {
                                         // not simple mode
@@ -111,19 +109,16 @@ impl<G: Scope<Timestamp = TDataTime>> SourceBase<G> for Stream<G, Valuation> {
                                                     if !stash.entry(*tp).or_default().contains(d) {
                                                         stash.entry(*tp).or_default().insert(d.clone());
                                                         blue_print_tuple.2 += 1;
-                                                        outputs[blue_print_tuple.3].session(&time).give(new_vars);
-                                                        break;
-                                                    } else {
-                                                        break;
+                                                        outputs[blue_print_tuple.3].session(&time).give(vec![(new_vars, vec![Single(*tp)])]);
                                                     }
                                                 } else {
                                                     let mut tmp = HashSet::with_capacity(8);
                                                     tmp.insert(d.clone());
                                                     stash.insert(*tp, tmp);
                                                     blue_print_tuple.2 += 1;
-                                                    outputs[blue_print_tuple.3].session(&time).give(new_vars);
-                                                    break;
+                                                    outputs[blue_print_tuple.3].session(&time).give(vec![(new_vars, vec![Single(*tp)])]);
                                                 }
+                                                break;
                                             }
                                         }
                                     }
@@ -133,7 +128,7 @@ impl<G: Scope<Timestamp = TDataTime>> SourceBase<G> for Stream<G, Valuation> {
                     }
                 });
 
-                notifier.for_each(&[input.frontier()], |time, _inf| {
+                notifier.for_each(&[input.frontier()], |time, _| {
                     if let TimePoint(tp) = time.time() {
                         stash.remove(&tp);
 

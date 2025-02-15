@@ -3,11 +3,11 @@ use timely::container::CapacityContainerBuilder;
 use timely::dataflow::{Scope, Stream, StreamCore};
 use timely::dataflow::channels::pact::Pipeline;
 use timely::dataflow::channels::pushers::Tee;
-use timely::dataflow::operators::{Exchange, Filter, Operator};
+use timely::dataflow::operators::{Exchange, Operator};
 use timely::dataflow::operators::generic::OutputHandleCore;
 use crate::constants::calculate_hash;
 use crate::operators::non_temporal_shared_functions::{find_common_bound_variables, split_keys_ref};
-use crate::types::{OperatorOptions, Valuation, TDataTime};
+use crate::types::{OperatorOptions, Valuation, TDataTime, flatten_transmission_ranges};
 use crate::types::TDataTime::TimePoint;
 use crate::parser::formula_syntax_tree::Constant;
 use timely::dataflow::operators::Map;
@@ -69,7 +69,13 @@ impl<G: Scope<Timestamp = TDataTime>> SupportOperators<G> for MonitorStream<G> {
                 self.unary(Pipeline, "Exhaust", |_,_| {
                     move |input, output| {
                         input.for_each(|time, data| {
-                            output.session(&time).give_iterator(data.drain(..))
+                            for transmission_type in data.drain(..) {
+                                for (val, sats) in transmission_type {
+                                    for tp in flatten_transmission_ranges(sats) {
+                                        output.session(&time.delayed(&TimePoint(tp))).give(val.clone())
+                                    }
+                                }
+                            }
                         });
                     }
                 })
@@ -77,7 +83,7 @@ impl<G: Scope<Timestamp = TDataTime>> SupportOperators<G> for MonitorStream<G> {
             1 => {//print to stdin
                 let mut stash : Vec<(usize, Vec<Constant>)> = Vec::with_capacity(8);
                 let mut tp_to_ts = HashMap::with_capacity(8);
-                let x : StreamCore<G, Vec<Valuation>> = self.binary(&time_stream, Pipeline, Pipeline, "Stdout", move |_,_| move |data_input, time_input, output: &mut OutputHandleCore<TDataTime, CapacityContainerBuilder<Vec<Valuation>>, Tee<TDataTime, Vec<Valuation>>> | {
+                let x : StreamCore<G, Vec<Valuation>> = self.binary(&time_stream, Pipeline, Pipeline, "Stdout", move |_,_| move |data_input, time_input, _output: &mut OutputHandleCore<TDataTime, CapacityContainerBuilder<Vec<Valuation>>, Tee<TDataTime, Vec<Valuation>>> | {
                     time_input.for_each(|t, data| {
                         if let TimePoint(tp) = t.time() {
                             for rec in data.drain(..) {
@@ -98,12 +104,17 @@ impl<G: Scope<Timestamp = TDataTime>> SupportOperators<G> for MonitorStream<G> {
                     });
 
                     data_input.for_each(|time, data| {
-                        if let TimePoint(tp) = time.time() {
-                            for rec in data.drain(..) {
-                                if let Some(ts) = tp_to_ts.get(tp) {
-                                    println!("@{ts} (time point {}): {}", time.time(), format_record(rec));
-                                } else {
-                                    stash.push((*tp, rec))
+                        if let TimePoint(_tp) = time.time() {
+                            for transmission_type in data.drain(..) {
+                                for (val, sats) in transmission_type {
+                                    let value = format_record(val.clone());
+                                    for tp in flatten_transmission_ranges(sats) {
+                                        if let Some(ts) = tp_to_ts.get(&tp) {
+                                            println!("@{ts} (time point {}): {}", time.time(), value);
+                                        } else {
+                                            stash.push((tp, val.clone()))
+                                        }
+                                    }
                                 }
                             }
                         }
@@ -113,13 +124,12 @@ impl<G: Scope<Timestamp = TDataTime>> SupportOperators<G> for MonitorStream<G> {
                 x
             },
             2 => { // continues file write
-                let batch_size = options.get_output_batch();
+                //let batch_size = options.get_output_batch();
                 let mut stash : HashMap<usize, Vec<Valuation>> = HashMap::with_capacity(8);
                 let mut out_stash : String = "".to_string();
                 let mut counter = 0;
                 let mut tp_to_ts = HashMap::with_capacity(8);
-                let x : StreamCore<G, Vec<Valuation>> = self.binary(&time_stream, Pipeline, Pipeline, "Stdout", move |_,_| move |data_input, time_input,
-                                                                                                                                 output: &mut OutputHandleCore<TDataTime, CapacityContainerBuilder<Vec<Valuation>>, Tee<TDataTime, Vec<Valuation>>>| {
+                let x : StreamCore<G, Vec<Valuation>> = self.binary(&time_stream, Pipeline, Pipeline, "Stdout", move |_,_| move |data_input, time_input, _output: &mut OutputHandleCore<TDataTime, CapacityContainerBuilder<Vec<Valuation>>, Tee<TDataTime, Vec<Valuation>>>| {
                     time_input.for_each(|t, data| {
                         if let TimePoint(tp) = t.time() {
                             for rec in data.drain(..) {
@@ -143,20 +153,25 @@ impl<G: Scope<Timestamp = TDataTime>> SupportOperators<G> for MonitorStream<G> {
                     });
 
                     data_input.for_each(|time, data| {
-                        if let TimePoint(tp) = time.time() {
-                            if let Some(ts) = tp_to_ts.get(tp) {
-                                for rec in data.drain(..) {
-                                    counter += 1;
-                                    out_stash.push_str(&format!("@{} (time point {}): {}\n", ts, tp, format_record(rec)));
-                                }
-                            } else {
-                                stash.entry(*tp).or_insert_with(|| Vec::new()).append(data)
-                            }
+                        if let TimePoint(_) = time.time() {
+                            for transmission_data in data.drain(..) {
+                                for (tuple, sats) in transmission_data {
+                                    let value = format_record(tuple.clone());
+                                    for tp in flatten_transmission_ranges(sats) {
+                                        if let Some(ts) = tp_to_ts.get(&tp) {
+                                            counter += 1;
+                                            out_stash.push_str(&format!("@{} (time point {}): {}\n", ts, tp, value));
+                                        } else {
+                                            stash.entry(tp).or_insert_with(|| Vec::new()).push(tuple.clone())
+                                        }
 
-                            if counter >= 10000 {
-                                println!("{}", out_stash);
-                                counter = 0;
-                                out_stash = "".to_string();
+                                        if counter >= 10000 {
+                                            println!("{}", out_stash);
+                                            counter = 0;
+                                            out_stash = "".to_string();
+                                        }
+                                    }
+                                }
                             }
                         } else {
                             stash.retain(|tp, args| {
@@ -179,7 +194,14 @@ impl<G: Scope<Timestamp = TDataTime>> SupportOperators<G> for MonitorStream<G> {
             }
             _ => {
                 //disregard output
-                Filter::filter(self, move |_| false)
+                let x = self.unary(Pipeline, "drop all", |_,_| {
+                    move |input, output| {
+                        input.for_each(|time,_| {
+                            if false { output.session(&time).give(vec![]) }
+                        });
+                    }
+                });
+                x
             }
         };
 
