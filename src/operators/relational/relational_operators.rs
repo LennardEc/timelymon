@@ -112,8 +112,8 @@ impl<G: Scope<Timestamp = TDataTime>> RelationalOperators<G> for MonitorStream<G
 
     fn join_equal_attrs(&self, visitor: &mut usize, rhs_stream: &MonitorStream<G>, attrs: &Vec<String>) -> (Vec<String>, MonitorStream<G>) {
         *visitor = visitor.clone() + 1;
-        let mut lhs_stash: HashMap<Valuation, Box<dyn SatisfactionSequence>>;
-        let mut rhs_stash: HashMap<Valuation, Box<dyn SatisfactionSequence>>;
+        let mut lhs_stash: HashMap<Valuation, Box<dyn SatisfactionSequence>> = HashMap::with_capacity(8);
+        let mut rhs_stash: HashMap<Valuation, Box<dyn SatisfactionSequence>> = HashMap::with_capacity(8);
 
         // Key distribution for internal partition
         let output_stream = self.binary_frontier(&rhs_stream, Pipeline, Pipeline, "Equal Attributes Join", |_,_| {
@@ -164,7 +164,7 @@ impl<G: Scope<Timestamp = TDataTime>> RelationalOperators<G> for MonitorStream<G
 
     fn union(&self, visitor: &mut usize, rhs_stream: &MonitorStream<G>, lhs_attrs: &Vec<String>, rhs_attrs: &Vec<String>) -> (Vec<String>, MonitorStream<G>) {
         *visitor = visitor.clone() + 1;
-        let rhs_key_indices = &common_bound_variables(lhs_attrs.clone(), rhs_attrs.clone()).2;
+        let rhs_key_indices = common_bound_variables(lhs_attrs.clone(), rhs_attrs.clone()).2;
         let mut stash : HashMap<Valuation, Box<dyn SatisfactionSequence>> = HashMap::with_capacity(8);
 
         let output_stream = self.binary_frontier(&rhs_stream, Pipeline, Pipeline, "Union", |_,_| {
@@ -173,8 +173,8 @@ impl<G: Scope<Timestamp = TDataTime>> RelationalOperators<G> for MonitorStream<G
                 lhs_input.for_each(|time, data| {
                     for transmission_type in data.drain(..) {
                         for (tuple, sats) in transmission_type {
-                            let res = stash.entry(tuple).or_insert_with(|| init_satisfaction_sequence()).insert(sats);
-                            if !res.is_empty() { output.session(&time).give(vec![(tuple.clone(), res)]) }
+                            let res = stash.entry(tuple.clone()).or_insert_with(|| init_satisfaction_sequence()).insert(sats);
+                            if !res.is_empty() { output.session(&time).give(vec![(tuple, res)]) }
                         }
                     }
                     notificator.notify_at(time.delayed(&time.time()));
@@ -183,9 +183,9 @@ impl<G: Scope<Timestamp = TDataTime>> RelationalOperators<G> for MonitorStream<G
                 rhs_input.for_each(|time, data| {
                     for transmission_type in data.drain(..) {
                         for (tuple, sats) in transmission_type {
-                            let ordered_tuple = reorder_attributes(tuple, rhs_key_indices);
-                            let res = stash.entry(ordered_tuple).or_insert_with(|| init_satisfaction_sequence()).insert(sats);
-                            if !res.is_empty() { output.session(&time).give(vec![(ordered_tuple.clone(), res)]) }
+                            let ordered_tuple = reorder_attributes(tuple, &rhs_key_indices);
+                            let res = stash.entry(ordered_tuple.clone()).or_insert_with(|| init_satisfaction_sequence()).insert(sats);
+                            if !res.is_empty() { output.session(&time).give(vec![(ordered_tuple, res)]) }
                         }
                     }
                     notificator.notify_at(time.delayed(&time.time()));
@@ -212,8 +212,8 @@ impl<G: Scope<Timestamp = TDataTime>> RelationalOperators<G> for MonitorStream<G
                 lhs_input.for_each(|time, data| {
                     for transmission_type in data.drain(..) {
                         for (tuple, sats) in transmission_type {
-                            let res = stash.entry(tuple).or_insert_with(|| init_satisfaction_sequence()).insert(sats);
-                            if !res.is_empty() { output.session(&time).give(vec![(tuple.clone(), res)]) }
+                            let res = stash.entry(tuple.clone()).or_insert_with(|| init_satisfaction_sequence()).insert(sats);
+                            if !res.is_empty() { output.session(&time).give(vec![(tuple, res)]) }
                         }
                     }
                     notificator.notify_at(time.delayed(&time.time()));
@@ -222,8 +222,8 @@ impl<G: Scope<Timestamp = TDataTime>> RelationalOperators<G> for MonitorStream<G
                 rhs_input.for_each(|time, data| {
                     for transmission_type in data.drain(..) {
                         for (tuple, sats) in transmission_type {
-                            let res = stash.entry(tuple).or_insert_with(|| init_satisfaction_sequence()).insert(sats);
-                            if !res.is_empty() { output.session(&time).give(vec![(tuple.clone(), res)]) }
+                            let res = stash.entry(tuple.clone()).or_insert_with(|| init_satisfaction_sequence()).insert(sats);
+                            if !res.is_empty() { output.session(&time).give(vec![(tuple, res)]) }
                         }
                     }
                     notificator.notify_at(time.delayed(&time.time()));
@@ -241,30 +241,31 @@ impl<G: Scope<Timestamp = TDataTime>> RelationalOperators<G> for MonitorStream<G
     }
 
     fn anti_join(&self, visitor: &mut usize, rhs_stream: &MonitorStream<G>, lhs_attrs: &Vec<String>, rhs_attrs: &Vec<String>, ) -> (Vec<String>, MonitorStream<G>) {
-        *visitor = visitor.clone() + 1;
+        /* *visitor = visitor.clone() + 1;
         let (_, lhs_key_indices, rhs_key_indices) = common_bound_variables(lhs_attrs.clone(), rhs_attrs.clone());
 
         // todo when receiving lhs check frontier behind beta output on the flight
         // not eager enough, needs capability
 
+        // store
 
-        let mut lhs_stash = HashMap::new();
-        let mut rhs_stash = HashMap::new();
+        let mut lhs_stash: HashMap<Valuation, Box<dyn SatisfactionSequence>> = HashMap::new();
+        let mut rhs_stash: HashMap<Valuation, Box<dyn SatisfactionSequence>> = HashMap::new();
 
-        let output_stream = self.binary_frontier(&rhs_stream, Pipeline, Pipeline,
-            "Anti Join", move |_capability,_| {
+        let output_stream = self.binary_frontier(&rhs_stream, Pipeline, Pipeline, "Anti Join", move |_capability,_| {
                 let mut notificator = FrontierNotificator::default();
                 let mut beta_notificator = FrontierNotificator::default();
-                //let mut cap = Some(capability);
+
                 move |lhs_input, rhs_input, output| {
                     lhs_input.for_each(|time, data| {
-                        if let TimePoint(tp) = time.time() {
-                            for tuple in data.drain(..) {
-                                save_tuple(tuple, *tp, &mut lhs_stash);
-                            };
-                            notificator.notify_at(time.delayed(&time.time()));
-                            beta_notificator.notify_at(time.delayed(&time.time()));
+                        for transmision_type in data.drain(..) {
+                            for (tuple, sats) in transmision_type {
+                                //let _ =
+                            }
                         }
+
+                        notificator.notify_at(time.delayed(&time.time()));
+                        beta_notificator.notify_at(time.delayed(&time.time()));
                     });
 
                     rhs_input.for_each(|time, data| {
@@ -315,7 +316,8 @@ impl<G: Scope<Timestamp = TDataTime>> RelationalOperators<G> for MonitorStream<G
                 }
             });
 
-        (lhs_attrs.clone(), output_stream)
+        (lhs_attrs.clone(), output_stream)*/
+        todo!()
     }
 
 }
@@ -393,34 +395,34 @@ fn anti_join_difference(lhs: HashSet<Vec<Constant>>, rhs: &HashSet<Vec<Constant>
     return res;
 }
 
+#[derive(PartialEq)]
 enum JoinWithSide { Lhs, Rhs }
 
 fn insert_into_stash(key: Vec<Constant>, non_key: Vec<Constant>, input_ranges: Vec<TransmissionRange>, stash: &mut HashMap<Valuation, HashMap<Valuation, Box<dyn SatisfactionSequence>>>) -> Vec<TransmissionRange> {
     let inner_map = stash.entry(key).or_insert_with(HashMap::new);
-    inner_map.entry(non_key).or_insert_with(init_satisfaction_sequence()).insert(input_ranges)
+    inner_map.entry(non_key).or_insert_with(|| init_satisfaction_sequence()).insert(input_ranges)
 }
 
 fn join_with_stash(key: Vec<Constant>, non_key: Vec<Constant>, input_ranges: Vec<TransmissionRange>, key_indices: Vec<usize>, join_with: JoinWithSide, stash: &mut HashMap<Valuation, HashMap<Valuation, Box<dyn SatisfactionSequence>>>) -> Vec<(Valuation, Vec<TransmissionRange>)> {
-    if input_ranges.is_empty() { return vec![] }
+    if input_ranges.is_empty() || !stash.contains_key(&key) { return vec![] }
 
-    return if let Some(inner_stash) = stash.get(&key) {
-        // iterate over inner_stash and produce all possible tuples
-        let mut res = Vec::new();
-        for (ohs_non_key, sats_seq) in inner_stash {
-            let mut sub_res = sats_seq.join(&input_ranges);
-            if !sub_res.is_empty() {
-                let (v1,v2) = if join_with == JoinWithSide::Lhs { (&non_key, ohs_non_key) } else { (ohs_non_key, &non_key) };
-                let key = join_matching_tuples(&key, v1, key_indices.clone(), v2);
-                res.push((key, sub_res))
-            }
+    let inner_stash = stash.get_mut(&key).unwrap() ;
+    // iterate over inner_stash and produce all possible tuples
+    let mut res = Vec::new();
+    for (ohs_non_key, sats_seq) in inner_stash {
+        let mut sub_res = sats_seq.join(&input_ranges);
+        if !sub_res.is_empty() {
+            let (v1,v2) = if join_with == Lhs { (&non_key, ohs_non_key) } else { (ohs_non_key, &non_key) };
+            let key = join_matching_tuples(&key, v1, key_indices.clone(), v2);
+            res.push((key, sub_res))
         }
+    }
 
-        res
-    } else { vec![] }
+    res
 }
 
 fn join_with_stash_equal_key(key: Vec<Constant>, input_ranges: Vec<TransmissionRange>, stash: &mut HashMap<Valuation, Box<dyn SatisfactionSequence>>) -> Vec<(Valuation, Vec<TransmissionRange>)> {
     if input_ranges.is_empty() || !stash.contains_key(&key) { return vec![] }
-    let result = stash.get(&key).unwrap().join(&input_ranges);
+    let result = stash.get_mut(&key).unwrap().join(&input_ranges);
     if !result.is_empty() { vec![(key, result)] } else { vec![] }
 }
