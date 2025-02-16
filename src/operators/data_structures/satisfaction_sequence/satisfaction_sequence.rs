@@ -564,7 +564,7 @@ impl SatisfactionSequence for SatisfactionSequenceData {
         // find all elements that are in the ranges and the data structure
         let mut results : Vec<TransmissionRange> = Vec::new();
         for range in ranges {
-            if range.start() > self.max || range.end() <= self.min { continue }
+            if range.start() > self.max || range.end() < self.min { continue }
             let interval = range.clone().transmission_range_to_intervals();
 
             //println!("Join range {:?}\nResults before {:?}", range, results);

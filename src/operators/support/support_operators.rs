@@ -28,6 +28,15 @@ impl<G: Scope<Timestamp = TDataTime>> SupportOperators<G> for MonitorStream<G> {
             find_common_bound_variables(lhs_attrs.clone(), rhs_attrs.clone());
 
         let key_indices = if side {
+            /*if lhs_key_indices.is_empty() {
+                let mut tmp = Vec::with_capacity(lhs_attrs.len());
+                for i in 0..lhs_attrs.len() {
+                    tmp.push(i);
+                }
+                tmp
+            } else {
+                lhs_key_indices
+            }*/
             lhs_key_indices
         } else {
             if rhs_key_indices.is_empty() {

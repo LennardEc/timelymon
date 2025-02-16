@@ -6,7 +6,7 @@ use crate::types::Intervals::{Interval, Literal};
 
 #[derive(Clone, Debug, PartialEq, Eq, PartialOrd, Ord)]
 pub enum StreamData { D(usize, Vec<i32>), M(usize, bool)}
-pub const NUM_WORKERS: usize = 2;
+pub const NUM_WORKERS: usize = 1;
 pub const NUMBER_OF_ROUNDS: usize = 100;
 
 pub fn new_order_reverse(x: Vec<usize>) -> Vec<usize> {

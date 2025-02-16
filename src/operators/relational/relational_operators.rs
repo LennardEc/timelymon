@@ -123,6 +123,7 @@ impl<G: Scope<Timestamp = TDataTime>> RelationalOperators<G> for MonitorStream<G
                     for transmission_type in data.drain(..) {
                         for (key, sats) in transmission_type {
                             let tmp_res = lhs_stash.entry(key.clone()).or_insert_with(|| init_satisfaction_sequence()).insert(sats);
+                            println!("\nKey {:?} => Lhs {:?}", key, tmp_res);
                             let join_res = join_with_stash_equal_key(key, tmp_res, &mut rhs_stash);
                             if !join_res.is_empty() {
                                 output.session(&time).give(join_res);
@@ -136,6 +137,7 @@ impl<G: Scope<Timestamp = TDataTime>> RelationalOperators<G> for MonitorStream<G
                     for transmission_type in data.drain(..) {
                         for (key, sats) in transmission_type {
                             let tmp_res = rhs_stash.entry(key.clone()).or_insert_with(|| init_satisfaction_sequence()).insert(sats);
+                            println!("\nKey {:?} => Rhs {:?}", key, tmp_res);
                             let join_res = join_with_stash_equal_key(key, tmp_res, &mut lhs_stash);
                             if !join_res.is_empty() {
                                 output.session(&time).give(join_res);

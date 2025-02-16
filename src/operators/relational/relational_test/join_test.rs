@@ -156,10 +156,7 @@ mod test {
         ];
 
         let expected = vec![
-            (
-                0,
-                vec![(0, vec!["Olyion01".to_string()]), (0, vec!["ABC ^%$%^$%&".to_string()]), (0, vec!["Aethelflæd".to_string()])],
-            ),
+            (0, vec![(0, vec!["Olyion01".to_string()]), (0, vec!["ABC ^%$%^$%&".to_string()]), (0, vec!["Aethelflæd".to_string()])], ),
             (1, vec![(1, vec!["5".to_string()])]),
             (2, vec![(2, vec!["Plaça de Maig".to_string()])]),
         ];
@@ -456,8 +453,22 @@ mod test {
                 let (rhs_input, rhs_stream) = scope.new_input::<TransmissionType>();
 
                 let (_attr, output) = match join_var {
-                    0 => lhs_stream.join(&mut 0, &rhs_stream, &lhs_attrs, &rhs_attrs),
-                    1 => lhs_stream.union(&mut 0, &rhs_stream, &lhs_attrs, &rhs_attrs),
+                    0 => {
+                        println!("lhs {:?} == rhs {:?}", lhs_attrs, rhs_attrs);
+                        if lhs_attrs == rhs_attrs {
+                            println!("join with equal");
+                            lhs_stream.join_equal_attrs(&mut 0, &rhs_stream, &lhs_attrs)
+                        } else {
+                            lhs_stream.join(&mut 0, &rhs_stream, &lhs_attrs, &rhs_attrs)
+                        }
+                    },
+                    1 => {
+                        if lhs_attrs == rhs_attrs {
+                            lhs_stream.union_equal_attrs(&mut 0, &rhs_stream, &lhs_attrs,)
+                        } else {
+                            lhs_stream.union(&mut 0, &rhs_stream, &lhs_attrs, &rhs_attrs)
+                        }
+                    },
                     2 => lhs_stream.anti_join(&mut 0, &rhs_stream, &lhs_attrs, &rhs_attrs),
                     _ => panic!(),
                 };
