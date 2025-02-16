@@ -7,28 +7,28 @@ use timely::dataflow::operators::{Exchange, Operator};
 use timely::dataflow::operators::generic::OutputHandleCore;
 use crate::constants::calculate_hash;
 use crate::operators::non_temporal_shared_functions::{find_common_bound_variables, split_keys_ref};
-use crate::types::{OperatorOptions, Valuation, TDataTime, flatten_transmission_ranges, TransmissionType};
+use crate::types::{OperatorOptions, Valuation, TDataTime, flatten_transmission_ranges, TransmissionType, DistributeSide, DistributeOperator};
 use crate::types::TDataTime::TimePoint;
 use crate::parser::formula_syntax_tree::Constant;
 use timely::dataflow::operators::Map;
 use crate::dataflow_constructor::dataflow_constructor::MonitorStream;
 
 pub trait SupportOperators<G: Scope<Timestamp = TDataTime>> {
-    fn distribute(&self, visitor: &mut usize, side: bool, lhs_attrs: &Vec<String>, rhs_attrs: &Vec<String>) -> MonitorStream<G>;
+    fn distribute(&self, visitor: &mut usize, side: DistributeSide, operator: DistributeOperator, lhs_attrs: &Vec<String>, rhs_attrs: &Vec<String>) -> MonitorStream<G>;
 
     fn exhaust(&self, visitor: &mut usize, time_stream: Stream<G, usize>, options: OperatorOptions) -> Stream<G, Valuation>;
 }
 
 impl<G: Scope<Timestamp = TDataTime>> SupportOperators<G> for MonitorStream<G> {
     // // has to be used before temporal operators to ensure that each worker receives all necessary metadata
-    fn distribute(&self, visitor: &mut usize, side: bool, lhs_attrs: &Vec<String>, rhs_attrs: &Vec<String>) -> MonitorStream<G> {
+    fn distribute(&self, visitor: &mut usize, side: DistributeSide, operator: DistributeOperator, lhs_attrs: &Vec<String>, rhs_attrs: &Vec<String>) -> MonitorStream<G> {
         *visitor = visitor.clone() + 1;
         let peers = self.scope().peers() as u64;
         let (_, lhs_key_indices, rhs_key_indices) =
             find_common_bound_variables(lhs_attrs.clone(), rhs_attrs.clone());
 
-        let key_indices = if side {
-            /*if lhs_key_indices.is_empty() {
+        let key_indices = if side == DistributeSide::LHS {
+            if lhs_key_indices.is_empty() && operator == DistributeOperator::Relational {
                 let mut tmp = Vec::with_capacity(lhs_attrs.len());
                 for i in 0..lhs_attrs.len() {
                     tmp.push(i);
@@ -36,8 +36,7 @@ impl<G: Scope<Timestamp = TDataTime>> SupportOperators<G> for MonitorStream<G> {
                 tmp
             } else {
                 lhs_key_indices
-            }*/
-            lhs_key_indices
+            }
         } else {
             if rhs_key_indices.is_empty() {
                 let mut tmp = Vec::with_capacity(rhs_attrs.len());
@@ -55,9 +54,8 @@ impl<G: Scope<Timestamp = TDataTime>> SupportOperators<G> for MonitorStream<G> {
             .flat_map(move |data| {
                 let mut results: Vec<(usize, TransmissionType)> = Vec::with_capacity(peers as usize);
                 for ind in 0..peers { results.insert(ind as usize, (ind as usize, vec![])); }
-
                 for (tuple, ranges) in data.iter() {
-                    let range = if !tuple.is_empty() || !side {
+                    let range = if !tuple.is_empty() || (side != DistributeSide::LHS && DistributeOperator::Temporal == operator) {
                         let hash = calculate_hash(&split_keys_ref(tuple, &key_indices));
                         let index = hash % peers;
                         index..index + 1

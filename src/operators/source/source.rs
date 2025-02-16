@@ -57,9 +57,11 @@ impl<G: Scope<Timestamp = TDataTime>> SourceBase<G> for Stream<G, Formula> {
                                 for blue_print_tuple in blue_print {
                                     let (_, args) = new_split_fact(&blue_print_tuple.1);
 
-                                    if vec.is_empty()  {
-                                        blue_print_tuple.2 += 1;
-                                        outputs[blue_print_tuple.3].session(&time).give(vec![]);
+                                    if vec.is_empty() {
+                                        if let Some(tp) = tp_opt {
+                                            blue_print_tuple.2 += 1;
+                                            outputs[blue_print_tuple.3].session(&time).give(vec![(vec![], vec![Single(*tp)])]);
+                                        }
                                         break;
                                     }
 

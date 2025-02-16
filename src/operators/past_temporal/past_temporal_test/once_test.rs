@@ -10,6 +10,8 @@ mod test {
     use crate::timeunits::TimeInterval;
     use crate::TS;
     use crate::types::{default_options, TDataTime, TransmissionType, TransmissionRange};
+    use crate::types::DistributeOperator::Temporal;
+    use crate::types::DistributeSide::LHS;
     use crate::types::TDataTime::{TimePoint};
 
     #[test]
@@ -1303,7 +1305,7 @@ mod test {
                     let (time_input, time_stream) = scope.new_unordered_input::<usize>();
                     let (lhs_input, lhs_stream) = scope.new_unordered_input::<TransmissionType>();
                     let output = lhs_stream
-                        .distribute(&mut 0, true, &lhs_attrs, &vec![])
+                        .distribute(&mut 0, LHS, Temporal, &lhs_attrs, &vec![])
                         .once_infinite(&mut 0, &time_stream.broadcast(), &lhs_attrs, TimeInterval::new(TS::FINITE(0), TS::INFINITY), default_options()).1
                         .exhaust(&mut 0, time_stream.broadcast(), default_options());
                     let probe = output.probe();
@@ -1391,12 +1393,12 @@ mod test {
                     let output =
                             if time_interval.is_infinite() {
                                 lhs_stream
-                                    .distribute(&mut 0, true, &lhs_attrs, &vec![])
+                                    .distribute(&mut 0, LHS, Temporal, &lhs_attrs, &vec![])
                                     .once_infinite(&mut 0, &time_stream.broadcast(), &lhs_attrs, time_interval, default_options()).1
                                     .exhaust(&mut 0, time_stream.broadcast(), default_options())
                             } else {
                                 lhs_stream
-                                    .distribute(&mut 0, true, &lhs_attrs, &vec![])
+                                    .distribute(&mut 0, LHS, Temporal, &lhs_attrs, &vec![])
                                     .once_finite(&mut 0, &time_stream.broadcast(), &lhs_attrs, time_interval, default_options()).1
                                     .exhaust(&mut 0, time_stream.broadcast(), default_options())
                             };

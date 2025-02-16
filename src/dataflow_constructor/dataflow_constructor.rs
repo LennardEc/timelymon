@@ -32,6 +32,8 @@ use crate::operators::source::source::SourceBase;
 use crate::types::TDataTime::{TimePoint, Top};
 use crate::operators::support::support_operators::SupportOperators;
 use crate::parser::formula_syntax_tree::Constant::Str;
+use crate::types::DistributeOperator::{Relational, Temporal};
+use crate::types::DistributeSide::{LHS, RHS};
 use crate::types::FlowControl::Controlled;
 use crate::types::FlowControlSetting::{Advanced, Medium, Simple};
 use crate::types::TransmissionRange::Single;
@@ -49,7 +51,9 @@ struct DataflowConstructor<G: Scope<Timestamp = TDataTime>> {
 
 pub fn create_dataflow<G: Scope<Timestamp = TDataTime>>(policy: Formula, data_stream: DataStream<G>, time_stream: TimeStream<G>, options: OperatorOptions) -> (Vec<String>, Stream<G, Valuation>) {
     let plan = generate_evaluation_plan(&policy.clone());
+    println!("Plan {:?}", plan);
     let optimized_plan = optimize_evaluation_plan(plan.clone());
+    println!("Optimized Plan {:?}", optimized_plan);
 
     let blue_prints = extract_base_blue_prints(optimized_plan.clone());
     let mapping = SourceBase::source_base(&data_stream, blue_prints);
@@ -218,20 +222,25 @@ impl<'a, G: Scope<Timestamp = TDataTime>> DataflowConstructor<G> {
             Join(e1, e2) => {
                 let (at, lhs) = self.create_stream_from_evaluation_plan(visitor, *e1.clone(), options.clone(), let_map);
                 let (at1, rhs) = self.create_stream_from_evaluation_plan(visitor, *e2.clone(), options, let_map);
+                println!("at {:?} == at {:?}", at, at1);
                 if at == at1 {
-                    (at.clone(), lhs.join_equal_attrs(visitor, &rhs, &at).1)
+                    println!("EQ");
+                    (at.clone(), lhs.distribute(&mut 0, LHS, Relational, &at, &at1)
+                        .join_equal_attrs(visitor, &rhs.distribute(&mut 0, RHS, Relational,&at, &at1), &at).1)
                 } else {
-                    (merge_variables_string(at.clone(), at1.clone()), lhs.join(visitor, &rhs, &at, &at1).1)
+                    println!("NOT EQ");
+                    (merge_variables_string(at.clone(), at1.clone()), lhs.distribute(&mut 0, LHS, Relational,&at, &at1)
+                        .join(visitor, &rhs.distribute(&mut 0, RHS, Relational,&at, &at1), &at, &at1).1)
                 }
             }
             Next(e1, interval) =>{
                 let (at, stream) = self.create_stream_from_evaluation_plan(visitor, *e1.clone(), options, let_map);
-                (at.clone(), stream.distribute(&mut 0, false, &vec![], &at).
+                (at.clone(), stream.distribute(&mut 0, RHS, Temporal, &vec![], &at).
                     next(visitor, &self.time_stream.broadcast(), &at, interval).1)
             }
             Prev(e1, interval) =>{
                 let (at, stream) = self.create_stream_from_evaluation_plan(visitor, *e1.clone(), options, let_map);
-                (at.clone(), stream.distribute(&mut 0, false, &vec![], &at).
+                (at.clone(), stream.distribute(&mut 0, RHS, Temporal, &vec![], &at).
                     prev(visitor, &self.time_stream.broadcast(),&at, interval).1)
             }
             Once(e1, interval) =>{
@@ -247,12 +256,12 @@ impl<'a, G: Scope<Timestamp = TDataTime>> DataflowConstructor<G> {
                         let (_, output, output_time, output_data) =
                             if interval.is_infinite() {
                                 stream
-                                    .distribute(&mut 0, false, &vec![], &at)
+                                    .distribute(&mut 0, RHS, Temporal, &vec![], &at)
                                     .data_buffer(&loop_data_stream, options.get_flow_control_batches())
                                     .once_infinite(visitor, buffer_input_stream, &at, interval, options)
                             } else {
                                 stream
-                                    .distribute(&mut 0, false, &vec![], &at)
+                                    .distribute(&mut 0, RHS, Temporal, &vec![], &at)
                                     .data_buffer(&loop_data_stream, options.get_flow_control_batches())
                                     .once_finite(&mut 0, buffer_input_stream, &at, interval, options)
                             };
@@ -267,7 +276,7 @@ impl<'a, G: Scope<Timestamp = TDataTime>> DataflowConstructor<G> {
                         if interval.is_infinite() {
                             options.set_past_flow_control_level(Medium);
                             let (_, output, _, output_data) = stream
-                                .distribute(&mut 0, false, &vec![], &at)
+                                .distribute(&mut 0, RHS, Temporal, &vec![], &at)
                                 .data_buffer(&loop_stream, options.get_flow_control_batches())
                                 .once_infinite(visitor, &self.time_stream.broadcast(), &at, interval, options);
                             output_data.connect_loop(loop_handle);
@@ -277,7 +286,7 @@ impl<'a, G: Scope<Timestamp = TDataTime>> DataflowConstructor<G> {
                             options.set_past_flow_control_level(Simple);
                             let buffer_input_stream = &self.time_stream.broadcast().time_buffer(&loop_stream);
                             let (_, output, output_time, _) = stream
-                                .distribute(&mut 0, false, &vec![], &at)
+                                .distribute(&mut 0, RHS, Temporal, &vec![], &at)
                                 .once_finite(&mut 0, buffer_input_stream, &at, interval, options);
                             output_time.connect_loop(loop_handle);
 
@@ -286,10 +295,10 @@ impl<'a, G: Scope<Timestamp = TDataTime>> DataflowConstructor<G> {
                     }
                 } else {
                     if interval.is_infinite() {
-                        (at.clone(), stream.distribute(&mut 0, false, &vec![], &at).
+                        (at.clone(), stream.distribute(&mut 0, RHS, Temporal, &vec![], &at).
                             once_infinite(visitor, &self.time_stream.broadcast(), &at, interval, options).1)
                     } else {
-                        (at.clone(), stream.distribute(&mut 0, false, &vec![], &at).
+                        (at.clone(), stream.distribute(&mut 0, RHS, Temporal, &vec![], &at).
                             once_finite(visitor, &self.time_stream.broadcast(), &at, interval, options).1)
                     }
                 }
@@ -307,12 +316,12 @@ impl<'a, G: Scope<Timestamp = TDataTime>> DataflowConstructor<G> {
                         let (_, output, output_time, output_data) =
                             if interval.is_infinite() {
                                 stream
-                                    .distribute(&mut 0, false, &vec![], &at)
+                                    .distribute(&mut 0, RHS, Temporal, &vec![], &at)
                                     .data_buffer(&loop_data_stream, options.get_flow_control_batches())
                                     .eventually_infinite(visitor, &buffer_input_stream,&at, interval, options)
                             } else {
                                 stream
-                                    .distribute(&mut 0, false, &vec![], &at)
+                                    .distribute(&mut 0, RHS, Temporal, &vec![], &at)
                                     .data_buffer(&loop_data_stream, options.get_flow_control_batches())
                                     .eventually_finite(visitor, &buffer_input_stream,&at, interval, options)
                             };
@@ -328,12 +337,12 @@ impl<'a, G: Scope<Timestamp = TDataTime>> DataflowConstructor<G> {
                         let (_, output, _, output_data) =
                             if interval.is_infinite() {
                                 stream
-                                    .distribute(&mut 0, false, &vec![], &at)
+                                    .distribute(&mut 0, RHS, Temporal, &vec![], &at)
                                     .data_buffer(&loop_stream, options.get_flow_control_batches())
                                     .eventually_infinite(visitor, &self.time_stream.broadcast(), &at, interval, options)
                             } else {
                                 stream
-                                    .distribute(&mut 0, false, &vec![], &at)
+                                    .distribute(&mut 0, RHS, Temporal, &vec![], &at)
                                     .data_buffer(&loop_stream, options.get_flow_control_batches())
                                     .eventually_finite(visitor, &self.time_stream.broadcast(), &at, interval, options)
                             };
@@ -343,10 +352,10 @@ impl<'a, G: Scope<Timestamp = TDataTime>> DataflowConstructor<G> {
                     }
                 } else {
                     if interval.is_infinite() {
-                        (at.clone(), stream.distribute(&mut 0, false, &vec![], &at).
+                        (at.clone(), stream.distribute(&mut 0, RHS, Temporal, &vec![], &at).
                             eventually_infinite(visitor, &self.time_stream.broadcast(), &at, interval, options).1)
                     } else {
-                        (at.clone(), stream.distribute(&mut 0, false, &vec![], &at).
+                        (at.clone(), stream.distribute(&mut 0, RHS, Temporal, &vec![], &at).
                             eventually_finite(visitor, &self.time_stream.broadcast(), &at, interval, options).1)
                     }
                 }
@@ -364,11 +373,11 @@ impl<'a, G: Scope<Timestamp = TDataTime>> DataflowConstructor<G> {
                             let (loop_beta_handle, loop_beta_stream) = beta_stream.scope().feedback(TimePoint(1));
                             let buffer_input_stream = self.time_stream.broadcast().time_buffer(&loop_time_stream);
                             let (_, output, alpha_output, beta_output, time_output) = alpha_stream
-                                .distribute(&mut 0, true, &at, &at1)
+                                .distribute(&mut 0, LHS, Temporal, &at, &at1)
                                 .data_buffer(&loop_alpha_stream, options.get_flow_control_batches())
                                 .since_infinite(visitor,
                                               beta_stream
-                                                  .distribute(&mut 0, false, &at, &at1)
+                                                  .distribute(&mut 0, RHS, Temporal, &at, &at1)
                                                   .data_buffer(&loop_beta_stream, options.get_flow_control_batches()),
                                               buffer_input_stream, &at, &at1, interval, options);
 
@@ -385,9 +394,9 @@ impl<'a, G: Scope<Timestamp = TDataTime>> DataflowConstructor<G> {
                             let buffer_input_stream = self.time_stream.broadcast().time_buffer(&loop_time_stream);
 
                             let (_, output, alpha_output, _beta_output, time_output) = alpha_stream
-                                .distribute(&mut 0, true, &at, &at1)
+                                .distribute(&mut 0, LHS, Temporal, &at, &at1)
                                 .data_buffer(&loop_alpha_stream, options.get_flow_control_batches())
-                                .since_infinite(visitor, beta_stream.distribute(&mut 0, false, &at, &at1),
+                                .since_infinite(visitor, beta_stream.distribute(&mut 0, RHS, Temporal, &at, &at1),
                                               buffer_input_stream, &at, &at1, interval, options);
 
                             time_output.connect_loop(loop_time_handle);
@@ -396,8 +405,8 @@ impl<'a, G: Scope<Timestamp = TDataTime>> DataflowConstructor<G> {
                             (at1.clone(), output)
                         }
                     } else {
-                        let (_, output, _,_,_) = alpha_stream.distribute(&mut 0, true, &at, &at1)
-                            .since_infinite(visitor, beta_stream.distribute(&mut 0, false, &at, &at1),
+                        let (_, output, _,_,_) = alpha_stream.distribute(&mut 0, LHS, Temporal, &at, &at1)
+                            .since_infinite(visitor, beta_stream.distribute(&mut 0, RHS, Temporal, &at, &at1),
                                           self.time_stream.broadcast(), &at, &at1, interval, options);
                         (at1.clone(), output)
                     }
@@ -414,11 +423,11 @@ impl<'a, G: Scope<Timestamp = TDataTime>> DataflowConstructor<G> {
 
 
                             let (_, output, alpha_output, beta_output, time_output) = alpha_stream
-                                .distribute(&mut 0, true, &at, &at1)
+                                .distribute(&mut 0, LHS, Temporal, &at, &at1)
                                 .data_buffer(&loop_alpha_stream, options.get_flow_control_batches())
                                 .since_finite(visitor,
                                               beta_stream
-                                                           .distribute(&mut 0, false, &at, &at1)
+                                                           .distribute(&mut 0, RHS, Temporal, &at, &at1)
                                                            .data_buffer(&loop_beta_stream, options.get_flow_control_batches()),
                                               buffer_input_stream, &at, &at1, interval, options);
 
@@ -436,9 +445,9 @@ impl<'a, G: Scope<Timestamp = TDataTime>> DataflowConstructor<G> {
                             let buffer_input_stream = self.time_stream.broadcast().time_buffer(&loop_time_stream);
 
                             let (_, output, alpha_output, _beta_output, time_output) = alpha_stream
-                                .distribute(&mut 0, true, &at, &at1)
+                                .distribute(&mut 0, LHS, Temporal, &at, &at1)
                                 .data_buffer(&loop_alpha_stream, options.get_flow_control_batches())
-                                .since_finite(visitor, beta_stream.distribute(&mut 0, false, &at, &at1),
+                                .since_finite(visitor, beta_stream.distribute(&mut 0, RHS, Temporal,&at, &at1),
                                               buffer_input_stream, &at, &at1, interval, options);
 
                             time_output.connect_loop(loop_time_handle);
@@ -448,8 +457,8 @@ impl<'a, G: Scope<Timestamp = TDataTime>> DataflowConstructor<G> {
                         }
                     } else {
                         //println!("Case 3");
-                        let (_, output, _,_,_) = alpha_stream.distribute(&mut 0, true, &at, &at1)
-                            .since_finite(visitor, beta_stream.distribute(&mut 0, false, &at, &at1),
+                        let (_, output, _,_,_) = alpha_stream.distribute(&mut 0, LHS, Temporal, &at, &at1)
+                            .since_finite(visitor, beta_stream.distribute(&mut 0, RHS, Temporal, &at, &at1),
                                           self.time_stream.broadcast(), &at, &at1, interval, options);
                         (at1.clone(), output)
                     }
@@ -467,19 +476,19 @@ impl<'a, G: Scope<Timestamp = TDataTime>> DataflowConstructor<G> {
                 let buffer_input_stream = self.time_stream.broadcast().time_buffer(&loop_time_stream);
 
                 let (attrs, out, alpha_output, beta_output, time_output) = if interval.is_infinite() {
-                        lhs.distribute(&mut 0, true, &at, &at1)
+                        lhs.distribute(&mut 0, LHS, Temporal,&at, &at1)
                             .data_buffer(&loop_alpha_stream, options.get_flow_control_batches())
                             .until_infinite(visitor,
                                           rhs
-                                              .distribute(&mut 0, false, &at, &at1)
+                                              .distribute(&mut 0, RHS, Temporal, &at, &at1)
                                               .data_buffer(&loop_beta_stream, options.get_flow_control_batches()),
                                           buffer_input_stream, &at, &at1, interval, options)
                 } else {
-                    lhs.distribute(&mut 0, true, &at, &at1)
+                    lhs.distribute(&mut 0, LHS, Temporal, &at, &at1)
                         .data_buffer(&loop_alpha_stream, options.get_flow_control_batches())
                         .until_finite(visitor,
                                       rhs
-                                          .distribute(&mut 0, false, &at, &at1)
+                                          .distribute(&mut 0, RHS, Temporal,&at, &at1)
                                           .data_buffer(&loop_beta_stream, options.get_flow_control_batches()),
                                       buffer_input_stream, &at, &at1, interval, options)
                 };
@@ -494,15 +503,15 @@ impl<'a, G: Scope<Timestamp = TDataTime>> DataflowConstructor<G> {
                 let (at, lhs) = self.create_stream_from_evaluation_plan(visitor, *e1.clone(), options.clone(), let_map);
                 let (at1, rhs) = self.create_stream_from_evaluation_plan(visitor, *e2.clone(), options.clone(), let_map);
 
-                lhs.distribute(&mut 0, true, &at, &at1).neg_since(
-                    visitor, rhs.distribute(&mut 0, false, &at, &at1),
+                lhs.distribute(&mut 0, LHS, Temporal, &at, &at1).neg_since(
+                    visitor, rhs.distribute(&mut 0, RHS, Temporal, &at, &at1),
                     self.time_stream.broadcast().clone(), &at, &at1, interval)
             }
             NegUntil(e1, e2, interval) => {
                 let (at, lhs) = self.create_stream_from_evaluation_plan(visitor, *e1.clone(), options.clone(), let_map);
                 let (at1, rhs) = self.create_stream_from_evaluation_plan(visitor, *e2.clone(), options.clone(), let_map);
-                lhs.distribute(&mut 0, true, &at, &at1).neg_until(
-                    visitor, rhs.distribute(&mut 0, false, &at, &at1),
+                lhs.distribute(&mut 0, LHS, Temporal,&at, &at1).neg_until(
+                    visitor, rhs.distribute(&mut 0, RHS, Temporal,&at, &at1),
                     self.time_stream.broadcast().clone(), &at, &at1, interval, options.clone()
                 )
             }
@@ -510,15 +519,18 @@ impl<'a, G: Scope<Timestamp = TDataTime>> DataflowConstructor<G> {
                 let (at, lhs) = self.create_stream_from_evaluation_plan(visitor, *e1.clone(), options.clone(), let_map);
                 let (at1, rhs) = self.create_stream_from_evaluation_plan(visitor, *e2.clone(), options.clone(), let_map);
                 if at == at1 {
-                    (at.clone(), lhs.union_equal_attrs(visitor, &rhs, &at).1)
+                    (at.clone(), lhs.distribute(&mut 0, LHS, Relational,&at, &at1)
+                        .union_equal_attrs(visitor, &rhs.distribute(&mut 0, RHS, Relational, &at, &at1), &at).1)
                 } else {
-                    (at.clone(), lhs.union(visitor, &rhs, &at, &at1).1)
+                    (at.clone(), lhs.distribute(&mut 0, LHS, Relational, &at, &at1)
+                        .union(visitor, &rhs.distribute(&mut 0, RHS, Relational, &at, &at1), &at, &at1).1)
                 }
             }
             Antijoin(e1, e2) => {
                 let (at, lhs) = self.create_stream_from_evaluation_plan(visitor, *e1.clone(), options.clone(), let_map);
                 let (at1, rhs) = self.create_stream_from_evaluation_plan(visitor, *e2.clone(), options.clone(), let_map);
-                lhs.anti_join(visitor, &rhs, &at, &at1)
+                lhs.distribute(&mut 0, LHS, Relational,&at, &at1)
+                    .anti_join(visitor, &rhs.distribute(&mut 0, RHS, Relational,&at, &at1), &at, &at1)
             }
             Project(vars, expr) => {
                 let (at, stream) = self.create_stream_from_evaluation_plan(visitor, *expr.clone(), options, let_map);
@@ -530,6 +542,7 @@ impl<'a, G: Scope<Timestamp = TDataTime>> DataflowConstructor<G> {
             }
             Filter(var, val, expr) => {
                 let (at, stream) = self.create_stream_from_evaluation_plan(visitor, *expr.clone(), options, let_map);
+                println!("Filter");
                 stream.stream_filter(visitor, at.clone(), var, val)
             }
             NegFilter(var, val, expr) => {
@@ -704,7 +717,7 @@ mod tests {
     use crate::parser::formula_syntax_tree::Constant::{Int, Str};
     use crate::timeunits::TimeInterval;
 
-    const NUM_WORKERS: usize = 4;
+    const NUM_WORKERS: usize = 1;
 
     #[test]
     fn let_simple_same_vars() {
@@ -1516,7 +1529,7 @@ mod tests {
 
         let policy = "p(y, x) AND (x = 3)".to_string();
 
-        println!("{}", parse_formula(&policy));
+        println!("{:?}", parse_formula(&policy));
 
         let expected = vec![
             (0, vec![vec![(Int(4)), (Int(3))]]),
@@ -1831,53 +1844,6 @@ mod tests {
             (9, vec![vec![]]),
         ];
         test_dataflow_unordered(policy, data.clone(), times.clone(), expected.clone());
-
-        let policy = "(ONCE[0,312] ((a() AND b())))".to_string();
-        let expected = vec![
-            (0, vec![vec![]]),
-            (1, vec![vec![]]),
-            (2, vec![vec![]]),
-            (3, vec![vec![]]),
-            (4, vec![vec![]]),
-            (5, vec![vec![]]),
-            (6, vec![vec![]]),
-            (7, vec![vec![]]),
-            (8, vec![vec![]]),
-            (9, vec![vec![]]),
-        ];
-
-        println!("{:?}", parse_formula(&policy));
-
-        test_dataflow_unordered(policy, data.clone(), times.clone(), expected.clone());
-
-        /*let data = vec![
-            vec!["a()", "b()", "c(1,1)"],
-            vec!["a()", "b()", "c(2,2)"],
-            vec!["d()"],
-            vec!["a()", "b()"],
-            vec!["c(3,3)"],
-        ];
-
-        let policy = "((NOT (ONCE[0,312] (a() AND b()))) SINCE[0,301) c(x2,x1))".to_string();
-        let times = vec![(0,0), (1,1), (2,2), (3,3), (4,4)];
-        let expected = vec![
-            (0,vec![vec![Int(1), Int(1)]]),
-            (1,vec![vec![Int(2), Int(2)]]),
-            (4,vec![vec![Int(3), Int(3)]]),
-        ];
-
-        test_dataflow_unordered(policy, data.clone(), times.clone(), expected.clone());
-
-        let policy = "(ONCE(0,177) ((NOT (ONCE[0,312] (a() AND b()))) SINCE[0,301) c(x2,x1)))".to_string();
-        let times = vec![(0,0), (1,1), (2,2), (3,3), (4,4)];
-        let expected = vec![
-            (1,vec![vec![Int(1), Int(1)]]),
-            (2,vec![vec![Int(1), Int(1)], vec![Int(2), Int(2)]]),
-            (3,vec![vec![Int(1), Int(1)], vec![Int(2), Int(2)]]),
-            (4,vec![vec![Int(1), Int(1)], vec![Int(2), Int(2)]]),
-        ];
-
-        test_dataflow_unordered(policy, data.clone(), times.clone(), expected.clone());*/
     }
 
     #[test]

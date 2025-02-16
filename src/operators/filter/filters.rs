@@ -39,7 +39,7 @@ impl<G: Scope<Timestamp = TDataTime>> FilterOperators<G> for MonitorStream<G> {
             Arg::Cst(x) => {
                 self.flat_map(move |mut transmission_type| {
                     transmission_type.retain(|(val,_)| {
-                        !variable_eq_value(val, x.clone(), &lhs_indices)
+                        variable_eq_value(val, x.clone(), &lhs_indices)
                     });
                     if transmission_type.is_empty() { None } else { Some(transmission_type) }
                 })
@@ -48,7 +48,7 @@ impl<G: Scope<Timestamp = TDataTime>> FilterOperators<G> for MonitorStream<G> {
                 let rhs_indices = get_var_indices(&attrs, x);
                 self.flat_map(move |mut transmission_type| {
                     transmission_type.retain(|(val,_)| {
-                        !variable_eq_variable(val, &rhs_indices, &lhs_indices)
+                        variable_eq_variable(val, &rhs_indices, &lhs_indices)
                     });
                     if transmission_type.is_empty() { None } else { Some(transmission_type) }
                 })
@@ -66,7 +66,7 @@ impl<G: Scope<Timestamp = TDataTime>> FilterOperators<G> for MonitorStream<G> {
             Arg::Cst(x) => {
                 self.flat_map(move |mut transmission_type| {
                     transmission_type.retain(|(val,_)| {
-                        variable_eq_value(val, x.clone(), &lhs_indices)
+                        !variable_eq_value(val, x.clone(), &lhs_indices)
                     });
                     if transmission_type.is_empty() { None } else { Some(transmission_type) }
                 })
@@ -75,7 +75,7 @@ impl<G: Scope<Timestamp = TDataTime>> FilterOperators<G> for MonitorStream<G> {
                 let rhs_indices = get_var_indices(&attrs, x);
                 self.flat_map(move |mut transmission_type| {
                     transmission_type.retain(|(val,_)| {
-                        variable_eq_variable(val, &rhs_indices, &lhs_indices)
+                        !variable_eq_variable(val, &rhs_indices, &lhs_indices)
                     });
                     if transmission_type.is_empty() { None } else { Some(transmission_type) }
                 })

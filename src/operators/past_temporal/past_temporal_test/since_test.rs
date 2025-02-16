@@ -13,6 +13,8 @@ mod test {
     use crate::timeunits::TimeInterval;
     use crate::TS;
     use crate::types::{default_options, TDataTime, TransmissionRange, TransmissionType};
+    use crate::types::DistributeOperator::Temporal;
+    use crate::types::DistributeSide::{LHS, RHS};
     use crate::types::TDataTime::{TimePoint};
 
     #[test]
@@ -237,14 +239,14 @@ mod test {
 
                     let output = if time_interval.is_infinite() {
                         lhs_stream
-                            .distribute(&mut 0, true, &lhs_attrs, &rhs_attrs)
-                            .since_infinite(&mut 0, rhs_stream.distribute(&mut 0, false, &lhs_attrs, &rhs_attrs),
+                            .distribute(&mut 0, LHS, Temporal, &lhs_attrs, &rhs_attrs)
+                            .since_infinite(&mut 0, rhs_stream.distribute(&mut 0, RHS, Temporal, &lhs_attrs, &rhs_attrs),
                                           time_stream.broadcast(), &lhs_attrs, &rhs_attrs, time_interval, default_options()).1
                             .exhaust(&mut 0, time_stream.broadcast(), default_options())
                     } else {
                         lhs_stream
-                            .distribute(&mut 0, true, &lhs_attrs, &rhs_attrs)
-                            .since_finite(&mut 0, rhs_stream.distribute(&mut 0, false, &lhs_attrs, &rhs_attrs),
+                            .distribute(&mut 0, LHS, Temporal, &lhs_attrs, &rhs_attrs)
+                            .since_finite(&mut 0, rhs_stream.distribute(&mut 0, RHS, Temporal, &lhs_attrs, &rhs_attrs),
                                           time_stream.broadcast(), &lhs_attrs, &rhs_attrs, time_interval, default_options()).1
                             .exhaust(&mut 0, time_stream.broadcast(), default_options())
                     };
@@ -2261,10 +2263,10 @@ mod test {
 
                     let output = if time_interval.is_infinite() {
                         lhs_stream
-                            .distribute(&mut 0, true, &lhs_attrs, &rhs_attrs)
+                            .distribute(&mut 0, LHS, Temporal, &lhs_attrs, &rhs_attrs)
                             .since_infinite(
                                 &mut 0,
-                                rhs_stream.distribute(&mut 0, false, &lhs_attrs, &rhs_attrs),
+                                rhs_stream.distribute(&mut 0, RHS, Temporal, &lhs_attrs, &rhs_attrs),
                                 time_stream.broadcast(),
                                 &lhs_attrs,
                                 &rhs_attrs,
@@ -2273,10 +2275,10 @@ mod test {
                             .exhaust(&mut 0, time_stream.broadcast(),default_options())
                     } else {
                         lhs_stream
-                            .distribute(&mut 0, true, &lhs_attrs, &rhs_attrs)
+                            .distribute(&mut 0, LHS, Temporal,&lhs_attrs, &rhs_attrs)
                             .since_finite(
                                 &mut 0,
-                                rhs_stream.distribute(&mut 0, false, &lhs_attrs, &rhs_attrs),
+                                rhs_stream.distribute(&mut 0, RHS, Temporal,&lhs_attrs, &rhs_attrs),
                                 time_stream.broadcast(),
                                 &lhs_attrs,
                                 &rhs_attrs,

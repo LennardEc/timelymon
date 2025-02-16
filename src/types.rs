@@ -476,3 +476,9 @@ impl Display for Intervals {
         )
     }
 }
+
+#[derive(PartialEq)]
+pub enum DistributeSide { LHS, RHS }
+
+#[derive(PartialEq)]
+pub enum DistributeOperator { Relational, Temporal }

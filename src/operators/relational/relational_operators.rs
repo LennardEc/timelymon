@@ -120,6 +120,7 @@ impl<G: Scope<Timestamp = TDataTime>> RelationalOperators<G> for MonitorStream<G
             let mut notificator = FrontierNotificator::default();
             move |lhs_input, rhs_input, output| {
                 lhs_input.for_each(|time, data| {
+                    println!("LHS\n  @{:?} => data {:?}", time.time(), data);
                     for transmission_type in data.drain(..) {
                         for (key, sats) in transmission_type {
                             let tmp_res = lhs_stash.entry(key.clone()).or_insert_with(|| init_satisfaction_sequence()).insert(sats);
@@ -134,6 +135,7 @@ impl<G: Scope<Timestamp = TDataTime>> RelationalOperators<G> for MonitorStream<G
                 });
 
                 rhs_input.for_each(|time, data| {
+                    println!("RHS\n  @{:?} => data {:?}", time.time(), data);
                     for transmission_type in data.drain(..) {
                         for (key, sats) in transmission_type {
                             let tmp_res = rhs_stash.entry(key.clone()).or_insert_with(|| init_satisfaction_sequence()).insert(sats);

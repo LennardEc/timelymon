@@ -10,6 +10,8 @@ mod test {
     use crate::timeunits::TimeInterval;
     use crate::TS;
     use crate::types::{default_options, TDataTime, TransmissionRange, TransmissionType};
+    use crate::types::DistributeOperator::Temporal;
+    use crate::types::DistributeSide::LHS;
     use crate::types::TDataTime::{TimePoint};
 
     #[test]
@@ -349,7 +351,7 @@ mod test {
 
                     let output =
                             lhs_stream
-                                .distribute(&mut 0, true, &lhs_attrs, &vec![])
+                                .distribute(&mut 0, LHS, Temporal, &lhs_attrs, &vec![])
                                 .next(&mut 0, &time_stream.broadcast(), &lhs_attrs, time_interval).1
                                 .exhaust(&mut 0, time_stream.broadcast(),default_options());
 
@@ -445,7 +447,7 @@ mod test {
 
                     let output =
                             lhs_stream
-                                .distribute(&mut 0, true, &lhs_attrs, &vec![])
+                                .distribute(&mut 0, LHS, Temporal, &lhs_attrs, &vec![])
                                 .next(&mut 0, &time_stream.broadcast(), &lhs_attrs, time_interval).1
                                 .exhaust(&mut 0, time_stream.broadcast(), default_options());
 

@@ -11,6 +11,8 @@ mod test {
     use crate::timeunits::TimeInterval;
     use crate::TS;
     use crate::types::{default_options, TDataTime, TransmissionRange, TransmissionType};
+    use crate::types::DistributeOperator::Temporal;
+    use crate::types::DistributeSide::{LHS, RHS};
     use crate::types::TDataTime::{TimePoint, Top};
 
     #[test]
@@ -404,8 +406,8 @@ mod test {
                     let (rhs_input, rhs_stream) = scope.new_unordered_input::<TransmissionType>();
 
                     let output =
-                        lhs_stream.distribute(&mut 0, true, &lhs_attrs, &rhs_attrs).
-                            neg_until(&mut 0, rhs_stream.distribute(&mut 0, false, &lhs_attrs, &rhs_attrs),
+                        lhs_stream.distribute(&mut 0, LHS, Temporal, &lhs_attrs, &rhs_attrs).
+                            neg_until(&mut 0, rhs_stream.distribute(&mut 0, RHS, Temporal, &lhs_attrs, &rhs_attrs),
                                       time_stream.broadcast(), &lhs_attrs, &rhs_attrs, time_interval, default_options()).1
                             .exhaust(&mut 0, time_stream.broadcast(), default_options());
 
