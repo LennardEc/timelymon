@@ -94,13 +94,13 @@ impl<G: Scope<Timestamp = TDataTime>> RelationalOperators<G> for MonitorStream<G
 
                     notificator.for_each(&[lhs_input.frontier(), rhs_input.frontier()], |time, _| {
                         if let TimePoint(tp) = time.time().clone() {
-                            lhs_stash.retain(|outer, mapping| {
-                                mapping.retain(|inner, sats| { !sats.clean_up_to(tp) });
+                            lhs_stash.retain(|_outer, mapping| {
+                                mapping.retain(|_inner, sats| { !sats.clean_up_to(tp) });
                                 !mapping.is_empty()
                             });
 
-                            rhs_stash.retain(|outer, mapping| {
-                                mapping.retain(|inner, sats| { !sats.clean_up_to(tp) });
+                            rhs_stash.retain(|_outer, mapping| {
+                                mapping.retain(|_inner, sats| { !sats.clean_up_to(tp) });
                                 !mapping.is_empty()
                             });
                         }
@@ -149,11 +149,11 @@ impl<G: Scope<Timestamp = TDataTime>> RelationalOperators<G> for MonitorStream<G
 
                 notificator.for_each(&[lhs_input.frontier(), rhs_input.frontier()], |time, _| {
                     if let TimePoint(tp) = time.time().clone() {
-                        lhs_stash.retain(|outer, sats| {
+                        lhs_stash.retain(|_outer, sats| {
                             !sats.clean_up_to(tp)
                         });
 
-                        rhs_stash.retain(|outer, sats| {
+                        rhs_stash.retain(|_outer, sats| {
                             !sats.clean_up_to(tp)
                         });
                     }
@@ -195,7 +195,7 @@ impl<G: Scope<Timestamp = TDataTime>> RelationalOperators<G> for MonitorStream<G
 
                 notificator.for_each(&[lhs_input.frontier(), rhs_input.frontier()], |time, _| {
                     if let TimePoint(tp) = time.time().clone() {
-                        stash.retain(|outer, sats| { !sats.clean_up_to(tp) });
+                        stash.retain(|_outer, sats| { !sats.clean_up_to(tp) });
                     }
                 });
             }
@@ -233,7 +233,7 @@ impl<G: Scope<Timestamp = TDataTime>> RelationalOperators<G> for MonitorStream<G
 
                 notificator.for_each(&[lhs_input.frontier(), rhs_input.frontier()], |time, _| {
                     if let TimePoint(tp) = time.time().clone() {
-                        stash.retain(|outer, sats| { !sats.clean_up_to(tp) });
+                        stash.retain(|_outer, sats| { !sats.clean_up_to(tp) });
                     }
                 });
             }
@@ -412,7 +412,7 @@ fn join_with_stash(key: Vec<Constant>, non_key: Vec<Constant>, input_ranges: Vec
     // iterate over inner_stash and produce all possible tuples
     let mut res = Vec::new();
     for (ohs_non_key, sats_seq) in inner_stash {
-        let mut sub_res = sats_seq.join(&input_ranges);
+        let sub_res = sats_seq.join(&input_ranges);
         if !sub_res.is_empty() {
             let (v1,v2) = if join_with == Lhs { (&non_key, ohs_non_key) } else { (ohs_non_key, &non_key) };
             let key = join_matching_tuples(&key, v1, key_indices.clone(), v2);

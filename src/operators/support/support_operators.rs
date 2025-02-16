@@ -7,7 +7,7 @@ use timely::dataflow::operators::{Exchange, Operator};
 use timely::dataflow::operators::generic::OutputHandleCore;
 use crate::constants::calculate_hash;
 use crate::operators::non_temporal_shared_functions::{find_common_bound_variables, split_keys_ref};
-use crate::types::{OperatorOptions, Valuation, TDataTime, flatten_transmission_ranges};
+use crate::types::{OperatorOptions, Valuation, TDataTime, flatten_transmission_ranges, TransmissionType};
 use crate::types::TDataTime::TimePoint;
 use crate::parser::formula_syntax_tree::Constant;
 use timely::dataflow::operators::Map;
@@ -50,21 +50,23 @@ impl<G: Scope<Timestamp = TDataTime>> SupportOperators<G> for MonitorStream<G> {
             }
         };
 
+        // todo reduce cloning
         let output = self
             .flat_map(move |data| {
-                let range =
-                    // empty vectors on the right hand side should be processed on one worker
-                    if !data.is_empty() || !side {
-                        let k1 = split_keys_ref(&data, &key_indices);
-                        let hash = calculate_hash(&k1);
+                let mut results: Vec<(usize, TransmissionType)> = Vec::with_capacity(peers as usize);
+                for ind in 0..peers { results.insert(ind as usize, (ind as usize, vec![])); }
+
+                for (tuple, ranges) in data.iter() {
+                    let range = if !tuple.is_empty() || !side {
+                        let hash = calculate_hash(&split_keys_ref(tuple, &key_indices));
                         let index = hash % peers;
                         index..index + 1
-                    } else {
-                        0..peers
-                    };
-                range.map(move |i| (i, data.clone()))
+                    } else { 0..peers };
+                    for ind in range { results[ind as usize].1.push((tuple.clone(), ranges.clone())); }
+                }
+                results
             })
-            .exchange(|ix| ix.0)
+            .exchange(|ix| ix.0 as u64)
             .map(|i| i.1);
 
         output
