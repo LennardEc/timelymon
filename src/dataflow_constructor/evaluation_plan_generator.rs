@@ -289,7 +289,14 @@ fn generate_boolean_evaluation_plan(f: Formula) -> Expr {
            build_union(build_assignment(*lhs), build_assignment(*rhs))
         }
         AntiConj(lhs, rhs) => {
-            build_antijoin(build_assignment(*lhs), build_assignment(*rhs))
+            match *rhs {
+                Formula::Equals(var, val) => {
+                    build_neg_filter(var, *val ,build_assignment(*lhs))
+                }
+                _ => {
+                    build_antijoin(build_assignment(*lhs), build_assignment(*rhs))
+                }
+            }
         }
         Formula::LetSimple(name, args, lhs, rhs) => {
             build_let_simple(name, args, build_assignment(*lhs), build_assignment(*rhs))
@@ -402,9 +409,9 @@ fn build_extend(var1: String, var2: String, expr: Expr) -> Expr {
     Extend(var1, var2, Box::new(expr))
 }
 
-/*fn build_neg_filter(var: String, val: Arg, expr: Expr) -> Expr {
+fn build_neg_filter(var: String, val: Arg, expr: Expr) -> Expr {
     NegFilter(var, val, Box::new(expr))
-}*/
+}
 
 fn build_expr_equals(var: String, val: Arg) -> Expr {
     Expr::Equals(var, Box::new(val))

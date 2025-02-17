@@ -50,6 +50,13 @@ pub trait RelationalOperators<G: Scope<Timestamp = TDataTime>> {
         lhs_attrs: &Vec<String>,
         rhs_attrs: &Vec<String>,
     ) -> (Vec<String>, MonitorStream<G>);
+
+    fn anti_join_equal_attrs(
+        &self,
+        visitor: &mut usize,
+        rhs_stream: &MonitorStream<G>,
+        attrs: &Vec<String>,
+    ) -> (Vec<String>, MonitorStream<G>);
 }
 
 
@@ -324,6 +331,9 @@ impl<G: Scope<Timestamp = TDataTime>> RelationalOperators<G> for MonitorStream<G
         todo!()
     }
 
+    fn anti_join_equal_attrs(&self, visitor: &mut usize, rhs_stream: &MonitorStream<G>, attrs: &Vec<String>) -> (Vec<String>, MonitorStream<G>) {
+        todo!()
+    }
 }
 
 fn save_tuple(tuple: Vec<Constant>, time: usize, stash: &mut HashMap<usize, HashSet<Vec<Constant>>>) {
