@@ -412,6 +412,7 @@ impl<G: Scope<Timestamp = TDataTime>> PastOperators<G> for MonitorStream<G> {
                     }
 
                     if !results.is_empty() {
+                        println!("{:?}", results);
                         let lowest_tp = results.iter().map(|(_, vec)| vec[0].start()).min().unwrap();
                         let send_result = results.drain().map(|(tup, data)| (tup, data)).collect::<Vec<(Valuation, Vec<TransmissionRange>)>>();
                         if let Some(capas) = cap.as_mut() {

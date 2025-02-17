@@ -126,10 +126,10 @@ impl<'a, G: Scope<Timestamp = TDataTime>> DataflowConstructor<G> {
         let output = self.time_stream
             .unary(Pipeline, "Fixed Value Stream", move |_cap, _info| {
                 move |input, output| {
-                    while let Some((time, data)) = input.next() {
-                        data.iter().for_each(|tp| {
+                    while let Some((time, _)) = input.next() {
+                        if let TimePoint(tp) = time.time() {
                             output.session(&time).give(vec![(vec![val.clone()], vec![Single(*tp)])]);
-                        });
+                        }
                     }
                 }
             });
