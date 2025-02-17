@@ -290,12 +290,8 @@ fn generate_boolean_evaluation_plan(f: Formula) -> Expr {
         }
         AntiConj(lhs, rhs) => {
             match *rhs {
-                Formula::Equals(var, val) => {
-                    build_neg_filter(var, *val ,build_assignment(*lhs))
-                }
-                _ => {
-                    build_antijoin(build_assignment(*lhs), build_assignment(*rhs))
-                }
+                Formula::Equals(var, val) => { build_neg_filter(var, *val ,build_assignment(*lhs)) }
+                _ => { build_antijoin(build_assignment(*lhs), build_assignment(*rhs)) }
             }
         }
         Formula::LetSimple(name, args, lhs, rhs) => {
