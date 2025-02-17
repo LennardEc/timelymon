@@ -99,15 +99,15 @@ mod test {
             });
 
             //let max_length = max(data_rhs.len(), data_lhs.len());
-            for (round, tp) in times.clone() {
+            for (round, _ts) in times.clone() {
                 if worker.index() == 0 {
                     data.get(round).unwrap().iter().for_each(|(_, data)| {
                         let event: Vec<Constant> = data.iter().cloned().map(|arg| (Int(arg))).collect();
-                        input.send(vec![(event, vec![TransmissionRange::Single(tp)])]);
+                        input.send(vec![(event, vec![TransmissionRange::Single(round)])]);
                     });
                 }
 
-                input.advance_to(TimePoint(tp));
+                input.advance_to(TimePoint(round));
                 worker.step();
             }
         }).unwrap();

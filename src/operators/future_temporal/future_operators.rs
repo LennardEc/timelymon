@@ -827,9 +827,9 @@ impl<G: Scope<Timestamp = TDataTime>> FutureOperators<G> for MonitorStream<G> {
                                                }
                                            }
 
-                                           alphas.retain(|_, beta| {
+                                           /*alphas.retain(|_, beta| {
                                                beta.clean_up(a, max_gap, &mut obs_seq)
-                                           });
+                                           });*/
 
                                            //println!("\nFrontier {:?}\na      {:?}\n", frontier_tp, a);
                                            obs_seq.clean_up(a);

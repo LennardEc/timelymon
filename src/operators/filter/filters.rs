@@ -85,7 +85,7 @@ impl<G: Scope<Timestamp = TDataTime>> FilterOperators<G> for MonitorStream<G> {
         (attrs, output)
     }
 
-    fn equality(&self, visitor: &mut usize, attrs: &Vec<String>, target: &String, new_attr: &String, ) -> (Vec<String>, MonitorStream<G>) {
+    fn equality(&self, visitor: &mut usize, attrs: &Vec<String>, target: &String, new_attr: &String) -> (Vec<String>, MonitorStream<G>) {
         *visitor = visitor.clone() + 1;
 
         let mut target_index = 0;
