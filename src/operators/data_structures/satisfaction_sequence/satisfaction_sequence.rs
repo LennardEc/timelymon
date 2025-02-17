@@ -239,12 +239,12 @@ fn join_full(new: SatsIntervals, olds: &mut Vec<SatsIntervals>, index: usize) ->
 
 
 #[derive(Debug)]
-enum AdjOrdering {
+pub enum AdjOrdering {
     Less, Identical, Overlapping, Greater
 }
 
 #[derive(Debug)]
-enum JoinAdjOrdering {
+pub enum JoinAdjOrdering {
     Less, Identical, Inside, LeftOverlapping, RightOverlapping, FullOverlapping, Greater
 }
 
@@ -675,12 +675,6 @@ fn overlap(join: SatsIntervals, existing: SatsIntervals) -> Range<usize> {
                 Interval(a, b) => { max(low,a)..min(up,b)+1 }
             }
         }
-    }
-}
-
-fn range_to_intervals(interval: &Range<usize>) -> SatsIntervals {
-    if interval.start == interval.end { Literal(interval.start) } else {
-        if interval.start == interval.end-1 { Literal(interval.start) } else { Interval(interval.start, interval.end-1) }
     }
 }
 

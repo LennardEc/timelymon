@@ -2067,7 +2067,7 @@ mod tests {
         }
 
         for (k, values) in actual {
-            if let TDataTime::TimePoint(key) = k {
+            if let TimePoint(key) = k {
                 if let Some(exp_values) = expected.get(&key) {
                     if values.len() != exp_values.len() {
                         println!(
