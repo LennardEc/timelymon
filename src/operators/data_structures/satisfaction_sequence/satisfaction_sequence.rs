@@ -119,7 +119,7 @@ enum AdjResultJoin {
 }
 
 #[derive(Debug)]
-enum OverlapType {
+pub enum OverlapType {
     Inside(usize), LeftOverlapping(usize), RightOverlapping(usize), FullOverlapping(usize)
 }
 
@@ -144,10 +144,10 @@ fn find_join_index_inner(tmp : &Vec<SatsIntervals>, k: SatsIntervals) -> AdjResu
 }
 
 #[derive(Debug)]
-enum JoinPlacing { Ignore, Identical, Overlap(OverlapType), }
+pub enum JoinPlacing { Ignore, Identical, Overlap(OverlapType), }
 
 // option is not expressive enough since overlapping should not be incremented by 0, but remain the same
-fn find_join_index(tmp : &Vec<SatsIntervals>, k: SatsIntervals) -> JoinPlacing {
+pub fn find_join_index(tmp : &Vec<SatsIntervals>, k: SatsIntervals) -> JoinPlacing {
     match find_join_index_inner(tmp, k) {
         AdjResultJoin::OverlapResult(overlap_type) => JoinPlacing::Overlap(overlap_type),
         AdjResultJoin::Identical => JoinPlacing::Identical,

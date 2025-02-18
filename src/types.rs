@@ -79,6 +79,10 @@ impl TransmissionRange {
             Multiple((a, b)) => SatsIntervals::Interval(a,b)
         }
     }
+
+    pub fn is_single(self) -> bool {
+        if let Single(_) = self { true } else { false }
+    }
 }
 
 pub fn range_to_transmission_range(input: Range<usize>) -> Option<TransmissionRange> {
