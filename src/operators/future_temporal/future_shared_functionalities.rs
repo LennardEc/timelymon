@@ -8,19 +8,11 @@ use crate::timeunits::TimeInterval;
 use crate::types::TDataTime;
 
 pub(crate) fn mem_until(beta_ts: usize, alpha_ts: usize, time_interval: TimeInterval) -> bool {
-    let a = time_interval.get_raw_start();
-    let is_right_infinite = time_interval.is_infinite();
-    let b = time_interval.get_raw_end();
-
-    if !is_right_infinite {
-        return alpha_ts + a <= beta_ts && alpha_ts + b >= beta_ts;
+    return if !time_interval.is_infinite() {
+        alpha_ts + time_interval.get_raw_start() <= beta_ts && alpha_ts + time_interval.get_raw_end() >= beta_ts
+    } else {
+        alpha_ts + time_interval.get_raw_start() <= beta_ts
     }
-
-    if is_right_infinite {
-        return alpha_ts + a <= beta_ts
-    }
-
-    return false
 }
 
 pub(crate) fn relevant_range_0_b(lower: usize, upper: usize, obs_seq: &mut ObservationSequence, _tp: usize) -> Option<Range<usize>> {
