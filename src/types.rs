@@ -12,7 +12,7 @@ use crate::types::FlowControlSetting::Advanced;
 use crate::types::Intervals::{Interval, Literal};
 extern crate serde;
 use serde::{Serialize, Deserialize};
-use crate::operators::data_structures::satisfaction_sequence::satisfaction_sequence::SatsIntervals;
+use crate::operators::data_structures::satisfaction_sequence::types::SatsIntervals;
 use crate::types::TransmissionRange::{Multiple, Single};
 
 

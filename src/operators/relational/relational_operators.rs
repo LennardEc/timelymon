@@ -252,7 +252,8 @@ impl<G: Scope<Timestamp = TDataTime>> RelationalOperators<G> for MonitorStream<G
     }
 
     fn anti_join(&self, visitor: &mut usize, rhs_stream: &MonitorStream<G>, lhs_attrs: &Vec<String>, rhs_attrs: &Vec<String>, ) -> (Vec<String>, MonitorStream<G>) {
-        /* *visitor = visitor.clone() + 1;
+        /*
+        *visitor = visitor.clone() + 1;
         let (_, lhs_key_indices, rhs_key_indices) = common_bound_variables(lhs_attrs.clone(), rhs_attrs.clone());
 
         // todo when receiving lhs check frontier behind beta output on the flight
@@ -288,6 +289,8 @@ impl<G: Scope<Timestamp = TDataTime>> RelationalOperators<G> for MonitorStream<G
                             beta_notificator.notify_at(time.delayed(&time.time()));
                         }
                     });
+
+                    rhs_input.frontier().frontier().as_option();
 
                     // for each beta advancement output each a for the same epoch
                     beta_notificator.for_each(&[rhs_input.frontier()], |time, _| {
