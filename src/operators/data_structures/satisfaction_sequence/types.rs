@@ -59,3 +59,7 @@ pub enum AdjOrdering {
 pub enum AdjResultInsert {
     NoResult, OverlapResult(i64), NormalResult(i64)
 }
+
+pub enum BetaFrontierInfo {
+    AllElapsed, NoneElapsed, ElapsedUpTo(usize)
+}
