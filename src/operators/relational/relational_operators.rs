@@ -460,8 +460,6 @@ impl<G: Scope<Timestamp = TDataTime>> RelationalOperators<G> for MonitorStream<G
         new_attrs.append(&mut rhs_attrs.clone());
         let top_chain = Antichain::from_elem(Top);
 
-        let index = self.scope().index();
-
         let mut lhs_stash: HashMap<usize, HashSet<Valuation>> = HashMap::new();
         let mut rhs_stash: HashMap<usize, HashSet<Valuation>> = HashMap::new();
 
@@ -529,13 +527,13 @@ impl<G: Scope<Timestamp = TDataTime>> RelationalOperators<G> for MonitorStream<G
 
                     notificator.for_each(&[lhs_input.frontier(), rhs_input.frontier()], |time, _| {
                         if let TimePoint(tp) = time.time().clone() {
-                            /*lhs_stash.retain(|stash_tp, _| {
+                            lhs_stash.retain(|stash_tp, _| {
                                 !(*stash_tp <= tp)
                             });
 
                             rhs_stash.retain(|stash_tp, _| {
                                 !(*stash_tp <= tp)
-                            });*/
+                            });
 
                             if let Some(capas) = cap.as_mut() {
                                 capas.downgrade(time.time());

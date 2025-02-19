@@ -63,7 +63,8 @@ impl<G: Scope<Timestamp = TDataTime>> SupportOperators<G> for MonitorStream<G> {
                     } else { 0..peers };
                     for ind in range { results[ind as usize].1.push((tuple.clone(), ranges.clone())); }
                 }
-                //results.retain(|(_,y)| { !y.is_empty() });
+
+                results.retain(|(_,y)| { !y.is_empty() });
                 results
             })
             .exchange(|ix| ix.0 as u64)
