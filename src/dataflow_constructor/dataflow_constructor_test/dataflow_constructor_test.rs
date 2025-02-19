@@ -232,8 +232,7 @@ mod tests {
     fn conj_and_let_simple() {
         let data = vec![
             vec!["P(2)", "Q(1)"],
-            vec!["P(0)", "Q(0)"]
-        ];
+            vec!["P(0)", "Q(0)"]];
 
         let times = vec![(0,0), (1,1), (2,2)];
         let policy = "Q(x) AND (LET P(y) = P(y) IN P(y))".to_string();
