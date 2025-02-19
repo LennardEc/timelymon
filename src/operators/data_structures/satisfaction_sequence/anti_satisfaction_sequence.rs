@@ -13,6 +13,7 @@ use crate::types::TransmissionRange::{Multiple, Single};
 // beta is a subset of alpha
  // hence alphas query beta
 
+#[derive(Debug)]
 pub struct AntiSatisfactionSequenceAlphaData {
     satisfactions: Vec<SatsIntervals>,
     stash: Vec<SatsIntervals>,
@@ -43,6 +44,7 @@ impl AntiSatisfactionSequenceAlpha for AntiSatisfactionSequenceAlphaData {
             }
             ElapsedUpTo(tp) => {
                 let mut res = if self.processed_until < tp {
+                    self.processed_until = tp;
                     self.unpark_stashed_alphas(ElapsedUpTo(tp))
                 } else { vec![] };
                 let (new_sats, new_stash) = split_ranges_at(ranges, tp);
@@ -61,11 +63,12 @@ impl AntiSatisfactionSequenceAlpha for AntiSatisfactionSequenceAlphaData {
             _ => { vec![] }
         };
 
+        if tmp_res.is_empty() { return vec![] }
         let ranges = tmp_res.iter()
             .map(|x| x.intervals_to_transmission_ranges())
             .collect::<Vec<TransmissionRange>>();
 
-        self.insert_alpha(ranges, beta_frontier)
+        insert_from_stash(self, ranges)
     }
 
     fn contains_time_point(self: &mut Self, to_find: usize) -> bool {
@@ -119,7 +122,24 @@ impl AntiSatisfactionSequenceAlpha for AntiSatisfactionSequenceAlphaData {
 }
 
 
+fn insert_from_stash(alpha: &mut AntiSatisfactionSequenceAlphaData, ranges: Vec<TransmissionRange>) -> Vec<TransmissionRange> {
+    insert_into_alpha_satisfaction(alpha, ranges)
+}
 
+
+pub fn init_anti_satisfaction_sequence_alpha() -> Box<dyn AntiSatisfactionSequenceAlpha> {
+    Box::new(AntiSatisfactionSequenceAlphaData {
+        satisfactions: vec![],
+        stash: vec![],
+        min: 0,
+        max: 0,
+        processed_until: 0,
+    })
+}
+
+
+
+#[derive(Debug)]
 pub struct AntiSatisfactionSequenceBetaData {
     satisfactions: Vec<SatsIntervals>,
     min: usize,
@@ -130,43 +150,7 @@ pub struct AntiSatisfactionSequenceBetaData {
 pub trait AntiSatisfactionSequenceBeta {
     fn insert_beta(self: &mut Self, ranges: Vec<TransmissionRange>);
     fn anti_join(self: &mut Self, alphas: Vec<TransmissionRange>) -> Vec<TransmissionRange>;
-    fn clean_up_to(self: &mut Self, inclusive_cut_off: usize) -> bool {
-        let index = 0usize;
-        loop {
-            if let Some(elem) = self.satisfactions.get(index) {
-                if inclusive_cut_off < elem.get_low() { break } else {
-                    if elem.get_up() < inclusive_cut_off {
-                        let _ = self.satisfactions.remove(index);
-                    } else {
-                        if elem.get_low() > inclusive_cut_off {
-                            break
-                        } else {
-                            if elem.is_literal() {
-                                let _ = self.satisfactions.remove(index);
-                                break
-                            } else {
-                                if inclusive_cut_off+1 <= elem.get_up() {
-                                    self.satisfactions[index] = elem.set_low(inclusive_cut_off+1);
-                                } else {
-                                    let _ = self.satisfactions.remove(index);
-                                }
-                                break
-                            }
-                        }
-                    }
-                }
-            } else { break }
-        }
-
-        if self.satisfactions.is_empty() {
-            self.max = usize::MIN;
-            self.min = usize::MAX;
-        } else {
-            self.min = self.satisfactions[0].get_low();
-        }
-
-        self.satisfactions.is_empty()
-    }
+    fn clean_up_to(self: &mut Self, inclusive_cut_off: usize) -> bool;
 }
 
 impl AntiSatisfactionSequenceBeta for AntiSatisfactionSequenceBetaData {
@@ -215,6 +199,14 @@ impl AntiSatisfactionSequenceBeta for AntiSatisfactionSequenceBetaData {
 
         self.satisfactions.is_empty()
     }
+}
+
+pub fn init_anti_satisfaction_sequence_beta() -> Box<dyn AntiSatisfactionSequenceBeta> {
+    Box::new(AntiSatisfactionSequenceBetaData {
+        satisfactions: vec![],
+        min: 0,
+        max: 0,
+    })
 }
 
 
@@ -274,4 +266,3 @@ fn split_ranges_at(ranges: Vec<TransmissionRange>, inclusive_cut_off: usize) -> 
 
     (below, ranges)
 }
-

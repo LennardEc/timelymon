@@ -60,6 +60,7 @@ pub enum AdjResultInsert {
     NoResult, OverlapResult(i64), NormalResult(i64)
 }
 
+#[derive(Clone, Copy, Debug)]
 pub enum BetaFrontierInfo {
     AllElapsed, NoneElapsed, ElapsedUpTo(usize)
 }

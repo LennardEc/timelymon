@@ -352,8 +352,8 @@ mod test {
         timely::execute(timely::Config::process(NUM_WORKERS), move |worker| {
             let send = send.lock().unwrap().clone();
 
-            let (mut lhs_input, mut rhs_input, probe) = worker.dataflow::<TDataTime, _, _>(|scope| {
-                let (_time_input, time_stream) = scope.new_input::<usize>();
+            let (mut lhs_input, mut rhs_input, time_input, _probe) = worker.dataflow::<TDataTime, _, _>(|scope| {
+                let (time_input, time_stream) = scope.new_input::<usize>();
                 let (lhs_input, lhs_stream) = scope.new_input::<TransmissionType>();
                 let (rhs_input, rhs_stream) = scope.new_input::<TransmissionType>();
 
@@ -371,7 +371,7 @@ mod test {
 
                 let probe = output.probe();
                 output.capture_into(send);
-                (lhs_input, rhs_input, probe)
+                (lhs_input, rhs_input, time_input, probe)
             });
 
             let max_length = max(data_rhs.len(), data_lhs.len());
@@ -400,13 +400,11 @@ mod test {
                 if round < data_rhs.len() {
                     rhs_input.advance_to(TimePoint(new_time));
                 }
-
-                if data_rhs.len() <= data_lhs.len() {
-                    worker.step_while(|| probe.less_than(rhs_input.time()));
-                } else {
-                    worker.step_while(|| probe.less_than(lhs_input.time()));
-                }
             }
+
+            rhs_input.close();
+            lhs_input.close();
+            time_input.close();
         }).unwrap();
 
         let mut actual_res: Vec<_> = recv
@@ -562,6 +560,4 @@ mod test {
 
         assert_eq!(expected_res, actual_res);
     }
-
-
 }

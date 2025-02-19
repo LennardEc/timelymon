@@ -11,7 +11,6 @@ mod tests {
     use crate::types::Valuation;
     use crate::dataflow_constructor::dataflow_constructor::match_vars;
     use std::collections::HashMap;
-    use std::collections::BTreeMap;
     use ::{timely};
     use timely::dataflow::operators::capture::extract::Extract;
     use timely::dataflow::operators::Capture;
@@ -20,13 +19,13 @@ mod tests {
 
     use crate::{TS};
     use crate::parser::formula_parser::parse_formula_fact;
-    use crate::parser::formula_syntax_tree::{build_conj, build_fact, build_once, Constant};
+    use crate::parser::formula_syntax_tree::{build_conj, build_fact, build_once};
     use crate::types::default_options;
 
     use crate::parser::formula_syntax_tree::Constant::{Int, Str};
     use crate::timeunits::TimeInterval;
 
-    const NUM_WORKERS: usize = 1;
+    const NUM_WORKERS: usize = 2;
 
     #[test]
     fn let_simple_same_vars() {
@@ -56,7 +55,7 @@ mod tests {
 
         let policy = "LET P(a,b,c) = P(a,b,c,42) IN P(x,y,x) AND NOT Q(x,y)".to_string();
         let expected = vec! [(0, vec![vec![Int(5), Int(2)]])];
-        test_dataflow(policy, data, times, expected);
+        test_dataflow_unordered(policy, data, times, expected);
     }
 
     #[test]
@@ -142,7 +141,7 @@ mod tests {
         let policy = "LET P(x) = EXISTS y. P(x,y) IN P(42) AND LET P(x) = Q(x) AND NOT P(x) IN P(x)".to_string();
         let expected = vec! [(0, vec![vec![Int(3)]])];
 
-        test_dataflow(policy, data, times, expected);
+        test_dataflow_unordered(policy, data, times, expected);
     }
 
     #[test]
@@ -171,7 +170,7 @@ mod tests {
         let expected = vec![(0, vec![vec![Int(20), Int(1), Int(4)]]), ];
 
         // Check that the result matches the expected output
-        test_dataflow(policy, data, times, expected);
+        test_dataflow_unordered(policy, data, times, expected);
     }
 
     #[test]
@@ -185,7 +184,7 @@ mod tests {
         let policy = "LET P(x) = P(x,x,42) IN P(x)".to_string();
         let expected = vec![(0, vec![vec![Int(3)]])];
         //check that both return the same result
-        test_dataflow(policy, data, times, expected);
+        test_dataflow_unordered(policy, data, times, expected);
     }
 
     #[test]
@@ -209,7 +208,7 @@ mod tests {
                 vec![vec![Int(20), Int(4)]],
             ),
         ];
-        test_dataflow(policy, data, times, expected);
+        test_dataflow_unordered(policy, data, times, expected);
     }
 
     #[test]
@@ -226,7 +225,7 @@ mod tests {
         let expected = vec![
             (0, vec![vec![Int(4)]], ),
         ];
-        test_dataflow(policy, data, times, expected);
+        test_dataflow_unordered(policy, data, times, expected);
     }
 
     #[test]
@@ -581,7 +580,7 @@ mod tests {
         let expected = vec![
             (0, vec![vec![Int(0)]]),
         ];
-        test_dataflow(policy, data, times, expected);
+        test_dataflow_unordered(policy, data, times, expected);
     }
 
     #[test]
@@ -1686,7 +1685,7 @@ mod tests {
 
         let expected = vec![(2, vec![vec![(Int(7))]])];
 
-        test_dataflow(policy, data, times, expected);
+        test_dataflow_unordered(policy, data, times, expected);
     }
 
     #[test]
@@ -1991,115 +1990,5 @@ mod tests {
         );
         assert_eq!(graph, exp);
         println!("{}", graph)
-    }
-
-
-    fn test_dataflow_unordered_timed(
-        policy: String,
-        datas: Vec<Vec<String>>,
-        times: Vec<(usize, usize)>,
-        expected: &mut BTreeMap<usize, Vec<Vec<Constant>>>,
-    ) {
-        let (send, recv) = std::sync::mpsc::channel();
-        let send = std::sync::Arc::new(std::sync::Mutex::new(send));
-
-        let input_data: Vec<Vec<Formula>> = datas
-            .clone()
-            .into_iter()
-            .map(|data| data.into_iter().map(|d| parse_formula_fact(&d)).collect())
-            .collect();
-
-        //let graph = build_dependency_graph(&parse_formula(&policy));
-        //let time_execute = Instant::now();
-        timely::execute(timely::Config::process(4), move |worker| {
-            let send = send.lock().unwrap().clone();
-            let (mut input, cap, mut time_input, time_cap, _probe) = worker.dataflow::<TDataTime, _, _>(|scope| {
-                let ((time_input, time_cap), time_stream) = scope.new_unordered_input::<usize>();
-                let ((input, input_cap), stream) = scope.new_unordered_input::<Formula>();
-                let options = default_options();
-                let (_attrs, output) = create_dataflow(parse_formula(&policy), stream, time_stream, options);
-
-                let probe = output.probe();
-                output.capture_into(send);
-
-                (input, input_cap, time_input, time_cap, probe)
-            });
-
-            if worker.index() == 0 {
-                for round in 0usize..times.len() {
-                    let next_epoch = times[round].0;
-                    time_input.session(time_cap.delayed(&TDataTime::TimePoint(next_epoch))).give(times[round].1);
-                    let data = input_data.get(round).unwrap_or(&Vec::new()).clone();
-                    input.session(cap.delayed(&TDataTime::TimePoint(next_epoch))).give_iterator(data.into_iter());
-                    worker.step();
-                }
-            }
-
-        }).unwrap();
-
-        let actual_res: Vec<_> = recv
-            .extract()
-            .iter()
-            .cloned()
-            .map(|(time, tuples)| (time, tuples))
-            .collect();
-
-        let mut btree_res = BTreeMap::new();
-        actual_res.iter().for_each(|(tp, data)| {
-            let mut tmp_vec = Vec::new();
-            data.iter().for_each(|rec| tmp_vec.push(rec.clone()));
-
-            btree_res.insert(tp.clone(), tmp_vec);
-        });
-
-        let verdict = verify_results(btree_res, expected.clone());
-        assert!(verdict);
-        println!("-------------------- finsihed -------------------");
-    }
-
-    fn verify_results(
-        actual: BTreeMap<TDataTime, Vec<Vec<Constant>>>,
-        expected: BTreeMap<usize, Vec<Vec<Constant>>>,
-    ) -> bool {
-        if actual.len() != expected.len() {
-            println!("Unequal length");
-            return false;
-        }
-
-        for (k, values) in actual {
-            if let TimePoint(key) = k {
-                if let Some(exp_values) = expected.get(&key) {
-                    if values.len() != exp_values.len() {
-                        println!(
-                            "Unequal number of records at Keys: ({})",
-                            key.clone()
-                        );
-                        return false;
-                    }
-
-                    for i in 0..values.len() {
-                        let act_val = values[i].clone();
-                        let exp_val = exp_values[i].clone();
-
-                        if act_val != exp_val {
-                            println!(
-                                "Value miss match at Keys: ({}) and index {}",
-                                key.clone(),
-                                i
-                            );
-                            return false;
-                        }
-                    }
-                } else {
-                    println!("Miss matching Keys: ({})", key.clone());
-                    return false;
-                }
-            } else {
-                println!("Key is not a usize");
-                return false;
-            }
-        }
-        println!("Results Verified succesfully");
-        return true;
     }
 }

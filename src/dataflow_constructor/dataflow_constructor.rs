@@ -222,13 +222,17 @@ impl<'a, G: Scope<Timestamp = TDataTime>> DataflowConstructor<G> {
             Join(e1, e2) => {
                 let (at, lhs) = self.create_stream_from_evaluation_plan(visitor, *e1.clone(), options.clone(), let_map);
                 let (at1, rhs) = self.create_stream_from_evaluation_plan(visitor, *e2.clone(), options, let_map);
-                println!("at {:?} == at {:?}", at, at1);
-                if at == at1 {
-                    println!("EQ");
+
+                let set1: HashSet<_> = at.iter().cloned().collect();
+                let set2: HashSet<_> = at1.iter().cloned().collect();
+
+                // Check if the sets are disjoint
+                if set1.is_disjoint(&set2) {
+                    lhs.cross_product(&mut 0, &rhs, &at, &at1)
+                } else if at == at1 {
                     (at.clone(), lhs.distribute(&mut 0, LHS, Relational, &at, &at1)
                         .join_equal_attrs(visitor, &rhs.distribute(&mut 0, RHS, Relational,&at, &at1), &at).1)
                 } else {
-                    println!("NOT EQ");
                     (merge_variables_string(at.clone(), at1.clone()), lhs.distribute(&mut 0, LHS, Relational,&at, &at1)
                         .join(visitor, &rhs.distribute(&mut 0, RHS, Relational,&at, &at1), &at, &at1).1)
                 }
@@ -529,8 +533,13 @@ impl<'a, G: Scope<Timestamp = TDataTime>> DataflowConstructor<G> {
             Antijoin(e1, e2) => {
                 let (at, lhs) = self.create_stream_from_evaluation_plan(visitor, *e1.clone(), options.clone(), let_map);
                 let (at1, rhs) = self.create_stream_from_evaluation_plan(visitor, *e2.clone(), options.clone(), let_map);
-                lhs.distribute(&mut 0, LHS, Relational,&at, &at1)
-                    .anti_join(visitor, &rhs.distribute(&mut 0, RHS, Relational,&at, &at1), &at, &at1)
+                if at == at1 {
+                    lhs.distribute(&mut 0, LHS, Relational,&at, &at1)
+                        .anti_join_equal_attrs(visitor, &rhs.distribute(&mut 0, RHS, Relational,&at, &at1), &at)
+                } else {
+                    lhs.distribute(&mut 0, LHS, Relational,&at, &at1)
+                        .anti_join(visitor, &rhs.distribute(&mut 0, RHS, Relational,&at, &at1), &at, &at1)
+                }
             }
             Project(vars, expr) => {
                 let (at, stream) = self.create_stream_from_evaluation_plan(visitor, *expr.clone(), options, let_map);
