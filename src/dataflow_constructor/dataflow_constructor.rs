@@ -228,7 +228,9 @@ impl<'a, G: Scope<Timestamp = TDataTime>> DataflowConstructor<G> {
 
                 // Check if the sets are disjoint
                 if set1.is_disjoint(&set2) {
-                    lhs.cross_product(&mut 0, &rhs, &at, &at1)
+                    // range size could be a variable at some point
+                    let segment_size = 25usize;
+                    lhs.partition_hashing(&mut 0, segment_size).cross_product(&mut 0, &rhs.partition_hashing(&mut 0, segment_size), &at, &at1)
                 } else if at == at1 {
                     (at.clone(), lhs.distribute(&mut 0, LHS, Relational, &at, &at1)
                         .join_equal_attrs(visitor, &rhs.distribute(&mut 0, RHS, Relational,&at, &at1), &at).1)

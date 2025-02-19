@@ -7,15 +7,16 @@ use timely::dataflow::operators::{Exchange, Operator};
 use timely::dataflow::operators::generic::OutputHandleCore;
 use crate::constants::calculate_hash;
 use crate::operators::non_temporal_shared_functions::{find_common_bound_variables, split_keys_ref};
-use crate::types::{OperatorOptions, Valuation, TDataTime, flatten_transmission_ranges, TransmissionType, DistributeSide, DistributeOperator};
+use crate::types::{OperatorOptions, Valuation, TDataTime, flatten_transmission_ranges, TransmissionType, DistributeSide, DistributeOperator, TransmissionRange};
 use crate::types::TDataTime::TimePoint;
 use crate::parser::formula_syntax_tree::Constant;
 use timely::dataflow::operators::Map;
 use crate::dataflow_constructor::dataflow_constructor::MonitorStream;
+use crate::types::TransmissionRange::{Multiple, Single};
 
 pub trait SupportOperators<G: Scope<Timestamp = TDataTime>> {
     fn distribute(&self, visitor: &mut usize, side: DistributeSide, operator: DistributeOperator, lhs_attrs: &Vec<String>, rhs_attrs: &Vec<String>) -> MonitorStream<G>;
-
+    fn partition_hashing(&self, visitor: &mut usize, bucket_size: usize) -> MonitorStream<G>;
     fn exhaust(&self, visitor: &mut usize, time_stream: Stream<G, usize>, options: OperatorOptions) -> Stream<G, Valuation>;
 }
 
@@ -62,9 +63,33 @@ impl<G: Scope<Timestamp = TDataTime>> SupportOperators<G> for MonitorStream<G> {
                     } else { 0..peers };
                     for ind in range { results[ind as usize].1.push((tuple.clone(), ranges.clone())); }
                 }
+                //results.retain(|(_,y)| { !y.is_empty() });
                 results
             })
             .exchange(|ix| ix.0 as u64)
+            .map(|i| i.1);
+
+        output
+    }
+
+    fn partition_hashing(&self, visitor: &mut usize, bucket_size: usize) -> MonitorStream<G> {
+        *visitor = visitor.clone() + 1;
+        let peers = self.scope().peers() as u64;
+        let adj_bucket_size = bucket_size+1;
+
+        let output = self.flat_map(move |data| {
+            let mut results: Vec<(usize, TransmissionType)> = Vec::with_capacity(peers as usize);
+            for ind in 0..peers { results.insert(ind as usize, (ind as usize, vec![])); }
+
+            for (tuple, ranges) in data.iter() {
+                let ranges = split_ranges_into_global_segments(ranges.clone(), adj_bucket_size, peers as usize);
+                for (index, range) in ranges.iter() {
+                    results.push((*index, vec![(tuple.clone(), range.clone())]));
+                }
+            }
+            results.retain(|(_,y)| { !y.is_empty() });
+            results
+        }).exchange(|ix| ix.0 as u64)
             .map(|i| i.1);
 
         output
@@ -244,4 +269,42 @@ fn format_record(rec: Vec<Constant>) -> String {
     };
 
     return res
+}
+
+fn split_ranges_into_global_segments(ranges: Vec<TransmissionRange>, y: usize, peers: usize) -> Vec<(usize, Vec<TransmissionRange>)> {
+    let mut buckets = vec![Vec::new(); peers];
+    let segment_length = y; // Inclusive range length
+
+    for range in ranges {
+        let mut current_start = range.start();
+
+        // Split the range into segments aligned with global segments
+        let end = range.end();
+        while current_start <= end {
+            // Find the start of the global segment that contains `current_start`
+            let global_segment_start = (current_start / segment_length) * segment_length;
+            let global_segment_end = global_segment_start + y;
+
+            // Calculate the end of the current segment
+            let current_end = global_segment_end.min(end);
+
+            let bucket_index = (global_segment_start / segment_length) % peers;
+
+            // Add the segment to the appropriate bucket
+            let new_range = if current_start == current_end { Single(current_start) } else { Multiple((current_start, current_end)) };
+            buckets[bucket_index].push(new_range);
+
+            // Move to the next segment
+            current_start = current_end + 1;
+        }
+    }
+
+    let mut final_res = Vec::new();
+    for (index, bucket) in buckets.iter_mut().enumerate() {
+        if !bucket.is_empty() {
+            final_res.push((index, bucket.clone()))
+        }
+    }
+
+    final_res
 }

@@ -1,5 +1,6 @@
 use std::collections::{HashMap, HashSet};
 use std::iter::zip;
+use num_format::Locale::da;
 use timely::dataflow::{Scope};
 use timely::dataflow::operators::{FrontierNotificator, Operator};
 use crate::types::{Valuation, TDataTime, TransmissionRange, flatten_transmission_ranges};
@@ -458,6 +459,9 @@ impl<G: Scope<Timestamp = TDataTime>> RelationalOperators<G> for MonitorStream<G
 
         let mut new_attrs = lhs_attrs.clone();
         new_attrs.append(&mut rhs_attrs.clone());
+        let top_chain = Antichain::from_elem(Top);
+
+        let index = self.scope().index();
 
         let mut lhs_stash: HashMap<usize, HashSet<Valuation>> = HashMap::new();
         let mut rhs_stash: HashMap<usize, HashSet<Valuation>> = HashMap::new();
@@ -496,14 +500,16 @@ impl<G: Scope<Timestamp = TDataTime>> RelationalOperators<G> for MonitorStream<G
                         for transmission_type in data.drain(..) {
                             for (rhs_key, ranges) in transmission_type {
                                 for tp in flatten_transmission_ranges(ranges) {
-                                    if let Some(lhs_vals) = lhs_stash.get(&tp) {
-                                        let mut res = Vec::with_capacity(lhs_vals.len());
-                                        for lhs in lhs_vals {
-                                            let mut x = lhs.clone();
-                                            x.append(&mut rhs_key.clone());
-                                            res.push(x)
+                                    if rhs_stash.entry(tp).or_insert_with(|| HashSet::new()).insert(rhs_key.clone()) {
+                                        if let Some(lhs_vals) = lhs_stash.get(&tp) {
+                                            let mut res = Vec::with_capacity(lhs_vals.len());
+                                            for lhs in lhs_vals {
+                                                let mut x = lhs.clone();
+                                                x.append(&mut rhs_key.clone());
+                                                res.push(x)
+                                            }
+                                            rational_ranges_to_result_unsorted_unmerged(res, tp, &mut results);
                                         }
-                                        rational_ranges_to_result_unsorted_unmerged(res, tp, &mut results);
                                     }
                                 }
                             }
@@ -524,15 +530,24 @@ impl<G: Scope<Timestamp = TDataTime>> RelationalOperators<G> for MonitorStream<G
 
                     notificator.for_each(&[lhs_input.frontier(), rhs_input.frontier()], |time, _| {
                         if let TimePoint(tp) = time.time().clone() {
-                            lhs_stash.retain(|stash_tp, _| {
+                            /*lhs_stash.retain(|stash_tp, _| {
                                 !(*stash_tp <= tp)
                             });
 
                             rhs_stash.retain(|stash_tp, _| {
                                 !(*stash_tp <= tp)
-                            });
+                            });*/
+
+                            if let Some(capas) = cap.as_mut() {
+                                capas.downgrade(time.time());
+                            }
                         }
                     });
+
+                    if [lhs_input.frontier(), rhs_input.frontier()].iter().all(|f| !f.less_equal(&Top) || f.frontier() == top_chain.borrow()) {
+                        panic!();
+                        cap = None;
+                    }
                 }
             });
 

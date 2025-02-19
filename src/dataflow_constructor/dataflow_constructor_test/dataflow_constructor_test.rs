@@ -236,7 +236,7 @@ mod tests {
         ];
 
         let times = vec![(0,0), (1,1), (2,2)];
-        let policy = "Q(x) AND LET P(y) = P(y) IN P(y)".to_string();
+        let policy = "Q(x) AND (LET P(y) = P(y) IN P(y))".to_string();
         let expected = vec![
             (0, vec![vec![Int(1), Int(2)]]),
             (1, vec![vec![Int(0), Int(0)]]),
@@ -348,6 +348,21 @@ mod tests {
         let expected = vec![
             (0, vec![vec![Int(10), Int(50)]]),
             (1, vec![vec![Int(10), Int(50)]]),
+        ];
+        test_dataflow_unordered(policy, data, times, expected);
+    }
+
+    #[test]
+    fn cross_understand() {
+        let data = vec![
+            vec!["a(10)", "b(50)"],
+            vec!["a(20)"],
+        ];
+
+        let times = vec![(0,0), (1,1)];
+        let policy = "a(x) AND b(y)".to_string();
+        let expected = vec![
+            (0, vec![vec![Int(10), Int(50)]]),
         ];
         test_dataflow_unordered(policy, data, times, expected);
     }
