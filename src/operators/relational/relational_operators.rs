@@ -1,6 +1,5 @@
 use std::collections::{HashMap, HashSet};
 use std::iter::zip;
-use num_format::Locale::da;
 use timely::dataflow::{Scope};
 use timely::dataflow::operators::{FrontierNotificator, Operator};
 use crate::types::{Valuation, TDataTime, TransmissionRange, flatten_transmission_ranges};
@@ -545,7 +544,7 @@ impl<G: Scope<Timestamp = TDataTime>> RelationalOperators<G> for MonitorStream<G
                     });
 
                     if [lhs_input.frontier(), rhs_input.frontier()].iter().all(|f| !f.less_equal(&Top) || f.frontier() == top_chain.borrow()) {
-                        panic!();
+                        //panic!();
                         cap = None;
                     }
                 }
