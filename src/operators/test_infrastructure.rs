@@ -91,6 +91,8 @@ pub fn print_operator_result(res: &Vec<(usize, Vec<Valuation>)>) {
 }
 
 pub fn print_operator_result_t(res: &Vec<(TDataTime, Vec<Valuation>)>) {
+    let mut res = res.clone();
+    res.sort();
     res.iter().for_each(|(time, tuples)| {
         println!("Tp {:?}: ", time);
         for tuple in tuples {
