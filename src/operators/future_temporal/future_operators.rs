@@ -577,11 +577,11 @@ impl<G: Scope<Timestamp = TDataTime>> FutureOperators<G> for MonitorStream<G> {
                                             cap.downgrade(&TimePoint(a + 1));
                                         }
 
-                                        betas.retain(|_, beta| {
+                                        /*betas.retain(|_, beta| {
                                             !beta.clean_up(a, interval, &mut obs_seq)
                                         });
 
-                                        obs_seq.clean_up(a);
+                                        obs_seq.clean_up(a);*/
                                     }
                                     _ => {}
                                 };
@@ -679,11 +679,11 @@ impl<G: Scope<Timestamp = TDataTime>> FutureOperators<G> for MonitorStream<G> {
                                 let cut_off = current_ts - upper_bound;
                                 match obs_seq.associated_interval_ts_exact(cut_off, cut_off) {
                                     Literal(a) | InfinityIntervalsReturn::Interval(a, _) => {
-                                        betas.retain(|_, beta| {
+                                        /*betas.retain(|_, beta| {
                                             !beta.clean_up(a, interval, &mut obs_seq)
                                         });
 
-                                        obs_seq.clean_up(a);
+                                        obs_seq.clean_up(a);*/
                                     }
                                     _ => {}
                                 };

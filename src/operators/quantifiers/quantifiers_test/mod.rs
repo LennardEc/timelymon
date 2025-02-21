@@ -1,14 +1,15 @@
 #[cfg(test)]
 mod test {
+    use std::collections::HashMap;
     use timely::dataflow::operators::{Broadcast, Capture, Input, Probe};
-    use timely::dataflow::operators::capture::Extract;
+    use timely::dataflow::operators::capture::{Event};
     use crate::operators::non_temporal_shared_functions::get_wanted_indices;
     use crate::operators::quantifiers::quantifier_operator::QuantifierOperators;
     use crate::operators::support::support_operators::SupportOperators;
     use crate::operators::test_infrastructure::{NUM_WORKERS, print_operator_result_t, sort_operator_result};
     use crate::parser::formula_syntax_tree::Constant;
     use crate::parser::formula_syntax_tree::Constant::Int;
-    use crate::types::{TDataTime, TransmissionType, default_options};
+    use crate::types::{TDataTime, TransmissionType, default_options, Valuation, flatten_transmission_ranges};
     use crate::types::TDataTime::TimePoint;
     use crate::types::TransmissionRange::Single;
 
@@ -102,7 +103,20 @@ mod test {
             }
         }).unwrap();
 
-        let mut actual_res: Vec<_> = recv.extract().iter().cloned().map(|(time, tuples)| (time, tuples)).collect();
+        let mut tmp_res : HashMap<usize, Vec<Valuation>> = HashMap::new();
+        for event in recv {
+            if let Event::Messages(_time, data) = event {
+                for dat in data {
+                    for (val, tps) in dat {
+                        for tp in flatten_transmission_ranges(tps) {
+                            tmp_res.entry(tp).or_insert_with(|| Vec::new()).push(val.clone());
+                        }
+                    }
+                }
+            }
+        }
+
+        let mut actual_res= tmp_res.iter().map(|(tp, val)| (TimePoint(*tp), val.clone())).collect();
 
         let mut expected_res = expected.into_iter().map(|(timepoint, tuples)| {
             // process tuples

@@ -6,7 +6,6 @@ use timely::dataflow::channels::pact::Pipeline;
 use timely::dataflow::operators::{FrontierNotificator};
 use timely::progress::Antichain;
 use crate::building_blocks::frontiered_notificator_with_state::{NotificatorWithState, NotificatorWithStateData};
-use crate::constants::dprintln;
 use crate::dataflow_constructor::dataflow_constructor::{MonitorStream, TimeStream};
 use crate::operators;
 use crate::types::{OperatorOptions, Valuation, TDataTime, flatten_transmission_ranges, TransmissionRange};
@@ -22,7 +21,7 @@ use crate::operators::past_temporal::past_shared_functionalities::{relevant_rang
 use crate::operators::temporal_shared_functions::{ranges_to_result};
 use crate::parser::formula_syntax_tree::Constant;
 use crate::timeunits::TimeInterval;
-use crate::types::FlowControlSetting::{Advanced, Simple};
+use crate::types::FlowControlSetting::{Advanced, Medium, Simple};
 
 pub trait PastOperators<G: Scope<Timestamp = TDataTime>> {
     fn since_finite(
@@ -412,7 +411,6 @@ impl<G: Scope<Timestamp = TDataTime>> PastOperators<G> for MonitorStream<G> {
                     }
 
                     if !results.is_empty() {
-                        println!("{:?}", results);
                         let lowest_tp = results.iter().map(|(_, vec)| vec[0].start()).min().unwrap();
                         let send_result = results.drain().map(|(tup, data)| (tup, data)).collect::<Vec<(Valuation, Vec<TransmissionRange>)>>();
                         if let Some(capas) = cap.as_mut() {
@@ -557,7 +555,7 @@ impl<G: Scope<Timestamp = TDataTime>> PastOperators<G> for MonitorStream<G> {
         (attrs.clone(), output)
     }
 
-    fn once_finite(&self, visitor: &mut usize, time_stream: &TimeStream<G>, attrs: &Vec<String>, interval: TimeInterval, _options: OperatorOptions) -> (Vec<String>, MonitorStream<G>, MonitorStream<G>, MonitorStream<G>) {
+    fn once_finite(&self, visitor: &mut usize, time_stream: &TimeStream<G>, attrs: &Vec<String>, interval: TimeInterval, options: OperatorOptions) -> (Vec<String>, MonitorStream<G>, MonitorStream<G>, MonitorStream<G>) {
         *visitor = visitor.clone() + 1;
         let mut obs_seq = ObservationSequence::init(Past);
         //let level = options.get_past_flow_control_level();
@@ -570,12 +568,13 @@ impl<G: Scope<Timestamp = TDataTime>> PastOperators<G> for MonitorStream<G> {
 
         let once_relevant_range = if interval.get_raw_start() == 0 { relevant_range_0_b } else { relevant_range_a_b };
 
+        // (output_stream, time_feedback, data_feedback)
         let output_stream = self.past_binary_frontier(time_stream, Pipeline, Pipeline, "Once finite", summary, move |capability, _info| {
             let mut notifier = NotificatorWithStateData::init();
             let mut time_notifier = FrontierNotificator::default();
             let mut cap = Some(if interval.get_raw_start() == 0 { capability } else { capability.delayed(&TimePoint(1))});
 
-            move |time_input, data_input, output | { //, time_feedback, data_feedback| {
+            move |time_input, data_input, output| {//} , time_feedback, data_feedback| {
                 time_input.for_each(|time, data| {
                     if let TimePoint(tp) = time.time().clone() {
                         notifier.register_time_point(tp);
@@ -604,13 +603,13 @@ impl<G: Scope<Timestamp = TDataTime>> PastOperators<G> for MonitorStream<G> {
                         }*/
                     }
 
-                    if !results.is_empty() {
+                    /*if !results.is_empty() {
                         let lowest_tp = results.iter().map(|(_, vec)| vec[0].start()).min().unwrap();
                         let send_result = results.drain().map(|(tup, data)| (tup, data)).collect::<Vec<(Valuation, Vec<TransmissionRange>)>>();
                         if let Some(capas) = cap.as_mut() {
                             output.session(&capas.delayed(&TimePoint(lowest_tp))).give(send_result);
                         }
-                    }
+                    }*/
                 });
 
                 data_input.for_each(|time, data| {
@@ -648,12 +647,36 @@ impl<G: Scope<Timestamp = TDataTime>> PastOperators<G> for MonitorStream<G> {
                         }*/
                     }
 
-                    if !results.is_empty() {
+                    /*if !results.is_empty() {
                         let lowest_tp = results.iter().map(|(_, vec)| vec[0].start()).min().unwrap();
                         let send_result = results.drain().map(|(tup, data)| (tup, data)).collect::<Vec<(Valuation, Vec<TransmissionRange>)>>();
                         output.session(&time.delayed_for_output(&TimePoint(lowest_tp), 0)).give(send_result);
-                    }
+                    }*/
+                    /*if interval.get_raw_start() == 0 {
+                        if !results.is_empty() {
+                            let lowest_tp = results.iter().map(|(_, vec)| vec[0].start()).min().unwrap();
+                            let send_result = results.drain().map(|(tup, data)| (tup, data)).collect::<Vec<(Valuation, Vec<TransmissionRange>)>>();
+                            if let Some(capas) = cap.as_mut() {
+                                output.session(&capas.delayed(&TimePoint(lowest_tp))).give(send_result)
+                            }
+                        }
+                    } else {
+                        if !results.is_empty() {
+                            let lowest_tp = results.iter().map(|(_, vec)| vec[0].start()).min().unwrap();
+                            let send_result = results.drain().map(|(tup, data)| (tup, data)).collect::<Vec<(Valuation, Vec<TransmissionRange>)>>();
+                            output.session(&time.delayed_for_output(&TimePoint(lowest_tp), 0)).give(send_result);
+                        }
+                    }*/
                 });
+
+                if !results.is_empty() {
+                    let lowest_tp = results.iter().map(|(_, vec)| vec[0].start()).min().unwrap();
+                    let send_result = results.drain().map(|(tup, data)| (tup, data)).collect::<Vec<(Valuation, Vec<TransmissionRange>)>>();
+                    //analyze_vec(send_result.clone());
+                    if let Some(capas) = cap.as_mut() {
+                        output.session(&capas.delayed(&TimePoint(lowest_tp))).give(send_result);
+                    }
+                }
 
                 for tp in notifier.process_until(vec![data_input.frontier().frontier().as_option(), time_input.frontier().frontier().as_option()]) {
                     //counter += 1;
@@ -695,7 +718,7 @@ impl<G: Scope<Timestamp = TDataTime>> PastOperators<G> for MonitorStream<G> {
         (attrs.clone(), output_stream.clone(), output_stream.clone(), output_stream.clone())
     }
 
-    fn once_infinite(&self, visitor: &mut usize, time_stream: &TimeStream<G>, attrs: &Vec<String>, interval: TimeInterval, _options: OperatorOptions) -> (Vec<String>, MonitorStream<G>, MonitorStream<G>, MonitorStream<G>) {
+    fn once_infinite(&self, visitor: &mut usize, time_stream: &TimeStream<G>, attrs: &Vec<String>, interval: TimeInterval, options: OperatorOptions) -> (Vec<String>, MonitorStream<G>, MonitorStream<G>, MonitorStream<G>) {
         *visitor = visitor.clone() + 1;
         // get the common subset and the location of the key variables in the rhs
         // data structures
@@ -708,8 +731,8 @@ impl<G: Scope<Timestamp = TDataTime>> PastOperators<G> for MonitorStream<G> {
         // Result: save time together with data, in each iteration iterate of each non empty entrance and send data
         let mut results: HashMap<Valuation, Vec<TransmissionRange>> = HashMap::with_capacity(8);
         let mut betas: HashMap<Vec<Constant>, Box<dyn OverlapFreeSequencesPast>> = HashMap::with_capacity(8);
-        dprintln(format!("ONCE infinite [{:?},*)", interval.get_raw_start()));
 
+        // (output_stream, time_feedback, data_feedback)
         let output_stream = self.past_binary_frontier(time_stream, Pipeline, Pipeline, "Once infinite", summary, move |capability, _info| {
             let mut notifier = NotificatorWithStateData::init();
             let mut time_notifier = FrontierNotificator::default();
@@ -737,18 +760,19 @@ impl<G: Scope<Timestamp = TDataTime>> PastOperators<G> for MonitorStream<G> {
 
                         /*if level == Simple || level == Advanced {
                             if let TimePoint(tp) = time.time().clone() {
-                                time_feedback.session(&time.delayed_for_output(&TimePoint(tp+off_set), 0)).give(vec![]);
+                                // time_feedback.session(&time.delayed_for_output(&TimePoint(tp+off_set), 0)).give(vec![]);
+                                time_feedback.session(&time.delayed(&TimePoint(tp+off_set))).give(vec![]);
                             }
                         }*/
                     }
 
-                    if !results.is_empty() {
+                    /*if !results.is_empty() {
                         let lowest_tp = results.iter().map(|(_, vec)| vec[0].start()).min().unwrap();
                         let send_result = results.drain().map(|(tup, data)| (tup, data)).collect::<Vec<(Valuation, Vec<TransmissionRange>)>>();
                         if let Some(capas) = cap.as_mut() {
                             output.session(&capas.delayed(&TimePoint(lowest_tp))).give(send_result);
                         }
-                    }
+                    }*/
 
                     /*if let Some(capas) = cap.as_mut() {
                         results.drain().for_each(|(tp_tmp, data)| {
@@ -789,12 +813,13 @@ impl<G: Scope<Timestamp = TDataTime>> PastOperators<G> for MonitorStream<G> {
 
                         /*if level == Medium || level == Advanced {
                             if let TimePoint(tp) = time.time().clone() {
-                                data_feedback.session(&time.delayed_for_output(&TimePoint(tp+off_set), 1)).give(vec![]);
+                                // data_feedback.session(&time.delayed_for_output(&TimePoint(tp+off_set), 1)).give(vec![]);
+                                data_feedback.session(&time.delayed(&TimePoint(tp+off_set))).give(vec![]);
                             }
                         }*/
                     }
 
-                    if interval.get_raw_start() == 0 {
+                    /*if interval.get_raw_start() == 0 {
                         if !results.is_empty() {
                             let lowest_tp = results.iter().map(|(_, vec)| vec[0].start()).min().unwrap();
                             let send_result = results.drain().map(|(tup, data)| (tup, data)).collect::<Vec<(Valuation, Vec<TransmissionRange>)>>();
@@ -808,10 +833,19 @@ impl<G: Scope<Timestamp = TDataTime>> PastOperators<G> for MonitorStream<G> {
                             let send_result = results.drain().map(|(tup, data)| (tup, data)).collect::<Vec<(Valuation, Vec<TransmissionRange>)>>();
                             output.session(&time.delayed_for_output(&TimePoint(lowest_tp), 0)).give(send_result);
                         }
-                    }
+                    }*/
                 });
 
-                for tp in notifier.process_until(vec![data_input.frontier().frontier().as_option(), time_input.frontier().frontier().as_option()]) {
+                if !results.is_empty() {
+                    let lowest_tp = results.iter().map(|(_, vec)| vec[0].start()).min().unwrap();
+                    let send_result = results.drain().map(|(tup, data)| (tup, data)).collect::<Vec<(Valuation, Vec<TransmissionRange>)>>();
+                    //analyze_vec(send_result.clone());
+                    if let Some(capas) = cap.as_mut() {
+                        output.session(&capas.delayed(&TimePoint(lowest_tp))).give(send_result);
+                    }
+                }
+
+                /*for tp in notifier.process_until(vec![data_input.frontier().frontier().as_option(), time_input.frontier().frontier().as_option()]) {
                     betas.retain(|_, beta| {
                         !beta.clean_up(tp, interval, &mut obs_seq)
                     });
@@ -832,23 +866,26 @@ impl<G: Scope<Timestamp = TDataTime>> PastOperators<G> for MonitorStream<G> {
                             obs_seq.clean_up(to_remove);
                         }
                     }
-                }
+                }*/
 
                 let frontiers = if interval.get_raw_start() == 0 {&[time_input.frontier, data_input.frontier]} else { &[time_input.frontier, time_input.frontier] };
                 time_notifier.for_each(frontiers, |time, _| {
                     if let Some(capa) = cap.as_mut() {
                         if let TimePoint(tp) = time.time().clone() {
+                            //println!("downgrade to {:?}", tp+off_set);
                             capa.downgrade(&TimePoint(tp+off_set));
                         }
                     }
                 });
 
                 if [time_input.frontier(), data_input.frontier()].iter().all(|f| !f.less_equal(&Top) || f.frontier() == top_chain.borrow()) {
+                    //println!("None");
                     cap = None;
                 }
             }
         });
 
+        //(attrs.clone(), output_stream, time_feedback, data_feedback)
         (attrs.clone(), output_stream.clone(), output_stream.clone(), output_stream.clone())
     }
 
@@ -1008,4 +1045,27 @@ impl<G: Scope<Timestamp = TDataTime>> PastOperators<G> for MonitorStream<G> {
 
         (rhs_attrs.clone(), output_stream)
     }
+}
+
+fn analyze_vec(v: Vec<(Valuation, Vec<TransmissionRange>)>) {
+    let mut sum = 0usize;
+    let mut num_ranges = 0usize;
+
+    for (_, vec) in v {
+        num_ranges += vec.len();
+        sum += analyze_range(vec);
+    }
+
+    println!("\noverall length of ranges {:?}\nNumber of ranges {:?}\nAverage range {:?}\n",sum, num_ranges, (sum / num_ranges));
+}
+
+fn analyze_range(v: Vec<TransmissionRange>) -> usize {
+    let mut c = 0usize;
+    for r in v {
+        match r {
+            TransmissionRange::Single(_) => {c += 1}
+            TransmissionRange::Multiple((s,e)) => {c += (e-s)}
+        }
+    }
+    c
 }

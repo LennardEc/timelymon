@@ -12,14 +12,14 @@ use nom::character::complete::digit1;
 use nom::IResult;
 use nom::multi::many0;
 use timely::dataflow::operators::{Capture, Probe, UnorderedInput};
-use timely::dataflow::operators::capture::Extract;
+use timely::dataflow::operators::capture::{Event};
 use crate::{create_dataflow, parse_formula};
 use crate::Formula;
 use crate::parser::csv_parser::{parse_file_to_segments, parse_nested_result, parser_extended_wrapper, ParserReturn, Segment};
 use crate::parser::csv_parser::Segment::{Epoch, Seg};
 use crate::tools::paths::PATH_TO_VERIMON;
 use crate::tools::shared_functions::load_formula;
-use crate::types::{default_options, TDataTime};
+use crate::types::{default_options, flatten_transmission_ranges, TDataTime, Valuation};
 use crate::types::TDataTime::TimePoint;
 
 pub fn count_ahead(path_to_timely_file: String, path_to_monpoly_file: String, path_to_signature: String, policy_file: String, worker: usize) -> Option<(usize, usize, f64)> {
@@ -182,11 +182,23 @@ fn run_and_evaluate_timely(policy: String, data_file: String, workers: usize) ->
             }
         }).unwrap();
 
-        let res: Vec<_> = recv.extract().iter().cloned()
-            .map(|(time, tuples)| (time, tuples)).collect();
+        let mut tmp_res : HashMap<usize, Vec<Valuation>> = HashMap::new();
+        for event in recv {
+            if let Event::Messages(_time, data) = event {
+                for dat in data {
+                    for (val, tps) in dat {
+                        for tp in flatten_transmission_ranges(tps) {
+                            tmp_res.entry(tp).or_insert_with(|| Vec::new()).push(val.clone());
+                        }
+                    }
+                }
+            }
+        }
+
+        let actual_res: Vec<(usize, Vec<Valuation>)> = tmp_res.iter().map(|(tp, val)| (*tp, val.clone())).collect();
 
         let mut c = 0;
-        for (_, r) in res.clone() {
+        for (_, r) in actual_res.clone() {
             c += r.len();
         }
         output_results.push(c);

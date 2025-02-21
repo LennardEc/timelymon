@@ -4,7 +4,7 @@ extern crate rand;
 extern crate timely;
 extern crate structopt;
 
-use std::collections::HashSet;
+use std::collections::{HashMap, HashSet};
 use std::{env, fs};
 use std::fs::File;
 use std::io::{Read, Write};
@@ -15,9 +15,9 @@ use std::path::PathBuf;
 use std::process::Command;
 use rand::prelude::SliceRandom;
 use structopt::StructOpt;
-use timely::dataflow::operators::capture::Extract;
+use timely::dataflow::operators::capture::{Event, Extract};
 use timely::dataflow::operators::{Capture, Probe, UnorderedInput};
-use monitor::types::{default_options, TDataTime};
+use monitor::types::{default_options, flatten_transmission_ranges, TDataTime, Valuation};
 use monitor::types::TDataTime::TimePoint;
 use monitor::parser::csv_parser::{parse_csv_file_to_btree, parse_delay_csv_file_to_vec, parse_verimon_results};
 use monitor::parser::formula_parser::parse_formula_fact;
@@ -142,16 +142,15 @@ fn prepare_formula(file_path: String, str: String) {
 fn main() {
     let num_runs = ProgArgs::from_args().n_runs;
     let num_workers = ProgArgs::from_args().worker;
-    let data_specs = vec![50];//, 100, 250];
+    let data_specs = vec![100];//, 100, 250];
     let is_since = false; match ProgArgs::from_args().since { 0 => false, _ => true };
     let formulas = vec!["Negated_Triangle"];//, "Star", "Triangle", "Linear"];
-    let intervals = vec![("[1,1]", "[0,3]"), ("[0,11]", "[3,8]"), ("[16,18)", "[0,*)"), ("[6,*)", "[0,11]"), ("[33,*)", "[33,50)")];
+    let intervals = vec![("[0,*)", "[0,*)")];
+        vec![("[1,1]", "[0,3]"), ("[0,11]", "[3,8]"), ("[16,18)", "[0,*)"), ("[6,*)", "[0,11]"), ("[33,*)", "[33,50)")];
         vec![("[0,12)", "[0,7)")];//, ("[0,4]", "[0,5]"), ("[0,0]", "[0,33]"), ("[0, 12]", "[0,50]")];
-    vec![("[1,1]", "[3,3]"), ("[9,11]", "[3,8]"), ("[16,18)", "[23,45)"), ("[6,8]", "[10,11]"), ("[33,34)", "[33,50)")];
+        vec![("[1,1]", "[3,3]"), ("[9,11]", "[3,8]"), ("[16,18)", "[23,45)"), ("[6,8]", "[10,11]"), ("[33,34)", "[33,50)")];
         vec![("[0,12)", "[0,7)"), ("[0,4]", "[0,5]"), ("[0,0]", "[0,33]"), ("[0, 12]", "[0,50]")];
         vec![("[1,*)", "[3,*)")];//, ("[12,*)", "[15,*)"), ("[11,*)", "[11,*)"), ("[33,*)", "[33,*)"), ("[1,*)", "[44,*)")];
-        vec![("[0,*)", "[0,*)")];
-
         vec![("[0,12)", "[0,7)"), ("[0,4]", "[0,5]"), ("[0,0]", "[0,33]"), ("[0, 12]", "[0,50]")];
         vec![("[6,*)", "[0,11]")];
         vec![("[0,*)", "[5,20]"), ("[1,1]", "[0,3]"), ("[0,11]", "[3,8]"), ("[16,18)", "[0,*)")];
@@ -219,10 +218,10 @@ fn main() {
             println!("{}", formula);
             let functions = vec![
                 ("".to_string(), InOrder),
-                ("reverse_".to_string(), Reverse),
-                ("reorder_epoch_".to_string(), OooEpoch),
-                ("reorder_tuple_".to_string(), OooTuple),
-                ("delay_input".to_string(), Delay)
+                //("reverse_".to_string(), Reverse),
+                //("reorder_epoch_".to_string(), OooEpoch),
+                //("reorder_tuple_".to_string(), OooTuple),
+                //("delay_input".to_string(), Delay)
             ];
             for i in 0..num_runs {
                 for (name, mode) in functions.clone() {
@@ -404,9 +403,22 @@ fn input_function(policy: String, path_data: String, path_result: String, worker
     }).unwrap();
 
     let mut c = 0;
-    let actual_res: Vec<_> = recv.extract().iter().cloned()
-        .map(|(time, tuples)| {
-            if let TimePoint(tp) = time { c += tuples.len(); (tp, tuples) } else { (0, tuples) } }).collect();
+    let mut tmp_res : HashMap<usize, Vec<Valuation>> = HashMap::new();
+    for event in recv {
+        if let Event::Messages(_time, data) = event {
+            for dat in data {
+                for (val, tps) in dat {
+                    let tpss = flatten_transmission_ranges(tps);
+                    c += tpss.len();
+                    for tp in tpss{
+                        tmp_res.entry(tp).or_insert_with(|| Vec::new()).push(val.clone());
+                    }
+                }
+            }
+        }
+    }
+
+    let actual_res= tmp_res.iter().map(|(tp, val)| (*tp, val.clone())).collect();
 
     let tree = build_btree(actual_res);
     let l = tree.len();

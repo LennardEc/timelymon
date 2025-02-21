@@ -1,7 +1,7 @@
 #[cfg(test)]
 mod tests {
     use crate::create_dataflow;
-    use crate::types::TDataTime;
+    use crate::types::{flatten_transmission_ranges, TDataTime};
     use crate::types::TDataTime::TimePoint;
     use std::collections::HashSet;
     use crate::Formula;
@@ -12,10 +12,10 @@ mod tests {
     use crate::dataflow_constructor::dataflow_constructor::match_vars;
     use std::collections::HashMap;
     use ::{timely};
-    use timely::dataflow::operators::capture::extract::Extract;
     use timely::dataflow::operators::Capture;
     use timely::dataflow::operators::Input;
     use timely::dataflow::operators::{Probe, UnorderedInput};
+    use timely::dataflow::operators::capture::Event;
 
     use crate::{TS};
     use crate::parser::formula_parser::parse_formula_fact;
@@ -1465,12 +1465,21 @@ mod tests {
         }).unwrap();
 
         // Vector holding a tuple (timepoint, vector with data for each timestamp)
-        let mut actual_res: Vec<_> = recv
-            .extract()
-            .iter()
-            .cloned()
-            .map(|(time, tuples)| (time, tuples))
-            .collect();
+        let mut tmp_res : HashMap<usize, Vec<Valuation>> = HashMap::new();
+        for event in recv {
+            if let Event::Messages(_time, data) = event {
+                for dat in data {
+                    for (val, tps) in dat {
+                        for tp in flatten_transmission_ranges(tps) {
+                            tmp_res.entry(tp).or_insert_with(|| Vec::new()).push(val.clone());
+                        }
+                    }
+                }
+            }
+        }
+
+        let mut actual_res= tmp_res.iter().map(|(tp, val)| (TimePoint(*tp), val.clone())).collect();
+
 
         println!("\nExpected:");
         print_operator_result_exp(&expected);
@@ -1578,8 +1587,20 @@ mod tests {
         }).unwrap();
 
         // Vector holding a tuple (timepoint, vector with data for each timestamp)
-        let mut actual_res: Vec<_> = recv.extract().iter().cloned()
-            .map(|(time, tuples)| (time, tuples)).collect();
+        let mut tmp_res : HashMap<usize, Vec<Valuation>> = HashMap::new();
+        for event in recv {
+            if let Event::Messages(_time, data) = event {
+                for dat in data {
+                    for (val, tps) in dat {
+                        for tp in flatten_transmission_ranges(tps) {
+                            tmp_res.entry(tp).or_insert_with(|| Vec::new()).push(val.clone());
+                        }
+                    }
+                }
+            }
+        }
+
+        let mut actual_res= tmp_res.iter().map(|(tp, val)| (TimePoint(*tp), val.clone())).collect();
 
         // Printing results:
         println!("\nExpected:");

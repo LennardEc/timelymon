@@ -40,7 +40,6 @@ pub struct ProgArgs {
 }
 
 fn main() {
-    env::set_var("RUST_BACKTRACE", "1");
     let args = ProgArgs::from_args();
 
     let formula = args.formula;

@@ -8,7 +8,7 @@ extern crate timely;
 
 use rand::prelude::*;
 
-use std::collections::{HashSet};
+use std::collections::{HashMap, HashSet};
 use std::fs::File;
 use std::io::Write;
 
@@ -20,8 +20,9 @@ use std::time::Instant;
 use rand::prelude::SliceRandom;
 use rand_chacha::ChaCha20Rng;
 use timely::dataflow::operators::{Capture, Probe, UnorderedInput};
+use timely::dataflow::operators::capture::{Event, Extract};
 
-use monitor::types::{default_options, TDataTime};
+use monitor::types::{default_options, flatten_transmission_ranges, TDataTime, Valuation};
 use monitor::types::TDataTime::TimePoint;
 use monitor::parser::csv_parser::{parse_csv_file_to_btree, parse_delay_csv_file_to_vec,};
 use monitor::parser::formula_parser::parse_formula_fact;
@@ -40,22 +41,24 @@ fn main() {
                                   //("Star_past", "B(x,y) SINCE [0, 45] ((ONCE[0,45] A(x,z)) AND C(x,y))".to_string())];//,
                                   //("Triangle_future", "B(x,y) UNTIL [0, 45] ((EVENTUALLY[0,45] A(y,z)) AND C(z,x))".to_string()),
                                   //("Star_future", "B(x,y) UNTIL [0, 45] ((EVENTUALLY[0,45] A(x,z)) AND C(x,y))".to_string())
-        //("Linear", "((ONCE[0,7] A(a,b)) AND B(b,c)) AND (EVENTUALLY [0,7] C(c,d))".to_string())
+        //("Linear", "((EVENTUALLY[0,7] A(a,b)) AND B(b,c)) AND (EVENTUALLY [0,7] C(c,d))".to_string())
+        //("Linear", "EVENTUALLY [3,45) (EVENTUALLY [0,*) B(b,c))".to_string())
+        ("Linear", "ONCE [0,*) ONCE [0,*) B(b,c)".to_string())
         //("Negated_Triangle", "((ONCE[0,50] A(a,b)) AND B(b,c)) AND (NOT EVENTUALLY[0,50] C(c,a))".to_string())
-        ("Triangle", "((ONCE[0,50] A(a,b)) AND B(b,c)) AND (EVENTUALLY[0,50] C(c,a))".to_string())
+        //("Triangle", "((ONCE[0,50] A(a,b)) AND B(b,c)) AND (EVENTUALLY[0,50] C(c,a))".to_string())
     ];
 
     let functions : Vec<(String, InputMode)> = vec![
-        //("Timely_in_order".to_string(), InOrder),
+        ("Timely_in_order".to_string(), InOrder),
         //("Timely_reverse".to_string(), Reverse),
-        //("Timely_out_order".to_string(), OooEpoch),
+        ("Timely_out_order".to_string(), OooEpoch),
         //("Timely_out_order_tuple".to_string(), OooTuple),
         //("Timely_delay".to_string(), Delay)
         ];
 
-    let data_specs = vec![150]; vec![50, 100, 150, 200, 250, 300, 350, 400, 450, 500];
+    let data_specs = vec![500];//, 100, 150, 200, 250];//, 300, 350, 400, 450, 500];
     let num_workers = vec![6];
-    let num_runs = 5;
+    let num_runs = 1;
 
     let mut res = Vec::new();
     for (policy_name, policy) in policys.clone() {
@@ -208,7 +211,7 @@ fn measure_function(policy: String, path_data: String, workers: usize, mode: Inp
         }
         _ => {}
     }
-    let (send, _recv) = std::sync::mpsc::channel();
+    let (send, recv) = std::sync::mpsc::channel();
     let send = std::sync::Arc::new(std::sync::Mutex::new(send));
     let mut input_data = Vec::new();
     for ds in datas {
@@ -271,6 +274,25 @@ fn measure_function(policy: String, path_data: String, workers: usize, mode: Inp
             worker.step();
         }
     }).unwrap();
+
+    let mut c = 0;
+    //let mut tmp_res : HashMap<usize, Vec<Valuation>> = HashMap::new();
+    for event in recv {
+        if let Event::Messages(_time, data) = event {
+            for dat in data {
+                for (_, tps) in dat {
+                    c += flatten_transmission_ranges(tps).len();
+
+                }
+            }
+        }
+    }
+
+    //let mut actual_res= tmp_res.iter().map(|(tp, val)| (TimePoint(*tp), val.clone())).collect();
+
+
+    println!("---- tuples {:?}", c);
+
     println!("-------------------- finsihed -------------------");
 }
 

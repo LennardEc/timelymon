@@ -8,7 +8,7 @@ extern crate nom;
 
 use std::collections::{HashMap};
 use std::fs::File;
-use std::{env, io};
+use std::{io};
 use std::io::{BufRead, BufReader, Write};
 use std::{println, writeln};
 use std::cmp::max;
@@ -16,12 +16,13 @@ use std::cmp::max;
 use monitor::parser::formula_syntax_tree::{Constant};
 use monitor::{create_dataflow, Formula, parse_formula};
 use std::path::PathBuf;
+use itertools::Itertools;
 
 use structopt::StructOpt;
-use timely::dataflow::operators::capture::Extract;
+use timely::dataflow::operators::capture::{Event, Extract};
 use timely::dataflow::operators::capture::Capture;
 use timely::dataflow::operators::{Probe, UnorderedInput};
-use monitor::types::{OperatorOptions, Valuation, TDataTime};
+use monitor::types::{OperatorOptions, Valuation, TDataTime, flatten_transmission_ranges};
 use monitor::types::TDataTime::{TimePoint};
 
 use monitor::parser::csv_parser::{parse_file_to_segments, parser_extended_wrapper, ParserReturn, Segment};
@@ -69,7 +70,6 @@ pub struct ProgArgs {
 }
 
 fn main() {
-    env::set_var("RUST_BACKTRACE", "1");
     let args = ProgArgs::from_args();
     let mut options = OperatorOptions::new();
 
@@ -289,18 +289,21 @@ fn execute_from_stdin(policy: String, options: OperatorOptions) -> (Vec<(usize, 
             tp_to_ts.entry(tp).or_insert(ts);
         }
 
-        let res: Vec<_> = recv
-            .extract()
-            .iter()
-            .cloned()
-            .map(|(time, tuples)| {
-                if let TimePoint(tp) = time {
-                    (tp, tuples)
-                } else {
-                    (0, tuples)
+        let mut tmp_res : HashMap<usize, Vec<Valuation>> = HashMap::new();
+        for event in recv {
+            if let Event::Messages(_time, data) = event {
+                for dat in data {
+                    for (val, tps) in dat {
+                        for tp in flatten_transmission_ranges(tps) {
+                            tmp_res.entry(tp).or_insert_with(|| Vec::new()).push(val.clone());
+                        }
+                    }
                 }
-            })
-            .collect();
+            }
+        }
+
+        let res = tmp_res.iter().map(|(tp, val)| (*tp, val.clone())).collect();
+
         return (res, tp_to_ts.clone());
     }
 
@@ -377,18 +380,21 @@ fn execute_from_file(policy: String, path_data: PathBuf, options: OperatorOption
             tp_to_ts.entry(tp).or_insert(ts);
         }
         // Vector holding a tuple (timepoint, vector with data for each timestamp)
-        let res: Vec<_> = recv
-            .extract()
-            .iter()
-            .cloned()
-            .map(|(time, tuples)| {
-                if let TimePoint(tp) = time {
-                    (tp, tuples)
-                } else {
-                    (0, tuples)
+        let mut tmp_res : HashMap<usize, Vec<Valuation>> = HashMap::new();
+        for event in recv {
+            if let Event::Messages(_time, data) = event {
+                for dat in data {
+                    for (val, tps) in dat {
+                        for tp in flatten_transmission_ranges(tps) {
+                            tmp_res.entry(tp).or_insert_with(|| Vec::new()).push(val.clone());
+                        }
+                    }
                 }
-            })
-            .collect();
+            }
+        }
+
+        let res = tmp_res.iter().map(|(tp, val)| (*tp, val.clone())).collect();
+
         return (res, tp_to_ts.clone());
     }
 

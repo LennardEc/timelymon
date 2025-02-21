@@ -111,8 +111,8 @@ impl<G: Scope<Timestamp = TDataTime>> RelationalOperators<G> for MonitorStream<G
                     });
 
                     notificator.for_each(&[lhs_input.frontier(), rhs_input.frontier()], |time, _| {
-                        if let TimePoint(tp) = time.time().clone() {
-                            lhs_stash.retain(|_outer, mapping| {
+                        if let TimePoint(_tp) = time.time().clone() {
+                            /*lhs_stash.retain(|_outer, mapping| {
                                 mapping.retain(|_inner, sats| { !sats.clean_up_to(tp) });
                                 !mapping.is_empty()
                             });
@@ -120,7 +120,7 @@ impl<G: Scope<Timestamp = TDataTime>> RelationalOperators<G> for MonitorStream<G
                             rhs_stash.retain(|_outer, mapping| {
                                 mapping.retain(|_inner, sats| { !sats.clean_up_to(tp) });
                                 !mapping.is_empty()
-                            });
+                            });*/
                         }
                     });
                 }

@@ -4,7 +4,8 @@ use timely::dataflow::{Scope, Stream, StreamCore};
 use timely::dataflow::channels::pact::Pipeline;
 use timely::dataflow::channels::pushers::Tee;
 use timely::dataflow::operators::{Exchange, Operator};
-use timely::dataflow::operators::generic::OutputHandleCore;
+use timely::dataflow::operators::generic::operator::empty;
+use timely::dataflow::operators::generic::{OutputHandle, OutputHandleCore};
 use crate::constants::calculate_hash;
 use crate::operators::non_temporal_shared_functions::{find_common_bound_variables, split_keys_ref};
 use crate::types::{OperatorOptions, Valuation, TDataTime, flatten_transmission_ranges, TransmissionType, DistributeSide, DistributeOperator, TransmissionRange};
@@ -17,7 +18,7 @@ use crate::types::TransmissionRange::{Multiple, Single};
 pub trait SupportOperators<G: Scope<Timestamp = TDataTime>> {
     fn distribute(&self, visitor: &mut usize, side: DistributeSide, operator: DistributeOperator, lhs_attrs: &Vec<String>, rhs_attrs: &Vec<String>) -> MonitorStream<G>;
     fn partition_hashing(&self, visitor: &mut usize, bucket_size: usize) -> MonitorStream<G>;
-    fn exhaust(&self, visitor: &mut usize, time_stream: Stream<G, usize>, options: OperatorOptions) -> Stream<G, Valuation>;
+    fn exhaust(&self, visitor: &mut usize, time_stream: Stream<G, usize>, options: OperatorOptions) -> MonitorStream<G>;
 }
 
 impl<G: Scope<Timestamp = TDataTime>> SupportOperators<G> for MonitorStream<G> {
@@ -50,21 +51,19 @@ impl<G: Scope<Timestamp = TDataTime>> SupportOperators<G> for MonitorStream<G> {
             }
         };
 
-        // todo reduce cloning
         let output = self
             .flat_map(move |data| {
-                let mut results: Vec<(usize, TransmissionType)> = Vec::with_capacity(peers as usize);
-                for ind in 0..peers { results.insert(ind as usize, (ind as usize, vec![])); }
-                for (tuple, ranges) in data.iter() {
+                let mut results = HashMap::new();
+                for (tuple, ranges) in data.into_iter() {
                     let range = if !tuple.is_empty() || (side != DistributeSide::LHS && DistributeOperator::Temporal == operator) {
-                        let hash = calculate_hash(&split_keys_ref(tuple, &key_indices));
+                        let hash = calculate_hash(&split_keys_ref(&tuple, &key_indices));
                         let index = hash % peers;
                         index..index + 1
                     } else { 0..peers };
-                    for ind in range { results[ind as usize].1.push((tuple.clone(), ranges.clone())); }
+                    for ind in range {
+                        results.entry(ind as usize).or_insert_with(|| Vec::new()).push((tuple.clone(), ranges.clone()));
+                    }
                 }
-
-                results.retain(|(_,y)| { !y.is_empty() });
                 results
             })
             .exchange(|ix| ix.0 as u64)
@@ -92,11 +91,10 @@ impl<G: Scope<Timestamp = TDataTime>> SupportOperators<G> for MonitorStream<G> {
             results
         }).exchange(|ix| ix.0 as u64)
             .map(|i| i.1);
-
         output
     }
 
-    fn exhaust(&self, visitor: &mut usize, time_stream: Stream<G, usize>, options: OperatorOptions) -> Stream<G, Valuation> {
+    fn exhaust(&self, visitor: &mut usize, time_stream: Stream<G, usize>, options: OperatorOptions) -> MonitorStream<G> {
         *visitor = visitor.clone() + 1;
 
         let out_stream = match options.get_output_mode() {
@@ -104,21 +102,15 @@ impl<G: Scope<Timestamp = TDataTime>> SupportOperators<G> for MonitorStream<G> {
                 self.unary(Pipeline, "Exhaust", |_,_| {
                     move |input, output| {
                         input.for_each(|time, data| {
-                            for transmission_type in data.drain(..) {
-                                for (val, sats) in transmission_type {
-                                    for tp in flatten_transmission_ranges(sats) {
-                                        output.session(&time.delayed(&TimePoint(tp))).give(val.clone())
-                                    }
-                                }
-                            }
+                            output.session(&time).give_iterator(data.drain(..))
                         });
                     }
                 })
             },
             1 => {//print to stdin
-                let mut stash : Vec<(usize, Vec<Constant>)> = Vec::with_capacity(8);
+                /*let mut stash: Vec<(usize, Vec<Constant>)> = Vec::with_capacity(8);
                 let mut tp_to_ts = HashMap::with_capacity(8);
-                let x : StreamCore<G, Vec<Valuation>> = self.binary(&time_stream, Pipeline, Pipeline, "Stdout", move |_,_| move |data_input, time_input, _output: &mut OutputHandleCore<TDataTime, CapacityContainerBuilder<Vec<Valuation>>, Tee<TDataTime, Vec<Valuation>>> | {
+                let x = self.binary(&time_stream, Pipeline, Pipeline, "Stdout", move |_,_| move |data_input, time_input, output: &mut OutputHandleCore<'_, TDataTime, CapacityContainerBuilder<TransmissionType>, timely::dataflow::channels::pushers::Tee<TDataTime, _>> | {
                     time_input.for_each(|t, data| {
                         if let TimePoint(tp) = t.time() {
                             for rec in data.drain(..) {
@@ -129,10 +121,7 @@ impl<G: Scope<Timestamp = TDataTime>> SupportOperators<G> for MonitorStream<G> {
                                 stash.retain(|(tp, arg)| {
                                     if let Some(ts) = tp_to_ts.get(tp) {
                                         println!("@{ts} (time point {}): {}", tp, format_record(arg.clone()));
-                                        false
-                                    } else {
-                                        true
-                                    }
+                                        false } else { true }
                                 });
                             }
                         }
@@ -156,15 +145,16 @@ impl<G: Scope<Timestamp = TDataTime>> SupportOperators<G> for MonitorStream<G> {
                     });
                 });
 
-                x
+                x;*/
+                todo!()
             },
             2 => { // continues file write
                 //let batch_size = options.get_output_batch();
-                let mut stash : HashMap<usize, Vec<Valuation>> = HashMap::with_capacity(8);
+                /*let mut stash : HashMap<usize, Vec<Valuation>> = HashMap::with_capacity(8);
                 let mut out_stash : String = "".to_string();
                 let mut counter = 0;
                 let mut tp_to_ts = HashMap::with_capacity(8);
-                let x : StreamCore<G, Vec<Valuation>> = self.binary(&time_stream, Pipeline, Pipeline, "Stdout", move |_,_| move |data_input, time_input, _output: &mut OutputHandleCore<TDataTime, CapacityContainerBuilder<Vec<Valuation>>, Tee<TDataTime, Vec<Valuation>>>| {
+                let x :  MonitorStream<G> = self.binary(&time_stream, Pipeline, Pipeline, "Stdout", move |_, _| move |data_input, time_input, _output| {
                     time_input.for_each(|t, data| {
                         if let TimePoint(tp) = t.time() {
                             for rec in data.drain(..) {
@@ -225,18 +215,12 @@ impl<G: Scope<Timestamp = TDataTime>> SupportOperators<G> for MonitorStream<G> {
                         }
                     });
                 });
-                x
+                x;*/
+                todo!()
             }
             _ => {
                 //disregard output
-                let x = self.unary(Pipeline, "drop all", |_,_| {
-                    move |input, output| {
-                        input.for_each(|time,_| {
-                            if false { output.session(&time).give(vec![]) }
-                        });
-                    }
-                });
-                x
+                empty(&self.scope())
             }
         };
 

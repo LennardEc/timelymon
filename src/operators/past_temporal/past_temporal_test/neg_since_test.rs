@@ -1,8 +1,9 @@
 #[cfg(test)]
 mod test {
     use std::cmp::max;
+    use std::collections::HashMap;
     use timely::dataflow::operators::{Broadcast, Capture, Probe, UnorderedInput};
-    use timely::dataflow::operators::capture::Extract;
+    use timely::dataflow::operators::capture::{Event};
     use crate::operators::past_temporal::past_operators::PastOperators;
     use crate::operators::support::support_operators::SupportOperators;
     use crate::operators::test_infrastructure::{NUM_WORKERS, permutations, sort_operator_result, StreamData};
@@ -10,7 +11,7 @@ mod test {
     use crate::parser::formula_syntax_tree::Constant::Int;
     use crate::timeunits::TimeInterval;
     use crate::TS;
-    use crate::types::{default_options, TDataTime, TransmissionRange, TransmissionType};
+    use crate::types::{default_options, flatten_transmission_ranges, TDataTime, TransmissionRange, TransmissionType, Valuation};
     use crate::types::DistributeOperator::Temporal;
     use crate::types::DistributeSide::{LHS, RHS};
     use crate::types::TDataTime::{TimePoint};
@@ -492,12 +493,21 @@ mod test {
             worker.step();
         }).unwrap();
 
-        let mut actual_res: Vec<_> = recv
-            .extract()
-            .iter()
-            .cloned()
-            .map(|(time, tuples)| (time, tuples))
-            .collect();
+        let mut tmp_res : HashMap<usize, Vec<Valuation>> = HashMap::new();
+        for event in recv {
+            if let Event::Messages(_time, data) = event {
+                for dat in data {
+                    for (val, tps) in dat {
+                        for tp in flatten_transmission_ranges(tps) {
+                            tmp_res.entry(tp).or_insert_with(|| Vec::new()).push(val.clone());
+                        }
+                    }
+                }
+            }
+        }
+
+        let mut actual_res= tmp_res.iter().map(|(tp, val)| (TimePoint(*tp), val.clone())).collect();
+
 
         //Vector of (timepoint, Vector of (timestamp, data))
         let mut expected_res = expected

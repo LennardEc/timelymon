@@ -12,10 +12,10 @@ use monitor::{create_dataflow, Formula, parse_formula};
 use std::path::PathBuf;
 use std::time::Instant;
 use rand::prelude::SliceRandom;
-use timely::dataflow::operators::capture::Extract;
+use timely::dataflow::operators::capture::{Event, Extract};
 use timely::dataflow::operators::{Capture, Probe, UnorderedInput};
 
-use monitor::types::{default_options, TDataTime};
+use monitor::types::{default_options, flatten_transmission_ranges, TDataTime, Valuation};
 use monitor::types::TDataTime::TimePoint;
 use monitor::parser::csv_parser::{parse_csv_file_to_btree, parse_delay_csv_file_to_vec, parse_verimon_results, };
 use monitor::parser::formula_parser::parse_formula_fact;
@@ -222,9 +222,22 @@ fn measure_function(policy: String, path_data: String, path_result: String, work
     let computation_time = start_computation.elapsed().as_micros();
 
     let start_receiving = Instant::now();
-    let actual_res: Vec<_> = recv.extract().iter().cloned()
-        .map(|(time, tuples)| {
-            if let TimePoint(tp) = time { (tp, tuples) } else { (0, tuples) } }).collect();
+    let mut tmp_res : HashMap<usize, Vec<Valuation>> = HashMap::new();
+    for event in recv {
+        if let Event::Messages(_time, data) = event {
+            for dat in data {
+                for (val, tps) in dat {
+                    for tp in flatten_transmission_ranges(tps) {
+                        tmp_res.entry(tp).or_insert_with(|| Vec::new()).push(val.clone());
+                    }
+                }
+            }
+        }
+    }
+
+    let actual_res= tmp_res.iter().map(|(tp, val)| (*tp, val.clone())).collect();
+
+
     let receiving_time = start_receiving.elapsed().as_micros();
 
     let start_verify = Instant::now();

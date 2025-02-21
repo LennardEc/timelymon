@@ -11,7 +11,7 @@ use timely::dataflow::{Stream, Scope};
 
 use crate::parse_formula;
 use crate::dataflow_constructor::evaluation_plan_generator::{generate_evaluation_plan, optimize_evaluation_plan};
-use crate::types::{OperatorOptions, TDataTime, TransmissionType, Valuation};
+use crate::types::{OperatorOptions, TDataTime, TransmissionType};
 
 use crate::dataflow_constructor::evaluation_plan_generator::Expr::*;
 use crate::dataflow_constructor::evaluation_plan_generator::*;
@@ -49,7 +49,7 @@ struct DataflowConstructor<G: Scope<Timestamp = TDataTime>> {
     expr_to_base: HashMap<Expr, MonitorStream<G>>,
 }
 
-pub fn create_dataflow<G: Scope<Timestamp = TDataTime>>(policy: Formula, data_stream: DataStream<G>, time_stream: TimeStream<G>, options: OperatorOptions) -> (Vec<String>, Stream<G, Valuation>) {
+pub fn create_dataflow<G: Scope<Timestamp = TDataTime>>(policy: Formula, data_stream: DataStream<G>, time_stream: TimeStream<G>, options: OperatorOptions) -> (Vec<String>, MonitorStream<G>) {
     let plan = generate_evaluation_plan(&policy.clone());
     //println!("Plan {:?}", plan);
     let optimized_plan = optimize_evaluation_plan(plan.clone());
