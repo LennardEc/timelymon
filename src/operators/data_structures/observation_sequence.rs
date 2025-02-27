@@ -106,7 +106,6 @@ fn search_lowest_past(tmp : &Vec<InfinityIntervals>, k: usize, lower_ts : usize,
                 if compare_ts(&tmp[0], lower_ts) <= 0 { Some(0) } else { None }
             }
             Interval(_, _, _, b) => {
-                //println!("  Interval");
                 if b >= lower_ts && b <= upper_ts { Some(1) } else { None }
             } _ => None
         }
@@ -137,10 +136,8 @@ fn search_lowest_future(tmp : &Vec<InfinityIntervals>, k: usize, lower_ts : usiz
         //println!(" case 2\n  {:?}", (lower_ts, upper_ts));
         match tmp[0] {
             Literal(tp, ts) => {
-                //println!(" Literal  @{tp}   ts {ts}\n      lower_ts {:?}", lower_ts);
-                if tp == 0 && lower_ts != 0 && lower_ts < ts {return None}
+                if tp == 0 && lower_ts != 0 && lower_ts < ts { return None }
                 let comp = compare_ts(&tmp[0], lower_ts);
-                //println!(" comp {comp} && clean {cleaned_up}");
                 if cleaned_up {
                     if comp == 0 { Some(0) } else { None }
                 } else {
@@ -148,7 +145,6 @@ fn search_lowest_future(tmp : &Vec<InfinityIntervals>, k: usize, lower_ts : usiz
                 }
             }
             Interval(_, _, _, b) => {
-                //println!("  Interval {:?}", cleaned_up);
                 if b >= lower_ts && b <= upper_ts { Some(1) } else { None }
             } _ => None
         }
@@ -254,21 +250,6 @@ fn find_index_ts(tmp : &Vec<InfinityIntervals>, k: usize) -> Option<usize> {
     return Some((end + 1) as usize);
 }
 
-fn is_literal(tmp : InfinityIntervals) -> bool {
-    return match tmp {
-        Literal(_, _) => true,
-        _ => false
-    }
-}
-
-fn is_interval(tmp : InfinityIntervals) -> bool {
-    return match tmp {
-        Interval(_, _, _, _) => true,
-        _ => false
-    }
-}
-
-
 #[derive(Hash, Eq, Clone, Debug, PartialEq, PartialOrd, Ord, Copy)]
 pub enum InfinityIntervals {
     Literal(usize, usize),
@@ -315,14 +296,12 @@ impl TimeSeq for ObservationSequence {
     }
 
     fn insert(self: &mut Self, time_point: usize, time_stamp: usize) {
-        if self.received_tps.contains(&time_point) {
-            return
-        }
+        if self.received_tps.contains(&time_point) { return }
 
         self.received_tps.insert(time_point);
 
         // initial interval
-        if self.observations.len() == 1 {
+        /*if self.observations.len() == 1 {
             //println!("Init case");
             if time_point == 0 { // split initial InfInterval [0,inf] 0 -> [0] [0,inf]
                 let left_tp = Literal(time_point, time_stamp);
@@ -340,7 +319,7 @@ impl TimeSeq for ObservationSequence {
                 self.observations.push(right_tp);
             }
             return;
-        }
+        }*/
 
         // max case
         let length = self.observations.len()-1;
@@ -456,10 +435,7 @@ impl TimeSeq for ObservationSequence {
     }
 
     fn associated_interval_ts_exact(&mut self, lower_ts: usize, upper_ts: usize) -> InfinityIntervalsReturn {
-        let opt_ind_lower = find_index_ts(&self.observations, lower_ts);
-        let opt_ind_upper = find_index_ts(&self.observations, upper_ts);
-
-        let new_ind_lower = match opt_ind_lower {
+        let new_ind_lower = match find_index_ts(&self.observations, lower_ts) {
             None => None, Some(x) =>
                 if let TimeMode::Past = self.direction {
                     search_lowest_past(&self.observations, x, lower_ts, upper_ts)
@@ -467,33 +443,30 @@ impl TimeSeq for ObservationSequence {
                     search_lowest_future(&self.observations, x, lower_ts, upper_ts, self.cleaned_up)
                 }
         };
-        let new_ind_upper = match opt_ind_upper {
+
+        let new_ind_upper = match find_index_ts(&self.observations, upper_ts) {
             None => None, Some(x) => search_highest(&self.observations, x, lower_ts, upper_ts)
         };
 
-        if new_ind_lower.is_some() && new_ind_upper.is_some() {
-            let lower_bound_tp = if let Literal(a, _) = self.observations[new_ind_lower.unwrap()] { a } else { 0 };
-            let upper_bound_tp = if let Literal(a, _) = self.observations[new_ind_upper.unwrap()] { a } else { 0 };
+        match (new_ind_lower, new_ind_upper) {
+            (Some(low_ind), Some(up_ind)) => {
+                let lower_bound_tp = if let Literal(a, _) = self.observations[low_ind] { a } else { 0 };
+                let upper_bound_tp = if let Literal(a, _) = self.observations[up_ind] { a } else { 0 };
 
-            if lower_bound_tp != upper_bound_tp {
-                InfinityIntervalsReturn::Interval(lower_bound_tp, upper_bound_tp)
-            } else {
-                InfinityIntervalsReturn::Literal(lower_bound_tp)
+                if lower_bound_tp != upper_bound_tp {
+                    InfinityIntervalsReturn::Interval(lower_bound_tp, upper_bound_tp)
+                } else {
+                    InfinityIntervalsReturn::Literal(lower_bound_tp)
+                }
             }
-        } else if new_ind_lower.is_some() && new_ind_upper.is_none() {
-            match self.observations[new_ind_lower.unwrap()] {
-                Literal(a, _) => InfinityIntervalsReturn::Literal(a),
-                Interval(a, b, _, _) => InfinityIntervalsReturn::Interval(a, b),
-                InfInterval(_, _) => Empty
+            (Some(ind), None) | (None, Some(ind)) => {
+                match self.observations[ind] {
+                    Literal(a, _) => InfinityIntervalsReturn::Literal(a),
+                    Interval(a, b, _, _) => InfinityIntervalsReturn::Interval(a, b),
+                    InfInterval(_, _) => Empty
+                }
             }
-        } else if new_ind_lower.is_none() && new_ind_upper.is_some() {
-            match self.observations[new_ind_upper.unwrap()] {
-                Literal(a, _) => InfinityIntervalsReturn::Literal(a),
-                Interval(a, b, _, _) => InfinityIntervalsReturn::Interval(a, b),
-                InfInterval(_, _) => Empty
-            }
-        } else {
-            Empty
+            (None, None) => Empty
         }
     }
 
@@ -501,16 +474,13 @@ impl TimeSeq for ObservationSequence {
         let ind = find_index_ts(&self.observations, ts).unwrap_or(0);
         match self.observations[ind] {
             Literal(tp, a) => {
-                if a == ts {
-                     return InfinityIntervalsReturn::Literal(tp)
-                }
+                if a == ts { return InfinityIntervalsReturn::Literal(tp) }
             }
             Interval(tp, _, a, _) => {
                 if ind > 0 && a > 0 && a == ts && tp > 0 {
                     return InfinityIntervalsReturn::Literal(tp - 1)
                 }
-            }
-            _ => { }
+            } _ => { }
         }
 
         if let Some(new_ind) = search_lower_bound(&self.observations, ind, ts) {
@@ -519,11 +489,8 @@ impl TimeSeq for ObservationSequence {
                 Interval(a, _, _, _) => {
                     if new_ind > 0 && a > 0 {
                         InfinityIntervalsReturn::Literal(a-1)
-                    } else {
-                        Empty
-                    }
-                },
-                _ => Empty
+                    } else { Empty }
+                }, _ => Empty
             }
         } else { Empty }
     }
@@ -536,65 +503,44 @@ impl TimeSeq for ObservationSequence {
             }
             Interval(_, _, low_ts, up_ts) => {
                 if ts == low_ts {
-                    let mut bound_tp = 0;
-                    let mut flagged = false;
+                    let mut bound_tp : Option<usize> = None;
                     for i in (0..ind+1).rev() {
                         let tmp = self.observations[i];
                         if compare_ts(&tmp, ts) == 0 {
-                            if is_literal(tmp) {
-                                flagged = true;
-                                if let Literal(a,_) = tmp {
-                                    bound_tp = a;
-                                }
-                                break;
+                            if let Literal(a,_) = tmp {
+                                bound_tp = Some(a);
+                                break
                             }
-                        } else {
-                            break
-                        }
+                        } else { break }
                     }
 
-                    if flagged {
-                        InfinityIntervalsReturn::Literal(bound_tp)
-                    } else {
-                        Empty
-                    }
+                    if let Some(b_tp) = bound_tp { InfinityIntervalsReturn::Literal(b_tp) } else { Empty }
                 } else if ts == up_ts {
-                    let mut bound_tp = 0;
-                    let mut flagged = false;
+                    let mut bound_tp : Option<usize> = None;
                     for i in ind+1..self.observations.len() {
                         if compare_ts(&self.observations[i], ts) == 0 {
-                            if is_literal(self.observations[i]) {
-                                flagged = true;
-                                match self.observations[i] {
-                                    Literal(a, _) => { bound_tp = a;}
-                                    _ => {}
-                                }
-                                break;
+                            if let Literal(a, _) = self.observations[i] {
+                                bound_tp = Some(a);
+                                break
                             }
-                        }else {
-                            break
-                        }
+                        } else { break }
                     }
 
-                    if flagged {
-                        InfinityIntervalsReturn::Literal(bound_tp)
-                    } else {
-                        Empty
-                    }
+                    if let Some(b_tp) = bound_tp { InfinityIntervalsReturn::Literal(b_tp) } else { Empty }
                 } else {
-                    if ind > 0 {
+                    if ind == 0 { Empty } else {
                         if let Literal(a, b) = self.observations[ind - 1] {
                             if ts >= b { InfinityIntervalsReturn::Literal(a) } else { Empty }
                         } else { Empty }
-                    } else { Empty }
+                    }
                 }
             }
             InfInterval(_, _) => {
-                if ind > 0 {
+                if ind == 0 { Empty } else {
                     if let Literal(a, b) = self.observations[ind - 1] {
                         if ts >= b { InfinityIntervalsReturn::Literal(a) } else { Empty }
                     } else { Empty }
-                } else { Empty }
+                }
             }
         }
     }
@@ -628,9 +574,6 @@ mod test_obs_seq {
         let intervals = vec![Interval(0, 9, 0, 10), Literal(10, 10), Literal(11, 11), Literal(12, 12), InfInterval(13, 12)];
         let mut obs = ObservationSequence::init(Past);
         obs.observations = intervals.clone();
-
-        //assert_eq!(InfinityIntervalsReturn::Literal(10), obs.associated_lower_bound_ts(10));
-        //assert_eq!(InfinityIntervalsReturn::Literal(11), obs.associated_lower_bound_ts(11));
 
         assert_eq!(InfinityIntervalsReturn::Literal(10), obs.associated_upper_bound_ts(10));
         assert_eq!(InfinityIntervalsReturn::Literal(11), obs.associated_upper_bound_ts(11));

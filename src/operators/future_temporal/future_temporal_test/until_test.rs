@@ -19,7 +19,6 @@ mod test {
 
     #[test]
     fn mem_until_inf_interval() {
-        let _tp_to_ts: HashMap<usize, usize> = HashMap::from([(0, 0), (1, 1), (2, 2), (3, 3), (4, 4), (5, 5)]);
         assert!(mem_until(0, 0, TimeInterval::new(TS::FINITE(0), TS::INFINITY)));
         assert!(mem_until(1, 0, TimeInterval::new(TS::FINITE(0), TS::INFINITY)));
         assert!(mem_until(1, 1, TimeInterval::new(TS::FINITE(0), TS::INFINITY)));
@@ -54,7 +53,6 @@ mod test {
 
     #[test]
     fn mem_until_test_inf_at_x() {
-        let _tp_to_ts: HashMap<usize, usize> = HashMap::from([(0, 2), (1, 4), (2, 6), (3, 8), (4, 10), (5, 12)]);
         assert!(mem_until(4, 2, TimeInterval::new(TS::FINITE(0), TS::INFINITY)));
         assert!(mem_until(4, 4, TimeInterval::new(TS::FINITE(0), TS::INFINITY)));
         assert!(!mem_until(4, 6, TimeInterval::new(TS::FINITE(0), TS::INFINITY)));
@@ -85,7 +83,6 @@ mod test {
 
     #[test]
     fn mem_until_test_eq_ts() {
-        let _tp_to_ts: HashMap<usize, usize> = HashMap::from([(0, 2), (1, 4), (2, 4), (3, 8), (4, 10), (5, 10)]);
         assert!(mem_until(4, 4, TimeInterval::new(TS::FINITE(0), TS::INFINITY)));
         assert!(mem_until(4, 3, TimeInterval::new(TS::FINITE(1), TS::INFINITY)));
         assert!(mem_until(4, 4, TimeInterval::new(TS::FINITE(0), TS::INFINITY)));
@@ -112,7 +109,6 @@ mod test {
 
     #[test]
     fn mem_until_inf_test() {
-        let _tp_to_ts: HashMap<usize, usize> = HashMap::from([(0, 2), (1, 4), (2, 4), (3, 8), (4, 10), (5, 10)]);
         assert!(mem_until(10, 10, TimeInterval::new(TS::FINITE(0), TS::FINITE(8))));
         assert!(mem_until(10, 10, TimeInterval::new(TS::FINITE(0), TS::FINITE(8))));
         assert!(mem_until(10, 8, TimeInterval::new(TS::FINITE(0), TS::FINITE(8))));
@@ -144,7 +140,6 @@ mod test {
 
     #[test]
     fn mem_until_test_eq_ts_2() {
-        let _tp_to_ts: HashMap<usize, usize> = HashMap::from([(0, 2), (1, 4), (2, 4), (3, 8), (4, 10), (5, 10)]);
         assert!(!mem_until(10, 10, TimeInterval::new(TS::FINITE(4), TS::FINITE(6))));
         assert!(!mem_until(10, 10, TimeInterval::new(TS::FINITE(4), TS::FINITE(6))));
         assert!(!mem_until(10, 8, TimeInterval::new(TS::FINITE(4), TS::FINITE(6))));

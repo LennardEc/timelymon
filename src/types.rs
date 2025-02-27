@@ -1,6 +1,7 @@
 use std::cmp::Ordering;
 use std::fmt::{Formatter, self, Display};
 use std::ops::Range;
+use itertools::min;
 use timely::order::TotalOrder;
 use timely::{PartialOrder};
 use timely::progress::{PathSummary, Timestamp};
@@ -108,6 +109,23 @@ pub fn flatten_transmission_ranges(vec: Vec<TransmissionRange>) -> Vec<usize> {
     let mut results = Vec::with_capacity(vec.len());
     for t in vec { results.append(&mut t.to_vec()); }
     results
+}
+
+pub fn get_first_and_last(vec: Vec<TransmissionRange>) -> (usize, usize) {
+    if vec.len() == 1 {
+        match vec.first().unwrap() {
+            Single(a) => {(*a, *a)}
+            Multiple((a,b)) => {(*a, *b)}
+        }
+    } else {
+        let first = match vec.first().unwrap() {
+            Single(a) | Multiple((a, _)) => {*a}
+        };
+        let last = match vec.last().unwrap() {
+            Single(b) | Multiple((_, b)) => {*b}
+        };
+        (first, last)
+    }
 }
 
 impl PartialEq for TransmissionRange {

@@ -510,8 +510,7 @@ fn insert_alpha_sats_update_different_tp(sats: &mut FutureSatsA, new_interval: I
 }
 
 fn insert_alpha_compute_sat(obs_seq: &mut ObservationSequence, interval: TimeInterval, tp: usize) -> Option<(usize, usize)> {
-    //println!("obs {:?}", obs_seq.observations);
-    let x = match obs_seq.associated_interval_tp(tp) {
+    match obs_seq.associated_interval_tp(tp) {
         InfinityIntervalsReturn::Literal(beta_ts) => {
             //println!(" Literal {:?}", beta_ts);
             let low_ts = if beta_ts >= interval.get_raw_end() {beta_ts - interval.get_raw_end()} else {0};
@@ -541,10 +540,7 @@ fn insert_alpha_compute_sat(obs_seq: &mut ObservationSequence, interval: TimeInt
             } else { None }
         }
         _ => { None }
-    };
-
-    //println!("Res {:?}", x);
-    x
+    }
 }
 
 

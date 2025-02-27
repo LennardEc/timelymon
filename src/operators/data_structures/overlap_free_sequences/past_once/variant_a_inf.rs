@@ -9,9 +9,9 @@ use crate::timeunits::TimeInterval;
 
 pub fn insert_variant_a_inf(betas: &mut BetaSatisfaction0, tp: usize, time_interval: TimeInterval, obs_seq: &mut ObservationSequence) -> Vec<Range<usize>> {
     if betas.timepoints.contains(&tp) { return vec![] }
-    let (start, end, init) = process_data_once_a_inf(tp, betas.max_tp, time_interval, obs_seq);
     betas.min_tp = min_tp(betas.min_tp, tp);
     betas.max_tp = max_tp(betas.max_tp, tp);
+    let (start, end, init) = process_data_once_a_inf(tp, betas.max_tp, time_interval, obs_seq);
     (betas.insert_data)(betas, tp, start, end, init)
 }
 

@@ -43,17 +43,17 @@ fn main() {
                                   //("Star_future", "B(x,y) UNTIL [0, 45] ((EVENTUALLY[0,45] A(x,z)) AND C(x,y))".to_string())
         //("Linear", "((EVENTUALLY[0,7] A(a,b)) AND B(b,c)) AND (EVENTUALLY [0,7] C(c,d))".to_string())
         //("Linear", "EVENTUALLY [3,45) (EVENTUALLY [0,*) B(b,c))".to_string())
-        ("Linear", "ONCE [0,*) ONCE [0,*) B(b,c)".to_string())
+        ("Linear", "ONCE [1,*) ONCE [1,*) B(b,c)".to_string())
         //("Negated_Triangle", "((ONCE[0,50] A(a,b)) AND B(b,c)) AND (NOT EVENTUALLY[0,50] C(c,a))".to_string())
         //("Triangle", "((ONCE[0,50] A(a,b)) AND B(b,c)) AND (EVENTUALLY[0,50] C(c,a))".to_string())
     ];
 
     let functions : Vec<(String, InputMode)> = vec![
         ("Timely_in_order".to_string(), InOrder),
-        //("Timely_reverse".to_string(), Reverse),
+        ("Timely_reverse".to_string(), Reverse),
         ("Timely_out_order".to_string(), OooEpoch),
-        //("Timely_out_order_tuple".to_string(), OooTuple),
-        //("Timely_delay".to_string(), Delay)
+        ("Timely_out_order_tuple".to_string(), OooTuple),
+        ("Timely_delay".to_string(), Delay)
         ];
 
     let data_specs = vec![500];//, 100, 150, 200, 250];//, 300, 350, 400, 450, 500];
