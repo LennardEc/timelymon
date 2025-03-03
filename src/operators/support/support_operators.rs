@@ -1,18 +1,16 @@
 use std::collections::HashMap;
-use timely::container::CapacityContainerBuilder;
-use timely::dataflow::{Scope, Stream, StreamCore};
+use timely::dataflow::{Scope, Stream};
 use timely::dataflow::channels::pact::Pipeline;
-use timely::dataflow::channels::pushers::Tee;
 use timely::dataflow::operators::{Exchange, Operator};
 use timely::dataflow::operators::generic::operator::empty;
-use timely::dataflow::operators::generic::{OutputHandle, OutputHandleCore};
 use crate::constants::calculate_hash;
 use crate::operators::non_temporal_shared_functions::{find_common_bound_variables, split_keys_ref};
-use crate::types::{OperatorOptions, Valuation, TDataTime, flatten_transmission_ranges, TransmissionType, DistributeSide, DistributeOperator, TransmissionRange};
+use crate::types::{OperatorOptions, TDataTime, flatten_transmission_ranges, TransmissionType, DistributeSide, DistributeOperator, TransmissionRange};
 use crate::types::TDataTime::TimePoint;
 use crate::parser::formula_syntax_tree::Constant;
 use timely::dataflow::operators::Map;
 use crate::dataflow_constructor::dataflow_constructor::MonitorStream;
+use crate::operators::operator_templates::general_operators_template::binary_sink;
 use crate::types::TransmissionRange::{Multiple, Single};
 
 pub trait SupportOperators<G: Scope<Timestamp = TDataTime>> {
@@ -99,7 +97,7 @@ impl<G: Scope<Timestamp = TDataTime>> SupportOperators<G> for MonitorStream<G> {
 
         let out_stream = match options.get_output_mode() {
             0 => {//write to file at the end
-                self.unary(Pipeline, "Exhaust", |_,_| {
+                self.unary(Pipeline, "Propagate", |_,_| {
                     move |input, output| {
                         input.for_each(|time, data| {
                             output.session(&time).give_iterator(data.drain(..))
@@ -108,19 +106,63 @@ impl<G: Scope<Timestamp = TDataTime>> SupportOperators<G> for MonitorStream<G> {
                 })
             },
             1 => {//print to stdin
-                /*let mut stash: Vec<(usize, Vec<Constant>)> = Vec::with_capacity(8);
+                let mut stash: Vec<(usize, Vec<Constant>)> = Vec::with_capacity(8);
                 let mut tp_to_ts = HashMap::with_capacity(8);
-                let x = self.binary(&time_stream, Pipeline, Pipeline, "Stdout", move |_,_| move |data_input, time_input, output: &mut OutputHandleCore<'_, TDataTime, CapacityContainerBuilder<TransmissionType>, timely::dataflow::channels::pushers::Tee<TDataTime, _>> | {
+                binary_sink(self, &time_stream, Pipeline, Pipeline, "Stdout",move |_| move |time_input, data_input| {
                     time_input.for_each(|t, data| {
                         if let TimePoint(tp) = t.time() {
-                            for rec in data.drain(..) {
-                                tp_to_ts.entry(*tp).or_insert(rec);
+                            for rec in data.drain(..) { tp_to_ts.entry(*tp).or_insert(rec); }
+
+                            if !stash.is_empty() {
+                                let mut tmp_res = "".to_string();
+                                stash.retain(|(tp, arg)| {
+                                    if let Some(ts) = tp_to_ts.get(tp) {
+                                        tmp_res += &*format!("@{ts} (time point {}): {}\n", tp, format_record(arg.clone()));
+                                        false } else { true }
+                                });
+                                if "".to_string() != tmp_res { println!("{}", tmp_res) }
                             }
+                        }
+                    });
+
+                    data_input.for_each(|time, data| {
+                        if let TimePoint(_tp) = time.time() {
+                            let mut tmp_res = "".to_string();
+                            for transmission_type in data.drain(..) {
+                                for (val, sats) in transmission_type {
+                                    let value = format_record(val.clone());
+                                    for tp in flatten_transmission_ranges(sats) {
+                                        if let Some(ts) = tp_to_ts.get(&tp) {
+                                            tmp_res += &*format!("@{ts} (time point {}): {}\n", time.time(), value);
+                                        } else {
+                                            stash.push((tp, val.clone()))
+                                        }
+                                    }
+                                }
+                            }
+                            if "".to_string() != tmp_res { println!("{}", tmp_res) }
+                        }
+                    });
+                });
+                empty(&self.scope())
+            },
+            2 => {
+                let mut stash: Vec<(usize, Vec<Constant>)> = Vec::with_capacity(8);
+                let mut tp_to_ts = HashMap::with_capacity(8);
+
+                let mut res = "".to_string();
+                let mut counter = 0usize;
+                let batch_size = options.get_output_batch();
+                binary_sink(self, &time_stream, Pipeline, Pipeline, "Batched Stdout",move |_| move |time_input, data_input| {
+                    time_input.for_each(|t, data| {
+                        if let TimePoint(tp) = t.time() {
+                            for rec in data.drain(..) { tp_to_ts.entry(*tp).or_insert(rec); }
 
                             if !stash.is_empty() {
                                 stash.retain(|(tp, arg)| {
                                     if let Some(ts) = tp_to_ts.get(tp) {
-                                        println!("@{ts} (time point {}): {}", tp, format_record(arg.clone()));
+                                        res += &*format!("@{ts} (time point {}): {}\n", tp, format_record(arg.clone()));
+                                        counter += 1;
                                         false } else { true }
                                 });
                             }
@@ -134,7 +176,8 @@ impl<G: Scope<Timestamp = TDataTime>> SupportOperators<G> for MonitorStream<G> {
                                     let value = format_record(val.clone());
                                     for tp in flatten_transmission_ranges(sats) {
                                         if let Some(ts) = tp_to_ts.get(&tp) {
-                                            println!("@{ts} (time point {}): {}", time.time(), value);
+                                            res += &*format!("@{ts} (time point {}): {}\n", time.time(), value);
+                                            counter += 1;
                                         } else {
                                             stash.push((tp, val.clone()))
                                         }
@@ -143,80 +186,14 @@ impl<G: Scope<Timestamp = TDataTime>> SupportOperators<G> for MonitorStream<G> {
                             }
                         }
                     });
+
+                    if counter >= batch_size {
+                        println!("{}", res);
+                        res = "".to_string();
+                        counter = 0;
+                    }
                 });
-
-                x;*/
-                todo!()
-            },
-            2 => { // continues file write
-                //let batch_size = options.get_output_batch();
-                /*let mut stash : HashMap<usize, Vec<Valuation>> = HashMap::with_capacity(8);
-                let mut out_stash : String = "".to_string();
-                let mut counter = 0;
-                let mut tp_to_ts = HashMap::with_capacity(8);
-                let x :  MonitorStream<G> = self.binary(&time_stream, Pipeline, Pipeline, "Stdout", move |_, _| move |data_input, time_input, _output| {
-                    time_input.for_each(|t, data| {
-                        if let TimePoint(tp) = t.time() {
-                            for rec in data.drain(..) {
-                                tp_to_ts.entry(*tp).or_insert(rec);
-                            }
-                        } else {
-                            stash.retain(|tp, args| {
-                                if let Some(ts) = tp_to_ts.get(tp) {
-                                    for arg in args.into_iter() {
-                                        out_stash.push_str(&format!("@{} (time point {}): {}\n", ts, tp, format_record(arg.clone())));
-                                    }
-                                    false
-                                } else {
-                                    true
-                                }
-                            });
-
-                            println!("{}", out_stash);
-                            out_stash = "".to_string();
-                        }
-                    });
-
-                    data_input.for_each(|time, data| {
-                        if let TimePoint(_) = time.time() {
-                            for transmission_data in data.drain(..) {
-                                for (tuple, sats) in transmission_data {
-                                    let value = format_record(tuple.clone());
-                                    for tp in flatten_transmission_ranges(sats) {
-                                        if let Some(ts) = tp_to_ts.get(&tp) {
-                                            counter += 1;
-                                            out_stash.push_str(&format!("@{} (time point {}): {}\n", ts, tp, value));
-                                        } else {
-                                            stash.entry(tp).or_insert_with(|| Vec::new()).push(tuple.clone())
-                                        }
-
-                                        if counter >= 10000 {
-                                            println!("{}", out_stash);
-                                            counter = 0;
-                                            out_stash = "".to_string();
-                                        }
-                                    }
-                                }
-                            }
-                        } else {
-                            stash.retain(|tp, args| {
-                                if let Some(ts) = tp_to_ts.get(tp) {
-                                    for arg in args.into_iter() {
-                                        out_stash.push_str(&format!("@{} (time point {}): {}\n", ts, tp, format_record(arg.clone())));
-                                    }
-                                    false
-                                } else {
-                                    true
-                                }
-                            });
-
-                            println!("{}", out_stash);
-                            out_stash = "".to_string();
-                        }
-                    });
-                });
-                x;*/
-                todo!()
+                empty(&self.scope())
             }
             _ => {
                 //disregard output
@@ -230,19 +207,11 @@ impl<G: Scope<Timestamp = TDataTime>> SupportOperators<G> for MonitorStream<G> {
 
 fn format_record(rec: Vec<Constant>) -> String {
     let res = if rec.is_empty() {
-        let res = "()".to_string();
-        res
+        "()".to_string()
     } else if rec.len() == 1 {
-        let mut res = "(".to_string();
-        res += &*format!("{:?}", rec[0]).to_string();
-        res = res + &*")".to_string();
-        res
+        format!("({})", rec[0])
     } else if rec.len() == 2 {
-        let mut res = "(".to_string();
-        res += &*format!("{:?},", rec[0]).to_string();
-        res += &*format!("{:?}", rec[1]).to_string();
-        res = res + &*")".to_string();
-        res
+        format!("({},{})", rec[0], rec[1])
     } else {
         let mut res = "(".to_string();
         for arg in rec {

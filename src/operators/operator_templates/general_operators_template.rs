@@ -47,3 +47,27 @@ pub fn unary_frontier_n_out<D, CB, B, L, G, P1>(stream : &StreamCore<G, D>, pact
     });
     streams
 }
+
+
+pub fn binary_sink<G, D, Time, Constructor, Logic, TimePuller, DataPuller>(data_stream : &StreamCore<G, D>, time_stream : &StreamCore<G, Time>, time_pact: TimePuller, data_pact: DataPuller, name: &str, constructor: Constructor)
+    where G: Scope<Timestamp = TDataTime>, D: Container+Data, Time: Data + Container,
+          Constructor: FnOnce(OperatorInfo) -> Logic,
+          Logic: FnMut(&mut FrontieredInputHandleCore<G::Timestamp, Time, TimePuller::Puller>,
+              &mut FrontieredInputHandleCore<G::Timestamp, D, DataPuller::Puller>) + 'static,
+          TimePuller: ParallelizationContract<TDataTime, Time>,
+          DataPuller: ParallelizationContract<TDataTime, D> {
+    let mut builder = OperatorBuilder::new(name.to_owned(), data_stream.scope());
+    let operator_info = builder.operator_info();
+
+    let mut time_input = builder.new_input(&time_stream, time_pact);
+    let mut data_input = builder.new_input(&data_stream, data_pact);
+
+    builder.build(move |_| {
+        let mut logic = constructor(operator_info);
+        move |frontiers| {
+            let mut time_handle = FrontieredInputHandleCore::new(&mut time_input, &frontiers[0]);
+            let mut data_handle = FrontieredInputHandleCore::new(&mut data_input, &frontiers[1]);
+            logic(&mut time_handle, &mut data_handle);
+        }
+    });
+}
