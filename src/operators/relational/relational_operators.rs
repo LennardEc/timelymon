@@ -568,7 +568,7 @@ fn common_bound_variables(fst: Vec<String>, snd: Vec<String>, ) -> (Vec<String>,
     let mut lhs_key_indices = Vec::new();
     let mut rhs_key_indices = Vec::new();
 
-    fst.clone().into_iter().enumerate()
+    fst.into_iter().enumerate()
         .for_each(|(i, var_name)| {
             snd.clone().into_iter().enumerate()
                 .for_each(|(j, var_name2)| {

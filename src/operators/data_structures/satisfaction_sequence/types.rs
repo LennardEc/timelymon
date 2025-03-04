@@ -45,10 +45,6 @@ impl SatsIntervals {
     pub(crate) fn is_literal(self: Self) -> bool {
         if let Literal(_) = self { true } else { false }
     }
-
-    fn is_interval(self: Self) -> bool {
-        !self.is_literal()
-    }
 }
 
 #[derive(Debug)]

@@ -2,7 +2,6 @@ extern crate structopt;
 extern crate clap;
 extern crate monitor;
 
-use std::env;
 use std::env::set_current_dir;
 use std::fs::File;
 use std::io::Write;
@@ -46,7 +45,7 @@ fn main() {
     let signature = args.signature;
     let workers = args.workers;
     let runs = args.runs;
-    let step = args.step;
+    //let step = args.step;
     let advanced_flow_control = args.advanced_flow_control_off;
 
     let _ = set_current_dir(PATH_TO_DYN);

@@ -6,7 +6,6 @@ use crate::operators::data_structures::satisfaction_sequence::types::SatsInterva
 use crate::types::TransmissionRange;
 
 
-
 fn join_left(new: SatsIntervals, olds: &mut Vec<SatsIntervals>, index: usize) -> Vec<Range<usize>> {
     let mut results = Vec::new();
     results.push(overlap(new, olds[index]));
@@ -232,9 +231,7 @@ impl SatisfactionSequence for SatisfactionSequenceData {
                     if elem.get_up() < inclusive_cut_off {
                         let _ = self.satisfactions.remove(index);
                     } else {
-                        if elem.get_low() > inclusive_cut_off {
-                            break
-                        } else {
+                        if elem.get_low() > inclusive_cut_off { break } else {
                             if elem.is_literal() {
                                 let _ = self.satisfactions.remove(index);
                                 break

@@ -678,7 +678,7 @@ impl<G: Scope<Timestamp = TDataTime>> FutureOperators<G> for MonitorStream<G> {
                             if upper_bound <= current_ts {
                                 let cut_off = current_ts - upper_bound;
                                 match obs_seq.associated_interval_ts_exact(cut_off, cut_off) {
-                                    Literal(a) | InfinityIntervalsReturn::Interval(a, _) => {
+                                    Literal(_a) | InfinityIntervalsReturn::Interval(_a, _) => {
                                         /*betas.retain(|_, beta| {
                                             !beta.clean_up(a, interval, &mut obs_seq)
                                         });

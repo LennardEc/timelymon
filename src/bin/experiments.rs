@@ -12,7 +12,7 @@ use monitor::{create_dataflow, Formula, parse_formula};
 use std::path::PathBuf;
 use std::time::Instant;
 use rand::prelude::SliceRandom;
-use timely::dataflow::operators::capture::{Event, Extract};
+use timely::dataflow::operators::capture::{Event};
 use timely::dataflow::operators::{Capture, Probe, UnorderedInput};
 
 use monitor::types::{default_options, flatten_transmission_ranges, TDataTime, Valuation};

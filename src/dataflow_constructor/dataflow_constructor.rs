@@ -51,9 +51,7 @@ struct DataflowConstructor<G: Scope<Timestamp = TDataTime>> {
 
 pub fn create_dataflow<G: Scope<Timestamp = TDataTime>>(policy: Formula, data_stream: DataStream<G>, time_stream: TimeStream<G>, options: OperatorOptions) -> (Vec<String>, MonitorStream<G>) {
     let plan = generate_evaluation_plan(&policy.clone());
-    //println!("Plan {:?}", plan);
     let optimized_plan = optimize_evaluation_plan(plan.clone());
-    //println!("Optimized Plan {:?}", optimized_plan);
 
     let blue_prints = extract_base_blue_prints(optimized_plan.clone());
     let mapping = SourceBase::source_base(&data_stream, blue_prints);
@@ -160,9 +158,9 @@ impl<'a, G: Scope<Timestamp = TDataTime>> DataflowConstructor<G> {
     }
 
     fn create_stream_from_evaluation_plan(&mut self, visitor: &mut usize, plan: Expr, mut options: OperatorOptions, let_map: &mut HashMap<(String, usize), MonitorStream<G>>) -> (Vec<String>, MonitorStream<G>) {
-        /*if self.stream_map.contains_key(&plan) {
+        if self.stream_map.contains_key(&plan) {
             return self.stream_map.get(&plan).unwrap().clone();
-        }*/
+        }
         let out = match plan.clone() {
             FULL => {
                 self.create_true_stream(visitor)
@@ -553,7 +551,6 @@ impl<'a, G: Scope<Timestamp = TDataTime>> DataflowConstructor<G> {
             }
             Filter(var, val, expr) => {
                 let (at, stream) = self.create_stream_from_evaluation_plan(visitor, *expr.clone(), options, let_map);
-                println!("Filter");
                 stream.stream_filter(visitor, at.clone(), var, val)
             }
             NegFilter(var, val, expr) => {
@@ -635,7 +632,6 @@ pub fn match_vars(ts : Vec<Arg>, ds : Vec<Arg>) -> Option<HashMap<Arg, Arg>> {
 }
 
 fn match_vars_internal_iter(ts : Vec<Arg>, ds : Vec<Arg>, mapping : &mut HashMap<Arg, Arg>) -> Option<&mut HashMap<Arg, Arg>>{
-    println!("ts {:?}\nds {:?}", ts, ds);
     for i in 0..ds.len() {
         let t = ts[i].clone();
         let d = ds[i].clone();
@@ -691,18 +687,8 @@ pub fn assign_d_vars(f_args: Vec<Arg>, d_args: Vec<Constant>) -> Option<Vec<Cons
     Some(new_d_vars)
 }
 
-fn get_f_vars(f_args: Vec<Arg>) -> Vec<String> {
-    let mut f_vars = vec![];
-    for arg in f_args {
-        if let Var(a) = arg {
-            f_vars.push(a)
-        }
-    }
-    f_vars
-}
-
 pub fn get_reordered_indices(pred_args: &mut Vec<Arg>, alpha_attrs: &Vec<String>) -> Vec<usize> {
-    let mut indices = vec![];
+    let mut indices = Vec::with_capacity(alpha_attrs.len());
     let alpha_args: Vec<Arg> = alpha_attrs.iter().map(|attr| Var(attr.to_string())).collect();
     for arg in alpha_args {
         let index = pred_args.iter().position(|a| arg == *a).unwrap();

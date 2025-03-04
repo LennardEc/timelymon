@@ -1,7 +1,6 @@
 use std::cmp::Ordering;
 use std::fmt::{Formatter, self, Display};
 use std::ops::Range;
-use itertools::min;
 use timely::order::TotalOrder;
 use timely::{PartialOrder};
 use timely::progress::{PathSummary, Timestamp};

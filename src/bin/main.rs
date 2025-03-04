@@ -16,10 +16,9 @@ use std::cmp::max;
 use monitor::parser::formula_syntax_tree::{Constant};
 use monitor::{create_dataflow, Formula, parse_formula};
 use std::path::PathBuf;
-use itertools::Itertools;
 
 use structopt::StructOpt;
-use timely::dataflow::operators::capture::{Event, Extract};
+use timely::dataflow::operators::capture::Event;
 use timely::dataflow::operators::capture::Capture;
 use timely::dataflow::operators::{Probe, UnorderedInput};
 use monitor::types::{OperatorOptions, Valuation, TDataTime, flatten_transmission_ranges};
