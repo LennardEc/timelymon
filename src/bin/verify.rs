@@ -46,7 +46,8 @@ fn eventually(interval: String, interval1: String) -> String {
     //format!("EVENTUALLY {} (EVENTUALLY {} B(a,b))", &interval, interval1)
     //format!("TRUE UNTIL {} (TRUE UNTIL {} B(a,b))", &interval, interval1)
     //format!("ONCE {} (EVENTUALLY {} B(a,b))", &interval, interval1)
-    format!("ONCE {} (ONCE {} B(a,b))", &interval, interval1)
+    //format!("ONCE {} (ONCE {} B(a,b))", &interval, interval1)
+    format!("A(x,y) AND NOT B(x,y)")
     //format!("(ONCE {} B(a,b))", &interval)
     //format!("NEXT {} (NEXT {} B(a,b))", &interval, interval1)
     //format!("TRUE SINCE {} (TRUE SINCE {} B(a,b))", &interval, interval1)
@@ -147,7 +148,7 @@ fn main() {
     let data_specs = vec![50];//, 100, 250];
     let is_since = false; match ProgArgs::from_args().since { 0 => false, _ => true };
     let formulas = vec!["Negated_Triangle"];//, "Star", "Triangle", "Linear"];
-    let intervals = vec![("[1,1]", "[0,3]"), ("[0,11]", "[3,8]"), ("[16,18)", "[0,*)"), ("[6,*)", "[0,11]"), ("[33,*)", "[33,50)")];
+    let intervals = vec![("[1,1]", "[0,3]")];//, ("[0,11]", "[3,8]"), ("[16,18)", "[0,*)"), ("[6,*)", "[0,11]"), ("[33,*)", "[33,50)")];
     vec![("[1,1]", "[0,3]"), ("[0,11]", "[3,8]"), ("[16,18)", "[0,*)"), ("[6,*)", "[0,11]"), ("[33,*)", "[33,50)")];
         vec![("[0,12)", "[0,7)")];//, ("[0,4]", "[0,5]"), ("[0,0]", "[0,33]"), ("[0, 12]", "[0,50]")];
         vec![("[1,1]", "[3,3]"), ("[9,11]", "[3,8]"), ("[16,18)", "[23,45)"), ("[6,8]", "[10,11]"), ("[33,34)", "[33,50)")];
@@ -220,10 +221,10 @@ fn main() {
             println!("{}", formula);
             let functions = vec![
                 ("".to_string(), InOrder),
-                ("reverse_".to_string(), Reverse),
+                /*("reverse_".to_string(), Reverse),
                 ("reorder_epoch_".to_string(), OooEpoch),
                 ("reorder_tuple_".to_string(), OooTuple),
-                ("delay_input".to_string(), Delay)
+                ("delay_input".to_string(), Delay)*/
             ];
             for i in 0..num_runs {
                 for (name, mode) in functions.clone() {

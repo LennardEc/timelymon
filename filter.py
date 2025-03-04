@@ -9,14 +9,14 @@ def filter_lines(input_file, output_file):
             line = line.strip()
             
             # Check if the line starts with 'C'
-            if line.startswith('B'):
+            if line.startswith('A'):
                 try:
                     # Extract the integer values inside the parentheses
                     prefix, values = line.split('(')
                     values = values.rstrip(')')  # Remove the trailing ')'
                     x0, x1 = map(int, values.split(','))  # Split and convert to integers
                     # Int(288231782), Int(33)
-                    if x0==501982130 and x1==2: #x0==288231782 and x1==33:
+                    if x0==4 and x1==11840893: #x0==288231782 and x1==33:
                         # Write the line to the output file if conditions are met
                         outfile.write(line + '\n')
                 except (ValueError, IndexError):
@@ -34,7 +34,7 @@ def filter_lines_csv(input_file, output_file):
             if "'" in line:
                 line = line.split("'")[1]
 
-            if line.startswith('B'):
+            if line.startswith('A'):
                 # Parse the line using basic string operations
                 try:
                     # Extract key-value pairs by splitting and stripping
@@ -46,7 +46,7 @@ def filter_lines_csv(input_file, output_file):
                     #x2 = parts[5].split('=')[1].strip()
                     
                     # Int(256460190), Int(2)
-                    if x0==501982130 and x1==2: #x0==288231782 and x1==33: #x0 == 930214420 and x1 == 12:
+                    if x0==4 and x1==11840893: #x0==288231782 and x1==33: #x0 == 930214420 and x1 == 12:
                         # Write the line to the output file if conditions are met
                         outfile.write(line)
                 except IndexError:

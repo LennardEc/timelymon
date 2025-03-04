@@ -269,12 +269,12 @@ impl<G: Scope<Timestamp = TDataTime>> PastOperators<G> for MonitorStream<G> {
         let summary = if interval.get_raw_start() == 0 { TimePoint(0) } else { TimePoint(1) };
         let off_set = if interval.get_raw_start() == 0 { 0usize } else { 1usize };
 
-        let (output_stream, alpha_feedback, beta_feedback, time_feedback) =
-            self.past_ternary_frontier_flow_control(&rhs_stream, &time_stream, Pipeline, Pipeline, Pipeline, "Since infinite", summary, move |capability, _| {
+        let output_stream =
+            self.past_ternary_frontier(&rhs_stream, &time_stream, Pipeline, Pipeline, Pipeline, "Since infinite", summary, move |capability, _| {
             let mut notificator = FrontierNotificator::default();
             let mut cap = Some(if interval.get_raw_start() == 0 { capability } else { capability.delayed(&TimePoint(1))});
 
-            move |time_input, lhs_input,  rhs_input, output, alpha_output, beta_output, time_output| {
+            move |time_input, lhs_input,  rhs_input, output| {
                 time_input.for_each(|time, data| {
                     if let TimePoint(tp) = time.time().clone() {
                         notificator.notify_at(time.delayed(&TimePoint(tp+off_set)));
@@ -926,7 +926,7 @@ fn analyze_range(v: Vec<TransmissionRange>) -> usize {
     for r in v {
         match r {
             TransmissionRange::Single(_) => {c += 1}
-            TransmissionRange::Multiple((s,e)) => {c += (e-s)}
+            TransmissionRange::Multiple((s,e)) => {c += e-s}
         }
     }
     c
