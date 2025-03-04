@@ -1,4 +1,3 @@
-pub mod buffer;
 pub mod support;
 pub mod filter;
 pub mod non_temporal_shared_functions;

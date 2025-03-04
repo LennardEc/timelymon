@@ -15,12 +15,10 @@ use crate::types::{OperatorOptions, TDataTime, TransmissionType};
 
 use crate::dataflow_constructor::evaluation_plan_generator::Expr::*;
 use crate::dataflow_constructor::evaluation_plan_generator::*;
-use crate::operators::buffer::data_buffer::DataBuffers;
 
 use crate::parser::formula_syntax_tree::Arg::*;
 use crate::parser::formula_syntax_tree::*;
 
-use crate::operators::buffer::time_buffer::TimeBuffers;
 use crate::operators::let_stream::let_stream::{LetBase, reorder_attributes};
 use crate::operators::filter::filters::FilterOperators;
 use crate::operators::future_temporal::future_operators::FutureOperators;
@@ -34,8 +32,6 @@ use crate::operators::support::support_operators::SupportOperators;
 use crate::parser::formula_syntax_tree::Constant::Str;
 use crate::types::DistributeOperator::{Relational, Temporal};
 use crate::types::DistributeSide::{LHS, RHS};
-use crate::types::FlowControl::Controlled;
-use crate::types::FlowControlSetting::{Advanced, Medium, Simple};
 use crate::types::TransmissionRange::Single;
 
 pub type MonitorStream<G> = Stream<G, TransmissionType>;
@@ -249,259 +245,49 @@ impl<'a, G: Scope<Timestamp = TDataTime>> DataflowConstructor<G> {
             }
             Once(e1, interval) =>{
                 let (at, stream) = self.create_stream_from_evaluation_plan(visitor, *e1.clone(), options.clone(), let_map);
-                if false {//options.get_flow_control() == Controlled {
-                    if options.get_advanced_flow_control() {
-                        let mut scope = stream.scope();
-                        options.set_past_flow_control_level(Advanced);
-                        let (loop_time_handle, loop_time_stream) = scope.feedback(TimePoint(1));
-                        let (loop_data_handle, loop_data_stream) = scope.feedback(TimePoint(1));
-                        let buffer_input_stream = &self.time_stream.broadcast().time_buffer(&loop_time_stream);
-
-                        let (_, output, output_time, output_data) =
-                            if interval.is_infinite() {
-                                stream
-                                    .distribute(&mut 0, RHS, Temporal, &vec![], &at)
-                                    .data_buffer(&loop_data_stream, options.get_flow_control_batches())
-                                    .once_infinite(visitor, buffer_input_stream, &at, interval, options)
-                            } else {
-                                stream
-                                    .distribute(&mut 0, RHS, Temporal, &vec![], &at)
-                                    .data_buffer(&loop_data_stream, options.get_flow_control_batches())
-                                    .once_finite(&mut 0, buffer_input_stream, &at, interval, options)
-                            };
-
-                        output_time.connect_loop(loop_time_handle);
-                        output_data.connect_loop(loop_data_handle);
-
-                        (at.clone(), output)
-                    } else {
-                        let mut scope = stream.scope();
-                        let (loop_handle, loop_stream) = scope.feedback(TimePoint(1));
-                        if interval.is_infinite() {
-                            options.set_past_flow_control_level(Medium);
-                            let (_, output, _, output_data) = stream
-                                .distribute(&mut 0, RHS, Temporal, &vec![], &at)
-                                .data_buffer(&loop_stream, options.get_flow_control_batches())
-                                .once_infinite(visitor, &self.time_stream.broadcast(), &at, interval, options);
-                            output_data.connect_loop(loop_handle);
-
-                            (at.clone(), output)
-                        } else {
-                            options.set_past_flow_control_level(Simple);
-                            let buffer_input_stream = &self.time_stream.broadcast().time_buffer(&loop_stream);
-                            let (_, output, output_time, _) = stream
-                                .distribute(&mut 0, RHS, Temporal, &vec![], &at)
-                                .once_finite(&mut 0, buffer_input_stream, &at, interval, options);
-                            output_time.connect_loop(loop_handle);
-
-                            (at.clone(), output)
-                        }
-                    }
+                if interval.is_infinite() {
+                    (at.clone(), stream.distribute(&mut 0, RHS, Temporal, &vec![], &at).
+                        once_infinite(visitor, &self.time_stream.broadcast(), &at, interval, options)).1
                 } else {
-                    if interval.is_infinite() {
-                        (at.clone(), stream.distribute(&mut 0, RHS, Temporal, &vec![], &at).
-                            once_infinite(visitor, &self.time_stream.broadcast(), &at, interval, options).1)
-                    } else {
-                        (at.clone(), stream.distribute(&mut 0, RHS, Temporal, &vec![], &at).
-                            once_finite(visitor, &self.time_stream.broadcast(), &at, interval, options).1)
-                    }
+                    (at.clone(), stream.distribute(&mut 0, RHS, Temporal, &vec![], &at).
+                        once_finite(visitor, &self.time_stream.broadcast(), &at, interval, options)).1
                 }
             }
             Eventually(e1, interval) =>{
                 let (at, stream) = self.create_stream_from_evaluation_plan(visitor, *e1.clone(), options.clone(), let_map);
-                if options.get_flow_control() == Controlled {
-                    if options.get_advanced_flow_control() {
-                        //println!(" Advanced flow");
-                        let mut scope = stream.scope();
-                        options.set_future_flow_control_level(Advanced);
-                        let (loop_time_handle, loop_time_stream) = scope.feedback(Top);
-                        let (loop_data_handle, loop_data_stream) = scope.feedback(Top);
-                        let buffer_input_stream = &self.time_stream.broadcast().time_buffer(&loop_time_stream);
-                        let (_, output, output_time, output_data) =
-                            if interval.is_infinite() {
-                                stream
-                                    .distribute(&mut 0, RHS, Temporal, &vec![], &at)
-                                    .data_buffer(&loop_data_stream, options.get_flow_control_batches())
-                                    .eventually_infinite(visitor, &buffer_input_stream,&at, interval, options)
-                            } else {
-                                stream
-                                    .distribute(&mut 0, RHS, Temporal, &vec![], &at)
-                                    .data_buffer(&loop_data_stream, options.get_flow_control_batches())
-                                    .eventually_finite(visitor, &buffer_input_stream,&at, interval, options)
-                            };
-                        output_time.connect_loop(loop_time_handle);
-                        output_data.connect_loop(loop_data_handle);
-
-                        (at.clone(), output)
-                    } else {
-                        //println!(" Simple flow");
-                        let mut scope = stream.scope();
-                        options.set_future_flow_control_level(Simple);
-                        let (loop_handle, loop_stream) = scope.feedback(Top);
-                        let (_, output, _, output_data) =
-                            if interval.is_infinite() {
-                                stream
-                                    .distribute(&mut 0, RHS, Temporal, &vec![], &at)
-                                    .data_buffer(&loop_stream, options.get_flow_control_batches())
-                                    .eventually_infinite(visitor, &self.time_stream.broadcast(), &at, interval, options)
-                            } else {
-                                stream
-                                    .distribute(&mut 0, RHS, Temporal, &vec![], &at)
-                                    .data_buffer(&loop_stream, options.get_flow_control_batches())
-                                    .eventually_finite(visitor, &self.time_stream.broadcast(), &at, interval, options)
-                            };
-                        output_data.connect_loop(loop_handle);
-
-                        (at.clone(), output)
-                    }
+                if interval.is_infinite() {
+                    (at.clone(), stream.distribute(&mut 0, RHS, Temporal, &vec![], &at).
+                        eventually_infinite(visitor, &self.time_stream.broadcast(), &at, interval, options).1)
                 } else {
-                    if interval.is_infinite() {
-                        (at.clone(), stream.distribute(&mut 0, RHS, Temporal, &vec![], &at).
-                            eventually_infinite(visitor, &self.time_stream.broadcast(), &at, interval, options).1)
-                    } else {
-                        (at.clone(), stream.distribute(&mut 0, RHS, Temporal, &vec![], &at).
-                            eventually_finite(visitor, &self.time_stream.broadcast(), &at, interval, options).1)
-                    }
+                    (at.clone(), stream.distribute(&mut 0, RHS, Temporal, &vec![], &at).
+                        eventually_finite(visitor, &self.time_stream.broadcast(), &at, interval, options).1)
                 }
-
             }
             Since(e1, e2, interval) => {
                 let (at, alpha_stream) = self.create_stream_from_evaluation_plan(visitor, *e1.clone(), options.clone(), let_map);
                 let (at1, beta_stream) = self.create_stream_from_evaluation_plan(visitor, *e2.clone(), options.clone(), let_map);
                 if interval.is_infinite() {
-                    if options.get_flow_control() == Controlled {
-                        if options.get_advanced_flow_control() {
-                            options.set_past_flow_control_level(Advanced);
-                            let (loop_time_handle, loop_time_stream) = self.time_stream.scope().feedback(TimePoint(1));
-                            let (loop_alpha_handle, loop_alpha_stream) = alpha_stream.scope().feedback(TimePoint(1));
-                            let (loop_beta_handle, loop_beta_stream) = beta_stream.scope().feedback(TimePoint(1));
-                            let buffer_input_stream = self.time_stream.broadcast().time_buffer(&loop_time_stream);
-                            let (_, output, alpha_output, beta_output, time_output) = alpha_stream
-                                .distribute(&mut 0, LHS, Temporal, &at, &at1)
-                                .data_buffer(&loop_alpha_stream, options.get_flow_control_batches())
-                                .since_infinite(visitor,
-                                              beta_stream
-                                                  .distribute(&mut 0, RHS, Temporal, &at, &at1)
-                                                  .data_buffer(&loop_beta_stream, options.get_flow_control_batches()),
-                                              buffer_input_stream, &at, &at1, interval, options);
-
-                            time_output.connect_loop(loop_time_handle);
-                            beta_output.connect_loop(loop_beta_handle);
-                            alpha_output.connect_loop(loop_alpha_handle);
-
-                            (at1.clone(), output)
-                        } else {
-                            options.set_past_flow_control_level(Simple);
-
-                            let (loop_time_handle, loop_time_stream) = self.time_stream.scope().feedback(TimePoint(1));
-                            let (loop_alpha_handle, loop_alpha_stream) = alpha_stream.scope().feedback(TimePoint(1));
-                            let buffer_input_stream = self.time_stream.broadcast().time_buffer(&loop_time_stream);
-
-                            let (_, output, alpha_output, _beta_output, time_output) = alpha_stream
-                                .distribute(&mut 0, LHS, Temporal, &at, &at1)
-                                .data_buffer(&loop_alpha_stream, options.get_flow_control_batches())
-                                .since_infinite(visitor, beta_stream.distribute(&mut 0, RHS, Temporal, &at, &at1),
-                                              buffer_input_stream, &at, &at1, interval, options);
-
-                            time_output.connect_loop(loop_time_handle);
-                            alpha_output.connect_loop(loop_alpha_handle);
-
-                            (at1.clone(), output)
-                        }
-                    } else {
-                        let (_, output, _,_,_) = alpha_stream.distribute(&mut 0, LHS, Temporal, &at, &at1)
-                            .since_infinite(visitor, beta_stream.distribute(&mut 0, RHS, Temporal, &at, &at1),
-                                          self.time_stream.broadcast(), &at, &at1, interval, options);
-                        (at1.clone(), output)
-                    }
+                    alpha_stream.distribute(&mut 0, LHS, Temporal, &at, &at1)
+                        .since_infinite(visitor, beta_stream.distribute(&mut 0, RHS, Temporal, &at, &at1),
+                                        self.time_stream.broadcast(), &at, &at1, interval, options)
                 } else {
-                    if options.get_flow_control() == Controlled {
-                        if options.get_advanced_flow_control() {
-                            //println!("Case 1");
-                            options.set_past_flow_control_level(Advanced);
-
-                            let (loop_time_handle, loop_time_stream) = self.time_stream.scope().feedback(TimePoint(1));
-                            let (loop_alpha_handle, loop_alpha_stream) = alpha_stream.scope().feedback(TimePoint(1));
-                            let (loop_beta_handle, loop_beta_stream) = beta_stream.scope().feedback(TimePoint(1));
-                            let buffer_input_stream = self.time_stream.broadcast().time_buffer(&loop_time_stream);
-
-
-                            let (_, output, alpha_output, beta_output, time_output) = alpha_stream
-                                .distribute(&mut 0, LHS, Temporal, &at, &at1)
-                                .data_buffer(&loop_alpha_stream, options.get_flow_control_batches())
-                                .since_finite(visitor,
-                                              beta_stream
-                                                           .distribute(&mut 0, RHS, Temporal, &at, &at1)
-                                                           .data_buffer(&loop_beta_stream, options.get_flow_control_batches()),
-                                              buffer_input_stream, &at, &at1, interval, options);
-
-                            time_output.connect_loop(loop_time_handle);
-                            beta_output.connect_loop(loop_beta_handle);
-                            alpha_output.connect_loop(loop_alpha_handle);
-
-                            (at1.clone(), output)
-                        } else {
-                            //println!("Case 2");
-                            options.set_past_flow_control_level(Simple);
-
-                            let (loop_time_handle, loop_time_stream) = self.time_stream.scope().feedback(TimePoint(1));
-                            let (loop_alpha_handle, loop_alpha_stream) = alpha_stream.scope().feedback(TimePoint(1));
-                            let buffer_input_stream = self.time_stream.broadcast().time_buffer(&loop_time_stream);
-
-                            let (_, output, alpha_output, _beta_output, time_output) = alpha_stream
-                                .distribute(&mut 0, LHS, Temporal, &at, &at1)
-                                .data_buffer(&loop_alpha_stream, options.get_flow_control_batches())
-                                .since_finite(visitor, beta_stream.distribute(&mut 0, RHS, Temporal,&at, &at1),
-                                              buffer_input_stream, &at, &at1, interval, options);
-
-                            time_output.connect_loop(loop_time_handle);
-                            alpha_output.connect_loop(loop_alpha_handle);
-
-                            (at1.clone(), output)
-                        }
-                    } else {
-                        //println!("Case 3");
-                        let (_, output, _,_,_) = alpha_stream.distribute(&mut 0, LHS, Temporal, &at, &at1)
-                            .since_finite(visitor, beta_stream.distribute(&mut 0, RHS, Temporal, &at, &at1),
-                                          self.time_stream.broadcast(), &at, &at1, interval, options);
-                        (at1.clone(), output)
-                    }
+                    alpha_stream.distribute(&mut 0, LHS, Temporal, &at, &at1)
+                        .since_finite(visitor, beta_stream.distribute(&mut 0, RHS, Temporal, &at, &at1),
+                                      self.time_stream.broadcast(), &at, &at1, interval, options)
                 }
             }
             Until(e1, e2, interval) => {
                 let (at, lhs) = self.create_stream_from_evaluation_plan(visitor, *e1.clone(), options.clone(), let_map);
                 let (at1, rhs) = self.create_stream_from_evaluation_plan(visitor, *e2.clone(), options.clone(), let_map);
-
-                options.set_future_flow_control_level(Advanced);
-
-                let (loop_time_handle, loop_time_stream) = self.time_stream.scope().feedback(Top);
-                let (loop_alpha_handle, loop_alpha_stream) = lhs.scope().feedback(Top);
-                let (loop_beta_handle, loop_beta_stream) = rhs.scope().feedback(Top);
-                let buffer_input_stream = self.time_stream.broadcast().time_buffer(&loop_time_stream);
-
-                let (attrs, out, alpha_output, beta_output, time_output) = if interval.is_infinite() {
-                        lhs.distribute(&mut 0, LHS, Temporal,&at, &at1)
-                            .data_buffer(&loop_alpha_stream, options.get_flow_control_batches())
-                            .until_infinite(visitor,
-                                          rhs
-                                              .distribute(&mut 0, RHS, Temporal, &at, &at1)
-                                              .data_buffer(&loop_beta_stream, options.get_flow_control_batches()),
-                                          buffer_input_stream, &at, &at1, interval, options)
+                if interval.is_infinite() {
+                    lhs.distribute(&mut 0, LHS, Temporal, &at, &at1)
+                        .until_infinite(visitor, rhs.distribute(&mut 0, RHS, Temporal, &at, &at1),
+                                        self.time_stream.broadcast(), &at, &at1, interval, options)
                 } else {
                     lhs.distribute(&mut 0, LHS, Temporal, &at, &at1)
-                        .data_buffer(&loop_alpha_stream, options.get_flow_control_batches())
-                        .until_finite(visitor,
-                                      rhs
-                                          .distribute(&mut 0, RHS, Temporal,&at, &at1)
-                                          .data_buffer(&loop_beta_stream, options.get_flow_control_batches()),
-                                      buffer_input_stream, &at, &at1, interval, options)
-                };
-
-                time_output.connect_loop(loop_time_handle);
-                beta_output.connect_loop(loop_beta_handle);
-                alpha_output.connect_loop(loop_alpha_handle);
-
-                (attrs, out)
+                        .until_finite(visitor, rhs.distribute(&mut 0, RHS, Temporal, &at, &at1),
+                                      self.time_stream.broadcast(), &at, &at1, interval, options)
+                }
             }
             NegSince(e1, e2, interval) => {
                 let (at, lhs) = self.create_stream_from_evaluation_plan(visitor, *e1.clone(), options.clone(), let_map);

@@ -32,7 +32,7 @@ pub trait FutureOperators<G: Scope<Timestamp = TDataTime>> {
         rhs_attrs: &Vec<String>,
         interval: TimeInterval,
         options: OperatorOptions
-    ) -> (Vec<String>, MonitorStream<G>, MonitorStream<G>, MonitorStream<G>, MonitorStream<G>);
+    ) -> (Vec<String>, MonitorStream<G>);
 
     fn until_infinite(
         self,
@@ -43,7 +43,7 @@ pub trait FutureOperators<G: Scope<Timestamp = TDataTime>> {
         rhs_attrs: &Vec<String>,
         interval: TimeInterval,
         options: OperatorOptions
-    ) -> (Vec<String>, MonitorStream<G>, MonitorStream<G>, MonitorStream<G>, MonitorStream<G>);
+    ) -> (Vec<String>, MonitorStream<G>);
 
     fn next(
         &self,
@@ -60,7 +60,7 @@ pub trait FutureOperators<G: Scope<Timestamp = TDataTime>> {
         attrs: &Vec<String>,
         interval: TimeInterval,
         options: OperatorOptions,
-    ) -> (Vec<String>, MonitorStream<G>, MonitorStream<G>, MonitorStream<G>);
+    ) -> (Vec<String>, MonitorStream<G>);
 
     fn eventually_infinite(
         &self,
@@ -69,7 +69,7 @@ pub trait FutureOperators<G: Scope<Timestamp = TDataTime>> {
         attrs: &Vec<String>,
         interval: TimeInterval,
         options: OperatorOptions,
-    ) -> (Vec<String>, MonitorStream<G>, MonitorStream<G>, MonitorStream<G>);
+    ) -> (Vec<String>, MonitorStream<G>);
 
     fn neg_until(
         self,
@@ -83,10 +83,9 @@ pub trait FutureOperators<G: Scope<Timestamp = TDataTime>> {
     ) -> (Vec<String>, MonitorStream<G>);
 }
 
-// todo rewrite functions that takes a Vec<usize> instead of simple usize, to reduce number of loops and top level loops
 
 impl<G: Scope<Timestamp = TDataTime>> FutureOperators<G> for MonitorStream<G> {
-    fn until_finite(self, visitor: &mut usize, rhs_stream: MonitorStream<G>, time_stream: TimeStream<G>, lhs_attrs: &Vec<String>, rhs_attrs: &Vec<String>, interval: TimeInterval, options: OperatorOptions) -> (Vec<String>, MonitorStream<G>, MonitorStream<G>, MonitorStream<G>, MonitorStream<G>) {
+    fn until_finite(self, visitor: &mut usize, rhs_stream: MonitorStream<G>, time_stream: TimeStream<G>, lhs_attrs: &Vec<String>, rhs_attrs: &Vec<String>, interval: TimeInterval, _options: OperatorOptions) -> (Vec<String>, MonitorStream<G>) {
         // update visitor
         *visitor = visitor.clone() + 1;
         // get the common subset and the location of the key variables in the rhs
@@ -99,15 +98,14 @@ impl<G: Scope<Timestamp = TDataTime>> FutureOperators<G> for MonitorStream<G> {
         let mut results: HashMap<Valuation, Vec<TransmissionRange>> = HashMap::with_capacity(8);
 
         let top_chain = Antichain::from_elem(Top);
-        let level = options.get_future_flow_control_level();
         let relevant_range = if interval.get_raw_start() == 0 { relevant_range_0_b } else { relevant_range_a_b };
 
-        let (output_stream, alpha_feedback, beta_feedback, time_feedback) = self.future_ternary_frontier_flow_control(
+        let output_stream = self.future_ternary_frontier(
             &rhs_stream, &time_stream, Pipeline, Pipeline, Pipeline, "Until finite",move |capability, _| {
             let mut notificator = FrontierNotificator::default();
             let mut cap = Some(capability);
 
-            move |time_input, lhs_input,  rhs_input, output, alpha_output, beta_output, time_output| {
+            move |time_input, lhs_input,  rhs_input, output| {
                 time_input.for_each(|time, time_vec| {
                     if let TimePoint(tp) = time.time().clone() {
                         notificator.notify_at(time.delayed(&TimePoint(tp)));
@@ -124,8 +122,6 @@ impl<G: Scope<Timestamp = TDataTime>> FutureOperators<G> for MonitorStream<G> {
                                 }
                             }
                         }
-
-                        if level == Simple || level == Advanced { time_output.session(&time).give(vec![]); }
                     }
                 });
 
@@ -155,8 +151,6 @@ impl<G: Scope<Timestamp = TDataTime>> FutureOperators<G> for MonitorStream<G> {
                                 }
                             }
                         };
-
-                        if level == Simple || level == Advanced { alpha_output.session(&time).give(vec![]); }
                     }
                 });
 
@@ -184,8 +178,6 @@ impl<G: Scope<Timestamp = TDataTime>> FutureOperators<G> for MonitorStream<G> {
                                 }
                             };
                         }
-
-                        if level == Advanced { beta_output.session(&time).give(vec![]); }
                     }
                 });
 
@@ -228,10 +220,10 @@ impl<G: Scope<Timestamp = TDataTime>> FutureOperators<G> for MonitorStream<G> {
             }
         });
 
-        (rhs_attrs.clone(), output_stream, alpha_feedback, beta_feedback, time_feedback)
+        (rhs_attrs.clone(), output_stream)
     }
 
-    fn until_infinite(self, visitor: &mut usize, rhs_stream: MonitorStream<G>, time_stream: TimeStream<G>, lhs_attrs: &Vec<String>, rhs_attrs: &Vec<String>, interval: TimeInterval, options: OperatorOptions) -> (Vec<String>, MonitorStream<G>, MonitorStream<G>, MonitorStream<G>, MonitorStream<G>) {
+    fn until_infinite(self, visitor: &mut usize, rhs_stream: MonitorStream<G>, time_stream: TimeStream<G>, lhs_attrs: &Vec<String>, rhs_attrs: &Vec<String>, interval: TimeInterval, _options: OperatorOptions) -> (Vec<String>, MonitorStream<G>) {
         *visitor = visitor.clone() + 1;
         // get the common subset and the location of the key variables in the rhs
         let (_, rhs_index_location) = get_common_variables(lhs_attrs.clone(), rhs_attrs.clone());
@@ -244,7 +236,6 @@ impl<G: Scope<Timestamp = TDataTime>> FutureOperators<G> for MonitorStream<G> {
         let mut results: HashMap<Valuation, Vec<TransmissionRange>> = HashMap::with_capacity(8);
 
         let top_chain = Antichain::from_elem(Top);
-        let level = options.get_future_flow_control_level();
         let relevant_range = if interval.get_raw_start() == 0 { relevant_range_0_b } else { relevant_range_a_b };
 
         let (output_stream, alpha_feedback, beta_feedback, time_feedback) = self.future_ternary_frontier_flow_control(
@@ -271,8 +262,6 @@ impl<G: Scope<Timestamp = TDataTime>> FutureOperators<G> for MonitorStream<G> {
                                 }
                             }
                         }
-
-                        if level == Simple || level == Advanced { time_output.session(&time).give(vec![]); }
                     }
                 });
 
@@ -301,8 +290,6 @@ impl<G: Scope<Timestamp = TDataTime>> FutureOperators<G> for MonitorStream<G> {
                                 }
                             }
                         }
-
-                        if level == Simple || level == Advanced { alpha_output.session(&time).give(vec![]); }
                     }
                 });
 
@@ -330,8 +317,6 @@ impl<G: Scope<Timestamp = TDataTime>> FutureOperators<G> for MonitorStream<G> {
                                 }
                             }
                         }
-
-                        if level == Advanced { beta_output.session(&time).give(vec![]); }
                     }
                 });
 
@@ -385,7 +370,7 @@ impl<G: Scope<Timestamp = TDataTime>> FutureOperators<G> for MonitorStream<G> {
             }
         });
 
-        (rhs_attrs.clone(), output_stream, alpha_feedback, beta_feedback, time_feedback)
+        (rhs_attrs.clone(), output_stream)
     }
 
     fn next(&self, visitor: &mut usize, time_stream: &Stream<G, usize>, attrs: &Vec<String>, interval : TimeInterval) -> (Vec<String>, MonitorStream<G>) {
@@ -485,10 +470,9 @@ impl<G: Scope<Timestamp = TDataTime>> FutureOperators<G> for MonitorStream<G> {
         (attrs.clone(), output)
     }
 
-    fn eventually_finite(&self, visitor: &mut usize, time_stream: &TimeStream<G>, attrs: &Vec<String>, interval: TimeInterval, options: OperatorOptions) -> (Vec<String>, MonitorStream<G>, MonitorStream<G>, MonitorStream<G>) {
+    fn eventually_finite(&self, visitor: &mut usize, time_stream: &TimeStream<G>, attrs: &Vec<String>, interval: TimeInterval, _options: OperatorOptions) -> (Vec<String>, MonitorStream<G>) {
         *visitor = visitor.clone() + 1;
         let mut obs_seq = ObservationSequence::init(Future);
-        let level = options.get_future_flow_control_level();
         let top_chain = Antichain::from_elem(Top);
 
         let mut results: HashMap<Valuation, Vec<TransmissionRange>> = HashMap::with_capacity(8);
@@ -496,11 +480,11 @@ impl<G: Scope<Timestamp = TDataTime>> FutureOperators<G> for MonitorStream<G> {
 
         let once_relevant_range = if interval.get_raw_start() == 0 { relevant_range_0_b } else { relevant_range_a_b };
 
-        let (output_stream, output_time, output_data) = self.future_binary_frontier_flow_control(time_stream, Pipeline, Pipeline, "Eventually finite", move |capability, _info| {
+        let output_stream = self.future_binary_frontier(time_stream, Pipeline, Pipeline, "Eventually finite", move |capability, _info| {
             let mut notifier = FrontierNotificator::default();
             let mut cap = Some(capability);
 
-            move |time_input, data_input, output, time_feedback, data_feedback| {
+            move |time_input, data_input, output| {
                 time_input.for_each(|time, data| {
                     if let TimePoint(tp) = time.time().clone() {
                         notifier.notify_at(time.delayed(&TimePoint(tp)));
@@ -515,10 +499,6 @@ impl<G: Scope<Timestamp = TDataTime>> FutureOperators<G> for MonitorStream<G> {
                                 let vals = beta_sats.update(interval, &mut obs_seq, relevant_range.clone());
                                 if !vals.is_empty() { ranges_to_result(tup.clone(), vals, &mut results);}
                             }
-                        }
-
-                        if level == Simple || level == Advanced {
-                            time_feedback.session(&time).give(vec![]);
                         }
                     }
                 });
@@ -548,10 +528,6 @@ impl<G: Scope<Timestamp = TDataTime>> FutureOperators<G> for MonitorStream<G> {
 
                                 if !vals.is_empty() { ranges_to_result(tuple, vals, &mut results);}
                             }
-                        }
-
-                        if level == Simple || level == Advanced {
-                            data_feedback.session(&time).give(vec![]);
                         }
                     }
                 });
@@ -596,13 +572,12 @@ impl<G: Scope<Timestamp = TDataTime>> FutureOperators<G> for MonitorStream<G> {
             }
         });
 
-        (attrs.clone(), output_stream, output_time, output_data)
+        (attrs.clone(), output_stream)
     }
 
-    fn eventually_infinite(&self, visitor: &mut usize, time_stream: &TimeStream<G>, attrs: &Vec<String>, interval: TimeInterval, options: OperatorOptions) -> (Vec<String>, MonitorStream<G>, MonitorStream<G>, MonitorStream<G>) {
+    fn eventually_infinite(&self, visitor: &mut usize, time_stream: &TimeStream<G>, attrs: &Vec<String>, interval: TimeInterval, _options: OperatorOptions) -> (Vec<String>, MonitorStream<G>) {
         *visitor = visitor.clone() + 1;
         let mut obs_seq = ObservationSequence::init(Future);
-        let level = options.get_future_flow_control_level();
         let top_chain = Antichain::from_elem(Top);
 
         let mut results: HashMap<Valuation, Vec<TransmissionRange>> = HashMap::with_capacity(8);
@@ -626,8 +601,6 @@ impl<G: Scope<Timestamp = TDataTime>> FutureOperators<G> for MonitorStream<G> {
                                 if !vals.is_empty() { ranges_to_result(tup.clone(), vals, &mut results);}
                             }
                         }
-
-                        if level == Simple || level == Advanced { time_feedback.session(&time).give(vec![]); }
                     }
                 });
 
@@ -657,8 +630,6 @@ impl<G: Scope<Timestamp = TDataTime>> FutureOperators<G> for MonitorStream<G> {
                                 if !vals.is_empty() { ranges_to_result(tuple, vals, &mut results);}
                             }
                         }
-
-                        if level == Simple || level == Advanced { data_feedback.session(&time).give(vec![]); }
                     }
                 });
 
@@ -698,7 +669,7 @@ impl<G: Scope<Timestamp = TDataTime>> FutureOperators<G> for MonitorStream<G> {
             }
         });
 
-        (attrs.clone(), output_stream, output_time, output_data)
+        (attrs.clone(), output_stream)
     }
 
     fn neg_until(self, visitor: &mut usize, rhs_stream: MonitorStream<G>, time_stream: Stream<G, usize>, lhs_attrs: &Vec<String>, rhs_attrs: &Vec<String>, interval: TimeInterval, _options: OperatorOptions) -> (Vec<String>, MonitorStream<G>) {
