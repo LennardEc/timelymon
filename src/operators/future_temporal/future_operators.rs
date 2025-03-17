@@ -20,7 +20,6 @@ use crate::operators::future_temporal::future_shared_functionalities::{relevant_
 use crate::operators::temporal_shared_functions::{ranges_to_result};
 use crate::parser::formula_syntax_tree::Constant;
 use crate::timeunits::TimeInterval;
-use crate::types::FlowControlSetting::{Advanced, Simple};
 
 pub trait FutureOperators<G: Scope<Timestamp = TDataTime>> {
     fn until_finite(
@@ -238,12 +237,12 @@ impl<G: Scope<Timestamp = TDataTime>> FutureOperators<G> for MonitorStream<G> {
         let top_chain = Antichain::from_elem(Top);
         let relevant_range = if interval.get_raw_start() == 0 { relevant_range_0_b } else { relevant_range_a_b };
 
-        let (output_stream, alpha_feedback, beta_feedback, time_feedback) = self.future_ternary_frontier_flow_control(
+        let output_stream = self.future_ternary_frontier(
             &rhs_stream, &time_stream, Pipeline, Pipeline, Pipeline, "Until finite", move |capability, _| {
             let mut notificator = FrontierNotificator::default();
             let mut cap = Some(capability);
 
-            move |time_input, lhs_input,  rhs_input, output, alpha_output, beta_output, time_output| {
+            move |time_input, lhs_input,  rhs_input, output| {
                 time_input.for_each(|time, data| {
                     if let TimePoint(tp) = time.time().clone() {
                         notificator.notify_at(time.delayed(&TimePoint(tp)));
@@ -583,11 +582,11 @@ impl<G: Scope<Timestamp = TDataTime>> FutureOperators<G> for MonitorStream<G> {
         let mut results: HashMap<Valuation, Vec<TransmissionRange>> = HashMap::with_capacity(8);
         let mut betas: HashMap<Vec<Constant>, Box<dyn OverlapFreeSequencesFuture>> = HashMap::with_capacity(8);
 
-        let (output_stream, output_time, output_data) = self.future_binary_frontier_flow_control(time_stream, Pipeline, Pipeline, "Eventually infinite", move |capability, _info| {
+        let output_stream = self.future_binary_frontier(time_stream, Pipeline, Pipeline, "Eventually infinite", move |capability, _info| {
             let mut notifier = FrontierNotificator::default();
             let mut cap = Some(capability);
 
-            move |time_input, data_input, output, time_feedback, data_feedback| {
+            move |time_input, data_input, output| {
                 time_input.for_each(|time, data| {
                     if let TimePoint(tp) = time.time().clone() {
                         notifier.notify_at(time.delayed(&TimePoint(tp)));

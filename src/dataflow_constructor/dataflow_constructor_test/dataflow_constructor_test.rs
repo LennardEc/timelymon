@@ -229,7 +229,7 @@ mod tests {
     }
 
     #[test]
-    fn conj_and_let_simple() {
+    fn conj_and_let_simple_cross_product() {
         let data = vec![
             vec!["P(2)", "Q(1)"],
             vec!["P(0)", "Q(0)"]];
@@ -277,7 +277,7 @@ mod tests {
             vec!["a(3)", "b(4)"]
         ];
 
-        let times = vec![(0,0), (1,1)];
+        let times = vec![(0,0), (1,1), (2,2)];
         let policy = "LETPAST rec(x) = (a(x) OR ONCE [1,10) rec(x)) IN rec(x) AND b(x)".to_string();
         let expected = vec![(1, vec![vec![Int(4)]]), ];
         test_dataflow_unordered(policy, data, times, expected);

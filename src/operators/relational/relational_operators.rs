@@ -14,7 +14,6 @@ use crate::operators::data_structures::satisfaction_sequence::satisfaction_seque
 use crate::operators::data_structures::satisfaction_sequence::types::BetaFrontierInfo;
 use crate::operators::data_structures::satisfaction_sequence::types::BetaFrontierInfo::{AllElapsed, ElapsedUpTo, NoneElapsed};
 use crate::operators::relational::relational_operators::JoinWithSide::{Lhs, Rhs};
-use crate::parser::formula_syntax_tree::Constant::Int;
 use crate::types::TransmissionRange::Single;
 
 pub trait RelationalOperators<G: Scope<Timestamp = TDataTime>> {
@@ -70,7 +69,6 @@ pub trait RelationalOperators<G: Scope<Timestamp = TDataTime>> {
     rhs_attrs: &Vec<String>,
     ) -> (Vec<String>, MonitorStream<G>);
 }
-
 
 impl<G: Scope<Timestamp = TDataTime>> RelationalOperators<G> for MonitorStream<G> {
     fn join(&self, visitor: &mut usize, rhs_stream: &MonitorStream<G>, lhs_attrs: &Vec<String>, rhs_attrs: &Vec<String>, ) -> (Vec<String>, MonitorStream<G>) {
@@ -326,7 +324,7 @@ impl<G: Scope<Timestamp = TDataTime>> RelationalOperators<G> for MonitorStream<G
                     }
 
                     notificator.for_each(&[lhs_input.frontier(), rhs_input.frontier()], |time, _| {
-                        if let TimePoint(tp) = time.time().clone() {
+                        if let TimePoint(_tp) = time.time().clone() {
                             /*alpha_stash.retain(|_, alpha_sats| {
                                 !alpha_sats.clean_up_to(tp)
                             });
@@ -422,7 +420,7 @@ impl<G: Scope<Timestamp = TDataTime>> RelationalOperators<G> for MonitorStream<G
                 }
 
                 notificator.for_each(&[lhs_input.frontier(), rhs_input.frontier()], |time, _| {
-                    if let TimePoint(tp) = time.time().clone() {
+                    if let TimePoint(_tp) = time.time().clone() {
                         /*stash.retain(|_, (alpha_sats, beta_sats)| {
                             !alpha_sats.clean_up_to(tp) && !beta_sats.clean_up_to(tp)
                         });*/

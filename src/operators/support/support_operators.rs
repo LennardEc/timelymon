@@ -120,7 +120,10 @@ impl<G: Scope<Timestamp = TDataTime>> SupportOperators<G> for MonitorStream<G> {
                                         tmp_res += &*format!("@{ts} (time point {}): {}\n", tp, format_record(arg.clone()));
                                         false } else { true }
                                 });
-                                if "".to_string() != tmp_res { println!("{}", tmp_res) }
+
+                                if "".to_string() != tmp_res {
+                                    print!("{}", remove_last_two_if_matching(&*tmp_res, "\n"));
+                                }
                             }
                         }
                     });
@@ -140,7 +143,10 @@ impl<G: Scope<Timestamp = TDataTime>> SupportOperators<G> for MonitorStream<G> {
                                     }
                                 }
                             }
-                            if "".to_string() != tmp_res { println!("{}", tmp_res) }
+
+                            if "".to_string() != tmp_res {
+                                print!("{}", remove_last_two_if_matching(&*tmp_res, "\n"));
+                            }
                         }
                     });
                 });
@@ -188,7 +194,7 @@ impl<G: Scope<Timestamp = TDataTime>> SupportOperators<G> for MonitorStream<G> {
                     });
 
                     if counter >= batch_size {
-                        println!("{}", res);
+                        print!("{}", remove_last_two_if_matching(&*res, "\n"));
                         res = "".to_string();
                         counter = 0;
                     }
@@ -261,4 +267,17 @@ fn split_ranges_into_global_segments(ranges: Vec<TransmissionRange>, y: usize, p
     }
 
     final_res
+}
+
+fn remove_last_two_if_matching(s: &str, pattern: &str) -> String {
+    // Check if the string has at least two characters
+    if s.len() >= 2 {
+        // Get the last two characters
+        let last_two = &s[s.len() - 2..];
+        // Check if the last two characters match the pattern
+        if last_two == pattern { return s[..s.len() - 2].to_string(); }
+    }
+
+    // Return the original string if the pattern doesn't match or the string is too short
+    s.to_string()
 }
