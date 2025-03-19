@@ -89,7 +89,6 @@ impl<G: Scope<Timestamp = TDataTime>> PastOperators<G> for MonitorStream<G> {
         *visitor = visitor.clone() + 1;
         // get the common subset and the location of the key variables in the rhs
         let (_, rhs_index_location) = get_common_variables(lhs_attrs.clone(), rhs_attrs.clone());
-        //println!("Since finite {:?}", interval);
 
         // data structures
         // alpha_tuple -> SatisfactionDs
@@ -103,10 +102,10 @@ impl<G: Scope<Timestamp = TDataTime>> PastOperators<G> for MonitorStream<G> {
         let top_chain = Antichain::from_elem(Top);
         let relevant_range = if interval.get_raw_start() == 0 { relevant_range_0_b } else { relevant_range_since_a_b };
 
-        let output_stream =
-            self.past_ternary_frontier(&rhs_stream, &time_stream, Pipeline, Pipeline, Pipeline, "Since finite", summary, move |capability, _| {
+        let output_stream = self.past_ternary_frontier(&rhs_stream, &time_stream, Pipeline, Pipeline, Pipeline, "Since finite", summary, move |capability, _| {
             let mut notificator = FrontierNotificator::default();
-                let mut cap = Some(if interval.get_raw_start() == 0 { capability } else { capability.delayed(&TimePoint(1))});
+            let mut minimal_beta_cap = MinimalCapabilityRetainerData::init();
+            let mut cap = Some(if interval.get_raw_start() == 0 { capability } else { capability.delayed(&TimePoint(1))});
 
             move |time_input, lhs_input,  rhs_input, output| {
                 time_input.for_each(|time, data| {
@@ -130,19 +129,12 @@ impl<G: Scope<Timestamp = TDataTime>> PastOperators<G> for MonitorStream<G> {
                             }
                         }
                     }
-
-                    if !results.is_empty() {
-                        let lowest_tp = results.iter().map(|(_, vec)| vec[0].start()).min().unwrap();
-                        let send_result = results.drain().map(|(tup, data)| (tup, data)).collect::<Vec<(Valuation, Vec<TransmissionRange>)>>();
-                        if let Some(capas) = cap.as_mut() {
-                            output.session(&capas.delayed(&TimePoint(lowest_tp))).give(send_result);
-                        }
-                    }
                 });
 
                 lhs_input.for_each(|time, data| {
                     if let TimePoint(tp) = time.time().clone() {
-                        notificator.notify_at(time.delayed(&TimePoint(tp+off_set)));
+                        minimal_beta_cap.register_capability(time.delayed(&TimePoint(tp+off_set)));
+                        //notificator.notify_at(time.delayed(&TimePoint(tp+off_set)));
                         for transmission_data in data.drain(..) {
                             for (tuple, sats) in transmission_data {
                                 if alphas.contains_key(&tuple) {
@@ -167,20 +159,13 @@ impl<G: Scope<Timestamp = TDataTime>> PastOperators<G> for MonitorStream<G> {
                             }
                         }
                     }
-
-                    if !results.is_empty() {
-                        let lowest_tp = results.iter().map(|(_, vec)| vec[0].start()).min().unwrap();
-                        let send_result = results.drain().map(|(tup, data)| (tup, data)).collect::<Vec<(Valuation, Vec<TransmissionRange>)>>();
-                        if let Some(capas) = cap.as_mut() {
-                            output.session(&capas.delayed(&TimePoint(lowest_tp))).give(send_result);
-                        }
-                    }
                 });
 
 
                 rhs_input.for_each(|time, data| {
                     if let TimePoint(tp) = time.time().clone() {
-                        notificator.notify_at(time.delayed(&TimePoint(tp+off_set)));
+                        minimal_beta_cap.register_capability(time.delayed(&TimePoint(tp+off_set)));
+                        //notificator.notify_at(time.delayed(&TimePoint(tp+off_set)));
                         for transmission_data in data.drain(..) {
                             for (tuple, sats) in transmission_data {
                                 let key_assignments = split_keys_values(tuple.clone(), rhs_index_location.clone());
@@ -202,23 +187,33 @@ impl<G: Scope<Timestamp = TDataTime>> PastOperators<G> for MonitorStream<G> {
                             }
                         }
                     }
-
-                    if !results.is_empty() {
-                        let lowest_tp = results.iter().map(|(_, vec)| vec[0].start()).min().unwrap();
-                        let send_result = results.drain().map(|(tup, data)| (tup, data)).collect::<Vec<(Valuation, Vec<TransmissionRange>)>>();
-                        if let Some(capas) = cap.as_mut() {
-                            output.session(&capas.delayed(&TimePoint(lowest_tp))).give(send_result);
-                        }
-                    }
                 });
 
-                notificator.for_each(&[time_input.frontier(), lhs_input.frontier(), rhs_input.frontier()], |time, _| {
+                if !results.is_empty() {
+                    let lowest_tp = results.iter().map(|(_, vec)| vec[0].start()).min().unwrap();
+                    let send_result = results.drain().map(|(tup, data)| (tup, data)).collect::<Vec<(Valuation, Vec<TransmissionRange>)>>();
+
+                    if let Some(capas) = cap.as_mut() {
+                        output
+                            .session(&minimal_beta_cap.compare_and_get_lower(capas.clone()).delayed(&TimePoint(lowest_tp)))
+                            .give(send_result);
+                    } else {
+                        output
+                            .session(&minimal_beta_cap.get_capability().delayed(&TimePoint(lowest_tp)))
+                            .give(send_result)
+                    }
+                }
+
+                minimal_beta_cap.reset();
+
+
+                notificator.for_each(&[time_input.frontier()], |time, _| {
                     if let TimePoint(tp) = time.time().clone() {
                         if let Some(capas) = cap.as_mut() {
                             capas.downgrade(&TimePoint(tp));
                         }
 
-                        alphas.retain(|_, alpha| {
+                        /*alphas.retain(|_, alpha| {
                             alpha.clean_up(tp, &mut obs_seq)
                         });
 
@@ -239,11 +234,11 @@ impl<G: Scope<Timestamp = TDataTime>> PastOperators<G> for MonitorStream<G> {
                             if frontier_ts > interval.get_raw_end() {
                                 obs_seq.clean_up(frontier_ts - interval.get_raw_end())
                             }
-                        }
+                        }*/
                     }
                 });
 
-                if [lhs_input.frontier(), rhs_input.frontier(), time_input.frontier()].iter().all(|f| !f.less_equal(&Top) || f.frontier() == top_chain.borrow()) {
+                if [time_input.frontier()].iter().all(|f| !f.less_equal(&Top) || f.frontier() == top_chain.borrow()) {
                     cap = None;
                 }
             }
@@ -270,9 +265,9 @@ impl<G: Scope<Timestamp = TDataTime>> PastOperators<G> for MonitorStream<G> {
         let summary = if interval.get_raw_start() == 0 { TimePoint(0) } else { TimePoint(1) };
         let off_set = if interval.get_raw_start() == 0 { 0usize } else { 1usize };
 
-        let output_stream =
-            self.past_ternary_frontier(&rhs_stream, &time_stream, Pipeline, Pipeline, Pipeline, "Since infinite", summary, move |capability, _| {
+        let output_stream = self.past_ternary_frontier(&rhs_stream, &time_stream, Pipeline, Pipeline, Pipeline, "Since infinite", summary, move |capability, _| {
             let mut notificator = FrontierNotificator::default();
+            let mut minimal_beta_cap = MinimalCapabilityRetainerData::init();
             let mut cap = Some(if interval.get_raw_start() == 0 { capability } else { capability.delayed(&TimePoint(1))});
 
             move |time_input, lhs_input,  rhs_input, output| {
@@ -299,19 +294,12 @@ impl<G: Scope<Timestamp = TDataTime>> PastOperators<G> for MonitorStream<G> {
                             }
                         }
                     }
-
-                    if !results.is_empty() {
-                        let lowest_tp = results.iter().map(|(_, vec)| vec[0].start()).min().unwrap();
-                        let send_result = results.drain().map(|(tup, data)| (tup, data)).collect::<Vec<(Valuation, Vec<TransmissionRange>)>>();
-                        if let Some(capas) = cap.as_mut() {
-                            output.session(&capas.delayed(&TimePoint(lowest_tp))).give(send_result);
-                        }
-                    }
                 });
 
                 lhs_input.for_each(|time, data| {
                     if let TimePoint(tp) = time.time().clone() {
-                        notificator.notify_at(time.delayed(&TimePoint(tp+off_set)));
+                        minimal_beta_cap.register_capability(time.delayed(&TimePoint(tp+off_set)));
+                        //notificator.notify_at(time.delayed(&TimePoint(tp+off_set)));
                         for transmission_data in data.drain(..) {
                             for (tuple, sats) in transmission_data {
                                 if alphas.contains_key(&tuple) {
@@ -334,21 +322,13 @@ impl<G: Scope<Timestamp = TDataTime>> PastOperators<G> for MonitorStream<G> {
                             }
                         }
                     }
-
-                    if !results.is_empty() {
-                        let lowest_tp = results.iter().map(|(_, vec)| vec[0].start()).min().unwrap();
-                        let send_result = results.drain().map(|(tup, data)| (tup, data)).collect::<Vec<(Valuation, Vec<TransmissionRange>)>>();
-                        if let Some(capas) = cap.as_mut() {
-                            output.session(&capas.delayed(&TimePoint(lowest_tp))).give(send_result);
-                        }
-                    }
                 });
 
 
                 rhs_input.for_each(|time, data| {
                     if let TimePoint(tp) = time.time().clone() {
-                        notificator.notify_at(time.delayed(&TimePoint(tp+off_set)));
-
+                        minimal_beta_cap.register_capability(time.delayed(&TimePoint(tp+off_set)));
+                        //notificator.notify_at(time.delayed(&TimePoint(tp+off_set)));
                         for transmission_data in data.drain(..) {
                             for (tuple, sats) in transmission_data {
                                 let key_assignments = split_keys_values(tuple.clone(), rhs_index_location.clone());
@@ -370,23 +350,33 @@ impl<G: Scope<Timestamp = TDataTime>> PastOperators<G> for MonitorStream<G> {
                             }
                         }
                     }
-
-                    if !results.is_empty() {
-                        let lowest_tp = results.iter().map(|(_, vec)| vec[0].start()).min().unwrap();
-                        let send_result = results.drain().map(|(tup, data)| (tup, data)).collect::<Vec<(Valuation, Vec<TransmissionRange>)>>();
-                        if let Some(capas) = cap.as_mut() {
-                            output.session(&capas.delayed(&TimePoint(lowest_tp))).give(send_result);
-                        }
-                    }
                 });
 
-                notificator.for_each(&[time_input.frontier(), lhs_input.frontier(), rhs_input.frontier()], |time, _| {
+                if !results.is_empty() {
+                    let lowest_tp = results.iter().map(|(_, vec)| vec[0].start()).min().unwrap();
+                    let send_result = results.drain().map(|(tup, data)| (tup, data)).collect::<Vec<(Valuation, Vec<TransmissionRange>)>>();
+
+                    if let Some(capas) = cap.as_mut() {
+                        output
+                            .session(&minimal_beta_cap.compare_and_get_lower(capas.clone()).delayed(&TimePoint(lowest_tp)))
+                            .give(send_result);
+                    } else {
+                        output
+                            .session(&minimal_beta_cap.get_capability().delayed(&TimePoint(lowest_tp)))
+                            .give(send_result)
+                    }
+                }
+
+                minimal_beta_cap.reset();
+
+
+                notificator.for_each(&[time_input.frontier()], |time, _| {
                     if let TimePoint(tp) = time.time().clone() {
                         if let Some(capas) = cap.as_mut() {
                             capas.downgrade(&TimePoint(tp));
                         }
 
-                        alphas.retain(|_, alpha| {
+                        /*alphas.retain(|_, alpha| {
                             alpha.clean_up(tp, &mut obs_seq)
                         });
 
@@ -406,11 +396,11 @@ impl<G: Scope<Timestamp = TDataTime>> PastOperators<G> for MonitorStream<G> {
                         if flag && min_active_tp > 0 {
                             let to_remove = min_active_tp-1;
                             if to_remove <= tp { obs_seq.clean_up(to_remove); }
-                        }
+                        }*/
                     }
                 });
 
-                if [lhs_input.frontier(), rhs_input.frontier(), time_input.frontier()].iter().all(|f| !f.less_equal(&Top) || f.frontier() == top_chain.borrow()) {
+                if [time_input.frontier()].iter().all(|f| !f.less_equal(&Top) || f.frontier() == top_chain.borrow()) {
                     cap = None;
                 }
             }
@@ -792,13 +782,18 @@ impl<G: Scope<Timestamp = TDataTime>> PastOperators<G> for MonitorStream<G> {
 
         let output_stream = self.past_ternary_frontier(&rhs_stream, &time_stream,Pipeline, Pipeline, Pipeline, "Negative Since", summary,move |capability, _| {
             let mut clean_up_notificator = FrontierNotificator::default();
+            let mut minimal_beta_cap = MinimalCapabilityRetainerData::init();
             let mut cap = Some(if interval.get_raw_start() == 0 { capability } else { capability.delayed(&TimePoint(1))});
+
+            // todo after time elapsed. follow lhs and only drop on advancement, retain until elapsed.
+            // challenge advancement without data
 
             move |time_input, lhs_input,  rhs_input, output| {
                 time_input.for_each(|time, data| {
                     if let TimePoint(tp) = time.time().clone() {
                         max_tp = if let Some(curr_max_tp) = max_tp { Some(max(curr_max_tp, tp)) } else { Some(tp) };
                         clean_up_notificator.notify_at(time.delayed(&TimePoint(tp+off_set)));
+                        minimal_beta_cap.register_capability(time.delayed(&TimePoint(tp+off_set)));
                         for ts in data.drain(..) {
                             if !(interval.is_infinite() && interval.get_raw_start() == 0) {
                                 obs_seq.insert(tp, ts);
@@ -810,7 +805,7 @@ impl<G: Scope<Timestamp = TDataTime>> PastOperators<G> for MonitorStream<G> {
                 lhs_input.for_each(|time, data| {
                     if let TimePoint(tp) = time.time().clone() {
                         max_tp = if let Some(curr_max_tp) = max_tp { Some(max(curr_max_tp, tp)) } else { Some(tp) };
-                        clean_up_notificator.notify_at(time.delayed(&TimePoint(tp+off_set)));
+                        minimal_beta_cap.register_capability(time.delayed(&TimePoint(tp+off_set)));
                         for transmission_data in data.drain(..) {
                             for (tuple, sats) in transmission_data {
                                 if alphas.contains_key(&tuple) {
@@ -832,7 +827,7 @@ impl<G: Scope<Timestamp = TDataTime>> PastOperators<G> for MonitorStream<G> {
                 rhs_input.for_each(|time, data| {
                     if let TimePoint(tp) = time.time().clone() {
                         max_tp = if let Some(curr_max_tp) = max_tp { Some(max(curr_max_tp, tp)) } else { Some(tp) };
-                        clean_up_notificator.notify_at(time.delayed(&TimePoint(tp+off_set)));
+                        minimal_beta_cap.register_capability(time.delayed(&TimePoint(tp+off_set)));
                         for transmission_data in data.drain(..) {
                             for (tuple, sats) in transmission_data {
                                 let key_assignments = split_keys_values(tuple.clone(), rhs_index_location.clone());
@@ -854,7 +849,6 @@ impl<G: Scope<Timestamp = TDataTime>> PastOperators<G> for MonitorStream<G> {
                     }
                 });
 
-
                 let lhs_frontier = lhs_input.frontier().frontier();
                 let frontier_lhs = lhs_frontier.as_option();
                 let max_relevant_tp = if let Some(TimePoint(curr_frontier_tp)) = frontier_lhs {
@@ -874,18 +868,27 @@ impl<G: Scope<Timestamp = TDataTime>> PastOperators<G> for MonitorStream<G> {
                 if !results.is_empty() {
                     let lowest_tp = results.iter().map(|(_, vec)| vec[0].start()).min().unwrap();
                     let send_result = results.drain().map(|(tup, data)| (tup, data)).collect::<Vec<(Valuation, Vec<TransmissionRange>)>>();
+
                     if let Some(capas) = cap.as_mut() {
-                        output.session(&capas.delayed(&TimePoint(lowest_tp))).give(send_result);
+                        output
+                            .session(&minimal_beta_cap.compare_and_get_lower(capas.clone()).delayed(&TimePoint(lowest_tp)))
+                            .give(send_result);
+                    } else {
+                        output
+                            .session(&minimal_beta_cap.get_capability().delayed(&TimePoint(lowest_tp)))
+                            .give(send_result)
                     }
                 }
 
-                clean_up_notificator.for_each(&[time_input.frontier(), lhs_input.frontier(), rhs_input.frontier()],|time, _| {
+                minimal_beta_cap.reset();
+
+                clean_up_notificator.for_each(&[time_input.frontier(), lhs_input.frontier()],|time, _| {
                     if let TimePoint(tp) = time.time().clone() {
                         if let Some(capas) = cap.as_mut() {
                             capas.downgrade(&TimePoint(tp));
                         }
 
-                        alphas.retain(|_, beta| {
+                        /*alphas.retain(|_, beta| {
                             beta.clean_up(tp, &mut obs_seq)
                         });
 
@@ -916,13 +919,11 @@ impl<G: Scope<Timestamp = TDataTime>> PastOperators<G> for MonitorStream<G> {
                                 let to_remove = min_active_tp-1;
                                 if to_remove <= tp { obs_seq.clean_up(to_remove); }
                             }
-                        }
+                        }*/
                     }
                 });
 
-                if [lhs_input.frontier(), rhs_input.frontier(), time_input.frontier()]
-                    .iter()
-                    .all(|f| !f.less_equal(&Top) || f.frontier() == top_chain.borrow()) {
+                if [time_input.frontier(), lhs_input.frontier()].iter().all(|f| !f.less_equal(&Top) || f.frontier() == top_chain.borrow()) {
                     cap = None;
                 }
             }

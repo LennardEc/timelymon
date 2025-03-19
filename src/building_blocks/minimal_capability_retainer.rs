@@ -1,6 +1,7 @@
 use timely::dataflow::operators::Capability;
 use crate::types::TDataTime;
 
+#[derive(Debug)]
 pub struct MinimalCapabilityRetainerData {
     capas_opt: Option<Capability<TDataTime>>,
 }

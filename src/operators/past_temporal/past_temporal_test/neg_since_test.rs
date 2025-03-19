@@ -134,7 +134,9 @@ mod test {
         for rhs in permuts.clone() {
             for lhs in &permuts.clone() {
                 test_negative_since_property(data_lhs.clone(), data_rhs.clone(), lhs_attrs.clone(), rhs_attrs.clone(), times.clone(), expected.clone(), rhs.clone(), lhs.clone(), time_interval);
+                println!("\n\n");
             }
+            println!("\n\n");
         }
     }
 
@@ -529,5 +531,4 @@ mod test {
         sort_operator_result(&mut expected_res);
         assert_eq!(expected_res, actual_res);
     }
-
 }

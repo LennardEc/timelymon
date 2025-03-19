@@ -268,8 +268,8 @@ impl<G: Scope<Timestamp = TDataTime>> RelationalOperators<G> for MonitorStream<G
         let mut beta_frontier = NoneElapsed;
 
         let output_stream = self.binary_frontier(&rhs_stream, Pipeline, Pipeline, "Anti Join", move |capability,_| {
-                let mut notificator = FrontierNotificator::default();
-                let mut cap = Some(capability);
+            let mut notificator = FrontierNotificator::default();
+            let mut cap = Some(capability);
 
                 move |lhs_input, rhs_input, output| {
                     let tmp_beta_frontier = beta_frontier_to_info(rhs_input.frontier().frontier().as_option());
