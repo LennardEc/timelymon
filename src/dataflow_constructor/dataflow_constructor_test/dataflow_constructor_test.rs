@@ -290,7 +290,7 @@ mod tests {
         ];
 
         let times = vec![(0,0), (1,1)];
-        let policy = "LETPAST rec(x) = a(x) OR PREVIOUS [0,*) rec(x) IN rec(x) AND b(x)".to_string();
+        let policy = "LETPAST rec(x) = EVENTUALLY [0,*) a(x) OR PREVIOUS [0,*) rec(x) IN rec(x) AND b(x)".to_string();
         let expected = vec![(1, vec![vec![Int(4)], ]), ];
         test_dataflow_unordered(policy, data, times, expected);
     }

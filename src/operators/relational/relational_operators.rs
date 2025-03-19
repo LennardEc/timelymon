@@ -8,6 +8,7 @@ use crate::operators::non_temporal_shared_functions::{split_keys};
 use crate::parser::formula_syntax_tree::Constant;
 use timely::dataflow::channels::pact::{Pipeline};
 use timely::progress::Antichain;
+use crate::building_blocks::minimal_capability_retainer::{MinimalCapabilityRetainer, MinimalCapabilityRetainerData};
 use crate::dataflow_constructor::dataflow_constructor::MonitorStream;
 use crate::operators::data_structures::satisfaction_sequence::anti_satisfaction_sequence::{AntiSatisfactionSequenceAlpha, AntiSatisfactionSequenceBeta, init_anti_satisfaction_sequence_alpha, init_anti_satisfaction_sequence_beta};
 use crate::operators::data_structures::satisfaction_sequence::satisfaction_sequence::{init_satisfaction_sequence, SatisfactionSequence};
@@ -457,7 +458,6 @@ impl<G: Scope<Timestamp = TDataTime>> RelationalOperators<G> for MonitorStream<G
 
         let mut new_attrs = lhs_attrs.clone();
         new_attrs.append(&mut rhs_attrs.clone());
-        let top_chain = Antichain::from_elem(Top);
 
         let mut lhs_stash: HashMap<usize, HashSet<Valuation>> = HashMap::new();
         let mut rhs_stash: HashMap<usize, HashSet<Valuation>> = HashMap::new();
@@ -466,8 +466,7 @@ impl<G: Scope<Timestamp = TDataTime>> RelationalOperators<G> for MonitorStream<G
 
         let output_stream =
             self.binary_frontier(&rhs_stream, Pipeline, Pipeline, "Cartesian Product", |capabilites, _| {
-                let mut notificator = FrontierNotificator::default();
-                let mut cap = Some(capabilites);
+                let mut minimal_capability = MinimalCapabilityRetainerData::init();
                 move |lhs_input, rhs_input, output| {
                     lhs_input.for_each(|time, data| {
                         for transmission_type in data.drain(..) {
@@ -489,7 +488,7 @@ impl<G: Scope<Timestamp = TDataTime>> RelationalOperators<G> for MonitorStream<G
                             }
                         }
 
-                        notificator.notify_at(time.delayed(&time.time()));
+                        minimal_capability.register_capability(time.retain());
                     });
 
                     rhs_input.for_each(|time, data| {
@@ -510,8 +509,7 @@ impl<G: Scope<Timestamp = TDataTime>> RelationalOperators<G> for MonitorStream<G
                                 }
                             }
                         }
-
-                        notificator.notify_at(time.delayed(&time.time()));
+                        minimal_capability.register_capability(time.retain());
                     });
 
                     // drain results use cap
@@ -519,12 +517,12 @@ impl<G: Scope<Timestamp = TDataTime>> RelationalOperators<G> for MonitorStream<G
                         rational_sorted_merged_ranges(&mut results);
                         let lowest_tp = results.iter().map(|(_, vec)| vec[0].start()).min().unwrap();
                         let send_result = results.drain().map(|(tup, data)| (tup, data)).collect::<Vec<(Valuation, Vec<TransmissionRange>)>>();
-                        if let Some(capas) = cap.as_mut() {
-                            output.session(&capas.delayed(&TimePoint(lowest_tp))).give(send_result);
-                        }
+                        output.session(&minimal_capability.get_capability().delayed(&TimePoint(lowest_tp))).give(send_result);
                     }
 
-                    notificator.for_each(&[lhs_input.frontier(), rhs_input.frontier()], |time, _| {
+                    minimal_capability.reset();
+
+                    /*notificator.for_each(&[lhs_input.frontier(), rhs_input.frontier()], |time, _| {
                         if let TimePoint(tp) = time.time().clone() {
                             lhs_stash.retain(|stash_tp, _| {
                                 !(*stash_tp <= tp)
@@ -533,17 +531,8 @@ impl<G: Scope<Timestamp = TDataTime>> RelationalOperators<G> for MonitorStream<G
                             rhs_stash.retain(|stash_tp, _| {
                                 !(*stash_tp <= tp)
                             });
-
-                            if let Some(capas) = cap.as_mut() {
-                                capas.downgrade(time.time());
-                            }
                         }
-                    });
-
-                    if [lhs_input.frontier(), rhs_input.frontier()].iter().all(|f| !f.less_equal(&Top) || f.frontier() == top_chain.borrow()) {
-                        //panic!();
-                        cap = None;
-                    }
+                    });*/
                 }
             });
 
