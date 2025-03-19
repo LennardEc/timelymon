@@ -1,5 +1,6 @@
 use std::collections::{HashMap, HashSet};
 use std::iter::zip;
+use itertools::process_results;
 use timely::dataflow::{Scope};
 use timely::dataflow::operators::{FrontierNotificator, Operator};
 use crate::types::{Valuation, TDataTime, TransmissionRange, flatten_transmission_ranges};
@@ -268,101 +269,103 @@ impl<G: Scope<Timestamp = TDataTime>> RelationalOperators<G> for MonitorStream<G
         let top_chain = Antichain::from_elem(Top);
         let mut beta_frontier = NoneElapsed;
 
+        let index = self.scope().index();
+
         let output_stream = self.binary_frontier(&rhs_stream, Pipeline, Pipeline, "Anti Join", move |capability,_| {
             let mut notificator = FrontierNotificator::default();
             let mut cap = Some(capability);
 
-                move |lhs_input, rhs_input, output| {
-                    let tmp_beta_frontier = beta_frontier_to_info(rhs_input.frontier().frontier().as_option());
-                    lhs_input.for_each(|time, data| {
-                        for transmission_type in data.drain(..) {
-                            for (tuple, sats) in transmission_type {
-                                let tmp_res = alpha_stash.entry(tuple.clone()).or_insert_with(|| init_anti_satisfaction_sequence_alpha()).insert_alpha(sats, tmp_beta_frontier);
-                                if tmp_res.is_empty() { continue }
-
-                                let beta_key = split_keys(tuple.clone(), &lhs_key_indices).0;
-                                if let Some(anti_sats_beta) = beta_stash.get_mut(&beta_key) {
-                                    let join_res = anti_sats_beta.anti_join(tmp_res);
-                                    if !join_res.is_empty() { output.session(&time).give(vec![(tuple, join_res)]) }
-                                } else {
-                                    output.session(&time).give(vec![(tuple, tmp_res)])
-                                }
-                            }
-                        }
-
-                        notificator.notify_at(time.delayed(&time.time()));
-                    });
-
-                    rhs_input.for_each(|time, data| {
-                        for transmission_type in data.drain(..) {
-                            for (tuple, sats) in transmission_type {
-                                let _ = beta_stash.entry(tuple.clone()).or_insert_with(|| init_anti_satisfaction_sequence_beta()).insert_beta(sats);
-                            }
-                        }
-
-                        notificator.notify_at(time.delayed(&time.time()));
-                    });
-
-                    if new_frontier(&mut beta_frontier, rhs_input.frontier().frontier().as_option()) {
-                        for (alpha_key, anti_sats_alpha) in alpha_stash.iter_mut() {
-                            let tmp_res = anti_sats_alpha.unpark_stashed_alphas(beta_frontier);
+            move |lhs_input, rhs_input, output| {
+                let tmp_beta_frontier = beta_frontier_to_info(rhs_input.frontier().frontier().as_option());
+                lhs_input.for_each(|time, data| {
+                    for transmission_type in data.drain(..) {
+                        for (tuple, sats) in transmission_type {
+                            let tmp_res = alpha_stash.entry(tuple.clone()).or_insert_with(|| init_anti_satisfaction_sequence_alpha()).insert_alpha(sats, tmp_beta_frontier);
                             if tmp_res.is_empty() { continue }
 
-                            let beta_key = split_keys(alpha_key.clone(), &lhs_key_indices).0;
+                            let beta_key = split_keys(tuple.clone(), &lhs_key_indices).0;
                             if let Some(anti_sats_beta) = beta_stash.get_mut(&beta_key) {
                                 let join_res = anti_sats_beta.anti_join(tmp_res);
-                                if !join_res.is_empty() {
-                                    if let Some(capas) = cap.as_mut() {
-                                        output.session(&capas).give(vec![(alpha_key.clone(), join_res)])
-                                    }
-                                }
+                                if !join_res.is_empty() { output.session(&time).give(vec![(tuple, join_res)]) }
                             } else {
-                                if let Some(capas) = cap.as_mut() {
-                                    output.session(&capas).give(vec![(alpha_key.clone(), tmp_res)])
-                                }
+                                output.session(&time).give(vec![(tuple, tmp_res)])
                             }
                         }
                     }
 
-                    notificator.for_each(&[lhs_input.frontier(), rhs_input.frontier()], |time, _| {
-                        if let TimePoint(_tp) = time.time().clone() {
-                            /*alpha_stash.retain(|_, alpha_sats| {
-                                !alpha_sats.clean_up_to(tp)
-                            });
+                    notificator.notify_at(time.delayed(&time.time()));
+                });
 
-                            beta_stash.retain(|_, beta_sats| {
-                                !beta_sats.clean_up_to(tp)
-                            });*/
-
-                            if let Some(capas) = cap.as_mut() {
-                                capas.downgrade(time.time());
-                            }
+                rhs_input.for_each(|time, data| {
+                    for transmission_type in data.drain(..) {
+                        for (tuple, sats) in transmission_type {
+                            let _ = beta_stash.entry(tuple.clone()).or_insert_with(|| init_anti_satisfaction_sequence_beta()).insert_beta(sats);
                         }
-                    });
+                    }
 
-                    if [lhs_input.frontier(), rhs_input.frontier()].iter().all(|f| !f.less_equal(&Top) || f.frontier() == top_chain.borrow()) {
-                        for (alpha_key, anti_sats_alpha) in alpha_stash.iter_mut() {
-                            let tmp_res = anti_sats_alpha.unpark_stashed_alphas(beta_frontier);
-                            if tmp_res.is_empty() { continue }
+                    notificator.notify_at(time.delayed(&time.time()));
+                });
 
-                            let beta_key = split_keys(alpha_key.clone(), &lhs_key_indices).0;
-                            if let Some(anti_sats_beta) = beta_stash.get_mut(&beta_key) {
-                                let join_res = anti_sats_beta.anti_join(tmp_res);
-                                if !join_res.is_empty() {
-                                    if let Some(capas) = cap.as_mut() {
-                                        output.session(&capas).give(vec![(alpha_key.clone(), join_res)])
-                                    }
-                                }
-                            } else {
+                if new_frontier(&mut beta_frontier, rhs_input.frontier().frontier().as_option()) {
+                    for (alpha_key, anti_sats_alpha) in alpha_stash.iter_mut() {
+                        let tmp_res = anti_sats_alpha.unpark_stashed_alphas(beta_frontier);
+                        if tmp_res.is_empty() { continue }
+
+                        let beta_key = split_keys(alpha_key.clone(), &lhs_key_indices).0;
+                        if let Some(anti_sats_beta) = beta_stash.get_mut(&beta_key) {
+                            let join_res = anti_sats_beta.anti_join(tmp_res);
+                            if !join_res.is_empty() {
                                 if let Some(capas) = cap.as_mut() {
-                                    output.session(&capas).give(vec![(alpha_key.clone(), tmp_res)])
+                                    output.session(&capas).give(vec![(alpha_key.clone(), join_res)])
                                 }
                             }
+                        } else {
+                            if let Some(capas) = cap.as_mut() {
+                                output.session(&capas).give(vec![(alpha_key.clone(), tmp_res)])
+                            }
                         }
-                        cap = None;
                     }
                 }
-            });
+
+                notificator.for_each(&[lhs_input.frontier(), rhs_input.frontier()], |time, _| {
+                    if let TimePoint(_tp) = time.time().clone() {
+                        /*alpha_stash.retain(|_, alpha_sats| {
+                            !alpha_sats.clean_up_to(tp)
+                        });
+
+                        beta_stash.retain(|_, beta_sats| {
+                            !beta_sats.clean_up_to(tp)
+                        });*/
+
+                        if let Some(capas) = cap.as_mut() {
+                            capas.downgrade(time.time());
+                        }
+                    }
+                });
+
+                if [lhs_input.frontier(), rhs_input.frontier()].iter().all(|f| !f.less_equal(&Top) || f.frontier() == top_chain.borrow()) {
+                    for (alpha_key, anti_sats_alpha) in alpha_stash.iter_mut() {
+                        let tmp_res = anti_sats_alpha.unpark_stashed_alphas(beta_frontier);
+                        if tmp_res.is_empty() { continue }
+
+                        let beta_key = split_keys(alpha_key.clone(), &lhs_key_indices).0;
+                        if let Some(anti_sats_beta) = beta_stash.get_mut(&beta_key) {
+                            let join_res = anti_sats_beta.anti_join(tmp_res);
+                            if !join_res.is_empty() {
+                                if let Some(capas) = cap.as_mut() {
+                                    output.session(&capas).give(vec![(alpha_key.clone(), join_res)])
+                                }
+                            }
+                        } else {
+                            if let Some(capas) = cap.as_mut() {
+                                output.session(&capas).give(vec![(alpha_key.clone(), tmp_res)])
+                            }
+                        }
+                    }
+                    cap = None;
+                }
+            }
+        });
 
         (lhs_attrs.clone(), output_stream)
     }

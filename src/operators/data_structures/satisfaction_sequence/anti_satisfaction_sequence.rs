@@ -56,10 +56,9 @@ impl AntiSatisfactionSequenceAlpha for AntiSatisfactionSequenceAlphaData {
     }
 
     fn unpark_stashed_alphas(self: &mut Self, beta_frontier: BetaFrontierInfo) -> Vec<TransmissionRange> {
-        // unpark_inner    that returns SatsInterval
         let tmp_res = match beta_frontier {
             AllElapsed => { self.stash.drain(..).collect() }
-            ElapsedUpTo(tp) => { split_stash_at(&mut self.stash, tp) }
+            ElapsedUpTo(tp) => { if tp > 0 { split_stash_at(&mut self.stash, tp) } else { vec![] } }
             _ => { vec![] }
         };
 

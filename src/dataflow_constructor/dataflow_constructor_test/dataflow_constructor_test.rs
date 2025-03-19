@@ -1839,7 +1839,6 @@ mod tests {
 
     #[test]
     fn benchmark_test() {
-        // EOS is missing
         let times = vec![(0, 0), (1, 1), (2, 2)];
 
         let data = vec![
