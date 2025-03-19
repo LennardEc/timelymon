@@ -35,7 +35,6 @@ pub enum Formula {
     Next(Box<Formula>, TimeInterval),
     Prev(Box<Formula>, TimeInterval),
 
-
     LetSimple(String, Vec<Arg>, Box<Formula>, Box<Formula>),
     LetPast(String, Vec<Arg>, Box<Formula>, Box<Formula>),
 

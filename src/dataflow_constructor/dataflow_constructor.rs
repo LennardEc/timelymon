@@ -4,7 +4,7 @@ use std::collections::{HashMap, HashSet};
 use std::iter::{zip};
 
 use timely::dataflow::channels::pact::{Pipeline};
-use timely::dataflow::operators::{Feedback, Map};
+use timely::dataflow::operators::{Feedback, Inspect, Map};
 use timely::dataflow::operators::ConnectLoop;
 use timely::dataflow::operators::{Broadcast, Operator};
 use timely::dataflow::{Stream, Scope};
@@ -222,7 +222,6 @@ impl<'a, G: Scope<Timestamp = TDataTime>> DataflowConstructor<G> {
 
                 // Check if the sets are disjoint
                 if set1.is_disjoint(&set2) {
-                    // range size could be a variable at some point
                     let segment_size = 25usize;
                     lhs.partition_hashing(&mut 0, segment_size).cross_product(&mut 0, &rhs.partition_hashing(&mut 0, segment_size), &at, &at1)
                 } else if at == at1 {

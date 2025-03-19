@@ -47,7 +47,7 @@ fn eventually(interval: String, interval1: String) -> String {
     //format!("TRUE UNTIL {} (TRUE UNTIL {} B(a,b))", &interval, interval1)
     //format!("ONCE {} (EVENTUALLY {} B(a,b))", &interval, interval1)
     //format!("ONCE {} (ONCE {} B(a,b))", &interval, interval1)
-    format!("A(x,y) AND NOT B(x,y)")
+    format!("(A(x,y) AND C(a,b)) AND NOT B(x,y)")
     //format!("(ONCE {} B(a,b))", &interval)
     //format!("NEXT {} (NEXT {} B(a,b))", &interval, interval1)
     //format!("TRUE SINCE {} (TRUE SINCE {} B(a,b))", &interval, interval1)

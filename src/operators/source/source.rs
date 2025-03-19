@@ -20,7 +20,6 @@ pub trait SourceBase<G: Scope<Timestamp = TDataTime>> {
 impl<G: Scope<Timestamp = TDataTime>> SourceBase<G> for Stream<G, Formula> {
     fn source_base(&self, blue_print: Vec<Expr>) -> HashMap<Expr, MonitorStream<G>> {
         let mut expr_to_output = HashMap::new();
-        let mut blue_prints : HashMap<String, Vec<(bool, Expr, usize, usize)>> = HashMap::new();
         let exchange = Exchange::new(move |event|
             if let Formula::Fact(name,_) = event { calculate_hash(&name) } else { calculate_hash(event) }
         );
@@ -31,17 +30,43 @@ impl<G: Scope<Timestamp = TDataTime>> SourceBase<G> for Stream<G, Formula> {
         let mut dedup_blue = HashSet::with_capacity(blue_print.len());
         for b in blue_print.clone() { dedup_blue.insert(b); }
 
-        let mut tmp_blue_prints = Vec::new();
-        for (i, blue) in dedup_blue.iter().enumerate() {
+        let mut new_blue_prints: HashMap<String, HashMap<usize, (Vec<(Expr, usize)>, Vec<(Expr, usize)>)>> = HashMap::new();
+        let mut expr_to_id = Vec::new();
+        let mut i = 0usize;
+        for blue in dedup_blue.iter() {
             if let Expr::Fact(name, args) = blue.clone() {
-                tmp_blue_prints.push((blue.clone(), i));
-                let simple = is_simple_mode(args.clone());
-                blue_prints.entry(name).or_insert_with(|| Vec::new()).push((simple, blue.clone(), 0, i));
+                if new_blue_prints.contains_key(&name) {
+                    let mut inner_map = new_blue_prints.get_mut(&name).unwrap();
+                    if inner_map.contains_key(&args.len()) {
+                        let mut tup = inner_map.get_mut(&args.len()).unwrap();
+                        if is_simple_mode(args.clone()) {
+                            if tup.0.is_empty() {
+                                tup.0.push((blue.clone(), i));
+                                expr_to_id.push((blue.clone(), i));
+                                i += 1;
+                            } else { expr_to_id.push((blue.clone(), tup.0[0].1)); }
+                        } else {
+                            tup.1.push((blue.clone(), i));
+                            expr_to_id.push((blue.clone(), i));
+                            i += 1;
+                        }
+                    } else {
+                        inner_map.insert(args.len(), if is_simple_mode(args.clone()) { (vec![(blue.clone(), i)], vec![]) } else { (vec![], vec![(blue.clone(), i)]) });
+                        expr_to_id.push((blue.clone(), i));
+                        i += 1;
+                    }
+                } else {
+                    let mut inner_map = HashMap::new();
+                    inner_map.insert(args.len(), if is_simple_mode(args.clone()) { (vec![(blue.clone(), i)], vec![]) } else {(vec![], vec![(blue.clone(), i)])});
+                    new_blue_prints.insert(name, inner_map);
+                    expr_to_id.push((blue.clone(), i));
+                    i += 1;
+                }
             }
         }
 
         // create blue print to output handle
-        let outputs = unary_frontier_n_out(self,exchange,"Source Base Stream", blue_print.len(), move |_cap, _info| {
+        let outputs = unary_frontier_n_out(self,exchange,"Source Base Stream", i, move |_cap, _info| {
             let mut notifier = FrontierNotificator::default();
             let mut stash: HashMap<usize, HashSet<Formula>> = HashMap::new();
 
@@ -53,20 +78,9 @@ impl<G: Scope<Timestamp = TDataTime>> SourceBase<G> for Stream<G, Formula> {
 
                     for d in data.iter() {
                         if let Formula::Fact(name, vec) = d.clone() {
-                            if let Some(blue_print) = blue_prints.get_mut(&name) {
-                                for blue_print_tuple in blue_print {
-                                    let (_, args) = new_split_fact(&blue_print_tuple.1);
-
-                                    if vec.is_empty() {
-                                        if let Some(tp) = tp_opt {
-                                            blue_print_tuple.2 += 1;
-                                            outputs[blue_print_tuple.3].session(&time).give(vec![(vec![], vec![Single(*tp)])]);
-                                        }
-                                        break;
-                                    }
-
-                                    if blue_print_tuple.0 {
-                                        // simple mode
+                            if let Some(inner_map) = new_blue_prints.get(&name) {
+                                if let Some((simple, complex)) = inner_map.get(&vec.len()) {
+                                    for (_, output_id) in simple {
                                         if let Some(tp) = tp_opt {
                                             let mut tmp = Vec::with_capacity(vec.len());
                                             for v in vec.clone() {
@@ -76,20 +90,19 @@ impl<G: Scope<Timestamp = TDataTime>> SourceBase<G> for Stream<G, Formula> {
                                             if stash.contains_key(&tp) {
                                                 if !stash.entry(*tp).or_default().contains(d) {
                                                     stash.entry(*tp).or_default().insert(d.clone());
-                                                    blue_print_tuple.2 += 1;
-                                                    outputs[blue_print_tuple.3].session(&time).give(vec![(tmp, vec![Single(*tp)])]);
+                                                    outputs[*output_id].session(&time).give(vec![(tmp, vec![Single(*tp)])]);
                                                 }
                                             } else {
                                                 let mut tmp1 = HashSet::with_capacity(8);
                                                 tmp1.insert(d.clone());
                                                 stash.insert(*tp, tmp1);
-                                                blue_print_tuple.2 += 1;
-                                                outputs[blue_print_tuple.3].session(&time).give(vec![(tmp, vec![Single(*tp)])]);
+                                                outputs[*output_id].session(&time).give(vec![(tmp, vec![Single(*tp)])]);
                                             }
-                                            break;
                                         }
-                                    } else {
-                                        // not simple mode
+                                    }
+
+                                    for (expr, output_id) in complex {
+                                        let args = new_split_fact(expr).1;
                                         if let Some(mapping) = match_vars(args.clone(), vec.clone()) {
                                             let mut duplicates : HashSet<Arg> = HashSet::new();
                                             let mut new_vars: Vec<Constant> = Vec::with_capacity(vec.len());
@@ -110,20 +123,18 @@ impl<G: Scope<Timestamp = TDataTime>> SourceBase<G> for Stream<G, Formula> {
                                                 if stash.contains_key(&tp) {
                                                     if !stash.entry(*tp).or_default().contains(d) {
                                                         stash.entry(*tp).or_default().insert(d.clone());
-                                                        blue_print_tuple.2 += 1;
-                                                        outputs[blue_print_tuple.3].session(&time).give(vec![(new_vars, vec![Single(*tp)])]);
+                                                        outputs[*output_id].session(&time).give(vec![(new_vars, vec![Single(*tp)])]);
                                                     }
                                                 } else {
                                                     let mut tmp = HashSet::with_capacity(8);
                                                     tmp.insert(d.clone());
                                                     stash.insert(*tp, tmp);
-                                                    blue_print_tuple.2 += 1;
-                                                    outputs[blue_print_tuple.3].session(&time).give(vec![(new_vars, vec![Single(*tp)])]);
+                                                    outputs[*output_id].session(&time).give(vec![(new_vars, vec![Single(*tp)])]);
                                                 }
-                                                break;
                                             }
                                         }
                                     }
+
                                 }
                             }
                         }
@@ -133,17 +144,12 @@ impl<G: Scope<Timestamp = TDataTime>> SourceBase<G> for Stream<G, Formula> {
                 notifier.for_each(&[input.frontier()], |time, _| {
                     if let TimePoint(tp) = time.time() {
                         stash.remove(&tp);
-
-                        // reorder blue prints by sorting after key.2
-                        for (_, tup) in blue_prints.iter_mut() {
-                            tup.sort_by(|a, b| b.2.cmp(&a.2))
-                        }
                     }
                 });
             }
         });
 
-        for (expr, i) in tmp_blue_prints.clone() {
+        for (expr, i) in expr_to_id.clone() {
             expr_to_output.insert(expr, outputs[i].clone());
         }
 

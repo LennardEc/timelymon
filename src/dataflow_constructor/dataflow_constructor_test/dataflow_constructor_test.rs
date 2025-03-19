@@ -1603,12 +1603,17 @@ mod tests {
         let mut actual_res= tmp_res.iter().map(|(tp, val)| (TimePoint(*tp), val.clone())).collect();
 
         // Printing results:
-        println!("\nExpected:");
-        print_operator_result_exp(&expected);
-        println!("\nActual:");
-        print_operator_result(&actual_res);
+        /**/
 
-        assert!(set_equality(&mut expected, &mut actual_res));
+        if set_equality(&mut expected, &mut actual_res) {
+            assert!(true)
+        } else {
+            println!("\nExpected:");
+            print_operator_result_exp(&expected);
+            println!("\nActual:");
+            print_operator_result(&actual_res);
+            assert!(false);
+        }
     }
 
     #[test]
@@ -1899,7 +1904,7 @@ mod tests {
     #[test]
     fn isolated() {
         for _ in 0..1000 {
-            println!("----------------- Anti Join -----------------");
+            //println!("----------------- Anti Join -----------------");
             let times = vec![(0, 0), (1, 1), (2, 2)];
             let data1 = vec![
                 vec!["A(1, 1, 2)", "C(1, 1)"],
