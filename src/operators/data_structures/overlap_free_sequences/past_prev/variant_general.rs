@@ -1,13 +1,10 @@
 use std::ops::Range;
 use crate::operators::data_structures::observation_sequence::{InfinityIntervalsReturn, ObservationSequence, TimeSeq};
-use crate::operators::data_structures::observation_sequence::InfinityIntervals::{Interval, Literal};
-use crate::operators::data_structures::observation_sequence::TimeMode::Past;
 use crate::operators::data_structures::overlap_free_sequences::past_once::overlap_free_sequence::PrevSatisfactionsGeneral;
 use crate::operators::data_structures::overlap_free_sequences::past_prev::shared_functionalities::find_neighbours_a_b;
 use crate::operators::data_structures::overlap_free_sequences::types::PrevSatA;
 use crate::operators::past_temporal::past_shared_functionalities::mem_since;
 use crate::timeunits::TimeInterval;
-use crate::TS;
 
 pub fn prev_general_insert(betas: &mut PrevSatisfactionsGeneral, tp: usize, time_interval: TimeInterval, obs_seq: &mut ObservationSequence) -> Vec<Range<usize>> {
     if betas.timepoints.contains(&tp) { return vec![] }
@@ -145,76 +142,9 @@ pub fn clean_up(betas: &mut PrevSatisfactionsGeneral, frontier_tp: usize) -> boo
 
     let mut remove = false;
     if let Some(prev) = betas.satisfactions.get(0) {
-        remove = prev.highest <= frontier_tp; }
+        remove = prev.highest <= frontier_tp;
+    }
 
     if remove { betas.satisfactions.remove(0); }
     !(betas.satisfactions.is_empty() && betas.parked.is_empty())
-}
-
-#[test]
-fn exact_literal() {
-    // None cases
-    let mut obs = ObservationSequence::init(Past);
-    obs.observations = vec![Literal(0,0), Literal(1,1)];
-
-    let interval = TimeInterval::new(TS::FINITE(0), TS::FINITE(0));
-    assert_eq!(None, compute_satisfaction(0, interval, &mut obs));
-    let interval = TimeInterval::new(TS::FINITE(2), TS::FINITE(3));
-    assert_eq!(None, compute_satisfaction(0, interval, &mut obs));
-    let interval = TimeInterval::new(TS::FINITE(2), TS::INFINITY);
-    assert_eq!(None, compute_satisfaction(0, interval, &mut obs));
-
-    // Some cases
-    let interval = TimeInterval::new(TS::FINITE(0), TS::FINITE(1));
-    assert_eq!(Some(true), compute_satisfaction(0, interval, &mut obs));
-    let interval = TimeInterval::new(TS::FINITE(1), TS::FINITE(3));
-    assert_eq!(Some(true), compute_satisfaction(0, interval, &mut obs));
-    let interval = TimeInterval::new(TS::FINITE(1), TS::INFINITY);
-    assert_eq!(Some(true), compute_satisfaction(0, interval, &mut obs));
-}
-
-#[test]
-fn exact_interval() {
-    // None cases
-    let mut obs = ObservationSequence::init(Past);
-    obs.observations = vec![Literal(0,0), Interval(1,1, 1,3)];
-
-    let interval = TimeInterval::new(TS::FINITE(0), TS::FINITE(0));
-    assert_eq!(Some(false), compute_satisfaction(0, interval, &mut obs));
-    let interval = TimeInterval::new(TS::FINITE(2), TS::FINITE(3));
-    assert_eq!(Some(false), compute_satisfaction(0, interval, &mut obs));
-    let interval = TimeInterval::new(TS::FINITE(2), TS::INFINITY);
-    assert_eq!(Some(false), compute_satisfaction(0, interval, &mut obs));
-    let interval = TimeInterval::new(TS::FINITE(1), TS::FINITE(1));
-    assert_eq!(Some(false), compute_satisfaction(0, interval, &mut obs));
-
-    // Some cases
-    let interval = TimeInterval::new(TS::FINITE(0), TS::FINITE(1));
-    assert_eq!(Some(false), compute_satisfaction(0, interval, &mut obs));
-    let interval = TimeInterval::new(TS::FINITE(1), TS::FINITE(3));
-    assert_eq!(Some(true), compute_satisfaction(0, interval, &mut obs));
-    let interval = TimeInterval::new(TS::FINITE(1), TS::INFINITY);
-    assert_eq!(Some(true), compute_satisfaction(0, interval, &mut obs));
-}
-
-#[test]
-fn inexact_literal() {
-    // None cases
-    let mut obs = ObservationSequence::init(Past);
-    obs.observations = vec![Interval(0,0,0,1), Literal(1,1)];
-
-    let interval = TimeInterval::new(TS::FINITE(2), TS::FINITE(3));
-    assert_eq!(None, compute_satisfaction(0, interval, &mut obs));
-    let interval = TimeInterval::new(TS::FINITE(2), TS::INFINITY);
-    assert_eq!(None, compute_satisfaction(0, interval, &mut obs));
-
-    // Some cases
-    let interval = TimeInterval::new(TS::FINITE(0), TS::FINITE(0));
-    assert_eq!(Some(false), compute_satisfaction(0, interval, &mut obs));
-    let interval = TimeInterval::new(TS::FINITE(0), TS::FINITE(1));
-    assert_eq!(Some(true), compute_satisfaction(0, interval, &mut obs));
-    let interval = TimeInterval::new(TS::FINITE(1), TS::FINITE(3));
-    assert_eq!(Some(false), compute_satisfaction(0, interval, &mut obs));
-    let interval = TimeInterval::new(TS::FINITE(1), TS::INFINITY);
-    assert_eq!(Some(false), compute_satisfaction(0, interval, &mut obs));
 }

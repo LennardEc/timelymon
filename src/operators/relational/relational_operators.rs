@@ -1,6 +1,5 @@
 use std::collections::{HashMap, HashSet};
 use std::iter::zip;
-use itertools::process_results;
 use timely::dataflow::{Scope};
 use timely::dataflow::operators::{FrontierNotificator, Operator};
 use crate::types::{Valuation, TDataTime, TransmissionRange, flatten_transmission_ranges};
@@ -269,8 +268,6 @@ impl<G: Scope<Timestamp = TDataTime>> RelationalOperators<G> for MonitorStream<G
         let top_chain = Antichain::from_elem(Top);
         let mut beta_frontier = NoneElapsed;
 
-        let index = self.scope().index();
-
         let output_stream = self.binary_frontier(&rhs_stream, Pipeline, Pipeline, "Anti Join", move |capability,_| {
             let mut notificator = FrontierNotificator::default();
             let mut cap = Some(capability);
@@ -468,7 +465,7 @@ impl<G: Scope<Timestamp = TDataTime>> RelationalOperators<G> for MonitorStream<G
         let mut results: HashMap<Valuation, Vec<TransmissionRange>> = HashMap::with_capacity(8);
 
         let output_stream =
-            self.binary_frontier(&rhs_stream, Pipeline, Pipeline, "Cartesian Product", |capabilites, _| {
+            self.binary_frontier(&rhs_stream, Pipeline, Pipeline, "Cartesian Product", |_, _| {
                 let mut minimal_capability = MinimalCapabilityRetainerData::init();
                 move |lhs_input, rhs_input, output| {
                     lhs_input.for_each(|time, data| {

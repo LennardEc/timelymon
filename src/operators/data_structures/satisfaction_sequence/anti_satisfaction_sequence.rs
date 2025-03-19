@@ -2,7 +2,7 @@ use crate::operators::data_structures::satisfaction_sequence::satisfaction_seque
 use crate::operators::data_structures::satisfaction_sequence::shared_functions::insert_inner;
 use crate::operators::data_structures::satisfaction_sequence::types::{BetaFrontierInfo, SatsIntervals};
 use crate::operators::data_structures::satisfaction_sequence::types::BetaFrontierInfo::{AllElapsed, ElapsedUpTo};
-use crate::operators::data_structures::satisfaction_sequence::types::SatsIntervals::Literal;
+use crate::operators::data_structures::satisfaction_sequence::types::SatsIntervals::{Interval, Literal};
 use crate::types::{TransmissionRange};
 use crate::types::TransmissionRange::{Multiple, Single};
 
@@ -56,9 +56,10 @@ impl AntiSatisfactionSequenceAlpha for AntiSatisfactionSequenceAlphaData {
     }
 
     fn unpark_stashed_alphas(self: &mut Self, beta_frontier: BetaFrontierInfo) -> Vec<TransmissionRange> {
+        // unpark_inner    that returns SatsInterval
         let tmp_res = match beta_frontier {
             AllElapsed => { self.stash.drain(..).collect() }
-            ElapsedUpTo(tp) => { if tp > 0 { split_stash_at(&mut self.stash, tp) } else { vec![] } }
+            ElapsedUpTo(tp) => { split_stash_at(&mut self.stash, tp) }
             _ => { vec![] }
         };
 
@@ -231,6 +232,12 @@ fn split_stash_at(sats: &mut Vec<SatsIntervals>, inclusive_cut_off: usize) -> Ve
                 if sats_interval.is_literal() {
                     below.push(sats.remove(0));
                 } else {
+                    let prev_low = sats_interval.get_low();
+                    if prev_low == inclusive_cut_off {
+                        below.push(Literal(inclusive_cut_off))
+                    } else {
+                        below.push(Interval(prev_low, inclusive_cut_off))
+                    }
                     sats[0] = sats_interval.set_low(inclusive_cut_off+1);
                 }
                 break
