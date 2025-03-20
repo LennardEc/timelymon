@@ -126,7 +126,6 @@ pub fn insert_beta_relevant_sequence(beta_alpha: &PartialSequence, tp: usize) ->
             Literal(a) => {
                 //println!("    Literal {a}");
                 if a + 1 == tp as u64 {
-                    // todo sketchy why should the smaller number be the upper bound?
                     Interval(tp as u64, a)
                 } else {
                     Literal(tp as u64)

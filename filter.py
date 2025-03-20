@@ -1,6 +1,5 @@
 import sys
 
-#todo refactor, merge with restore
 def filter_lines(input_file, output_file):
     # Open the input file in read mode and output file in write mode
     with open(input_file, 'r') as infile, open(output_file, 'w') as outfile:

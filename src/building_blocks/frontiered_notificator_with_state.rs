@@ -46,7 +46,6 @@ impl NotificatorWithState for NotificatorWithStateData {
         // new high is the minimal shared frontier,
         // but since the frontier is not elapsed only consider strictly smaller
         let clean_up_range = (self.notified_until.unwrap_or(0))..new_high;
-        // todo how often is the or branch of unwrap triggered??? Would explain unusual number of executions
         self.notified_until = Some(new_high);
         return clean_up_range;
     }
