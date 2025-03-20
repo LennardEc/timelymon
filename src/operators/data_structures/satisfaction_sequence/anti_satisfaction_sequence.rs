@@ -231,6 +231,8 @@ fn split_stash_at(sats: &mut Vec<SatsIntervals>, inclusive_cut_off: usize) -> Ve
                 // inside
                 if sats_interval.is_literal() {
                     below.push(sats.remove(0));
+                } else if inclusive_cut_off == sats_interval.get_up() {
+                    below.push(sats.remove(0));
                 } else {
                     let prev_low = sats_interval.get_low();
                     if prev_low == inclusive_cut_off {

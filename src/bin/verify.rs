@@ -47,7 +47,8 @@ fn eventually(interval: String, interval1: String) -> String {
     //format!("TRUE UNTIL {} (TRUE UNTIL {} B(a,b))", &interval, interval1)
     //format!("ONCE {} (EVENTUALLY {} B(a,b))", &interval, interval1)
     //format!("ONCE {} (ONCE {} B(a,b))", &interval, interval1)
-    format!("(A(x,y) AND C(a,b)) AND NOT B(x,y)")
+    //format!("(A(x,y) AND C(a,b)) AND NOT B(x,y)")
+    format!("A(x, y, z) AND NOT C(z, x)")
     //format!("(ONCE {} B(a,b))", &interval)
     //format!("NEXT {} (NEXT {} B(a,b))", &interval, interval1)
     //format!("TRUE SINCE {} (TRUE SINCE {} B(a,b))", &interval, interval1)
@@ -109,6 +110,7 @@ fn get_formula(name: &str, interval: String, interval1: String, is_since: bool) 
             "Linear" => linear(interval, interval1),
             "Star" => star(interval, interval1),
             "Negated_Triangle" => eventually(interval, interval1),//neg_triangle(interval, interval1),
+            "Lol" => eventually(interval, interval1),
             "Triangle" => triangle(interval, interval1),
             _ => linear(interval, interval1)
         }
@@ -117,6 +119,7 @@ fn get_formula(name: &str, interval: String, interval1: String, is_since: bool) 
 
 fn prepare_formula(file_path: String, str: String) {
     println!("Path {:?}\n Formula {:?}", file_path, str);
+    println!("str {:?}", str);
 
     let mon_file = format!("{}Formula.mon.mfotl", file_path);
     let tim_file = format!("{}Formula.mfotl", file_path);
@@ -147,7 +150,7 @@ fn main() {
     let num_workers = ProgArgs::from_args().worker;
     let data_specs = vec![50];//, 100, 250];
     let is_since = false; match ProgArgs::from_args().since { 0 => false, _ => true };
-    let formulas = vec!["Negated_Triangle"];//, "Star", "Triangle", "Linear"];
+    let formulas = vec!["Lol"];//"Negated_Triangle"];//, "Star", "Triangle", "Linear"];
     let intervals = vec![("[1,*)", "[3,*)")];//, ("[12,*)", "[15,*)"), ("[11,*)", "[11,*)"), ("[33,*)", "[33,*)"), ("[1,*)", "[44,*)")];
     vec![("[1,1]", "[0,3]"), ("[0,11]", "[3,8]"), ("[16,18)", "[0,12)"), ("[6,13)", "[0,11]"), ("[33,43)", "[33,50)")];
     vec![("[1,1]", "[0,3]"), ("[0,11]", "[3,8]"), ("[16,18)", "[0,*)"), ("[6,*)", "[0,11]"), ("[33,*)", "[33,50)")];
@@ -222,10 +225,10 @@ fn main() {
             println!("{}", formula);
             let functions = vec![
                 ("".to_string(), InOrder),
-                ("reverse_".to_string(), Reverse),
+                /*("reverse_".to_string(), Reverse),
                 ("reorder_epoch_".to_string(), OooEpoch),
                 ("reorder_tuple_".to_string(), OooTuple),
-                ("delay_input".to_string(), Delay)
+                ("delay_input".to_string(), Delay)*/
             ];
             for i in 0..num_runs {
                 for (name, mode) in functions.clone() {
