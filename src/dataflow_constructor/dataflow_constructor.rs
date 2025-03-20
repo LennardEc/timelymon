@@ -4,7 +4,7 @@ use std::collections::{HashMap, HashSet};
 use std::iter::{zip};
 
 use timely::dataflow::channels::pact::{Pipeline};
-use timely::dataflow::operators::{Feedback, Inspect, Map};
+use timely::dataflow::operators::{Feedback, Map};
 use timely::dataflow::operators::ConnectLoop;
 use timely::dataflow::operators::{Broadcast, Operator};
 use timely::dataflow::{Stream, Scope};

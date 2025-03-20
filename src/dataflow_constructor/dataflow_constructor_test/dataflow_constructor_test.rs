@@ -1903,7 +1903,7 @@ mod tests {
 
     #[test]
     fn isolated() {
-        for _ in 0..1000 {
+        for _ in 0..100000 {
             //println!("----------------- Anti Join -----------------");
             let times = vec![(0, 0), (1, 1), (2, 2)];
             let data1 = vec![
