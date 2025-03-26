@@ -11,7 +11,7 @@ use timely::dataflow::{Stream, Scope};
 
 use crate::parse_formula;
 use crate::dataflow_constructor::evaluation_plan_generator::{generate_evaluation_plan, optimize_evaluation_plan};
-use crate::types::{OperatorOptions, TDataTime, TransmissionType};
+use crate::types::{extract_base_blue_prints, OperatorOptions, TDataTime, TransmissionType};
 
 use crate::dataflow_constructor::evaluation_plan_generator::Expr::*;
 use crate::dataflow_constructor::evaluation_plan_generator::*;
@@ -25,7 +25,6 @@ use crate::operators::future_temporal::future_operators::FutureOperators;
 use crate::operators::past_temporal::past_operators::PastOperators;
 use crate::operators::quantifiers::quantifier_operator::QuantifierOperators;
 use crate::operators::relational::relational_operators::RelationalOperators;
-use crate::operators::source::source::extract_base_blue_prints;
 use crate::operators::source::source::SourceBase;
 use crate::types::TDataTime::{TimePoint, Top};
 use crate::operators::support::support_operators::SupportOperators;
@@ -164,10 +163,10 @@ impl<'a, G: Scope<Timestamp = TDataTime>> DataflowConstructor<G> {
             EMPTY => {
                 self.create_false_stream(visitor)
             }
-            VarEquals(var, arg) => {
+            VarEquals(var, arg, bin_op) => {
                 self.create_value_stream(visitor, var.clone(), arg)
             }
-            Equals(var, arg) => {
+            Equals(var, arg, bin_op) => {
                 self.create_value_stream(visitor, var.clone(), *arg)
             }
             LetPast(pred, pred_args, alpha, beta) => {
@@ -334,9 +333,9 @@ impl<'a, G: Scope<Timestamp = TDataTime>> DataflowConstructor<G> {
                 let (at, stream) = self.create_stream_from_evaluation_plan(visitor, *expr.clone(), options, let_map);
                 stream.equality(visitor, &at, &var1, &var2)
             }
-            Filter(var, val, expr) => {
+            Filter(var, val, expr, bin_op) => {
                 let (at, stream) = self.create_stream_from_evaluation_plan(visitor, *expr.clone(), options, let_map);
-                stream.stream_filter(visitor, at.clone(), var, val)
+                stream.stream_filter(visitor, at.clone(), var, val, bin_op)
             }
             NegFilter(var, val, expr) => {
                 let (at, stream) = self.create_stream_from_evaluation_plan(visitor, *expr.clone(), options, let_map);

@@ -36,9 +36,9 @@ impl<G: Scope<Timestamp = TDataTime>> SourceBase<G> for Stream<G, Formula> {
         for blue in dedup_blue.iter() {
             if let Expr::Fact(name, args) = blue.clone() {
                 if new_blue_prints.contains_key(&name) {
-                    let mut inner_map = new_blue_prints.get_mut(&name).unwrap();
+                    let inner_map = new_blue_prints.get_mut(&name).unwrap();
                     if inner_map.contains_key(&args.len()) {
-                        let mut tup = inner_map.get_mut(&args.len()).unwrap();
+                        let tup = inner_map.get_mut(&args.len()).unwrap();
                         if is_simple_mode(args.clone()) {
                             if tup.0.is_empty() {
                                 tup.0.push((blue.clone(), i));
@@ -154,55 +154,5 @@ impl<G: Scope<Timestamp = TDataTime>> SourceBase<G> for Stream<G, Formula> {
         }
 
         expr_to_output
-    }
-}
-
-pub fn extract_base_blue_prints(plan: Expr) -> Vec<Expr> {
-    let mut res = Vec::new();
-    extract_base(plan, &mut res);
-    res
-}
-
-fn extract_base(plan: Expr, x: &mut Vec<Expr>) {
-    match plan {
-        Expr::Fact(_, _) => {
-            x.push(plan)
-        }
-
-        Expr::Join(lhs, rhs) | Expr::UnionJoin(lhs, rhs)
-        | Expr::Antijoin(lhs, rhs) | Expr::Since(lhs, rhs, _) |
-        Expr::Until(lhs, rhs, _) | Expr::NegSince(lhs, rhs, _)
-        | Expr::NegUntil(lhs, rhs, _) => {
-            extract_base(*lhs, x);
-            extract_base(*rhs, x)
-        }
-
-        Expr::LetPast(name, args, alpha, beta) |
-        Expr::LetSimple(name, args, alpha, beta) => {
-            let mut tmp_res = Vec::new();
-            extract_base(*alpha, x);
-            extract_base(*beta,  &mut tmp_res);
-            tmp_res.retain(|expr| {
-                match expr.clone() {
-                    Expr::Fact(n, vs) => {
-                        !(n == name && vs.len() == args.len())
-                    }
-                    _ => { true }
-                }});
-            x.append(&mut tmp_res);
-        }
-
-        Expr::Not(lhs) | Expr::Once(lhs, _)
-        | Expr::Eventually(lhs, _) | Expr::Next(lhs, _) | Expr::Prev(lhs, _) => {
-            extract_base(*lhs, x)
-        }
-
-        Expr::Project(_, lhs) | Expr::Extend(_, _, lhs) |
-        Expr::Filter(_, _, lhs) | Expr::NegFilter(_, _, lhs) => {
-            extract_base(*lhs, x)
-        }
-
-        Expr::FULL | Expr::EMPTY | Expr::VarEquals(_, _) |
-        Expr::Error(_) | Expr::Equals(_, _)=> {}
     }
 }

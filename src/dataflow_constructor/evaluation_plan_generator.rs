@@ -16,7 +16,7 @@ pub enum Expr {
     // This is a table in the monitor corresponding to a single subformula
     Join(Box<Expr>, Box<Expr>),
     UnionJoin(Box<Expr>, Box<Expr>),
-    Equals(String, Box<Arg>),
+    Equals(String, Box<Arg>, String),
     // Since and Until
     Since(Box<Expr>, Box<Expr>, TimeInterval),
     Until(Box<Expr>, Box<Expr>, TimeInterval),
@@ -32,10 +32,10 @@ pub enum Expr {
     Prev(Box<Expr>, TimeInterval),
     // This is a table with all columns from the subexpression, but the column
     // specified by the string is omitted.
-    VarEquals(String, Arg),
+    VarEquals(String, Arg, String),
     Project(Vec<String>, Box<Expr>),
     Extend(String, String, Box<Expr>),
-    Filter(String, Arg, Box<Expr>),
+    Filter(String, Arg, Box<Expr>, String),
     NegFilter(String, Arg, Box<Expr>),
     Antijoin(Box<Expr>, Box<Expr>),
     Error(String),
@@ -55,9 +55,9 @@ impl fmt::Display for Expr {
                     rhs.to_string()
                 ));
             }
-            VarEquals(var, x) => {
+            VarEquals(var, x, bin_op) => {
                 s.push_str(&format!(
-                    "VarEquals({var} = {})",
+                    "VarEquals({var} {bin_op} {})",
                     x.to_string()
                 ));
             }
@@ -101,7 +101,7 @@ impl fmt::Display for Expr {
                     rhs.to_string()
                 ));
             }
-            Filter(var, val, expr) => {
+            Filter(var, val, expr, _) => {
                 s.push_str(&format!(
                     "Filter all {} != {} from {}",
                     var,
@@ -134,8 +134,8 @@ pub fn optimize_evaluation_plan(plan : Expr) -> Expr {
 
 fn optimize_cases(plan : Expr) -> Expr {
     match plan {
-        FULL | EMPTY | Expr::Fact(_,_) | VarEquals(_, _) | Extend(_, _, _)
-        | Filter(_, _, _) | NegFilter(_, _, _) | Expr::Equals(_,_) | Expr::LetPast(_,_,_,_) | Expr::LetSimple(_,_,_,_) => plan,
+        FULL | EMPTY | Expr::Fact(_,_) | VarEquals(_, _, _) | Extend(_, _, _)
+        | Filter(_, _, _, _) | NegFilter(_, _, _) | Expr::Equals(_,_,_) | Expr::LetPast(_,_,_,_) | Expr::LetSimple(_,_,_,_) => plan,
         /*Expr::LetSimple(name, args, lhs, rhs) |
         Expr::LetPast(name, args, lhs, rhs) => {
            todo
@@ -256,21 +256,22 @@ fn generate_boolean_evaluation_plan(f: Formula) -> Expr {
             let fv = free_variables(*lhs.clone());
             let lhs_expr = build_assignment(*lhs);
             match *rhs.clone() {
-                Formula::Equals(var, val) => {
+                Formula::Equals(var, val, bin_op) => {
                     let is_data = match *val.clone() {
                         Arg::Cst(_) => true,
                         Arg::Var(_) => false
                     };
 
                     if fv.contains(&Arg::Var(var.clone())) && is_data {
-                        build_filter(var, *val, lhs_expr)
+                        build_filter(var, *val, lhs_expr, bin_op)
                     } else {
                         if fv.contains(&val) {
-                            build_filter(var, *val, lhs_expr)
+                            build_filter(var, *val, lhs_expr, bin_op)
                         } else {
                             if let Arg::Var(var2) = *val {
                                 build_extend(var, var2, lhs_expr)
                             } else {
+                                println!("lhs_expr {:?}", lhs_expr);
                                 panic!(" EQUALS at RHS of conj is neither filter nor extend")
                             }
                         }
@@ -282,15 +283,15 @@ fn generate_boolean_evaluation_plan(f: Formula) -> Expr {
                 }
             }
         }
-        Formula::Equals(var, val) => {
-            build_var_equals(var, *val)
+        Formula::Equals(var, val, bin_op) => {
+            build_var_equals(var, *val, bin_op)
         }
         Disj(lhs, rhs) => {
            build_union(build_assignment(*lhs), build_assignment(*rhs))
         }
         AntiConj(lhs, rhs) => {
             match *rhs {
-                Formula::Equals(var, val) => { build_neg_filter(var, *val ,build_assignment(*lhs)) }
+                Formula::Equals(var, val, _) => { build_neg_filter(var, *val ,build_assignment(*lhs)) }
                 _ => { build_antijoin(build_assignment(*lhs), build_assignment(*rhs)) }
             }
         }
@@ -331,8 +332,8 @@ fn generate_boolean_evaluation_plan(f: Formula) -> Expr {
     }
 }
 
-fn build_var_equals(var: String, lhs: Arg) -> Expr {
-    VarEquals(var, lhs)
+fn build_var_equals(var: String, lhs: Arg, bin_op: String) -> Expr {
+    VarEquals(var, lhs, bin_op)
 }
 
 fn build_union(lhs: Expr, rhs: Expr) -> Expr {
@@ -397,8 +398,8 @@ fn build_let_past(name: String, args: Vec<Arg>, alpha: Expr, beta: Expr) -> Expr
 }
 
 
-fn build_filter(var: String, val: Arg, expr: Expr) -> Expr {
-    Filter(var, val, Box::new(expr))
+fn build_filter(var: String, val: Arg, expr: Expr, bin_op: String) -> Expr {
+    Filter(var, val, Box::new(expr), bin_op)
 }
 
 fn build_extend(var1: String, var2: String, expr: Expr) -> Expr {
@@ -409,8 +410,8 @@ fn build_neg_filter(var: String, val: Arg, expr: Expr) -> Expr {
     NegFilter(var, val, Box::new(expr))
 }
 
-fn build_expr_equals(var: String, val: Arg) -> Expr {
-    Expr::Equals(var, Box::new(val))
+fn build_expr_equals(var: String, val: Arg, bin_op: String) -> Expr {
+    Expr::Equals(var, Box::new(val), bin_op)
 }
 
 pub fn build_assignment(f: Formula) -> Expr {
@@ -419,7 +420,7 @@ pub fn build_assignment(f: Formula) -> Expr {
         False => EMPTY,
         Formula::Fact(x, y) => Expr::Fact(x, y),
         Formula::Not(lhs) => { Expr::Not(Box::new(build_assignment(*lhs))) },
-        Formula::Equals(x, y) => build_expr_equals(x, *y),
+        Formula::Equals(x, y, bin_op) => build_expr_equals(x, *y, bin_op),
         Conj(lhs, rhs) => {
             build_join(build_assignment(*lhs), build_assignment(*rhs))
         },
@@ -485,7 +486,7 @@ mod tests {
     #[test]
     fn equals_var_equals() {
         let f = parse_formula("(x2 = 0)");
-        let expected = build_var_equals("x2".to_string(), Cst(Int(0)));
+        let expected = build_var_equals("x2".to_string(), Cst(Int(0)), "=".to_string());
 
         test_bool_formula(f, expected);
     }
@@ -495,7 +496,7 @@ mod tests {
         let f = parse_formula("P0() SINCE[0,10] (x2 = 0)");
         let expected = build_since(
             build_assignment(build_fact("P0", vec![])),
-            build_assignment(build_equals("x2", Cst(Int(0)))),
+            build_assignment(build_equals("x2", Cst(Int(0)), "=")),
             TimeInterval::new(TS::new(0), TS::new(10))
         );
 
@@ -531,14 +532,14 @@ mod tests {
     fn conj_plan_var_equals_int() {
         let variable = "x";
         let lhs = build_fact("p", vec![variable]);
-        let rhs = build_equals(variable, Cst(Int(5)));
+        let rhs = build_equals(variable, Cst(Int(5)), "=");
 
         let f = build_conj(lhs.clone(), rhs.clone());
 
         let expected = build_filter(
             "x".to_string(),
             Cst(Int(5)),
-            build_assignment(lhs),
+            build_assignment(lhs), "=".to_string()
         );
 
         test_bool_formula(f, expected)
@@ -549,14 +550,14 @@ mod tests {
         let variable1 = "x";
         let variable2 = "y";
         let lhs = build_fact("p", vec![variable1, variable2]);
-        let rhs = build_equals(variable1, Arg::Var(variable2.to_string()));
+        let rhs = build_equals(variable1, Arg::Var(variable2.to_string()), "=");
 
         let f = build_conj(lhs.clone(), rhs.clone());
 
         let expected = build_filter(
             variable1.to_string(),
             Arg::Var(variable2.to_string()),
-            build_assignment(lhs),
+            build_assignment(lhs), "=".to_string()
         );
 
         test_bool_formula(f, expected)

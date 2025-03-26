@@ -170,9 +170,7 @@ pub fn build_btree(actual_res: Vec<(usize, Vec<Valuation>)>) -> HashMap<usize, V
 
 pub fn write_data_file(out: Output, name: String, format: String, add_max_ts : bool) {
     let mut output_str = String::from_utf8_lossy(&out.stdout).to_string();
-    if add_max_ts {
-        output_str.push_str(&format!("@{MAX_TS};"));
-    }
+    if add_max_ts { output_str.push_str(&format!("@{MAX_TS};")); }
     let new_name = format!("{name}{format}");
     let file = File::create(new_name);
     if let Ok(mut wf) = file {

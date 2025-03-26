@@ -18,7 +18,7 @@ pub enum Formula {
     CstFact(String, Vec<Constant>),
     Fact(String, Vec<Arg>),
     Not(Box<Formula>),
-    Equals(String, Box<Arg>),
+    Equals(String, Box<Arg>, String),
 
     Conj(Box<Formula>, Box<Formula>),
     Disj(Box<Formula>, Box<Formula>),
@@ -222,8 +222,8 @@ impl fmt::Display for Formula {
                 tmp.push_str(&(*beta).to_string());
                 str.push_str(&bracket_string(tmp))
             }
-            Equals(var, val) => {
-                str.push_str(&format!("{} == {}", var.to_string(), val.to_string()));
+            Equals(var, val, bin_op) => {
+                str.push_str(&format!("{} {bin_op} {}", var.to_string(), val.to_string()));
             }
             Conj(f1, f2) => {
                 let mut tmp = String::new();
@@ -334,7 +334,7 @@ pub fn free_variables(f: Formula) -> BTreeSet<Arg> {
             l.insert(Arg::Var(var));
             return l;
         }
-        Equals(_var, val) => {
+        Equals(_, val,_) => {
             let mut l = BTreeSet::new();
             l.insert(*val);
             return l;
@@ -392,7 +392,7 @@ pub fn free_variables_original_order(f: Formula) -> Vec<Arg> {
         Conj(lhs, rhs) | Disj(lhs, rhs) | AntiConj(lhs, rhs) => {
             merge_variables(free_variables_original_order(*lhs), free_variables_original_order(*rhs))
         }
-        CstFact(var, _)| Equals(var, _) => vec![Arg::Var(var)],
+        CstFact(var, _)| Equals(var, _, _) => vec![Arg::Var(var)],
         Exists(v, f) => {
             let mut l = free_variables_original_order(*f);
 
@@ -468,8 +468,8 @@ pub fn build_not(f: Formula) -> Formula {
     }
 }
 
-pub fn build_equals(var: &str, val: Arg) -> Formula {
-    Equals(var.to_string(), Box::new(val))
+pub fn build_equals(var: &str, val: Arg, bin_op: &str) -> Formula {
+    Equals(var.to_string(), Box::new(val), bin_op.to_string())
 }
 
 /*pub fn build_not_equals(var: &str, val: Arg) -> Formula {
