@@ -1345,7 +1345,8 @@ mod tests {
 
     #[test]
     fn cccc() {
-        parse_formula("(ONCE[5,14] ((EXISTS y1. (LET P24(z1,z2) = (P19(z2,z1)) IN (P24(y1,x2)) AND (38 = y1)))) AND (x2 <= 100))");
+        //parse_formula("(ONCE[5,14] ((EXISTS y1. (LET P24(z1,z2) = (P19(z2,z1)) IN (P24(y1,x2)) AND (38 = y1)))) AND (x2 <= 100))");
+        parse_formula("(P7() UNTIL[4,9] P27(x2,x1,x2) UNTIL[5,24] P42(x1,x2,x1,x2,x2)");
         //parse_formula("(P17() UNTIL[1,16] (P49(x1,x2,x2)) UNTIL[0,3] ((P32(x1,x2,x3,x4,x5))))");
         //(P7() UNTIL[4,9] (P27(x2,x1,x2)) UNTIL[5,24] (P42(x1,x2,x1,x2,x2) AND (P36(x2,x2,x1))) AND (x1 < x2))
         //(P33(x1,x3,x1,x3,x3) SINCE[2,*) (P41(x1,x3,x1,x3,x3)) UNTIL[0,22] (PREVIOUS[5,35] (P42(x3,x1))) SINCE[3,*) ((EXISTS y1. (P34(y1))) SINCE[2,*) (P23(x4,x3) AND (P19(x3,x1,x2,x4)))) AND (x2 <= x3))"

@@ -40,7 +40,7 @@ impl<G: Scope<Timestamp = TDataTime>> FilterOperators<G> for MonitorStream<G> {
             Arg::Cst(x) => {
                 self.flat_map(move |mut transmission_type| {
                     transmission_type.retain(|(val,_)| {
-                        variable_eq_value(val, x.clone(), &lhs_indices)
+                        variable_comp_value(val, x.clone(), &lhs_indices, bin_op.as_str())
                     });
                     if transmission_type.is_empty() { None } else { Some(transmission_type) }
                 })
@@ -49,7 +49,7 @@ impl<G: Scope<Timestamp = TDataTime>> FilterOperators<G> for MonitorStream<G> {
                 let rhs_indices = get_var_indices(&attrs, x);
                 self.flat_map(move |mut transmission_type| {
                     transmission_type.retain(|(val,_)| {
-                        variable_eq_variable(val, &rhs_indices, &lhs_indices)
+                        variable_comp_variable(val, &rhs_indices, &lhs_indices, bin_op.as_str())
                     });
                     if transmission_type.is_empty() { None } else { Some(transmission_type) }
                 })
@@ -109,6 +109,7 @@ impl<G: Scope<Timestamp = TDataTime>> FilterOperators<G> for MonitorStream<G> {
     }
 }
 
+// find all occurrences of variable in tuple
 fn get_var_indices(attrs: &Vec<String>, var: String) -> Vec<usize> {
     let mut indices = Vec::with_capacity(attrs.len());
     attrs.iter().enumerate().for_each(|(i, attr)| {
@@ -134,10 +135,57 @@ fn variable_eq_variable(tuple: &Vec<Constant>, val: &Vec<usize>, indices: &Vec<u
     return false
 }
 
+fn variable_comp_variable(tuple: &Vec<Constant>, val: &Vec<usize>, indices: &Vec<usize>, bin_op: &str) -> bool {
+    let neg_bin_op: fn(Constant, Constant) -> bool = match bin_op {
+        "="  => |a, b| a != b,
+        "<"  => |a, b| a >= b,
+        ">"  => |a, b| a <= b,
+        "<=" => |a, b| a > b,
+        ">=" => |a, b| a < b,
+        _ => unreachable!()
+    };
+
+    // There is only one value in val
+    if let Some(rhs) = tuple.get(val[0]) {
+        for i in indices {
+            if let Some(lhs) = tuple.get(*i) {
+                if neg_bin_op(rhs.clone(), lhs.clone()) {
+                    return false
+                }
+            }
+        }
+        return true
+    }
+    return false
+}
+
+
+
 fn variable_eq_value(tuple: &Vec<Constant>, var: Constant, indices: &Vec<usize>) -> bool {
     for i in indices {
         if let Some(v) = tuple.get(*i) {
             if var != *v {
+                return false
+            }
+        }
+    }
+
+    return true
+}
+
+fn variable_comp_value(tuple: &Vec<Constant>, var: Constant, indices: &Vec<usize>, bin_op: &str) -> bool {
+    let neg_bin_op: fn(Constant, Constant) -> bool = match bin_op {
+      "="  => |a, b| a != b,
+      "<"  => |a, b| a >= b,
+      ">"  => |a, b| a <= b,
+      "<=" => |a, b| a > b,
+      ">=" => |a, b| a < b,
+      _ => unreachable!()
+    };
+
+    for i in indices {
+        if let Some(v) = tuple.get(*i) {
+            if neg_bin_op(var.clone(), v.clone()) {
                 return false
             }
         }

@@ -384,19 +384,11 @@ impl ExecuteRerunableExperiment for RerunableExperiment {
                     if !Path::exists(sub_dir_name1) {
                         let _ = DirBuilder::new().recursive(true).create(sub_dir_name1);
                         let _ = set_current_dir(&sub_dir_name1);
-                        // set some output
 
-                        // todo change loops
                         let out_file_name = format!("{PATH_TO_EXPERIMENTS}/Operators_{num_ops}/Free_variables_{num_fv}/{name}/{name}");
                         self.formula_generator_setup.set_output_file(out_file_name);
-                        generate_formula(self.formula_generator_setup.clone(), *num_ops, *num_fv, self.retry_limit);
-                        purge_unused_predicates(name.clone());
-
-
-                        // reorder so that different formulas are tried
-                        for len in self.data_setup.length_of_data_set.iter() {
-                            try_to_create_ground_truth(name.clone(), *len, self.time_out_seconds, self.retry_limit)
-                        }
+                        try_to_create_ground_truth(self.formula_generator_setup.clone(), *num_ops, *num_fv, name.clone(),
+                                                   self.data_setup.length_of_data_set.clone(), self.time_out_seconds, self.retry_limit)
                     }
 
                     let _ = set_current_dir(sub_dir_name1);
@@ -412,6 +404,32 @@ impl ExecuteRerunableExperiment for RerunableExperiment {
 
     fn run_experiment(&mut self) {
         todo!()
+    }
+}
+
+
+fn setup_python() {
+    println!("-------------- Setup Python -------------");
+    let venv_name = "formula_venv";
+    let pip_cmd = format!("{}/bin/pip", venv_name);
+
+    let _ = set_current_dir(PATH_TO_FORMULA_GENERATOR);
+    if !Path::new(&*format!("{PATH_TO_FORMULA_GENERATOR}/{venv_name}")).exists() {
+        println!("Creating virtual environment...");
+        println!("First {:?}", Command::new("pwd").output());
+        let venv_creation = Command::new("python3")
+            .arg("-m")
+            .arg("venv")
+            .arg(venv_name)
+            .status();
+
+        if !venv_creation.is_ok() {
+            panic!("Failed to create Virtual")
+        }
+
+        let packages = vec!["numpy", "pandas"];
+        println!("Installing Python packages: {}", packages.join(", "));
+        let _ = Command::new(&pip_cmd).arg("install").args(&packages).output();
     }
 }
 
@@ -441,33 +459,6 @@ fn purge_unused_predicates(name: String) {
     }
 }
 
-
-
-fn setup_python() {
-    println!("-------------- Setup Python -------------");
-    let venv_name = "formula_venv";
-    let pip_cmd = format!("{}/bin/pip", venv_name);
-
-    let _ = set_current_dir(PATH_TO_FORMULA_GENERATOR);
-    if !Path::new(&*format!("{PATH_TO_FORMULA_GENERATOR}/{venv_name}")).exists() {
-        println!("Creating virtual environment...");
-        println!("First {:?}", Command::new("pwd").output());
-        let venv_creation = Command::new("python3")
-            .arg("-m")
-            .arg("venv")
-            .arg(venv_name)
-            .status();
-
-        if !venv_creation.is_ok() {
-            panic!("Failed to create Virtual")
-        }
-
-        let packages = vec!["numpy", "pandas"];
-        println!("Installing Python packages: {}", packages.join(", "));
-        let _ = Command::new(&pip_cmd).arg("install").args(&packages).output();
-    }
-}
-
 fn generate_formula(setup: FormulaGeneratorSetup, num_op: usize, fv: usize, retry_limit: usize) {
     // set environment
     let python_script = "/Users/krq770/CLionProjects/FormulaGenerator/gen_for.py";
@@ -487,32 +478,38 @@ fn generate_formula(setup: FormulaGeneratorSetup, num_op: usize, fv: usize, retr
 }
 
 
-
-fn try_to_create_ground_truth(output_name: String, data_set_size: usize, time_out_seconds: usize, retry_limit: usize) {
-    // Create CSV file
-    let (binding, binding1) = (&*format!("{output_name}.sig"), &*format!("{data_set_size}"));
-    let stream_generator_args = vec![
-        "-cp", PATH_TO_TRACE_GENERATOR, "org.example.CsvStreamGenerator",
-        "-sig", binding, "-x", "1.0",
-        "-e", "1000", binding1
-    ];
-    if let Ok(out) = Command::new("java").args(&stream_generator_args).output() {
-        write_data_file(out, format!("{output_name}_{data_set_size}"), ".csv".to_string(), false);
-    } else { panic!("Data file {:?} was not created", output_name) }
-
-    // replayer
-    let binding = &*format!("{output_name}_{data_set_size}.csv");
-    let replayer_args = vec![
-        "-cp", PATH_TO_REPLAYER, "org.example.Replayer",
-        "-f", "verimon", "-a", "0", binding
-    ];
-    if let Ok(out) = Command::new("java").args(&replayer_args).output() {
-        write_data_file(out, format!("verimon_{output_name}_{data_set_size}"), "".to_string(), true);
-    } else { panic!("CSV {output_name} could not be replayed into VeriMon format") }
-
-
+fn try_to_create_ground_truth(formula_generator_setup: FormulaGeneratorSetup, num_ops: usize, num_fv: usize, output_name: String, data_set_size: Vec<usize>, time_out_seconds: usize, retry_limit: usize) {
     for i in 0..retry_limit {
-        if create_base_data_set(output_name.clone(), data_set_size, time_out_seconds) { return; }
+        generate_formula(formula_generator_setup.clone(), num_ops, num_fv, retry_limit);
+        purge_unused_predicates(output_name.clone());
+
+        let mut flag = true;
+        for data_set in data_set_size.clone() {
+            // Create CSV file
+            let (binding, binding1) = (&*format!("{output_name}.sig"), &*format!("{data_set}"));
+            let stream_generator_args = vec![
+                "-cp", PATH_TO_TRACE_GENERATOR, "org.example.CsvStreamGenerator",
+                "-sig", binding, "-x", "1.0",
+                "-e", "1000", binding1
+            ];
+            if let Ok(out) = Command::new("java").args(&stream_generator_args).output() {
+                write_data_file(out, format!("{output_name}_{data_set}"), ".csv".to_string(), false);
+            } else { panic!("Data file {:?} was not created", output_name) }
+
+            // replayer
+            let binding = &*format!("{output_name}_{data_set}.csv");
+            let replayer_args = vec![
+                "-cp", PATH_TO_REPLAYER, "org.example.Replayer",
+                "-f", "verimon", "-a", "0", binding
+            ];
+            if let Ok(out) = Command::new("java").args(&replayer_args).output() {
+                write_data_file(out, format!("verimon_{output_name}_{data_set}"), "".to_string(), true);
+            } else { panic!("CSV {output_name} could not be replayed into VeriMon format") }
+
+            flag = flag && create_base_data_set(output_name.clone(), data_set, time_out_seconds);
+        }
+
+        if flag { return; }
         println!("                      Try {}/{}", i+1, retry_limit);
     }
 
@@ -559,7 +556,7 @@ fn main() {
         operator_number_settings: vec![5,10,15,20],
         free_variables_number_settings: vec![2,4],
         number_of_formulas_per_setting: 10,
-        length_of_data_set: vec![50],
+        length_of_data_set: vec![5, 50],
         number_of_runs_per_setting: 3,
         number_of_workers: vec![1,4],
         set_of_tools: vec![],

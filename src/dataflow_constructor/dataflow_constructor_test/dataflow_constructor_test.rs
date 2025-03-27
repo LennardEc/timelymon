@@ -1902,27 +1902,6 @@ mod tests {
     }
 
     #[test]
-    fn isolated() {
-        for _ in 0..100000 {
-            //println!("----------------- Anti Join -----------------");
-            let times = vec![(0, 0), (1, 1), (2, 2)];
-            let data1 = vec![
-                vec!["A(1, 1, 2)", "C(1, 1)"],
-                vec!["A(1, 1, 2)", "A(1, 2, 1)", "C(1, 1)"],
-                vec!["A(1, 1, 2)", "A(1, 2, 1)", "A(2, 2, 2)", "C(1, 1)"],
-            ];
-            let policy = "A(x, y, z) AND NOT C(z, x)".to_string();
-            let expected = vec![
-                (0, vec![vec![Int(1), Int(1), Int(2)]]),
-                (1, vec![vec![Int(1), Int(1), Int(2)]]),
-                (2, vec![vec![Int(1), Int(1), Int(2)], vec![Int(2), Int(2), Int(2)]]),
-            ];
-
-            test_dataflow_unordered(policy, data1.clone(), times.clone(), expected);
-        }
-    }
-
-    #[test]
     fn benchmark_full() {
         let times = vec![(0, 0), (1, 1), (2, 2)];
 

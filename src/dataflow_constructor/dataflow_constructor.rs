@@ -163,10 +163,12 @@ impl<'a, G: Scope<Timestamp = TDataTime>> DataflowConstructor<G> {
             EMPTY => {
                 self.create_false_stream(visitor)
             }
-            VarEquals(var, arg, bin_op) => {
+            VarEquals(var, arg, _bin_op) => {
+                //println!("VarEquals => {var} {bin_op} {arg}");
                 self.create_value_stream(visitor, var.clone(), arg)
             }
-            Equals(var, arg, bin_op) => {
+            Equals(var, arg, _bin_op) => {
+                //println!("Equals => {var} {bin_op} {arg}");
                 self.create_value_stream(visitor, var.clone(), *arg)
             }
             LetPast(pred, pred_args, alpha, beta) => {
