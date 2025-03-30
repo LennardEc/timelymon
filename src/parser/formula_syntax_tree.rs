@@ -48,6 +48,17 @@ pub enum Constant {
 }
 
 #[derive(Hash, Eq, Clone, Debug, PartialEq, Ord, PartialOrd, Serialize, Deserialize)]
+pub enum AggFunc {
+    Sum,
+    Avg,
+    Cnt,
+    Max,
+    Min,
+    Med,
+}
+
+
+#[derive(Hash, Eq, Clone, Debug, PartialEq, Ord, PartialOrd, Serialize, Deserialize)]
 pub enum Arg {
     Cst(Constant),
     Var(String),
@@ -432,6 +443,13 @@ pub fn build_value() -> Formula {
 pub fn build_fact_args(name: &str, args: Vec<Arg>) -> Formula {
     Fact(name.to_string(), args)
 }
+
+pub fn build_agg(result_var: &str, agg_func: AggFunc, term: &str, group_by: Vec<&str>, f: Formula) -> Formula {
+    //let group_by: Vec<String> = group_by.iter().map(|&g| g.into()).collect();
+    //Aggregation(result_var.to_string(), agg_func, term.to_string(), group_by, Box::new(f))
+    todo!()
+}
+
 
 pub fn build_fact_const(name: &str, args: Vec<Constant>) -> Formula {
     CstFact(name.to_string(), args)

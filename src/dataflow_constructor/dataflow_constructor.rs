@@ -331,9 +331,13 @@ impl<'a, G: Scope<Timestamp = TDataTime>> DataflowConstructor<G> {
                 let (at, stream) = self.create_stream_from_evaluation_plan(visitor, *expr.clone(), options, let_map);
                 stream.projection(visitor, &at, &vars)
             }
-            Extend(var1, var2, expr) => {
+            ExtendVar(var1, var2, expr) => {
                 let (at, stream) = self.create_stream_from_evaluation_plan(visitor, *expr.clone(), options, let_map);
                 stream.equality(visitor, &at, &var1, &var2)
+            }
+            ExtendVal(name, arg, expr) => {
+                let (at, stream) = self.create_stream_from_evaluation_plan(visitor, *expr.clone(), options, let_map);
+                stream.extend(visitor, &at, &name, arg)
             }
             Filter(var, val, expr, bin_op) => {
                 let (at, stream) = self.create_stream_from_evaluation_plan(visitor, *expr.clone(), options, let_map);

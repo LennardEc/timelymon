@@ -855,10 +855,10 @@ fn create_base_data_set(output_name: String, t: usize, time_out_secs: usize) -> 
 
 fn main() {
     let dt = ExperimentSetup {
-        operator_number_settings: vec![10, 20, 40, 60],
+        operator_number_settings: vec![5],//, 20, 40, 60],
         free_variables_number_settings: vec![2],
-        number_of_formulas_per_setting: 3,
-        length_of_data_set: vec![250],
+        number_of_formulas_per_setting: 100,
+        length_of_data_set: vec![5],
         number_of_runs_per_setting: 3,
         number_of_workers: vec![1, 6],
         set_of_tools: vec![Tools::TimelyMon, Tools::MonPoly, Tools::VeriMon],
@@ -886,8 +886,8 @@ fn main() {
         true);
 
     x.create_data();
-    x.run_experiment();
-    x.analyze_experiment();
+    //x.run_experiment();
+    //x.analyze_experiment();
 }
 
 

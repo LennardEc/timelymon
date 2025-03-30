@@ -29,6 +29,14 @@ pub trait FilterOperators<G: Scope<Timestamp = TDataTime>> {
         target: &String,
         new_attr: &String,
     ) -> (Vec<String>, MonitorStream<G>);
+
+    fn extend(
+        &self,
+        visitor: &mut usize,
+        attrs: &Vec<String>,
+        new_attr: &String,
+        value: Constant
+    ) -> (Vec<String>, MonitorStream<G>);
 }
 
 impl<G: Scope<Timestamp = TDataTime>> FilterOperators<G> for MonitorStream<G> {
@@ -91,16 +99,30 @@ impl<G: Scope<Timestamp = TDataTime>> FilterOperators<G> for MonitorStream<G> {
 
         let mut target_index = 0;
         for (ind, fv) in attrs.into_iter().enumerate() {
-            if fv == target {
-                target_index = ind;
-            }
+            if fv == target { target_index = ind;break; }
         }
+
         // add the new index at the end and find the index from where to copy
         let mut new_attrs = attrs.clone();
         new_attrs.push(new_attr.clone());
         let stream = self.map(move |mut transmission_type| {
             for (tuple, _) in transmission_type.iter_mut() {
                 tuple.push(tuple[target_index].clone());
+            }
+            transmission_type
+        });
+
+        (new_attrs, stream)
+    }
+
+    fn extend(&self, visitor: &mut usize, attrs: &Vec<String>, new_attr: &String, value: Constant) -> (Vec<String>, MonitorStream<G>) {
+        *visitor = visitor.clone() + 1;
+
+        let mut new_attrs = attrs.clone();
+        new_attrs.push(new_attr.clone());
+        let stream = self.map(move |mut transmission_type| {
+            for (tuple, _) in transmission_type.iter_mut() {
+                tuple.push(value.clone());
             }
             transmission_type
         });

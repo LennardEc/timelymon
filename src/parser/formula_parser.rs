@@ -3,9 +3,9 @@
 
 use nom::branch::alt;
 use nom::IResult;
-use nom::bytes::complete::{tag, take, take_until, take_while};
-use nom::character::complete::{alphanumeric1, digit1, multispace0};
-use nom::combinator::{opt};
+use nom::bytes::complete::{tag, tag_no_case, take, take_until, take_while};
+use nom::character::complete::{alpha1, alphanumeric1, digit1, multispace0};
+use nom::combinator::{opt, peek};
 
 use nom::multi::{separated_list0, separated_list1};
 use nom::sequence::delimited;
@@ -234,8 +234,45 @@ fn formula_l2(s: &str) -> IResult<&str, Formula, nom::error::Error<&str>> {
     let (remaining, _) = multispace0(s)?;
     alt((true_f, false_f, base_value, once,
             eventually, bracketted_formula, prev, next, forall, exists, let_past, let_simple,
-            empty_fact, fact, eos, equals, always, historically))(remaining)
+            empty_fact, fact, eos, equals, always, historically, aggregation))(remaining)
 }
+
+fn aggregation(s: &str) -> IResult<&str, Formula, nom::error::Error<&str>> {
+    let (remaining, _) = multispace0(s)?;
+    let (remaining, result_var) = alphanumeric1(remaining)?;
+    let (remaining, _) = multispace0(remaining)?;
+    let (remaining, _) = tag("<-")(remaining)?;
+    let (remaining, _) = multispace0(remaining)?;
+    let (remaining, agg_f) = alt((tag_no_case("sum"), tag_no_case("avg"), tag_no_case("cnt"), tag_no_case("max"), tag_no_case("min"), tag_no_case("med")))(remaining)?;
+    let agg_f = match agg_f.to_lowercase().as_str() {
+        "sum" => AggFunc::Sum,
+        "avg" => AggFunc::Avg,
+        "cnt" => AggFunc::Cnt,
+        "max" => AggFunc::Max,
+        "min" => AggFunc::Min,
+        "med" => AggFunc::Med,
+        _ => panic!("If this occurs there was a typo"),
+    };
+    let (remaining, _) = multispace0(remaining)?;
+    // Will fail if the first letter is a digit
+    peek(alpha1)(remaining)?;
+    let (remaining, term_var) = alphanumeric1(remaining)?;
+
+    let (remaining, group_clause) = opt(tag(";"))(remaining)?;
+    let (remaining, _) = multispace0(remaining)?;
+    let (remaining, group_by) = match group_clause {
+        // Is it correct that grouping variable can start with a digit?
+        Some(_) => separated_list0(tag(","), alphanumeric1)(remaining)?,
+        None => (remaining, vec![]),
+    };
+
+    let (remaining, f) = formula(remaining)?;
+
+    let agg = build_agg(result_var, agg_f, term_var, group_by, f);
+
+    Ok((remaining, agg))
+}
+
 
 fn let_simple(s: &str) -> IResult<&str, Formula, nom::error::Error<&str>> {
     let (remaining, _) = multispace0(s)?;
@@ -1374,18 +1411,85 @@ mod tests {
     }
 
     #[test]
-    fn cccc() {
+    fn sum_aggregation() {
+        let v1: &str = "z";
+        let g1: &str = "x";
+        let g2: &str = "y";
+
+        let output: Formula = parse_formula("z <- Sum x; x,y A(x,y)");
+
+
+        let f1 = build_fact("A", vec![g1, g2]);
+
+        let expected_output: Formula = build_agg(v1, AggFunc::Sum, g1, vec![g1, g2], f1);
+
+        println!("sum_agg_test_output: {:?}", output);
+        println!("expected output: {:?}", expected_output);
+        assert_eq!(expected_output, output);
+    }
+
+    #[test]
+    fn aggregation_more_group_bys() {
+        let v1: &str = "z";
+        let g1: &str = "x";
+        let g2: &str = "y";
+
+        let output: Formula = parse_formula("z <- Avg x; x,y A(x,y)");
+
+        let f1 = build_fact("A", vec![g1, g2]);
+
+        let expected_output: Formula = build_agg(v1, AggFunc::Avg, g1, vec![g1, g2], f1);
+
+        println!("sum_agg_test_output: {:?}", output);
+        println!("expected output: {:?}", expected_output);
+        assert_eq!(expected_output, output);
+    }
+
+    #[test]
+    fn aggregation_one_group_by() {
+        let v1: &str = "z";
+        let g1: &str = "x";
+        let g2: &str = "y";
+
+        let output: Formula = parse_formula("z <- Sum x; y A(x,y)");
+
+
+        let f1 = build_fact("A", vec![g1, g2]);
+
+        let expected_output: Formula = build_agg(v1, AggFunc::Sum, g1, vec![g2], f1);
+
+        println!("sum_agg_test_output: {:?}", output);
+        println!("expected output: {:?}", expected_output);
+        assert_eq!(expected_output, output);
+    }
+
+    #[test]
+    fn aggregation_no_group_by() {
+        let v1: &str = "z";
+        let g1: &str = "x";
+        let g2: &str = "y";
+
+        let output: Formula = parse_formula("z <- Avg x A(x,y)");
+
+        let f1 = build_fact("A", vec![g1, g2]);
+
+        let expected_output: Formula = build_agg(v1, AggFunc::Avg, g1, vec![], f1);
+
+        println!("sum_agg_test_output: {:?}", output);
+        println!("expected output: {:?}", expected_output);
+        assert_eq!(expected_output, output);
+    }
+
+
+    #[test]
+    fn find_parser_error() {
         /*parse_formula("(ONCE[5,14] ((EXISTS y1. (LET P24(z1,z2) = (P19(z2,z1)) IN (P24(y1,x2)) AND (38 = y1)))) AND (x2 <= 100))");
         parse_formula("P7() UNTIL[4,9] P27(x2,x1,x2) UNTIL[5,24] P42(x1,x2,x1,x2,x2)");
         parse_formula("P17() UNTIL[1,16] (P49(x1,x2,x2)) UNTIL[0,3] ((P32(x1,x2,x3,x4,x5)))");
         parse_formula("P7() UNTIL[4,9] (P27(x2,x1,x2)) UNTIL[5,24] (P42(x1,x2,x1,x2,x2) AND (P36(x2,x2,x1)) AND (x1 < x2))");*/
-        if let Ok(x) = string("c") {
-            //alphanumeric1::<&str, nom::error::Error<&str>>("c") {
-            println!("{:?}", x);
-        } else {
-            println!("error")
-        }
-        //parse_formula("(P6() SINCE[5,27] (P9()) SINCE[5,12] B(x1,x2,x1))");
+
+        //parse_formula("(P6() SINCE[5,27] (P9() SINCE[5,12] B(x1,x2,x1)))");
+        parse_formula("(EVENTUALLY[5,14] (LET P0(z1,z2,z3,z4,z5) = ((EXISTS y1. (P7(z1,y1,z2,z4,z3) AND (z5 = 14)))) IN (EVENTUALLY[0,14] (P0(x2,x1,x2,x1,x2)))))");
 
         //parse_formula("(P6() SINCE[5,27] (P9()) SINCE[5,12] (EVENTUALLY[3,14] (LET P29(z1,z2,z3) = (P37(z1,z2,z3,z2,z3)) IN (P29(x1,x2,x1)))))");
 

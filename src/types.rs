@@ -545,7 +545,7 @@ fn extract_base(plan: Expr, x: &mut Vec<Expr>) {
             extract_base(*lhs, x)
         }
 
-        Expr::Project(_, lhs) | Expr::Extend(_, _, lhs) |
+        Expr::Project(_, lhs) | Expr::ExtendVar(_, _, lhs) | Expr::ExtendVal(_,_, lhs) |
         Expr::Filter(_, _, lhs, _) | Expr::NegFilter(_, _, lhs) => {
             extract_base(*lhs, x)
         }

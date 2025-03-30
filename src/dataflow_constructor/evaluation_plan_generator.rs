@@ -35,7 +35,8 @@ pub enum Expr {
     // specified by the string is omitted.
     VarEquals(String, Arg, String),
     Project(Vec<String>, Box<Expr>),
-    Extend(String, String, Box<Expr>),
+    ExtendVar(String, String, Box<Expr>),
+    ExtendVal(String, Constant, Box<Expr>),
     Filter(String, Arg, Box<Expr>, String),
     NegFilter(String, Arg, Box<Expr>),
     Antijoin(Box<Expr>, Box<Expr>),
@@ -89,7 +90,7 @@ impl fmt::Display for Expr {
             Expr::NegUntil(lhs, rhs, _) => {
                 s.push_str(&format!("NegUntil({}, {})", lhs, rhs));
             }
-            Extend(var1, var2, expr) => {
+            ExtendVar(var1, var2, expr) => {
                 s.push_str(&format!("Extend column {} with {} in {}", var1, var2, expr));
             }
             Project(var, expr) => {
@@ -135,7 +136,7 @@ pub fn optimize_evaluation_plan(plan : Expr) -> Expr {
 
 fn optimize_cases(plan : Expr) -> Expr {
     match plan {
-        FULL | EMPTY | Expr::Fact(_,_) | VarEquals(_, _, _) | Extend(_, _, _)
+        FULL | EMPTY | Expr::Fact(_,_) | VarEquals(_, _, _) | ExtendVar(_, _, _) | ExtendVal(_,_,_)
         | Filter(_, _, _, _) | NegFilter(_, _, _) | Expr::Equals(_,_,_) | Expr::LetPast(_,_,_,_) | Expr::LetSimple(_,_,_,_) => plan,
         /*Expr::LetSimple(name, args, lhs, rhs) |
         Expr::LetPast(name, args, lhs, rhs) => {
@@ -241,6 +242,7 @@ fn optimize_cases(plan : Expr) -> Expr {
 
 
 fn generate_boolean_evaluation_plan(f: Formula) -> Expr {
+    // todo call build assignment directly
     match f.clone() {
         True => FULL,
         False => EMPTY,
@@ -270,7 +272,7 @@ fn generate_boolean_evaluation_plan(f: Formula) -> Expr {
                             build_filter(var, *val, lhs_expr, bin_op)
                         } else {
                             if let Arg::Var(var2) = *val {
-                                build_extend(var, var2, lhs_expr)
+                                build_extend_var(var, var2, lhs_expr)
                             } else {
                                 //println!("lhs_expr {:?}\nlhs_expr {}", lhs_expr, lhs_expr);
                                 panic!(" EQUALS at RHS of conj is neither filter nor extend")
@@ -403,8 +405,12 @@ fn build_filter(var: String, val: Arg, expr: Expr, bin_op: String) -> Expr {
     Filter(var, val, Box::new(expr), bin_op)
 }
 
-fn build_extend(var1: String, var2: String, expr: Expr) -> Expr {
-    Extend(var1, var2, Box::new(expr))
+fn build_extend_var(var1: String, var2: String, expr: Expr) -> Expr {
+    ExtendVar(var1, var2, Box::new(expr))
+}
+
+fn build_extend_val(name: String, val: Constant, expr: Expr) -> Expr {
+    ExtendVal(name, val, Box::new(expr))
 }
 
 fn build_neg_filter(var: String, val: Arg, expr: Expr) -> Expr {
@@ -437,10 +443,11 @@ pub fn build_assignment(f: Formula) -> Expr {
                             build_filter(var, *val, lhs_expr, bin_op)
                         } else {
                             if let Arg::Var(var2) = *val {
-                                build_extend(var, var2, lhs_expr)
+                                build_extend_var(var, var2, lhs_expr)
                             } else {
-                                println!("lhs_expr {:?}\nlhs_expr {}", lhs_expr, lhs_expr);
-                                panic!(" EQUALS at RHS of conj is neither filter nor extend")
+                                if let Arg::Cst(v) = *val {
+                                    build_extend_val(var, v, lhs_expr)
+                                } else { unreachable!() }
                             }
                         }
                     }
