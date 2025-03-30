@@ -20,6 +20,21 @@ pub enum Segment {
     Seg(usize, usize, Vec<Formula>)
 }
 
+pub fn parse_file_to_strings(path: PathBuf) -> Vec<String> {
+    let mut result : Vec<String> = Vec::with_capacity(1000);
+
+    if let Ok(f) = File::open(path.clone()) {
+        for line in BufReader::new(&f).lines() {
+            let l = line.unwrap().clone();
+            match parser_extended_wrapper(l.clone()) {
+                ParserReturn::Data(_, _, _) => { result.push(l) }
+                _ => {}
+            }
+        }
+    }
+    result
+}
+
 pub fn parse_file_to_segments(path: PathBuf) -> Vec<Segment> {
     let mut result : Vec<Segment> = Vec::with_capacity(1000);
     let mut current_is_set = false;
@@ -65,6 +80,50 @@ pub fn parse_file_to_segments(path: PathBuf) -> Vec<Segment> {
 
         if !last_is_wm {
             result.push(Seg(current_tp, current_ts, current_segment));
+        }
+    }
+    result
+}
+
+pub fn parse_file_to_line_segments(path: PathBuf) -> Vec<Vec<String>> {
+    let mut result : Vec<Vec<String>> = Vec::with_capacity(100);
+    let mut current_is_set = false;
+    let mut current_tp = 0;
+    let mut current_ts = 0;
+    let mut last_is_wm = false;
+
+    if let Ok(f) = File::open(path.clone()) {
+        let mut current_segment = Vec::with_capacity(100);
+        for line in BufReader::new(&f).lines() {
+            let l = line.unwrap().clone();
+            match parser_extended_wrapper(l.clone()) {
+                ParserReturn::Data(tp, ts, _) => {
+                    if current_is_set {
+                        if tp == current_tp {
+                            current_segment.push(l)
+                        } else {
+                            if !current_segment.is_empty() {
+                                result.push(current_segment.clone());
+                                current_segment.clear();
+                            }
+                            current_tp = tp;
+                            current_ts = ts;
+                            current_segment.push( l)
+                        }
+                    } else {
+                        current_tp = tp;
+                        current_ts = ts;
+                        current_is_set = true;
+                        current_segment.push(l)
+                    }
+                    last_is_wm = false;
+                }
+                _ => {}
+            }
+        }
+
+        if !last_is_wm {
+            result.push(current_segment);
         }
     }
     result

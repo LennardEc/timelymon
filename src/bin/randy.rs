@@ -5,24 +5,29 @@ extern crate nom;
 
 use std::fs::{DirBuilder, File};
 use std::io::{BufRead, BufReader, BufWriter, Write};
-use std::path::{Path};
-use monitor::parser::csv_parser::parse_gen_fma_wrapper;
+use std::path::{Path, PathBuf};
+use monitor::parser::csv_parser::{parse_file_to_line_segments, parse_file_to_strings};
 
 use std::env::{set_current_dir};
 use std::collections::{HashMap, HashSet};
 use std::{fs};
-use std::process::{Command, Output, Stdio};
+use std::ops::Div;
+use std::process::{Command, Stdio};
 use std::thread::sleep;
 use std::time::{Duration, Instant};
-use itertools::{all, Itertools};
+use itertools::{Itertools};
+use rand::prelude::SliceRandom;
+use rand_chacha::ChaCha20Rng;
+use rand_chacha::rand_core::SeedableRng;
 use timely::Container;
 use monitor::{Expr, generate_evaluation_plan, parse_formula};
-use monitor::parser::formula_syntax_tree::{Arg, Constant};
-use monitor::tools::paths::{MAX_TS, PATH_TO_EXPERIMENTS, PATH_TO_FORMULA_GENERATOR, PATH_TO_REPLAYER, PATH_TO_RESULTS, PATH_TO_TIMELYMON, PATH_TO_TRACE_GENERATOR, PATH_TO_VERIMON};
-use monitor::tools::shared_functions::{infuse_watermarks, verify_monpoly_result, verify_timely_result, write_data_file};
+use monitor::tools::paths::{MAX_TS, PATH_TO_EXPERIMENTS, PATH_TO_FORMULA_GENERATOR, PATH_TO_REPLAYER, PATH_TO_TIMELYMON, PATH_TO_TRACE_GENERATOR, PATH_TO_VERIMON};
+use monitor::tools::shared_functions::{infuse_watermarks, verify_monpoly_result, verify_timely_result, verify_timely_result_new, write_data_file};
 use monitor::tools::shared_types::InputMode;
 use monitor::types::extract_base_blue_prints;
 use crate::TaintedResult::{TimeOutFree, TimeOutIncluded};
+
+const SEED: [u8; 32] = [1; 32];
 
 /* infuse watermarks when preparing data todo consider validity when using multiple output modes and hence different orders
     infuse_watermarks(format!("{output_name}_{t}.csv"));
@@ -44,18 +49,44 @@ use crate::TaintedResult::{TimeOutFree, TimeOutIncluded};
 
 
 // make new generator run
+#[derive(Clone, Debug, Eq, Hash, PartialEq)]
 pub enum Tools {
     TimelyMon, VeriMon, MonPoly
 }
 
+#[derive(Clone, Debug)]
 pub enum RunParameters {
-    // number of operators, free variables, file number
-    Mode(usize, usize, usize)
+    // number of operators, free variables, file number, data set, worker
+    Mode(usize, usize, usize, usize, usize)
 }
 
+impl RunParameters {
+    fn num_ops(self) -> usize {
+        match self { RunParameters::Mode(num, _, _, _, _) => {num} }
+    }
+
+    fn num_fv(self) -> usize {
+        match self { RunParameters::Mode(_, num, _, _, _) => {num} }
+    }
+
+    fn formula_num(self) -> usize {
+        match self { RunParameters::Mode(_, _,num, _, _) => {num} }
+    }
+
+    fn data_set(self) -> usize {
+        match self { RunParameters::Mode(_, _, _, num, _) => {num} }
+    }
+
+    fn worker(self) -> usize {
+        match self { RunParameters::Mode(_, _, _, _, num) => {num} }
+    }
+}
+
+#[derive(Debug, Clone)]
 pub struct RunResult {
     tool: Tools,
     id: RunParameters,
+    order: InputMode,
     runs: Vec<Option<usize>>
 }
 
@@ -339,6 +370,7 @@ pub trait ExecuteRerunableExperiment {
     fn init_with_existing(re: RerunableExperiment) -> Self;
     fn create_data(&mut self);
     fn run_experiment(&mut self);
+    fn analyze_experiment(&mut self);
 }
 
 impl ExecuteRerunableExperiment for RerunableExperiment {
@@ -388,7 +420,7 @@ impl ExecuteRerunableExperiment for RerunableExperiment {
                         let out_file_name = format!("{PATH_TO_EXPERIMENTS}/Operators_{num_ops}/Free_variables_{num_fv}/{name}/{name}");
                         self.formula_generator_setup.set_output_file(out_file_name);
                         try_to_create_ground_truth(self.formula_generator_setup.clone(), *num_ops, *num_fv, name.clone(),
-                                                   self.data_setup.length_of_data_set.clone(), self.time_out_seconds, self.retry_limit)
+                                                   self.data_setup.length_of_data_set.clone(), self.data_setup.input_modes.clone(), self.time_out_seconds, self.retry_limit)
                     }
 
                     let _ = set_current_dir(sub_dir_name1);
@@ -403,7 +435,236 @@ impl ExecuteRerunableExperiment for RerunableExperiment {
     }
 
     fn run_experiment(&mut self) {
-        todo!()
+        let timeout = Duration::from_secs(self.time_out_seconds as u64);
+        let check_rate = 10u64;
+
+        let _ = set_current_dir(PATH_TO_EXPERIMENTS);
+        for num_ops in self.data_setup.operator_number_settings.clone() {
+            let tmp = format!("Operators_{}", num_ops);
+            let dir_name = Path::new(&tmp);
+            for num_fv in self.data_setup.free_variables_number_settings.clone() {
+                let _ = set_current_dir(dir_name);
+                let _ = set_current_dir(Path::new(&format!("Free_variables_{num_fv}")));
+                for run in 0..self.data_setup.number_of_formulas_per_setting.clone() {
+                    let name = format!("op{num_ops}fv{num_fv}i{run}");
+                    let sub_dir_name1 = Path::new(&name);
+                    println!("\n{name}");
+                    let _ = set_current_dir(&Path::new(&sub_dir_name1));
+                    for data_set in self.data_setup.length_of_data_set.clone() {
+                        for tool in self.data_setup.set_of_tools.clone() {
+                            match tool {
+                                Tools::TimelyMon => {
+                                    let path_to_folder = format!("{PATH_TO_EXPERIMENTS}/Operators_{num_ops}/Free_variables_{num_fv}/{name}");
+                                    let path_to_formula = format!("{path_to_folder}/{name}.mfotl");
+                                    for mode in self.data_setup.input_modes.clone() {
+                                        for worker in self.data_setup.number_of_workers.clone() {
+                                            let mut runresults = RunResult {
+                                                tool: tool.clone(),
+                                                id: RunParameters::Mode(num_ops, num_fv, run, data_set, worker),
+                                                order: mode.clone(),
+                                                runs: vec![],
+                                            };
+
+                                            for _ in 0..self.data_setup.number_of_runs_per_setting {
+                                                let input_file = match mode {
+                                                    InputMode::InOrder => &*format!("{path_to_folder}/wm_{name}_{data_set}.csv"),
+                                                    InputMode::OooTuple => &*format!("{path_to_folder}/{name}_{data_set}_ooo_tuple.csv"),
+                                                    InputMode::OooEpoch => &*format!("{path_to_folder}/{name}_{data_set}_ooo_epoch.csv"),
+                                                    InputMode::Delay => &*format!("{path_to_folder}/{name}_{data_set}_delay.csv"),
+                                                    InputMode::Reverse => &*format!("{path_to_folder}/{name}_{data_set}_reverse.csv"),
+                                                };
+                                                // run timely over command line
+                                                let (binding, binding1) = (&*format!("{path_to_folder}/result_timely_{name}_{data_set}_{mode}.csv"),  &*format!("{worker}"));
+                                                let timely_args = vec![
+                                                    &*path_to_formula, input_file, "-m", "0",
+                                                    "-o", binding, "-w", binding1
+                                                ];
+
+                                                let start = Instant::now();
+                                                let mut child = match Command::new(PATH_TO_TIMELYMON).args(&timely_args)
+                                                    .stdout(Stdio::piped()).stderr(Stdio::piped()).spawn(){
+                                                    Ok(c) => c,
+                                                    Err(_) => panic!("failed to spawn Timely Thread"),
+                                                };
+
+                                                while start.elapsed() < timeout {
+                                                    match child.try_wait() {
+                                                        Ok(Some(_)) => { break },
+                                                        Ok(None) => { sleep(Duration::from_millis(check_rate)); },
+                                                        Err(e) => { panic!("failed at running TimelyMon {}", e); }
+                                                    }
+                                                }
+
+                                                if let Ok(Some(_)) = child.try_wait() {
+                                                    println!("Timely {}", start.elapsed().as_micros() as usize);
+                                                    runresults.add_result(Some(start.elapsed().as_micros() as usize));
+                                                    if !verify_timely_result_new(format!("result_verimon_{name}_{data_set}"), format!("{path_to_folder}/result_timely_{name}_{data_set}_{mode}.csv")) {
+                                                        //println!("Timely ==> ERROR in :Operators {num_ops} fv {num_fv} trace {data_set}  mode {mode}");
+                                                    }
+                                                } else {
+                                                    let _ = child.kill();
+                                                    let _ = child.wait();
+                                                    runresults.add_result(None);
+                                                }
+                                            }
+                                            self.add_result(runresults);
+                                        }
+                                    }
+                                }
+                                Tools::VeriMon => {
+                                    let mut runresults = RunResult {
+                                        tool,
+                                        id: RunParameters::Mode(num_ops, num_fv, run, data_set, 1usize),
+                                        order: InputMode::InOrder,
+                                        runs: vec![],
+                                    };
+
+                                    let path_to_folder = format!("{PATH_TO_EXPERIMENTS}/Operators_{num_ops}/Free_variables_{num_fv}/{name}");
+                                    for _ in 0..self.data_setup.number_of_runs_per_setting {
+                                        // create verification set
+                                        let (binding, binding1, binding2) = (&*format!("{path_to_folder}/{name}.sig"), &*format!("{path_to_folder}/{name}.mfotl"), &*format!("{path_to_folder}/verimon_{name}_{data_set}"));
+                                        let verimon_args = vec!["-sig", binding, "-formula", binding1, "-verified", "-log", binding2];
+
+                                        let start = Instant::now();
+                                        let mut child = match Command::new(PATH_TO_VERIMON).args(&verimon_args)
+                                            .stdout(Stdio::piped()).stderr(Stdio::piped()).spawn() {
+                                            Ok(c) => c,
+                                            Err(_) => panic!("failed to spawn VeriMon Thread"),
+                                        };
+
+                                        while start.elapsed() < timeout {
+                                            match child.try_wait() {
+                                                Ok(Some(_)) => { break },
+                                                Ok(None) => { sleep(Duration::from_millis(check_rate)); },
+                                                Err(e) => { panic!("failed at running VeriMon {}", e); }
+                                            }
+                                        }
+
+                                        if let Ok(Some(_)) = child.try_wait() {
+                                            println!("VeriMon {}", start.elapsed().as_micros() as usize);
+                                            runresults.add_result(Some(start.elapsed().as_micros() as usize));
+                                        } else {
+                                            let _ = child.kill();
+                                            let _ = child.wait();
+                                            runresults.add_result(None);
+                                        }
+                                    }
+                                    self.add_result(runresults);
+                                }
+                                Tools::MonPoly => {
+                                    let mut runresults = RunResult {
+                                        tool,
+                                        id: RunParameters::Mode(num_ops, num_fv, run, data_set, 1usize),
+                                        order: InputMode::InOrder,
+                                        runs: vec![],
+                                    };
+
+                                    let path_to_folder = format!("{PATH_TO_EXPERIMENTS}/Operators_{num_ops}/Free_variables_{num_fv}/{name}");
+                                    for _ in 0..self.data_setup.number_of_runs_per_setting {
+                                        let (binding, binding1, binding2) = (&*format!("{path_to_folder}/{name}.sig"), &*format!("{path_to_folder}/{name}.mfotl"), &*format!("{path_to_folder}/verimon_{name}_{data_set}"));
+                                        let monpoly_args = vec!["-sig", binding, "-formula", binding1, "-log", binding2];
+
+                                        let start = Instant::now();
+                                        let mut child = match Command::new(PATH_TO_VERIMON).args(&monpoly_args)
+                                            .stdout(Stdio::piped()).stderr(Stdio::piped()).spawn() {
+                                            Ok(c) => c,
+                                            Err(_) => panic!("failed to spawn MonPoly Thread"),
+                                        };
+
+                                        while start.elapsed() < timeout {
+                                            match child.try_wait() {
+                                                Ok(Some(_)) => { break },
+                                                Ok(None) => { sleep(Duration::from_millis(check_rate)); },
+                                                Err(e) => { panic!("failed at running VeriMon {}", e); }
+                                            }
+                                        }
+
+                                        if let Ok(Some(_)) = child.try_wait() {
+                                            println!("MonPoly {}", start.elapsed().as_micros() as usize);
+                                            runresults.add_result(Some(start.elapsed().as_micros() as usize));
+                                            if let Ok(output) = child.wait_with_output() {
+                                                write_data_file(output, format!("{path_to_folder}/result_monpoly_{name}_{data_set}"), "".to_string(), false);
+                                            }
+                                            if !verify_monpoly_result(format!("{path_to_folder}/result_verimon_{name}_{data_set}"), format!("{path_to_folder}/result_monpoly_{name}_{data_set}")) {
+                                                println!("MonPoly ==> ERROR in :Operators {num_ops} fv {num_fv} trace {data_set}");
+                                            }
+                                        } else {
+                                            let _ = child.kill();
+                                            let _ = child.wait();
+                                            runresults.add_result(None);
+                                        }
+                                    }
+                                    self.add_result(runresults);
+                                }
+                            }
+                        }
+                    }
+                    let _ = set_current_dir(sub_dir_name1);
+                    let _ = set_current_dir(format!("{PATH_TO_EXPERIMENTS}/Operators_{num_ops}/Free_variables_{num_fv}"));
+                }
+
+                let _ = set_current_dir(format!("{PATH_TO_EXPERIMENTS}/Operators_{num_ops}"));
+            }
+        }
+    }
+
+    fn analyze_experiment(&mut self) {
+        // assume only a single fv setting for now
+        // group by data set size
+        let mut data_sets: HashMap<usize, Vec<RunResult>> = HashMap::new();
+        for raw in self.raw_results.clone() {
+            data_sets.entry(raw.id.clone().data_set()).or_insert_with(|| Vec::new()).push(raw);
+        }
+
+        for (set_size, raws) in data_sets.iter() {
+            let mut agg_tools: HashMap<(Tools, usize, InputMode), Vec<RunResult>> = HashMap::new();
+            for raw in raws.clone() {
+                agg_tools.entry((raw.tool.clone(), raw.id.clone().worker(), raw.order.clone())).or_insert_with(|| Vec::new()).push(raw.clone());
+            }
+
+            for (tool_name, tool_runs) in agg_tools.iter() {
+                let mut t_runs = tool_runs.clone();
+
+                t_runs.sort_by(|a, b| a.id.clone().num_ops().cmp(&b.id.clone().num_ops())
+                    .then_with(|| a.id.clone().formula_num().cmp(&b.id.clone().formula_num())));
+
+                let mut result = Vec::new();
+                let n = self.data_setup.number_of_formulas_per_setting;
+                let mut chunk = Vec::with_capacity(n); // is points
+
+                for mut item in t_runs {
+                    if let TimeOutFree(s) = item.average() {
+                        chunk.push(s);
+                    }
+
+                    if chunk.len() == n {
+                        result.push(chunk);
+                        chunk = Vec::with_capacity(n);
+                    }
+                }
+
+                let mut avgs = vec![];
+                for ts in result.clone() {
+                    let mut sum = 0f64;
+                    for t in ts {
+                        sum += t;
+                    }
+
+                    let avg = sum/ (n as f64);
+                    avgs.push(avg)
+
+                    /*let x = t.runs.iter().filter(|x| x.is_some()).collect::<Vec<&Option<usize>>>();
+                    let y = x.clone().iter().map(|x| x.unwrap()).collect::<Vec<usize>>();
+                    points.push(y);*/
+                }
+
+
+
+
+                println!("\ndata set {:?} tool name {:?}:\n         {:?}\n         {:?}",set_size, tool_name, result, avgs);
+
+            }
+        }
     }
 }
 
@@ -478,7 +739,7 @@ fn generate_formula(setup: FormulaGeneratorSetup, num_op: usize, fv: usize, retr
 }
 
 
-fn try_to_create_ground_truth(formula_generator_setup: FormulaGeneratorSetup, num_ops: usize, num_fv: usize, output_name: String, data_set_size: Vec<usize>, time_out_seconds: usize, retry_limit: usize) {
+fn try_to_create_ground_truth(formula_generator_setup: FormulaGeneratorSetup, num_ops: usize, num_fv: usize, output_name: String, data_set_size: Vec<usize>, input_modes: Vec<InputMode>, time_out_seconds: usize, retry_limit: usize) {
     for i in 0..retry_limit {
         generate_formula(formula_generator_setup.clone(), num_ops, num_fv, retry_limit);
         purge_unused_predicates(output_name.clone());
@@ -509,7 +770,48 @@ fn try_to_create_ground_truth(formula_generator_setup: FormulaGeneratorSetup, nu
             flag = flag && create_base_data_set(output_name.clone(), data_set, time_out_seconds);
         }
 
-        if flag { return; }
+        if flag {
+            for data_set in data_set_size.clone() {
+                for mode in input_modes.clone() {
+                    match mode {
+                        InputMode::InOrder => infuse_watermarks(format!("{output_name}_{data_set}.csv")), // already covered by standard case
+                        InputMode::OooTuple => {
+                            let mut lines = parse_file_to_strings(PathBuf::from(format!("{output_name}_{data_set}.csv")));
+                            let mut rng = ChaCha20Rng::from_seed(SEED);
+                            lines.shuffle(&mut rng);
+                            if let Ok(f) = File::create(format!("{output_name}_{data_set}_ooo_tuple.csv")) {
+                                let mut writer = BufWriter::new(f);
+                                for l in lines { let _ = writeln!(writer, "{}", l); }
+                            }
+                        }
+                        InputMode::OooEpoch => {
+                            let mut seg = parse_file_to_line_segments(PathBuf::from(format!("{output_name}_{data_set}.csv")));
+                            let mut rng = ChaCha20Rng::from_seed(SEED);
+                            seg.shuffle(&mut rng);
+                            if let Ok(f) = File::create(format!("{output_name}_{data_set}_ooo_epoch.csv")) {
+                                let mut writer = BufWriter::new(f);
+                                for sg in seg {
+                                    for l in sg { let _ = writeln!(writer, "{}", l); }
+                                }
+                            }
+                        }
+                        InputMode::Delay => {
+                            // todo support delay
+                        }
+                        InputMode::Reverse => {
+                            let mut lines = parse_file_to_strings(PathBuf::from(format!("{output_name}_{data_set}.csv")));
+                            lines.reverse();
+                            if let Ok(f) = File::create(format!("{output_name}_{data_set}_reverse.csv")) {
+                                let mut writer = BufWriter::new(f);
+                                for l in lines { let _ = writeln!(writer, "{}", l); }
+                            }
+                        }
+                    }
+                }
+            }
+
+            return;
+        }
         println!("                      Try {}/{}", i+1, retry_limit);
     }
 
@@ -553,26 +855,26 @@ fn create_base_data_set(output_name: String, t: usize, time_out_secs: usize) -> 
 
 fn main() {
     let dt = ExperimentSetup {
-        operator_number_settings: vec![5,10,15,20],
-        free_variables_number_settings: vec![2,4],
-        number_of_formulas_per_setting: 10,
-        length_of_data_set: vec![5, 50],
+        operator_number_settings: vec![10, 20, 40, 60],
+        free_variables_number_settings: vec![2],
+        number_of_formulas_per_setting: 3,
+        length_of_data_set: vec![250],
         number_of_runs_per_setting: 3,
-        number_of_workers: vec![1,4],
-        set_of_tools: vec![],
-        input_modes: vec![],
+        number_of_workers: vec![1, 6],
+        set_of_tools: vec![Tools::TimelyMon, Tools::MonPoly, Tools::VeriMon],
+        input_modes: vec![InputMode::InOrder, InputMode::OooEpoch],
     };
 
     let fgs = FormulaGeneratorSetup {
         sig_file: None,
         out_file: None,
         seed: None,
-        num_preds: 50,
+        num_preds: 10,
         max_arity: 5,
         non_zero: false,
         aggregation: false, prob_and: None, prob_or: None, prob_eand: None,
-        prob_nand: None, prob_rand: None, prob_prev: None, prob_once: None, prob_next: None,
-        prob_eventually: None, prob_since: None, prob_until: None,
+        prob_nand: None, prob_rand: None, prob_prev: None, prob_once: Some(0.4), prob_next: None,
+        prob_eventually: Some(0.4), prob_since: None, prob_until: None,
         prob_exists: None, prob_let: None, prob_aggreg: None,
     };
 
@@ -580,130 +882,18 @@ fn main() {
         dt,
         fgs,
         20,
-        1,
+        10,
         true);
 
     x.create_data();
+    x.run_experiment();
+    x.analyze_experiment();
 }
 
 
 
-/*
-fn parse_gen_fma_output(out: Output) -> (String, String) {
-    let output_str = String::from_utf8_lossy(&out.stdout).to_string();
-    parse_gen_fma_wrapper(output_str)
-}
 
-fn replace_pattern(input: String) -> String {
-    // Define the regular expression pattern
-    let pattern = regex::Regex::new(r"\((\d+),(\d+)\)").unwrap();
 
-    // Replace matches using the provided closure
-    let result = pattern.replace_all(&*input, |caps: &regex::Captures| {
-        // Extract the captured numbers
-        let x1 = caps[1].to_string().parse::<usize>().unwrap();
-        let x2 = caps[2].to_string().parse::<usize>().unwrap();
-
-        // Construct the replacement string
-        if x1+1 == x2 {
-            format!("[{},{})", x1, x2)
-        } else {
-            format!("({},{})", x1, x2)
-        }
-
-    });
-
-    result.into()
-}
-
-fn write_gen_fma_output(sig: String, mfotl: String, name: String) {
-    let sig_name = format!("{name}.sig");
-    let file = File::create(sig_name);
-    if let Ok(mut wf) = file {
-        let _ = wf.write_all(sig.as_ref());
-    }
-
-    let mfotl_name = format!("{name}.mfotl");
-    let file = File::create(mfotl_name);
-    if let Ok(mut wf) = file {
-        let _ = wf.write_all(mfotl.as_ref());
-    }
-}
-
-fn data_generation(operators: Vec<i32>, free_variables: Vec<i32>, trace_len: Vec<i32>, num_formulas: i32, max_lb: i32, max_rb: i32) {
-    // generate formula and signature
-    let _ = set_current_dir(PATH_TO_EXPERIMENTS);
-    for op in operators {
-        println!("Initialize: Operator {op}");
-        let name = format!("Operators_{}", op);
-        let dir_name = Path::new(&name);
-        if !Path::exists(dir_name) {
-            let _ = DirBuilder::new().create(dir_name);
-        }
-
-        //set_current_dir(dir_name);
-        //println!("{:?}", current_dir());
-        for fv in free_variables.clone() {
-            println!("      Generate data for Free Variables {fv}");
-            let _ = set_current_dir(dir_name);
-            //println!("   Free vars {fv} {:?}", current_dir());
-            let name = format!("Free_variables_{fv}");
-            let sub_dir_name = Path::new(&name);
-            if !Path::exists(sub_dir_name) {
-                let _ = DirBuilder::new().create(sub_dir_name);
-            }
-
-            let _ = set_current_dir(sub_dir_name);
-            //println!("      in fv {fv} {:?}", current_dir());
-
-            for i in 0..num_formulas {
-                let name = format!("op{op}fv{fv}i{i}");
-                let sub_dir_name1 = Path::new(&name);
-                println!("              Generate formulas {}/{num_formulas}", i+1);
-                if !Path::exists(sub_dir_name1) {
-                    let _ = DirBuilder::new().recursive(true).create(sub_dir_name1);
-                    let _ = set_current_dir(&sub_dir_name1);
-
-                    let output_name = format!("op{}fv{}i{}", op, fv, i);
-                    // populate file if either non-existent or empty
-                    if !Path::exists(Path::new(&output_name.clone())) {
-                        match Command::new(PATH_TO_FORMULA_GENERATOR).arg("-nolet").arg("-size").arg(&format!("{op}"))
-                            .arg("-free_vars").arg(&format!("{fv}")).arg("-max_lb").arg(&format!("{max_lb}")).arg("-max_interval")
-                            .arg(&format!("{max_rb}")).arg(&format!("op{}fv{}i{}", op, fv, i)).output() {
-                            Ok(x) => {
-                                let (sig, mfotl) = parse_gen_fma_output(x);
-                                let new_mfotl = replace_pattern(mfotl);
-                                write_gen_fma_output(sig, new_mfotl, output_name.clone());
-
-                                let mut is_empty = false;
-                                let file = File::open(output_name.clone());
-                                if let Ok(wf) = file {
-                                    is_empty = wf.metadata().unwrap().len() == 0;
-                                }
-
-                                for t in trace_len.clone() {
-                                    println!("                      Generate data sets {t}");
-                                    if !Path::exists(Path::new(&output_name.clone())) || (Path::exists(Path::new(&output_name.clone())) && is_empty) {
-                                        create_base_data_set(output_name.clone(), t as usize, 10usize);
-                                    }
-                                }
-                            }
-                            Err(x) => { println!("err {:?}", x) }
-                        };
-                    }
-                }
-
-                let _ = set_current_dir(sub_dir_name1);
-                let setback_path = format!("{PATH_TO_EXPERIMENTS}/Operators_{op}/Free_variables_{fv}");
-                let _ = set_current_dir(setback_path);
-            }
-
-            let setback_path = format!("{PATH_TO_EXPERIMENTS}/Operators_{op}");
-            let _ = set_current_dir(setback_path);
-        }
-        let _ = set_current_dir(PATH_TO_EXPERIMENTS);
-    }
-}
 
 fn timely_benchmark(worker_num: Vec<i32>, operators: Vec<i32>, free_variables: Vec<i32>, trace_len: Vec<i32>, num_formulas: i32, runs: i32, result: &mut HashMap<(String, i32, i32, i32, i32, i32), u128>) {
     let _ = set_current_dir(PATH_TO_EXPERIMENTS);
@@ -939,121 +1129,77 @@ fn timely_benchmark(worker_num: Vec<i32>, operators: Vec<i32>, free_variables: V
     }
 }
 
-
-fn mainy() {
-    let operators = vec![10, 50, 100, 150, 200, 250];//, 150, 200, 250];vec![5, 10, 15, 20, 25, 30, 35, 40, 45, 50];//, 55, 60, 65, 70, 75, 80, 85, 90, 95, 100];
-    let free_variables = vec![0];//2, 4, 6, 8, 10];
-    let trace_len = vec![200];//0, 50, 100];//, 150, 200];//, 100];//, 250];
-    let num_formulas = 10;
-    let worker_num = vec![6];//1,2,4,6];
-    let runs = 1;
-    let max_lb = 14;
-    let max_rb = 49;
-
-    // disgusting
-    let mut result: HashMap<(String, i32, i32, i32, i32, i32), u128> = HashMap::new();
-    data_generation(operators.clone(), free_variables.clone(), trace_len.clone(), num_formulas, max_lb, max_rb);
-
-    // in-order, maximum delay
-        // 5 runs, 1,2,4,6
-    timely_benchmark(worker_num, operators.clone(), free_variables.clone(), trace_len.clone(), num_formulas, runs, &mut result);
-
-    // store result of each run as a vector of points
-    // the vector is stored in a hashmap
-    // the trend line is computed as an average also in a hashmap
-    results_to_csv(&mut result);
-
-    // store and provide results
-    for (k,v) in result {
-        println!("{:?}: {:?}", k, v);
-    }
-}
-
-fn results_to_csv(result: &mut HashMap<(String, i32, i32, i32, i32, i32), u128>) {
-    let file = File::create(PATH_TO_RESULTS);
-    if let Ok(wf) = file {
-        let mut r = "".to_string();
-        // trace -> ops -> fvs -> formula -> tool -> worker -> average
-        for ((tool, ops, fv, num_formual, worker, trace), v) in result {
-            r.push_str(&format!("{:?}, {:?}, {:?}, {:?}, {:?}, {:?}, {:?}\n", trace, ops, fv, num_formual, tool, worker, v));
-        }
-        let _ = BufWriter::new(&wf).write_all(r.as_ref());
-    } else {
-        println!("File not found {:?}", PATH_TO_RESULTS)
-    }
-}
-*/
-
 #[cfg(test)]
 mod test {
+    use monitor::tools::shared_types::InputMode;
     use crate::{RunResult, RunResultAggregator, TaintedResult, Tools};
     use crate::RunParameters::Mode;
 
     #[test]
     fn test_min() {
         let x = vec![None, None, None, Some(12usize), Some(446476usize)];
-        let mut xx = RunResult { tool: Tools::TimelyMon, id: Mode(0,0,0), runs: x };
+        let mut xx = RunResult { tool: Tools::TimelyMon, id: Mode(0,0,0, 0, 0), order: InputMode::InOrder, runs: x };
         assert_eq!(xx.min(), Some(12usize));
 
         let x = vec![None, None, None, Some(446476usize)];
-        let mut xx = RunResult { tool: Tools::TimelyMon, id: Mode(0,0,0), runs: x };
+        let mut xx = RunResult { tool: Tools::TimelyMon, id: Mode(0,0,0, 0, 0), order: InputMode::InOrder, runs: x };
         assert_eq!(xx.min(), Some(446476usize));
 
         let x = vec![None, None, None];
-        let mut xx = RunResult { tool: Tools::TimelyMon, id: Mode(0,0,0), runs: x };
+        let mut xx = RunResult { tool: Tools::TimelyMon, id: Mode(0,0,0, 0, 0), order: InputMode::InOrder, runs: x };
         assert_eq!(xx.min(), None);
     }
 
     #[test]
     fn test_max() {
         let x = vec![None, None, None, Some(12usize), Some(446476usize)];
-        let mut xx = RunResult { tool: Tools::TimelyMon, id: Mode(0,0,0), runs: x };
+        let mut xx = RunResult { tool: Tools::TimelyMon, id: Mode(0,0,0, 0, 0), order: InputMode::InOrder, runs: x };
         assert_eq!(xx.max(), Some(446476usize));
 
         let x = vec![None, None, None, Some(12usize)];
-        let mut xx = RunResult { tool: Tools::TimelyMon, id: Mode(0,0,0), runs: x };
+        let mut xx = RunResult { tool: Tools::TimelyMon, id: Mode(0,0,0, 0, 0), order: InputMode::InOrder, runs: x };
         assert_eq!(xx.max(), Some(12usize));
 
         let x = vec![None, None, None];
-        let mut xx = RunResult { tool: Tools::TimelyMon, id: Mode(0,0,0), runs: x };
+        let mut xx = RunResult { tool: Tools::TimelyMon, id: Mode(0,0,0, 0, 0), order: InputMode::InOrder, runs: x };
         assert_eq!(xx.max(), None);
     }
 
     #[test]
     fn test_average() {
         let x = vec![None, None, None, Some(12usize), Some(28usize)];
-        let mut xx = RunResult { tool: Tools::TimelyMon, id: Mode(0,0,0), runs: x };
+        let mut xx = RunResult { tool: Tools::TimelyMon, id: Mode(0,0,0, 0, 0), order: InputMode::InOrder, runs: x };
         assert_eq!(xx.average(), TaintedResult::TimeOutIncluded(3, Some(20.0)));
 
         let x = vec![None, Some(22usize), Some(28usize)];
-        let mut xx = RunResult { tool: Tools::TimelyMon, id: Mode(0,0,0), runs: x };
+        let mut xx = RunResult { tool: Tools::TimelyMon, id: Mode(0,0,0, 0, 0), order: InputMode::InOrder, runs: x };
         assert_eq!(xx.average(), TaintedResult::TimeOutIncluded(1, Some(25.0)));
 
         let x = vec![Some(22usize), Some(28usize)];
-        let mut xx = RunResult { tool: Tools::TimelyMon, id: Mode(0,0,0), runs: x };
+        let mut xx = RunResult { tool: Tools::TimelyMon, id: Mode(0,0,0, 0, 0), order: InputMode::InOrder, runs: x };
         assert_eq!(xx.average(), TaintedResult::TimeOutFree(25.0));
 
         let x = vec![None, None, None];
-        let mut xx = RunResult { tool: Tools::TimelyMon, id: Mode(0,0,0), runs: x };
+        let mut xx = RunResult { tool: Tools::TimelyMon, id: Mode(0,0,0, 0, 0), order: InputMode::InOrder, runs: x };
         assert_eq!(xx.average(), TaintedResult::TimeOutIncluded(3, None));
     }
 
     #[test]
     fn test_median() {
         let x = vec![None, None, None, Some(12usize), Some(28usize)];
-        let mut xx = RunResult { tool: Tools::TimelyMon, id: Mode(0,0,0), runs: x };
+        let mut xx = RunResult { tool: Tools::TimelyMon, id: Mode(0,0,0, 0, 0), order: InputMode::InOrder, runs: x };
         assert_eq!(xx.median(), TaintedResult::TimeOutIncluded(3, Some(20.0)));
 
         let x = vec![Some(2usize), Some(22usize), Some(28usize)];
-        let mut xx = RunResult { tool: Tools::TimelyMon, id: Mode(0,0,0), runs: x };
+        let mut xx = RunResult { tool: Tools::TimelyMon, id: Mode(0,0,0, 0, 0), order: InputMode::InOrder, runs: x };
         assert_eq!(xx.median(), TaintedResult::TimeOutFree(22.0));
 
         let x = vec![Some(22usize), Some(28usize)];
-        let mut xx = RunResult { tool: Tools::TimelyMon, id: Mode(0,0,0), runs: x };
+        let mut xx = RunResult { tool: Tools::TimelyMon, id: Mode(0,0,0, 0, 0), order: InputMode::InOrder, runs: x };
         assert_eq!(xx.median(), TaintedResult::TimeOutFree(25.0));
 
         let x = vec![None, None, None];
-        let mut xx = RunResult { tool: Tools::TimelyMon, id: Mode(0,0,0), runs: x };
+        let mut xx = RunResult { tool: Tools::TimelyMon, id: Mode(0,0,0, 0, 0), order: InputMode::InOrder, runs: x };
         assert_eq!(xx.median(), TaintedResult::TimeOutIncluded(3, None));
     }
 }

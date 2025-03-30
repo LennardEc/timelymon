@@ -36,6 +36,7 @@ use crate::TS;
 ///                   p(arg+) | p() | eos
 
 pub fn parse_formula(s: &str) -> Formula {
+    //println!("{s}");
     match formula(s) {
         Ok((_, res)) => res,
         Err(err) => {println!("Parser error: {:?}", err.to_string()); panic!()},
@@ -44,7 +45,7 @@ pub fn parse_formula(s: &str) -> Formula {
 
 fn formula(s: &str) -> IResult<&str, Formula, nom::error::Error<&str>> {
     let (remaining, _) = multispace0(s)?;
-    iff(remaining)
+    alt((iff, bracketted_formula))(remaining)
 }
 
 // iff = implication {'<->' implication}
@@ -233,7 +234,7 @@ fn formula_l2(s: &str) -> IResult<&str, Formula, nom::error::Error<&str>> {
     let (remaining, _) = multispace0(s)?;
     alt((true_f, false_f, base_value, once,
             eventually, bracketted_formula, prev, next, forall, exists, let_past, let_simple,
-            empty_fact, fact, eos, num_equals, equals, always, historically))(remaining)
+            empty_fact, fact, eos, equals, always, historically))(remaining)
 }
 
 fn let_simple(s: &str) -> IResult<&str, Formula, nom::error::Error<&str>> {
@@ -272,42 +273,71 @@ fn let_past(s: &str) -> IResult<&str, Formula, nom::error::Error<&str>> {
 
 fn equals(s: &str) -> IResult<&str, Formula, nom::error::Error<&str>> {
     let (remaining, _) = multispace0(s)?;
-    let (remaining, var) = variable(remaining)?;
+    let (remaining, lhs_val) = alt((string, number, variable))(remaining)?;
     let (remaining, _) = multispace0(remaining)?;
     let (remaining, bin_op) = alt((tag("="), tag("<="), tag(">="), tag("<"), tag(">")))(remaining)?;
     let (remaining, _) = multispace0(remaining)?;
-    let (remaining, val) = alt((string, number, variable))(remaining)?;
+    let (remaining, rhs_val) = alt((string, number, variable))(remaining)?;
     let (remaining, _) = multispace0(remaining)?;
 
+    let lhs_val_is_data = match lhs_val { Arg::Cst(_) => true, Arg::Var(_) => false };
+    let rhs_val_is_data = match rhs_val { Arg::Cst(_) => true, Arg::Var(_) => false };
 
-
-    let x = match var {
-        Arg::Var(v) => build_equals(&v, val, bin_op),
-        _ => unreachable!("Parser error. Lhs of equals should be a variable name.")
-    };
-
-    Ok((remaining, x))
-}
-
-fn num_equals(s: &str) -> IResult<&str, Formula, nom::error::Error<&str>> {
-    let (remaining, _) = multispace0(s)?;
-    let (remaining, var) = digit1(remaining)?;
-    let (remaining, _) = multispace0(remaining)?;
-    let (remaining, bin_op) = alt((tag("="), tag("<="), tag(">="), tag("<"), tag(">")))(remaining)?;
-    let (remaining, _) = multispace0(remaining)?;
-    let (remaining, val) = digit1(remaining)?;
-    let (remaining, _) = multispace0(remaining)?;
-
-    let x = var.parse::<i64>().unwrap();
-    let y = val.parse::<i64>().unwrap();
-
-    let x = match bin_op {
-        "=" => if x == y { build_true() } else { build_false() },
-        "<" => if x < y { build_true() } else { build_false() },
-        ">" => if x > y { build_true() } else { build_false() },
-        "<=" => if x <= y { build_true() } else { build_false() },
-        ">=" => if x >= y { build_true() } else { build_false() },
-        _ => unreachable!()
+    let x = match (lhs_val_is_data, rhs_val_is_data) {
+        (false, true) => {
+            let v = if let Arg::Var(v) = lhs_val { v } else { unreachable!() };
+            build_equals(&v, rhs_val, bin_op)
+        }
+        (true, false) => {
+            let v = if let Arg::Var(v) = rhs_val { v } else { unreachable!() };
+            build_equals(&v, lhs_val, bin_op)
+        }
+        (true, true) => {
+            // data to data can be resolved to true and false directly
+            match lhs_val {
+                Arg::Cst(lhs_x) => {
+                    match rhs_val {
+                        Arg::Cst(rhs_x) => {
+                            match lhs_x {
+                                Int(x) => {
+                                    if let Int(y) = rhs_x {
+                                        match bin_op {
+                                            "=" => if x == y { build_true() } else { build_false() },
+                                            "<" => if x < y { build_true() } else { build_false() },
+                                            ">" => if x > y { build_true() } else { build_false() },
+                                            "<=" => if x <= y { build_true() } else { build_false() },
+                                            ">=" => if x >= y { build_true() } else { build_false() },
+                                            _ => unreachable!()
+                                        }
+                                    } else { unreachable!() }
+                                }
+                                Str(x) => {
+                                    if let Str(y) = rhs_x {
+                                        match bin_op {
+                                            "=" => if x == y { build_true() } else { build_false() },
+                                            "<" => if x < y { build_true() } else { build_false() },
+                                            ">" => if x > y { build_true() } else { build_false() },
+                                            "<=" => if x <= y { build_true() } else { build_false() },
+                                            ">=" => if x >= y { build_true() } else { build_false() },
+                                            _ => unreachable!()
+                                        }
+                                    } else { unreachable!() }
+                                }
+                            }
+                        }
+                        _ => { unreachable!() }
+                    }
+                }
+                _ => { unreachable!() }
+            }
+        }
+        (false, false) => {
+            if let Arg::Var(lhs_v) = lhs_val {
+                if let Arg::Var(_) = rhs_val.clone() {
+                    build_equals(&lhs_v, rhs_val, bin_op)
+                } else { unreachable!() }
+            } else { unreachable!() }
+        }
     };
 
     Ok((remaining, x))
@@ -633,7 +663,7 @@ mod tests {
     
     use crate::parser::formula_syntax_tree::*;
     use crate::parser::formula_syntax_tree::Constant::{Int, Str};
-    use crate::parser::formula_parser::{fin_interval, inf_interval, interval};
+    use crate::parser::formula_parser::{fin_interval, inf_interval, interval, string};
 
     use crate::timeunits::{TimeInterval, TS};
 
@@ -1345,14 +1375,26 @@ mod tests {
 
     #[test]
     fn cccc() {
-        //parse_formula("(ONCE[5,14] ((EXISTS y1. (LET P24(z1,z2) = (P19(z2,z1)) IN (P24(y1,x2)) AND (38 = y1)))) AND (x2 <= 100))");
-        parse_formula("(P7() UNTIL[4,9] P27(x2,x1,x2) UNTIL[5,24] P42(x1,x2,x1,x2,x2)");
-        //parse_formula("(P17() UNTIL[1,16] (P49(x1,x2,x2)) UNTIL[0,3] ((P32(x1,x2,x3,x4,x5))))");
-        //(P7() UNTIL[4,9] (P27(x2,x1,x2)) UNTIL[5,24] (P42(x1,x2,x1,x2,x2) AND (P36(x2,x2,x1))) AND (x1 < x2))
+        /*parse_formula("(ONCE[5,14] ((EXISTS y1. (LET P24(z1,z2) = (P19(z2,z1)) IN (P24(y1,x2)) AND (38 = y1)))) AND (x2 <= 100))");
+        parse_formula("P7() UNTIL[4,9] P27(x2,x1,x2) UNTIL[5,24] P42(x1,x2,x1,x2,x2)");
+        parse_formula("P17() UNTIL[1,16] (P49(x1,x2,x2)) UNTIL[0,3] ((P32(x1,x2,x3,x4,x5)))");
+        parse_formula("P7() UNTIL[4,9] (P27(x2,x1,x2)) UNTIL[5,24] (P42(x1,x2,x1,x2,x2) AND (P36(x2,x2,x1)) AND (x1 < x2))");*/
+        if let Ok(x) = string("c") {
+            //alphanumeric1::<&str, nom::error::Error<&str>>("c") {
+            println!("{:?}", x);
+        } else {
+            println!("error")
+        }
+        //parse_formula("(P6() SINCE[5,27] (P9()) SINCE[5,12] B(x1,x2,x1))");
+
+        //parse_formula("(P6() SINCE[5,27] (P9()) SINCE[5,12] (EVENTUALLY[3,14] (LET P29(z1,z2,z3) = (P37(z1,z2,z3,z2,z3)) IN (P29(x1,x2,x1)))))");
+
         //(P33(x1,x3,x1,x3,x3) SINCE[2,*) (P41(x1,x3,x1,x3,x3)) UNTIL[0,22] (PREVIOUS[5,35] (P42(x3,x1))) SINCE[3,*) ((EXISTS y1. (P34(y1))) SINCE[2,*) (P23(x4,x3) AND (P19(x3,x1,x2,x4)))) AND (x2 <= x3))"
         //(EVENTUALLY[4,20] (ONCE[1,12] (P16() UNTIL[2,19] (P41()) UNTIL[0,15] (P16() UNTIL[2,24] (P16())) SINCE[3,25] (PREVIOUS[1,11] (P28() AND (NOT (P20()))) SINCE[4,*) (P16() AND (NOT (P41())))))))
         //(P14(x1,x1,x1,x1,x1) AND (P15(x1)) SINCE[4,*) (ONCE[2,16] ((EXISTS y1. (P44(y1,x1))))) UNTIL[5,24] (PREVIOUS[2,*) (P20() UNTIL[1,5] (P9(x1)) UNTIL[1,25] (P35(x1,x1,x1) SINCE[3,*) (P12(x1))))) AND (x1 = 42))
         //(NEXT[3,23] (LET P26(z1) = (((EXISTS y1. (P26(y1) UNTIL[2,28] (P9(y1,z1)) AND (z1 = y1))) OR (NEXT[0,20] (EVENTUALLY[3,8] (EVENTUALLY[4,9] (PREVIOUS[1,*) (P0(z1,z1))))))))\\nIN (P46(x2,x2,x2) AND (P20()) SINCE[3,10] (P9(x2,x2) AND (78 = x2)) SINCE[2,*) (EVENTUALLY[3,14] (ONCE[5,*) (LET P26(z2) = (P33(z2))\\nIN (P26(x2))))))))
+
+        //parse_formula("(NEXT[0,30] (LET P23(z1,z2,z3) = (P39(z3,z2,z1,z3)) IN (P23(x1,x2,x4)) AND (0 = x2)) AND (EVENTUALLY[5,8] (PREVIOUS[4,*) (P10() AND (P2(x1,x4,x2,x1))))) AND (23 = x1) AND (x1 < x4) SINCE[4,20] (P12(x2,x1,x4,x1,x4) AND (P19(x1,x2,x4,x2)) SINCE[2,*) (P2(x1,x2,x4,x1) AND (NOT (P35(x2)))) SINCE[0,22] (NEXT[3,10] (ONCE[4,*) (ONCE[3,*) (P23(x4,x1,x2))))) AND (x2 < x4)))");
 
         /* lhs_expr LetSimple("P6", [Var("z1")], Join(Fact("P42", [Var("z1"), Var("z1"), Var("z1"), Var("z1"), Var("z1")]), Until(Equals("45", Var("z1"), "="), Eventually(Fact("P27", [Var("z1"), Var("z1"), Var("z1"), Var("z1")]), TimeInterval { start: FINITE(5), end: FINITE(27) }), TimeInterval { start: FINITE(1), end: FINITE(16) })), Join(LetSimple("P6", [Var("z2")], Antijoin(Fact("P14", [Var("z2"), Var("z2"), Var("z2"), Var("z2"), Var("z2")]), Fact("P31", [Var("z2"), Var("z2"), Var("z2"), Var("z2"), Var("z2")])), Next(Fact("P6", [Var("x3")]), TimeInterval { start: FINITE(1), end: FINITE(15) })), UnionJoin(Equals("x3", Cst(Int(33)), "<="), Next(UnionJoin(Next(LetSimple("P30", [Var("z3"), Var("z4")], Fact("P25", [Var("z3"), Var("z4")]), Fact("P30", [Var("x3"), Var("x3")])), TimeInterval { start: FINITE(1), end: FINITE(17) }), Join(Fact("P26", [Var("x3"), Var("x3"), Var("x3"), Var("x3")]), NegUntil(Fact("P6", [Var("x3")]), Next(Fact("P27", [Var("x3"), Var("x3"), Var("x3"), Var("x3")]), TimeInterval { start: FINITE(2), end: FINITE(21) }), TimeInterval { start: FINITE(1), end: FINITE(2) }))), TimeInterval { start: FINITE(4), end: FINITE(13) }))))
 thread 'main' panicked at src/dataflow_constructor/evaluation_plan_generator.rs:275:33:

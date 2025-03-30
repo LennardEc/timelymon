@@ -12,18 +12,18 @@ static MAX_TS: usize = 500;
 
 pub fn verify_results(actual: HashMap<usize, Vec<Vec<Constant>>>, mut expected: HashMap<usize, Vec<Vec<Constant>>>) -> bool {
     if actual.len() != expected.len() {
-        println!("Unequal length actual {} != expected {}", actual.len(), expected.len());
+        //println!("Unequal length actual {} != expected {}", actual.len(), expected.len());
         for act_key in actual.keys().into_iter().sorted() {
             if !expected.contains_key(act_key) {
-                println!(" Too much {:?}", act_key);
-                println!("  {:?}", actual.get(act_key));
+                //println!(" Too much {:?}", act_key);
+                //println!("  {:?}", actual.get(act_key));
             }
         }
 
         for act_key in expected.keys().into_iter().sorted() {
             if !actual.contains_key(act_key) {
-                println!(" Missing {:?}", act_key);
-                println!("{:?}", expected.clone().get_mut(act_key));
+                //println!(" Missing {:?}", act_key);
+                //println!("{:?}", expected.clone().get_mut(act_key));
             }
         }
         return false;
@@ -140,7 +140,7 @@ pub fn verify_results(actual: HashMap<usize, Vec<Vec<Constant>>>, mut expected: 
             return false
         }
     }
-    println!("Results Verified succesfully");
+    //println!("Results Verified succesfully");
     true
 }
 
@@ -225,16 +225,25 @@ pub fn verify_timely_result(ver_res: String, trace_length: usize, _t: i32) -> bo
     return verify_results(timelymon_res, verimon_results);
 }
 
+pub fn verify_timely_result_new(ver_res: String, tim_res: String) -> bool {
+    let verimon_results = parse_verimon_results(ver_res, (true, MAX_TS));
+    let timelymon_res = parse_timelymon_results(tim_res);
+    // we need to include a amx_tp to force verimon and monpoly to evaluate, if it is included then btree is trace length + 1
+
+    if verimon_results.is_empty() && timelymon_res.is_empty() {
+        return true
+    }
+
+    return verify_results(timelymon_res, verimon_results);
+}
+
 
 pub fn verify_monpoly_result(ver_res: String, mon_res: String) -> bool {
     let verimon_results = parse_verimon_results(ver_res, (true, MAX_TS));
     let monpoly_res = parse_verimon_results(mon_res, (true, MAX_TS));
     // we need to include a amx_tp to force verimon and monpoly to evaluate, if it is included then btree is trace length + 1
 
-    if verimon_results.is_empty() && monpoly_res.is_empty() {
-        return true
-    }
-
+    if verimon_results.is_empty() && monpoly_res.is_empty() { return true }
     return verify_results(monpoly_res, verimon_results);
 }
 

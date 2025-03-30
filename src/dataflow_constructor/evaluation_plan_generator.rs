@@ -1,4 +1,5 @@
 use std::fmt;
+use std::num::ParseIntError;
 
 use crate::parser::formula_syntax_tree::Formula::*;
 use crate::parser::formula_syntax_tree::*;
@@ -254,7 +255,7 @@ fn generate_boolean_evaluation_plan(f: Formula) -> Expr {
         }
         Conj(lhs, rhs) => {
             let fv = free_variables(*lhs.clone());
-            let lhs_expr = build_assignment(*lhs);
+            let lhs_expr = build_assignment(*lhs.clone());
             match *rhs.clone() {
                 Formula::Equals(var, val, bin_op) => {
                     let is_data = match *val.clone() {
@@ -271,7 +272,7 @@ fn generate_boolean_evaluation_plan(f: Formula) -> Expr {
                             if let Arg::Var(var2) = *val {
                                 build_extend(var, var2, lhs_expr)
                             } else {
-                                println!("lhs_expr {:?}", lhs_expr);
+                                //println!("lhs_expr {:?}\nlhs_expr {}", lhs_expr, lhs_expr);
                                 panic!(" EQUALS at RHS of conj is neither filter nor extend")
                             }
                         }
@@ -287,7 +288,7 @@ fn generate_boolean_evaluation_plan(f: Formula) -> Expr {
             build_var_equals(var, *val, bin_op)
         }
         Disj(lhs, rhs) => {
-           build_union(build_assignment(*lhs), build_assignment(*rhs))
+            build_union(build_assignment(*lhs), build_assignment(*rhs))
         }
         AntiConj(lhs, rhs) => {
             match *rhs {
@@ -422,7 +423,33 @@ pub fn build_assignment(f: Formula) -> Expr {
         Formula::Not(lhs) => { Expr::Not(Box::new(build_assignment(*lhs))) },
         Formula::Equals(x, y, bin_op) => build_expr_equals(x, *y, bin_op),
         Conj(lhs, rhs) => {
-            build_join(build_assignment(*lhs), build_assignment(*rhs))
+            let fv = free_variables(*lhs.clone());
+            let lhs_expr = build_assignment(*lhs.clone());
+            match *rhs.clone() {
+                Formula::Equals(var, val, bin_op) => {
+                    let val_is_data = match *val.clone() { Arg::Cst(_) => true, Arg::Var(_) => false };
+
+                    // reorder val and var, if necessary
+                    if fv.contains(&Arg::Var(var.clone())) && val_is_data {
+                        build_filter(var, *val, lhs_expr, bin_op)
+                    } else {
+                        if fv.contains(&val) {
+                            build_filter(var, *val, lhs_expr, bin_op)
+                        } else {
+                            if let Arg::Var(var2) = *val {
+                                build_extend(var, var2, lhs_expr)
+                            } else {
+                                println!("lhs_expr {:?}\nlhs_expr {}", lhs_expr, lhs_expr);
+                                panic!(" EQUALS at RHS of conj is neither filter nor extend")
+                            }
+                        }
+                    }
+                },
+                _ => {
+                    let rhs_expr = build_assignment(*rhs);
+                    build_join(lhs_expr, rhs_expr)
+                }
+            }
         },
         Disj(lhs, rhs) => {
             build_union(build_assignment(*lhs), build_assignment(*rhs))
