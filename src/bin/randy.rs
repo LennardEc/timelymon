@@ -17,6 +17,7 @@ use std::thread::sleep;
 use std::time::{Duration, Instant};
 use itertools::{Itertools};
 use rand::prelude::SliceRandom;
+use rand::Rng;
 use rand_chacha::ChaCha20Rng;
 use rand_chacha::rand_core::SeedableRng;
 use timely::Container;
@@ -208,7 +209,9 @@ pub struct ExperimentSetup {
 
     number_of_workers: Vec<usize>,
     set_of_tools: Vec<Tools>,
-    input_modes: Vec<InputMode>
+    input_modes: Vec<InputMode>,
+    delay_std_dev: f64,
+    maximum_distance: usize
 }
 
 impl ExperimentSetup {
@@ -224,6 +227,8 @@ impl ExperimentSetup {
             number_of_workers: num_workers,
             set_of_tools,
             input_modes,
+            delay_std_dev: 0.0,
+            maximum_distance: 0,
         }
     }
 }
@@ -420,7 +425,8 @@ impl ExecuteRerunableExperiment for RerunableExperiment {
                         let out_file_name = format!("{PATH_TO_EXPERIMENTS}/Operators_{num_ops}/Free_variables_{num_fv}/{name}/{name}");
                         self.formula_generator_setup.set_output_file(out_file_name);
                         try_to_create_ground_truth(self.formula_generator_setup.clone(), *num_ops, *num_fv, name.clone(),
-                                                   self.data_setup.length_of_data_set.clone(), self.data_setup.input_modes.clone(), self.time_out_seconds, self.retry_limit)
+                                                   self.data_setup.length_of_data_set.clone(), self.data_setup.input_modes.clone(),
+                                                   self.time_out_seconds, self.retry_limit, self.data_setup.delay_std_dev.clone(), self.data_setup.maximum_distance.clone())
                     }
 
                     let _ = set_current_dir(sub_dir_name1);
@@ -739,7 +745,7 @@ fn generate_formula(setup: FormulaGeneratorSetup, num_op: usize, fv: usize, retr
 }
 
 
-fn try_to_create_ground_truth(formula_generator_setup: FormulaGeneratorSetup, num_ops: usize, num_fv: usize, output_name: String, data_set_size: Vec<usize>, input_modes: Vec<InputMode>, time_out_seconds: usize, retry_limit: usize) {
+fn try_to_create_ground_truth(formula_generator_setup: FormulaGeneratorSetup, num_ops: usize, num_fv: usize, output_name: String, data_set_size: Vec<usize>, input_modes: Vec<InputMode>, time_out_seconds: usize, retry_limit: usize, std_dev: f64, max_distance: usize) {
     for i in 0..retry_limit {
         generate_formula(formula_generator_setup.clone(), num_ops, num_fv, retry_limit);
         purge_unused_predicates(output_name.clone());
@@ -796,9 +802,38 @@ fn try_to_create_ground_truth(formula_generator_setup: FormulaGeneratorSetup, nu
                             }
                         }
                         InputMode::Delay => {
-                            let mut seg = parse_file_to_line_segments(PathBuf::from(format!("{output_name}_{data_set}.csv")));
+                            let mut segs = parse_file_to_line_segments(PathBuf::from(format!("{output_name}_{data_set}.csv")));
+                            let mut rng = ChaCha20Rng::from_seed(SEED);
 
-                            // todo support delay
+                            let mut moved_elems: Vec<(Vec<String>, usize)> = Vec::with_capacity(segs.len());
+                            for (org_index, seg) in segs.iter_mut().enumerate() {
+                                let percentage = rng.gen_range(0.0..std_dev);
+                                let max_dist = rng.gen_range(0..max_distance);
+                                let elements_to_sample = ((seg.len() as f64) * (percentage / 100.0)).round() as usize;
+                                let mut sampled = Vec::with_capacity(elements_to_sample);
+                                for _ in 0..elements_to_sample {
+                                    if let Some(index) = (0..seg.len()).collect::<Vec<_>>().choose(&mut rng).copied() {
+                                        sampled.push(seg.remove(index));
+                                    }
+                                }
+                                moved_elems.push((sampled, org_index + max_dist));
+                            }
+
+                            let mut off_set = 0usize;
+                            for (delayed_seg, dist) in moved_elems {
+                                let new_index = dist + off_set;
+                                off_set += 1usize;
+                                if new_index > segs.len() {
+                                    segs.push(delayed_seg);
+                                } else {
+                                    segs.insert(new_index, delayed_seg);
+                                }
+                            }
+
+                            if let Ok(f) = File::create(format!("{output_name}_{data_set}_delay.csv")) {
+                                let mut writer = BufWriter::new(f);
+                                for seg in segs { for s in seg { let _ = writeln!(writer, "{}", s); } }
+                            }
                         }
                         InputMode::Reverse => {
                             let mut lines = parse_file_to_strings(PathBuf::from(format!("{output_name}_{data_set}.csv")));
@@ -857,14 +892,16 @@ fn create_base_data_set(output_name: String, t: usize, time_out_secs: usize) -> 
 
 fn main() {
     let dt = ExperimentSetup {
-        operator_number_settings: vec![10, 20, 40, 60],
+        operator_number_settings: vec![10],//, 20, 40, 60],
         free_variables_number_settings: vec![2],//, 10],
-        number_of_formulas_per_setting: 50,
-        length_of_data_set: vec![5],
+        number_of_formulas_per_setting: 1,
+        length_of_data_set: vec![50],
         number_of_runs_per_setting: 3,
         number_of_workers: vec![1, 6],
         set_of_tools: vec![Tools::TimelyMon, Tools::MonPoly, Tools::VeriMon],
-        input_modes: vec![InputMode::InOrder, InputMode::OooEpoch],
+        input_modes: vec![InputMode::InOrder, InputMode::Delay],
+        delay_std_dev: 25.0,
+        maximum_distance: 5,
     };
 
     let fgs = FormulaGeneratorSetup {

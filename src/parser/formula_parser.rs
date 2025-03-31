@@ -4,7 +4,7 @@
 use nom::branch::alt;
 use nom::IResult;
 use nom::bytes::complete::{tag, tag_no_case, take, take_until, take_while};
-use nom::character::complete::{alpha1, alphanumeric1, digit1, multispace0, space0};
+use nom::character::complete::{alpha1, alphanumeric1, digit1, multispace0};
 use nom::combinator::{opt, peek};
 
 use nom::multi::{separated_list0, separated_list1};
