@@ -796,6 +796,8 @@ fn try_to_create_ground_truth(formula_generator_setup: FormulaGeneratorSetup, nu
                             }
                         }
                         InputMode::Delay => {
+                            let mut seg = parse_file_to_line_segments(PathBuf::from(format!("{output_name}_{data_set}.csv")));
+
                             // todo support delay
                         }
                         InputMode::Reverse => {
@@ -855,9 +857,9 @@ fn create_base_data_set(output_name: String, t: usize, time_out_secs: usize) -> 
 
 fn main() {
     let dt = ExperimentSetup {
-        operator_number_settings: vec![5],//, 20, 40, 60],
-        free_variables_number_settings: vec![2],
-        number_of_formulas_per_setting: 100,
+        operator_number_settings: vec![10, 20, 40, 60],
+        free_variables_number_settings: vec![2],//, 10],
+        number_of_formulas_per_setting: 50,
         length_of_data_set: vec![5],
         number_of_runs_per_setting: 3,
         number_of_workers: vec![1, 6],
@@ -873,8 +875,8 @@ fn main() {
         max_arity: 5,
         non_zero: false,
         aggregation: false, prob_and: None, prob_or: None, prob_eand: None,
-        prob_nand: None, prob_rand: None, prob_prev: None, prob_once: Some(0.4), prob_next: None,
-        prob_eventually: Some(0.4), prob_since: None, prob_until: None,
+        prob_nand: None, prob_rand: None, prob_prev: None, prob_once: None, prob_next: None,
+        prob_eventually: None, prob_since: None, prob_until: None,
         prob_exists: None, prob_let: None, prob_aggreg: None,
     };
 
@@ -882,7 +884,7 @@ fn main() {
         dt,
         fgs,
         20,
-        10,
+        5,
         true);
 
     x.create_data();

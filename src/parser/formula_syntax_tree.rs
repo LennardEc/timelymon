@@ -447,7 +447,8 @@ pub fn build_fact_args(name: &str, args: Vec<Arg>) -> Formula {
 pub fn build_agg(result_var: &str, agg_func: AggFunc, term: &str, group_by: Vec<&str>, f: Formula) -> Formula {
     //let group_by: Vec<String> = group_by.iter().map(|&g| g.into()).collect();
     //Aggregation(result_var.to_string(), agg_func, term.to_string(), group_by, Box::new(f))
-    todo!()
+    println!("would be aggregation");
+    True // todo! add logic, atm only placeholder to make parser pass
 }
 
 

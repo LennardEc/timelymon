@@ -89,7 +89,6 @@ pub fn parse_file_to_line_segments(path: PathBuf) -> Vec<Vec<String>> {
     let mut result : Vec<Vec<String>> = Vec::with_capacity(100);
     let mut current_is_set = false;
     let mut current_tp = 0;
-    let mut current_ts = 0;
     let mut last_is_wm = false;
 
     if let Ok(f) = File::open(path.clone()) {
@@ -107,12 +106,10 @@ pub fn parse_file_to_line_segments(path: PathBuf) -> Vec<Vec<String>> {
                                 current_segment.clear();
                             }
                             current_tp = tp;
-                            current_ts = ts;
                             current_segment.push( l)
                         }
                     } else {
                         current_tp = tp;
-                        current_ts = ts;
                         current_is_set = true;
                         current_segment.push(l)
                     }

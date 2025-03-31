@@ -1,5 +1,4 @@
 use std::fmt;
-use std::num::ParseIntError;
 
 use crate::parser::formula_syntax_tree::Formula::*;
 use crate::parser::formula_syntax_tree::*;
@@ -242,7 +241,6 @@ fn optimize_cases(plan : Expr) -> Expr {
 
 
 fn generate_boolean_evaluation_plan(f: Formula) -> Expr {
-    // todo call build assignment directly
     match f.clone() {
         True => FULL,
         False => EMPTY,
@@ -255,48 +253,11 @@ fn generate_boolean_evaluation_plan(f: Formula) -> Expr {
                 }
             }
         }
-        Conj(lhs, rhs) => {
-            let fv = free_variables(*lhs.clone());
-            let lhs_expr = build_assignment(*lhs.clone());
-            match *rhs.clone() {
-                Formula::Equals(var, val, bin_op) => {
-                    let is_data = match *val.clone() {
-                        Arg::Cst(_) => true,
-                        Arg::Var(_) => false
-                    };
-
-                    if fv.contains(&Arg::Var(var.clone())) && is_data {
-                        build_filter(var, *val, lhs_expr, bin_op)
-                    } else {
-                        if fv.contains(&val) {
-                            build_filter(var, *val, lhs_expr, bin_op)
-                        } else {
-                            if let Arg::Var(var2) = *val {
-                                build_extend_var(var, var2, lhs_expr)
-                            } else {
-                                //println!("lhs_expr {:?}\nlhs_expr {}", lhs_expr, lhs_expr);
-                                panic!(" EQUALS at RHS of conj is neither filter nor extend")
-                            }
-                        }
-                    }
-                },
-                _ => {
-                    let rhs_expr = build_assignment(*rhs);
-                    build_join(lhs_expr, rhs_expr)
-                }
-            }
+        Conj(_, _) | Disj(_, _) | AntiConj(_, _) => {
+            build_assignment(f)
         }
         Formula::Equals(var, val, bin_op) => {
             build_var_equals(var, *val, bin_op)
-        }
-        Disj(lhs, rhs) => {
-            build_union(build_assignment(*lhs), build_assignment(*rhs))
-        }
-        AntiConj(lhs, rhs) => {
-            match *rhs {
-                Formula::Equals(var, val, _) => { build_neg_filter(var, *val ,build_assignment(*lhs)) }
-                _ => { build_antijoin(build_assignment(*lhs), build_assignment(*rhs)) }
-            }
         }
         Formula::LetSimple(name, args, lhs, rhs) => {
             build_let_simple(name, args, build_assignment(*lhs), build_assignment(*rhs))
@@ -462,7 +423,10 @@ pub fn build_assignment(f: Formula) -> Expr {
             build_union(build_assignment(*lhs), build_assignment(*rhs))
         }
         AntiConj(lhs, rhs) => {
-            build_antijoin(build_assignment(*lhs), build_assignment(*rhs))
+            match *rhs {
+                Formula::Equals(var, val, _) => { build_neg_filter(var, *val ,build_assignment(*lhs)) }
+                _ => { build_antijoin(build_assignment(*lhs), build_assignment(*rhs)) }
+            }
         }
         Exists(vals, rhs) => {
             build_neg_projection(vals, build_assignment(*rhs))

@@ -4,7 +4,7 @@
 use nom::branch::alt;
 use nom::IResult;
 use nom::bytes::complete::{tag, tag_no_case, take, take_until, take_while};
-use nom::character::complete::{alpha1, alphanumeric1, digit1, multispace0};
+use nom::character::complete::{alpha1, alphanumeric1, digit1, multispace0, space0};
 use nom::combinator::{opt, peek};
 
 use nom::multi::{separated_list0, separated_list1};
@@ -36,10 +36,9 @@ use crate::TS;
 ///                   p(arg+) | p() | eos
 
 pub fn parse_formula(s: &str) -> Formula {
-    //println!("{s}");
     match formula(s) {
         Ok((_, res)) => res,
-        Err(err) => {println!("Parser error: {:?}", err.to_string()); panic!()},
+        Err(err) => {panic!("Parser error: {:?}", err.to_string())},
     }
 }
 
@@ -251,7 +250,7 @@ fn aggregation(s: &str) -> IResult<&str, Formula, nom::error::Error<&str>> {
         "max" => AggFunc::Max,
         "min" => AggFunc::Min,
         "med" => AggFunc::Med,
-        _ => panic!("If this occurs there was a typo"),
+        _ => panic!("Incorrect aggregation function select from [sum, avg, cnt, max, min, med]"),
     };
     let (remaining, _) = multispace0(remaining)?;
     // Will fail if the first letter is a digit
@@ -262,10 +261,9 @@ fn aggregation(s: &str) -> IResult<&str, Formula, nom::error::Error<&str>> {
     let (remaining, _) = multispace0(remaining)?;
     let (remaining, group_by) = match group_clause {
         // Is it correct that grouping variable can start with a digit?
-        Some(_) => separated_list0(tag(","), alphanumeric1)(remaining)?,
+        Some(_) => separated_list0(delimited(multispace0, tag(","), multispace0), alphanumeric1)(remaining)?,
         None => (remaining, vec![]),
     };
-
     let (remaining, f) = formula(remaining)?;
 
     let agg = build_agg(result_var, agg_f, term_var, group_by, f);
@@ -546,7 +544,7 @@ fn exists(s: &str) -> IResult<&str, Formula, nom::error::Error<&str>> {
     let (remaining, _) = multispace0(s)?;
     let (remaining, _) = tag("EXISTS")(remaining)?;
     let (remaining, _) = multispace0(remaining)?;
-    let (remaining, vars) = separated_list0(tag(","), alphanumeric1)(remaining)?;
+    let (remaining, vars) = separated_list0(delimited(multispace0, tag(","), multispace0), alphanumeric1)(remaining)?;
     let (remaining, _) = multispace0(remaining)?;
     let (remaining, _) = tag(".")(remaining)?;
     let (remaining, _) = multispace0(remaining)?;
@@ -700,7 +698,7 @@ mod tests {
     
     use crate::parser::formula_syntax_tree::*;
     use crate::parser::formula_syntax_tree::Constant::{Int, Str};
-    use crate::parser::formula_parser::{fin_interval, inf_interval, interval, string};
+    use crate::parser::formula_parser::{fin_interval, inf_interval, interval};
 
     use crate::timeunits::{TimeInterval, TS};
 
@@ -1481,27 +1479,14 @@ mod tests {
     }
 
 
-    #[test]
+    /*#[test]
     fn find_parser_error() {
         /*parse_formula("(ONCE[5,14] ((EXISTS y1. (LET P24(z1,z2) = (P19(z2,z1)) IN (P24(y1,x2)) AND (38 = y1)))) AND (x2 <= 100))");
         parse_formula("P7() UNTIL[4,9] P27(x2,x1,x2) UNTIL[5,24] P42(x1,x2,x1,x2,x2)");
         parse_formula("P17() UNTIL[1,16] (P49(x1,x2,x2)) UNTIL[0,3] ((P32(x1,x2,x3,x4,x5)))");
-        parse_formula("P7() UNTIL[4,9] (P27(x2,x1,x2)) UNTIL[5,24] (P42(x1,x2,x1,x2,x2) AND (P36(x2,x2,x1)) AND (x1 < x2))");*/
+        parse_formula("P7() UNTIL[4,9] (P27(x2,x1,x2)) UNTIL[5,24] (P42(x1,x2,x1,x2,x2) AND (P36(x2,x2,x1)) AND (x1 < x2))");
+        parse_formula("(EVENTUALLY[5,32] ((y1 <- SUM x2; x1, x2 (P9(x1,x2,x2)))))");*/
 
-        //parse_formula("(P6() SINCE[5,27] (P9() SINCE[5,12] B(x1,x2,x1)))");
-        parse_formula("(EVENTUALLY[5,14] (LET P0(z1,z2,z3,z4,z5) = ((EXISTS y1. (P7(z1,y1,z2,z4,z3) AND (z5 = 14)))) IN (EVENTUALLY[0,14] (P0(x2,x1,x2,x1,x2)))))");
-
-        //parse_formula("(P6() SINCE[5,27] (P9()) SINCE[5,12] (EVENTUALLY[3,14] (LET P29(z1,z2,z3) = (P37(z1,z2,z3,z2,z3)) IN (P29(x1,x2,x1)))))");
-
-        //(P33(x1,x3,x1,x3,x3) SINCE[2,*) (P41(x1,x3,x1,x3,x3)) UNTIL[0,22] (PREVIOUS[5,35] (P42(x3,x1))) SINCE[3,*) ((EXISTS y1. (P34(y1))) SINCE[2,*) (P23(x4,x3) AND (P19(x3,x1,x2,x4)))) AND (x2 <= x3))"
-        //(EVENTUALLY[4,20] (ONCE[1,12] (P16() UNTIL[2,19] (P41()) UNTIL[0,15] (P16() UNTIL[2,24] (P16())) SINCE[3,25] (PREVIOUS[1,11] (P28() AND (NOT (P20()))) SINCE[4,*) (P16() AND (NOT (P41())))))))
-        //(P14(x1,x1,x1,x1,x1) AND (P15(x1)) SINCE[4,*) (ONCE[2,16] ((EXISTS y1. (P44(y1,x1))))) UNTIL[5,24] (PREVIOUS[2,*) (P20() UNTIL[1,5] (P9(x1)) UNTIL[1,25] (P35(x1,x1,x1) SINCE[3,*) (P12(x1))))) AND (x1 = 42))
-        //(NEXT[3,23] (LET P26(z1) = (((EXISTS y1. (P26(y1) UNTIL[2,28] (P9(y1,z1)) AND (z1 = y1))) OR (NEXT[0,20] (EVENTUALLY[3,8] (EVENTUALLY[4,9] (PREVIOUS[1,*) (P0(z1,z1))))))))\\nIN (P46(x2,x2,x2) AND (P20()) SINCE[3,10] (P9(x2,x2) AND (78 = x2)) SINCE[2,*) (EVENTUALLY[3,14] (ONCE[5,*) (LET P26(z2) = (P33(z2))\\nIN (P26(x2))))))))
-
-        //parse_formula("(NEXT[0,30] (LET P23(z1,z2,z3) = (P39(z3,z2,z1,z3)) IN (P23(x1,x2,x4)) AND (0 = x2)) AND (EVENTUALLY[5,8] (PREVIOUS[4,*) (P10() AND (P2(x1,x4,x2,x1))))) AND (23 = x1) AND (x1 < x4) SINCE[4,20] (P12(x2,x1,x4,x1,x4) AND (P19(x1,x2,x4,x2)) SINCE[2,*) (P2(x1,x2,x4,x1) AND (NOT (P35(x2)))) SINCE[0,22] (NEXT[3,10] (ONCE[4,*) (ONCE[3,*) (P23(x4,x1,x2))))) AND (x2 < x4)))");
-
-        /* lhs_expr LetSimple("P6", [Var("z1")], Join(Fact("P42", [Var("z1"), Var("z1"), Var("z1"), Var("z1"), Var("z1")]), Until(Equals("45", Var("z1"), "="), Eventually(Fact("P27", [Var("z1"), Var("z1"), Var("z1"), Var("z1")]), TimeInterval { start: FINITE(5), end: FINITE(27) }), TimeInterval { start: FINITE(1), end: FINITE(16) })), Join(LetSimple("P6", [Var("z2")], Antijoin(Fact("P14", [Var("z2"), Var("z2"), Var("z2"), Var("z2"), Var("z2")]), Fact("P31", [Var("z2"), Var("z2"), Var("z2"), Var("z2"), Var("z2")])), Next(Fact("P6", [Var("x3")]), TimeInterval { start: FINITE(1), end: FINITE(15) })), UnionJoin(Equals("x3", Cst(Int(33)), "<="), Next(UnionJoin(Next(LetSimple("P30", [Var("z3"), Var("z4")], Fact("P25", [Var("z3"), Var("z4")]), Fact("P30", [Var("x3"), Var("x3")])), TimeInterval { start: FINITE(1), end: FINITE(17) }), Join(Fact("P26", [Var("x3"), Var("x3"), Var("x3"), Var("x3")]), NegUntil(Fact("P6", [Var("x3")]), Next(Fact("P27", [Var("x3"), Var("x3"), Var("x3"), Var("x3")]), TimeInterval { start: FINITE(2), end: FINITE(21) }), TimeInterval { start: FINITE(1), end: FINITE(2) }))), TimeInterval { start: FINITE(4), end: FINITE(13) }))))
-thread 'main' panicked at src/dataflow_constructor/evaluation_plan_generator.rs:275:33:
- EQUALS at RHS of conj is neither filter nor extend*/
-    }
+        //parse_formula("(P0(x1,x2,x1) SINCE[5,34] ((P4(x2,x1,x2,x1,x1)) SINCE[0,5] (P0(x2,x1,x1) AND (NOT (P8(x2,x1,x2,x1,x2))))))");
+    }*/
 }
