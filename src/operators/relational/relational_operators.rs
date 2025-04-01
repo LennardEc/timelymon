@@ -15,6 +15,7 @@ use crate::operators::data_structures::satisfaction_sequence::satisfaction_seque
 use crate::operators::data_structures::satisfaction_sequence::types::BetaFrontierInfo;
 use crate::operators::data_structures::satisfaction_sequence::types::BetaFrontierInfo::{AllElapsed, ElapsedUpTo, NoneElapsed};
 use crate::operators::relational::relational_operators::JoinWithSide::{Lhs, Rhs};
+use crate::parser::formula_syntax_tree::Constant::Int;
 use crate::types::TransmissionRange::Single;
 
 pub trait RelationalOperators<G: Scope<Timestamp = TDataTime>> {
@@ -142,9 +143,7 @@ impl<G: Scope<Timestamp = TDataTime>> RelationalOperators<G> for MonitorStream<G
                         for (key, sats) in transmission_type {
                             let tmp_res = lhs_stash.entry(key.clone()).or_insert_with(|| init_satisfaction_sequence()).insert(sats);
                             let join_res = join_with_stash_equal_key(key, tmp_res, &mut rhs_stash);
-                            if !join_res.is_empty() {
-                                output.session(&time).give(join_res);
-                            }
+                            if !join_res.is_empty() { output.session(&time).give(join_res); }
                         }
                     }
                     notificator.notify_at(time.delayed(&time.time()));
@@ -155,23 +154,21 @@ impl<G: Scope<Timestamp = TDataTime>> RelationalOperators<G> for MonitorStream<G
                         for (key, sats) in transmission_type {
                             let tmp_res = rhs_stash.entry(key.clone()).or_insert_with(|| init_satisfaction_sequence()).insert(sats);
                             let join_res = join_with_stash_equal_key(key, tmp_res, &mut lhs_stash);
-                            if !join_res.is_empty() {
-                                output.session(&time).give(join_res);
-                            }
+                            if !join_res.is_empty() { output.session(&time).give(join_res); }
                         }
                     }
                     notificator.notify_at(time.delayed(&time.time()));
                 });
 
                 notificator.for_each(&[lhs_input.frontier(), rhs_input.frontier()], |time, _| {
-                    if let TimePoint(tp) = time.time().clone() {
-                        lhs_stash.retain(|_outer, sats| {
+                    if let TimePoint(_tp) = time.time().clone() {
+                        /*lhs_stash.retain(|_outer, sats| {
                             !sats.clean_up_to(tp)
                         });
 
                         rhs_stash.retain(|_outer, sats| {
                             !sats.clean_up_to(tp)
-                        });
+                        });*/
                     }
                 });
             }
