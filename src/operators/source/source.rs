@@ -7,6 +7,7 @@ use crate::constants::calculate_hash;
 use crate::dataflow_constructor::dataflow_constructor::{is_simple_mode, match_vars, MonitorStream, new_split_fact};
 use crate::Formula;
 use crate::operators::operator_templates::general_operators_template::unary_frontier_n_out;
+use crate::operators::source::source::Signature::{SigCst, SigVar};
 use crate::parser::formula_syntax_tree::{Arg, Constant};
 use crate::parser::formula_syntax_tree::Arg::{Cst, Var};
 use crate::types::{TDataTime};
@@ -46,9 +47,13 @@ impl<G: Scope<Timestamp = TDataTime>> SourceBase<G> for Stream<G, Formula> {
                                 i += 1;
                             } else { expr_to_id.push((blue.clone(), tup.0[0].1)); }
                         } else {
-                            tup.1.push((blue.clone(), i));
-                            expr_to_id.push((blue.clone(), i));
-                            i += 1;
+                            if let Some(output_id) = complex_plan_exists(args, tup.1.clone()) {
+                                expr_to_id.push((blue.clone(), output_id));
+                            } else {
+                                tup.1.push((blue.clone(), i));
+                                expr_to_id.push((blue.clone(), i));
+                                i += 1;
+                            }
                         }
                     } else {
                         inner_map.insert(args.len(), if is_simple_mode(args.clone()) { (vec![(blue.clone(), i)], vec![]) } else { (vec![], vec![(blue.clone(), i)]) });
@@ -83,9 +88,7 @@ impl<G: Scope<Timestamp = TDataTime>> SourceBase<G> for Stream<G, Formula> {
                                     for (_, output_id) in simple {
                                         if let Some(tp) = tp_opt {
                                             let mut tmp = Vec::with_capacity(vec.len());
-                                            for v in vec.clone() {
-                                                if let Cst(x) = v { tmp.push(x) }
-                                            }
+                                            for v in vec.clone() { if let Cst(x) = v { tmp.push(x) } }
 
                                             if stash.contains_key(&tp) {
                                                 if !stash.entry(*tp).or_default().contains(d) {
@@ -134,7 +137,6 @@ impl<G: Scope<Timestamp = TDataTime>> SourceBase<G> for Stream<G, Formula> {
                                             }
                                         }
                                     }
-
                                 }
                             }
                         }
@@ -155,4 +157,35 @@ impl<G: Scope<Timestamp = TDataTime>> SourceBase<G> for Stream<G, Formula> {
 
         expr_to_output
     }
+}
+
+#[derive(PartialEq, Debug)]
+enum Signature { SigCst(Constant), SigVar(usize) }
+
+fn complex_plan_exists(new: Vec<Arg>, olds: Vec<(Expr, usize)>) -> Option<usize> {
+    for (old_blue, output_id) in olds {
+        if let Expr::Fact(_, old) = old_blue {
+            if complex_but_equal(new.clone(), old.clone()) {
+                return Some(output_id)
+            }
+        }
+    }
+    None
+}
+
+fn complex_but_equal(new: Vec<Arg>, old: Vec<Arg>) -> bool { create_signature(new) == create_signature(old) }
+
+fn create_signature(new: Vec<Arg>) -> Vec<Signature> {
+    let mut new_dups: HashMap<Arg, usize> = HashMap::new();
+    let mut new_signature = Vec::with_capacity(new.len());
+    for (index, arg) in new.iter().enumerate() {
+        if new_dups.contains_key(arg) {
+            let prev_index = *new_dups.get(&arg).unwrap();
+            new_signature.push(SigVar(prev_index));
+        } else {
+            if let Var(_) = arg { new_dups.insert(arg.clone(), index); }
+            new_signature.push(match arg { Cst(x) => SigCst(x.clone()), Var(_) => SigVar(index) });
+        }
+    }
+    new_signature
 }

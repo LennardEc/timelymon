@@ -12,7 +12,7 @@ static MAX_TS: usize = 500;
 
 pub fn verify_results(actual: HashMap<usize, Vec<Vec<Constant>>>, mut expected: HashMap<usize, Vec<Vec<Constant>>>) -> bool {
     if actual.len() != expected.len() {
-        //println!("Unequal length actual {} != expected {}", actual.len(), expected.len());
+        println!("Unequal length actual {} != expected {}", actual.len(), expected.len());
         for act_key in actual.keys().into_iter().sorted() {
             if !expected.contains_key(act_key) {
                 //println!(" Too much {:?}", act_key);
@@ -140,7 +140,7 @@ pub fn verify_results(actual: HashMap<usize, Vec<Vec<Constant>>>, mut expected: 
             return false
         }
     }
-    //println!("Results Verified succesfully");
+    println!("Results Verified succesfully");
     true
 }
 
@@ -231,6 +231,7 @@ pub fn verify_timely_result_new(ver_res: String, tim_res: String) -> bool {
     // we need to include a amx_tp to force verimon and monpoly to evaluate, if it is included then btree is trace length + 1
 
     if verimon_results.is_empty() && timelymon_res.is_empty() {
+        println!("  Both results empty");
         return true
     }
 

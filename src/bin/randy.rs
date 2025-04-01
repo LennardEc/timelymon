@@ -505,11 +505,12 @@ impl ExecuteRerunableExperiment for RerunableExperiment {
                                                     println!("Timely {}", start.elapsed().as_micros() as usize);
                                                     runresults.add_result(Some(start.elapsed().as_micros() as usize));
                                                     if !verify_timely_result_new(format!("result_verimon_{name}_{data_set}"), format!("{path_to_folder}/result_timely_{name}_{data_set}_{mode}.csv")) {
-                                                        //println!("Timely ==> ERROR in :Operators {num_ops} fv {num_fv} trace {data_set}  mode {mode}");
+                                                        println!("Timely ==> ERROR in :Operators {num_ops} fv {num_fv} trace {data_set}  mode {mode}");
                                                     }
                                                 } else {
                                                     let _ = child.kill();
                                                     let _ = child.wait();
+                                                    println!(" Time out");
                                                     runresults.add_result(None);
                                                 }
                                             }
@@ -552,6 +553,7 @@ impl ExecuteRerunableExperiment for RerunableExperiment {
                                         } else {
                                             let _ = child.kill();
                                             let _ = child.wait();
+                                            println!(" Time out");
                                             runresults.add_result(None);
                                         }
                                     }
@@ -597,6 +599,7 @@ impl ExecuteRerunableExperiment for RerunableExperiment {
                                         } else {
                                             let _ = child.kill();
                                             let _ = child.wait();
+                                            println!(" Time out");
                                             runresults.add_result(None);
                                         }
                                     }
@@ -615,6 +618,7 @@ impl ExecuteRerunableExperiment for RerunableExperiment {
     }
 
     fn analyze_experiment(&mut self) {
+        // todo very basic not considering time_out no convenient print format and/or data format
         // assume only a single fv setting for now
         // group by data set size
         let mut data_sets: HashMap<usize, Vec<RunResult>> = HashMap::new();
@@ -892,14 +896,14 @@ fn create_base_data_set(output_name: String, t: usize, time_out_secs: usize) -> 
 
 fn main() {
     let dt = ExperimentSetup {
-        operator_number_settings: vec![10],//, 20, 40, 60],
+        operator_number_settings: vec![5],//, 40, 60],
         free_variables_number_settings: vec![2],//, 10],
-        number_of_formulas_per_setting: 1,
+        number_of_formulas_per_setting: 100,
         length_of_data_set: vec![50],
-        number_of_runs_per_setting: 3,
-        number_of_workers: vec![1, 6],
-        set_of_tools: vec![Tools::TimelyMon, Tools::MonPoly, Tools::VeriMon],
-        input_modes: vec![InputMode::InOrder, InputMode::Delay],
+        number_of_runs_per_setting: 1,
+        number_of_workers: vec![1],
+        set_of_tools: vec![Tools::TimelyMon],//, Tools::MonPoly, Tools::VeriMon],
+        input_modes: vec![InputMode::InOrder],//, InputMode::Delay],
         delay_std_dev: 25.0,
         maximum_distance: 5,
     };
@@ -911,9 +915,10 @@ fn main() {
         num_preds: 10,
         max_arity: 5,
         non_zero: false,
-        aggregation: false, prob_and: None, prob_or: None, prob_eand: None,
-        prob_nand: None, prob_rand: None, prob_prev: None, prob_once: None, prob_next: None,
-        prob_eventually: None, prob_since: None, prob_until: None,
+        aggregation: false,
+        prob_and: None, prob_or: None, prob_eand: None,
+        prob_nand: None, prob_rand: None, prob_prev: None, prob_once: Some(0.4), prob_next: None,
+        prob_eventually: Some(0.4), prob_since: None, prob_until: None,
         prob_exists: None, prob_let: None, prob_aggreg: None,
     };
 
@@ -921,252 +926,14 @@ fn main() {
         dt,
         fgs,
         20,
-        5,
+        10,
         true);
 
     x.create_data();
-    //x.run_experiment();
+    x.run_experiment();
     //x.analyze_experiment();
 }
 
-
-
-
-
-
-fn timely_benchmark(worker_num: Vec<i32>, operators: Vec<i32>, free_variables: Vec<i32>, trace_len: Vec<i32>, num_formulas: i32, runs: i32, result: &mut HashMap<(String, i32, i32, i32, i32, i32), u128>) {
-    let _ = set_current_dir(PATH_TO_EXPERIMENTS);
-    for op in operators {
-        let name = format!("Operators_{}", op);
-        let dir_name = Path::new(&name);
-
-        for fv in free_variables.clone() {
-            let _ = set_current_dir(dir_name);
-            let name = format!("Free_variables_{fv}");
-            let sub_dir_name = Path::new(&name);
-            let _ = set_current_dir(sub_dir_name);
-
-            for i in 0..num_formulas {
-                let name = format!("op{op}fv{fv}i{i}");
-                let sub_dir_name1 = Path::new(&name);
-                let _ = set_current_dir(&sub_dir_name1);
-
-                let mfotl = format!("{name}.mfotl");
-                let formula = File::open(mfotl);
-                if let Ok(file) = formula {
-                    let mut form = "".to_string();
-                    for f in BufReader::new(file).lines() {
-                        form.push_str(&f.unwrap());
-                    }
-
-                    let path_to_folder = format!("{PATH_TO_EXPERIMENTS}/Operators_{op}/Free_variables_{fv}/{name}");
-
-                    // populate file if either non-existent or empty
-                    for worker in worker_num.clone() {
-                        for t in trace_len.clone() {
-                            let mut running_sum = 0;
-                            println!("{}", format!("Operators_{op}/Free_variables_{fv}/{name} Worker {worker} trace {t}"));
-                            for _ in 0..runs {
-                                let _ = fs::remove_file("res.txt");
-                                let start = Instant::now();
-                                match Command::new(PATH_TO_TIMELYMON).arg(&form)
-                                    .arg(&format!("{path_to_folder}/wm_{name}_{t}.csv"))
-                                    .arg("-m").arg("1")
-                                    //.arg("-o").arg(&format!("timely_res_f_{t}.txt"))
-                                    .arg("-w").arg(&format!("{worker}"))
-                                    .output() {
-                                    Ok(output) => {
-                                        //println!("status: {}", output.status);
-                                        let mut file = File::create(format!("timely_res_f_{t}.txt")).expect("Failed to create file");
-                                        file.write_all(&output.stdout).expect("Failed to write stdout to file");
-                                        //println!("stdout: {}", String::from_utf8_lossy(&output.stdout));
-                                        println!("stderr: {}", String::from_utf8_lossy(&output.stderr));
-                                    }
-                                    Err(_) => {}
-                                }
-                                // run command
-                                let end = start.elapsed().as_micros();
-                                running_sum += end;
-                                println!("TimelyMon End {:?}", end);
-
-                                if !verify_timely_result(format!("result_verimon_{name}_{t}"), t as usize, MAX_TS as i32) {
-                                    println!("------------------------------------------------------------------------------------------------------------------ False");
-                                    let _msg = format!("ERROR in :Operators {op} fv {fv} trace {t}");
-                                    //panic!("{}", msg)
-                                }
-                            }
-
-                            let avg = running_sum / runs as u128;
-                            let key = (format!("Timely"), op, fv, i, worker, t);
-
-                            result.insert(key.clone(), avg);
-                        }
-                    }
-
-                    /*for worker in worker_num.clone() {
-                        for t in trace_len.clone() {
-                            let mut running_sum = 0;
-                            println!("{}", format!("Operators_{op}/Free_variables_{fv}/{name} Worker {worker} trace {t}"));
-                            for _ in 0..runs {
-                                let _ = fs::remove_file("res.txt");
-                                let start = Instant::now();
-                                match Command::new(PATH_TO_TIMELYMON).arg(&form)
-                                    .arg("-m").arg("0")
-                                    .arg("-o").arg("res.txt")
-                                    .arg("--advanced-flow-control-off").arg("1")
-                                    .arg("-w").arg(&format!("{worker}")).arg("-f")
-                                    .arg(&format!("{path_to_folder}/wm_{name}_{t}.csv"))
-                                    .output() {
-                                    Ok(output) => {
-                                        println!("status: {}", output.status);
-                                        println!("stdout: {}", String::from_utf8_lossy(&output.stdout));
-                                        println!("stderr: {}", String::from_utf8_lossy(&output.stderr));
-                                    }
-                                    Err(_) => {}
-                                }
-                                // run command
-                                let end = start.elapsed().as_micros();
-                                running_sum += end;
-                                println!("TimelyMon End {:?}", end);
-
-                                if !verify_timely_result(format!("result_verimon_{name}_{t}")) {
-                                    println!("----------------------------------------------------------------------------- False");
-                                    let msg = format!("ERROR in :Operators {op} fv {fv} trace {t}");
-                                    panic!("{}", msg)
-                                }
-                                //println!("-----------------------------------------------{:?}", verify_result(format!("result_verimon_{name}_{t}")));
-                                //assert!(verify_result(format!("result_verimon_{name}_{t}")));
-
-                            }
-
-                            let avg = running_sum / runs as u128;
-                            let key = (format!("OOO-Timely"), op, fv, i, worker, t);
-
-                            result.insert(key.clone(), avg);
-                        }
-                    }*/
-
-                    /*for worker in worker_num.clone() {
-                        for t in trace_len.clone() {
-                            let mut running_sum = 0;
-                            println!("{}", format!("Operators_{op}/Free_variables_{fv}/{name} {worker} trace {t} Timely Worker"));
-                            for _ in 0..runs {
-                                let _ = fs::remove_file("res.txt");
-                                let start = Instant::now();
-                                match Command::new(PATH_TO_TIMELYMON).arg(&form)
-                                    .arg("-m").arg("0")
-                                    .arg("-o").arg("res.txt")
-                                    .arg("-w").arg(&format!("{worker}"))
-                                    .arg(&format!("{path_to_folder}/{name}_{t}_delayed.csv"))
-                                    .output() {
-                                    Ok(_output) => {
-                                        //println!("status: {}", output.status);
-                                        //println!("stdout: {}", String::from_utf8_lossy(&output.stdout));
-                                        //println!("stderr: {}", String::from_utf8_lossy(&output.stderr));
-                                    }
-                                    Err(_) => {}
-                                }
-                                // run command
-                                let end = start.elapsed().as_micros();
-                                running_sum += end;
-                                //println!("End {:?}", end);
-
-                                // eventually assert!() and break if error
-                                if !verify_timely_result(format!("result_verimon_{name}_{t}"), 500) {
-                                    println!("----------------------------------------------------------------------------- False")
-                                }
-                                //println!("-----------------------------------------------{:?}", verify_result(format!("result_verimon_{name}_{t}")));
-                                //assert!(verify_result(format!("result_verimon_{name}_{t}")));
-                            }
-
-                            let avg = running_sum / runs as u128;
-                            let key = (format!("OOO-Timely"), op, fv, i, worker, t);
-                            //println!("Average: {:?}", avg);
-
-                            result.insert(key.clone(), avg);
-                        }
-                    }*/
-
-                    // monpoly
-                    for t in trace_len.clone() {
-                        let mut running_sum = 0;
-                        println!("{}", format!("Operators_{op}/Free_variables_{fv}/{name} trace {t} MonPoly"));
-                        for _ in 0..runs {
-                            let start = Instant::now();
-                            match Command::new(PATH_TO_VERIMON).arg("-sig")
-                                .arg(&format!("{name}.sig")).arg("-formula")
-                                .arg(&format!("{name}.mfotl")).arg("-log")
-                                .arg(&format!("verimon_{name}_{t}")).output() {
-                                Ok(x) => {
-                                    let data_file = format!("result_monpoly_{name}_{t}");
-                                    write_data_file(x, data_file, "".to_string(), false);
-                                }
-                                Err(_) => {}
-                            }
-                            // run command
-                            let end = start.elapsed().as_micros();
-                            running_sum += end;
-                            println!("MonPoly End {:?}", end);
-                        }
-
-                        if !verify_monpoly_result(format!("result_verimon_{name}_{t}"), format!("result_monpoly_{name}_{t}")) {
-                            println!("----------------------------------------------------------------------------- False");
-                            let _msg = format!("ERROR in: Operators {op} fv {fv} trace {t}");
-                            //panic!("{}", msg)
-                        }
-
-                        let avg = running_sum / runs as u128;
-                        let key = (format!("MonPoly"), op, fv, i, 1, t);
-                        //println!("Average: {:?}", avg);
-
-                        result.insert(key.clone(), avg);
-                    }
-
-                    // verimon
-                    for t in trace_len.clone() {
-                        let mut running_sum = 0;
-                        println!("{}", format!("Operators_{op}/Free_variables_{fv}/{name} trace {t} VeriMon"));
-                        for _ in 0..runs {
-                            let start = Instant::now();
-                            match Command::new(PATH_TO_VERIMON).arg("-sig")
-                                .arg(&format!("{name}.sig")).arg("-formula")
-                                .arg(&format!("{name}.mfotl")).arg("-verified")
-                                .arg("-log").arg(&format!("verimon_{name}_{t}")).output() {
-                                Ok(_output) => {
-                                    /*println!("status: {}", output.status);
-                                    println!("stdout: {}", String::from_utf8_lossy(&output.stdout));
-                                    println!("stderr: {}", String::from_utf8_lossy(&output.stderr));*/
-                                }
-                                Err(_) => {}
-                            }
-                            // run command
-                            let end = start.elapsed().as_micros();
-                            running_sum += end;
-                            println!("Verimon End {:?}", end);
-                        }
-
-                        let avg = running_sum / runs as u128;
-                        let key = (format!("Verimon"), op, fv, i, 1, t);
-                        //println!("Average: {:?}", avg);
-
-                        result.insert(key.clone(), avg);
-                    }
-                } else {
-                    println!("{op} {fv} {i} is missing formula");
-                }
-
-                println!("\n");
-                let _ = set_current_dir(sub_dir_name1);
-                let setback_path = format!("{PATH_TO_EXPERIMENTS}/Operators_{op}/Free_variables_{fv}");
-                let _ = set_current_dir(setback_path);
-            }
-
-            let setback_path = format!("{PATH_TO_EXPERIMENTS}/Operators_{op}");
-            let _ = set_current_dir(setback_path);
-        }
-        let _ = set_current_dir(PATH_TO_EXPERIMENTS);
-    }
-}
 
 #[cfg(test)]
 mod test {

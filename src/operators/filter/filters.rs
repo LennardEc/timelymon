@@ -42,6 +42,7 @@ pub trait FilterOperators<G: Scope<Timestamp = TDataTime>> {
 impl<G: Scope<Timestamp = TDataTime>> FilterOperators<G> for MonitorStream<G> {
     fn stream_filter(&self, visitor: &mut usize, attrs: Vec<String>, var: String, val: Arg, bin_op: String) -> (Vec<String>, MonitorStream<G>) {
         *visitor = visitor.clone() + 1;
+        println!("Filter => attrs {:?} => var {:?} => val {:?} => bin_op {:?}", attrs, var, val, bin_op);
 
         let lhs_indices = get_var_indices(&attrs, var);
         let output = match val {
@@ -159,11 +160,11 @@ fn variable_eq_variable(tuple: &Vec<Constant>, val: &Vec<usize>, indices: &Vec<u
 
 fn variable_comp_variable(tuple: &Vec<Constant>, val: &Vec<usize>, indices: &Vec<usize>, bin_op: &str) -> bool {
     let neg_bin_op: fn(Constant, Constant) -> bool = match bin_op {
-        "="  => |a, b| a != b,
-        "<"  => |a, b| a >= b,
-        ">"  => |a, b| a <= b,
-        "<=" => |a, b| a > b,
-        ">=" => |a, b| a < b,
+        "="  => |a, b| a == b,
+        "<"  => |a, b| a < b,
+        ">"  => |a, b| a > b,
+        "<=" => |a, b| a <= b,
+        ">=" => |a, b| a >= b,
         _ => unreachable!()
     };
 
@@ -171,7 +172,7 @@ fn variable_comp_variable(tuple: &Vec<Constant>, val: &Vec<usize>, indices: &Vec
     if let Some(rhs) = tuple.get(val[0]) {
         for i in indices {
             if let Some(lhs) = tuple.get(*i) {
-                if neg_bin_op(rhs.clone(), lhs.clone()) {
+                if neg_bin_op(lhs.clone(), rhs.clone()) { continue } else {
                     return false
                 }
             }
@@ -196,18 +197,21 @@ fn variable_eq_value(tuple: &Vec<Constant>, var: Constant, indices: &Vec<usize>)
 }
 
 fn variable_comp_value(tuple: &Vec<Constant>, var: Constant, indices: &Vec<usize>, bin_op: &str) -> bool {
+    // needs to return false for valuation that do not satisfy the equality
+    // needs to return true  for valuation that satisfy the equality
+
     let neg_bin_op: fn(Constant, Constant) -> bool = match bin_op {
-      "="  => |a, b| a != b,
-      "<"  => |a, b| a >= b,
-      ">"  => |a, b| a <= b,
-      "<=" => |a, b| a > b,
-      ">=" => |a, b| a < b,
-      _ => unreachable!()
+        "="  => |a, b| a == b,
+        "<"  => |a, b| a < b,
+        ">"  => |a, b| a > b,
+        "<=" => |a, b| a <= b,
+        ">=" => |a, b| a >= b,
+        _ => unreachable!()
     };
 
     for i in indices {
         if let Some(v) = tuple.get(*i) {
-            if neg_bin_op(var.clone(), v.clone()) {
+            if neg_bin_op(v.clone(), var.clone()) { continue } else {
                 return false
             }
         }

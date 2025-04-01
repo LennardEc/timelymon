@@ -17,7 +17,7 @@ pub struct ProgArgs {
     first_file: String,
     second_file: String,
 
-    #[structopt(short, long, default_value="0")]
+    #[structopt(long, default_value="0")]
     mode1: usize,
     #[structopt(short, long, default_value="1")]
     mode2 : usize,
