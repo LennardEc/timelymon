@@ -505,12 +505,12 @@ impl ExecuteRerunableExperiment for RerunableExperiment {
                                                     println!("Timely {}", start.elapsed().as_micros() as usize);
                                                     runresults.add_result(Some(start.elapsed().as_micros() as usize));
                                                     if !verify_timely_result_new(format!("result_verimon_{name}_{data_set}"), format!("{path_to_folder}/result_timely_{name}_{data_set}_{mode}.csv")) {
-                                                        println!("Timely ==> ERROR in :Operators {num_ops} fv {num_fv} trace {data_set}  mode {mode}");
+                                                        println!("Timely ==> ERROR in :Operators {num_ops} fv {num_fv} trace {data_set}  mode {mode} ==========================");
                                                     }
                                                 } else {
                                                     let _ = child.kill();
                                                     let _ = child.wait();
-                                                    println!(" Time out");
+                                                    println!(" Time out xxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx");
                                                     runresults.add_result(None);
                                                 }
                                             }
@@ -896,12 +896,12 @@ fn create_base_data_set(output_name: String, t: usize, time_out_secs: usize) -> 
 
 fn main() {
     let dt = ExperimentSetup {
-        operator_number_settings: vec![5, 10],//, 40, 60],
+        operator_number_settings: vec![20],//, 40, 60],
         free_variables_number_settings: vec![2],//, 10],
         number_of_formulas_per_setting: 100,
         length_of_data_set: vec![50],
         number_of_runs_per_setting: 1,
-        number_of_workers: vec![1],
+        number_of_workers: vec![1, 6],
         set_of_tools: vec![Tools::TimelyMon],//, Tools::MonPoly, Tools::VeriMon],
         input_modes: vec![InputMode::InOrder],//, InputMode::Delay],
         delay_std_dev: 25.0,
