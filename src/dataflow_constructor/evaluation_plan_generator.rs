@@ -42,6 +42,123 @@ pub enum Expr {
     Error(String),
 }
 
+enum RecSafety { U, P, NF, A }
+
+impl RecSafety {
+    fn combine(lhs: RecSafety, rhs: RecSafety) -> RecSafety {
+        match (lhs, rhs) {
+            (RecSafety::U, _) | (_, RecSafety::U) => RecSafety::U,
+            (RecSafety::A, _) | (_, RecSafety::A) => RecSafety::A,
+            (RecSafety::P, _) | (_, RecSafety::P) => RecSafety::P,
+            (RecSafety::NF, RecSafety::NF) => RecSafety::NF
+        }
+    }
+
+    fn least_upper_bound(lhs: RecSafety, rhs: RecSafety) -> RecSafety {
+        // U < P < NF < A
+        match (lhs, rhs) {
+            (RecSafety::U, RecSafety::U) => RecSafety::U,
+            (RecSafety::U, RecSafety::P) => RecSafety::P,
+            (RecSafety::U, RecSafety::NF) => RecSafety::NF,
+            (RecSafety::U, RecSafety::A) => RecSafety::A,
+            (RecSafety::P, RecSafety::U) => RecSafety::P,
+            (RecSafety::P, RecSafety::P) => RecSafety::P,
+            (RecSafety::P, RecSafety::NF) => RecSafety::NF,
+            (RecSafety::P, RecSafety::A) => RecSafety::A,
+            (RecSafety::NF, RecSafety::U) => RecSafety::NF,
+            (RecSafety::NF, RecSafety::P) => RecSafety::NF,
+            (RecSafety::NF, RecSafety::NF) => RecSafety::NF,
+            (RecSafety::NF, RecSafety::A) => RecSafety::A,
+            (RecSafety::A, RecSafety::U) => RecSafety::A,
+            (RecSafety::A, RecSafety::P) => RecSafety::A,
+            (RecSafety::A, RecSafety::NF) => RecSafety::A,
+            (RecSafety::A, RecSafety::A) => RecSafety::A,
+        }
+    }
+}
+
+fn slp(name: String, arity: usize, expr: Expr) -> RecSafety {
+    match expr {
+        Expr::Fact(f_n, f_args) =>
+            if f_n == name && arity == f_args.len() { RecSafety::NF } else { RecSafety::U },
+        Project(_, sub_expr) | Expr::Not(sub_expr) => slp(name, arity, *sub_expr),
+        Antijoin(lhs, rhs) | UnionJoin(lhs, rhs) | Join(lhs, rhs) =>
+            RecSafety::least_upper_bound(slp(name.clone(), arity, *lhs), slp(name, arity, *rhs)),
+        Expr::NegSince(lhs, rhs, interval) | Expr::Since(lhs, rhs, interval) =>
+            RecSafety::least_upper_bound(
+                slp(name.clone(), arity, *lhs),
+                RecSafety::combine(slp(name, arity, *rhs), if interval.get_raw_start() == 0 { RecSafety::NF } else { RecSafety::P }),
+            ),
+        Expr::NegUntil(lhs, rhs, _) | Expr::Until(lhs, rhs, _) =>
+            RecSafety::combine(
+                RecSafety::A,
+                RecSafety::least_upper_bound(slp(name.clone(), arity, *lhs), slp(name, arity, *rhs))
+            ),
+        Expr::Once(lhs, interval) =>
+            RecSafety::least_upper_bound(
+                if interval.get_raw_start() == 0 { RecSafety::NF } else { RecSafety::P },
+                slp(name, arity, *lhs)
+            ),
+        Expr::Eventually(lhs, _) => RecSafety::combine(RecSafety::A, slp(name, arity, *lhs)),
+        Expr::LetSimple(pred, args, lhs, rhs) =>
+            RecSafety::least_upper_bound(
+                RecSafety::combine(slp(name.clone(), arity, *lhs), slp(name.clone(), arity, *rhs.clone())),
+                if pred == name && arity == args.len() { RecSafety::U } else { slp(name, arity, *rhs) }
+            ),
+        Expr::LetPast(pred, args, lhs, rhs) =>
+            RecSafety::least_upper_bound(
+                if pred == name && arity == args.len() { RecSafety::U } else { RecSafety::combine(slp(name.clone(), arity, *rhs.clone()), slp(name.clone(), arity, *lhs)) },
+                slp(name, arity, *rhs)
+            ),
+        Expr::Next(lhs, _) => RecSafety::combine(RecSafety::A, slp(name, arity, *lhs)),
+        Expr::Prev(lhs, _) => RecSafety::combine(RecSafety::P, slp(name, arity, *lhs)),
+        VarEquals(_, _, _) | ExtendVar(_, _, _) | ExtendVal(_, _, _) | Filter(_, _, _, _) | NegFilter(_, _, _) | Expr::Equals(_, _, _) => RecSafety::U,
+        // aggregation => slp(name, arity, *lhs)
+        _ => {panic!("safe let past (slp) hits default case")}
+    }
+}
+
+
+fn monitorable(expr: Expr) -> bool {
+    match expr {
+        Expr::Fact(_, _) => {
+            //free_variables()
+        }
+
+        Expr::Not(sub) => monitorable(*sub),
+        Join(_, _) => {}
+        UnionJoin(_, _) => {}
+        Antijoin(_, _) => {}
+        Expr::Equals(_, _, _) => {}
+        Expr::Since(lhs, rhs, _) => {
+
+        }
+        Expr::Until(_, _, _) => {}
+        Expr::NegSince(_, _, _) => {}
+        Expr::NegUntil(_, _, _) => {}
+        Expr::Once(_, _) => {}
+        Expr::Eventually(_, _) => {}
+        Expr::LetSimple(_, _, _, _) => {}
+        Expr::LetPast(_, _, _, _) => {}
+        Expr::Next(sub, _) | Expr::Prev(sub, _) => monitorable(*sub),
+        Project(_, sub) => monitorable(*sub),
+
+        VarEquals(_, _, _) => {}
+        ExtendVar(_, _, _) => {}
+        ExtendVal(_, _, _) => {}
+        Filter(_, _, _, _) => {}
+        NegFilter(_, _, _) => {}
+        _ => false
+    }
+    false
+}
+
+fn check_let_past(expr: Expr) -> bool {
+    false
+}
+
+
+
 impl fmt::Display for Expr {
     fn fmt(&self, f: &mut fmt::Formatter) -> fmt::Result {
         let mut s = String::new();
@@ -395,7 +512,6 @@ pub fn build_assignment(f: Formula) -> Expr {
             match *rhs.clone() {
                 Formula::Equals(var, val, bin_op) => {
                     let val_is_data = match *val.clone() { Arg::Cst(_) => true, Arg::Var(_) => false };
-
                     // reorder val and var, if necessary
                     if fv.contains(&Arg::Var(var.clone())) && val_is_data {
                         build_filter(var, *val, lhs_expr, bin_op)

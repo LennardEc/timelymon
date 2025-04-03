@@ -11,7 +11,6 @@ use crate::operators::operator_templates::general_operators_template::unary_fron
 use crate::operators::source::source::Signature::{SigCst, SigVar};
 use crate::parser::formula_syntax_tree::{Arg, Constant};
 use crate::parser::formula_syntax_tree::Arg::{Cst, Var};
-use crate::parser::formula_syntax_tree::Constant::Int;
 use crate::types::{TDataTime};
 use crate::types::TDataTime::{TimePoint};
 use crate::types::TransmissionRange::Single;

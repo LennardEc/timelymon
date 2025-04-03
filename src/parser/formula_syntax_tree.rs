@@ -4,6 +4,7 @@ use crate::constants::CONJ_NEG_ERROR;
 use crate::parser::formula_syntax_tree::Formula::*;
 use std::collections::{BTreeSet, HashSet};
 use serde::{Deserialize, Serialize};
+use crate::Expr;
 use crate::parser::formula_syntax_tree::Constant::{Int, Str};
 
 use crate::timeunits::*;
@@ -315,6 +316,54 @@ fn bracket_string(s: String) -> String {
     str
 }
 
+pub fn free_variables_expr(expr: Expr) -> BTreeSet<Arg> {
+    match expr.clone() {
+        Expr::Fact(_, args) => args.into_iter().filter(|x| is_var(x)).collect(),
+        Expr::Not(sub) => free_variables_expr(*sub),
+
+        Expr::Antijoin(lhs, rhs) | Expr::Join(lhs, rhs) | Expr::UnionJoin(lhs, rhs) => {
+            let mut l = free_variables_expr(*lhs);
+            let mut r = free_variables_expr(*rhs);
+            l.append(&mut r);
+            l
+        }
+
+        Expr::Since(lhs, rhs, _) | Expr::Until(lhs, rhs, _)
+        | Expr::NegSince(lhs, rhs, _) | Expr::NegUntil(lhs, rhs, _) => {
+            let mut l = free_variables_expr(*lhs);
+            let mut r = free_variables_expr(*rhs);
+            l.append(&mut r);
+            l
+        }
+
+        Expr::Next(lhs, _) | Expr::Prev(lhs, _)
+        | Expr::Once(lhs, _) | Expr::Eventually(lhs, _) => free_variables_expr(*lhs),
+
+        Expr::ExtendVal(name, _, _) => {
+            let mut l = BTreeSet::new();
+            l.insert(Arg::Var(name));
+            l
+        }
+
+        Expr::LetSimple(_, args, lhs, rhs) | Expr::LetPast(_, args, lhs, rhs) => {
+            let mut b: BTreeSet<Arg> = args.into_iter().filter(|x| is_var(x)).collect();
+            let mut l = free_variables_expr(*lhs);
+            let mut r = free_variables_expr(*rhs);
+            l.append(&mut r);
+            l.append(&mut b);
+            l
+        }
+
+        Expr::Project(v, lhs) => {
+            let mut l = free_variables_expr(*lhs);
+            for v_ in v { l.remove(&Arg::Var(v_)); }
+            l
+        }
+
+        _ => BTreeSet::new(),
+    }
+}
+
 pub fn free_variables(f: Formula) -> BTreeSet<Arg> {
     match f.clone() {
         Not(f) => free_variables(*f),
@@ -357,7 +406,15 @@ pub fn free_variables(f: Formula) -> BTreeSet<Arg> {
             }
             return l;
         }
-        _ => BTreeSet::new(),
+        LetSimple(_, args, lhs, rhs) | LetPast(_, args, lhs, rhs) => {
+            let mut b: BTreeSet<Arg> = args.into_iter().filter(|x| is_var(x)).collect();
+            let mut l = free_variables(*lhs);
+            let mut r = free_variables(*rhs);
+            l.append(&mut r);
+            l.append(&mut b);
+            l
+        }
+        _ => {}
     }
 }
 
@@ -383,12 +440,7 @@ pub fn merge_variables(lhs : Vec<Arg>, rhs: Vec<Arg>) -> Vec<Arg> {
 
 pub fn merge_variables_string(lhs : Vec<String>, rhs: Vec<String>) -> Vec<String> {
     let mut result = lhs.clone();
-    for r in rhs {
-        if !lhs.contains(&r.clone()) {
-            result.push(r.clone());
-        }
-    }
-
+    for r in rhs { if !lhs.contains(&r.clone()) { result.push(r.clone()); } }
     result
 }
 

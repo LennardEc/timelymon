@@ -47,7 +47,14 @@ struct DataflowConstructor<G: Scope<Timestamp = TDataTime>> {
 pub fn create_dataflow<G: Scope<Timestamp = TDataTime>>(policy: Formula, data_stream: DataStream<G>, time_stream: TimeStream<G>, options: OperatorOptions) -> (Vec<String>, MonitorStream<G>) {
     let plan = generate_evaluation_plan(&policy.clone());
     let optimized_plan = optimize_evaluation_plan(plan.clone());
-    println!("Opt {:?}", optimized_plan);
+
+    // verify formula
+    // fn check_plan(plan) -> bool
+
+    // check let past
+    // fn check_let_past(plan) -> bool
+
+    //println!("Opt {}", optimized_plan);
 
     let blue_prints = extract_base_blue_prints(optimized_plan.clone());
     let mapping = SourceBase::source_base(&data_stream, blue_prints);

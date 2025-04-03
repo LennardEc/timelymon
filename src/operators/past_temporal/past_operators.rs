@@ -488,13 +488,13 @@ impl<G: Scope<Timestamp = TDataTime>> PastOperators<G> for MonitorStream<G> {
                     }
                 });
 
-                for tp in notifier.process_until(vec![data_input.frontier().frontier().as_option(), time_input.frontier().frontier().as_option()]) {
-                    betas.retain(|_, beta| {
+                /*for tp in notifier.process_until(vec![data_input.frontier().frontier().as_option(), time_input.frontier().frontier().as_option()]) {
+                    /*betas.retain(|_, beta| {
                         !beta.clean_up(tp, interval, &mut obs_seq)
                     });
 
-                    obs_seq.clean_up(tp);
-                }
+                    obs_seq.clean_up(tp);*/
+                }*/
 
                 time_notifier.for_each(&[time_input.frontier()], |time, _| {
                     if let Some(capa) = cap.as_mut() {

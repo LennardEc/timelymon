@@ -347,17 +347,19 @@ pub struct RerunableExperiment {
     raw_results: Vec<RunResult>,
 
     retry_limit: usize,
+    minimal_threshold_seconds: usize,
     time_out_seconds: usize,
     verify_results: bool
 }
 
 impl RerunableExperiment {
     fn init(data_setup: ExperimentSetup, formula_generator_setup: FormulaGeneratorSetup,
-            retry_limit: usize, time_out_seconds: usize, verify_results: bool) -> Self {
+            retry_limit: usize, minimal_threshold_seconds: usize, time_out_seconds: usize, verify_results: bool) -> Self {
         RerunableExperiment {
             data_setup, formula_generator_setup,
             raw_results: vec![],
-            retry_limit, time_out_seconds, verify_results,
+            retry_limit, minimal_threshold_seconds,
+            time_out_seconds, verify_results,
         }
     }
 
@@ -371,7 +373,7 @@ pub fn persist_experiment(file: String) -> RerunableExperiment {
 }
 
 pub trait ExecuteRerunableExperiment {
-    fn empty(dt: ExperimentSetup, fgs: FormulaGeneratorSetup, retry_limit: usize, time_out_seconds: usize, verify_results: bool) -> Self;
+    fn empty(dt: ExperimentSetup, fgs: FormulaGeneratorSetup, retry_limit: usize, minimal_threshold_seconds: usize, time_out_seconds: usize, verify_results: bool) -> Self;
     fn init_with_existing(re: RerunableExperiment) -> Self;
     fn create_data(&mut self);
     fn run_experiment(&mut self);
@@ -379,12 +381,14 @@ pub trait ExecuteRerunableExperiment {
 }
 
 impl ExecuteRerunableExperiment for RerunableExperiment {
-    fn empty(dt: ExperimentSetup, fgs: FormulaGeneratorSetup, retry_limit: usize, time_out_seconds: usize, verify_results: bool) -> Self {
+    fn empty(dt: ExperimentSetup, fgs: FormulaGeneratorSetup, retry_limit: usize, minimal_threshold_seconds: usize, time_out_seconds: usize, verify_results: bool) -> Self {
         RerunableExperiment {
             data_setup: dt,
             formula_generator_setup: fgs,
             raw_results: vec![],
-            retry_limit, time_out_seconds, verify_results,
+            retry_limit,
+            minimal_threshold_seconds,
+            time_out_seconds, verify_results,
         }
     }
 
@@ -426,7 +430,7 @@ impl ExecuteRerunableExperiment for RerunableExperiment {
                         self.formula_generator_setup.set_output_file(out_file_name);
                         try_to_create_ground_truth(self.formula_generator_setup.clone(), *num_ops, *num_fv, name.clone(),
                                                    self.data_setup.length_of_data_set.clone(), self.data_setup.input_modes.clone(),
-                                                   self.time_out_seconds, self.retry_limit, self.data_setup.delay_std_dev.clone(), self.data_setup.maximum_distance.clone())
+                                                   self.minimal_threshold_seconds.clone(), self.time_out_seconds, self.retry_limit, self.data_setup.delay_std_dev.clone(), self.data_setup.maximum_distance.clone())
                     }
 
                     let _ = set_current_dir(sub_dir_name1);
@@ -749,7 +753,7 @@ fn generate_formula(setup: FormulaGeneratorSetup, num_op: usize, fv: usize, retr
 }
 
 
-fn try_to_create_ground_truth(formula_generator_setup: FormulaGeneratorSetup, num_ops: usize, num_fv: usize, output_name: String, data_set_size: Vec<usize>, input_modes: Vec<InputMode>, time_out_seconds: usize, retry_limit: usize, std_dev: f64, max_distance: usize) {
+fn try_to_create_ground_truth(formula_generator_setup: FormulaGeneratorSetup, num_ops: usize, num_fv: usize, output_name: String, data_set_size: Vec<usize>, input_modes: Vec<InputMode>, minimal_threshold_seconds: usize, time_out_seconds: usize, retry_limit: usize, std_dev: f64, max_distance: usize) {
     for i in 0..retry_limit {
         generate_formula(formula_generator_setup.clone(), num_ops, num_fv, retry_limit);
         purge_unused_predicates(output_name.clone());
@@ -777,7 +781,7 @@ fn try_to_create_ground_truth(formula_generator_setup: FormulaGeneratorSetup, nu
                 write_data_file(out, format!("verimon_{output_name}_{data_set}"), "".to_string(), true);
             } else { panic!("CSV {output_name} could not be replayed into VeriMon format") }
 
-            flag = flag && create_base_data_set(output_name.clone(), data_set, time_out_seconds);
+            flag = flag && create_base_data_set(output_name.clone(), data_set, minimal_threshold_seconds, time_out_seconds);
         }
 
         if flag {
@@ -859,19 +863,20 @@ fn try_to_create_ground_truth(formula_generator_setup: FormulaGeneratorSetup, nu
     panic!("Retry Limit exceeded {:?}", output_name)
 }
 
-fn create_base_data_set(output_name: String, t: usize, time_out_secs: usize) -> bool {
+fn create_base_data_set(output_name: String, t: usize, minimal_threshold_seconds: usize, time_out_secs: usize) -> bool {
+    let minimal = Duration::from_secs(minimal_threshold_seconds as u64);
     let timeout = Duration::from_secs(time_out_secs as u64);
     // create verification set
     let (binding, binding1, binding2) = (&*format!("{output_name}.sig"), &*format!("{output_name}.mfotl"), &*format!("verimon_{output_name}_{t}"));
     let verimon_args = vec!["-sig", binding, "-formula", binding1, "-verified", "-log", binding2];
 
+    let start = Instant::now();
     let mut child = match Command::new(PATH_TO_VERIMON).args(&verimon_args)
         .stdout(Stdio::piped()).stderr(Stdio::piped()).spawn() {
         Ok(c) => c,
         Err(_) => panic!("failed to spawn VeriMon Thread"),
     };
 
-    let start = Instant::now();
     while start.elapsed() < timeout {
         match child.try_wait() {
             Ok(Some(_)) => { break },
@@ -882,8 +887,12 @@ fn create_base_data_set(output_name: String, t: usize, time_out_secs: usize) -> 
 
     if let Ok(Some(_)) = child.try_wait() {
         if let Ok(output) = child.wait_with_output() {
-            write_data_file(output, format!("result_verimon_{output_name}_{t}"), "".to_string(), false);
-            true
+            if start.elapsed() >= minimal {
+                write_data_file(output, format!("result_verimon_{output_name}_{t}"), "".to_string(), false);
+                true
+            } else {
+                println!("                      Time below threshold min {:?}", start.elapsed());
+                false }
         } else { false }
     } else {
         let _ = child.kill();
@@ -896,13 +905,13 @@ fn create_base_data_set(output_name: String, t: usize, time_out_secs: usize) -> 
 
 fn main() {
     let dt = ExperimentSetup {
-        operator_number_settings: vec![20],//, 40, 60],
+        operator_number_settings: vec![15, 25, 35],//, 40, 60],
         free_variables_number_settings: vec![2],//, 10],
         number_of_formulas_per_setting: 100,
         length_of_data_set: vec![50],
         number_of_runs_per_setting: 1,
         number_of_workers: vec![1, 6],
-        set_of_tools: vec![Tools::TimelyMon],//, Tools::MonPoly, Tools::VeriMon],
+        set_of_tools: vec![Tools::TimelyMon, Tools::MonPoly, Tools::VeriMon],
         input_modes: vec![InputMode::InOrder],//, InputMode::Delay],
         delay_std_dev: 25.0,
         maximum_distance: 5,
@@ -925,13 +934,14 @@ fn main() {
     let mut x = RerunableExperiment::init(
         dt,
         fgs,
-        20,
+        40,
+        1,
         10,
         true);
 
     x.create_data();
     x.run_experiment();
-    //x.analyze_experiment();
+    x.analyze_experiment();
 }
 
 
