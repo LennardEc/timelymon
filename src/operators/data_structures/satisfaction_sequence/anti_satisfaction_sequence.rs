@@ -34,20 +34,24 @@ impl AntiSatisfactionSequenceAlpha for AntiSatisfactionSequenceAlphaData {
     fn insert_alpha(self: &mut Self, ranges: Vec<TransmissionRange>, beta_frontier: BetaFrontierInfo) -> Vec<TransmissionRange> {
         match beta_frontier {
             AllElapsed => {
+                //println!("All elapsed");
                 let mut res = self.unpark_stashed_alphas(AllElapsed);
                 res.append(&mut insert_into_alpha_satisfaction(self, ranges));
                 res
             }
             BetaFrontierInfo::NoneElapsed => {
+                //println!("None elapsed");
                 insert_into_alpha_stashed(self, ranges);
                 vec![]
             }
             ElapsedUpTo(tp) => {
+                //println!("Elapsed upto {tp}");
                 let mut res = if self.processed_until < tp {
                     self.processed_until = tp;
                     self.unpark_stashed_alphas(ElapsedUpTo(tp))
                 } else { vec![] };
                 let (new_sats, new_stash) = split_ranges_at(ranges, tp);
+                //println!("New sats {:?}      New stash {:?}", new_sats, new_stash);
                 insert_into_alpha_stashed(self, new_stash);
                 res.append(&mut insert_into_alpha_satisfaction(self, new_sats));
                 res
@@ -64,11 +68,16 @@ impl AntiSatisfactionSequenceAlpha for AntiSatisfactionSequenceAlphaData {
         };
 
         if tmp_res.is_empty() { return vec![] }
+        //println!("UNPARK");
+        //println!("  tmp_res {:?}", tmp_res);
         let ranges = tmp_res.iter()
             .map(|x| x.intervals_to_transmission_ranges())
             .collect::<Vec<TransmissionRange>>();
 
-        insert_from_stash(self, ranges)
+        //println!("Insert into stash {:?}", ranges);
+        let x = insert_from_stash(self, ranges);
+        //println!("  x {:?}", x);
+        x
     }
 
     fn contains_time_point(self: &mut Self, to_find: usize) -> bool {
@@ -255,7 +264,7 @@ fn split_ranges_at(ranges: Vec<TransmissionRange>, inclusive_cut_off: usize) -> 
     let mut below = Vec::new();
     loop {
         if let Some(range) = ranges.get(0usize) {
-            if inclusive_cut_off < range.start() { break } else if range.end() < inclusive_cut_off {
+            if inclusive_cut_off < range.start() { break } else if range.end() <= inclusive_cut_off {
                 below.push(ranges.remove(0));
             } else {
                 // inside

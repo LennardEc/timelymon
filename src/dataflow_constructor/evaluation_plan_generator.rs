@@ -1,3 +1,4 @@
+use std::collections::BTreeSet;
 use std::fmt;
 
 use crate::parser::formula_syntax_tree::Formula::*;
@@ -55,24 +56,11 @@ impl RecSafety {
     }
 
     fn least_upper_bound(lhs: RecSafety, rhs: RecSafety) -> RecSafety {
-        // U < P < NF < A
         match (lhs, rhs) {
-            (RecSafety::U, RecSafety::U) => RecSafety::U,
-            (RecSafety::U, RecSafety::P) => RecSafety::P,
-            (RecSafety::U, RecSafety::NF) => RecSafety::NF,
-            (RecSafety::U, RecSafety::A) => RecSafety::A,
-            (RecSafety::P, RecSafety::U) => RecSafety::P,
-            (RecSafety::P, RecSafety::P) => RecSafety::P,
-            (RecSafety::P, RecSafety::NF) => RecSafety::NF,
-            (RecSafety::P, RecSafety::A) => RecSafety::A,
-            (RecSafety::NF, RecSafety::U) => RecSafety::NF,
-            (RecSafety::NF, RecSafety::P) => RecSafety::NF,
-            (RecSafety::NF, RecSafety::NF) => RecSafety::NF,
-            (RecSafety::NF, RecSafety::A) => RecSafety::A,
-            (RecSafety::A, RecSafety::U) => RecSafety::A,
-            (RecSafety::A, RecSafety::P) => RecSafety::A,
-            (RecSafety::A, RecSafety::NF) => RecSafety::A,
-            (RecSafety::A, RecSafety::A) => RecSafety::A,
+            (RecSafety::A, _) | (_, RecSafety::A) => RecSafety::A,
+            (RecSafety::NF, _) | (_, RecSafety::NF) => RecSafety::NF,
+            (RecSafety::P, _) | (_, RecSafety::P) => RecSafety::P,
+            (RecSafety::U, RecSafety::U) => RecSafety::U
         }
     }
 }
@@ -118,39 +106,49 @@ fn slp(name: String, arity: usize, expr: Expr) -> RecSafety {
     }
 }
 
-
+// assume: all not's are already in the Operator AntiJoin, NegSince/Unitl, NegFilter
+//         join was already seperated into filter, extend, etc
+//         functions are optimized, no true or false might be in let tbc todo
 fn monitorable(expr: Expr) -> bool {
     match expr {
-        Expr::Fact(_, _) => {
-            //free_variables()
+        // if lhs intersect rhs = {} it is carthesian product or ()
+        Join(lhs, rhs) => monitorable(*lhs) && monitorable(*rhs),
+        UnionJoin(lhs, rhs) => {
+            let lhs_fv = free_variables_expr(*lhs.clone());
+            let rhs_fv = free_variables_expr(*rhs.clone());
+            let x = lhs_fv == rhs_fv;
+            x && monitorable(*lhs) && monitorable(*rhs)
+        }
+        Antijoin(lhs, rhs) => {
+            let lhs_fv = free_variables_expr(*lhs.clone());
+            let rhs_fv = free_variables_expr(*rhs.clone());
+            let is_subset_eq = rhs_fv.is_subset(&mut lhs_fv.clone()) || rhs_fv == lhs_fv;
+            is_subset_eq && monitorable(*lhs) && monitorable(*rhs)
+        },
+
+        Expr::LetSimple(_, args, lhs, rhs) | Expr::LetPast(_, args, lhs, rhs) => {
+            let lhs_fv = free_variables_expr(*lhs.clone());
+            let rhs_fv = free_variables_expr(*rhs.clone());
+            let is_subset_eq = rhs_fv.is_subset(&mut lhs_fv.clone()) || rhs_fv == lhs_fv;
+            is_subset_eq && monitorable(*lhs) && monitorable(*rhs)
         }
 
-        Expr::Not(sub) => monitorable(*sub),
-        Join(_, _) => {}
-        UnionJoin(_, _) => {}
-        Antijoin(_, _) => {}
-        Expr::Equals(_, _, _) => {}
-        Expr::Since(lhs, rhs, _) => {
-
+        Expr::NegSince(lhs, rhs, _) | Expr::NegUntil(lhs, rhs, _) |
+        Expr::Since(lhs, rhs, _) | Expr::Until(lhs, rhs, _) => {
+            let lhs_fv = free_variables_expr(*lhs.clone());
+            let rhs_fv = free_variables_expr(*rhs.clone());
+            let is_sub = lhs_fv.is_subset(&mut rhs_fv.clone());
+            is_sub && monitorable(*lhs) && monitorable(*rhs)
         }
-        Expr::Until(_, _, _) => {}
-        Expr::NegSince(_, _, _) => {}
-        Expr::NegUntil(_, _, _) => {}
-        Expr::Once(_, _) => {}
-        Expr::Eventually(_, _) => {}
-        Expr::LetSimple(_, _, _, _) => {}
-        Expr::LetPast(_, _, _, _) => {}
-        Expr::Next(sub, _) | Expr::Prev(sub, _) => monitorable(*sub),
+
+        Expr::Once(sub, _) | Expr::Eventually(sub, _) | Expr::Next(sub, _) | Expr::Prev(sub, _) => monitorable(*sub),
+
         Project(_, sub) => monitorable(*sub),
+        Expr::Equals(_, _, _) | Expr::Fact(_, _) | VarEquals(_, _, _) | ExtendVar(_, _, _) | ExtendVal(_, _, _) | Filter(_, _, _, _) | NegFilter(_, _, _) => true,
 
-        VarEquals(_, _, _) => {}
-        ExtendVar(_, _, _) => {}
-        ExtendVal(_, _, _) => {}
-        Filter(_, _, _, _) => {}
-        NegFilter(_, _, _) => {}
+        //Expr::Not(sub) => monitorable(*sub),
         _ => false
     }
-    false
 }
 
 fn check_let_past(expr: Expr) -> bool {
@@ -251,13 +249,14 @@ pub fn optimize_evaluation_plan(plan : Expr) -> Expr {
 }
 
 fn optimize_cases(plan : Expr) -> Expr {
-    match plan {
+    match plan.clone() {
         FULL | EMPTY | Expr::Fact(_,_) | VarEquals(_, _, _) | ExtendVar(_, _, _) | ExtendVal(_,_,_)
-        | Filter(_, _, _, _) | NegFilter(_, _, _) | Expr::Equals(_,_,_) | Expr::LetPast(_,_,_,_) | Expr::LetSimple(_,_,_,_) => plan,
-        /*Expr::LetSimple(name, args, lhs, rhs) |
-        Expr::LetPast(name, args, lhs, rhs) => {
-           todo
-        }*/
+        | Filter(_, _, _, _) | NegFilter(_, _, _) | Expr::Equals(_,_,_) => plan,
+
+        // todo optimize lhs/rhs
+        Expr::LetPast(_,_,_,_) | Expr::LetSimple(_, _, _, _) => {
+           plan
+        }
         Expr::Next(lhs, interval) => {
             match optimize_cases(*lhs) {
                 EMPTY => EMPTY,
@@ -362,17 +361,8 @@ fn generate_boolean_evaluation_plan(f: Formula) -> Expr {
         True => FULL,
         False => EMPTY,
         Formula::Fact(_, _) => build_assignment(f),
-        Formula::Not(subf) => {
-            match *subf.clone() {
-                FormulaError(_) => Error(format!("Error while generating an evaluation plan for {}", f.to_string())),
-                _ => {
-                    build_assignment(*subf)
-                }
-            }
-        }
-        Conj(_, _) | Disj(_, _) | AntiConj(_, _) => {
-            build_assignment(f)
-        }
+        Formula::Not(_) => build_assignment(f),
+        Conj(_, _) | Disj(_, _) | AntiConj(_, _) => build_assignment(f),
         Formula::Equals(var, val, bin_op) => {
             build_var_equals(var, *val, bin_op)
         }
@@ -540,7 +530,14 @@ pub fn build_assignment(f: Formula) -> Expr {
         }
         AntiConj(lhs, rhs) => {
             match *rhs {
-                Formula::Equals(var, val, _) => { build_neg_filter(var, *val ,build_assignment(*lhs)) }
+                Formula::Equals(var, val, _) => {
+                    let fv = free_variables(*lhs.clone());
+                    if fv.contains(&Arg::Var(var.clone())) {
+                        build_neg_filter(var, *val, build_assignment(*lhs))
+                    } else {
+                        panic!("Variable of Negative Filter must be in lhs\nLHS free variables {:?} does not contain {:?}", fv, var)
+                    }
+                }
                 _ => { build_antijoin(build_assignment(*lhs), build_assignment(*rhs)) }
             }
         }

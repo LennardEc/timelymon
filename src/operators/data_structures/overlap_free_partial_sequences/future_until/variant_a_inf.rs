@@ -451,7 +451,11 @@ fn insert_alpha_sats_update_different_tp(sats: &mut FutureSatsA, new_interval: I
 
             if let Some((new_low, _new_up)) = insert_alpha_compute_sat(obs_seq, interval, sat.prev_tp) {
                 if new_low < sat.lowest_out {
-                    lower_op = Some(new_low);
+                    lower_op = if new_low < sat.lowest_seq {
+                        if sat.lowest_seq < sat.lowest_out {
+                            Some(sat.lowest_seq)
+                        } else { None }
+                    } else { Some(new_low) };
                 }
             }
         }
@@ -748,7 +752,7 @@ fn unpark_sats(sats: &mut FutureSatsA, lower_ind: usize, upper_ind: usize, new_i
                     let to_low = adj_new_low < new_low || adj_new_up < new_low;
                     if to_high || to_low {
                         //println!("\nseqs {:?}\nNews {:?}\nadj {:?}\n", (sat.lowest_seq, sat.highest_seq), (new_low, new_up), (adj_new_low, adj_new_up));
-                        break
+                        continue
                     }
 
                     if adj_new_low == adj_new_up {

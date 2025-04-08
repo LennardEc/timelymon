@@ -19,6 +19,7 @@ use crate::operators::operator_templates::future_operators_template::FutureOpera
 use crate::operators::future_temporal::future_shared_functionalities::{relevant_range_0_b, relevant_range_a_b};
 use crate::operators::temporal_shared_functions::{ranges_to_result};
 use crate::parser::formula_syntax_tree::Constant;
+use crate::parser::formula_syntax_tree::Constant::Int;
 use crate::timeunits::TimeInterval;
 
 pub trait FutureOperators<G: Scope<Timestamp = TDataTime>> {
@@ -200,11 +201,11 @@ impl<G: Scope<Timestamp = TDataTime>> FutureOperators<G> for MonitorStream<G> {
                                             cap.downgrade(&TimePoint(a));
                                         }
 
-                                        alphas.retain(|_, beta| {
+                                        /*alphas.retain(|_, beta| {
                                             beta.clean_up(a, &mut obs_seq, None)
                                         });
 
-                                        obs_seq.clean_up(a);
+                                        obs_seq.clean_up(a);*/
                                     }
                                     _ => {}
                                 };
@@ -350,11 +351,11 @@ impl<G: Scope<Timestamp = TDataTime>> FutureOperators<G> for MonitorStream<G> {
                                             }
                                         }
 
-                                        alphas.retain(|_, beta| {
+                                        /*alphas.retain(|_, beta| {
                                             beta.clean_up(a, &mut obs_seq, max_gap)
                                         });
 
-                                        obs_seq.clean_up(a);
+                                        obs_seq.clean_up(a);*/
                                     }
                                     _ => {}
                                 };

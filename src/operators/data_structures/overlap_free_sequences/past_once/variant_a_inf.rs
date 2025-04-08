@@ -23,9 +23,12 @@ pub fn once_insert_a_inf(betas: &mut BetaSatisfaction0, tp: usize, lowest: usize
     // if tp smaller
     if betas.timepoints.contains(&tp) { return vec![] }
 
+    //let x = format!(" \n@{tp} {lowest} {highest}\n     Beta {:?}", betas.satisfactions_sat_0);
+
     betas.timepoints.insert(tp);
     if betas.satisfactions_sat_0.is_empty() {
         betas.satisfactions_sat_0.push(PastSat0::new((tp, lowest, highest, init)));
+        //println!("Case 0 {x}\n   After {:?}\n", betas.satisfactions_sat_0);
         return if init { vec![lowest..highest + 1] } else { vec![] }
     }
 
@@ -43,12 +46,14 @@ pub fn once_insert_a_inf(betas: &mut BetaSatisfaction0, tp: usize, lowest: usize
         }
 
         beta.tp = min(beta.tp, tp);
+        //println!("Case 1\n Before {x}\n  After {:?}\n", betas.satisfactions_sat_0);
         return result
     }
 
     if beta.init && !init {
         // only check for tp change
         beta.tp = min(beta.tp, tp);
+        //println!("Case 2\n Before {x}\n  After {:?}\n", betas.satisfactions_sat_0);
         return result
     }
 
@@ -59,15 +64,17 @@ pub fn once_insert_a_inf(betas: &mut BetaSatisfaction0, tp: usize, lowest: usize
         beta.lowest = lowest;
         beta.highest = highest;
         beta.init = true;
+        //println!("Case 3\n Before {x}\n  After {:?}\n", betas.satisfactions_sat_0);
         return result
     }
 
     if !beta.init && !init {
         // only safe lowest tp
         beta.tp = min(beta.tp, tp);
+        //println!("Case 4\n Before {x}\n  After {:?}\n", betas.satisfactions_sat_0);
         return result
     }
-
+    //println!("Case 5\n Before {x}\n  After {:?}\n", betas.satisfactions_sat_0);
     result
 }
 

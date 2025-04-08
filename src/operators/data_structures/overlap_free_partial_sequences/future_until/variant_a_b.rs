@@ -24,7 +24,7 @@ pub fn insert_beta_variant(beta_alpha: &mut BetaAlphaSequenceA, valuation: Valua
     if let Some(sat) = insert_beta_compute_sat(relevant_seq, obs_seq, beta_alpha.interval, tp) {
         insert_into_sats(beta_alpha, valuation.clone(), sat)
     } else {
-        (valuation, vec![])
+        (valuation.clone(), vec![])
     }
 }
 
@@ -344,12 +344,9 @@ fn insert_alpha_sats_update(sats: &mut FutureSatsA, new_interval: Intervals, int
         Interval(a, b) => { Interval(a, b+1) }
     };
 
-    //println!("  Before {:?}", new_interval_ind);
     let ind_a_op  = sats.relevant_sats_a_b(new_interval_ind);
     let park_a_op = sats.relevant_sats_parked_a_b(new_interval_ind);
     if ind_a_op.is_none() && park_a_op.is_none() { return vec![]; }
-
-    //println!("{:?}\n {:?}  {:?}", new_interval, park_a_op, ind_a_op);
 
     let mut res = Vec::new();
     if park_a_op.is_some() && sats.parked.len() > 0 {
@@ -383,7 +380,6 @@ fn insert_alpha_sats_update(sats: &mut FutureSatsA, new_interval: Intervals, int
             }
         }
     }
-
     if pending_updates.is_empty() { return res }
 
     let mut results = perform_alpha_updates(sats, pending_updates);
@@ -447,7 +443,7 @@ fn insert_alpha_sats_update_same_tp(sats: &mut FutureSatsA, new_interval: Interv
         if connects_to_tp && relevant {
             //println!("Inside {:?}", insert_alpha_compute_sat(obs_seq, interval, sat.current_tp));
             if let Some((new_low, new_up)) = insert_alpha_compute_sat(obs_seq, interval, sat.current_tp) {
-                sat.lowest_seq = lower;
+                sat.lowest_seq = min(lower, sat.lowest_seq);
                 let adj_new_up = if new_up > sat.highest_seq { sat.highest_seq } else { new_up };
                 if adj_new_up > sat.highest_out {
                     upper_op = Some(adj_new_up);
@@ -482,20 +478,32 @@ fn insert_alpha_sats_update_different_tp(sats: &mut FutureSatsA, new_interval: I
         let relevant = lower < sat.lowest_seq || sat.highest_seq < upper;
         if connects_to_tp && relevant {
             if let Some((new_low, new_up)) = insert_alpha_compute_sat(obs_seq, interval, sat.current_tp) {
-                sat.lowest_seq = lower;
+                sat.lowest_seq = min(lower, sat.lowest_seq);
 
                 if new_up > sat.highest_out {
-                    upper_op = Some(new_up);
+                    upper_op = if new_up > sat.highest_seq {
+                        if sat.highest_seq > sat.highest_out {
+                            Some(sat.highest_seq)
+                        } else { None }
+                    } else { Some(new_up) };
                 }
 
                 if new_low < sat.lowest_out {
-                    lower_op = Some(new_low);
+                    lower_op = if new_low < sat.lowest_seq {
+                        if sat.lowest_seq < sat.lowest_out {
+                            Some(sat.lowest_seq)
+                        } else { None }
+                    } else { Some(new_low) };
                 }
             }
 
             if let Some((new_low, _new_up)) = insert_alpha_compute_sat(obs_seq, interval, sat.prev_tp) {
                 if new_low < sat.lowest_out {
-                    lower_op = Some(new_low);
+                    lower_op = if new_low < sat.lowest_seq {
+                        if sat.lowest_seq < sat.lowest_out {
+                            Some(sat.lowest_seq)
+                        } else { None }
+                    } else { Some(new_low) };
                 }
             }
         }
@@ -554,8 +562,6 @@ pub fn update_time_variant(beta_alpha: &mut BetaAlphaSequenceA, obs_seq: &mut Ob
         let new_interval_op = beta_alpha.satisfactions.get_prefix(tp);
         for (valuation, sats) in beta_alpha.subscribers.iter_mut() {
             if !sats.satisfactions_sat_a.is_empty() || !sats.parked.is_empty() {
-                //println!("obs {:?}\nSeq {:?}\nSats {:?}", obs_seq.observations,
-                //         beta_alpha.satisfactions.satisfactions.clone(), (sats.satisfactions_sat_a.clone(), sats.parked.clone()));
                 let res = update_time_sats(sats, new_interval_op, beta_alpha.interval, obs_seq, &relevant_range, tp);
                 if !res.is_empty() { result.push((valuation.clone(), res)); }
             }
@@ -593,11 +599,12 @@ fn update_time_sats(sats: &mut FutureSatsA, new_interval_op: Option<Intervals>, 
         if pending_updates_raw.is_empty() && delayed_updates.is_empty() { return vec![] }
         let (pending_updates, mut decompression_results) = compressed_updates_future_ab(pending_updates_raw, sats);
         if pending_updates.is_empty() && delayed_updates.is_empty() { return decompression_results }
-
         let mut results = if !pending_updates.is_empty() { perform_time_updates(sats, pending_updates) } else { vec![] };
+
         for update in delayed_updates {
             results.append(&mut insert_into_satisfactions(sats, update));
         }
+
 
         results.append(&mut decompression_results);
         results
@@ -639,10 +646,12 @@ fn time_update_sats(sats: &mut FutureSatsA, interval: TimeInterval, obs_seq: &mu
 
             return match (prev_opt, curr_opt) {
                 (Some((prev_new_low, prev_new_up)), Some((curr_new_low, curr_new_up))) => {
+                    let prev_new_low = if prev_new_low < sat.lowest_seq { sat.lowest_seq } else { prev_new_low };
                     if prev_new_low <= sat.highest_seq && prev_new_low < sat.lowest_out {
                         ll = Some(prev_new_low);
                     }
 
+                    let curr_new_low = if curr_new_low < sat.lowest_seq { sat.lowest_seq } else { curr_new_low };
                     if curr_new_low <= sat.highest_seq && curr_new_low < sat.lowest_out {
                         ul = Some(curr_new_low);
                     }
@@ -677,6 +686,7 @@ fn time_update_sats(sats: &mut FutureSatsA, interval: TimeInterval, obs_seq: &mu
                 }
                 (Some((new_low, new_up)), None) |
                 (None, Some((new_low, new_up))) => {
+                    let new_low = if new_up < sat.lowest_seq { sat.lowest_seq } else { new_low };
                     if new_low <= sat.highest_seq && new_low < sat.lowest_out {
                         ll = Some(new_low);
                     }
@@ -808,7 +818,7 @@ fn unpark_sats(sats: &mut FutureSatsA, lower_ind: usize, upper_ind: usize, new_i
                     let to_high = adj_new_low > new_up || adj_new_up > new_up;
                     let to_low = adj_new_low < new_low || adj_new_up < new_low;
                     if to_high || to_low {
-                         break
+                         continue
                     }
 
                     if adj_new_low == adj_new_up {

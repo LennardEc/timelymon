@@ -96,7 +96,7 @@ pub fn parse_file_to_line_segments(path: PathBuf) -> Vec<Vec<String>> {
         for line in BufReader::new(&f).lines() {
             let l = line.unwrap().clone();
             match parser_extended_wrapper(l.clone()) {
-                ParserReturn::Data(tp, ts, _) => {
+                ParserReturn::Data(tp, _, _) => {
                     if current_is_set {
                         if tp == current_tp {
                             current_segment.push(l)

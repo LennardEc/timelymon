@@ -414,27 +414,15 @@ pub fn free_variables(f: Formula) -> BTreeSet<Arg> {
             l.append(&mut b);
             l
         }
-        _ => {}
+        _ => BTreeSet::new()
     }
 }
 
 pub fn merge_variables(lhs : Vec<Arg>, rhs: Vec<Arg>) -> Vec<Arg> {
     let mut result = lhs.clone();
     let mut lhs_string = HashSet::with_capacity(lhs.len());
-    for l in lhs {
-        if let Arg::Var(s) = l {
-            lhs_string.insert(s.clone());
-        }
-    }
-
-    for r in rhs {
-        if let Arg::Var(s) = r.clone() {
-            if !lhs_string.contains(&s.clone()) {
-                result.push(r.clone());
-            }
-        }
-    }
-
+    for l in lhs { if let Arg::Var(s) = l { lhs_string.insert(s.clone()); } }
+    for r in rhs { if let Arg::Var(s) = r.clone() { if !lhs_string.contains(&s.clone()) { result.push(r.clone()); } } }
     result
 }
 
@@ -496,7 +484,7 @@ pub fn build_fact_args(name: &str, args: Vec<Arg>) -> Formula {
     Fact(name.to_string(), args)
 }
 
-pub fn build_agg(result_var: &str, agg_func: AggFunc, term: &str, group_by: Vec<&str>, f: Formula) -> Formula {
+pub fn build_agg(_result_var: &str, _agg_func: AggFunc, _term: &str, _group_by: Vec<&str>, _f: Formula) -> Formula {
     //let group_by: Vec<String> = group_by.iter().map(|&g| g.into()).collect();
     //Aggregation(result_var.to_string(), agg_func, term.to_string(), group_by, Box::new(f))
     println!("would be aggregation");
@@ -524,17 +512,13 @@ pub fn build_fact(name: &str, vs: Vec<&str>) -> Formula {
 
 pub fn build_fact_int(name: &str, vs: Vec<i32>) -> Formula {
     let mut vec = vec![];
-    for v in vs {
-        vec.push(Arg::Cst(Int(v)));
-    }
+    for v in vs { vec.push(Arg::Cst(Int(v))); }
     Fact(name.into(), vec)
 }
 
 pub fn build_not(f: Formula) -> Formula {
     match f.clone() {
-        Not(subf) => {
-            *subf
-        }
+        Not(subf) => { *subf }
         _ => Not(Box::new(f))
     }
 }
@@ -542,10 +526,6 @@ pub fn build_not(f: Formula) -> Formula {
 pub fn build_equals(var: &str, val: Arg, bin_op: &str) -> Formula {
     Equals(var.to_string(), Box::new(val), bin_op.to_string())
 }
-
-/*pub fn build_not_equals(var: &str, val: Arg) -> Formula {
-    NotEquals(var.to_string(), Box::new(val))
-}*/
 
 pub fn build_conj(lhs: Formula, rhs: Formula) -> Formula {
     match (lhs.clone(), rhs.clone()) {

@@ -905,13 +905,13 @@ fn create_base_data_set(output_name: String, t: usize, minimal_threshold_seconds
 
 fn main() {
     let dt = ExperimentSetup {
-        operator_number_settings: vec![15, 25, 35],//, 40, 60],
+        operator_number_settings: vec![35],//15, 25, 35],//, 40, 60],
         free_variables_number_settings: vec![2],//, 10],
         number_of_formulas_per_setting: 100,
         length_of_data_set: vec![50],
         number_of_runs_per_setting: 1,
         number_of_workers: vec![1, 6],
-        set_of_tools: vec![Tools::TimelyMon, Tools::MonPoly, Tools::VeriMon],
+        set_of_tools: vec![Tools::TimelyMon],//, Tools::MonPoly, Tools::VeriMon],
         input_modes: vec![InputMode::InOrder],//, InputMode::Delay],
         delay_std_dev: 25.0,
         maximum_distance: 5,

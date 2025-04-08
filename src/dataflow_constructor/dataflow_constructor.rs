@@ -47,6 +47,7 @@ struct DataflowConstructor<G: Scope<Timestamp = TDataTime>> {
 pub fn create_dataflow<G: Scope<Timestamp = TDataTime>>(policy: Formula, data_stream: DataStream<G>, time_stream: TimeStream<G>, options: OperatorOptions) -> (Vec<String>, MonitorStream<G>) {
     let plan = generate_evaluation_plan(&policy.clone());
     let optimized_plan = optimize_evaluation_plan(plan.clone());
+    //println!("Opt {:?}", optimized_plan);
 
     // verify formula
     // fn check_plan(plan) -> bool
@@ -161,8 +162,9 @@ impl<'a, G: Scope<Timestamp = TDataTime>> DataflowConstructor<G> {
     }
 
     fn create_stream_from_evaluation_plan(&mut self, visitor: &mut usize, plan: Expr, options: OperatorOptions, let_map: &mut HashMap<(String, usize), MonitorStream<G>>) -> (Vec<String>, MonitorStream<G>) {
-        if self.stream_map.contains_key(&plan) {
-            return self.stream_map.get(&plan).unwrap().clone();
+        let is_fact = if let Fact(_,_) = plan { true } else { false };
+        if !is_fact && self.stream_map.contains_key(&plan) {
+            return self.stream_map.get(&plan).unwrap().clone()
         }
         let out = match plan.clone() {
             FULL => {
@@ -251,7 +253,7 @@ impl<'a, G: Scope<Timestamp = TDataTime>> DataflowConstructor<G> {
                 (at.clone(), stream.distribute(&mut 0, RHS, Temporal, &vec![], &at).
                     prev(visitor, &self.time_stream.broadcast(),&at, interval).1)
             }
-            Once(e1, interval) =>{
+            Once(e1, interval) => {
                 let (at, stream) = self.create_stream_from_evaluation_plan(visitor, *e1.clone(), options.clone(), let_map);
                 if interval.is_infinite() {
                     (at.clone(), stream.distribute(&mut 0, RHS, Temporal, &vec![], &at).

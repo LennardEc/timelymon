@@ -695,17 +695,36 @@ impl<G: Scope<Timestamp = TDataTime>> PastOperators<G> for MonitorStream<G> {
                             for (tuple, sats) in transmission_data {
                                 let vals = if betas.contains_key(&tuple) {
                                     let beta = betas.get_mut(&tuple).unwrap();
-                                    let (insert_tp, range_highest_tp) = get_first_and_last(sats);
+                                    let (insert_tp, range_highest_tp) = get_first_and_last(sats.clone());
+                                    //if insert_tp < tp { panic!(" frontier guarantee is violated insert at {insert_tp}   session frontier {tp}\n    Sats {:?}", sats) }
                                     beta.set_max_tp(max(highest_tp, range_highest_tp));
                                     beta.insert(insert_tp, interval, &mut obs_seq)
                                 } else {
                                     let mut beta = init_overlap_free_past_once(interval);
-                                    let (insert_tp, range_highest_tp) = get_first_and_last(sats);
+                                    let (insert_tp, range_highest_tp) = get_first_and_last(sats.clone());
+                                    //if insert_tp < tp { panic!(" frontier guarantee is violated insert at {insert_tp}   session frontier {tp}\n    Sats {:?}", sats) }
                                     beta.set_max_tp(max(highest_tp, range_highest_tp));
                                     let res = beta.insert(insert_tp, interval, &mut obs_seq);
                                     betas.insert(tuple.clone(), beta);
                                     res
                                 };
+
+                                if !vals.is_empty() {
+                                    let lowest_tp = vals.iter().map(|vec| vec.start).min().unwrap();
+                                    if let Some(capas) = cap.as_mut() {
+                                        if TimePoint(lowest_tp) < capas.time().clone() && TimePoint(lowest_tp) < minimal_beta_cap.compare_and_get_lower(capas.clone()).time().clone() {
+                                            //println!("AT {tp}   @{lowest_tp}   Beta Capas: {:?}\nminimal cap {:?}", capas.time().clone(), minimal_beta_cap.compare_and_get_lower(capas.clone()).time().clone());
+                                            //println!("OBS\n    {:?}", obs_seq.observations);
+                                        }
+                                    } else {
+                                        if TimePoint(lowest_tp) < minimal_beta_cap.get_capability().time().clone() {
+                                            //println!("AT {tp}   @{lowest_tp}   Beta minimal cap {:?}", minimal_beta_cap.get_capability().time().clone());
+                                            //println!("OBS\n    {:?}", obs_seq.observations);
+                                        }
+                                    }
+                                }
+
+
                                 if !vals.is_empty() { ranges_to_result(tuple, vals, &mut results);}
                             }
                         }
@@ -715,8 +734,13 @@ impl<G: Scope<Timestamp = TDataTime>> PastOperators<G> for MonitorStream<G> {
                 if !results.is_empty() {
                     let lowest_tp = results.iter().map(|(_, vec)| vec[0].start()).min().unwrap();
                     let send_result = results.drain().map(|(tup, data)| (tup, data)).collect::<Vec<(Valuation, Vec<TransmissionRange>)>>();
+                    //println!("@{lowest_tp} {:?}", send_result);
                     //analyze_vec(send_result.clone());
                     if let Some(capas) = cap.as_mut() {
+                        if TimePoint(lowest_tp) < capas.time().clone() && TimePoint(lowest_tp) < minimal_beta_cap.compare_and_get_lower(capas.clone()).time().clone() {
+                            //println!("Capas: {:?}\nminimal cap {:?}", capas.time().clone(), minimal_beta_cap.compare_and_get_lower(capas.clone()).time().clone());
+                            //println!("lowest_tp {lowest_tp} => {:?}", send_result);
+                        }
                         output
                             .session(&minimal_beta_cap.compare_and_get_lower(capas.clone()).delayed(&TimePoint(lowest_tp)))
                             .give(send_result);

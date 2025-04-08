@@ -42,7 +42,6 @@ pub trait FilterOperators<G: Scope<Timestamp = TDataTime>> {
 impl<G: Scope<Timestamp = TDataTime>> FilterOperators<G> for MonitorStream<G> {
     fn stream_filter(&self, visitor: &mut usize, attrs: Vec<String>, var: String, val: Arg, bin_op: String) -> (Vec<String>, MonitorStream<G>) {
         *visitor = visitor.clone() + 1;
-        println!("Filter => attrs {:?} => var {:?} => val {:?} => bin_op {:?}", attrs, var, val, bin_op);
 
         let lhs_indices = get_var_indices(&attrs, var);
         let output = match val {

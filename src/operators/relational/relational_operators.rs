@@ -270,6 +270,7 @@ impl<G: Scope<Timestamp = TDataTime>> RelationalOperators<G> for MonitorStream<G
 
             move |lhs_input, rhs_input, output| {
                 let tmp_beta_frontier = beta_frontier_to_info(rhs_input.frontier().frontier().as_option());
+                //println!("Frontier {:?}", tmp_beta_frontier);
                 lhs_input.for_each(|time, data| {
                     for transmission_type in data.drain(..) {
                         for (tuple, sats) in transmission_type {
@@ -279,9 +280,17 @@ impl<G: Scope<Timestamp = TDataTime>> RelationalOperators<G> for MonitorStream<G
                             let beta_key = split_keys(tuple.clone(), &lhs_key_indices).0;
                             if let Some(anti_sats_beta) = beta_stash.get_mut(&beta_key) {
                                 let join_res = anti_sats_beta.anti_join(tmp_res);
-                                if !join_res.is_empty() { output.session(&time).give(vec![(tuple, join_res)]) }
+                                if !join_res.is_empty() {
+                                    if let Some(capas) = cap.as_mut() {
+                                        let minimal = join_res.iter().map(|v| v.start()).min().unwrap();
+                                        output.session(&capas.delayed(&TimePoint(minimal))).give(vec![(tuple, join_res)])
+                                    }
+                                }
                             } else {
-                                output.session(&time).give(vec![(tuple, tmp_res)])
+                                if let Some(capas) = cap.as_mut() {
+                                    let minimal = tmp_res.iter().map(|v| v.start()).min().unwrap();
+                                    output.session(&capas.delayed(&TimePoint(minimal))).give(vec![(tuple, tmp_res)])
+                                }
                             }
                         }
                     }
@@ -300,6 +309,7 @@ impl<G: Scope<Timestamp = TDataTime>> RelationalOperators<G> for MonitorStream<G
                 });
 
                 if new_frontier(&mut beta_frontier, rhs_input.frontier().frontier().as_option()) {
+                    //println!("####### Frontier {:?}", rhs_input.frontier().frontier());
                     for (alpha_key, anti_sats_alpha) in alpha_stash.iter_mut() {
                         let tmp_res = anti_sats_alpha.unpark_stashed_alphas(beta_frontier);
                         if tmp_res.is_empty() { continue }
@@ -309,12 +319,14 @@ impl<G: Scope<Timestamp = TDataTime>> RelationalOperators<G> for MonitorStream<G
                             let join_res = anti_sats_beta.anti_join(tmp_res);
                             if !join_res.is_empty() {
                                 if let Some(capas) = cap.as_mut() {
-                                    output.session(&capas).give(vec![(alpha_key.clone(), join_res)])
+                                    let minimal = join_res.iter().map(|v| v.start()).min().unwrap();
+                                    output.session(&capas.delayed(&TimePoint(minimal))).give(vec![(alpha_key.clone(), join_res)])
                                 }
                             }
                         } else {
                             if let Some(capas) = cap.as_mut() {
-                                output.session(&capas).give(vec![(alpha_key.clone(), tmp_res)])
+                                let minimal = tmp_res.iter().map(|v| v.start()).min().unwrap();
+                                output.session(&capas.delayed(&TimePoint(minimal))).give(vec![(alpha_key.clone(), tmp_res)])
                             }
                         }
                     }
@@ -322,21 +334,15 @@ impl<G: Scope<Timestamp = TDataTime>> RelationalOperators<G> for MonitorStream<G
 
                 notificator.for_each(&[lhs_input.frontier(), rhs_input.frontier()], |time, _| {
                     if let TimePoint(_tp) = time.time().clone() {
-                        /*alpha_stash.retain(|_, alpha_sats| {
-                            !alpha_sats.clean_up_to(tp)
-                        });
+                        /*alpha_stash.retain(|_, alpha_sats| { !alpha_sats.clean_up_to(tp) });
+                          beta_stash.retain(|_, beta_sats| { !beta_sats.clean_up_to(tp) });*/
 
-                        beta_stash.retain(|_, beta_sats| {
-                            !beta_sats.clean_up_to(tp)
-                        });*/
-
-                        if let Some(capas) = cap.as_mut() {
-                            capas.downgrade(time.time());
-                        }
+                        if let Some(capas) = cap.as_mut() { capas.downgrade(time.time()); }
                     }
                 });
 
                 if [lhs_input.frontier(), rhs_input.frontier()].iter().all(|f| !f.less_equal(&Top) || f.frontier() == top_chain.borrow()) {
+                    //println!("================ Final call");
                     for (alpha_key, anti_sats_alpha) in alpha_stash.iter_mut() {
                         let tmp_res = anti_sats_alpha.unpark_stashed_alphas(beta_frontier);
                         if tmp_res.is_empty() { continue }
@@ -346,12 +352,14 @@ impl<G: Scope<Timestamp = TDataTime>> RelationalOperators<G> for MonitorStream<G
                             let join_res = anti_sats_beta.anti_join(tmp_res);
                             if !join_res.is_empty() {
                                 if let Some(capas) = cap.as_mut() {
-                                    output.session(&capas).give(vec![(alpha_key.clone(), join_res)])
+                                    let minimal = join_res.iter().map(|v| v.start()).min().unwrap();
+                                    output.session(&capas.delayed(&TimePoint(minimal))).give(vec![(alpha_key.clone(), join_res)])
                                 }
                             }
                         } else {
                             if let Some(capas) = cap.as_mut() {
-                                output.session(&capas).give(vec![(alpha_key.clone(), tmp_res)])
+                                let minimal = tmp_res.iter().map(|v| v.start()).min().unwrap();
+                                output.session(&capas.delayed(&TimePoint(minimal))).give(vec![(alpha_key.clone(), tmp_res)])
                             }
                         }
                     }
@@ -429,9 +437,11 @@ impl<G: Scope<Timestamp = TDataTime>> RelationalOperators<G> for MonitorStream<G
                 });
 
                 if [lhs_input.frontier(), rhs_input.frontier()].iter().all(|f| !f.less_equal(&Top) || f.frontier() == top_chain.borrow()) {
+                    //println!("Final call");
                     for (alpha_key, (alpha, beta)) in stash.iter_mut() {
                         let tmp_res = alpha.unpark_stashed_alphas(beta_frontier);
                         if tmp_res.is_empty() { continue }
+                        //println!("In op {:?}", tmp_res);
 
                         let join_res = beta.anti_join(tmp_res);
                         if !join_res.is_empty() {
