@@ -905,7 +905,7 @@ fn create_base_data_set(output_name: String, t: usize, minimal_threshold_seconds
 
 fn main() {
     let dt = ExperimentSetup {
-        operator_number_settings: vec![35],//15, 25, 35],//, 40, 60],
+        operator_number_settings: vec![35],//vec![5,10,20],//15, 25, 35],//, 40, 60],
         free_variables_number_settings: vec![2],//, 10],
         number_of_formulas_per_setting: 100,
         length_of_data_set: vec![50],

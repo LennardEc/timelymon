@@ -374,6 +374,8 @@ impl<G: Scope<Timestamp = TDataTime>> RelationalOperators<G> for MonitorStream<G
     fn anti_join_equal_attrs(&self, visitor: &mut usize, rhs_stream: &MonitorStream<G>, attrs: &Vec<String>) -> (Vec<String>, MonitorStream<G>) {
         *visitor = visitor.clone() + 1;
 
+        //todo change incorrect data transmission for all operators
+
         let mut stash: HashMap<Valuation, (Box<dyn AntiSatisfactionSequenceAlpha>, Box<dyn AntiSatisfactionSequenceBeta>)> = HashMap::new();
 
         let top_chain = Antichain::from_elem(Top);
@@ -393,7 +395,12 @@ impl<G: Scope<Timestamp = TDataTime>> RelationalOperators<G> for MonitorStream<G
                             if tmp_res.is_empty() { continue }
 
                             let join_res = beta.anti_join(tmp_res);
-                            if !join_res.is_empty() { output.session(&time).give(vec![(tuple, join_res)]) }
+                            if !join_res.is_empty() {
+                                if let Some(capas) = cap.as_mut() {
+                                    let minimal = join_res.iter().map(|v| v.start()).min().unwrap();
+                                    output.session(&capas.delayed(&TimePoint(minimal))).give(vec![(tuple, join_res)])
+                                }
+                            }
                         }
                     }
                     notificator.notify_at(time.delayed(&time.time()));
