@@ -16,7 +16,7 @@ use crate::types::TransmissionRange::{Multiple, Single};
 pub trait SupportOperators<G: Scope<Timestamp = TDataTime>> {
     fn distribute(&self, visitor: &mut usize, side: DistributeSide, operator: DistributeOperator, lhs_attrs: &Vec<String>, rhs_attrs: &Vec<String>) -> MonitorStream<G>;
     fn partition_hashing(&self, visitor: &mut usize, bucket_size: usize) -> MonitorStream<G>;
-    fn exhaust(&self, visitor: &mut usize, time_stream: Stream<G, usize>, options: OperatorOptions) -> MonitorStream<G>;
+    fn sink_costume(&self, visitor: &mut usize, time_stream: Stream<G, usize>, options: OperatorOptions) -> MonitorStream<G>;
 }
 
 impl<G: Scope<Timestamp = TDataTime>> SupportOperators<G> for MonitorStream<G> {
@@ -92,7 +92,7 @@ impl<G: Scope<Timestamp = TDataTime>> SupportOperators<G> for MonitorStream<G> {
         output
     }
 
-    fn exhaust(&self, visitor: &mut usize, time_stream: Stream<G, usize>, options: OperatorOptions) -> MonitorStream<G> {
+    fn sink_costume(&self, visitor: &mut usize, time_stream: Stream<G, usize>, options: OperatorOptions) -> MonitorStream<G> {
         *visitor = visitor.clone() + 1;
 
         let out_stream = match options.get_output_mode() {
@@ -136,7 +136,7 @@ impl<G: Scope<Timestamp = TDataTime>> SupportOperators<G> for MonitorStream<G> {
                                     let value = format_record(val.clone());
                                     for tp in flatten_transmission_ranges(sats) {
                                         if let Some(ts) = tp_to_ts.get(&tp) {
-                                            tmp_res += &*format!("@{ts} (time point {}): {}\n", time.time(), value);
+                                            tmp_res += &*format!("@{ts} (time point {}): {}\n", tp, value);
                                         } else {
                                             stash.push((tp, val.clone()))
                                         }
@@ -182,7 +182,7 @@ impl<G: Scope<Timestamp = TDataTime>> SupportOperators<G> for MonitorStream<G> {
                                     let value = format_record(val.clone());
                                     for tp in flatten_transmission_ranges(sats) {
                                         if let Some(ts) = tp_to_ts.get(&tp) {
-                                            res += &*format!("@{ts} (time point {}): {}\n", time.time(), value);
+                                            res += &*format!("@{ts} (time point {}): {}\n", tp, value);
                                             counter += 1;
                                         } else {
                                             stash.push((tp, val.clone()))

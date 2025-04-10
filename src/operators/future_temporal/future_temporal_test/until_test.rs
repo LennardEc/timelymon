@@ -984,7 +984,7 @@ mod test {
                         .distribute(&mut 0, LHS, Temporal, &lhs_attrs, &rhs_attrs)
                         .until_finite(&mut 0, rhs_stream.distribute(&mut 0, RHS, Temporal, &lhs_attrs, &rhs_attrs),
                                time_stream.broadcast(), &lhs_attrs, &rhs_attrs, time_interval, default_options()).1
-                        .exhaust(&mut 0, time_stream.broadcast(), default_options());
+                        .sink_costume(&mut 0, time_stream.broadcast(), default_options());
 
                     let probe = output.probe();
                     output.capture_into(send);
@@ -1100,7 +1100,7 @@ mod test {
                             &mut 0,
                             rhs_stream.distribute(&mut 0, RHS, Temporal, &lhs_attrs, &rhs_attrs),
                             time_stream.broadcast(), &lhs_attrs, &rhs_attrs, time_interval, default_options()
-                        ).1.exhaust(&mut 0, time_stream.broadcast(), default_options());
+                        ).1.sink_costume(&mut 0, time_stream.broadcast(), default_options());
 
                     let probe = output.probe();
                     output.capture_into(send);

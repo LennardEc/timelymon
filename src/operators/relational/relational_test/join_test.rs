@@ -368,7 +368,7 @@ mod test {
                     _ => panic!(),
                 };
 
-                let output = output.exhaust(&mut 0, time_stream.broadcast(), default_options());
+                let output = output.sink_costume(&mut 0, time_stream.broadcast(), default_options());
 
                 let probe = output.probe();
                 output.capture_into(send);
@@ -490,7 +490,7 @@ mod test {
                     _ => panic!(),
                 };
 
-                let output = output.exhaust(&mut 0, time_stream.broadcast(), default_options());
+                let output = output.sink_costume(&mut 0, time_stream.broadcast(), default_options());
 
                 let probe = output.probe();
                 output.capture_into(send);

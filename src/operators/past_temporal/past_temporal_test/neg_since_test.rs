@@ -438,7 +438,7 @@ mod test {
                         lhs_stream.distribute(&mut 0, LHS, Temporal, &lhs_attrs, &rhs_attrs).
                             neg_since(&mut 0, rhs_stream.distribute(&mut 0, RHS, Temporal, &lhs_attrs, &rhs_attrs),
                                       time_stream.broadcast(), &lhs_attrs, &rhs_attrs, time_interval).1
-                            .exhaust(&mut 0, time_stream.broadcast(),  default_options());
+                            .sink_costume(&mut 0, time_stream.broadcast(), default_options());
 
                     let probe = output.probe();
                     output.capture_into(send);
