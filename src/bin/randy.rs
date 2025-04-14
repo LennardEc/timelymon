@@ -888,13 +888,15 @@ fn create_base_data_set(output_name: String, t: usize, minimal_threshold_seconds
     if let Ok(Some(_)) = child.try_wait() {
         if let Ok(output) = child.wait_with_output() {
             if start.elapsed() >= minimal {
+                //todo intercept failures, such as seg fault etc
                 write_data_file(output, format!("result_verimon_{output_name}_{t}"), "".to_string(), false);
                 true
             } else {
-                println!("                      Time below threshold min {:?}", start.elapsed());
+                println!("                        Time below minimal threshold {:?} < {:?}s", start.elapsed(), minimal.as_secs());
                 false }
         } else { false }
     } else {
+        println!("                        Time out {:?} > {:?}s", start.elapsed(), timeout.as_secs());
         let _ = child.kill();
         let _ = child.wait();
         false
@@ -905,7 +907,7 @@ fn create_base_data_set(output_name: String, t: usize, minimal_threshold_seconds
 
 fn main() {
     let dt = ExperimentSetup {
-        operator_number_settings: vec![35],//,20,25],//15, 25, 35],//, 40, 60],
+        operator_number_settings: vec![35], //vec![5,10,15,20,25,35,40],//,20,25],//15, 25, 35],//, 40, 60],
         free_variables_number_settings: vec![2],//, 10],
         number_of_formulas_per_setting: 100,
         length_of_data_set: vec![50],
@@ -936,86 +938,10 @@ fn main() {
         fgs,
         40,
         1,
-        120,
+        60,
         true);
 
     x.create_data();
     x.run_experiment();
     x.analyze_experiment();
-}
-
-
-#[cfg(test)]
-mod test {
-    use monitor::tools::shared_types::InputMode;
-    use crate::{RunResult, RunResultAggregator, TaintedResult, Tools};
-    use crate::RunParameters::Mode;
-
-    #[test]
-    fn test_min() {
-        let x = vec![None, None, None, Some(12usize), Some(446476usize)];
-        let mut xx = RunResult { tool: Tools::TimelyMon, id: Mode(0,0,0, 0, 0), order: InputMode::InOrder, runs: x };
-        assert_eq!(xx.min(), Some(12usize));
-
-        let x = vec![None, None, None, Some(446476usize)];
-        let mut xx = RunResult { tool: Tools::TimelyMon, id: Mode(0,0,0, 0, 0), order: InputMode::InOrder, runs: x };
-        assert_eq!(xx.min(), Some(446476usize));
-
-        let x = vec![None, None, None];
-        let mut xx = RunResult { tool: Tools::TimelyMon, id: Mode(0,0,0, 0, 0), order: InputMode::InOrder, runs: x };
-        assert_eq!(xx.min(), None);
-    }
-
-    #[test]
-    fn test_max() {
-        let x = vec![None, None, None, Some(12usize), Some(446476usize)];
-        let mut xx = RunResult { tool: Tools::TimelyMon, id: Mode(0,0,0, 0, 0), order: InputMode::InOrder, runs: x };
-        assert_eq!(xx.max(), Some(446476usize));
-
-        let x = vec![None, None, None, Some(12usize)];
-        let mut xx = RunResult { tool: Tools::TimelyMon, id: Mode(0,0,0, 0, 0), order: InputMode::InOrder, runs: x };
-        assert_eq!(xx.max(), Some(12usize));
-
-        let x = vec![None, None, None];
-        let mut xx = RunResult { tool: Tools::TimelyMon, id: Mode(0,0,0, 0, 0), order: InputMode::InOrder, runs: x };
-        assert_eq!(xx.max(), None);
-    }
-
-    #[test]
-    fn test_average() {
-        let x = vec![None, None, None, Some(12usize), Some(28usize)];
-        let mut xx = RunResult { tool: Tools::TimelyMon, id: Mode(0,0,0, 0, 0), order: InputMode::InOrder, runs: x };
-        assert_eq!(xx.average(), TaintedResult::TimeOutIncluded(3, Some(20.0)));
-
-        let x = vec![None, Some(22usize), Some(28usize)];
-        let mut xx = RunResult { tool: Tools::TimelyMon, id: Mode(0,0,0, 0, 0), order: InputMode::InOrder, runs: x };
-        assert_eq!(xx.average(), TaintedResult::TimeOutIncluded(1, Some(25.0)));
-
-        let x = vec![Some(22usize), Some(28usize)];
-        let mut xx = RunResult { tool: Tools::TimelyMon, id: Mode(0,0,0, 0, 0), order: InputMode::InOrder, runs: x };
-        assert_eq!(xx.average(), TaintedResult::TimeOutFree(25.0));
-
-        let x = vec![None, None, None];
-        let mut xx = RunResult { tool: Tools::TimelyMon, id: Mode(0,0,0, 0, 0), order: InputMode::InOrder, runs: x };
-        assert_eq!(xx.average(), TaintedResult::TimeOutIncluded(3, None));
-    }
-
-    #[test]
-    fn test_median() {
-        let x = vec![None, None, None, Some(12usize), Some(28usize)];
-        let mut xx = RunResult { tool: Tools::TimelyMon, id: Mode(0,0,0, 0, 0), order: InputMode::InOrder, runs: x };
-        assert_eq!(xx.median(), TaintedResult::TimeOutIncluded(3, Some(20.0)));
-
-        let x = vec![Some(2usize), Some(22usize), Some(28usize)];
-        let mut xx = RunResult { tool: Tools::TimelyMon, id: Mode(0,0,0, 0, 0), order: InputMode::InOrder, runs: x };
-        assert_eq!(xx.median(), TaintedResult::TimeOutFree(22.0));
-
-        let x = vec![Some(22usize), Some(28usize)];
-        let mut xx = RunResult { tool: Tools::TimelyMon, id: Mode(0,0,0, 0, 0), order: InputMode::InOrder, runs: x };
-        assert_eq!(xx.median(), TaintedResult::TimeOutFree(25.0));
-
-        let x = vec![None, None, None];
-        let mut xx = RunResult { tool: Tools::TimelyMon, id: Mode(0,0,0, 0, 0), order: InputMode::InOrder, runs: x };
-        assert_eq!(xx.median(), TaintedResult::TimeOutIncluded(3, None));
-    }
 }

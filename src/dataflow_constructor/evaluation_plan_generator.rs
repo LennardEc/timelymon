@@ -1,4 +1,3 @@
-use std::collections::BTreeSet;
 use std::fmt;
 
 use crate::parser::formula_syntax_tree::Formula::*;
@@ -126,7 +125,7 @@ fn monitorable(expr: Expr) -> bool {
             is_subset_eq && monitorable(*lhs) && monitorable(*rhs)
         },
 
-        Expr::LetSimple(_, args, lhs, rhs) | Expr::LetPast(_, args, lhs, rhs) => {
+        Expr::LetSimple(_, _args, lhs, rhs) | Expr::LetPast(_, _args, lhs, rhs) => {
             let lhs_fv = free_variables_expr(*lhs.clone());
             let rhs_fv = free_variables_expr(*rhs.clone());
             let is_subset_eq = rhs_fv.is_subset(&mut lhs_fv.clone()) || rhs_fv == lhs_fv;
@@ -248,14 +247,61 @@ pub fn optimize_evaluation_plan(plan : Expr) -> Expr {
     optimize_cases(plan)
 }
 
+fn contains_fact_inner(fact: Expr, expr: Expr) -> bool {
+    match expr {
+        Expr::Equals(_, _, _) | VarEquals(_, _, _) | FULL | EMPTY => false,
+        Expr::Fact(sub_name, sub_args) =>
+            if let Expr::Fact(name, args) = fact {
+                sub_name == name && sub_args.len() == args.len()
+            } else { false },
+
+        Expr::Not(sub) => contains_fact_inner(fact, *sub),
+
+        Join(lhs, rhs) | UnionJoin(lhs, rhs) | Antijoin(lhs, rhs) |
+        Expr::Since(lhs, rhs, _) | Expr::Until(lhs, rhs, _) |
+        Expr::NegSince(lhs, rhs, _)
+        | Expr::NegUntil(lhs, rhs, _) => contains_fact_inner(fact.clone(), *lhs) || contains_fact_inner(fact, *rhs),
+
+        Expr::Next(lhs, _) | Expr::Prev(lhs, _) | Expr::Once(lhs, _) | Expr::Eventually(lhs, _) => contains_fact_inner(fact, *lhs),
+
+        Expr::LetSimple(pred_name, pred_args, lhs, rhs) |
+        Expr::LetPast(pred_name, pred_args, lhs, rhs) => {
+            let is_pred = if let Expr::Fact(name, args) = fact.clone() { pred_name == name && pred_args.len() == args.len() } else { false };
+            is_pred || contains_fact_inner(fact.clone(), *lhs) || contains_fact_inner(fact.clone(), *rhs)
+        }
+
+        Project(_, rhs) | ExtendVar(_, _, rhs) |
+        ExtendVal(_, _, rhs) | Filter(_, _, rhs, _) |
+        NegFilter(_, _, rhs) => contains_fact_inner(fact, *rhs),
+
+        Error(_) => false
+    }
+}
+
+fn contains_fact(fact_name: String, args: Vec<Arg>, expr: Expr) -> bool {
+    let fact = Expr::Fact(fact_name, args);
+    contains_fact_inner(fact, expr)
+}
+
 fn optimize_cases(plan : Expr) -> Expr {
     match plan.clone() {
         FULL | EMPTY | Expr::Fact(_,_) | VarEquals(_, _, _) | ExtendVar(_, _, _) | ExtendVal(_,_,_)
         | Filter(_, _, _, _) | NegFilter(_, _, _) | Expr::Equals(_,_,_) => plan,
 
-        // todo optimize lhs/rhs
-        Expr::LetPast(_,_,_,_) | Expr::LetSimple(_, _, _, _) => {
-           plan
+        Expr::LetPast(pred, args, lhs, rhs) => {
+            if !contains_fact(pred.clone(), args.clone(), *rhs.clone()) { optimize_cases(*rhs) } else {
+                Expr::LetPast(pred.clone(), args.clone(),
+                              Box::new(optimize_cases(*lhs)),
+                              Box::new(optimize_cases(*rhs)))
+            }
+        }
+        Expr::LetSimple(pred, args, lhs, rhs)  => {
+            //println!("========{:?}========\nLet simple P {:?}  args {:?}\n  Alpha: {:?}\n  Beta {:?}\n\n",contains_fact(pred.clone(), args.clone(), *rhs.clone()),  pred, args, lhs, rhs);
+            if !contains_fact(pred.clone(), args.clone(), *rhs.clone()) { optimize_cases(*rhs) } else {
+                Expr::LetSimple(pred.clone(), args.clone(),
+                              Box::new(optimize_cases(*lhs)),
+                              Box::new(optimize_cases(*rhs)))
+            }
         }
         Expr::Next(lhs, interval) => {
             match optimize_cases(*lhs) {

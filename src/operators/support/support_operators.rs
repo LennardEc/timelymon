@@ -49,15 +49,17 @@ impl<G: Scope<Timestamp = TDataTime>> SupportOperators<G> for MonitorStream<G> {
             }
         };
 
+        let temporal_lhs = side == DistributeSide::LHS && DistributeOperator::Temporal == operator;
         let output = self
             .flat_map(move |data| {
                 let mut results = HashMap::new();
                 for (tuple, ranges) in data.into_iter() {
-                    let range = if !tuple.is_empty() || (side != DistributeSide::LHS && DistributeOperator::Temporal == operator) {
+                    let range = if tuple.is_empty() && temporal_lhs { 0..peers } else {
                         let hash = calculate_hash(&split_keys_ref(&tuple, &key_indices));
                         let index = hash % peers;
                         index..index + 1
-                    } else { 0..peers };
+                    };
+
                     for ind in range {
                         results.entry(ind as usize).or_insert_with(|| Vec::new()).push((tuple.clone(), ranges.clone()));
                     }

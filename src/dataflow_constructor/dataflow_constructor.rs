@@ -47,7 +47,6 @@ struct DataflowConstructor<G: Scope<Timestamp = TDataTime>> {
 pub fn create_dataflow<G: Scope<Timestamp = TDataTime>>(policy: Formula, data_stream: DataStream<G>, time_stream: TimeStream<G>, options: OperatorOptions) -> (Vec<String>, MonitorStream<G>) {
     let plan = generate_evaluation_plan(&policy.clone());
     let optimized_plan = optimize_evaluation_plan(plan.clone());
-    //println!("Opt {:?}", optimized_plan);
 
     // verify formula
     // fn check_plan(plan) -> bool
@@ -276,6 +275,7 @@ impl<'a, G: Scope<Timestamp = TDataTime>> DataflowConstructor<G> {
             Since(e1, e2, interval) => {
                 let (at, alpha_stream) = self.create_stream_from_evaluation_plan(visitor, *e1.clone(), options.clone(), let_map);
                 let (at1, beta_stream) = self.create_stream_from_evaluation_plan(visitor, *e2.clone(), options.clone(), let_map);
+                //println!("{:?} SINCE {:?}", at, at1);
                 if interval.is_infinite() {
                     alpha_stream.distribute(&mut 0, LHS, Temporal, &at, &at1)
                         .since_infinite(visitor, beta_stream.distribute(&mut 0, RHS, Temporal, &at, &at1),
@@ -289,6 +289,7 @@ impl<'a, G: Scope<Timestamp = TDataTime>> DataflowConstructor<G> {
             Until(e1, e2, interval) => {
                 let (at, lhs) = self.create_stream_from_evaluation_plan(visitor, *e1.clone(), options.clone(), let_map);
                 let (at1, rhs) = self.create_stream_from_evaluation_plan(visitor, *e2.clone(), options.clone(), let_map);
+                //println!("{:?} UNTIL {:?}", at, at1);
                 if interval.is_infinite() {
                     lhs.distribute(&mut 0, LHS, Temporal, &at, &at1)
                         .until_infinite(visitor, rhs.distribute(&mut 0, RHS, Temporal, &at, &at1),
@@ -490,6 +491,7 @@ pub fn assign_d_vars(f_args: Vec<Arg>, d_args: Vec<Constant>) -> Option<Vec<Cons
 pub fn get_reordered_indices(pred_args: &mut Vec<Arg>, alpha_attrs: &Vec<String>) -> Vec<usize> {
     let mut indices = Vec::with_capacity(alpha_attrs.len());
     let alpha_args: Vec<Arg> = alpha_attrs.iter().map(|attr| Var(attr.to_string())).collect();
+    println!("Args {:?}  ==> Alpha attrs {:?}", pred_args, alpha_attrs);
     for arg in alpha_args {
         let index = pred_args.iter().position(|a| arg == *a).unwrap();
         indices.push(index)

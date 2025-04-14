@@ -63,7 +63,14 @@ impl<G: Scope, D: Container + Data> PastOperatorsTemplate<G, D> for StreamCore<G
                 let mut time_handle = FrontieredInputHandleCore::new(&mut input1, &frontiers[0]);
                 let mut data_handle = FrontieredInputHandleCore::new(&mut input2, &frontiers[1]);
                 let mut output_handle = output.activate();
+                //println!("before logic 1");
                 logic(&mut time_handle, &mut data_handle, &mut output_handle);
+                /*println!("before logic 2");
+                logic(&mut time_handle, &mut data_handle, &mut output_handle);
+                println!("after logic 2");*/
+                // process step
+                // next logic
+                // separation of concerns but still one operator
             }
         });
 

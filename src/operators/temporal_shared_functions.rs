@@ -2,7 +2,6 @@ use std::collections::{HashMap};
 use std::ops::Range;
 use crate::types::{merge_and_sort_ranges, range_to_transmission_range, TransmissionRange, Valuation};
 use crate::parser::formula_syntax_tree::Constant;
-use crate::parser::formula_syntax_tree::Constant::Int;
 
 pub fn ranges_to_result(tuple: Vec<Constant>, vals: Vec<Range<usize>>, results : &mut HashMap<Valuation, Vec<TransmissionRange>>) {
     let ranges = vals.into_iter().filter_map(|val| range_to_transmission_range(val) ).collect::<Vec<TransmissionRange>>();

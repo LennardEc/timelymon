@@ -374,8 +374,6 @@ impl<G: Scope<Timestamp = TDataTime>> RelationalOperators<G> for MonitorStream<G
     fn anti_join_equal_attrs(&self, visitor: &mut usize, rhs_stream: &MonitorStream<G>, attrs: &Vec<String>) -> (Vec<String>, MonitorStream<G>) {
         *visitor = visitor.clone() + 1;
 
-        //todo change incorrect data transmission for all operators
-
         let mut stash: HashMap<Valuation, (Box<dyn AntiSatisfactionSequenceAlpha>, Box<dyn AntiSatisfactionSequenceBeta>)> = HashMap::new();
 
         let top_chain = Antichain::from_elem(Top);
@@ -409,6 +407,7 @@ impl<G: Scope<Timestamp = TDataTime>> RelationalOperators<G> for MonitorStream<G
                 rhs_input.for_each(|time, data| {
                     for transmission_type in data.drain(..) {
                         for (tuple, sats) in transmission_type {
+                            //println!("RHS {:?} => {:?}", tuple, sats);
                             let (_, beta) = stash.entry(tuple.clone()).or_insert_with(|| (init_anti_satisfaction_sequence_alpha(), init_anti_satisfaction_sequence_beta()));
                             let _ = beta.insert_beta(sats);
                         }

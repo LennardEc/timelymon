@@ -205,7 +205,7 @@ fn relation(new: SatsIntervals, old: SatsIntervals) -> IntervalRelationsship {
                 Interval(x, y) => {
                     if x < a && y > b {
                         IntervalRelationsship::FullExtension
-                    } else if y == a || y+1 == a || (y >= a && y < b) {
+                    } else if y == a || y+1 == a || (x < a && y <= b) {
                         IntervalRelationsship::LeftExtension
                     } else if b == x || b+1 == x || (x >= a && b < y) {
                         IntervalRelationsship::RightExtension

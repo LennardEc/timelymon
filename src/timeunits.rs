@@ -2,10 +2,16 @@ use std::fmt;
 use serde::{Deserialize, Serialize};
 use crate::timeunits::TS::*;
 
-#[derive(Debug, Copy, Clone, PartialEq, Eq, Hash, PartialOrd, Ord, Serialize, Deserialize)]
+#[derive(Copy, Clone, PartialEq, Eq, Hash, PartialOrd, Ord, Serialize, Deserialize)]
 pub struct TimeInterval {
     pub start: TS,
     pub end: TS,
+}
+
+impl fmt::Debug for TimeInterval {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        f.write_str(&*format!("Interval [{:?},{:?}]", self.start, self.end))
+    }
 }
 
 impl TimeInterval {
@@ -69,7 +75,7 @@ impl TimeInterval {
     }
 }
 
-#[derive(Debug, Copy, Clone, PartialEq, Eq, Hash, PartialOrd, Ord, Serialize, Deserialize)]
+#[derive(Copy, Clone, PartialEq, Eq, Hash, PartialOrd, Ord, Serialize, Deserialize)]
 pub enum TS {
     FINITE(usize),
     INFINITY,
@@ -92,7 +98,20 @@ impl fmt::Display for TS {
             "{}",
             match self {
                 FINITE(n) => n.to_string(),
-                INFINITY => "INFINITY".into(),
+                INFINITY => "*".into(),
+            }
+        )
+    }
+}
+
+impl fmt::Debug for TS {
+    fn fmt(&self, f: &mut fmt::Formatter) -> fmt::Result {
+        write!(
+            f,
+            "{}",
+            match self {
+                FINITE(n) => n.to_string(),
+                INFINITY => "*".into(),
             }
         )
     }
