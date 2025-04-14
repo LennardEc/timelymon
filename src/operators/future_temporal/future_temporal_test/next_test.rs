@@ -10,7 +10,7 @@ mod test {
     use crate::parser::formula_syntax_tree::Constant::Int;
     use crate::timeunits::TimeInterval;
     use crate::TS;
-    use crate::types::{default_options, flatten_transmission_ranges, TDataTime, TransmissionRange, TransmissionType, Valuation};
+    use crate::types::{default_options, DistributeOperatorType, flatten_transmission_ranges, TDataTime, TransmissionRange, TransmissionType, Valuation};
     use crate::types::DistributeOperator::Temporal;
     use crate::types::DistributeSide::LHS;
     use crate::types::TDataTime::{TimePoint};
@@ -352,7 +352,7 @@ mod test {
 
                     let output =
                             lhs_stream
-                                .distribute(&mut 0, LHS, Temporal, &lhs_attrs, &vec![])
+                                .distribute(&mut 0, LHS, Temporal, DistributeOperatorType::Other, &lhs_attrs, &vec![])
                                 .next(&mut 0, &time_stream.broadcast(), &lhs_attrs, time_interval).1
                                 .sink_costume(&mut 0, time_stream.broadcast(), default_options());
 
@@ -457,7 +457,7 @@ mod test {
 
                     let output =
                             lhs_stream
-                                .distribute(&mut 0, LHS, Temporal, &lhs_attrs, &vec![])
+                                .distribute(&mut 0, LHS, Temporal, DistributeOperatorType::Other, &lhs_attrs, &vec![])
                                 .next(&mut 0, &time_stream.broadcast(), &lhs_attrs, time_interval).1
                                 .sink_costume(&mut 0, time_stream.broadcast(), default_options());
 

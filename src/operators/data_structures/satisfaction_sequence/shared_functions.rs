@@ -122,6 +122,8 @@ pub fn insert_inner(satisfactions: &mut Vec<SatsIntervals>, min: &mut usize, max
                 new_elems.push(range.clone());
             }
             Inside(adj_index) => {
+                println!("\nBefore {:?}", satisfactions);
+                println!("Relation res {:?}", relation(new,satisfactions[adj_index]));
                 let tmp_res = match relation(new,satisfactions[adj_index]) {
                     IntervalRelationsship::FullExtension => {
                         merge_full(new, satisfactions, adj_index)
@@ -141,6 +143,7 @@ pub fn insert_inner(satisfactions: &mut Vec<SatsIntervals>, min: &mut usize, max
                     // less or extending the successor
                     _ => {vec![]}
                 };
+                println!("After {:?}", satisfactions);
                 let mut res = ranges_to_transmission_range(tmp_res);
                 if !res.is_empty() { new_elems.append(&mut res) }
             }
@@ -153,7 +156,7 @@ pub fn insert_inner(satisfactions: &mut Vec<SatsIntervals>, min: &mut usize, max
 
 
 fn relation(new: SatsIntervals, old: SatsIntervals) -> IntervalRelationsship {
-    //println!("Relation\n   ==> new {:?}    old {:?}", new, old);
+    println!("Relation\n   ==> new {:?}    old {:?}", new, old);
     match old {
         Literal(a) => {
             return match new {
@@ -205,7 +208,7 @@ fn relation(new: SatsIntervals, old: SatsIntervals) -> IntervalRelationsship {
                 Interval(x, y) => {
                     if x < a && y > b {
                         IntervalRelationsship::FullExtension
-                    } else if y == a || y+1 == a || (x < a && y <= b) {
+                    } else if y == a || y+1 == a || (x < a && y >= b) {
                         IntervalRelationsship::LeftExtension
                     } else if b == x || b+1 == x || (x >= a && b < y) {
                         IntervalRelationsship::RightExtension

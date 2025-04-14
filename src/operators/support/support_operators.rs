@@ -5,7 +5,7 @@ use timely::dataflow::operators::{Exchange, Operator};
 use timely::dataflow::operators::generic::operator::empty;
 use crate::constants::calculate_hash;
 use crate::operators::non_temporal_shared_functions::{find_common_bound_variables, split_keys_ref};
-use crate::types::{OperatorOptions, TDataTime, flatten_transmission_ranges, TransmissionType, DistributeSide, DistributeOperator, TransmissionRange};
+use crate::types::{OperatorOptions, TDataTime, flatten_transmission_ranges, TransmissionType, DistributeSide, DistributeOperator, TransmissionRange, DistributeOperatorType};
 use crate::types::TDataTime::TimePoint;
 use crate::parser::formula_syntax_tree::Constant;
 use timely::dataflow::operators::Map;
@@ -14,14 +14,14 @@ use crate::operators::operator_templates::general_operators_template::binary_sin
 use crate::types::TransmissionRange::{Multiple, Single};
 
 pub trait SupportOperators<G: Scope<Timestamp = TDataTime>> {
-    fn distribute(&self, visitor: &mut usize, side: DistributeSide, operator: DistributeOperator, lhs_attrs: &Vec<String>, rhs_attrs: &Vec<String>) -> MonitorStream<G>;
+    fn distribute(&self, visitor: &mut usize, side: DistributeSide, operator: DistributeOperator, operation_type: DistributeOperatorType, lhs_attrs: &Vec<String>, rhs_attrs: &Vec<String>) -> MonitorStream<G>;
     fn partition_hashing(&self, visitor: &mut usize, bucket_size: usize) -> MonitorStream<G>;
     fn sink_costume(&self, visitor: &mut usize, time_stream: Stream<G, usize>, options: OperatorOptions) -> MonitorStream<G>;
 }
 
 impl<G: Scope<Timestamp = TDataTime>> SupportOperators<G> for MonitorStream<G> {
     // // has to be used before temporal operators to ensure that each worker receives all necessary metadata
-    fn distribute(&self, visitor: &mut usize, side: DistributeSide, operator: DistributeOperator, lhs_attrs: &Vec<String>, rhs_attrs: &Vec<String>) -> MonitorStream<G> {
+    fn distribute(&self, visitor: &mut usize, side: DistributeSide, operator: DistributeOperator, operation_type: DistributeOperatorType, lhs_attrs: &Vec<String>, rhs_attrs: &Vec<String>) -> MonitorStream<G> {
         *visitor = visitor.clone() + 1;
         let peers = self.scope().peers() as u64;
         let (_, lhs_key_indices, rhs_key_indices) =
@@ -49,12 +49,13 @@ impl<G: Scope<Timestamp = TDataTime>> SupportOperators<G> for MonitorStream<G> {
             }
         };
 
+        let rational_rhs = side == DistributeSide::RHS && operation_type == DistributeOperatorType::AntiJoin;
         let temporal_lhs = side == DistributeSide::LHS && DistributeOperator::Temporal == operator;
         let output = self
             .flat_map(move |data| {
                 let mut results = HashMap::new();
                 for (tuple, ranges) in data.into_iter() {
-                    let range = if tuple.is_empty() && temporal_lhs { 0..peers } else {
+                    let range = if tuple.is_empty() && (temporal_lhs || rational_rhs) { 0..peers } else {
                         let hash = calculate_hash(&split_keys_ref(&tuple, &key_indices));
                         let index = hash % peers;
                         index..index + 1

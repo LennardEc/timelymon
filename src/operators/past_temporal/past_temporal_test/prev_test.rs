@@ -10,7 +10,7 @@ mod test {
     use crate::parser::formula_syntax_tree::Constant::Int;
     use crate::timeunits::TimeInterval;
     use crate::TS;
-    use crate::types::{default_options, TDataTime, TransmissionType, TransmissionRange, Valuation, flatten_transmission_ranges};
+    use crate::types::{default_options, TDataTime, TransmissionType, TransmissionRange, Valuation, flatten_transmission_ranges, DistributeOperatorType};
     use crate::types::DistributeOperator::Temporal;
     use crate::types::DistributeSide::{LHS, RHS};
     use crate::types::TDataTime::{TimePoint};
@@ -383,7 +383,7 @@ mod test {
                     let (lhs_input, lhs_stream) = scope.new_unordered_input::<TransmissionType>();
 
                     let output = lhs_stream
-                        .distribute(&mut 0, RHS, Temporal, &lhs_attrs, &vec![])
+                        .distribute(&mut 0, RHS, Temporal, DistributeOperatorType::Other, &lhs_attrs, &vec![])
                         .prev(&mut 0, &time_stream.broadcast(), &lhs_attrs,
                     TimeInterval::new(TS::new(0), TS::INFINITY)).1
                         .sink_costume(&mut 0, time_stream.broadcast(), default_options());
@@ -473,7 +473,7 @@ mod test {
                     let (lhs_input, lhs_stream) = scope.new_unordered_input::<TransmissionType>();
 
                     let output =
-                            lhs_stream.distribute(&mut 0, LHS, Temporal, &lhs_attrs, &vec![])
+                            lhs_stream.distribute(&mut 0, LHS, Temporal, DistributeOperatorType::Other, &lhs_attrs, &vec![])
                                 .prev(&mut 0, &time_stream.broadcast(), &lhs_attrs, time_interval).1
                                 .sink_costume(&mut 0, time_stream.broadcast(), default_options());
 
@@ -570,7 +570,7 @@ mod test {
 
                     let output =
                             lhs_stream
-                                .distribute(&mut 0, LHS, Temporal, &lhs_attrs, &vec![])
+                                .distribute(&mut 0, LHS, Temporal, DistributeOperatorType::Other, &lhs_attrs, &vec![])
                                 .prev(&mut 0, &time_stream.broadcast(), &lhs_attrs, time_interval).1
                                 .sink_costume(&mut 0, time_stream.broadcast(), default_options());
 

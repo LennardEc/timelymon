@@ -11,7 +11,7 @@ mod test {
     use crate::timeunits::TimeInterval;
     use crate::TS;
     use crate::TS::INFINITY;
-    use crate::types::{default_options, flatten_transmission_ranges, TDataTime, TransmissionRange, TransmissionType, Valuation};
+    use crate::types::{default_options, DistributeOperatorType, flatten_transmission_ranges, TDataTime, TransmissionRange, TransmissionType, Valuation};
     use crate::types::DistributeOperator::Temporal;
     use crate::types::DistributeSide::LHS;
     use crate::types::TDataTime::{TimePoint};
@@ -1146,12 +1146,12 @@ mod test {
                     let output =
                             if time_interval.is_infinite() {
                                 lhs_stream
-                                    .distribute(&mut 0, LHS, Temporal, &lhs_attrs, &vec![])
+                                    .distribute(&mut 0, LHS, Temporal, DistributeOperatorType::Other, &lhs_attrs, &vec![])
                                     .eventually_infinite(&mut 0, &time_stream.broadcast(), &lhs_attrs, time_interval, default_options()).1
                                     .sink_costume(&mut 0, time_stream.broadcast(), default_options())
                             } else {
                                 lhs_stream
-                                    .distribute(&mut 0, LHS, Temporal, &lhs_attrs, &vec![])
+                                    .distribute(&mut 0, LHS, Temporal, DistributeOperatorType::Other, &lhs_attrs, &vec![])
                                     .eventually_finite(&mut 0, &time_stream.broadcast(), &lhs_attrs, time_interval, default_options()).1
                                     .sink_costume(&mut 0, time_stream.broadcast(), default_options())
                             };
@@ -1253,7 +1253,7 @@ mod test {
                     let (time_input, time_stream) = scope.new_unordered_input::<usize>();
                     let (lhs_input, lhs_stream) = scope.new_unordered_input::<TransmissionType>();
                     let output = lhs_stream
-                        .distribute(&mut 0, LHS, Temporal, &lhs_attrs, &vec![])
+                        .distribute(&mut 0, LHS, Temporal, DistributeOperatorType::Other, &lhs_attrs, &vec![])
                         .eventually_infinite(&mut 0, &time_stream.broadcast(), &lhs_attrs, TimeInterval::new(TS::FINITE(0), INFINITY), default_options()).1
                         .sink_costume(&mut 0, time_stream.broadcast(), default_options());
                     let probe = output.probe();

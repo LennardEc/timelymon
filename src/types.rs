@@ -504,6 +504,8 @@ pub enum DistributeSide { LHS, RHS }
 
 #[derive(PartialEq)]
 pub enum DistributeOperator { Relational, Temporal }
+#[derive(PartialEq)]
+pub enum DistributeOperatorType {AntiJoin, Other}
 
 pub fn extract_base_blue_prints(plan: Expr) -> Vec<Expr> {
     let mut res = Vec::new();
