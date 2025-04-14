@@ -491,7 +491,6 @@ pub fn assign_d_vars(f_args: Vec<Arg>, d_args: Vec<Constant>) -> Option<Vec<Cons
 pub fn get_reordered_indices(pred_args: &mut Vec<Arg>, alpha_attrs: &Vec<String>) -> Vec<usize> {
     let mut indices = Vec::with_capacity(alpha_attrs.len());
     let alpha_args: Vec<Arg> = alpha_attrs.iter().map(|attr| Var(attr.to_string())).collect();
-    println!("Args {:?}  ==> Alpha attrs {:?}", pred_args, alpha_attrs);
     for arg in alpha_args {
         let index = pred_args.iter().position(|a| arg == *a).unwrap();
         indices.push(index)
