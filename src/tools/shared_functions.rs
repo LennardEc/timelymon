@@ -207,7 +207,7 @@ pub fn infuse_watermarks(file_name: String) {
         }
     }
 
-    let file = File::create(format!("wm_{}", file_name));
+    let file = File::create(format!("{}", file_name));
     if let Ok(wf) = file {
         let _ = BufWriter::new(&wf).write_all(res.as_ref());
     }
