@@ -1,0 +1,58 @@
+[package]
+name = "timelymon"
+version = "0.3.0"
+authors = ["galinapeycheva <galinap@ethz.ch>", "Dmitriy Traytel <traytel@di.ku.dk>", "Lennard Reese <lere@di.ku.dk>", "Rafael Castro <rasi@di.ku.dk>"]
+edition = "2021"
+rust-version = "1.84.1"
+
+[dependencies]
+timely = "*"
+
+serde = "1.0.188"
+nom = "7.1.3"
+text_io = "0.1.7"
+rand = "0.8.5"
+rand_chacha = "0.3.1"
+pbr = "1.0.0"
+rustyline = "12.0.0"
+itertools = "0.11.0"
+clap = { version = "4.4.2", features = ["derive"] }
+structopt = "0.3.5"
+regex = "1.5"
+num-format = "0.4"
+
+[lib]
+name = "monitor"
+path = "src/lib.rs"
+
+[[bin]]
+name = "rv24"
+path = "src/bin/rv24.rs"
+
+[[bin]]
+name = "timelymon"
+path = "src/bin/main.rs"
+
+[[bin]]
+name = "verify"
+path = "src/bin/verify.rs"
+
+[[bin]]
+name = "dyn_verify"
+path = "src/bin/dynamic_verify.rs"
+
+[[bin]]
+name = "count_output"
+path = "src/bin/count_output.rs"
+
+[[bin]]
+name = "compare"
+path = "src/bin/compare_results.rs"
+
+[[bin]]
+name = "log_analyzer"
+path = "src/bin/log_analyzer.rs"
+
+[features]
+simplify_formulas = []
+optimise_evaluation = []

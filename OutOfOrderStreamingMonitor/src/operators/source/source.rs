@@ -73,7 +73,7 @@ impl<G: Scope<Timestamp = TDataTime>> SourceBase<G> for Stream<G, Formula> {
 
         // create blue print to output handle
         let outputs = unary_frontier_n_out(self,exchange,"Source Base Stream", i, move |_cap, _info| {
-            let mut notifier = FrontierNotificator::default();
+            let mut notifier = FrontierNotificator::new();
             let mut dedup: Vec<HashMap<usize, HashSet<Formula>>> = Vec::from_iter(iter::repeat_with(HashMap::new).take(i));
 
             move |input, mut outputs| {

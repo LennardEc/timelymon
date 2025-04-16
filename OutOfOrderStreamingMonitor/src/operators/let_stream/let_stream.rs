@@ -27,8 +27,10 @@ impl<G: Scope<Timestamp = TDataTime>> LetBase<G> for MonitorStream<G> {
         }
 
         let out = stream.unary_frontier(Pipeline, "Let base", |_, _| {
+            let mut transmission_data = Vec::new();
             move |input, output| {
-                input.for_each(|time, transmission_data| {
+                input.for_each(|time, data| {
+                    data.swap(&mut transmission_data);
                     let mut buf : TransmissionType = Vec::with_capacity(8);
                     for transmission_type in transmission_data.drain(..) {
                         for (val, data) in transmission_type {

@@ -30,7 +30,7 @@ use monitor::types::FlowControl::{Controlled, Uncontrolled};
 #[derive(Debug, StructOpt)]
 #[structopt(name = "Timelymon", about = "Timelymon is a First-Order Monitoring tool which transparently supports parallel workers.")]
 pub struct ProgArgs {
-    /// Policy string. Example: "((Once [0, 7] A(x,y)) && B(y,z)) && (~Eventually [0, 7] C(z, x))"
+    /// Policy string. Example: "((ONCE [0, 7] A(x,y)) AND B(y,z)) AND (NOT EVENTUALLY [0, 7] C(z, x))"
     policy: String,
 
     /// Data set file. Example: data/50K50TS.csv. If not set Timelymon will expect a data stream from stdin
