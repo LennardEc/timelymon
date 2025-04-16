@@ -331,7 +331,9 @@ pub struct RerunableExperiment {
     retry_limit: usize,
     minimal_threshold_seconds: usize,
     time_out_seconds: usize,
-    verify_results: bool
+    verify_results: bool,
+
+    seeds: Vec<usize>
 }
 
 impl RerunableExperiment {
@@ -341,6 +343,7 @@ impl RerunableExperiment {
             raw_results: vec![],
             retry_limit, minimal_threshold_seconds,
             time_out_seconds, verify_results,
+            seeds: vec![]
         }
     }
 
@@ -370,6 +373,7 @@ impl ExecuteRerunableExperiment for RerunableExperiment {
             retry_limit,
             minimal_threshold_seconds,
             time_out_seconds, verify_results,
+            seeds: vec![]
         }
     }
 
@@ -428,8 +432,8 @@ impl ExecuteRerunableExperiment for RerunableExperiment {
         let timeout = Duration::from_secs(self.time_out_seconds as u64);
         let check_rate = 10u64;
 
-        let mut errors: HashMap<Tools, Vec<(usize, usize, usize, InputMode)>> = HashMap::new();
-        let mut time_outs: HashMap<Tools, Vec<(usize, usize, usize, InputMode)>> = HashMap::new();
+        let mut errors: HashMap<Tools, Vec<(usize, usize, usize, usize, usize, InputMode)>> = HashMap::new();
+        let mut time_outs: HashMap<Tools, Vec<(usize, usize, usize, usize, usize, InputMode)>> = HashMap::new();
 
         let mut setting = Vec::new();
         for num_ops in self.data_setup.operator_number_settings.clone() {
@@ -447,13 +451,11 @@ impl ExecuteRerunableExperiment for RerunableExperiment {
         let _ = set_current_dir(PATH_TO_EXPERIMENTS);
         for (num_ops, num_fv, run, data_set, tool) in setting {
             let path_to_folder = format!("{PATH_TO_EXPERIMENTS}/Operators_{num_ops}/Free_variables_{num_fv}/op{num_ops}fv{num_fv}i{run}/op{num_ops}fv{num_fv}i{run}");
-            println!("\n");
             match tool {
                 Tools::TimelyMon => run_timely(path_to_folder, self, num_ops, num_fv, run, data_set, timeout, check_rate, &mut errors, &mut time_outs),
                 Tools::VeriMon => run_mon(path_to_folder, self, Tools::VeriMon, num_ops, num_fv, run, data_set, timeout, check_rate, &mut errors, &mut time_outs),
                 Tools::MonPoly => run_mon(path_to_folder, self, Tools::MonPoly, num_ops, num_fv, run, data_set, timeout, check_rate, &mut errors, &mut time_outs)
             }
-            println!("\n");
         }
         let _ = set_current_dir(PATH_TO_EXPERIMENTS);
 
@@ -507,19 +509,18 @@ impl ExecuteRerunableExperiment for RerunableExperiment {
                     avgs.push(avg)
                 }
                 println!("\ndata set {:?} tool name {:?}:\n         {:?}\n         {:?}",set_size, tool_name, result, avgs);
-
             }
         }
     }
 }
 
-fn print_errors_and_time_outs(errors: &mut HashMap<Tools, Vec<(usize, usize, usize, InputMode)>>, time_outs: &mut HashMap<Tools, Vec<(usize, usize, usize, InputMode)>>) {
+fn print_errors_and_time_outs(errors: &mut HashMap<Tools, Vec<(usize, usize, usize, usize, usize, InputMode)>>, time_outs: &mut HashMap<Tools, Vec<(usize, usize, usize, usize, usize, InputMode)>>) {
     // todo can be modified and print the settings to run to isolate errors or time-outs
     if !errors.is_empty() {
         println!("Errors:");
         for (tool, error) in errors.iter() {
             println!("  Tool {:?}", tool);
-            for err in error { println!("    - {:?}", err); }
+            for err in error { println!("    - Num. Operators: {:?} FV: {:?} Data Set: {:?} Formula: {:?} Num. Worker: {:?} Input mode: {:?}", err.0, err.1, err.2, err.3, err.4, err.5); }
         }
         println!("");
     }
@@ -528,13 +529,14 @@ fn print_errors_and_time_outs(errors: &mut HashMap<Tools, Vec<(usize, usize, usi
         println!("Time Outs:");
         for (tool, time_out) in time_outs.iter() {
             println!("  Tool {:?}", tool);
-            for to in time_out { println!("    - {:?}", to); }
+            for to in time_out { println!("    - Num. Operators: {:?} FV: {:?} Data Set: {:?} Formula: {:?} Num. Worker: {:?} Input mode: {:?}", to.0, to.1, to.2, to.3, to.4, to.5); }
         }
         println!("");
     }
 }
 
-fn run_mon(name: String, rerun: &mut RerunableExperiment, tool: Tools, num_ops: usize, num_fv: usize, run: usize, data_set: usize, timeout: Duration, check_rate: u64, errors: &mut HashMap<Tools, Vec<(usize, usize, usize, InputMode)>>, time_outs: &mut HashMap<Tools, Vec<(usize, usize, usize, InputMode)>>){
+fn run_mon(name: String, rerun: &mut RerunableExperiment, tool: Tools, num_ops: usize, num_fv: usize, run: usize, data_set: usize, timeout: Duration, check_rate: u64, errors: &mut HashMap<Tools, Vec<(usize, usize, usize, usize, usize, InputMode)>>, time_outs: &mut HashMap<Tools, Vec<(usize, usize, usize, usize, usize, InputMode)>>){
+    let _ = Command::new(PATH_TO_VERIMON).arg("-h").output();
     let mut runresults = RunResult {
         tool: tool.clone(),
         id: RunParameters::Mode(num_ops, num_fv, run, data_set, 1usize),
@@ -554,7 +556,6 @@ fn run_mon(name: String, rerun: &mut RerunableExperiment, tool: Tools, num_ops: 
         };
 
         let start = Instant::now();
-        println!("Running: {} {}", PATH_TO_VERIMON, args.join(" "));
         let mut child = match Command::new(PATH_TO_VERIMON).args(&args)
             .stdout(Stdio::piped()).stderr(Stdio::piped()).process_group(0) .spawn() {
             Ok(c) => c,
@@ -576,14 +577,13 @@ fn run_mon(name: String, rerun: &mut RerunableExperiment, tool: Tools, num_ops: 
                 write_data_file(output, format!("{name}_result_{tool_name_lower}_{data_set}"), "".to_string(), false);
             }
             if !verify_monpoly_result(format!("{name}_result_verimon_{data_set}"), format!("{name}_result_{tool_name_lower}_{data_set}")) {
-                errors.entry(tool.clone()).or_insert_with(|| Vec::new()).push((num_ops, num_fv, data_set, InputMode::InOrder));
+                errors.entry(tool.clone()).or_insert_with(|| Vec::new()).push((num_ops, num_fv, data_set, run, 1usize, InputMode::InOrder));
                 println!("{tool_name} ==> ERROR in :Operators {num_ops} fv {num_fv} trace {data_set}");
             }
         } else {
             let _ = child.kill();
-            let x = child.wait();
-            println!("{:?}", x);
-            time_outs.entry(tool.clone()).or_insert_with(|| Vec::new()).push((num_ops, num_fv, data_set, InputMode::InOrder));
+            let _ = child.wait();
+            time_outs.entry(tool.clone()).or_insert_with(|| Vec::new()).push((num_ops, num_fv, data_set, run, 1usize, InputMode::InOrder));
             println!(" Time out");
             runresults.add_result(None);
         }
@@ -591,10 +591,11 @@ fn run_mon(name: String, rerun: &mut RerunableExperiment, tool: Tools, num_ops: 
     rerun.add_result(runresults);
 }
 
-fn run_timely(name: String, rerun: &mut RerunableExperiment, num_ops: usize, num_fv: usize, run: usize, data_set: usize, timeout: Duration, check_rate: u64, errors: &mut HashMap<Tools, Vec<(usize, usize, usize, InputMode)>>, time_outs: &mut HashMap<Tools, Vec<(usize, usize, usize, InputMode)>>) {
-    let path_to_formula = format!("{name}.mfotl");
+fn run_timely(name: String, rerun: &mut RerunableExperiment, num_ops: usize, num_fv: usize, run: usize, data_set: usize, timeout: Duration, check_rate: u64, errors: &mut HashMap<Tools, Vec<(usize, usize, usize, usize, usize, InputMode)>>, time_outs: &mut HashMap<Tools, Vec<(usize, usize, usize, usize, usize, InputMode)>>) {
+   let path_to_formula = format!("{name}.mfotl");
     for mode in rerun.data_setup.input_modes.clone() {
         for worker in rerun.data_setup.number_of_workers.clone() {
+            let _ = Command::new(PATH_TO_TIMELYMON).arg("-h").output();
             let mut runresults = RunResult {
                 tool: Tools::TimelyMon,
                 id: RunParameters::Mode(num_ops, num_fv, run, data_set, worker),
@@ -636,13 +637,13 @@ fn run_timely(name: String, rerun: &mut RerunableExperiment, num_ops: usize, num
                     println!("Timely {mode} {}", start.elapsed().as_micros() as usize);
                     runresults.add_result(Some(start.elapsed().as_micros() as usize));
                     if !verify_timely_result_new(format!("{name}_result_verimon_{data_set}"), format!("{name}_result_timely_{data_set}_{mode}.csv")) {
-                        errors.entry(Tools::TimelyMon).or_insert_with(|| Vec::new()).push((num_ops, num_fv, data_set, mode));
+                        errors.entry(Tools::TimelyMon).or_insert_with(|| Vec::new()).push((num_ops, num_fv, data_set, run, worker, mode));
                         println!("Timely ==> ERROR in: Operators {num_ops} fv {num_fv} trace {data_set}  mode {mode} ==========================");
                     }
                 } else {
                     let _ = child.kill();
                     let _ = child.wait();
-                    time_outs.entry(Tools::TimelyMon).or_insert_with(|| Vec::new()).push((num_ops, num_fv, data_set, mode));
+                    time_outs.entry(Tools::TimelyMon).or_insert_with(|| Vec::new()).push((num_ops, num_fv, data_set, run, worker, mode));
                     println!(" Time out xxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx");
                     runresults.add_result(None);
                 }
@@ -795,8 +796,6 @@ fn create_base_data_set(output_name: String, t: usize, minimal_threshold_seconds
         Err(_) => panic!("failed to spawn VeriMon Thread"),
     };
 
-    println!("Running: {} {}", PATH_TO_VERIMON, verimon_args.join(" "));
-
     while start.elapsed() < timeout {
         match child.try_wait() {
             Ok(Some(_)) => { break },
@@ -912,8 +911,8 @@ fn main() {
         free_variables_number_settings: vec![2],//, 10],
         number_of_formulas_per_setting: ranges_to_flat_vec(vec![0..10]),
         length_of_data_set: vec![50],
-        number_of_runs_per_setting: 1,
-        number_of_workers: vec![1, 6],
+        number_of_runs_per_setting: 3,
+        number_of_workers: vec![1],
         set_of_tools: vec![Tools::TimelyMon, Tools::MonPoly, Tools::VeriMon],
         input_modes: vec![InputMode::InOrder, InputMode::Reverse],//, InputMode::OooTuple, InputMode::Delay, InputMode::OooEpoch],
         delay_std_dev: 25.0,
@@ -942,7 +941,7 @@ fn main() {
         15,
         true);
 
-    //x.create_data();
+    x.create_data();
     x.run_experiment();
     //x.analyze_experiment();
 }
