@@ -1,0 +1,24 @@
+use std::fs::File;
+use std::io::{Read, Write};
+use bincode;
+use crate::persist_experiments::data_types::PersistedExperiment;
+
+fn save_to_file(obj: &mut PersistedExperiment, path: &str) {
+    if let Ok(mut file) = File::create(path) {
+        if let Ok(encoded) = bincode::serialize(obj) {
+            let _ = file.write_all(&encoded);
+        }
+    }
+}
+
+fn load_from_file(path: &str) -> PersistedExperiment {
+    if let Ok(mut file) = File::open(path) {
+        let mut bytes = Vec::new();
+        let _ = file.read_to_end(&mut bytes);
+        if let Ok(obj) = bincode::deserialize(&bytes) {
+            return obj
+        }
+    }
+
+    panic!("PersistedExperiment {path} couldn't be constructed");
+}
