@@ -150,10 +150,10 @@ impl RunResultAggregator for RunResult {
     }
 }
 
-#[derive(Serialize, Deserialize)]
+#[derive(Serialize, Deserialize, Clone)]
 pub struct ExperimentResults {
-    run_time_stamp: usize,
-    errors: HashMap<Tools, Vec<(usize, usize, usize, usize, usize, InputMode)>>,
-    time_outs: HashMap<Tools, Vec<(usize, usize, usize, usize, usize, InputMode)>>,
-    raw_results: Vec<RunResult>,
+    pub(crate) run_time_stamp: usize,
+    pub(crate) errors: HashMap<Tools, Vec<(usize, usize, usize, usize, usize, InputMode)>>,
+    pub(crate) time_outs: HashMap<Tools, Vec<(usize, usize, usize, usize, usize, InputMode)>>,
+    pub(crate) raw_results: Vec<RunResult>,
 }

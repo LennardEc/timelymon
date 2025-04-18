@@ -15,21 +15,26 @@ use std::env::{set_current_dir};
 use std::collections::{HashMap};
 use std::io::Read;
 use std::ops::Range;
-use std::time::{Duration};
+use std::time::{Duration, SystemTime, UNIX_EPOCH};
 use serde::{Deserialize, Serialize};
 
 use monitor::tools::paths::{PATH_TO_EXPERIMENTS};
 use monitor::tools::shared_types::InputMode;
-use crate::analysis::data_types::{RunResult, RunResultAggregator};
+use crate::analysis::data_types::{ExperimentResults, RunResult, RunResultAggregator};
 use crate::analysis::data_types::TaintedResult::TimeOutFree;
 use crate::data_creation::data_types::FormulaGeneratorSetup;
 use crate::data_creation::functions::{create_input_modes_file, missing_input_modes, setup_python, try_to_create_ground_truth};
 use crate::data_types::Tools;
+use crate::persist_experiments::data_types::PersistedExperiment;
+use crate::persist_experiments::functions::save_to_file;
 use crate::run_experiments::functions::{run_mon, run_timely};
 
-// make new generator run
+// Store the experiment receipt in RandomizedTestingFramework, that can be reproduced and rerun
+// each rerun can be added and compared to previous runs, allowing for differential performance testing
 
-#[derive(Serialize, Deserialize)]
+// Also allow to create new experiments that can then be used as a receipt
+
+#[derive(Serialize, Deserialize, Clone)]
 pub struct ExperimentSetup {
     operator_number_settings: Vec<usize>,
     free_variables_number_settings: Vec<usize>,
@@ -63,13 +68,17 @@ impl ExperimentSetup {
     }
 }
 
-
-
-#[derive(Serialize, Deserialize)]
+#[derive(Serialize, Deserialize, Clone)]
 pub struct RerunableExperiment {
+    experiment_data: RerunableExperimentData,
+    experiment_result: ExperimentResults
+}
+
+
+#[derive(Serialize, Deserialize, Clone)]
+pub struct RerunableExperimentData {
     data_setup: ExperimentSetup,
     formula_generator_setup: FormulaGeneratorSetup,
-    raw_results: Vec<RunResult>,
 
     retry_limit: usize,
     minimal_threshold_seconds: usize,
@@ -81,28 +90,34 @@ pub struct RerunableExperiment {
 
 impl RerunableExperiment {
     fn init(data_setup: ExperimentSetup, formula_generator_setup: FormulaGeneratorSetup, retry_limit: usize, minimal_threshold_seconds: usize, time_out_seconds: usize, verify_results: bool) -> Self {
-        RerunableExperiment {
-            data_setup, formula_generator_setup,
-            raw_results: vec![],
-            retry_limit, minimal_threshold_seconds,
-            time_out_seconds, verify_results,
-            formulas: HashMap::new()
-        }
+       RerunableExperiment {
+           experiment_data: RerunableExperimentData {
+               data_setup,
+               formula_generator_setup,
+               retry_limit,
+               minimal_threshold_seconds,
+               time_out_seconds,
+               verify_results,
+               formulas: HashMap::new(),
+           },
+           experiment_result: ExperimentResults {
+               run_time_stamp: 0, // will be set on persisting
+               errors: HashMap::new(),
+               time_outs: HashMap::new(),
+               raw_results: vec![],
+           },
+       }
     }
 
     fn add_result(&mut self, run: RunResult) {
-        self.raw_results.push(run);
+        self.experiment_result.raw_results.push(run);
     }
-}
-
-pub fn persist_experiment(file: String) -> RerunableExperiment {
-    todo!()
 }
 
 pub trait ExecuteRerunableExperiment {
     fn empty(dt: ExperimentSetup, fgs: FormulaGeneratorSetup, retry_limit: usize, minimal_threshold_seconds: usize, time_out_seconds: usize, verify_results: bool) -> Self;
-    fn init_with_existing(re: RerunableExperiment) -> Self;
-    fn create_data(&mut self);
+    fn init_from_existing(pe: PersistedExperiment) -> Self;
+    fn create_new_data(&mut self);
     fn run_experiment(&mut self);
     fn analyze_experiment(&mut self);
     fn store_experiment_setup(&mut self, file: String);
@@ -111,30 +126,56 @@ pub trait ExecuteRerunableExperiment {
 impl ExecuteRerunableExperiment for RerunableExperiment {
     fn empty(dt: ExperimentSetup, fgs: FormulaGeneratorSetup, retry_limit: usize, minimal_threshold_seconds: usize, time_out_seconds: usize, verify_results: bool) -> Self {
         RerunableExperiment {
-            data_setup: dt,
-            formula_generator_setup: fgs,
-            raw_results: vec![],
-            retry_limit,
-            minimal_threshold_seconds,
-            time_out_seconds, verify_results,
-            formulas: HashMap::new()
+            experiment_data: RerunableExperimentData {
+                data_setup: dt,
+                formula_generator_setup: fgs,
+                retry_limit, minimal_threshold_seconds,
+                time_out_seconds, verify_results,
+                formulas: HashMap::new(),
+            },
+            experiment_result: ExperimentResults {
+                run_time_stamp: 0,
+                errors: HashMap::new(),
+                time_outs: HashMap::new(),
+                raw_results: vec![],
+            },
         }
     }
 
-    fn init_with_existing(re: RerunableExperiment) -> Self {
+    fn init_from_existing(pe: PersistedExperiment) -> Self {
+        let mut settings = vec![];
+        for num_ops in pe.setup.experiment_data.data_setup.operator_number_settings.iter() {
+            for num_fv in pe.setup.experiment_data.data_setup.free_variables_number_settings.iter() {
+                for num in pe.setup.experiment_data.data_setup.number_of_formulas_per_setting.iter() {
+                    settings.push((num_ops.clone(), num_fv.clone(), num.clone()));
+                }
+            }
+        }
+
+        for (num_ops, num_fv, num) in settings.iter() {
+            // get and write formula
+            // write sig file
+            // generate ground truth
+            // build csv
+        }
+
+
+        //
+
+
         // given with formulas build sig by purge
         // create data set
         todo!()
     }
 
-    fn create_data(&mut self) {
+    fn create_new_data(&mut self) {
         setup_python();
         // write data to files
         if let Err(_) = set_current_dir(PATH_TO_EXPERIMENTS) { panic!("Experiment folder doesn't exists or cannot be accessed") }
         let mut settings = vec![];
-        for num_ops in self.data_setup.operator_number_settings.iter() {
-            for num_fv in self.data_setup.free_variables_number_settings.iter() {
-                for num in self.data_setup.number_of_formulas_per_setting.iter() {
+        for num_ops in self.experiment_data.data_setup.operator_number_settings.iter() {
+            for num_fv in self.experiment_data.data_setup.free_variables_number_settings.iter() {
+                for num in self.experiment_data.data_setup.number_of_formulas_per_setting.iter() {
                     settings.push((num_ops.clone(), num_fv.clone(), num.clone()));
                 }
             }
@@ -160,20 +201,21 @@ impl ExecuteRerunableExperiment for RerunableExperiment {
             let out_file_name = format!("{name_formula}/{setting_name}");
             if !Path::exists(formula_dir) {
                 let _ = DirBuilder::new().recursive(true).create(formula_dir);
-                self.formula_generator_setup.set_output_file(out_file_name.clone());
-                try_to_create_ground_truth(self.formula_generator_setup.clone(), *num_ops, *num_fv, out_file_name.clone(),
-                                           self.data_setup.length_of_data_set.clone(), self.data_setup.input_modes.clone(),
-                                           self.minimal_threshold_seconds.clone(), self.time_out_seconds, self.retry_limit, self.data_setup.delay_std_dev.clone(), self.data_setup.maximum_distance.clone());
+                self.experiment_data.formula_generator_setup.set_output_file(out_file_name.clone());
+                try_to_create_ground_truth(self.experiment_data.formula_generator_setup.clone(), *num_ops, *num_fv, out_file_name.clone(),
+                                           self.experiment_data.data_setup.length_of_data_set.clone(), self.experiment_data.data_setup.input_modes.clone(),
+                                           self.experiment_data.minimal_threshold_seconds.clone(), self.experiment_data.time_out_seconds, self.experiment_data.retry_limit,
+                                           self.experiment_data.data_setup.delay_std_dev.clone(), self.experiment_data.data_setup.maximum_distance.clone());
             } else {
-                for (mode, data_set) in missing_input_modes(out_file_name.clone(), self.data_setup.length_of_data_set.clone(), self.data_setup.input_modes.clone()) {
-                    create_input_modes_file(out_file_name.clone(), vec![data_set], vec![mode], self.data_setup.delay_std_dev.clone(), self.data_setup.maximum_distance.clone());
+                for (mode, data_set) in missing_input_modes(out_file_name.clone(), self.experiment_data.data_setup.length_of_data_set.clone(), self.experiment_data.data_setup.input_modes.clone()) {
+                    create_input_modes_file(out_file_name.clone(), vec![data_set], vec![mode], self.experiment_data.data_setup.delay_std_dev.clone(), self.experiment_data.data_setup.maximum_distance.clone());
                 }
             }
 
             if let Ok(mut file) = File::open(format!("{}.mfotl",out_file_name)) {
                 let mut formula = "".to_string();
                 let _ = file.read_to_string(&mut formula);
-                self.formulas
+                self.experiment_data.formulas
                     .entry(*num_ops).or_insert(HashMap::new())
                     .entry(*num_fv).or_insert(HashMap::new())
                     .entry(*num).or_insert(formula);
@@ -184,18 +226,15 @@ impl ExecuteRerunableExperiment for RerunableExperiment {
     }
 
     fn run_experiment(&mut self) {
-        let timeout = Duration::from_secs(self.time_out_seconds as u64);
+        let timeout = Duration::from_secs(self.experiment_data.time_out_seconds as u64);
         let check_rate = 10u64;
 
-        let mut errors: HashMap<Tools, Vec<(usize, usize, usize, usize, usize, InputMode)>> = HashMap::new();
-        let mut time_outs: HashMap<Tools, Vec<(usize, usize, usize, usize, usize, InputMode)>> = HashMap::new();
-
         let mut setting = Vec::new();
-        for num_ops in self.data_setup.operator_number_settings.clone() {
-            for num_fv in self.data_setup.free_variables_number_settings.clone() {
-                for run in self.data_setup.number_of_formulas_per_setting.clone() {
-                    for data_set in self.data_setup.length_of_data_set.clone() {
-                        for tool in self.data_setup.set_of_tools.clone() {
+        for num_ops in self.experiment_data.data_setup.operator_number_settings.clone() {
+            for num_fv in self.experiment_data.data_setup.free_variables_number_settings.clone() {
+                for run in self.experiment_data.data_setup.number_of_formulas_per_setting.clone() {
+                    for data_set in self.experiment_data.data_setup.length_of_data_set.clone() {
+                        for tool in self.experiment_data.data_setup.set_of_tools.clone() {
                             setting.push((num_ops, num_fv, run, data_set, tool));
                         }
                     }
@@ -207,14 +246,14 @@ impl ExecuteRerunableExperiment for RerunableExperiment {
         for (num_ops, num_fv, run, data_set, tool) in setting {
             let path_to_folder = format!("{PATH_TO_EXPERIMENTS}/Operators_{num_ops}/Free_variables_{num_fv}/op{num_ops}fv{num_fv}i{run}/op{num_ops}fv{num_fv}i{run}");
             match tool {
-                Tools::TimelyMon => run_timely(path_to_folder, self, num_ops, num_fv, run, data_set, timeout, check_rate, &mut errors, &mut time_outs),
-                Tools::VeriMon => run_mon(path_to_folder, self, Tools::VeriMon, num_ops, num_fv, run, data_set, timeout, check_rate, &mut errors, &mut time_outs),
-                Tools::MonPoly => run_mon(path_to_folder, self, Tools::MonPoly, num_ops, num_fv, run, data_set, timeout, check_rate, &mut errors, &mut time_outs)
+                Tools::TimelyMon => run_timely(path_to_folder, self, num_ops, num_fv, run, data_set, timeout, check_rate),
+                Tools::VeriMon => run_mon(path_to_folder, self, Tools::VeriMon, num_ops, num_fv, run, data_set, timeout, check_rate),
+                Tools::MonPoly => run_mon(path_to_folder, self, Tools::MonPoly, num_ops, num_fv, run, data_set, timeout, check_rate)
             }
         }
         let _ = set_current_dir(PATH_TO_EXPERIMENTS);
 
-        print_errors_and_time_outs(&mut errors, &mut time_outs);
+        print_errors_and_time_outs(&mut self.experiment_result.errors, &mut self.experiment_result.time_outs);
     }
 
     fn analyze_experiment(&mut self) {
@@ -222,7 +261,7 @@ impl ExecuteRerunableExperiment for RerunableExperiment {
         // assume only a single fv setting for now
         // group by data set size
         let mut data_sets: HashMap<usize, Vec<RunResult>> = HashMap::new();
-        for raw in self.raw_results.clone() {
+        for raw in self.experiment_result.raw_results.clone() {
             data_sets.entry(raw.id.clone().data_set()).or_insert_with(|| Vec::new()).push(raw);
         }
 
@@ -239,7 +278,7 @@ impl ExecuteRerunableExperiment for RerunableExperiment {
                     .then_with(|| a.id.clone().formula_num().cmp(&b.id.clone().formula_num())));
 
                 let mut result = Vec::new();
-                let n = self.data_setup.number_of_formulas_per_setting.len();
+                let n = self.experiment_data.data_setup.number_of_formulas_per_setting.len();
                 let mut chunk = Vec::with_capacity(n); // is points
 
                 for mut item in t_runs {
@@ -268,16 +307,32 @@ impl ExecuteRerunableExperiment for RerunableExperiment {
         }
     }
 
-    fn store_experiment_setup(&mut self, file: String) {
-        // collect all formulas
-        // store all self.data_setup
-        // store self.formula_generator_setup
-        // all meta data
+    fn store_experiment_setup(&mut self, name: String) {
+        // if exists add existing one
 
-        // store an associated collection of results
-        // including errors and time outs
-        // but also time for comparison
-        todo!()
+        // else add a new one
+
+        // write to local_storage in RandomizedTestingFramework
+        let unix_time = SystemTime::now()
+            .duration_since(UNIX_EPOCH)
+            .unwrap()
+            .as_secs() as usize;
+
+        // todo make errors and timeout part of run
+        let x = ExperimentResults {
+            run_time_stamp: unix_time,
+            errors: Default::default(),
+            time_outs: Default::default(),
+            raw_results: self.experiment_result.raw_results.clone(),
+        };
+
+        // todo populate metadata
+        let mut pe = PersistedExperiment {
+            name: name.clone(), setup: self.clone(),
+            previous_results: vec![(vec![], x)],
+        };
+
+        save_to_file(&mut pe, &*name);
     }
 }
 
@@ -344,7 +399,7 @@ fn main() {
         15,
         true);
 
-    x.create_data();
+    x.create_new_data();
     //x.run_experiment();
     //x.analyze_experiment();
 }
