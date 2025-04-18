@@ -141,7 +141,6 @@ pub fn generate_formula(setup: FormulaGeneratorSetup, num_op: usize, fv: usize, 
     let python_script = "/Users/krq770/CLionProjects/FormulaGenerator/gen_for.py";
     let python_venv_cmd = "/Users/krq770/CLionProjects/FormulaGenerator/formula_venv/bin/python";
 
-    // todo make tool write seed as well
     // call new tool
     let gen_args_tmp = formula_generator_setup_to_args(setup, num_op, fv);
     let gen_args: Vec<&str> = gen_args_tmp.iter().map(|s| s.as_str()).collect();
