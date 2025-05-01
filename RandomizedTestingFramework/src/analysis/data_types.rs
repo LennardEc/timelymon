@@ -47,12 +47,22 @@ pub enum TaintedResult {
     TimeOutIncluded(usize, Option<f64>)
 }
 
+impl TaintedResult {
+    pub fn to_string(self) -> String {
+        match self {
+            TimeOutFree(x) => format!("Time out free {x}"),
+            TimeOutIncluded(x, y) => format!("{x} Time outs, tainted average {:?}", y)
+        }
+    }
+}
+
 pub trait RunResultAggregator {
     fn add_result(&mut self, opt: Option<usize>);
     fn all_runs(&mut self) -> Vec<Option<usize>>;
     fn min(&mut self) -> Option<usize>;
     fn max(&mut self) -> Option<usize>;
     fn average(&mut self) -> TaintedResult;
+    fn tainted_average(&mut self, default_val: usize) -> f64;
     fn median(&mut self) -> TaintedResult;
     fn standard_deviation(&mut self) -> TaintedResult;
 }
@@ -93,6 +103,19 @@ impl RunResultAggregator for RunResult {
                 TimeOutIncluded(time_outs, Some(nums / num_elems))
             }
         }
+    }
+
+    fn tainted_average(&mut self, default_val: usize) -> f64 {
+        let nums: Vec<usize> = self.runs.iter().map(|x| {
+            match x {
+                None => default_val,
+                Some(x) => *x
+            }
+
+        }).collect();
+
+        let sum: usize = nums.iter().sum();
+        sum as f64 / nums.len() as f64
     }
 
     fn median(&mut self) -> TaintedResult {

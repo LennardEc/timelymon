@@ -1,0 +1,126 @@
+use std::collections::HashMap;
+use itertools::Itertools;
+use polars::frame::DataFrame;
+use polars::prelude::{NamedFrom, PlSmallStr, Series};
+
+use tabled::Table;
+use crate::analysis::data_types::{ExperimentResults, RunResultAggregator};
+
+pub fn single_run_analysis(res: ExperimentResults, num_runs: usize, time_out: usize) {
+    fn min_max_naive(values: Vec<f64>) -> Option<(f64, f64)> {
+        if values.is_empty() { return None; }
+        let mut min = values[0];
+        let mut max = values[0];
+        for &value in values.iter() {
+            if value < min { min = value; }
+            if value > max { max = value; }
+        }
+        Some((min, max))
+    }
+
+    // create a report
+    struct NamedTable {
+        num_ops: usize,
+        length_data_set: usize,
+        table: Table
+    }
+
+    struct NamedDataFrame {
+        num_ops: usize,
+        length_data_set: usize,
+        frame: DataFrame
+    }
+
+    // one table per operator and data set setting
+    let mut frames: Vec<NamedDataFrame> = vec![];
+
+    let mut grouped_by_size_and_op = HashMap::new();
+    for run in res.raw_results.clone() {
+        let size = run.id.clone().data_set();
+        let ops = run.id.clone().num_ops();
+        grouped_by_size_and_op
+            .entry(size).or_insert(HashMap::new())
+            .entry(ops).or_insert(Vec::new()).push(run);
+    }
+
+    let mut data_set_sizes = grouped_by_size_and_op.keys();
+    for kez in data_set_sizes.sorted() {
+        let sub_map = grouped_by_size_and_op.get(kez).unwrap();
+        let ops_num = sub_map.keys();
+        for key in ops_num.sorted() {
+            let mut tmp_data_frame = DataFrame::empty();
+            // group tools by name and input order
+            let mut aggr_tool = HashMap::new();
+            for raw in sub_map.get(key).unwrap() {
+                let tool_name = raw.tool.clone();
+                let order_type = raw.order.clone();
+                aggr_tool
+                    .entry(tool_name).or_insert(HashMap::new())
+                    .entry(order_type).or_insert(Vec::new()).push(raw.clone());
+            }
+
+            let kkey = aggr_tool.keys();
+            for key in kkey.sorted() {
+                let inner_map = aggr_tool.get(key).unwrap();
+                let order_key = inner_map.keys();
+                for ke in order_key.sorted() {
+                    let mut res = inner_map.get(ke).unwrap().clone();
+                    res.sort_by_key(|run| run.id.clone().worker());
+
+                    for (worker, grp) in &res.into_iter().group_by(|elem| elem.id.clone().worker()) {
+                        let mut tmp_res: Vec<f64> = grp.into_iter().map(|g| g.clone().tainted_average(time_out)).collect();
+                        let (min, max) = min_max_naive(tmp_res.clone()).unwrap();
+                        let average: f64 = tmp_res.iter().sum::<f64>() / tmp_res.len() as f64;
+                        tmp_res.append(&mut vec![min, max, average]);
+                        let _ = tmp_data_frame.with_column(Series::new(PlSmallStr::from(format!("{key} {ke} {}", worker)), tmp_res));
+                    }
+                }
+            }
+
+            let columns = tmp_data_frame.get_columns().iter().map(|s| s.f64().unwrap()).collect::<Vec<_>>();
+
+            let row_min: Vec<f64> = (0..(tmp_data_frame.height()))
+                .map(|row_idx| {
+                    let row = columns.iter().map(|col| col.get(row_idx).unwrap_or(f64::NAN)).collect::<Vec<f64>>();
+                    let (min,_) = min_max_naive(row.clone()).unwrap();
+                    min
+                }).collect();
+
+            let row_max: Vec<f64> = (0..(tmp_data_frame.height()))
+                .map(|row_idx| {
+                    let row = columns.iter().map(|col| col.get(row_idx).unwrap_or(f64::NAN)).collect::<Vec<f64>>();
+                    let (_, max) = min_max_naive(row.clone()).unwrap();
+                    max
+                }).collect();
+
+            let row_avg: Vec<f64> = (0..(tmp_data_frame.height())).
+                map(|row_idx| {
+                    let row = columns.iter()
+                        .map(|col| col.get(row_idx).unwrap_or(f64::NAN)).collect::<Vec<f64>>()
+                        .iter().sum::<f64>();
+                    row / columns.len() as f64
+                }).collect();
+
+            let _ = tmp_data_frame.with_column(Series::new(PlSmallStr::from(format!("Min")), row_min));
+            let _ = tmp_data_frame.with_column(Series::new(PlSmallStr::from(format!("Max")), row_max));
+            let _ = tmp_data_frame.with_column(Series::new(PlSmallStr::from(format!("Avg")), row_avg));
+
+            // sort by worker
+            frames.push(NamedDataFrame {
+                num_ops: *key,
+                length_data_set: *kez,
+                frame: tmp_data_frame,
+            })
+        }
+    }
+
+    for t in frames {
+        println!("Operators {} with {} Time-Points\n{:?}", t.num_ops, t.length_data_set, t.frame);
+    }
+
+    // scalability plots per formula over different data sets sizes
+}
+
+fn multiple_run_analysis() {
+
+}

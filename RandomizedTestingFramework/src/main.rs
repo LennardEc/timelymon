@@ -16,17 +16,20 @@ use std::collections::{HashMap, HashSet};
 use std::fs;
 use std::io::Read;
 use std::ops::Range;
+use std::process::Command;
 use std::time::{Duration, SystemTime, UNIX_EPOCH};
 use serde::{Deserialize, Serialize};
 use monitor::{Expr, generate_evaluation_plan, parse_formula};
 
-use monitor::tools::paths::{PATH_TO_EXPERIMENTS, PATH_TO_LOCAL_STORAGE};
+use monitor::tools::paths::{PATH_TO_EXPERIMENTS, PATH_TO_LOCAL_STORAGE, PATH_TO_REPLAYER};
+use monitor::tools::shared_functions::write_data_file;
 use monitor::tools::shared_types::InputMode;
 use monitor::types::extract_base_blue_prints;
 use crate::analysis::data_types::{ExperimentResults, RunResult, RunResultAggregator};
 use crate::analysis::data_types::TaintedResult::TimeOutFree;
+use crate::analysis::functions::single_run_analysis;
 use crate::data_creation::data_types::FormulaGeneratorSetup;
-use crate::data_creation::functions::{create_input_modes_file, missing_input_modes, setup_python, try_to_create_ground_truth};
+use crate::data_creation::functions::{create_base_data_set, create_input_modes_file, missing_input_modes, setup_python, try_to_create_ground_truth};
 use crate::data_types::Tools;
 use crate::persist_experiments::data_types::PersistedExperiment;
 use crate::persist_experiments::functions::{load_from_file, save_to_file};
@@ -122,15 +125,15 @@ impl RerunableExperiment {
 pub trait ExecuteRerunableExperiment {
     fn init(name: String, dt: ExperimentSetup, fgs: FormulaGeneratorSetup, retry_limit: usize, minimal_threshold_seconds: usize, time_out_seconds: usize, verify_results: bool) -> Self;
     fn init_from_existing(name: String) -> Self;
-    fn create_new_data(&mut self);
     fn run_experiment(&mut self);
     fn analyze_experiment(&mut self);
     fn store_experiment_setup(&mut self, file: String, meta_data: Vec<String>);
+    fn load_previous_results(&mut self, name: String) -> Vec<(Vec<String>, ExperimentResults)>;
 }
 
 impl ExecuteRerunableExperiment for RerunableExperiment {
     fn init(name: String, dt: ExperimentSetup, fgs: FormulaGeneratorSetup, retry_limit: usize, minimal_threshold_seconds: usize, time_out_seconds: usize, verify_results: bool) -> Self {
-        RerunableExperiment {
+        let mut re = RerunableExperiment {
             experiment_data: RerunableExperimentData {
                 name,
                 data_setup: dt,
@@ -145,7 +148,63 @@ impl ExecuteRerunableExperiment for RerunableExperiment {
                 time_outs: HashMap::new(),
                 raw_results: vec![],
             },
+        };
+
+        setup_python();
+        // write data to files
+        if let Err(_) = set_current_dir(PATH_TO_EXPERIMENTS) { panic!("Experiment folder doesn't exists or cannot be accessed") }
+        let mut settings = vec![];
+        for num_ops in re.experiment_data.data_setup.operator_number_settings.iter() {
+            for num_fv in re.experiment_data.data_setup.free_variables_number_settings.iter() {
+                for num in re.experiment_data.data_setup.number_of_formulas_per_setting.iter() {
+                    settings.push((num_ops.clone(), num_fv.clone(), num.clone()));
+                }
+            }
         }
+
+        for (num_ops, num_fv, num) in settings.iter() {
+            println!("Initialize Operators {num_ops} Free variables {num_fv} Number {}", num+1);
+
+            // num operators
+            let op_name = format!("{PATH_TO_EXPERIMENTS}/Operators_{}", num_ops);
+            let dir_name = Path::new(&op_name);
+            if !Path::exists(dir_name) { let _ = DirBuilder::new().create(dir_name); }
+
+            // free variables
+            let fv_name = format!("{}/Free_variables_{num_fv}", op_name);
+            let sub_dir_name = Path::new(&fv_name);
+            if !Path::exists(sub_dir_name) { let _ = DirBuilder::new().create(sub_dir_name); }
+
+            // num formulas
+            let setting_name = format!("op{num_ops}fv{num_fv}i{num}");
+            let name_formula = format!("{fv_name}/{setting_name}");
+            let formula_dir = Path::new(&name_formula);
+            let out_file_name = format!("{name_formula}/{setting_name}");
+            if !Path::exists(formula_dir) {
+                let _ = DirBuilder::new().recursive(true).create(formula_dir);
+                re.experiment_data.formula_generator_setup.set_output_file(out_file_name.clone());
+                try_to_create_ground_truth(re.experiment_data.formula_generator_setup.clone(), *num_ops, *num_fv, out_file_name.clone(),
+                                           re.experiment_data.data_setup.length_of_data_set.clone(), re.experiment_data.data_setup.input_modes.clone(),
+                                           re.experiment_data.minimal_threshold_seconds.clone(), re.experiment_data.time_out_seconds, re.experiment_data.retry_limit,
+                                           re.experiment_data.data_setup.delay_std_dev.clone(), re.experiment_data.data_setup.maximum_distance.clone());
+            } else {
+                for (mode, data_set) in missing_input_modes(out_file_name.clone(), re.experiment_data.data_setup.length_of_data_set.clone(), re.experiment_data.data_setup.input_modes.clone()) {
+                    create_input_modes_file(out_file_name.clone(), vec![data_set], vec![mode], re.experiment_data.data_setup.delay_std_dev.clone(), re.experiment_data.data_setup.maximum_distance.clone());
+                }
+            }
+
+            if let Ok(mut file) = File::open(format!("{}.mfotl",out_file_name)) {
+                let mut formula = "".to_string();
+                let _ = file.read_to_string(&mut formula);
+                re.experiment_data.formulas
+                    .entry(*num_ops).or_insert(HashMap::new())
+                    .entry(*num_fv).or_insert(HashMap::new())
+                    .entry(*num).or_insert(formula);
+            }
+        }
+
+        let _ = set_current_dir(PATH_TO_EXPERIMENTS);
+        re
     }
 
     fn init_from_existing(name: String) -> Self {
@@ -158,6 +217,9 @@ impl ExecuteRerunableExperiment for RerunableExperiment {
                 }
             }
         }
+
+        let _ = fs::remove_dir_all(format!("{PATH_TO_EXPERIMENTS}"));
+        let _ = fs::create_dir(format!("{PATH_TO_EXPERIMENTS}"));
 
         for (num_ops, num_fv, num) in settings.iter() {
             // create path
@@ -199,77 +261,45 @@ impl ExecuteRerunableExperiment for RerunableExperiment {
             let _ = fs::write(format!("{out_file_name}.sig"), sig);
             let _ = fs::write(format!("{out_file_name}.mfotl"), formula);
 
-            // generate ground truth
-
             // build csv
-        }
+            for (mode, data_set) in missing_input_modes(out_file_name.clone(), pe.setup.experiment_data.data_setup.length_of_data_set.clone(), pe.setup.experiment_data.data_setup.input_modes.clone()) {
+                create_input_modes_file(out_file_name.clone(), vec![data_set], vec![mode], pe.setup.experiment_data.data_setup.delay_std_dev.clone(), pe.setup.experiment_data.data_setup.maximum_distance.clone());
+            }
 
+            // generate ground truth
+            for data_set in pe.setup.experiment_data.data_setup.length_of_data_set.clone() {
+                // replayer
+                let binding = &*format!("{out_file_name}_{data_set}.csv");
+                let replayer_args = vec![
+                    "-cp", PATH_TO_REPLAYER, "org.example.Replayer",
+                    "-f", "verimon", "-a", "0", binding
+                ];
+                if let Ok(out) = Command::new("java").args(&replayer_args).output() {
+                    write_data_file(out, format!("{out_file_name}_verimon_{data_set}"), "".to_string(), true);
+                } else { panic!("CSV {out_file_name} could not be replayed into VeriMon format") }
 
-        //
-
-
-        // given with formulas build sig by purge
-        // create data set
-
-        // add run
-        todo!()
-    }
-
-    fn create_new_data(&mut self) {
-        setup_python();
-        // write data to files
-        if let Err(_) = set_current_dir(PATH_TO_EXPERIMENTS) { panic!("Experiment folder doesn't exists or cannot be accessed") }
-        let mut settings = vec![];
-        for num_ops in self.experiment_data.data_setup.operator_number_settings.iter() {
-            for num_fv in self.experiment_data.data_setup.free_variables_number_settings.iter() {
-                for num in self.experiment_data.data_setup.number_of_formulas_per_setting.iter() {
-                    settings.push((num_ops.clone(), num_fv.clone(), num.clone()));
-                }
+                create_base_data_set(out_file_name.clone(), data_set, pe.setup.experiment_data.minimal_threshold_seconds, pe.setup.experiment_data.time_out_seconds);
             }
         }
 
-        for (num_ops, num_fv, num) in settings.iter() {
-            println!("Initialize Operators {num_ops} Free variables {num_fv} Number {}", num+1);
-
-            // num operators
-            let op_name = format!("{PATH_TO_EXPERIMENTS}/Operators_{}", num_ops);
-            let dir_name = Path::new(&op_name);
-            if !Path::exists(dir_name) { let _ = DirBuilder::new().create(dir_name); }
-
-            // free variables
-            let fv_name = format!("{}/Free_variables_{num_fv}", op_name);
-            let sub_dir_name = Path::new(&fv_name);
-            if !Path::exists(sub_dir_name) { let _ = DirBuilder::new().create(sub_dir_name); }
-
-            // num formulas
-            let setting_name = format!("op{num_ops}fv{num_fv}i{num}");
-            let name_formula = format!("{fv_name}/{setting_name}");
-            let formula_dir = Path::new(&name_formula);
-            let out_file_name = format!("{name_formula}/{setting_name}");
-            if !Path::exists(formula_dir) {
-                let _ = DirBuilder::new().recursive(true).create(formula_dir);
-                self.experiment_data.formula_generator_setup.set_output_file(out_file_name.clone());
-                try_to_create_ground_truth(self.experiment_data.formula_generator_setup.clone(), *num_ops, *num_fv, out_file_name.clone(),
-                                           self.experiment_data.data_setup.length_of_data_set.clone(), self.experiment_data.data_setup.input_modes.clone(),
-                                           self.experiment_data.minimal_threshold_seconds.clone(), self.experiment_data.time_out_seconds, self.experiment_data.retry_limit,
-                                           self.experiment_data.data_setup.delay_std_dev.clone(), self.experiment_data.data_setup.maximum_distance.clone());
-            } else {
-                for (mode, data_set) in missing_input_modes(out_file_name.clone(), self.experiment_data.data_setup.length_of_data_set.clone(), self.experiment_data.data_setup.input_modes.clone()) {
-                    create_input_modes_file(out_file_name.clone(), vec![data_set], vec![mode], self.experiment_data.data_setup.delay_std_dev.clone(), self.experiment_data.data_setup.maximum_distance.clone());
-                }
-            }
-
-            if let Ok(mut file) = File::open(format!("{}.mfotl",out_file_name)) {
-                let mut formula = "".to_string();
-                let _ = file.read_to_string(&mut formula);
-                self.experiment_data.formulas
-                    .entry(*num_ops).or_insert(HashMap::new())
-                    .entry(*num_fv).or_insert(HashMap::new())
-                    .entry(*num).or_insert(formula);
-            }
+        RerunableExperiment {
+            experiment_data: RerunableExperimentData {
+                name,
+                data_setup: pe.setup.experiment_data.data_setup,
+                formula_generator_setup: pe.setup.experiment_data.formula_generator_setup,
+                retry_limit: pe.setup.experiment_data.retry_limit,
+                minimal_threshold_seconds: pe.setup.experiment_data.minimal_threshold_seconds,
+                time_out_seconds: pe.setup.experiment_data.time_out_seconds,
+                verify_results: pe.setup.experiment_data.verify_results,
+                formulas: pe.setup.experiment_data.formulas,
+            },
+            experiment_result: ExperimentResults {
+                run_time_stamp: 0,
+                errors: HashMap::new(),
+                time_outs: HashMap::new(),
+                raw_results: vec![],
+            },
         }
-
-        let _ = set_current_dir(PATH_TO_EXPERIMENTS);
     }
 
     fn run_experiment(&mut self) {
@@ -320,56 +350,15 @@ impl ExecuteRerunableExperiment for RerunableExperiment {
     }
 
     fn analyze_experiment(&mut self) {
-        // if experiment already exists do analysis for all runs else single
-
-
-        // todo very basic not considering time_out no convenient print format and/or data format
-        // assume only a single fv setting for now
-        // group by data set size
-        let mut data_sets: HashMap<usize, Vec<RunResult>> = HashMap::new();
-        for raw in self.experiment_result.raw_results.clone() {
-            data_sets.entry(raw.id.clone().data_set()).or_insert_with(|| Vec::new()).push(raw);
-        }
-
-        for (set_size, raws) in data_sets.iter() {
-            let mut agg_tools: HashMap<(Tools, usize, InputMode), Vec<RunResult>> = HashMap::new();
-            for raw in raws.clone() {
-                agg_tools.entry((raw.tool.clone(), raw.id.clone().worker(), raw.order.clone())).or_insert_with(|| Vec::new()).push(raw.clone());
-            }
-
-            for (tool_name, tool_runs) in agg_tools.iter() {
-                let mut t_runs = tool_runs.clone();
-
-                t_runs.sort_by(|a, b| a.id.clone().num_ops().cmp(&b.id.clone().num_ops())
-                    .then_with(|| a.id.clone().formula_num().cmp(&b.id.clone().formula_num())));
-
-                let mut result = Vec::new();
-                let n = self.experiment_data.data_setup.number_of_formulas_per_setting.len();
-                let mut chunk = Vec::with_capacity(n); // is points
-
-                for mut item in t_runs {
-                    if let TimeOutFree(s) = item.average() {
-                        chunk.push(s);
-                    }
-
-                    if chunk.len() == n {
-                        result.push(chunk);
-                        chunk = Vec::with_capacity(n);
-                    }
-                }
-
-                let mut avgs = vec![];
-                for ts in result.clone() {
-                    let mut sum = 0f64;
-                    for t in ts {
-                        sum += t;
-                    }
-
-                    let avg = sum/ (n as f64);
-                    avgs.push(avg)
-                }
-                println!("\ndata set {:?} tool name {:?}:\n         {:?}\n         {:?}",set_size, tool_name, result, avgs);
-            }
+        let prev_res = self.load_previous_results(self.experiment_data.name.clone());
+        if prev_res.is_empty() {
+            single_run_analysis(self.experiment_result.clone(), self.experiment_data.data_setup.number_of_formulas_per_setting.len(), self.experiment_data.time_out_seconds.clone())
+        } else {
+            /*println!("multiple {:?}", self.experiment_result.raw_results);
+            for (_, p) in prev_res {
+                single_run_analysis(p, self.experiment_data.data_setup.number_of_formulas_per_setting.len(), self.experiment_data.time_out_seconds.clone())
+            }*/
+            //multiple_analysis
         }
     }
 
@@ -382,7 +371,7 @@ impl ExecuteRerunableExperiment for RerunableExperiment {
         let path = Path::new(path_str);
         if Path::exists(path) {
             // only add current result
-            let mut pe = load_from_file(path.as_ref());
+            let mut pe = load_from_file(path_str);
             pe.previous_results.push((meta_data, self.experiment_result.clone()));
             save_to_file(&mut pe, path_str);
         } else {
@@ -391,8 +380,13 @@ impl ExecuteRerunableExperiment for RerunableExperiment {
                 name: name.clone(), setup: self.clone(),
                 previous_results: vec![(meta_data, self.experiment_result.clone())],
             };
-            save_to_file(&mut pe, &*name);
+            save_to_file(&mut pe, &*path_str);
         }
+    }
+
+    fn load_previous_results(&mut self, name: String) -> Vec<(Vec<String>, ExperimentResults)> {
+        let experiment = format!("{PATH_TO_LOCAL_STORAGE}/{name}");
+        if Path::exists(Path::new(&experiment)) { load_from_file(&*experiment).previous_results } else { vec![] }
     }
 }
 
@@ -404,12 +398,12 @@ fn main() {
     }
 
     let dt = ExperimentSetup {
-        operator_number_settings: vec![5,10,15,20,25,35,40],//,20,25],//15, 25, 35],//, 40, 60],
+        operator_number_settings: vec![5,10],//,15,20,25,35,40],//,20,25],//15, 25, 35],//, 40, 60],
         free_variables_number_settings: vec![2],//, 10],
-        number_of_formulas_per_setting: ranges_to_flat_vec(vec![0..25]),
+        number_of_formulas_per_setting: ranges_to_flat_vec(vec![0..2]),
         length_of_data_set: vec![50],
-        number_of_runs_per_setting: 3,
-        number_of_workers: vec![1],
+        number_of_runs_per_setting: 1,
+        number_of_workers: vec![1,6],
         set_of_tools: vec![Tools::TimelyMon, Tools::MonPoly, Tools::VeriMon],
         input_modes: vec![InputMode::InOrder, InputMode::Reverse],//, InputMode::OooTuple, InputMode::Delay, InputMode::OooEpoch],
         delay_std_dev: 25.0,
@@ -431,7 +425,7 @@ fn main() {
     };
 
     let mut x = RerunableExperiment::init(
-        "x".to_string(),
+        "Test".to_string(),
         dt,
         fgs,
         40,
@@ -439,7 +433,8 @@ fn main() {
         15,
         true);
 
-    x.create_new_data();
+    //x.create_new_data();
     //x.run_experiment();
-    //x.analyze_experiment();
+    x.analyze_experiment();
+    x.store_experiment_setup(format!("Test"), vec![format!("Testi")]);
 }

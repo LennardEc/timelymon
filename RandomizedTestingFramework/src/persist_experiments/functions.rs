@@ -5,9 +5,7 @@ use crate::persist_experiments::data_types::PersistedExperiment;
 
 pub fn save_to_file(obj: &mut PersistedExperiment, path: &str) {
     if let Ok(mut file) = File::create(path) {
-        if let Ok(encoded) = bincode::serialize(obj) {
-            let _ = file.write_all(&encoded);
-        }
+        if let Ok(encoded) = bincode::serialize(obj) { let _ = file.write_all(&encoded); }
     }
 }
 

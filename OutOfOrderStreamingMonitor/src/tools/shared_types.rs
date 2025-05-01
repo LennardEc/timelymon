@@ -1,7 +1,7 @@
 use std::fmt;
 use serde::{Deserialize, Serialize};
 
-#[derive(Clone, Copy, PartialEq, Debug, Eq, Hash, Serialize, Deserialize)]
+#[derive(Ord, PartialOrd, Clone, Copy, PartialEq, Debug, Eq, Hash, Serialize, Deserialize)]
 pub enum InputMode {
     InOrder, OooTuple, OooEpoch, Delay, Reverse
 }
