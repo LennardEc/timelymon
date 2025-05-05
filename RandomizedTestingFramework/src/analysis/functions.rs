@@ -6,18 +6,7 @@ use polars::prelude::{NamedFrom, PlSmallStr, Series};
 use tabled::Table;
 use crate::analysis::data_types::{ExperimentResults, RunResultAggregator};
 
-pub fn single_run_analysis(res: ExperimentResults, num_runs: usize, time_out: usize) {
-    fn min_max_naive(values: Vec<f64>) -> Option<(f64, f64)> {
-        if values.is_empty() { return None; }
-        let mut min = values[0];
-        let mut max = values[0];
-        for &value in values.iter() {
-            if value < min { min = value; }
-            if value > max { max = value; }
-        }
-        Some((min, max))
-    }
-
+pub fn single_run_analysis(res: ExperimentResults, time_out: usize) {
     // create a report
     struct NamedTable {
         num_ops: usize,
@@ -33,14 +22,11 @@ pub fn single_run_analysis(res: ExperimentResults, num_runs: usize, time_out: us
 
     // one table per operator and data set setting
     let mut frames: Vec<NamedDataFrame> = vec![];
-
     let mut grouped_by_size_and_op = HashMap::new();
     for run in res.raw_results.clone() {
-        let size = run.id.clone().data_set();
-        let ops = run.id.clone().num_ops();
         grouped_by_size_and_op
-            .entry(size).or_insert(HashMap::new())
-            .entry(ops).or_insert(Vec::new()).push(run);
+            .entry(run.id.clone().data_set()).or_insert(HashMap::new())
+            .entry(run.id.clone().num_ops()).or_insert(Vec::new()).push(run);
     }
 
     let mut data_set_sizes = grouped_by_size_and_op.keys();
@@ -66,7 +52,6 @@ pub fn single_run_analysis(res: ExperimentResults, num_runs: usize, time_out: us
                 for ke in order_key.sorted() {
                     let mut res = inner_map.get(ke).unwrap().clone();
                     res.sort_by_key(|run| run.id.clone().worker());
-
                     for (worker, grp) in &res.into_iter().group_by(|elem| elem.id.clone().worker()) {
                         let mut tmp_res: Vec<f64> = grp.into_iter().map(|g| g.clone().tainted_average(time_out)).collect();
                         let (min, max) = min_max_naive(tmp_res.clone()).unwrap();
@@ -77,40 +62,12 @@ pub fn single_run_analysis(res: ExperimentResults, num_runs: usize, time_out: us
                 }
             }
 
-            let columns = tmp_data_frame.get_columns().iter().map(|s| s.f64().unwrap()).collect::<Vec<_>>();
-
-            let row_min: Vec<f64> = (0..(tmp_data_frame.height()))
-                .map(|row_idx| {
-                    let row = columns.iter().map(|col| col.get(row_idx).unwrap_or(f64::NAN)).collect::<Vec<f64>>();
-                    let (min,_) = min_max_naive(row.clone()).unwrap();
-                    min
-                }).collect();
-
-            let row_max: Vec<f64> = (0..(tmp_data_frame.height()))
-                .map(|row_idx| {
-                    let row = columns.iter().map(|col| col.get(row_idx).unwrap_or(f64::NAN)).collect::<Vec<f64>>();
-                    let (_, max) = min_max_naive(row.clone()).unwrap();
-                    max
-                }).collect();
-
-            let row_avg: Vec<f64> = (0..(tmp_data_frame.height())).
-                map(|row_idx| {
-                    let row = columns.iter()
-                        .map(|col| col.get(row_idx).unwrap_or(f64::NAN)).collect::<Vec<f64>>()
-                        .iter().sum::<f64>();
-                    row / columns.len() as f64
-                }).collect();
-
-            let _ = tmp_data_frame.with_column(Series::new(PlSmallStr::from(format!("Min")), row_min));
-            let _ = tmp_data_frame.with_column(Series::new(PlSmallStr::from(format!("Max")), row_max));
-            let _ = tmp_data_frame.with_column(Series::new(PlSmallStr::from(format!("Avg")), row_avg));
+            let _ = tmp_data_frame.with_column(Series::new(PlSmallStr::from(format!("Min")), row_min(tmp_data_frame.clone())));
+            let _ = tmp_data_frame.with_column(Series::new(PlSmallStr::from(format!("Max")), row_max(tmp_data_frame.clone())));
+            let _ = tmp_data_frame.with_column(Series::new(PlSmallStr::from(format!("Avg")), row_avg(tmp_data_frame.clone())));
 
             // sort by worker
-            frames.push(NamedDataFrame {
-                num_ops: *key,
-                length_data_set: *kez,
-                frame: tmp_data_frame,
-            })
+            frames.push(NamedDataFrame { num_ops: *key, length_data_set: *kez, frame: tmp_data_frame                         })
         }
     }
 
@@ -123,4 +80,43 @@ pub fn single_run_analysis(res: ExperimentResults, num_runs: usize, time_out: us
 
 fn multiple_run_analysis() {
 
+}
+
+fn min_max_naive(values: Vec<f64>) -> Option<(f64, f64)> {
+    if values.is_empty() { return None; }
+    let mut min = values[0];
+    let mut max = values[0];
+    for &value in values.iter() {
+        if value < min { min = value; }
+        if value > max { max = value; }
+    }
+    Some((min, max))
+}
+
+fn row_min(df: DataFrame) -> Vec<f64> {
+    let columns = df.get_columns().iter().map(|s| s.f64().unwrap()).collect::<Vec<_>>();
+    (0..(df.height()))
+        .map(|row_idx| {
+            let row = columns.iter().map(|col| col.get(row_idx).unwrap_or(f64::NAN)).collect::<Vec<f64>>();
+            let (min,_) = min_max_naive(row.clone()).unwrap();
+            min }).collect()
+}
+
+fn row_max(df: DataFrame) -> Vec<f64> {
+    let columns = df.get_columns().iter().map(|s| s.f64().unwrap()).collect::<Vec<_>>();
+    (0..(df.height()))
+        .map(|row_idx| {
+            let row = columns.iter().map(|col| col.get(row_idx).unwrap_or(f64::NAN)).collect::<Vec<f64>>();
+            let (_, max) = min_max_naive(row.clone()).unwrap();
+            max }).collect()
+}
+
+fn row_avg(df: DataFrame) -> Vec<f64> {
+    let columns = df.get_columns().iter().map(|s| s.f64().unwrap()).collect::<Vec<_>>();
+    (0..(df.height())).
+        map(|row_idx| {
+            let row = columns.iter()
+                .map(|col| col.get(row_idx).unwrap_or(f64::NAN)).collect::<Vec<f64>>()
+                .iter().sum::<f64>();
+            row / columns.len() as f64 }).collect()
 }
