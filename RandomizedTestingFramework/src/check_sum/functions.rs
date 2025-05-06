@@ -102,7 +102,6 @@ impl DirectoryChecksum {
 
     pub fn identical_file(&self, stripped_checksums: &mut HashMap<PathBuf, String>, path_b: PathBuf, prefix: &str) -> bool {
         if !Path::exists(path_b.as_path()) { return false }
-
         if let Some(hash) = stripped_checksums.get(&self.strip_path(path_b.clone(), &*format!("{}/", prefix))) {
             *hash == self.file_hash(path_b)
         } else { false }
@@ -113,16 +112,4 @@ pub fn load_from_string(s: String) -> DirectoryChecksum {
     if let Ok(map) = serde_json::from_str(&s) {
         map
     } else { panic!("Failed to build DirectoryChecksum from stored string") }
-}
-
-#[test]
-fn t() {
-    let mut x = DirectoryChecksum::new(format!(""));
-    let mut stripped = HashMap::new();
-    let _ = stripped.insert(PathBuf::from(format!("Operators_5/Free_variables_2/op5fv2i0/op5fv2i0.mfotl")), format!("xx"));
-
-    let path = PathBuf::from(format!("/Users/krq770/CLionProjects/timelymon/data/Experiments/Operators_5/Free_variables_2/op5fv2i0/op5fv2i0.mfotl"));
-    let p = "/Users/krq770/CLionProjects/timelymon/data/Experiments/";
-
-    x.identical_file(&mut stripped, path, p);
 }
