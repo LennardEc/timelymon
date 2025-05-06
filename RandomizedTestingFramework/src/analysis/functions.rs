@@ -78,8 +78,57 @@ pub fn single_run_analysis(res: ExperimentResults, time_out: usize) {
     // scalability plots per formula over different data sets sizes
 }
 
-fn multiple_run_analysis() {
+pub fn multiple_run_analysis(res: ExperimentResults, previous_results: &mut Vec<(Vec<String>, ExperimentResults)>, time_out: usize) {
+    // multiple run scalability
+    // sort previous runs by unix_time_stamp
+    previous_results.sort_by_key(|(_, res)| res.run_time_stamp);
+    for (meta_data, prev_sub_res) in previous_results.iter() {
+        println!("{:?}", prev_sub_res.run_time_stamp);
+        //prev_sub_res.raw_results
+    }
+    // process res.raw_run
+    let mut aggr_by_formula_dataset_tool_mode_worker = HashMap::new();
+    for raw in res.raw_results {
+        aggr_by_formula_dataset_tool_mode_worker
+            .entry(raw.id.clone().formula_num()).or_insert(HashMap::new())
+            .entry(raw.id.clone().data_set()).or_insert(HashMap::new())
+            .entry(raw.id.clone().num_fv()).or_insert(HashMap::new())
+            .entry(raw.order).or_insert(HashMap::new())
+            .entry(raw.tool).or_insert(HashMap::new())
+            .entry(raw.id.clone().worker()).or_insert(Vec::new())
+            .push(raw);
+    }
 
+    let mut keys_formula = aggr_by_formula_dataset_tool_mode_worker.keys();
+    for formula_key in keys_formula.sorted() {
+
+        let mut data_set_size_map = aggr_by_formula_dataset_tool_mode_worker.get(formula_key).unwrap();
+        let keys_data_set = data_set_size_map.keys();
+        for data_set_key in keys_data_set.sorted() {
+
+            let mut free_variable_map = data_set_size_map.get(data_set_key).unwrap();
+            let keys_fv = free_variable_map.keys();
+            for fv_key in keys_fv.sorted() {
+
+                let mut input_order_map = free_variable_map.get(fv_key).unwrap();
+                let keys_order = input_order_map.keys();
+                for order_key in keys_order.sorted() {
+
+                    let mut tools_map = input_order_map.get(order_key).unwrap();
+                    let keys_tools = tools_map.keys();
+                    for tool_key in keys_tools.sorted() {
+
+                        let mut worker_map = tools_map.get(tool_key).unwrap();
+                        let keys_worker = worker_map.keys();
+                        for worker_key in keys_worker.sorted() {
+                            let raw_result = worker_map.get(worker_key).unwrap();
+                            println!("\nVec Raw result {:?}\n", raw_result);
+                        }
+                    }
+                }
+            }
+        }
+    }
 }
 
 fn min_max_naive(values: Vec<f64>) -> Option<(f64, f64)> {

@@ -16,7 +16,7 @@ impl RunParameters {
         match self { RunParameters::Mode(num, _, _, _, _) => {num} }
     }
 
-    fn num_fv(self) -> usize {
+    pub(crate) fn num_fv(self) -> usize {
         match self { RunParameters::Mode(_, num, _, _, _) => {num} }
     }
 

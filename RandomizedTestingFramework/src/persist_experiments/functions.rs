@@ -11,7 +11,7 @@ pub fn save_to_file(obj: &mut PersistedExperiment, path: &str) {
 }
 
 pub fn load_from_file(path: &str) -> PersistedExperiment {
-    if let Ok(mut file) = File::open(path.clone()) {
+    if let Ok(mut file) = File::open(path) {
         let mut bytes = Vec::new();
         let _ = file.read_to_end(&mut bytes);
         if let Ok(obj) = bincode::deserialize(&bytes) {

@@ -10,7 +10,7 @@ extern crate clap;
 extern crate nom;
 
 use std::fs::{DirBuilder, File};
-use std::path::{Path};
+use std::path::{Path, PathBuf};
 
 use std::env::{set_current_dir};
 use std::collections::{HashMap, HashSet};
@@ -24,11 +24,11 @@ use monitor::{Expr, generate_evaluation_plan, parse_formula};
 
 use monitor::tools::paths::{PATH_TO_EXPERIMENTS, PATH_TO_LOCAL_STORAGE, PATH_TO_REPLAYER, PATH_TO_TRACE_GENERATOR};
 use monitor::tools::shared_functions::write_data_file;
-use monitor::tools::shared_types::InputMode;
+use monitor::tools::shared_types::{InputMode, output_mode_to_file_suffix};
 use monitor::types::extract_base_blue_prints;
 use crate::analysis::data_types::{ExperimentResults, RunResult, RunResultAggregator};
 
-use crate::analysis::functions::single_run_analysis;
+use crate::analysis::functions::{multiple_run_analysis, single_run_analysis};
 use crate::check_sum::functions::{DirectoryChecksum, load_from_string};
 use crate::data_creation::data_types::FormulaGeneratorSetup;
 use crate::data_creation::functions::{create_base_data_set, create_input_modes_file, missing_input_modes, setup_python, try_to_create_ground_truth};
@@ -200,8 +200,15 @@ impl ExecuteRerunableExperiment for RerunableExperiment {
             }
         }
 
-        let _ = fs::remove_dir_all(format!("{PATH_TO_EXPERIMENTS}"));
-        let _ = fs::create_dir(format!("{PATH_TO_EXPERIMENTS}"));
+        let mut stored_dir = load_from_string(pe.checksum_string);
+        let mut stripped_checksums = stored_dir.checksum_map_without_prefix();
+
+        let mut checksum_dir = DirectoryChecksum::new(format!("{}", PATH_TO_EXPERIMENTS));
+        checksum_dir.create();
+        if stored_dir.verify(checksum_dir) {
+            let _ = fs::remove_dir_all(format!("{PATH_TO_EXPERIMENTS}"));
+            let _ = fs::create_dir(format!("{PATH_TO_EXPERIMENTS}"));
+        }
 
         for (num_ops, num_fv, num) in settings.iter() {
             // create path
@@ -219,8 +226,9 @@ impl ExecuteRerunableExperiment for RerunableExperiment {
             let name_formula = format!("{fv_name}/{setting_name}");
             let formula_dir = Path::new(&name_formula);
             let out_file_name = format!("{name_formula}/{setting_name}");
-            let _ = DirBuilder::new().recursive(true).create(formula_dir);
+            if !Path::exists(formula_dir) { let _ = DirBuilder::new().recursive(true).create(formula_dir); }
 
+            // todo check all files that are supposed to be created
             let formula = pe.setup.experiment_data.formulas
                 .get(num_ops).unwrap()
                 .get(num_fv).unwrap()
@@ -246,41 +254,47 @@ impl ExecuteRerunableExperiment for RerunableExperiment {
 
             // generate ground truth
             for data_set in pe.setup.experiment_data.data_setup.length_of_data_set.clone() {
-                let (binding, binding1) = (&*format!("{out_file_name}.sig"), &*format!("{data_set}"));
-                let stream_generator_args = vec![
-                    "-cp", PATH_TO_TRACE_GENERATOR, "org.example.CsvStreamGenerator",
-                    "-sig", binding, "-x", "1.0",
-                    "-e", "1000", binding1
-                ];
-                if let Ok(out) = Command::new("java").args(&stream_generator_args).output() {
-                    write_data_file(out, format!("{out_file_name}_{data_set}"), ".csv".to_string(), false);
-                } else { panic!("Data file {:?} was not created", out_file_name) }
+                // todo check hash
+                let csv_output_file = PathBuf::from(format!("{out_file_name}_{data_set}.csv"));
+                if !stored_dir.identical_file(&mut stripped_checksums, csv_output_file.clone(), PATH_TO_EXPERIMENTS) {
+                    let (binding, binding1) = (&*format!("{out_file_name}.sig"), &*format!("{data_set}"));
+                    let stream_generator_args = vec![
+                        "-cp", PATH_TO_TRACE_GENERATOR, "org.example.CsvStreamGenerator",
+                        "-sig", binding, "-x", "1.0",
+                        "-e", "1000", binding1
+                    ];
+                    if let Ok(out) = Command::new("java").args(&stream_generator_args).output() {
+                        write_data_file(out, format!("{out_file_name}_{data_set}"), ".csv".to_string(), false);
+                    } else { panic!("Data file {:?} was not created", out_file_name) }
+                }
 
-                // replayer
-                let binding = &*format!("{out_file_name}_{data_set}.csv");
-                let replayer_args = vec![
-                    "-cp", PATH_TO_REPLAYER, "org.example.Replayer",
-                    "-f", "verimon", "-a", "0", binding
-                ];
-                if let Ok(out) = Command::new("java").args(&replayer_args).output() {
-                    write_data_file(out, format!("{out_file_name}_verimon_{data_set}"), "".to_string(), true);
-                } else { panic!("CSV {out_file_name} could not be replayed into VeriMon format") }
+                let verimon_output_file = PathBuf::from(format!("{out_file_name}_verimon_{data_set}"));
+                if !stored_dir.identical_file(&mut stripped_checksums, verimon_output_file.clone(), PATH_TO_EXPERIMENTS) {
+                    // replayer
+                    let binding = &*format!("{out_file_name}_{data_set}.csv");
+                    let replayer_args = vec![
+                        "-cp", PATH_TO_REPLAYER, "org.example.Replayer",
+                        "-f", "verimon", "-a", "0", binding
+                    ];
+                    if let Ok(out) = Command::new("java").args(&replayer_args).output() {
+                        write_data_file(out, format!("{out_file_name}_verimon_{data_set}"), "".to_string(), true);
+                    } else { panic!("CSV {out_file_name} could not be replayed into VeriMon format") }
+                }
 
-                // unclean work around to disable the valid time-interval
-                create_base_data_set(out_file_name.clone(), data_set, 0usize, pe.setup.experiment_data.time_out_seconds*2);
+                let verimon_result_file = PathBuf::from(format!("{out_file_name}_result_verimon_{data_set}"));
+                if !stored_dir.identical_file(&mut stripped_checksums, verimon_result_file, PATH_TO_EXPERIMENTS) {
+                    // unclean work around to disable the valid time-interval
+                    create_base_data_set(out_file_name.clone(), data_set, 0usize, pe.setup.experiment_data.time_out_seconds*2);
+                }
             }
 
             // build csv
             for (mode, data_set) in missing_input_modes(out_file_name.clone(), pe.setup.experiment_data.data_setup.length_of_data_set.clone(), pe.setup.experiment_data.data_setup.input_modes.clone()) {
-                create_input_modes_file(out_file_name.clone(), vec![data_set], vec![mode], pe.setup.experiment_data.data_setup.delay_std_dev.clone(), pe.setup.experiment_data.data_setup.maximum_distance.clone());
+                let file_name = PathBuf::from(format!("{out_file_name}_{data_set}{}.csv", output_mode_to_file_suffix(mode)));
+                if !stored_dir.identical_file(&mut stripped_checksums, file_name, PATH_TO_EXPERIMENTS) {
+                    create_input_modes_file(out_file_name.clone(), vec![data_set], vec![mode], pe.setup.experiment_data.data_setup.delay_std_dev.clone(), pe.setup.experiment_data.data_setup.maximum_distance.clone());
+                }
             }
-        }
-
-        let mut stored_dir = load_from_string(pe.checksum_string);
-        let mut checksum_dir = DirectoryChecksum::new(format!("{}", PATH_TO_EXPERIMENTS));
-        checksum_dir.create();
-        if stored_dir.verify(checksum_dir) {
-            panic!("The generated experiment setup is not identical to the original")
         }
 
         RerunableExperiment {
@@ -353,14 +367,9 @@ impl ExecuteRerunableExperiment for RerunableExperiment {
     fn analyze_experiments(&mut self) {
         let prev_res = self.load_previous_results(self.experiment_data.name.clone());
         if prev_res.is_empty() {
-            single_run_analysis(self.experiment_result.clone(), self.experiment_data.data_setup.number_of_formulas_per_setting.len());
-            /*println!("multiple {:?}", self.experiment_result.raw_results);
-            for (_, p) in prev_res {
-                single_run_analysis(p, self.experiment_data.data_setup.number_of_formulas_per_setting.len(), self.experiment_data.time_out_seconds.clone())
-            }*/
-            //multiple_analysis
+            single_run_analysis(self.experiment_result.clone(), self.experiment_data.time_out_seconds);
         } else {
-
+            multiple_run_analysis(self.experiment_result.clone(), &mut prev_res.clone(), self.experiment_data.time_out_seconds);
         }
     }
 
@@ -427,7 +436,7 @@ fn main() {
     };
 
     let mut x = RerunableExperiment::init_from_existing(format!("Test"));
-    //let mut x = RerunableExperiment::init("Test1".to_string(), dt, fgs, 40, 1, 15, true);
+    //let mut x = RerunableExperiment::init("Test1".to_string(), dt, fgs, 100, 1, 15, true);
 
     x.run_experiment();
     x.analyze_experiments();

@@ -6,6 +6,16 @@ pub enum InputMode {
     InOrder, OooTuple, OooEpoch, Delay, Reverse
 }
 
+pub fn output_mode_to_file_suffix(mode: InputMode) -> String {
+    match mode {
+        InputMode::InOrder => format!(".csv"),
+        InputMode::OooTuple => format!("_ooo_tuple"),
+        InputMode::OooEpoch => format!("_ooo_epoch"),
+        InputMode::Delay => format!("_delay"),
+        InputMode::Reverse => format!("_reverse")
+    }
+}
+
 impl fmt::Display for InputMode {
     fn fmt(&self, f: &mut fmt::Formatter) -> fmt::Result {
         match self {

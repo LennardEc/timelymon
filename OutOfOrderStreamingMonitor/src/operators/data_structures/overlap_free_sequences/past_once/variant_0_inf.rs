@@ -6,6 +6,9 @@ use crate::operators::data_structures::overlap_free_sequences::types::PastSat0;
 use crate::operators::data_structures::shared_functionalities::{max_tp, min_tp};
 use crate::timeunits::TimeInterval;
 
+// todo only store a single Option<PastSat0>, None is empty, else manipulate Some, atm the vector is either empty or a singleton,
+// but the Size of PastSat0 is known at compile time, vec is not, could also be a flag to safe the wrap and unwrap time
+
 pub fn insert_variant_0_inf(betas: &mut BetaSatisfaction0, tp: usize, _time_interval: TimeInterval, _obs_seq: &mut ObservationSequence) -> Vec<Range<usize>> {
     if betas.timepoints.contains(&tp) { return vec![] }
     betas.min_tp = min_tp(betas.min_tp, tp);
