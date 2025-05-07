@@ -33,8 +33,8 @@ use crate::check_sum::functions::{DirectoryChecksum, load_from_string};
 use crate::data_creation::data_types::FormulaGeneratorSetup;
 use crate::data_creation::functions::{create_base_data_set, create_input_modes_file, missing_input_modes, setup_python, try_to_create_ground_truth};
 use crate::data_types::Tools;
-use crate::persist_experiments::data_types::PersistedExperiment;
-use crate::persist_experiments::functions::{load_from_file, save_to_file};
+use crate::persist_experiments::data_types::{PersistedExperiment, PersistedExperimentMetaData};
+use crate::persist_experiments::functions::{get_git_summaries, load_from_file, save_to_file};
 use crate::run_experiments::functions::{run_mon, run_timely};
 
 // Store the experiment receipt in RandomizedTestingFramework, that can be reproduced and rerun
@@ -108,8 +108,8 @@ pub trait ExecuteRerunableExperiment {
     fn init_from_existing(name: String) -> Self;
     fn run_experiment(&mut self);
     fn analyze_experiments(&mut self);
-    fn store_experiment_setup(&mut self, file: String, meta_data: Vec<String>);
-    fn load_previous_results(&mut self, name: String) -> Vec<(Vec<String>, ExperimentResults)>;
+    fn store_experiment_setup(&mut self, file: String);
+    fn load_previous_results(&mut self, name: String) -> Vec<(PersistedExperimentMetaData, ExperimentResults)>;
 }
 
 impl ExecuteRerunableExperiment for RerunableExperiment {
@@ -362,6 +362,10 @@ impl ExecuteRerunableExperiment for RerunableExperiment {
 
     fn analyze_experiments(&mut self) {
         let prev_res = self.load_previous_results(self.experiment_data.name.clone());
+
+        for (meta_data, _) in prev_res {
+            println!("\n\n{:?}\n\n", meta_data);
+        }
         single_run_analysis(self.experiment_result.clone(), self.experiment_data.time_out_seconds);
         /*if prev_res.is_empty() {
             single_run_analysis(self.experiment_result.clone(), self.experiment_data.time_out_seconds);
@@ -370,10 +374,13 @@ impl ExecuteRerunableExperiment for RerunableExperiment {
         }*/
     }
 
-    fn store_experiment_setup(&mut self, name: String, meta_data: Vec<String>) {
+    fn store_experiment_setup(&mut self, name: String) {
         // if exists add existing one
         let unix_time = SystemTime::now().duration_since(UNIX_EPOCH).unwrap().as_secs() as usize;
         self.experiment_result.run_time_stamp = unix_time;
+        let meta_data = PersistedExperimentMetaData {
+            git_summaries: get_git_summaries(self.experiment_data.data_setup.set_of_tools.clone()),
+        };
 
         let mut checksum_dir = DirectoryChecksum::new(format!("{}", PATH_TO_EXPERIMENTS));
         checksum_dir.create();
@@ -397,7 +404,7 @@ impl ExecuteRerunableExperiment for RerunableExperiment {
         }
     }
 
-    fn load_previous_results(&mut self, name: String) -> Vec<(Vec<String>, ExperimentResults)> {
+    fn load_previous_results(&mut self, name: String) -> Vec<(PersistedExperimentMetaData, ExperimentResults)> {
         let experiment = format!("{PATH_TO_LOCAL_STORAGE}/{name}");
         if Path::exists(Path::new(&experiment)) { load_from_file(&*experiment).previous_results } else { vec![] }
     }
@@ -437,6 +444,5 @@ fn main() {
 
     x.run_experiment();
     x.analyze_experiments();
-    // todo add the commit id
-    x.store_experiment_setup(format!("Test"), vec![format!("Testi")]);
+    x.store_experiment_setup(format!("Test"));
 }

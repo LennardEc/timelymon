@@ -1,7 +1,12 @@
+use std::collections::HashMap;
+use std::env;
 use std::fs::File;
 use std::io::{Read, Write};
+use std::path::Path;
+use std::process::Command;
 use bincode;
-use monitor::tools::paths::PATH_TO_LOCAL_STORAGE;
+use monitor::tools::paths::{PATH_TO_TIMELYMON, PATH_TO_VERIMON};
+use crate::data_types::Tools;
 use crate::persist_experiments::data_types::PersistedExperiment;
 
 pub fn save_to_file(obj: &mut PersistedExperiment, path: &str) {
@@ -22,4 +27,23 @@ pub fn load_from_file(path: &str) -> PersistedExperiment {
     }
 
     panic!("PersistedExperiment {path} couldn't be constructed");
+}
+
+pub fn get_git_summaries(tools: Vec<Tools>) -> HashMap<Tools, String> {
+    let mut map = HashMap::with_capacity(tools.len());
+    for tool in tools {
+        let cmd = match tool {
+            Tools::TimelyMon => PATH_TO_TIMELYMON,
+            Tools::VeriMon | Tools::MonPoly => PATH_TO_VERIMON
+        };
+
+        let path = Path::new(cmd);
+        let parent_dir = path.parent().unwrap();
+        let _ = env::set_current_dir(parent_dir);
+        if let Ok(out) = Command::new("git").args(&vec!["show", "--summary"]).output() {
+            let s = String::from_utf8_lossy(&out.stdout).to_string();
+            map.insert(tool, s);
+        }
+    }
+    map
 }
