@@ -205,7 +205,7 @@ impl ExecuteRerunableExperiment for RerunableExperiment {
 
         let mut checksum_dir = DirectoryChecksum::new(format!("{}", PATH_TO_EXPERIMENTS));
         checksum_dir.create();
-        if stored_dir.verify(checksum_dir) {
+        if !stored_dir.new_is_subset(checksum_dir) {
             let _ = fs::remove_dir_all(format!("{PATH_TO_EXPERIMENTS}"));
             let _ = fs::create_dir(format!("{PATH_TO_EXPERIMENTS}"));
         }
@@ -228,7 +228,6 @@ impl ExecuteRerunableExperiment for RerunableExperiment {
             let out_file_name = format!("{name_formula}/{setting_name}");
             if !Path::exists(formula_dir) { let _ = DirBuilder::new().recursive(true).create(formula_dir); }
 
-            // todo check all files that are supposed to be created
             let formula = pe.setup.experiment_data.formulas
                 .get(num_ops).unwrap()
                 .get(num_fv).unwrap()
@@ -254,7 +253,6 @@ impl ExecuteRerunableExperiment for RerunableExperiment {
 
             // generate ground truth
             for data_set in pe.setup.experiment_data.data_setup.length_of_data_set.clone() {
-                // todo check hash
                 let csv_output_file = PathBuf::from(format!("{out_file_name}_{data_set}.csv"));
                 if !stored_dir.identical_file(&mut stripped_checksums, csv_output_file.clone(), PATH_TO_EXPERIMENTS) {
                     let (binding, binding1) = (&*format!("{out_file_name}.sig"), &*format!("{data_set}"));
@@ -334,16 +332,14 @@ impl ExecuteRerunableExperiment for RerunableExperiment {
             }
         }
 
-        let _ = set_current_dir(PATH_TO_EXPERIMENTS);
         for (num_ops, num_fv, run, data_set, tool) in setting {
             let path_to_folder = format!("{PATH_TO_EXPERIMENTS}/Operators_{num_ops}/Free_variables_{num_fv}/op{num_ops}fv{num_fv}i{run}/op{num_ops}fv{num_fv}i{run}");
             match tool {
                 Tools::TimelyMon => run_timely(path_to_folder, self, num_ops, num_fv, run, data_set, timeout, check_rate),
-                Tools::VeriMon => run_mon(path_to_folder, self, Tools::VeriMon, num_ops, num_fv, run, data_set, timeout, check_rate),
-                Tools::MonPoly => run_mon(path_to_folder, self, Tools::MonPoly, num_ops, num_fv, run, data_set, timeout, check_rate)
+                Tools::VeriMon | Tools::MonPoly => run_mon(path_to_folder, self, tool, num_ops, num_fv, run, data_set, timeout, check_rate)
+                // todo add dejavu
             }
         }
-        let _ = set_current_dir(PATH_TO_EXPERIMENTS);
 
         if !self.experiment_result.errors.is_empty() {
             println!("Errors:");
@@ -366,11 +362,12 @@ impl ExecuteRerunableExperiment for RerunableExperiment {
 
     fn analyze_experiments(&mut self) {
         let prev_res = self.load_previous_results(self.experiment_data.name.clone());
-        if prev_res.is_empty() {
+        single_run_analysis(self.experiment_result.clone(), self.experiment_data.time_out_seconds);
+        /*if prev_res.is_empty() {
             single_run_analysis(self.experiment_result.clone(), self.experiment_data.time_out_seconds);
         } else {
             multiple_run_analysis(self.experiment_result.clone(), &mut prev_res.clone(), self.experiment_data.time_out_seconds);
-        }
+        }*/
     }
 
     fn store_experiment_setup(&mut self, name: String, meta_data: Vec<String>) {
@@ -440,5 +437,6 @@ fn main() {
 
     x.run_experiment();
     x.analyze_experiments();
-    //x.store_experiment_setup(format!("Test"), vec![format!("Testi")]);
+    // todo add the commit id
+    x.store_experiment_setup(format!("Test"), vec![format!("Testi")]);
 }

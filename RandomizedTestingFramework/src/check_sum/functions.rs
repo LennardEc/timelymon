@@ -39,18 +39,16 @@ impl DirectoryChecksum {
         }
     }
 
-    pub fn verify(&mut self, new_check: Self) -> bool {
-        let mut ground_stripped: HashMap<PathBuf, String> = HashMap::with_capacity(self.checksums.len());
-        for (path, check_sum) in self.checksums.iter() {
-            let stripped = path.strip_prefix(self.path_to_prefix.clone()).unwrap();
-            let _ = ground_stripped.insert(PathBuf::from(stripped), check_sum.clone());
-        }
+    pub fn new_is_subset(&mut self, new_check: Self) -> bool {
+        // only check that all files in new are in old
+        let mut ground_stripped: HashMap<PathBuf, String> = inner_strip(self.clone());
+        let mut new_stripped: HashMap<PathBuf, String> = inner_strip(new_check);
+        new_stripped.iter().all(|(p, _)| ground_stripped.contains_key(p))
+    }
 
-        let mut new_stripped: HashMap<PathBuf, String> = HashMap::with_capacity(new_check.checksums.len());
-        for (path, check_sum) in new_check.checksums.iter() {
-            let stripped = path.strip_prefix(new_check.path_to_prefix.clone()).unwrap();
-            let _ = new_stripped.insert(PathBuf::from(stripped), check_sum.clone());
-        }
+    pub fn verify(&mut self, new_check: Self) -> bool {
+        let mut ground_stripped: HashMap<PathBuf, String> = inner_strip(self.clone());
+        let mut new_stripped: HashMap<PathBuf, String> = inner_strip(new_check);
 
         if ground_stripped.len() < new_stripped.len() {
             println!("New files not in Old");
@@ -106,6 +104,15 @@ impl DirectoryChecksum {
             *hash == self.file_hash(path_b)
         } else { false }
     }
+}
+
+fn inner_strip(s: DirectoryChecksum) -> HashMap<PathBuf, String> {
+    let mut map = HashMap::with_capacity(s.checksums.len());
+    for (path, check_sum) in s.checksums.iter() {
+        let stripped = path.strip_prefix(s.path_to_prefix.clone()).unwrap();
+        let _ = map.insert(PathBuf::from(stripped), check_sum.clone());
+    }
+    map
 }
 
 pub fn load_from_string(s: String) -> DirectoryChecksum {

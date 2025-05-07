@@ -180,3 +180,22 @@ pub struct ExperimentResults {
     pub(crate) time_outs: HashMap<Tools, Vec<(usize, usize, usize, usize, usize, InputMode)>>,
     pub(crate) raw_results: Vec<RunResult>,
 }
+
+enum ToolResult {
+    Empty,
+    Values(Vec<Option<usize>>)
+}
+
+pub struct MultipleRunsAggregator {
+    data_set_size: usize,
+    free_variables: usize,
+    formula_num: usize,
+    worker: usize,
+    results: Vec<Vec<(Tools, Vec<Option<usize>>)>>,
+
+    avgs: Vec<f64>,
+    mins: Vec<usize>,
+    maxs: Vec<usize>,
+    index_min: usize,
+    index_max: usize,
+}

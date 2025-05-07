@@ -79,6 +79,9 @@ pub fn single_run_analysis(res: ExperimentResults, time_out: usize) {
 }
 
 pub fn multiple_run_analysis(res: ExperimentResults, previous_results: &mut Vec<(Vec<String>, ExperimentResults)>, time_out: usize) {
+    // todo forget the analysis via data frames and spent the effort on Tabled not Polaris for representation, to all compuations
+    // on vectors, rather create more expressive data types
+
     // multiple run scalability
     // sort previous runs by unix_time_stamp
     previous_results.sort_by_key(|(_, res)| res.run_time_stamp);
