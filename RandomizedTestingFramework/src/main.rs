@@ -362,16 +362,11 @@ impl ExecuteRerunableExperiment for RerunableExperiment {
 
     fn analyze_experiments(&mut self) {
         let prev_res = self.load_previous_results(self.experiment_data.name.clone());
-
-        for (meta_data, _) in prev_res {
-            println!("\n\n{:?}\n\n", meta_data);
-        }
-        single_run_analysis(self.experiment_result.clone(), self.experiment_data.time_out_seconds);
-        /*if prev_res.is_empty() {
+        if prev_res.is_empty() {
             single_run_analysis(self.experiment_result.clone(), self.experiment_data.time_out_seconds);
         } else {
             multiple_run_analysis(self.experiment_result.clone(), &mut prev_res.clone(), self.experiment_data.time_out_seconds);
-        }*/
+        }
     }
 
     fn store_experiment_setup(&mut self, name: String) {
@@ -439,10 +434,13 @@ fn main() {
         prob_exists: None, prob_let: None, prob_aggreg: None,
     };
 
-    let mut x = RerunableExperiment::init_from_existing(format!("Test"));
+    let x = get_git_summaries(dt.set_of_tools);
+    println!("{:?}", x);
+
+    /*let mut x = RerunableExperiment::init_from_existing(format!("Test"));
     //let mut x = RerunableExperiment::init("Test1".to_string(), dt, fgs, 100, 1, 15, true);
 
     x.run_experiment();
     x.analyze_experiments();
-    x.store_experiment_setup(format!("Test"));
+    x.store_experiment_setup(format!("Test"));*/
 }

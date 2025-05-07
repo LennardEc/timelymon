@@ -40,7 +40,9 @@ pub fn get_git_summaries(tools: Vec<Tools>) -> HashMap<Tools, String> {
         let path = Path::new(cmd);
         let parent_dir = path.parent().unwrap();
         let _ = env::set_current_dir(parent_dir);
-        if let Ok(out) = Command::new("git").args(&vec!["show", "--summary"]).output() {
+
+        let args = vec!["log", "-1", "--pretty='%C(auto)%h%d %C(cyan)%an%Creset %C(green)%ad%Creset %s'", "--date=format:'%Y-%m-%d %H:%M'"];
+        if let Ok(out) = Command::new("git").args(&args).output() {
             let s = String::from_utf8_lossy(&out.stdout).to_string();
             map.insert(tool, s);
         }

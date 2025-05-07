@@ -181,10 +181,9 @@ pub struct ExperimentResults {
     pub(crate) raw_results: Vec<RunResult>,
 }
 
-enum ToolResult {
-    Empty,
-    Values(Vec<Option<usize>>)
-}
+enum ToolResult { Empty, Values(Vec<Option<usize>>) }
+
+
 
 pub struct MultipleRunsAggregator {
     data_set_size: usize,
@@ -198,4 +197,8 @@ pub struct MultipleRunsAggregator {
     maxs: Vec<usize>,
     index_min: usize,
     index_max: usize,
+}
+
+pub struct VersionRunContainer {
+    // structural representation
 }

@@ -5,6 +5,7 @@ use polars::prelude::{NamedFrom, PlSmallStr, Series};
 
 use tabled::Table;
 use crate::analysis::data_types::{ExperimentResults, RunResultAggregator};
+use crate::persist_experiments::data_types::PersistedExperimentMetaData;
 
 pub fn single_run_analysis(res: ExperimentResults, time_out: usize) {
     // create a report
@@ -78,7 +79,7 @@ pub fn single_run_analysis(res: ExperimentResults, time_out: usize) {
     // scalability plots per formula over different data sets sizes
 }
 
-pub fn multiple_run_analysis(res: ExperimentResults, previous_results: &mut Vec<(Vec<String>, ExperimentResults)>, time_out: usize) {
+pub fn multiple_run_analysis(res: ExperimentResults, previous_results: &mut Vec<(PersistedExperimentMetaData, ExperimentResults)>, time_out: usize) {
     // todo forget the analysis via data frames and spent the effort on Tabled not Polaris for representation, to all compuations
     // on vectors, rather create more expressive data types
 
