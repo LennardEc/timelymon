@@ -59,7 +59,6 @@ fn join_right(new: SatsIntervals, olds: &mut Vec<SatsIntervals>, index: usize) -
     let mut res = collect_right(new, olds, index);
     results.append(&mut res);
     res
-
 }
 
 fn join_full(new: SatsIntervals, olds: &mut Vec<SatsIntervals>, index: usize) -> Vec<Range<usize>> {

@@ -6,13 +6,6 @@ use crate::operators::data_structures::satisfaction_sequence::types::SatsInterva
 use crate::types::{TransmissionRange};
 use crate::types::TransmissionRange::{Multiple, Single};
 
-// compute beta frontier on the fly and for each alpha sats below frontier, check set member ship else stash
-
-// up on beta advancement unpark alpha stash and attempt join
-
-// beta is a subset of alpha
- // hence alphas query beta
-
 #[derive(Debug)]
 pub struct AntiSatisfactionSequenceAlphaData {
     satisfactions: Vec<SatsIntervals>,

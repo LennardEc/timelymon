@@ -13,10 +13,10 @@ use crate::timeunits::TimeInterval;
 use crate::types::{MultiTemporal, TransmissionRange, Valuation};
 
 pub trait OverlapFreeSequencesFuture {
-    fn insert(self: &mut Self, tp:usize, time_interval: TimeInterval, obs_seq: &mut ObservationSequence) -> Vec<Range<usize>>;
-    fn update(self: &mut Self, time_interval: TimeInterval, obs_seq: &mut ObservationSequence, relevant_tp: Range<usize>) -> Vec<Range<usize>>;
+    fn insert(self: &mut Self, tp:usize, obs_seq: &mut ObservationSequence) -> Vec<Range<usize>>;
+    fn update(self: &mut Self, obs_seq: &mut ObservationSequence, relevant_tp: Range<usize>) -> Vec<Range<usize>>;
     fn relevant(self: &mut Self, tp: usize) -> bool;
-    fn clean_up(self: &mut Self, frontier_tp: usize, interval: TimeInterval, obs_seq: &mut ObservationSequence) -> bool;
+    fn clean_up(self: &mut Self, frontier_tp: usize, obs_seq: &mut ObservationSequence) -> bool;
     fn set_max_tp(self: &mut Self, max_tp: usize);
 }
 
@@ -38,7 +38,8 @@ pub fn init_overlap_free_future_eventually_multi(interval: TimeInterval) -> Box<
             relevant: fn_relevant,
             update_variant: fn_update_variant,
             min_tp: None,
-            max_tp: None
+            max_tp: None,
+            interval,
         })
     } else {
         let fn_insert_variant = if interval.is_infinite() { insert_variant_0_inf } else { insert_variant_0_b };
@@ -56,7 +57,8 @@ pub fn init_overlap_free_future_eventually_multi(interval: TimeInterval) -> Box<
             relevant: fn_relevant,
             update_variant: fn_update_variant,
             min_tp: None,
-            max_tp: None
+            max_tp: None,
+            interval,
         })
     }
 }
@@ -80,7 +82,8 @@ pub fn init_overlap_free_future_eventually(interval: TimeInterval) -> Box<dyn Ov
             relevant: fn_relevant,
             update_variant: fn_update_variant,
             min_tp: None,
-            max_tp: None
+            max_tp: None,
+            interval,
         })
     } else {
         let fn_insert_variant = if interval.is_infinite() { insert_variant_0_inf } else { insert_variant_0_b };
@@ -98,24 +101,27 @@ pub fn init_overlap_free_future_eventually(interval: TimeInterval) -> Box<dyn Ov
             relevant: fn_relevant,
             update_variant: fn_update_variant,
             min_tp: None,
-            max_tp: None
+            max_tp: None,
+            interval,
         })
     }
 }
 
-pub fn init_overlap_free_future_next_multi(_interval: TimeInterval) -> Box<dyn MultiTemporal> {
+pub fn init_overlap_free_future_next_multi(interval: TimeInterval) -> Box<dyn MultiTemporal> {
     Box::new(NextSatisfactionsGeneral {
         timepoints: Default::default(),
         satisfactions: vec![],
         parked: vec![],
+        interval,
     })
 }
 
-pub fn init_overlap_free_future_next() -> Box<dyn OverlapFreeSequencesFuture> {
+pub fn init_overlap_free_future_next(interval: TimeInterval) -> Box<dyn OverlapFreeSequencesFuture> {
     Box::new(NextSatisfactionsGeneral {
         timepoints: Default::default(),
         satisfactions: vec![],
         parked: vec![],
+        interval,
     })
 }
 
@@ -123,32 +129,33 @@ pub struct NextSatisfactionsGeneral {
     pub(crate) timepoints: BTreeSet<usize>,
     pub(crate) satisfactions: Vec<NextSat>,
     pub(crate) parked: Vec<usize>,
+    pub(crate) interval: TimeInterval
 }
 
 impl MultiTemporal for NextSatisfactionsGeneral {
-    fn wrapper_insert(self: &mut Self, tp: usize, time_interval: TimeInterval, obs_seq: &mut ObservationSequence) -> Vec<Range<usize>> {
-        self.insert(tp, time_interval, obs_seq)
+    fn wrapper_insert(self: &mut Self, tp: usize, obs_seq: &mut ObservationSequence) -> Vec<Range<usize>> {
+        self.insert(tp, obs_seq)
     }
 
-    fn wrapper_update(self: &mut Self, time_interval: TimeInterval, obs_seq: &mut ObservationSequence, relevant_tp: Range<usize>) -> Vec<Range<usize>> {
-        self.update(time_interval, obs_seq, relevant_tp)
+    fn wrapper_update(self: &mut Self, obs_seq: &mut ObservationSequence, relevant_tp: Range<usize>) -> Vec<Range<usize>> {
+        self.update(obs_seq, relevant_tp)
     }
 }
 
 impl OverlapFreeSequencesFuture for NextSatisfactionsGeneral {
-    fn insert(self: &mut Self, tp: usize, time_interval: TimeInterval, obs_seq: &mut ObservationSequence) -> Vec<Range<usize>> {
-        next_general_insert(self, tp, time_interval, obs_seq)
+    fn insert(self: &mut Self, tp: usize, obs_seq: &mut ObservationSequence) -> Vec<Range<usize>> {
+        next_general_insert(self, tp, self.interval, obs_seq)
     }
 
-    fn update(self: &mut Self, time_interval: TimeInterval, obs_seq: &mut ObservationSequence, relevant_tp: Range<usize>) -> Vec<Range<usize>> {
-        next_general_update(self, time_interval, obs_seq, relevant_tp)
+    fn update(self: &mut Self, obs_seq: &mut ObservationSequence, relevant_tp: Range<usize>) -> Vec<Range<usize>> {
+        next_general_update(self, self.interval, obs_seq, relevant_tp)
     }
 
     fn relevant(self: &mut Self, _tp: usize) -> bool {
         todo!()
     }
 
-    fn clean_up(self: &mut Self, frontier_tp: usize, _interval: TimeInterval, _obs_seq: &mut ObservationSequence) -> bool {
+    fn clean_up(self: &mut Self, frontier_tp: usize, _obs_seq: &mut ObservationSequence) -> bool {
         clean_up(self, frontier_tp)
     }
 
@@ -169,6 +176,7 @@ pub struct BetaSatisfaction0 {
     pub(crate) update_variant: fn(&mut BetaSatisfaction0, TimeInterval, &mut ObservationSequence, Range<usize>) -> Vec<Range<usize>>,
     pub(crate) min_tp: Option<usize>,
     pub(crate) max_tp: Option<usize>,
+    pub(crate) interval: TimeInterval
 }
 
 #[derive(Hash, Eq, Clone, Debug, PartialEq, PartialOrd, Ord)]
@@ -183,34 +191,35 @@ pub struct BetaSatisfactionA {
     update_variant: fn(&mut BetaSatisfactionA, TimeInterval, &mut ObservationSequence, Range<usize>) -> Vec<Range<usize>>,
     pub(crate) min_tp: Option<usize>,
     pub(crate) max_tp: Option<usize>,
+    pub(crate) interval: TimeInterval
 }
 
 impl MultiTemporal for BetaSatisfaction0 {
-    fn wrapper_insert(self: &mut Self, tp: usize, time_interval: TimeInterval, obs_seq: &mut ObservationSequence) -> Vec<Range<usize>> {
-        self.insert(tp, time_interval, obs_seq)
+    fn wrapper_insert(self: &mut Self, tp: usize, obs_seq: &mut ObservationSequence) -> Vec<Range<usize>> {
+        self.insert(tp, obs_seq)
     }
 
-    fn wrapper_update(self: &mut Self, time_interval: TimeInterval, obs_seq: &mut ObservationSequence, relevant_tp: Range<usize>) -> Vec<Range<usize>> {
-        self.update(time_interval, obs_seq, relevant_tp)
+    fn wrapper_update(self: &mut Self, obs_seq: &mut ObservationSequence, relevant_tp: Range<usize>) -> Vec<Range<usize>> {
+        self.update(obs_seq, relevant_tp)
     }
 }
 
 
 impl OverlapFreeSequencesFuture for BetaSatisfaction0 {
-    fn insert(self: &mut Self, tp: usize, time_interval: TimeInterval, obs_seq: &mut ObservationSequence) -> Vec<Range<usize>> {
-        (self.insert_variant)(self, tp, time_interval, obs_seq)
+    fn insert(self: &mut Self, tp: usize, obs_seq: &mut ObservationSequence) -> Vec<Range<usize>> {
+        (self.insert_variant)(self, tp, self.interval, obs_seq)
     }
 
-    fn update(self: &mut Self, time_interval: TimeInterval, obs_seq: &mut ObservationSequence, relevant_tp: Range<usize>) -> Vec<Range<usize>> {
-        (self.update_variant)(self, time_interval, obs_seq, relevant_tp)
+    fn update(self: &mut Self, obs_seq: &mut ObservationSequence, relevant_tp: Range<usize>) -> Vec<Range<usize>> {
+        (self.update_variant)(self, self.interval, obs_seq, relevant_tp)
     }
 
     fn relevant(self: &mut Self, tp: usize) -> bool {
         (self.relevant)(self, tp)
     }
 
-    fn clean_up(self: &mut Self, frontier_tp: usize, interval: TimeInterval, _obs_seq: &mut ObservationSequence) -> bool {
-        if interval.is_infinite() {
+    fn clean_up(self: &mut Self, frontier_tp: usize, _obs_seq: &mut ObservationSequence) -> bool {
+        if self.interval.is_infinite() {
             self.timepoints.remove(&frontier_tp);
             false
         } else {
@@ -225,20 +234,20 @@ impl OverlapFreeSequencesFuture for BetaSatisfaction0 {
 
 
 impl OverlapFreeSequencesFuture for BetaSatisfactionA {
-    fn insert(self: &mut Self, tp: usize, time_interval: TimeInterval, obs_seq: &mut ObservationSequence) -> Vec<Range<usize>> {
-        (self.insert_variant)(self, tp, time_interval, obs_seq)
+    fn insert(self: &mut Self, tp: usize, obs_seq: &mut ObservationSequence) -> Vec<Range<usize>> {
+        (self.insert_variant)(self, tp, self.interval, obs_seq)
     }
 
-    fn update(self: &mut Self, time_interval: TimeInterval, obs_seq: &mut ObservationSequence, relevant_tp: Range<usize>) -> Vec<Range<usize>> {
-        (self.update_variant)(self, time_interval, obs_seq, relevant_tp)
+    fn update(self: &mut Self, obs_seq: &mut ObservationSequence, relevant_tp: Range<usize>) -> Vec<Range<usize>> {
+        (self.update_variant)(self, self.interval, obs_seq, relevant_tp)
     }
 
     fn relevant(self: &mut Self, tp: usize) -> bool {
         (self.relevant)(self, tp)
     }
 
-    fn clean_up(self: &mut Self, frontier_tp: usize, interval: TimeInterval, _obs_seq: &mut ObservationSequence) -> bool {
-        if interval.is_infinite() {
+    fn clean_up(self: &mut Self, frontier_tp: usize, _obs_seq: &mut ObservationSequence) -> bool {
+        if self.interval.is_infinite() {
             self.timepoints.remove(&frontier_tp);
             false
         } else {
@@ -253,12 +262,12 @@ impl OverlapFreeSequencesFuture for BetaSatisfactionA {
 
 
 impl MultiTemporal for BetaSatisfactionA {
-    fn wrapper_insert(self: &mut Self, tp: usize, time_interval: TimeInterval, obs_seq: &mut ObservationSequence) -> Vec<Range<usize>> {
-        self.insert(tp, time_interval, obs_seq)
+    fn wrapper_insert(self: &mut Self, tp: usize, obs_seq: &mut ObservationSequence) -> Vec<Range<usize>> {
+        self.insert(tp, obs_seq)
     }
 
-    fn wrapper_update(self: &mut Self, time_interval: TimeInterval, obs_seq: &mut ObservationSequence, relevant_tp: Range<usize>) -> Vec<Range<usize>> {
-        self.update(time_interval, obs_seq, relevant_tp)
+    fn wrapper_update(self: &mut Self, obs_seq: &mut ObservationSequence, relevant_tp: Range<usize>) -> Vec<Range<usize>> {
+        self.update(obs_seq, relevant_tp)
     }
 }
 

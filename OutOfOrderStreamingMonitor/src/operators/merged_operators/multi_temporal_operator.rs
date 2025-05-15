@@ -109,7 +109,7 @@ impl<G: Scope<Timestamp = TDataTime>> MultiTemporalOperator<G> for MonitorStream
 
                         if let Some(relevant_range) = relevant_range_fn(ts, interval.clone(), &mut obs_seq, tp) {
                             top_level_state.iter_mut().for_each(|(tup, beta_sats)| {
-                                let vals = beta_sats.wrapper_update(interval.clone(), &mut obs_seq, relevant_range.clone());
+                                let vals = beta_sats.wrapper_update(&mut obs_seq, relevant_range.clone());
                                 if !vals.is_empty() { ranges_to_result(tup.clone(), vals, &mut top_level_results);}
                             });
                         }
@@ -127,7 +127,7 @@ impl<G: Scope<Timestamp = TDataTime>> MultiTemporalOperator<G> for MonitorStream
 
                                 let beta_sats = top_level_state.get_mut(&tuple).unwrap();
                                 let vals = flatten_transmission_ranges(sats).iter().flat_map(|tp| {
-                                    beta_sats.wrapper_insert(*tp, interval, &mut obs_seq)
+                                    beta_sats.wrapper_insert(*tp, &mut obs_seq)
                                 }).collect::<Vec<Range<usize>>>();
 
                                 // add vals to
@@ -141,8 +141,12 @@ impl<G: Scope<Timestamp = TDataTime>> MultiTemporalOperator<G> for MonitorStream
             }
         });
 
-        (vec![], output)
+        (attrs.clone(), output)
     }
+}
+
+pub fn init_temporal(operator: MergedTemporalOperator, interval: TimeInterval) -> (HashMap<Valuation, Box<dyn MultiTemporal>>, TimeInterval, SequenceConstructor, RelevantRangeFunction) {
+    (HashMap::new(), interval, constructor(operator.clone()), init_relevant_range_function(operator, interval))
 }
 
 pub fn init_relevant_range_function(operator: MergedTemporalOperator, interval: TimeInterval) -> RelevantRangeFunction {
@@ -151,10 +155,6 @@ pub fn init_relevant_range_function(operator: MergedTemporalOperator, interval: 
         MergedTemporalOperator::Once => if interval.get_raw_start() == 0 { once_relevant_range_0_b_special } else { once_relevant_range_a_b_special },
         MergedTemporalOperator::Next | MergedTemporalOperator::Prev => |_,_,_,tp| { Some((if tp > 0 { tp-1 } else { 0 })..tp+1) }
     }
-}
-
-pub fn init_temporal(operator: MergedTemporalOperator, interval: TimeInterval) -> (HashMap<Valuation, Box<dyn MultiTemporal>>, TimeInterval, SequenceConstructor, RelevantRangeFunction) {
-    (HashMap::new(), interval, constructor(operator.clone()), init_relevant_range_function(operator, interval))
 }
 
 pub fn constructor(operator: MergedTemporalOperator) -> SequenceConstructor {

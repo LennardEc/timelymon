@@ -412,7 +412,7 @@ impl<G: Scope<Timestamp = TDataTime>> PastOperators<G> for MonitorStream<G> {
 
                         let relevant_range = (if tp > 0 { tp - 1 } else { 0 })..tp + 1;
                         betas.iter_mut().for_each(|(tup, sats)| {
-                            let vals = sats.update(interval, &mut obs_seq, relevant_range.clone());
+                            let vals = sats.update(&mut obs_seq, relevant_range.clone());
                             if !vals.is_empty() { ranges_to_result(tup.clone(), vals, &mut results); }
                         });
                     }
@@ -433,12 +433,12 @@ impl<G: Scope<Timestamp = TDataTime>> PastOperators<G> for MonitorStream<G> {
                         for transmission_data in rhs_data.drain(..) {
                             for (tuple, sats) in transmission_data {
                                 if !betas.contains_key(&tuple) {
-                                    betas.insert(tuple.clone(), init_overlap_free_past_prev());
+                                    betas.insert(tuple.clone(), init_overlap_free_past_prev(interval));
                                 }
 
                                 let pseq = betas.get_mut(&tuple).unwrap();
                                 let vals = flatten_transmission_ranges(sats).iter().flat_map(|tp| {
-                                    pseq.insert(*tp, interval, &mut obs_seq)
+                                    pseq.insert(*tp, &mut obs_seq)
                                 }).collect::<Vec<Range<usize>>>();
 
                                 if !vals.is_empty() { ranges_to_result(tuple, vals, &mut results);}
@@ -514,7 +514,7 @@ impl<G: Scope<Timestamp = TDataTime>> PastOperators<G> for MonitorStream<G> {
 
                         if let Some(relevant_range) = once_relevant_range(lower, upper, &mut obs_seq, tp) {
                             betas.iter_mut().for_each(|(tup, beta_sats)| {
-                                let vals = beta_sats.update(interval, &mut obs_seq, relevant_range.clone());
+                                let vals = beta_sats.update(&mut obs_seq, relevant_range.clone());
                                 if !vals.is_empty() { ranges_to_result(tup.clone(), vals, &mut results);}
                             });
                         }
@@ -535,7 +535,7 @@ impl<G: Scope<Timestamp = TDataTime>> PastOperators<G> for MonitorStream<G> {
 
                                 let beta_sats = betas.get_mut(&tuple).unwrap();
                                 let vals = flatten_transmission_ranges(sats).into_iter().flat_map(|tp| {
-                                    beta_sats.insert(tp, interval, &mut obs_seq)
+                                    beta_sats.insert(tp, &mut obs_seq)
                                 }).collect::<Vec<Range<usize>>>();
 
                                 if !vals.is_empty() { ranges_to_result(tuple, vals, &mut results);}
@@ -636,7 +636,7 @@ impl<G: Scope<Timestamp = TDataTime>> PastOperators<G> for MonitorStream<G> {
                         betas.iter_mut().for_each(|(tuple, beta)| {
                             if beta.relevant(tp) {
                                 beta.set_max_tp(highest_tp);
-                                let vals = beta.update(interval, &mut obs_seq, 0..0);
+                                let vals = beta.update(&mut obs_seq, 0..0);
                                 if !vals.is_empty() { ranges_to_result(tuple.clone(), vals, &mut results);}
                             }
                         });
@@ -657,13 +657,13 @@ impl<G: Scope<Timestamp = TDataTime>> PastOperators<G> for MonitorStream<G> {
                                     let (insert_tp, range_highest_tp) = get_first_and_last(sats.clone());
                                     //if insert_tp < tp { panic!(" frontier guarantee is violated insert at {insert_tp}   session frontier {tp}\n    Sats {:?}", sats) }
                                     beta.set_max_tp(max(highest_tp, range_highest_tp));
-                                    beta.insert(insert_tp, interval, &mut obs_seq)
+                                    beta.insert(insert_tp, &mut obs_seq)
                                 } else {
                                     let mut beta = init_overlap_free_past_once(interval);
                                     let (insert_tp, range_highest_tp) = get_first_and_last(sats.clone());
                                     //if insert_tp < tp { panic!(" frontier guarantee is violated insert at {insert_tp}   session frontier {tp}\n    Sats {:?}", sats) }
                                     beta.set_max_tp(max(highest_tp, range_highest_tp));
-                                    let res = beta.insert(insert_tp, interval, &mut obs_seq);
+                                    let res = beta.insert(insert_tp, &mut obs_seq);
                                     betas.insert(tuple.clone(), beta);
                                     res
                                 };

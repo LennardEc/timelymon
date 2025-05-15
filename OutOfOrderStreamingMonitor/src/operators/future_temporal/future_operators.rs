@@ -375,7 +375,7 @@ impl<G: Scope<Timestamp = TDataTime>> FutureOperators<G> for MonitorStream<G> {
                         obs_seq.insert(tp, ts);
 
                         betas.iter_mut().for_each(|(tup, sats)| {
-                            let vals = sats.update(interval, &mut obs_seq, (if tp > 0 { tp-1 } else { 0 })..tp+1);
+                            let vals = sats.update(&mut obs_seq, (if tp > 0 { tp-1 } else { 0 })..tp+1);
                             if !vals.is_empty() { ranges_to_result(tup.clone(), vals, &mut results);}
                         });
                     }
@@ -396,12 +396,12 @@ impl<G: Scope<Timestamp = TDataTime>> FutureOperators<G> for MonitorStream<G> {
                         for transmission_data in rhs_data.drain(..) {
                             for (tuple, sats) in transmission_data {
                                 if !betas.contains_key(&tuple) {
-                                    betas.insert(tuple.clone(), init_overlap_free_future_next());
+                                    betas.insert(tuple.clone(), init_overlap_free_future_next(interval));
                                 }
 
                                 let beta_sats = betas.get_mut(&tuple).unwrap();
                                 let vals = flatten_transmission_ranges(sats).into_iter().flat_map(|tp| {
-                                    beta_sats.insert(tp, interval, &mut obs_seq)
+                                    beta_sats.insert(tp, &mut obs_seq)
                                 }).collect::<Vec<Range<usize>>>();
 
                                 if !vals.is_empty() { ranges_to_result(tuple, vals, &mut results);}
@@ -469,7 +469,7 @@ impl<G: Scope<Timestamp = TDataTime>> FutureOperators<G> for MonitorStream<G> {
 
                         if let Some(relevant_range) = eventually_relevant_range(ts + interval.get_raw_start(), ts + interval.get_raw_end(), &mut obs_seq, tp) {
                             betas.iter_mut().for_each(|(tup, beta_sats)| {
-                                let vals = beta_sats.update(interval, &mut obs_seq, relevant_range.clone());
+                                let vals = beta_sats.update(&mut obs_seq, relevant_range.clone());
                                 if !vals.is_empty() { ranges_to_result(tup.clone(), vals, &mut results);}
                             });
                         }
@@ -488,7 +488,7 @@ impl<G: Scope<Timestamp = TDataTime>> FutureOperators<G> for MonitorStream<G> {
 
                                 let beta_sats = betas.get_mut(&tuple).unwrap();
                                 let vals = flatten_transmission_ranges(sats).into_iter().flat_map(|tp| {
-                                    beta_sats.insert(tp, interval, &mut obs_seq)
+                                    beta_sats.insert(tp, &mut obs_seq)
                                 }).collect::<Vec<Range<usize>>>();
 
                                 if !vals.is_empty() { ranges_to_result(tuple, vals, &mut results);}
@@ -564,7 +564,7 @@ impl<G: Scope<Timestamp = TDataTime>> FutureOperators<G> for MonitorStream<G> {
 
                         betas.iter_mut().for_each(|(tup, beta)| {
                             if beta.relevant(tp) {
-                                let vals = beta.update(interval, &mut obs_seq, 0..0);
+                                let vals = beta.update(&mut obs_seq, 0..0);
                                 if !vals.is_empty() { ranges_to_result(tup.clone(), vals, &mut results); }
                             }
                         });
@@ -583,7 +583,7 @@ impl<G: Scope<Timestamp = TDataTime>> FutureOperators<G> for MonitorStream<G> {
 
                                 let beta_sats = betas.get_mut(&tuple).unwrap();
                                 let vals = flatten_transmission_ranges(sats).into_iter().flat_map(|tp| {
-                                    beta_sats.insert(tp, interval, &mut obs_seq)
+                                    beta_sats.insert(tp, &mut obs_seq)
                                 }).collect::<Vec<Range<usize>>>();
 
                                 if !vals.is_empty() { ranges_to_result(tuple, vals, &mut results);}

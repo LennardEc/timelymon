@@ -101,16 +101,14 @@ pub fn range_to_transmission_range(input: Range<usize>) -> Option<TransmissionRa
 impl TransmissionRange {
     fn to_vec(self: Self) -> Vec<usize> {
         match self {
-            TransmissionRange::Single(a) => {vec![a]}
-            TransmissionRange::Multiple((a,b)) => {(a..b+1).collect::<Vec<usize>>()}
+            Single(a) => {vec![a]}
+            Multiple((a,b)) => {(a..b+1).collect::<Vec<usize>>()}
         }
     }
 }
 
 pub fn flatten_transmission_ranges(vec: Vec<TransmissionRange>) -> Vec<usize> {
-    let mut results = Vec::with_capacity(vec.len());
-    for t in vec { results.append(&mut t.to_vec()); }
-    results
+    vec.into_iter().flat_map(|t| t.to_vec() ).collect::<Vec<usize>>()
 }
 
 pub fn get_first_and_last(vec: Vec<TransmissionRange>) -> (usize, usize) {
@@ -133,16 +131,16 @@ pub fn get_first_and_last(vec: Vec<TransmissionRange>) -> (usize, usize) {
 impl PartialEq for TransmissionRange {
     fn eq(&self, other: &Self) -> bool {
         match self {
-            TransmissionRange::Single(a) => {
+            Single(a) => {
                 match other {
-                    TransmissionRange::Single(x) => a==x,
-                    TransmissionRange::Multiple(_) => false
+                    Single(x) => a==x,
+                    Multiple(_) => false
                 }
             }
-            TransmissionRange::Multiple((a,b)) => {
+            Multiple((a,b)) => {
                 match other {
-                    TransmissionRange::Single(_) => false,
-                    TransmissionRange::Multiple((x,y)) => x==a && y==b
+                    Single(_) => false,
+                    Multiple((x,y)) => x==a && y==b
                 }
             }
         }
@@ -155,8 +153,8 @@ impl IntoIterator for TransmissionRange {
 
     fn into_iter(self) -> Self::IntoIter {
         match self {
-            TransmissionRange::Single(n) => Box::new(std::iter::once(n)),
-            TransmissionRange::Multiple(r) => Box::new((r.0..(r.1)+1).into_iter()),
+            Single(n) => Box::new(std::iter::once(n)),
+            Multiple(r) => Box::new((r.0..(r.1)+1).into_iter()),
         }
     }
 }
@@ -490,9 +488,7 @@ pub enum Intervals {
 
 impl Display for Intervals {
     fn fmt(&self, f: &mut Formatter<'_>) -> fmt::Result {
-        write!(
-            f,
-            "{}",
+        write!(f, "{}",
             match self {
                 Literal(i) => i.to_string(),
                 Interval(a, b) => format!("({}, {})", a.to_string(), b.to_string()).to_string(),
@@ -560,6 +556,6 @@ fn extract_base(plan: Expr, x: &mut Vec<Expr>) {
 }
 
 pub trait MultiTemporal {
-    fn wrapper_insert(self: &mut Self, tp: usize, time_interval: TimeInterval, obs_seq: &mut ObservationSequence) -> Vec<Range<usize>>;
-    fn wrapper_update(self: &mut Self, time_interval: TimeInterval, obs_seq: &mut ObservationSequence, relevant_tp: Range<usize>) -> Vec<Range<usize>>;
+    fn wrapper_insert(self: &mut Self, tp: usize, obs_seq: &mut ObservationSequence) -> Vec<Range<usize>>;
+    fn wrapper_update(self: &mut Self, obs_seq: &mut ObservationSequence, relevant_tp: Range<usize>) -> Vec<Range<usize>>;
 }
