@@ -41,14 +41,14 @@ impl DirectoryChecksum {
 
     pub fn new_is_subset(&mut self, new_check: Self) -> bool {
         // only check that all files in new are in old
-        let mut ground_stripped: HashMap<PathBuf, String> = inner_strip(self.clone());
-        let mut new_stripped: HashMap<PathBuf, String> = inner_strip(new_check);
+        let ground_stripped: HashMap<PathBuf, String> = inner_strip(self.clone());
+        let new_stripped: HashMap<PathBuf, String> = inner_strip(new_check);
         new_stripped.iter().all(|(p, _)| ground_stripped.contains_key(p))
     }
 
     pub fn verify(&mut self, new_check: Self) -> bool {
-        let mut ground_stripped: HashMap<PathBuf, String> = inner_strip(self.clone());
-        let mut new_stripped: HashMap<PathBuf, String> = inner_strip(new_check);
+        let ground_stripped: HashMap<PathBuf, String> = inner_strip(self.clone());
+        let new_stripped: HashMap<PathBuf, String> = inner_strip(new_check);
 
         if ground_stripped.len() < new_stripped.len() {
             println!("New files not in Old");
@@ -80,7 +80,7 @@ impl DirectoryChecksum {
     }
 
     pub fn checksum_map_without_prefix(&self) -> HashMap<PathBuf, String> {
-        let mut as_vec: Vec<(PathBuf, String)> = self.checksums.clone().into_iter().collect();;
+        let as_vec: Vec<(PathBuf, String)> = self.checksums.clone().into_iter().collect();
         let stripped: Vec<(PathBuf, String)> = as_vec.iter().map(|(path, s)| {
             let path_b = PathBuf::from(path.strip_prefix(self.path_to_prefix.clone()).unwrap());
             (path_b, s.clone())

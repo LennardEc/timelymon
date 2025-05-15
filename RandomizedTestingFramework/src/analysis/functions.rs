@@ -105,26 +105,26 @@ pub fn multiple_run_analysis(res: ExperimentResults, previous_results: &mut Vec<
             .push(raw);
     }
 
-    let mut keys_formula = aggr_by_formula_dataset_tool_mode_worker.keys();
+    let keys_formula = aggr_by_formula_dataset_tool_mode_worker.keys();
     for formula_key in keys_formula.sorted() {
 
-        let mut data_set_size_map = aggr_by_formula_dataset_tool_mode_worker.get(formula_key).unwrap();
+        let data_set_size_map = aggr_by_formula_dataset_tool_mode_worker.get(formula_key).unwrap();
         let keys_data_set = data_set_size_map.keys();
         for data_set_key in keys_data_set.sorted() {
 
-            let mut free_variable_map = data_set_size_map.get(data_set_key).unwrap();
+            let free_variable_map = data_set_size_map.get(data_set_key).unwrap();
             let keys_fv = free_variable_map.keys();
             for fv_key in keys_fv.sorted() {
 
-                let mut input_order_map = free_variable_map.get(fv_key).unwrap();
+                let input_order_map = free_variable_map.get(fv_key).unwrap();
                 let keys_order = input_order_map.keys();
                 for order_key in keys_order.sorted() {
 
-                    let mut tools_map = input_order_map.get(order_key).unwrap();
+                    let tools_map = input_order_map.get(order_key).unwrap();
                     let keys_tools = tools_map.keys();
                     for tool_key in keys_tools.sorted() {
 
-                        let mut worker_map = tools_map.get(tool_key).unwrap();
+                        let worker_map = tools_map.get(tool_key).unwrap();
                         let keys_worker = worker_map.keys();
                         for worker_key in keys_worker.sorted() {
                             let raw_result = worker_map.get(worker_key).unwrap();

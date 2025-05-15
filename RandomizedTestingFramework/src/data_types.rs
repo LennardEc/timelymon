@@ -1,4 +1,4 @@
-use std::fmt::{Formatter, Write};
+use std::fmt::Formatter;
 use serde::{Deserialize, Serialize};
 
 #[derive(Ord, PartialOrd, Copy, Clone, Debug, Eq, Hash, PartialEq, Serialize, Deserialize)]

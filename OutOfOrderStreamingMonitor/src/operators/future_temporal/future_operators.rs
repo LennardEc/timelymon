@@ -1,6 +1,7 @@
 use std::cmp::{max};
 use std::collections::{HashMap};
 use std::ops::Range;
+use num_format::Locale::be;
 use timely::dataflow::{Scope, Stream};
 use timely::dataflow::channels::pact::Pipeline;
 use timely::dataflow::operators::{FrontierNotificator, Operator};
@@ -113,18 +114,15 @@ impl<G: Scope<Timestamp = TDataTime>> FutureOperators<G> for MonitorStream<G> {
                     if let TimePoint(tp) = time.time().clone() {
                         data.swap(&mut time_data);
                         notificator.notify_at(time.delayed(&TimePoint(tp)));
-                        let mut relevant_range_opt : Option<Range<usize>> = None;
-                        for ts in time_data.drain(..) {
-                            obs_seq.insert(tp, ts);
-                            relevant_range_opt = relevant_range(ts + interval.get_raw_start(), ts + interval.get_raw_end(), &mut obs_seq, tp);
-                        }
+                        let ts = time_data.pop().unwrap();
+                        obs_seq.insert(tp, ts);
 
-                        if let Some(relevant_range) = relevant_range_opt {
-                            for (_, alpha) in alphas.iter_mut() {
-                                for (tup, vals) in alpha.insert_time(&mut obs_seq, relevant_range.clone(), tp) {
+                        if let Some(relevant_range) = relevant_range(ts + interval.get_raw_start(), ts + interval.get_raw_end(), &mut obs_seq, tp) {
+                            alphas.iter_mut().for_each(|(_, alpha)| {
+                                alpha.insert_time(&mut obs_seq, relevant_range.clone(), tp).into_iter().for_each(|(tup, vals)| {
                                     if !vals.is_empty() { ranges_to_result(tup, vals, &mut results);}
-                                }
-                            }
+                                });
+                            });
                         }
                     }
                 });
@@ -135,25 +133,16 @@ impl<G: Scope<Timestamp = TDataTime>> FutureOperators<G> for MonitorStream<G> {
                         notificator.notify_at(time.delayed(&TimePoint(tp)));
                         for transmission_vector in lhs_data.drain(..) {
                             for (tuple, sats) in transmission_vector {
-                                if alphas.contains_key(&tuple) {
-                                    // attempt update
-                                    if let Some(pseq) = alphas.get_mut(&tuple) {
-                                        for tp in flatten_transmission_ranges(sats) {
-                                            for (tup, vals) in pseq.insert_alpha(tp, &mut obs_seq) {
-                                                if !vals.is_empty() { ranges_to_result(tup, vals, &mut results);}
-                                            }
-                                        }
-                                    }
-                                } else {
-                                    // create ds entry and done
-                                    let mut pseq = init_overlap_free_partial_future(interval);
-                                    for tp in flatten_transmission_ranges(sats) {
-                                        for (tup, vals) in pseq.insert_alpha(tp, &mut obs_seq) {
-                                            if !vals.is_empty() { ranges_to_result(tup, vals, &mut results);}
-                                        }
-                                    }
-                                    alphas.insert(tuple, pseq);
+                                if !alphas.contains_key(&tuple) {
+                                    alphas.insert(tuple.clone(), init_overlap_free_partial_future(interval));
                                 }
+
+                                let pseq = alphas.get_mut(&tuple).unwrap();
+                                flatten_transmission_ranges(sats).into_iter().for_each(|tp| {
+                                    pseq.insert_alpha(tp, &mut obs_seq).into_iter().for_each(|(tup, vals)| {
+                                        if !vals.is_empty() { ranges_to_result(tup, vals, &mut results);}
+                                    });
+                                });
                             }
                         };
                     }
@@ -167,21 +156,15 @@ impl<G: Scope<Timestamp = TDataTime>> FutureOperators<G> for MonitorStream<G> {
                         for transmission_vector in rhs_data.drain(..) {
                             for (tuple, sats) in transmission_vector {
                                 let key_assignments = split_keys_values(tuple.clone(), rhs_index_location.clone());
-                                if alphas.contains_key(&key_assignments) {
-                                    if let Some(pseq) = alphas.get_mut(&key_assignments) {
-                                        for tp in flatten_transmission_ranges(sats) {
-                                            let (tup, vals) = pseq.insert_beta(tuple.clone(), tp, &mut obs_seq);
-                                            if !vals.is_empty() { ranges_to_result(tup, vals, &mut results);}
-                                        }
-                                    }
-                                } else {
-                                    let mut pseq = init_overlap_free_partial_future(interval);
-                                    for tp in flatten_transmission_ranges(sats) {
-                                        let (tup, vals) = pseq.insert_beta(tuple.clone(), tp, &mut obs_seq);
-                                        if !vals.is_empty() { ranges_to_result(tup, vals, &mut results);}
-                                    }
-                                    alphas.insert(key_assignments, pseq);
+                                if !alphas.contains_key(&key_assignments) {
+                                    alphas.insert(key_assignments.clone(), init_overlap_free_partial_future(interval));
                                 }
+
+                                let pseq = alphas.get_mut(&key_assignments).unwrap();
+                                flatten_transmission_ranges(sats).iter().for_each(|tp| {
+                                    let (tup, vals) = pseq.insert_beta(tuple.clone(), *tp, &mut obs_seq);
+                                    if !vals.is_empty() { ranges_to_result(tup, vals, &mut results);}
+                                });
                             };
                         }
                     }
@@ -257,19 +240,16 @@ impl<G: Scope<Timestamp = TDataTime>> FutureOperators<G> for MonitorStream<G> {
                     if let TimePoint(tp) = time.time().clone() {
                         data.swap(&mut time_data);
                         notificator.notify_at(time.delayed(&TimePoint(tp)));
-                        let mut relevant_range_opt : Option<Range<usize>> = None;
-                        for ts in time_data.drain(..) {
-                            obs_seq.insert(tp, ts);
-                            relevant_range_opt = relevant_range(ts + interval.get_raw_start(), ts + interval.get_raw_end(), &mut obs_seq, tp);
-                        }
+                        let ts = time_data.pop().unwrap();
+                        obs_seq.insert(tp, ts);
 
                         if interval.get_raw_start() != 0 {
-                            if let Some(relevant_range) = relevant_range_opt {
-                                for (_, alpha) in alphas.iter_mut() {
-                                    for (tup, vals) in alpha.insert_time(&mut obs_seq, relevant_range.clone(), tp) {
+                            if let Some(relevant_range) = relevant_range(ts + interval.get_raw_start(), ts + interval.get_raw_end(), &mut obs_seq, tp) {
+                                alphas.iter_mut().for_each(|(_, alpha)| {
+                                    alpha.insert_time(&mut obs_seq, relevant_range.clone(), tp).into_iter().for_each(|(tup, vals)| {
                                         if !vals.is_empty() { ranges_to_result(tup, vals, &mut results);}
-                                    }
-                                }
+                                    });
+                                });
                             }
                         }
                     }
@@ -281,24 +261,16 @@ impl<G: Scope<Timestamp = TDataTime>> FutureOperators<G> for MonitorStream<G> {
                         notificator.notify_at(time.delayed(&TimePoint(tp)));
                         for transmission_data in lhs_data.drain(..) {
                             for (tuple, sats) in transmission_data {
-                                if alphas.contains_key(&tuple) {
-                                    if let Some(pseq) = alphas.get_mut(&tuple) {
-                                        for tp in flatten_transmission_ranges(sats) {
-                                            for (tup, vals) in pseq.insert_alpha(tp, &mut obs_seq) {
-                                                if !vals.is_empty() { ranges_to_result(tup, vals, &mut results); }
-                                            }
-                                        }
-                                    }
-                                } else {
-                                    // create ds entry and done
-                                    let mut pseq = init_overlap_free_partial_future(interval);
-                                    for tp in flatten_transmission_ranges(sats) {
-                                        for (tup, vals) in pseq.insert_alpha(tp, &mut obs_seq) {
-                                            if !vals.is_empty() { ranges_to_result(tup, vals, &mut results); }
-                                        }
-                                    }
-                                    alphas.insert(tuple, pseq);
+                                if !alphas.contains_key(&tuple) {
+                                    alphas.insert(tuple.clone(), init_overlap_free_partial_future(interval));
                                 }
+
+                                let pseq = alphas.get_mut(&tuple).unwrap();
+                                flatten_transmission_ranges(sats).iter().for_each(|tp| {
+                                    pseq.insert_alpha(*tp, &mut obs_seq).into_iter().for_each(|(tup, vals)| {
+                                        if !vals.is_empty() { ranges_to_result(tup, vals, &mut results);}
+                                    });
+                                });
                             }
                         }
                     }
@@ -312,21 +284,15 @@ impl<G: Scope<Timestamp = TDataTime>> FutureOperators<G> for MonitorStream<G> {
                         for transmission_data in rhs_data.drain(..) {
                             for (tuple, sats) in transmission_data {
                                 let key_assignments = split_keys_values(tuple.clone(), rhs_index_location.clone());
-                                if alphas.contains_key(&key_assignments) {
-                                    if let Some(pseq) = alphas.get_mut(&key_assignments) {
-                                        for tp in flatten_transmission_ranges(sats) {
-                                            let (tup, vals) = pseq.insert_beta(tuple.clone(), tp, &mut obs_seq);
-                                            if !vals.is_empty() { ranges_to_result(tup, vals, &mut results); }
-                                        }
-                                    }
-                                } else {
-                                    let mut pseq = init_overlap_free_partial_future(interval);
-                                    for tp in flatten_transmission_ranges(sats) {
-                                        let (tup, vals) = pseq.insert_beta(tuple.clone(), tp, &mut obs_seq);
-                                        if !vals.is_empty() { ranges_to_result(tup, vals, &mut results); }
-                                    }
-                                    alphas.insert(key_assignments, pseq);
+                                if !alphas.contains_key(&key_assignments) {
+                                    alphas.insert(key_assignments.clone(), init_overlap_free_partial_future(interval));
                                 }
+
+                                let pseq = alphas.get_mut(&key_assignments).unwrap();
+                                flatten_transmission_ranges(sats).iter().for_each(|tp| {
+                                    let (tup, vals) = pseq.insert_beta(tuple.clone(), *tp, &mut obs_seq);
+                                    if !vals.is_empty() { ranges_to_result(tup, vals, &mut results);}
+                                });
                             }
                         }
                     }
@@ -405,13 +371,13 @@ impl<G: Scope<Timestamp = TDataTime>> FutureOperators<G> for MonitorStream<G> {
                     if let TimePoint(tp) = time.time().clone() {
                         data.swap(&mut lhs_data);
                         notificator.notify_at(time.delayed(&TimePoint(tp)));
-                        for ts in lhs_data.drain(..) { obs_seq.insert(tp, ts); }
+                        let ts = lhs_data.pop().unwrap();
+                        obs_seq.insert(tp, ts);
 
-                        let relevant_range = (if tp > 0 { tp-1 } else { 0 })..tp+1;
-                        for (tup, sats) in betas.iter_mut() {
-                            let vals = sats.update(interval, &mut obs_seq, relevant_range.clone());
+                        betas.iter_mut().for_each(|(tup, sats)| {
+                            let vals = sats.update(interval, &mut obs_seq, (if tp > 0 { tp-1 } else { 0 })..tp+1);
                             if !vals.is_empty() { ranges_to_result(tup.clone(), vals, &mut results);}
-                        }
+                        });
                     }
 
                     if !results.is_empty() {
@@ -429,23 +395,14 @@ impl<G: Scope<Timestamp = TDataTime>> FutureOperators<G> for MonitorStream<G> {
                         notificator.notify_at(time.delayed(&TimePoint(tp)));
                         for transmission_data in rhs_data.drain(..) {
                             for (tuple, sats) in transmission_data {
-                                let vals = if betas.contains_key(&tuple) {
-                                    if let Some(beta_sats) = betas.get_mut(&tuple) {
-                                        let mut res = Vec::new();
-                                        for tp in flatten_transmission_ranges(sats) {
-                                            res.append(&mut beta_sats.insert(tp, interval, &mut obs_seq));
-                                        }
-                                        res
-                                    } else { vec![] }
-                                } else {
-                                    let mut beta_sats = init_overlap_free_future_next();
-                                    let mut res = Vec::new();
-                                    for tp in flatten_transmission_ranges(sats) {
-                                        res.append(&mut beta_sats.insert(tp, interval, &mut obs_seq));
-                                    }
-                                    betas.insert(tuple.clone(), beta_sats);
-                                    res
-                                };
+                                if !betas.contains_key(&tuple) {
+                                    betas.insert(tuple.clone(), init_overlap_free_future_next());
+                                }
+
+                                let beta_sats = betas.get_mut(&tuple).unwrap();
+                                let vals = flatten_transmission_ranges(sats).into_iter().flat_map(|tp| {
+                                    beta_sats.insert(tp, interval, &mut obs_seq)
+                                }).collect::<Vec<Range<usize>>>();
 
                                 if !vals.is_empty() { ranges_to_result(tuple, vals, &mut results);}
                             }
@@ -507,17 +464,14 @@ impl<G: Scope<Timestamp = TDataTime>> FutureOperators<G> for MonitorStream<G> {
                     if let TimePoint(tp) = time.time().clone() {
                         data.swap(&mut lhs_data);
                         notifier.notify_at(time.delayed(&TimePoint(tp)));
-                        let mut relevant_range_opt : Option<Range<usize>> = None;
-                        for ts in lhs_data.drain(..) {
-                            obs_seq.insert(tp, ts);
-                            relevant_range_opt = eventually_relevant_range(ts + interval.get_raw_start(), ts + interval.get_raw_end(), &mut obs_seq, tp);
-                        }
+                        let ts = lhs_data.pop().unwrap();
+                        obs_seq.insert(tp, ts);
 
-                        if let Some(relevant_range) = relevant_range_opt {
-                            for (tup, beta_sats) in betas.iter_mut() {
+                        if let Some(relevant_range) = eventually_relevant_range(ts + interval.get_raw_start(), ts + interval.get_raw_end(), &mut obs_seq, tp) {
+                            betas.iter_mut().for_each(|(tup, beta_sats)| {
                                 let vals = beta_sats.update(interval, &mut obs_seq, relevant_range.clone());
                                 if !vals.is_empty() { ranges_to_result(tup.clone(), vals, &mut results);}
-                            }
+                            });
                         }
                     }
                 });
@@ -528,23 +482,14 @@ impl<G: Scope<Timestamp = TDataTime>> FutureOperators<G> for MonitorStream<G> {
                         notifier.notify_at(time.delayed(&TimePoint(tp)));
                         for transmission_data in rhs_data.drain(..) {
                             for (tuple, sats) in transmission_data {
-                                let vals = if betas.contains_key(&tuple) {
-                                    if let Some(beta_sats) = betas.get_mut(&tuple) {
-                                        let mut res = Vec::new();
-                                        for tp in flatten_transmission_ranges(sats) {
-                                            res.append(&mut beta_sats.insert(tp, interval, &mut obs_seq));
-                                        }
-                                        res
-                                    } else { vec![] }
-                                } else {
-                                    let mut beta_sats = init_overlap_free_future_eventually(interval);
-                                    let mut res = Vec::new();
-                                    for tp in flatten_transmission_ranges(sats) {
-                                        res.append(&mut beta_sats.insert(tp, interval, &mut obs_seq));
-                                    }
-                                    betas.insert(tuple.clone(), beta_sats);
-                                    res
-                                };
+                                if !betas.contains_key(&tuple) {
+                                    betas.insert(tuple.clone(), init_overlap_free_future_eventually(interval));
+                                }
+
+                                let beta_sats = betas.get_mut(&tuple).unwrap();
+                                let vals = flatten_transmission_ranges(sats).into_iter().flat_map(|tp| {
+                                    beta_sats.insert(tp, interval, &mut obs_seq)
+                                }).collect::<Vec<Range<usize>>>();
 
                                 if !vals.is_empty() { ranges_to_result(tuple, vals, &mut results);}
                             }
@@ -614,16 +559,15 @@ impl<G: Scope<Timestamp = TDataTime>> FutureOperators<G> for MonitorStream<G> {
                     if let TimePoint(tp) = time.time().clone() {
                         data.swap(&mut lhs_data);
                         notifier.notify_at(time.delayed(&TimePoint(tp)));
-                        for ts in lhs_data.drain(..) {
-                            if interval.get_raw_start() != 0 { obs_seq.insert(tp, ts); }
-                        }
+                        let ts = lhs_data.pop().unwrap();
+                        if interval.get_raw_start() != 0 { obs_seq.insert(tp, ts); }
 
-                        for (tup, beta) in betas.iter_mut() {
+                        betas.iter_mut().for_each(|(tup, beta)| {
                             if beta.relevant(tp) {
                                 let vals = beta.update(interval, &mut obs_seq, 0..0);
-                                if !vals.is_empty() { ranges_to_result(tup.clone(), vals, &mut results);}
+                                if !vals.is_empty() { ranges_to_result(tup.clone(), vals, &mut results); }
                             }
-                        }
+                        });
                     }
                 });
 
@@ -633,23 +577,14 @@ impl<G: Scope<Timestamp = TDataTime>> FutureOperators<G> for MonitorStream<G> {
                         notifier.notify_at(time.delayed(&TimePoint(tp)));
                         for transmission_data in rhs_data.drain(..) {
                             for (tuple, sats) in transmission_data {
-                                let vals = if betas.contains_key(&tuple) {
-                                    if let Some(beta) = betas.get_mut(&tuple) {
-                                        let mut res = Vec::new();
-                                        for tp in flatten_transmission_ranges(sats) {
-                                            res.append(&mut beta.insert(tp, interval, &mut obs_seq));
-                                        }
-                                        res
-                                    } else { vec![] }
-                                } else {
-                                    let mut beta = init_overlap_free_future_eventually(interval);
-                                    let mut res = Vec::new();
-                                    for tp in flatten_transmission_ranges(sats) {
-                                        res.append(&mut beta.insert(tp, interval, &mut obs_seq));
-                                    }
-                                    betas.insert(tuple.clone(), beta);
-                                    res
-                                };
+                                if !betas.contains_key(&tuple) {
+                                    betas.insert(tuple.clone(), init_overlap_free_future_eventually(interval));
+                                }
+
+                                let beta_sats = betas.get_mut(&tuple).unwrap();
+                                let vals = flatten_transmission_ranges(sats).into_iter().flat_map(|tp| {
+                                    beta_sats.insert(tp, interval, &mut obs_seq)
+                                }).collect::<Vec<Range<usize>>>();
 
                                 if !vals.is_empty() { ranges_to_result(tuple, vals, &mut results);}
                             }
@@ -724,7 +659,7 @@ impl<G: Scope<Timestamp = TDataTime>> FutureOperators<G> for MonitorStream<G> {
                     if let TimePoint(tp) = time.time().clone() {
                         data.swap(&mut time_data);
                         clean_up_notificator.notify_at(time.delayed(&TimePoint(tp)));
-                        for ts in time_data.drain(..) { obs_seq.insert(tp, ts); }
+                        obs_seq.insert(tp, time_data.pop().unwrap());
                     }
                 });
 
@@ -735,17 +670,14 @@ impl<G: Scope<Timestamp = TDataTime>> FutureOperators<G> for MonitorStream<G> {
                         clean_up_notificator.notify_at(time.delayed(&TimePoint(tp)));
                         for transmission_data in lhs_data.drain(..) {
                             for (tuple, sats) in transmission_data {
-                                if alphas.contains_key(&tuple) {
-                                    for tp in flatten_transmission_ranges(sats) {
-                                        let _ = alphas.get_mut(&tuple).unwrap().insert_alpha(tp, &mut obs_seq);
-                                    }
-                                } else {
-                                    let mut pseq = init_overlap_free_future_neg_until(interval);
-                                    for tp in flatten_transmission_ranges(sats) {
-                                        let _ = pseq.insert_alpha(tp, &mut obs_seq);
-                                    }
-                                    alphas.insert(tuple, pseq);
+                                if !alphas.contains_key(&tuple) {
+                                    alphas.insert(tuple.clone(), init_overlap_free_future_neg_until(interval));
                                 }
+
+                                let pseq = alphas.get_mut(&tuple).unwrap();
+                                flatten_transmission_ranges(sats).into_iter().for_each(|tp| {
+                                    pseq.insert_alpha(tp, &mut obs_seq);
+                                });
                             }
                         }
 
@@ -760,20 +692,15 @@ impl<G: Scope<Timestamp = TDataTime>> FutureOperators<G> for MonitorStream<G> {
                         for transmission_data in rhs_data.drain(..) {
                             for (tuple, sats) in transmission_data {
                                 let key_assignments = split_keys_values(tuple.clone(), rhs_index_location.clone());
-                                if alphas.contains_key(&key_assignments) {
-                                    for tp in flatten_transmission_ranges(sats) {
-                                        let (tup,vals) = alphas.get_mut(&key_assignments).unwrap().insert_beta(tuple.clone(), tp, &mut obs_seq);
-                                        if !vals.is_empty() { ranges_to_result(tup, vals, &mut results);}
-                                    }
-                                } else {
-                                    let mut pseq = init_overlap_free_future_neg_until(interval);
-                                    for tp in flatten_transmission_ranges(sats) {
-                                        let (tup, vals) = pseq.insert_beta(tuple.clone(), tp, &mut obs_seq);
-                                        if !vals.is_empty() { ranges_to_result(tup, vals, &mut results);}
-                                    }
-
-                                    alphas.insert(key_assignments, pseq);
+                                if !alphas.contains_key(&key_assignments) {
+                                    alphas.insert(key_assignments.clone(), init_overlap_free_future_neg_until(interval));
                                 }
+
+                                let pseq = alphas.get_mut(&key_assignments).unwrap();
+                                flatten_transmission_ranges(sats).into_iter().for_each(|tp| {
+                                    let (tup,vals) = pseq.insert_beta(tuple.clone(), tp, &mut obs_seq);
+                                    if !vals.is_empty() { ranges_to_result(tup, vals, &mut results);}
+                                });
                             }
                         }
                     }

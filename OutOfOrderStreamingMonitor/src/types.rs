@@ -13,7 +13,9 @@ use crate::types::Intervals::{Interval, Literal};
 extern crate serde;
 use serde::{Serialize, Deserialize};
 use crate::Expr;
+use crate::operators::data_structures::observation_sequence::ObservationSequence;
 use crate::operators::data_structures::satisfaction_sequence::types::SatsIntervals;
+use crate::timeunits::TimeInterval;
 use crate::types::TransmissionRange::{Multiple, Single};
 
 
@@ -555,4 +557,9 @@ fn extract_base(plan: Expr, x: &mut Vec<Expr>) {
         Expr::FULL | Expr::EMPTY | Expr::VarEquals(_, _, _) |
         Expr::Error(_) | Expr::Equals(_, _, _)=> {}
     }
+}
+
+pub trait MultiTemporal {
+    fn wrapper_insert(self: &mut Self, tp: usize, time_interval: TimeInterval, obs_seq: &mut ObservationSequence) -> Vec<Range<usize>>;
+    fn wrapper_update(self: &mut Self, time_interval: TimeInterval, obs_seq: &mut ObservationSequence, relevant_tp: Range<usize>) -> Vec<Range<usize>>;
 }
