@@ -15,7 +15,6 @@ use serde::{Serialize, Deserialize};
 use crate::Expr;
 use crate::operators::data_structures::observation_sequence::ObservationSequence;
 use crate::operators::data_structures::satisfaction_sequence::types::SatsIntervals;
-use crate::timeunits::TimeInterval;
 use crate::types::TransmissionRange::{Multiple, Single};
 
 

@@ -13,7 +13,6 @@ use crate::operators::data_structures::overlap_free_sequences::past_prev::varian
 use crate::operators::data_structures::overlap_free_sequences::types::{PastSat0, PastSatA, PrevSatA};
 use crate::operators::data_structures::shared_functionalities::max_tp;
 use crate::timeunits::TimeInterval;
-use crate::TS;
 use crate::types::MultiTemporal;
 
 pub trait OverlapFreeSequencesPast {
@@ -23,41 +22,6 @@ pub trait OverlapFreeSequencesPast {
     fn clean_up(self: &mut Self, frontier_tp: usize, obs_seq: &mut ObservationSequence) -> bool;
     fn set_max_tp(self: &mut Self, max_tp: usize);
     fn min_tp(self: &mut Self) -> Option<usize>;
-}
-
-impl Default for BetaSatisfaction0 {
-    fn default() -> Self {
-        BetaSatisfaction0 {
-            timepoints: BTreeSet::new(),
-            satisfactions_sat_0: Vec::new(),
-            insert_variant: insert_variant_0_b,
-            process_time: process_time_once_0_b,
-            insert_data: once_insert_0_b,
-            relevant: is_relevant_0_inf,
-            update_variant: update_variant_0_b,
-            min_tp: None,
-            max_tp: None,
-            interval: TimeInterval::new(TS::FINITE(0), TS::INFINITY),
-        }
-    }
-}
-
-impl Default for BetaSatisfactionA {
-    fn default() -> Self {
-        BetaSatisfactionA {
-            timepoints: BTreeSet::new(),
-            satisfactions_sat_a: vec![],
-            parked: vec![],
-            insert_variant: insert_variant_a_b,
-            process_time: process_time_once_a_b,
-            insert_data: once_insert_a_b,
-            relevant: is_relevant_a_b,
-            update_variant: update_variant_a_b,
-            min_tp: None,
-            max_tp: None,
-            interval: TimeInterval::new(TS::FINITE(0), TS::INFINITY),
-        }
-    }
 }
 
 pub fn init_overlap_free_past_once_multi(interval: TimeInterval) -> Box<dyn MultiTemporal> {
@@ -79,35 +43,10 @@ pub fn init_overlap_free_past_once_multi(interval: TimeInterval) -> Box<dyn Mult
             interval,
         })
     } else {
-        let fn_insert_variant = if interval.is_infinite() {
-            if interval.get_raw_start() == 0 { insert_variant_0_inf } else { insert_variant_a_inf }
-        } else {
-            insert_variant_0_b
-        };
-
-        let fn_time_process = if interval.is_infinite() {
-            if interval.get_raw_start() == 0 { process_time_once_0_inf } else { process_time_once_a_inf }
-        } else {
-            process_time_once_0_b
-        };
-
-        let fn_update_variant = if interval.is_infinite() {
-            if interval.get_raw_start() == 0 { update_variant_0_inf  } else { update_variant_a_inf }
-        } else {
-            update_variant_0_b
-        };
-
-        let fn_insert = if interval.is_infinite() {
-            if interval.get_raw_start() == 0 { once_insert_0_inf } else { once_insert_a_inf }
-        } else {
-            once_insert_0_b
-        };
-
-        let fn_relevant = if interval.get_raw_start() == 0 {
-            is_relevant_0_inf
-        } else {
-            is_relevant_a_inf
-        };
+        let fn_insert_variant = if interval.is_infinite() { if interval.get_raw_start() == 0 { insert_variant_0_inf } else { insert_variant_a_inf } } else { insert_variant_0_b };
+        let fn_time_process = if interval.is_infinite() { if interval.get_raw_start() == 0 { process_time_once_0_inf } else { process_time_once_a_inf } } else { process_time_once_0_b };
+        let fn_update_variant = if interval.is_infinite() { if interval.get_raw_start() == 0 { update_variant_0_inf  } else { update_variant_a_inf } } else { update_variant_0_b };
+        let fn_insert = if interval.is_infinite() { if interval.get_raw_start() == 0 { once_insert_0_inf } else { once_insert_a_inf } } else { once_insert_0_b };
 
         Box::new(BetaSatisfaction0 {
             timepoints: BTreeSet::new(),
@@ -115,7 +54,7 @@ pub fn init_overlap_free_past_once_multi(interval: TimeInterval) -> Box<dyn Mult
             insert_variant: fn_insert_variant,
             process_time: fn_time_process,
             insert_data: fn_insert,
-            relevant: fn_relevant,
+            relevant: if interval.get_raw_start() == 0 { is_relevant_0_inf } else { is_relevant_a_inf },
             update_variant: fn_update_variant,
             min_tp: None,
             max_tp: None,
@@ -144,35 +83,10 @@ pub fn init_overlap_free_past_once(interval: TimeInterval) -> Box<dyn OverlapFre
             interval,
         })
     } else {
-        let fn_insert_variant = if interval.is_infinite() {
-            if interval.get_raw_start() == 0 { insert_variant_0_inf } else { insert_variant_a_inf }
-        } else {
-            insert_variant_0_b
-        };
-
-        let fn_time_process = if interval.is_infinite() {
-            if interval.get_raw_start() == 0 { process_time_once_0_inf } else { process_time_once_a_inf }
-        } else {
-            process_time_once_0_b
-        };
-
-        let fn_update_variant = if interval.is_infinite() {
-            if interval.get_raw_start() == 0 { update_variant_0_inf  } else { update_variant_a_inf }
-        } else {
-            update_variant_0_b
-        };
-
-        let fn_insert = if interval.is_infinite() {
-            if interval.get_raw_start() == 0 { once_insert_0_inf } else { once_insert_a_inf }
-        } else {
-            once_insert_0_b
-        };
-
-        let fn_relevant = if interval.get_raw_start() == 0 {
-            is_relevant_0_inf
-        } else {
-            is_relevant_a_inf
-        };
+        let fn_insert_variant = if interval.is_infinite() { if interval.get_raw_start() == 0 { insert_variant_0_inf } else { insert_variant_a_inf } } else { insert_variant_0_b };
+        let fn_time_process = if interval.is_infinite() { if interval.get_raw_start() == 0 { process_time_once_0_inf } else { process_time_once_a_inf } } else { process_time_once_0_b };
+        let fn_update_variant = if interval.is_infinite() { if interval.get_raw_start() == 0 { update_variant_0_inf  } else { update_variant_a_inf } } else { update_variant_0_b };
+        let fn_insert = if interval.is_infinite() { if interval.get_raw_start() == 0 { once_insert_0_inf } else { once_insert_a_inf } } else { once_insert_0_b };
 
         Box::new(BetaSatisfaction0 {
             timepoints: BTreeSet::new(),
@@ -180,7 +94,7 @@ pub fn init_overlap_free_past_once(interval: TimeInterval) -> Box<dyn OverlapFre
             insert_variant: fn_insert_variant,
             process_time: fn_time_process,
             insert_data: fn_insert,
-            relevant: fn_relevant,
+            relevant: if interval.get_raw_start() == 0 { is_relevant_0_inf } else { is_relevant_a_inf },
             update_variant: fn_update_variant,
             min_tp: None,
             max_tp: None,

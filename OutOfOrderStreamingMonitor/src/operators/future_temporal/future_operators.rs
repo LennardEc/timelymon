@@ -1,7 +1,6 @@
 use std::cmp::{max};
 use std::collections::{HashMap};
 use std::ops::Range;
-use num_format::Locale::be;
 use timely::dataflow::{Scope, Stream};
 use timely::dataflow::channels::pact::Pipeline;
 use timely::dataflow::operators::{FrontierNotificator, Operator};

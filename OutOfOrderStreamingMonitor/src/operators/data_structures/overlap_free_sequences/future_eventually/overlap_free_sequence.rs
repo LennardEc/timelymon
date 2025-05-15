@@ -10,7 +10,7 @@ use crate::operators::data_structures::overlap_free_sequences::future_next::vari
 use crate::operators::data_structures::overlap_free_sequences::types::{FutureSat0, FutureSatA, NextSat};
 use crate::operators::data_structures::shared_functionalities::max_tp;
 use crate::timeunits::TimeInterval;
-use crate::types::{MultiTemporal, TransmissionRange, Valuation};
+use crate::types::{MultiTemporal};
 
 pub trait OverlapFreeSequencesFuture {
     fn insert(self: &mut Self, tp:usize, obs_seq: &mut ObservationSequence) -> Vec<Range<usize>>;
