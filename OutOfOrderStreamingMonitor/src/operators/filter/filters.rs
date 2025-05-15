@@ -99,16 +99,14 @@ impl<G: Scope<Timestamp = TDataTime>> FilterOperators<G> for MonitorStream<G> {
 
         let mut target_index = 0;
         for (ind, fv) in attrs.into_iter().enumerate() {
-            if fv == target { target_index = ind;break; }
+            if fv == target { target_index = ind; break; }
         }
 
         // add the new index at the end and find the index from where to copy
         let mut new_attrs = attrs.clone();
         new_attrs.push(new_attr.clone());
         let stream = self.map(move |mut transmission_type| {
-            for (tuple, _) in transmission_type.iter_mut() {
-                tuple.push(tuple[target_index].clone());
-            }
+            transmission_type.iter_mut().for_each(|(tuple, _)| { tuple.push(tuple[target_index].clone()); });
             transmission_type
         });
 
@@ -121,9 +119,7 @@ impl<G: Scope<Timestamp = TDataTime>> FilterOperators<G> for MonitorStream<G> {
         let mut new_attrs = attrs.clone();
         new_attrs.push(new_attr.clone());
         let stream = self.map(move |mut transmission_type| {
-            for (tuple, _) in transmission_type.iter_mut() {
-                tuple.push(value.clone());
-            }
+            transmission_type.iter_mut().for_each(|(tuple, _)| { tuple.push(value.clone()); });
             transmission_type
         });
 
@@ -134,11 +130,7 @@ impl<G: Scope<Timestamp = TDataTime>> FilterOperators<G> for MonitorStream<G> {
 // find all occurrences of variable in tuple
 fn get_var_indices(attrs: &Vec<String>, var: String) -> Vec<usize> {
     let mut indices = Vec::with_capacity(attrs.len());
-    attrs.iter().enumerate().for_each(|(i, attr)| {
-        if *attr == var {
-            indices.push(i);
-        }
-    });
+    attrs.iter().enumerate().for_each(|(i, attr)| { if *attr == var { indices.push(i); } });
     indices
 }
 
@@ -147,9 +139,7 @@ fn variable_eq_variable(tuple: &Vec<Constant>, val: &Vec<usize>, indices: &Vec<u
     if let Some(rhs) = tuple.get(val[0]) {
         for i in indices {
             if let Some(lhs) = tuple.get(*i) {
-                if rhs != lhs {
-                    return false
-                }
+                if rhs != lhs { return false }
             }
         }
         return true
@@ -186,9 +176,7 @@ fn variable_comp_variable(tuple: &Vec<Constant>, val: &Vec<usize>, indices: &Vec
 fn variable_eq_value(tuple: &Vec<Constant>, var: Constant, indices: &Vec<usize>) -> bool {
     for i in indices {
         if let Some(v) = tuple.get(*i) {
-            if var != *v {
-                return false
-            }
+            if var != *v { return false }
         }
     }
 

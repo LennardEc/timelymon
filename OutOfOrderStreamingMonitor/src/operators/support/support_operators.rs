@@ -24,29 +24,12 @@ impl<G: Scope<Timestamp = TDataTime>> SupportOperators<G> for MonitorStream<G> {
     fn distribute(&self, visitor: &mut usize, side: DistributeSide, operator: DistributeOperator, operation_type: DistributeOperatorType, lhs_attrs: &Vec<String>, rhs_attrs: &Vec<String>) -> MonitorStream<G> {
         *visitor = visitor.clone() + 1;
         let peers = self.scope().peers() as u64;
-        let (_, lhs_key_indices, rhs_key_indices) =
-            find_common_bound_variables(lhs_attrs.clone(), rhs_attrs.clone());
+        let (_, lhs_key_indices, rhs_key_indices) = find_common_bound_variables(lhs_attrs.clone(), rhs_attrs.clone());
 
         let key_indices = if side == DistributeSide::LHS {
-            if lhs_key_indices.is_empty() && operator == DistributeOperator::Relational {
-                let mut tmp = Vec::with_capacity(lhs_attrs.len());
-                for i in 0..lhs_attrs.len() {
-                    tmp.push(i);
-                }
-                tmp
-            } else {
-                lhs_key_indices
-            }
+            if lhs_key_indices.is_empty() && operator == DistributeOperator::Relational { (0..lhs_attrs.len()).collect::<Vec<usize>>() } else { lhs_key_indices }
         } else {
-            if rhs_key_indices.is_empty() {
-                let mut tmp = Vec::with_capacity(rhs_attrs.len());
-                for i in 0..rhs_attrs.len() {
-                    tmp.push(i);
-                }
-                tmp
-            } else {
-                rhs_key_indices
-            }
+            if rhs_key_indices.is_empty() { (0..rhs_attrs.len()).collect::<Vec<usize>>() } else { rhs_key_indices }
         };
 
         let rational_rhs = side == DistributeSide::RHS && operation_type == DistributeOperatorType::AntiJoin;

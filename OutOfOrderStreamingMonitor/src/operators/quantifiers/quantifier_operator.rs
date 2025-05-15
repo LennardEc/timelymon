@@ -19,9 +19,7 @@ impl<G: Scope<Timestamp = TDataTime>> QuantifierOperators<G> for MonitorStream<G
         *visitor = visitor.clone() + 1;
         let (indices, new_attrs) = get_wanted_indices(&attrs, &unwanted_vars);
         let stream = self.map(move |mut transmission_type| {
-            transmission_type.iter_mut().for_each(|(tuple, _)| {
-                get_wanted_values(tuple, &indices)
-            });
+            transmission_type.iter_mut().for_each(|(tuple, _)| { get_wanted_values(tuple, &indices) });
             transmission_type
 
         });
