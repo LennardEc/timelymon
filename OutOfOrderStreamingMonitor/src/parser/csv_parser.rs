@@ -22,7 +22,6 @@ pub enum Segment {
 
 pub fn parse_file_to_strings(path: PathBuf) -> Vec<String> {
     let mut result : Vec<String> = Vec::with_capacity(1000);
-
     if let Ok(f) = File::open(path.clone()) {
         for line in BufReader::new(&f).lines() {
             let l = line.unwrap().clone();
@@ -127,36 +126,21 @@ pub fn parse_file_to_line_segments(path: PathBuf) -> Vec<Vec<String>> {
 }
 
 pub fn parser_extended_wrapper(line: String) -> ParserReturn {
-    let mut res = ParserReturn::Error("".to_string());
-
-    match parser_extended(&line) {
-        Ok((_, p)) => {res = p}
-        _ => {}
-    }
-
-    return res;
+    if let Ok((_, p)) = parser_extended(&line) {
+        p
+    } else { ParserReturn::Error("".to_string()) }
 }
 
 pub fn parse_csv_file_to_btree(path: PathBuf) -> BTreeMap<(usize, usize), Vec<String>> {
     let mut result: BTreeMap<(usize, usize), Vec<String>> = BTreeMap::new();
     match File::open(path.clone()) {
         Ok(f) => {
-            let file = BufReader::new(&f);
-            for line in file.lines() {
-                let l = line.unwrap();
-                match parse_command_extended(&l) {
-                    Ok((_, res)) => {
-                        match res {
-                            ParserReturn::Data(tp, ts, f) => {
-                                result
-                                    .entry((tp.clone(), ts.clone()))
-                                    .or_default()
-                                    .push(f.to_string());
-                            }
-                            _ => {}
-                        }
-                    }
-                    Err(_) => {}
+            for line in BufReader::new(&f).lines() {
+                if let Ok((_, ParserReturn::Data(tp, ts, f))) = parse_command_extended(&line.unwrap()) {
+                    result
+                        .entry((tp, ts))
+                        .or_default()
+                        .push(f.to_string());
                 }
             }
         }
@@ -169,20 +153,10 @@ pub fn parse_delay_csv_file_to_vec(path: String) -> (usize, Vec<(usize, usize, V
     let mut result: Vec<(usize, usize, String)> = Vec::new();
     let mut tps: HashSet<usize> = HashSet::new();
     if let Ok(f) = File::open(path.clone()) {
-        let file = BufReader::new(&f);
-        for line in file.lines() {
-            let l = line.unwrap();
-            match parse_command_extended(&l) {
-                Ok((_, res)) => {
-                    match res {
-                        ParserReturn::Data(tp, ts, f) => {
-                            result.push((tp.clone(), ts.clone(), f.to_string()));
-                            tps.insert(tp);
-                        }
-                        _ => {}
-                    }
-                }
-                Err(_) => {}
+        for line in BufReader::new(&f).lines() {
+            if let Ok((_, ParserReturn::Data(tp, ts, f))) = parse_command_extended(&line.unwrap()) {
+                result.push((tp.clone(), ts.clone(), f.to_string()));
+                tps.insert(tp);
             }
         }
     }
@@ -218,22 +192,13 @@ pub fn parse_delay_csv_file_to_vec(path: String) -> (usize, Vec<(usize, usize, V
 pub fn parse_verimon_results(path: String, (flag, max_ts) : (bool, usize)) -> HashMap<usize, Vec<Vec<Constant>>> {
     let mut result: HashMap<usize, Vec<Vec<Constant>>> = HashMap::new();
     if let Ok(f) = File::open(path) {
-        let file = BufReader::new(&f);
-        for line in file.lines() {
-            let l = line.unwrap();
-            match parse_result_cst(&l) {
-                Ok((_a, (tp, ts, mut vec))) => {
-                    //println!("tp {} and ts {} length {}", tp.clone(), ts.clone(), vec.len());
-
-                    if flag {
-                        if ts != max_ts {
-                            result.entry(tp.clone()).or_default().append(&mut vec);
-                        }
-                    } else {
-                        result.entry(tp.clone()).or_default().append(&mut vec);
-                    }
+        for line in BufReader::new(&f).lines() {
+            if let Ok((_, (tp, ts, mut vec))) = parse_result_cst(&line.unwrap()) {
+                if flag {
+                    if ts != max_ts { result.entry(tp.clone()).or_default().append(&mut vec); }
+                } else {
+                    result.entry(tp.clone()).or_default().append(&mut vec);
                 }
-                _ => { }
             }
         }
     }
@@ -244,45 +209,17 @@ pub fn parse_verimon_results(path: String, (flag, max_ts) : (bool, usize)) -> Ha
 pub fn parse_timelymon_results(path: String) -> HashMap<usize, Vec<Vec<Constant>>> {
     let mut result: HashMap<usize, Vec<Vec<Constant>>> = HashMap::new();
     if let Ok(f) = File::open(path) {
-        let file = BufReader::new(&f);
-        for line in file.lines() {
-            let l = line.unwrap();
-            match parse_timely_result(&l) {
-                Ok((_a, (tp, mut vec))) => {
-                    //println!("tp {} and ts {} length {}", tp.clone(), ts.clone(), vec.len());
+        for line in BufReader::new(&f).lines() {
+            if let Ok((_, (tp, mut vec))) = parse_timely_result(&line.unwrap()) {
                     result
                         .entry(tp.clone())
                         .or_default()
                         .append(&mut vec);
-                }
-                _ => {
-                    //println!("-------------------- error  while parsing timelymon result file ------------------")
-                }
             }
         }
     }
 
     result
-}
-
-pub fn parse_gen_fma_wrapper(input: String) -> (String, String) {
-    match parse_gen_fma(&input) {
-        Ok((_, (sig, mft))) => {
-            (sig, mft)
-        }
-        _ => ("".to_string(), "".to_string())
-    }
-}
-
-fn parse_gen_fma(s: &str) -> IResult<&str, (String, String), nom::error::Error<&str>> {
-    let (remaining, _) = multispace0(s)?;
-    let (remaining, _) = take_until("SIGNATURE:")(remaining)?;
-    let (remaining, _) = tag("SIGNATURE:")(remaining)?;
-    let (remaining, sig) = take_until("MFOTL FORMULA:")(remaining)?;
-    let (remaining, _) = tag("MFOTL FORMULA:")(remaining)?;
-    let (remaining, formula) = take_while(|_| true)(remaining)?;
-    let (remaining, _) = multispace0(remaining)?;
-    Ok((remaining, (sig.to_string(), formula.to_string())))
 }
 
 fn parse_result_cst(s: &str) -> IResult<&str, (usize, usize, Vec<Vec<Constant>>), nom::error::Error<&str>> {
@@ -300,22 +237,6 @@ fn parse_result_cst(s: &str) -> IResult<&str, (usize, usize, Vec<Vec<Constant>>)
     let (remaining, vecs) = tuples_cst(remaining)?;
     Ok((remaining, (tp.parse::<usize>().unwrap(), ts.parse::<usize>().unwrap(), vecs)))
 }
-
-/*fn parse_result(s: &str) -> IResult<&str, (usize, usize, Vec<Vec<Arg>>), nom::error::Error<&str>> {
-    let (remaining, _) = multispace0(s)?;
-    let (remaining, _) = tag("@")(remaining)?;
-    let (remaining, _) = multispace0(remaining)?;
-    let (remaining, ts) = digit1(remaining)?;
-    let (remaining, _) = multispace0(remaining)?;
-    let (remaining, _) = tag("(time point ")(remaining)?;
-    let (remaining, _) = multispace0(remaining)?;
-    let (remaining, tp) = digit1(remaining)?;
-    let (remaining, _) = multispace0(remaining)?;
-    let (remaining, _) = tag("): ")(remaining)?;
-    let (remaining, _) = multispace0(remaining)?;
-    let (remaining, vecs) = tuples(remaining)?;
-    Ok((remaining, (tp.parse::<usize>().unwrap(), ts.parse::<usize>().unwrap(), vecs)))
-}*/
 
 pub fn parse_nested_result(s: &str) -> IResult<&str, (usize, usize, Vec<Vec<Vec<Arg>>>), nom::error::Error<&str>> {
     let (remaining, _) = multispace0(s)?;
@@ -356,13 +277,10 @@ fn tuples_cst(input: &str) -> IResult<&str, Vec<Vec<Constant>>> {
     let mut str = input;
     // repeat calling tuple
     loop {
-        match ntuple_cst(str) {
-            Ok((st, r)) => {
-                res.push(r);
-                str = st;
-            }
-            _ => break,
-        }
+        if let Ok((st, r)) = ntuple_cst(str) {
+            res.push(r);
+            str = st;
+        } else { break }
     }
 
     return Ok((str, res));
@@ -373,13 +291,10 @@ fn tuples(input: &str) -> IResult<&str, Vec<Vec<Arg>>> {
     let mut str = input;
     // repeat calling tuple
     loop {
-        match ntuple(str) {
-            Ok((st, r)) => {
-                res.push(r);
-                str = st;
-            }
-            _ => break,
-        }
+        if let Ok((st, r)) = ntuple(str) {
+            res.push(r);
+            str = st;
+        } else { break }
     }
 
     return Ok((str, res));
@@ -421,8 +336,7 @@ fn parser_extended(s: &str) -> IResult<&str, ParserReturn, nom::error::Error<&st
 
 
 fn error_extended(input: &str) -> IResult<&str, ParserReturn, nom::error::Error<&str>> {
-    let err = format!("Unable to parse: {}", input);
-    return Ok(("", ParserReturn::Error(err)));
+    Ok(("", ParserReturn::Error(format!("Unable to parse: {}", input))))
 }
 
 fn parse_watermark_extended(s: &str) -> IResult<&str, ParserReturn, nom::error::Error<&str>> {
@@ -481,13 +395,9 @@ fn parse_command_extended(s: &str) -> IResult<&str, ParserReturn, nom::error::Er
     }
 }
 fn transform_number(opt: Option<&str>, num: &str) -> i64 {
-    let mut n = num.parse::<i64>().unwrap();
-    match opt {
-        None => {}
-        Some(_t) => {n = n * -1}
-    }
-
-    return n.clone();
+    if let Some(_) = opt {
+        num.parse::<i64>().unwrap() * -1
+    } else { num.parse::<i64>().unwrap() }
 }
 
 fn arguments(s: &str) -> IResult<&str, Arg, nom::error::Error<&str>> {
