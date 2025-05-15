@@ -338,13 +338,9 @@ impl<G: Scope<Timestamp = TDataTime>> PastOperators<G> for MonitorStream<G> {
                     let send_result = results.drain().map(|(tup, data)| (tup, data)).collect::<Vec<(Valuation, Vec<TransmissionRange>)>>();
 
                     if let Some(capas) = cap.as_mut() {
-                        output
-                            .session(&minimal_beta_cap.compare_and_get_lower(capas.clone()).delayed(&TimePoint(lowest_tp)))
-                            .give(send_result);
+                        output.session(&minimal_beta_cap.compare_and_get_lower(capas.clone()).delayed(&TimePoint(lowest_tp))).give(send_result);
                     } else {
-                        output
-                            .session(&minimal_beta_cap.get_capability().delayed(&TimePoint(lowest_tp)))
-                            .give(send_result)
+                        output.session(&minimal_beta_cap.get_capability().delayed(&TimePoint(lowest_tp))).give(send_result)
                     }
                 }
 
