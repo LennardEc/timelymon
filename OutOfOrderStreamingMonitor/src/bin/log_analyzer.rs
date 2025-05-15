@@ -1,6 +1,6 @@
 #![allow(dead_code)]
 
-extern crate monitor;
+extern crate ooomonitor;
 extern crate rand;
 extern crate structopt;
 extern crate timely;
@@ -15,9 +15,9 @@ use std::fs::File;
 use std::io::{BufRead, BufReader};
 use itertools::Itertools;
 use structopt::StructOpt;
-use monitor::parser::csv_parser::{parser_extended_wrapper, ParserReturn};
+use ooomonitor::parser::csv_parser::{parser_extended_wrapper, ParserReturn};
 use num_format::{Locale, ToFormattedString};
-use monitor::Formula;
+use ooomonitor::Formula;
 
 
 #[derive(Debug, StructOpt)]

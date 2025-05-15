@@ -22,7 +22,7 @@ regex = "1.5"
 num-format = "0.4"
 
 [lib]
-name = "monitor"
+name = "ooomonitor"
 path = "src/lib.rs"
 
 [[bin]]

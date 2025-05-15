@@ -1,14 +1,14 @@
 extern crate structopt;
 extern crate clap;
-extern crate monitor;
+extern crate ooomonitor;
 
 use std::env::set_current_dir;
 use std::fs::File;
 use std::io::Write;
 use std::process::Command;
 use structopt::StructOpt;
-use monitor::tools::paths::{MAX_TS, PATH_TO_DYN, PATH_TO_REPLAYER, PATH_TO_TIMELYMON, PATH_TO_TRACE_GENERATOR, PATH_TO_VERIMON};
-use monitor::tools::shared_functions::{infuse_watermarks, verify_timely_result, write_data_file};
+use ooomonitor::tools::paths::{MAX_TS, PATH_TO_DYN, PATH_TO_REPLAYER, PATH_TO_TIMELYMON, PATH_TO_TRACE_GENERATOR, PATH_TO_VERIMON};
+use ooomonitor::tools::shared_functions::{infuse_watermarks, verify_timely_result, write_data_file};
 
 static MFOTL_FILE: &str = "f.mfotl";
 static SIG_FILE: &str = "f.sig";

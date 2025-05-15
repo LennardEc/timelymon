@@ -65,18 +65,11 @@ pub enum Arg {
     Var(String),
 }
 
-pub fn is_var(f: &Arg) -> bool {
-    match f.clone() {
-        Arg::Var(_) => true,
-        _ => false,
-    }
-}
+pub fn is_var(f: &Arg) -> bool { if let Arg::Var(_) = f { true } else { false } }
 
 impl fmt::Display for Constant {
     fn fmt(&self, f: &mut fmt::Formatter) -> fmt::Result {
-        write!(
-            f,
-            "{}",
+        write!(f, "{}",
             match self {
                 Int(i) => i.to_string(),
                 Str(s) => format!("'{}'", s.to_string()).to_string(),
@@ -87,15 +80,13 @@ impl fmt::Display for Constant {
 
 impl fmt::Display for Arg {
     fn fmt(&self, f: &mut fmt::Formatter) -> fmt::Result {
-        write!(
-            f,
-            "{}",
+        write!(f, "{}",
             match self {
                 Arg::Cst(i) => match i {
                     Int(i) => i.to_string(),
-                    Str(s) => format!("'{}'", s.to_string()).to_string(),
+                    Str(s) => format!("'{}'", s.to_string()),
                 },
-                Arg::Var(v) => format!("{}", v).to_string(),
+                Arg::Var(v) => format!("{}", v),
             }
         )
     }
@@ -307,13 +298,7 @@ impl fmt::Display for Formula {
 }
 
 fn bracket_string(s: String) -> String {
-    let mut str = String::new();
-
-    str.push('(');
-    str.push_str(&s);
-    str.push(')');
-
-    str
+    format!("({})", s)
 }
 
 pub fn free_variables_expr(expr: Expr) -> BTreeSet<Arg> {
@@ -511,9 +496,7 @@ pub fn build_fact(name: &str, vs: Vec<&str>) -> Formula {
 }
 
 pub fn build_fact_int(name: &str, vs: Vec<i32>) -> Formula {
-    let mut vec = vec![];
-    for v in vs { vec.push(Arg::Cst(Int(v))); }
-    Fact(name.into(), vec)
+    Fact(name.into(), vs.into_iter().map(|v| Arg::Cst(Int(v))).collect::<Vec<Arg>>())
 }
 
 pub fn build_not(f: Formula) -> Formula {
@@ -555,11 +538,7 @@ pub fn build_iff(lhs: Formula, rhs: Formula) -> Formula {
 }
 
 pub fn build_exists(var: Vec<&str>, expr: Formula) -> Formula {
-    let mut vars = Vec::with_capacity(var.len());
-    for x in var {
-        vars.push(x.to_string())
-    }
-    Exists(vars, Box::new(expr))
+    Exists(var.into_iter().map(|x| x.to_string()).collect(), Box::new(expr))
 }
 
 pub fn build_forall(var: Vec<&str>, f: Formula) -> Formula {

@@ -1,13 +1,13 @@
 #![allow(dead_code)]
 // todo measure time of different stages for arbitrary formulas
 
-extern crate monitor;
+extern crate ooomonitor;
 extern crate rand;
 extern crate timely;
 
 use std::collections::{HashMap, HashSet};
 
-use monitor::{create_dataflow, Formula, parse_formula};
+use ooomonitor::{create_dataflow, Formula, parse_formula};
 
 use std::path::PathBuf;
 use std::time::Instant;
@@ -15,13 +15,13 @@ use rand::prelude::SliceRandom;
 use timely::dataflow::operators::capture::{Event};
 use timely::dataflow::operators::{Capture, Probe, UnorderedInput};
 
-use monitor::types::{default_options, flatten_transmission_ranges, TDataTime, Valuation};
-use monitor::types::TDataTime::TimePoint;
-use monitor::parser::csv_parser::{parse_csv_file_to_btree, parse_delay_csv_file_to_vec, parse_verimon_results, };
-use monitor::parser::formula_parser::parse_formula_fact;
-use monitor::tools::shared_functions::{build_btree, verify_results};
-use monitor::tools::shared_types::InputMode;
-use monitor::tools::shared_types::InputMode::{Delay, InOrder, OooTuple, OooEpoch, Reverse};
+use ooomonitor::types::{default_options, flatten_transmission_ranges, TDataTime, Valuation};
+use ooomonitor::types::TDataTime::TimePoint;
+use ooomonitor::parser::csv_parser::{parse_csv_file_to_btree, parse_delay_csv_file_to_vec, parse_verimon_results, };
+use ooomonitor::parser::formula_parser::parse_formula_fact;
+use ooomonitor::tools::shared_functions::{build_btree, verify_results};
+use ooomonitor::tools::shared_types::InputMode;
+use ooomonitor::tools::shared_types::InputMode::{Delay, InOrder, OooTuple, OooEpoch, Reverse};
 
 fn main() {
     println!("Benchmark:");

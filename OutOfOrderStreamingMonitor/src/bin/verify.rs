@@ -1,5 +1,5 @@
 #![allow(dead_code)]
-extern crate monitor;
+extern crate ooomonitor;
 extern crate rand;
 extern crate timely;
 extern crate structopt;
@@ -10,21 +10,21 @@ use std::fs::File;
 use std::io::{Read, Write};
 use std::num::ParseIntError;
 
-use monitor::{create_dataflow, Formula, parse_formula};
+use ooomonitor::{create_dataflow, Formula, parse_formula};
 use std::path::PathBuf;
 use std::process::Command;
 use rand::prelude::SliceRandom;
 use structopt::StructOpt;
 use timely::dataflow::operators::capture::{Event};
 use timely::dataflow::operators::{Capture, Probe, UnorderedInput};
-use monitor::types::{default_options, flatten_transmission_ranges, TDataTime, Valuation};
-use monitor::types::TDataTime::TimePoint;
-use monitor::parser::csv_parser::{parse_csv_file_to_btree, parse_delay_csv_file_to_vec, parse_verimon_results};
-use monitor::parser::formula_parser::parse_formula_fact;
-use monitor::tools::paths::PATH_TO_VERIMON;
-use monitor::tools::shared_functions::{build_btree, verify_results, write_data_file};
-use monitor::tools::shared_types::InputMode;
-use monitor::tools::shared_types::InputMode::{Delay, InOrder, OooEpoch, OooTuple, Reverse};
+use ooomonitor::types::{default_options, flatten_transmission_ranges, TDataTime, Valuation};
+use ooomonitor::types::TDataTime::TimePoint;
+use ooomonitor::parser::csv_parser::{parse_csv_file_to_btree, parse_delay_csv_file_to_vec, parse_verimon_results};
+use ooomonitor::parser::formula_parser::parse_formula_fact;
+use ooomonitor::tools::paths::PATH_TO_VERIMON;
+use ooomonitor::tools::shared_functions::{build_btree, verify_results, write_data_file};
+use ooomonitor::tools::shared_types::InputMode;
+use ooomonitor::tools::shared_types::InputMode::{Delay, InOrder, OooEpoch, OooTuple, Reverse};
 
 
 // todo deprecate or integrate into other cli

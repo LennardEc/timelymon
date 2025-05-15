@@ -1,6 +1,6 @@
 use std::collections::HashMap;
 use itertools::Itertools;
-use monitor::tools::shared_types::InputMode;
+use ooomonitor::tools::shared_types::InputMode;
 use crate::analysis::data_types::TaintedResult::{TimeOutFree, TimeOutIncluded};
 use crate::data_types::Tools;
 use serde::{Serialize, Deserialize};

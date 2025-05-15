@@ -5,7 +5,7 @@ mod data_types;
 mod persist_experiments;
 mod check_sum;
 
-extern crate monitor;
+extern crate ooomonitor;
 extern crate clap;
 extern crate nom;
 
@@ -20,12 +20,12 @@ use std::ops::Range;
 use std::process::Command;
 use std::time::{Duration, SystemTime, UNIX_EPOCH};
 use serde::{Deserialize, Serialize};
-use monitor::{Expr, generate_evaluation_plan, parse_formula};
+use ooomonitor::{Expr, generate_evaluation_plan, parse_formula};
 
-use monitor::tools::paths::{PATH_TO_EXPERIMENTS, PATH_TO_LOCAL_STORAGE, PATH_TO_REPLAYER, PATH_TO_TRACE_GENERATOR};
-use monitor::tools::shared_functions::write_data_file;
-use monitor::tools::shared_types::{InputMode, output_mode_to_file_suffix};
-use monitor::types::extract_base_blue_prints;
+use ooomonitor::tools::paths::{PATH_TO_EXPERIMENTS, PATH_TO_LOCAL_STORAGE, PATH_TO_REPLAYER, PATH_TO_TRACE_GENERATOR};
+use ooomonitor::tools::shared_functions::write_data_file;
+use ooomonitor::tools::shared_types::{InputMode, output_mode_to_file_suffix};
+use ooomonitor::types::extract_base_blue_prints;
 use crate::analysis::data_types::{ExperimentResults, RunResult, RunResultAggregator};
 
 use crate::analysis::functions::{create_data_base, multiple_run_analysis, single_run_analysis};

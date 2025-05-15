@@ -1,7 +1,7 @@
 #![allow(dead_code)]
 // todo measure time of different stages for arbitrary formulas
 
-extern crate monitor;
+extern crate ooomonitor;
 extern crate rand;
 extern crate rand_chacha;
 extern crate timely;
@@ -12,7 +12,7 @@ use std::collections::HashSet;
 use std::fs::File;
 use std::io::Write;
 
-use monitor::{create_dataflow, Formula, parse_formula};
+use ooomonitor::{create_dataflow, Formula, parse_formula};
 
 use std::path::PathBuf;
 use std::process::Command;
@@ -22,13 +22,13 @@ use rand_chacha::ChaCha20Rng;
 use timely::dataflow::operators::{Capture, Probe, UnorderedInput};
 use timely::dataflow::operators::capture::Event;
 
-use monitor::types::{default_options, flatten_transmission_ranges, TDataTime};
-use monitor::types::TDataTime::TimePoint;
-use monitor::parser::csv_parser::{parse_csv_file_to_btree, parse_delay_csv_file_to_vec,};
-use monitor::parser::formula_parser::parse_formula_fact;
-use monitor::tools::paths::PATH_TO_VERIMON;
-use monitor::tools::shared_types::InputMode;
-use monitor::tools::shared_types::InputMode::{Delay, InOrder, OooTuple, OooEpoch, Reverse};
+use ooomonitor::types::{default_options, flatten_transmission_ranges, TDataTime};
+use ooomonitor::types::TDataTime::TimePoint;
+use ooomonitor::parser::csv_parser::{parse_csv_file_to_btree, parse_delay_csv_file_to_vec,};
+use ooomonitor::parser::formula_parser::parse_formula_fact;
+use ooomonitor::tools::paths::PATH_TO_VERIMON;
+use ooomonitor::tools::shared_types::InputMode;
+use ooomonitor::tools::shared_types::InputMode::{Delay, InOrder, OooTuple, OooEpoch, Reverse};
 
 const PATH_TO_DATA: &str = "/Users/krq770/Desktop/Experiments_Stream_Monitor/rv24/Data/";
 const SEED: [u8; 32] = [1; 32];

@@ -5,7 +5,7 @@ use polars::frame::DataFrame;
 use polars::prelude::{NamedFrom, PlSmallStr, Series};
 
 use tabled::Table;
-use monitor::tools::paths::PATH_TO_LOCAL_STORAGE;
+use ooomonitor::tools::paths::PATH_TO_LOCAL_STORAGE;
 use crate::analysis::data_types::{ExperimentResults, RunResultAggregator};
 use crate::persist_experiments::data_types::PersistedExperimentMetaData;
 

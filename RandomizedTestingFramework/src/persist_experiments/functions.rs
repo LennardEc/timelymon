@@ -5,7 +5,7 @@ use std::io::{Read, Write};
 use std::path::Path;
 use std::process::Command;
 use bincode;
-use monitor::tools::paths::{PATH_TO_TIMELYMON, PATH_TO_VERIMON};
+use ooomonitor::tools::paths::{PATH_TO_TIMELYMON, PATH_TO_VERIMON};
 use crate::data_types::Tools;
 use crate::persist_experiments::data_types::PersistedExperiment;
 

@@ -94,22 +94,15 @@ fn run_and_evaluate_timely(policy: String, data_file: String, workers: usize) ->
     // get lines of watermarks
     match File::open(data_file.clone()) {
         Ok(f) => {
-            let file = BufReader::new(&f);
             let mut c = 0;
-            for (line_count, line) in file.lines().enumerate() {
-                let l = line.unwrap();
-                match parser_extended_wrapper(l) {
-                    ParserReturn::Watermark(_) => {
-                        watermarks.push(line_count+1)
-                    }
-                    _ => {}
+            for (line_count, line) in BufReader::new(&f).lines().enumerate() {
+                if let ParserReturn::Watermark(_) = parser_extended_wrapper(line.unwrap()) {
+                    watermarks.push(line_count+1)
                 }
                 c += 1;
             }
 
-            if last_is_not_wm {
-                watermarks.push(c+1)
-            }
+            if last_is_not_wm { watermarks.push(c+1) }
         }
         Err(_) => {return None}
     }
@@ -125,17 +118,13 @@ fn run_and_evaluate_timely(policy: String, data_file: String, workers: usize) ->
                 Epoch(w) => {
                     relevant_segs.push(Epoch(w.clone()));
                     counter += 1;
-                    if counter == wm {
-                        break
-                    }
+                    if counter == wm { break }
                 }
                 Seg(tp, ts, v) => {
                     if !v.is_empty() {
                         relevant_segs.push(Seg(*tp, *ts, v.clone()));
                         counter += v.len();
-                        if counter == wm {
-                            break
-                        }
+                        if counter == wm { break }
                     }
                 }
             }
@@ -260,9 +249,7 @@ fn parse_result_line(input: &str) -> IResult<&str, (usize, usize), nom::error::E
     let (remaining, v) = many0(parse_nested_result)(remaining)?;
     for (_,_, vc) in v {
         for vcc in vc.clone() {
-            if !vcc.is_empty() {
-                agg += 1;
-            }
+            if !vcc.is_empty() { agg += 1; }
         }
     }
     Ok((remaining, (tp.parse::<usize>().unwrap(), agg)))

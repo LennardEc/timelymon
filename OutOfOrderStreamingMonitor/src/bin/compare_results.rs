@@ -1,15 +1,15 @@
-extern crate monitor;
+extern crate ooomonitor;
 extern crate rand;
 extern crate structopt;
 extern crate timely;
 extern crate nom;
 
 use std::{println};
-use monitor::tools::shared_functions::verify_results;
 use std::path::{Path};
 
 use structopt::StructOpt;
-use monitor::parser::csv_parser::{parse_timelymon_results, parse_verimon_results};
+use ooomonitor::parser::csv_parser::{parse_timelymon_results, parse_verimon_results};
+use ooomonitor::tools::shared_functions::verify_results;
 
 #[derive(Debug, StructOpt)]
 #[structopt(name = "Compare", about = "Compare two result files")]

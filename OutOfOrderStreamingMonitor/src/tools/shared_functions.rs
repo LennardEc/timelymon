@@ -162,7 +162,6 @@ pub fn build_btree(actual_res: Vec<(usize, Vec<Valuation>)>) -> HashMap<usize, V
     actual_res.iter().for_each(|(tp, data)| {
         let mut tmp_vec = Vec::new();
         data.iter().for_each(|rec| tmp_vec.push(rec.clone()));
-
         btree_res.insert(tp.clone(), tmp_vec);
     });
     btree_res
@@ -171,9 +170,7 @@ pub fn build_btree(actual_res: Vec<(usize, Vec<Valuation>)>) -> HashMap<usize, V
 pub fn write_data_file(out: Output, name: String, format: String, add_max_ts : bool) {
     let mut output_str = String::from_utf8_lossy(&out.stdout).to_string();
     if add_max_ts { output_str.push_str(&format!("@{MAX_TS};")); }
-    let new_name = format!("{name}{format}");
-    let file = File::create(new_name);
-    if let Ok(mut wf) = file {
+    if let Ok(mut wf) = File::create(format!("{name}{format}")) {
         let _ = wf.write_all(output_str.as_ref());
     }
 }
@@ -207,8 +204,7 @@ pub fn infuse_watermarks(file_name: String) {
         }
     }
 
-    let file = File::create(format!("{}", file_name));
-    if let Ok(wf) = file {
+    if let Ok(wf) = File::create(format!("{}", file_name)) {
         let _ = BufWriter::new(&wf).write_all(res.as_ref());
     }
 }
@@ -252,10 +248,7 @@ pub fn load_formula(file_name : String) -> String {
     let mut result = "".to_string();
     match File::open(file_name) {
         Ok(file) => {
-            let f = BufReader::new(&file);
-            for line in f.lines() {
-                result = line.unwrap();
-            }
+            for line in BufReader::new(&file).lines() { result = line.unwrap(); }
         }
         Err(e) => println!("Error {:?}", e),
     }

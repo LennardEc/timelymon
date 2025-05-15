@@ -1,6 +1,6 @@
 #![allow(dead_code)]
 
-extern crate monitor;
+extern crate ooomonitor;
 extern crate rand;
 extern crate structopt;
 extern crate timely;
@@ -13,19 +13,19 @@ use std::io::{BufRead, BufReader, Write};
 use std::{println, writeln};
 use std::cmp::max;
 
-use monitor::parser::formula_syntax_tree::{Constant};
-use monitor::{create_dataflow, Formula, parse_formula};
+use ooomonitor::parser::formula_syntax_tree::{Constant};
+use ooomonitor::{create_dataflow, Formula, parse_formula};
 use std::path::PathBuf;
 
 use structopt::StructOpt;
 use timely::dataflow::operators::capture::Event;
 use timely::dataflow::operators::capture::Capture;
 use timely::dataflow::operators::{Probe, UnorderedInput};
-use monitor::types::{OperatorOptions, Valuation, TDataTime, flatten_transmission_ranges};
-use monitor::types::TDataTime::{TimePoint};
+use ooomonitor::types::{OperatorOptions, Valuation, TDataTime, flatten_transmission_ranges};
+use ooomonitor::types::TDataTime::{TimePoint};
 
-use monitor::parser::csv_parser::{parse_file_to_segments, parser_extended_wrapper, ParserReturn, Segment};
-use monitor::types::FlowControl::{Controlled, Uncontrolled};
+use ooomonitor::parser::csv_parser::{parse_file_to_segments, parser_extended_wrapper, ParserReturn, Segment};
+use ooomonitor::types::FlowControl::{Controlled, Uncontrolled};
 
 #[derive(Debug, StructOpt)]
 #[structopt(name = "Timelymon", about = "Timelymon is a First-Order Monitoring tool which transparently supports parallel workers.")]
