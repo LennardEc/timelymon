@@ -2,6 +2,7 @@ use std::cmp::{max, min};
 use std::ops::Range;
 use crate::operators::data_structures::observation_sequence::{ObservationSequence, TimeSeq};
 use crate::operators::data_structures::observation_sequence::InfinityIntervalsReturn::{Interval, Literal};
+use crate::operators::data_structures::observation_sequence::TimeMode::Past;
 use crate::operators::data_structures::overlap_free_sequences::past_once::overlap_free_sequence::BetaSatisfactionA;
 use crate::operators::data_structures::overlap_free_sequences::past_once::shared_functionalities::{find_index_sat_a, find_neighbours_a_b, range_a_b};
 use crate::operators::data_structures::overlap_free_sequences::shared_logic::collect_compressed_intervals_ab;
@@ -21,13 +22,13 @@ pub fn insert_variant_a_b(betas: &mut BetaSatisfactionA, tp: usize, time_interva
 fn process_data_once_a_b(tp: usize, interval: TimeInterval, obs_seq : &mut ObservationSequence) -> (usize, usize, bool) {
     let res = match obs_seq.associated_interval_tp(tp) {
         Literal(beta_ts) => {
-            match obs_seq.associated_interval_ts_exact(beta_ts + interval.get_raw_start(), beta_ts + interval.get_raw_end()) {
+            match obs_seq.associated_interval_ts_exact(beta_ts + interval.get_raw_start(), beta_ts + interval.get_raw_end(), Past) {
                 Literal(b) => { Some(b..b) } Interval(a, b) => { Some(a..b) } _ => { None }
             }
         }
         // compute two intervals and get the ts of the overlapping interval and query for tps given the timepoints
         Interval(low_ts, up_ts) => {
-            match obs_seq.associated_interval_ts_exact(up_ts + interval.get_raw_start(), low_ts + interval.get_raw_end()) {
+            match obs_seq.associated_interval_ts_exact(up_ts + interval.get_raw_start(), low_ts + interval.get_raw_end(), Past) {
                 Literal(b) => { Some(b..b) } Interval(a, b) => { Some(a..b) } _ => { None }
             }
         } _ => { None }
@@ -311,7 +312,7 @@ fn handle_once_time_a_b(beta_tp: usize, obs_seq : &mut ObservationSequence, inte
         Literal(beta_ts) => {
             let lower_bound_ts = beta_ts + interval.get_raw_start();
             let upper_bound_ts = beta_ts + interval.get_raw_end();
-            match obs_seq.associated_interval_ts_exact(lower_bound_ts, upper_bound_ts) {
+            match obs_seq.associated_interval_ts_exact(lower_bound_ts, upper_bound_ts, Past) {
                 Literal(b) => { Some(b..b) }
                 Interval(a, b) => { Some(a..b) }
                 _ => None
@@ -320,7 +321,7 @@ fn handle_once_time_a_b(beta_tp: usize, obs_seq : &mut ObservationSequence, inte
         Interval(low_ts, up_ts) => {
             let snd_lower_bound_ts = up_ts + interval.get_raw_start();
             let fst_upper_bound_ts = low_ts + interval.get_raw_end();
-            match obs_seq.associated_interval_ts_exact(snd_lower_bound_ts, fst_upper_bound_ts) {
+            match obs_seq.associated_interval_ts_exact(snd_lower_bound_ts, fst_upper_bound_ts, Past) {
                 Literal(b) => { Some(b..b) }
                 Interval(a, b) => { Some(a..b) }
                 _ => None

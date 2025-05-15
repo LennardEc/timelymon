@@ -2,6 +2,7 @@ use std::cmp::{max, min};
 use std::collections::BTreeSet;
 use std::ops::Range;
 use crate::operators::data_structures::observation_sequence::{InfinityIntervalsReturn, ObservationSequence, TimeSeq};
+use crate::operators::data_structures::observation_sequence::TimeMode::Past;
 use crate::operators::data_structures::overlap_free_partial_sequences::past_since::overlap_free_partial_sequence::{BetaAlphaSequence0, PastSats0, SearchableSats0};
 use crate::operators::data_structures::overlap_free_partial_sequences::past_since::shared_functionalities::{find_neighbours_sat_0, init_sat_0, insert_beta_relevant_sequence};
 use crate::operators::data_structures::overlap_free_partial_sequences::partial_sequence::ReducedSatisfactionDs;
@@ -30,14 +31,14 @@ fn insert_beta_compute_sat(relevant_seq: Intervals, obs_seq: &mut ObservationSeq
         Interval(seq_low, seq_up) => {
             match obs_seq.associated_interval_tp(tp) {
                 InfinityIntervalsReturn::Literal(beta_ts) => {
-                    match obs_seq.associated_interval_ts_exact(beta_ts + interval.get_raw_start(), beta_ts + interval.get_raw_end()) {
+                    match obs_seq.associated_interval_ts_exact(beta_ts + interval.get_raw_start(), beta_ts + interval.get_raw_end(), Past) {
                         InfinityIntervalsReturn::Literal(b) | InfinityIntervalsReturn::Interval(_, b) => {
                             init_sat_0(tp, seq_low as usize, tp, seq_up as usize, min(seq_up as usize, b))
                         } _ => { init_sat_0(tp, seq_low as usize, tp, seq_up as usize, tp) }
                     }
                 }
                 InfinityIntervalsReturn::Interval(low_ts, up_ts) => {
-                    match obs_seq.associated_interval_ts_exact(up_ts + interval.get_raw_start(), low_ts + interval.get_raw_end()) {
+                    match obs_seq.associated_interval_ts_exact(up_ts + interval.get_raw_start(), low_ts + interval.get_raw_end(), Past) {
                         InfinityIntervalsReturn::Literal(b) | InfinityIntervalsReturn::Interval(_, b) => {
                             init_sat_0(tp, seq_low as usize, tp, seq_up as usize, min(seq_up as usize, b))
                         } _ => { init_sat_0(tp, seq_low as usize, tp, seq_up as usize, tp) }
@@ -364,13 +365,13 @@ fn insert_alpha_sats_update_multiple(sats: &mut PastSats0, new_interval: Interva
 fn insert_alpha_compute_sat(obs_seq: &mut ObservationSequence, interval: TimeInterval, tp: usize) -> Option<usize> {
     match obs_seq.associated_interval_tp(tp) {
         InfinityIntervalsReturn::Literal(beta_ts) => {
-            match obs_seq.associated_interval_ts_exact(beta_ts + interval.get_raw_start(), beta_ts + interval.get_raw_end()) {
+            match obs_seq.associated_interval_ts_exact(beta_ts + interval.get_raw_start(), beta_ts + interval.get_raw_end(), Past) {
                 InfinityIntervalsReturn::Literal(b) | InfinityIntervalsReturn::Interval(_, b) => { Some(b) }
                 _ => { None }
             }
         }
         InfinityIntervalsReturn::Interval(low_ts, up_ts) => {
-            match obs_seq.associated_interval_ts_exact(up_ts + interval.get_raw_start(), low_ts + interval.get_raw_end()) {
+            match obs_seq.associated_interval_ts_exact(up_ts + interval.get_raw_start(), low_ts + interval.get_raw_end(), Past) {
                 InfinityIntervalsReturn::Literal(b) | InfinityIntervalsReturn::Interval(_, b) => { Some(b) }
                 _ => { None }
             }

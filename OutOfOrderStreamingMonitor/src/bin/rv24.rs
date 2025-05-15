@@ -37,13 +37,13 @@ fn main() {
     //let x = ChaCha20Rng::from_seed([1; 32]);
 
     println!("Benchmark:");
-    let policys = [//("Triangle_past", "B(x,y) SINCE [0, 45] ((ONCE[0,45] A(y,z)) AND C(z,x))".to_string())];//,
+    let policys = [("Triangle_past", "B(x,y) SINCE [0, 45] ((ONCE[0,45] A(y,z)) AND C(z,x))".to_string()),
                                   //("Star_past", "B(x,y) SINCE [0, 45] ((ONCE[0,45] A(x,z)) AND C(x,y))".to_string())];//,
-                                  //("Triangle_future", "B(x,y) UNTIL [0, 45] ((EVENTUALLY[0,45] A(y,z)) AND C(z,x))".to_string()),
+                                  ("Triangle_future", "B(x,y) UNTIL [0, 45] ((EVENTUALLY[0,45] A(y,z)) AND C(z,x))".to_string()),
                                   //("Star_future", "B(x,y) UNTIL [0, 45] ((EVENTUALLY[0,45] A(x,z)) AND C(x,y))".to_string())
-        //("Linear", "((EVENTUALLY[0,7] A(a,b)) AND B(b,c)) AND (EVENTUALLY [0,7] C(c,d))".to_string())
+        ("Linear", "((EVENTUALLY[0,7] A(a,b)) AND B(b,c)) AND (EVENTUALLY [0,7] C(c,d))".to_string())
         //("Linear", "EVENTUALLY [3,45) (EVENTUALLY [0,*) B(b,c))".to_string())
-        ("Linear", "ONCE [1,*) ONCE [1,*) B(b,c)".to_string())
+        //("Linear", "ONCE [1,*) ONCE [1,*) B(b,c)".to_string())
         //("Negated_Triangle", "((ONCE[0,50] A(a,b)) AND B(b,c)) AND (NOT EVENTUALLY[0,50] C(c,a))".to_string())
         //("Triangle", "((ONCE[0,50] A(a,b)) AND B(b,c)) AND (EVENTUALLY[0,50] C(c,a))".to_string())
     ];
@@ -57,7 +57,7 @@ fn main() {
         ];
 
     let data_specs = vec![500];//, 100, 150, 200, 250];//, 300, 350, 400, 450, 500];
-    let num_workers = vec![6];
+    let num_workers = vec![1,6];
     let num_runs = 1;
 
     let mut res = Vec::new();
@@ -305,8 +305,8 @@ fn measure_function_monpoly(policy: String, i: usize, monpoly: bool) {
             .arg("-log").arg(&format!("/Users/krq770/Desktop/Experiments_Stream_Monitor/rv24/Data/data_{i}.verimon")).output() {
             Ok(output) => {
                 println!("status: {}", output.status);
-                /*println!("stdout: {}", String::from_utf8_lossy(&output.stdout));
-                println!("stderr: {}", String::from_utf8_lossy(&output.stderr));*/
+                println!("stdout: {}", String::from_utf8_lossy(&output.stdout));
+                println!("stderr: {}", String::from_utf8_lossy(&output.stderr));
             }
             Err(_) => {}
         }

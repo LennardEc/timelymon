@@ -1,9 +1,11 @@
 use std::collections::HashMap;
+use std::fs;
 use itertools::Itertools;
 use polars::frame::DataFrame;
 use polars::prelude::{NamedFrom, PlSmallStr, Series};
 
 use tabled::Table;
+use monitor::tools::paths::PATH_TO_LOCAL_STORAGE;
 use crate::analysis::data_types::{ExperimentResults, RunResultAggregator};
 use crate::persist_experiments::data_types::PersistedExperimentMetaData;
 
@@ -134,6 +136,30 @@ pub fn multiple_run_analysis(res: ExperimentResults, previous_results: &mut Vec<
         }
     }
 }
+
+
+
+
+
+pub fn create_data_base(run_name: String, prev_results: &mut Vec<(PersistedExperimentMetaData, ExperimentResults)>) {
+    let file_format = format!("{PATH_TO_LOCAL_STORAGE}/{run_name}.results.csv");
+    let _ = fs::remove_file(file_format.clone());
+    for (meta_data, results) in prev_results.iter_mut() {
+        let x = results.to_csv(meta_data.clone());
+        let _ = fs::write(file_format.clone(), x.join("\n"));
+    }
+}
+
+
+
+
+
+
+
+
+
+
+
 
 fn min_max_naive(values: Vec<f64>) -> Option<(f64, f64)> {
     if values.is_empty() { return None; }

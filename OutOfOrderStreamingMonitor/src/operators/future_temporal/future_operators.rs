@@ -16,7 +16,7 @@ use crate::operators::data_structures::overlap_free_partial_sequences::future_un
 use crate::operators::data_structures::overlap_free_sequences::future_eventually::overlap_free_sequence::{init_overlap_free_future_eventually, init_overlap_free_future_next, OverlapFreeSequencesFuture};
 use crate::operators::non_temporal_shared_functions::{get_common_variables, split_keys_values};
 use crate::operators::operator_templates::future_operators_template::FutureOperatorTemplates;
-use crate::operators::future_temporal::future_shared_functionalities::{relevant_range_0_b, relevant_range_a_b};
+use crate::operators::future_temporal::future_shared_functionalities::{eventually_relevant_range_0_b, eventually_relevant_range_a_b};
 use crate::operators::temporal_shared_functions::{ranges_to_result};
 use crate::parser::formula_syntax_tree::Constant;
 use crate::timeunits::TimeInterval;
@@ -93,11 +93,11 @@ impl<G: Scope<Timestamp = TDataTime>> FutureOperators<G> for MonitorStream<G> {
         // data structures
         // alpha_tuple -> SatisfactionDs
         let mut alphas: HashMap<Vec<Constant>, Box<dyn OverlapFreePartialSequencesFuture>> = HashMap::with_capacity(8);
-        let mut obs_seq = ObservationSequence::init(Future);
+        let mut obs_seq = ObservationSequence::init();
         let mut results: HashMap<Valuation, Vec<TransmissionRange>> = HashMap::with_capacity(8);
 
         let top_chain = Antichain::from_elem(Top);
-        let relevant_range = if interval.get_raw_start() == 0 { relevant_range_0_b } else { relevant_range_a_b };
+        let relevant_range = if interval.get_raw_start() == 0 { eventually_relevant_range_0_b } else { eventually_relevant_range_a_b };
 
         let output_stream = self.future_ternary_frontier(
             &rhs_stream, &time_stream, Pipeline, Pipeline, Pipeline, "Until finite",move |capability, _| {
@@ -197,11 +197,11 @@ impl<G: Scope<Timestamp = TDataTime>> FutureOperators<G> for MonitorStream<G> {
 
                 notificator.for_each(&[time_input.frontier(), lhs_input.frontier(), rhs_input.frontier()], |time, _| {
                     if let TimePoint(tp) = time.time() {
-                        if let Literal(current_ts) = obs_seq.associated_interval_ts_exact(*tp, *tp)  {
+                        if let Literal(current_ts) = obs_seq.associated_interval_ts_exact(*tp, *tp, Future)  {
                             let upper_bound = interval.get_raw_end();
                             if upper_bound <= current_ts {
                                 let cut_off = current_ts - upper_bound;
-                                match obs_seq.associated_interval_ts_exact(cut_off, cut_off) {
+                                match obs_seq.associated_interval_ts_exact(cut_off, cut_off, Future) {
                                     Literal(a) | InfinityIntervalsReturn::Interval(a, _) => {
                                         if let Some(cap) = cap.as_mut() {
                                             cap.downgrade(&TimePoint(a));
@@ -238,11 +238,11 @@ impl<G: Scope<Timestamp = TDataTime>> FutureOperators<G> for MonitorStream<G> {
         // data structures
         // alpha_tuple -> SatisfactionDs
         let mut alphas: HashMap<Vec<Constant>, Box<dyn OverlapFreePartialSequencesFuture>> = HashMap::with_capacity(8);
-        let mut obs_seq = ObservationSequence::init(Future);
+        let mut obs_seq = ObservationSequence::init();
         let mut results: HashMap<Valuation, Vec<TransmissionRange>> = HashMap::with_capacity(8);
 
         let top_chain = Antichain::from_elem(Top);
-        let relevant_range = if interval.get_raw_start() == 0 { relevant_range_0_b } else { relevant_range_a_b };
+        let relevant_range = if interval.get_raw_start() == 0 { eventually_relevant_range_0_b } else { eventually_relevant_range_a_b };
 
         let output_stream = self.future_ternary_frontier(
             &rhs_stream, &time_stream, Pipeline, Pipeline, Pipeline, "Until finite", move |capability, _| {
@@ -342,11 +342,11 @@ impl<G: Scope<Timestamp = TDataTime>> FutureOperators<G> for MonitorStream<G> {
 
                 notificator.for_each(&[time_input.frontier(), lhs_input.frontier(), rhs_input.frontier()], |time, _| {
                     if let TimePoint(tp) = time.time() {
-                        if let Literal(current_ts) = obs_seq.associated_interval_ts_exact(*tp, *tp)  {
+                        if let Literal(current_ts) = obs_seq.associated_interval_ts_exact(*tp, *tp, Future)  {
                             let upper_bound = interval.get_raw_start();
                             if upper_bound <= current_ts {
                                 let cut_off = current_ts - upper_bound;
-                                match obs_seq.associated_interval_ts_exact(cut_off, cut_off) {
+                                match obs_seq.associated_interval_ts_exact(cut_off, cut_off, Future) {
                                     Literal(a) | InfinityIntervalsReturn::Interval(a, _) => {
                                         let mut gaps: Vec<usize> = Vec::with_capacity(alphas.len());
                                         let mut no_gap = false;
@@ -388,7 +388,7 @@ impl<G: Scope<Timestamp = TDataTime>> FutureOperators<G> for MonitorStream<G> {
     fn next(&self, visitor: &mut usize, time_stream: &Stream<G, usize>, attrs: &Vec<String>, interval : TimeInterval) -> (Vec<String>, MonitorStream<G>) {
         *visitor = visitor.clone() + 1;
 
-        let mut obs_seq = ObservationSequence::init(Future);
+        let mut obs_seq = ObservationSequence::init();
         let mut results: HashMap<Valuation, Vec<TransmissionRange>> = HashMap::with_capacity(8);
         let mut betas: HashMap<Vec<Constant>, Box<dyn OverlapFreeSequencesFuture>> = HashMap::with_capacity(8);
 
@@ -488,13 +488,13 @@ impl<G: Scope<Timestamp = TDataTime>> FutureOperators<G> for MonitorStream<G> {
 
     fn eventually_finite(&self, visitor: &mut usize, time_stream: &TimeStream<G>, attrs: &Vec<String>, interval: TimeInterval, _options: OperatorOptions) -> (Vec<String>, MonitorStream<G>) {
         *visitor = visitor.clone() + 1;
-        let mut obs_seq = ObservationSequence::init(Future);
+        let mut obs_seq = ObservationSequence::init();
         let top_chain = Antichain::from_elem(Top);
 
         let mut results: HashMap<Valuation, Vec<TransmissionRange>> = HashMap::with_capacity(8);
         let mut betas: HashMap<Vec<Constant>, Box<dyn OverlapFreeSequencesFuture>> = HashMap::with_capacity(8);
 
-        let once_relevant_range = if interval.get_raw_start() == 0 { relevant_range_0_b } else { relevant_range_a_b };
+        let eventually_relevant_range = if interval.get_raw_start() == 0 { eventually_relevant_range_0_b } else { eventually_relevant_range_a_b };
 
         let output_stream = self.future_binary_frontier(time_stream, Pipeline, Pipeline, "Eventually finite", move |capability, _info| {
             let mut notifier = FrontierNotificator::new();
@@ -510,7 +510,7 @@ impl<G: Scope<Timestamp = TDataTime>> FutureOperators<G> for MonitorStream<G> {
                         let mut relevant_range_opt : Option<Range<usize>> = None;
                         for ts in lhs_data.drain(..) {
                             obs_seq.insert(tp, ts);
-                            relevant_range_opt = once_relevant_range(ts + interval.get_raw_start(), ts + interval.get_raw_end(), &mut obs_seq, tp);
+                            relevant_range_opt = eventually_relevant_range(ts + interval.get_raw_start(), ts + interval.get_raw_end(), &mut obs_seq, tp);
                         }
 
                         if let Some(relevant_range) = relevant_range_opt {
@@ -562,12 +562,12 @@ impl<G: Scope<Timestamp = TDataTime>> FutureOperators<G> for MonitorStream<G> {
 
                 notifier.for_each(&[time_input.frontier(), data_input.frontier()], |time, _| {
                     if let TimePoint(tp) = time.time() {
-                        if let Literal(current_ts) = obs_seq.associated_interval_ts_exact(*tp, *tp)  {
+                        if let Literal(current_ts) = obs_seq.associated_interval_ts_exact(*tp, *tp, Future)  {
                             let upper_bound = interval.get_raw_end();
 
                             if upper_bound <= current_ts {
                                 let cut_off = current_ts - upper_bound;
-                                match obs_seq.associated_interval_ts_exact(cut_off, cut_off) {
+                                match obs_seq.associated_interval_ts_exact(cut_off, cut_off, Future) {
                                     Literal(a) | InfinityIntervalsReturn::Interval(a, _) => {
                                         if let Some(cap) = cap.as_mut() {
                                             cap.downgrade(&TimePoint(a + 1));
@@ -597,7 +597,7 @@ impl<G: Scope<Timestamp = TDataTime>> FutureOperators<G> for MonitorStream<G> {
 
     fn eventually_infinite(&self, visitor: &mut usize, time_stream: &TimeStream<G>, attrs: &Vec<String>, interval: TimeInterval, _options: OperatorOptions) -> (Vec<String>, MonitorStream<G>) {
         *visitor = visitor.clone() + 1;
-        let mut obs_seq = ObservationSequence::init(Future);
+        let mut obs_seq = ObservationSequence::init();
         let top_chain = Antichain::from_elem(Top);
 
         let mut results: HashMap<Valuation, Vec<TransmissionRange>> = HashMap::with_capacity(8);
@@ -667,12 +667,12 @@ impl<G: Scope<Timestamp = TDataTime>> FutureOperators<G> for MonitorStream<G> {
 
                 notifier.for_each(&[time_input.frontier(), data_input.frontier()], |time, _| {
                     if let TimePoint(tp) = time.time() {
-                        if let Literal(current_ts) = obs_seq.associated_interval_ts_exact(*tp, *tp)  {
+                        if let Literal(current_ts) = obs_seq.associated_interval_ts_exact(*tp, *tp, Future)  {
                             let upper_bound = interval.get_raw_start();
 
                             if upper_bound <= current_ts {
                                 let cut_off = current_ts - upper_bound;
-                                match obs_seq.associated_interval_ts_exact(cut_off, cut_off) {
+                                match obs_seq.associated_interval_ts_exact(cut_off, cut_off, Future) {
                                     Literal(_a) | InfinityIntervalsReturn::Interval(_a, _) => {
                                         /*betas.retain(|_, beta| {
                                             !beta.clean_up(a, interval, &mut obs_seq)
@@ -704,7 +704,7 @@ impl<G: Scope<Timestamp = TDataTime>> FutureOperators<G> for MonitorStream<G> {
         // data structures
         // alpha_tuple -> SatisfactionDs
         let mut alphas: HashMap<Vec<Constant>, Box<dyn crate::operators::data_structures::overlap_free_partial_sequences::future_neg_until::overlap_free_anti_partial_sequence::OverlapFreePartialSequencesFuture>> = HashMap::with_capacity(8);
-        let mut obs_seq = ObservationSequence::init(Future);
+        let mut obs_seq = ObservationSequence::init();
 
         // Result: save time together with data, in each iteration iterate of each non empty entrance and send data
         let mut results: HashMap<Valuation, Vec<TransmissionRange>> = HashMap::with_capacity(8);
@@ -806,11 +806,11 @@ impl<G: Scope<Timestamp = TDataTime>> FutureOperators<G> for MonitorStream<G> {
 
                 clean_up_notificator.for_each(&[time_input.frontier(), lhs_input.frontier(), rhs_input.frontier()],|time, _| {
                    if let TimePoint(frontier_tp) = time.time().clone() {
-                       if let Literal(current_ts) = obs_seq.associated_interval_ts_exact(frontier_tp, frontier_tp)  {
+                       if let Literal(current_ts) = obs_seq.associated_interval_ts_exact(frontier_tp, frontier_tp, Future)  {
                            let upper_bound = if interval.is_infinite() { interval.get_raw_start() } else { interval.get_raw_end() };
                            if upper_bound <= current_ts {
                                let cut_off = current_ts - upper_bound;
-                               match obs_seq.associated_interval_ts_exact(cut_off, cut_off) {
+                               match obs_seq.associated_interval_ts_exact(cut_off, cut_off, Future) {
                                    Literal(a) | InfinityIntervalsReturn::Interval(a, _) => {
                                        if interval.is_infinite() {
                                            let mut gaps: Vec<usize> = Vec::with_capacity(alphas.len());

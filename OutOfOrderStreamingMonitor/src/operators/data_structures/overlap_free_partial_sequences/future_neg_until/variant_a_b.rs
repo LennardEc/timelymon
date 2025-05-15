@@ -2,6 +2,7 @@ use std::cmp::{max, min};
 use std::collections::BTreeSet;
 use std::ops::Range;
 use crate::operators::data_structures::observation_sequence::{InfinityIntervalsReturn, ObservationSequence, TimeSeq};
+use crate::operators::data_structures::observation_sequence::TimeMode::Future;
 use crate::operators::data_structures::overlap_free_partial_sequences::anti_partial_sequence::{AntiIntervals, AntiSatisfactionDs};
 use crate::operators::data_structures::overlap_free_partial_sequences::future_neg_until::overlap_free_anti_partial_sequence::{FutureSatA, FutureSatsA, NegativeBetaAlphaSequenceAB};
 use crate::operators::data_structures::overlap_free_partial_sequences::future_neg_until::shared_functionalities::{find_index_sat_a, find_neighbours_sat_a};
@@ -250,7 +251,7 @@ fn compute_sats(obs_seq: &mut ObservationSequence, interval: TimeInterval, tp: u
             let low_ts = if beta_ts >= interval.get_raw_end() {beta_ts - interval.get_raw_end()} else { 0 };
             let up_ts =  if beta_ts >= interval.get_raw_start() { beta_ts - interval.get_raw_start() } else { 0 };
             if beta_ts >= interval.get_raw_start() {
-                match obs_seq.associated_interval_ts_exact(low_ts, up_ts) {
+                match obs_seq.associated_interval_ts_exact(low_ts, up_ts, Future) {
                     InfinityIntervalsReturn::Literal(b) => { Some((b, b)) }
                     InfinityIntervalsReturn::Interval(a, b) => { Some((a, b)) }
                     _ => { None }
@@ -261,7 +262,7 @@ fn compute_sats(obs_seq: &mut ObservationSequence, interval: TimeInterval, tp: u
             let lower = if up_ts >= interval.get_raw_end() { up_ts - interval.get_raw_end() } else { 0 };
             let upper = if low_ts >= interval.get_raw_start() { low_ts - interval.get_raw_start() } else { 0 };
             if lower < upper {
-                match obs_seq.associated_interval_ts_exact(lower, upper) {
+                match obs_seq.associated_interval_ts_exact(lower, upper, Future) {
                     InfinityIntervalsReturn::Literal(b) => { Some((b, b)) }
                     InfinityIntervalsReturn::Interval(a, b) => { Some((a, b)) }
                     _ => { None }

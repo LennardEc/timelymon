@@ -2,6 +2,7 @@ use std::cmp::{max, min};
 use std::ops::Range;
 use crate::operators::data_structures::observation_sequence::{InfinityIntervalsReturn, ObservationSequence, TimeSeq};
 use crate::operators::data_structures::observation_sequence::InfinityIntervalsReturn::{Interval, Literal};
+use crate::operators::data_structures::observation_sequence::TimeMode::Future;
 use crate::operators::data_structures::overlap_free_sequences::future_eventually::overlap_free_sequence::BetaSatisfaction0;
 use crate::operators::data_structures::overlap_free_sequences::future_eventually::shared_functionalities::{find_neighbours, range_0_b};
 use crate::operators::data_structures::overlap_free_sequences::shared_logic::collect_compressed_intervals_0b;
@@ -22,7 +23,7 @@ fn process_data_eventually_0_b(tp: usize, interval: TimeInterval, obs_seq : &mut
     return match obs_seq.associated_interval_tp(tp) {
         Literal(beta_ts) => {
             let low_ts = if beta_ts >= interval.get_raw_end() {beta_ts - interval.get_raw_end()} else {0};
-            match obs_seq.associated_interval_ts_exact(low_ts, beta_ts) {
+            match obs_seq.associated_interval_ts_exact(low_ts, beta_ts, Future) {
                 Literal(a) | Interval(a, _) => { a..tp }
                 InfinityIntervalsReturn::Empty => { tp..tp }
             }
@@ -30,7 +31,7 @@ fn process_data_eventually_0_b(tp: usize, interval: TimeInterval, obs_seq : &mut
         Interval(low_ts, up_ts) => {
             let up_low = if up_ts >= interval.get_raw_end() { up_ts - interval.get_raw_end() } else { 0 };
             if up_low < low_ts {
-                match obs_seq.associated_interval_ts_exact(up_low, up_ts) {
+                match obs_seq.associated_interval_ts_exact(up_low, up_ts, Future) {
                     Literal(a) | Interval(a, _) => { a..tp }
                     InfinityIntervalsReturn::Empty => { tp..tp }
                 }
@@ -267,7 +268,7 @@ fn handle_eventually_time_0_b(beta_tp: usize, obs_seq : &mut ObservationSequence
     match obs_seq.associated_interval_tp(beta_tp) {
         Literal(beta_ts) => {
             let low_ts = if beta_ts >= interval.get_raw_end() {beta_ts - interval.get_raw_end()} else {0};
-            match obs_seq.associated_interval_ts_exact(low_ts, beta_ts) {
+            match obs_seq.associated_interval_ts_exact(low_ts, beta_ts, Future) {
                 Literal(a) | Interval(a, _) => { Some(a) }
                 InfinityIntervalsReturn::Empty => { None }
             }
@@ -275,7 +276,7 @@ fn handle_eventually_time_0_b(beta_tp: usize, obs_seq : &mut ObservationSequence
         Interval(low_ts, up_ts) => {
             let up_low = if up_ts >= interval.get_raw_end() { up_ts - interval.get_raw_end() } else { 0 };
             if up_low < low_ts {
-                match obs_seq.associated_interval_ts_exact(up_low, up_ts) {
+                match obs_seq.associated_interval_ts_exact(up_low, up_ts, Future) {
                     Literal(a) | Interval(a, _) => { Some(a) }
                     InfinityIntervalsReturn::Empty => { None }
                 }

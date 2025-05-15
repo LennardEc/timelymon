@@ -2,6 +2,7 @@ use std::cmp::{min};
 use std::collections::BTreeSet;
 use std::ops::Range;
 use crate::operators::data_structures::observation_sequence::{InfinityIntervalsReturn, ObservationSequence, TimeSeq};
+use crate::operators::data_structures::observation_sequence::TimeMode::Future;
 use crate::operators::data_structures::overlap_free_partial_sequences::anti_partial_sequence::{AntiIntervals, AntiSatisfactionDs};
 use crate::operators::data_structures::overlap_free_partial_sequences::future_neg_until::overlap_free_anti_partial_sequence::{FutureSat0, FutureSats0, NegativeBetaAlphaSequence0A};
 use crate::operators::data_structures::overlap_free_partial_sequences::future_neg_until::shared_functionalities::find_neighbours_sat_0;
@@ -207,7 +208,7 @@ fn time_updates(beta_tp: usize, extension: AntiIntervals, interval: TimeInterval
     match obs_seq.associated_interval_tp(beta_tp) {
         InfinityIntervalsReturn::Literal(beta_ts) => {
             let low_ts = if beta_ts >= interval.get_raw_end() {beta_ts - interval.get_raw_end()} else {0};
-            match obs_seq.associated_interval_ts_exact(low_ts, beta_ts) {
+            match obs_seq.associated_interval_ts_exact(low_ts, beta_ts, Future) {
                 InfinityIntervalsReturn::Literal(a) | InfinityIntervalsReturn::Interval(a, _) => {
                     Some(if a < low { low } else { a })
                 }
@@ -217,7 +218,7 @@ fn time_updates(beta_tp: usize, extension: AntiIntervals, interval: TimeInterval
         InfinityIntervalsReturn::Interval(low_ts, up_ts) => {
             let up_low = if up_ts >= interval.get_raw_end() { up_ts - interval.get_raw_end() } else { 0 };
             if up_low < low_ts {
-                match obs_seq.associated_interval_ts_exact(up_low, up_ts) {
+                match obs_seq.associated_interval_ts_exact(up_low, up_ts, Future) {
                     InfinityIntervalsReturn::Literal(a) | InfinityIntervalsReturn::Interval(a, _) => {
                         Some(if a < low { low } else { a })
                     }

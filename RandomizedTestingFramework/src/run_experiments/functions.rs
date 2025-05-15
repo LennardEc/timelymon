@@ -108,6 +108,7 @@ pub fn run_timely(name: String, rerun: &mut RerunableExperiment, num_ops: usize,
                     }
                 }
 
+                // todo timeout disqualify a tool setting for larger instances
                 if let Ok(Some(_)) = child.try_wait() {
                     println!("Timely {mode} {}", start.elapsed().as_micros() as usize);
                     runresults.add_result(Some(start.elapsed().as_micros() as usize));

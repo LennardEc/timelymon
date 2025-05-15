@@ -1,6 +1,7 @@
 use std::ops::Range;
 use crate::operators::data_structures::observation_sequence::{InfinityIntervalsReturn, ObservationSequence, TimeSeq};
 use crate::operators::data_structures::observation_sequence::InfinityIntervalsReturn::Literal;
+use crate::operators::data_structures::observation_sequence::TimeMode::Future;
 use crate::operators::temporal_shared_functions::build_range;
 use crate::timeunits::TimeInterval;
 
@@ -12,16 +13,32 @@ pub(crate) fn mem_until(beta_ts: usize, alpha_ts: usize, time_interval: TimeInte
     }
 }
 
-pub(crate) fn relevant_range_0_b(lower: usize, upper: usize, obs_seq: &mut ObservationSequence, _tp: usize) -> Option<Range<usize>> {
-    match obs_seq.associated_interval_ts_exact(lower, upper) {
+pub(crate) fn eventually_relevant_range_0_b(lower: usize, upper: usize, obs_seq: &mut ObservationSequence, _tp: usize) -> Option<Range<usize>> {
+    match obs_seq.associated_interval_ts_exact(lower, upper, Future) {
         Literal(a) => { Some(a..a+1) }
         InfinityIntervalsReturn::Interval(a, b) => { Some(a..b+1) }
         _ => { None }
     }
 }
 
-pub(crate) fn relevant_range_a_b(lower: usize, upper: usize, obs_seq: &mut ObservationSequence, tp: usize) -> Option<Range<usize>> {
-    match obs_seq.associated_interval_ts_exact(lower, upper) {
+pub(crate) fn eventually_relevant_range_a_b(lower: usize, upper: usize, obs_seq: &mut ObservationSequence, tp: usize) -> Option<Range<usize>> {
+    match obs_seq.associated_interval_ts_exact(lower, upper, Future) {
+        Literal(a) => { Some(build_range(a..a + 1, tp)) }
+        InfinityIntervalsReturn::Interval(a, b) => { Some(build_range(a..b + 1, tp)) }
+        _ => { Some(tp..tp) }
+    }
+}
+
+pub(crate) fn eventually_relevant_range_0_b_special(ts: usize, interval: TimeInterval, obs_seq: &mut ObservationSequence, _tp: usize) -> Option<Range<usize>> {
+    match obs_seq.associated_interval_ts_exact(ts + interval.get_raw_start(), ts + interval.get_raw_end(), Future) {
+        Literal(a) => { Some(a..a+1) }
+        InfinityIntervalsReturn::Interval(a, b) => { Some(a..b+1) }
+        _ => { None }
+    }
+}
+
+pub(crate) fn eventually_relevant_range_a_b_special(ts: usize, interval: TimeInterval, obs_seq: &mut ObservationSequence, tp: usize) -> Option<Range<usize>> {
+    match obs_seq.associated_interval_ts_exact(ts + interval.get_raw_start(), ts + interval.get_raw_end(), Future) {
         Literal(a) => { Some(build_range(a..a + 1, tp)) }
         InfinityIntervalsReturn::Interval(a, b) => { Some(build_range(a..b + 1, tp)) }
         _ => { Some(tp..tp) }

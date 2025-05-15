@@ -28,7 +28,7 @@ use monitor::tools::shared_types::{InputMode, output_mode_to_file_suffix};
 use monitor::types::extract_base_blue_prints;
 use crate::analysis::data_types::{ExperimentResults, RunResult, RunResultAggregator};
 
-use crate::analysis::functions::{multiple_run_analysis, single_run_analysis};
+use crate::analysis::functions::{create_data_base, multiple_run_analysis, single_run_analysis};
 use crate::check_sum::functions::{DirectoryChecksum, load_from_string};
 use crate::data_creation::data_types::FormulaGeneratorSetup;
 use crate::data_creation::functions::{create_base_data_set, create_input_modes_file, missing_input_modes, setup_python, try_to_create_ground_truth};
@@ -266,6 +266,8 @@ impl ExecuteRerunableExperiment for RerunableExperiment {
                     } else { panic!("Data file {:?} was not created", out_file_name) }
                 }
 
+                // for new tool add translation from csv to format
+
                 let verimon_output_file = PathBuf::from(format!("{out_file_name}_verimon_{data_set}"));
                 if !stored_dir.identical_file(&mut stripped_checksums, verimon_output_file.clone(), PATH_TO_EXPERIMENTS) {
                     // replayer
@@ -342,6 +344,8 @@ impl ExecuteRerunableExperiment for RerunableExperiment {
         }
 
         if !self.experiment_result.errors.is_empty() {
+            // todo enable run errors isolated and use shrinking
+            // consider shrinking formula based on rules for each operator or length of trace or manipulate interval
             println!("Errors:");
             for (tool, error) in self.experiment_result.errors.iter() {
                 println!("  Tool {:?}", tool);
@@ -358,25 +362,26 @@ impl ExecuteRerunableExperiment for RerunableExperiment {
             }
             println!("");
         }
+
+        let unix_time = SystemTime::now().duration_since(UNIX_EPOCH).unwrap().as_secs() as usize;
+        self.experiment_result.run_time_stamp = unix_time;
     }
 
     fn analyze_experiments(&mut self) {
-        let prev_res = self.load_previous_results(self.experiment_data.name.clone());
-        if prev_res.is_empty() {
-            single_run_analysis(self.experiment_result.clone(), self.experiment_data.time_out_seconds);
-        } else {
-            multiple_run_analysis(self.experiment_result.clone(), &mut prev_res.clone(), self.experiment_data.time_out_seconds);
-        }
+        let mut prev_res = self.load_previous_results(self.experiment_data.name.clone());
+        let meta_data = PersistedExperimentMetaData { git_summaries: get_git_summaries(self.experiment_data.data_setup.set_of_tools.clone()), };
+        prev_res.push((meta_data, self.experiment_result.clone()));
+
+        create_data_base(self.experiment_data.name.clone(),&mut prev_res);
+        // get git summaries and unix time
+
     }
 
     fn store_experiment_setup(&mut self, name: String) {
         // if exists add existing one
-        let unix_time = SystemTime::now().duration_since(UNIX_EPOCH).unwrap().as_secs() as usize;
-        self.experiment_result.run_time_stamp = unix_time;
         let meta_data = PersistedExperimentMetaData {
             git_summaries: get_git_summaries(self.experiment_data.data_setup.set_of_tools.clone()),
         };
-
         let mut checksum_dir = DirectoryChecksum::new(format!("{}", PATH_TO_EXPERIMENTS));
         checksum_dir.create();
         let checksum = checksum_dir.save_to_string();
@@ -406,16 +411,21 @@ impl ExecuteRerunableExperiment for RerunableExperiment {
 }
 
 fn main() {
+    // todo cli
     fn ranges_to_flat_vec(vss: Vec<Range<usize>>) -> Vec<usize> {
         let mut res = Vec::new();
         for vs in vss { for v in vs { res.push(v); } }
         res
     }
 
+    // todo consider code coverage of the benchmark for VeriMon,
+    // todo use temporal data gulf
+
     let dt = ExperimentSetup {
         operator_number_settings: vec![5,10],//,15,20,25,35,40],//,20,25],//15, 25, 35],//, 40, 60],
         free_variables_number_settings: vec![2],//, 10],
         number_of_formulas_per_setting: ranges_to_flat_vec(vec![0..2]),
+        // todo consider functions to generate trace length that show behaviour
         length_of_data_set: vec![50],
         number_of_runs_per_setting: 1,
         number_of_workers: vec![1,6],
@@ -425,6 +435,7 @@ fn main() {
         maximum_distance: 5,
     };
 
+    // todo generalise for subsets and other language
     let fgs = FormulaGeneratorSetup {
         sig_file: None, out_file: None, seed: None,
         num_preds: 10, max_arity: 5, non_zero: false, aggregation: false,
@@ -434,13 +445,10 @@ fn main() {
         prob_exists: None, prob_let: None, prob_aggreg: None,
     };
 
-    let x = get_git_summaries(dt.set_of_tools);
-    println!("{:?}", x);
-
-    /*let mut x = RerunableExperiment::init_from_existing(format!("Test"));
-    //let mut x = RerunableExperiment::init("Test1".to_string(), dt, fgs, 100, 1, 15, true);
+    //let mut x = RerunableExperiment::init_from_existing(format!("Test"));
+    let mut x = RerunableExperiment::init("Test".to_string(), dt, fgs, 100, 1, 3, true);
 
     x.run_experiment();
     x.analyze_experiments();
-    x.store_experiment_setup(format!("Test"));*/
+    x.store_experiment_setup(format!("Test"));
 }

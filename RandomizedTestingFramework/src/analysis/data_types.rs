@@ -4,6 +4,7 @@ use monitor::tools::shared_types::InputMode;
 use crate::analysis::data_types::TaintedResult::{TimeOutFree, TimeOutIncluded};
 use crate::data_types::Tools;
 use serde::{Serialize, Deserialize};
+use crate::persist_experiments::data_types::PersistedExperimentMetaData;
 
 #[derive(Clone, Debug, Serialize, Deserialize)]
 pub enum RunParameters {
@@ -40,6 +41,20 @@ pub struct RunResult {
     pub order: InputMode,
     pub runs: Vec<Option<usize>>
 }
+
+impl RunResult {
+    pub fn to_csv(&mut self, meta: PersistedExperimentMetaData) -> Option<String> {
+        if self.runs.iter().all(|x| x.is_none()) { None } else {
+            // tool order dataset fv ops worker id vals
+            Some(format!("{};{};{:?};{};{};{};{};{};{:?}", meta.git_summaries.get(&self.tool).unwrap(), self.tool.to_string(), self.order,
+                    self.id.clone().data_set(), self.id.clone().num_fv(), self.id.clone().num_ops(),
+                    self.id.clone().worker(), self.id.clone().formula_num(),
+                    self.runs
+            ))
+        }
+    }
+}
+
 
 #[derive(PartialEq, Debug)]
 pub enum TaintedResult {
@@ -176,16 +191,48 @@ impl RunResultAggregator for RunResult {
 #[derive(Serialize, Deserialize, Clone)]
 pub struct ExperimentResults {
     pub(crate) run_time_stamp: usize,
+    // consider add the git version as String, unify the order of parameters and parse a vector of csv lines pack to Experiment results
     pub(crate) errors: HashMap<Tools, Vec<(usize, usize, usize, usize, usize, InputMode)>>,
     pub(crate) time_outs: HashMap<Tools, Vec<(usize, usize, usize, usize, usize, InputMode)>>,
     pub(crate) raw_results: Vec<RunResult>,
 }
+
+impl ExperimentResults {
+    pub fn to_csv(&mut self, meta: PersistedExperimentMetaData) -> Vec<String> {
+        let mut vals : Vec<String> = self.raw_results.iter_mut()
+            .map(|x| x.to_csv(meta.clone()))
+            .filter(|x| x.is_some())
+            .map(|x| format!("{};{}", self.run_time_stamp, x.unwrap())).collect();
+
+        let mut errors: Vec<String> = self.errors.iter().flat_map(|(t, vals)| {
+            vals.iter().map(|val |
+                format!("{};{};{};{:?};{};{};{};{};{};{:?}", self.run_time_stamp, meta.git_summaries.get(t).unwrap(), t,
+                        val.5, val.2, val.1, val.0, val.4, val.3, format!("ERROR"))).collect::<Vec<String>>()
+        }).collect();
+        let mut time_out: Vec<String> = self.time_outs.iter().flat_map(|(t, vals)| {
+            vals.iter().map(|val |
+                format!("{};{};{};{:?};{};{};{};{};{};{:?}", self.run_time_stamp, meta.git_summaries.get(t).unwrap(), t,
+                        val.5, val.2, val.1, val.0, val.4, val.3, format!("TIMEOUT"))).collect::<Vec<String>>()
+        }).collect();
+
+        vals.append(&mut errors);
+        vals.append(&mut time_out);
+        vals
+    }
+
+    pub fn to_experiment_results(raw_lines: Vec<String>) -> Self {
+        todo!()
+    }
+}
+
+// todo given a vector of ExperimentResults and a setting, find all RunResults and compare
 
 enum ToolResult { Empty, Values(Vec<Option<usize>>) }
 
 
 
 pub struct MultipleRunsAggregator {
+    // probably not
     data_set_size: usize,
     free_variables: usize,
     formula_num: usize,
@@ -199,6 +246,28 @@ pub struct MultipleRunsAggregator {
     index_max: usize,
 }
 
-pub struct VersionRunContainer {
-    // structural representation
+pub struct ExperimentContainer {
+    // combining a collection of VersionRunContainer
+
+    // tbd format
+
+    // must support combined run analysis and  global visual representation
 }
+
+pub struct VersionRunContainer {
+    // structural representation of all data that was stored in single run_experiments
+
+    // commit meta data of all used tools
+    // settings and values
+
+    // must support run analysis, and give local highlighting hints
+}
+
+pub struct SingleSettingContainer {
+
+}
+pub struct SingleRunContainer {
+    // store the results of a single run such as timely reverse 3 workers formula 4
+}
+
+//todo change analysis not only visually, report improvements and digression

@@ -129,7 +129,7 @@ pub fn init_overlap_free_past_prev() -> Box<dyn OverlapFreeSequencesPast> {
 pub struct PrevSatisfactionsGeneral {
     pub(crate) timepoints: BTreeSet<usize>,
     pub(crate) satisfactions: Vec<PrevSatA>,
-    pub(crate) parked: Vec<usize>,
+    pub(crate) parked: Vec<usize>
 }
 
 impl OverlapFreeSequencesPast for PrevSatisfactionsGeneral {
