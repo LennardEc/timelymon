@@ -32,5 +32,3 @@ pub fn process_time_eventually_0_inf(_betas: &mut BetaSatisfaction0, _time_inter
 pub fn update_variant_0_inf(_betas: &mut BetaSatisfaction0, _time_interval: TimeInterval, _obs_seq: &mut ObservationSequence, _relevant_tp: Range<usize>) -> Vec<Range<usize>> { vec![] }
 
 pub fn eventually_insert_0_inf(_betas: &mut BetaSatisfaction0, _tp: usize, _lowest: usize, _highest: usize) -> Vec<Range<usize>> { vec![] }
-
-pub fn is_relevant_0_inf(_beta: &mut BetaSatisfaction0, _tp: usize) -> bool { false }

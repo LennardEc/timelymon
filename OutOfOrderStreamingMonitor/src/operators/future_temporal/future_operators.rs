@@ -562,10 +562,8 @@ impl<G: Scope<Timestamp = TDataTime>> FutureOperators<G> for MonitorStream<G> {
                         if interval.get_raw_start() != 0 { obs_seq.insert(tp, ts); }
 
                         betas.iter_mut().for_each(|(tup, beta)| {
-                            if beta.relevant(tp) {
-                                let vals = beta.update(&mut obs_seq, 0..0);
-                                if !vals.is_empty() { ranges_to_result(tup.clone(), vals, &mut results); }
-                            }
+                            let vals = beta.update(&mut obs_seq, 0..0);
+                            if !vals.is_empty() { ranges_to_result(tup.clone(), vals, &mut results); }
                         });
                     }
                 });

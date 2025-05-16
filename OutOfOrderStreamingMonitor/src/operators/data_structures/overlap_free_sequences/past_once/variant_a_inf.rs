@@ -95,15 +95,14 @@ fn process_data_once_a_inf(tp: usize, highest: Option<usize>, interval: TimeInte
     if let Some(range) = res { (range.start, range.end, true) } else { (0, 0, false) }
 }
 
-pub fn update_variant_a_inf(betas: &mut BetaSatisfaction0, time_interval: TimeInterval, obs_seq: &mut ObservationSequence, _relevant_tp: Range<usize>) -> Vec<Range<usize>> {
-    (betas.process_time)(betas, time_interval, obs_seq, 0..0)
+pub fn update_variant_a_inf(betas: &mut BetaSatisfaction0, time_interval: TimeInterval, obs_seq: &mut ObservationSequence, relevant_tp: Range<usize>) -> Vec<Range<usize>> {
+    betas.set_max_tp(relevant_tp.end);
+    (betas.process_time)(betas, time_interval, obs_seq, relevant_tp)
 }
 
 pub fn process_time_once_a_inf(betas: &mut BetaSatisfaction0, time_interval: TimeInterval, obs_seq: &mut ObservationSequence, range: Range<usize>) -> Vec<Range<usize>> {
     let mut res = Vec::new();
     if betas.satisfactions_sat_0.is_empty() { return res }
-
-    betas.set_max_tp(range.end);
 
     let beta = betas.satisfactions_sat_0.get_mut(0).unwrap();
     let (start, end, init) = process_data_once_a_inf(beta.tp, betas.max_tp, time_interval, obs_seq);
@@ -128,8 +127,4 @@ pub fn process_time_once_a_inf(betas: &mut BetaSatisfaction0, time_interval: Tim
         res.push(start..end+1)
     }
     res
-}
-
-pub fn is_relevant_a_inf(_beta: &mut BetaSatisfaction0, _tp: usize) -> bool {
-    true
 }

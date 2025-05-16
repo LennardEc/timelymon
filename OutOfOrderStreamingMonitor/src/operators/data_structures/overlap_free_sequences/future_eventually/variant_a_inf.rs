@@ -139,5 +139,3 @@ fn process_time_eventually_a_inf_in(beta_tp: usize, obs_seq : &mut ObservationSe
 }
 
 pub fn process_time_eventually_a_inf(_betas: &mut BetaSatisfactionA, _time_interval: TimeInterval, _obs_seq: &mut ObservationSequence, _range: Range<usize>) -> Vec<Range<usize>> { vec![] }
-
-pub fn is_relevant_a_inf(_beta: &mut BetaSatisfactionA, _tp: usize) -> bool { true }

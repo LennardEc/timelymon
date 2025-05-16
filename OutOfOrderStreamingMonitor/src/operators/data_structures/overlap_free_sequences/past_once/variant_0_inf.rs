@@ -58,7 +58,3 @@ pub fn once_insert_0_inf(betas: &mut BetaSatisfaction0, tp: usize, lowest: usize
     beta.highest = max(beta.highest, highest);
     result
 }
-
-pub fn is_relevant_0_inf(beta: &mut BetaSatisfaction0, tp: usize) -> bool {
-    if let Some(maximum) = beta.max_tp { tp > maximum } else { true }
-}
