@@ -1,9 +1,9 @@
 use std::cmp::{max, min};
 use std::ops::Range;
 use crate::operators::data_structures::observation_sequence::ObservationSequence;
-use crate::operators::data_structures::overlap_free_sequences::past_once::overlap_free_sequence::BetaSatisfaction0;
+use crate::operators::data_structures::overlap_free_sequences::past_once::overlap_free_sequence::{BetaSatisfaction0, OverlapFreeSequencesPast};
 use crate::operators::data_structures::overlap_free_sequences::types::PastSat0;
-use crate::operators::data_structures::shared_functionalities::{max_tp, min_tp};
+use crate::operators::data_structures::shared_functionalities::{max_tp, min_tp, new_max_tp};
 use crate::timeunits::TimeInterval;
 
 // todo only store a single Option<PastSat0>, None is empty, else manipulate Some, atm the vector is either empty or a singleton,
@@ -16,23 +16,27 @@ pub fn insert_variant_0_inf(betas: &mut BetaSatisfaction0, tp: usize, _time_inte
     let tmp_sats = process_data_once_0_inf(tp, betas.max_tp);
     (betas.insert_data)(betas, tp, tmp_sats.start, tmp_sats.end, !tmp_sats.is_empty())
 }
-pub fn process_time_once_0_inf(betas: &mut BetaSatisfaction0, _time_interval: TimeInterval, _obs_seq: &mut ObservationSequence, _range: Range<usize>) -> Vec<Range<usize>> {
+
+fn process_data_once_0_inf(tp: usize, highest: Option<usize>) -> Range<usize> {
+    if let Some(high) = highest { tp..high } else { tp..tp }
+}
+
+pub fn update_variant_0_inf(betas: &mut BetaSatisfaction0, time_interval: TimeInterval, obs_seq: &mut ObservationSequence, relevant_tp: Range<usize>) -> Vec<Range<usize>> {
+    (betas.process_time)(betas, time_interval, obs_seq, relevant_tp)
+}
+
+pub fn process_time_once_0_inf(betas: &mut BetaSatisfaction0, _time_interval: TimeInterval, _obs_seq: &mut ObservationSequence, range: Range<usize>) -> Vec<Range<usize>> {
+    let (flag, max_tp) = new_max_tp(betas.max_tp, range.end);
     let mut res = Vec::new();
-    if let Some(max) = betas.max_tp {
+    if flag {
+        betas.max_tp = max_tp;
+        let max = betas.max_tp.unwrap();
         if let Some(beta) = betas.satisfactions_sat_0.get_mut(0) {
-            if max > beta.highest { res.push(beta.highest+1..(max+1)); }
+            if max > beta.highest { res.push(beta.highest + 1..(max + 1)); }
             beta.highest = max;
         }
     }
     res
-}
-
-pub fn update_variant_0_inf(betas: &mut BetaSatisfaction0, time_interval: TimeInterval, obs_seq: &mut ObservationSequence, _relevant_tp: Range<usize>) -> Vec<Range<usize>> {
-    (betas.process_time)(betas, time_interval, obs_seq, 0..0)
-}
-
-fn process_data_once_0_inf(tp: usize, highest: Option<usize>) -> Range<usize> {
-    if let Some(high) = highest { tp..high } else { tp..tp }
 }
 
 pub fn once_insert_0_inf(betas: &mut BetaSatisfaction0, tp: usize, lowest: usize, highest: usize, init: bool) -> Vec<Range<usize>> {

@@ -155,9 +155,7 @@ impl OverlapFreeSequencesPast for PrevSatisfactionsGeneral {
         variant_general::clean_up(self, frontier_tp)
     }
 
-    fn set_max_tp(self: &mut Self, _max_tp: usize) {
-        todo!()
-    }
+    fn set_max_tp(self: &mut Self, _max_tp: usize) {}
 
     fn min_tp(self: &mut Self) -> Option<usize> {
         todo!()

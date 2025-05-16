@@ -27,7 +27,8 @@ use crate::operators::data_structures::observation_sequence::{ObservationSequenc
 use crate::operators::data_structures::overlap_free_sequences::future_eventually::overlap_free_sequence::{init_overlap_free_future_eventually_multi, init_overlap_free_future_next_multi, OverlapFreeSequencesFuture};
 use crate::operators::data_structures::overlap_free_sequences::past_once::overlap_free_sequence::{init_overlap_free_past_once_multi, init_overlap_free_past_prev_multi, OverlapFreeSequencesPast};
 use crate::operators::future_temporal::future_shared_functionalities::{eventually_relevant_range_0_b_special, eventually_relevant_range_a_b_special};
-use crate::operators::merged_operators::shared_types::{MergedTemporalOperator, RelevantRangeFunction, SequenceConstructor};
+use crate::operators::merged_operators::shared_functions::init_temporal;
+use crate::operators::merged_operators::shared_types::{MergedTemporalOperator, OperatorPipeline, RelevantRangeFunction, SequenceConstructor};
 use crate::operators::operator_templates::future_operators_template::FutureOperatorTemplates;
 use crate::operators::past_temporal::past_shared_functionalities::{once_relevant_range_0_b_special, once_relevant_range_a_b_special};
 use crate::operators::temporal_shared_functions::ranges_to_result;
@@ -63,8 +64,10 @@ impl<G: Scope<Timestamp = TDataTime>> MultiTemporalOperator<G> for MonitorStream
             let mut time_vec = Vec::new();
             let mut data_vec = Vec::new();
 
+            // for now this operator is not appearing in let past
+            let mut cap = Some(capability);
+
             let mut ts_stack = Vec::new();
-            //let mut result_pipeline = Vec::new();
 
             move |time_input, data_input, output| {
                 time_input.for_each(|time, data| {
@@ -105,6 +108,8 @@ impl<G: Scope<Timestamp = TDataTime>> MultiTemporalOperator<G> for MonitorStream
                         }
                     }
                 });
+
+
             }
         });
 
@@ -112,23 +117,14 @@ impl<G: Scope<Timestamp = TDataTime>> MultiTemporalOperator<G> for MonitorStream
     }
 }
 
-pub fn init_temporal(operator: MergedTemporalOperator, interval: TimeInterval) -> (HashMap<Valuation, Box<dyn MultiTemporal>>, TimeInterval, SequenceConstructor, RelevantRangeFunction) {
-    (HashMap::new(), interval, constructor(operator.clone()), init_relevant_range_function(operator, interval))
-}
+// unify eventually/once next/prev to have the same usage patterns
+// define the truncation function
 
-pub fn init_relevant_range_function(operator: MergedTemporalOperator, interval: TimeInterval) -> RelevantRangeFunction {
-    match operator {
-        MergedTemporalOperator::Eventually => if interval.get_raw_start() == 0 { eventually_relevant_range_0_b_special } else { eventually_relevant_range_a_b_special },
-        MergedTemporalOperator::Once => if interval.get_raw_start() == 0 { once_relevant_range_0_b_special } else { once_relevant_range_a_b_special },
-        MergedTemporalOperator::Next | MergedTemporalOperator::Prev => |_,_,_,tp| { Some((if tp > 0 { tp-1 } else { 0 })..tp+1) }
-    }
-}
+fn process_pipeline(operator_pipeline: OperatorPipeline, ts_stack: Vec<(usize, usize)>,
+                    top_level_result: HashMap<Valuation, Vec<TransmissionRange>>,
+                    obs_seq: &mut ObservationSequence) -> HashMap<Valuation, TransmissionRange> {
 
-pub fn constructor(operator: MergedTemporalOperator) -> SequenceConstructor {
-    match operator {
-        MergedTemporalOperator::Eventually => init_overlap_free_future_eventually_multi,
-        MergedTemporalOperator::Next => init_overlap_free_future_next_multi,
-        MergedTemporalOperator::Once => init_overlap_free_past_once_multi,
-        MergedTemporalOperator::Prev => init_overlap_free_past_prev_multi
-    }
+
+
+    HashMap::new()
 }

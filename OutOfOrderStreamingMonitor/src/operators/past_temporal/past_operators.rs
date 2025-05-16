@@ -634,11 +634,12 @@ impl<G: Scope<Timestamp = TDataTime>> PastOperators<G> for MonitorStream<G> {
                         if interval.get_raw_start() != 0 { obs_seq.insert(tp, ts); }
 
                         betas.iter_mut().for_each(|(tuple, beta)| {
-                            if beta.relevant(tp) {
-                                beta.set_max_tp(highest_tp);
-                                let vals = beta.update(&mut obs_seq, 0..0);
-                                if !vals.is_empty() { ranges_to_result(tuple.clone(), vals, &mut results);}
-                            }
+                            // move the check into update, as well as max_tp_update
+                            //if beta.relevant(tp) {
+                              //  beta.set_max_tp(highest_tp);
+                            let vals = beta.update(&mut obs_seq, tp..tp);
+                            if !vals.is_empty() { ranges_to_result(tuple.clone(), vals, &mut results);}
+                            //}
                         });
                     }
                 });
