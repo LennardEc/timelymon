@@ -6,7 +6,7 @@ use crate::operators::data_structures::observation_sequence::{ObservationSequenc
 use crate::operators::data_structures::observation_sequence::InfinityIntervalsReturn::Literal;
 use crate::operators::data_structures::overlap_free_sequences::past_once::variant_0_b::{insert_variant_0_b, once_insert_0_b, process_time_once_0_b, update_variant_0_b};
 use crate::operators::data_structures::overlap_free_sequences::past_once::variant_0_inf::{insert_variant_0_inf, once_insert_0_inf, process_time_once_0_inf, update_variant_0_inf};
-use crate::operators::data_structures::overlap_free_sequences::past_once::variant_a_b::{insert_variant_a_b, is_relevant_a_b, once_insert_a_b, process_time_once_a_b, update_variant_a_b};
+use crate::operators::data_structures::overlap_free_sequences::past_once::variant_a_b::{insert_variant_a_b, once_insert_a_b, process_time_once_a_b, update_variant_a_b};
 use crate::operators::data_structures::overlap_free_sequences::past_once::variant_a_inf::{insert_variant_a_inf, once_insert_a_inf, process_time_once_a_inf, update_variant_a_inf};
 use crate::operators::data_structures::overlap_free_sequences::past_prev::variant_general;
 use crate::operators::data_structures::overlap_free_sequences::past_prev::variant_general::{prev_general_insert, prev_general_update};
@@ -131,6 +131,8 @@ impl MultiTemporal for PrevSatisfactionsGeneral {
     fn wrapper_update(self: &mut Self, obs_seq: &mut ObservationSequence, relevant_tp: Range<usize>) -> Vec<Range<usize>> {
         self.update(obs_seq, relevant_tp)
     }
+
+    fn wrapper_set_max_tp(self: &mut Self, _max_ts: usize) {}
 }
 
 impl OverlapFreeSequencesPast for PrevSatisfactionsGeneral {
@@ -189,6 +191,10 @@ impl MultiTemporal for BetaSatisfaction0 {
     fn wrapper_update(self: &mut Self, obs_seq: &mut ObservationSequence, relevant_tp: Range<usize>) -> Vec<Range<usize>> {
         self.update(obs_seq, relevant_tp)
     }
+
+    fn wrapper_set_max_tp(self: &mut Self, max_tp: usize) {
+        self.set_max_tp(max_tp)
+    }
 }
 
 
@@ -222,6 +228,10 @@ impl MultiTemporal for BetaSatisfactionA {
 
     fn wrapper_update(self: &mut Self, obs_seq: &mut ObservationSequence, relevant_tp: Range<usize>) -> Vec<Range<usize>> {
         self.update(obs_seq, relevant_tp)
+    }
+
+    fn wrapper_set_max_tp(self: &mut Self, max_tp: usize) {
+        self.set_max_tp(max_tp)
     }
 }
 

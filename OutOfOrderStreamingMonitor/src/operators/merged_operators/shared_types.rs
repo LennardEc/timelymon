@@ -1,12 +1,15 @@
 use std::collections::HashMap;
 use std::ops::Range;
 use crate::operators::data_structures::observation_sequence::ObservationSequence;
+use crate::operators::data_structures::overlap_free_sequences::truncation_functions::TruncationFunction;
 use crate::timeunits::TimeInterval;
 use crate::types::{MultiTemporal, Valuation};
 
 pub type RelevantRangeFunction = fn(usize, TimeInterval, &mut ObservationSequence, usize) -> Option<Range<usize>>;
 pub type SequenceConstructor = fn(TimeInterval) -> Box<dyn MultiTemporal>;
-pub type OperatorPipeline = Vec<(HashMap<Valuation, Box<dyn MultiTemporal>>, TimeInterval, SequenceConstructor, RelevantRangeFunction)>;
+pub type OperatorPipe = (HashMap<Valuation, Box<dyn MultiTemporal>>, TimeInterval, SequenceConstructor, RelevantRangeFunction, TruncationFunction);
+
+pub type OperatorPipeline = Vec<OperatorPipe>;
 
 #[derive(Clone)]
 pub enum MergedTemporalOperator { Eventually, Next, Once, Prev }

@@ -1,20 +1,26 @@
 use std::collections::HashMap;
+use crate::operators::data_structures::observation_sequence::ObservationSequence;
 use crate::operators::data_structures::overlap_free_sequences::future_eventually::overlap_free_sequence::{init_overlap_free_future_eventually_multi, init_overlap_free_future_next_multi};
 use crate::operators::data_structures::overlap_free_sequences::past_once::overlap_free_sequence::{init_overlap_free_past_once_multi, init_overlap_free_past_prev_multi};
+use crate::operators::data_structures::overlap_free_sequences::truncation_functions::TruncationFunction;
 use crate::operators::future_temporal::future_shared_functionalities::{eventually_relevant_range_0_b_special, eventually_relevant_range_a_b_special};
 use crate::operators::merged_operators::shared_types::{MergedTemporalOperator, RelevantRangeFunction, SequenceConstructor};
-use crate::operators::past_temporal::past_shared_functionalities::{once_relevant_range_0_b_special, once_relevant_range_a_b_special};
+use crate::operators::past_temporal::past_shared_functionalities::{once_relevant_range_0_a_inf_special, once_relevant_range_0_b_special, once_relevant_range_a_b_special};
 use crate::timeunits::TimeInterval;
-use crate::types::{MultiTemporal, Valuation};
+use crate::types::{flatten_transmission_ranges, MultiTemporal, TransmissionRange, Valuation};
 
-pub fn init_temporal(operator: MergedTemporalOperator, interval: TimeInterval) -> (HashMap<Valuation, Box<dyn MultiTemporal>>, TimeInterval, SequenceConstructor, RelevantRangeFunction) {
-    (HashMap::new(), interval, constructor(operator.clone()), init_relevant_range_function(operator, interval))
+pub fn init_temporal(operator: MergedTemporalOperator, interval: TimeInterval) -> (HashMap<Valuation, Box<dyn MultiTemporal>>, TimeInterval, SequenceConstructor, RelevantRangeFunction, TruncationFunction) {
+    (HashMap::new(), interval, constructor(operator.clone()), init_relevant_range_function(operator, interval), place_holder_truncate)
+}
+
+pub fn place_holder_truncate(v: Vec<TransmissionRange>, _interval: TimeInterval, _obs: &mut ObservationSequence) -> Vec<usize> {
+    flatten_transmission_ranges(v)
 }
 
 pub fn init_relevant_range_function(operator: MergedTemporalOperator, interval: TimeInterval) -> RelevantRangeFunction {
     match operator {
         MergedTemporalOperator::Eventually => if interval.get_raw_start() == 0 { eventually_relevant_range_0_b_special } else { eventually_relevant_range_a_b_special },
-        MergedTemporalOperator::Once => if interval.get_raw_start() == 0 { once_relevant_range_0_b_special } else { once_relevant_range_a_b_special },
+        MergedTemporalOperator::Once => if interval.is_infinite() { once_relevant_range_0_a_inf_special } else { if interval.get_raw_start() == 0 { once_relevant_range_0_b_special } else { once_relevant_range_a_b_special } }
         MergedTemporalOperator::Next | MergedTemporalOperator::Prev => |_,_,_,tp| { Some((if tp > 0 { tp-1 } else { 0 })..tp+1) }
     }
 }

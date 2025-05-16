@@ -85,6 +85,8 @@ impl TransmissionRange {
     pub fn is_single(self) -> bool {
         if let Single(_) = self { true } else { false }
     }
+
+    pub fn length(self) -> usize { (self.end() - self.start())+1 }
 }
 
 pub fn range_to_transmission_range(input: Range<usize>) -> Option<TransmissionRange> {
@@ -125,6 +127,10 @@ pub fn get_first_and_last(vec: Vec<TransmissionRange>) -> (usize, usize) {
         };
         (first, last)
     }
+}
+
+pub fn get_last(vec: &Vec<TransmissionRange>) -> usize {
+    match vec.last().unwrap() { Single(b) | Multiple((_, b)) => {*b} }
 }
 
 impl PartialEq for TransmissionRange {
@@ -557,4 +563,5 @@ fn extract_base(plan: Expr, x: &mut Vec<Expr>) {
 pub trait MultiTemporal {
     fn wrapper_insert(self: &mut Self, tp: usize, obs_seq: &mut ObservationSequence) -> Vec<Range<usize>>;
     fn wrapper_update(self: &mut Self, obs_seq: &mut ObservationSequence, relevant_tp: Range<usize>) -> Vec<Range<usize>>;
+    fn wrapper_set_max_tp(self: &mut Self, max_tp: usize);
 }

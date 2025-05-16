@@ -342,10 +342,6 @@ fn handle_once_time_a_b_2(beta: PastSatA, obs_seq : &mut ObservationSequence, in
     }
 }
 
-pub fn is_relevant_a_b(_beta: &mut BetaSatisfactionA, _tp: usize) -> bool {
-    true
-}
-
 fn compressed_updates(pending_updates_raw: Vec<(usize, Range<usize>)>, betas: &mut BetaSatisfactionA) -> (Vec<(usize, Range<usize>)>, Vec<Range<usize>>) {
     let mut off_set_decompressed = 0isize;
     let pending_updates_decompress = collect_compressed_intervals_ab(pending_updates_raw);

@@ -271,6 +271,7 @@ pub trait TimeSeq {
     fn associated_interval_ts_exact(&mut self, lower_ts : usize, upper_ts : usize, direction: TimeMode) -> InfinityIntervalsReturn;
     fn associated_lower_bound_ts(&mut self, ts: usize) -> InfinityIntervalsReturn;
     fn associated_upper_bound_ts(&mut self, ts: usize) -> InfinityIntervalsReturn;
+    fn range_query(&mut self, low: usize, up: usize) -> Vec<InfinityIntervals>;
     fn clean_up(&mut self, frontier_tp : usize);
 }
 
@@ -521,7 +522,13 @@ impl TimeSeq for ObservationSequence {
         }
     }
 
-     /* Frontier tp is always a Literal */
+    fn range_query(&mut self, low: usize, up: usize) -> Vec<InfinityIntervals> {
+        let lower = find_index_tp(&self.observations, low);
+        let upper = find_index_tp(&self.observations, up);
+        (lower..upper+1).into_iter().map(|ind| self.observations[ind]).collect()
+    }
+
+    /* Frontier tp is always a Literal */
     fn clean_up(&mut self, frontier_tp: usize) {
         let ind = binary_search_tp(&self.observations, frontier_tp);
         if let Literal(_,_) = self.observations[ind].clone() {
@@ -538,7 +545,7 @@ impl TimeSeq for ObservationSequence {
 #[cfg(test)]
 mod test_obs_seq {
     use itertools::Itertools;
-    use crate::operators::data_structures::observation_sequence::{inside_tp, compare, find_index_tp, binary_search_tp, ObservationSequence, TimeSeq, InfinityIntervalsReturn};
+    use crate::operators::data_structures::observation_sequence::{inside_tp, compare, find_index_tp, binary_search_tp, ObservationSequence, TimeSeq, InfinityIntervalsReturn, InfinityIntervals};
     use crate::operators::data_structures::observation_sequence::InfinityIntervals::{Interval, InfInterval, Literal};
     use crate::operators::data_structures::observation_sequence::InfinityIntervalsReturn::Empty;
     use crate::operators::data_structures::observation_sequence::TimeMode::{Future, Past};
@@ -553,6 +560,42 @@ mod test_obs_seq {
 
         assert_eq!(InfinityIntervalsReturn::Literal(10), obs.associated_upper_bound_ts(10));
         assert_eq!(InfinityIntervalsReturn::Literal(11), obs.associated_upper_bound_ts(11));
+    }
+
+    #[test]
+    fn test_range_query() {
+        let intervals = vec![
+            Literal(0, 0),                      //0
+            Literal(1, 1),                      //1
+            Interval(2, 2, 1, 3),   //2
+            Literal(3, 3),                      //3
+            Literal(4, 4),                      //4
+            InfInterval(5, 4)];                 //5
+        let mut obs = ObservationSequence::init();
+        obs.observations = intervals.clone();
+
+        assert_eq!(vec![Literal(0, 0),  Literal(1, 1), Interval(2, 2, 1, 3), Literal(3, 3), ], obs.range_query(0,3));
+        assert_eq!(vec![Literal(0, 0)], obs.range_query(0, 0));
+        assert_eq!(vec![InfInterval(5, 4)], obs.range_query(1000, 1200));
+
+        println!("-----------------");
+
+        let intervals = vec![
+            Literal(0, 0),                                      // 0
+            Literal(1, 1),                                      // 1
+            Literal(2, 1),                                      // 2
+            Literal(3, 1),                                      // 3
+            Interval(4,99,1,100),                   // 4
+            Literal(100, 100),                                  // 5
+            Interval(101, 199,100, 200),            // 6
+            Literal(200, 200),                                  // 7
+            InfInterval(201, 200)];                             // 8
+        let mut obs = ObservationSequence::init();
+        obs.observations = intervals.clone();
+
+        assert_eq!(vec![Interval(101, 199,100, 200)], obs.range_query(101, 199));
+        assert_eq!(vec![Interval(101, 199,100, 200), Literal(200, 200)], obs.range_query(101, 200));
+        assert_eq!(intervals, obs.range_query(0, 202));
     }
 
     #[test]

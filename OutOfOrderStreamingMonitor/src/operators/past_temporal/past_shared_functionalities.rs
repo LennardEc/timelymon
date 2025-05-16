@@ -142,3 +142,7 @@ pub fn once_relevant_range_0_b_special(ts: usize, interval: TimeInterval, obs_se
         None
     }
 }
+
+pub fn once_relevant_range_0_a_inf_special(_ts: usize, _interval: TimeInterval, _obs_seq: &mut ObservationSequence, tp: usize) -> Option<Range<usize>> {
+    Some(tp..tp)
+}

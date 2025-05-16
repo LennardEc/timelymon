@@ -10,7 +10,7 @@ use crate::building_blocks::frontiered_notificator_with_state::{NotificatorWithS
 use crate::building_blocks::minimal_capability_retainer::{MinimalCapabilityRetainer, MinimalCapabilityRetainerData};
 use crate::dataflow_constructor::dataflow_constructor::{MonitorStream, TimeStream};
 use crate::operators;
-use crate::types::{OperatorOptions, Valuation, TDataTime, flatten_transmission_ranges, TransmissionRange, get_first_and_last};
+use crate::types::{OperatorOptions, Valuation, TDataTime, flatten_transmission_ranges, TransmissionRange, get_first_and_last, get_last};
 use crate::types::TDataTime::{TimePoint, Top};
 use crate::operators::data_structures::observation_sequence::{ObservationSequence, TimeSeq};
 use crate::operators::data_structures::overlap_free_partial_sequences::past_since::overlap_free_partial_sequence::{init_overlap_free_partial_since, OverlapFreePartialSequencesPast};
@@ -634,12 +634,8 @@ impl<G: Scope<Timestamp = TDataTime>> PastOperators<G> for MonitorStream<G> {
                         if interval.get_raw_start() != 0 { obs_seq.insert(tp, ts); }
 
                         betas.iter_mut().for_each(|(tuple, beta)| {
-                            // move the check into update, as well as max_tp_update
-                            //if beta.relevant(tp) {
-                              //  beta.set_max_tp(highest_tp);
                             let vals = beta.update(&mut obs_seq, tp..tp);
                             if !vals.is_empty() { ranges_to_result(tuple.clone(), vals, &mut results);}
-                            //}
                         });
                     }
                 });
@@ -651,24 +647,18 @@ impl<G: Scope<Timestamp = TDataTime>> PastOperators<G> for MonitorStream<G> {
                         notifier.register_time_point(tp);
                         for transmission_data in rhs_data.drain(..) {
                             for (tuple, sats) in transmission_data {
-                                //if !betas.contains_key(&tuple) {}
+                                if !betas.contains_key(&tuple) {
+                                    betas.insert(tuple.clone(), init_overlap_free_past_once(interval));
+                                }
 
-                                let vals = if betas.contains_key(&tuple) {
-                                    let beta = betas.get_mut(&tuple).unwrap();
-                                    let (insert_tp, range_highest_tp) = get_first_and_last(sats.clone());
-                                    //if insert_tp < tp { panic!(" frontier guarantee is violated insert at {insert_tp}   session frontier {tp}\n    Sats {:?}", sats) }
-                                    beta.set_max_tp(max(highest_tp, range_highest_tp));
-                                    beta.insert(insert_tp, &mut obs_seq)
-                                } else {
-                                    let mut beta = init_overlap_free_past_once(interval);
-                                    let (insert_tp, range_highest_tp) = get_first_and_last(sats.clone());
-                                    //if insert_tp < tp { panic!(" frontier guarantee is violated insert at {insert_tp}   session frontier {tp}\n    Sats {:?}", sats) }
-                                    beta.set_max_tp(max(highest_tp, range_highest_tp));
-                                    let res = beta.insert(insert_tp, &mut obs_seq);
-                                    betas.insert(tuple.clone(), beta);
-                                    res
-                                };
+                                let beta = betas.get_mut(&tuple).unwrap();
 
+                                // unify by removing get_last and first bu
+                                let (insert_tp, _) = get_first_and_last(sats.clone());
+
+
+                                beta.set_max_tp(max(highest_tp, get_last(&sats)));
+                                let vals = beta.insert(insert_tp, &mut obs_seq);
                                 if !vals.is_empty() { ranges_to_result(tuple, vals, &mut results);}
                             }
                         }

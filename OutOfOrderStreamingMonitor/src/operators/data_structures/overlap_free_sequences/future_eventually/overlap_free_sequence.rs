@@ -131,6 +131,8 @@ impl MultiTemporal for NextSatisfactionsGeneral {
     fn wrapper_update(self: &mut Self, obs_seq: &mut ObservationSequence, relevant_tp: Range<usize>) -> Vec<Range<usize>> {
         self.update(obs_seq, relevant_tp)
     }
+
+    fn wrapper_set_max_tp(self: &mut Self, _max_tp: usize) {}
 }
 
 impl OverlapFreeSequencesFuture for NextSatisfactionsGeneral {
@@ -146,9 +148,7 @@ impl OverlapFreeSequencesFuture for NextSatisfactionsGeneral {
         clean_up(self, frontier_tp)
     }
 
-    fn set_max_tp(self: &mut Self, _max_tp: usize) {
-        todo!()
-    }
+    fn set_max_tp(self: &mut Self, _max_tp: usize) {}
 }
 
 
@@ -186,6 +186,10 @@ impl MultiTemporal for BetaSatisfaction0 {
 
     fn wrapper_update(self: &mut Self, obs_seq: &mut ObservationSequence, relevant_tp: Range<usize>) -> Vec<Range<usize>> {
         self.update(obs_seq, relevant_tp)
+    }
+
+    fn wrapper_set_max_tp(self: &mut Self, max_tp: usize) {
+        self.set_max_tp(max_tp)
     }
 }
 
@@ -245,6 +249,10 @@ impl MultiTemporal for BetaSatisfactionA {
 
     fn wrapper_update(self: &mut Self, obs_seq: &mut ObservationSequence, relevant_tp: Range<usize>) -> Vec<Range<usize>> {
         self.update(obs_seq, relevant_tp)
+    }
+
+    fn wrapper_set_max_tp(self: &mut Self, max_tp: usize) {
+        self.set_max_tp(max_tp)
     }
 }
 

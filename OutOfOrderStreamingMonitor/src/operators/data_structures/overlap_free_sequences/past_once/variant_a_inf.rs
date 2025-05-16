@@ -100,7 +100,7 @@ pub fn update_variant_a_inf(betas: &mut BetaSatisfaction0, time_interval: TimeIn
     (betas.process_time)(betas, time_interval, obs_seq, relevant_tp)
 }
 
-pub fn process_time_once_a_inf(betas: &mut BetaSatisfaction0, time_interval: TimeInterval, obs_seq: &mut ObservationSequence, range: Range<usize>) -> Vec<Range<usize>> {
+pub fn process_time_once_a_inf(betas: &mut BetaSatisfaction0, time_interval: TimeInterval, obs_seq: &mut ObservationSequence, _range: Range<usize>) -> Vec<Range<usize>> {
     let mut res = Vec::new();
     if betas.satisfactions_sat_0.is_empty() { return res }
 
