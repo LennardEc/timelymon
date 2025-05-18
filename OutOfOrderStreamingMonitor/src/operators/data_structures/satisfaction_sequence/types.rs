@@ -39,7 +39,7 @@ impl SatsIntervals {
     }
 
     pub(crate) fn intervals_to_transmission_ranges(self: Self) -> TransmissionRange {
-        if self.is_literal() { Single(self.get_low()) } else { Multiple((self.get_low(), self.get_up())) }
+        if self.is_literal() { Single(self.get_low()) } else { Multiple(self.get_low(), self.get_up()) }
     }
 
     pub(crate) fn is_literal(self: Self) -> bool {

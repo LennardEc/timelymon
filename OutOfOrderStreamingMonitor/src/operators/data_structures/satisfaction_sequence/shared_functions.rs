@@ -229,7 +229,7 @@ pub fn range_to_transmission_range(x: &Range<usize>) -> Option<TransmissionRange
     if x.start >= x.end { None } else if x.start+1 == x.end {
         Some(TransmissionRange::Single(x.start))
     } else {
-        Some(TransmissionRange::Multiple((x.start, x.end-1)))
+        Some(TransmissionRange::Multiple(x.start, x.end-1))
     }
 }
 

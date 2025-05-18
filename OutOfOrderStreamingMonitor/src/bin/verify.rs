@@ -48,8 +48,8 @@ fn eventually(interval: String, interval1: String) -> String {
     //format!("ONCE {} (EVENTUALLY {} B(a,b))", &interval, interval1)
     //format!("ONCE {} (ONCE {} B(a,b))", &interval, interval1)
     //format!("(A(x,y) AND C(a,b)) AND NOT B(x,y)")
-    format!("A(x, y, z) AND NOT C(z, x)")
-    //format!("(ONCE {} B(a,b))", &interval)
+    //format!("A(x, y, z) AND NOT C(z, x)")
+    format!("(ONCE {} (ONCE {} (ONCE {} B(a,b))))", &interval, &interval, &interval1)
     //format!("NEXT {} (NEXT {} B(a,b))", &interval, interval1)
     //format!("TRUE SINCE {} (TRUE SINCE {} B(a,b))", &interval, interval1)
     //format!("(EXISTS b. A(a,b) UNTIL {} B(a,b))", &interval)
@@ -148,10 +148,10 @@ fn prepare_formula(file_path: String, str: String) {
 fn main() {
     let num_runs = ProgArgs::from_args().n_runs;
     let num_workers = ProgArgs::from_args().worker;
-    let data_specs = vec![50];//, 100, 250];
+    let data_specs = vec![250];//, 100, 250];
     let is_since = false; match ProgArgs::from_args().since { 0 => false, _ => true };
-    let formulas = vec!["Lol"];//"Negated_Triangle"];//, "Star", "Triangle", "Linear"];
-    let intervals = vec![("[1,*)", "[3,*)")];//, ("[12,*)", "[15,*)"), ("[11,*)", "[11,*)"), ("[33,*)", "[33,*)"), ("[1,*)", "[44,*)")];
+    let formulas = vec!["Negated_Triangle"];//, "Star", "Triangle", "Linear"];
+    let intervals = vec![("[0,999)", "[0,999)")];//, ("[12,*)", "[15,*)"), ("[11,*)", "[11,*)"), ("[33,*)", "[33,*)"), ("[1,*)", "[44,*)")];
     vec![("[1,1]", "[0,3]"), ("[0,11]", "[3,8]"), ("[16,18)", "[0,12)"), ("[6,13)", "[0,11]"), ("[33,43)", "[33,50)")];
     vec![("[1,1]", "[0,3]"), ("[0,11]", "[3,8]"), ("[16,18)", "[0,*)"), ("[6,*)", "[0,11]"), ("[33,*)", "[33,50)")];
         vec![("[0,12)", "[0,7)")];//, ("[0,4]", "[0,5]"), ("[0,0]", "[0,33]"), ("[0, 12]", "[0,50]")];

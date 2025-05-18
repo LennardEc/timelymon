@@ -1,26 +1,10 @@
-/* given a sequence of binary temporal operators {once,eventually,next,previous}
- state:
-          entry operator: the first operator in the sequence
-              ingesting the data from buffer
-          entry operator interval:
-
-          assoc_interval: Vector with intervals
-          children: the compuational logic of all following operators stored as a vector
-               a vector of HashMap<Key, OverlapFreeblablablas>
-          pruners: a list of pruner functions, that describe how a sequence could be cut
-          obs_seq: global obs_seq
-          output: the results of the last operator pushed into the output
-
-Logic
-    on new input, insert into top level operator, pipe output into the next and so on
-    compute and retain minimal frontier*/
-
 use std::cmp::max;
 use std::collections::HashMap;
 use std::iter::zip;
 use std::ops::Range;
 use timely::dataflow::channels::pact::Pipeline;
 use timely::dataflow::Scope;
+use timely::progress::Antichain;
 use crate::dataflow_constructor::dataflow_constructor::{MonitorStream, TimeStream};
 use crate::operators::data_structures::observation_sequence::{ObservationSequence, TimeSeq};
 use crate::operators::data_structures::overlap_free_sequences::future_eventually::overlap_free_sequence::{OverlapFreeSequencesFuture};
@@ -31,7 +15,7 @@ use crate::operators::operator_templates::future_operators_template::FutureOpera
 use crate::operators::temporal_shared_functions::ranges_to_result;
 use crate::timeunits::TimeInterval;
 use crate::types::{get_last, MultiTemporal, OperatorOptions, TDataTime, TransmissionRange, Valuation};
-use crate::types::TDataTime::TimePoint;
+use crate::types::TDataTime::{TimePoint, Top};
 
 pub trait MultiTemporalOperator<G: Scope<Timestamp = TDataTime>> {
     fn multi_temporal_operator(
@@ -48,6 +32,7 @@ pub trait MultiTemporalOperator<G: Scope<Timestamp = TDataTime>> {
 
 impl<G: Scope<Timestamp = TDataTime>> MultiTemporalOperator<G> for MonitorStream<G> {
     fn multi_temporal_operator(self, visitor: &mut usize, time_stream: TimeStream<G>, attrs: &Vec<String>, init_interval: TimeInterval, operator: MergedTemporalOperator, intervals: Vec<TimeInterval>, operators: Vec<MergedTemporalOperator>, options: OperatorOptions) -> (Vec<String>, MonitorStream<G>) {
+        println!("Multi temporal");
         *visitor += 1;
         let mut obs_seq = ObservationSequence::init();
 
@@ -57,6 +42,8 @@ impl<G: Scope<Timestamp = TDataTime>> MultiTemporalOperator<G> for MonitorStream
         let mut sub_level_operators = zip(operators, intervals).into_iter()
             .map(|(op, interval)| { init_temporal(op, interval) }).collect::<Vec<_>>();
 
+        let top_chain = Antichain::from_elem(Top);
+
         let output = self.future_binary_frontier(&time_stream, Pipeline, Pipeline, "Merged Temporal Operator",move |capability, _| {
             let mut time_vec = Vec::new();
             let mut data_vec = Vec::new();
@@ -65,6 +52,8 @@ impl<G: Scope<Timestamp = TDataTime>> MultiTemporalOperator<G> for MonitorStream
             let mut cap = Some(capability);
             let mut ts_stack = Vec::new();
             let mut highest_tp: usize = 0;
+
+            let mut c = 0usize;
 
             move |time_input, data_input, output| {
                 time_input.for_each(|time, data| {
@@ -107,13 +96,20 @@ impl<G: Scope<Timestamp = TDataTime>> MultiTemporalOperator<G> for MonitorStream
                     }
                 });
 
+                // there needs to be a case handling the top_level is empty
                 let mut result = process_pipeline(&mut sub_level_operators, ts_stack.clone(), top_level_results.clone(), &mut obs_seq, highest_tp);
+                c += 1usize;
                 if !result.is_empty() {
                     let lowest_tp = result.iter().map(|(_, vec)| vec[0].start()).min().unwrap();
                     let send_result = result.drain().map(|(tup, data)| (tup, data)).collect::<Vec<(Valuation, Vec<TransmissionRange>)>>();
                     if let Some(capas) = cap.as_mut() {
                         output.session(&capas.delayed(&TimePoint(lowest_tp))).give(send_result);
                     }
+                }
+
+                if [time_input.frontier()].iter().all(|f| !f.less_equal(&Top) || f.frontier() == top_chain.borrow()) {
+                    println!("Pipeline calls {:?}", c);
+                    cap = None;
                 }
 
             }
@@ -129,9 +125,7 @@ impl<G: Scope<Timestamp = TDataTime>> MultiTemporalOperator<G> for MonitorStream
 // define the truncation function
 // define capability mechanism
 
-fn process_pipeline(operator_pipeline: &mut OperatorPipeline, ts_stack: Vec<(usize, usize)>,
-                    top_level_result: HashMap<Valuation, Vec<TransmissionRange>>,
-                    obs_seq: &mut ObservationSequence, highest_tp: usize) -> HashMap<Valuation, Vec<TransmissionRange>> {
+fn process_pipeline(operator_pipeline: &mut OperatorPipeline, ts_stack: Vec<(usize, usize)>, top_level_result: HashMap<Valuation, Vec<TransmissionRange>>, obs_seq: &mut ObservationSequence, highest_tp: usize) -> HashMap<Valuation, Vec<TransmissionRange>> {
     let mut input = top_level_result;
     for pipe in operator_pipeline.iter_mut() {
         input = process_pipe(input.clone(), pipe, obs_seq, ts_stack.clone(), highest_tp);

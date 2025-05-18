@@ -10,7 +10,6 @@ use crate::parser::formula_syntax_tree::Constant;
 use crate::types::FlowControl::Controlled;
 use crate::types::FlowControlSetting::Advanced;
 use crate::types::Intervals::{Interval, Literal};
-extern crate serde;
 use serde::{Serialize, Deserialize};
 use crate::Expr;
 use crate::operators::data_structures::observation_sequence::ObservationSequence;
@@ -20,7 +19,7 @@ use crate::types::TransmissionRange::{Multiple, Single};
 
 #[derive(Clone, Debug, Hash, PartialOrd, Serialize, Deserialize)]
 pub enum TransmissionRange {
-    Single(usize), Multiple((usize,usize))
+    Single(usize), Multiple(usize,usize)
 }
 
 pub fn merge_and_sort_ranges(ranges: Vec<TransmissionRange>) -> Vec<TransmissionRange> {
@@ -55,14 +54,14 @@ impl TransmissionRange {
     // Getter for the start value
     pub fn start(&self) -> usize {
         match self {
-            Single(start) | Multiple((start, _)) => *start,
+            Single(start) | Multiple(start, _) => *start,
         }
     }
 
     // Getter for the end value
     pub fn end(&self) -> usize {
         match self {
-            Single(end) | Multiple((_, end)) => *end,
+            Single(end) | Multiple(_, end) => *end,
         }
     }
 
@@ -71,14 +70,14 @@ impl TransmissionRange {
         *self = if new_start == new_end {
             Single(new_start)
         } else {
-            Multiple((new_start, new_end))
+            Multiple(new_start, new_end)
         };
     }
 
     pub fn transmission_range_to_intervals(self) -> SatsIntervals {
         match self {
             Single(a) => SatsIntervals::Literal(a),
-            Multiple((a, b)) => SatsIntervals::Interval(a,b)
+            Multiple(a, b) => SatsIntervals::Interval(a,b)
         }
     }
 
@@ -95,7 +94,7 @@ pub fn range_to_transmission_range(input: Range<usize>) -> Option<TransmissionRa
     } else if input.start+1 == input.end {
         Some(Single(input.start))
     } else {
-        Some(Multiple((input.start, input.end-1)))
+        Some(Multiple(input.start, input.end-1))
     }
 }
 
@@ -103,7 +102,7 @@ impl TransmissionRange {
     fn to_vec(self: Self) -> Vec<usize> {
         match self {
             Single(a) => {vec![a]}
-            Multiple((a,b)) => {(a..b+1).collect::<Vec<usize>>()}
+            Multiple(a,b) => {(a..b+1).collect::<Vec<usize>>()}
         }
     }
 }
@@ -116,21 +115,21 @@ pub fn get_first_and_last(vec: Vec<TransmissionRange>) -> (usize, usize) {
     if vec.len() == 1 {
         match vec.first().unwrap() {
             Single(a) => {(*a, *a)}
-            Multiple((a,b)) => {(*a, *b)}
+            Multiple(a,b) => {(*a, *b)}
         }
     } else {
         let first = match vec.first().unwrap() {
-            Single(a) | Multiple((a, _)) => {*a}
+            Single(a) | Multiple(a, _) => {*a}
         };
         let last = match vec.last().unwrap() {
-            Single(b) | Multiple((_, b)) => {*b}
+            Single(b) | Multiple(_, b) => {*b}
         };
         (first, last)
     }
 }
 
 pub fn get_last(vec: &Vec<TransmissionRange>) -> usize {
-    match vec.last().unwrap() { Single(b) | Multiple((_, b)) => {*b} }
+    match vec.last().unwrap() { Single(b) | Multiple(_, b) => {*b} }
 }
 
 impl PartialEq for TransmissionRange {
@@ -139,13 +138,13 @@ impl PartialEq for TransmissionRange {
             Single(a) => {
                 match other {
                     Single(x) => a==x,
-                    Multiple(_) => false
+                    Multiple(_,_) => false
                 }
             }
-            Multiple((a,b)) => {
+            Multiple(a,b) => {
                 match other {
                     Single(_) => false,
-                    Multiple((x,y)) => x==a && y==b
+                    Multiple(x,y) => x==a && y==b
                 }
             }
         }
@@ -159,7 +158,7 @@ impl IntoIterator for TransmissionRange {
     fn into_iter(self) -> Self::IntoIter {
         match self {
             Single(n) => Box::new(std::iter::once(n)),
-            Multiple(r) => Box::new((r.0..(r.1)+1).into_iter()),
+            Multiple(l,r) => Box::new((l..(r)+1).into_iter()),
         }
     }
 }
@@ -382,6 +381,7 @@ pub struct OperatorOptions {
     flow_control: FlowControl,
     flow_control_batches: usize,
     advanced_flow_control: bool,
+    min_max_depth: (usize, usize),
     past_flow_control_level: FlowControlSetting, // 0: no flow control; 1: time flow control; 2: data flow control; 3: both
     future_flow_control_level: FlowControlSetting // 0: no flow control; 1: data flow control; 2: time flow control; 3: both
 }
@@ -399,6 +399,7 @@ impl OperatorOptions {
             flow_control: Controlled,
             flow_control_batches: 1000,
             advanced_flow_control: true,
+            min_max_depth: (1, 5),
             past_flow_control_level: Advanced,
             future_flow_control_level: Advanced,
         }
@@ -415,6 +416,7 @@ impl OperatorOptions {
             flow_control: self.flow_control.clone(),
             flow_control_batches: self.flow_control_batches,
             advanced_flow_control: self.advanced_flow_control,
+            min_max_depth: self.min_max_depth.clone(),
             past_flow_control_level: self.past_flow_control_level.clone(),
             future_flow_control_level: self.future_flow_control_level.clone(),
         }
@@ -423,6 +425,9 @@ impl OperatorOptions {
     // Getters
     pub fn get_workers(&self) -> usize {
         self.workers
+    }
+    pub fn get_min_max_depth(&self) -> (usize, usize) {
+        self.min_max_depth.clone()
     }
     pub fn get_past_flow_control_level(&self) -> FlowControlSetting { self.past_flow_control_level.clone() }
     pub fn get_future_flow_control_level(&self) -> FlowControlSetting { self.future_flow_control_level.clone() }
@@ -455,6 +460,7 @@ impl OperatorOptions {
     pub fn set_workers(&mut self, workers: usize) {
         self.workers = workers;
     }
+    pub fn set_min_max_depth(&mut self, min_max: (usize, usize)) { self.min_max_depth = min_max }
     pub fn set_past_flow_control_level(&mut self, level: FlowControlSetting) { self.past_flow_control_level = level; }
     pub fn set_future_flow_control_level(&mut self, level: FlowControlSetting) { self.future_flow_control_level = level; }
     pub fn set_advanced_flow_control(&mut self, advanced_flow_control: bool) { self.advanced_flow_control = advanced_flow_control; }
@@ -545,7 +551,7 @@ fn extract_base(plan: Expr, x: &mut Vec<Expr>) {
             x.append(&mut tmp_res);
         }
 
-        Expr::Not(lhs) | Expr::Once(lhs, _)
+        Expr::MultiTemporal(_, lhs) | Expr::Not(lhs) | Expr::Once(lhs, _)
         | Expr::Eventually(lhs, _) | Expr::Next(lhs, _) | Expr::Prev(lhs, _) => {
             extract_base(*lhs, x)
         }

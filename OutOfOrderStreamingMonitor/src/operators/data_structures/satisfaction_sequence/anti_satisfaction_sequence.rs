@@ -267,7 +267,7 @@ fn split_ranges_at(ranges: Vec<TransmissionRange>, inclusive_cut_off: usize) -> 
                 } else {
                     let new_low = inclusive_cut_off+1;
                     let new_up = range.end();
-                    let res = if new_low == new_up { Single(new_low) } else { Multiple((new_low, new_up)) };
+                    let res = if new_low == new_up { Single(new_low) } else { Multiple(new_low, new_up) };
                     ranges[0] = res;
                 }
                 break

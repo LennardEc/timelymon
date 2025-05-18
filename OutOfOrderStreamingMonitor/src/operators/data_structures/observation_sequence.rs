@@ -211,7 +211,7 @@ fn binary_search_tp(tmp : &Vec<InfinityIntervals>, k: usize) -> usize {
     return tmp.len() - 1;
 }
 
-fn find_index_tp(tmp : &Vec<InfinityIntervals>, k: usize) -> usize {
+pub fn find_index_tp(tmp : &Vec<InfinityIntervals>, k: usize) -> usize {
     let mut start = 0i64;
     let mut end = (tmp.len() - 1) as i64;
     while start <= end {

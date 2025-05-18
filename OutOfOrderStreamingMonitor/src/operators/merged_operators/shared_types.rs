@@ -11,7 +11,7 @@ pub type OperatorPipe = (HashMap<Valuation, Box<dyn MultiTemporal>>, TimeInterva
 
 pub type OperatorPipeline = Vec<OperatorPipe>;
 
-#[derive(Clone)]
+#[derive(Clone, Debug, PartialEq, Eq, Ord, PartialOrd, Hash)]
 pub enum MergedTemporalOperator { Eventually, Next, Once, Prev }
 #[derive(Clone)]
 pub enum MergedTemporalOperatorPast { Once, Prev }

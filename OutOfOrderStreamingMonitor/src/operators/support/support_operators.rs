@@ -246,7 +246,7 @@ fn split_ranges_into_global_segments(ranges: Vec<TransmissionRange>, y: usize, p
             let bucket_index = (global_segment_start / segment_length) % peers;
 
             // Add the segment to the appropriate bucket
-            let new_range = if current_start == current_end { Single(current_start) } else { Multiple((current_start, current_end)) };
+            let new_range = if current_start == current_end { Single(current_start) } else { Multiple(current_start, current_end) };
             buckets[bucket_index].push(new_range);
 
             // Move to the next segment

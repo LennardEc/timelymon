@@ -7,4 +7,5 @@ resolver = "2"  # Better dependency resolution
 
 [profile.release]
 opt-level = 3
+debug = true
 #lto = true

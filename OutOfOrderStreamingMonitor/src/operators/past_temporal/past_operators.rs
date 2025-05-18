@@ -900,7 +900,7 @@ fn analyze_range(v: Vec<TransmissionRange>) -> usize {
     for r in v {
         match r {
             TransmissionRange::Single(_) => {c += 1}
-            TransmissionRange::Multiple((s,e)) => {c += e-s}
+            TransmissionRange::Multiple(s,e) => {c += e-s}
         }
     }
     c

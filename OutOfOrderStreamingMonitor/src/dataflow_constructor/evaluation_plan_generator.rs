@@ -5,6 +5,7 @@ use crate::parser::formula_syntax_tree::*;
 use crate::timeunits::*;
 
 use crate::dataflow_constructor::evaluation_plan_generator::Expr::*;
+use crate::operators::merged_operators::shared_types::MergedTemporalOperator;
 
 #[derive(Debug, PartialEq, Eq, Clone, Ord, PartialOrd, Hash)]
 pub enum Expr {
@@ -24,6 +25,7 @@ pub enum Expr {
     NegUntil(Box<Expr>, Box<Expr>, TimeInterval),
     Once(Box<Expr>, TimeInterval),
     Eventually(Box<Expr>, TimeInterval),
+    MultiTemporal(Vec<(MergedTemporalOperator, TimeInterval)>, Box<Expr>),
 
     LetSimple(String, Vec<Arg>, Box<Expr>, Box<Expr>),
     LetPast(String, Vec<Arg>, Box<Expr>, Box<Expr>),
@@ -41,6 +43,165 @@ pub enum Expr {
     Antijoin(Box<Expr>, Box<Expr>),
     Error(String),
 }
+
+fn build_nested_multi_temporal(v: &mut Vec<Vec<(MergedTemporalOperator, TimeInterval)>>, rest_expr: Expr) -> Box<Expr> {
+    build_nested_multi_temporal_inner(v, rest_expr)
+}
+
+fn build_nested_multi_temporal_inner(vs: &mut Vec<Vec<(MergedTemporalOperator, TimeInterval)>>, rest_expr: Expr) -> Box<Expr> {
+    if vs.is_empty() { Box::new(rest_expr) } else {
+        Box::new(MultiTemporal(vs.remove(0), build_nested_multi_temporal_inner(vs, rest_expr)))
+    }
+}
+
+fn find_multi_temporal_depth(expr: Expr, count: usize) -> usize {
+    match expr {
+        Expr::Once(lhs,_) | Expr::Next(lhs,_)
+        | Expr::Prev(lhs,_) | Expr::Eventually(lhs,_) => find_multi_temporal_depth(*lhs, count+1),
+        _ => count
+    }
+}
+
+fn default_expr(expr: Expr) -> (MergedTemporalOperator, TimeInterval) {
+    match expr {
+        Expr::Once(_,i) => (MergedTemporalOperator::Once, i),
+        Expr::Next(_,i) => (MergedTemporalOperator::Next, i),
+        Expr::Prev(_,i) => (MergedTemporalOperator::Prev, i),
+        Expr::Eventually(_,i) => (MergedTemporalOperator::Eventually, i),
+        _ => panic!("Expected (Once, Eventually, Next, Prev) found {:?}", expr)
+    }
+}
+
+
+fn take_next_temporal(expr: Expr) -> ((MergedTemporalOperator, TimeInterval), Expr) {
+    match expr.clone() {
+        Expr::Once(beta,_) | Expr::Next(beta,_)
+        | Expr::Prev(beta,_) | Expr::Eventually(beta,_) => (default_expr(expr), *beta),
+        _ => panic!("Expected (Once, Eventually, Next, Prev) found {:?}", expr)
+    }
+}
+
+pub fn multi_temporal(expr: Expr, min_depth: usize, max_depth: usize) -> Expr {
+    multi_temporal_inner(expr, min_depth, max_depth)
+}
+
+fn multi_temporal_inner(expr: Expr, min_depth: usize, max_depth: usize) -> Expr {
+    match expr.clone() {
+        Expr::Equals(_, _, _) | FULL | EMPTY
+        | VarEquals(_, _, _) | Expr::Fact(_, _) => expr,
+        Expr::Not(lhs) => Expr::Not(Box::new(multi_temporal_inner(*lhs, min_depth, max_depth))),
+
+        Join(lhs, rhs) => Join(Box::new(multi_temporal_inner(*lhs, min_depth, max_depth)), Box::new(multi_temporal_inner(*rhs, min_depth, max_depth))),
+        UnionJoin(lhs, rhs) => UnionJoin(Box::new(multi_temporal_inner(*lhs, min_depth, max_depth)), Box::new(multi_temporal_inner(*rhs, min_depth, max_depth))),
+        Antijoin(lhs, rhs) => Antijoin(Box::new(multi_temporal_inner(*lhs, min_depth, max_depth)), Box::new(multi_temporal_inner(*rhs, min_depth, max_depth))),
+
+        Expr::Since(lhs, rhs, i) => {
+            Expr::Since(Box::new(multi_temporal_inner(*lhs, min_depth, max_depth)),
+                        Box::new(multi_temporal_inner(*rhs, min_depth, max_depth)), i)
+        }
+        Expr::Until(lhs, rhs, i) => {
+            Expr::Until(Box::new(multi_temporal_inner(*lhs, min_depth, max_depth)),
+                        Box::new(multi_temporal_inner(*rhs, min_depth, max_depth)), i)
+        }
+        Expr::NegSince(lhs, rhs, i) => {
+            Expr::NegSince(Box::new(multi_temporal_inner(*lhs, min_depth, max_depth)),
+                        Box::new(multi_temporal_inner(*rhs, min_depth, max_depth)), i)
+        }
+        Expr::NegUntil(lhs, rhs, i) => {
+            Expr::NegUntil(Box::new(multi_temporal_inner(*lhs, min_depth, max_depth)),
+                        Box::new(multi_temporal_inner(*rhs, min_depth, max_depth)), i)
+        }
+
+        Expr::Next(beta, _) | Expr::Prev(beta, _) |
+        Expr::Eventually(beta, _) | Expr::Once(beta, _) => {
+            let depth = find_multi_temporal_depth(*beta.clone(), 0usize);
+
+            if depth >= min_depth && depth <= max_depth {
+                let mut v = Vec::new();
+                v.push(default_expr(expr));
+                let (x, mut y) = take_next_temporal(*beta);
+                v.push(x);
+                for _ in 2..depth {
+                    let (x, new_y) = take_next_temporal(y);
+                    y = new_y;
+                    v.push(x);
+                }
+                // build multi and call y
+                MultiTemporal(v, Box::new(multi_temporal_inner(y, min_depth, max_depth)))
+            } else if depth >= min_depth {
+                let full_chunks = depth / max_depth;
+                let mut vs = Vec::new();
+
+                let mut v = Vec::new();
+                v.push(default_expr(expr));
+                let (x, mut y) = take_next_temporal(*beta);
+                v.push(x);
+                for _ in 2..max_depth {
+                    let (x, new_y) = take_next_temporal(y);
+                    y = new_y;
+                    v.push(x);
+                }
+                vs.push(v);
+
+                let mut opt_y = None;
+                for _ in 0..full_chunks {
+                    let mut v = Vec::new();
+                    let (x, mut y) = take_next_temporal(y.clone());
+                    v.push(x);
+                    for _ in 1..max_depth {
+                        let (x, new_y) = take_next_temporal(y);
+                        y = new_y;
+                        v.push(x);
+                    }
+                    vs.push(v);
+                    opt_y = Some(y.clone());
+                }
+
+                if let Some(y) = opt_y {
+                    *build_nested_multi_temporal(&mut vs, y)
+                } else {
+                    *build_nested_multi_temporal(&mut vs, y)
+                }
+            } else {
+                match expr {
+                    Expr::Once(lhs,i) => Expr::Once(Box::new(multi_temporal_inner(*lhs, min_depth, max_depth)), i),
+                    Expr::Next(lhs,i) => Expr::Next(Box::new(multi_temporal_inner(*lhs, min_depth, max_depth)), i),
+                    Expr::Prev(lhs,i) => Expr::Prev(Box::new(multi_temporal_inner(*lhs, min_depth, max_depth)), i),
+                    Expr::Eventually(lhs,i) => Expr::Eventually(Box::new(multi_temporal_inner(*lhs, min_depth, max_depth)), i),
+                    _ => panic!("Expected (Once, Eventually, Next, Prev) found {:?}", expr)
+                }
+            }
+        }
+
+        Expr::LetSimple(a, b, c, d) => Expr::LetSimple(a, b, Box::new(multi_temporal_inner(*c, min_depth, max_depth)), Box::new(multi_temporal_inner(*d, min_depth, max_depth))),
+        Expr::LetPast(a, b, c, beta) => Expr::LetPast(a, b, c, Box::new(multi_temporal_inner(*beta, min_depth, max_depth))),
+
+        Project(a, b) => Project(a, Box::new(multi_temporal_inner(*b, min_depth, max_depth))),
+
+        ExtendVar(a, b, v) => ExtendVar(a, b, Box::new(multi_temporal_inner(*v, min_depth, max_depth))),
+        ExtendVal(a, b, v) => ExtendVal(a, b, Box::new(multi_temporal_inner(*v, min_depth, max_depth))),
+
+        Filter(a, b, c, d) => Filter(a,b, Box::new(multi_temporal_inner(*c, min_depth, max_depth)), d),
+        NegFilter(a, b, c) => NegFilter(a,b, Box::new(multi_temporal_inner(*c, min_depth, max_depth))),
+
+        MultiTemporal(_, _) | Error(_) => {panic!("Error")}
+    }
+}
+
+#[test]
+fn xx() {
+    let interval = TimeInterval::new(TS::FINITE(0), TS::INFINITY);
+    let x: Expr = build_eventually(
+        build_once(
+            build_prev(
+                build_eventually(
+                    build_once(
+                        build_next(
+                            Expr::Fact("A".to_string(), vec![]), interval), interval), interval), interval), interval), interval);
+    let y = multi_temporal(x, 2, 5);
+    println!("Test {:?}",y)
+}
+
 
 enum RecSafety { U, P, NF, A }
 
@@ -270,11 +431,13 @@ fn contains_fact_inner(fact: Expr, expr: Expr) -> bool {
             is_pred || contains_fact_inner(fact.clone(), *lhs) || contains_fact_inner(fact.clone(), *rhs)
         }
 
+        MultiTemporal(_, lhs) => contains_fact_inner(fact.clone(), *lhs),
+
         Project(_, rhs) | ExtendVar(_, _, rhs) |
         ExtendVal(_, _, rhs) | Filter(_, _, rhs, _) |
         NegFilter(_, _, rhs) => contains_fact_inner(fact, *rhs),
 
-        Error(_) => false
+        Error(_) => false,
     }
 }
 

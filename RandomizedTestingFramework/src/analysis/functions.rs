@@ -1,8 +1,6 @@
 use std::collections::HashMap;
 use std::fs;
 use itertools::Itertools;
-use polars::frame::DataFrame;
-use polars::prelude::{NamedFrom, PlSmallStr, Series};
 
 use tabled::Table;
 use ooomonitor::tools::paths::PATH_TO_LOCAL_STORAGE;
@@ -20,7 +18,6 @@ pub fn single_run_analysis(res: ExperimentResults, time_out: usize) {
     struct NamedDataFrame {
         num_ops: usize,
         length_data_set: usize,
-        frame: DataFrame
     }
 
     // one table per operator and data set setting
@@ -37,7 +34,6 @@ pub fn single_run_analysis(res: ExperimentResults, time_out: usize) {
         let sub_map = grouped_by_size_and_op.get(kez).unwrap();
         let ops_num = sub_map.keys();
         for key in ops_num.sorted() {
-            let mut tmp_data_frame = DataFrame::empty();
             // group tools by name and input order
             let mut aggr_tool = HashMap::new();
             for raw in sub_map.get(key).unwrap() {
@@ -60,22 +56,22 @@ pub fn single_run_analysis(res: ExperimentResults, time_out: usize) {
                         let (min, max) = min_max_naive(tmp_res.clone()).unwrap();
                         let average: f64 = tmp_res.iter().sum::<f64>() / tmp_res.len() as f64;
                         tmp_res.append(&mut vec![min, max, average]);
-                        let _ = tmp_data_frame.with_column(Series::new(PlSmallStr::from(format!("{key} {ke} {}", worker)), tmp_res));
+                        //let _ = tmp_data_frame.with_column(Series::new(PlSmallStr::from(format!("{key} {ke} {}", worker)), tmp_res));
                     }
                 }
             }
 
-            let _ = tmp_data_frame.with_column(Series::new(PlSmallStr::from(format!("Min")), row_min(tmp_data_frame.clone())));
+           /* let _ = tmp_data_frame.with_column(Series::new(PlSmallStr::from(format!("Min")), row_min(tmp_data_frame.clone())));
             let _ = tmp_data_frame.with_column(Series::new(PlSmallStr::from(format!("Max")), row_max(tmp_data_frame.clone())));
             let _ = tmp_data_frame.with_column(Series::new(PlSmallStr::from(format!("Avg")), row_avg(tmp_data_frame.clone())));
 
             // sort by worker
-            frames.push(NamedDataFrame { num_ops: *key, length_data_set: *kez, frame: tmp_data_frame                         })
+            frames.push(NamedDataFrame { num_ops: *key, length_data_set: *kez, frame: tmp_data_frame                         })*/
         }
     }
 
     for t in frames {
-        println!("Operators {} with {} Time-Points\n{:?}", t.num_ops, t.length_data_set, t.frame);
+        println!("Operators {} with {} Time-Points\n", t.num_ops, t.length_data_set);
     }
 
     // scalability plots per formula over different data sets sizes
@@ -172,7 +168,7 @@ fn min_max_naive(values: Vec<f64>) -> Option<(f64, f64)> {
     Some((min, max))
 }
 
-fn row_min(df: DataFrame) -> Vec<f64> {
+/*fn row_min(df: DataFrame) -> Vec<f64> {
     let columns = df.get_columns().iter().map(|s| s.f64().unwrap()).collect::<Vec<_>>();
     (0..(df.height()))
         .map(|row_idx| {
@@ -198,4 +194,4 @@ fn row_avg(df: DataFrame) -> Vec<f64> {
                 .map(|col| col.get(row_idx).unwrap_or(f64::NAN)).collect::<Vec<f64>>()
                 .iter().sum::<f64>();
             row / columns.len() as f64 }).collect()
-}
+}*/

@@ -22,6 +22,8 @@ use crate::parser::formula_syntax_tree::*;
 use crate::operators::let_stream::let_stream::{LetBase, reorder_attributes};
 use crate::operators::filter::filters::FilterOperators;
 use crate::operators::future_temporal::future_operators::FutureOperators;
+use crate::operators::merged_operators::multi_temporal_operator::MultiTemporalOperator;
+use crate::operators::merged_operators::shared_types::MergedTemporalOperator;
 use crate::operators::past_temporal::past_operators::PastOperators;
 use crate::operators::quantifiers::quantifier_operator::QuantifierOperators;
 use crate::operators::relational::relational_operators::RelationalOperators;
@@ -29,6 +31,7 @@ use crate::operators::source::source::SourceBase;
 use crate::types::TDataTime::{TimePoint, Top};
 use crate::operators::support::support_operators::SupportOperators;
 use crate::parser::formula_syntax_tree::Constant::Str;
+use crate::timeunits::TimeInterval;
 use crate::types::DistributeOperator::{Relational, Temporal};
 use crate::types::DistributeSide::{LHS, RHS};
 use crate::types::TransmissionRange::Single;
@@ -46,7 +49,8 @@ struct DataflowConstructor<G: Scope<Timestamp = TDataTime>> {
 
 pub fn create_dataflow<G: Scope<Timestamp = TDataTime>>(policy: Formula, data_stream: DataStream<G>, time_stream: TimeStream<G>, options: OperatorOptions) -> (Vec<String>, MonitorStream<G>) {
     let plan = generate_evaluation_plan(&policy.clone());
-    let optimized_plan = optimize_evaluation_plan(plan.clone());
+    //let optimized_plan = optimize_evaluation_plan(plan.clone());
+    let optimized_plan = multi_temporal(optimize_evaluation_plan(plan.clone()), 1, 5);
 
     // verify formula
     // fn check_plan(plan) -> bool
@@ -357,6 +361,14 @@ impl<'a, G: Scope<Timestamp = TDataTime>> DataflowConstructor<G> {
             NegFilter(var, val, expr) => {
                 let (at, stream) = self.create_stream_from_evaluation_plan(visitor, *expr.clone(), options, let_map);
                 stream.stream_filter_neg(visitor, at.clone(), var, val)
+            }
+            MultiTemporal(mut ops, inner) => {
+                let (at, stream) = self.create_stream_from_evaluation_plan(visitor, *inner.clone(), options.clone(), let_map);
+                let (top_level, top_interval) = ops.remove(0);
+                let (lower_ops, lower_interval): (Vec<MergedTemporalOperator>, Vec<TimeInterval>) = ops.into_iter().unzip();
+                stream
+                    .distribute(&mut 0, RHS, Temporal, DistributeOperatorType::Other,&vec![], &at)
+                    .multi_temporal_operator(visitor, self.time_stream.broadcast(), &at, top_interval, top_level, lower_interval,  lower_ops, options)
             }
             Error(m) => {
                 panic!("{:?}", m);
