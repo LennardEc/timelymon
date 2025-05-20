@@ -33,6 +33,7 @@ pub trait MultiTemporalOperator<G: Scope<Timestamp = TDataTime>> {
 impl<G: Scope<Timestamp = TDataTime>> MultiTemporalOperator<G> for MonitorStream<G> {
     fn multi_temporal_operator(self, visitor: &mut usize, time_stream: TimeStream<G>, attrs: &Vec<String>, init_interval: TimeInterval, operator: MergedTemporalOperator, intervals: Vec<TimeInterval>, operators: Vec<MergedTemporalOperator>, options: OperatorOptions) -> (Vec<String>, MonitorStream<G>) {
         println!("Multi temporal");
+        // todo use different data structure or store references, such that the vector is not reallocating the whole time
         *visitor += 1;
         let mut obs_seq = ObservationSequence::init();
 
@@ -128,18 +129,18 @@ impl<G: Scope<Timestamp = TDataTime>> MultiTemporalOperator<G> for MonitorStream
 fn process_pipeline(operator_pipeline: &mut OperatorPipeline, ts_stack: Vec<(usize, usize)>, top_level_result: HashMap<Valuation, Vec<TransmissionRange>>, obs_seq: &mut ObservationSequence, highest_tp: usize) -> HashMap<Valuation, Vec<TransmissionRange>> {
     let mut input = top_level_result;
     for pipe in operator_pipeline.iter_mut() {
-        input = process_pipe(input.clone(), pipe, obs_seq, ts_stack.clone(), highest_tp);
+        input = process_pipe(&mut input, pipe, obs_seq, &ts_stack, highest_tp);
     }
     input
 }
 
-fn process_pipe(transmission_data: HashMap<Valuation, Vec<TransmissionRange>>, op: &mut OperatorPipe, obs_seq: &mut ObservationSequence, ts_stack: Vec<(usize, usize)>, highest_tp: usize) -> HashMap<Valuation, Vec<TransmissionRange>> {
+fn process_pipe(transmission_data: &mut HashMap<Valuation, Vec<TransmissionRange>>, op: &mut OperatorPipe, obs_seq: &mut ObservationSequence, ts_stack: &Vec<(usize, usize)>, highest_tp: usize) -> HashMap<Valuation, Vec<TransmissionRange>> {
     let mut results = HashMap::new();
     let (state, interval, seq_constructor, relevant_range_fn, truncate_fn) = op;
 
     // add ts
     for (tp, ts) in ts_stack {
-        if let Some(relevant_range) = relevant_range_fn(ts, interval.clone(), obs_seq, tp) {
+        if let Some(relevant_range) = relevant_range_fn(*ts, interval.clone(), obs_seq, *tp) {
             state.iter_mut().for_each(|(tup, beta_sats)| {
                 let vals = beta_sats.wrapper_update(obs_seq, relevant_range.clone());
                 if !vals.is_empty() { ranges_to_result(tup.clone(), vals, &mut results);}
@@ -148,7 +149,7 @@ fn process_pipe(transmission_data: HashMap<Valuation, Vec<TransmissionRange>>, o
     }
 
     // beta first
-    for (tuple, sats) in transmission_data {
+    for (tuple, sats) in transmission_data.drain() {
         if !state.contains_key(&tuple) {
             state.insert(tuple.clone(), seq_constructor(*interval));
         }

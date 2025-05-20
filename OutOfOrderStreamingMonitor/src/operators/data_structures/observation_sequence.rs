@@ -132,8 +132,8 @@ fn search_lowest_future(tmp : &Vec<InfinityIntervals>, k: usize, lower_ts : usiz
 
         if last_literal_set { Some(last_literal) } else { None }
     } else {
-        // if self.cleaned up, value has to be exact, cannot default to zero
-        //println!(" case 2\n  {:?}", (lower_ts, upper_ts));
+        // if self.cleaned_up, value has to be exact, cannot default to zero,
+        // preventing future operators to incorrectly assume that the sequence starts there
         match tmp[0] {
             Literal(tp, ts) => {
                 if tp == 0 && lower_ts != 0 && lower_ts < ts { return None }
