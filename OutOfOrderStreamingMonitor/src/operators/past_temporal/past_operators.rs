@@ -654,7 +654,7 @@ impl<G: Scope<Timestamp = TDataTime>> PastOperators<G> for MonitorStream<G> {
                                 let beta = betas.get_mut(&tuple).unwrap();
 
                                 // unify by removing get_last and first bu
-                                let (insert_tp, _) = get_first_and_last(sats.clone());
+                                let (insert_tp, _) = get_first_and_last(&sats);
 
 
                                 beta.set_max_tp(max(highest_tp, get_last(&sats)));

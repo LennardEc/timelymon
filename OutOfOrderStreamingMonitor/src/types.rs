@@ -22,8 +22,7 @@ pub enum TransmissionRange {
     Single(usize), Multiple(usize,usize)
 }
 
-pub fn merge_and_sort_ranges(ranges: Vec<TransmissionRange>) -> Vec<TransmissionRange> {
-    let mut ranges = ranges;
+pub fn merge_and_sort_ranges(ranges: &mut Vec<TransmissionRange>) -> Vec<TransmissionRange> {
     // Step 1: Sort the ranges by their start value
     ranges.sort_unstable_by(|a, b| a.start().cmp(&b.start()));
 
@@ -38,11 +37,11 @@ pub fn merge_and_sort_ranges(ranges: Vec<TransmissionRange>) -> Vec<Transmission
                 last.set_range(last.start(), new_end);
             } else {
                 // No overlap or adjacency, add the current range as a new entry
-                merged_ranges.push(range);
+                merged_ranges.push(range.clone());
             }
         } else {
             // First range, just add it
-            merged_ranges.push(range);
+            merged_ranges.push(range.clone());
         }
     }
 
@@ -111,7 +110,7 @@ pub fn flatten_transmission_ranges(vec: Vec<TransmissionRange>) -> Vec<usize> {
     vec.into_iter().flat_map(|t| t.to_vec() ).collect::<Vec<usize>>()
 }
 
-pub fn get_first_and_last(vec: Vec<TransmissionRange>) -> (usize, usize) {
+pub fn get_first_and_last(vec: &Vec<TransmissionRange>) -> (usize, usize) {
     if vec.len() == 1 {
         match vec.first().unwrap() {
             Single(a) => {(*a, *a)}
@@ -158,7 +157,7 @@ impl IntoIterator for TransmissionRange {
     fn into_iter(self) -> Self::IntoIter {
         match self {
             Single(n) => Box::new(std::iter::once(n)),
-            Multiple(l,r) => Box::new((l..(r)+1).into_iter()),
+            Multiple(l,r) => Box::new((l..r+1).into_iter()),
         }
     }
 }
@@ -168,6 +167,9 @@ impl IntoIterator for TransmissionRange {
 //  => naturally works for join
 //  => less unpacking for hashing/distribute
 // Vec<(Valuation, Vec<Range<usize))>
+
+// todo consider adding a usize value representing the number of time-points encapsulated in the range
+// if the range is long enough consider truncation
 pub type TransmissionType = Vec<(Valuation, Vec<TransmissionRange>)>;
 
 #[derive(Clone, Debug, Ord, Hash, Serialize, Deserialize)]
