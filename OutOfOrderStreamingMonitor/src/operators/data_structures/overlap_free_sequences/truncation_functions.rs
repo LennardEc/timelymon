@@ -6,20 +6,6 @@ use crate::timeunits::TimeInterval;
 use crate::types::{get_first_and_last, TransmissionRange};
 use crate::types::TransmissionRange::{Multiple, Single};
 
-/* use a generalized function that defines if two points overlap [0,b] and [a,b] are quite different.
-// given tp_a with ts_a: adjust by lower and upper interval bound
-// given tp_b with ts_b: adjust by lower and upper interval bound
-//  if ts_a + lower <= ts_b + lower && ts_a + upper >= ts_b + lower
-
-// rule of least favorable scenario:
-//   if tp_a in Interval, the the lowest ts is used
-//   if tp_b in Interval, the the highest ts is used
-// => this can potentially prevent eventually legal truncation but never allow illegal ones
-
-// preprocessing for each element in input (compressed tps) associate the correct ts or ts range
-// adjust all ts and ts_ranges by the interval
-// => result a vector of*/
-
 pub type TruncationFunction = fn(Vec<TransmissionRange>, TimeInterval, &mut ObservationSequence) -> Vec<usize>;
 
 pub fn once_inf(vec: Vec<TransmissionRange>, _interval: TimeInterval, _obs_seq: &mut ObservationSequence) -> Vec<usize> { vec![vec.first().unwrap().start(), vec.last().unwrap().end()] }
@@ -111,7 +97,6 @@ pub fn find_index_next_overlapping_once_a_b(tmp : &Vec<PreUnifier>, low: usize, 
     while start <= end {
         let mid = (start + end) / 2;
         if mid as usize <= index { return None }
-        //println!("Mid  low {:?} up {:?}    {:?}\n    {:?}", low, up, tmp[mid as usize], compare_once_a_b(&tmp[mid as usize], &low, &up));
         match compare_once_a_b(&tmp[mid as usize], &low, &up) {
             -1 => if res_buf.is_some() { return res_buf } else { end = mid - 1 },
             0  => return Some(mid as usize),
