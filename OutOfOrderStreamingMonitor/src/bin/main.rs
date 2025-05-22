@@ -213,6 +213,7 @@ fn execute_from_stdin(policy: String, options: OperatorOptions) -> (Vec<(usize, 
 
             //let mut current_segment = Vec::with_capacity(options.get_step());
             for line_res in io::stdin().lines() {
+                //println!("line_res");
                 if let Ok(line) = line_res {
                     match parser_extended_wrapper(line) {
                         ParserReturn::Data(tp, ts, val) => {

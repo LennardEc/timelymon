@@ -438,7 +438,7 @@ impl<G: Scope<Timestamp = TDataTime>> PastOperators<G> for MonitorStream<G> {
 
                                 let pseq = betas.get_mut(&tuple).unwrap();
                                 let vals = flatten_transmission_ranges(sats).iter().flat_map(|tp| {
-                                    pseq.insert(*tp, &mut obs_seq)
+                                    pseq.insert_beta(*tp, &mut obs_seq)
                                 }).collect::<Vec<Range<usize>>>();
 
                                 if !vals.is_empty() { ranges_to_result(tuple, vals, &mut results);}
@@ -498,6 +498,9 @@ impl<G: Scope<Timestamp = TDataTime>> PastOperators<G> for MonitorStream<G> {
             let mut lhs_data = Vec::new();
             let mut rhs_data = Vec::new();
 
+            //let mut c = 0usize;
+            //let mut c1 = 0usize;
+
             move |time_input, data_input, output| {//} , time_feedback, data_feedback| {
                 time_input.for_each(|time, data| {
                     if let TimePoint(tp) = time.time().clone() {
@@ -528,6 +531,7 @@ impl<G: Scope<Timestamp = TDataTime>> PastOperators<G> for MonitorStream<G> {
                         minimal_beta_cap.register_capability(time.delayed(&TimePoint(tp+off_set)));
                         notifier.register_time_point(tp);
                         for transmission_data in rhs_data.drain(..) {
+                            //println!("Analyze Input {:?}", analyze_vec(transmission_data.clone()));
                             for (tuple, sats) in transmission_data {
                                 if !betas.contains_key(&tuple) {
                                     betas.insert(tuple.clone(),init_overlap_free_past_once(interval));
@@ -535,7 +539,7 @@ impl<G: Scope<Timestamp = TDataTime>> PastOperators<G> for MonitorStream<G> {
 
                                 let beta_sats = betas.get_mut(&tuple).unwrap();
                                 let vals = flatten_transmission_ranges(sats).into_iter().flat_map(|tp| {
-                                    beta_sats.insert(tp, &mut obs_seq)
+                                    beta_sats.insert_beta(tp, &mut obs_seq)
                                 }).collect::<Vec<Range<usize>>>();
 
                                 if !vals.is_empty() { ranges_to_result(tuple, vals, &mut results);}
@@ -545,10 +549,12 @@ impl<G: Scope<Timestamp = TDataTime>> PastOperators<G> for MonitorStream<G> {
                 });
 
                 // check if either use minimal_beta_cap or time_cap
-
+                //c += 1usize;
                 if !results.is_empty() {
+                    //c1 += 1usize;
                     let lowest_tp = results.iter().map(|(_, vec)| vec[0].start()).min().unwrap();
                     let send_result = results.drain().map(|(tup, data)| (tup, data)).collect::<Vec<(Valuation, Vec<TransmissionRange>)>>();
+                    //println!("Analyze Output {:?}", analyze_vec(send_result.clone()));
                     if let Some(capas) = cap.as_mut() {
                         output.session(&minimal_beta_cap.compare_and_get_lower(capas.clone()).delayed(&TimePoint(lowest_tp))).give(send_result);
                     } else {
@@ -591,6 +597,7 @@ impl<G: Scope<Timestamp = TDataTime>> PastOperators<G> for MonitorStream<G> {
 
                 if [time_input.frontier()].iter().all(|f| !f.less_equal(&Top) || f.frontier() == top_chain.borrow()) {
                     //println!("None");
+                    //println!("c  : {:?}\nc1 : {:?}", c, c1);
                     cap = None;
                 }
             }
@@ -656,9 +663,8 @@ impl<G: Scope<Timestamp = TDataTime>> PastOperators<G> for MonitorStream<G> {
                                 // unify by removing get_last and first bu
                                 let (insert_tp, _) = get_first_and_last(&sats);
 
-
                                 beta.set_max_tp(max(highest_tp, get_last(&sats)));
-                                let vals = beta.insert(insert_tp, &mut obs_seq);
+                                let vals = beta.insert_beta(insert_tp, &mut obs_seq);
                                 if !vals.is_empty() { ranges_to_result(tuple, vals, &mut results);}
                             }
                         }
@@ -888,11 +894,12 @@ fn analyze_vec(v: Vec<(Valuation, Vec<TransmissionRange>)>) {
     let mut num_ranges = 0usize;
 
     for (_, vec) in v {
+        println!("  {:?}", vec);
         num_ranges += vec.len();
         sum += analyze_range(vec);
     }
 
-    println!("\noverall length of ranges {:?}\nNumber of ranges {:?}\nAverage range {:?}\n",sum, num_ranges, (sum / num_ranges));
+    println!("overall length of ranges {:?}\nNumber of ranges {:?}\nAverage range {:?}\n",sum, num_ranges, (sum / num_ranges));
 }
 
 fn analyze_range(v: Vec<TransmissionRange>) -> usize {

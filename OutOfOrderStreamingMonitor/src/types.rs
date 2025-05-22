@@ -73,13 +73,6 @@ impl TransmissionRange {
         };
     }
 
-    pub fn transmission_range_to_intervals(self) -> SatsIntervals {
-        match self {
-            Single(a) => SatsIntervals::Literal(a),
-            Multiple(a, b) => SatsIntervals::Interval(a,b)
-        }
-    }
-
     pub fn is_single(self) -> bool {
         if let Single(_) = self { true } else { false }
     }
@@ -94,6 +87,13 @@ pub fn range_to_transmission_range(input: Range<usize>) -> Option<TransmissionRa
         Some(Single(input.start))
     } else {
         Some(Multiple(input.start, input.end-1))
+    }
+}
+
+pub fn transmission_range_to_intervals(v: &TransmissionRange) -> SatsIntervals {
+    match v {
+        Single(a) => SatsIntervals::Literal(*a),
+        Multiple(a, b) => SatsIntervals::Interval(*a,*b)
     }
 }
 

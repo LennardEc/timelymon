@@ -109,7 +109,7 @@ pub fn run_timely(name: String, rerun: &mut RerunableExperiment, num_ops: usize,
 
                 // todo timeout disqualify a tool setting for larger instances
                 if let Ok(Some(_)) = child.try_wait() {
-                    println!("Timely {mode} {}", start.elapsed().as_micros() as usize);
+                    println!("Timely ==> Data: {data_set} Ops: {num_ops} fv: {num_fv} formula {run} worker: {worker} {mode}      {:?}", start.elapsed().as_micros() as usize);
                     runresults.add_result(Some(start.elapsed().as_micros() as usize));
                     if !verify_timely_result_new(format!("{name}_result_verimon_{data_set}"), format!("{name}_result_timely_{data_set}_{mode}.csv")) {
                         rerun.experiment_result.errors.entry(Tools::TimelyMon).or_insert_with(|| Vec::new()).push((num_ops, num_fv, data_set, run, worker, mode));
@@ -119,7 +119,7 @@ pub fn run_timely(name: String, rerun: &mut RerunableExperiment, num_ops: usize,
                     let _ = child.kill();
                     let _ = child.wait();
                     rerun.experiment_result.time_outs.entry(Tools::TimelyMon).or_insert_with(|| Vec::new()).push((num_ops, num_fv, data_set, run, worker, mode));
-                    println!(" Time out xxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx");
+                    println!("Timely ==> Data: {data_set} Ops: {num_ops} fv: {num_fv} formula {run} worker: {worker} {mode}      Time out xxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx");
                     runresults.add_result(None);
                 }
             }

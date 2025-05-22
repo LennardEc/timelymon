@@ -422,15 +422,15 @@ fn main() {
     // todo use temporal data gulf
 
     let dt = ExperimentSetup {
-        operator_number_settings: vec![5,10],//,15,20,25,35,40],//,20,25],//15, 25, 35],//, 40, 60],
-        free_variables_number_settings: vec![2],//, 10],
-        number_of_formulas_per_setting: ranges_to_flat_vec(vec![0..2]),
+        operator_number_settings: vec![5,10,15,20,25,30,35,40],//,20,25],//15, 25, 35],//, 40, 60],
+        free_variables_number_settings: vec![2, 4],//, 10],
+        number_of_formulas_per_setting: ranges_to_flat_vec(vec![0..9]),
         // todo consider functions to generate trace length that show behaviour
         length_of_data_set: vec![50],
         number_of_runs_per_setting: 1,
         number_of_workers: vec![1,6],
         set_of_tools: vec![Tools::TimelyMon, Tools::MonPoly, Tools::VeriMon],
-        input_modes: vec![InputMode::InOrder, InputMode::Reverse],//, InputMode::OooTuple, InputMode::Delay, InputMode::OooEpoch],
+        input_modes: vec![InputMode::InOrder, InputMode::Reverse, InputMode::Delay, InputMode::OooEpoch],
         delay_std_dev: 25.0,
         maximum_distance: 5,
     };
@@ -446,9 +446,9 @@ fn main() {
     };
 
     //let mut x = RerunableExperiment::init_from_existing(format!("Test"));
-    let mut x = RerunableExperiment::init("Test".to_string(), dt, fgs, 100, 1, 3, true);
+    let mut x = RerunableExperiment::init("BaseLine".to_string(), dt, fgs, 100, 1, 15, true);
 
     x.run_experiment();
     x.analyze_experiments();
-    x.store_experiment_setup(format!("Test"));
+    x.store_experiment_setup(format!("BaseLine"));
 }

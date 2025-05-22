@@ -3,10 +3,10 @@ use std::ops::Range;
 use crate::operators::data_structures::satisfaction_sequence::satisfaction_sequence::SatsIntervals::{Interval, Literal};
 use crate::operators::data_structures::satisfaction_sequence::shared_functions::{insert_inner, ranges_to_transmission_range};
 use crate::operators::data_structures::satisfaction_sequence::types::SatsIntervals;
-use crate::types::TransmissionRange;
+use crate::types::{transmission_range_to_intervals, TransmissionRange};
 
 
-fn join_left(new: SatsIntervals, olds: &mut Vec<SatsIntervals>, index: usize) -> Vec<Range<usize>> {
+pub fn join_left(new: SatsIntervals, olds: &mut Vec<SatsIntervals>, index: usize) -> Vec<Range<usize>> {
     let mut results = Vec::new();
     results.push(overlap(new, olds[index]));
 
@@ -53,7 +53,7 @@ fn collect_right(new: SatsIntervals, olds: &mut Vec<SatsIntervals>, index: usize
     results
 }
 
-fn join_right(new: SatsIntervals, olds: &mut Vec<SatsIntervals>, index: usize) -> Vec<Range<usize>> {
+pub fn join_right(new: SatsIntervals, olds: &mut Vec<SatsIntervals>, index: usize) -> Vec<Range<usize>> {
     let mut results = Vec::new();
     results.push(overlap(new, olds[index]));
     let mut res = collect_right(new, olds, index);
@@ -61,7 +61,7 @@ fn join_right(new: SatsIntervals, olds: &mut Vec<SatsIntervals>, index: usize) -
     res
 }
 
-fn join_full(new: SatsIntervals, olds: &mut Vec<SatsIntervals>, index: usize) -> Vec<Range<usize>> {
+pub fn join_full(new: SatsIntervals, olds: &mut Vec<SatsIntervals>, index: usize) -> Vec<Range<usize>> {
     let mut results = join_left(new, olds, index);
     let mut res = collect_right(new, olds, index);
     results.append(&mut res);
@@ -170,7 +170,7 @@ pub trait SatisfactionSequence {
 
     fn join(self: &mut Self, ranges: &Vec<TransmissionRange>) -> Vec<TransmissionRange>;
     // could be refined with enum type complete | partially | not
-    fn contains_time_point(self: &mut Self, to_find: usize) -> bool;
+    //fn contains_time_point(self: &mut Self, to_find: usize) -> bool;
 
     fn clean_up_to(self: &mut Self, inclusive_cut_off: usize) -> bool;
 }
@@ -184,9 +184,9 @@ impl SatisfactionSequence for SatisfactionSequenceData {
         // duplicate free an sorted ranges
         // find all elements that are in the ranges and the data structure
         let mut results : Vec<TransmissionRange> = Vec::new();
-        for range in ranges {
+        for range in ranges.into_iter() {
             if range.start() > self.max || range.end() < self.min { continue }
-            let interval = range.clone().transmission_range_to_intervals();
+            let interval = transmission_range_to_intervals(range);
             match find_join_index(&self.satisfactions, interval) {
                 JoinPlacing::Identical => { results.push(range.clone()); }
                 JoinPlacing::Overlap(overlap_type) => {
@@ -213,14 +213,14 @@ impl SatisfactionSequence for SatisfactionSequenceData {
         results
     }
 
-    fn contains_time_point(self: &mut Self, to_find: usize) -> bool {
+    /*fn contains_time_point(self: &mut Self, to_find: usize) -> bool {
         if to_find < self.min || to_find > self.max { false } else {
             match find_join_index(&self.satisfactions, Literal(to_find)) {
                 JoinPlacing::Identical | JoinPlacing::Overlap(_) => { true }
                 JoinPlacing::Ignore => { false }
             }
         }
-    }
+    }*/
 
     fn clean_up_to(self: &mut Self, inclusive_cut_off: usize) -> bool{
         let index = 0usize;
@@ -260,7 +260,7 @@ impl SatisfactionSequence for SatisfactionSequenceData {
 }
 
 
-fn overlap(join: SatsIntervals, existing: SatsIntervals) -> Range<usize> {
+pub fn overlap(join: SatsIntervals, existing: SatsIntervals) -> Range<usize> {
     match join {
         Literal(a) => { a..a+1 }
         Interval(low, up) => {
@@ -288,7 +288,7 @@ mod test {
         x.iter().flat_map(|x| range_to_transmission_range(x)).collect()
     }
 
-    #[test]
+    /*#[test]
     fn contains_time_point_test() {
         let mut x = SatisfactionSequenceData { satisfactions: vec![], min: usize::MAX, max: usize::MIN};
         x.insert(range_to_tr(vec![0..3, 4..6, 8..11]));
@@ -308,7 +308,7 @@ mod test {
 
         assert_eq!(x.contains_time_point(8), true);
         assert_eq!(x.contains_time_point(11), false);
-    }
+    }*/
 
 
     #[test]

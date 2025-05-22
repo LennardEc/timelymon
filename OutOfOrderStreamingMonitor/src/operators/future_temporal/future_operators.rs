@@ -400,7 +400,7 @@ impl<G: Scope<Timestamp = TDataTime>> FutureOperators<G> for MonitorStream<G> {
 
                                 let beta_sats = betas.get_mut(&tuple).unwrap();
                                 let vals = flatten_transmission_ranges(sats).into_iter().flat_map(|tp| {
-                                    beta_sats.insert(tp, &mut obs_seq)
+                                    beta_sats.insert_beta(tp, &mut obs_seq)
                                 }).collect::<Vec<Range<usize>>>();
 
                                 if !vals.is_empty() { ranges_to_result(tuple, vals, &mut results);}
@@ -487,7 +487,7 @@ impl<G: Scope<Timestamp = TDataTime>> FutureOperators<G> for MonitorStream<G> {
 
                                 let beta_sats = betas.get_mut(&tuple).unwrap();
                                 let vals = flatten_transmission_ranges(sats).into_iter().flat_map(|tp| {
-                                    beta_sats.insert(tp, &mut obs_seq)
+                                    beta_sats.insert_beta(tp, &mut obs_seq)
                                 }).collect::<Vec<Range<usize>>>();
 
                                 if !vals.is_empty() { ranges_to_result(tuple, vals, &mut results);}
@@ -580,7 +580,7 @@ impl<G: Scope<Timestamp = TDataTime>> FutureOperators<G> for MonitorStream<G> {
 
                                 let beta_sats = betas.get_mut(&tuple).unwrap();
                                 let vals = flatten_transmission_ranges(sats).into_iter().flat_map(|tp| {
-                                    beta_sats.insert(tp, &mut obs_seq)
+                                    beta_sats.insert_beta(tp, &mut obs_seq)
                                 }).collect::<Vec<Range<usize>>>();
 
                                 if !vals.is_empty() { ranges_to_result(tuple, vals, &mut results);}
