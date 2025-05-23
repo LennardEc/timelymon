@@ -1,16 +1,19 @@
 use std::fs;
 use std::fs::File;
 use std::io::{BufRead, BufReader};
+use std::iter::zip;
+use std::path::{PathBuf};
 use std::process::{Command, Stdio};
 use dialoguer::{Input, Select};
-use itertools::join;
-use ooomonitor::{Expr, generate_evaluation_plan, parse_formula};
+use ooomonitor::{Expr, Formula, generate_evaluation_plan, parse_formula};
+use ooomonitor::dataflow_constructor::dataflow_constructor::new_split_fact;
+use ooomonitor::parser::csv_parser::{parse_file_to_strings_formula};
 use ooomonitor::parser::formula_syntax_tree::Arg;
 use ooomonitor::timeunits::TimeInterval;
 use ooomonitor::tools::paths::{PATH_TO_REPLAYER, PATH_TO_TIMELYMON, PATH_TO_VERIMON};
 use ooomonitor::tools::shared_functions::{verify_timely_result_new, write_data_file};
 use ooomonitor::tools::shared_types::InputMode;
-use crate::Cut::{Half, Take};
+use crate::Cut::{Filter, Half, Take};
 
 const PATH_TO_DELTA_DEBUG: &str = "/Users/krq770/CLionProjects/timelymon/data/DeltaDebug";
 
@@ -30,10 +33,28 @@ struct DeltaSetting {
     data_file_current: String
 }
 
+impl DeltaSetting {
+    fn print(self) {
+        println!("   Data file origin       {:?}\n   Formula file origin    {:?}\n   Signature file origin  {:?}",
+                 self.data_file_origin, self.formula_origin, self.signature_origin);
+    }
+}
+
 #[derive(Clone)]
 struct TimelySetting {
     worker: usize,
     input: InputMode
+}
+
+impl TimelySetting {
+    fn print(self) {
+        println!("   Worker  {:?}\n   Input   {:?}", self.worker, self.input);
+    }
+}
+
+struct History {
+    undo: Vec<(Cut, String)>,
+    redo: Vec<Cut>
 }
 
 fn copy_data(path_to_folder: String, formula: String, signature: String, data: String) -> DeltaSetting {
@@ -164,20 +185,50 @@ fn modify_intervals(expr: Expr, t: TimeInterval) -> Expr {
 
 
 // trace cutter (simply reduce traces)
-enum Cut { Take(usize), Half}
-fn trace_cutter(setting: DeltaSetting, action: Cut) {
+enum Cut { Take(usize), Half, Filter}
+fn trace_cutter(setting: DeltaSetting, action: Cut, hist: &mut History) {
     if let Ok(file) = File::open(setting.data_file_current.clone()) {
         let mut vec = Vec::new();
         for l in BufReader::new(file).lines() { if let Ok(x) = l { vec.push(x) } }
 
-        let cut_off = match action { Cut::Take(x) => if vec.len() > x { vec.len() - x } else { 0 }, Cut::Half => vec.len() / 2 };
+        let cut_off = match action { Take(x) => if vec.len() > x { vec.len() - x } else { 0 }, Half => vec.len() / 2, _ => unreachable!() };
         let res = (0..cut_off).into_iter().map(|i| vec[i].clone()).collect::<Vec<String>>().join("\n");
+        let undo = (cut_off..vec.len()).into_iter().map(|i| vec[i].clone()).collect::<Vec<String>>().join("\n");
+        hist.undo.push((action, undo));
         let _ = fs::write(setting.data_file_current, res);
     }
 }
 
-fn trace_filter() {
+fn trace_filter(setting: DeltaSetting, action: Cut, hist: &mut History) {
+    fn _inner(p_args: Vec<Arg>, f_args: Vec<Arg>) -> bool {
+        zip(p_args, f_args).into_iter().all(|(p_arg, f_arg)| {
+            match p_arg {
+                Arg::Cst(x) => match f_arg { Arg::Cst(y) => x==y, Arg::Var(_) => false },
+                Arg::Var(_) => true
+            }
+        })
+    }
+    let new_sig: String = Input::new().with_prompt("Enter a signature to filter the trace").interact_text().unwrap();
+    let preds = new_sig.split(";").collect::<Vec<&str>>().into_iter()
+        .map(|x| new_split_fact(&generate_evaluation_plan(&parse_formula(x)))).collect::<Vec<(String, Vec<Arg>)>>();
 
+    let mut res = Vec::new();
+    let mut old_lines = Vec::new();
+    for (line, formula) in parse_file_to_strings_formula(PathBuf::from(setting.data_file_current.clone())) {
+        if let Formula::Fact(pred, args) = formula {
+            if preds.clone().into_iter().any(|(name, p_args)| {
+                pred == name && _inner(p_args, args.clone()) }) {
+                res.push(line.clone());
+            }
+        }
+        old_lines.push(line);
+    }
+
+    let new = res.join("\n");
+    let old = old_lines.join("\n");
+
+    hist.undo.push((action, old));
+    let _ = fs::write(setting.data_file_current.clone(), new);
 }
 
 // filter given a new signature, filter all elements not in the sig
@@ -233,38 +284,175 @@ fn evaluate(setting: DeltaSetting, timely: TimelySetting) -> bool {
     verify_timely_result_new(format!("{}/verimon.result", PATH_TO_DELTA_DEBUG), res_path)
 }
 
+// define undo as a stack of actions, pop last and apply from initial state
+
+fn delta_setting_from_file() -> DeltaSetting {
+    let file_path = format!("{}/internal/prev_delta_setting", PATH_TO_DELTA_DEBUG);
+    let file = File::open(file_path).unwrap();
+    let l = BufReader::new(file).lines()
+        .into_iter().map(|x| {
+        x.unwrap()
+    }).collect::<Vec<String>>();
+
+    DeltaSetting {
+        formula_origin: l[0].to_string(),
+        formula_current: l[1].to_string(),
+        signature_origin: l[2].to_string(),
+        signature_current: l[3].to_string(),
+        data_file_origin: l[4].to_string(),
+        data_file_current: l[5].to_string(),
+    }
+}
+
+fn delta_setting_to_file(setting: DeltaSetting) {
+    let file_path = format!("{}/internal/prev_delta_setting", PATH_TO_DELTA_DEBUG);
+    let res = vec![
+        setting.formula_origin.clone(), setting.formula_current.clone(), setting.signature_origin.clone(),
+        setting.signature_current.clone(), setting.data_file_origin.clone(), setting.data_file_current.clone()
+    ].join("\n");
+
+    let _ = fs::write(file_path, res);
+}
+
+
+fn timely_setting_to_file(ts: TimelySetting) {
+    fn _input_mode_to_string(input: InputMode) -> String {
+        match input {
+            InputMode::InOrder => "inorder".to_string(),
+            InputMode::OooTuple => "ooo_tuple".to_string(),
+            InputMode::OooEpoch => "ooo_epoch".to_string(),
+            InputMode::Delay => "delay".to_string(),
+            InputMode::Reverse => "reverse".to_string(),
+        }
+    }
+
+    let file = format!("{}/internal/prev_timely_setting", PATH_TO_DELTA_DEBUG);
+    let res = vec![format!("{}", ts.worker), _input_mode_to_string(ts.input)].join("\n");
+    let _ = fs::write(file, res);
+}
+
+fn timely_setting_from_file() -> TimelySetting {
+    fn _string_to_input_mode(s: String) -> InputMode {
+        match s.as_str() {
+            "reverse" => InputMode::Reverse,
+            "ooo_epoch" => InputMode::OooEpoch,
+            "ooo_tuple" => InputMode::OooTuple,
+            "delay" => InputMode::Delay,
+            _ => InputMode::InOrder
+        }
+    }
+
+    let file_path = format!("{}/internal/prev_timely_setting", PATH_TO_DELTA_DEBUG);
+    let file = File::open(file_path).unwrap();
+    let l = BufReader::new(file).lines()
+        .into_iter().map(|x| {
+        x.unwrap()
+    }).collect::<Vec<String>>();
+
+    TimelySetting {
+        worker: l[0].parse::<usize>().unwrap(),
+        input: _string_to_input_mode(l[1].clone()),
+    }
+}
+
 fn main() {
-    // todo make command line arguments at some point
-    // same for timely setting
-    let path_to_neg_triangle = format!("/Users/krq770/CLionProjects/timelymon/data/Negated_Triangle");
-    let formula = format!("Formula.mfotl");
-    let sig = format!("sig.sig");
-    let data = format!("50K50TS.csv");
+    fn _previous_or_select_timely_setting() -> TimelySetting {
+        println!("\nSetup TimelyMon");
+        let file_path = format!("{}/internal/prev_timely_setting", PATH_TO_DELTA_DEBUG);
+        let has_prev = if let Ok(metadata) = fs::metadata(&file_path) { metadata.is_file() && metadata.len() > 0 } else { false };
 
-    let choice = Select::new().with_prompt("New or Continue").items(&vec!["New Iteration", "Load Previous"]).interact().unwrap();
-    let timely_setting = TimelySetting { worker: 1, input: InputMode::InOrder, };
-    let setting = if choice == 0usize {
-        println!("   Copying data...\n");
-        copy_data(path_to_neg_triangle, formula, sig, data)
-    } else {
-        println!("   Load previous runs...\n");
-        init(path_to_neg_triangle, formula, sig, data)
-    };
+        if has_prev {
+            let old = timely_setting_from_file();
+            println!("Existing Timely Setting:");
+            old.clone().print();
 
-    let reduce_or_evaluate = Select::new().with_prompt("Reduce or Evaluate").items(&vec!["Reduce", "Evaluate"]).interact().unwrap();
+            let choice = Select::new().with_prompt("\nUse Previous").items(&vec!["Yes", "No"]).interact().unwrap();
+            if choice == 0usize {
+                return old
+            }
+        }
+
+        let worker: usize = Input::new().with_prompt("   Number of Worker").interact_text().unwrap();
+        let input_modes = vec![InputMode::InOrder, InputMode::Reverse, InputMode::OooTuple, InputMode::OooEpoch, InputMode::Delay];
+        let input: usize =  Select::new().with_prompt("   Select Input Mode").items(&input_modes).interact().unwrap();
+
+        let ts = TimelySetting {
+            worker,
+            input: input_modes[input],
+        };
+        timely_setting_to_file(ts.clone());
+        ts
+    }
+
+    fn _previous_or_select_delta_setting() -> DeltaSetting {
+        fn __select_files(ve: Vec<PathBuf>) -> DeltaSetting {
+            let path = ve[0].parent().unwrap().to_str().unwrap().to_string();
+            let options: Vec<String> = ve.into_iter().map(|path| {
+                path.components().last().unwrap().as_os_str().to_str().unwrap().to_string()
+            }).collect();
+            let data_set_index = Select::new().with_prompt("Select CSV data file").items(&options).interact().unwrap();
+            let formula_index = Select::new().with_prompt("Select Formula file").items(&options).interact().unwrap();
+            let signature_index = Select::new().with_prompt("Select Signature file").items(&options).interact().unwrap();
+
+            let res = copy_data(
+                path,
+                options[formula_index].clone(),
+                options[signature_index].clone(),
+                options[data_set_index].clone()
+            );
+
+            delta_setting_to_file(res.clone());
+            res
+        }
+
+        let file_path = format!("{}/internal/prev_delta_setting", PATH_TO_DELTA_DEBUG);
+        let has_prev = if let Ok(metadata) = fs::metadata(&file_path) { metadata.is_file() && metadata.len() > 0 } else { false };
+        if has_prev {
+            let old = delta_setting_from_file();
+            println!("Existing Setting:");
+            old.clone().print();
+
+            let choice = Select::new().with_prompt("\nUse Previous").items(&vec!["Yes", "No"]).interact().unwrap();
+            if choice == 0usize {
+                return old
+            }
+        }
+
+        loop {
+            let path: String = Input::new().with_prompt("Provide a Path to a Folder").interact_text().unwrap();
+
+            if let Some(files) = get_files_in_dir(path.clone()) {
+                return __select_files(files)
+            } else { println!("Not a directory {:?}", path) }
+        }
+    }
+
+    let setting = _previous_or_select_delta_setting();
+    let timely_setting = _previous_or_select_timely_setting();
+    let mut hist = History { undo: vec![], redo: vec![]};
+
+    let reduce_or_evaluate = Select::new().with_prompt("\nReduce or Evaluate").items(&vec!["Reduce", "Evaluate"]).interact().unwrap();
     if reduce_or_evaluate == 0usize {
         loop {
             let selection = Select::new().with_prompt("Reduce Trace or Formula").items(&vec!["Reduce Trace", "Reduce Formula"]).interact().unwrap();
             if selection == 0usize {
-                let trace_selection = Select::new().with_prompt("Reduce Trace").items(&vec!["Half Trace", "Reduce by X Events"]).interact().unwrap();
+                let trace_selection = Select::new().with_prompt("Reduce Trace").items(&vec!["Half Trace", "Reduce by X Events", "Filter"]).interact().unwrap();
                 if trace_selection == 0usize {
-                    trace_cutter(setting.clone(), Half);
-                } else {
+                    trace_cutter(setting.clone(), Half, &mut hist);
+                } else if trace_selection == 1usize {
                     let number: usize = Input::new().with_prompt("Enter a number").interact_text().unwrap();
-                    trace_cutter(setting.clone(), Take(number));
+                    trace_cutter(setting.clone(), Take(number), &mut hist);
+                } else {
+                    trace_filter(setting.clone(), Filter, &mut hist);
                 }
 
                 println!("{}", evaluate(setting.clone(), timely_setting.clone()));
+                let redo_selection = Select::new().with_prompt("Continue or Undo").items(&vec!["Continue", "Undo"]).interact().unwrap();
+                if redo_selection == 1usize {
+                    undo(&mut hist, setting.clone());
+                    println!("{}", evaluate(setting.clone(), timely_setting.clone()));
+                }
+
             } else {
                 let formula_raw = fs::read_to_string(setting.formula_current.clone()).unwrap();
                 let formula = generate_evaluation_plan(&parse_formula(&formula_raw));
@@ -333,4 +521,32 @@ fn expr_to_formula_string(expr: Expr) -> String {
     }
 
     _inner(expr)
+}
+
+fn undo(hist: &mut History, setting: DeltaSetting) {
+    if hist.undo.is_empty() {return;}
+    if let Ok(prefix) = fs::read_to_string(setting.data_file_current.clone()) {
+        let (redo_act, str) = hist.undo.pop().unwrap();
+        hist.redo.push(redo_act);
+        let res = format!("{prefix}\n{str}");
+        let _ = fs::write(setting.data_file_current.clone(), res);
+    }
+}
+
+fn get_files_in_dir(path: String) -> Option<Vec<PathBuf>> {
+    if !PathBuf::from(path.clone()).is_dir() { return None }
+
+    let mut files = Vec::new();
+    let entries = fs::read_dir(path).unwrap();
+
+    for entry in entries {
+        let entry = entry.unwrap();
+        let path = entry.path();
+
+        if path.is_file() {
+            files.push(path);
+        }
+    }
+
+    Some(files)
 }

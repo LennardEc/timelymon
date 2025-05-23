@@ -176,7 +176,7 @@ fn complex_plan_exists(new: Vec<Arg>, olds: Vec<(Expr, usize)>) -> Option<usize>
     None
 }
 
-fn complex_but_equal(new: Vec<Arg>, old: Vec<Arg>) -> bool { create_signature(new) == create_signature(old) }
+pub fn complex_but_equal(new: Vec<Arg>, old: Vec<Arg>) -> bool { create_signature(new) == create_signature(old) }
 
 fn create_signature(new: Vec<Arg>) -> Vec<Signature> {
     let mut new_dups: HashMap<Arg, usize> = HashMap::new();

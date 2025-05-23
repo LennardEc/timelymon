@@ -34,6 +34,20 @@ pub fn parse_file_to_strings(path: PathBuf) -> Vec<String> {
     result
 }
 
+pub fn parse_file_to_strings_formula(path: PathBuf) -> Vec<(String, Formula)> {
+    let mut result = Vec::with_capacity(1000);
+    if let Ok(f) = File::open(path.clone()) {
+        for line in BufReader::new(&f).lines() {
+            let l = line.unwrap().clone();
+            match parser_extended_wrapper(l.clone()) {
+                ParserReturn::Data(_, _, formula) => { result.push((l, formula)) }
+                _ => {}
+            }
+        }
+    }
+    result
+}
+
 pub fn parse_file_to_segments(path: PathBuf) -> Vec<Segment> {
     let mut result : Vec<Segment> = Vec::with_capacity(1000);
     let mut current_is_set = false;

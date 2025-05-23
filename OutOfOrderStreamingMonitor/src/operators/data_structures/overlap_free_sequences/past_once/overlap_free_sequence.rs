@@ -237,9 +237,14 @@ impl TemporalSatisfactionSequence for BetaSatisfaction0 {
             ).collect()
         }
 
+        println!("Sats {:?}", self.satisfactions_sat_0);
+        println!("Cast {:?}", inner_cast(&self.satisfactions_sat_0));
+        println!("Rang {:?}", ranges);
+        println!("Max Min {:?}  {:?}", self.max_tp, self.min_tp);
+
         let mut casted_data = inner_cast(&self.satisfactions_sat_0);
         let tp_min = self.min_tp.unwrap_or(0usize);
-        let tp_max = self.max_tp.unwrap_or(0usize);
+        let tp_max = 1usize; self.max_tp.unwrap_or(0usize);
 
         temporal_inner_join(&mut casted_data, tp_min, tp_max, ranges)
     }
