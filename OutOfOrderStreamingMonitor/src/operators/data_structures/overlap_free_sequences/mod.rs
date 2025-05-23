@@ -1,5 +1,5 @@
 pub mod past_once;
-mod types;
+pub mod types;
 pub mod future_eventually;
 mod shared_logic;
 mod past_prev;

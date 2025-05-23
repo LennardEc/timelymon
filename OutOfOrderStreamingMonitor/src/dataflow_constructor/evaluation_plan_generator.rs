@@ -26,6 +26,7 @@ pub enum Expr {
     Once(Box<Expr>, TimeInterval),
     Eventually(Box<Expr>, TimeInterval),
     MultiTemporal(Vec<(MergedTemporalOperator, TimeInterval)>, Box<Expr>),
+    TemporalConnective((MergedTemporalOperator, TimeInterval), (MergedTemporalOperator, TimeInterval), Box<Expr>, Box<Expr>),
 
     LetSimple(String, Vec<Arg>, Box<Expr>, Box<Expr>),
     LetPast(String, Vec<Arg>, Box<Expr>, Box<Expr>),
@@ -112,6 +113,11 @@ fn multi_temporal_inner(expr: Expr, min_depth: usize, max_depth: usize) -> Expr 
                         Box::new(multi_temporal_inner(*rhs, min_depth, max_depth)), i)
         }
 
+        TemporalConnective(x,y, lhs, rhs) =>
+            TemporalConnective(x,y,
+                               Box::new(multi_temporal_inner(*lhs, min_depth, max_depth)),
+                               Box::new(multi_temporal_inner(*rhs, min_depth, max_depth))),
+
         Expr::Next(beta, _) | Expr::Prev(beta, _) |
         Expr::Eventually(beta, _) | Expr::Once(beta, _) => {
             let depth = find_multi_temporal_depth(*beta.clone(), 0usize);
@@ -186,20 +192,6 @@ fn multi_temporal_inner(expr: Expr, min_depth: usize, max_depth: usize) -> Expr 
 
         MultiTemporal(_, _) | Error(_) => {panic!("Error")}
     }
-}
-
-#[test]
-fn xx() {
-    let interval = TimeInterval::new(TS::FINITE(0), TS::INFINITY);
-    let x: Expr = build_eventually(
-        build_once(
-            build_prev(
-                build_eventually(
-                    build_once(
-                        build_next(
-                            Expr::Fact("A".to_string(), vec![]), interval), interval), interval), interval), interval), interval);
-    let y = multi_temporal(x, 2, 5);
-    println!("Test {:?}",y)
 }
 
 
@@ -404,9 +396,7 @@ pub fn generate_evaluation_plan(f: &Formula) -> Expr {
     generate_boolean_evaluation_plan(f.clone())
 }
 
-pub fn optimize_evaluation_plan(plan : Expr) -> Expr {
-    optimize_cases(plan)
-}
+pub fn optimize_evaluation_plan(plan : Expr) -> Expr { optimize_cases(plan) }
 
 fn contains_fact_inner(fact: Expr, expr: Expr) -> bool {
     match expr {
@@ -432,6 +422,7 @@ fn contains_fact_inner(fact: Expr, expr: Expr) -> bool {
         }
 
         MultiTemporal(_, lhs) => contains_fact_inner(fact.clone(), *lhs),
+        TemporalConnective(_,_, lhs, rhs) => contains_fact_inner(fact.clone(), *lhs) || contains_fact_inner(fact.clone(), *rhs),
 
         Project(_, rhs) | ExtendVar(_, _, rhs) |
         ExtendVal(_, _, rhs) | Filter(_, _, rhs, _) |
@@ -503,7 +494,20 @@ fn optimize_cases(plan : Expr) -> Expr {
                 (EMPTY, _) | (_, EMPTY) => EMPTY,
                 (FULL, FULL) => FULL,
                 (FULL, expr) | (expr, FULL) => expr,
-                (lhs, rhs) => { if lhs == rhs { return lhs; }
+                (Expr::Once(lhs,lhs_t), Expr::Once(rhs,rhs_t)) =>
+                    TemporalConnective((MergedTemporalOperator::Once, lhs_t),
+                                       (MergedTemporalOperator::Once, rhs_t), lhs, rhs),
+                (Expr::Eventually(lhs,lhs_t), Expr::Once(rhs,rhs_t)) =>
+                    TemporalConnective((MergedTemporalOperator::Eventually, lhs_t),
+                                       (MergedTemporalOperator::Once, rhs_t), lhs, rhs),
+                (Expr::Once(lhs,lhs_t), Expr::Eventually(rhs,rhs_t)) =>
+                    TemporalConnective((MergedTemporalOperator::Once, lhs_t),
+                                       (MergedTemporalOperator::Eventually, rhs_t), lhs, rhs),
+                (Expr::Eventually(lhs,lhs_t), Expr::Eventually(rhs,rhs_t)) =>
+                    TemporalConnective((MergedTemporalOperator::Eventually, lhs_t),
+                                       (MergedTemporalOperator::Eventually, rhs_t), lhs, rhs),
+                (lhs, rhs) => {
+                    if lhs == rhs { return lhs; }
                     Join(Box::new(lhs), Box::new(rhs))
                 }
             }

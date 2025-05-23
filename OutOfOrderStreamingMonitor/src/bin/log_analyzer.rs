@@ -10,7 +10,6 @@ extern crate num_format;
 
 use std::collections::hash_map::Entry::{Occupied, Vacant};
 use std::collections::HashMap;
-use std::env;
 use std::fs::File;
 use std::io::{BufRead, BufReader};
 use itertools::Itertools;
@@ -27,7 +26,6 @@ pub struct ProgArgs {
 }
 
 fn main() {
-    env::set_var("RUST_BACKTRACE", "1");
     let path = ProgArgs::from_args().path;
 
     let mut events_per_timepoint: HashMap<usize, usize> = HashMap::new();

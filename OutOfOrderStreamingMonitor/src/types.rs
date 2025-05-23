@@ -530,6 +530,7 @@ fn extract_base(plan: Expr, x: &mut Vec<Expr>) {
             x.push(plan)
         }
 
+        Expr::TemporalConnective(_, _, lhs, rhs) |
         Expr::Join(lhs, rhs) | Expr::UnionJoin(lhs, rhs)
         | Expr::Antijoin(lhs, rhs) | Expr::Since(lhs, rhs, _) |
         Expr::Until(lhs, rhs, _) | Expr::NegSince(lhs, rhs, _)

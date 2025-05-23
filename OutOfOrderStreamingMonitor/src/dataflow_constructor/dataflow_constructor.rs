@@ -22,6 +22,7 @@ use crate::parser::formula_syntax_tree::*;
 use crate::operators::let_stream::let_stream::{LetBase, reorder_attributes};
 use crate::operators::filter::filters::FilterOperators;
 use crate::operators::future_temporal::future_operators::FutureOperators;
+use crate::operators::merged_operators::merged_connective_operator::MergedConnectiveOperator;
 use crate::operators::merged_operators::multi_temporal_operator::MultiTemporalOperator;
 use crate::operators::merged_operators::shared_types::MergedTemporalOperator;
 use crate::operators::past_temporal::past_operators::PastOperators;
@@ -369,6 +370,20 @@ impl<'a, G: Scope<Timestamp = TDataTime>> DataflowConstructor<G> {
                 stream
                     .distribute(&mut 0, RHS, Temporal, DistributeOperatorType::Other,&vec![], &at)
                     .multi_temporal_operator(visitor, self.time_stream.broadcast(), &at, top_interval, top_level, lower_interval,  lower_ops, options)
+            }
+            TemporalConnective((lhs_op, lhs_interval), (rhs_op, rhs_interval), lhs, rhs) => {
+                let (at, lhs_stream) = self.create_stream_from_evaluation_plan(visitor, *lhs, options.clone(), let_map);
+                let (at1, rhs_stream) = self.create_stream_from_evaluation_plan(visitor, *rhs, options.clone(), let_map);
+
+                lhs_stream.distribute(&mut 0, LHS, Temporal, DistributeOperatorType::Other,&at, &at1).
+                    merged_connective_operator_both_sides(
+                        visitor, rhs_stream.distribute(&mut 0, RHS, Temporal, DistributeOperatorType::Other,&at, &at1),
+                        self.time_stream.broadcast(),
+                        &at, &at1,
+                        lhs_op, lhs_interval,
+                        rhs_op, rhs_interval,
+                        options
+                    )
             }
             Error(m) => {
                 panic!("{:?}", m);

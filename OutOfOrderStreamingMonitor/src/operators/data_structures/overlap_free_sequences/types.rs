@@ -1,4 +1,7 @@
 use std::cmp::Ordering;
+use std::ops::Range;
+use crate::operators::data_structures::observation_sequence::ObservationSequence;
+use crate::types::TransmissionRange;
 
 
 #[derive(Hash, Eq, Clone, Debug)]
@@ -315,4 +318,12 @@ impl Ord for NextSat {
             Ordering::Equal
         }
     }
+}
+
+pub trait TemporalSatisfactionSequence {
+    fn insert_beta_into(self: &mut Self, tp:usize, obs_seq: &mut ObservationSequence) -> Vec<Range<usize>>;
+    fn update_time(self: &mut Self, obs_seq: &mut ObservationSequence, relevant_tp: Range<usize>) -> Vec<Range<usize>>;
+    fn join(self: &mut Self, ranges: &Vec<TransmissionRange>) -> Vec<TransmissionRange>;
+    fn set_max_tp_into(self: &mut Self, max_tp: usize);
+    fn clean_up(self: &mut Self, frontier_tp: usize, obs_seq: &mut ObservationSequence) -> bool;
 }

@@ -85,7 +85,7 @@ impl<G: Scope<Timestamp = TDataTime>> MultiTemporalOperator<G> for MonitorStream
                                 }
 
                                 let beta_sats = top_level_state.get_mut(&tuple).unwrap();
-                                beta_sats.wrapper_set_max_tp(get_last(&sats));
+                                beta_sats.wrapper_set_max_tp(max( highest_tp, get_last(&sats)));
                                 let vals = truncate_fn(sats, interval, &mut obs_seq).iter().flat_map(|tp| {
                                     beta_sats.wrapper_insert(*tp, &mut obs_seq)
                                 }).collect::<Vec<Range<usize>>>();

@@ -592,7 +592,7 @@ pub fn join_matching_tuples<D: Eq + Clone>(lhs_keys: &Vec<D>, lhs_non_keys: &Vec
     tup
 }
 
-fn common_bound_variables(fst: Vec<String>, snd: Vec<String>, ) -> (Vec<String>, Vec<usize>, Vec<usize>) {
+pub fn common_bound_variables(fst: Vec<String>, snd: Vec<String>, ) -> (Vec<String>, Vec<usize>, Vec<usize>) {
     let mut new_var_name_order = fst.clone();
     let mut lhs_key_indices = Vec::new();
     let mut rhs_key_indices = Vec::new();
@@ -629,7 +629,7 @@ fn reorder_attributes(tuple: Vec<Constant>, indices: &Vec<usize>) -> Vec<Constan
 }
 
 #[derive(PartialEq)]
-enum JoinWithSide { Lhs, Rhs }
+pub enum JoinWithSide { Lhs, Rhs }
 
 fn insert_into_stash(key: Vec<Constant>, non_key: Vec<Constant>, input_ranges: Vec<TransmissionRange>, stash: &mut HashMap<Valuation, HashMap<Valuation, Box<dyn SatisfactionSequence>>>) -> Vec<TransmissionRange> {
     let inner_map = stash.entry(key).or_insert_with(HashMap::new);
