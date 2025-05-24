@@ -2,18 +2,18 @@ use std::cmp::{max, min};
 use std::ops::Range;
 use crate::operators::data_structures::observation_sequence::{ObservationSequence, TimeSeq};
 use crate::operators::data_structures::observation_sequence::InfinityIntervalsReturn::{Interval, Literal};
-use crate::operators::data_structures::overlap_free_sequences::future_eventually::overlap_free_sequence::{BetaSatisfactionA};
+use crate::operators::data_structures::overlap_free_sequences::future_eventually::overlap_free_sequence::{BetaSatisfactionAInf};
 use crate::operators::data_structures::overlap_free_sequences::future_eventually::shared_functionalities::find_index_sat_a;
 use crate::operators::data_structures::overlap_free_sequences::types::FutureSatA;
 use crate::timeunits::TimeInterval;
 
-pub fn insert_variant_a_inf(betas: &mut BetaSatisfactionA, tp: usize, time_interval: TimeInterval, obs_seq: &mut ObservationSequence) -> Vec<Range<usize>> {
+pub fn insert_variant_a_inf(betas: &mut BetaSatisfactionAInf, tp: usize, time_interval: TimeInterval, obs_seq: &mut ObservationSequence) -> Vec<Range<usize>> {
     if tp == 0 || betas.timepoints.contains(&tp) { return vec![]; }
     let (start, end, init) = process_data_eventually_a_inf(tp, time_interval, obs_seq);
-    (betas.insert_data)(betas, tp, start, end, init)
+    eventually_insert_a_inf(betas, tp, start, end, init)
 }
 
-fn park_a_b(betas: &mut BetaSatisfactionA, tp: usize, lowest: usize, highest: usize, init: bool) -> Vec<Range<usize>> {
+fn park_a_b(betas: &mut BetaSatisfactionAInf, tp: usize, lowest: usize, highest: usize, init: bool) -> Vec<Range<usize>> {
     if betas.parked.is_empty() {
         betas.parked.push(FutureSatA::new((tp, lowest, highest, init)));
     } else {
@@ -43,7 +43,7 @@ fn process_data_eventually_a_inf(tp: usize, interval: TimeInterval, obs_seq: &mu
     if let Some(range) = res { (range.start, range.end, true) } else { (0, 0, false) }
 }
 
-pub fn eventually_insert_a_inf(betas: &mut BetaSatisfactionA, tp: usize, lowest: usize, highest: usize, init: bool) -> Vec<Range<usize>> {
+fn eventually_insert_a_inf(betas: &mut BetaSatisfactionAInf, tp: usize, lowest: usize, highest: usize, init: bool) -> Vec<Range<usize>> {
     betas.timepoints.insert(tp);
 
     if !init {
@@ -79,11 +79,11 @@ pub fn eventually_insert_a_inf(betas: &mut BetaSatisfactionA, tp: usize, lowest:
 }
 
 
-pub fn update_variant_a_inf(betas: &mut BetaSatisfactionA, time_interval: TimeInterval, obs_seq: &mut ObservationSequence, _relevant_tp: Range<usize>) -> Vec<Range<usize>> {
-    process_time_once_a_inf(betas, time_interval, obs_seq, 0..0)
+pub fn update_variant_a_inf(betas: &mut BetaSatisfactionAInf, time_interval: TimeInterval, obs_seq: &mut ObservationSequence, _relevant_tp: Range<usize>) -> Vec<Range<usize>> {
+    process_time_once_a_inf(betas, time_interval, obs_seq)
 }
 
-fn process_unpark_eventually_a_inf(betas: &mut BetaSatisfactionA, time_interval: TimeInterval, obs_seq: &mut ObservationSequence) -> Vec<(usize, usize)> {
+fn process_unpark_eventually_a_inf(betas: &mut BetaSatisfactionAInf, time_interval: TimeInterval, obs_seq: &mut ObservationSequence) -> Vec<(usize, usize)> {
     let mut pending_updates = Vec::new();
     let mut to_remove = Vec::new();
     for index in 0..betas.parked.len() {
@@ -101,12 +101,12 @@ fn process_unpark_eventually_a_inf(betas: &mut BetaSatisfactionA, time_interval:
     pending_updates
 }
 
-pub fn process_time_once_a_inf(betas: &mut BetaSatisfactionA, time_interval: TimeInterval, obs_seq: &mut ObservationSequence, _range: Range<usize>) -> Vec<Range<usize>> {
+fn process_time_once_a_inf(betas: &mut BetaSatisfactionAInf, time_interval: TimeInterval, obs_seq: &mut ObservationSequence) -> Vec<Range<usize>> {
     let mut res = Vec::new();
     // unpark
     if !betas.parked.is_empty() && obs_seq.observations.len() > 1 {
         for (tp, new_higher) in process_unpark_eventually_a_inf(betas, time_interval, obs_seq) {
-            res.append(&mut (betas.insert_data)(betas, tp, 0, new_higher, true));
+            res.append(&mut eventually_insert_a_inf(betas, tp, 0, new_higher, true));
         }
     }
 
@@ -137,5 +137,3 @@ fn process_time_eventually_a_inf_in(beta_tp: usize, obs_seq : &mut ObservationSe
         } _ => None
     }
 }
-
-pub fn process_time_eventually_a_inf(_betas: &mut BetaSatisfactionA, _time_interval: TimeInterval, _obs_seq: &mut ObservationSequence, _range: Range<usize>) -> Vec<Range<usize>> { vec![] }

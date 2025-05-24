@@ -16,7 +16,7 @@ pub fn insert_variant_0_b(betas: &mut BetaSatisfaction0, tp: usize, time_interva
     let tmp_sats = process_data_eventually_0_b(tp, time_interval, obs_seq);
     betas.min_tp = min_tp(betas.min_tp, tp);
     betas.max_tp = max_tp(betas.max_tp, tp);
-    (betas.insert_data)(betas, tp, tmp_sats.start, tmp_sats.end)
+    eventually_insert_0_b(betas, tp, tmp_sats.start, tmp_sats.end)
 }
 
 fn process_data_eventually_0_b(tp: usize, interval: TimeInterval, obs_seq : &mut ObservationSequence) -> Range<usize> {
@@ -41,7 +41,7 @@ fn process_data_eventually_0_b(tp: usize, interval: TimeInterval, obs_seq : &mut
     }
 }
 
-pub fn eventually_insert_0_b(betas: &mut BetaSatisfaction0, tp: usize, lowest: usize, highest: usize) -> Vec<Range<usize>> {
+fn eventually_insert_0_b(betas: &mut BetaSatisfaction0, tp: usize, lowest: usize, highest: usize) -> Vec<Range<usize>> {
     if betas.timepoints.contains(&tp) { return vec![] }
 
     betas.timepoints.insert(tp);
@@ -167,12 +167,12 @@ fn eventually_insert_0_b_handle_succ(betas: &mut BetaSatisfaction0, tp: usize, l
 pub fn update_variant_0_b(betas: &mut BetaSatisfaction0, time_interval: TimeInterval, obs_seq: &mut ObservationSequence, relevant_tp: Range<usize>) -> Vec<Range<usize>> {
     match range_0_b(relevant_tp.start, relevant_tp.end, &betas.satisfactions_sat_0, betas.min_tp, betas.max_tp) {
         (Some(lower_ind), Some(upper_ind)) => {
-            (betas.process_time)(betas, time_interval, obs_seq, lower_ind..upper_ind+1)
+            process_time_eventually_0_b(betas, time_interval, obs_seq, lower_ind..upper_ind+1)
         } _ => { vec![] }
     }
 }
 
-pub fn process_time_eventually_0_b(betas: &mut BetaSatisfaction0, time_interval: TimeInterval, obs_seq: &mut ObservationSequence, range: Range<usize>) -> Vec<Range<usize>> {
+fn process_time_eventually_0_b(betas: &mut BetaSatisfaction0, time_interval: TimeInterval, obs_seq: &mut ObservationSequence, range: Range<usize>) -> Vec<Range<usize>> {
     let mut pending_updates_raw = Vec::new();
     for index in range {
         if let Some(new_lower) = handle_eventually_time_0_b(betas.satisfactions_sat_0[index].tp, obs_seq, time_interval) {

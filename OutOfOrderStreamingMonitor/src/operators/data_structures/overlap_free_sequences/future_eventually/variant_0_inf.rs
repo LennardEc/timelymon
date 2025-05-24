@@ -1,12 +1,10 @@
 use std::ops::Range;
-use crate::operators::data_structures::observation_sequence::ObservationSequence;
-use crate::operators::data_structures::overlap_free_sequences::future_eventually::overlap_free_sequence::BetaSatisfaction0;
+use crate::operators::data_structures::overlap_free_sequences::future_eventually::overlap_free_sequence::BetaSatisfaction0Inf;
 use crate::operators::data_structures::overlap_free_sequences::types::FutureSat0;
-use crate::timeunits::TimeInterval;
 
 // todo can be expressed as a Single Option<usize> or usize and flag, each number <= highest, can be discarded, each number larger
 // will replace highest and produce the output as the difference
-pub fn insert_variant_0_inf(betas: &mut BetaSatisfaction0, tp: usize, _time_interval: TimeInterval, _obs_seq: &mut ObservationSequence) -> Vec<Range<usize>> {
+pub fn insert_variant_0_inf(betas: &mut BetaSatisfaction0Inf, tp: usize) -> Vec<Range<usize>> {
     if betas.timepoints.contains(&tp) { return vec![] }
 
     let lowest = 0;
@@ -26,9 +24,3 @@ pub fn insert_variant_0_inf(betas: &mut BetaSatisfaction0, tp: usize, _time_inte
     beta.highest = highest;
     result
 }
-
-pub fn process_time_eventually_0_inf(_betas: &mut BetaSatisfaction0, _time_interval: TimeInterval, _obs_seq: &mut ObservationSequence, _range: Range<usize>) -> Vec<Range<usize>> { vec![] }
-
-pub fn update_variant_0_inf(_betas: &mut BetaSatisfaction0, _time_interval: TimeInterval, _obs_seq: &mut ObservationSequence, _relevant_tp: Range<usize>) -> Vec<Range<usize>> { vec![] }
-
-pub fn eventually_insert_0_inf(_betas: &mut BetaSatisfaction0, _tp: usize, _lowest: usize, _highest: usize) -> Vec<Range<usize>> { vec![] }

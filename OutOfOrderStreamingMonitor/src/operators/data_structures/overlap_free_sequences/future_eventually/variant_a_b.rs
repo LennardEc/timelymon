@@ -16,7 +16,7 @@ pub fn insert_variant_a_b(betas: &mut BetaSatisfactionA, tp: usize, time_interva
     let (start, end, init) = process_data_eventually_a_b(tp, time_interval, obs_seq);
     betas.min_tp = min_tp(betas.min_tp, tp);
     betas.max_tp = max_tp(betas.max_tp, tp);
-    (betas.insert_data)(betas, tp, start, end, init)
+    eventually_insert_a_b(betas, tp, start, end, init)
 }
 
 fn process_data_eventually_a_b(tp: usize, interval: TimeInterval, obs_seq : &mut ObservationSequence) -> (usize, usize, bool) {
@@ -47,7 +47,7 @@ fn process_data_eventually_a_b(tp: usize, interval: TimeInterval, obs_seq : &mut
     if let Some(range) = res { (range.start, range.end, true) } else { (0, 0, false) }
 }
 
-pub fn eventually_insert_a_b(betas: &mut BetaSatisfactionA, tp: usize, lowest: usize, highest: usize, init: bool) -> Vec<Range<usize>> {
+fn eventually_insert_a_b(betas: &mut BetaSatisfactionA, tp: usize, lowest: usize, highest: usize, init: bool) -> Vec<Range<usize>> {
     //park or insert
     if betas.timepoints.contains(&tp) { return vec![] }
 
@@ -199,18 +199,18 @@ pub fn update_variant_a_b(betas: &mut BetaSatisfactionA, time_interval: TimeInte
     if lower_sats.is_none() && upper_sats.is_none() && lower_park.is_none() && upper_park.is_none() {
         return vec![]
     } else if lower_sats.is_some() && upper_sats.is_some() && lower_park.is_none() && upper_park.is_none() {
-        (betas.process_time)(betas, time_interval, obs_seq, lower_sats.unwrap()..upper_sats.unwrap()+1)
+        process_time_eventually_a_b(betas, time_interval, obs_seq, lower_sats.unwrap()..upper_sats.unwrap()+1)
     } else if lower_sats.is_none() && upper_sats.is_none() && lower_park.is_some() && upper_park.is_some() {
         let mut res = Vec::new();
         for (sats_tp, sats_range) in process_unpark_eventually_a_b(betas, time_interval, obs_seq, lower_park.unwrap()..upper_park.unwrap()+1) {
-            res.append(&mut (betas.insert_data)(betas, sats_tp, sats_range.start, sats_range.end, true));
+            res.append(&mut eventually_insert_a_b(betas, sats_tp, sats_range.start, sats_range.end, true));
         }
         res
     } else {
         let mut res = Vec::new();
-        res.append(&mut (betas.process_time)(betas, time_interval, obs_seq, lower_sats.unwrap()..upper_sats.unwrap()+1));
+        res.append(&mut process_time_eventually_a_b(betas, time_interval, obs_seq, lower_sats.unwrap()..upper_sats.unwrap()+1));
         for (sats_tp, sats_range) in process_unpark_eventually_a_b(betas, time_interval, obs_seq, lower_park.unwrap()..upper_park.unwrap()+1) {
-            res.append(&mut (betas.insert_data)(betas, sats_tp, sats_range.start, sats_range.end, true));
+            res.append(&mut eventually_insert_a_b(betas, sats_tp, sats_range.start, sats_range.end, true));
         }
         res
     }
@@ -234,7 +234,7 @@ fn process_unpark_eventually_a_b(betas: &mut BetaSatisfactionA, time_interval: T
     pending_updates
 }
 
-pub fn process_time_eventually_a_b(betas: &mut BetaSatisfactionA, time_interval: TimeInterval, obs_seq: &mut ObservationSequence, range: Range<usize>) -> Vec<Range<usize>> {
+fn process_time_eventually_a_b(betas: &mut BetaSatisfactionA, time_interval: TimeInterval, obs_seq: &mut ObservationSequence, range: Range<usize>) -> Vec<Range<usize>> {
     let mut pending_updates_raw = Vec::new();
     for index in range {
         let sat = betas.satisfactions_sat_a[index].clone();
