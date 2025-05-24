@@ -43,7 +43,12 @@ pub fn init_overlap_free_past_once_multi(interval: TimeInterval) -> Box<dyn Mult
             if based_0 {
                 Box::new(BetaSatisfaction0Inf {
                     timepoints: BTreeSet::new(),
-                    satisfactions_sat_0: Vec::new(),
+                    satisfactions_sat_0: PastSat0 {
+                        tp: 0,
+                        lowest: 0,
+                        highest: 0,
+                        init: false,
+                    },
                     min_tp: None,
                     max_tp: None
                 })
@@ -86,7 +91,12 @@ pub fn init_overlap_free_past_once_sats(interval: TimeInterval) -> Box<dyn Tempo
             if based_0 {
                 Box::new(BetaSatisfaction0Inf {
                     timepoints: BTreeSet::new(),
-                    satisfactions_sat_0: Vec::new(),
+                    satisfactions_sat_0: PastSat0 {
+                        tp: 0,
+                        lowest: 0,
+                        highest: 0,
+                        init: false,
+                    },
                     min_tp: None,
                     max_tp: None
                 })
@@ -129,7 +139,12 @@ pub fn init_overlap_free_past_once(interval: TimeInterval) -> Box<dyn OverlapFre
             if based_0 {
                 Box::new(BetaSatisfaction0Inf {
                     timepoints: BTreeSet::new(),
-                    satisfactions_sat_0: Vec::new(),
+                    satisfactions_sat_0: PastSat0 {
+                        tp: 0,
+                        lowest: 0,
+                        highest: 0,
+                        init: false,
+                    },
                     min_tp: None,
                     max_tp: None
                 })
@@ -224,7 +239,7 @@ pub struct BetaSatisfaction0 {
 #[derive(Hash, Eq, Clone, Debug, PartialEq, PartialOrd, Ord)]
 pub struct BetaSatisfaction0Inf {
     pub(crate) timepoints: BTreeSet<usize>,
-    pub(crate) satisfactions_sat_0: Vec<PastSat0>,
+    pub(crate) satisfactions_sat_0: PastSat0,
     pub(crate) min_tp: Option<usize>,
     pub(crate) max_tp: Option<usize>
 }
@@ -296,18 +311,11 @@ impl TemporalSatisfactionSequence for BetaSatisfaction0Inf {
     }
 
     fn join(self: &mut Self, ranges: &Vec<TransmissionRange>) -> Vec<TransmissionRange> {
-        fn inner_cast(input: &Vec<PastSat0>) -> Vec<SatsIntervals> {
-            input.into_iter().map(|x|
-                if x.lowest != x.highest { SatsIntervals::Interval(x.lowest, x.highest) } else { SatsIntervals::Literal(x.lowest) }
-            ).collect()
+        fn inner_cast(x: PastSat0) -> Vec<SatsIntervals> {
+            vec![if x.lowest != x.highest { SatsIntervals::Interval(x.lowest, x.highest) } else { SatsIntervals::Literal(x.lowest) }]
         }
 
-        println!("Sats {:?}", self.satisfactions_sat_0);
-        println!("Cast {:?}", inner_cast(&self.satisfactions_sat_0));
-        println!("Rang {:?}", ranges);
-        println!("Max Min {:?}  {:?}", self.max_tp, self.min_tp);
-
-        let mut casted_data = inner_cast(&self.satisfactions_sat_0);
+        let mut casted_data = inner_cast(self.satisfactions_sat_0.clone());
         let tp_min = self.min_tp.unwrap_or(0usize);
         let tp_max = 1usize; self.max_tp.unwrap_or(0usize);
 
@@ -390,7 +398,7 @@ impl OverlapFreeSequencesPast for BetaSatisfaction0Inf {
         self.max_tp = max_tp(self.max_tp, max_tps);
     }
 
-    fn min_tp(self: &mut Self) -> Option<usize> { if let Some(beta) = self.satisfactions_sat_0.get(0) { Some(beta.tp) } else { None } }
+    fn min_tp(self: &mut Self) -> Option<usize> { Some(self.satisfactions_sat_0.tp) }
 
 }
 
