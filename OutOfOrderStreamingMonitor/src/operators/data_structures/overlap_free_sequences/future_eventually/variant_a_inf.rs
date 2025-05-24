@@ -11,7 +11,6 @@ use crate::timeunits::TimeInterval;
 pub fn insert_variant_a_inf(betas: &mut BetaSatisfactionAInf, tp: usize, time_interval: TimeInterval, obs_seq: &mut ObservationSequence) -> Vec<Range<usize>> {
     if tp == 0 || betas.timepoints.contains(&tp) { return vec![]; }
     let (start, end, init) = process_data_eventually_a_inf(tp, time_interval, obs_seq);
-    betas.max_tp = max_tp(betas.max_tp, tp);
     eventually_insert_a_inf(betas, tp, start, end, init)
 }
 
@@ -51,6 +50,7 @@ fn eventually_insert_a_inf(betas: &mut BetaSatisfactionAInf, tp: usize, lowest: 
     if !init { return park_a_b(betas, tp, lowest, highest, init) }
 
     betas.min_tp = Some(lowest);
+    betas.max_tp = max_tp(betas.max_tp, tp);
 
     // if tp smaller
     if betas.satisfactions_sat_a.is_empty() {

@@ -39,8 +39,8 @@ pub fn init_overlap_free_past_once_multi(interval: TimeInterval) -> Box<dyn Mult
             interval,
         })
     } else {
-        if interval.is_infinite() {
-            if interval.get_raw_start() == 0 {
+        if is_infinite {
+            if based_0 {
                 Box::new(BetaSatisfaction0Inf {
                     timepoints: BTreeSet::new(),
                     satisfactions_sat_0: Vec::new(),
@@ -82,8 +82,8 @@ pub fn init_overlap_free_past_once_sats(interval: TimeInterval) -> Box<dyn Tempo
             interval,
         })
     } else {
-        if interval.is_infinite() {
-            if interval.get_raw_start() == 0 {
+        if is_infinite {
+            if based_0 {
                 Box::new(BetaSatisfaction0Inf {
                     timepoints: BTreeSet::new(),
                     satisfactions_sat_0: Vec::new(),
@@ -125,8 +125,8 @@ pub fn init_overlap_free_past_once(interval: TimeInterval) -> Box<dyn OverlapFre
             interval,
         })
     } else {
-        if interval.is_infinite() {
-            if interval.get_raw_start() == 0 {
+        if is_infinite {
+            if based_0 {
                 Box::new(BetaSatisfaction0Inf {
                     timepoints: BTreeSet::new(),
                     satisfactions_sat_0: Vec::new(),

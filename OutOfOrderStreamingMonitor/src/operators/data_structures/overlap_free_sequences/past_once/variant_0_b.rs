@@ -3,7 +3,7 @@ use std::ops::Range;
 use crate::operators::data_structures::observation_sequence::{ObservationSequence, TimeSeq};
 use crate::operators::data_structures::observation_sequence::InfinityIntervalsReturn::{Interval, Literal};
 use crate::operators::data_structures::observation_sequence::TimeMode::Past;
-use crate::operators::data_structures::overlap_free_sequences::past_once::overlap_free_sequence::{BetaSatisfaction0};
+use crate::operators::data_structures::overlap_free_sequences::past_once::overlap_free_sequence::{BetaSatisfaction0, OverlapFreeSequencesPast};
 use crate::operators::data_structures::overlap_free_sequences::past_once::shared_functionalities::{find_neighbours, range_0_b};
 use crate::operators::data_structures::overlap_free_sequences::shared_logic::collect_compressed_intervals_0b;
 use crate::operators::data_structures::types::CompressedUpdateVariant0b::{Compressed, Uncompressed};
@@ -14,8 +14,8 @@ use crate::timeunits::TimeInterval;
 pub fn insert_variant_0_b(betas: &mut BetaSatisfaction0, tp: usize, time_interval: TimeInterval, obs_seq: &mut ObservationSequence) -> Vec<Range<usize>> {
     if betas.timepoints.contains(&tp) { return vec![]; }
     let tmp_sats = process_data_once_0_b(tp, time_interval, obs_seq);
-    betas.min_tp = min_tp(betas.min_tp, tp);
-    betas.max_tp = max_tp(betas.max_tp, tp);
+    betas.min_tp = min_tp(betas.min_tp, tmp_sats.start);
+    betas.max_tp = max_tp(betas.max_tp, tmp_sats.end);
     once_insert_0_b(betas, tp, tmp_sats.start, tmp_sats.end, true)
 }
 
@@ -187,6 +187,7 @@ fn process_time_once_0_b(betas: &mut BetaSatisfaction0, time_interval: TimeInter
     let mut pending_updates_raw = Vec::new();
     for index in range {
         if let Some(new_upper) = handle_once_time_0_b(betas.satisfactions_sat_0[index].tp, obs_seq, time_interval) {
+            betas.set_max_tp(new_upper);
             pending_updates_raw.push((index, new_upper));
         }
     }

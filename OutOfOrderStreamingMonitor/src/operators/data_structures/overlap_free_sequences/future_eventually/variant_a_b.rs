@@ -14,8 +14,6 @@ use crate::timeunits::TimeInterval;
 pub fn insert_variant_a_b(betas: &mut BetaSatisfactionA, tp: usize, time_interval: TimeInterval, obs_seq: &mut ObservationSequence) -> Vec<Range<usize>> {
     if tp == 0 || betas.timepoints.contains(&tp) { return vec![]; }
     let (start, end, init) = process_data_eventually_a_b(tp, time_interval, obs_seq);
-    betas.min_tp = min_tp(betas.min_tp, start);
-    betas.max_tp = max_tp(betas.max_tp, tp);
     eventually_insert_a_b(betas, tp, start, end, init)
 }
 
@@ -52,6 +50,9 @@ fn eventually_insert_a_b(betas: &mut BetaSatisfactionA, tp: usize, lowest: usize
     if betas.timepoints.contains(&tp) { return vec![] }
 
     if !init { return park_a_b(betas, tp, lowest, highest, init) }
+
+    betas.min_tp = min_tp(betas.min_tp, lowest);
+    betas.max_tp = max_tp(betas.max_tp, tp);
 
     betas.timepoints.insert(tp);
     if betas.satisfactions_sat_a.is_empty() {
@@ -198,7 +199,7 @@ pub fn update_variant_a_b(betas: &mut BetaSatisfactionA, time_interval: TimeInte
     let (lower_park, upper_park) = range_a_b(relevant_tp.start, relevant_tp.end, &betas.parked, betas.min_tp, betas.max_tp);
     if lower_sats.is_none() && upper_sats.is_none() && lower_park.is_none() && upper_park.is_none() { return vec![] }
 
-    let res = if lower_sats.is_some() && upper_sats.is_some() && lower_park.is_none() && upper_park.is_none() {
+    if lower_sats.is_some() && upper_sats.is_some() && lower_park.is_none() && upper_park.is_none() {
         process_time_eventually_a_b(betas, time_interval, obs_seq, lower_sats.unwrap()..upper_sats.unwrap()+1)
     } else if lower_sats.is_none() && upper_sats.is_none() && lower_park.is_some() && upper_park.is_some() {
         let mut res = Vec::new();
@@ -213,10 +214,7 @@ pub fn update_variant_a_b(betas: &mut BetaSatisfactionA, time_interval: TimeInte
             res.append(&mut eventually_insert_a_b(betas, sats_tp, sats_range.start, sats_range.end, true));
         }
         res
-    };
-
-    if let Some(range) = res.first() { betas.min_tp = min_tp(betas.min_tp, range.start); }
-    res
+    }
 }
 
 fn process_unpark_eventually_a_b(betas: &mut BetaSatisfactionA, time_interval: TimeInterval, obs_seq: &mut ObservationSequence, range: Range<usize>) -> Vec<(usize, Range<usize>)> {
@@ -253,6 +251,7 @@ fn process_time_eventually_a_b(betas: &mut BetaSatisfactionA, time_interval: Tim
     }
 
     if pending_updates_raw.is_empty() { return vec![] }
+    betas.min_tp = min_tp(betas.min_tp, pending_updates_raw.first().unwrap().1.start);
     let (pending_updates, mut decompression_results) = compressed_updates(pending_updates_raw, betas);
     if pending_updates.is_empty() { return decompression_results }
 

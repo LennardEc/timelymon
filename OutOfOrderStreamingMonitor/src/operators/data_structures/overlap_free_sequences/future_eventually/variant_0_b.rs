@@ -167,9 +167,7 @@ fn eventually_insert_0_b_handle_succ(betas: &mut BetaSatisfaction0, tp: usize, l
 pub fn update_variant_0_b(betas: &mut BetaSatisfaction0, time_interval: TimeInterval, obs_seq: &mut ObservationSequence, relevant_tp: Range<usize>) -> Vec<Range<usize>> {
     match range_0_b(relevant_tp.start, relevant_tp.end, &betas.satisfactions_sat_0, betas.min_tp, betas.max_tp) {
         (Some(lower_ind), Some(upper_ind)) => {
-            let res = process_time_eventually_0_b(betas, time_interval, obs_seq, lower_ind..upper_ind+1);
-            if let Some(range) = res.first() { betas.min_tp = min_tp(betas.min_tp, range.start); }
-            res
+            process_time_eventually_0_b(betas, time_interval, obs_seq, lower_ind..upper_ind+1)
         } _ => { vec![] }
     }
 }
@@ -183,6 +181,7 @@ fn process_time_eventually_0_b(betas: &mut BetaSatisfaction0, time_interval: Tim
     }
 
     if pending_updates_raw.is_empty() { return vec![] }
+    betas.min_tp = min_tp(betas.min_tp, pending_updates_raw.first().unwrap().1);
     let (pending_updates, mut decompression_results) = compress_updates(pending_updates_raw, betas);
     if pending_updates.is_empty() { return decompression_results }
 
