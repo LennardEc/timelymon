@@ -46,7 +46,8 @@ pub fn init_overlap_free_future_eventually_multi(interval: TimeInterval) -> Box<
         if interval.is_infinite() {
             Box::new(BetaSatisfaction0Inf {
                 timepoints: BTreeSet::new(),
-                satisfactions_sat_0: Vec::new(),
+                satisfactions_sat_0: FutureSat0 { tp: 0, lowest: 0, highest: 0, },
+                init: false,
                 min_tp: None,
                 max_tp: None
             })
@@ -87,7 +88,8 @@ pub fn init_overlap_free_future_eventually_sats(interval: TimeInterval) -> Box<d
         if interval.is_infinite() {
             Box::new(BetaSatisfaction0Inf {
                 timepoints: BTreeSet::new(),
-                satisfactions_sat_0: Vec::new(),
+                satisfactions_sat_0: FutureSat0 { tp: 0, lowest: 0, highest: 0, },
+                init: false,
                 min_tp: None,
                 max_tp: None
             })
@@ -128,7 +130,8 @@ pub fn init_overlap_free_future_eventually(interval: TimeInterval) -> Box<dyn Ov
         if interval.is_infinite() {
             Box::new(BetaSatisfaction0Inf {
                 timepoints: BTreeSet::new(),
-                satisfactions_sat_0: Vec::new(),
+                satisfactions_sat_0: FutureSat0 { tp: 0, lowest: 0, highest: 0, },
+                init: false,
                 min_tp: None,
                 max_tp: None
             })
@@ -210,7 +213,8 @@ pub struct BetaSatisfaction0 {
 #[derive(Hash, Eq, Clone, Debug, PartialEq, PartialOrd, Ord)]
 pub struct BetaSatisfaction0Inf {
     pub(crate) timepoints: BTreeSet<usize>,
-    pub(crate) satisfactions_sat_0: Vec<FutureSat0>,
+    pub(crate) init: bool,
+    pub(crate) satisfactions_sat_0: FutureSat0,
     pub(crate) min_tp: Option<usize>,
     pub(crate) max_tp: Option<usize>
 }
@@ -277,13 +281,11 @@ impl TemporalSatisfactionSequence for BetaSatisfaction0Inf {
     fn update_time(self: &mut Self, _obs_seq: &mut ObservationSequence, _relevant_tp: Range<usize>) -> Vec<Range<usize>> { vec![] }
 
     fn join(self: &mut Self, ranges: &Vec<TransmissionRange>) -> Vec<TransmissionRange> {
-        fn inner_cast(input: &Vec<FutureSat0>) -> Vec<SatsIntervals> {
-            input.into_iter().map(|x|
-                if x.lowest != x.highest { SatsIntervals::Interval(x.lowest, x.highest) } else { SatsIntervals::Literal(x.lowest) }
-            ).collect()
+        fn inner_cast(x: FutureSat0) -> Vec<SatsIntervals> {
+            vec![if x.lowest != x.highest { SatsIntervals::Interval(x.lowest, x.highest) } else { SatsIntervals::Literal(x.lowest) }]
         }
 
-        let mut casted_data = inner_cast(&self.satisfactions_sat_0);
+        let mut casted_data = inner_cast(self.satisfactions_sat_0.clone());
         let tp_min = self.min_tp.unwrap_or(0usize);
         let tp_max = self.max_tp.unwrap_or(0usize);
 
