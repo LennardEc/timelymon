@@ -251,19 +251,17 @@ fn process_time_once_a_b(betas: &mut BetaSatisfactionA, time_interval: TimeInter
         let sat = betas.satisfactions_sat_a[index].clone();
         if sat.lowest_tp == sat.highest_tp {
             if let Some(new_upper) = handle_once_time_a_b(betas.satisfactions_sat_a[index].highest_tp, obs_seq, time_interval) {
-                betas.set_max_tp(new_upper.end-1);
                 pending_updates_raw.push((index, new_upper));
             }
         } else {
             if let Some(new_upper) = handle_once_time_a_b_2(sat, obs_seq, time_interval) {
-                betas.set_max_tp(new_upper.end-1);
                 pending_updates_raw.push((index, new_upper));
             }
         }
     }
 
     if pending_updates_raw.is_empty() { return vec![] }
-
+    betas.set_max_tp(pending_updates_raw.last().unwrap().1.end-1);
     let (pending_updates, mut decompression_results) = compressed_updates(pending_updates_raw, betas);
 
     if pending_updates.is_empty() { return decompression_results }

@@ -80,24 +80,6 @@ fn copy_data(path_to_folder: String, formula: String, signature: String, data: S
     }
 }
 
-fn init(path_to_folder: String, formula: String, signature: String, data: String) -> DeltaSetting {
-    let old_formula = format!("{path_to_folder}/{formula}");
-    let new_formula = format!("{PATH_TO_DELTA_DEBUG}/formula.mfotl");
-    let old_data = format!("{path_to_folder}/{data}");
-    let new_data = format!("{PATH_TO_DELTA_DEBUG}/data.csv");
-    let old_sig = format!("{path_to_folder}/{signature}");
-    let new_sig = format!("{PATH_TO_DELTA_DEBUG}/signature.sig");
-
-    DeltaSetting {
-        formula_origin: old_formula.to_string(),
-        formula_current: new_formula.to_string(),
-        signature_origin: old_sig.to_string(),
-        signature_current: new_sig.to_string(),
-        data_file_origin: old_data.to_string(),
-        data_file_current: new_data.to_string(),
-    }
-}
-
 // formula minimizer
 fn get_sub_formula(expr: Expr) -> Vec<Expr> {
     match expr.clone() {
@@ -208,6 +190,7 @@ fn trace_filter(setting: DeltaSetting, action: Cut, hist: &mut History) {
             }
         })
     }
+
     let new_sig: String = Input::new().with_prompt("Enter a signature to filter the trace").interact_text().unwrap();
     let preds = new_sig.split(";").collect::<Vec<&str>>().into_iter()
         .map(|x| new_split_fact(&generate_evaluation_plan(&parse_formula(x)))).collect::<Vec<(String, Vec<Arg>)>>();
@@ -447,8 +430,8 @@ fn main() {
                 }
 
                 println!("{}", evaluate(setting.clone(), timely_setting.clone()));
-                let redo_selection = Select::new().with_prompt("Continue or Undo").items(&vec!["Continue", "Undo"]).interact().unwrap();
-                if redo_selection == 1usize {
+                let undo_selection = Select::new().with_prompt("Continue or Undo").items(&vec!["Continue", "Undo"]).interact().unwrap();
+                if undo_selection == 1usize {
                     undo(&mut hist, setting.clone());
                     println!("{}", evaluate(setting.clone(), timely_setting.clone()));
                 }
@@ -543,9 +526,7 @@ fn get_files_in_dir(path: String) -> Option<Vec<PathBuf>> {
         let entry = entry.unwrap();
         let path = entry.path();
 
-        if path.is_file() {
-            files.push(path);
-        }
+        if path.is_file() { files.push(path); }
     }
 
     Some(files)

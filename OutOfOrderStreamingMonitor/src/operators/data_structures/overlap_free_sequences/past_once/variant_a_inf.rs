@@ -10,8 +10,6 @@ use crate::timeunits::TimeInterval;
 pub fn insert_variant_a_inf(betas: &mut BetaSatisfactionAInf, tp: usize, time_interval: TimeInterval, obs_seq: &mut ObservationSequence) -> Vec<Range<usize>> {
     if betas.timepoints.contains(&tp) { return vec![] }
     let (start, end, init) = process_data_once_a_inf(tp, betas.max_tp, time_interval, obs_seq);
-    betas.min_tp = min_tp(betas.min_tp, tp);
-    betas.max_tp = max_tp(betas.max_tp, end);
     once_insert_a_inf(betas, tp, start, end, init)
 }
 
@@ -22,9 +20,16 @@ fn once_insert_a_inf(betas: &mut BetaSatisfactionAInf, tp: usize, lowest: usize,
     betas.timepoints.insert(tp);
     if betas.satisfactions_sat_0.is_empty() {
         betas.satisfactions_sat_0.push(PastSat0::new((tp, lowest, highest, init)));
+        if init {
+            betas.min_tp = min_tp(betas.min_tp, lowest);
+            betas.max_tp = max_tp(betas.max_tp, highest);
+        }
         //println!("Case 0 {x}\n   After {:?}\n", betas.satisfactions_sat_0);
         return if init { vec![lowest..highest + 1] } else { vec![] }
     }
+
+    betas.min_tp = min_tp(betas.min_tp, lowest);
+    betas.max_tp = max_tp(betas.max_tp, highest);
 
     let mut result = Vec::new();
     let beta = betas.satisfactions_sat_0.get_mut(0).unwrap();
