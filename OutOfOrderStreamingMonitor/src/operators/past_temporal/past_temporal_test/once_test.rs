@@ -297,7 +297,7 @@ mod test {
         let rhs_attrs: Vec<String> = vec!["x".into(), "y".into()];
 
         let time_interval = TimeInterval::new(TS::new(1), TS::INFINITY);
-        for _x in 0..0 {
+        for _x in 0..NUMBER_OF_ROUNDS {
             test_unary_once(
                 data_rhs.clone(),
                 rhs_attrs.clone(),
@@ -327,7 +327,7 @@ mod test {
         ];
 
         let time_interval = TimeInterval::new(TS::new(0), TS::INFINITY);
-        for _x in 0..0 {
+        for _x in 0..NUMBER_OF_ROUNDS {
             test_unary_once(
                 data_rhs.clone(),
                 rhs_attrs.clone(),
