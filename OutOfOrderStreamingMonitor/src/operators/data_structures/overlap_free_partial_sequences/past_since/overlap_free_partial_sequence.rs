@@ -259,33 +259,64 @@ impl SearchableSatsA for PastSatsA {
     }
 }
 
+pub fn init_overlap_free_partial_since(interval: TimeInterval) -> Box<dyn OverlapFreePartialSequencesPast> {
+    let is_infinite = interval.is_infinite();
+    if interval.get_raw_start() == 0 {
+        if is_infinite {
+            Box::new(BetaAlphaSequence0Inf {
+                satisfactions: PartialSequence::empty(),
+                subscribers: HashMap::new()
+            })
+        } else {
+            Box::new(BetaAlphaSequence0 {
+                satisfactions: PartialSequence::empty(),
+                subscribers: HashMap::new(),
+                interval
+            })
+        }
+    } else {
+        if is_infinite {
+            Box::new(BetaAlphaSequenceAInf {
+                satisfactions: PartialSequence::empty(),
+                subscribers: HashMap::new(),
+                interval
+            })
+        } else {
+            Box::new(BetaAlphaSequenceA {
+                satisfactions: PartialSequence::empty(),
+                subscribers: HashMap::new(),
+                interval
+            })
+        }
+    }
+}
+
 pub struct BetaAlphaSequence0 {
     pub(crate) satisfactions: PartialSequence,
     pub(crate) subscribers: HashMap<Vec<Constant>, PastSats0>,
-    pub(crate) interval: TimeInterval,
+    pub(crate) interval: TimeInterval
+}
 
-    beta_variant: fn(&mut BetaAlphaSequence0, Valuation, usize, &mut ObservationSequence) -> (Valuation, Vec<Range<usize>>),
-    alpha_variant: fn(&mut BetaAlphaSequence0, usize, &mut ObservationSequence) -> Vec<(Valuation, Vec<Range<usize>>)>,
-    time_variant: fn(&mut BetaAlphaSequence0, &mut ObservationSequence, Range<usize>, usize) -> Vec<(Valuation, Vec<Range<usize>>)>,
-
-    clean_up: fn(&mut BetaAlphaSequence0, usize, &mut ObservationSequence) -> bool,
+pub struct BetaAlphaSequence0Inf {
+    pub(crate) satisfactions: PartialSequence,
+    pub(crate) subscribers: HashMap<Vec<Constant>, PastSats0>
 }
 
 impl OverlapFreePartialSequencesPast for BetaAlphaSequence0 {
     fn insert_alpha(self: &mut Self, tp: usize, obs_seq: &mut ObservationSequence) -> Vec<(Valuation, Vec<Range<usize>>)> {
-        (self.alpha_variant)(self, tp, obs_seq)
+        variant_0_b::insert_alpha_variant(self, tp, obs_seq)
     }
 
     fn insert_beta(self: &mut Self, tuple: Valuation, tp: usize, obs_seq: &mut ObservationSequence) -> (Valuation, Vec<Range<usize>>) {
-        (self.beta_variant)(self, tuple, tp, obs_seq)
+        variant_0_b::insert_beta_variant(self, tuple, tp, obs_seq)
     }
 
     fn insert_time(self: &mut Self, obs_seq: &mut ObservationSequence, relevant_range: Range<usize>, tp: usize) -> Vec<(Valuation, Vec<Range<usize>>)> {
-        (self.time_variant)(self, obs_seq, relevant_range, tp)
+        variant_0_b::update_time_variant(self, obs_seq, relevant_range, tp)
     }
 
     fn clean_up(self: &mut Self, frontier_tp: usize, obs_seq: &mut ObservationSequence) -> bool{
-        (self.clean_up)(self, frontier_tp, obs_seq)
+        variant_0_b::clean_up(self, frontier_tp, obs_seq)
     }
 
     fn min_tp(self: &mut Self) -> Option<usize> {
@@ -303,33 +334,67 @@ impl OverlapFreePartialSequencesPast for BetaAlphaSequence0 {
     }
 }
 
+impl OverlapFreePartialSequencesPast for BetaAlphaSequence0Inf {
+    fn insert_alpha(self: &mut Self, tp: usize, _obs_seq: &mut ObservationSequence) -> Vec<(Valuation, Vec<Range<usize>>)> {
+        variant_0_inf::insert_alpha_variant(self, tp)
+    }
+
+    fn insert_beta(self: &mut Self, tuple: Valuation, tp: usize, _obs_seq: &mut ObservationSequence) -> (Valuation, Vec<Range<usize>>) {
+        variant_0_inf::insert_beta_variant(self, tuple, tp)
+    }
+
+    fn insert_time(self: &mut Self, _obs_seq: &mut ObservationSequence, _relevant_range: Range<usize>, _tp: usize) -> Vec<(Valuation, Vec<Range<usize>>)> {
+        vec![]
+    }
+
+    fn clean_up(self: &mut Self, frontier_tp: usize, _obs_seq: &mut ObservationSequence) -> bool{
+        variant_0_inf::clean_up(self, frontier_tp)
+    }
+
+    fn min_tp(self: &mut Self) -> Option<usize> {
+        let mut minimum = None;
+        for (_, past) in self.subscribers.iter() {
+            if let Some(sat) = past.beta_satisfactions_sat_0.get(0) {
+                if let Some(m) = minimum { minimum = Some(min(m, sat.tp)) } else { minimum = Some(sat.tp) }
+            }
+        }
+        minimum
+    }
+
+    fn contains_tp(self: &mut Self, tp: usize) -> bool {
+        self.satisfactions.contains(tp)
+    }
+}
+
+
+
 pub struct BetaAlphaSequenceA {
     pub(crate) satisfactions: PartialSequence,
     pub(crate) subscribers: HashMap<Vec<Constant>, PastSatsA>,
-    pub(crate) interval: TimeInterval,
+    pub(crate) interval: TimeInterval
+}
 
-    beta_variant: fn(&mut BetaAlphaSequenceA, Valuation, usize, &mut ObservationSequence) -> (Valuation, Vec<Range<usize>>),
-    alpha_variant: fn(&mut BetaAlphaSequenceA, usize, &mut ObservationSequence) -> Vec<(Valuation, Vec<Range<usize>>)>,
-    time_variant: fn(&mut BetaAlphaSequenceA, &mut ObservationSequence, Range<usize>, usize) -> Vec<(Valuation, Vec<Range<usize>>)>,
-
-    clean_up: fn(&mut BetaAlphaSequenceA, usize, &mut ObservationSequence) -> bool,
+pub struct BetaAlphaSequenceAInf {
+    pub(crate) satisfactions: PartialSequence,
+    pub(crate) subscribers: HashMap<Vec<Constant>, PastSatsA>,
+    pub(crate) interval: TimeInterval
 }
 
 impl OverlapFreePartialSequencesPast for BetaAlphaSequenceA {
     fn insert_alpha(self: &mut Self, tp: usize, obs_seq: &mut ObservationSequence) -> Vec<(Valuation, Vec<Range<usize>>)> {
-        (self.alpha_variant)(self, tp, obs_seq)
+        variant_a_b::insert_alpha_variant(self, tp, obs_seq)
     }
 
     fn insert_beta(self: &mut Self, tuple: Valuation, tp: usize, obs_seq: &mut ObservationSequence) -> (Valuation, Vec<Range<usize>>) {
-        (self.beta_variant)(self, tuple, tp, obs_seq)
+        variant_a_b::insert_beta_variant(self, tuple, tp, obs_seq)
     }
 
     fn insert_time(self: &mut Self, obs_seq: &mut ObservationSequence, relevant_range: Range<usize>, tp: usize) -> Vec<(Valuation, Vec<Range<usize>>)> {
-        (self.time_variant)(self, obs_seq, relevant_range, tp)
+        variant_a_b::update_time_variant(self, obs_seq, relevant_range, tp)
     }
 
     fn clean_up(self: &mut Self, frontier_tp: usize, obs_seq: &mut ObservationSequence) -> bool{
-        (self.clean_up)(self, frontier_tp, obs_seq)
+        variant_a_b::clean_up(self, frontier_tp, obs_seq)
     }
 
     fn min_tp(self: &mut Self) -> Option<usize> {
@@ -351,56 +416,38 @@ impl OverlapFreePartialSequencesPast for BetaAlphaSequenceA {
     }
 }
 
-pub fn init_overlap_free_partial_since(interval: TimeInterval) -> Box<dyn OverlapFreePartialSequencesPast> {
-    let is_infinite = interval.is_infinite();
-    let based_0 = interval.get_raw_start() == 0;
+impl OverlapFreePartialSequencesPast for BetaAlphaSequenceAInf {
+    fn insert_alpha(self: &mut Self, tp: usize, obs_seq: &mut ObservationSequence) -> Vec<(Valuation, Vec<Range<usize>>)> {
+        variant_a_inf::insert_alpha_variant(self, tp, obs_seq)
+    }
 
-    if based_0 {
-        let abs0 = if is_infinite {
-            BetaAlphaSequence0 {
-                satisfactions: PartialSequence::empty(),
-                subscribers: HashMap::new(),
-                interval,
-                beta_variant: variant_0_inf::insert_beta_variant,
-                alpha_variant: variant_0_inf::insert_alpha_variant,
-                time_variant: variant_0_inf::update_time_variant,
-                clean_up: variant_0_inf::clean_up,
-            }
-        } else {
-            BetaAlphaSequence0 {
-                satisfactions: PartialSequence::empty(),
-                subscribers: HashMap::new(),
-                interval,
-                beta_variant: variant_0_b::insert_beta_variant,
-                alpha_variant: variant_0_b::insert_alpha_variant,
-                time_variant: variant_0_b::update_time_variant,
-                clean_up: variant_0_b::clean_up,
-            }
-        };
-        Box::new(abs0)
-    } else {
-        let abs_a = if is_infinite {
-            BetaAlphaSequenceA {
-                satisfactions: PartialSequence::empty(),
-                subscribers: HashMap::new(),
-                interval,
-                beta_variant: variant_a_inf::insert_beta_variant,
-                alpha_variant: variant_a_inf::insert_alpha_variant,
-                time_variant: variant_a_inf::update_time_variant,
-                clean_up: variant_a_inf::clean_up,
-            }
-        } else {
-            BetaAlphaSequenceA {
-                satisfactions: PartialSequence::empty(),
-                subscribers: HashMap::new(),
-                interval,
+    fn insert_beta(self: &mut Self, tuple: Valuation, tp: usize, obs_seq: &mut ObservationSequence) -> (Valuation, Vec<Range<usize>>) {
+        variant_a_inf::insert_beta_variant(self, tuple, tp, obs_seq)
+    }
 
-                beta_variant: variant_a_b::insert_beta_variant,
-                alpha_variant: variant_a_b::insert_alpha_variant,
-                time_variant: variant_a_b::update_time_variant,
-                clean_up: variant_a_b::clean_up,
+    fn insert_time(self: &mut Self, obs_seq: &mut ObservationSequence, relevant_range: Range<usize>, tp: usize) -> Vec<(Valuation, Vec<Range<usize>>)> {
+        variant_a_inf::update_time_variant(self, obs_seq, relevant_range, tp)
+    }
+
+    fn clean_up(self: &mut Self, frontier_tp: usize, obs_seq: &mut ObservationSequence) -> bool{
+        variant_a_inf::clean_up(self, frontier_tp, obs_seq)
+    }
+
+    fn min_tp(self: &mut Self) -> Option<usize> {
+        let mut minimum = None;
+        for (_, past) in self.subscribers.iter() {
+            if let Some(sat) = past.beta_satisfactions_sat_a.get(0) {
+                if let Some(m) = minimum { minimum = Some(min(m, sat.prev_tp)) } else { minimum = Some(sat.prev_tp) }
             }
-        };
-        Box::new(abs_a)
+
+            if let Some(sat) = past.parked.get(0) {
+                if let Some(m) = minimum { minimum = Some(min(m, sat.current_tp)) } else { minimum = Some(sat.current_tp) }
+            }
+        }
+        minimum
+    }
+
+    fn contains_tp(self: &mut Self, tp: usize) -> bool {
+        self.satisfactions.contains(tp)
     }
 }

@@ -269,33 +269,88 @@ impl SearchableSatsA for FutureSatsA {
     }
 }
 
+pub fn init_overlap_free_partial_future(interval: TimeInterval) -> Box<dyn OverlapFreePartialSequencesFuture> {
+    if interval.is_infinite() {
+        if interval.get_raw_start() == 0 {
+            Box::new(BetaAlphaSequence0Inf {
+                satisfactions: PartialSequence::empty(),
+                subscribers: HashMap::new()
+            })
+        } else {
+            Box::new(BetaAlphaSequenceA {
+                satisfactions: PartialSequence::empty(),
+                subscribers: HashMap::new(),
+                interval
+            })
+        }
+    } else {
+        if interval.get_raw_start() == 0 {
+            Box::new(BetaAlphaSequence0 {
+                satisfactions: PartialSequence::empty(),
+                subscribers: HashMap::new(),
+                interval
+            })
+        } else {
+            Box::new(BetaAlphaSequenceA {
+                satisfactions: PartialSequence::empty(),
+                subscribers: HashMap::new(),
+                interval
+            })
+        }
+    }
+}
+
 pub struct BetaAlphaSequence0 {
     pub(crate) satisfactions: PartialSequence,
     pub(crate) subscribers: HashMap<Vec<Constant>, FutureSats0>,
-    pub(crate) interval: TimeInterval,
-
-    beta_variant: fn(&mut BetaAlphaSequence0, Valuation, usize, &mut ObservationSequence) -> (Valuation, Vec<Range<usize>>),
-    alpha_variant: fn(&mut BetaAlphaSequence0, usize, &mut ObservationSequence) -> Vec<(Valuation, Vec<Range<usize>>)>,
-    time_variant: fn(&mut BetaAlphaSequence0, &mut ObservationSequence, Range<usize>, usize) -> Vec<(Valuation, Vec<Range<usize>>)>,
-
-    clean_up: fn(&mut BetaAlphaSequence0, usize, &mut ObservationSequence, Option<&usize>) -> bool,
+    pub(crate) interval: TimeInterval
 }
+
+pub struct BetaAlphaSequence0Inf {
+    pub(crate) satisfactions: PartialSequence,
+    pub(crate) subscribers: HashMap<Vec<Constant>, FutureSats0>,
+}
+
 
 impl OverlapFreePartialSequencesFuture for BetaAlphaSequence0 {
     fn insert_alpha(self: &mut Self, tp: usize, obs_seq: &mut ObservationSequence) -> Vec<(Valuation, Vec<Range<usize>>)> {
-        (self.alpha_variant)(self, tp, obs_seq)
+        variant_0_b::insert_alpha_variant(self, tp, obs_seq)
     }
 
     fn insert_beta(self: &mut Self, tuple: Valuation, tp: usize, obs_seq: &mut ObservationSequence) -> (Valuation, Vec<Range<usize>>) {
-        (self.beta_variant)(self, tuple, tp, obs_seq)
+        variant_0_b::insert_beta_variant(self, tuple, tp, obs_seq)
     }
 
     fn insert_time(self: &mut Self, obs_seq: &mut ObservationSequence, relevant_range: Range<usize>, tp: usize) -> Vec<(Valuation, Vec<Range<usize>>)> {
-        (self.time_variant)(self, obs_seq, relevant_range, tp)
+        variant_0_b::update_time_variant(self, obs_seq, relevant_range, tp)
     }
 
     fn clean_up(self: &mut Self, frontier_tp: usize, obs_seq: &mut ObservationSequence, minimal_gap: Option<&usize>) -> bool{
-        (self.clean_up)(self, frontier_tp, obs_seq, minimal_gap)
+        variant_0_b::clean_up(self, frontier_tp, obs_seq, minimal_gap)
+    }
+
+    fn has_gap(self: &mut Self, tp: usize) -> Option<usize> {
+        self.satisfactions.has_gap(tp)
+    }
+
+    fn contains_tp(self: &mut Self, tp: usize) -> bool {
+        self.satisfactions.contains(tp)
+    }
+}
+
+impl OverlapFreePartialSequencesFuture for BetaAlphaSequence0Inf {
+    fn insert_alpha(self: &mut Self, tp: usize, _obs_seq: &mut ObservationSequence) -> Vec<(Valuation, Vec<Range<usize>>)> {
+        variant_0_inf::insert_alpha_variant(self, tp)
+    }
+
+    fn insert_beta(self: &mut Self, tuple: Valuation, tp: usize, _obs_seq: &mut ObservationSequence) -> (Valuation, Vec<Range<usize>>) {
+        variant_0_inf::insert_beta_variant(self, tuple, tp)
+    }
+
+    fn insert_time(self: &mut Self, _obs_seq: &mut ObservationSequence, _relevant_range: Range<usize>, _tp: usize) -> Vec<(Valuation, Vec<Range<usize>>)> { vec![] }
+
+    fn clean_up(self: &mut Self, frontier_tp: usize, _obs_seq: &mut ObservationSequence, minimal_gap: Option<&usize>) -> bool{
+        variant_0_inf::clean_up(self, frontier_tp, minimal_gap)
     }
 
     fn has_gap(self: &mut Self, tp: usize) -> Option<usize> {
@@ -310,30 +365,30 @@ impl OverlapFreePartialSequencesFuture for BetaAlphaSequence0 {
 pub struct BetaAlphaSequenceA {
     pub(crate) satisfactions: PartialSequence,
     pub(crate) subscribers: HashMap<Vec<Constant>, FutureSatsA>,
-    pub(crate) interval: TimeInterval,
+    pub(crate) interval: TimeInterval
+}
 
-    beta_variant: fn(&mut BetaAlphaSequenceA, Valuation, usize, &mut ObservationSequence) -> (Valuation, Vec<Range<usize>>),
-    alpha_variant: fn(&mut BetaAlphaSequenceA, usize, &mut ObservationSequence) -> Vec<(Valuation, Vec<Range<usize>>)>,
-    time_variant: fn(&mut BetaAlphaSequenceA, &mut ObservationSequence, Range<usize>, usize) -> Vec<(Valuation, Vec<Range<usize>>)>,
-
-    clean_up: fn(&mut BetaAlphaSequenceA, usize, &mut ObservationSequence, Option<&usize>) -> bool,
+pub struct BetaAlphaSequenceAInf {
+    pub(crate) satisfactions: PartialSequence,
+    pub(crate) subscribers: HashMap<Vec<Constant>, FutureSatsA>,
+    pub(crate) interval: TimeInterval
 }
 
 impl OverlapFreePartialSequencesFuture for BetaAlphaSequenceA {
     fn insert_alpha(self: &mut Self, tp: usize, obs_seq: &mut ObservationSequence) -> Vec<(Valuation, Vec<Range<usize>>)> {
-        (self.alpha_variant)(self, tp, obs_seq)
+        variant_a_b::insert_alpha_variant(self, tp, obs_seq)
     }
 
     fn insert_beta(self: &mut Self, tuple: Valuation, tp: usize, obs_seq: &mut ObservationSequence) -> (Valuation, Vec<Range<usize>>) {
-        (self.beta_variant)(self, tuple, tp, obs_seq)
+        variant_a_b::insert_beta_variant(self, tuple, tp, obs_seq)
     }
 
     fn insert_time(self: &mut Self, obs_seq: &mut ObservationSequence, relevant_range: Range<usize>, tp: usize) -> Vec<(Valuation, Vec<Range<usize>>)> {
-        (self.time_variant)(self, obs_seq, relevant_range, tp)
+        variant_a_b::update_time_variant(self, obs_seq, relevant_range, tp)
     }
 
-    fn clean_up(self: &mut Self, frontier_tp: usize, obs_seq: &mut ObservationSequence, minimal_gap: Option<&usize>) -> bool{
-        (self.clean_up)(self, frontier_tp, obs_seq, minimal_gap)
+    fn clean_up(self: &mut Self, frontier_tp: usize, obs_seq: &mut ObservationSequence, minimal_gap: Option<&usize>) -> bool {
+        variant_a_b::clean_up(self, frontier_tp, obs_seq, minimal_gap)
     }
 
     fn has_gap(self: &mut Self, tp: usize) -> Option<usize> {
@@ -345,51 +400,28 @@ impl OverlapFreePartialSequencesFuture for BetaAlphaSequenceA {
     }
 }
 
-pub fn init_overlap_free_partial_future(interval: TimeInterval) -> Box<dyn OverlapFreePartialSequencesFuture> {
-    if interval.is_infinite() {
-        if interval.get_raw_start() == 0 {
-            Box::new(BetaAlphaSequence0 {
-                satisfactions: PartialSequence::empty(),
-                subscribers: HashMap::new(),
-                interval,
-                beta_variant: variant_0_inf::insert_beta_variant,
-                alpha_variant: variant_0_inf::insert_alpha_variant,
-                time_variant: variant_0_inf::update_time_variant,
-                clean_up: variant_0_inf::clean_up,
-            })
-        } else {
-            Box::new(BetaAlphaSequenceA {
-                satisfactions: PartialSequence::empty(),
-                subscribers: HashMap::new(),
-                interval,
-                beta_variant: variant_a_inf::insert_beta_variant,
-                alpha_variant: variant_a_inf::insert_alpha_variant,
-                time_variant: variant_a_inf::update_time_variant,
-                clean_up: variant_a_inf::clean_up,
-            })
-        }
-    } else {
-        if interval.get_raw_start() == 0 {
-            Box::new(BetaAlphaSequence0 {
-                satisfactions: PartialSequence::empty(),
-                subscribers: HashMap::new(),
-                interval,
-                beta_variant: variant_0_b::insert_beta_variant,
-                alpha_variant: variant_0_b::insert_alpha_variant,
-                time_variant: variant_0_b::update_time_variant,
-                clean_up: variant_0_b::clean_up,
-            })
-        } else {
-            Box::new(BetaAlphaSequenceA {
-                satisfactions: PartialSequence::empty(),
-                subscribers: HashMap::new(),
-                interval,
+impl OverlapFreePartialSequencesFuture for BetaAlphaSequenceAInf {
+    fn insert_alpha(self: &mut Self, tp: usize, obs_seq: &mut ObservationSequence) -> Vec<(Valuation, Vec<Range<usize>>)> {
+        variant_a_inf::insert_alpha_variant(self, tp, obs_seq)
+    }
 
-                beta_variant: variant_a_b::insert_beta_variant,
-                alpha_variant: variant_a_b::insert_alpha_variant,
-                time_variant: variant_a_b::update_time_variant,
-                clean_up: variant_a_b::clean_up,
-            })
-        }
+    fn insert_beta(self: &mut Self, tuple: Valuation, tp: usize, obs_seq: &mut ObservationSequence) -> (Valuation, Vec<Range<usize>>) {
+        variant_a_inf::insert_beta_variant(self, tuple, tp, obs_seq)
+    }
+
+    fn insert_time(self: &mut Self, obs_seq: &mut ObservationSequence, relevant_range: Range<usize>, tp: usize) -> Vec<(Valuation, Vec<Range<usize>>)> {
+        variant_a_inf::update_time_variant(self, obs_seq, relevant_range, tp)
+    }
+
+    fn clean_up(self: &mut Self, frontier_tp: usize, obs_seq: &mut ObservationSequence, minimal_gap: Option<&usize>) -> bool {
+        variant_a_inf::clean_up(self, frontier_tp, obs_seq, minimal_gap)
+    }
+
+    fn has_gap(self: &mut Self, tp: usize) -> Option<usize> {
+        self.satisfactions.has_gap(tp)
+    }
+
+    fn contains_tp(self: &mut Self, tp: usize) -> bool {
+        self.satisfactions.contains(tp)
     }
 }

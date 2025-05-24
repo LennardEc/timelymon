@@ -1,8 +1,7 @@
 use std::cmp::min;
 use std::collections::BTreeSet;
 use std::ops::Range;
-use crate::operators::data_structures::observation_sequence::ObservationSequence;
-use crate::operators::data_structures::overlap_free_partial_sequences::future_until::overlap_free_partial_sequence::{BetaAlphaSequence0, FutureSats0, SearchableSats0};
+use crate::operators::data_structures::overlap_free_partial_sequences::future_until::overlap_free_partial_sequence::{BetaAlphaSequence0Inf, FutureSats0, SearchableSats0};
 use crate::operators::data_structures::overlap_free_partial_sequences::future_until::shared_functionalities::{find_neighbours_sat_0, init_sat_0, insert_beta_relevant_sequence};
 use crate::operators::data_structures::overlap_free_partial_sequences::partial_sequence::ReducedSatisfactionDs;
 use crate::operators::data_structures::overlap_free_partial_sequences::types::FutureSat0;
@@ -10,7 +9,7 @@ use crate::operators::data_structures::shared_functionalities::{max_tp, min_tp};
 use crate::types::Intervals::{Interval, Literal};
 use crate::types::{Intervals, Valuation};
 
-pub fn insert_beta_variant(beta_alpha: &mut BetaAlphaSequence0, valuation: Valuation, tp: usize, _obs_seq: &mut ObservationSequence) -> (Valuation, Vec<Range<usize>>) {
+pub fn insert_beta_variant(beta_alpha: &mut BetaAlphaSequence0Inf, valuation: Valuation, tp: usize) -> (Valuation, Vec<Range<usize>>) {
     // deduplicate here
     if let Some(sats) = beta_alpha.subscribers.get(&valuation) {
         if sats.timepoints.contains(&tp) { return (valuation, vec![]) }
@@ -30,7 +29,7 @@ pub fn insert_beta_variant(beta_alpha: &mut BetaAlphaSequence0, valuation: Valua
     insert_into_sats(beta_alpha, valuation, sat)
 }
 
-fn insert_into_sats(beta_alpha: &mut BetaAlphaSequence0, valuation: Valuation, sat: FutureSat0) -> (Valuation, Vec<Range<usize>>) {
+fn insert_into_sats(beta_alpha: &mut BetaAlphaSequence0Inf, valuation: Valuation, sat: FutureSat0) -> (Valuation, Vec<Range<usize>>) {
     if let Some(sats) = beta_alpha.subscribers.get_mut(&valuation) {
         sats.timepoints.insert(sat.tp);
         sats.min_tp = min_tp(sats.min_tp, sat.tp);
@@ -191,7 +190,7 @@ fn handle_pred_succ(betas: &mut FutureSats0, sat: FutureSat0, pred_index: usize,
 
 
 
-pub fn insert_alpha_variant(beta_alpha: &mut BetaAlphaSequence0, tp: usize, _obs_seq: &mut ObservationSequence) -> Vec<(Valuation, Vec<Range<usize>>)> {
+pub fn insert_alpha_variant(beta_alpha: &mut BetaAlphaSequence0Inf, tp: usize) -> Vec<(Valuation, Vec<Range<usize>>)> {
     if let Some(new_interval) = beta_alpha.satisfactions.insert(tp) {
         let mut result = Vec::with_capacity(4);
         for (valuation, sats) in beta_alpha.subscribers.iter_mut() {
@@ -268,14 +267,7 @@ fn insert_alpha_sats_update_multiple(sats: &mut FutureSats0, new_interval: Inter
     None
 }
 
-
-
-
-
-pub fn update_time_variant(_beta_alpha: &mut BetaAlphaSequence0, _obs_seq: &mut ObservationSequence, _relevant_range: Range<usize>, _tp: usize) -> Vec<(Valuation, Vec<Range<usize>>)> { vec![] }
-
-
-pub fn clean_up(beta_alpha: &mut BetaAlphaSequence0, frontier_tp: usize, _obs_seq: &mut ObservationSequence, minimal_gap: Option<&usize>) -> bool {
+pub fn clean_up(beta_alpha: &mut BetaAlphaSequence0Inf, frontier_tp: usize, minimal_gap: Option<&usize>) -> bool {
     beta_alpha.subscribers.retain(|_, betas| {
         betas.timepoints.remove(&frontier_tp);
         let mut remove = false;
