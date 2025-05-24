@@ -3,7 +3,7 @@ use std::ops::Range;
 use crate::operators::data_structures::observation_sequence::{ObservationSequence, TimeSeq};
 use crate::operators::data_structures::observation_sequence::InfinityIntervalsReturn::{Interval, Literal};
 use crate::operators::data_structures::observation_sequence::TimeMode::Past;
-use crate::operators::data_structures::overlap_free_sequences::past_once::overlap_free_sequence::{BetaSatisfaction0, OverlapFreeSequencesPast};
+use crate::operators::data_structures::overlap_free_sequences::past_once::overlap_free_sequence::{BetaSatisfaction0};
 use crate::operators::data_structures::overlap_free_sequences::past_once::shared_functionalities::{find_neighbours, range_0_b};
 use crate::operators::data_structures::overlap_free_sequences::shared_logic::collect_compressed_intervals_0b;
 use crate::operators::data_structures::types::CompressedUpdateVariant0b::{Compressed, Uncompressed};
@@ -16,7 +16,7 @@ pub fn insert_variant_0_b(betas: &mut BetaSatisfaction0, tp: usize, time_interva
     let tmp_sats = process_data_once_0_b(tp, time_interval, obs_seq);
     betas.min_tp = min_tp(betas.min_tp, tp);
     betas.max_tp = max_tp(betas.max_tp, tp);
-    (betas.insert_data)(betas, tp, tmp_sats.start, tmp_sats.end, true)
+    once_insert_0_b(betas, tp, tmp_sats.start, tmp_sats.end, true)
 }
 
 fn process_data_once_0_b(tp: usize, interval: TimeInterval, obs_seq : &mut ObservationSequence) -> Range<usize> {
@@ -37,7 +37,7 @@ fn process_data_once_0_b(tp: usize, interval: TimeInterval, obs_seq : &mut Obser
 pub fn update_variant_0_b(betas: &mut BetaSatisfaction0, time_interval: TimeInterval, obs_seq: &mut ObservationSequence, relevant_tp: Range<usize>) -> Vec<Range<usize>> {
     match range_0_b(relevant_tp.start, relevant_tp.end, &betas.satisfactions_sat_0, betas.min_tp, betas.max_tp) {
         (Some(lower_ind), Some(upper_ind)) => {
-            (betas.process_time)(betas, time_interval, obs_seq, lower_ind..upper_ind+1)
+            process_time_once_0_b(betas, time_interval, obs_seq, lower_ind..upper_ind+1)
         }
         (_,_) => vec![]
     }
@@ -104,7 +104,7 @@ fn remove_loop(betas: &mut BetaSatisfaction0, index: usize, highest: usize) -> (
     (remove_stack, off_set, update_counter)
 }
 
-pub fn once_insert_0_b(betas: &mut BetaSatisfaction0, tp: usize, lowest: usize, highest: usize, init: bool) -> Vec<Range<usize>> {
+fn once_insert_0_b(betas: &mut BetaSatisfaction0, tp: usize, lowest: usize, highest: usize, init: bool) -> Vec<Range<usize>> {
     if betas.timepoints.contains(&tp) { return vec![] }
 
     betas.timepoints.insert(tp);
@@ -183,7 +183,7 @@ fn once_handle_pred_succ(betas: &mut BetaSatisfaction0, highest: usize, pred_ind
 }
 
 
-pub fn process_time_once_0_b(betas: &mut BetaSatisfaction0, time_interval: TimeInterval, obs_seq: &mut ObservationSequence, range: Range<usize>) -> Vec<Range<usize>> {
+fn process_time_once_0_b(betas: &mut BetaSatisfaction0, time_interval: TimeInterval, obs_seq: &mut ObservationSequence, range: Range<usize>) -> Vec<Range<usize>> {
     let mut pending_updates_raw = Vec::new();
     for index in range {
         if let Some(new_upper) = handle_once_time_0_b(betas.satisfactions_sat_0[index].tp, obs_seq, time_interval) {

@@ -16,7 +16,7 @@ pub fn insert_variant_a_b(betas: &mut BetaSatisfactionA, tp: usize, time_interva
     let (start, end, init) = process_data_once_a_b(tp, time_interval, obs_seq);
     betas.min_tp = min_tp(betas.min_tp, tp);
     betas.max_tp = max_tp(betas.max_tp, tp);
-    (betas.insert_data)(betas, tp, start, end, init)
+    once_insert_a_b(betas, tp, start, end, init)
 }
 
 fn process_data_once_a_b(tp: usize, interval: TimeInterval, obs_seq : &mut ObservationSequence) -> (usize, usize, bool) {
@@ -36,7 +36,7 @@ fn process_data_once_a_b(tp: usize, interval: TimeInterval, obs_seq : &mut Obser
     if let Some(range) = res { (range.start, range.end, true) } else { (0, 0, false) }
 }
 
-pub fn once_insert_a_b(betas: &mut BetaSatisfactionA, tp: usize, lowest: usize, highest: usize, init: bool) -> Vec<Range<usize>> {
+fn once_insert_a_b(betas: &mut BetaSatisfactionA, tp: usize, lowest: usize, highest: usize, init: bool) -> Vec<Range<usize>> {
     //park or insert
     if !init { return park_a_b(betas, tp, lowest, highest, init) }
     if betas.timepoints.contains(&tp) { return vec![] }
@@ -217,33 +217,33 @@ pub fn update_variant_a_b(betas: &mut BetaSatisfactionA, time_interval: TimeInte
         // no parked values
         let lower_ind = lower_sats.unwrap();
         let upper_ind = upper_sats.unwrap();
-        (betas.process_time)(betas, time_interval, obs_seq, lower_ind..upper_ind+1)
+        process_time_once_a_b(betas, time_interval, obs_seq, lower_ind..upper_ind+1)
     } else if lower_sats.is_none() && upper_sats.is_none() && lower_park.is_some() && upper_park.is_some() {
         let mut res = Vec::new();
         let lower_parked_ind = lower_park.unwrap();
         let upper_parked_ind = upper_park.unwrap();
         for (sats_tp, sats_range) in process_unpark_once_a_b(betas, time_interval, obs_seq, lower_parked_ind..upper_parked_ind+1) {
-            res.append(&mut (betas.insert_data)(betas, sats_tp, sats_range.start, sats_range.end, true));
+            res.append(&mut once_insert_a_b(betas, sats_tp, sats_range.start, sats_range.end, true));
         }
         res
     } else {
         let mut res = Vec::new();
         let lower_ind = lower_sats.unwrap();
         let upper_ind = upper_sats.unwrap();
-        res.append(&mut (betas.process_time)(betas, time_interval, obs_seq, lower_ind..upper_ind+1));
+        res.append(&mut process_time_once_a_b(betas, time_interval, obs_seq, lower_ind..upper_ind+1));
 
         // parked values
         let lower_parked_ind = lower_park.unwrap();
         let upper_parked_ind = upper_park.unwrap();
         for (sats_tp, sats_range) in process_unpark_once_a_b(betas, time_interval, obs_seq, lower_parked_ind..upper_parked_ind+1) {
-            res.append(&mut (betas.insert_data)(betas, sats_tp, sats_range.start, sats_range.end, true));
+            res.append(&mut once_insert_a_b(betas, sats_tp, sats_range.start, sats_range.end, true));
         }
         res
     }
 }
 
 
-pub fn process_time_once_a_b(betas: &mut BetaSatisfactionA, time_interval: TimeInterval, obs_seq: &mut ObservationSequence, range: Range<usize>) -> Vec<Range<usize>> {
+fn process_time_once_a_b(betas: &mut BetaSatisfactionA, time_interval: TimeInterval, obs_seq: &mut ObservationSequence, range: Range<usize>) -> Vec<Range<usize>> {
     let mut pending_updates_raw = Vec::new();
     for index in range {
         let sat = betas.satisfactions_sat_a[index].clone();
