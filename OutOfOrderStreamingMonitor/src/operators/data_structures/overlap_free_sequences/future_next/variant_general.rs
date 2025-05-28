@@ -3,6 +3,7 @@ use crate::operators::data_structures::observation_sequence::{InfinityIntervalsR
 use crate::operators::data_structures::overlap_free_sequences::future_eventually::overlap_free_sequence::NextSatisfactionsGeneral;
 use crate::operators::data_structures::overlap_free_sequences::future_next::shared_functionalities::find_neighbours;
 use crate::operators::data_structures::overlap_free_sequences::types::{NextSat};
+use crate::operators::data_structures::types::CleanUp;
 use crate::operators::future_temporal::future_shared_functionalities::mem_until;
 use crate::timeunits::TimeInterval;
 
@@ -136,13 +137,30 @@ fn unpark_sats(betas: &mut NextSatisfactionsGeneral, time_interval: TimeInterval
     results
 }
 
-pub fn clean_up(betas: &mut NextSatisfactionsGeneral, frontier_tp: usize) -> bool {
-    let _ = betas.timepoints.remove(&frontier_tp);
+pub fn clean_up(betas: &mut NextSatisfactionsGeneral, frontier_tp: usize) -> CleanUp {
+    let mut running_index = 0usize;
+    let mut opt_up: Option<usize> = None;
 
-    let mut remove = false;
-    if let Some(prev) = betas.satisfactions.get(0) {
-        remove = prev.lowest <= frontier_tp; }
+    loop {
+        if let Some(prev) = betas.satisfactions.get(0) {
+            if prev.lowest <= frontier_tp { opt_up = Some(running_index); } else { break }
+        } else { break }
+        if running_index < betas.satisfactions.len() { running_index += 1 } else { break }
+    }
 
-    if remove { betas.satisfactions.remove(0); }
-    !(betas.satisfactions.is_empty() && betas.parked.is_empty())
+    if let Some(up) = opt_up {
+        if up+1 == betas.satisfactions.len() {
+            if betas.parked.is_empty() {
+                CleanUp::CleanUp
+            } else {
+                let _ = betas.satisfactions.clear();
+                CleanUp::Keep
+            }
+        } else {
+            let _ = betas.satisfactions.drain(0..=up);
+            CleanUp::Keep
+        }
+    } else {
+        CleanUp::Keep
+    }
 }

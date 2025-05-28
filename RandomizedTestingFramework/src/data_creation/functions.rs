@@ -1,5 +1,6 @@
 use std::collections::HashSet;
 use std::env::set_current_dir;
+use std::fmt::format;
 use std::fs;
 use std::fs::File;
 use std::io::{BufRead, BufReader, BufWriter};
@@ -119,21 +120,28 @@ pub fn purge_unused_predicates(name: String) {
 
         if let Ok(file) = File::open(format!("{name}.sig")) {
             let reader = BufReader::new(file);
-            let mut full_lines = vec![];
+            let mut full_lines = HashSet::new();
             for line in reader.lines() {
-                if let Ok(pred) = line { full_lines.push(pred); }
+                if let Ok(pred) = line { full_lines.insert(pred); }
             }
 
             if let Ok(file) = File::create(format!("{name}.sig")) {
                 let mut writer = BufWriter::new(file);
                 for line in full_lines {
                     if let Expr::Fact(pred_name, _) = generate_evaluation_plan(&parse_formula(&*line)) {
-                        if preds.contains(&pred_name) { let _ = writeln!(writer, "{}", line); }
+                        if preds.contains(&pred_name) {
+                            let _ = writeln!(writer, "{}", line); }
                     }
                 }
             }
         }
     }
+}
+
+#[test]
+fn ttttt() {
+    let x = format!("/Users/krq770/CLionProjects/timelymon/data/Experiments/Operators_15/Free_variables_2/op15fv2i{}/op15fv2i{}", 2, 2);
+    purge_unused_predicates(x);
 }
 
 pub fn generate_formula(setup: FormulaGeneratorSetup, num_op: usize, fv: usize, retry_limit: usize) {

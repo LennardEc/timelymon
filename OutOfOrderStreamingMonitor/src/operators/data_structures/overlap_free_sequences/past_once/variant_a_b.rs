@@ -119,6 +119,8 @@ fn once_handle_pred_succ(betas: &mut BetaSatisfactionA, highest: usize, pred_ind
 
 
 fn park_a_b(betas: &mut BetaSatisfactionA, tp: usize, lowest: usize, highest: usize, init: bool) -> Vec<Range<usize>> {
+    betas.min_tp_parked = min_tp(betas.min_tp_parked, tp);
+    betas.max_tp_parked = max_tp(betas.max_tp_parked, tp);
     if betas.parked.is_empty() {
         betas.parked.push(PastSatA::new((tp, lowest, highest, init)));
     } else {
@@ -206,12 +208,17 @@ fn process_unpark_once_a_b(betas: &mut BetaSatisfactionA, time_interval: TimeInt
         offset += 1;
     }
 
+    if betas.parked.is_empty() {
+        betas.min_tp_parked = None;
+        betas.max_tp_parked = None;
+    }
+
     pending_updates
 }
 
 pub fn update_variant_a_b(betas: &mut BetaSatisfactionA, time_interval: TimeInterval, obs_seq: &mut ObservationSequence, relevant_tp: Range<usize>) -> Vec<Range<usize>> {
     let (lower_sats, upper_sats) = range_a_b(relevant_tp.start, relevant_tp.end, &betas.satisfactions_sat_a, betas.min_tp, betas.max_tp);
-    let (lower_park, upper_park) = range_a_b(relevant_tp.start, relevant_tp.end, &betas.parked, betas.min_tp, betas.max_tp);
+    let (lower_park, upper_park) = range_a_b(relevant_tp.start, relevant_tp.end, &betas.parked, betas.min_tp_parked, betas.max_tp_parked);
 
     if lower_sats.is_none() && upper_sats.is_none() && lower_park.is_none() && upper_park.is_none() { return vec![] }
 

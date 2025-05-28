@@ -1,5 +1,11 @@
 use std::ops::Range;
 
+#[derive(PartialEq, Eq)]
+pub enum CleanUp {
+    CleanUp,
+    Keep
+}
+
 #[derive(Clone, Debug)]
 pub enum CompressedUpdateVariant0b {
     Uncompressed(usize, usize),

@@ -16,5 +16,6 @@ tabled = "*"
 sha2 = "0.10"
 serde_json = "1.0"
 walkdir = "2.3"
+dialoguer = "0.11"
 
 checksums = "*"

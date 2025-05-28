@@ -8,6 +8,7 @@ mod check_sum;
 extern crate ooomonitor;
 extern crate clap;
 extern crate nom;
+extern crate dialoguer;
 
 use std::fs::{DirBuilder, File};
 use std::path::{Path, PathBuf};
@@ -19,6 +20,7 @@ use std::io::Read;
 use std::ops::Range;
 use std::process::Command;
 use std::time::{Duration, SystemTime, UNIX_EPOCH};
+use dialoguer::{Input, Select};
 use serde::{Deserialize, Serialize};
 use ooomonitor::{Expr, generate_evaluation_plan, parse_formula};
 
@@ -234,8 +236,13 @@ impl ExecuteRerunableExperiment for RerunableExperiment {
                 .get(num).unwrap().clone();
 
             let blue_prints = extract_base_blue_prints(generate_evaluation_plan(&parse_formula(&*formula)));
+            let mut checker = HashSet::new();
             let mut preds = HashSet::new();
-            for pred in blue_prints { if let Expr::Fact(_, _) = pred { preds.insert(pred); } }
+            for pred in blue_prints {
+                if let Expr::Fact(n, args) = pred.clone() {
+                    if checker.insert((n, args.len())) { preds.insert(pred); }
+                }
+            }
             let mut sig = "".to_string();
             for blue in preds.iter() {
                 if let Expr::Fact(name, args) = blue {
@@ -371,10 +378,8 @@ impl ExecuteRerunableExperiment for RerunableExperiment {
         let mut prev_res = self.load_previous_results(self.experiment_data.name.clone());
         let meta_data = PersistedExperimentMetaData { git_summaries: get_git_summaries(self.experiment_data.data_setup.set_of_tools.clone()), };
         prev_res.push((meta_data, self.experiment_result.clone()));
-
         create_data_base(self.experiment_data.name.clone(),&mut prev_res);
         // get git summaries and unix time
-
     }
 
     fn store_experiment_setup(&mut self, name: String) {
@@ -412,43 +417,150 @@ impl ExecuteRerunableExperiment for RerunableExperiment {
 
 fn main() {
     // todo cli
-    fn ranges_to_flat_vec(vss: Vec<Range<usize>>) -> Vec<usize> {
-        let mut res = Vec::new();
-        for vs in vss { for v in vs { res.push(v); } }
-        res
+    fn _ranges_to_flat_vec(vss: Vec<Range<usize>>) -> Vec<usize> {
+        vss.into_iter().flat_map(|vs|{ vs.collect::<Vec<usize>>() }).collect()
     }
 
-    // todo consider code coverage of the benchmark for VeriMon,
-    // todo use temporal data gulf
+    fn _exisitng_runs(dir_path: String) -> Option<Vec<PathBuf>> {
+        let dir = Path::new(&dir_path);
 
-    let dt = ExperimentSetup {
-        operator_number_settings: vec![5,10,15,20,25,30,35,40],//,20,25],//15, 25, 35],//, 40, 60],
-        free_variables_number_settings: vec![2, 4],//, 10],
-        number_of_formulas_per_setting: ranges_to_flat_vec(vec![0..9]),
-        // todo consider functions to generate trace length that show behaviour
-        length_of_data_set: vec![50],
-        number_of_runs_per_setting: 1,
-        number_of_workers: vec![1,6],
-        set_of_tools: vec![Tools::TimelyMon, Tools::MonPoly, Tools::VeriMon],
-        input_modes: vec![InputMode::InOrder, InputMode::Reverse, InputMode::Delay, InputMode::OooEpoch],
-        delay_std_dev: 25.0,
-        maximum_distance: 5,
-    };
+        if dir.is_dir() {
+            let mut settings = Vec::new();
+            for entry in fs::read_dir(dir).unwrap() {
+                let entry = entry.unwrap();
+                let path = entry.path();
 
-    // todo generalise for subsets and other language
-    let fgs = FormulaGeneratorSetup {
-        sig_file: None, out_file: None, seed: None,
-        num_preds: 10, max_arity: 5, non_zero: false, aggregation: false,
-        prob_and: None, prob_or: None, prob_eand: None,
-        prob_nand: None, prob_rand: None, prob_prev: None, prob_once: Some(0.4), prob_next: None,
-        prob_eventually: Some(0.4), prob_since: None, prob_until: None,
-        prob_exists: None, prob_let: None, prob_aggreg: None,
-    };
+                if path.is_file() {
+                    let file_name = path.file_name().unwrap().to_str().unwrap();
+                    if !file_name.contains('.') { settings.push(path); }
+                }
+            }
 
-    //let mut x = RerunableExperiment::init_from_existing(format!("Test"));
-    let mut x = RerunableExperiment::init("BaseLine".to_string(), dt, fgs, 100, 1, 15, true);
+            if settings.is_empty() { None } else { Some(settings) }
+        } else {
+            None
+        }
+    }
 
-    x.run_experiment();
-    x.analyze_experiments();
-    x.store_experiment_setup(format!("BaseLine"));
+    fn _change_parameters(re: RerunableExperiment) -> RerunableExperiment {
+        let options = vec!["Edit Tools", "Edit Input Modes", "Continue"];
+        let mut re = re;
+        loop {
+            let choice = Select::new().with_prompt("\nChange, Add, remove Settings").items(&options).interact().unwrap();
+            if choice == 0usize {
+                //let options = vec!["Edit Tools", "Edit Input Modes"];
+                //let choice = Select::new().with_prompt("Remove Tools").items(&options).interact().unwrap();
+            } else if choice == 1usize {
+                let options = re.experiment_data.data_setup.input_modes.clone().into_iter().map(|x| x.to_string()).collect::<Vec<String>>();
+                let choice = Select::new().with_prompt("Remove Input mode").items(&options).interact().unwrap();
+                re.experiment_data.data_setup.input_modes.remove(choice);
+            } else {
+                return re;
+            }
+
+            let choice = Select::new().with_prompt("Continue or accept changes").items(&vec!["Continue", "Accept"]).interact().unwrap();
+            if choice == 1usize {
+                return re
+            }
+        }
+    }
+
+
+    fn _create_new_setting() -> RerunableExperiment {
+        fn __valid_name() -> String {
+            let existing_opt = _exisitng_runs(PATH_TO_LOCAL_STORAGE.to_string());
+            if let Some(existing) = existing_opt {
+                let v = existing.clone().into_iter().map(|path| {
+                    path.components().last().unwrap().as_os_str().to_str().unwrap().to_string()
+                }).collect::<Vec<String>>();
+
+                loop {
+                    let tmp_name: String = Input::new().with_prompt("Enter Experiment Name").interact_text().unwrap();
+                    if v.contains(&tmp_name) {
+                        println!("Name is already taken")
+                    } else {
+                        return tmp_name
+                    }
+                }
+            } else {
+                let tmp_name: String = Input::new().with_prompt("Enter Experiment Name").interact_text().unwrap();
+                tmp_name
+            }
+        }
+
+        fn __formula_generator_settings() -> FormulaGeneratorSetup {
+            let fgs = FormulaGeneratorSetup {
+                sig_file: None, out_file: None, seed: None,
+                num_preds: 10, max_arity: 5, non_zero: false, aggregation: false,
+                prob_and: None, prob_or: None, prob_eand: None,
+                prob_nand: None, prob_rand: None, prob_prev: None, prob_once: Some(0.4), prob_next: None,
+                prob_eventually: Some(0.4), prob_since: None, prob_until: None,
+                prob_exists: None, prob_let: None, prob_aggreg: None,
+            };
+            todo!()
+        }
+
+        fn __experiment_setup() -> ExperimentSetup {
+            let dt = ExperimentSetup {
+                operator_number_settings: vec![5,10,15,20,25,30,35,40],//,20,25],//15, 25, 35],//, 40, 60],
+                free_variables_number_settings: vec![2, 4],//, 10],
+                number_of_formulas_per_setting: _ranges_to_flat_vec(vec![0..9]),
+                length_of_data_set: vec![50],
+                number_of_runs_per_setting: 1,
+                number_of_workers: vec![1,6],
+                set_of_tools: vec![Tools::TimelyMon, Tools::MonPoly, Tools::VeriMon],
+                input_modes: vec![InputMode::InOrder, InputMode::Reverse, InputMode::Delay, InputMode::OooEpoch],
+                delay_std_dev: 25.0,
+                maximum_distance: 5,
+            };
+            todo!()
+        }
+
+        let name = __valid_name();
+        let retry_limit = Input::new().with_prompt("Enter Retry limit").interact_text().unwrap_or(100usize);
+        let minimal_threshold = Input::new().with_prompt("Enter Minimal Threshold ").interact_text().unwrap_or(1usize);
+        let time_out_secs = Input::new().with_prompt("Enter Maximal Threshold").interact_text().unwrap_or(15usize);
+        let to_verify = true;
+
+        RerunableExperiment::init(
+            name, __experiment_setup(), __formula_generator_settings(),
+            retry_limit, minimal_threshold,
+            time_out_secs, to_verify
+        )
+    }
+
+    let existing_settings_opt = _exisitng_runs(PATH_TO_LOCAL_STORAGE.to_string());
+    let op_opt = vec!["Run, Analyze and Store", "Run and Store", "Run and Analyze", "Analyze"];
+    let operations = Select::new().with_prompt("\nChoose operations").items(&op_opt).interact().unwrap();
+
+    let mut experiment = if existing_settings_opt.is_some() {
+        let choice = Select::new().with_prompt("\nUse an existing Setting").items(&vec!["Yes", "No"]).interact().unwrap();
+        if choice == 0usize {
+            let existing_runs = existing_settings_opt.unwrap();
+            let options: Vec<String> = existing_runs.clone().into_iter().map(|path| {
+                path.components().last().unwrap().as_os_str().to_str().unwrap().to_string()
+            }).collect();
+            let path_index = Select::new().with_prompt("Choose an existing Setting").items(&options).interact().unwrap();
+            println!("iiiii");
+            let ex = RerunableExperiment::init_from_existing(options[path_index].clone());
+            // select and unselect tools and modes
+            println!("Changing parameters");
+            _change_parameters(ex)
+        } else { _create_new_setting() }
+    } else { _create_new_setting() };
+
+
+    if operations == 0usize {
+        experiment.run_experiment();
+        experiment.analyze_experiments();
+        experiment.store_experiment_setup(experiment.experiment_data.name.clone());
+    } else if operations == 1usize {
+        experiment.run_experiment();
+        experiment.store_experiment_setup(experiment.experiment_data.name.clone());
+    } else if operations == 2usize {
+        experiment.run_experiment();
+        experiment.analyze_experiments();
+    } else {
+        experiment.analyze_experiments();
+    }
 }

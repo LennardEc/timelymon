@@ -531,3 +531,5 @@ fn get_files_in_dir(path: String) -> Option<Vec<PathBuf>> {
 
     Some(files)
 }
+
+//todo automated strategy

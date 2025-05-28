@@ -567,10 +567,10 @@ impl<G: Scope<Timestamp = TDataTime>> PastOperators<G> for MonitorStream<G> {
                 /*for tp in notifier.process_until(vec![data_input.frontier().frontier().as_option(), time_input.frontier().frontier().as_option()]) {
                     //counter += 1;
                     betas.retain(|_, beta| {
-                        !beta.clean_up(tp, interval, &mut obs_seq)
+                        !beta.clean_up(tp, &mut obs_seq)
                     });
 
-                    let mut flag = false;
+                    /*let mut flag = false;
                     let mut min_active_tp = 0usize;
                     for (_, beta) in betas.iter_mut() {
                         if let Some(tp) = beta.min_tp() {
@@ -583,8 +583,9 @@ impl<G: Scope<Timestamp = TDataTime>> PastOperators<G> for MonitorStream<G> {
                     if flag && min_active_tp > 0 {
                         let to_remove = min_active_tp-1;
                         if to_remove <= tp { obs_seq.clean_up(to_remove); }
-                    }
+                    }*/
                 }*/
+
                 //println!("time_input.frontier() {:?}\ndata_input.frontier() {:?}\n", time_input.frontier.frontier(), data_input.frontier.frontier());
                 time_notifier.for_each(&[time_input.frontier()], |time, _| {
                     //println!("upgrade {:?}", cap);

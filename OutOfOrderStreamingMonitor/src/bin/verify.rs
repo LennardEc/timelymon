@@ -43,13 +43,14 @@ pub struct ProgArgs {
 }
 
 fn eventually(interval: String, interval1: String) -> String {
-    //format!("EVENTUALLY {} (EVENTUALLY {} B(a,b))", &interval, interval1)
+    //format!("EVENTUALLY {} (EXISTS b. (EVENTUALLY {} B(a,b)))", &interval, interval1)
+    format!("(EVENTUALLY {} B(a,b))", &interval)
     //format!("TRUE UNTIL {} (TRUE UNTIL {} B(a,b))", &interval, interval1)
     //format!("ONCE {} (EVENTUALLY {} B(a,b))", &interval, interval1)
     //format!("ONCE {} (ONCE {} B(a,b))", &interval, interval1)
     //format!("(A(x,y) AND C(a,b)) AND NOT B(x,y)")
     //format!("A(x, y, z) AND NOT C(z, x)")
-    format!("(ONCE {} A(4,y)) AND (ONCE {} B(y,1))", &interval, &interval1)
+    //format!("(ONCE {} A(4,y)) AND (ONCE {} B(y,1))", &interval, &interval1)
     //format!("NEXT {} (NEXT {} B(a,b))", &interval, interval1)
     //format!("TRUE SINCE {} (TRUE SINCE {} B(a,b))", &interval, interval1)
     //format!("(EXISTS b. A(a,b) UNTIL {} B(a,b))", &interval)
@@ -148,10 +149,11 @@ fn prepare_formula(file_path: String, str: String) {
 fn main() {
     let num_runs = ProgArgs::from_args().n_runs;
     let num_workers = ProgArgs::from_args().worker;
-    let data_specs = vec![50];//, 100, 250];
+    let data_specs = vec![250];//, 100, 250];
     let is_since = false; match ProgArgs::from_args().since { 0 => false, _ => true };
     let formulas = vec!["Negated_Triangle"];//, "Star", "Triangle", "Linear"];
-    let intervals = vec![("[0,999)", "[0,999)")];//, ("[12,*)", "[15,*)"), ("[11,*)", "[11,*)"), ("[33,*)", "[33,*)"), ("[1,*)", "[44,*)")];
+    let intervals = vec![("[1,1]", "[3,3]")];//, ("[0,11]", "[3,8]"), ("[16,18)", "[0,99)"), ("[6,99)", "[0,11]"), ("[33,99)", "[33,50)")];
+    vec![("[0,999)", "[0,999)"), ("[12,*)", "[15,*)"), ("[11,*)", "[11,*)"), ("[33,*)", "[33,*)"), ("[1,*)", "[44,*)")];
     vec![("[1,1]", "[0,3]"), ("[0,11]", "[3,8]"), ("[16,18)", "[0,12)"), ("[6,13)", "[0,11]"), ("[33,43)", "[33,50)")];
     vec![("[1,1]", "[0,3]"), ("[0,11]", "[3,8]"), ("[16,18)", "[0,*)"), ("[6,*)", "[0,11]"), ("[33,*)", "[33,50)")];
         vec![("[0,12)", "[0,7)")];//, ("[0,4]", "[0,5]"), ("[0,0]", "[0,33]"), ("[0, 12]", "[0,50]")];
@@ -224,11 +226,11 @@ fn main() {
             let formula = get_formula(formula_name, interval.0.to_string(), interval.1.to_string(), is_since);
             println!("{}", formula);
             let functions = vec![
-                ("".to_string(), InOrder),
-                ("reverse_".to_string(), Reverse),
+                //("".to_string(), InOrder),
+                //("reverse_".to_string(), Reverse),
                 ("reorder_epoch_".to_string(), OooEpoch),
                 //("reorder_tuple_".to_string(), OooTuple),
-                ("delay_input".to_string(), Delay)
+                //("delay_input".to_string(), Delay)
             ];
             for i in 0..num_runs {
                 for (name, mode) in functions.clone() {
@@ -326,7 +328,7 @@ fn input_function(policy: String, path_data: String, path_result: String, worker
             let mut indices : Vec<usize> = (0..times.len()).collect();
             indices.shuffle(&mut rng);
 
-            //let indices = read_usize_vector_from_file();
+            let indices = read_usize_vector_from_file();
 
             let mut tmp_times = Vec::with_capacity(times.len());
             let mut tmp_datas = Vec::with_capacity(datas.len());
@@ -427,6 +429,7 @@ fn input_function(policy: String, path_data: String, path_result: String, worker
 
     let tree = build_btree(actual_res);
     let l = tree.len();
+    //println!("Actual: {:?}\nExpect: {:?}", tree, expected);
     let verdict = verify_results(tree, expected);
     assert!(verdict);
     println!("---- Number of Time points {:?} ---- tuples {:?}", l, c);

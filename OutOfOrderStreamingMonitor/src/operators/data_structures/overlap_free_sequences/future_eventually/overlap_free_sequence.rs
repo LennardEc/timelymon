@@ -1,6 +1,5 @@
 use std::collections::BTreeSet;
 use std::ops::Range;
-use crate::constants::RESERVED_EXTRA_SPACE;
 use crate::operators::data_structures::observation_sequence::ObservationSequence;
 use crate::operators::data_structures::overlap_free_sequences::future_eventually::variant_0_b::{insert_variant_0_b, update_variant_0_b};
 use crate::operators::data_structures::overlap_free_sequences::future_eventually::variant_0_inf::{insert_variant_0_inf};
@@ -10,14 +9,15 @@ use crate::operators::data_structures::overlap_free_sequences::future_next::vari
 use crate::operators::data_structures::overlap_free_sequences::shared_logic::temporal_inner_join;
 use crate::operators::data_structures::overlap_free_sequences::types::{FutureSat0, FutureSatA, NextSat, TemporalSatisfactionSequence};
 use crate::operators::data_structures::satisfaction_sequence::types::SatsIntervals;
-use crate::operators::data_structures::shared_functionalities::max_tp;
+use crate::operators::data_structures::shared_functionalities::{max_tp, to_clean_up_or_not_to_clean_up};
+use crate::operators::data_structures::types::CleanUp;
 use crate::timeunits::TimeInterval;
 use crate::types::{MultiTemporal, TransmissionRange};
 
 pub trait OverlapFreeSequencesFuture {
     fn insert_beta(self: &mut Self, tp:usize, obs_seq: &mut ObservationSequence) -> Vec<Range<usize>>;
     fn update(self: &mut Self, obs_seq: &mut ObservationSequence, relevant_tp: Range<usize>) -> Vec<Range<usize>>;
-    fn clean_up(self: &mut Self, frontier_tp: usize, obs_seq: &mut ObservationSequence) -> bool;
+    fn clean_up(self: &mut Self, frontier_tp: usize, obs_seq: &mut ObservationSequence) -> CleanUp;
     fn set_max_tp(self: &mut Self, max_tp: usize);
 }
 
@@ -39,6 +39,8 @@ pub fn init_overlap_free_future_eventually_multi(interval: TimeInterval) -> Box<
                 parked: Vec::new(),
                 min_tp: None,
                 max_tp: None,
+                min_tp_parked: None,
+                max_tp_parked: None,
                 interval,
             })
         }
@@ -81,6 +83,8 @@ pub fn init_overlap_free_future_eventually_sats(interval: TimeInterval) -> Box<d
                 parked: Vec::new(),
                 min_tp: None,
                 max_tp: None,
+                min_tp_parked: None,
+                max_tp_parked: None,
                 interval,
             })
         }
@@ -123,6 +127,8 @@ pub fn init_overlap_free_future_eventually(interval: TimeInterval) -> Box<dyn Ov
                 parked: Vec::new(),
                 min_tp: None,
                 max_tp: None,
+                min_tp_parked: None,
+                max_tp_parked: None,
                 interval,
             })
         }
@@ -193,7 +199,8 @@ impl OverlapFreeSequencesFuture for NextSatisfactionsGeneral {
         next_general_update(self, self.interval, obs_seq, relevant_tp)
     }
 
-    fn clean_up(self: &mut Self, frontier_tp: usize, _obs_seq: &mut ObservationSequence) -> bool {
+    fn clean_up(self: &mut Self, frontier_tp: usize, _obs_seq: &mut ObservationSequence) -> CleanUp {
+        self.timepoints.remove(&frontier_tp);
         clean_up(self, frontier_tp)
     }
 
@@ -227,6 +234,8 @@ pub struct BetaSatisfactionA {
     pub(crate) parked: Vec<FutureSatA>,
     pub(crate) min_tp: Option<usize>,
     pub(crate) max_tp: Option<usize>,
+    pub(crate) min_tp_parked: Option<usize>,
+    pub(crate) max_tp_parked: Option<usize>,
     pub(crate) interval: TimeInterval
 }
 
@@ -338,8 +347,12 @@ impl OverlapFreeSequencesFuture for BetaSatisfaction0 {
         update_variant_0_b(self, self.interval, obs_seq, relevant_tp)
     }
 
-    fn clean_up(self: &mut Self, frontier_tp: usize, _obs_seq: &mut ObservationSequence) -> bool {
-        clean_up_0_b(self, frontier_tp)
+    fn clean_up(self: &mut Self, frontier_tp: usize, _obs_seq: &mut ObservationSequence) -> CleanUp {
+        self.timepoints.remove(&frontier_tp);
+        //println!("\nVec {:?}\nMin {:?}   Max {:?}    Tp {frontier_tp}", self.satisfactions_sat_0, self.min_tp, self.max_tp);
+        if to_clean_up_or_not_to_clean_up(self.min_tp, self.max_tp, frontier_tp, self.satisfactions_sat_0.len()) {
+            clean_up_0_b(self, frontier_tp)
+        } else { CleanUp::Keep }
     }
 
     fn set_max_tp(self: &mut Self, max_tps: usize) {
@@ -354,9 +367,9 @@ impl OverlapFreeSequencesFuture for BetaSatisfaction0Inf {
 
     fn update(self: &mut Self, _obs_seq: &mut ObservationSequence, _relevant_tp: Range<usize>) -> Vec<Range<usize>> {vec![]}
 
-    fn clean_up(self: &mut Self, frontier_tp: usize, _obs_seq: &mut ObservationSequence) -> bool {
+    fn clean_up(self: &mut Self, frontier_tp: usize, _obs_seq: &mut ObservationSequence) -> CleanUp {
         self.timepoints.remove(&frontier_tp);
-        false
+        CleanUp::Keep
     }
 
     fn set_max_tp(self: &mut Self, max_tps: usize) {
@@ -468,8 +481,11 @@ impl OverlapFreeSequencesFuture for BetaSatisfactionA {
         update_variant_a_b(self, self.interval, obs_seq, relevant_tp)
     }
 
-    fn clean_up(self: &mut Self, frontier_tp: usize, _obs_seq: &mut ObservationSequence) -> bool {
-        clean_up_a_b(self, frontier_tp)
+    fn clean_up(self: &mut Self, frontier_tp: usize, _obs_seq: &mut ObservationSequence) -> CleanUp {
+        self.timepoints.remove(&frontier_tp);
+        if to_clean_up_or_not_to_clean_up(self.min_tp, self.max_tp, frontier_tp, self.satisfactions_sat_a.len()) {
+            clean_up_a_b(self, frontier_tp)
+        } else { CleanUp::Keep }
     }
 
     fn set_max_tp(self: &mut Self, max_tps: usize) {
@@ -486,9 +502,9 @@ impl OverlapFreeSequencesFuture for BetaSatisfactionAInf {
         update_variant_a_inf(self, self.interval, obs_seq, relevant_tp)
     }
 
-    fn clean_up(self: &mut Self, frontier_tp: usize, _obs_seq: &mut ObservationSequence) -> bool {
+    fn clean_up(self: &mut Self, frontier_tp: usize, _obs_seq: &mut ObservationSequence) -> CleanUp {
         self.timepoints.remove(&frontier_tp);
-        false
+        CleanUp::Keep
     }
 
     fn set_max_tp(self: &mut Self, max_tps: usize) {
@@ -498,40 +514,64 @@ impl OverlapFreeSequencesFuture for BetaSatisfactionAInf {
 
 
 
-fn clean_up_0_b(betas: &mut BetaSatisfaction0, frontier_tp: usize) -> bool {
-    let mut remove = false;
-    if let Some(beta) = betas.satisfactions_sat_0.get(0) {
-        if beta.highest < frontier_tp { remove = true; }
+fn clean_up_0_b(betas: &mut BetaSatisfaction0, frontier_tp: usize) -> CleanUp {
+    let mut running_index = 0usize;
+    let mut opt_up: Option<usize> = None;
+    loop {
+        if let Some(beta) = betas.satisfactions_sat_0.get(running_index) {
+            if beta.highest < frontier_tp { opt_up = Some(running_index); } else { break }
+        } else { break }
+        if running_index < betas.satisfactions_sat_0.len() { running_index += 1 } else { break }
     }
 
-    if remove {
-        let _ = betas.satisfactions_sat_0.remove(0);
-    }
-
-    let is_empty = betas.satisfactions_sat_0.is_empty();
-    if !is_empty {
-        betas.satisfactions_sat_0.shrink_to(betas.satisfactions_sat_0.len() + RESERVED_EXTRA_SPACE);
-    }
-
-    betas.timepoints.remove(&frontier_tp);
-    is_empty
+    if let Some(up) = opt_up {
+        if up+1 == betas.satisfactions_sat_0.len() {
+            CleanUp::CleanUp
+        } else {
+            let _ = betas.satisfactions_sat_0.drain(0..=up);
+            CleanUp::Keep
+        }
+    } else { CleanUp::Keep }
 }
 
-fn clean_up_a_b(betas: &mut BetaSatisfactionA, frontier_tp: usize) -> bool {
-    let mut remove = false;
-    if let Some(beta) = betas.satisfactions_sat_a.get(0) {
-        if beta.highest < frontier_tp { remove = true; }
+
+fn clean_up_a_b(betas: &mut BetaSatisfactionA, frontier_tp: usize) -> CleanUp {
+    println!("Clean up");
+    let mut running_index = 0usize;
+    let mut opt_up: Option<usize> = None;
+
+    loop {
+        if let Some(beta) = betas.satisfactions_sat_a.get_mut(running_index) {
+            if beta.lowest_tp == beta.highest_tp {
+                if beta.highest_tp < frontier_tp { opt_up = Some(running_index); } else { break }
+            } else {
+                let lower_out = beta.lowest_tp < frontier_tp;
+                let upper_out = beta.highest_tp < frontier_tp;
+
+                if upper_out {
+                    opt_up = Some(running_index);
+                } else if !lower_out {
+                    beta.lowest_tp = beta.highest_tp;
+                    break
+                } else { break }
+            }
+        } else { break }
+        if running_index < betas.satisfactions_sat_a.len() { running_index += 1 } else { break }
     }
 
-    if remove {
-        let _ = betas.satisfactions_sat_a.remove(0);
-    }
-
-    let is_empty = betas.satisfactions_sat_a.is_empty();
-    if !is_empty {
-        betas.satisfactions_sat_a.shrink_to(betas.satisfactions_sat_a.len() + RESERVED_EXTRA_SPACE);
-    }
-
-    betas.timepoints.remove(&frontier_tp);
-    is_empty && betas.parked.is_empty()
+    if let Some(up) = opt_up {
+        println!("==================> {frontier_tp} ==> Some up {:?}", up);
+        println!("Betas {:?}", betas.satisfactions_sat_a);
+        if up + 1 == betas.satisfactions_sat_a.len() {
+            if betas.parked.is_empty() {
+                CleanUp::CleanUp
+            } else {
+                let _ = betas.satisfactions_sat_a.clear();
+                CleanUp::Keep
+            }
+        } else {
+            let _ = betas.satisfactions_sat_a.drain(..=up);
+            CleanUp::Keep
+        }
+    } else { CleanUp::Keep }
 }

@@ -78,7 +78,7 @@ impl<G: Scope<Timestamp = TDataTime>> MergedConnectiveOperator<G> for MonitorStr
                             lhs_state.iter_mut().for_each(|(key, alphas)| {
                                 alphas.iter_mut().for_each(|(non_key, alpha)| {
                                     let vals = alpha.update_time(&mut obs_seq, relevant_range.clone());
-                                    println!("time lhs {:?} {:?} => {:?}", key, non_key, vals);
+                                    //println!("time lhs {:?} {:?} => {:?}", key, non_key, vals);
                                     let mut join_res = join_with_stash(key, non_key, vals, lhs_key_indices.clone(),Lhs, &mut rhs_state);
                                     if !join_res.is_empty() {
                                         join_res.into_iter().for_each(|(tup, val)|  {
@@ -93,7 +93,7 @@ impl<G: Scope<Timestamp = TDataTime>> MergedConnectiveOperator<G> for MonitorStr
                             rhs_state.iter_mut().for_each(|(key, alphas)| {
                                 alphas.iter_mut().for_each(|(non_key, alpha)| {
                                     let vals = alpha.update_time(&mut obs_seq, relevant_range.clone());
-                                    println!("time rhs {:?} {:?} => {:?}", key, non_key, vals);
+                                    //println!("time rhs {:?} {:?} => {:?}", key, non_key, vals);
                                     let mut join_res = join_with_stash(key, non_key, vals, lhs_key_indices.clone(),Rhs, &mut lhs_state);
                                     if !join_res.is_empty() {
                                         join_res.into_iter().for_each(|(tup, val)| {
@@ -112,9 +112,9 @@ impl<G: Scope<Timestamp = TDataTime>> MergedConnectiveOperator<G> for MonitorStr
                         //notificator.notify_at(time.delayed(&TimePoint(tp)));
                         for transmission_vector in lhs_data.drain(..) {
                             for (tuple, sats) in transmission_vector {
-                                println!("\nlhs {:?} => {:?}", tuple, sats);
+                                //println!("\nlhs {:?} => {:?}", tuple, sats);
                                 let (key, non_key) = split_keys(tuple, &lhs_key_indices);
-                                println!("  {:?} {:?}", key, non_key);
+                                //println!("  {:?} {:?}", key, non_key);
                                 if !lhs_state.contains_key(&key) {
                                     lhs_state.insert(key.clone(),HashMap::from([(non_key.clone(), lhs_constructor(lhs_interval))]));
                                 } else {
@@ -124,7 +124,7 @@ impl<G: Scope<Timestamp = TDataTime>> MergedConnectiveOperator<G> for MonitorStr
                                     }
                                 }
 
-                                println!("lhs keys {:?}", lhs_state.keys());
+                                //println!("lhs keys {:?}", lhs_state.keys());
 
                                 let pseq = lhs_state.get_mut(&key).unwrap().get_mut(&non_key).unwrap();
                                 pseq.set_max_tp_into(max(highest_tp,get_last(&sats)));
@@ -149,7 +149,7 @@ impl<G: Scope<Timestamp = TDataTime>> MergedConnectiveOperator<G> for MonitorStr
                         //notificator.notify_at(time.delayed(&TimePoint(tp)));
                         for transmission_vector in rhs_data.drain(..) {
                             for (tuple, sats) in transmission_vector {
-                                println!("\nrhs {:?} => {:?}", tuple, sats);
+                                //println!("\nrhs {:?} => {:?}", tuple, sats);
                                 let (key, non_key) = split_keys(tuple, &rhs_key_indices);
                                 if !rhs_state.contains_key(&key) {
                                     rhs_state.insert(key.clone(),HashMap::from([(non_key.clone(), rhs_constructor(rhs_interval))]));
@@ -160,7 +160,7 @@ impl<G: Scope<Timestamp = TDataTime>> MergedConnectiveOperator<G> for MonitorStr
                                     }
                                 }
 
-                                println!("rhs keys {:?}", lhs_state.keys());
+                                //println!("rhs keys {:?}", lhs_state.keys());
 
                                 let pseq = rhs_state.get_mut(&key).unwrap().get_mut(&non_key).unwrap();
                                 pseq.set_max_tp_into(max(highest_tp,get_last(&sats)));
@@ -224,19 +224,19 @@ impl<G: Scope<Timestamp = TDataTime>> MergedConnectiveOperator<G> for MonitorStr
 }
 
 fn join_with_stash(key: &Vec<Constant>, non_key: &Vec<Constant>, input_ranges: Vec<Range<usize>>, key_indices: Vec<usize>, join_with: JoinWithSide, stash: &mut HashMap<Valuation, HashMap<Valuation, Box<dyn TemporalSatisfactionSequence>>>) -> Vec<(Valuation, Vec<TransmissionRange>)> {
-    println!("before {:?}", key);
+    //println!("before {:?}", key);
     if input_ranges.is_empty() || !stash.contains_key(key) { return vec![] }
-    println!("after");
-    println!("  {:?}", stash.keys());
+    //println!("after");
+    //println!("  {:?}", stash.keys());
     let ranges = input_ranges.iter().flat_map(|x| { range_to_transmission_range(x) }).collect::<Vec<TransmissionRange>>();
     let inner_stash = stash.get_mut(key).unwrap() ;
 
     // iterate over inner_stash and produce all possible tuples
     let mut res = Vec::new();
     for (ohs_non_key, sats_seq) in inner_stash {
-        println!("    Ohs non key {:?}", ohs_non_key);
+        //println!("    Ohs non key {:?}", ohs_non_key);
         let sub_res = sats_seq.join(&ranges);
-        println!("    {:?}", sub_res);
+        //println!("    {:?}", sub_res);
         if !sub_res.is_empty() {
             let (v1,v2) = if join_with == Lhs { (non_key, ohs_non_key) } else { (ohs_non_key, non_key) };
             let key = join_matching_tuples(&key, v1, key_indices.clone(), v2);

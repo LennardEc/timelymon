@@ -1,5 +1,5 @@
 use std::cmp::{max};
-use std::collections::{HashMap};
+use std::collections::{HashMap, HashSet};
 use std::ops::Range;
 use timely::dataflow::{Scope, Stream};
 use timely::dataflow::channels::pact::Pipeline;
@@ -14,11 +14,13 @@ use crate::operators::data_structures::observation_sequence::TimeMode::Future;
 use crate::operators::data_structures::overlap_free_partial_sequences::future_neg_until::overlap_free_anti_partial_sequence::init_overlap_free_future_neg_until;
 use crate::operators::data_structures::overlap_free_partial_sequences::future_until::overlap_free_partial_sequence::{init_overlap_free_partial_future, OverlapFreePartialSequencesFuture};
 use crate::operators::data_structures::overlap_free_sequences::future_eventually::overlap_free_sequence::{init_overlap_free_future_eventually, init_overlap_free_future_next, OverlapFreeSequencesFuture};
+use crate::operators::data_structures::types::CleanUp;
 use crate::operators::non_temporal_shared_functions::{get_common_variables, split_keys_values};
 use crate::operators::operator_templates::future_operators_template::FutureOperatorTemplates;
 use crate::operators::future_temporal::future_shared_functionalities::{eventually_relevant_range_0_b, eventually_relevant_range_a_b};
 use crate::operators::temporal_shared_functions::{ranges_to_result};
 use crate::parser::formula_syntax_tree::Constant;
+use crate::parser::formula_syntax_tree::Constant::Int;
 use crate::timeunits::TimeInterval;
 
 pub trait FutureOperators<G: Scope<Timestamp = TDataTime>> {
@@ -508,7 +510,6 @@ impl<G: Scope<Timestamp = TDataTime>> FutureOperators<G> for MonitorStream<G> {
                     if let TimePoint(tp) = time.time() {
                         if let Literal(current_ts) = obs_seq.associated_interval_ts_exact(*tp, *tp, Future)  {
                             let upper_bound = interval.get_raw_end();
-
                             if upper_bound <= current_ts {
                                 let cut_off = current_ts - upper_bound;
                                 match obs_seq.associated_interval_ts_exact(cut_off, cut_off, Future) {
@@ -516,12 +517,12 @@ impl<G: Scope<Timestamp = TDataTime>> FutureOperators<G> for MonitorStream<G> {
                                         if let Some(cap) = cap.as_mut() {
                                             cap.downgrade(&TimePoint(a + 1));
                                         }
+                                        //let mut h = HashSet::from([vec![Int(705245303), Int(1)], vec![Int(85714140), Int(1)]]);
 
-                                        /*betas.retain(|_, beta| {
-                                            !beta.clean_up(a, interval, &mut obs_seq)
-                                        });
-
-                                        obs_seq.clean_up(a);*/
+                                        /*betas.retain(|tup, beta| {
+                                            CleanUp::Keep == beta.clean_up(a, &mut obs_seq)
+                                        });*/
+                                        //obs_seq.clean_up(a);
                                     }
                                     _ => {}
                                 };

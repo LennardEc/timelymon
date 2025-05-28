@@ -42,8 +42,6 @@ fn process_data_eventually_0_b(tp: usize, interval: TimeInterval, obs_seq : &mut
 }
 
 fn eventually_insert_0_b(betas: &mut BetaSatisfaction0, tp: usize, lowest: usize, highest: usize) -> Vec<Range<usize>> {
-    if betas.timepoints.contains(&tp) { return vec![] }
-
     betas.timepoints.insert(tp);
     if betas.satisfactions_sat_0.is_empty() {
         // case 1 trivial insert

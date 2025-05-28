@@ -9,7 +9,7 @@ pub fn insert_variant_0_inf(betas: &mut BetaSatisfaction0Inf, tp: usize) -> Vec<
     let tmp_sats = process_data_once_0_inf(tp, betas.max_tp);
     betas.min_tp = min_tp(betas.min_tp, tmp_sats.start);
     betas.max_tp = max_tp(betas.max_tp, tmp_sats.end);
-    once_insert_0_inf(betas, tp, tmp_sats.start, tmp_sats.end, !tmp_sats.is_empty())
+    once_insert_0_inf(betas, tp, tmp_sats.start, tmp_sats.end)
 }
 
 fn process_data_once_0_inf(tp: usize, highest: Option<usize>) -> Range<usize> {
@@ -32,7 +32,7 @@ fn process_time_once_0_inf(betas: &mut BetaSatisfaction0Inf, range: Range<usize>
     res
 }
 
-fn once_insert_0_inf(betas: &mut BetaSatisfaction0Inf, tp: usize, lowest: usize, highest: usize, init: bool) -> Vec<Range<usize>> {
+fn once_insert_0_inf(betas: &mut BetaSatisfaction0Inf, tp: usize, lowest: usize, highest: usize) -> Vec<Range<usize>> {
     if betas.timepoints.contains(&tp) { return vec![] }
 
     betas.timepoints.insert(tp);
