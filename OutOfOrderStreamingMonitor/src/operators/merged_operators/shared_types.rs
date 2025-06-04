@@ -3,7 +3,6 @@ use std::ops::Range;
 use crate::operators::data_structures::observation_sequence::ObservationSequence;
 use crate::operators::data_structures::overlap_free_sequences::truncation_functions::TruncationFunction;
 use crate::operators::data_structures::overlap_free_sequences::types::TemporalSatisfactionSequence;
-use crate::operators::data_structures::satisfaction_sequence::satisfaction_sequence::SatisfactionSequence;
 use crate::timeunits::TimeInterval;
 use crate::types::{MultiTemporal, Valuation};
 

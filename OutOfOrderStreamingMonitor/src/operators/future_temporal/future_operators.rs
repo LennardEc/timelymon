@@ -1,5 +1,5 @@
 use std::cmp::{max};
-use std::collections::{HashMap, HashSet};
+use std::collections::{HashMap};
 use std::ops::Range;
 use timely::dataflow::{Scope, Stream};
 use timely::dataflow::channels::pact::Pipeline;
@@ -20,7 +20,6 @@ use crate::operators::operator_templates::future_operators_template::FutureOpera
 use crate::operators::future_temporal::future_shared_functionalities::{eventually_relevant_range_0_b, eventually_relevant_range_a_b};
 use crate::operators::temporal_shared_functions::{ranges_to_result};
 use crate::parser::formula_syntax_tree::Constant;
-use crate::parser::formula_syntax_tree::Constant::Int;
 use crate::timeunits::TimeInterval;
 
 pub trait FutureOperators<G: Scope<Timestamp = TDataTime>> {
@@ -430,7 +429,7 @@ impl<G: Scope<Timestamp = TDataTime>> FutureOperators<G> for MonitorStream<G> {
                                     }
                                 }
                             }
-                            obs_seq.clean_up(cut_off);
+                            obs_seq.clean_up_tp(cut_off);
                         }
                     }
                 });
@@ -517,12 +516,12 @@ impl<G: Scope<Timestamp = TDataTime>> FutureOperators<G> for MonitorStream<G> {
                                         if let Some(cap) = cap.as_mut() {
                                             cap.downgrade(&TimePoint(a + 1));
                                         }
-                                        //let mut h = HashSet::from([vec![Int(705245303), Int(1)], vec![Int(85714140), Int(1)]]);
 
                                         /*betas.retain(|tup, beta| {
                                             CleanUp::Keep == beta.clean_up(a, &mut obs_seq)
                                         });*/
-                                        //obs_seq.clean_up(a);
+
+                                        obs_seq.clean_up_tp(a);
                                     }
                                     _ => {}
                                 };
@@ -758,7 +757,7 @@ impl<G: Scope<Timestamp = TDataTime>> FutureOperators<G> for MonitorStream<G> {
                                            });*/
 
                                            //println!("\nFrontier {:?}\na      {:?}\n", frontier_tp, a);
-                                           obs_seq.clean_up(a);
+                                           obs_seq.clean_up_tp(a);
                                        } else {
                                            if let Some(_cap) = cap.as_mut() {
                                                //cap.downgrade(&TimePoint(a));

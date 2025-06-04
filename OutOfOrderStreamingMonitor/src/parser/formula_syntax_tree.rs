@@ -39,6 +39,8 @@ pub enum Formula {
     LetSimple(String, Vec<Arg>, Box<Formula>, Box<Formula>),
     LetPast(String, Vec<Arg>, Box<Formula>, Box<Formula>),
 
+    Aggregation(String, AggFunc, String, Vec<String>, Box<Formula>),
+
     FormulaError(String),
 }
 
@@ -290,6 +292,9 @@ impl fmt::Display for Formula {
                 tmp.push_str(&(*lhs).to_string());
                 str.push_str(&bracket_string(tmp))
             }
+            Aggregation(_a, _b, _c, _d, _e) => {
+                str.push_str("Aggr todo");
+            }
             FormulaError(message) => println!("{}", message),
         }
 
@@ -469,11 +474,9 @@ pub fn build_fact_args(name: &str, args: Vec<Arg>) -> Formula {
     Fact(name.to_string(), args)
 }
 
-pub fn build_agg(_result_var: &str, _agg_func: AggFunc, _term: &str, _group_by: Vec<&str>, _f: Formula) -> Formula {
-    //let group_by: Vec<String> = group_by.iter().map(|&g| g.into()).collect();
-    //Aggregation(result_var.to_string(), agg_func, term.to_string(), group_by, Box::new(f))
-    println!("would be aggregation");
-    True // todo! add logic, atm only placeholder to make parser pass
+pub fn build_agg(result_var: &str, agg_func: AggFunc, term: &str, group_by: Vec<&str>, f: Formula) -> Formula {
+    let group_by: Vec<String> = group_by.iter().map(|&g| g.into()).collect();
+    Aggregation(result_var.to_string(), agg_func, term.to_string(), group_by, Box::new(f))
 }
 
 

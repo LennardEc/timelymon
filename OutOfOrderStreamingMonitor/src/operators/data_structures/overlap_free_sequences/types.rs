@@ -119,10 +119,7 @@ pub struct PrevSatA {
 
 impl PrevSatA {
     pub fn new(tup: (usize, usize)) -> PrevSatA {
-        PrevSatA {
-            tp: tup.0,
-            highest: tup.1
-        }
+        PrevSatA { tp: tup.0, highest: tup.1 }
     }
 }
 
@@ -279,10 +276,7 @@ pub struct NextSat {
 
 impl NextSat {
     pub fn new(tup: (usize, usize)) -> NextSat {
-        NextSat {
-            tp: tup.0,
-            lowest: tup.1
-        }
+        NextSat { tp: tup.0, lowest: tup.1 }
     }
 }
 

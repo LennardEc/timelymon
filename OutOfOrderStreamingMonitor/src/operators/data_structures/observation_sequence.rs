@@ -1,5 +1,4 @@
 #![allow(dead_code)]
-
 use std::collections::HashSet;
 use crate::constants::RESERVED_EXTRA_SPACE;
 use crate::operators::data_structures::observation_sequence::InfinityIntervals::{InfInterval, Literal, Interval};
@@ -228,15 +227,29 @@ pub fn find_index_tp(tmp : &Vec<InfinityIntervals>, k: usize) -> usize {
     return (end + 1) as usize;
 }
 
+pub fn find_index_tp_with_upper(tmp : &Vec<InfinityIntervals>, upper: usize, k: usize) -> usize {
+    let mut start = 0i64;
+    let mut end = upper as i64;
+    while start <= end {
+        let mid = (start + end) / 2;
+        let comp = compare(&tmp[mid as usize], k);
+        if comp == 0 {
+            return mid as usize;
+        } else if comp == 1 {
+            start = mid + 1;
+        } else {
+            end = mid - 1;
+        }
+    }
+    return (end + 1) as usize;
+}
+
 fn find_index_ts(tmp : &Vec<InfinityIntervals>, k: usize) -> Option<usize> {
     let mut start = 0i64;
     let mut end = (tmp.len() - 1) as i64;
     while start <= end {
         let mid = (start + end) / 2;
-
-        if mid < 0 {
-            return None
-        }
+        if mid < 0 { return None }
 
         let comp = compare_ts(&tmp[mid as usize], k);
         if comp == 0 {
@@ -272,7 +285,8 @@ pub trait TimeSeq {
     fn associated_lower_bound_ts(&mut self, ts: usize) -> InfinityIntervalsReturn;
     fn associated_upper_bound_ts(&mut self, ts: usize) -> InfinityIntervalsReturn;
     fn range_query(&mut self, low: usize, up: usize) -> Vec<InfinityIntervals>;
-    fn clean_up(&mut self, frontier_tp : usize);
+    fn clean_up_tp(&mut self, frontier_tp : usize);
+    fn clean_up_ts(&mut self, frontier_tp : usize);
 }
 
 pub enum TimeMode { Future, Past }
@@ -529,14 +543,32 @@ impl TimeSeq for ObservationSequence {
     }
 
     /* Frontier tp is always a Literal */
-    fn clean_up(&mut self, frontier_tp: usize) {
+    fn clean_up_tp(&mut self, frontier_tp: usize) {
         let ind = binary_search_tp(&self.observations, frontier_tp);
         if let Literal(_,_) = self.observations[ind].clone() {
             let x = self.observations.drain(..ind);
             self.cleaned_up = x.len() > 0 || self.cleaned_up;
         };
 
-        // Shrink the vector for performance and caching
         self.observations.shrink_to(self.observations.len() + RESERVED_EXTRA_SPACE);
+    }
+
+    fn clean_up_ts(&mut self, frontier_ts: usize) {
+        let mut running_index = 0usize;
+        let mut index: Option<usize> = None;
+
+        loop {
+            if let Literal(_, ts) = self.observations[running_index] {
+                if ts <= frontier_ts {
+                    index = Some(running_index);
+                } else { break }
+            } else { break }
+            if running_index < self.observations.len() { running_index += 1 } else { break }
+        }
+
+        if let Some(up) = index {
+            let _ = self.observations.drain(..=up);
+            self.cleaned_up = true;
+        }
     }
 }

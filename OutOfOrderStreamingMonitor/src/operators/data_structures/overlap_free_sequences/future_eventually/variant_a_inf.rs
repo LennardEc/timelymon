@@ -5,7 +5,7 @@ use crate::operators::data_structures::observation_sequence::InfinityIntervalsRe
 use crate::operators::data_structures::overlap_free_sequences::future_eventually::overlap_free_sequence::{BetaSatisfactionAInf};
 use crate::operators::data_structures::overlap_free_sequences::future_eventually::shared_functionalities::find_index_sat_a;
 use crate::operators::data_structures::overlap_free_sequences::types::FutureSatA;
-use crate::operators::data_structures::shared_functionalities::{max_tp, min_tp};
+use crate::operators::data_structures::shared_functionalities::{max_tp};
 use crate::timeunits::TimeInterval;
 
 pub fn insert_variant_a_inf(betas: &mut BetaSatisfactionAInf, tp: usize, time_interval: TimeInterval, obs_seq: &mut ObservationSequence) -> Vec<Range<usize>> {

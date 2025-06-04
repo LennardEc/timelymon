@@ -1,0 +1,138 @@
+use ooomonitor::Expr;
+use ooomonitor::parser::formula_syntax_tree::Arg;
+use ooomonitor::timeunits::TimeInterval;
+
+pub fn expr_to_formula_string(expr: Expr) -> String {
+    fn _interval_cast(t: TimeInterval) -> String {
+        if t.is_infinite() { format!("[{},*)", t.get_raw_start()) } else { format!("[{},{})", t.get_raw_start(), t.get_raw_end()) }
+    }
+
+    fn _inner_to_fact(name: String, args: Vec<Arg>) -> String {
+        format!("{name}({})", args.into_iter().map(|x| format!("{}", x)).collect::<Vec<String>>().join(","))
+    }
+
+    fn _inner(expr: Expr) -> String {
+        match expr {
+            Expr::FULL => "True".to_string(),
+            Expr::EMPTY => "FALSE".to_string(),
+            Expr::Fact(name, d) => _inner_to_fact(name, d),
+            Expr::Not(lhs) => format!("(NOT {})", _inner(*lhs)),
+
+            Expr::Join(lhs, rhs) => format!("({} AND {})", _inner(*lhs), _inner(*rhs)),
+            Expr::UnionJoin(lhs, rhs) => format!("({} OR {})", _inner(*lhs), _inner(*rhs)),
+            Expr::Antijoin(lhs, rhs) =>  format!("({} AND (NOT {}))", _inner(*lhs), _inner(*rhs)),
+
+            Expr::Next(lhs, i) => format!("(NEXT {} {})", _interval_cast(i), _inner(*lhs)),
+            Expr::Prev(lhs, i) => format!("(PREVIOUS {} {})", _interval_cast(i), _inner(*lhs)),
+            Expr::Once(lhs, i) => format!("(ONCE {} {})", _interval_cast(i), _inner(*lhs)),
+            Expr::Eventually(lhs, i) => format!("(EVENTUALLY {} {})", _interval_cast(i), _inner(*lhs)),
+
+            Expr::Since(lhs, rhs, i) => format!("({} SINCE {} {})", _inner(*lhs), _interval_cast(i), _inner(*rhs)),
+            Expr::Until(lhs, rhs, i) => format!("({} UNTIL {} {})", _inner(*lhs), _interval_cast(i), _inner(*rhs)),
+            Expr::NegSince(lhs, rhs, i) => format!("((NOT {}) SINCE {} {})", _inner(*lhs), _interval_cast(i), _inner(*rhs)),
+            Expr::NegUntil(lhs, rhs, i) => format!("((NOT {}) UNTIL {} {})", _inner(*lhs), _interval_cast(i), _inner(*rhs)),
+
+            Expr::LetSimple(p, args, lhs, rhs) => format!("(LET {} = {} IN {})", _inner_to_fact(p, args), _inner(*lhs), _inner(*rhs)),
+            Expr::LetPast(p, args, lhs, rhs) => format!("(LETPAST {} = {} IN {})", _inner_to_fact(p, args), _inner(*lhs), _inner(*rhs)),
+
+            Expr::Project(args, lhs) => format!("(EXISTS {}. {})", args.join(","), _inner(*lhs)),
+
+            Expr::Equals(x, y, z) => format!("({} {} {})", x, z, y),
+            Expr::VarEquals(x, y, z) => format!("({} {} {})", x, z, y),
+
+            Expr::ExtendVar(x, y, lhs) => format!("({} AND ({}={}))", _inner(*lhs), x, y),
+            Expr::ExtendVal(x, y, lhs) => format!("({} AND ({}={}))", _inner(*lhs), x, y),
+
+            Expr::Filter(x, y, lhs, bin_op) => format!("({} AND ({} {} {}))", _inner(*lhs), x, bin_op, y),
+            Expr::NegFilter(x, y, lhs) => format!("({} AND ({} != {}))", _inner(*lhs), x, y),
+
+            Expr::TemporalConnective(_, _, lhs, rhs) => format!("({} AND {})", _inner(*lhs), _inner(*rhs)),
+            Expr::MultiTemporal(_, _) | Expr::Error(_) => panic!("Expr not expected {:?}", expr)
+        }
+    }
+
+    _inner(expr)
+}
+
+pub fn get_sub_formula(expr: Expr) -> Vec<Expr> {
+    match expr.clone() {
+        Expr::Equals(_, _, _) | Expr::VarEquals(_, _, _) | Expr::FULL | Expr::EMPTY | Expr::Fact(_, _) => vec![expr],
+        Expr::Not(lhs) => vec![*lhs],
+
+        Expr::Join(lhs, rhs) | Expr::UnionJoin(lhs, rhs)
+        | Expr::Antijoin(lhs, rhs) => vec![*lhs, *rhs],
+
+        Expr::Since(lhs, rhs, _) | Expr::Until(lhs,  rhs, _)
+        | Expr::NegSince(lhs, rhs, _) | Expr::NegUntil(lhs, rhs, _) => vec![*lhs, *rhs],
+
+        Expr::Once(lhs, _) | Expr::Eventually(lhs, _)
+        | Expr::Next(lhs, _) | Expr::Prev(lhs, _) => vec![*lhs],
+
+        Expr::MultiTemporal(_, _) |
+        Expr::TemporalConnective(_, _, _, _) |
+        Expr::LetSimple(_, _, _, _) | Expr::LetPast(_, _, _, _) => {
+            println!("No good strategy yet.");
+            vec![expr]
+        }
+
+        Expr::Project(_, lhs) | Expr::ExtendVar(_, _, lhs) | Expr::ExtendVal(_, _, lhs)
+        | Expr::Filter(_, _, lhs, _) | Expr::NegFilter(_, _, lhs) => vec![*lhs],
+        Expr::Error(_) => panic!("Expr::Error encountered")
+    }
+}
+
+pub fn modify_intervals(expr: Expr, t: TimeInterval) -> Expr {
+    fn inner_modify_interval(expr: Expr, t: TimeInterval) -> Expr {
+        match expr {
+            Expr::VarEquals(_, _, _) | Expr::Equals(_, _, _) | Expr::FULL | Expr::EMPTY | Expr::Fact(_, _) => expr,
+            Expr::Not(lhs) => Expr::Not(Box::new(inner_modify_interval(*lhs, t))),
+
+            Expr::Join(lhs, rhs) => Expr::Join(Box::new(inner_modify_interval(*lhs, t)), Box::new(inner_modify_interval(*rhs, t))),
+            Expr::UnionJoin(lhs, rhs) => Expr::UnionJoin(Box::new(inner_modify_interval(*lhs, t)), Box::new(inner_modify_interval(*rhs, t))),
+            Expr::Antijoin(lhs, rhs) => Expr::Antijoin(Box::new(inner_modify_interval(*lhs, t)), Box::new(inner_modify_interval(*rhs, t))),
+
+
+            Expr::Since(lhs, rhs, t) => {
+                Expr::Since(Box::new(inner_modify_interval(*lhs, t)),Box::new(inner_modify_interval(*rhs, t)), t)
+            }
+            Expr::Until(lhs, rhs, t) => {
+                Expr::Until(Box::new(inner_modify_interval(*lhs, t)), Box::new(inner_modify_interval(*rhs, t)), t)
+            }
+            Expr::NegSince(lhs, rhs, t) => {
+                Expr::NegSince(Box::new(inner_modify_interval(*lhs, t)), Box::new(inner_modify_interval(*rhs, t)), t)
+            }
+            Expr::NegUntil(lhs, rhs, t) => {
+                Expr::NegUntil(Box::new(inner_modify_interval(*lhs, t)), Box::new(inner_modify_interval(*rhs, t)), t)
+            }
+            Expr::Once(lhs, _) => {
+                Expr::Once(Box::new(inner_modify_interval(*lhs, t)), t)
+            }
+            Expr::Eventually(lhs, _) => {
+                Expr::Eventually(Box::new(inner_modify_interval(*lhs, t)), t)
+            }
+            Expr::Next(lhs, _) => {
+                Expr::Next(Box::new(inner_modify_interval(*lhs, t)), t)
+            }
+            Expr::Prev(lhs, _) => {
+                Expr::Prev(Box::new(inner_modify_interval(*lhs, t)), t)
+            }
+
+            Expr::LetSimple(x, y, lhs, rhs) => {
+                Expr::LetSimple(x, y, Box::new(inner_modify_interval(*lhs, t)), Box::new(inner_modify_interval(*rhs, t)))
+            }
+            Expr::LetPast(x, y, lhs, rhs) => {
+                Expr::LetPast(x, y, Box::new(inner_modify_interval(*lhs, t)), Box::new(inner_modify_interval(*rhs, t)))
+            }
+
+            Expr::Project(x,lhs) => Expr::Project(x,Box::new(inner_modify_interval(*lhs, t))),
+            Expr::ExtendVar(x,y,lhs) => Expr::ExtendVar(x,y,Box::new(inner_modify_interval(*lhs, t))),
+            Expr::ExtendVal(x,y,lhs) => Expr::ExtendVal(x,y,Box::new(inner_modify_interval(*lhs, t))),
+            Expr::Filter(x,y,lhs,a) => Expr::Filter(x,y,Box::new(inner_modify_interval(*lhs, t)),a),
+            Expr::NegFilter(x,y,lhs) => Expr::NegFilter(x,y,Box::new(inner_modify_interval(*lhs, t))),
+
+            Expr::MultiTemporal(_, _) | Expr::TemporalConnective(_, _, _, _) | Expr::Error(_) => panic!("")
+        }
+    }
+
+    inner_modify_interval(expr, t)
+}

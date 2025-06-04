@@ -1,7 +1,7 @@
 use std::ops::Range;
 use crate::operators::data_structures::observation_sequence::InfinityIntervals::{Interval, Literal};
 use crate::operators::data_structures::observation_sequence::{ObservationSequence, TimeSeq};
-use crate::operators::data_structures::overlap_free_sequences::truncation_functions::{eventually_a_b, find_index_next_overlapping_eventually_a_b, find_index_next_overlapping_once_a_b, once_a_b};
+use crate::operators::data_structures::overlap_free_sequences::truncation_functions::{eventually_a_b, find_index_next_overlapping_once_a_b, once_a_b};
 use crate::operators::data_structures::overlap_free_sequences::truncation_functions::PreUnifier::{MultipleCase, SingleCase};
 use crate::timeunits::TimeInterval;
 use crate::TS;

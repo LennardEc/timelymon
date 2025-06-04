@@ -541,7 +541,6 @@ fn main() {
                 path.components().last().unwrap().as_os_str().to_str().unwrap().to_string()
             }).collect();
             let path_index = Select::new().with_prompt("Choose an existing Setting").items(&options).interact().unwrap();
-            println!("iiiii");
             let ex = RerunableExperiment::init_from_existing(options[path_index].clone());
             // select and unselect tools and modes
             println!("Changing parameters");

@@ -1,5 +1,4 @@
 use std::ops::Range;
-use nom::combinator::opt;
 use crate::operators::data_structures::observation_sequence::{InfinityIntervalsReturn, ObservationSequence, TimeSeq};
 use crate::operators::data_structures::overlap_free_sequences::past_once::overlap_free_sequence::PrevSatisfactionsGeneral;
 use crate::operators::data_structures::overlap_free_sequences::past_prev::shared_functionalities::find_neighbours_a_b;
@@ -141,12 +140,6 @@ fn unpark_sats(betas: &mut PrevSatisfactionsGeneral, time_interval: TimeInterval
 }
 
 pub fn clean_up(betas: &mut PrevSatisfactionsGeneral, frontier_tp: usize) -> CleanUp {
-
-    let mut remove = false;
-    if let Some(prev) = betas.satisfactions.get(0) {
-        remove = prev.highest <= frontier_tp;
-    }
-
     let mut running_index = 0usize;
     let mut up_opt: Option<usize> = None;
     loop {

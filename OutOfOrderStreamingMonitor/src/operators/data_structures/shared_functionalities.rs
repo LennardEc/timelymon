@@ -20,17 +20,17 @@ pub fn min_tp(opt: Option<usize>, tp: usize) -> Option<usize> {
     }
 }
 
+// todo second function on for init/ and one for cut_off > 0 and minimal maximal tp
 pub fn to_clean_up_or_not_to_clean_up(min_tp: Option<usize>, max_tp: Option<usize>, cut_off: usize, vec_length: usize) -> bool {
-    if vec_length < 2 || cut_off == 0 || (min_tp.is_none() && max_tp.is_none()) || min_tp.is_none() || max_tp.is_none() { return false }
+    if vec_length < 2 || cut_off == 0 || min_tp.is_none() || max_tp.is_none() { return false }
     let minimal_tp = min_tp.unwrap();
     if cut_off < minimal_tp { return false }
     let maximal_tp = max_tp.unwrap();
+    // todo maximal is also special case
     if maximal_tp == 0 || minimal_tp == maximal_tp { return false }
 
-    //println!("({cut_off} - {minimal_tp}) / ({maximal_tp} - {minimal_tp})\n{}  / {}", ((cut_off-1) - minimal_tp), maximal_tp-minimal_tp);
     let x = (((cut_off-1) - minimal_tp) as f64) / ((maximal_tp-minimal_tp) as f64);
     let y = 1f64 / vec_length as f64;
-    //println!("Len {} Min {}  Max {}\nx {x} > y {y}", vec_length, minimal_tp, maximal_tp);
     x > y
 }
 

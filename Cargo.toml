@@ -1,5 +1,6 @@
 [workspace]
 members = [
+    "DeltaDebugger",
     "OutOfOrderStreamingMonitor",
     "RandomizedTestingFramework"
 ]
@@ -7,5 +8,5 @@ resolver = "2"  # Better dependency resolution
 
 [profile.release]
 opt-level = 3
-debug = true
+#debug = true
 #lto = true

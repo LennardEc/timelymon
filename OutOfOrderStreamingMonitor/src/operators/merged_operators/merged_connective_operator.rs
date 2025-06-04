@@ -1,9 +1,7 @@
 use std::cmp::max;
 use std::collections::HashMap;
 use std::ops::Range;
-use num_format::Locale::ps;
 use timely::dataflow::channels::pact::Pipeline;
-use timely::dataflow::operators::FrontierNotificator;
 use timely::dataflow::Scope;
 use timely::progress::Antichain;
 use crate::dataflow_constructor::dataflow_constructor::{MonitorStream, TimeStream};

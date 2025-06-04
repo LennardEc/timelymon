@@ -3,6 +3,9 @@ use std::ops::Range;
 use crate::operators::data_structures::satisfaction_sequence::satisfaction_sequence::SatsIntervals::{Interval, Literal};
 use crate::operators::data_structures::satisfaction_sequence::shared_functions::{insert_inner, ranges_to_transmission_range};
 use crate::operators::data_structures::satisfaction_sequence::types::SatsIntervals;
+use crate::operators::data_structures::shared_functionalities::to_clean_up_or_not_to_clean_up;
+use crate::operators::data_structures::types::CleanUp;
+use crate::operators::data_structures::types::CleanUp::Keep;
 use crate::types::{transmission_range_to_intervals, TransmissionRange};
 
 
@@ -172,7 +175,7 @@ pub trait SatisfactionSequence {
     // could be refined with enum type complete | partially | not
     //fn contains_time_point(self: &mut Self, to_find: usize) -> bool;
 
-    fn clean_up_to(self: &mut Self, inclusive_cut_off: usize) -> bool;
+    fn clean_up_to(self: &mut Self, inclusive_cut_off: usize) -> CleanUp;
 }
 
 impl SatisfactionSequence for SatisfactionSequenceData {
@@ -222,23 +225,26 @@ impl SatisfactionSequence for SatisfactionSequenceData {
         }
     }*/
 
-    fn clean_up_to(self: &mut Self, inclusive_cut_off: usize) -> bool{
-        let index = 0usize;
+    fn clean_up_to(self: &mut Self, inclusive_cut_off: usize) -> CleanUp {
+        if to_clean_up_or_not_to_clean_up(Some(self.min), Some(self.max), inclusive_cut_off, self.satisfactions.len()) { return Keep }
+
+        let mut opt_up: Option<usize> = None;
+        let mut index = 0usize;
         loop {
             if let Some(elem) = self.satisfactions.get(index) {
                 if inclusive_cut_off < elem.get_low() { break } else {
                     if elem.get_up() < inclusive_cut_off {
-                        let _ = self.satisfactions.remove(index);
+                        opt_up = Some(index);
                     } else {
                         if elem.get_low() > inclusive_cut_off { break } else {
                             if elem.is_literal() {
-                                let _ = self.satisfactions.remove(index);
+                                opt_up = Some(index);
                                 break
                             } else {
                                 if inclusive_cut_off+1 <= elem.get_up() {
                                     self.satisfactions[index] = elem.set_low(inclusive_cut_off+1);
                                 } else {
-                                    let _ = self.satisfactions.remove(index);
+                                    opt_up = Some(index);
                                 }
                                 break
                             }
@@ -246,16 +252,20 @@ impl SatisfactionSequence for SatisfactionSequenceData {
                     }
                 }
             } else { break }
+            if index < self.satisfactions.len() { index += 1usize } else { break }
         }
 
-        if self.satisfactions.is_empty() {
-            self.max = usize::MIN;
-            self.min = usize::MAX;
+        if let Some(up) = opt_up {
+            if up+1 == self.satisfactions.len() {
+                CleanUp::CleanUp
+            } else {
+                let _ = self.satisfactions.drain(0..=up);
+                self.min = self.satisfactions[0].get_low();
+                CleanUp::Keep
+            }
         } else {
-            self.min = self.satisfactions[0].get_low();
+            CleanUp::Keep
         }
-
-        self.satisfactions.is_empty()
     }
 }
 
@@ -282,6 +292,7 @@ mod test {
     use crate::operators::data_structures::satisfaction_sequence::satisfaction_sequence::SatsIntervals::{Interval, Literal};
     use crate::operators::data_structures::satisfaction_sequence::satisfaction_sequence::{SatisfactionSequenceData, SatisfactionSequence};
     use crate::operators::data_structures::satisfaction_sequence::shared_functions::range_to_transmission_range;
+    use crate::operators::data_structures::types::CleanUp;
     use crate::types::TransmissionRange;
 
     fn range_to_tr(x: Vec<Range<usize>>) -> Vec<TransmissionRange> {
@@ -628,10 +639,8 @@ mod test {
         assert_eq!(x.min, 0);
         assert_eq!(x.max, 12);
 
-        x.clean_up_to(12);
-        assert_eq!(x.satisfactions, vec![]);
-        assert_eq!(x.min, usize::MAX);
-        assert_eq!(x.max, usize::MIN);
+        let res = x.clean_up_to(12);
+        assert!(res==CleanUp::CleanUp);
     }
 
     #[test]

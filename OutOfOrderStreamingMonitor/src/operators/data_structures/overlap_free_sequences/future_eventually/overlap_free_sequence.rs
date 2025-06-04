@@ -9,7 +9,7 @@ use crate::operators::data_structures::overlap_free_sequences::future_next::vari
 use crate::operators::data_structures::overlap_free_sequences::shared_logic::temporal_inner_join;
 use crate::operators::data_structures::overlap_free_sequences::types::{FutureSat0, FutureSatA, NextSat, TemporalSatisfactionSequence};
 use crate::operators::data_structures::satisfaction_sequence::types::SatsIntervals;
-use crate::operators::data_structures::shared_functionalities::{max_tp, to_clean_up_or_not_to_clean_up};
+use crate::operators::data_structures::shared_functionalities::{max_tp, min_tp, to_clean_up_or_not_to_clean_up};
 use crate::operators::data_structures::types::CleanUp;
 use crate::timeunits::TimeInterval;
 use crate::types::{MultiTemporal, TransmissionRange};
@@ -349,7 +349,6 @@ impl OverlapFreeSequencesFuture for BetaSatisfaction0 {
 
     fn clean_up(self: &mut Self, frontier_tp: usize, _obs_seq: &mut ObservationSequence) -> CleanUp {
         self.timepoints.remove(&frontier_tp);
-        //println!("\nVec {:?}\nMin {:?}   Max {:?}    Tp {frontier_tp}", self.satisfactions_sat_0, self.min_tp, self.max_tp);
         if to_clean_up_or_not_to_clean_up(self.min_tp, self.max_tp, frontier_tp, self.satisfactions_sat_0.len()) {
             clean_up_0_b(self, frontier_tp)
         } else { CleanUp::Keep }
@@ -515,6 +514,10 @@ impl OverlapFreeSequencesFuture for BetaSatisfactionAInf {
 
 
 fn clean_up_0_b(betas: &mut BetaSatisfaction0, frontier_tp: usize) -> CleanUp {
+    fn _inner_new_min_tp(fst: Option<&FutureSat0>, prev_min: Option<usize>) -> Option<usize> {
+        if let Some(fs) = fst { min_tp(prev_min, fs.tp) } else { prev_min }
+    }
+
     let mut running_index = 0usize;
     let mut opt_up: Option<usize> = None;
     loop {
@@ -529,6 +532,7 @@ fn clean_up_0_b(betas: &mut BetaSatisfaction0, frontier_tp: usize) -> CleanUp {
             CleanUp::CleanUp
         } else {
             let _ = betas.satisfactions_sat_0.drain(0..=up);
+            betas.min_tp = _inner_new_min_tp(betas.satisfactions_sat_0.first(), betas.min_tp);
             CleanUp::Keep
         }
     } else { CleanUp::Keep }
@@ -536,7 +540,10 @@ fn clean_up_0_b(betas: &mut BetaSatisfaction0, frontier_tp: usize) -> CleanUp {
 
 
 fn clean_up_a_b(betas: &mut BetaSatisfactionA, frontier_tp: usize) -> CleanUp {
-    println!("Clean up");
+    fn _inner_new_min_tp(fst: Option<&FutureSatA>, prev_min: Option<usize>) -> Option<usize> {
+        if let Some(fs) = fst { min_tp(prev_min, fs.lowest_tp) } else { prev_min }
+    }
+
     let mut running_index = 0usize;
     let mut opt_up: Option<usize> = None;
 
@@ -560,17 +567,18 @@ fn clean_up_a_b(betas: &mut BetaSatisfactionA, frontier_tp: usize) -> CleanUp {
     }
 
     if let Some(up) = opt_up {
-        println!("==================> {frontier_tp} ==> Some up {:?}", up);
-        println!("Betas {:?}", betas.satisfactions_sat_a);
         if up + 1 == betas.satisfactions_sat_a.len() {
             if betas.parked.is_empty() {
                 CleanUp::CleanUp
             } else {
                 let _ = betas.satisfactions_sat_a.clear();
+                betas.min_tp = None;
+                betas.max_tp = None;
                 CleanUp::Keep
             }
         } else {
             let _ = betas.satisfactions_sat_a.drain(..=up);
+            betas.min_tp = _inner_new_min_tp(betas.satisfactions_sat_a.first(), betas.min_tp);
             CleanUp::Keep
         }
     } else { CleanUp::Keep }

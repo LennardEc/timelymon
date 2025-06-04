@@ -7,10 +7,8 @@ use crate::operators::data_structures::types::{CompressedUpdateVariant0b, Compre
 use crate::types::{transmission_range_to_intervals, TransmissionRange};
 
 pub fn collect_compressed_intervals_0b(input: Vec<(usize, usize)>) -> Vec<CompressedUpdateVariant0b> {
+    if input.is_empty() { return vec![]; }
     let mut compressed = Vec::new();
-    if input.is_empty() {
-        return vec![]; // Return an empty vector if the input is empty.
-    }
 
     // Initialize the first interval
     let mut current_segment = vec![input[0].0]; // Collecting the first element of the segment
@@ -46,10 +44,8 @@ pub fn collect_compressed_intervals_0b(input: Vec<(usize, usize)>) -> Vec<Compre
 }
 
 pub fn collect_compressed_intervals_ab(input: Vec<(usize, Range<usize>)>) -> Vec<CompressedUpdateVariantab> {
+    if input.is_empty() { return vec![]; }
     let mut compressed = Vec::new();
-    if input.is_empty() {
-        return vec![]; // Return an empty vector if the input is empty.
-    }
 
     // Initialize the first interval
     let mut current_segment = vec![input[0].0]; // Collecting the first element of the segment

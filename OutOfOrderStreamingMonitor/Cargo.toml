@@ -19,7 +19,6 @@ clap = { version = "4.4.2", features = ["derive"] }
 structopt = "0.3.5"
 regex = "1.5"
 num-format = "0.4"
-dialoguer = "0.11"
 
 [lib]
 name = "ooomonitor"
@@ -28,10 +27,6 @@ path = "src/lib.rs"
 [[bin]]
 name = "rv24"
 path = "src/bin/rv24.rs"
-
-[[bin]]
-name = "delta_debugger"
-path = "src/bin/delta_debugger.rs"
 
 [[bin]]
 name = "timelymon"

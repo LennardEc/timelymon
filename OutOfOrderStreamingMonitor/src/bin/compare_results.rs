@@ -37,14 +37,14 @@ fn main() {
         } else {
             parse_verimon_results(f1, (false, 0))
         };
-        println!("File 1 parsed");
+        println!("File 1 parsed Tps: {:?}", res1.len());
 
         let res2 = if args.mode2 == 1 {
             parse_verimon_results(f2, (false, 0))
         } else {
             parse_timelymon_results(f2)
         };
-        println!("File 2 parsed");
+        println!("File 2 parsed Tps {:?}", res2.len());
 
         assert!(verify_results(res1, res2));
         println!("Verified");

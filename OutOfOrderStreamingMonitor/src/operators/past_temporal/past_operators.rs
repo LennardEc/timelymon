@@ -12,10 +12,11 @@ use crate::dataflow_constructor::dataflow_constructor::{MonitorStream, TimeStrea
 use crate::operators;
 use crate::types::{OperatorOptions, Valuation, TDataTime, flatten_transmission_ranges, TransmissionRange, get_first_and_last, get_last};
 use crate::types::TDataTime::{TimePoint, Top};
-use crate::operators::data_structures::observation_sequence::{ObservationSequence, TimeSeq};
+use crate::operators::data_structures::observation_sequence::{InfinityIntervalsReturn, ObservationSequence, TimeSeq};
 use crate::operators::data_structures::overlap_free_partial_sequences::past_since::overlap_free_partial_sequence::{init_overlap_free_partial_since, OverlapFreePartialSequencesPast};
 use crate::operators::data_structures::overlap_free_partial_sequences::past_neg_since::overlap_free_partial_sequence::init_overlap_free_partial_neg_since;
 use crate::operators::data_structures::overlap_free_sequences::past_once::overlap_free_sequence::{init_overlap_free_past_once, init_overlap_free_past_prev, OverlapFreeSequencesPast};
+use crate::operators::data_structures::types::CleanUp;
 use crate::operators::non_temporal_shared_functions::{get_common_variables, split_keys_values};
 use crate::operators::operator_templates::past_operators_template::PastOperatorsTemplate;
 use crate::operators::past_temporal::past_shared_functionalities::{once_relevant_range_0_b, once_relevant_range_a_b, relevant_range_since_a_b};
@@ -564,31 +565,21 @@ impl<G: Scope<Timestamp = TDataTime>> PastOperators<G> for MonitorStream<G> {
 
                 minimal_beta_cap.reset();
 
-                /*for tp in notifier.process_until(vec![data_input.frontier().frontier().as_option(), time_input.frontier().frontier().as_option()]) {
-                    //counter += 1;
-                    betas.retain(|_, beta| {
-                        !beta.clean_up(tp, &mut obs_seq)
-                    });
+                for tp in notifier.process_until(vec![data_input.frontier().frontier().as_option(), time_input.frontier().frontier().as_option()]) {
+                    /*betas.retain(|_, beta| {
+                        CleanUp::Keep == beta.clean_up(tp, &mut obs_seq)
+                    });*/
 
-                    /*let mut flag = false;
-                    let mut min_active_tp = 0usize;
-                    for (_, beta) in betas.iter_mut() {
-                        if let Some(tp) = beta.min_tp() {
-                            if !flag {
-                                min_active_tp = tp; flag = true;
-                            } else { min_active_tp = min(min_active_tp, tp); }
+                    if let InfinityIntervalsReturn::Literal(frontier_ts) = obs_seq.associated_interval_tp(tp) {
+                        if frontier_ts >= interval.get_raw_end() {
+                            let cut_off = frontier_ts - interval.get_raw_end();
+                            obs_seq.clean_up_ts(cut_off);
                         }
                     }
+                    //obs_seq.clean_up(tp);
+                }
 
-                    if flag && min_active_tp > 0 {
-                        let to_remove = min_active_tp-1;
-                        if to_remove <= tp { obs_seq.clean_up(to_remove); }
-                    }*/
-                }*/
-
-                //println!("time_input.frontier() {:?}\ndata_input.frontier() {:?}\n", time_input.frontier.frontier(), data_input.frontier.frontier());
                 time_notifier.for_each(&[time_input.frontier()], |time, _| {
-                    //println!("upgrade {:?}", cap);
                     if let Some(capa) = cap.as_mut() {
                        if let TimePoint(tp) = time.time().clone() {
                            capa.downgrade(&TimePoint(tp+off_set));
@@ -597,8 +588,6 @@ impl<G: Scope<Timestamp = TDataTime>> PastOperators<G> for MonitorStream<G> {
                 });
 
                 if [time_input.frontier()].iter().all(|f| !f.less_equal(&Top) || f.frontier() == top_chain.borrow()) {
-                    //println!("None");
-                    //println!("c  : {:?}\nc1 : {:?}", c, c1);
                     cap = None;
                 }
             }

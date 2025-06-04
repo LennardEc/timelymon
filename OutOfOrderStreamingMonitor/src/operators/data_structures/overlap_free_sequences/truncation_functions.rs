@@ -154,7 +154,7 @@ pub fn eventually_a_b(vec: Vec<TransmissionRange>, interval: TimeInterval, obs_s
     }).collect::<Vec<PreUnifier>>();
 
     let mut res = Vec::new();
-    let mut running_index: isize = (pre_unified.len() as isize - 1isize);
+    let mut running_index: isize = pre_unified.len() as isize - 1isize;
     loop {
         if running_index < 0 { break }
         if running_index == 0 {

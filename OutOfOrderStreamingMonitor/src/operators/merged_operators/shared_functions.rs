@@ -4,7 +4,6 @@ use crate::operators::data_structures::overlap_free_sequences::future_eventually
 use crate::operators::data_structures::overlap_free_sequences::past_once::overlap_free_sequence::{init_overlap_free_past_once_multi, init_overlap_free_past_once_sats, init_overlap_free_past_prev_multi};
 use crate::operators::data_structures::overlap_free_sequences::truncation_functions::TruncationFunction;
 use crate::operators::data_structures::overlap_free_sequences::types::TemporalSatisfactionSequence;
-use crate::operators::data_structures::satisfaction_sequence::satisfaction_sequence::SatisfactionSequence;
 use crate::operators::future_temporal::future_shared_functionalities::{eventually_relevant_range_0_b_special, eventually_relevant_range_a_b_special};
 use crate::operators::merged_operators::shared_types::{MergedTemporalOperator, RelevantRangeFunction, SequenceConstructor, SequenceConstructorConnective};
 use crate::operators::past_temporal::past_shared_functionalities::{once_relevant_range_0_a_inf_special, once_relevant_range_0_b_special, once_relevant_range_a_b_special};

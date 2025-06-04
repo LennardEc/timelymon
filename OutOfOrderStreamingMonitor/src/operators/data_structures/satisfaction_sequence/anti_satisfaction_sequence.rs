@@ -3,6 +3,8 @@ use crate::operators::data_structures::satisfaction_sequence::shared_functions::
 use crate::operators::data_structures::satisfaction_sequence::types::{BetaFrontierInfo, SatsIntervals};
 use crate::operators::data_structures::satisfaction_sequence::types::BetaFrontierInfo::{AllElapsed, ElapsedUpTo};
 use crate::operators::data_structures::satisfaction_sequence::types::SatsIntervals::{Interval, Literal};
+use crate::operators::data_structures::shared_functionalities::to_clean_up_or_not_to_clean_up;
+use crate::operators::data_structures::types::CleanUp;
 use crate::types::{TransmissionRange};
 use crate::types::TransmissionRange::{Multiple, Single};
 
@@ -19,7 +21,7 @@ pub trait AntiSatisfactionSequenceAlpha {
     fn insert_alpha(self: &mut Self, ranges: Vec<TransmissionRange>, beta_frontier: BetaFrontierInfo) -> Vec<TransmissionRange>;
     fn unpark_stashed_alphas(self: &mut Self, beta_frontier: BetaFrontierInfo) -> Vec<TransmissionRange>;
     fn contains_time_point(self: &mut Self, to_find: usize) -> bool;
-    fn clean_up_to(self: &mut Self, inclusive_cut_off: usize) -> bool;
+    fn clean_up_to(self: &mut Self, inclusive_cut_off: usize) -> CleanUp;
     fn has_stashed_data(self: &mut Self) -> bool;
 }
 
@@ -83,25 +85,26 @@ impl AntiSatisfactionSequenceAlpha for AntiSatisfactionSequenceAlphaData {
         }
     }
 
-    fn clean_up_to(self: &mut Self, inclusive_cut_off: usize) -> bool {
-        let index = 0usize;
+    fn clean_up_to(self: &mut Self, inclusive_cut_off: usize) -> CleanUp {
+        if to_clean_up_or_not_to_clean_up(Some(self.min), Some(self.max), inclusive_cut_off, self.satisfactions.len()) { return CleanUp::Keep }
+
+        let mut opt_up: Option<usize> = None;
+        let mut index = 0usize;
         loop {
             if let Some(elem) = self.satisfactions.get(index) {
                 if inclusive_cut_off < elem.get_low() { break } else {
                     if elem.get_up() < inclusive_cut_off {
-                        let _ = self.satisfactions.remove(index);
+                        opt_up = Some(index);
                     } else {
-                        if elem.get_low() > inclusive_cut_off {
-                            break
-                        } else {
+                        if elem.get_low() > inclusive_cut_off { break } else {
                             if elem.is_literal() {
-                                let _ = self.satisfactions.remove(index);
+                                opt_up = Some(index);
                                 break
                             } else {
                                 if inclusive_cut_off+1 <= elem.get_up() {
                                     self.satisfactions[index] = elem.set_low(inclusive_cut_off+1);
                                 } else {
-                                    let _ = self.satisfactions.remove(index);
+                                    opt_up = Some(index);
                                 }
                                 break
                             }
@@ -109,16 +112,20 @@ impl AntiSatisfactionSequenceAlpha for AntiSatisfactionSequenceAlphaData {
                     }
                 }
             } else { break }
+            if index < self.satisfactions.len() { index += 1usize } else { break }
         }
 
-        if self.satisfactions.is_empty() {
-            self.max = usize::MIN;
-            self.min = usize::MAX;
+        if let Some(up) = opt_up {
+            if up+1 == self.satisfactions.len() {
+                CleanUp::CleanUp
+            } else {
+                let _ = self.satisfactions.drain(0..=up);
+                self.min = self.satisfactions[0].get_low();
+                CleanUp::Keep
+            }
         } else {
-            self.min = self.satisfactions[0].get_low();
+            CleanUp::Keep
         }
-
-        self.satisfactions.is_empty()
     }
 
     fn has_stashed_data(self: &mut Self) -> bool { !self.stash.is_empty() }
@@ -153,7 +160,7 @@ pub struct AntiSatisfactionSequenceBetaData {
 pub trait AntiSatisfactionSequenceBeta {
     fn insert_beta(self: &mut Self, ranges: Vec<TransmissionRange>);
     fn anti_join(self: &mut Self, alphas: Vec<TransmissionRange>) -> Vec<TransmissionRange>;
-    fn clean_up_to(self: &mut Self, inclusive_cut_off: usize) -> bool;
+    fn clean_up_to(self: &mut Self, inclusive_cut_off: usize) -> CleanUp;
 }
 
 impl AntiSatisfactionSequenceBeta for AntiSatisfactionSequenceBetaData {
@@ -165,25 +172,26 @@ impl AntiSatisfactionSequenceBeta for AntiSatisfactionSequenceBetaData {
         insert_inner(&mut self.satisfactions.clone(), &mut 0, &mut 0, alphas)
     }
 
-    fn clean_up_to(self: &mut Self, inclusive_cut_off: usize) -> bool {
-        let index = 0usize;
+    fn clean_up_to(self: &mut Self, inclusive_cut_off: usize) -> CleanUp {
+        if to_clean_up_or_not_to_clean_up(Some(self.min), Some(self.max), inclusive_cut_off, self.satisfactions.len()) { return CleanUp::Keep }
+
+        let mut opt_up: Option<usize> = None;
+        let mut index = 0usize;
         loop {
             if let Some(elem) = self.satisfactions.get(index) {
                 if inclusive_cut_off < elem.get_low() { break } else {
                     if elem.get_up() < inclusive_cut_off {
-                        let _ = self.satisfactions.remove(index);
+                        opt_up = Some(index);
                     } else {
-                        if elem.get_low() > inclusive_cut_off {
-                            break
-                        } else {
+                        if elem.get_low() > inclusive_cut_off { break } else {
                             if elem.is_literal() {
-                                let _ = self.satisfactions.remove(index);
+                                opt_up = Some(index);
                                 break
                             } else {
                                 if inclusive_cut_off+1 <= elem.get_up() {
                                     self.satisfactions[index] = elem.set_low(inclusive_cut_off+1);
                                 } else {
-                                    let _ = self.satisfactions.remove(index);
+                                    opt_up = Some(index);
                                 }
                                 break
                             }
@@ -191,16 +199,20 @@ impl AntiSatisfactionSequenceBeta for AntiSatisfactionSequenceBetaData {
                     }
                 }
             } else { break }
+            if index < self.satisfactions.len() { index += 1usize } else { break }
         }
 
-        if self.satisfactions.is_empty() {
-            self.max = usize::MIN;
-            self.min = usize::MAX;
+        if let Some(up) = opt_up {
+            if up+1 == self.satisfactions.len() {
+                CleanUp::CleanUp
+            } else {
+                let _ = self.satisfactions.drain(0..=up);
+                self.min = self.satisfactions[0].get_low();
+                CleanUp::Keep
+            }
         } else {
-            self.min = self.satisfactions[0].get_low();
+            CleanUp::Keep
         }
-
-        self.satisfactions.is_empty()
     }
 }
 

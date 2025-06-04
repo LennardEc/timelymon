@@ -1,7 +1,7 @@
 use std::collections::BTreeSet;
 use std::hash::Hash;
 use std::ops::Range;
-use crate::operators::data_structures::observation_sequence::{find_index_tp, InfinityIntervals, ObservationSequence, TimeSeq};
+use crate::operators::data_structures::observation_sequence::{find_index_tp, find_index_tp_with_upper, InfinityIntervals, ObservationSequence, TimeSeq};
 use crate::operators::data_structures::overlap_free_sequences::past_once::variant_0_b::{insert_variant_0_b, update_variant_0_b};
 use crate::operators::data_structures::overlap_free_sequences::past_once::variant_0_inf::{insert_variant_0_inf, update_variant_0_inf};
 use crate::operators::data_structures::overlap_free_sequences::past_once::variant_a_b::{insert_variant_a_b, update_variant_a_b};
@@ -11,7 +11,7 @@ use crate::operators::data_structures::overlap_free_sequences::past_prev::varian
 use crate::operators::data_structures::overlap_free_sequences::shared_logic::temporal_inner_join;
 use crate::operators::data_structures::overlap_free_sequences::types::{PastSat0, PastSatA, PrevSatA, TemporalSatisfactionSequence};
 use crate::operators::data_structures::satisfaction_sequence::types::SatsIntervals;
-use crate::operators::data_structures::shared_functionalities::{max_tp, to_clean_up_or_not_to_clean_up};
+use crate::operators::data_structures::shared_functionalities::{max_tp, min_tp, to_clean_up_or_not_to_clean_up};
 use crate::operators::data_structures::types::CleanUp;
 use crate::operators::data_structures::types::CleanUp::Keep;
 use crate::timeunits::TimeInterval;
@@ -532,6 +532,9 @@ impl OverlapFreeSequencesPast for BetaSatisfactionAInf {
 
 
 fn clean_up_0_b(betas: &mut BetaSatisfaction0, frontier_tp: usize, interval: TimeInterval, obs_seq: &mut ObservationSequence) -> CleanUp {
+    fn _inner_new_min_tp(fst: Option<&PastSat0>, prev_min: Option<usize>) -> Option<usize> {
+        if let Some(fs) = fst { min_tp(prev_min, fs.tp) } else { prev_min }
+    }
     fn _extract_ts(ii: InfinityIntervals) -> usize {
         if let InfinityIntervals::Literal(_, ts) = ii { ts } else { panic!("Index is not literal, shouldn't happen") }
     }
@@ -543,23 +546,30 @@ fn clean_up_0_b(betas: &mut BetaSatisfaction0, frontier_tp: usize, interval: Tim
     let mut up_opt: Option<usize> = None;
     loop {
         if let Some(beta) = betas.satisfactions_sat_0.get(running_index) {
-            let beta_ts = _extract_ts(obs_seq.observations[frontier_ind - beta.tp]);
+            // check min of obsseq and if beta.tp is smaller, remove and go to next one
+            if beta.tp > frontier_tp { break }
+            let beta_ts = _extract_ts(obs_seq.observations[find_index_tp_with_upper(&obs_seq.observations, frontier_ind, beta.tp)]);
             if beta_ts + interval.get_raw_start() < frontier_ts { up_opt = Some(running_index); } else { break }
         } else { break }
         if running_index < betas.satisfactions_sat_0.len() { running_index += 1 } else { break }
     }
 
     if let Some(up) = up_opt {
+        //println!("==================> {frontier_tp} ==> Some up {:?}", up);
         if up+1 == betas.satisfactions_sat_0.len() {
             CleanUp::CleanUp
         } else {
             let _ = betas.satisfactions_sat_0.drain(..=up);
+            betas.min_tp = _inner_new_min_tp(betas.satisfactions_sat_0.first(), betas.min_tp);
             Keep
         }
     } else { Keep }
 }
 
 fn clean_up_a_b(betas: &mut BetaSatisfactionA, frontier_tp: usize, interval: TimeInterval, obs_seq: &mut ObservationSequence) -> CleanUp {
+    fn _inner_new_min_tp(fst: Option<&PastSatA>, prev_min: Option<usize>) -> Option<usize> {
+        if let Some(fs) = fst { min_tp(prev_min, fs.lowest_tp) } else { prev_min }
+    }
     fn _extract_ts(ii: InfinityIntervals) -> usize {
         if let InfinityIntervals::Literal(_, ts) = ii { ts } else { panic!("Index is not literal, shouldn't happen") }
     }
@@ -569,14 +579,17 @@ fn clean_up_a_b(betas: &mut BetaSatisfactionA, frontier_tp: usize, interval: Tim
 
     let mut running_index = 0usize;
     let mut up_opt: Option<usize> = None;
+    //println!("Beta {:?}", betas.satisfactions_sat_a);
     loop {
         if let Some(beta) = betas.satisfactions_sat_a.get_mut(running_index) {
+            if beta.lowest_tp > frontier_tp { break }
+            //println!("Front tp {:?}\nBeta tp {:?}\nFrontier ind {:?}\nObs {:?}", frontier_tp, beta.highest_tp, frontier_ind, obs_seq.observations);
             if beta.lowest_tp == beta.highest_tp {
-                let beta_ts = _extract_ts(obs_seq.observations[frontier_ind - beta.highest_tp]);
+                let beta_ts = _extract_ts(obs_seq.observations[find_index_tp_with_upper(&obs_seq.observations, frontier_ind, beta.lowest_tp)]);
                 if beta_ts + interval.get_raw_start() < frontier_ts { up_opt = Some(running_index); } else { break }
             } else {
-                let beta_low_ts = _extract_ts(obs_seq.observations[frontier_ind - beta.lowest_tp]);
-                let beta_up_ts = _extract_ts(obs_seq.observations[frontier_ind - beta.highest_tp]);
+                let beta_low_ts = _extract_ts(obs_seq.observations[find_index_tp_with_upper(&obs_seq.observations, frontier_ind, beta.lowest_tp)]);
+                let beta_up_ts = _extract_ts(obs_seq.observations[find_index_tp_with_upper(&obs_seq.observations, frontier_ind, beta.highest_tp)]);
 
                 let lower_out = beta_low_ts + interval.get_raw_start() < frontier_ts;
                 let upper_out = beta_up_ts + interval.get_raw_start() < frontier_ts;
@@ -600,10 +613,13 @@ fn clean_up_a_b(betas: &mut BetaSatisfactionA, frontier_tp: usize, interval: Tim
                 CleanUp::CleanUp
             } else {
                 let _ = betas.satisfactions_sat_a.clear();
+                betas.min_tp = None;
+                betas.max_tp = None;
                 Keep
             }
         } else {
             let _ = betas.satisfactions_sat_a.drain(..=up);
+            betas.min_tp = _inner_new_min_tp(betas.satisfactions_sat_a.first(), betas.min_tp);
             Keep
         }
     } else { Keep }

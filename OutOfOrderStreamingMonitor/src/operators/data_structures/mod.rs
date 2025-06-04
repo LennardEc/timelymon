@@ -5,3 +5,4 @@ pub mod shared_functionalities;
 pub mod types;
 pub mod satisfaction_sequence;
 mod data_structure_tests;
+mod aggregations;

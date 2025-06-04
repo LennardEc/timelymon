@@ -110,13 +110,11 @@ impl<'a, G: Scope<Timestamp = TDataTime>> DataflowConstructor<G> {
             .unary(Pipeline, "True Stream", move |_cap, _info| {
                 move |input, output| {
                     while let Some((time, data)) = input.next() {
-                        data.iter().for_each(|_| {
-                            output.session(&time).give(vec![]);
-                        });
+                        output.session(&time).give(vec![]);
                     }
                 }
             });
-        self.stream_map.insert(FULL, (vec![].clone(), output.clone()));
+        self.stream_map.insert(FULL, (vec![], output.clone()));
         (vec![], output)
     }
 

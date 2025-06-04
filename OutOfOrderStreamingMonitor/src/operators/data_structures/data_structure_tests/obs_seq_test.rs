@@ -330,24 +330,24 @@ mod test_obs_seq {
     fn clean_up_test() {
         let mut obs = ObservationSequence::init();
         obs.observations = vec![Literal(0, 0), Literal(1, 1), Interval(2,99,1,100), Literal(100, 100), Interval(101, 199,100, 200), Literal(200, 200), InfInterval(201, 200)];
-        obs.clean_up(0);
+        obs.clean_up_tp(0);
         assert_eq!(obs.observations, vec![Literal(0, 0), Literal(1, 1), Interval(2,99,1,100), Literal(100, 100), Interval(101, 199,100, 200), Literal(200, 200), InfInterval(201, 200)]);
 
 
         let intervals = vec![Literal(1, 1), Literal(2,2), Literal(3,3), Literal(4,4), Literal(5, 5), Literal(6, 6), InfInterval(7, 6)];
         obs.observations = intervals.clone();
 
-        obs.clean_up(2);
+        obs.clean_up_tp(2);
         assert_eq!(obs.observations, vec![Literal(2,2), Literal(3,3), Literal(4,4), Literal(5, 5), Literal(6, 6), InfInterval(7, 6)]);
-        obs.clean_up(5);
+        obs.clean_up_tp(5);
         assert_eq!(obs.observations, vec![Literal(5, 5), Literal(6, 6), InfInterval(7, 6)]);
 
         obs.observations = intervals;
-        obs.clean_up(6);
+        obs.clean_up_tp(6);
         assert_eq!(obs.observations, vec![Literal(6, 6), InfInterval(7, 6)]);
 
         obs.observations = vec![Literal(1, 1), Literal(2,2), Literal(3,3), Literal(4,4), Literal(5, 5), Literal(6, 6), InfInterval(7, 6)];
-        obs.clean_up(1);
+        obs.clean_up_tp(1);
         assert_eq!(obs.observations, vec![Literal(1, 1), Literal(2,2), Literal(3,3), Literal(4,4), Literal(5, 5), Literal(6, 6), InfInterval(7, 6)]);
 
     }

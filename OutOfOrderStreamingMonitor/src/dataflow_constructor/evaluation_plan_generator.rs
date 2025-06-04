@@ -494,7 +494,7 @@ fn optimize_cases(plan : Expr) -> Expr {
                 (EMPTY, _) | (_, EMPTY) => EMPTY,
                 (FULL, FULL) => FULL,
                 (FULL, expr) | (expr, FULL) => expr,
-                (Expr::Once(lhs,lhs_t), Expr::Once(rhs,rhs_t)) =>
+                /*(Expr::Once(lhs,lhs_t), Expr::Once(rhs,rhs_t)) =>
                     TemporalConnective((MergedTemporalOperator::Once, lhs_t),
                                        (MergedTemporalOperator::Once, rhs_t), lhs, rhs),
                 (Expr::Eventually(lhs,lhs_t), Expr::Once(rhs,rhs_t)) =>
@@ -505,7 +505,7 @@ fn optimize_cases(plan : Expr) -> Expr {
                                        (MergedTemporalOperator::Eventually, rhs_t), lhs, rhs),
                 (Expr::Eventually(lhs,lhs_t), Expr::Eventually(rhs,rhs_t)) =>
                     TemporalConnective((MergedTemporalOperator::Eventually, lhs_t),
-                                       (MergedTemporalOperator::Eventually, rhs_t), lhs, rhs),
+                                       (MergedTemporalOperator::Eventually, rhs_t), lhs, rhs),*/
                 (lhs, rhs) => {
                     if lhs == rhs { return lhs; }
                     Join(Box::new(lhs), Box::new(rhs))
