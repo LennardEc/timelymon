@@ -3,13 +3,13 @@ use std::fs::File;
 use std::io::{BufRead, BufReader};
 use std::process::{Command, Stdio};
 use ooomonitor::tools::paths::{PATH_TO_REPLAYER, PATH_TO_TIMELYMON, PATH_TO_VERIMON};
-use ooomonitor::tools::shared_functions::{verify_timely_result_new, write_data_file};
+use ooomonitor::tools::shared_functions::{verify_timely_result_collect, write_data_file};
 use ooomonitor::tools::shared_types::InputMode;
 use crate::data_types::data_types::{DeltaSetting, TimelySetting};
 use crate::paths::PATH_TO_DELTA_DEBUG;
 use itertools::Itertools;
 
-pub fn evaluate(setting: DeltaSetting, timely: TimelySetting) -> bool {
+pub fn evaluate(setting: DeltaSetting, timely: TimelySetting) -> (String, bool) {
     fn _normalize_data_file(file_name: String) -> String {
         let new_file = format!("{}/normal.csv", PATH_TO_DELTA_DEBUG);
 
@@ -92,5 +92,5 @@ pub fn evaluate(setting: DeltaSetting, timely: TimelySetting) -> bool {
         println!("Timely stderr: {:?}", String::from_utf8_lossy(&out.stderr));
     } else { panic!("failed to spawn Timely Thread") }
 
-    verify_timely_result_new(format!("{}/verimon.result", PATH_TO_DELTA_DEBUG), res_path)
+    verify_timely_result_collect(format!("{}/verimon.result", PATH_TO_DELTA_DEBUG), res_path)
 }

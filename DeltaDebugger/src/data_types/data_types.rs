@@ -9,7 +9,9 @@ pub struct DeltaSetting {
     pub(crate) signature_current: String,
 
     pub(crate) data_file_origin: String,
-    pub(crate) data_file_current: String
+    pub(crate) data_file_current: String,
+
+    pub(crate) evaluation_reps: usize,
 }
 
 impl DeltaSetting {

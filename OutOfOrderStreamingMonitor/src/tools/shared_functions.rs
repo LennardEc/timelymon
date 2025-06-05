@@ -144,6 +144,127 @@ pub fn verify_results(actual: HashMap<usize, Vec<Vec<Constant>>>, mut expected: 
     true
 }
 
+pub fn verify_results_collect(actual: HashMap<usize, Vec<Vec<Constant>>>, mut expected: HashMap<usize, Vec<Vec<Constant>>>) -> (String, bool) {
+    if actual.len() != expected.len() {
+        let mut res = format!("Unequal length actual {} != expected {}\n", actual.len(), expected.len());
+        for act_key in actual.keys().into_iter().sorted() {
+            if !expected.contains_key(act_key) {
+                res.push_str(&*format!(" Too much {:?}\n   {:?}\n", act_key, actual.get(act_key)));
+            }
+        }
+
+        for act_key in expected.keys().into_iter().sorted() {
+            if !actual.contains_key(act_key) {
+                res.push_str(&*format!(" Missing {:?}\n   {:?}\n", act_key, expected.clone().get_mut(act_key)));
+            }
+        }
+        return (res, false);
+    }
+
+    let mut actual_tups = 0;
+    for (_, values1) in actual.iter().sorted() {
+        actual_tups += values1.len();
+    }
+
+    let mut expected_tups = 0;
+    for (_, values1) in expected.iter().sorted() {
+        expected_tups += values1.len();
+    }
+
+    if actual_tups != expected_tups {
+        let mut res_str = format!("Different number of tuples actual {:?} != expected {:?}\n", actual_tups, expected_tups);
+        let mut res = Vec::new();
+        for ((tp, act), (_, exp)) in zip(actual.iter().sorted(), expected.iter().sorted()) {
+            if act.len() != exp.len() {
+                res.push((act.clone(), exp.clone()));
+                res_str.push_str(&*format!("@{tp} -> actual {} != expected {}\n", act.len(), exp.len()));
+                let mut actual = HashSet::new();
+                for a in act {
+                    actual.insert(a.clone());
+                }
+                let mut expected = HashSet::new();
+                for e in exp {
+                    expected.insert(e.clone());
+                }
+
+                let x = expected.difference(&actual);
+                res_str.push_str(&*format!("Expected without actual:  {:?}\n", x));
+                let x = actual.difference(&expected);
+                res_str.push_str(&*format!("Actual without expected {:?}\n", x));
+            }
+        }
+
+        if res.len() > 0 {
+            let (act, exp) = res[0].clone();
+            let mut exp_set = HashSet::new();
+            for ex in exp { exp_set.insert(ex); }
+
+            for ac in act {
+                if !exp_set.remove(&ac) {
+                    res_str.push_str(&*format!("duplicate {:?}\n", ac));
+                }
+            }
+
+            for act_key in actual.keys().into_iter().sorted() {
+                if !expected.contains_key(act_key) {
+                    res_str.push_str(&*format!(" Too much {:?}\n  {:?}\n", act_key, actual.get(act_key)));
+                }
+            }
+
+            for act_key in expected.keys().into_iter().sorted() {
+                if !actual.contains_key(act_key) {
+                    res_str.push_str(&*format!(" Missing {:?}\n   {:?}\n", act_key, expected.clone().get_mut(act_key)));
+                }
+            }
+        }
+
+        return (res_str, false)
+    }
+
+    for (key, values1) in actual.iter().sorted() {
+        if let Some(exp_values1) = expected.get_mut(&key) {
+            let mut values = HashSet::with_capacity(values1.len());
+            for v in values1 { values.insert(v); }
+            let mut exp_values = HashSet::with_capacity(exp_values1.len());
+            for v in exp_values1 { exp_values.insert(v.clone()); }
+            if values.len() != exp_values.len() {
+                let mut res = format!("Unequal number of records at Keys: ({})   actual {} != expected {}\n", key, values.len(), exp_values.len());
+                let mut hits = 0;
+                for v in values.clone() {
+                    if exp_values.contains(v) {
+                        hits += 1;
+                    } else {
+                        res.push_str(&*format!("{:?}\n", v));
+                    }
+                }
+                res.push_str(&*format!("{:?}/{:?}\n", hits, values.len()));
+
+                res.push_str(&*format!("Missing: \n"));
+                for v in exp_values.clone() {
+                    if !values.contains(&v) {
+                        res.push_str(&*format!("{:?}\n", v));
+                    }
+                }
+
+                return (res, false);
+            }
+
+            let mut res = "".to_string();
+            let x = values.into_iter().all(|x| if exp_values.contains(x) { true } else {
+                res.push_str(&*format!("Tuple {:?} is not in expected results\n", x));
+                false
+            });
+
+            if !x {
+                return (res, false)
+            }
+        } else {
+            return (format!("Miss matching Keys: ({})", key), false)
+        }
+    }
+    (format!("Results Verified succesfully"), true)
+}
+
 pub fn print_operator_result(res: HashMap<usize, Vec<Vec<Constant>>>) {
     res.iter().sorted().for_each(|(time,  tuples)| {
         println!("Tp {}: ", time);
@@ -209,19 +330,8 @@ pub fn infuse_watermarks(file_name: String) {
     }
 }
 
-pub fn verify_timely_result(ver_res: String, trace_length: usize, _t: i32) -> bool {
-    let verimon_results = parse_verimon_results(ver_res, (true, MAX_TS));
-    let timelymon_res = parse_timelymon_results(format!("timely_res_f_{trace_length}.txt"));
-    // we need to include a amx_tp to force verimon and monpoly to evaluate, if it is included then btree is trace length + 1
 
-    if verimon_results.is_empty() && timelymon_res.is_empty() {
-        return true
-    }
-
-    return verify_results(timelymon_res, verimon_results);
-}
-
-pub fn verify_timely_result_new(ver_res: String, tim_res: String) -> bool {
+pub fn verify_timely_result_print(ver_res: String, tim_res: String) -> bool {
     let verimon_results = parse_verimon_results(ver_res, (true, MAX_TS));
     let timelymon_res = parse_timelymon_results(tim_res);
     // we need to include a amx_tp to force verimon and monpoly to evaluate, if it is included then btree is trace length + 1
@@ -232,6 +342,17 @@ pub fn verify_timely_result_new(ver_res: String, tim_res: String) -> bool {
     }
 
     return verify_results(timelymon_res, verimon_results);
+}
+
+pub fn verify_timely_result_collect(ver_res: String, tim_res: String) -> (String, bool) {
+    let verimon_results = parse_verimon_results(ver_res, (true, MAX_TS));
+    let timelymon_res = parse_timelymon_results(tim_res);
+
+    if verimon_results.is_empty() && timelymon_res.is_empty() {
+        (format!("Both results empty"), true)
+    } else {
+        verify_results_collect(timelymon_res, verimon_results)
+    }
 }
 
 

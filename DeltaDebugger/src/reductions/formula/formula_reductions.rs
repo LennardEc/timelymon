@@ -1,6 +1,10 @@
+use std::fs;
+use std::process::{Command, Stdio};
 use ooomonitor::Expr;
 use ooomonitor::parser::formula_syntax_tree::Arg;
 use ooomonitor::timeunits::TimeInterval;
+use ooomonitor::tools::paths::PATH_TO_VERIMON;
+use crate::paths::PATH_TO_DELTA_DEBUG;
 
 pub fn expr_to_formula_string(expr: Expr) -> String {
     fn _interval_cast(t: TimeInterval) -> String {
@@ -79,6 +83,75 @@ pub fn get_sub_formula(expr: Expr) -> Vec<Expr> {
         | Expr::Filter(_, _, lhs, _) | Expr::NegFilter(_, _, lhs) => vec![*lhs],
         Expr::Error(_) => panic!("Expr::Error encountered")
     }
+}
+
+pub fn get_all_valid_formulas(expr: Expr, sig_file_path: String) -> Vec<String> {
+    fn _monitorable_check(formula: String, sig_file_path: String) -> bool {
+        let tmp_file = format!("{}/tmp_formula.mfotl", PATH_TO_DELTA_DEBUG);
+        let _ = fs::write(tmp_file.clone(), formula);
+
+        // contains The analyzed formula is monitorable.
+        let verimon_args = vec!["-sig", &*sig_file_path, "-formula", &*tmp_file, "-check"];
+        let verdict = if let Ok(out) = Command::new(PATH_TO_VERIMON).args(&verimon_args).stdout(Stdio::piped()).stderr(Stdio::piped()).output() {
+            let std_out = String::from_utf8_lossy(&out.stderr).to_string();
+            std_out.contains("The analyzed formula is monitorable.")
+        } else { false };
+
+        let _ = fs::remove_file(tmp_file.clone());
+        verdict
+    }
+
+    fn _collect_all_formulas(expr: Expr) -> Vec<Expr> {
+        let mut res = vec![expr.clone()];
+        match expr.clone() {
+            Expr::Equals(_, _, _) | Expr::VarEquals(_, _, _) | Expr::FULL | Expr::EMPTY | Expr::Fact(_, _) => vec![expr],
+            Expr::Not(lhs) => {
+                res.append(&mut _collect_all_formulas(*lhs));
+                res
+            }
+            Expr::Join(lhs, rhs) | Expr::UnionJoin(lhs, rhs)
+            | Expr::Antijoin(lhs, rhs) => {
+                res.append(&mut _collect_all_formulas(*lhs));
+                res.append(&mut _collect_all_formulas(*rhs));
+                res
+            },
+            Expr::Since(lhs, rhs, _) | Expr::Until(lhs, rhs, _)
+            | Expr::NegSince(lhs, rhs, _) | Expr::NegUntil(lhs, rhs, _) => {
+                res.append(&mut _collect_all_formulas(*lhs));
+                res.append(&mut _collect_all_formulas(*rhs));
+                res
+            },
+
+            Expr::Once(lhs, _) | Expr::Eventually(lhs, _)
+            | Expr::Next(lhs, _) | Expr::Prev(lhs, _) => {
+                res.append(&mut _collect_all_formulas(*lhs));
+                res
+            }
+
+            Expr::MultiTemporal(_, _) |
+            Expr::TemporalConnective(_, _, _, _) |
+            Expr::LetSimple(_, _, _, _) | Expr::LetPast(_, _, _, _) => {
+                println!("No good strategy yet.");
+                res
+            }
+
+            Expr::Project(_, lhs) | Expr::ExtendVar(_, _, lhs) | Expr::ExtendVal(_, _, lhs)
+            | Expr::Filter(_, _, lhs, _) | Expr::NegFilter(_, _, lhs) => {
+                res.append(&mut _collect_all_formulas(*lhs));
+                res
+            }
+            Expr::Error(_) => panic!("Expr::Error encountered")
+        }
+    }
+
+    let subformula_string = _collect_all_formulas(expr)
+        .into_iter()
+        .map(|expr| expr_to_formula_string(expr))
+        .collect::<Vec<String>>();
+
+    subformula_string.into_iter().filter(|p|
+        _monitorable_check(p.clone(), sig_file_path.clone())
+    ).collect::<Vec<String>>()
 }
 
 pub fn modify_intervals(expr: Expr, t: TimeInterval) -> Expr {

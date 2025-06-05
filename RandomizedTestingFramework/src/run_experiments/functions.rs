@@ -3,7 +3,7 @@ use std::process::{Command, Stdio};
 use std::thread::sleep;
 use std::time::{Duration, Instant};
 use ooomonitor::tools::paths::{PATH_TO_TIMELYMON, PATH_TO_VERIMON};
-use ooomonitor::tools::shared_functions::{verify_monpoly_result, verify_timely_result_new, write_data_file};
+use ooomonitor::tools::shared_functions::{verify_monpoly_result, verify_timely_result_print, write_data_file};
 use ooomonitor::tools::shared_types::InputMode;
 use crate::analysis::data_types::{RunParameters, RunResult, RunResultAggregator};
 use crate::data_types::Tools;
@@ -111,7 +111,7 @@ pub fn run_timely(name: String, rerun: &mut RerunableExperiment, num_ops: usize,
                 if let Ok(Some(_)) = child.try_wait() {
                     println!("Timely ==> Data: {data_set} Ops: {num_ops} fv: {num_fv} formula {run} worker: {worker} {mode}      {:?}", start.elapsed().as_micros() as usize);
                     runresults.add_result(Some(start.elapsed().as_micros() as usize));
-                    if !verify_timely_result_new(format!("{name}_result_verimon_{data_set}"), format!("{name}_result_timely_{data_set}_{mode}.csv")) {
+                    if !verify_timely_result_print(format!("{name}_result_verimon_{data_set}"), format!("{name}_result_timely_{data_set}_{mode}.csv")) {
                         rerun.experiment_result.errors.entry(Tools::TimelyMon).or_insert_with(|| Vec::new()).push((num_ops, num_fv, data_set, run, worker, mode));
                         println!("Timely ==> ERROR in: Operators {num_ops} fv {num_fv} trace {data_set}  mode {mode} ==========================");
                     }

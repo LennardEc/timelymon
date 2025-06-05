@@ -23,7 +23,7 @@ pub fn get_files_in_dir(path: String) -> Option<Vec<PathBuf>> {
 }
 
 
-pub fn copy_data(path_to_folder: String, formula: String, signature: String, data: String) -> DeltaSetting {
+pub fn copy_data(path_to_folder: String, formula: String, signature: String, data: String, eval_runs: usize) -> DeltaSetting {
     let old_formula = format!("{path_to_folder}/{formula}");
     let new_formula = format!("{PATH_TO_DELTA_DEBUG}/formula.mfotl");
     let _ = fs::copy(&old_formula, &new_formula);
@@ -43,7 +43,21 @@ pub fn copy_data(path_to_folder: String, formula: String, signature: String, dat
         signature_current: new_sig.to_string(),
         data_file_origin: old_data.to_string(),
         data_file_current: new_data.to_string(),
+        evaluation_reps: eval_runs,
     }
+}
+
+
+pub fn reset_data(setting: DeltaSetting) {
+    let _ = fs::copy(&setting.formula_origin, &setting.formula_current);
+    let _ = fs::copy(&setting.data_file_origin, &setting.data_file_current);
+    let _ = fs::copy(&setting.signature_origin, &setting.signature_current);
+}
+
+
+pub fn clean_results() {
+    let _ = fs::remove_file(format!("{}/timely.result", PATH_TO_DELTA_DEBUG));
+    let _ = fs::remove_file(format!("{}/verimon.result", PATH_TO_DELTA_DEBUG));
 }
 
 
@@ -62,6 +76,7 @@ pub fn delta_setting_from_file() -> DeltaSetting {
         signature_current: l[3].to_string(),
         data_file_origin: l[4].to_string(),
         data_file_current: l[5].to_string(),
+        evaluation_reps: l[6].parse::<usize>().unwrap(),
     }
 }
 
