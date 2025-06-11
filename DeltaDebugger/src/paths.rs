@@ -1,1 +1,1 @@
-pub const PATH_TO_DELTA_DEBUG: &str = "/Users/krq770/CLionProjects/timelymon/data/DeltaDebug";
+pub const PATH_TO_DELTA_DEBUG: &str = "/Users/krq770/CLionProjects/timelymon/DeltaDebugger/data";

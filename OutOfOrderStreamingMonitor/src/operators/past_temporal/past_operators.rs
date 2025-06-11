@@ -566,9 +566,9 @@ impl<G: Scope<Timestamp = TDataTime>> PastOperators<G> for MonitorStream<G> {
                 minimal_beta_cap.reset();
 
                 for tp in notifier.process_until(vec![data_input.frontier().frontier().as_option(), time_input.frontier().frontier().as_option()]) {
-                    /*betas.retain(|_, beta| {
+                    betas.retain(|_, beta| {
                         CleanUp::Keep == beta.clean_up(tp, &mut obs_seq)
-                    });*/
+                    });
 
                     if let InfinityIntervalsReturn::Literal(frontier_ts) = obs_seq.associated_interval_tp(tp) {
                         if frontier_ts >= interval.get_raw_end() {
@@ -576,7 +576,6 @@ impl<G: Scope<Timestamp = TDataTime>> PastOperators<G> for MonitorStream<G> {
                             obs_seq.clean_up_ts(cut_off);
                         }
                     }
-                    //obs_seq.clean_up(tp);
                 }
 
                 time_notifier.for_each(&[time_input.frontier()], |time, _| {

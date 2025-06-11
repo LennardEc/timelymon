@@ -22,7 +22,8 @@ pub fn min_tp(opt: Option<usize>, tp: usize) -> Option<usize> {
 
 // todo second function on for init/ and one for cut_off > 0 and minimal maximal tp
 pub fn to_clean_up_or_not_to_clean_up(min_tp: Option<usize>, max_tp: Option<usize>, cut_off: usize, vec_length: usize) -> bool {
-    if vec_length < 2 || cut_off == 0 || min_tp.is_none() || max_tp.is_none() { return false }
+    if vec_length < 2 { return false }
+    if cut_off == 0 || min_tp.is_none() || max_tp.is_none() { return false }
     let minimal_tp = min_tp.unwrap();
     if cut_off < minimal_tp { return false }
     let maximal_tp = max_tp.unwrap();

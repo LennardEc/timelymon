@@ -379,7 +379,6 @@ impl ExecuteRerunableExperiment for RerunableExperiment {
         let meta_data = PersistedExperimentMetaData { git_summaries: get_git_summaries(self.experiment_data.data_setup.set_of_tools.clone()), };
         prev_res.push((meta_data, self.experiment_result.clone()));
         create_data_base(self.experiment_data.name.clone(),&mut prev_res);
-        // get git summaries and unix time
     }
 
     fn store_experiment_setup(&mut self, name: String) {
@@ -416,7 +415,6 @@ impl ExecuteRerunableExperiment for RerunableExperiment {
 }
 
 fn main() {
-    // todo cli
     fn _ranges_to_flat_vec(vss: Vec<Range<usize>>) -> Vec<usize> {
         vss.into_iter().flat_map(|vs|{ vs.collect::<Vec<usize>>() }).collect()
     }
@@ -464,7 +462,6 @@ fn main() {
             }
         }
     }
-
 
     fn _create_new_setting() -> RerunableExperiment {
         fn __valid_name() -> String {
@@ -547,7 +544,6 @@ fn main() {
             _change_parameters(ex)
         } else { _create_new_setting() }
     } else { _create_new_setting() };
-
 
     if operations == 0usize {
         experiment.run_experiment();
