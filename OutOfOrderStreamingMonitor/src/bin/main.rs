@@ -211,11 +211,9 @@ fn execute_from_stdin(policy: String, options: OperatorOptions) -> (Vec<(usize, 
             let mut current = 0;
             let mut current_is_set = false;
 
-            //let mut current_segment = Vec::with_capacity(options.get_step());
             for line_res in io::stdin().lines() {
-                //println!("line_res");
                 if let Ok(line) = line_res {
-                    match parser_extended_wrapper(line) {
+                    match parser_extended_wrapper(&line) {
                         ParserReturn::Data(tp, ts, val) => {
                             tp_to_ts.entry(tp).or_insert(ts);
                             if current_is_set {
@@ -254,8 +252,6 @@ fn execute_from_stdin(policy: String, options: OperatorOptions) -> (Vec<(usize, 
                             }
                         }
                         ParserReturn::Watermark(wm) => {
-                            //threshold = threshold + current_segment.len();
-                            //input.session(cap.delayed(&TimePoint(current))).give_iterator(current_segment.drain(..));
                             let t = if wm < 0 { 0 } else { wm as usize };
                             cap.downgrade(&TimePoint(t));
                             time_cap.downgrade(&TimePoint(t));
@@ -394,7 +390,6 @@ fn execute_from_file(policy: String, path_data: PathBuf, options: OperatorOption
         }
 
         let res = tmp_res.iter().map(|(tp, val)| (*tp, val.clone())).collect();
-
         return (res, tp_to_ts.clone());
     }
 

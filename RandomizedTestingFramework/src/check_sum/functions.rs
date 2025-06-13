@@ -1,4 +1,4 @@
-use std::{path::{Path, PathBuf}, collections::HashMap,};
+use std::{path::{Path, PathBuf}, collections::HashMap, fs};
 use std::str::FromStr;
 use checksums::{Algorithm, hash_file};
 use serde::{Serialize, Deserialize};
@@ -33,6 +33,10 @@ impl DirectoryChecksum {
                     let path_str = path.to_str().unwrap();
                     if !path_str.contains("result_monpoly") && !path_str.contains("result_timely") {
                         self.checksums.insert(path_buf, checksum);
+                    }
+
+                    if path_str.contains("result_monpoly") || path_str.contains("result_timely") {
+                        let _ = fs::remove_file(path);
                     }
                 }
             }
@@ -82,7 +86,7 @@ impl DirectoryChecksum {
     pub fn checksum_map_without_prefix(&self) -> HashMap<PathBuf, String> {
         let as_vec: Vec<(PathBuf, String)> = self.checksums.clone().into_iter().collect();
         let stripped: Vec<(PathBuf, String)> = as_vec.iter().map(|(path, s)| {
-            let path_b = PathBuf::from(path.strip_prefix(self.path_to_prefix.clone()).unwrap());
+            let path_b = PathBuf::from(path.strip_prefix(&self.path_to_prefix).unwrap());
             (path_b, s.clone())
         }).collect();
         let mut res_map = HashMap::with_capacity(stripped.len());

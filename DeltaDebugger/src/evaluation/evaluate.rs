@@ -9,9 +9,9 @@ use crate::data_types::data_types::{DeltaSetting, TimelySetting};
 use crate::paths::PATH_TO_DELTA_DEBUG;
 use itertools::Itertools;
 
-pub fn evaluate(setting: DeltaSetting, timely: TimelySetting) -> (String, bool) {
-    fn _normalize_data_file(file_name: String) -> String {
-        let new_file = format!("{}/normal.csv", PATH_TO_DELTA_DEBUG);
+pub fn evaluate(name:String, setting: &mut DeltaSetting, timely: TimelySetting) -> (String, bool) {
+    fn _normalize_data_file(file_name: String, name: String) -> String {
+        let new_file = format!("{}/{name}/normal.csv", PATH_TO_DELTA_DEBUG);
 
         // load old file
         if let Ok(file) = File::open(&file_name) {
@@ -44,16 +44,17 @@ pub fn evaluate(setting: DeltaSetting, timely: TimelySetting) -> (String, bool) 
 
         new_file
     }
+
     // replay the current data file into monpoly format
     let data_file = if timely.input != InputMode::InOrder {
-        _normalize_data_file(setting.data_file_current.clone())
+        _normalize_data_file(setting.data_file_current.clone(), name.clone())
     } else { setting.data_file_current.clone() };
 
     let replayer_args = vec![
         "-cp", PATH_TO_REPLAYER, "org.example.Replayer",
         "-f", "verimon", "-a", "0", &*data_file
     ];
-    let data_file = format!("{}/data.verimon", PATH_TO_DELTA_DEBUG);
+    let data_file = format!("{}/{name}/data.verimon", PATH_TO_DELTA_DEBUG);
     if let Ok(out) = Command::new("java").args(&replayer_args).output() {
         write_data_file(out, data_file.clone(), "".to_string(), false);
     } else { panic!("CSV could not be replayed into VeriMon format") }
@@ -78,11 +79,11 @@ pub fn evaluate(setting: DeltaSetting, timely: TimelySetting) -> (String, bool) 
     let verimon_args = vec!["-sig", &*setting.signature_current, "-formula", &*setting.formula_current, "-verified", "-log", &*data_file];
     if let Ok(out) = Command::new(PATH_TO_VERIMON).args(&verimon_args).stdout(Stdio::piped()).stderr(Stdio::piped()).output() {
         println!("Verimon stderr: {:?}", String::from_utf8_lossy(&out.stderr));
-        write_data_file(out, format!("{}/verimon.result", PATH_TO_DELTA_DEBUG), "".to_string(), false);
+        write_data_file(out, format!("{}/{name}/verimon.result", PATH_TO_DELTA_DEBUG), "".to_string(), false);
     } else { panic!("failed to spawn VeriMon Thread") }
 
     let val = format!("{}", timely.worker);
-    let res_path = format!("{}/timely.result", PATH_TO_DELTA_DEBUG);
+    let res_path = format!("{}/{name}/timely.result", PATH_TO_DELTA_DEBUG);
     let timely_args = vec![
         &*setting.formula_current, &*setting.data_file_current, "-m", "0",
         "-o", &*res_path, "-w", &*val
@@ -92,5 +93,5 @@ pub fn evaluate(setting: DeltaSetting, timely: TimelySetting) -> (String, bool) 
         println!("Timely stderr: {:?}", String::from_utf8_lossy(&out.stderr));
     } else { panic!("failed to spawn Timely Thread") }
 
-    verify_timely_result_collect(format!("{}/verimon.result", PATH_TO_DELTA_DEBUG), res_path)
+    verify_timely_result_collect(format!("{}/{name}/verimon.result", PATH_TO_DELTA_DEBUG), res_path)
 }

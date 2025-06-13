@@ -34,7 +34,7 @@ fn main() {
     if let Ok(f) = File::open(path) {
         for line_res in BufReader::new(f).lines() {
             if let Ok(line) = line_res {
-                match parser_extended_wrapper(line) {
+                match parser_extended_wrapper(&line) {
                     ParserReturn::Data(tp, _ts, val) => {
                         match events_per_timepoint.entry(tp) {
                             Occupied(mut entry) => {

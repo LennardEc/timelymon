@@ -44,6 +44,16 @@ pub enum Formula {
     FormulaError(String),
 }
 
+impl Formula {
+    pub fn is_fact(&self) -> bool {
+        if let Fact(_,_) = self { true } else { false }
+    }
+
+    pub fn unpack_fact(&self) -> (String, Vec<Arg>) {
+        if let Fact(a,b) = self { (a.clone(), b.clone()) } else { panic!("Function not called on a Formula::Fact") }
+    }
+}
+
 #[derive(Hash, Eq, Clone, Debug, PartialEq, Ord, PartialOrd, Serialize, Deserialize)]
 pub enum Constant {
     Int(i32),

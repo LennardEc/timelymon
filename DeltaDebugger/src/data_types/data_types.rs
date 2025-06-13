@@ -15,8 +15,19 @@ pub struct TimelySetting {
 }
 
 pub struct History {
-    pub(crate) undo: Vec<(Cut, String)>,
-    pub(crate) redo: Vec<Cut>
+    pub(crate) name: String,
+    pub(crate) undo_counter: usize,
+    pub(crate) redo_counter: usize,
+}
+
+impl History {
+    pub fn init(name: String) -> History {
+        History {
+            name,
+            undo_counter: 0,
+            redo_counter: 0,
+        }
+    }
 }
 
 #[derive(Copy, Clone)]

@@ -191,7 +191,10 @@ impl ExecuteRerunableExperiment for RerunableExperiment {
     }
 
     fn init_from_existing(name: String) -> Self {
+        /* todo constantly fails to reuse, probably old result files or similar causes havoc */
+
         let full_path = format!("{}/{}", PATH_TO_LOCAL_STORAGE, name);
+        println!("full path {full_path}");
         let mut pe = load_from_file(&*full_path);
         let mut settings = vec![];
         for num_ops in pe.setup.experiment_data.data_setup.operator_number_settings.iter() {
@@ -203,13 +206,18 @@ impl ExecuteRerunableExperiment for RerunableExperiment {
         }
 
         let mut stored_dir = load_from_string(pe.checksum_string);
+        println!("stored_dir {:?}", stored_dir.checksum_map_without_prefix());
         let mut stripped_checksums = stored_dir.checksum_map_without_prefix();
+
 
         let mut checksum_dir = DirectoryChecksum::new(format!("{}", PATH_TO_EXPERIMENTS));
         checksum_dir.create();
         if !stored_dir.new_is_subset(checksum_dir) {
+            println!("Is not subset");
             let _ = fs::remove_dir_all(format!("{PATH_TO_EXPERIMENTS}"));
             let _ = fs::create_dir(format!("{PATH_TO_EXPERIMENTS}"));
+        } else {
+            println!("Is subset");
         }
 
         for (num_ops, num_fv, num) in settings.iter() {
@@ -395,7 +403,6 @@ impl ExecuteRerunableExperiment for RerunableExperiment {
         if Path::exists(path) {
             // only add current result
             let mut pe = load_from_file(path_str);
-            pe.checksum_string = checksum;
             pe.previous_results.push((meta_data, self.experiment_result.clone()));
             save_to_file(&mut pe, path_str);
         } else {
@@ -446,7 +453,7 @@ fn main() {
         loop {
             let choice = Select::new().with_prompt("\nChange, Add, remove Settings").items(&options).interact().unwrap();
             if choice == 0usize {
-                //let options = vec!["Edit Tools", "Edit Input Modes"];
+                //let tools = vec!["Edit Tools", "Edit Input Modes"];
                 //let choice = Select::new().with_prompt("Remove Tools").items(&options).interact().unwrap();
             } else if choice == 1usize {
                 let options = re.experiment_data.data_setup.input_modes.clone().into_iter().map(|x| x.to_string()).collect::<Vec<String>>();
@@ -486,37 +493,35 @@ fn main() {
         }
 
         fn __formula_generator_settings() -> FormulaGeneratorSetup {
-            let fgs = FormulaGeneratorSetup {
+            FormulaGeneratorSetup {
                 sig_file: None, out_file: None, seed: None,
                 num_preds: 10, max_arity: 5, non_zero: false, aggregation: false,
                 prob_and: None, prob_or: None, prob_eand: None,
                 prob_nand: None, prob_rand: None, prob_prev: None, prob_once: Some(0.4), prob_next: None,
                 prob_eventually: Some(0.4), prob_since: None, prob_until: None,
                 prob_exists: None, prob_let: None, prob_aggreg: None,
-            };
-            todo!()
+            }
         }
 
         fn __experiment_setup() -> ExperimentSetup {
-            let dt = ExperimentSetup {
-                operator_number_settings: vec![5,10,15,20,25,30,35,40],//,20,25],//15, 25, 35],//, 40, 60],
-                free_variables_number_settings: vec![2, 4],//, 10],
-                number_of_formulas_per_setting: _ranges_to_flat_vec(vec![0..9]),
+            ExperimentSetup {
+                operator_number_settings: vec![10],//,20,30,40,50,60,70,80],//,20,25],//15, 25, 35],//, 40, 60],
+                free_variables_number_settings: vec![2],//, 4],//, 10],
+                number_of_formulas_per_setting: _ranges_to_flat_vec(vec![0..1]),
                 length_of_data_set: vec![50],
                 number_of_runs_per_setting: 1,
-                number_of_workers: vec![1,6],
+                number_of_workers: vec![1],//,6],
                 set_of_tools: vec![Tools::TimelyMon, Tools::MonPoly, Tools::VeriMon],
-                input_modes: vec![InputMode::InOrder, InputMode::Reverse, InputMode::Delay, InputMode::OooEpoch],
+                input_modes: vec![InputMode::InOrder, InputMode::Reverse, InputMode::Delay, InputMode::OooEpoch, InputMode::OooTuple],
                 delay_std_dev: 25.0,
                 maximum_distance: 5,
-            };
-            todo!()
+            }
         }
 
         let name = __valid_name();
-        let retry_limit = Input::new().with_prompt("Enter Retry limit").interact_text().unwrap_or(100usize);
-        let minimal_threshold = Input::new().with_prompt("Enter Minimal Threshold ").interact_text().unwrap_or(1usize);
-        let time_out_secs = Input::new().with_prompt("Enter Maximal Threshold").interact_text().unwrap_or(15usize);
+        let retry_limit = Input::new().with_prompt("Enter Retry limit").interact_text().unwrap_or(200usize);
+        let minimal_threshold = Input::new().with_prompt("Enter Minimal Threshold ").interact_text().unwrap_or(5usize);
+        let time_out_secs = Input::new().with_prompt("Enter Maximal Threshold").interact_text().unwrap_or(30usize);
         let to_verify = true;
 
         RerunableExperiment::init(
@@ -527,7 +532,7 @@ fn main() {
     }
 
     let existing_settings_opt = _exisitng_runs(PATH_TO_LOCAL_STORAGE.to_string());
-    let op_opt = vec!["Run, Analyze and Store", "Run and Store", "Run and Analyze", "Analyze"];
+    let op_opt = vec!["Run, Analyze and Store", "Run and Store", "Run and Analyze", "Analyze", "Create"];
     let operations = Select::new().with_prompt("\nChoose operations").items(&op_opt).interact().unwrap();
 
     let mut experiment = if existing_settings_opt.is_some() {
@@ -555,7 +560,9 @@ fn main() {
     } else if operations == 2usize {
         experiment.run_experiment();
         experiment.analyze_experiments();
-    } else {
+    } else if operations == 3usize {
         experiment.analyze_experiments();
+    } else {
+        experiment.store_experiment_setup(experiment.experiment_data.name.clone());
     }
 }

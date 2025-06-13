@@ -6,7 +6,7 @@ use std::path::PathBuf;
 use crate::parser::formula_syntax_tree::{Formula, Constant, Arg, build_fact_args};
 use std::fs::File;
 use nom::branch::alt;
-use nom::bytes::complete::{tag, tag_no_case, take_until, take_while};
+use nom::bytes::complete::{tag, tag_no_case, take_until};
 use nom::character::complete::{alphanumeric0, char, digit1, multispace0};
 use nom::combinator::opt;
 use nom::multi::{many0, separated_list0};
@@ -21,31 +21,23 @@ pub enum Segment {
 }
 
 pub fn parse_file_to_strings(path: PathBuf) -> Vec<String> {
-    let mut result : Vec<String> = Vec::with_capacity(1000);
     if let Ok(f) = File::open(path.clone()) {
-        for line in BufReader::new(&f).lines() {
-            let l = line.unwrap().clone();
-            match parser_extended_wrapper(l.clone()) {
-                ParserReturn::Data(_, _, _) => { result.push(l) }
-                _ => {}
-            }
-        }
-    }
-    result
+        BufReader::new(&f).lines().into_iter()
+            .map(|ok_l| ok_l.unwrap())
+            .filter(|l| parser_extended_wrapper(l).is_data()).collect()
+    } else { vec![] }
 }
 
 pub fn parse_file_to_strings_formula(path: PathBuf) -> Vec<(String, Formula)> {
-    let mut result = Vec::with_capacity(1000);
     if let Ok(f) = File::open(path.clone()) {
-        for line in BufReader::new(&f).lines() {
-            let l = line.unwrap().clone();
-            match parser_extended_wrapper(l.clone()) {
-                ParserReturn::Data(_, _, formula) => { result.push((l, formula)) }
-                _ => {}
-            }
-        }
-    }
-    result
+        BufReader::new(&f).lines().into_iter()
+            .map(|line| {
+                let l = line.unwrap(); let pr = parser_extended_wrapper(&l);  (l, pr)
+            })
+            .filter_map(|(line, pr)| {
+                if pr.is_data() { Some((line, pr.get_data_formula())) } else { None }
+            }).collect()
+    } else { vec![] }
 }
 
 pub fn parse_file_to_segments(path: PathBuf) -> Vec<Segment> {
@@ -58,8 +50,8 @@ pub fn parse_file_to_segments(path: PathBuf) -> Vec<Segment> {
     if let Ok(f) = File::open(path.clone()) {
         let mut current_segment = Vec::with_capacity(1000);
         for line in BufReader::new(&f).lines() {
-            let l = line.unwrap().clone();
-            match parser_extended_wrapper(l.clone()) {
+            let l = line.unwrap();
+            match parser_extended_wrapper(&l) {
                 ParserReturn::Data(tp, ts, val) => {
                     if current_is_set {
                         if tp == current_tp {
@@ -107,28 +99,25 @@ pub fn parse_file_to_line_segments(path: PathBuf) -> Vec<Vec<String>> {
     if let Ok(f) = File::open(path.clone()) {
         let mut current_segment = Vec::with_capacity(100);
         for line in BufReader::new(&f).lines() {
-            let l = line.unwrap().clone();
-            match parser_extended_wrapper(l.clone()) {
-                ParserReturn::Data(tp, _, _) => {
-                    if current_is_set {
-                        if tp == current_tp {
-                            current_segment.push(l)
-                        } else {
-                            if !current_segment.is_empty() {
-                                result.push(current_segment.clone());
-                                current_segment.clear();
-                            }
-                            current_tp = tp;
-                            current_segment.push( l)
-                        }
-                    } else {
-                        current_tp = tp;
-                        current_is_set = true;
+            let l = line.unwrap();
+            if let ParserReturn::Data(tp, _, _) = parser_extended_wrapper(&l) {
+                if current_is_set {
+                    if tp == current_tp {
                         current_segment.push(l)
+                    } else {
+                        if !current_segment.is_empty() {
+                            result.push(current_segment.clone());
+                            current_segment.clear();
+                        }
+                        current_tp = tp;
+                        current_segment.push( l)
                     }
-                    last_is_wm = false;
+                } else {
+                    current_tp = tp;
+                    current_is_set = true;
+                    current_segment.push(l)
                 }
-                _ => {}
+                last_is_wm = false;
             }
         }
 
@@ -139,8 +128,8 @@ pub fn parse_file_to_line_segments(path: PathBuf) -> Vec<Vec<String>> {
     result
 }
 
-pub fn parser_extended_wrapper(line: String) -> ParserReturn {
-    if let Ok((_, p)) = parser_extended(&line) {
+pub fn parser_extended_wrapper(line: &String) -> ParserReturn {
+    if let Ok((_, p)) = parser_extended(line) {
         p
     } else { ParserReturn::Error("".to_string()) }
 }
@@ -169,7 +158,7 @@ pub fn parse_delay_csv_file_to_vec(path: String) -> (usize, Vec<(usize, usize, V
     if let Ok(f) = File::open(path.clone()) {
         for line in BufReader::new(&f).lines() {
             if let Ok((_, ParserReturn::Data(tp, ts, f))) = parse_command_extended(&line.unwrap()) {
-                result.push((tp.clone(), ts.clone(), f.to_string()));
+                result.push((tp, ts, f.to_string()));
                 tps.insert(tp);
             }
         }
@@ -341,6 +330,16 @@ pub enum ParserReturn {
     Data(usize, usize, Formula),
     Watermark(i64),
     Error(String)
+}
+
+impl ParserReturn {
+    pub fn is_data(&self) -> bool {
+        if let ParserReturn::Data(_,_,_) = self { true } else { false }
+    }
+
+    pub fn get_data_formula(&self) -> Formula {
+        if let ParserReturn::Data(_,_,f) = self { f.clone() } else { panic!("Function not called on ParserReturn::Data") }
+    }
 }
 
 fn parser_extended(s: &str) -> IResult<&str, ParserReturn, nom::error::Error<&str>> {

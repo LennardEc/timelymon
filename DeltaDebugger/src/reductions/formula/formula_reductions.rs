@@ -10,46 +10,35 @@ pub fn expr_to_formula_string(expr: Expr) -> String {
     fn _interval_cast(t: TimeInterval) -> String {
         if t.is_infinite() { format!("[{},*)", t.get_raw_start()) } else { format!("[{},{})", t.get_raw_start(), t.get_raw_end()) }
     }
-
     fn _inner_to_fact(name: String, args: Vec<Arg>) -> String {
         format!("{name}({})", args.into_iter().map(|x| format!("{}", x)).collect::<Vec<String>>().join(","))
     }
-
     fn _inner(expr: Expr) -> String {
         match expr {
             Expr::FULL => "True".to_string(),
             Expr::EMPTY => "FALSE".to_string(),
             Expr::Fact(name, d) => _inner_to_fact(name, d),
             Expr::Not(lhs) => format!("(NOT {})", _inner(*lhs)),
-
             Expr::Join(lhs, rhs) => format!("({} AND {})", _inner(*lhs), _inner(*rhs)),
             Expr::UnionJoin(lhs, rhs) => format!("({} OR {})", _inner(*lhs), _inner(*rhs)),
             Expr::Antijoin(lhs, rhs) =>  format!("({} AND (NOT {}))", _inner(*lhs), _inner(*rhs)),
-
             Expr::Next(lhs, i) => format!("(NEXT {} {})", _interval_cast(i), _inner(*lhs)),
             Expr::Prev(lhs, i) => format!("(PREVIOUS {} {})", _interval_cast(i), _inner(*lhs)),
             Expr::Once(lhs, i) => format!("(ONCE {} {})", _interval_cast(i), _inner(*lhs)),
             Expr::Eventually(lhs, i) => format!("(EVENTUALLY {} {})", _interval_cast(i), _inner(*lhs)),
-
             Expr::Since(lhs, rhs, i) => format!("({} SINCE {} {})", _inner(*lhs), _interval_cast(i), _inner(*rhs)),
             Expr::Until(lhs, rhs, i) => format!("({} UNTIL {} {})", _inner(*lhs), _interval_cast(i), _inner(*rhs)),
             Expr::NegSince(lhs, rhs, i) => format!("((NOT {}) SINCE {} {})", _inner(*lhs), _interval_cast(i), _inner(*rhs)),
             Expr::NegUntil(lhs, rhs, i) => format!("((NOT {}) UNTIL {} {})", _inner(*lhs), _interval_cast(i), _inner(*rhs)),
-
             Expr::LetSimple(p, args, lhs, rhs) => format!("(LET {} = {} IN {})", _inner_to_fact(p, args), _inner(*lhs), _inner(*rhs)),
             Expr::LetPast(p, args, lhs, rhs) => format!("(LETPAST {} = {} IN {})", _inner_to_fact(p, args), _inner(*lhs), _inner(*rhs)),
-
             Expr::Project(args, lhs) => format!("(EXISTS {}. {})", args.join(","), _inner(*lhs)),
-
             Expr::Equals(x, y, z) => format!("({} {} {})", x, z, y),
             Expr::VarEquals(x, y, z) => format!("({} {} {})", x, z, y),
-
             Expr::ExtendVar(x, y, lhs) => format!("({} AND ({}={}))", _inner(*lhs), x, y),
             Expr::ExtendVal(x, y, lhs) => format!("({} AND ({}={}))", _inner(*lhs), x, y),
-
             Expr::Filter(x, y, lhs, bin_op) => format!("({} AND ({} {} {}))", _inner(*lhs), x, bin_op, y),
             Expr::NegFilter(x, y, lhs) => format!("({} AND ({} != {}))", _inner(*lhs), x, y),
-
             Expr::TemporalConnective(_, _, lhs, rhs) => format!("({} AND {})", _inner(*lhs), _inner(*rhs)),
             Expr::MultiTemporal(_, _) | Expr::Error(_) => panic!("Expr not expected {:?}", expr)
         }
@@ -58,35 +47,8 @@ pub fn expr_to_formula_string(expr: Expr) -> String {
     _inner(expr)
 }
 
-pub fn get_sub_formula(expr: Expr) -> Vec<Expr> {
-    match expr.clone() {
-        Expr::Equals(_, _, _) | Expr::VarEquals(_, _, _) | Expr::FULL | Expr::EMPTY | Expr::Fact(_, _) => vec![expr],
-        Expr::Not(lhs) => vec![*lhs],
-
-        Expr::Join(lhs, rhs) | Expr::UnionJoin(lhs, rhs)
-        | Expr::Antijoin(lhs, rhs) => vec![*lhs, *rhs],
-
-        Expr::Since(lhs, rhs, _) | Expr::Until(lhs,  rhs, _)
-        | Expr::NegSince(lhs, rhs, _) | Expr::NegUntil(lhs, rhs, _) => vec![*lhs, *rhs],
-
-        Expr::Once(lhs, _) | Expr::Eventually(lhs, _)
-        | Expr::Next(lhs, _) | Expr::Prev(lhs, _) => vec![*lhs],
-
-        Expr::MultiTemporal(_, _) |
-        Expr::TemporalConnective(_, _, _, _) |
-        Expr::LetSimple(_, _, _, _) | Expr::LetPast(_, _, _, _) => {
-            println!("No good strategy yet.");
-            vec![expr]
-        }
-
-        Expr::Project(_, lhs) | Expr::ExtendVar(_, _, lhs) | Expr::ExtendVal(_, _, lhs)
-        | Expr::Filter(_, _, lhs, _) | Expr::NegFilter(_, _, lhs) => vec![*lhs],
-        Expr::Error(_) => panic!("Expr::Error encountered")
-    }
-}
-
-pub fn get_all_valid_formulas(expr: Expr, sig_file_path: String) -> Vec<String> {
-    fn _monitorable_check(formula: String, sig_file_path: String) -> bool {
+pub fn get_all_valid_formulas(expr: Expr, path: String) -> Vec<String> {
+    fn _monitorable_check(formula: &String, sig_file_path: &String) -> bool {
         let tmp_file = format!("{}/tmp_formula.mfotl", PATH_TO_DELTA_DEBUG);
         let _ = fs::write(tmp_file.clone(), formula);
 
@@ -100,7 +62,6 @@ pub fn get_all_valid_formulas(expr: Expr, sig_file_path: String) -> Vec<String> 
         let _ = fs::remove_file(tmp_file.clone());
         verdict
     }
-
     fn _collect_all_formulas(expr: Expr) -> Vec<Expr> {
         let mut res = vec![expr.clone()];
         match expr.clone() {
@@ -109,7 +70,7 @@ pub fn get_all_valid_formulas(expr: Expr, sig_file_path: String) -> Vec<String> 
                 res.append(&mut _collect_all_formulas(*lhs));
                 res
             }
-            Expr::Join(lhs, rhs) | Expr::UnionJoin(lhs, rhs)
+            Expr::TemporalConnective(_, _, lhs, rhs) | Expr::Join(lhs, rhs) | Expr::UnionJoin(lhs, rhs)
             | Expr::Antijoin(lhs, rhs) => {
                 res.append(&mut _collect_all_formulas(*lhs));
                 res.append(&mut _collect_all_formulas(*rhs));
@@ -128,9 +89,7 @@ pub fn get_all_valid_formulas(expr: Expr, sig_file_path: String) -> Vec<String> 
                 res
             }
 
-            Expr::MultiTemporal(_, _) |
-            Expr::TemporalConnective(_, _, _, _) |
-            Expr::LetSimple(_, _, _, _) | Expr::LetPast(_, _, _, _) => {
+            Expr::MultiTemporal(_, _) | Expr::LetSimple(_, _, _, _) | Expr::LetPast(_, _, _, _) => {
                 println!("No good strategy yet.");
                 res
             }
@@ -144,14 +103,13 @@ pub fn get_all_valid_formulas(expr: Expr, sig_file_path: String) -> Vec<String> 
         }
     }
 
-    let subformula_string = _collect_all_formulas(expr)
-        .into_iter()
+    let subformula_string = _collect_all_formulas(expr).into_iter()
         .map(|expr| expr_to_formula_string(expr))
         .collect::<Vec<String>>();
 
-    subformula_string.into_iter().filter(|p|
-        _monitorable_check(p.clone(), sig_file_path.clone())
-    ).collect::<Vec<String>>()
+    subformula_string.into_iter()
+        .filter(|p| _monitorable_check(p, &path))
+        .collect::<Vec<String>>()
 }
 
 pub fn modify_intervals(expr: Expr, t: TimeInterval) -> Expr {
@@ -206,6 +164,43 @@ pub fn modify_intervals(expr: Expr, t: TimeInterval) -> Expr {
             Expr::MultiTemporal(_, _) | Expr::TemporalConnective(_, _, _, _) | Expr::Error(_) => panic!("")
         }
     }
-
     inner_modify_interval(expr, t)
+}
+
+pub fn count_operators(expr: Expr) -> usize {
+    fn _inner(expr: Expr) -> usize {
+        match expr {
+            Expr::Equals(_, _, _) | Expr::FULL | Expr::VarEquals(_, _, _)
+            | Expr::EMPTY | Expr::Fact(_, _) => 1usize,
+            Expr::Not(lhs) => _inner(*lhs),
+
+            Expr::UnionJoin(lhs, rhs)
+            | Expr::TemporalConnective(_, _, lhs, rhs)
+            | Expr::Since(lhs, rhs, _)
+            | Expr::Until(lhs, rhs, _)
+            | Expr::NegSince(lhs, rhs, _)
+            | Expr::NegUntil(lhs, rhs, _)
+            | Expr::Antijoin(lhs, rhs)
+            | Expr::Join(lhs, rhs) => _inner(*lhs) + 1usize + _inner(*rhs),
+
+            Expr::Once(lhs, _)
+            | Expr::Eventually(lhs, _)
+            | Expr::Next(lhs, _)
+            | Expr::Prev(lhs, _) => _inner(*lhs) + 1usize,
+
+            Expr::MultiTemporal(lhs, rhs) => lhs.len() + _inner(*rhs),
+
+            Expr::LetSimple(_, _, lhs, rhs)
+            | Expr::LetPast(_, _, lhs, rhs) => _inner(*lhs) + 1usize + _inner(*rhs),
+
+            Expr::Project(_, lhs)
+            | Expr::ExtendVar(_, _, lhs)
+            | Expr::ExtendVal(_, _, lhs)
+            | Expr::Filter(_, _, lhs, _)
+            | Expr::NegFilter(_, _, lhs) => _inner(*lhs) + 1usize,
+
+            Expr::Error(_) => panic!()
+        }
+    }
+    _inner(expr)
 }

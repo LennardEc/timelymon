@@ -517,11 +517,11 @@ impl<G: Scope<Timestamp = TDataTime>> FutureOperators<G> for MonitorStream<G> {
                                             cap.downgrade(&TimePoint(a + 1));
                                         }
 
-                                        betas.retain(|tup, beta| {
+                                        /*betas.retain(|tup, beta| {
                                             CleanUp::Keep == beta.clean_up(a, &mut obs_seq)
                                         });
 
-                                        obs_seq.clean_up_tp(a);
+                                        obs_seq.clean_up_tp(a);*/
                                     }
                                     _ => {}
                                 };

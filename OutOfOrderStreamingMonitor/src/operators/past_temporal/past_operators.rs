@@ -565,7 +565,7 @@ impl<G: Scope<Timestamp = TDataTime>> PastOperators<G> for MonitorStream<G> {
 
                 minimal_beta_cap.reset();
 
-                for tp in notifier.process_until(vec![data_input.frontier().frontier().as_option(), time_input.frontier().frontier().as_option()]) {
+                /*for tp in notifier.process_until(vec![data_input.frontier().frontier().as_option(), time_input.frontier().frontier().as_option()]) {
                     betas.retain(|_, beta| {
                         CleanUp::Keep == beta.clean_up(tp, &mut obs_seq)
                     });
@@ -576,7 +576,7 @@ impl<G: Scope<Timestamp = TDataTime>> PastOperators<G> for MonitorStream<G> {
                             obs_seq.clean_up_ts(cut_off);
                         }
                     }
-                }
+                }*/
 
                 time_notifier.for_each(&[time_input.frontier()], |time, _| {
                     if let Some(capa) = cap.as_mut() {

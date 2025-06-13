@@ -96,7 +96,7 @@ fn run_and_evaluate_timely(policy: String, data_file: String, workers: usize) ->
         Ok(f) => {
             let mut c = 0;
             for (line_count, line) in BufReader::new(&f).lines().enumerate() {
-                if let ParserReturn::Watermark(_) = parser_extended_wrapper(line.unwrap()) {
+                if let ParserReturn::Watermark(_) = parser_extended_wrapper(&line.unwrap()) {
                     watermarks.push(line_count+1)
                 }
                 c += 1;

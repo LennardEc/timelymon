@@ -57,11 +57,10 @@ fn collect_right(new: SatsIntervals, olds: &mut Vec<SatsIntervals>, index: usize
 }
 
 pub fn join_right(new: SatsIntervals, olds: &mut Vec<SatsIntervals>, index: usize) -> Vec<Range<usize>> {
-    let mut results = Vec::new();
-    results.push(overlap(new, olds[index]));
+    let mut results = vec![overlap(new, olds[index])];
     let mut res = collect_right(new, olds, index);
     results.append(&mut res);
-    res
+    results
 }
 
 pub fn join_full(new: SatsIntervals, olds: &mut Vec<SatsIntervals>, index: usize) -> Vec<Range<usize>> {

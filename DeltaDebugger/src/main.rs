@@ -19,7 +19,7 @@ mod evaluation;
 mod reconstruction;
 
 fn main() {
-    fn _new_or_existing_setting() -> (String, DeltaSetting, TimelySetting) {
+    fn _new_or_existing_setting() -> (String, DeltaSetting, TimelySetting, bool) {
         fn __existing_folders() -> Option<Vec<String>> {
             let mut dir_names = Vec::new();
             for entry in fs::read_dir(PATH_TO_DELTA_DEBUG).unwrap() {
@@ -33,7 +33,7 @@ fn main() {
             if dir_names.is_empty() { None } else { Some(dir_names) }
         }
 
-        fn __create_new_setting() -> (String, DeltaSetting, TimelySetting) {
+        fn __create_new_setting() -> (String, DeltaSetting, TimelySetting, bool) {
             fn ___create_delta_setting(ve: Vec<PathBuf>, name: String) -> DeltaSetting {
                 let path = ve[0].parent().unwrap().to_str().unwrap().to_string();
                 let options: Vec<String> = ve.into_iter().map(|path| {
@@ -71,16 +71,16 @@ fn main() {
                         let delta_setting = ___create_delta_setting(files, name.clone());
                         let timely_setting = ___create_timely_setting();
                         init_new_setting(name.clone(), delta_setting.clone(), timely_setting.clone());
-                        return (name, delta_setting, timely_setting)
+                        return (name, delta_setting, timely_setting, false)
                     } else { println!("Not a directory {:?}", path) }
                 } else { println!("Name already taken:\n Taken names {:?}", settings) }
             }
         }
 
-        fn __load_existing_setting(name: String) -> (String, DeltaSetting, TimelySetting) {
+        fn __load_existing_setting(name: String) -> (String, DeltaSetting, TimelySetting, bool) {
             let delta = delta_setting_from_file(name.clone());
             let timely = timely_setting_from_file(name.clone());
-            (name, delta, timely)
+            (name, delta, timely, true)
         }
 
         if let Some(dir_names) = __existing_folders() {
@@ -91,21 +91,19 @@ fn main() {
         } else { __create_new_setting() }
     }
 
-    let (name, setting, timely_setting) = _new_or_existing_setting();
-    let mut hist = History { undo: vec![], redo: vec![] };
+    let (name, mut setting, mut timely_setting, reset) = _new_or_existing_setting();
+    let mut hist = History::init(name.clone());
 
-    if select_bool_option("\nReset data", &vec!["Yes", "No"]) { reset_data(setting.clone(), name.clone()) }
+    if reset { if select_bool_option("\nReset data", &vec!["Yes", "No"]) { reset_data(setting.clone(), name.clone()) } }
 
     clean_results(name.clone());
     if select_bool_option("\nInteractive or Automated",&vec!["Interactive", "Automated"]) {
-        interactive(name, setting, timely_setting, &mut hist)
+        interactive(name, &mut setting, &mut timely_setting, &mut hist)
     } else {
-
+        //automated(name, setting, timely_setting, &mut hist)
     }
 }
 
 // todo enable to reduce a subformula by the evaluated result as an input csv
-
-// todo make redo and undo work correctly
 
 // todo automation combines this strategies
