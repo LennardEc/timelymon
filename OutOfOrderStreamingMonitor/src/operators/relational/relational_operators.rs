@@ -16,7 +16,6 @@ use crate::operators::data_structures::satisfaction_sequence::types::BetaFrontie
 use crate::operators::data_structures::satisfaction_sequence::types::BetaFrontierInfo::{AllElapsed, ElapsedUpTo, NoneElapsed};
 use crate::operators::data_structures::types::CleanUp;
 use crate::operators::relational::relational_operators::JoinWithSide::{Lhs, Rhs};
-use crate::parser::formula_syntax_tree::Constant::Int;
 use crate::types::TransmissionRange::Single;
 
 pub trait RelationalOperators<G: Scope<Timestamp = TDataTime>> {

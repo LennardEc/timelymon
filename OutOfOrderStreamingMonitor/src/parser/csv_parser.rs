@@ -21,7 +21,7 @@ pub enum Segment {
 }
 
 pub fn parse_file_to_strings(path: PathBuf) -> Vec<String> {
-    if let Ok(f) = File::open(path.clone()) {
+    if let Ok(f) = File::open(&path) {
         BufReader::new(&f).lines().into_iter()
             .map(|ok_l| ok_l.unwrap())
             .filter(|l| parser_extended_wrapper(l).is_data()).collect()
@@ -29,7 +29,7 @@ pub fn parse_file_to_strings(path: PathBuf) -> Vec<String> {
 }
 
 pub fn parse_file_to_strings_formula(path: PathBuf) -> Vec<(String, Formula)> {
-    if let Ok(f) = File::open(path.clone()) {
+    if let Ok(f) = File::open(&path) {
         BufReader::new(&f).lines().into_iter()
             .map(|line| {
                 let l = line.unwrap(); let pr = parser_extended_wrapper(&l);  (l, pr)
@@ -47,7 +47,7 @@ pub fn parse_file_to_segments(path: PathBuf) -> Vec<Segment> {
     let mut current_ts = 0;
     let mut last_is_wm = false;
 
-    if let Ok(f) = File::open(path.clone()) {
+    if let Ok(f) = File::open(path) {
         let mut current_segment = Vec::with_capacity(1000);
         for line in BufReader::new(&f).lines() {
             let l = line.unwrap();
@@ -96,7 +96,7 @@ pub fn parse_file_to_line_segments(path: PathBuf) -> Vec<Vec<String>> {
     let mut current_tp = 0;
     let mut last_is_wm = false;
 
-    if let Ok(f) = File::open(path.clone()) {
+    if let Ok(f) = File::open(path) {
         let mut current_segment = Vec::with_capacity(100);
         for line in BufReader::new(&f).lines() {
             let l = line.unwrap();
