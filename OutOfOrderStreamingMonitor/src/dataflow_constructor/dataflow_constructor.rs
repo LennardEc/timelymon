@@ -40,6 +40,7 @@ use crate::types::TransmissionRange::Single;
 pub type MonitorStream<G> = Stream<G, TransmissionType>;
 type DataStream<G> = Stream<G, Formula>;
 pub type TimeStream<G> = Stream<G, usize>;
+pub type MonitorReturn<G> = (Vec<String>, MonitorStream<G>);
 
 struct DataflowConstructor<G: Scope<Timestamp = TDataTime>> {
     data_stream: Stream<G, Formula>,
@@ -343,7 +344,7 @@ impl<'a, G: Scope<Timestamp = TDataTime>> DataflowConstructor<G> {
             }
             Project(vars, expr) => {
                 let (at, stream) = self.create_stream_from_evaluation_plan(visitor, *expr.clone(), options, let_map);
-                stream.projection(visitor, &at, &vars)
+                stream.projection(&at, &vars)
             }
             ExtendVar(var1, var2, expr) => {
                 let (at, stream) = self.create_stream_from_evaluation_plan(visitor, *expr.clone(), options, let_map);
