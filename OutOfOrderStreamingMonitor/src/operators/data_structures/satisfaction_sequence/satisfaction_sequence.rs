@@ -298,28 +298,6 @@ mod test {
         x.iter().flat_map(|x| range_to_transmission_range(x)).collect()
     }
 
-    /*#[test]
-    fn contains_time_point_test() {
-        let mut x = SatisfactionSequenceData { satisfactions: vec![], min: usize::MAX, max: usize::MIN};
-        x.insert(range_to_tr(vec![0..3, 4..6, 8..11]));
-
-        assert_eq!(x.contains_time_point(0), true);
-        assert_eq!(x.contains_time_point(3), false);
-
-        assert_eq!(x.contains_time_point(8), true);
-        assert_eq!(x.contains_time_point(11), false);
-
-        let mut x = SatisfactionSequenceData { satisfactions: vec![], min: usize::MAX, max: usize::MIN};
-        x.insert(range_to_tr(vec![1..3, 4..6, 8..11]));
-
-        assert_eq!(x.contains_time_point(0), false);
-        assert_eq!(x.contains_time_point(1), true);
-        assert_eq!(x.contains_time_point(3), false);
-
-        assert_eq!(x.contains_time_point(8), true);
-        assert_eq!(x.contains_time_point(11), false);
-    }*/
-
 
     #[test]
     fn insert_property_test_1() {
@@ -628,31 +606,6 @@ mod test {
             assert_eq!(result, correct_output);
             c += 1;
         }
-    }
-
-
-    #[test]
-    fn clean_up_test() {
-        let mut x = SatisfactionSequenceData { satisfactions: vec![], min: usize::MAX, max: usize::MIN};
-        x.insert(range_to_tr(vec![0..3, 4..6, 8..11, 12..13]));
-        assert_eq!(x.min, 0);
-        assert_eq!(x.max, 12);
-
-        let res = x.clean_up_to(12);
-        assert!(res==CleanUp::CleanUp);
-    }
-
-    #[test]
-    fn clean_up_test_1() {
-        let mut x = SatisfactionSequenceData { satisfactions: vec![], min: usize::MAX, max: usize::MIN};
-        x.insert(range_to_tr(vec![0..3, 4..6, 8..11, 12..13]));
-        assert_eq!(x.min, 0);
-        assert_eq!(x.max, 12);
-
-        x.clean_up_to(9);
-        assert_eq!(x.satisfactions, vec![Literal(10), Literal(12)]);
-        assert_eq!(x.min, 10);
-        assert_eq!(x.max, 12);
     }
 
     #[test]

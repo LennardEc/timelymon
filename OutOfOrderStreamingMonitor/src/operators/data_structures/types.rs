@@ -1,6 +1,6 @@
 use std::ops::Range;
 
-#[derive(PartialEq, Eq)]
+#[derive(PartialEq, Eq, Debug)]
 pub enum CleanUp {
     CleanUp,
     Keep
