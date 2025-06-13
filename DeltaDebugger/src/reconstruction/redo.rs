@@ -4,7 +4,6 @@ use crate::paths::PATH_TO_DELTA_DEBUG;
 
 impl History {
     pub fn redo(&mut self) {
-        println!("Redo counter {:?}", self.redo_counter);
         if self.redo_counter == 0usize { return; }
         let from = format!("{}/{}/history/redo/redo_{}", PATH_TO_DELTA_DEBUG, self.name, self.redo_counter);
         let to = format!("{}/{}/data.csv", PATH_TO_DELTA_DEBUG, self.name);
