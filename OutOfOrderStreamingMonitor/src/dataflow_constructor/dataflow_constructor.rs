@@ -347,20 +347,20 @@ impl<'a, G: Scope<Timestamp = TDataTime>> DataflowConstructor<G> {
                 stream.projection(&at, &vars)
             }
             ExtendVar(var1, var2, expr) => {
-                let (at, stream) = self.create_stream_from_evaluation_plan(visitor, *expr.clone(), options, let_map);
-                stream.equality(visitor, &at, &var1, &var2)
+                let (mut at, stream) = self.create_stream_from_evaluation_plan(visitor, *expr.clone(), options, let_map);
+                stream.equality(&mut at, &var1, &var2)
             }
             ExtendVal(name, arg, expr) => {
-                let (at, stream) = self.create_stream_from_evaluation_plan(visitor, *expr.clone(), options, let_map);
-                stream.extend(visitor, &at, &name, arg)
+                let (mut at, stream) = self.create_stream_from_evaluation_plan(visitor, *expr.clone(), options, let_map);
+                stream.extend(&mut at, &name, arg)
             }
             Filter(var, val, expr, bin_op) => {
                 let (at, stream) = self.create_stream_from_evaluation_plan(visitor, *expr.clone(), options, let_map);
-                stream.stream_filter(visitor, at.clone(), var, val, bin_op)
+                stream.stream_filter(at, var, val, bin_op)
             }
             NegFilter(var, val, expr) => {
                 let (at, stream) = self.create_stream_from_evaluation_plan(visitor, *expr.clone(), options, let_map);
-                stream.stream_filter_neg(visitor, at.clone(), var, val)
+                stream.stream_filter_neg(at, var, val)
             }
             MultiTemporal(mut ops, inner) => {
                 let (at, stream) = self.create_stream_from_evaluation_plan(visitor, *inner.clone(), options.clone(), let_map);
