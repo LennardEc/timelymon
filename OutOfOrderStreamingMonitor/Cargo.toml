@@ -6,7 +6,7 @@ edition = "2021"
 rust-version = "1.84.1"
 
 [dependencies]
-timely = "*"
+timely = "0.21.0"
 
 serde = "1.0.188"
 nom = "7.1.3"

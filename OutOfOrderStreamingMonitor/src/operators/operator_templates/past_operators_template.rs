@@ -55,7 +55,7 @@ impl<G: Scope, D: Container + Data> PastOperatorsTemplate<G, D> for StreamCore<G
 
         let (mut output, stream) = builder.new_output();
         let mut input1 = builder.new_input(&other, time_pact);
-        let mut input2 = builder.new_input_connection(self, data_pact, vec![Antichain::from_elem(summary_data.clone())]);
+        let mut input2 = builder.new_input_connection(self, data_pact, [(0usize, Antichain::from_elem(summary_data.clone()))]);
 
         builder.build(move |mut capabilities| {
             let mut logic = constructor(capabilities.pop().unwrap(), operator_info);
@@ -91,9 +91,9 @@ impl<G: Scope, D: Container + Data> PastOperatorsTemplate<G, D> for StreamCore<G
         let operator_info = builder.operator_info();
 
         let (mut output_wrapper, output_stream) = builder.new_output();
-        let mut time_input = builder.new_input_connection(&time_stream, time_pact, vec![Antichain::from_elem(summary_data.clone())]);
-        let mut lhs_input = builder.new_input_connection(&self, lhs_pact, vec![Antichain::from_elem(summary_data.clone())]);
-        let mut rhs_input = builder.new_input_connection(&rhs_stream, rhs_pact, vec![Antichain::from_elem(summary_data.clone())]);
+        let mut time_input = builder.new_input_connection(&time_stream, time_pact, [(0usize, Antichain::from_elem(summary_data.clone()))]);
+        let mut lhs_input = builder.new_input_connection(&self, lhs_pact, [(0usize, Antichain::from_elem(summary_data.clone()))]);
+        let mut rhs_input = builder.new_input_connection(&rhs_stream, rhs_pact, [(0usize, Antichain::from_elem(summary_data.clone()))]);
 
         builder.build(move |mut capability| {
             let capability_1 = capability.pop().unwrap();

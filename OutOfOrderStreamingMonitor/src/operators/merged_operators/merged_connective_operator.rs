@@ -51,10 +51,6 @@ impl<G: Scope<Timestamp = TDataTime>> MergedConnectiveOperator<G> for MonitorStr
             let mut cap = Some(capability);
             let top_chain = Antichain::from_elem(Top);
 
-            let mut time_data = Vec::new();
-            let mut lhs_data = Vec::new();
-            let mut rhs_data = Vec::new();
-
             let mut obs_seq = ObservationSequence::init();
             let mut results: HashMap<Valuation, Vec<TransmissionRange>> = HashMap::with_capacity(8);
 
@@ -67,9 +63,8 @@ impl<G: Scope<Timestamp = TDataTime>> MergedConnectiveOperator<G> for MonitorStr
                 time_input.for_each(|time, data| {
                     if let TimePoint(tp) = time.time().clone() {
                         highest_tp = max(highest_tp, tp);
-                        data.swap(&mut time_data);
                         //notificator.notify_at(time.delayed(&TimePoint(tp)));
-                        let ts = time_data.pop().unwrap();
+                        let ts = data.pop().unwrap();
                         obs_seq.insert(tp, ts);
 
                         if let Some(relevant_range) = lhs_relevant_range(ts, lhs_interval, &mut obs_seq, tp) {
@@ -106,9 +101,8 @@ impl<G: Scope<Timestamp = TDataTime>> MergedConnectiveOperator<G> for MonitorStr
 
                 lhs_input.for_each(|time, data| {
                     if let TimePoint(_) = time.time().clone() {
-                        data.swap(&mut lhs_data);
                         //notificator.notify_at(time.delayed(&TimePoint(tp)));
-                        for transmission_vector in lhs_data.drain(..) {
+                        for transmission_vector in data.drain(..) {
                             for (tuple, sats) in transmission_vector {
                                 //println!("\nlhs {:?} => {:?}", tuple, sats);
                                 let (key, non_key) = split_keys(tuple, &lhs_key_indices);
@@ -143,9 +137,8 @@ impl<G: Scope<Timestamp = TDataTime>> MergedConnectiveOperator<G> for MonitorStr
 
                 rhs_input.for_each(|time, data| {
                     if let TimePoint(_) = time.time().clone() {
-                        data.swap(&mut rhs_data);
                         //notificator.notify_at(time.delayed(&TimePoint(tp)));
-                        for transmission_vector in rhs_data.drain(..) {
+                        for transmission_vector in data.drain(..) {
                             for (tuple, sats) in transmission_vector {
                                 //println!("\nrhs {:?} => {:?}", tuple, sats);
                                 let (key, non_key) = split_keys(tuple, &rhs_key_indices);

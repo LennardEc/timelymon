@@ -83,11 +83,9 @@ impl<G: Scope<Timestamp = TDataTime>> SupportOperators<G> for MonitorStream<G> {
 
         let out_stream = match options.get_output_mode() {
             0 => {//write to file at the end
-                let mut data = Vec::new();
                 self.unary(Pipeline, "Propagate", |_,_| {
                     move |input, output| {
-                        input.for_each(|time, datas| {
-                            datas.swap(&mut data);
+                        input.for_each(|time, data| {
                             output.session(&time).give_iterator(data.drain(..))
                         });
                     }
@@ -96,13 +94,10 @@ impl<G: Scope<Timestamp = TDataTime>> SupportOperators<G> for MonitorStream<G> {
             1 => {//print to stdin
                 let mut stash: Vec<(usize, Vec<Constant>)> = Vec::with_capacity(8);
                 let mut tp_to_ts = HashMap::with_capacity(8);
-                let mut lhs_data = Vec::new();
-                let mut rhs_data = Vec::new();
                 binary_sink(self, &time_stream, Pipeline, Pipeline, "Stdout",move |_| move |time_input, data_input| {
                         time_input.for_each(|t, data| {
-                            data.swap(&mut lhs_data);
                             if let TimePoint(tp) = t.time() {
-                                for rec in lhs_data.drain(..) { tp_to_ts.entry(*tp).or_insert(rec); }
+                                for rec in data.drain(..) { tp_to_ts.entry(*tp).or_insert(rec); }
 
                                 if !stash.is_empty() {
                                     let mut tmp_res = "".to_string();
@@ -120,10 +115,9 @@ impl<G: Scope<Timestamp = TDataTime>> SupportOperators<G> for MonitorStream<G> {
                         });
 
                         data_input.for_each(|time, data| {
-                            data.swap(&mut rhs_data);
                             if let TimePoint(_tp) = time.time() {
                                 let mut tmp_res = "".to_string();
-                                for transmission_type in rhs_data.drain(..) {
+                                for transmission_type in data.drain(..) {
                                     for (val, sats) in transmission_type {
                                         let value = format_record(val.clone());
                                         for tp in flatten_transmission_ranges(sats) {
@@ -151,13 +145,10 @@ impl<G: Scope<Timestamp = TDataTime>> SupportOperators<G> for MonitorStream<G> {
                 let mut res = "".to_string();
                 let mut counter = 0usize;
                 let batch_size = options.get_output_batch();
-                let mut lhs_data = Vec::new();
-                let mut rhs_data = Vec::new();
                 binary_sink(self, &time_stream, Pipeline, Pipeline, "Batched Stdout",move |_| move |time_input, data_input| {
                     time_input.for_each(|t, data| {
-                        data.swap(&mut lhs_data);
                         if let TimePoint(tp) = t.time() {
-                            for rec in lhs_data.drain(..) { tp_to_ts.entry(*tp).or_insert(rec); }
+                            for rec in data.drain(..) { tp_to_ts.entry(*tp).or_insert(rec); }
                             if !stash.is_empty() {
                                 stash.retain(|(tp, arg)| {
                                     if let Some(ts) = tp_to_ts.get(tp) {
@@ -170,9 +161,8 @@ impl<G: Scope<Timestamp = TDataTime>> SupportOperators<G> for MonitorStream<G> {
                     });
 
                     data_input.for_each(|time, data| {
-                        data.swap(&mut rhs_data);
                         if let TimePoint(_tp) = time.time() {
-                            for transmission_type in rhs_data.drain(..) {
+                            for transmission_type in data.drain(..) {
                                 for (val, sats) in transmission_type {
                                     let value = format_record(val.clone());
                                     for tp in flatten_transmission_ranges(sats) {

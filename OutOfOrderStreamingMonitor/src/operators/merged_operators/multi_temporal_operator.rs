@@ -7,8 +7,6 @@ use timely::dataflow::Scope;
 use timely::progress::Antichain;
 use crate::dataflow_constructor::dataflow_constructor::{MonitorStream, TimeStream};
 use crate::operators::data_structures::observation_sequence::{ObservationSequence, TimeSeq};
-use crate::operators::data_structures::overlap_free_sequences::future_eventually::overlap_free_sequence::{OverlapFreeSequencesFuture};
-use crate::operators::data_structures::overlap_free_sequences::past_once::overlap_free_sequence::{OverlapFreeSequencesPast};
 use crate::operators::merged_operators::shared_functions::init_temporal;
 use crate::operators::merged_operators::shared_types::{MergedTemporalOperator, OperatorPipe, OperatorPipeline};
 use crate::operators::operator_templates::future_operators_template::FutureOperatorTemplates;
@@ -46,9 +44,6 @@ impl<G: Scope<Timestamp = TDataTime>> MultiTemporalOperator<G> for MonitorStream
         let top_chain = Antichain::from_elem(Top);
 
         let output = self.future_binary_frontier(&time_stream, Pipeline, Pipeline, "Merged Temporal Operator",move |capability, _| {
-            let mut time_vec = Vec::new();
-            let mut data_vec = Vec::new();
-
             // for now this operator is not appearing in let past
             let mut cap = Some(capability);
             let mut ts_stack = Vec::new();
@@ -60,8 +55,7 @@ impl<G: Scope<Timestamp = TDataTime>> MultiTemporalOperator<G> for MonitorStream
                 time_input.for_each(|time, data| {
                     if let TimePoint(tp) = time.time().clone() {
                         highest_tp = max(highest_tp, tp);
-                        data.swap(&mut time_vec);
-                        let ts = time_vec.pop().unwrap();
+                        let ts = data.pop().unwrap();
                         ts_stack.push((ts, tp));
                         obs_seq.insert(tp, ts);
 
@@ -76,9 +70,7 @@ impl<G: Scope<Timestamp = TDataTime>> MultiTemporalOperator<G> for MonitorStream
 
                 data_input.for_each(|time, data| {
                     if let TimePoint(tp) = time.time().clone() {
-                        data.swap(&mut data_vec);
-                        for transmission_data in data_vec.drain(..) {
-
+                        for transmission_data in data.drain(..) {
                             for (tuple, sats) in transmission_data {
                                 if !top_level_state.contains_key(&tuple) {
                                     top_level_state.insert(tuple.clone(), seq_constructor(interval));

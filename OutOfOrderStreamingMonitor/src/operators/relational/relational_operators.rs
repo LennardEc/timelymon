@@ -85,14 +85,11 @@ impl<G: Scope<Timestamp = TDataTime>> RelationalOperators<G> for MonitorStream<G
 
         let output_stream =
             self.binary_frontier(&rhs_stream, Pipeline, Pipeline, "Join", |_, _| {
-                let mut notificator = FrontierNotificator::new();
-                let mut lhs_data = Vec::new();
-                let mut rhs_data = Vec::new();
+                let mut notificator = FrontierNotificator::default();
 
                 move |lhs_input, rhs_input, output| {
                     lhs_input.for_each(|time, data| {
-                        data.swap(&mut lhs_data);
-                        for transmission_type in lhs_data.drain(..) {
+                        for transmission_type in data.drain(..) {
                             for (lhs_key, ranges) in transmission_type {
                                 let (key, non_key) = split_keys(lhs_key.clone(), &lhs_key_indices);
                                 let tmp_res = insert_into_stash(key.clone(), non_key.clone(), ranges, &mut lhs_stash);
@@ -104,8 +101,7 @@ impl<G: Scope<Timestamp = TDataTime>> RelationalOperators<G> for MonitorStream<G
                     });
 
                     rhs_input.for_each(|time, data| {
-                        data.swap(&mut rhs_data);
-                        for transmission_type in rhs_data.drain(..) {
+                        for transmission_type in data.drain(..) {
                             for (rhs_key, ranges) in transmission_type {
                                 let (key, non_key) = split_keys(rhs_key.clone(), &rhs_key_indices);
                                 let tmp_res = insert_into_stash(key.clone(), non_key.clone(), ranges, &mut rhs_stash);
@@ -141,13 +137,10 @@ impl<G: Scope<Timestamp = TDataTime>> RelationalOperators<G> for MonitorStream<G
 
         // Key distribution for internal partition
         let output_stream = self.binary_frontier(&rhs_stream, Pipeline, Pipeline, "Equal Attributes Join", |_,_| {
-            let mut notificator = FrontierNotificator::new();
-            let mut lhs_data = Vec::new();
-            let mut rhs_data = Vec::new();
+            let mut notificator = FrontierNotificator::default();
             move |lhs_input, rhs_input, output| {
                 lhs_input.for_each(|time, data| {
-                    data.swap(&mut lhs_data);
-                    for transmission_type in lhs_data.drain(..) {
+                    for transmission_type in data.drain(..) {
                         for (key, sats) in transmission_type {
                             let tmp_res = lhs_stash.entry(key.clone()).or_insert_with(|| init_satisfaction_sequence()).insert(sats);
                             let join_res = join_with_stash_equal_key(key, tmp_res, &mut rhs_stash);
@@ -158,8 +151,7 @@ impl<G: Scope<Timestamp = TDataTime>> RelationalOperators<G> for MonitorStream<G
                 });
 
                 rhs_input.for_each(|time, data| {
-                    data.swap(&mut rhs_data);
-                    for transmission_type in rhs_data.drain(..) {
+                    for transmission_type in data.drain(..) {
                         for (key, sats) in transmission_type {
                             let tmp_res = rhs_stash.entry(key.clone()).or_insert_with(|| init_satisfaction_sequence()).insert(sats);
                             let join_res = join_with_stash_equal_key(key, tmp_res, &mut lhs_stash);
@@ -187,13 +179,10 @@ impl<G: Scope<Timestamp = TDataTime>> RelationalOperators<G> for MonitorStream<G
         let mut stash : HashMap<Valuation, Box<dyn SatisfactionSequence>> = HashMap::with_capacity(8);
 
         let output_stream = self.binary_frontier(&rhs_stream, Pipeline, Pipeline, "Union", |_,_| {
-            let mut notificator = FrontierNotificator::new();
-            let mut lhs_data = Vec::new();
-            let mut rhs_data = Vec::new();
+            let mut notificator = FrontierNotificator::default();
             move |lhs_input, rhs_input, output| {
                 lhs_input.for_each(|time, data| {
-                    data.swap(&mut lhs_data);
-                    for transmission_type in lhs_data.drain(..) {
+                    for transmission_type in data.drain(..) {
                         for (tuple, sats) in transmission_type {
                             let res = stash.entry(tuple.clone()).or_insert_with(|| init_satisfaction_sequence()).insert(sats);
                             if !res.is_empty() { output.session(&time).give(vec![(tuple, res)]) }
@@ -203,8 +192,7 @@ impl<G: Scope<Timestamp = TDataTime>> RelationalOperators<G> for MonitorStream<G
                 });
 
                 rhs_input.for_each(|time, data| {
-                    data.swap(&mut rhs_data);
-                    for transmission_type in rhs_data.drain(..) {
+                    for transmission_type in data.drain(..) {
                         for (tuple, sats) in transmission_type {
                             let ordered_tuple = reorder_attributes(tuple, &rhs_key_indices);
                             let res = stash.entry(ordered_tuple.clone()).or_insert_with(|| init_satisfaction_sequence()).insert(sats);
@@ -230,13 +218,10 @@ impl<G: Scope<Timestamp = TDataTime>> RelationalOperators<G> for MonitorStream<G
         let mut stash : HashMap<Valuation, Box<dyn SatisfactionSequence>> = HashMap::with_capacity(8);
 
         let output_stream = self.binary_frontier(&rhs_stream, Pipeline, Pipeline, "Equal Attributes Union", |_,_| {
-            let mut notificator = FrontierNotificator::new();
-            let mut lhs_data = Vec::new();
-            let mut rhs_data = Vec::new();
+            let mut notificator = FrontierNotificator::default();
             move |lhs_input, rhs_input, output| {
                 lhs_input.for_each(|time, data| {
-                    data.swap(&mut lhs_data);
-                    for transmission_type in lhs_data.drain(..) {
+                    for transmission_type in data.drain(..) {
                         for (tuple, sats) in transmission_type {
                             let res = stash.entry(tuple.clone()).or_insert_with(|| init_satisfaction_sequence()).insert(sats);
                             if !res.is_empty() { output.session(&time).give(vec![(tuple, res)]) }
@@ -246,8 +231,7 @@ impl<G: Scope<Timestamp = TDataTime>> RelationalOperators<G> for MonitorStream<G
                 });
 
                 rhs_input.for_each(|time, data| {
-                    data.swap(&mut rhs_data);
-                    for transmission_type in rhs_data.drain(..) {
+                    for transmission_type in data.drain(..) {
                         for (tuple, sats) in transmission_type {
                             let res = stash.entry(tuple.clone()).or_insert_with(|| init_satisfaction_sequence()).insert(sats);
                             if !res.is_empty() { output.session(&time).give(vec![(tuple, res)]) }
@@ -278,17 +262,14 @@ impl<G: Scope<Timestamp = TDataTime>> RelationalOperators<G> for MonitorStream<G
         let mut beta_frontier = NoneElapsed;
 
         let output_stream = self.binary_frontier(&rhs_stream, Pipeline, Pipeline, "Anti Join", move |capability,_| {
-            let mut notificator = FrontierNotificator::new();
+            let mut notificator = FrontierNotificator::default();
             let mut cap = Some(capability);
-            let mut lhs_data = Vec::new();
-            let mut rhs_data = Vec::new();
 
             move |lhs_input, rhs_input, output| {
                 let tmp_beta_frontier = beta_frontier_to_info(rhs_input.frontier().frontier().as_option());
                 //println!("Frontier {:?}", tmp_beta_frontier);
                 lhs_input.for_each(|time, data| {
-                    data.swap(&mut lhs_data);
-                    for transmission_type in lhs_data.drain(..) {
+                    for transmission_type in data.drain(..) {
                         for (tuple, sats) in transmission_type {
                             let tmp_res = alpha_stash.entry(tuple.clone()).or_insert_with(|| init_anti_satisfaction_sequence_alpha()).insert_alpha(sats, tmp_beta_frontier);
                             if tmp_res.is_empty() { continue }
@@ -315,8 +296,7 @@ impl<G: Scope<Timestamp = TDataTime>> RelationalOperators<G> for MonitorStream<G
                 });
 
                 rhs_input.for_each(|time, data| {
-                    data.swap(&mut rhs_data);
-                    for transmission_type in rhs_data.drain(..) {
+                    for transmission_type in data.drain(..) {
                         for (tuple, sats) in transmission_type {
                             let _ = beta_stash.entry(tuple.clone()).or_insert_with(|| init_anti_satisfaction_sequence_beta()).insert_beta(sats);
                         }
@@ -397,16 +377,13 @@ impl<G: Scope<Timestamp = TDataTime>> RelationalOperators<G> for MonitorStream<G
         let mut beta_frontier = NoneElapsed;
 
         let output_stream = self.binary_frontier(&rhs_stream, Pipeline, Pipeline, "Anti Join", move |capability,_| {
-            let mut notificator = FrontierNotificator::new();
+            let mut notificator = FrontierNotificator::default();
             let mut cap = Some(capability);
-            let mut lhs_data = Vec::new();
-            let mut rhs_data = Vec::new();
 
             move |lhs_input, rhs_input, output| {
                 let tmp_beta_frontier = beta_frontier_to_info(rhs_input.frontier().frontier().as_option());
                 lhs_input.for_each(|time, data| {
-                    data.swap(&mut lhs_data);
-                    for transmission_type in lhs_data.drain(..) {
+                    for transmission_type in data.drain(..) {
                         for (tuple, sats) in transmission_type {
                             let (alpha, beta) = stash.entry(tuple.clone()).or_insert_with(|| (init_anti_satisfaction_sequence_alpha(), init_anti_satisfaction_sequence_beta()));
                             let tmp_res = alpha.insert_alpha(sats, tmp_beta_frontier);
@@ -425,8 +402,7 @@ impl<G: Scope<Timestamp = TDataTime>> RelationalOperators<G> for MonitorStream<G
                 });
 
                 rhs_input.for_each(|time, data| {
-                    data.swap(&mut rhs_data);
-                    for transmission_type in rhs_data.drain(..) {
+                    for transmission_type in data.drain(..) {
                         for (tuple, sats) in transmission_type {
                             //println!("RHS {:?} => {:?}", tuple, sats);
                             let (_, beta) = stash.entry(tuple.clone()).or_insert_with(|| (init_anti_satisfaction_sequence_alpha(), init_anti_satisfaction_sequence_beta()));
@@ -502,12 +478,9 @@ impl<G: Scope<Timestamp = TDataTime>> RelationalOperators<G> for MonitorStream<G
         let output_stream =
             self.binary_frontier(&rhs_stream, Pipeline, Pipeline, "Cartesian Product", |_, _| {
                 let mut minimal_capability = MinimalCapabilityRetainerData::init();
-                let mut lhs_data = Vec::new();
-                let mut rhs_data = Vec::new();
                 move |lhs_input, rhs_input, output| {
                     lhs_input.for_each(|time, data| {
-                        data.swap(&mut lhs_data);
-                        for transmission_type in lhs_data.drain(..) {
+                        for transmission_type in data.drain(..) {
                             for (lhs_key, ranges) in transmission_type {
                                 for tp in flatten_transmission_ranges(ranges) {
                                     if lhs_stash.entry(tp).or_insert_with(|| HashSet::new()).insert(lhs_key.clone()) {
@@ -530,8 +503,7 @@ impl<G: Scope<Timestamp = TDataTime>> RelationalOperators<G> for MonitorStream<G
                     });
 
                     rhs_input.for_each(|time, data| {
-                        data.swap(&mut rhs_data);
-                        for transmission_type in rhs_data.drain(..) {
+                        for transmission_type in data.drain(..) {
                             for (rhs_key, ranges) in transmission_type {
                                 for tp in flatten_transmission_ranges(ranges) {
                                     if rhs_stash.entry(tp).or_insert_with(|| HashSet::new()).insert(rhs_key.clone()) {
