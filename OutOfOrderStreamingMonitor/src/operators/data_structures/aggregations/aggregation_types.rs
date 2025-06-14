@@ -10,8 +10,8 @@ pub struct AggrAvg { count: usize, sum: Constant}
 
 pub struct AggrMin { mins: BTreeSet<Constant> }
 pub struct AggrMax { maxs: BTreeSet<Constant> }
-pub struct AggrMinUb { min: Constant } // unbound
-pub struct AggrMaxUb { max: Constant } // unbound
+pub struct AggrMinUb { min: Constant }
+pub struct AggrMaxUb { max: Constant }
 
 pub struct AggrMed { meds: BTreeSet<Constant> }
 

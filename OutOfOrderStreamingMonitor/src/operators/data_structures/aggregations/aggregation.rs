@@ -32,9 +32,6 @@ pub trait AggregationLogic {
 }
 
 
-// todo finish once clean up and measure performance
-
-
 pub fn compute_overlaps(intervals: &[Range<usize>]) -> Vec<(Range<usize>, usize)> {
     if intervals.is_empty() { return vec![]; }
 
