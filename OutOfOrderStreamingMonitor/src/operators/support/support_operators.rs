@@ -1,4 +1,5 @@
 use std::collections::HashMap;
+use itertools::Itertools;
 use timely::dataflow::{Scope, Stream};
 use timely::dataflow::channels::pact::Pipeline;
 use timely::dataflow::operators::{Exchange, Operator};
@@ -20,7 +21,6 @@ pub trait SupportOperators<G: Scope<Timestamp = TDataTime>> {
 }
 
 impl<G: Scope<Timestamp = TDataTime>> SupportOperators<G> for MonitorStream<G> {
-    // // has to be used before temporal operators to ensure that each worker receives all necessary metadata
     fn distribute(&self, visitor: &mut usize, side: DistributeSide, operator: DistributeOperator, operation_type: DistributeOperatorType, lhs_attrs: &Vec<String>, rhs_attrs: &Vec<String>) -> MonitorStream<G> {
         *visitor = visitor.clone() + 1;
         let peers = self.scope().peers() as u64;
@@ -34,9 +34,8 @@ impl<G: Scope<Timestamp = TDataTime>> SupportOperators<G> for MonitorStream<G> {
 
         let rational_rhs = side == DistributeSide::RHS && operation_type == DistributeOperatorType::AntiJoin;
         let temporal_lhs = side == DistributeSide::LHS && DistributeOperator::Temporal == operator;
-        let output = self
-            .flat_map(move |data| {
-                let mut results = HashMap::new();
+        self.flat_map(move |data| {
+                let mut results = HashMap::with_capacity(data.len());
                 for (tuple, ranges) in data.into_iter() {
                     let range = if tuple.is_empty() && (temporal_lhs || rational_rhs) { 0..peers } else {
                         let hash = calculate_hash(&split_keys_ref(&tuple, &key_indices));
@@ -51,9 +50,7 @@ impl<G: Scope<Timestamp = TDataTime>> SupportOperators<G> for MonitorStream<G> {
                 results
             })
             .exchange(|ix| ix.0 as u64)
-            .map(|i| i.1);
-
-        output
+            .map(|i| i.1)
     }
 
     fn partition_hashing(&self, visitor: &mut usize, bucket_size: usize) -> MonitorStream<G> {
@@ -90,8 +87,8 @@ impl<G: Scope<Timestamp = TDataTime>> SupportOperators<G> for MonitorStream<G> {
                         });
                     }
                 })
-            },
-            1 => {//print to stdin
+            }
+            1 => {
                 let mut stash: Vec<(usize, Vec<Constant>)> = Vec::with_capacity(8);
                 let mut tp_to_ts = HashMap::with_capacity(8);
                 binary_sink(self, &time_stream, Pipeline, Pipeline, "Stdout",move |_| move |time_input, data_input| {
@@ -100,29 +97,28 @@ impl<G: Scope<Timestamp = TDataTime>> SupportOperators<G> for MonitorStream<G> {
                                 for rec in data.drain(..) { tp_to_ts.entry(*tp).or_insert(rec); }
 
                                 if !stash.is_empty() {
-                                    let mut tmp_res = "".to_string();
+                                    let mut tmp_res_agg = vec![];
                                     stash.retain(|(tp, arg)| {
                                         if let Some(ts) = tp_to_ts.get(tp) {
-                                            tmp_res += &*format!("@{ts} (time point {}): {}\n", tp, format_record(arg.clone()));
-                                            false } else { true }
+                                            tmp_res_agg.push(format!("@{ts} (time point {}): {}", tp, format_record(arg.clone())));
+                                            false
+                                        } else { true }
                                     });
 
-                                    if "".to_string() != tmp_res {
-                                        print!("{}", remove_last_two_if_matching(&*tmp_res, "\n"));
-                                    }
+                                    if !tmp_res_agg.is_empty() { println!("{}", tmp_res_agg.join("\n")) }
                                 }
                             }
                         });
 
                         data_input.for_each(|time, data| {
                             if let TimePoint(_tp) = time.time() {
-                                let mut tmp_res = "".to_string();
+                                let mut tmp_res_agg = vec![];
                                 for transmission_type in data.drain(..) {
                                     for (val, sats) in transmission_type {
                                         let value = format_record(val.clone());
                                         for tp in flatten_transmission_ranges(sats) {
                                             if let Some(ts) = tp_to_ts.get(&tp) {
-                                                tmp_res += &*format!("@{ts} (time point {}): {}\n", tp, value);
+                                                tmp_res_agg.push(format!("@{ts} (time point {}): {}", tp, value));
                                             } else {
                                                 stash.push((tp, val.clone()))
                                             }
@@ -130,20 +126,17 @@ impl<G: Scope<Timestamp = TDataTime>> SupportOperators<G> for MonitorStream<G> {
                                     }
                                 }
 
-                                if "".to_string() != tmp_res {
-                                    print!("{}", remove_last_two_if_matching(&*tmp_res, "\n"));
-                                }
+                                if !tmp_res_agg.is_empty() { println!("{}", tmp_res_agg.join("\n")) }
                             }
                         });
                 });
                 empty(&self.scope())
-            },
+            }
             2 => {
                 let mut stash: Vec<(usize, Vec<Constant>)> = Vec::with_capacity(8);
                 let mut tp_to_ts = HashMap::with_capacity(8);
 
-                let mut res = "".to_string();
-                let mut counter = 0usize;
+                let mut res_agg = vec![];
                 let batch_size = options.get_output_batch();
                 binary_sink(self, &time_stream, Pipeline, Pipeline, "Batched Stdout",move |_| move |time_input, data_input| {
                     time_input.for_each(|t, data| {
@@ -152,8 +145,7 @@ impl<G: Scope<Timestamp = TDataTime>> SupportOperators<G> for MonitorStream<G> {
                             if !stash.is_empty() {
                                 stash.retain(|(tp, arg)| {
                                     if let Some(ts) = tp_to_ts.get(tp) {
-                                        res += &*format!("@{ts} (time point {}): {}\n", tp, format_record(arg.clone()));
-                                        counter += 1;
+                                        res_agg.push(format!("@{ts} (time point {}): {}", tp, format_record(arg.clone())));
                                         false } else { true }
                                 });
                             }
@@ -167,8 +159,7 @@ impl<G: Scope<Timestamp = TDataTime>> SupportOperators<G> for MonitorStream<G> {
                                     let value = format_record(val.clone());
                                     for tp in flatten_transmission_ranges(sats) {
                                         if let Some(ts) = tp_to_ts.get(&tp) {
-                                            res += &*format!("@{ts} (time point {}): {}\n", tp, value);
-                                            counter += 1;
+                                            res_agg.push(format!("@{ts} (time point {}): {}", tp, value));
                                         } else {
                                             stash.push((tp, val.clone()))
                                         }
@@ -178,18 +169,14 @@ impl<G: Scope<Timestamp = TDataTime>> SupportOperators<G> for MonitorStream<G> {
                         }
                     });
 
-                    if counter >= batch_size {
-                        print!("{}", remove_last_two_if_matching(&*res, "\n"));
-                        res = "".to_string();
-                        counter = 0;
+                    if res_agg.len() >= batch_size {
+                        println!("{}", res_agg.join("\n"));
+                        res_agg.clear();
                     }
                 });
                 empty(&self.scope())
             }
-            _ => {
-                //disregard output
-                empty(&self.scope())
-            }
+            _ => empty(&self.scope())
         };
 
         out_stream
@@ -197,23 +184,7 @@ impl<G: Scope<Timestamp = TDataTime>> SupportOperators<G> for MonitorStream<G> {
 }
 
 fn format_record(rec: Vec<Constant>) -> String {
-    let res = if rec.is_empty() {
-        "()".to_string()
-    } else if rec.len() == 1 {
-        format!("({})", rec[0])
-    } else if rec.len() == 2 {
-        format!("({},{})", rec[0], rec[1])
-    } else {
-        let mut res = "(".to_string();
-        for arg in rec {
-            res += &*format!("{},", arg).to_string()
-        }
-        res.pop();
-        res = res + &*")".to_string();
-        res
-    };
-
-    return res
+    format!("({})", rec.iter().map(|c| c.to_string()).collect::<Vec<String>>().join(","))
 }
 
 fn split_ranges_into_global_segments(ranges: Vec<TransmissionRange>, y: usize, peers: usize) -> Vec<(usize, Vec<TransmissionRange>)> {
@@ -252,17 +223,4 @@ fn split_ranges_into_global_segments(ranges: Vec<TransmissionRange>, y: usize, p
     }
 
     final_res
-}
-
-fn remove_last_two_if_matching(s: &str, pattern: &str) -> String {
-    // Check if the string has at least two characters
-    if s.len() >= 2 {
-        // Get the last two characters
-        let last_two = &s[s.len() - 2..];
-        // Check if the last two characters match the pattern
-        if last_two == pattern { return s[..s.len() - 2].to_string(); }
-    }
-
-    // Return the original string if the pattern doesn't match or the string is too short
-    s.to_string()
 }
