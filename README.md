@@ -1,205 +1,255 @@
-# TimelyMon
-### Mfotl
-As introduced in the [paper](https://people.inf.ethz.ch/ioannisl/mfodl.pdf).
-### Timely Dataflow
-Add paper
-### Streaming Monitor
-Add paper 
+# RV 24 Tool Paper Evaluation
+
+## Prerequisites
+- **Rust:** [Install Rust](https://www.rust-lang.org/tools/install) (rustup 1.27.1 (54dd3d00f 2024-04-24))
+- **Python 3:** [Download Python 3](https://www.python.org/downloads/)
+- **MonPoly:** [Get MonPoly](https://bitbucket.org/jshs/monpoly/src/master/)
+
+## Command line tools
+- **curl**
+- **grep**
+- **sed**
+- **jq**
 
 
-## How to use
-### Build from Git
-* Clone repository
-* Naviagte to the ```mfodl_monitor``` folder
-* Select the ```Cargo.toml``` file
-* Run ```cargo build -r```
-
-### Build from archive
-* Unzip the archive
-* Naviagte to the ```mfodl_monitor``` folder
-* Select the ```Cargo.toml``` file
-* Run ```cargo build -r```
-
-### Run the monitor
-The monitor can be accessed in different ways including:
-```bash
-./target/release/timelymon
+## Download the Project
+### Clone Repository
+To clone the repository, use the following command:
+```sh
+git clone https://git.ku.dk/kfx532/timelymon.git
 ```
-Or:
+## Compile Project
+Navigate to `PATH_TO_PROJECT/timelymon` and execute:
+```sh
+cargo build -r
 ```
-cargo run --bin timelymon
-```
-### Options and Flags
-* Policy to enforce  
-```"(Once[0,10]A(a,b) && B(b,c) && Eventually[0,10]C(c,d))"```
-* Path to data set  
-```data/Linear/50K50TS.csv```
-* (optional) Number of Worker [default 1]  
-```-w 6```
-* (optional) Output mode [default 0]  
-```-m 1```
-  * 0: write to file (result will be sorted)
-  * 1: print to stdout (potentially out-of-order)
-  * 2: result is discarded
-* (optional) Provided Output file  
-```-o linear_out.txt```
-* (optional) Number of tuples to ingest before doing a work Step [default 1000]  
-```-s 10000```
-* (optional) Deduplication for specified operators [default false]  
-```-d```
 
+## General Usage
 ### Offline and Online Monitoring
-The monitor can be used for offline monitoring (working on already complete data sets) and online
-monitoring (data is continuously streamed). For offline monitoring the data set is provided as a flag to the monitor,
-and for online monitoring the data source is piped into the monitor. 
+The monitor supports two modes: offline and online monitoring.
 
-## Policies
-### Facts
-Facts can have one or multiple parameters of the following types:
- * String
+- **Offline Monitoring:** Operates on pre-existing datasets. Specify the dataset using a flag.
+- **Online Monitoring:** Handles continuously streamed data. Stream the data source directly into the monitor.
 
-```bash
-> p('foo')
-Fact("p", ["foo"])
-```
- 
- * Integer
+### Options and Flags
 
-```bash
-> r(4)
-Fact("r", ["4"])
-```
+- **MFOTL Formula to Monitor:**
+  ```"(ONCE[0,10]A(a,b) AND B(b,c) AND EVENTUALLY[0,10]C(c,d))"```
 
- * Variable names
+- **Path to Dataset:**  
+  ```data/Linear/Linear_50.csv```
 
-```
-> q(x)
-Fact("q", [x])
-```
+- **Number of Workers (optional, default: 1):**  
+  ```-w 6```
 
- * Multiple parameters
+- **Output Mode (optional, default: 0):**  
+  ```-m 1```
+  * 0: Write to file (result will be sorted)
+  * 1: Print to stdout (potentially out-of-order)
+  * 2: Print to stdout in batches (potentially out-of-order)
+  * 3: Disregard output
 
-```bash
-> p(1, 2, 3)
-Fact("p", ["1", "2", "3"])
-> p('hello', 'world')
-Fact("p", ["hello", "world"])
-> p(1, 'hello', x)
-Fact("p", ["1", "hello", "x"])
+- **Output File (optional):**  
+  ```-o linear_out.txt```
+
+- **Tuples to Ingest Before Work Step (optional, default: 1000):**  
+  ```-s 100```
+
+### Examples
+
+**Online Monitoring:**
+```sh
+cat data/RV24/Linear/Linear_200.csv | ./target/release/timelymon "(ONCE[0,10] A(a,b) AND B(b,c)) AND EVENTUALLY [0,10] C(c,d)" -w 4 -m 1
 ```
 
-#### not
-
-```bash
-> ~p(4)
-Not(Fact("p", ["4"]))
+**Offline Monitoring:**
+```sh
+./target/release/timelymon "(ONCE[0,10]A(a,b) AND B(b,c) AND EVENTUALLY[0,10]C(c,d))" data/RV24/Linear/Linear_200.csv -w 6 -m 0 -o output.txt
 ```
 
-#### conjunction
+### Data Format
 
-```bash
-> p(4) && r(5)
-Conj(Fact("p", ["4"]), Fact("r", ["5"]))
+Input data must follow the pattern where each line consists of `<Timepoint, Timestamp, Event-Name, [List of Variables]>`.
+
+Examples:
+- Event "A(x)" at Timepoint 1 and Timestamp 10:
+  ```1, 10, A, x=..```
+
+- Event "B()" at Timepoint 0 and Timestamp 0:
+  ```0, 0, B```
+
+- Event "C(x,y,z)" at Timepoint 100 and Timestamp 1:
+  ```100, 1, C, x=.., y=.., z=..```
+
+
+## Running the RV 24 Evaluation
+### Navigate into the folder
+Navigate to the `PATH_TO_PROJECT/timelymon/`
+
+
+## Create Data Sets
+Navigate to the `PATH_TO_PROJECT/timelymon/data/RV24/` folder and execute the following command to create the test data sets:
+```sh
+python3 script.py 50 500
 ```
 
-#### exists
-
-```bash
-> Ex.p(4)
-Exists("x", Fact("p", ["4"]))
-```
-The precedence of the exists and forall operators requires some clarification:
-  - ```Ex.p(4) && p(5)``` is equivalent to ```(Ex.p(4)) && p(5)```
-  - if you want the exists operator to span across the and operator as well, you will need to put brackets: ``` Ex. ( p(4) && p(5) ) ```
-  
-
-#### temporal
-
-```bash
-A(x) Since [0,10] B(x,y)
-A(x) Until [0,10] B(x,y)
-
-Once [0,10] B(x,y)
-Eventually [0,10] B(x,y)
-
-Historically [0,10] B(x,y)
-Always [0,10] B(x,y)
-
+## Setup
+Specify the path to your MonPoly installation in the `PATH_TO_PROJECT/timelymon/src/bin/rv24.rs` file by editing the constant:
+```rust
+const PATH_TO_MONPOLY: &str = "PATH_TO_MONPOLY/monpoly/monpoly";
 ```
 
-### Additional operators
+## Experiment Settings
+Important: the project needs to be recompiled after each change made in the source file.
+```sh
+cargo build -r && ./target/release/rv24
+```
+Running all experiments at once can be time intensive. The experiments can be configured by changing the following variables:
 
-These operators are outside the minimal language of MFODL, but can be expressed in terms of the minimal language specified above. The parser understands them and transforms them into their equivallent formulas using just the minimal language. As an example:
+- `let policys = ...` (Vector of Tuples)
+    - The name of the policies/formulas, the policies and the folder the data.
 
-```bash
-> p(4) || p(5)
-Not(Conj(Not(Fact("p", ["4"])), Not(Fact("p", ["5"]))))
+- `let functions = ...` (Vector of Input Modes)
+    - The input order of the data for TimelyMon. The data for MonPoly and VeriMon is in order by default.
+
+- `let data_specs = ...` (Vector of Integers)
+    - The number of time points in the data sets.
+
+- `let num_workers = ...` (Vector of Integers)
+    - The number of parallel workers TimelyMon uses. The number of workers should be less or equal to the number of physical P-cores to effectively utilize parallelism. Once the number of workers exceeds the physical P-cores, the parallelism switches to concurrency.
+
+- `let num_runs = ...` (Integer)
+    - The number of runs the average time is calculated over.
+
+- `let include_verimon = ...` (bool)
+    - The flag disables the evaluation of the tool VeriMon that can get substantially slow on formulas such as Negated Triangle for data set sizes over 200.
+
+The experiments can be configured by commenting out input methods and/or formulas with `//` for a single line or `/* */` for multiple lines. The number of data sets and respective time points can be specified as a vector, a valid data set is any number `x*50 ∈ [1, 10]`.
+
+## Interpret Results
+The results of a single experiment will be displayed as a tuple with five values:
+1. The Formula name.
+2. The number of time points, and each time point consists of 1000 events.
+3. The tool name (MonPoly, VeriMon, and TimelyMon including the respective input mode).
+4. The number of workers.
+5. The time in microseconds.
+
+### Examples
+```text
+("Linear", 250, "Timely_in_order", 1, 2240074)
+```
+TimelyMon with the in-order input method used approximately 2.24 seconds with one worker on the linear three-way pattern.
+
+A complete experiment looks as follows:
+```text
+("Linear", 250, "Timely_in_order", 1, 2240074)
+("Linear", 250, "Timely_in_order", 6, 1437388)
+("Linear", 250, "Timely_reverse", 1, 2289032)
+("Linear", 250, "Timely_reverse", 6, 1328551)
+("Linear", 250, "Timely_out_order", 1, 2605164)
+("Linear", 250, "Timely_out_order", 6, 1426758)
+("Linear", 250, "Timely_out_order_tuple", 1, 4550207)
+("Linear", 250, "Timely_out_order_tuple", 6, 2418069)
+("Linear", 250, "Timely_delay", 1, 2540601)
+("Linear", 250, "Timely_delay", 6, 1420573)
+("Linear", 250, "MonPoly", 1, 3539973)
+("Linear", 250, "VeriMon", 1, 2043891)
 ```
 
-As with the temporal operator, all operators here will take the default time frame when one is not specified.
+## Appendix: Settings to Reproduce Figures
+### Figure 3a
+```rust
+    let policys = [
+        /*("Triangle_past", "B(x,y) SINCE [0, 45] ((ONCE[0,45] A(y,z)) AND C(z,x))".to_string(), "Triangle"),
+        ("Star_past", "B(x,y) SINCE [0, 45] ((ONCE[0,45] A(x,z)) AND C(x,y))".to_string(), "Star"),
+        ("Triangle_future", "B(x,y) UNTIL [0, 45] ((EVENTUALLY[0,45] A(y,z)) AND C(z,x))".to_string(), "Triangle"),
+        ("Star_future", "B(x,y) UNTIL [0, 45] ((EVENTUALLY[0,45] A(x,z)) AND C(x,y))".to_string(), "Star"),
+        ("Linear", "((ONCE[0,7] A(a,b)) AND B(b,c)) AND (EVENTUALLY [0,7] C(c,d))".to_string(), "Linear"),*/
+        ("Negated_Triangle", "((ONCE[0,7] A(a,b)) AND B(b,c)) AND (NOT EVENTUALLY[0,7] C(c,a))".to_string(), "Negated_Triangle"),
+        /*("Star", "((ONCE[0,7] A(a,b)) AND B(a,c)) AND (EVENTUALLY[0,7] C(a,d))".to_string(), "Star"),
+        ("Triangle", "((ONCE[0,7] A(a,b)) AND B(b,c)) AND (EVENTUALLY[0,7] C(c,a))".to_string(), "Triangle"),*/
+    ];
 
-#### disj
+    let functions : Vec<(String, InputMode)> = vec![
+        ("Timely_in_order".to_string(), InOrder),
+        /*("Timely_reverse".to_string(), Reverse),
+        ("Timely_out_order".to_string(), OooEpoch),
+        ("Timely_out_order_tuple".to_string(), OooTuple),*/
+        ("Timely_delay".to_string(), Delay)
+    ];
 
-```bash
-> p(4) || p(5)
-Not(Conj(Not(Fact("p", ["4"])), Not(Fact("p", ["5"]))))
+    let data_specs = vec![50, 100, 150, 200, 250, 300, 350, 400, 450, 500];
+    let num_workers = vec![1, 6];
+    let num_runs = 5;
+    let include_verimon = false;
 ```
 
-#### implication
+### Figure 3b
+```rust
+let policys = [
+        /*("Triangle_past", "B(x,y) SINCE [0, 45] ((ONCE[0,45] A(y,z)) AND C(z,x))".to_string(), "Triangle"),
+        ("Star_past", "B(x,y) SINCE [0, 45] ((ONCE[0,45] A(x,z)) AND C(x,y))".to_string(), "Star"),
+        ("Triangle_future", "B(x,y) UNTIL [0, 45] ((EVENTUALLY[0,45] A(y,z)) AND C(z,x))".to_string(), "Triangle"),
+        ("Star_future", "B(x,y) UNTIL [0, 45] ((EVENTUALLY[0,45] A(x,z)) AND C(x,y))".to_string(), "Star"),
+        ("Linear", "((ONCE[0,7] A(a,b)) AND B(b,c)) AND (EVENTUALLY [0,7] C(c,d))".to_string(), "Linear"),
+        ("Negated_Triangle", "((ONCE[0,7] A(a,b)) AND B(b,c)) AND (NOT EVENTUALLY[0,7] C(c,a))".to_string(), "Negated_Triangle"),*/
+        ("Star", "((ONCE[0,7] A(a,b)) AND B(a,c)) AND (EVENTUALLY[0,7] C(a,d))".to_string(), "Star"),
+        /*("Triangle", "((ONCE[0,7] A(a,b)) AND B(b,c)) AND (EVENTUALLY[0,7] C(c,a))".to_string(), "Triangle"),*/
+    ];
 
-```bash
-> p(4) -> p(5)
-Not(Conj(Fact("p", ["4"]), Not(Fact("p", ["5"]))))
+let functions: Vec<(String, InputMode)> = vec![
+    ("Timely_in_order".to_string(), InOrder),
+    // ("Timely_reverse".to_string(), Reverse),
+    // ("Timely_out_order".to_string(), OooEpoch),
+    // ("Timely_out_order_tuple".to_string(), OooTuple),
+    ("Timely_delay".to_string(), Delay)
+];
+
+let data_specs = vec![50, 100, 150, 200, 250, 300, 350, 400, 450, 500];
+let num_workers = vec![1, 6];
+let num_runs = 5;
+let include_verimon = true;
 ```
 
-#### if and only if
+### Figure 4a
+```rust
+let policys = [
+        /*("Triangle_past", "B(x,y) SINCE [0, 45] ((ONCE[0,45] A(y,z)) AND C(z,x))".to_string(), "Triangle"),
+        ("Star_past", "B(x,y) SINCE [0, 45] ((ONCE[0,45] A(x,z)) AND C(x,y))".to_string(), "Star"),
+        ("Triangle_future", "B(x,y) UNTIL [0, 45] ((EVENTUALLY[0,45] A(y,z)) AND C(z,x))".to_string(), "Triangle"),
+        ("Star_future", "B(x,y) UNTIL [0, 45] ((EVENTUALLY[0,45] A(x,z)) AND C(x,y))".to_string(), "Star"),*/
+        ("Linear", "((ONCE[0,7] A(a,b)) AND B(b,c)) AND (EVENTUALLY [0,7] C(c,d))".to_string(), "Linear"),
+        /*("Negated_Triangle", "((ONCE[0,7] A(a,b)) AND B(b,c)) AND (NOT EVENTUALLY[0,7] C(c,a))".to_string(), "Negated_Triangle"),
+        ("Star", "((ONCE[0,7] A(a,b)) AND B(a,c)) AND (EVENTUALLY[0,7] C(a,d))".to_string(), "Star"),
+        ("Triangle", "((ONCE[0,7] A(a,b)) AND B(b,c)) AND (EVENTUALLY[0,7] C(c,a))".to_string(), "Triangle"),*/
+    ];
 
-```bash
-> p(4) <-> p(5)
-Conj(Not(Conj(Fact("p", ["4"]), Not(Fact("p", ["5"])))), Not(Conj(Fact("p", ["5"]), Not(Fact("p", ["4"])))))
+let functions: Vec<(String, InputMode)> = vec![
+    ("Timely_in_order".to_string(), InOrder),
+    ("Timely_reverse".to_string(), Reverse),
+    ("Timely_out_order".to_string(), OooEpoch),
+    ("Timely_out_order_tuple".to_string(), OooTuple),
+    ("Timely_delay".to_string(), Delay)
+];
+
+let data_specs = vec![250];
+let num_workers = vec![1, 2, 4, 6];
+let num_runs = 5;
+let include_verimon = true;
 ```
 
-#### forall
-
-```bash
-> Ax.p(4)
-Not(Exists("x", Not(Fact("p", ["4"]))))
+### Figure 4b
+To reproduce the Figure of 4b and the Table run for Triangle:
+```sh
+cargo build -r && ./target/release/count_output data/RV24/Triangle/Triangle_250.csv data/RV24/Triangle/Triangle_250.verimon data/RV24/sig.sig data/RV24/Triangle_OAH.mfotl -w 6
+```
+and for Star:
+```sh
+cargo build -r && ./target/release/count_output data/RV24/Star/Star_250.csv data/RV24/Star/Star_250.verimon data/RV24/sig.sig data/RV24/Star_OAH.mfotl -w 6
 ```
 
-The precedence of the exists and forall operators requires some clarification:
-  - ```Ex.p(4) && p(5)``` is equivalent to ```(Ex.p(4)) && p(5)```
-  - if you want the exists operator to span across the and operator as well, you will need to put brackets: ``` Ex. ( p(4) && p(5) ) ```
-
-### Operator precedence
-From higher to lower precedence, the operators go like this:
-
-* Formulas  
-
-and > not = exists > temporal = fact
-
-By default, binary operators like ```&&```, ```+``` and ```.``` are right-associative, which means that ```p(4)&&p(4)&&p(4)``` will be parsed as ```p(4)&&(p(4)&&p(4))```.
-Parentheses take precedence over all other rules.
-
-### Formal grammar
-The grammar that the parser uses is as follows:
-
-formula     := iff  
-iff         := implication '<->' implication  
-implication := conj {'->' conj}  
-conj        := disj {'&&' conj}  
-disj        := possibly {'||' disj}  
-since       := until {'<S.>' until}  
-until       := formula_l1 {'<U.>' formula_l1}  
-
-formula_l1  := '~' formula_l1 | formula_l2  
-formula_l2  := once | always | historically |  
-eventually | p(arg+) | '(' formula ')' |   
-'E' var '.' formula_l1 | 'A' var '.' formula_l1
-
-## Testing
-### Static test cases
-The project contains around 150 unit test that can be run with ``` cargo test -r ```. 
-### End-to-End
-The project is shipped with a rudimentary end-to-end testing suit,
-that executes 4 different formulas each on 3 data set sizes with 10 different settings. The expected result for comparison are produced by VeriMon.
-Run with ```./target/release/verify``` or ```cargo run --bin verify```
+### Case Study
+The API is queried (```curl```) condensed to the reduced format (```grep``` and ```sed```) and parsed (```jq```) to contain the relevant fields. The last step rewrites the JSON-object into the compatible csv-format (```python3 case_study.py```) before being piped into the monitor (```./target/release/timelymon```). The API has an enforced time limit and will close the connection after approximately 15 minutes. It is possible that the 15 minute window does not contain a violation of the policy and therefore no output.
+```sh
+curl -s  https://stream.wikimedia.org/v2/stream/recentchange |  grep data | sed "s/^data: //g" | jq -cM '{ts: .timestamp, user: .user, bot: .bot, type: .type}' | python3 case_study.py log 60 | ./target/release/timelymon data/RV24/Wikimedia.mfotl -w 6 -m 1 -s 1
+```
