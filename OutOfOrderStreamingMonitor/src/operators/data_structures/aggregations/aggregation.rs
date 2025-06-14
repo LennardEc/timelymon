@@ -15,7 +15,7 @@ pub struct Aggr {
 }
 
 
-pub trait AggregationLogic {
+pub trait AggregationLogic: Downcast {
     fn init(rec: &Valuation, term_index: usize) -> Box<dyn AggregationLogic> where Self: Sized + 'static {
         Box::new(Self::lift(rec, term_index))
     }
@@ -24,11 +24,24 @@ pub trait AggregationLogic {
 
     fn lower(&mut self) -> Constant;
 
-    fn combine(&mut self);
+    fn combine(&mut self, other: &dyn AggregationLogic);
 
     fn add(&mut self, rec: &Valuation, term_index: usize);
 
     fn subtract(&mut self, rec: &Valuation, term_index: usize) -> bool;
+}
+
+
+trait Downcast {
+    fn as_any(&self) -> &dyn std::any::Any;
+}
+
+impl<T: 'static + AggregationLogic> Downcast for T {
+    fn as_any(&self) -> &dyn std::any::Any { self }
+}
+
+impl dyn AggregationLogic + '_ {
+    pub(crate) fn downcast_ref<T: 'static>(&self) -> Option<&T> { self.as_any().downcast_ref::<T>() }
 }
 
 

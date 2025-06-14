@@ -90,6 +90,23 @@ impl ops::AddAssign<Constant> for Constant {
     }
 }
 
+impl ops::SubAssign<Constant> for Constant {
+    fn sub_assign(&mut self, rhs: Constant) {
+        match self {
+            Int(lhs) => match rhs {
+                Int(rhs) => *lhs -= rhs,
+                _ => panic!("Unsupported operation"),
+            }
+            Str(_) => panic!("Unsipported operation"),
+            Flt(lhs) => match rhs {
+                Int(rhs) => *lhs = Decimal::new(lhs.clone().reverse() - rhs as f64),
+                Flt(rhs) => *lhs = Decimal::new(lhs.clone().reverse() - rhs.reverse()),
+                _ => panic!("Unsupported operation"),
+            }
+        }
+    }
+}
+
 impl ops::Add<Constant> for Constant {
     type Output = Constant;
 

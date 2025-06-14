@@ -35,11 +35,11 @@ impl AggregationLogic for AggrCnt {
 
     fn lower(&mut self) -> Constant { Constant::Int(self.count as i64) }
 
-    fn combine(&mut self) { todo!() }
+    fn combine(&mut self, other: &dyn AggregationLogic) { self.count += other.downcast_ref::<AggrCnt>().unwrap().count; }
 
     fn add(&mut self, _rec: &Valuation, _term_index: usize) { self.count += 1; }
 
-    fn subtract(&mut self, _rec: &Valuation, _term_index: usize) -> bool { todo!() }
+    fn subtract(&mut self, _rec: &Valuation, _term_index: usize) -> bool { if self.count > 0 { self.count -= 1; false } else { true }}
 }
 
 impl AggregationLogic for AggrSum {
@@ -49,13 +49,18 @@ impl AggregationLogic for AggrSum {
 
     fn lower(&mut self) -> Constant { self.sum.clone() }
 
-    fn combine(&mut self) { todo!() }
+    fn combine(&mut self, other: &dyn AggregationLogic) {
+        self.sum += other.downcast_ref::<AggrSum>().unwrap().sum.clone();
+    }
 
     fn add(&mut self, rec: &Valuation, term_index: usize) {
         self.sum += rec[term_index].clone();
     }
 
-    fn subtract(&mut self, _rec: &Valuation, _term_index: usize) -> bool { todo!() }
+    fn subtract(&mut self, rec: &Valuation, term_index: usize) -> bool {
+        self.sum -= rec[term_index].clone();
+        false
+    }
 }
 
 impl AggregationLogic for AggrAvg {
@@ -70,8 +75,10 @@ impl AggregationLogic for AggrAvg {
         self.sum.clone() / Constant::Int(self.count as i64)
     }
 
-    fn combine(&mut self) {
-        todo!()
+    fn combine(&mut self, other: &dyn AggregationLogic) {
+        let oth = other.downcast_ref::<AggrAvg>().unwrap();
+        self.sum += oth.sum.clone();
+        self.count += oth.count;
     }
 
     fn add(&mut self, rec: &Valuation, term_index: usize) {
@@ -79,8 +86,9 @@ impl AggregationLogic for AggrAvg {
         self.count += 1;
     }
 
-    fn subtract(&mut self, _rec: &Valuation, _term_index: usize) -> bool {
-        todo!()
+    fn subtract(&mut self, rec: &Valuation, term_index: usize) -> bool {
+        self.sum -= rec[term_index].clone();
+        if self.count > 0 { self.count -= 1; false } else { true }
     }
 }
 
@@ -94,16 +102,18 @@ impl AggregationLogic for AggrMin {
         self.mins.first().unwrap().clone()
     }
 
-    fn combine(&mut self) {
-        todo!()
+    fn combine(&mut self, other: &dyn AggregationLogic) {
+        let oth = other.downcast_ref::<AggrMin>().unwrap();
+        self.mins.append(&mut oth.mins.clone());
     }
 
     fn add(&mut self, rec: &Valuation, term_index: usize) {
         self.mins.insert(rec[term_index].clone());
     }
 
-    fn subtract(&mut self, _rec: &Valuation, _term_index: usize) -> bool {
-        todo!()
+    fn subtract(&mut self, rec: &Valuation, term_index: usize) -> bool {
+        let _ = self.mins.remove(&rec[term_index].clone());
+        self.mins.is_empty()
     }
 }
 
@@ -116,16 +126,18 @@ impl AggregationLogic for AggrMax {
         self.maxs.last().unwrap().clone()
     }
 
-    fn combine(&mut self) {
-        todo!()
+    fn combine(&mut self, other: &dyn AggregationLogic) {
+        let oth = other.downcast_ref::<AggrMax>().unwrap();
+        self.maxs.append(&mut oth.maxs.clone());
     }
 
     fn add(&mut self, rec: &Valuation, term_index: usize) {
         self.maxs.insert(rec[term_index].clone());
     }
 
-    fn subtract(&mut self, _rec: &Valuation, _term_index: usize) -> bool {
-        todo!()
+    fn subtract(&mut self, rec: &Valuation, term_index: usize) -> bool {
+        let _ = self.maxs.remove(&rec[term_index].clone());
+        self.maxs.is_empty()
     }
 }
 
@@ -138,8 +150,9 @@ impl AggregationLogic for AggrMinUb {
         self.min.clone()
     }
 
-    fn combine(&mut self) {
-        todo!()
+    fn combine(&mut self, other: &dyn AggregationLogic) {
+        let oth = other.downcast_ref::<AggrMinUb>().unwrap().min.clone();
+        if oth < self.min { self.min = oth; }
     }
 
     fn add(&mut self, rec: &Valuation, term_index: usize) {
@@ -147,9 +160,7 @@ impl AggregationLogic for AggrMinUb {
         if new < self.min { self.min = new; }
     }
 
-    fn subtract(&mut self, _rec: &Valuation, _term_index: usize) -> bool {
-        todo!()
-    }
+    fn subtract(&mut self, _rec: &Valuation, _term_index: usize) -> bool { false }
 }
 
 impl AggregationLogic for AggrMaxUb {
@@ -161,8 +172,9 @@ impl AggregationLogic for AggrMaxUb {
         self.max.clone()
     }
 
-    fn combine(&mut self) {
-        todo!()
+    fn combine(&mut self, other: &dyn AggregationLogic) {
+        let oth = other.downcast_ref::<AggrMaxUb>().unwrap().max.clone();
+        if self.max < oth { self.max = oth; }
     }
 
     fn add(&mut self, rec: &Valuation, term_index: usize) {
@@ -170,9 +182,7 @@ impl AggregationLogic for AggrMaxUb {
         if new > self.max { self.max = new; }
     }
 
-    fn subtract(&mut self, _rec: &Valuation, _term_index: usize) -> bool {
-        todo!()
-    }
+    fn subtract(&mut self, _rec: &Valuation, _term_index: usize) -> bool { false }
 }
 
 
@@ -193,15 +203,17 @@ impl AggregationLogic for AggrMed {
         }
     }
 
-    fn combine(&mut self) {
-        todo!()
+    fn combine(&mut self, other: &dyn AggregationLogic) {
+        let oth = other.downcast_ref::<AggrMed>().unwrap();
+        self.meds.append(&mut oth.meds.clone());
     }
 
     fn add(&mut self, rec: &Valuation, term_index: usize) {
         self.meds.insert(rec[term_index].clone());
     }
 
-    fn subtract(&mut self, _rec: &Valuation, _term_index: usize) -> bool {
-        todo!()
+    fn subtract(&mut self, rec: &Valuation, term_index: usize) -> bool {
+        let _ = self.meds.remove(&rec[term_index].clone());
+        self.meds.is_empty()
     }
 }
