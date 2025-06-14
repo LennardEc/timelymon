@@ -13,3 +13,4 @@ pub mod let_stream;
 pub mod merged_operators;
 mod test_infrastructure;
 pub mod operator_templates;
+pub mod aggregation;

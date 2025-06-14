@@ -1,11 +1,11 @@
-use std::fmt;
+use std::{fmt, mem, ops};
 
 use crate::constants::CONJ_NEG_ERROR;
 use crate::parser::formula_syntax_tree::Formula::*;
 use std::collections::{BTreeSet, HashSet};
 use serde::{Deserialize, Serialize};
 use crate::Expr;
-use crate::parser::formula_syntax_tree::Constant::{Int, Str};
+use crate::parser::formula_syntax_tree::Constant::{Flt, Int, Str};
 
 use crate::timeunits::*;
 
@@ -54,11 +54,162 @@ impl Formula {
     }
 }
 
-#[derive(Hash, Eq, Clone, Debug, PartialEq, Ord, PartialOrd, Serialize, Deserialize)]
+#[derive(Hash, Eq, Clone, Debug, PartialEq, PartialOrd, Serialize, Deserialize)]
 pub enum Constant {
-    Int(i32),
+    Int(i64),
     Str(String),
+    Flt(Decimal)
 }
+
+impl Ord for Constant {
+    fn cmp(&self, other: &Self) -> std::cmp::Ordering {
+        match self {
+            Int(l) => match other {
+                Int(r) => l.cmp(r),
+                _ => panic!("Not defined")
+            },
+            _ => panic!("Not defined")
+        }
+    }
+}
+
+impl ops::AddAssign<Constant> for Constant {
+    fn add_assign(&mut self, rhs: Constant) {
+        match self {
+            Int(lhs) => match rhs {
+                Int(rhs) => *lhs += rhs,
+                _ => panic!("Unsupported operation"),
+            }
+            Str(_) => panic!("Unsipported operation"),
+            Flt(lhs) => match rhs {
+                Int(rhs) => *lhs = Decimal::new(lhs.clone().reverse() + rhs as f64),
+                Flt(rhs) => *lhs = Decimal::new(lhs.clone().reverse() + rhs.reverse()),
+                _ => panic!("Unsupported operation"),
+            }
+        }
+    }
+}
+
+impl ops::Add<Constant> for Constant {
+    type Output = Constant;
+
+    fn add(self, rhs: Constant) -> Self::Output {
+        match self {
+            Int(lhs) => match rhs {
+                Int(rhs) => Int(lhs + rhs),
+                Str(_rhs) => panic!("Unsupported operation"),
+                Flt(rhs) => Flt(Decimal::new(lhs as f64 + rhs.reverse())),
+            },
+            Str(_lhs) => panic!("Unsupported operation"),
+            Flt(lhs) => match rhs {
+                Int(rhs) => Flt(Decimal::new(lhs.reverse() + rhs as f64)),
+                Str(_rhs) => panic!("Unsupported operation"),
+                Flt(rhs) => Flt(Decimal::new(lhs.reverse() + rhs.reverse())),
+            },
+        }
+    }
+}
+
+impl ops::Sub<Constant> for Constant {
+    type Output = Constant;
+
+    fn sub(self, rhs: Constant) -> Self::Output {
+        match self {
+            Int(lhs) => match rhs {
+                Int(rhs) => Constant::Int(lhs - rhs),
+                Str(_rhs) => panic!("Unsupported operation"),
+                Flt(rhs) => Constant::Flt(Decimal::new(lhs as f64 - rhs.reverse())),
+            },
+            Str(_lhs) => panic!("Unsupported operation"),
+            Flt(lhs) => match rhs {
+                Int(rhs) => Constant::Flt(Decimal::new(lhs.reverse() - rhs as f64)),
+                Str(_rhs) => panic!("Unsupported operation"),
+                Flt(rhs) => Constant::Flt(Decimal::new(lhs.reverse() - rhs.reverse())),
+            },
+        }
+    }
+}
+
+impl ops::Div<Constant> for Constant {
+    type Output = Constant;
+
+    fn div(self, rhs: Constant) -> Self::Output {
+        match self {
+            Int(lhs) => match rhs {
+                Int(rhs) => Constant::Flt(Decimal::new(lhs as f64 / rhs as f64)),
+                Str(_rhs) => panic!("Unsupported operation"),
+                Flt(rhs) => Constant::Flt(Decimal::new(lhs as f64 / rhs.reverse())),
+            },
+            Str(_lhs) => panic!("Unsupported operation"),
+            Flt(lhs) => match rhs {
+                Int(rhs) => Constant::Flt(Decimal::new(lhs.reverse() / rhs as f64)),
+                Str(_rhs) => panic!("Unsupported operation"),
+                Flt(rhs) => Constant::Flt(Decimal::new(lhs.reverse() / rhs.reverse())),
+            },
+        }
+    }
+}
+
+
+#[derive(Hash, Eq, Clone, PartialEq, Ord, PartialOrd, Serialize, Deserialize)]
+pub struct Decimal {
+    pub mantissa: u64,
+    pub exponent: i16,
+    pub sign: i8,
+}
+
+impl Decimal {
+    pub fn new(val: f64) -> Decimal {
+        let (mantissa, exponent, sign) = integer_decode(val);
+        Decimal {
+            mantissa,
+            exponent,
+            sign,
+        }
+    }
+    pub fn reverse(self) -> f64 {
+        let Decimal {
+            mantissa,
+            exponent,
+            sign,
+        } = self;
+        integer_encode(mantissa, exponent, sign)
+    }
+
+    pub fn to_number(self) -> f64 {
+        let Decimal { mantissa: m0, exponent: e0, sign: s0, } = self;
+        integer_encode(m0, e0, s0)
+    }
+}
+
+impl fmt::Debug for Decimal {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        let n = self.clone().reverse();
+        write!(f, "{}", n)
+    }
+}
+
+pub fn integer_decode(val: f64) -> (u64, i16, i8) {
+    let bits: u64 = unsafe { mem::transmute(val) };
+    let sign: i8 = if bits >> 63 == 0 { 1 } else { -1 };
+    let mut exponent: i16 = ((bits >> 52) & 0x7ff) as i16;
+    let mantissa = if exponent == 0 {
+        (bits & 0xfffffffffffff) << 1
+    } else {
+        (bits & 0xfffffffffffff) | 0x10000000000000
+    };
+
+    exponent -= 1023 + 52;
+    (mantissa, exponent, sign)
+}
+
+pub fn integer_encode(mantissa: u64, exponent: i16, sign: i8) -> f64 {
+    let mantissa_f = mantissa as f64;
+    let exponent_f = exponent as f64;
+    let sign_f = sign as f64;
+    return sign_f * mantissa_f * (2f64).powf(exponent_f);
+}
+
 
 #[derive(Hash, Eq, Clone, Debug, PartialEq, Ord, PartialOrd, Serialize, Deserialize)]
 pub enum AggFunc {
@@ -79,12 +230,35 @@ pub enum Arg {
 
 pub fn is_var(f: &Arg) -> bool { if let Arg::Var(_) = f { true } else { false } }
 
+fn format_f64(n: f64) -> String {
+    let x_str = n.to_string();
+    let digits = match x_str.find('.') {
+        Some(i) => {
+            x_str[..i].len()
+        },
+        None => x_str.len(),
+    };
+    if digits < 7 {
+        println!("less than 7 digits");
+        format!("{}", n)
+    } else {
+        let mut s = format!("{:.5e}", n);
+        let e_index = s.find('e').expect("");
+        s.insert(e_index + 1, '0');
+        s.insert(e_index + 1, '+');
+        s
+    }
+}
+
 impl fmt::Display for Constant {
     fn fmt(&self, f: &mut fmt::Formatter) -> fmt::Result {
         write!(f, "{}",
             match self {
                 Int(i) => i.to_string(),
                 Str(s) => format!("'{}'", s.to_string()).to_string(),
+                Flt(Decimal { mantissa, exponent, sign}) => {
+                    format_f64(integer_encode(*mantissa, *exponent, *sign))
+                }
             }
         )
     }
@@ -97,6 +271,9 @@ impl fmt::Display for Arg {
                 Arg::Cst(i) => match i {
                     Int(i) => i.to_string(),
                     Str(s) => format!("'{}'", s.to_string()),
+                    Flt(Decimal { mantissa, exponent, sign}) => {
+                        format_f64(integer_encode(*mantissa, *exponent, *sign))
+                    }
                 },
                 Arg::Var(v) => format!("{}", v),
             }
@@ -497,7 +674,7 @@ pub fn build_fact_const(name: &str, args: Vec<Constant>) -> Formula {
 pub fn build_fact(name: &str, vs: Vec<&str>) -> Formula {
     let mut vec = Vec::new();
     for v in vs {
-        vec.push(if let Ok(i) = v.parse::<i32>() {
+        vec.push(if let Ok(i) = v.parse::<i64>() {
             Arg::Cst(Int(i))
         } else if v.contains("'") {
             Arg::Cst(Str(v[1..v.len() - 1].to_string()))
@@ -508,7 +685,7 @@ pub fn build_fact(name: &str, vs: Vec<&str>) -> Formula {
     Fact(name.into(), vec)
 }
 
-pub fn build_fact_int(name: &str, vs: Vec<i32>) -> Formula {
+pub fn build_fact_int(name: &str, vs: Vec<i64>) -> Formula {
     Fact(name.into(), vs.into_iter().map(|v| Arg::Cst(Int(v))).collect::<Vec<Arg>>())
 }
 

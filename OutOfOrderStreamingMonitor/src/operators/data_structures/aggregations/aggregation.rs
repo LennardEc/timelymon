@@ -1,6 +1,7 @@
 use std::collections::HashMap;
 use crate::types::{TransmissionRange, Valuation};
 use std::ops::Range;
+use crate::parser::formula_syntax_tree::Constant;
 
 pub struct Aggr {
     // store a satisfaction sequence with all valid points
@@ -8,22 +9,26 @@ pub struct Aggr {
     //     get all beta alpha sequences
     //     map the aggregator
     //     combine overlapping
-    ds: HashMap<Valuation, HashMap<Valuation, (Vec<TransmissionRange>, Box<dyn AggregationLogic>)>>,
+    //ds: HashMap<Valuation, HashMap<Valuation, (Vec<TransmissionRange>, Box<dyn AggregationLogic>)>>,
     term_index: usize,
     group_by_indices : Vec <usize>,
 }
 
 
-trait AggregationLogic {
-    fn lift(&self);
+pub trait AggregationLogic {
+    fn init(rec: &Valuation, term_index: usize) -> Box<dyn AggregationLogic> where Self: Sized + 'static {
+        Box::new(Self::lift(rec, term_index))
+    }
 
-    fn lower(&self);
+    fn lift(rec: &Valuation, term_index: usize) -> Self where Self: Sized;
 
-    fn combine(&self);
+    fn lower(&mut self) -> Constant;
 
-    fn add(&self);
+    fn combine(&mut self);
 
-    fn subtract(&self);
+    fn add(&mut self, rec: &Valuation, term_index: usize);
+
+    fn subtract(&mut self, rec: &Valuation, term_index: usize) -> bool;
 }
 
 

@@ -495,14 +495,14 @@ fn constant_number(s: &str) -> IResult<&str, Constant, nom::error::Error<&str>> 
     let (remaining, _) = multispace0(remaining)?;
     let (remaining, _) = tag(")")(remaining)?;
     let (remaining, _) = multispace0(remaining)?;
-    Ok((remaining, Int(n.parse::<i32>().unwrap())))
+    Ok((remaining, Int(n.parse::<i64>().unwrap())))
 }
 
 fn pure_number(s: &str) -> IResult<&str, Constant, nom::error::Error<&str>> {
     let (remaining, _) = multispace0(s)?;
     let (remaining, n) = digit1(remaining)?;
     let (remaining, _) = multispace0(remaining)?;
-    Ok((remaining, Int(n.parse::< i32> ().unwrap())))
+    Ok((remaining, Int(n.parse::<i64> ().unwrap())))
 }
 
 #[cfg(test)]

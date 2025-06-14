@@ -358,6 +358,20 @@ fn equals(s: &str) -> IResult<&str, Formula, nom::error::Error<&str>> {
                                         }
                                     } else { unreachable!() }
                                 }
+                                Constant::Flt(x_) => {
+                                    if let Constant::Flt(y_) = rhs_x {
+                                        let x = x_.to_number();
+                                        let y = y_.to_number();
+                                        match bin_op {
+                                            "=" => if x == y { build_true() } else { build_false() },
+                                            "<" => if x < y { build_true() } else { build_false() },
+                                            ">" => if x > y { build_true() } else { build_false() },
+                                            "<=" => if x <= y { build_true() } else { build_false() },
+                                            ">=" => if x >= y { build_true() } else { build_false() },
+                                            _ => unreachable!()
+                                        }
+                                    } else { unreachable!() }
+                                }
                             }
                         }
                         _ => { unreachable!() }
@@ -626,7 +640,7 @@ fn number(s: &str) -> IResult<&str, Arg, nom::error::Error<&str>> {
     let (remaining, n) = digit1(remaining)?;
     let (remaining, _) = multispace0(remaining)?;
 
-    Ok((remaining, Arg::Cst(Int(n.parse::<i32>().unwrap()))))
+    Ok((remaining, Arg::Cst(Int(n.parse::<i64>().unwrap()))))
 }
 
 /// Variable arguments are of the form:

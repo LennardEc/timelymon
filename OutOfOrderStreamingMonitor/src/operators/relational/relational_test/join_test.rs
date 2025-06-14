@@ -380,14 +380,14 @@ mod test {
                 if worker.index() == 0 {
                     if round < data_lhs.len() {
                         data_lhs.get(round).unwrap().iter().for_each(|(t, data)| {
-                            let event : Vec<Constant> = data.iter().cloned().map(|arg| (Int(arg))).collect();
+                            let event : Vec<Constant> = data.iter().cloned().map(|arg| (Int(arg as i64))).collect();
                             lhs_input.send(vec![(event, vec![Single(*t)])]);
                         });
                     }
 
                     if round < data_rhs.len() {
                         data_rhs.get(round).unwrap().iter().for_each(|(t, data)| {
-                            let event : Vec<Constant> = data.iter().cloned().map(|arg| (Int(arg))).collect();
+                            let event : Vec<Constant> = data.iter().cloned().map(|arg| (Int(arg as i64))).collect();
                             rhs_input.send(vec![(event, vec![Single(*t)])]);
                         });
                     }
@@ -432,7 +432,7 @@ mod test {
                 for (_ts, tup) in tuples.iter() {
                     let mut tmp_vec = vec![];
                     for t in tup {
-                        tmp_vec.push(Int(*t))
+                        tmp_vec.push(Int(*t as i64))
                     }
 
                     tmp_vec_in.push(tmp_vec);

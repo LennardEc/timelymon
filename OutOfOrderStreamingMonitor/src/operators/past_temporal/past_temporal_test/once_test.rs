@@ -1331,7 +1331,7 @@ mod test {
                         data_lhs.get(new_index).unwrap().iter().for_each(|data| {
                             match data.clone() {
                                 StreamData::D(_ts, data) => {
-                                    let event : Vec<Constant> = data.iter().cloned().map(|arg| (Int(arg))).collect();
+                                    let event : Vec<Constant> = data.iter().cloned().map(|arg| (Int(arg as i64))).collect();
                                     lhs_input.session(tmp_cap.clone()).give(vec![(event, vec![TransmissionRange::Single(org_tp)])]);
                                 }
                                 _ => {}
@@ -1368,7 +1368,7 @@ mod test {
                 for (_ts, tup) in tuples.iter() {
                     let mut tmp_vec = vec![];
                     for t in tup {
-                        tmp_vec.push(Int(*t))
+                        tmp_vec.push(Int(*t as i64))
                     }
 
                     tmp_vec_in.push(tmp_vec);
@@ -1443,7 +1443,7 @@ mod test {
                         data_lhs.get(new_index).unwrap().iter().for_each(|data| {
                             match data.clone() {
                                 StreamData::D(_ts, data) => {
-                                    let event : Vec<Constant> = data.iter().cloned().map(|arg| (Int(arg))).collect();
+                                    let event : Vec<Constant> = data.iter().cloned().map(|arg| (Int(arg as i64))).collect();
                                     lhs_input.session(tmp_cap.clone()).give(vec![(event, vec![TransmissionRange::Single(org_tp)])]);
                                 }
                                 _ => {}
@@ -1480,7 +1480,7 @@ mod test {
                 for (_ts, tup) in tuples.iter() {
                     let mut tmp_vec = vec![];
                     for t in tup {
-                        tmp_vec.push(Int(*t))
+                        tmp_vec.push(Int(*t as i64))
                     }
 
                     tmp_vec_in.push(tmp_vec);

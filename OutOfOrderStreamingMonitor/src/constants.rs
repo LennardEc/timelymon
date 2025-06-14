@@ -26,7 +26,7 @@ pub fn end_time() -> TS {
     TS::new(1)
 }
 
-pub fn test_formula(input : Option<Vec<i32>>) -> Formula {
+pub fn test_formula(input : Option<Vec<i64>>) -> Formula {
     match input {
         None => Fact("p".into(), vec![Cst(Str("foo".into()))]),
         Some(x) => build_fact_int("x", x)
