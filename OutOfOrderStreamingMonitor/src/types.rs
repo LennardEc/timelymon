@@ -110,6 +110,10 @@ pub fn flatten_transmission_ranges(vec: Vec<TransmissionRange>) -> Vec<usize> {
     vec.into_iter().flat_map(|t| t.to_vec() ).collect::<Vec<usize>>()
 }
 
+pub fn flatten_ranges(vec: Vec<Range<usize>>) -> Vec<usize> {
+    vec.into_iter().flat_map(|t| t.collect::<Vec<usize>>() ).collect::<Vec<usize>>()
+}
+
 pub fn get_first_and_last(vec: &Vec<TransmissionRange>) -> (usize, usize) {
     if vec.len() == 1 {
         match vec.first().unwrap() {
@@ -129,6 +133,10 @@ pub fn get_first_and_last(vec: &Vec<TransmissionRange>) -> (usize, usize) {
 
 pub fn get_last(vec: &Vec<TransmissionRange>) -> usize {
     match vec.last().unwrap() { Single(b) | Multiple(_, b) => {*b} }
+}
+
+pub fn get_first(vec: Vec<TransmissionRange>) -> Vec<usize> {
+    match vec.first().unwrap() { Single(b) | Multiple(b, _) => {vec![*b]} }
 }
 
 impl PartialEq for TransmissionRange {

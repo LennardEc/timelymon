@@ -29,7 +29,7 @@ impl<G: Scope<Timestamp = TDataTime>> AggregationOperators<G> for MonitorStream<
                 input.for_each(|time, data| {
                     for transmission in data.drain(..) {
                         for (tuple, range) in transmission.iter() {
-                            let group_key = reorder_attributes(tuple, &group_by_indices);
+                            let group_key = reorder_agg_attributes(tuple, &group_by_indices);
                             for tp in flatten_transmission_ranges(range.clone()) {
                                 let tp_entry = tp_to_aggregations.entry(tp).or_default();
                                 match tp_entry.get_mut(&group_key) {
@@ -74,11 +74,11 @@ pub(crate) fn get_group_by_indices(attrs: &Vec<String>, group_by: &Vec<String>) 
     indices
 }
 
-fn get_term_index(attrs: &Vec<String>, term: String) -> Option<usize> {
+pub(crate) fn get_term_index(attrs: &Vec<String>, term: String) -> Option<usize> {
     attrs.iter().position(|x| *x == term)
 }
 
-fn reorder_attributes(tuple: &Vec<Constant>, indices: &Vec<usize>) -> Vec<Constant> {
+pub(crate) fn reorder_agg_attributes(tuple: &Vec<Constant>, indices: &Vec<usize>) -> Vec<Constant> {
     let mut keys = Vec::with_capacity(indices.len());
     indices.iter().for_each(|i| {
         if let Some(elem) = tuple.get(*i) {

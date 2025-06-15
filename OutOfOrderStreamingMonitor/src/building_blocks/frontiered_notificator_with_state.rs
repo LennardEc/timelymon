@@ -2,33 +2,28 @@ use std::cmp::{max, min};
 use std::ops::Range;
 use crate::types::TDataTime;
 use crate::types::TDataTime::TimePoint;
-pub struct NotificatorWithStateData {
+pub struct NotificatorWithState {
     notified_until: Option<usize>,
     lowest_time_point: Option<usize>,
     highest_time_point: Option<usize>
 }
 
-pub trait NotificatorWithState {
-    fn init() -> Self;
-    fn register_time_point(self: &mut Self, time_point: usize);
-    fn process_until(self: &mut Self, frontier: Vec<Option<&TDataTime>>) -> Range<usize>;
-}
 
-impl NotificatorWithState for NotificatorWithStateData {
-    fn init() -> Self {
-        NotificatorWithStateData {
+impl NotificatorWithState{
+    pub(crate) fn init() -> Self {
+        NotificatorWithState {
             notified_until: None,
             lowest_time_point: None,
             highest_time_point: None,
         }
     }
 
-    fn register_time_point(self: &mut Self, time_point: usize) {
+    pub(crate) fn register_time_point(self: &mut Self, time_point: usize) {
         self.lowest_time_point = min_opt(self.lowest_time_point, time_point);
         self.highest_time_point = max_opt(self.highest_time_point, time_point);
     }
 
-    fn process_until(self: &mut Self, frontier: Vec<Option<&TDataTime>>) -> Range<usize> {
+    pub(crate) fn process_until(self: &mut Self, frontier: Vec<Option<&TDataTime>>) -> Range<usize> {
         if frontier.is_empty() { return 0..0; }
 
         let new_high = if !frontier.iter().all(|x| {x.is_none()}) {
@@ -48,6 +43,23 @@ impl NotificatorWithState for NotificatorWithStateData {
         let clean_up_range = (self.notified_until.unwrap_or(0))..new_high;
         self.notified_until = Some(new_high);
         return clean_up_range;
+    }
+
+    pub(crate) fn highest_tp(self: &mut Self, frontier: Vec<Option<&TDataTime>>) -> Option<usize> {
+        if frontier.is_empty() { return None }
+
+        let new_high = if !frontier.iter().all(|x| {x.is_none()}) {
+            let mut min_tp : Option<usize> = None;
+            for opt_t in frontier {
+                if let Some(TimePoint(frontier_tp)) = opt_t {
+                    min_tp = min_opt(min_tp, *frontier_tp);
+                }
+            }
+            min_tp.unwrap_or(0)
+        } else { self.highest_time_point.unwrap_or(0) };
+
+        self.notified_until = Some(new_high);
+        return Some(new_high);
     }
 }
 

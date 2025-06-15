@@ -163,7 +163,7 @@ fn main() {
                                         Constant::Int(x) => {
                                             out += &format!("{:?})", x);
                                         }
-                                        Constant::Str(_) => {}
+                                        _ => {}
                                     }
                                 }
                             }

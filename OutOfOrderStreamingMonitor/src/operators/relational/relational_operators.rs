@@ -8,7 +8,7 @@ use crate::operators::non_temporal_shared_functions::{split_keys};
 use crate::parser::formula_syntax_tree::Constant;
 use timely::dataflow::channels::pact::{Pipeline};
 use timely::progress::Antichain;
-use crate::building_blocks::minimal_capability_retainer::{MinimalCapabilityRetainer, MinimalCapabilityRetainerData};
+use crate::building_blocks::minimal_capability_retainer::{MinimalCapabilityRetainer};
 use crate::dataflow_constructor::dataflow_constructor::MonitorStream;
 use crate::operators::data_structures::satisfaction_sequence::anti_satisfaction_sequence::{AntiSatisfactionSequenceAlpha, AntiSatisfactionSequenceBeta, init_anti_satisfaction_sequence_alpha, init_anti_satisfaction_sequence_beta};
 use crate::operators::data_structures::satisfaction_sequence::satisfaction_sequence::{init_satisfaction_sequence, SatisfactionSequence};
@@ -477,7 +477,7 @@ impl<G: Scope<Timestamp = TDataTime>> RelationalOperators<G> for MonitorStream<G
 
         let output_stream =
             self.binary_frontier(&rhs_stream, Pipeline, Pipeline, "Cartesian Product", |_, _| {
-                let mut minimal_capability = MinimalCapabilityRetainerData::init();
+                let mut minimal_capability = MinimalCapabilityRetainer::init();
                 move |lhs_input, rhs_input, output| {
                     lhs_input.for_each(|time, data| {
                         for transmission_type in data.drain(..) {

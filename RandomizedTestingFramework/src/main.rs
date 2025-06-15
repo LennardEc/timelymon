@@ -194,7 +194,6 @@ impl ExecuteRerunableExperiment for RerunableExperiment {
         /* todo constantly fails to reuse, probably old result files or similar causes havoc */
 
         let full_path = format!("{}/{}", PATH_TO_LOCAL_STORAGE, name);
-        println!("full path {full_path}");
         let mut pe = load_from_file(&*full_path);
         let mut settings = vec![];
         for num_ops in pe.setup.experiment_data.data_setup.operator_number_settings.iter() {
@@ -206,7 +205,6 @@ impl ExecuteRerunableExperiment for RerunableExperiment {
         }
 
         let mut stored_dir = load_from_string(pe.checksum_string);
-        println!("stored_dir {:?}", stored_dir.checksum_map_without_prefix());
         let mut stripped_checksums = stored_dir.checksum_map_without_prefix();
 
 
@@ -270,6 +268,7 @@ impl ExecuteRerunableExperiment for RerunableExperiment {
             for data_set in pe.setup.experiment_data.data_setup.length_of_data_set.clone() {
                 let csv_output_file = PathBuf::from(format!("{out_file_name}_{data_set}.csv"));
                 if !stored_dir.identical_file(&mut stripped_checksums, csv_output_file.clone(), PATH_TO_EXPERIMENTS) {
+                    println!("csv gen:  out_file_name {out_file_name}_{data_set}");
                     let (binding, binding1) = (&*format!("{out_file_name}.sig"), &*format!("{data_set}"));
                     let stream_generator_args = vec![
                         "-cp", PATH_TO_TRACE_GENERATOR, "org.example.CsvStreamGenerator",
@@ -285,6 +284,7 @@ impl ExecuteRerunableExperiment for RerunableExperiment {
 
                 let verimon_output_file = PathBuf::from(format!("{out_file_name}_verimon_{data_set}"));
                 if !stored_dir.identical_file(&mut stripped_checksums, verimon_output_file.clone(), PATH_TO_EXPERIMENTS) {
+                    println!("verimon:        out_file_name {out_file_name}_verimon_{data_set}");
                     // replayer
                     let binding = &*format!("{out_file_name}_{data_set}.csv");
                     let replayer_args = vec![
@@ -297,8 +297,9 @@ impl ExecuteRerunableExperiment for RerunableExperiment {
                 }
 
                 let verimon_result_file = PathBuf::from(format!("{out_file_name}_result_verimon_{data_set}"));
-                if !stored_dir.identical_file(&mut stripped_checksums, verimon_result_file, PATH_TO_EXPERIMENTS) {
+                if !stored_dir.identical_file(&mut stripped_checksums, verimon_result_file.clone(), PATH_TO_EXPERIMENTS) {
                     // unclean work around to disable the valid time-interval
+                    println!("create base:    out_file_name {:?}", verimon_result_file);
                     create_base_data_set(out_file_name.clone(), data_set, 0usize, pe.setup.experiment_data.time_out_seconds*2);
                 }
             }
@@ -306,7 +307,8 @@ impl ExecuteRerunableExperiment for RerunableExperiment {
             // build csv
             for (mode, data_set) in missing_input_modes(out_file_name.clone(), pe.setup.experiment_data.data_setup.length_of_data_set.clone(), pe.setup.experiment_data.data_setup.input_modes.clone()) {
                 let file_name = PathBuf::from(format!("{out_file_name}_{data_set}{}.csv", output_mode_to_file_suffix(mode)));
-                if !stored_dir.identical_file(&mut stripped_checksums, file_name, PATH_TO_EXPERIMENTS) {
+                if !stored_dir.identical_file(&mut stripped_checksums, file_name.clone(), PATH_TO_EXPERIMENTS) {
+                    println!("input modes:   out_file_name {:?}", file_name);
                     create_input_modes_file(out_file_name.clone(), vec![data_set], vec![mode], pe.setup.experiment_data.data_setup.delay_std_dev.clone(), pe.setup.experiment_data.data_setup.maximum_distance.clone());
                 }
             }
@@ -448,25 +450,49 @@ fn main() {
     }
 
     fn _change_parameters(re: RerunableExperiment) -> RerunableExperiment {
-        let options = vec!["Edit Tools", "Edit Input Modes", "Continue"];
         let mut re = re;
         loop {
-            let choice = Select::new().with_prompt("\nChange, Add, remove Settings").items(&options).interact().unwrap();
+            let choice = Select::new().with_prompt("\nModify Settings").items(&vec!["Modify Tools", "Modify Input Modes", "Continue"]).interact().unwrap();
             if choice == 0usize {
-                //let tools = vec!["Edit Tools", "Edit Input Modes"];
-                //let choice = Select::new().with_prompt("Remove Tools").items(&options).interact().unwrap();
+                let tool_choice = Select::new().with_prompt("Edit Tools").items(&vec!["Remove Tool", "Add Tool"]).interact().unwrap();
+                if tool_choice == 0usize {
+                    if re.experiment_data.data_setup.set_of_tools.len() > 1 {
+                        let tools = re.experiment_data.data_setup.set_of_tools.iter().map(|x| x.to_string()).collect::<Vec<String>>();
+                        let rem_tool_ind = Select::new().with_prompt("Remove tool").items(&tools).interact().unwrap();
+                        let _ = re.experiment_data.data_setup.set_of_tools.remove(rem_tool_ind);
+                    }
+                } else {
+                    let all_tools = HashSet::from([Tools::MonPoly, Tools::VeriMon, Tools::TimelyMon]);
+                    let current_tools = re.experiment_data.data_setup.set_of_tools.clone().iter().map(|x| x.clone()).collect::<HashSet<Tools>>();
+                    let diff = all_tools.difference(&mut current_tools.clone()).map(|x| x.clone()).collect::<Vec<Tools>>();
+                    if !diff.is_empty() {
+                        let diff_str = diff.iter().map(|x| x.to_string()).collect::<Vec<String>>();
+                        let add_tool_ind = Select::new().with_prompt("Add tool").items(&diff_str).interact().unwrap();
+                        re.experiment_data.data_setup.set_of_tools.push(diff[add_tool_ind]);
+                    }
+                }
             } else if choice == 1usize {
-                let options = re.experiment_data.data_setup.input_modes.clone().into_iter().map(|x| x.to_string()).collect::<Vec<String>>();
-                let choice = Select::new().with_prompt("Remove Input mode").items(&options).interact().unwrap();
-                re.experiment_data.data_setup.input_modes.remove(choice);
-            } else {
-                return re;
-            }
+                let mode_choice = Select::new().with_prompt("Edit Input Modes").items(&vec!["Remove Mode", "Add Mode"]).interact().unwrap();
+                if mode_choice == 0usize {
+                    if re.experiment_data.data_setup.input_modes.len() > 1 {
+                        let options = re.experiment_data.data_setup.input_modes.clone().into_iter().map(|x| x.to_string()).collect::<Vec<String>>();
+                        let choice = Select::new().with_prompt("Remove Input Mode").items(&options).interact().unwrap();
+                        re.experiment_data.data_setup.input_modes.remove(choice);
+                    }
+                } else {
+                    let all_modes = HashSet::from([InputMode::InOrder, InputMode::Delay, InputMode::OooEpoch, InputMode::OooTuple, InputMode::Reverse]);
+                    let current_modes = re.experiment_data.data_setup.input_modes.clone().iter().map(|x| x.clone()).collect::<HashSet<InputMode>>();
+                    let diff = all_modes.difference(&mut current_modes.clone()).map(|x| x.clone()).collect::<Vec<InputMode>>();
+                    if !diff.is_empty() {
+                        let diff_str = diff.iter().map(|x| x.to_string()).collect::<Vec<String>>();
+                        let add_mode_ind = Select::new().with_prompt("Add Input Mode").items(&diff_str).interact().unwrap();
+                        re.experiment_data.data_setup.input_modes.push(diff[add_mode_ind]);
+                    }
+                }
+            } else { return re; }
 
             let choice = Select::new().with_prompt("Continue or accept changes").items(&vec!["Continue", "Accept"]).interact().unwrap();
-            if choice == 1usize {
-                return re
-            }
+            if choice == 1usize { return re }
         }
     }
 
@@ -505,12 +531,12 @@ fn main() {
 
         fn __experiment_setup() -> ExperimentSetup {
             ExperimentSetup {
-                operator_number_settings: vec![10],//,20,30,40,50,60,70,80],//,20,25],//15, 25, 35],//, 40, 60],
-                free_variables_number_settings: vec![2],//, 4],//, 10],
-                number_of_formulas_per_setting: _ranges_to_flat_vec(vec![0..1]),
-                length_of_data_set: vec![50],
+                operator_number_settings: vec![10,20,30,40,50,60,70,80],//,20,25],//15, 25, 35],//, 40, 60],
+                free_variables_number_settings: vec![2, 4],//, 10],
+                number_of_formulas_per_setting: _ranges_to_flat_vec(vec![0..9]),
+                length_of_data_set: vec![250],
                 number_of_runs_per_setting: 1,
-                number_of_workers: vec![1],//,6],
+                number_of_workers: vec![1,6],
                 set_of_tools: vec![Tools::TimelyMon, Tools::MonPoly, Tools::VeriMon],
                 input_modes: vec![InputMode::InOrder, InputMode::Reverse, InputMode::Delay, InputMode::OooEpoch, InputMode::OooTuple],
                 delay_std_dev: 25.0,
@@ -532,7 +558,7 @@ fn main() {
     }
 
     let existing_settings_opt = _exisitng_runs(PATH_TO_LOCAL_STORAGE.to_string());
-    let op_opt = vec!["Run, Analyze and Store", "Run and Store", "Run and Analyze", "Analyze", "Create"];
+    let op_opt = vec!["Create", "Run, Analyze and Store", "Run and Store", "Run and Analyze", "Analyze"];
     let operations = Select::new().with_prompt("\nChoose operations").items(&op_opt).interact().unwrap();
 
     let mut experiment = if existing_settings_opt.is_some() {
@@ -551,18 +577,18 @@ fn main() {
     } else { _create_new_setting() };
 
     if operations == 0usize {
-        experiment.run_experiment();
-        experiment.analyze_experiments();
         experiment.store_experiment_setup(experiment.experiment_data.name.clone());
     } else if operations == 1usize {
         experiment.run_experiment();
+        experiment.analyze_experiments();
         experiment.store_experiment_setup(experiment.experiment_data.name.clone());
     } else if operations == 2usize {
         experiment.run_experiment();
-        experiment.analyze_experiments();
+        experiment.store_experiment_setup(experiment.experiment_data.name.clone());
     } else if operations == 3usize {
+        experiment.run_experiment();
         experiment.analyze_experiments();
     } else {
-        experiment.store_experiment_setup(experiment.experiment_data.name.clone());
+        experiment.analyze_experiments();
     }
 }

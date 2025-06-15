@@ -254,16 +254,16 @@ impl<'a, G: Scope<Timestamp = TDataTime>> DataflowConstructor<G> {
             Prev(e1, interval) =>{
                 let (at, stream) = self.create_stream_from_evaluation_plan(visitor, *e1.clone(), options, let_map);
                 (at.clone(), stream.distribute(&mut 0, RHS, Temporal, DistributeOperatorType::Other, &vec![], &at).
-                    prev(visitor, &self.time_stream.broadcast(),&at, interval).1)
+                    prev(&self.time_stream.broadcast(),&at, interval).1)
             }
             Once(e1, interval) => {
                 let (at, stream) = self.create_stream_from_evaluation_plan(visitor, *e1.clone(), options.clone(), let_map);
                 if interval.is_infinite() {
                     (at.clone(), stream.distribute(&mut 0, RHS, Temporal, DistributeOperatorType::Other,&vec![], &at).
-                        once_infinite(visitor, &self.time_stream.broadcast(), &at, interval, options)).1
+                        once_infinite(&self.time_stream.broadcast(), &at, interval, options)).1
                 } else {
                     (at.clone(), stream.distribute(&mut 0, RHS, Temporal, DistributeOperatorType::Other,&vec![], &at).
-                        once_finite(visitor, &self.time_stream.broadcast(), &at, interval, options)).1
+                        once_finite(&self.time_stream.broadcast(), &at, interval, options)).1
                 }
             }
             Eventually(e1, interval) =>{
@@ -282,11 +282,11 @@ impl<'a, G: Scope<Timestamp = TDataTime>> DataflowConstructor<G> {
                 //println!("{:?} SINCE {:?}", at, at1);
                 if interval.is_infinite() {
                     alpha_stream.distribute(&mut 0, LHS, Temporal, DistributeOperatorType::Other,&at, &at1)
-                        .since_infinite(visitor, beta_stream.distribute(&mut 0, RHS, Temporal, DistributeOperatorType::Other,&at, &at1),
+                        .since_infinite( beta_stream.distribute(&mut 0, RHS, Temporal, DistributeOperatorType::Other,&at, &at1),
                                         self.time_stream.broadcast(), &at, &at1, interval, options)
                 } else {
                     alpha_stream.distribute(&mut 0, LHS, Temporal, DistributeOperatorType::Other,&at, &at1)
-                        .since_finite(visitor, beta_stream.distribute(&mut 0, RHS, Temporal, DistributeOperatorType::Other,&at, &at1),
+                        .since_finite( beta_stream.distribute(&mut 0, RHS, Temporal, DistributeOperatorType::Other,&at, &at1),
                                       self.time_stream.broadcast(), &at, &at1, interval, options)
                 }
             }
@@ -309,7 +309,7 @@ impl<'a, G: Scope<Timestamp = TDataTime>> DataflowConstructor<G> {
                 let (at1, rhs) = self.create_stream_from_evaluation_plan(visitor, *e2.clone(), options.clone(), let_map);
 
                 lhs.distribute(&mut 0, LHS, Temporal, DistributeOperatorType::Other,&at, &at1).neg_since(
-                    visitor, rhs.distribute(&mut 0, RHS, Temporal, DistributeOperatorType::Other,&at, &at1),
+                     rhs.distribute(&mut 0, RHS, Temporal, DistributeOperatorType::Other,&at, &at1),
                     self.time_stream.broadcast().clone(), &at, &at1, interval)
             }
             NegUntil(e1, e2, interval) => {
