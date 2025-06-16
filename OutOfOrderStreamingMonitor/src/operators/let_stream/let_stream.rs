@@ -4,7 +4,7 @@ use timely::dataflow::{Scope};
 use timely::dataflow::channels::pact::Pipeline;
 use timely::dataflow::operators::{Operator};
 use crate::{Expr};
-use crate::dataflow_constructor::dataflow_constructor::{assign_d_vars, MonitorStream, new_split_fact};
+use crate::dataflow_constructor::dataflow_constructor::{assign_d_vars, MonitorStream, split_fact};
 use crate::parser::formula_syntax_tree::{Arg, Constant};
 use crate::types::{TDataTime, TransmissionType};
 
@@ -14,7 +14,7 @@ pub trait LetBase<G: Scope<Timestamp = TDataTime>> {
 
 impl<G: Scope<Timestamp = TDataTime>> LetBase<G> for MonitorStream<G> {
     fn let_base(stream: &MonitorStream<G>, blue_print: Expr) -> (Vec<String>, MonitorStream<G>) {
-        let pred_args = new_split_fact(&blue_print).1;
+        let pred_args = split_fact(&blue_print).1;
         let mut new_attrs = Vec::new();
 
         let mut has_seen = HashSet::new();

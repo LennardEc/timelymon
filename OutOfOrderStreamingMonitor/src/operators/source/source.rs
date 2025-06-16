@@ -5,7 +5,7 @@ use timely::dataflow::channels::pact::{Exchange};
 use timely::dataflow::operators::{FrontierNotificator};
 use crate::{Expr};
 use crate::constants::calculate_hash;
-use crate::dataflow_constructor::dataflow_constructor::{is_simple_mode, match_vars, MonitorStream, new_split_fact};
+use crate::dataflow_constructor::dataflow_constructor::{MonitorStream, split_fact};
 use crate::Formula;
 use crate::operators::operator_templates::general_operators_template::unary_frontier_n_out;
 use crate::operators::source::source::Signature::{SigCst, SigVar};
@@ -107,7 +107,7 @@ impl<G: Scope<Timestamp = TDataTime>> SourceBase<G> for Stream<G, Formula> {
                                     }
 
                                     for (expr, output_id) in complex {
-                                        let args = new_split_fact(expr).1;
+                                        let args = split_fact(expr).1;
                                         if let Some(mapping) = match_vars(args.clone(), vec.clone()) {
                                             let mut duplicates : HashSet<Arg> = HashSet::new();
                                             let mut new_vars: Vec<Constant> = Vec::with_capacity(vec.len());
@@ -191,4 +191,54 @@ fn create_signature(new: Vec<Arg>) -> Vec<Signature> {
         }
     }
     new_signature
+}
+
+pub fn is_simple_mode(args : Vec<Arg>) -> bool {
+    let mut duplicates = HashSet::with_capacity(args.len());
+    let mut no_duplicate = true;
+    let mut no_constant = true;
+
+    for arg in args {
+        match arg {
+            Cst(_) => {no_constant = false}
+            Var(x) => {
+                if duplicates.contains(&x) {
+                    no_duplicate = false;
+                } else {
+                    duplicates.insert(x);
+                }
+            }
+        }
+    }
+
+    return no_duplicate && no_constant
+}
+
+pub fn match_vars(ts : Vec<Arg>, ds : Vec<Arg>) -> Option<HashMap<Arg, Arg>> {
+    fn match_vars_internal_iter(ts : Vec<Arg>, ds : Vec<Arg>, mapping : &mut HashMap<Arg, Arg>) -> Option<&mut HashMap<Arg, Arg>>{
+        for i in 0..ds.len() {
+            let t = ts[i].clone();
+            let d = ds[i].clone();
+
+            match t {
+                Var(xt) => {
+                    match mapping.get(&Var(xt.clone())) {
+                        None => { mapping.insert(Var(xt), d); }
+                        Some(v) => { if v.clone() != d { return None; } }
+                    }
+                }
+                Cst(_) => {
+                    if t.clone() != d { return None; }
+                }
+            }
+        }
+
+        return Some(mapping)
+    }
+
+    let mut tmp : HashMap<Arg, Arg> = HashMap::with_capacity(ds.len());
+    return match match_vars_internal_iter(ts, ds, &mut tmp) {
+        None => None,
+        Some(res) => Some(res.clone())
+    }
 }

@@ -4,7 +4,7 @@ use std::io::{BufRead, BufReader};
 use std::iter::zip;
 use std::path::PathBuf;
 use dialoguer::Input;
-use ooomonitor::dataflow_constructor::dataflow_constructor::new_split_fact;
+use ooomonitor::dataflow_constructor::dataflow_constructor::split_fact;
 use ooomonitor::{Formula, generate_evaluation_plan, parse_formula};
 use ooomonitor::parser::csv_parser::parse_file_to_strings_formula;
 use ooomonitor::parser::formula_syntax_tree::Arg;
@@ -73,7 +73,7 @@ pub fn trace_filter(setting: &mut DeltaSetting, hist: &mut History) {
     let new_sig: String = Input::new().with_prompt("Enter a signature to filter the trace").interact_text().unwrap();
 
     let preds = new_sig.split(";").collect::<Vec<&str>>().into_iter()
-        .map(|x| new_split_fact(&generate_evaluation_plan(&parse_formula(x)))).collect::<Vec<(String, Vec<Arg>)>>();
+        .map(|x| split_fact(&generate_evaluation_plan(&parse_formula(x)))).collect::<Vec<(String, Vec<Arg>)>>();
 
     let res = parse_file_to_strings_formula(PathBuf::from(&setting.data_file_current)).into_iter()
         .filter(|(_, formula)| formula.is_fact()).filter(|(_, f)| {

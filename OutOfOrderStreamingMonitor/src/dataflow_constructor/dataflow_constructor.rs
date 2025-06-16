@@ -88,7 +88,7 @@ pub fn create_dataflow<G: Scope<Timestamp = TDataTime>>(policy: Formula, data_st
 impl<'a, G: Scope<Timestamp = TDataTime>> DataflowConstructor<G> {
     fn create_let_stream(&mut self, visitor: &mut usize, f: &Expr, pred_args: &mut Vec<Arg>, alpha_attrs: &Vec<String>, stream: MonitorStream<G>) -> MonitorStream<G> {
         *visitor = visitor.clone() + 1;
-        let (_, mut f_args) = new_split_fact(f);
+        let (_, mut f_args) = split_fact(f);
 
         let indices = get_reordered_indices(pred_args, alpha_attrs);
         f_args = indices.into_iter().map(|i| f_args[i].clone()).collect();
@@ -417,40 +417,9 @@ impl<'a, G: Scope<Timestamp = TDataTime>> DataflowConstructor<G> {
     }
 }
 
-fn fv(args : Vec<Arg>) -> Vec<String> {
-    let mut free_vars = Vec::with_capacity(args.len());
-    for arg in args {
-        if let Var(x) = arg {
-            free_vars.push(x)
-        }
-    }
-    return free_vars.clone()
-}
 
 
-//True for Predicate without constants and without duplicates
-pub fn is_simple_mode(args : Vec<Arg>) -> bool {
-    let mut duplicates = HashSet::with_capacity(args.len());
-    let mut no_duplicate = true;
-    let mut no_constant = true;
-
-    for arg in args {
-        match arg {
-            Cst(_) => {no_constant = false}
-            Var(x) => {
-                if duplicates.contains(&x) {
-                    no_duplicate = false;
-                } else {
-                    duplicates.insert(x);
-                }
-            }
-        }
-    }
-
-    return no_duplicate && no_constant
-}
-
-pub fn new_split_fact(f: &Expr) -> (String, Vec<Arg>) {
+pub fn split_fact(f: &Expr) -> (String, Vec<Arg>) {
     let mut name = String::new();
     let mut args = Vec::new();
 
@@ -461,40 +430,7 @@ pub fn new_split_fact(f: &Expr) -> (String, Vec<Arg>) {
     (name, args)
 }
 
-pub fn match_vars(ts : Vec<Arg>, ds : Vec<Arg>) -> Option<HashMap<Arg, Arg>> {
-    let mut tmp : HashMap<Arg, Arg> = HashMap::with_capacity(ds.len());
-    return match match_vars_internal_iter(ts, ds, &mut tmp) {
-        None => None,
-        Some(res) => Some(res.clone())
-    }
-}
 
-fn match_vars_internal_iter(ts : Vec<Arg>, ds : Vec<Arg>, mapping : &mut HashMap<Arg, Arg>) -> Option<&mut HashMap<Arg, Arg>>{
-    for i in 0..ds.len() {
-        let t = ts[i].clone();
-        let d = ds[i].clone();
-
-        match t {
-            Var(xt) => {
-                match mapping.get(&Var(xt.clone())) {
-                    None => { mapping.insert(Var(xt), d); }
-                    Some(v) => {
-                        if v.clone() != d {
-                            return None;
-                        }
-                    }
-                }
-            }
-            Cst(_) => {
-                if t.clone() != d {
-                    return None;
-                }
-            }
-        }
-    }
-
-    return Some(mapping)
-}
 
 pub fn assign_d_vars(f_args: Vec<Arg>, d_args: Vec<Constant>) -> Option<Vec<Constant>> {
     let mut assignment: HashMap<String, Constant> = HashMap::new();
