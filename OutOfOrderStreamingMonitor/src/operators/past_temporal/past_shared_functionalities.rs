@@ -4,6 +4,7 @@ use crate::operators::data_structures::observation_sequence::InfinityIntervalsRe
 use crate::operators::data_structures::observation_sequence::TimeMode::Past;
 use crate::operators::temporal_shared_functions::build_range;
 use crate::timeunits::TimeInterval;
+use crate::types::{TransmissionRange, Valuation};
 
 pub fn relevant_range_since_a_b(lower: Option<usize>, upper: Option<usize>, obs_seq: &mut ObservationSequence, tp: usize) -> Option<Range<usize>> {
     let mut range = Some(0..tp);
@@ -145,4 +146,21 @@ pub fn once_relevant_range_0_b_special(ts: usize, interval: TimeInterval, obs_se
 
 pub fn once_relevant_range_0_a_inf_special(_ts: usize, _interval: TimeInterval, _obs_seq: &mut ObservationSequence, tp: usize) -> Option<Range<usize>> {
     Some(tp..tp)
+}
+
+fn analyze_vec(v: Vec<(Valuation, Vec<TransmissionRange>)>) {
+    let (sum, num_ranges) = v.iter().fold((0usize, 0usize), |(sum, num), (_, elem)| {
+        println!("  {:?}", elem);
+        (sum + analyze_range(elem.clone()), num + elem.len())
+    });
+    println!("overall length of ranges {:?}\nNumber of ranges {:?}\nAverage range {:?}\n",sum, num_ranges, (sum / num_ranges));
+}
+
+fn analyze_range(v: Vec<TransmissionRange>) -> usize {
+    v.iter().fold(0usize, |c, r|
+        match r {
+            TransmissionRange::Single(_) => c + 1,
+            TransmissionRange::Multiple(s,e) => c + (e-s)
+        }
+    )
 }

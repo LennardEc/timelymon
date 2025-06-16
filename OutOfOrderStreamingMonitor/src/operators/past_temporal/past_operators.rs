@@ -496,7 +496,6 @@ impl<G: Scope<Timestamp = TDataTime>> PastOperators<G> for MonitorStream<G> {
         (rhs_attrs.clone(), output_stream)
     }
 
-
     fn prev(&self, time_stream: &TimeStream<G>, attrs: &Vec<String>, interval : TimeInterval) -> MonitorReturn<G> {
         let mut obs_seq = ObservationSequence::init();
         let mut betas: HashMap<Vec<Constant>, Box<dyn OverlapFreeSequencesPast>> = HashMap::with_capacity(8);
@@ -1054,28 +1053,4 @@ impl<G: Scope<Timestamp = TDataTime>> PastOperators<G> for MonitorStream<G> {
 
         (rhs_attrs.clone(), output_stream)
     }
-}
-
-fn analyze_vec(v: Vec<(Valuation, Vec<TransmissionRange>)>) {
-    let mut sum = 0usize;
-    let mut num_ranges = 0usize;
-
-    for (_, vec) in v {
-        println!("  {:?}", vec);
-        num_ranges += vec.len();
-        sum += analyze_range(vec);
-    }
-
-    println!("overall length of ranges {:?}\nNumber of ranges {:?}\nAverage range {:?}\n",sum, num_ranges, (sum / num_ranges));
-}
-
-fn analyze_range(v: Vec<TransmissionRange>) -> usize {
-    let mut c = 0usize;
-    for r in v {
-        match r {
-            TransmissionRange::Single(_) => {c += 1}
-            TransmissionRange::Multiple(s,e) => {c += e-s}
-        }
-    }
-    c
 }

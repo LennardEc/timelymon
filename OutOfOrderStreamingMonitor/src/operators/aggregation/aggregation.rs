@@ -48,7 +48,7 @@ impl<G: Scope<Timestamp = TDataTime>> AggregationOperators<G> for MonitorStream<
                         if let Some(mut groupings) = tp_to_aggregations.remove(&tp) {
                             let mut res_agg: TransmissionType = Vec::with_capacity(groupings.len());
                             for (group_key, aux) in groupings.iter_mut() {
-                                let mut group_res = vec![aux.lower()];
+                                let mut group_res = vec![aux.extract()];
                                 group_res.append(&mut group_key.clone());
                                 res_agg.push((group_key.clone(), vec![TransmissionRange::Single(tp)]));
                             }

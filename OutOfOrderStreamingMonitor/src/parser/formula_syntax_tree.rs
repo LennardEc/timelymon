@@ -153,15 +153,15 @@ impl ops::Div<Constant> for Constant {
     fn div(self, rhs: Constant) -> Self::Output {
         match self {
             Int(lhs) => match rhs {
-                Int(rhs) => Constant::Flt(Decimal::new(lhs as f64 / rhs as f64)),
+                Int(rhs) => Flt(Decimal::new(lhs as f64 / rhs as f64)),
                 Str(_rhs) => panic!("Unsupported operation"),
-                Flt(rhs) => Constant::Flt(Decimal::new(lhs as f64 / rhs.reverse())),
+                Flt(rhs) => Flt(Decimal::new(lhs as f64 / rhs.reverse())),
             },
             Str(_lhs) => panic!("Unsupported operation"),
             Flt(lhs) => match rhs {
-                Int(rhs) => Constant::Flt(Decimal::new(lhs.reverse() / rhs as f64)),
+                Int(rhs) => Flt(Decimal::new(lhs.reverse() / rhs as f64)),
                 Str(_rhs) => panic!("Unsupported operation"),
-                Flt(rhs) => Constant::Flt(Decimal::new(lhs.reverse() / rhs.reverse())),
+                Flt(rhs) => Flt(Decimal::new(lhs.reverse() / rhs.reverse())),
             },
         }
     }
