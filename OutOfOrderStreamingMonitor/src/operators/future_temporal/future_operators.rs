@@ -72,6 +72,11 @@ pub trait FutureOperators<G: Scope<Timestamp = TDataTime>> {
         options: OperatorOptions,
     ) -> MonitorReturn<G>;
 
+    fn eventually_agg(&self, time_stream: &TimeStream<G>, attrs: &Vec<String>,
+                interval: TimeInterval, options: OperatorOptions,
+                agg_f: AggFunc, term: String, group_by: Vec<String>
+    ) -> MonitorReturn<G>;
+
     fn neg_until(
         self,
         rhs_stream: MonitorStream<G>,
@@ -599,6 +604,10 @@ impl<G: Scope<Timestamp = TDataTime>> FutureOperators<G> for MonitorStream<G> {
         });
 
         (attrs.clone(), output_stream)
+    }
+
+    fn eventually_agg(&self, time_stream: &TimeStream<G>, attrs: &Vec<String>, interval: TimeInterval, options: OperatorOptions, agg_f: AggFunc, term: String, group_by: Vec<String>) -> MonitorReturn<G> {
+        todo!()
     }
 
     fn neg_until(self, rhs_stream: MonitorStream<G>, time_stream: Stream<G, usize>, lhs_attrs: &Vec<String>, rhs_attrs: &Vec<String>, interval: TimeInterval, _options: OperatorOptions) -> MonitorReturn<G> {

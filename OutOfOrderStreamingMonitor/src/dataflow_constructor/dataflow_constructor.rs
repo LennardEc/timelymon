@@ -390,6 +390,22 @@ impl<'a, G: Scope<Timestamp = TDataTime>> DataflowConstructor<G> {
                 let (new_attrs, new_stream) = stream.aggregation(attrs.clone(), result_var, agg_f, term_var, group_by);
                 (new_attrs, new_stream)
             },
+            OnceAgg(_result_var, agg_f, term_var, group_by, lhs, interval) => {
+                let (attrs, stream) = self.create_stream_from_evaluation_plan(visitor, *lhs.clone(), options.clone(), let_map);
+                stream.distribute_agg(RHS, &vec![], &attrs, &group_by).once_agg(
+                    &self.time_stream.broadcast(),
+                    &attrs, interval, options, agg_f,
+                    term_var, group_by
+                )
+            }
+            EventuallyAgg(_result_var, agg_f, term_var, group_by, lhs, interval) => {
+                let (attrs, stream) = self.create_stream_from_evaluation_plan(visitor, *lhs.clone(), options.clone(), let_map);
+                stream.distribute_agg(RHS, &vec![], &attrs, &group_by).eventually_agg(
+                    &self.time_stream.broadcast(),
+                    &attrs, interval, options, agg_f,
+                    term_var, group_by
+                )
+            }
             SinceAgg(_, agg_f, term_var, group_by, lhs, rhs, interval) => {
                 let (lhs_attrs, lhs_stream) = self.create_stream_from_evaluation_plan(visitor, *lhs.clone(), options.clone(), let_map);
                 let (rhs_attrs, rhs_stream) = self.create_stream_from_evaluation_plan(visitor, *rhs.clone(), options.clone(), let_map);
