@@ -384,7 +384,7 @@ mod test {
 
                     let output = lhs_stream
                         .distribute(&mut 0, RHS, Temporal, DistributeOperatorType::Other, &lhs_attrs, &vec![])
-                        .prev(&mut 0, &time_stream.broadcast(), &lhs_attrs,
+                        .prev(&time_stream.broadcast(), &lhs_attrs,
                     TimeInterval::new(TS::new(0), TS::INFINITY)).1
                         .sink_costume(&mut 0, time_stream.broadcast(), default_options());
 
@@ -474,7 +474,7 @@ mod test {
 
                     let output =
                             lhs_stream.distribute(&mut 0, LHS, Temporal, DistributeOperatorType::Other, &lhs_attrs, &vec![])
-                                .prev(&mut 0, &time_stream.broadcast(), &lhs_attrs, time_interval).1
+                                .prev( &time_stream.broadcast(), &lhs_attrs, time_interval).1
                                 .sink_costume(&mut 0, time_stream.broadcast(), default_options());
 
                     let probe = output.probe();
@@ -571,7 +571,7 @@ mod test {
                     let output =
                             lhs_stream
                                 .distribute(&mut 0, LHS, Temporal, DistributeOperatorType::Other, &lhs_attrs, &vec![])
-                                .prev(&mut 0, &time_stream.broadcast(), &lhs_attrs, time_interval).1
+                                .prev(&time_stream.broadcast(), &lhs_attrs, time_interval).1
                                 .sink_costume(&mut 0, time_stream.broadcast(), default_options());
 
                     let probe = output.probe();

@@ -52,8 +52,7 @@ impl Aggr {
         /* todo is this the default behaviour?
         if res.is_empty() && self.group_by_indices.is_empty() {
             res.push(vec![Constant::Int(0)]);
-        }
-         */
+        }*/
     }
 }
 

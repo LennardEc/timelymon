@@ -240,13 +240,13 @@ mod test {
                     let output = if time_interval.is_infinite() {
                         lhs_stream
                             .distribute(&mut 0, LHS, Temporal, DistributeOperatorType::Other, &lhs_attrs, &rhs_attrs)
-                            .since_infinite(&mut 0, rhs_stream.distribute(&mut 0, RHS, Temporal, DistributeOperatorType::Other, &lhs_attrs, &rhs_attrs),
+                            .since_infinite( rhs_stream.distribute(&mut 0, RHS, Temporal, DistributeOperatorType::Other, &lhs_attrs, &rhs_attrs),
                                           time_stream.broadcast(), &lhs_attrs, &rhs_attrs, time_interval, default_options()).1
                             .sink_costume(&mut 0, time_stream.broadcast(), default_options())
                     } else {
                         lhs_stream
                             .distribute(&mut 0, LHS, Temporal, DistributeOperatorType::Other, &lhs_attrs, &rhs_attrs)
-                            .since_finite(&mut 0, rhs_stream.distribute(&mut 0, RHS, Temporal, DistributeOperatorType::Other, &lhs_attrs, &rhs_attrs),
+                            .since_finite(rhs_stream.distribute(&mut 0, RHS, Temporal, DistributeOperatorType::Other, &lhs_attrs, &rhs_attrs),
                                           time_stream.broadcast(), &lhs_attrs, &rhs_attrs, time_interval, default_options()).1
                             .sink_costume(&mut 0, time_stream.broadcast(), default_options())
                     };
@@ -2274,7 +2274,6 @@ mod test {
                         lhs_stream
                             .distribute(&mut 0, LHS, Temporal, DistributeOperatorType::Other, &lhs_attrs, &rhs_attrs)
                             .since_infinite(
-                                &mut 0,
                                 rhs_stream.distribute(&mut 0, RHS, Temporal, DistributeOperatorType::Other, &lhs_attrs, &rhs_attrs),
                                 time_stream.broadcast(),
                                 &lhs_attrs,
@@ -2286,7 +2285,6 @@ mod test {
                         lhs_stream
                             .distribute(&mut 0, LHS, Temporal, DistributeOperatorType::Other, &lhs_attrs, &rhs_attrs)
                             .since_finite(
-                                &mut 0,
                                 rhs_stream.distribute(&mut 0, RHS, Temporal,DistributeOperatorType::Other, &lhs_attrs, &rhs_attrs),
                                 time_stream.broadcast(),
                                 &lhs_attrs,

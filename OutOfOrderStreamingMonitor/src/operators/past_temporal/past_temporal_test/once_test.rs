@@ -1307,7 +1307,7 @@ mod test {
                     let (lhs_input, lhs_stream) = scope.new_unordered_input::<TransmissionType>();
                     let output = lhs_stream
                         .distribute(&mut 0, LHS, Temporal, DistributeOperatorType::Other, &lhs_attrs, &vec![])
-                        .once_infinite(&mut 0, &time_stream.broadcast(), &lhs_attrs, TimeInterval::new(TS::FINITE(0), TS::INFINITY), default_options()).1
+                        .once_infinite(&time_stream.broadcast(), &lhs_attrs, TimeInterval::new(TS::FINITE(0), TS::INFINITY), default_options()).1
                         .sink_costume(&mut 0, time_stream.broadcast(), default_options());
                     let probe = output.probe();
                     output.capture_into(send);
@@ -1404,12 +1404,12 @@ mod test {
                             if time_interval.is_infinite() {
                                 lhs_stream
                                     .distribute(&mut 0, LHS, Temporal, DistributeOperatorType::Other, &lhs_attrs, &vec![])
-                                    .once_infinite(&mut 0, &time_stream.broadcast(), &lhs_attrs, time_interval, default_options()).1
+                                    .once_infinite(&time_stream.broadcast(), &lhs_attrs, time_interval, default_options()).1
                                     .sink_costume(&mut 0, time_stream.broadcast(), default_options())
                             } else {
                                 lhs_stream
                                     .distribute(&mut 0, LHS, Temporal, DistributeOperatorType::Other, &lhs_attrs, &vec![])
-                                    .once_finite(&mut 0, &time_stream.broadcast(), &lhs_attrs, time_interval, default_options()).1
+                                    .once_finite(&time_stream.broadcast(), &lhs_attrs, time_interval, default_options()).1
                                     .sink_costume(&mut 0, time_stream.broadcast(), default_options())
                             };
 

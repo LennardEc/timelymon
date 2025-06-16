@@ -15,6 +15,7 @@ use crate::types::{DistributeOperatorType, extract_base_blue_prints, OperatorOpt
 
 use crate::dataflow_constructor::evaluation_plan_generator::Expr::*;
 use crate::dataflow_constructor::evaluation_plan_generator::*;
+use crate::operators::aggregation::aggregation::AggregationOperators;
 
 use crate::parser::formula_syntax_tree::Arg::*;
 use crate::parser::formula_syntax_tree::*;
@@ -384,6 +385,16 @@ impl<'a, G: Scope<Timestamp = TDataTime>> DataflowConstructor<G> {
                         options
                     )
             }
+            Aggregation(result_var, agg_f, term_var, group_by, sub_f) => {
+                let (attrs, stream) = self.create_stream_from_evaluation_plan(visitor, *sub_f.clone(), options.clone(), let_map);
+                let (new_attrs, new_stream) = stream.aggregation(attrs.clone(), result_var, agg_f, term_var, group_by);
+                (new_attrs, new_stream)
+            },
+            /*SinceAgg(result_var, agg_f, term_var, group_by, lhs, rhs, interval) => {
+                let (lhs_attrs, lhs_stream) = self.create_stream_from_evaluation_plan(visitor, *lhs.clone(), options.clone(), let_map);
+                let (rhs_attrs, rhs_stream) = self.create_stream_from_evaluation_plan(visitor, *rhs.clone(), options.clone(), let_map);
+
+            }*/
             Error(m) => {
                 panic!("{:?}", m);
             }

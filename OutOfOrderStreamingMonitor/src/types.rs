@@ -538,6 +538,7 @@ fn extract_base(plan: Expr, x: &mut Vec<Expr>) {
             x.push(plan)
         }
 
+        Expr::SinceAgg(_,_,_,_,lhs,rhs,_) | Expr::UntilAgg(_,_,_,_,lhs,rhs,_) |
         Expr::TemporalConnective(_, _, lhs, rhs) |
         Expr::Join(lhs, rhs) | Expr::UnionJoin(lhs, rhs)
         | Expr::Antijoin(lhs, rhs) | Expr::Since(lhs, rhs, _) |
@@ -562,6 +563,7 @@ fn extract_base(plan: Expr, x: &mut Vec<Expr>) {
             x.append(&mut tmp_res);
         }
 
+        Expr::OnceAgg(_,_,_,_,lhs,_) | Expr::EventuallyAgg(_,_,_,_,lhs,_) |
         Expr::MultiTemporal(_, lhs) | Expr::Not(lhs) | Expr::Once(lhs, _)
         | Expr::Eventually(lhs, _) | Expr::Next(lhs, _) | Expr::Prev(lhs, _) => {
             extract_base(*lhs, x)
@@ -571,6 +573,8 @@ fn extract_base(plan: Expr, x: &mut Vec<Expr>) {
         Expr::Filter(_, _, lhs, _) | Expr::NegFilter(_, _, lhs) => {
             extract_base(*lhs, x)
         }
+
+        Expr::Aggregation(_,_,_,_,lhs) => extract_base(*lhs, x),
 
         Expr::FULL | Expr::EMPTY | Expr::VarEquals(_, _, _) |
         Expr::Error(_) | Expr::Equals(_, _, _)=> {}
