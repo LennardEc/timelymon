@@ -981,10 +981,10 @@ mod test {
                     let (rhs_input, rhs_stream) = scope.new_unordered_input::<TransmissionType>();
 
                     let output = lhs_stream
-                        .distribute(&mut 0, LHS, Temporal, DistributeOperatorType::Other, &lhs_attrs, &rhs_attrs)
-                        .until_finite(&mut 0, rhs_stream.distribute(&mut 0, RHS, Temporal, DistributeOperatorType::Other, &lhs_attrs, &rhs_attrs),
+                        .distribute(LHS, Temporal, DistributeOperatorType::Other, &lhs_attrs, &rhs_attrs)
+                        .until_finite(rhs_stream.distribute(RHS, Temporal, DistributeOperatorType::Other, &lhs_attrs, &rhs_attrs),
                                time_stream.broadcast(), &lhs_attrs, &rhs_attrs, time_interval, default_options()).1
-                        .sink_costume(&mut 0, time_stream.broadcast(), default_options());
+                        .sink_costume(time_stream.broadcast(), default_options());
 
                     let probe = output.probe();
                     output.capture_into(send);
@@ -1096,11 +1096,10 @@ mod test {
                     let (rhs_input, rhs_stream) = scope.new_unordered_input::<TransmissionType>();
 
                     let output = lhs_stream
-                            .distribute(&mut 0, LHS, Temporal, DistributeOperatorType::Other, &lhs_attrs, &rhs_attrs).until_finite(
-                            &mut 0,
-                            rhs_stream.distribute(&mut 0, RHS, Temporal, DistributeOperatorType::Other, &lhs_attrs, &rhs_attrs),
+                            .distribute(LHS, Temporal, DistributeOperatorType::Other, &lhs_attrs, &rhs_attrs).until_finite(
+                            rhs_stream.distribute(RHS, Temporal, DistributeOperatorType::Other, &lhs_attrs, &rhs_attrs),
                             time_stream.broadcast(), &lhs_attrs, &rhs_attrs, time_interval, default_options()
-                        ).1.sink_costume(&mut 0, time_stream.broadcast(), default_options());
+                        ).1.sink_costume(time_stream.broadcast(), default_options());
 
                     let probe = output.probe();
                     output.capture_into(send);

@@ -47,7 +47,7 @@ pub trait PastOperators<G: Scope<Timestamp = TDataTime>> {
         options: OperatorOptions
     ) -> MonitorReturn<G>;
 
-    fn since_infinite_agg(self, rhs_stream: MonitorStream<G>, time_stream: TimeStream<G>,
+    fn since_agg(self, rhs_stream: MonitorStream<G>, time_stream: TimeStream<G>,
         lhs_attrs: &Vec<String>, rhs_attrs: &Vec<String>,
         interval: TimeInterval, options: OperatorOptions,
         agg_f: AggFunc, term: String, group_by: Vec<String>
@@ -375,7 +375,7 @@ impl<G: Scope<Timestamp = TDataTime>> PastOperators<G> for MonitorStream<G> {
         (rhs_attrs.clone(), output_stream)
     }
 
-    fn since_infinite_agg(self, rhs_stream: MonitorStream<G>, time_stream: TimeStream<G>, lhs_attrs: &Vec<String>, rhs_attrs: &Vec<String>, interval: TimeInterval, options: OperatorOptions, agg_f: AggFunc, term: String, group_by: Vec<String>) -> MonitorReturn<G> {
+    fn since_agg(self, rhs_stream: MonitorStream<G>, time_stream: TimeStream<G>, lhs_attrs: &Vec<String>, rhs_attrs: &Vec<String>, interval: TimeInterval, options: OperatorOptions, agg_f: AggFunc, term: String, group_by: Vec<String>) -> MonitorReturn<G> {
         let (_, rhs_index_location) = get_common_variables(lhs_attrs.clone(), rhs_attrs.clone());
 
         let mut obs_seq = ObservationSequence::init();
@@ -392,7 +392,7 @@ impl<G: Scope<Timestamp = TDataTime>> PastOperators<G> for MonitorStream<G> {
 
         let relevant_range = if interval.get_raw_start() == 0 { once_relevant_range_0_b } else { once_relevant_range_a_b };
 
-        let output_stream = self.past_ternary_frontier(&rhs_stream, &time_stream, Pipeline, Pipeline, Pipeline, "Since infinite", summary, move |capability, _| {
+        let output_stream = self.past_ternary_frontier(&rhs_stream, &time_stream, Pipeline, Pipeline, Pipeline, "Since Aggregation", summary, move |capability, _| {
             let mut notifier = NotificatorWithState::init();
             let mut notificator = FrontierNotificator::default();
             let mut minimal_beta_cap = MinimalCapabilityRetainer::init();

@@ -10,19 +10,21 @@ use crate::types::TDataTime::TimePoint;
 use crate::parser::formula_syntax_tree::Constant;
 use timely::dataflow::operators::Map;
 use crate::dataflow_constructor::dataflow_constructor::MonitorStream;
+use crate::operators::aggregation::aggregation::get_group_by_indices;
 use crate::operators::operator_templates::general_operators_template::binary_sink;
+use crate::types::DistributeSide::{LHS, RHS};
 use crate::types::TransmissionRange::{Multiple, Single};
 
 pub trait SupportOperators<G: Scope<Timestamp = TDataTime>> {
-    fn distribute(&self, visitor: &mut usize, side: DistributeSide, operator: DistributeOperator, operation_type: DistributeOperatorType, lhs_attrs: &Vec<String>, rhs_attrs: &Vec<String>) -> MonitorStream<G>;
-    fn partition_hashing(&self, visitor: &mut usize, bucket_size: usize) -> MonitorStream<G>;
-    fn sink_costume(&self, visitor: &mut usize, time_stream: Stream<G, usize>, options: OperatorOptions) -> MonitorStream<G>;
+    fn distribute(&self, side: DistributeSide, operator: DistributeOperator, operation_type: DistributeOperatorType, lhs_attrs: &Vec<String>, rhs_attrs: &Vec<String>) -> MonitorStream<G>;
+    fn distribute_agg(&self, side: DistributeSide, lhs_attrs: &Vec<String>, rhs_attrs: &Vec<String>, group_by: &Vec<String>) -> MonitorStream<G>;
+    fn partition_hashing(&self,  bucket_size: usize) -> MonitorStream<G>;
+    fn sink_costume(&self, time_stream: Stream<G, usize>, options: OperatorOptions) -> MonitorStream<G>;
 }
 
 impl<G: Scope<Timestamp = TDataTime>> SupportOperators<G> for MonitorStream<G> {
     // // has to be used before temporal operators to ensure that each worker receives all necessary metadata
-    fn distribute(&self, visitor: &mut usize, side: DistributeSide, operator: DistributeOperator, operation_type: DistributeOperatorType, lhs_attrs: &Vec<String>, rhs_attrs: &Vec<String>) -> MonitorStream<G> {
-        *visitor = visitor.clone() + 1;
+    fn distribute(&self, side: DistributeSide, operator: DistributeOperator, operation_type: DistributeOperatorType, lhs_attrs: &Vec<String>, rhs_attrs: &Vec<String>) -> MonitorStream<G> {
         let peers = self.scope().peers() as u64;
         let (_, lhs_key_indices, rhs_key_indices) = find_common_bound_variables(lhs_attrs.clone(), rhs_attrs.clone());
 
@@ -56,8 +58,36 @@ impl<G: Scope<Timestamp = TDataTime>> SupportOperators<G> for MonitorStream<G> {
         output
     }
 
-    fn partition_hashing(&self, visitor: &mut usize, bucket_size: usize) -> MonitorStream<G> {
-        *visitor = visitor.clone() + 1;
+    fn distribute_agg(&self, side: DistributeSide, lhs_attrs: &Vec<String>, rhs_attrs: &Vec<String>, group_by: &Vec<String>) -> MonitorStream<G> {
+        let peers = self.scope().peers() as u64;
+
+        let group_by_indices = if side == LHS { get_group_by_indices(&lhs_attrs, &group_by) } else { get_group_by_indices(&rhs_attrs, &group_by) };
+        let is_rhs = side == RHS;
+
+        let output = self
+            .flat_map(move |data| {
+                let mut results = HashMap::new();
+                for (tuple, ranges) in data.into_iter() {
+                    let range = if tuple.is_empty() && is_rhs { 0..peers } else {
+                        let hash = calculate_hash(&split_keys_ref(&tuple, &group_by_indices));
+                        let index = hash % peers;
+                        index..index + 1
+                    };
+
+                    for ind in range {
+                        results.entry(ind as usize).or_insert_with(|| Vec::new()).push((tuple.clone(), ranges.clone()));
+                    }
+                }
+                results
+            })
+            .exchange(|ix| ix.0 as u64)
+            .map(|i| i.1);
+
+        output
+    }
+
+
+    fn partition_hashing(&self, bucket_size: usize) -> MonitorStream<G> {
         let peers = self.scope().peers() as u64;
         let adj_bucket_size = bucket_size+1;
 
@@ -78,9 +108,7 @@ impl<G: Scope<Timestamp = TDataTime>> SupportOperators<G> for MonitorStream<G> {
         output
     }
 
-    fn sink_costume(&self, visitor: &mut usize, time_stream: Stream<G, usize>, options: OperatorOptions) -> MonitorStream<G> {
-        *visitor = visitor.clone() + 1;
-
+    fn sink_costume(&self, time_stream: Stream<G, usize>, options: OperatorOptions) -> MonitorStream<G> {
         let out_stream = match options.get_output_mode() {
             0 => {//write to file at the end
                 self.unary(Pipeline, "Propagate", |_,_| {

@@ -5,7 +5,7 @@ use timely::dataflow::{Scope, Stream};
 use timely::dataflow::channels::pact::Pipeline;
 use timely::dataflow::operators::{FrontierNotificator, Operator};
 use timely::progress::Antichain;
-use crate::dataflow_constructor::dataflow_constructor::{MonitorStream, TimeStream};
+use crate::dataflow_constructor::dataflow_constructor::{MonitorReturn, MonitorStream, TimeStream};
 use crate::types::{OperatorOptions, Valuation, TDataTime, flatten_transmission_ranges, TransmissionRange};
 use crate::types::TDataTime::{TimePoint, Top};
 use crate::operators::data_structures::observation_sequence::{InfinityIntervalsReturn, ObservationSequence, TimeSeq};
@@ -19,75 +19,73 @@ use crate::operators::non_temporal_shared_functions::{get_common_variables, spli
 use crate::operators::operator_templates::future_operators_template::FutureOperatorTemplates;
 use crate::operators::future_temporal::future_shared_functionalities::{eventually_relevant_range_0_b, eventually_relevant_range_a_b};
 use crate::operators::temporal_shared_functions::{ranges_to_result};
-use crate::parser::formula_syntax_tree::Constant;
+use crate::parser::formula_syntax_tree::{AggFunc, Constant};
 use crate::timeunits::TimeInterval;
 
 pub trait FutureOperators<G: Scope<Timestamp = TDataTime>> {
     fn until_finite(
         self,
-        visitor: &mut usize,
         rhs_stream: MonitorStream<G>,
         time_stream: TimeStream<G>,
         lhs_attrs: &Vec<String>,
         rhs_attrs: &Vec<String>,
         interval: TimeInterval,
         options: OperatorOptions
-    ) -> (Vec<String>, MonitorStream<G>);
+    ) -> MonitorReturn<G>;
 
     fn until_infinite(
         self,
-        visitor: &mut usize,
         rhs_stream: MonitorStream<G>,
         time_stream: TimeStream<G>,
         lhs_attrs: &Vec<String>,
         rhs_attrs: &Vec<String>,
         interval: TimeInterval,
         options: OperatorOptions
-    ) -> (Vec<String>, MonitorStream<G>);
+    ) -> MonitorReturn<G>;
+
+    fn until_agg(self, rhs_stream: MonitorStream<G>, time_stream: TimeStream<G>,
+                 lhs_attrs: &Vec<String>, rhs_attrs: &Vec<String>,
+                 interval: TimeInterval, options: OperatorOptions,
+                 agg_f: AggFunc, term: String, group_by: Vec<String>
+    ) -> MonitorReturn<G>;
 
     fn next(
         &self,
-        visitor: &mut usize,
         time_stream: &TimeStream<G>,
         attrs: &Vec<String>,
         interval : TimeInterval
-    ) -> (Vec<String>, MonitorStream<G>);
+    ) -> MonitorReturn<G>;
 
     fn eventually_finite(
         &self,
-        visitor: &mut usize,
         time_stream: &TimeStream<G>,
         attrs: &Vec<String>,
         interval: TimeInterval,
         options: OperatorOptions,
-    ) -> (Vec<String>, MonitorStream<G>);
+    ) -> MonitorReturn<G>;
 
     fn eventually_infinite(
         &self,
-        visitor: &mut usize,
         time_stream: &TimeStream<G>,
         attrs: &Vec<String>,
         interval: TimeInterval,
         options: OperatorOptions,
-    ) -> (Vec<String>, MonitorStream<G>);
+    ) -> MonitorReturn<G>;
 
     fn neg_until(
         self,
-        visitor: &mut usize,
         rhs_stream: MonitorStream<G>,
         time_stream: TimeStream<G>,
         lhs_attrs: &Vec<String>,
         rhs_attrs: &Vec<String>,
         interval: TimeInterval,
         options: OperatorOptions,
-    ) -> (Vec<String>, MonitorStream<G>);
+    ) -> MonitorReturn<G>;
 }
 
 
 impl<G: Scope<Timestamp = TDataTime>> FutureOperators<G> for MonitorStream<G> {
-    fn until_finite(self, visitor: &mut usize, rhs_stream: MonitorStream<G>, time_stream: TimeStream<G>, lhs_attrs: &Vec<String>, rhs_attrs: &Vec<String>, interval: TimeInterval, _options: OperatorOptions) -> (Vec<String>, MonitorStream<G>) {
-        // update visitor
-        *visitor = visitor.clone() + 1;
+    fn until_finite(self, rhs_stream: MonitorStream<G>, time_stream: TimeStream<G>, lhs_attrs: &Vec<String>, rhs_attrs: &Vec<String>, interval: TimeInterval, _options: OperatorOptions) -> MonitorReturn<G> {
         // get the common subset and the location of the key variables in the rhs
         let (_, rhs_index_location) = get_common_variables(lhs_attrs.clone(), rhs_attrs.clone());
 
@@ -206,8 +204,7 @@ impl<G: Scope<Timestamp = TDataTime>> FutureOperators<G> for MonitorStream<G> {
         (rhs_attrs.clone(), output_stream)
     }
 
-    fn until_infinite(self, visitor: &mut usize, rhs_stream: MonitorStream<G>, time_stream: TimeStream<G>, lhs_attrs: &Vec<String>, rhs_attrs: &Vec<String>, interval: TimeInterval, _options: OperatorOptions) -> (Vec<String>, MonitorStream<G>) {
-        *visitor = visitor.clone() + 1;
+    fn until_infinite(self, rhs_stream: MonitorStream<G>, time_stream: TimeStream<G>, lhs_attrs: &Vec<String>, rhs_attrs: &Vec<String>, interval: TimeInterval, _options: OperatorOptions) -> MonitorReturn<G> {
         // get the common subset and the location of the key variables in the rhs
         let (_, rhs_index_location) = get_common_variables(lhs_attrs.clone(), rhs_attrs.clone());
         //dprintln(format!("Until infinite {:?}", interval));
@@ -339,9 +336,11 @@ impl<G: Scope<Timestamp = TDataTime>> FutureOperators<G> for MonitorStream<G> {
         (rhs_attrs.clone(), output_stream)
     }
 
-    fn next(&self, visitor: &mut usize, time_stream: &Stream<G, usize>, attrs: &Vec<String>, interval : TimeInterval) -> (Vec<String>, MonitorStream<G>) {
-        *visitor = visitor.clone() + 1;
+    fn until_agg(self, rhs_stream: MonitorStream<G>, time_stream: TimeStream<G>, lhs_attrs: &Vec<String>, rhs_attrs: &Vec<String>, interval: TimeInterval, options: OperatorOptions, agg_f: AggFunc, term: String, group_by: Vec<String>) -> MonitorReturn<G> {
+        todo!()
+    }
 
+    fn next(&self, time_stream: &Stream<G, usize>, attrs: &Vec<String>, interval : TimeInterval) -> MonitorReturn<G> {
         let mut obs_seq = ObservationSequence::init();
         let mut results: HashMap<Valuation, Vec<TransmissionRange>> = HashMap::with_capacity(8);
         let mut betas: HashMap<Vec<Constant>, Box<dyn OverlapFreeSequencesFuture>> = HashMap::with_capacity(8);
@@ -427,8 +426,7 @@ impl<G: Scope<Timestamp = TDataTime>> FutureOperators<G> for MonitorStream<G> {
         (attrs.clone(), output)
     }
 
-    fn eventually_finite(&self, visitor: &mut usize, time_stream: &TimeStream<G>, attrs: &Vec<String>, interval: TimeInterval, _options: OperatorOptions) -> (Vec<String>, MonitorStream<G>) {
-        *visitor = visitor.clone() + 1;
+    fn eventually_finite(&self, time_stream: &TimeStream<G>, attrs: &Vec<String>, interval: TimeInterval, _options: OperatorOptions) -> MonitorReturn<G> {
         let mut obs_seq = ObservationSequence::init();
         let top_chain = Antichain::from_elem(Top);
 
@@ -519,8 +517,7 @@ impl<G: Scope<Timestamp = TDataTime>> FutureOperators<G> for MonitorStream<G> {
         (attrs.clone(), output_stream)
     }
 
-    fn eventually_infinite(&self, visitor: &mut usize, time_stream: &TimeStream<G>, attrs: &Vec<String>, interval: TimeInterval, _options: OperatorOptions) -> (Vec<String>, MonitorStream<G>) {
-        *visitor = visitor.clone() + 1;
+    fn eventually_infinite(&self, time_stream: &TimeStream<G>, attrs: &Vec<String>, interval: TimeInterval, _options: OperatorOptions) -> MonitorReturn<G> {
         let mut obs_seq = ObservationSequence::init();
         let top_chain = Antichain::from_elem(Top);
 
@@ -604,9 +601,7 @@ impl<G: Scope<Timestamp = TDataTime>> FutureOperators<G> for MonitorStream<G> {
         (attrs.clone(), output_stream)
     }
 
-    fn neg_until(self, visitor: &mut usize, rhs_stream: MonitorStream<G>, time_stream: Stream<G, usize>, lhs_attrs: &Vec<String>, rhs_attrs: &Vec<String>, interval: TimeInterval, _options: OperatorOptions) -> (Vec<String>, MonitorStream<G>) {
-        // update visitor
-        *visitor = visitor.clone() + 1;
+    fn neg_until(self, rhs_stream: MonitorStream<G>, time_stream: Stream<G, usize>, lhs_attrs: &Vec<String>, rhs_attrs: &Vec<String>, interval: TimeInterval, _options: OperatorOptions) -> MonitorReturn<G> {
         // get the common subset and the location of the key variables in the rhs
         let (_, rhs_index_location) = get_common_variables(lhs_attrs.clone(), rhs_attrs.clone());
         // data structures

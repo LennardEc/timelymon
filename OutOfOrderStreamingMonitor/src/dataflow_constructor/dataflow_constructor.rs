@@ -78,7 +78,7 @@ pub fn create_dataflow<G: Scope<Timestamp = TDataTime>>(policy: Formula, data_st
 
     if dataflow_constructor.stream_exists(optimized_plan.clone()) {
         let (tmp_str, tmp_stream) = dataflow_constructor.get_stream(optimized_plan.clone());
-        return (tmp_str.clone(), tmp_stream.sink_costume(&mut 0, output_time_steam.broadcast(), options));
+        return (tmp_str.clone(), tmp_stream.sink_costume(output_time_steam.broadcast(), options));
     }
 
     panic!("Error - output stream missing");
@@ -238,43 +238,43 @@ impl<'a, G: Scope<Timestamp = TDataTime>> DataflowConstructor<G> {
                 // Check if the sets are disjoint
                 if set1.is_disjoint(&set2) {
                     let segment_size = 25usize;
-                    lhs.partition_hashing(&mut 0, segment_size).cross_product(&mut 0, &rhs.partition_hashing(&mut 0, segment_size), &at, &at1)
+                    lhs.partition_hashing(segment_size).cross_product(&mut 0, &rhs.partition_hashing(segment_size), &at, &at1)
                 } else if at == at1 {
-                    (at.clone(), lhs.distribute(&mut 0, LHS, Relational, DistributeOperatorType::Other, &at, &at1)
-                        .join_equal_attrs(visitor, &rhs.distribute(&mut 0, RHS, Relational, DistributeOperatorType::Other,&at, &at1), &at).1)
+                    (at.clone(), lhs.distribute(LHS, Relational, DistributeOperatorType::Other, &at, &at1)
+                        .join_equal_attrs(visitor, &rhs.distribute(RHS, Relational, DistributeOperatorType::Other,&at, &at1), &at).1)
                 } else {
-                    (merge_variables_string(at.clone(), at1.clone()), lhs.distribute(&mut 0, LHS, Relational, DistributeOperatorType::Other,&at, &at1)
-                        .join(visitor, &rhs.distribute(&mut 0, RHS, Relational,DistributeOperatorType::Other, &at, &at1), &at, &at1).1)
+                    (merge_variables_string(at.clone(), at1.clone()), lhs.distribute(LHS, Relational, DistributeOperatorType::Other,&at, &at1)
+                        .join(visitor, &rhs.distribute(RHS, Relational,DistributeOperatorType::Other, &at, &at1), &at, &at1).1)
                 }
             }
             Next(e1, interval) =>{
                 let (at, stream) = self.create_stream_from_evaluation_plan(visitor, *e1.clone(), options, let_map);
-                (at.clone(), stream.distribute(&mut 0, RHS, Temporal, DistributeOperatorType::Other, &vec![], &at).
-                    next(visitor, &self.time_stream.broadcast(), &at, interval).1)
+                (at.clone(), stream.distribute(RHS, Temporal, DistributeOperatorType::Other, &vec![], &at).
+                    next(&self.time_stream.broadcast(), &at, interval).1)
             }
             Prev(e1, interval) =>{
                 let (at, stream) = self.create_stream_from_evaluation_plan(visitor, *e1.clone(), options, let_map);
-                (at.clone(), stream.distribute(&mut 0, RHS, Temporal, DistributeOperatorType::Other, &vec![], &at).
+                (at.clone(), stream.distribute(RHS, Temporal, DistributeOperatorType::Other, &vec![], &at).
                     prev(&self.time_stream.broadcast(),&at, interval).1)
             }
             Once(e1, interval) => {
                 let (at, stream) = self.create_stream_from_evaluation_plan(visitor, *e1.clone(), options.clone(), let_map);
                 if interval.is_infinite() {
-                    (at.clone(), stream.distribute(&mut 0, RHS, Temporal, DistributeOperatorType::Other,&vec![], &at).
+                    (at.clone(), stream.distribute(RHS, Temporal, DistributeOperatorType::Other,&vec![], &at).
                         once_infinite(&self.time_stream.broadcast(), &at, interval, options)).1
                 } else {
-                    (at.clone(), stream.distribute(&mut 0, RHS, Temporal, DistributeOperatorType::Other,&vec![], &at).
+                    (at.clone(), stream.distribute(RHS, Temporal, DistributeOperatorType::Other,&vec![], &at).
                         once_finite(&self.time_stream.broadcast(), &at, interval, options)).1
                 }
             }
             Eventually(e1, interval) =>{
                 let (at, stream) = self.create_stream_from_evaluation_plan(visitor, *e1.clone(), options.clone(), let_map);
                 if interval.is_infinite() {
-                    (at.clone(), stream.distribute(&mut 0, RHS, Temporal, DistributeOperatorType::Other,&vec![], &at).
-                        eventually_infinite(visitor, &self.time_stream.broadcast(), &at, interval, options).1)
+                    (at.clone(), stream.distribute(RHS, Temporal, DistributeOperatorType::Other,&vec![], &at).
+                        eventually_infinite(&self.time_stream.broadcast(), &at, interval, options).1)
                 } else {
-                    (at.clone(), stream.distribute(&mut 0, RHS, Temporal, DistributeOperatorType::Other,&vec![], &at).
-                        eventually_finite(visitor, &self.time_stream.broadcast(), &at, interval, options).1)
+                    (at.clone(), stream.distribute(RHS, Temporal, DistributeOperatorType::Other,&vec![], &at).
+                        eventually_finite(&self.time_stream.broadcast(), &at, interval, options).1)
                 }
             }
             Since(e1, e2, interval) => {
@@ -282,12 +282,12 @@ impl<'a, G: Scope<Timestamp = TDataTime>> DataflowConstructor<G> {
                 let (at1, beta_stream) = self.create_stream_from_evaluation_plan(visitor, *e2.clone(), options.clone(), let_map);
                 //println!("{:?} SINCE {:?}", at, at1);
                 if interval.is_infinite() {
-                    alpha_stream.distribute(&mut 0, LHS, Temporal, DistributeOperatorType::Other,&at, &at1)
-                        .since_infinite( beta_stream.distribute(&mut 0, RHS, Temporal, DistributeOperatorType::Other,&at, &at1),
+                    alpha_stream.distribute(LHS, Temporal, DistributeOperatorType::Other,&at, &at1)
+                        .since_infinite( beta_stream.distribute(RHS, Temporal, DistributeOperatorType::Other,&at, &at1),
                                         self.time_stream.broadcast(), &at, &at1, interval, options)
                 } else {
-                    alpha_stream.distribute(&mut 0, LHS, Temporal, DistributeOperatorType::Other,&at, &at1)
-                        .since_finite( beta_stream.distribute(&mut 0, RHS, Temporal, DistributeOperatorType::Other,&at, &at1),
+                    alpha_stream.distribute(LHS, Temporal, DistributeOperatorType::Other,&at, &at1)
+                        .since_finite( beta_stream.distribute(RHS, Temporal, DistributeOperatorType::Other,&at, &at1),
                                       self.time_stream.broadcast(), &at, &at1, interval, options)
                 }
             }
@@ -296,12 +296,12 @@ impl<'a, G: Scope<Timestamp = TDataTime>> DataflowConstructor<G> {
                 let (at1, rhs) = self.create_stream_from_evaluation_plan(visitor, *e2.clone(), options.clone(), let_map);
                 //println!("{:?} UNTIL {:?}", at, at1);
                 if interval.is_infinite() {
-                    lhs.distribute(&mut 0, LHS, Temporal, DistributeOperatorType::Other,&at, &at1)
-                        .until_infinite(visitor, rhs.distribute(&mut 0, RHS, Temporal, DistributeOperatorType::Other,&at, &at1),
+                    lhs.distribute(LHS, Temporal, DistributeOperatorType::Other,&at, &at1)
+                        .until_infinite(rhs.distribute(RHS, Temporal, DistributeOperatorType::Other,&at, &at1),
                                         self.time_stream.broadcast(), &at, &at1, interval, options)
                 } else {
-                    lhs.distribute(&mut 0, LHS, Temporal, DistributeOperatorType::Other,&at, &at1)
-                        .until_finite(visitor, rhs.distribute(&mut 0, RHS, Temporal, DistributeOperatorType::Other,&at, &at1),
+                    lhs.distribute(LHS, Temporal, DistributeOperatorType::Other,&at, &at1)
+                        .until_finite(rhs.distribute(RHS, Temporal, DistributeOperatorType::Other,&at, &at1),
                                       self.time_stream.broadcast(), &at, &at1, interval, options)
                 }
             }
@@ -309,15 +309,15 @@ impl<'a, G: Scope<Timestamp = TDataTime>> DataflowConstructor<G> {
                 let (at, lhs) = self.create_stream_from_evaluation_plan(visitor, *e1.clone(), options.clone(), let_map);
                 let (at1, rhs) = self.create_stream_from_evaluation_plan(visitor, *e2.clone(), options.clone(), let_map);
 
-                lhs.distribute(&mut 0, LHS, Temporal, DistributeOperatorType::Other,&at, &at1).neg_since(
-                     rhs.distribute(&mut 0, RHS, Temporal, DistributeOperatorType::Other,&at, &at1),
+                lhs.distribute(LHS, Temporal, DistributeOperatorType::Other,&at, &at1).neg_since(
+                     rhs.distribute(RHS, Temporal, DistributeOperatorType::Other,&at, &at1),
                     self.time_stream.broadcast().clone(), &at, &at1, interval)
             }
             NegUntil(e1, e2, interval) => {
                 let (at, lhs) = self.create_stream_from_evaluation_plan(visitor, *e1.clone(), options.clone(), let_map);
                 let (at1, rhs) = self.create_stream_from_evaluation_plan(visitor, *e2.clone(), options.clone(), let_map);
-                lhs.distribute(&mut 0, LHS, Temporal,DistributeOperatorType::Other, &at, &at1).neg_until(
-                    visitor, rhs.distribute(&mut 0, RHS, Temporal, DistributeOperatorType::Other,&at, &at1),
+                lhs.distribute(LHS, Temporal,DistributeOperatorType::Other, &at, &at1).neg_until(
+                    rhs.distribute(RHS, Temporal, DistributeOperatorType::Other,&at, &at1),
                     self.time_stream.broadcast().clone(), &at, &at1, interval, options.clone()
                 )
             }
@@ -325,22 +325,22 @@ impl<'a, G: Scope<Timestamp = TDataTime>> DataflowConstructor<G> {
                 let (at, lhs) = self.create_stream_from_evaluation_plan(visitor, *e1.clone(), options.clone(), let_map);
                 let (at1, rhs) = self.create_stream_from_evaluation_plan(visitor, *e2.clone(), options.clone(), let_map);
                 if at == at1 {
-                    (at.clone(), lhs.distribute(&mut 0, LHS, Relational, DistributeOperatorType::Other,&at, &at1)
-                        .union_equal_attrs(visitor, &rhs.distribute(&mut 0, RHS, Relational, DistributeOperatorType::Other,&at, &at1), &at).1)
+                    (at.clone(), lhs.distribute(LHS, Relational, DistributeOperatorType::Other,&at, &at1)
+                        .union_equal_attrs(visitor, &rhs.distribute(RHS, Relational, DistributeOperatorType::Other,&at, &at1), &at).1)
                 } else {
-                    (at.clone(), lhs.distribute(&mut 0, LHS, Relational, DistributeOperatorType::Other,&at, &at1)
-                        .union(visitor, &rhs.distribute(&mut 0, RHS, Relational, DistributeOperatorType::Other,&at, &at1), &at, &at1).1)
+                    (at.clone(), lhs.distribute(LHS, Relational, DistributeOperatorType::Other,&at, &at1)
+                        .union(visitor, &rhs.distribute(RHS, Relational, DistributeOperatorType::Other,&at, &at1), &at, &at1).1)
                 }
             }
             Antijoin(e1, e2) => {
                 let (at, lhs) = self.create_stream_from_evaluation_plan(visitor, *e1.clone(), options.clone(), let_map);
                 let (at1, rhs) = self.create_stream_from_evaluation_plan(visitor, *e2.clone(), options.clone(), let_map);
                 if at == at1 {
-                    lhs.distribute(&mut 0, LHS, Relational, DistributeOperatorType::AntiJoin,&at, &at1)
-                        .anti_join_equal_attrs(visitor, &rhs.distribute(&mut 0, RHS, Relational, DistributeOperatorType::AntiJoin,&at, &at1), &at)
+                    lhs.distribute(LHS, Relational, DistributeOperatorType::AntiJoin,&at, &at1)
+                        .anti_join_equal_attrs(visitor, &rhs.distribute(RHS, Relational, DistributeOperatorType::AntiJoin,&at, &at1), &at)
                 } else {
-                    lhs.distribute(&mut 0, LHS, Relational, DistributeOperatorType::AntiJoin,&at, &at1)
-                        .anti_join(visitor, &rhs.distribute(&mut 0, RHS, Relational, DistributeOperatorType::AntiJoin,&at, &at1), &at, &at1)
+                    lhs.distribute(LHS, Relational, DistributeOperatorType::AntiJoin,&at, &at1)
+                        .anti_join(visitor, &rhs.distribute(RHS, Relational, DistributeOperatorType::AntiJoin,&at, &at1), &at, &at1)
                 }
             }
             Project(vars, expr) => {
@@ -368,16 +368,16 @@ impl<'a, G: Scope<Timestamp = TDataTime>> DataflowConstructor<G> {
                 let (top_level, top_interval) = ops.remove(0);
                 let (lower_ops, lower_interval): (Vec<MergedTemporalOperator>, Vec<TimeInterval>) = ops.into_iter().unzip();
                 stream
-                    .distribute(&mut 0, RHS, Temporal, DistributeOperatorType::Other,&vec![], &at)
+                    .distribute(RHS, Temporal, DistributeOperatorType::Other,&vec![], &at)
                     .multi_temporal_operator(visitor, self.time_stream.broadcast(), &at, top_interval, top_level, lower_interval,  lower_ops, options)
             }
             TemporalConnective((lhs_op, lhs_interval), (rhs_op, rhs_interval), lhs, rhs) => {
                 let (at, lhs_stream) = self.create_stream_from_evaluation_plan(visitor, *lhs, options.clone(), let_map);
                 let (at1, rhs_stream) = self.create_stream_from_evaluation_plan(visitor, *rhs, options.clone(), let_map);
 
-                lhs_stream.distribute(&mut 0, LHS, Temporal, DistributeOperatorType::Other,&at, &at1).
+                lhs_stream.distribute(LHS, Temporal, DistributeOperatorType::Other,&at, &at1).
                     merged_connective_operator_both_sides(
-                        visitor, rhs_stream.distribute(&mut 0, RHS, Temporal, DistributeOperatorType::Other,&at, &at1),
+                        visitor, rhs_stream.distribute(RHS, Temporal, DistributeOperatorType::Other,&at, &at1),
                         self.time_stream.broadcast(),
                         &at, &at1,
                         lhs_op, lhs_interval,
@@ -390,11 +390,30 @@ impl<'a, G: Scope<Timestamp = TDataTime>> DataflowConstructor<G> {
                 let (new_attrs, new_stream) = stream.aggregation(attrs.clone(), result_var, agg_f, term_var, group_by);
                 (new_attrs, new_stream)
             },
-            /*SinceAgg(result_var, agg_f, term_var, group_by, lhs, rhs, interval) => {
+            SinceAgg(_, agg_f, term_var, group_by, lhs, rhs, interval) => {
                 let (lhs_attrs, lhs_stream) = self.create_stream_from_evaluation_plan(visitor, *lhs.clone(), options.clone(), let_map);
                 let (rhs_attrs, rhs_stream) = self.create_stream_from_evaluation_plan(visitor, *rhs.clone(), options.clone(), let_map);
 
-            }*/
+                lhs_stream.distribute_agg(LHS, &lhs_attrs, &rhs_attrs, &group_by).since_agg(
+                    rhs_stream.distribute_agg(RHS, &lhs_attrs, &rhs_attrs, &group_by),
+                    self.time_stream.broadcast(),
+                    &lhs_attrs, &rhs_attrs,
+                    interval, options,
+                    agg_f, term_var, group_by
+                )
+            }
+            UntilAgg(_, agg_f, term_var, group_by, lhs, rhs, interval) => {
+                let (lhs_attrs, lhs_stream) = self.create_stream_from_evaluation_plan(visitor, *lhs.clone(), options.clone(), let_map);
+                let (rhs_attrs, rhs_stream) = self.create_stream_from_evaluation_plan(visitor, *rhs.clone(), options.clone(), let_map);
+
+                lhs_stream.distribute_agg(LHS, &lhs_attrs, &rhs_attrs, &group_by).until_agg(
+                    rhs_stream.distribute_agg(RHS, &lhs_attrs, &rhs_attrs, &group_by),
+                    self.time_stream.broadcast(),
+                    &lhs_attrs, &rhs_attrs,
+                    interval, options,
+                    agg_f, term_var, group_by
+                )
+            }
             Error(m) => {
                 panic!("{:?}", m);
             }
@@ -405,9 +424,7 @@ impl<'a, G: Scope<Timestamp = TDataTime>> DataflowConstructor<G> {
         out
     }
 
-    fn stream_exists(&self, plan: Expr) -> bool {
-        self.stream_map.contains_key(&plan)
-    }
+    fn stream_exists(&self, plan: Expr) -> bool { self.stream_map.contains_key(&plan) }
 
     fn get_stream(&self, plan: Expr) -> (Vec<String>, MonitorStream<G>) {
         if !self.stream_exists(plan.clone()) {
@@ -420,14 +437,11 @@ impl<'a, G: Scope<Timestamp = TDataTime>> DataflowConstructor<G> {
 
 
 pub fn split_fact(f: &Expr) -> (String, Vec<Arg>) {
-    let mut name = String::new();
-    let mut args = Vec::new();
-
     if let Fact(n, v) = f {
-        name = n.clone(); args = v.clone();
+        (n.clone(), v.clone())
+    } else {
+        (String::new(), Vec::new())
     }
-
-    (name, args)
 }
 
 

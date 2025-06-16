@@ -81,7 +81,7 @@ mod test {
             let (mut input, probe) = worker.dataflow::<TDataTime, _, _>(|scope| {
                 let (_time_input, time_stream) = scope.new_input::<usize>();
                 let (input, stream) = scope.new_input::<TransmissionType>();
-                let output = stream.projection(&attrs, &unwanted_attrs).1.sink_costume(&mut 0, time_stream.broadcast(), default_options());
+                let output = stream.projection(&attrs, &unwanted_attrs).1.sink_costume(time_stream.broadcast(), default_options());
 
                 let probe = output.probe();
                 output.capture_into(send);
