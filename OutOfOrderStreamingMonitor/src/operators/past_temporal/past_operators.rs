@@ -10,7 +10,8 @@ use crate::building_blocks::frontiered_notificator_with_state::{NotificatorWithS
 use crate::building_blocks::minimal_capability_retainer::{MinimalCapabilityRetainer};
 use crate::dataflow_constructor::dataflow_constructor::{MonitorReturn, MonitorStream, TimeStream};
 use crate::operators;
-use crate::operators::aggregation::aggregation::{get_group_by_indices, get_term_index};
+use crate::operators::aggregation::aggregation::{get_group_by_indices, get_term_index, reorder_agg_attributes};
+use crate::operators::data_structures::aggregations::aggregation_sequence::AggregationSeqs;
 use crate::types::{OperatorOptions, Valuation, TDataTime, flatten_transmission_ranges, TransmissionRange, get_first_and_last, get_last, get_first};
 use crate::types::TDataTime::{TimePoint, Top};
 use crate::operators::data_structures::observation_sequence::{InfinityIntervalsReturn, ObservationSequence, TimeSeq};
@@ -23,6 +24,7 @@ use crate::operators::operator_templates::past_operators_template::PastOperators
 use crate::operators::past_temporal::past_shared_functionalities::{once_relevant_range_0_a_inf_special, once_relevant_range_0_b, once_relevant_range_0_b_special, once_relevant_range_a_b, once_relevant_range_a_b_special, relevant_range_since_a_b};
 use crate::operators::temporal_shared_functions::{ranges_to_result};
 use crate::parser::formula_syntax_tree::{AggFunc, Constant};
+use crate::parser::formula_syntax_tree::Constant::Int;
 use crate::timeunits::TimeInterval;
 
 pub trait PastOperators<G: Scope<Timestamp = TDataTime>> {
@@ -383,7 +385,8 @@ impl<G: Scope<Timestamp = TDataTime>> PastOperators<G> for MonitorStream<G> {
 
         let group_by_indices = get_group_by_indices(&rhs_attrs, &group_by);
         let term_index = get_term_index(&rhs_attrs, term).unwrap();
-        //let mut aggreg = Aggr::init(agg_f.clone(), term_index, group_by_indices);
+        let default = Int(0); // todo default creation mechanism
+        let mut aggreg: HashMap<Valuation, AggregationSeqs> = HashMap::new();
 
         let summary = if interval.get_raw_start() == 0 { TimePoint(0) } else { TimePoint(1) };
         let off_set = if interval.get_raw_start() == 0 { 0usize } else { 1usize };
@@ -412,7 +415,10 @@ impl<G: Scope<Timestamp = TDataTime>> PastOperators<G> for MonitorStream<G> {
                         if let Some(relevant_range) = relevant_range(lower, upper, &mut obs_seq, tp) {
                             alphas.iter_mut().for_each(|(_, alpha)| {
                                 alpha.insert_time(&mut obs_seq, relevant_range.clone(), tp).into_iter().for_each(|(tup, vals)| {
-                                    //aggreg.insert(tup.clone(), vals);
+                                    let val_key = reorder_agg_attributes(&tup, &group_by_indices);
+                                    aggreg.entry(val_key)
+                                        .or_insert(AggregationSeqs::init(default.clone(), agg_f.clone()))
+                                        .insert(tup[term_index].clone(), vals);
                                 });
                             });
                         }
@@ -432,7 +438,10 @@ impl<G: Scope<Timestamp = TDataTime>> PastOperators<G> for MonitorStream<G> {
                                 let pseq = alphas.get_mut(&tuple).unwrap();
                                 flatten_transmission_ranges(sats).iter().for_each(|tp| {
                                     pseq.insert_alpha(*tp, &mut obs_seq).into_iter().for_each(|(tup, vals)| {
-                                       // aggreg.insert(tup.clone(), vals);
+                                        let val_key = reorder_agg_attributes(&tup, &group_by_indices);
+                                        aggreg.entry(val_key)
+                                            .or_insert(AggregationSeqs::init(default.clone(), agg_f.clone()))
+                                            .insert(tup[term_index].clone(), vals);
                                     });
                                 });
                             }
@@ -454,7 +463,10 @@ impl<G: Scope<Timestamp = TDataTime>> PastOperators<G> for MonitorStream<G> {
                                 let pseq = alphas.get_mut(&key_assignments).unwrap();
                                 flatten_transmission_ranges(sats).iter().for_each(|tp| {
                                     let (tup, vals) = pseq.insert_beta(tuple.clone(), *tp, &mut obs_seq);
-                                    //aggreg.insert(tup, vals);
+                                    let val_key = reorder_agg_attributes(&tup, &group_by_indices);
+                                    aggreg.entry(val_key)
+                                        .or_insert(AggregationSeqs::init(default.clone(), agg_f.clone()))
+                                        .insert(tup[term_index].clone(), vals);
                                 });
                             }
                         }
@@ -462,7 +474,9 @@ impl<G: Scope<Timestamp = TDataTime>> PastOperators<G> for MonitorStream<G> {
                 });
 
                 if let Some(highest_tp) = notifier.highest_tp(vec![lhs_input.frontier().frontier().as_option(), rhs_input.frontier().frontier().as_option(), time_input.frontier().frontier().as_option()]) {
-                    //aggreg.release(highest_tp, &mut results);
+                    for (_, agg) in aggreg.iter_mut() {
+                        agg.release(highest_tp, &mut results);
+                    }
                 }
 
                 if !results.is_empty() {
@@ -804,7 +818,8 @@ impl<G: Scope<Timestamp = TDataTime>> PastOperators<G> for MonitorStream<G> {
 
         let group_by_indices = get_group_by_indices(&attrs, &group_by);
         let term_index = get_term_index(&attrs, term).unwrap();
-        //let mut aggreg = Aggr::init(agg_f.clone(), term_index, group_by_indices);
+        let default = Int(0); // todo default creation mechanism
+        let mut aggreg: HashMap<Valuation, AggregationSeqs> = HashMap::new();
 
         let mut results: HashMap<Valuation, Vec<TransmissionRange>> = HashMap::with_capacity(8);
         let mut betas: HashMap<Vec<Constant>, Box<dyn OverlapFreeSequencesPast>> = HashMap::with_capacity(8);
@@ -832,7 +847,10 @@ impl<G: Scope<Timestamp = TDataTime>> PastOperators<G> for MonitorStream<G> {
                         if let Some(relevant_range) = relevant_range_fn(ts, interval.clone(), &mut obs_seq, tp) {
                             betas.iter_mut().for_each(|(tuple, beta)| {
                                 let vals = beta.update(&mut obs_seq, relevant_range.clone());
-                                //aggreg.insert(tuple.clone(), vals);
+                                let val_key = reorder_agg_attributes(tuple, &group_by_indices);
+                                aggreg.entry(val_key)
+                                    .or_insert(AggregationSeqs::init(default.clone(), agg_f.clone()))
+                                    .insert(tuple[term_index].clone(), vals);
                             });
                         }
                     }
@@ -853,14 +871,20 @@ impl<G: Scope<Timestamp = TDataTime>> PastOperators<G> for MonitorStream<G> {
                                 let vals = truncation_fn(sats).into_iter().flat_map(|tp| {
                                     beta.insert_beta(tp, &mut obs_seq)
                                 }).collect::<Vec<Range<usize>>>();
-                               // aggreg.insert(tuple.clone(), vals);
+
+                                let val_key = reorder_agg_attributes(&tuple, &group_by_indices);
+                                aggreg.entry(val_key)
+                                    .or_insert(AggregationSeqs::init(default.clone(), agg_f.clone()))
+                                    .insert(tuple[term_index].clone(), vals);
                             }
                         }
                     }
                 });
 
                 if let Some(highest_tp) = notifier.highest_tp(vec![data_input.frontier().frontier().as_option(), time_input.frontier().frontier().as_option()]) {
-                    //aggreg.release(highest_tp, &mut results);
+                    for (_, agg) in aggreg.iter_mut() {
+                        agg.release(highest_tp, &mut results);
+                    }
                 }
 
                 if !results.is_empty() {
