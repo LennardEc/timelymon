@@ -14,7 +14,7 @@ use crate::operators::aggregation::aggregation::{get_group_by_indices, get_term_
 use crate::operators::data_structures::aggregations::aggregation::Aggr;
 use crate::types::{OperatorOptions, Valuation, TDataTime, flatten_transmission_ranges, TransmissionRange, get_first_and_last, get_last, get_first};
 use crate::types::TDataTime::{TimePoint, Top};
-use crate::operators::data_structures::observation_sequence::{ObservationSequence, TimeSeq};
+use crate::operators::data_structures::observation_sequence::{InfinityIntervalsReturn, ObservationSequence, TimeSeq};
 use crate::operators::data_structures::overlap_free_partial_sequences::past_since::overlap_free_partial_sequence::{init_overlap_free_partial_since, OverlapFreePartialSequencesPast};
 use crate::operators::data_structures::overlap_free_partial_sequences::past_neg_since::overlap_free_partial_sequence::init_overlap_free_partial_neg_since;
 use crate::operators::data_structures::overlap_free_sequences::past_once::overlap_free_sequence::{init_overlap_free_past_once, init_overlap_free_past_prev, OverlapFreeSequencesPast};
@@ -599,9 +599,6 @@ impl<G: Scope<Timestamp = TDataTime>> PastOperators<G> for MonitorStream<G> {
             let mut minimal_beta_cap = MinimalCapabilityRetainer::init();
             let mut cap = Some(if interval.get_raw_start() == 0 { capability } else { capability.delayed(&TimePoint(1))});
 
-            //let mut c = 0usize;
-            //let mut c1 = 0usize;
-
             move |time_input, data_input, output| {//} , time_feedback, data_feedback| {
                 time_input.for_each(|time, data| {
                     if let TimePoint(tp) = time.time().clone() {
@@ -624,13 +621,11 @@ impl<G: Scope<Timestamp = TDataTime>> PastOperators<G> for MonitorStream<G> {
                     }
                 });
 
-                // get the minimal possible capas from all inputs, aggregate and send later
                 data_input.for_each(|time, data| {
                     if let TimePoint(tp) = time.time().clone() {
                         minimal_beta_cap.register_capability(time.delayed(&TimePoint(tp+off_set)));
                         notifier.register_time_point(tp);
                         for transmission_data in data.drain(..) {
-                            //println!("Analyze Input {:?}", analyze_vec(transmission_data.clone()));
                             for (tuple, sats) in transmission_data {
                                 if !betas.contains_key(&tuple) {
                                     betas.insert(tuple.clone(),init_overlap_free_past_once(interval));
@@ -647,8 +642,6 @@ impl<G: Scope<Timestamp = TDataTime>> PastOperators<G> for MonitorStream<G> {
                     }
                 });
 
-                // check if either use minimal_beta_cap or time_cap
-                //c += 1usize;
                 if !results.is_empty() {
                     //c1 += 1usize;
                     let lowest_tp = results.iter().map(|(_, vec)| vec[0].start()).min().unwrap();
@@ -663,7 +656,8 @@ impl<G: Scope<Timestamp = TDataTime>> PastOperators<G> for MonitorStream<G> {
 
                 minimal_beta_cap.reset();
 
-                /*for tp in notifier.process_until(vec![data_input.frontier().frontier().as_option(), time_input.frontier().frontier().as_option()]) {
+                for tp in notifier.process_until(vec![data_input.frontier().frontier().as_option(), time_input.frontier().frontier().as_option()]) {
+                    // todo guard access by global start, shared min shared max, decide iteration
                     betas.retain(|_, beta| {
                         CleanUp::Keep == beta.clean_up(tp, &mut obs_seq)
                     });
@@ -674,7 +668,7 @@ impl<G: Scope<Timestamp = TDataTime>> PastOperators<G> for MonitorStream<G> {
                             obs_seq.clean_up_ts(cut_off);
                         }
                     }
-                }*/
+                }
 
                 time_notifier.for_each(&[time_input.frontier()], |time, _| {
                     if let Some(capa) = cap.as_mut() {
@@ -871,6 +865,9 @@ impl<G: Scope<Timestamp = TDataTime>> PastOperators<G> for MonitorStream<G> {
                 }
 
                 if !results.is_empty() {
+                    println!("Iter");
+                    println!("Capas {:?}", cap);
+                    println!("Result {:?}", results);
                     let lowest_tp = results.iter().map(|(_, vec)| vec[0].start()).min().unwrap();
                     let send_result = results.drain().map(|(tup, data)| (tup, data)).collect::<Vec<(Valuation, Vec<TransmissionRange>)>>();
                     if let Some(capas) = cap.as_mut() {
@@ -889,7 +886,7 @@ impl<G: Scope<Timestamp = TDataTime>> PastOperators<G> for MonitorStream<G> {
                     }
                 });
 
-                if [time_input.frontier()].iter().all(|f| !f.less_equal(&Top) || f.frontier() == top_chain.borrow()) {
+                if [time_input.frontier(), data_input.frontier()].iter().all(|f| !f.less_equal(&Top) || f.frontier() == top_chain.borrow()) {
                     cap = None;
                 }
             }

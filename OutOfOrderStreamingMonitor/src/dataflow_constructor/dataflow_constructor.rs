@@ -171,18 +171,12 @@ impl<'a, G: Scope<Timestamp = TDataTime>> DataflowConstructor<G> {
             return self.stream_map.get(&plan).unwrap().clone()
         }
         let out = match plan.clone() {
-            FULL => {
-                self.create_true_stream(visitor)
-            }
-            EMPTY => {
-                self.create_false_stream(visitor)
-            }
+            FULL => { self.create_true_stream(visitor) }
+            EMPTY => { self.create_false_stream(visitor) }
             VarEquals(var, arg, _bin_op) => {
-                //println!("VarEquals => {var} {bin_op} {arg}");
                 self.create_value_stream(visitor, var.clone(), arg)
             }
             Equals(var, arg, _bin_op) => {
-                //println!("Equals => {var} {bin_op} {arg}");
                 self.create_value_stream(visitor, var.clone(), *arg)
             }
             LetPast(pred, pred_args, alpha, beta) => {
@@ -280,7 +274,6 @@ impl<'a, G: Scope<Timestamp = TDataTime>> DataflowConstructor<G> {
             Since(e1, e2, interval) => {
                 let (at, alpha_stream) = self.create_stream_from_evaluation_plan(visitor, *e1.clone(), options.clone(), let_map);
                 let (at1, beta_stream) = self.create_stream_from_evaluation_plan(visitor, *e2.clone(), options.clone(), let_map);
-                //println!("{:?} SINCE {:?}", at, at1);
                 if interval.is_infinite() {
                     alpha_stream.distribute(LHS, Temporal, DistributeOperatorType::Other,&at, &at1)
                         .since_infinite( beta_stream.distribute(RHS, Temporal, DistributeOperatorType::Other,&at, &at1),
@@ -294,7 +287,6 @@ impl<'a, G: Scope<Timestamp = TDataTime>> DataflowConstructor<G> {
             Until(e1, e2, interval) => {
                 let (at, lhs) = self.create_stream_from_evaluation_plan(visitor, *e1.clone(), options.clone(), let_map);
                 let (at1, rhs) = self.create_stream_from_evaluation_plan(visitor, *e2.clone(), options.clone(), let_map);
-                //println!("{:?} UNTIL {:?}", at, at1);
                 if interval.is_infinite() {
                     lhs.distribute(LHS, Temporal, DistributeOperatorType::Other,&at, &at1)
                         .until_infinite(rhs.distribute(RHS, Temporal, DistributeOperatorType::Other,&at, &at1),
@@ -308,7 +300,6 @@ impl<'a, G: Scope<Timestamp = TDataTime>> DataflowConstructor<G> {
             NegSince(e1, e2, interval) => {
                 let (at, lhs) = self.create_stream_from_evaluation_plan(visitor, *e1.clone(), options.clone(), let_map);
                 let (at1, rhs) = self.create_stream_from_evaluation_plan(visitor, *e2.clone(), options.clone(), let_map);
-
                 lhs.distribute(LHS, Temporal, DistributeOperatorType::Other,&at, &at1).neg_since(
                      rhs.distribute(RHS, Temporal, DistributeOperatorType::Other,&at, &at1),
                     self.time_stream.broadcast().clone(), &at, &at1, interval)
@@ -389,7 +380,7 @@ impl<'a, G: Scope<Timestamp = TDataTime>> DataflowConstructor<G> {
                 let (attrs, stream) = self.create_stream_from_evaluation_plan(visitor, *sub_f.clone(), options.clone(), let_map);
                 let (new_attrs, new_stream) = stream.aggregation(attrs.clone(), result_var, agg_f, term_var, group_by);
                 (new_attrs, new_stream)
-            },
+            }
             OnceAgg(_result_var, agg_f, term_var, group_by, lhs, interval) => {
                 let (attrs, stream) = self.create_stream_from_evaluation_plan(visitor, *lhs.clone(), options.clone(), let_map);
                 stream.distribute_agg(RHS, &vec![], &attrs, &group_by).once_agg(
@@ -409,7 +400,6 @@ impl<'a, G: Scope<Timestamp = TDataTime>> DataflowConstructor<G> {
             SinceAgg(_, agg_f, term_var, group_by, lhs, rhs, interval) => {
                 let (lhs_attrs, lhs_stream) = self.create_stream_from_evaluation_plan(visitor, *lhs.clone(), options.clone(), let_map);
                 let (rhs_attrs, rhs_stream) = self.create_stream_from_evaluation_plan(visitor, *rhs.clone(), options.clone(), let_map);
-
                 lhs_stream.distribute_agg(LHS, &lhs_attrs, &rhs_attrs, &group_by).since_agg(
                     rhs_stream.distribute_agg(RHS, &lhs_attrs, &rhs_attrs, &group_by),
                     self.time_stream.broadcast(),
@@ -421,7 +411,6 @@ impl<'a, G: Scope<Timestamp = TDataTime>> DataflowConstructor<G> {
             UntilAgg(_, agg_f, term_var, group_by, lhs, rhs, interval) => {
                 let (lhs_attrs, lhs_stream) = self.create_stream_from_evaluation_plan(visitor, *lhs.clone(), options.clone(), let_map);
                 let (rhs_attrs, rhs_stream) = self.create_stream_from_evaluation_plan(visitor, *rhs.clone(), options.clone(), let_map);
-
                 lhs_stream.distribute_agg(LHS, &lhs_attrs, &rhs_attrs, &group_by).until_agg(
                     rhs_stream.distribute_agg(RHS, &lhs_attrs, &rhs_attrs, &group_by),
                     self.time_stream.broadcast(),

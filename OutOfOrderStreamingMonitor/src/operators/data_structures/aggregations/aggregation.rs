@@ -68,4 +68,8 @@ pub trait AggregationLogic {
     fn extract(&mut self) -> Constant;
 
     fn add(&mut self, rec: &Valuation, term_index: usize);
+
+    fn add_cst(&mut self, cst: Constant);
+
+    fn clone(&mut self) -> Box<dyn AggregationLogic>;
 }
