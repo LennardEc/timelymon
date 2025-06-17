@@ -1,26 +1,31 @@
 use std::collections::HashMap;
 use std::ops::Range;
+use itertools::Itertools;
 use crate::operators::data_structures::aggregations::aggregation::AggregationLogic;
 use crate::operators::data_structures::aggregations::aggregation_sequence::AggrInterval::{InfInterval, Interval, Point};
+use crate::operators::data_structures::aggregations::aggregation_types::{init_aggregation_logic};
 use crate::operators::data_structures::satisfaction_sequence::shared_functions::ranges_to_transmission_range;
 use crate::operators::temporal_shared_functions::transmission_ranges_to_result;
-use crate::parser::formula_syntax_tree::Constant;
-use crate::types::{TransmissionRange, Valuation};
+use crate::operators::test_infrastructure::StreamData::M;
+use crate::parser::formula_syntax_tree::{AggFunc, Constant};
+use crate::parser::formula_syntax_tree::Constant::Int;
+use crate::types::{TransmissionRange, TransmissionType, Valuation};
 use crate::types::TransmissionRange::{Multiple, Single};
 
 
 enum AggrInterval {
-    Point(usize, Box<dyn AggregationLogic>),
-    Interval(usize, usize, Box<dyn AggregationLogic>),
-    InfInterval(usize, Box<dyn AggregationLogic>)
+    Point(usize, Aggregator),
+    Interval(usize, usize, Aggregator),
+    InfInterval(usize, Aggregator)
 }
 
 enum SpecialCase {IntervalCase, InfIntervalCase}
 
 impl AggrInterval {
-    pub fn lower_than(&self, k: usize) -> bool {
+    pub fn lower_eq_than(&self, k: usize) -> bool {
         match self {
-            Point(b, _) | Interval(_, b, _) | InfInterval(b, _) => *b <= k,
+            Point(b, _)  | InfInterval(b, _) => *b <= k,
+            Interval(a, b, _) => *b <= k || *a <= k
         }
     }
 
@@ -35,33 +40,94 @@ impl AggrInterval {
 
 pub struct AggregationSeqs { sats: Vec<AggrInterval> }
 
+pub struct Aggregator {
+    aggregation_logic: Option<Box<dyn AggregationLogic>>,
+    default: Constant,
+    aggregation_func: AggFunc
+}
+
+impl Aggregator {
+    pub fn init(default: Constant, aggregation_func: AggFunc) -> Self {
+        Aggregator {
+            aggregation_logic: None,
+            default,
+            aggregation_func,
+        }
+    }
+
+    pub fn add_cst(&mut self, cst: Constant) {
+        if let Some(agg) = &mut self.aggregation_logic {
+            agg.add_cst(cst);
+        } else {
+            self.aggregation_logic = Some(init_aggregation_logic(self.aggregation_func.clone(), &vec![cst], 0usize));
+        }
+    }
+
+    pub fn clone(&mut self) -> Self {
+        Aggregator {
+            aggregation_logic: self.aggregation_logic.clone(),
+            default: self.default.clone(),
+            aggregation_func: self.aggregation_func.clone(),
+        }
+    }
+
+    pub fn extract(&mut self) -> Constant {
+        if let Some(agg) = &mut self.aggregation_logic {
+            agg.extract()
+        } else { self.default.clone() }
+    }
+}
+
+
+
+
 impl AggregationSeqs {
-    pub fn init(default: Box<dyn AggregationLogic>) -> Self {
+    pub fn init(default: Constant, agg_fn: AggFunc) -> Self {
         AggregationSeqs {
-            sats: vec![InfInterval(0usize, default)]
+            sats: vec![InfInterval(0usize, Aggregator::init(default, agg_fn))]
         }
     }
 
     pub fn insert(self: &mut Self, cst: Constant, ranges: Vec<Range<usize>>) {
         for range in ranges_to_transmission_range(ranges) {
+            println!("\nInitial state: {}", debug_printer(&mut self.sats));
             let start_index = binary_search_interval(&self.sats, range.start());
             let mut upper_ind = start_index;
-            loop { if self.sats[upper_ind].lower_than(range.end()) { upper_ind += 1usize; } else { break } }
+            let mut running_index = start_index;
+            loop {
+                if let Some(agg) = self.sats.get(running_index) {
+                    if !agg.lower_eq_than(range.end()) { break } else {
+                        upper_ind = running_index;
+                    }
+                } else { break }
+                if running_index+1 >= self.sats.len() { break } else {  running_index += 1usize; }
+            }
 
-            let tmp = (start_index..upper_ind+1)
+            let mut tmp = (start_index..upper_ind+1)
                 .map(|i| self.sats[i].clone())
                 .collect::<Vec<AggrInterval>>();
 
-            let mut prefix = self.sats.drain(0..start_index).collect::<Vec<AggrInterval>>();
-            prefix.append(&mut merge_intervals(tmp, cst.clone(), range));
-            prefix.append(&mut self.sats.drain(upper_ind+1..self.sats.len()).collect());
+
+            println!("Intermediate state: {}", debug_printer(&mut tmp));
+
+            let prefix = if upper_ind+1 == self.sats.len() {
+                let mut prefix = self.sats.drain(0..start_index).collect::<Vec<AggrInterval>>();
+                prefix.append(&mut merge_intervals(&mut tmp, cst.clone(), range));
+                prefix
+            } else {
+                let mut postfix = self.sats.drain(upper_ind+1..).collect::<Vec<AggrInterval>>();
+                let mut prefix = self.sats.drain(0..start_index).collect::<Vec<AggrInterval>>();
+                prefix.append(&mut merge_intervals(&mut tmp, cst.clone(), range));
+                prefix.append(&mut postfix);
+                prefix
+            };
 
             self.sats = prefix;
+            println!("After state: {}\n", debug_printer(&mut self.sats));
         }
     }
 
     pub fn release(self: &mut Self, up_to: usize, res: &mut HashMap<Valuation, Vec<TransmissionRange>>) {
-
         let mut index: Option<usize> = None;
         let mut special_case: Option<SpecialCase> = None;
         let mut running_index = 0usize;
@@ -145,21 +211,122 @@ impl AggregationSeqs {
 
 
 
-fn merge_intervals(sats: Vec<AggrInterval>, cst: Constant, r: TransmissionRange) -> Vec<AggrInterval> {
+fn merge_intervals(sats: &mut Vec<AggrInterval>, cst: Constant, r: TransmissionRange) -> Vec<AggrInterval> {
     let mut res = Vec::with_capacity(sats.len());
     let (start, end) = (r.start(), r.end());
 
-    for sat in sats {
-        match sat {
+    println!("  Merged intervals input: cst {}   range {:?}", cst, r);
+
+    if sats.len() > 1 {
+        match sats[0].clone() {
+            Point(a, mut agg) => {
+                agg.add_cst(cst.clone());
+                res.push(Point(a, agg))
+            }
+            Interval(a, b, mut agg) => {
+                if a == start {
+                    agg.add_cst(cst.clone());
+                    res.push(Interval(a, b, agg));
+                } else { // a < start
+                    if a+1 == b {
+                        res.push(Point(a, agg.clone()));
+                        agg.add_cst(cst.clone());
+                        res.push(Point(b, agg));
+                    } else {
+                        if a+1 == start {
+                            res.push(Point(a, agg.clone()));
+                            agg.add_cst(cst.clone());
+                            res.push(Interval(start+1, b,agg));
+                        } else {
+                            res.push(Interval(a, start-1, agg.clone()));
+                            agg.add_cst(cst.clone());
+                            res.push(Interval(start, b, agg));
+                        }
+                    }
+                }
+            }
+            _ => unreachable!("thought to be")
+        }
+
+        let n = sats.len().saturating_sub(2);
+        for item in sats.iter_mut().skip(1).take(n) {
+            match item {
+                Point(a, agg) => {
+                    agg.add_cst(cst.clone());
+                    res.push(Point(*a, agg.clone()));
+                }
+                Interval(a, b, agg) => {
+                    agg.add_cst(cst.clone());
+                    res.push(Interval(*a, *b, agg.clone()));
+                }
+                _ => unreachable!("thought to be")
+            }
+        }
+
+        let last = sats.len()-1;
+        match sats[last].clone() {
+            Point(a, mut agg) => {
+                agg.add_cst(cst.clone());
+                res.push(Point(a, agg))
+            }
+            Interval(a, b, mut agg) => {
+                if end == b {
+                    agg.add_cst(cst.clone());
+                    res.push(Interval(a, b, agg))
+                } else if end + 1 == b {
+                    let val = Point(b, agg.clone());
+                    agg.add_cst(cst.clone());
+                    if a+1 == b {
+                        res.push(Point(a, agg));
+                    } else {
+                        res.push(Interval(a, end, agg));
+                    }
+                    res.push(val);
+                } else {
+                    if end == a {
+                        let val = if a+1 == b {
+                            Point(b, agg.clone())
+                        } else {
+                            Interval(end+1, b, agg.clone())
+                        };
+                        agg.add_cst(cst.clone());
+                        res.push(Point(a, agg));
+                        res.push(val);
+                    } else { // a < end && end < b
+                        let val = Interval(end + 1, b, agg.clone());
+                        agg.add_cst(cst.clone());
+                        res.push(Interval(a, end, agg));
+                        res.push(val);
+                    }
+                }
+            }
+            InfInterval(a, mut agg) => {
+                let old = agg.clone();
+                if end == a {
+                    agg.add_cst(cst.clone());
+                    res.push(Point(a, agg));
+                    res.push(InfInterval(a+1, old))
+                } else {
+                    agg.add_cst(cst.clone());
+                    res.push(Interval(a, end, agg));
+                    res.push(InfInterval(end+1, old))
+                }
+            }
+        }
+    } else {
+        match sats[0].clone() {
             Point(tp, mut aggr) => {
                 aggr.add_cst(cst.clone());
                 res.push(Point(tp, aggr));
             }
             Interval(a, b, mut aggr) => {
+                println!("Interval Case");
                 if start == a && end == b {
+                    println!("  Case 1");
                     aggr.add_cst(cst.clone());
                     res.push(Interval(a, b, aggr))
                 } else if start > a && end == b {
+                    println!("  Case 2");
                     if a+1 == start {
                         res.push(Point(a, aggr.clone()));
                     } else {
@@ -168,7 +335,8 @@ fn merge_intervals(sats: Vec<AggrInterval>, cst: Constant, r: TransmissionRange)
                     aggr.add_cst(cst.clone());
                     res.push(Interval(start, b, aggr))
                 } else if start == a && end < b {
-                    let val =if end+1 == b {
+                    println!("  Case 3");
+                    let val = if end+1 == b {
                         Point(b, aggr.clone())
                     } else {
                         Interval(end+1,b, aggr.clone())
@@ -177,6 +345,8 @@ fn merge_intervals(sats: Vec<AggrInterval>, cst: Constant, r: TransmissionRange)
                     res.push(Interval(start, end, aggr));
                     res.push(val);
                 } else { // a < start && end < b
+                    println!("  Case 4");
+                    println!("   Start end {:?} === a b {:?}", (start, end), (a, b));
                     let mut old = aggr.clone();
                     if a+1==start {
                         res.push(Point(a, old.clone()));
@@ -185,7 +355,11 @@ fn merge_intervals(sats: Vec<AggrInterval>, cst: Constant, r: TransmissionRange)
                     }
 
                     aggr.add_cst(cst.clone());
-                    res.push(Interval(start, end, aggr));
+                    if start == end {
+                        res.push(Point(start, aggr));
+                    } else {
+                        res.push(Interval(start, end, aggr));
+                    }
 
                     if end+1==b {
                         res.push(Point(b, old.clone()));
@@ -195,23 +369,39 @@ fn merge_intervals(sats: Vec<AggrInterval>, cst: Constant, r: TransmissionRange)
                 }
             }
             InfInterval(b, mut aggr) => {
+                println!("CASE");
                 if b < start {
+                    let old = aggr.clone();
+                    println!(" 1");
                     if b+1==start {
+                        println!(" 1.1");
                         res.push(Point(b, aggr.clone()));
                     } else {
+                        println!(" 1.2");
                         res.push(Interval(b, start-1, aggr.clone()));
                     }
+
+                    aggr.add_cst(cst.clone());
+                    if start == end {
+                        res.push(Point(start, aggr));
+                    } else {
+                        res.push(Interval(start, end, aggr));
+                    }
+                    res.push(InfInterval(end+1, old));
                 } else {
+                    println!(" 2");
                     let old = aggr.clone();
                     aggr.add_cst(cst.clone());
                     res.push(Interval(b, end, aggr));
                     res.push(InfInterval(end+1, old));
                 }
+
             }
         }
     }
 
-   res
+    println!("  Merged intervals return: {}", debug_printer(&mut res));
+    res
 }
 
 
@@ -233,5 +423,61 @@ fn compare(interval : &AggrInterval, time_point : usize) -> i8 {
         Point(a, _) => if time_point < *a { -1 } else if time_point > *a { 1 } else { 0 },
         Interval(a, b, _) => if time_point < *a { -1 } else if time_point > *b { 1 } else { 0 },
         InfInterval(a, _) => if time_point < *a { -1 } else { 0 },
+    }
+}
+
+fn debug_printer(v: &mut Vec<AggrInterval>) -> String {
+    let x = v.iter_mut().map(|a| {
+        match a {
+            Point(a, b) => format!("({} -> {a})", b.extract()),
+            Interval(a, b, c) => format!("({} -> {}..{})", c.extract(), a, b),
+            InfInterval(a, b) => format!("({} -> {}..inf)", b.extract(), a)
+        }
+    }).collect::<Vec<String>>();
+
+    x.join(", ")
+}
+
+fn debug_result(v: &mut Vec<AggrInterval>) -> TransmissionType {
+    v.iter_mut().map(|a| {
+        match a {
+            Point(a, b) => (vec![b.extract()], vec![Single(*a)]),
+            Interval(a, b, c) => (vec![c.extract()], vec![Multiple(*a, *b)]),
+            InfInterval(a, b) => (vec![b.extract()], vec![Single(*a)])
+        }
+    }).collect()
+}
+
+#[test]
+fn init_test() {
+    let correct = vec![
+        (vec![Int(0)], vec![Multiple(0, 2)]),
+        (vec![Int(15)], vec![Multiple(3, 4)]),
+        (vec![Int(35)], vec![Single(5)]),
+        (vec![Int(15)], vec![Multiple(6,9)]),
+        (vec![Int(0)], vec![Multiple(10,14)]),
+        (vec![Int(30)], vec![Multiple(15,19)]),
+        (vec![Int(45)], vec![Multiple(20,22)]),
+        (vec![Int(15)], vec![Multiple(23,24)]),
+        (vec![Int(0)], vec![Single(25)]),
+    ];
+
+    let vals = vec![
+        (Int(10), vec![3..10usize, 20..25]),
+        (Int(5), vec![3..10, 20..25]),
+        (Int(20), vec![5..6]),
+        (Int(30), vec![15..23])
+    ];
+
+    let mut i = 1usize;
+    for settings in vals.iter().permutations(vals.len()) {
+        println!("\n======================================\n");
+        println!("Iteration {:?}", i);
+        let mut aggreg = AggregationSeqs::init(Int(0), AggFunc::Sum);
+        for (val, ranges) in settings {
+            aggreg.insert(val.clone(), ranges.clone());
+        }
+        assert_eq!(correct, debug_result(&mut aggreg.sats));
+        i += 1;
     }
 }

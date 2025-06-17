@@ -42,10 +42,6 @@ impl AggregationLogic for AggrCnt {
     fn add(&mut self, _rec: &Valuation, _term_index: usize) { self.count += 1; }
 
     fn add_cst(&mut self, _cst: Constant) { self.count += 1; }
-
-    fn clone(&mut self) -> Box<dyn AggregationLogic> {
-        Box::new(AggrCnt { count: self.count.clone() })
-    }
 }
 
 impl AggregationLogic for AggrSum {
@@ -60,10 +56,6 @@ impl AggregationLogic for AggrSum {
     }
 
     fn add_cst(&mut self, cst: Constant) { self.sum += cst }
-
-    fn clone(&mut self) -> Box<dyn AggregationLogic> {
-        Box::new(AggrSum { sum: self.sum.clone() })
-    }
 }
 
 
@@ -84,13 +76,6 @@ impl AggregationLogic for AggrAvg {
     fn add_cst(&mut self, cst: Constant) {
         self.sum += cst;
         self.count += 1;
-    }
-
-    fn clone(&mut self) -> Box<dyn AggregationLogic> {
-        Box::new(AggrAvg {
-            count: self.count.clone(),
-            sum: self.sum.clone(),
-        })
     }
 }
 
@@ -116,10 +101,6 @@ impl AggregationLogic for AggrMed {
     }
 
     fn add_cst(&mut self, cst: Constant) { self.meds.insert(cst); }
-
-    fn clone(&mut self) -> Box<dyn AggregationLogic> {
-        Box::new(AggrMed { meds: self.meds.clone(), })
-    }
 }
 
 
@@ -136,10 +117,6 @@ impl AggregationLogic for AggrMin {
     }
 
     fn add_cst(&mut self, new: Constant) { if new < self.min { self.min = new; } }
-
-    fn clone(&mut self) -> Box<dyn AggregationLogic> {
-        Box::new(AggrMin { min: self.min.clone() })
-    }
 }
 
 impl AggregationLogic for AggrMax {
@@ -156,9 +133,5 @@ impl AggregationLogic for AggrMax {
 
     fn add_cst(&mut self, new: Constant) {
         if new > self.max { self.max = new; }
-    }
-
-    fn clone(&mut self) -> Box<dyn AggregationLogic> {
-        Box::new(AggrMax { max: self.max.clone() })
     }
 }

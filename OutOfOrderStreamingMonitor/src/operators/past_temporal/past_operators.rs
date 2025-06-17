@@ -11,7 +11,6 @@ use crate::building_blocks::minimal_capability_retainer::{MinimalCapabilityRetai
 use crate::dataflow_constructor::dataflow_constructor::{MonitorReturn, MonitorStream, TimeStream};
 use crate::operators;
 use crate::operators::aggregation::aggregation::{get_group_by_indices, get_term_index};
-use crate::operators::data_structures::aggregations::aggregation::Aggr;
 use crate::types::{OperatorOptions, Valuation, TDataTime, flatten_transmission_ranges, TransmissionRange, get_first_and_last, get_last, get_first};
 use crate::types::TDataTime::{TimePoint, Top};
 use crate::operators::data_structures::observation_sequence::{InfinityIntervalsReturn, ObservationSequence, TimeSeq};
@@ -384,7 +383,7 @@ impl<G: Scope<Timestamp = TDataTime>> PastOperators<G> for MonitorStream<G> {
 
         let group_by_indices = get_group_by_indices(&rhs_attrs, &group_by);
         let term_index = get_term_index(&rhs_attrs, term).unwrap();
-        let mut aggreg = Aggr::init(agg_f.clone(), term_index, group_by_indices);
+        //let mut aggreg = Aggr::init(agg_f.clone(), term_index, group_by_indices);
 
         let summary = if interval.get_raw_start() == 0 { TimePoint(0) } else { TimePoint(1) };
         let off_set = if interval.get_raw_start() == 0 { 0usize } else { 1usize };
@@ -413,7 +412,7 @@ impl<G: Scope<Timestamp = TDataTime>> PastOperators<G> for MonitorStream<G> {
                         if let Some(relevant_range) = relevant_range(lower, upper, &mut obs_seq, tp) {
                             alphas.iter_mut().for_each(|(_, alpha)| {
                                 alpha.insert_time(&mut obs_seq, relevant_range.clone(), tp).into_iter().for_each(|(tup, vals)| {
-                                    aggreg.insert(tup.clone(), vals);
+                                    //aggreg.insert(tup.clone(), vals);
                                 });
                             });
                         }
@@ -433,7 +432,7 @@ impl<G: Scope<Timestamp = TDataTime>> PastOperators<G> for MonitorStream<G> {
                                 let pseq = alphas.get_mut(&tuple).unwrap();
                                 flatten_transmission_ranges(sats).iter().for_each(|tp| {
                                     pseq.insert_alpha(*tp, &mut obs_seq).into_iter().for_each(|(tup, vals)| {
-                                        aggreg.insert(tup.clone(), vals);
+                                       // aggreg.insert(tup.clone(), vals);
                                     });
                                 });
                             }
@@ -455,7 +454,7 @@ impl<G: Scope<Timestamp = TDataTime>> PastOperators<G> for MonitorStream<G> {
                                 let pseq = alphas.get_mut(&key_assignments).unwrap();
                                 flatten_transmission_ranges(sats).iter().for_each(|tp| {
                                     let (tup, vals) = pseq.insert_beta(tuple.clone(), *tp, &mut obs_seq);
-                                    aggreg.insert(tup, vals);
+                                    //aggreg.insert(tup, vals);
                                 });
                             }
                         }
@@ -463,7 +462,7 @@ impl<G: Scope<Timestamp = TDataTime>> PastOperators<G> for MonitorStream<G> {
                 });
 
                 if let Some(highest_tp) = notifier.highest_tp(vec![lhs_input.frontier().frontier().as_option(), rhs_input.frontier().frontier().as_option(), time_input.frontier().frontier().as_option()]) {
-                    aggreg.release(highest_tp, &mut results);
+                    //aggreg.release(highest_tp, &mut results);
                 }
 
                 if !results.is_empty() {
@@ -805,7 +804,7 @@ impl<G: Scope<Timestamp = TDataTime>> PastOperators<G> for MonitorStream<G> {
 
         let group_by_indices = get_group_by_indices(&attrs, &group_by);
         let term_index = get_term_index(&attrs, term).unwrap();
-        let mut aggreg = Aggr::init(agg_f.clone(), term_index, group_by_indices);
+        //let mut aggreg = Aggr::init(agg_f.clone(), term_index, group_by_indices);
 
         let mut results: HashMap<Valuation, Vec<TransmissionRange>> = HashMap::with_capacity(8);
         let mut betas: HashMap<Vec<Constant>, Box<dyn OverlapFreeSequencesPast>> = HashMap::with_capacity(8);
@@ -833,7 +832,7 @@ impl<G: Scope<Timestamp = TDataTime>> PastOperators<G> for MonitorStream<G> {
                         if let Some(relevant_range) = relevant_range_fn(ts, interval.clone(), &mut obs_seq, tp) {
                             betas.iter_mut().for_each(|(tuple, beta)| {
                                 let vals = beta.update(&mut obs_seq, relevant_range.clone());
-                                aggreg.insert(tuple.clone(), vals);
+                                //aggreg.insert(tuple.clone(), vals);
                             });
                         }
                     }
@@ -854,14 +853,14 @@ impl<G: Scope<Timestamp = TDataTime>> PastOperators<G> for MonitorStream<G> {
                                 let vals = truncation_fn(sats).into_iter().flat_map(|tp| {
                                     beta.insert_beta(tp, &mut obs_seq)
                                 }).collect::<Vec<Range<usize>>>();
-                                aggreg.insert(tuple.clone(), vals);
+                               // aggreg.insert(tuple.clone(), vals);
                             }
                         }
                     }
                 });
 
                 if let Some(highest_tp) = notifier.highest_tp(vec![data_input.frontier().frontier().as_option(), time_input.frontier().frontier().as_option()]) {
-                    aggreg.release(highest_tp, &mut results);
+                    //aggreg.release(highest_tp, &mut results);
                 }
 
                 if !results.is_empty() {
